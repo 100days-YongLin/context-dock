@@ -69,6 +69,20 @@ export interface RunningWorkspaceDto {
   state: 'working' | 'permission'
 }
 
+export interface FocusedDialogDto {
+  workspaceId: string
+  workspaceName: string
+  branch: string
+  tabId: string
+  tabTitle: string
+  tabKind: string
+  agent: string | null
+  state: 'working' | 'permission' | 'idle'
+  nodeId: string
+  nodeBreadcrumb: string
+  totalTabs: number
+}
+
 export interface SelectedBasketItemDto {
   key: string
   nodeId: string
@@ -90,7 +104,19 @@ export interface VaultSnapshotDto {
   nodes: VaultNodeDto[]
   selectedItems: SelectedBasketItemDto[]
   runningWorkspaces?: RunningWorkspaceDto[]
+  focusedDialog?: FocusedDialogDto | null
 }
+
+export function readOrcaActiveTabForPath(opts?: {
+  workDir?: string
+  workspaceId?: string
+}): {
+  tabId: string
+  tabTitle: string
+  tabKind: string
+  agent: string | null
+  totalTabs: number
+} | null
 
 export function getMountedVaultDir(): string
 export function setMountedVaultDir(nextVaultDir: string): string

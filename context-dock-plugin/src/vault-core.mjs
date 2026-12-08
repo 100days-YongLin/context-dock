@@ -609,6 +609,84 @@ export function getFullSnapshot(vaultDir = getMountedVaultDir()) {
   }
 }
 
+export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '' } = {}) {
+  if (process.env.CONTEXT_DOCK_VAULT) return null
+  const sqliteBin = '/usr/bin/sqlite3'
+  const userDataDir =
+    process.env.ORCA_USER_DATA_PATH ||
+    path.join(os.homedir(), 'Library', 'Application Support', 'orca')
+  const dbPath = path.join(userDataDir, 'profiles', 'local-default', 'profile-state.db')
+  if (!fs.existsSync(sqliteBin) || !fs.existsSync(dbPath)) return null
+
+  try {
+    const sql =
+      "SELECT part_key, payload FROM profile_state_document_parts WHERE domain='workspaceSession' AND (part_key LIKE '[\"unifiedTabs\",%' OR part_key LIKE '[\"tabGroups\",%' OR part_key LIKE '[\"activeGroupIdByWorktree\",%' OR part_key LIKE '[\"lastVisitedAtByWorktreeId\",%');"
+    const out = execFileSync(sqliteBin, ['-readonly', '-json', dbPath, sql], {
+      encoding: 'utf8',
+      timeout: 2500,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+    if (!out) return null
+
+    const rows = JSON.parse(out)
+    const unifiedByWt = new Map()
+    const groupsByWt = new Map()
+    const activeGroupByWt = new Map()
+    const visitedByWt = new Map()
+
+    for (const r of rows) {
+      const keyArr = JSON.parse(r.part_key)
+      const kind = keyArr[0]
+      const wtKey = String(keyArr[1] || '').replace(/^local\|/, '')
+      if (!wtKey) continue
+      const val = JSON.parse(r.payload)
+      if (kind === 'unifiedTabs') unifiedByWt.set(wtKey, val)
+      else if (kind === 'tabGroups') groupsByWt.set(wtKey, val)
+      else if (kind === 'activeGroupIdByWorktree') activeGroupByWt.set(wtKey, val)
+      else if (kind === 'lastVisitedAtByWorktreeId') visitedByWt.set(wtKey, Number(val) || 0)
+    }
+
+    const cleanDir = workDir ? path.resolve(expandHome(workDir)) : ''
+    const candidateWts = [...unifiedByWt.keys()].filter((wtKey) => {
+      if (workspaceId && wtKey === workspaceId) return true
+      if (cleanDir) {
+        return (
+          wtKey.endsWith(`::${cleanDir}`) ||
+          wtKey.includes(`::${cleanDir}::workspace:`)
+        )
+      }
+      return false
+    })
+
+    if (candidateWts.length === 0) return null
+    candidateWts.sort((a, b) => (visitedByWt.get(b) || 0) - (visitedByWt.get(a) || 0))
+    const bestWt = candidateWts[0]
+
+    const tabs = Array.isArray(unifiedByWt.get(bestWt)) ? unifiedByWt.get(bestWt) : []
+    if (tabs.length === 0) return null
+
+    const activeGroupId = activeGroupByWt.get(bestWt)
+    const groups = Array.isArray(groupsByWt.get(bestWt)) ? groupsByWt.get(bestWt) : []
+    const activeGroup =
+      groups.find((g) => g && g.id === activeGroupId) || groups[0] || null
+
+    const activeTab =
+      (activeGroup?.activeTabId && tabs.find((t) => t && t.id === activeGroup.activeTabId)) ||
+      [...tabs].sort((a, b) => (b?.lastFocusedAt || 0) - (a?.lastFocusedAt || 0))[0]
+
+    if (!activeTab) return null
+    return {
+      tabId: activeTab.id || '',
+      tabTitle: activeTab.customLabel || activeTab.label || '未命名标签页',
+      tabKind: activeTab.contentType || 'workspace',
+      agent: activeTab.agentSessionAgent || null,
+      totalTabs: tabs.length
+    }
+  } catch {
+    return null
+  }
+}
+
 function tryReadOrcaProfileGroups() {
   if (process.env.CONTEXT_DOCK_VAULT) return null
   const sqliteBin = '/usr/bin/sqlite3'

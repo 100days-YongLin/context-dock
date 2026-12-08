@@ -81,7 +81,10 @@ async function runAction(name: string, input: Record<string, unknown> = {}): Pro
   }
 }
 
-function buildNestedTreeItems(nodes: VaultNodeDto[]): TreeItem[] {
+function buildNestedTreeItems(
+  nodes: VaultNodeDto[],
+  dialogNodeId = ''
+): TreeItem[] {
   const byParent = new Map<string | null, VaultNodeDto[]>()
   const totalCheckedInSubtree = new Map<string, number>()
 
@@ -109,7 +112,15 @@ function buildNestedTreeItems(nodes: VaultNodeDto[]): TreeItem[] {
     const childrenNodes = byParent.get(node.id) || []
     const children = childrenNodes.map(toTreeItem)
     const subtreeChecked = totalCheckedInSubtree.get(node.id) || 0
+    const isFocusedDialogTarget =
+      Boolean(dialogNodeId) &&
+      (node.id === dialogNodeId || dialogNodeId.startsWith(node.id + '/'))
     const descParts: string[] = []
+    if (node.id === dialogNodeId) {
+      descParts.push('🎯 当前对话')
+    } else if (isFocusedDialogTarget) {
+      descParts.push('🎯 含当前对话')
+    }
     if (node.runningCount && node.runningCount > 0) {
       descParts.push(
         node.liveState === 'permission' ? `🟠 待确认 ${node.runningCount}` : `🟡 运行中 ${node.runningCount}`
@@ -281,7 +292,28 @@ export default function ContextDockPanel() {
         ]
       : []
 
-  const treeItems = buildNestedTreeItems(snap.nodes)
+  const fd = snap.focusedDialog || null
+  const treeItems = buildNestedTreeItems(snap.nodes, fd?.nodeId || '')
+
+  const agentBadgeLabel =
+    fd?.agent === 'antigravity'
+      ? 'Antigravity'
+      : fd?.agent === 'codex'
+        ? 'Codex'
+        : fd?.agent === 'claude'
+          ? 'Claude'
+          : fd?.tabKind === 'terminal'
+            ? '终端'
+            : fd?.tabKind === 'file'
+              ? '文件'
+              : fd?.tabKind === 'browser'
+                ? '浏览器'
+                : '会话'
+
+  const isAlignedWithDialog =
+    Boolean(fd?.nodeId) &&
+    fd?.nodeId !== '_global' &&
+    (activeNode.id === fd.nodeId || activeNode.id.startsWith(fd.nodeId + '/'))
 
   async function saveNewMarkdown(): Promise<void> {
     if (!mdTitle.trim()) {
@@ -411,6 +443,59 @@ export default function ContextDockPanel() {
             />
           </Row>
         </Callout>
+      ) : null}
+
+      {/* 当前焦点对话框实时镜像卡：一眼看清中间正在聊哪个窗口、属于哪个项目 */}
+      {fd ? (
+        <Box
+          direction="column"
+          gap="xs"
+          padding="xs"
+          border={isAlignedWithDialog ? 'accent' : true}
+          radius="md"
+          background="card"
+        >
+          <Row justify="between" align="center" wrap gap="xs">
+            <Row gap="xs" align="center">
+              <Text size="xs" weight="semibold" tone="accent">
+                🎯 当前对话框焦点
+              </Text>
+              <Badge tone="accent">{agentBadgeLabel}</Badge>
+              {fd.state === 'working' ? (
+                <Badge tone="warning">生成中</Badge>
+              ) : fd.state === 'permission' ? (
+                <Badge tone="danger">待确认</Badge>
+              ) : null}
+            </Row>
+            {isAlignedWithDialog ? (
+              <Badge tone="success">✓ 已对齐</Badge>
+            ) : fd.nodeId && fd.nodeId !== '_global' ? (
+              <Button
+                size="xs"
+                variant="outline"
+                tone="accent"
+                onPress={() => void runAction('node.focus', { nodeId: fd.nodeId })}
+              >
+                定位回此项目
+              </Button>
+            ) : null}
+          </Row>
+
+          <Text size="sm" weight="semibold" truncate>
+            {`💬 ${fd.tabTitle}`}
+          </Text>
+
+          <Row justify="between" align="center" wrap gap="xs">
+            <Text size="xs" muted truncate>
+              {`📂 ${fd.nodeBreadcrumb}${fd.branch ? ` (${fd.branch})` : ''}`}
+            </Text>
+            {fd.totalTabs > 1 ? (
+              <Text size="xs" muted>
+                {`共 ${fd.totalTabs} 个标签`}
+              </Text>
+            ) : null}
+          </Row>
+        </Box>
       ) : null}
 
       {/* 全局运行态冒泡概览：折叠时也能一眼看到哪个父项目正在跑任务并一键跳转 */}

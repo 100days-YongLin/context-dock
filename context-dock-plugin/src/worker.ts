@@ -7,9 +7,11 @@ import './protocol'
 import {
   getFullSnapshot,
   getMountedVaultDir,
+  readOrcaActiveTabForPath,
   resolveNodeForWorkspace,
   setFocusedNode,
   syncOrcaProjects,
+  type FocusedDialogDto,
   type VaultSnapshotDto
 } from './vault-core.mjs'
 
@@ -17,6 +19,12 @@ let diskWatcher: fs.FSWatcher | null = null
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let statusPollTimer: ReturnType<typeof setInterval> | null = null
 let lastRunningSignature = ''
+let cachedLiveFocusContext: {
+  workspaceId?: string
+  branch: string
+  displayName: string
+  terminals: { id: string; title?: string }[]
+} | null = null
 
 interface CachedWorkspaceInfo {
   id: string
@@ -82,16 +90,75 @@ export default function activate(orca: OrcaWorkerApi): void {
       runningCount: nodeRunCount.get(n.id) || 0
     }))
 
+    let focusedDialog: FocusedDialogDto | null = null
+    if (cachedLiveFocusContext) {
+      const ctx = cachedLiveFocusContext
+      const ws = ctx.workspaceId ? workspaceCache.get(ctx.workspaceId) : undefined
+      const matchedNodeId =
+        resolveNodeForWorkspace(rawSnap.vaultDir, {
+          workspaceId: ctx.workspaceId || '',
+          workspaceName: ctx.displayName || ws?.name || '',
+          cwd: ws?.path || ''
+        }) || '_global'
+
+      const tabInfo = readOrcaActiveTabForPath({
+        workDir: ws?.path || '',
+        workspaceId: ctx.workspaceId || ''
+      })
+
+      const terminalFallbackTitle =
+        ctx.terminals && ctx.terminals.length > 0
+          ? ctx.terminals[0].title || '终端会话'
+          : ''
+
+      const liveState: 'working' | 'permission' | 'idle' =
+        ws?.state === 'working'
+          ? 'working'
+          : ws?.state === 'permission'
+            ? 'permission'
+            : 'idle'
+
+      const breadcrumb =
+        matchedNodeId === '_global'
+          ? ctx.displayName || '未关联项目'
+          : matchedNodeId.split('/').join(' ▸ ')
+
+      focusedDialog = {
+        workspaceId: ctx.workspaceId || '',
+        workspaceName: ctx.displayName || ws?.name || '',
+        branch: ctx.branch || '',
+        tabId: tabInfo?.tabId || '',
+        tabTitle:
+          tabInfo?.tabTitle ||
+          terminalFallbackTitle ||
+          ctx.displayName ||
+          '当前工作区会话',
+        tabKind:
+          tabInfo?.tabKind ||
+          (ctx.terminals && ctx.terminals.length > 0 ? 'terminal' : 'workspace'),
+        agent: tabInfo?.agent || null,
+        state: liveState,
+        nodeId: matchedNodeId,
+        nodeBreadcrumb: breadcrumb,
+        totalTabs: tabInfo?.totalTabs || ctx.terminals?.length || 1
+      }
+    }
+
     return {
       ...rawSnap,
       nodes,
-      runningWorkspaces
+      runningWorkspaces,
+      focusedDialog
     }
   }
 
   async function refreshWorkspaceStatusesOnly(): Promise<boolean> {
     try {
-      const wsRes = await orca.host.call('workspace.list', { includeStatus: true })
+      const [wsRes, liveCtx] = await Promise.all([
+        orca.host.call('workspace.list', { includeStatus: true }),
+        orca.host.call('workspace.readContext').catch(() => cachedLiveFocusContext)
+      ])
+      cachedLiveFocusContext = liveCtx
       workspaceCache.clear()
       const sigParts: string[] = []
       for (const ws of wsRes.workspaces || []) {
@@ -107,6 +174,16 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (st === 'working' || st === 'permission') {
           sigParts.push(`${ws.id}:${st}`)
         }
+      }
+      if (liveCtx) {
+        const liveWs = liveCtx.workspaceId ? workspaceCache.get(liveCtx.workspaceId) : undefined
+        const tabInfo = readOrcaActiveTabForPath({
+          workDir: liveWs?.path || '',
+          workspaceId: liveCtx.workspaceId || ''
+        })
+        sigParts.push(
+          `focus:${liveCtx.workspaceId || ''}:${liveCtx.displayName}:${tabInfo?.tabId || ''}:${tabInfo?.tabTitle || ''}`
+        )
       }
       const nextSig = sigParts.sort().join('|')
       const changed = nextSig !== lastRunningSignature
@@ -172,10 +249,12 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function syncFromOrcaHost(): Promise<VaultSnapshotDto> {
     try {
-      const [projRes, wsRes] = await Promise.all([
+      const [projRes, wsRes, liveCtx] = await Promise.all([
         orca.host.call('project.list'),
-        orca.host.call('workspace.list', { includeStatus: true })
+        orca.host.call('workspace.list', { includeStatus: true }),
+        orca.host.call('workspace.readContext').catch(() => cachedLiveFocusContext)
       ])
+      cachedLiveFocusContext = liveCtx
       workspaceCache.clear()
       for (const ws of wsRes.workspaces || []) {
         workspaceCache.set(ws.id, {
@@ -301,6 +380,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Events: follow Orca's focused workspace in real time
   orca.events.on('workspace.changed', ({ context }) => {
+    cachedLiveFocusContext = context
     if (!context) return
     const wsInfo = context.workspaceId ? workspaceCache.get(context.workspaceId) : undefined
     const vaultDir = getMountedVaultDir()
@@ -361,7 +441,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       void refreshWorkspaceStatusesOnly().then((changed) => {
         if (changed) notifyAllSurfaces()
       })
-    }, 3500)
+    }, 2200)
     statusPollTimer.unref?.()
   }
 }

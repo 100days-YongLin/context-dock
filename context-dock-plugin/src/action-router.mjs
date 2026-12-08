@@ -1,0 +1,236 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import {
+  launchWithContext,
+  openPathTarget,
+  pickMacPath,
+  queryOrcaProjectsAndWorkspaces
+} from './macos-bridge.mjs'
+import {
+  addFileContext,
+  clearSelections,
+  compileActiveContext,
+  createNode,
+  deleteContextItem,
+  deleteNode,
+  expandHome,
+  getFullSnapshot,
+  getMountedVaultDir,
+  listDirectoryEntries,
+  recordTaskOutput,
+  selectNodeWithAncestors,
+  setFocusedNode,
+  setMountedVaultDir,
+  syncOrcaProjects,
+  toggleContextKey,
+  toggleGlobalPin,
+  updateNodeWorkDir,
+  upsertMarkdownContext
+} from './vault-core.mjs'
+
+export async function dispatchHubAction(action, payload = {}, extra = {}) {
+  let vaultDir = getMountedVaultDir()
+
+  switch (action) {
+    case 'vault.getSnapshot': {
+      return getFullSnapshot(vaultDir)
+    }
+
+    case 'vault.syncOrca': {
+      const orcaProjects = extra.orcaProjects
+      const orcaWorkspaces = extra.orcaWorkspaces
+      if (Array.isArray(orcaProjects)) {
+        return syncOrcaProjects(vaultDir, orcaProjects, orcaWorkspaces || [])
+      }
+      const queried = await queryOrcaProjectsAndWorkspaces()
+      return syncOrcaProjects(vaultDir, queried.projects, queried.workspaces)
+    }
+
+    case 'vault.switchMount': {
+      let nextPath = payload?.vaultDir || ''
+      if (!nextPath && payload?.pickNative) {
+        const picked = await pickMacPath({
+          mode: 'folder',
+          prompt: '选择 ContextDock 统一挂载主目录 (ContextVault)',
+          defaultDir: path.dirname(vaultDir)
+        })
+        if (picked.cancelled || !picked.path) {
+          return getFullSnapshot(vaultDir)
+        }
+        nextPath = picked.path
+      }
+      if (nextPath) {
+        vaultDir = setMountedVaultDir(nextPath)
+      }
+      return getFullSnapshot(vaultDir)
+    }
+
+    case 'vault.pickFolder': {
+      return await pickMacPath({
+        mode: payload?.mode === 'file' ? 'file' : 'folder',
+        prompt: payload?.prompt || '选择目录或文件',
+        defaultDir: payload?.defaultDir || vaultDir
+      })
+    }
+
+    case 'node.focus': {
+      return setFocusedNode(
+        vaultDir,
+        payload?.nodeId || '_global',
+        payload?.workspaceId || '',
+        payload?.workDir || ''
+      )
+    }
+
+    case 'node.create': {
+      if (!payload?.title || !String(payload.title).trim()) {
+        throw new Error('请输入节点名称')
+      }
+      return createNode(vaultDir, {
+        parentNodeId: payload.parentNodeId || '',
+        title: String(payload.title),
+        workDir: payload.workDir || ''
+      })
+    }
+
+    case 'node.update': {
+      return updateNodeWorkDir(vaultDir, {
+        nodeId: payload.nodeId,
+        workDir: payload.workDir,
+        title: payload.title
+      })
+    }
+
+    case 'node.delete': {
+      return deleteNode(vaultDir, { nodeId: payload.nodeId })
+    }
+
+    case 'node.selectWithAncestors': {
+      return selectNodeWithAncestors(vaultDir, { nodeId: payload.nodeId })
+    }
+
+    case 'context.upsertMd': {
+      if (!payload?.title || !String(payload.title).trim()) {
+        throw new Error('请输入上下文标题')
+      }
+      return upsertMarkdownContext(vaultDir, {
+        nodeId: payload.nodeId || '_global',
+        title: String(payload.title),
+        oldFileName: payload.oldFileName || '',
+        content: String(payload.content || ''),
+        autoPin: payload.autoPin,
+        checked: payload.checked !== false
+      })
+    }
+
+    case 'context.addFile': {
+      let targetPath = payload?.filePath || ''
+      if (!targetPath && payload?.pickNative) {
+        const snap = getFullSnapshot(vaultDir)
+        const node = snap.nodes.find((n) => n.id === payload.nodeId)
+        const picked = await pickMacPath({
+          mode: payload.pickMode === 'folder' ? 'folder' : 'file',
+          prompt: `为「${node?.title || '当前节点'}」选择上下文文件`,
+          defaultDir: node?.workDir || vaultDir
+        })
+        if (picked.cancelled || !picked.path) {
+          return snap
+        }
+        targetPath = picked.path
+      }
+      if (!targetPath) {
+        throw new Error('请选择或输入有效的文件路径')
+      }
+      return addFileContext(vaultDir, {
+        nodeId: payload.nodeId || '_global',
+        filePath: targetPath,
+        label: payload.label || '',
+        note: payload.note || '',
+        copyToVault: Boolean(payload.copyToVault),
+        checked: payload.checked !== false
+      })
+    }
+
+    case 'context.browseWorkDir': {
+      const snap = getFullSnapshot(vaultDir)
+      const node = snap.nodes.find((n) => n.id === payload?.nodeId)
+      const baseDir = payload?.baseDir || node?.workDir || vaultDir
+      return listDirectoryEntries(baseDir, payload?.subRel || '')
+    }
+
+    case 'context.toggle': {
+      return toggleContextKey(vaultDir, {
+        key: payload.key,
+        checked: payload.checked
+      })
+    }
+
+    case 'context.togglePin': {
+      return toggleGlobalPin(vaultDir, { key: payload.key })
+    }
+
+    case 'context.delete': {
+      return deleteContextItem(vaultDir, { key: payload.key })
+    }
+
+    case 'context.clear': {
+      return clearSelections(vaultDir, {
+        keepGlobalPins: payload?.keepGlobalPins !== false
+      })
+    }
+
+    case 'context.previewCompiled': {
+      return compileActiveContext(vaultDir, {
+        nodeId: payload?.nodeId || '',
+        includeInlineTextFiles: false
+      })
+    }
+
+    case 'file.open': {
+      return await openPathTarget({
+        filePath: payload.filePath,
+        mode: payload.mode || 'orca',
+        workDir: payload.workDir || ''
+      })
+    }
+
+    case 'file.readText': {
+      const abs = path.resolve(expandHome(payload?.filePath || ''))
+      if (!fs.existsSync(abs)) {
+        throw new Error(`文件不存在: ${abs}`)
+      }
+      const st = fs.statSync(abs)
+      if (!st.isFile()) {
+        throw new Error('目标是文件夹，无法按文本预览')
+      }
+      const maxBytes = 64 * 1024
+      const buf = Buffer.alloc(Math.min(st.size, maxBytes))
+      const fd = fs.openSync(abs, 'r')
+      fs.readSync(fd, buf, 0, buf.length, 0)
+      fs.closeSync(fd)
+      return {
+        filePath: abs,
+        truncated: st.size > maxBytes,
+        text: buf.toString('utf8')
+      }
+    }
+
+    case 'output.record': {
+      const res = recordTaskOutput(vaultDir, payload)
+      return res.snapshot
+    }
+
+    case 'agent.launch': {
+      return await launchWithContext({
+        vaultDir,
+        nodeId: payload?.nodeId || '',
+        target: payload?.target || 'orca-antigravity',
+        prompt: payload?.prompt || '',
+        focus: payload?.focus !== false
+      })
+    }
+
+    default:
+      throw new Error(`Unsupported ContextDock action: ${action}`)
+  }
+}

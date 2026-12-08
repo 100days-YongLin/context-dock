@@ -1,0 +1,186 @@
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { dispatchHubAction } from './action-router.mjs'
+import { getFullSnapshot, getMountedVaultDir, saveVaultState } from './vault-core.mjs'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const EDITOR_HTML_PATH = path.join(__dirname, 'editor.html')
+
+let activeServer = null
+let activePort = null
+const sseClients = new Set()
+let vaultWatcher = null
+
+export function broadcastVaultSnapshot() {
+  if (sseClients.size === 0) return
+  try {
+    const snap = getFullSnapshot(getMountedVaultDir())
+    const frame = `event: vault.changed\ndata: ${JSON.stringify(snap)}\n\n`
+    for (const res of sseClients) {
+      try {
+        res.write(frame)
+      } catch {
+        sseClients.delete(res)
+      }
+    }
+  } catch {
+    // ignore transient read race
+  }
+}
+
+function attachVaultWatch(onChanged) {
+  if (vaultWatcher) {
+    try {
+      vaultWatcher.close()
+    } catch {}
+    vaultWatcher = null
+  }
+  const vaultDir = getMountedVaultDir()
+  try {
+    vaultWatcher = fs.watch(vaultDir, { recursive: true }, (_evt, filename) => {
+      if (filename && String(filename).includes('.tmp-')) return
+      broadcastVaultSnapshot()
+      if (onChanged) onChanged()
+    })
+  } catch {
+    // fallback non-recursive watch on vault.json
+    try {
+      vaultWatcher = fs.watch(path.join(vaultDir, 'vault.json'), () => {
+        broadcastVaultSnapshot()
+        if (onChanged) onChanged()
+      })
+    } catch {}
+  }
+}
+
+export async function ensureDashboardServer({ preferredPort = 18960, onVaultChange } = {}) {
+  if (activeServer && activePort) {
+    return { port: activePort, url: `http://127.0.0.1:${activePort}` }
+  }
+
+  attachVaultWatch(onVaultChange)
+
+  const server = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
+
+    if (req.method === 'GET' && (urlObj.pathname === '/' || urlObj.pathname === '/index.html')) {
+      try {
+        const html = fs.readFileSync(EDITOR_HTML_PATH, 'utf8')
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store'
+        })
+        res.end(html)
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+        res.end(`Failed to load editor.html: ${err}`)
+      }
+      return
+    }
+
+    if (req.method === 'GET' && urlObj.pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive'
+      })
+      res.write(': connected\n\n')
+      sseClients.add(res)
+      req.on('close', () => sseClients.delete(res))
+      return
+    }
+
+    if (req.method === 'POST' && urlObj.pathname === '/api/request') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+        const output = await dispatchHubAction(body.name, body.input || {})
+        if (body.name === 'vault.switchMount') {
+          attachVaultWatch(onVaultChange)
+        }
+        broadcastVaultSnapshot()
+        if (onVaultChange) onVaultChange()
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: true, output }))
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        )
+      }
+      return
+    }
+
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end('Not found')
+  })
+
+  const port = await listenWithFallback(server, preferredPort)
+  activeServer = server
+  activePort = port
+  try {
+    saveVaultState(getMountedVaultDir(), { dashboardPort: port })
+  } catch {}
+  return { port, url: `http://127.0.0.1:${port}` }
+}
+
+export function stopDashboardServer() {
+  if (vaultWatcher) {
+    try {
+      vaultWatcher.close()
+    } catch {}
+    vaultWatcher = null
+  }
+  for (const c of sseClients) {
+    try {
+      c.end()
+    } catch {}
+  }
+  sseClients.clear()
+  if (activeServer) {
+    try {
+      activeServer.close()
+    } catch {}
+    activeServer = null
+    activePort = null
+  }
+}
+
+function listenWithFallback(server, startPort) {
+  return new Promise((resolve, reject) => {
+    const tryPort = (p) => {
+      const onError = (err) => {
+        server.removeListener('listening', onListening)
+        if (err && err.code === 'EADDRINUSE' && p < startPort + 20) {
+          tryPort(p + 1)
+        } else if (err && err.code === 'EADDRINUSE') {
+          tryPort(0)
+        } else {
+          reject(err)
+        }
+      }
+      const onListening = () => {
+        server.removeListener('error', onError)
+        const addr = server.address()
+        resolve(typeof addr === 'object' && addr ? addr.port : p)
+      }
+      server.once('error', onError)
+      server.once('listening', onListening)
+      server.listen(p, '127.0.0.1')
+    }
+    tryPort(startPort)
+  })
+}
+
+// Allow standalone CLI execution: `node src/dashboard-server.mjs`
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  ensureDashboardServer({ preferredPort: Number(process.env.PORT) || 18960 }).then(({ url }) => {
+    console.log(`ContextDock Full-Width Dashboard running at ${url}`)
+  })
+}

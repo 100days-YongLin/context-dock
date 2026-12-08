@@ -1,0 +1,1307 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, '..', '..')
+
+export const DEFAULT_VAULT_DIR =
+  process.env.CONTEXT_DOCK_VAULT || path.join(REPO_ROOT, 'ContextVault')
+
+const MOUNT_CONFIG_FILE = path.join(REPO_ROOT, '.contextdock-mount.json')
+
+export function expandHome(p) {
+  if (!p || typeof p !== 'string') return ''
+  if (p === '~') return os.homedir()
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2))
+  return p
+}
+
+export function compactHome(p) {
+  if (!p || typeof p !== 'string') return ''
+  const home = os.homedir()
+  return p.startsWith(home) ? '~' + p.slice(home.length) : p
+}
+
+export function getMountedVaultDir() {
+  if (process.env.CONTEXT_DOCK_VAULT) {
+    return path.resolve(expandHome(process.env.CONTEXT_DOCK_VAULT))
+  }
+  try {
+    if (fs.existsSync(MOUNT_CONFIG_FILE)) {
+      const cfg = JSON.parse(fs.readFileSync(MOUNT_CONFIG_FILE, 'utf8'))
+      if (cfg && typeof cfg.vaultDir === 'string' && cfg.vaultDir.trim()) {
+        return path.resolve(expandHome(cfg.vaultDir.trim()))
+      }
+    }
+  } catch {
+    // Fallback to default
+  }
+  return path.resolve(DEFAULT_VAULT_DIR)
+}
+
+export function setMountedVaultDir(nextVaultDir) {
+  const resolved = path.resolve(expandHome(nextVaultDir))
+  ensureVault(resolved)
+  writeJsonAtomic(MOUNT_CONFIG_FILE, {
+    vaultDir: resolved,
+    updatedAt: Date.now()
+  })
+  return resolved
+}
+
+export function sanitizeSegment(name) {
+  const normalized = String(name || '')
+    .normalize('NFC')
+    .trim()
+    .replace(/[\\/:*?"<>|\x00-\x1F]/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/^\.+/, '')
+  return normalized || '未命名节点'
+}
+
+function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
+  fs.renameSync(tmp, filePath)
+}
+
+function readJsonSafe(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+  } catch {
+    return fallback
+  }
+}
+
+export function ensureVault(vaultDir = getMountedVaultDir()) {
+  const root = path.resolve(expandHome(vaultDir))
+  const globalDir = path.join(root, '_global')
+  const projectsDir = path.join(root, 'projects')
+
+  fs.mkdirSync(path.join(globalDir, 'context'), { recursive: true })
+  fs.mkdirSync(path.join(globalDir, 'files'), { recursive: true })
+  fs.mkdirSync(projectsDir, { recursive: true })
+
+  const globalMetaFile = path.join(globalDir, 'node.json')
+  if (!fs.existsSync(globalMetaFile)) {
+    writeJsonAtomic(globalMetaFile, {
+      id: '_global',
+      title: '全局上下文',
+      kind: 'global',
+      autoPins: ['01-中文精炼沟通偏好.md'],
+      fileRefs: [],
+      updatedAt: Date.now()
+    })
+
+    // Seed starter global contexts only on initial creation
+    fs.writeFileSync(
+      path.join(globalDir, 'context', '01-中文精炼沟通偏好.md'),
+      [
+        '# 中文精炼沟通偏好',
+        '',
+        '- 始终使用简体中文沟通，表达直接、克制、结构清晰。',
+        '- 先给出核心结论或执行结果，再按需补充关键依据，避免客套铺垫。',
+        '- 涉及文件产出或修改时，在结尾通过 ContextDock 记录清晰的结果摘要与产出文件路径。'
+      ].join('\n') + '\n',
+      'utf8'
+    )
+    fs.writeFileSync(
+      path.join(globalDir, 'context', '02-工程与文档通用严谨规范.md'),
+      [
+        '# 工程与文档通用严谨规范',
+        '',
+        '- 修改代码或文档前先读取上下文挂载的关联文件，保持既有目录整洁，不随意散落临时文件。',
+        '- 图表、公式符号、接口字段命名保持前后一致；存在不确定假设时明确列出待确认项。'
+      ].join('\n') + '\n',
+      'utf8'
+    )
+  }
+
+  const vaultFile = path.join(root, 'vault.json')
+  if (!fs.existsSync(vaultFile)) {
+    writeJsonAtomic(vaultFile, {
+      version: 1,
+      focusedNodeId: '_global',
+      selectedKeys: ['md::_global::01-中文精炼沟通偏好.md'],
+      unpinnedGlobals: [],
+      workspaceNodeMap: {},
+      dashboardPort: null,
+      updatedAt: Date.now()
+    })
+  }
+
+  const entryFile = path.join(root, 'ContextDock.contextdock')
+  if (!fs.existsSync(entryFile)) {
+    writeJsonAtomic(entryFile, {
+      app: 'ContextDock',
+      version: '1.0.0',
+      description: '在 Orca 中双击此文件即可在主编辑区打开全宽三栏 ContextDock 总控台。',
+      vaultDir: root
+    })
+  }
+
+  return root
+}
+
+export function nodeIdToAbsDir(vaultDir, nodeId) {
+  const root = path.resolve(expandHome(vaultDir))
+  if (!nodeId || nodeId === '_global') {
+    return path.join(root, '_global')
+  }
+  const cleanRel = String(nodeId)
+    .normalize('NFC')
+    .split('/')
+    .map((seg) => sanitizeSegment(seg))
+    .filter(Boolean)
+    .join(path.sep)
+  const target = path.resolve(root, 'projects', cleanRel)
+  const projectsRoot = path.resolve(root, 'projects')
+  if (!target.startsWith(projectsRoot + path.sep) && target !== projectsRoot) {
+    throw new Error(`Invalid nodeId: ${nodeId}`)
+  }
+  return target
+}
+
+export function readVaultState(vaultDir = getMountedVaultDir()) {
+  const root = ensureVault(vaultDir)
+  const state = readJsonSafe(path.join(root, 'vault.json'), {})
+  return {
+    version: 1,
+    focusedNodeId: state.focusedNodeId || '_global',
+    selectedKeys: Array.isArray(state.selectedKeys) ? state.selectedKeys : [],
+    unpinnedGlobals: Array.isArray(state.unpinnedGlobals) ? state.unpinnedGlobals : [],
+    workspaceNodeMap:
+      state.workspaceNodeMap && typeof state.workspaceNodeMap === 'object'
+        ? state.workspaceNodeMap
+        : {},
+    dashboardPort: typeof state.dashboardPort === 'number' ? state.dashboardPort : null,
+    updatedAt: state.updatedAt || Date.now()
+  }
+}
+
+export function saveVaultState(vaultDir, patch) {
+  const root = ensureVault(vaultDir)
+  const cur = readVaultState(root)
+  const next = {
+    ...cur,
+    ...patch,
+    updatedAt: Date.now()
+  }
+  writeJsonAtomic(path.join(root, 'vault.json'), next)
+  return next
+}
+
+function readNodeMeta(nodeDir, fallbackId, fallbackTitle) {
+  const meta = readJsonSafe(path.join(nodeDir, 'node.json'), {})
+  return {
+    id: fallbackId,
+    title: meta.title || fallbackTitle,
+    kind: fallbackId === '_global' ? 'global' : meta.kind || 'project',
+    workDir: meta.workDir || '',
+    orcaProjectId: meta.orcaProjectId || '',
+    orcaWorkspaceId: meta.orcaWorkspaceId || '',
+    defaultTarget: meta.defaultTarget || 'orca-antigravity',
+    autoPins: Array.isArray(meta.autoPins) ? meta.autoPins : [],
+    fileRefs: Array.isArray(meta.fileRefs) ? meta.fileRefs : [],
+    updatedAt: meta.updatedAt || 0
+  }
+}
+
+function writeNodeMeta(nodeDir, meta) {
+  writeJsonAtomic(path.join(nodeDir, 'node.json'), {
+    ...meta,
+    updatedAt: Date.now()
+  })
+}
+
+export function makeMdKey(nodeId, fileName) {
+  return `md::${nodeId}::${fileName}`
+}
+
+export function makeVaultFileKey(nodeId, fileName) {
+  return `vfile::${nodeId}::${fileName}`
+}
+
+export function makeRefFileKey(nodeId, refId) {
+  return `ref::${nodeId}::${refId}`
+}
+
+export function makeOutFileKey(nodeId, runFolder, filePathOrName) {
+  return `out::${nodeId}::${runFolder}::${filePathOrName}`
+}
+
+function readNodeDetails(vaultDir, nodeId, selectedSet) {
+  const nodeDir = nodeIdToAbsDir(vaultDir, nodeId)
+  const segs = nodeId === '_global' ? ['全局上下文'] : nodeId.split('/')
+  const meta = readNodeMeta(nodeDir, nodeId, segs[segs.length - 1])
+
+  const contextDir = path.join(nodeDir, 'context')
+  const filesDir = path.join(nodeDir, 'files')
+  const outputsDir = path.join(nodeDir, 'outputs')
+
+  const items = []
+
+  // 1. Markdown context files in context/*.md
+  if (fs.existsSync(contextDir)) {
+    const mdFiles = fs
+      .readdirSync(contextDir)
+      .filter((f) => f.endsWith('.md') && !f.startsWith('.'))
+      .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    for (const fileName of mdFiles) {
+      const fullPath = path.join(contextDir, fileName)
+      let content = ''
+      let mtimeMs = 0
+      try {
+        content = fs.readFileSync(fullPath, 'utf8')
+        mtimeMs = fs.statSync(fullPath).mtimeMs
+      } catch {
+        content = ''
+      }
+      const key = makeMdKey(nodeId, fileName)
+      const title = fileName.replace(/\.md$/i, '')
+      const preview = content
+        .split('\n')
+        .map((l) => l.replace(/^#+\s*/, '').trim())
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(' · ')
+        .slice(0, 110)
+      const autoPin = nodeId === '_global' && meta.autoPins.includes(fileName)
+      items.push({
+        key,
+        nodeId,
+        nodeTitle: meta.title,
+        kind: 'md',
+        title,
+        fileName,
+        filePath: fullPath,
+        displayPath: compactHome(fullPath),
+        preview: preview || '（空 Markdown 上下文）',
+        content,
+        autoPin,
+        checked: selectedSet.has(key),
+        updatedAt: mtimeMs
+      })
+    }
+  }
+
+  // 2. Archived files stored directly inside files/*
+  if (fs.existsSync(filesDir)) {
+    const vFiles = fs
+      .readdirSync(filesDir)
+      .filter((f) => !f.startsWith('.'))
+      .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    for (const fileName of vFiles) {
+      const fullPath = path.join(filesDir, fileName)
+      let stat = null
+      try {
+        stat = fs.statSync(fullPath)
+      } catch {
+        continue
+      }
+      if (!stat.isFile()) continue
+      const key = makeVaultFileKey(nodeId, fileName)
+      const autoPin = nodeId === '_global' && meta.autoPins.includes(`vfile:${fileName}`)
+      items.push({
+        key,
+        nodeId,
+        nodeTitle: meta.title,
+        kind: 'file',
+        source: 'vault',
+        title: fileName,
+        fileName,
+        filePath: fullPath,
+        displayPath: compactHome(fullPath),
+        preview: `归档附件 · ${formatBytes(stat.size)}`,
+        exists: true,
+        autoPin,
+        checked: selectedSet.has(key),
+        updatedAt: stat.mtimeMs
+      })
+    }
+  }
+
+  // 3. External referenced files/folders in node.json -> fileRefs
+  for (const ref of meta.fileRefs) {
+    if (!ref || !ref.id || !ref.path) continue
+    const absPath = path.resolve(expandHome(ref.path))
+    const exists = fs.existsSync(absPath)
+    let sizeInfo = exists ? '已就绪' : '路径不存在'
+    let isDir = false
+    try {
+      if (exists) {
+        const st = fs.statSync(absPath)
+        isDir = st.isDirectory()
+        sizeInfo = isDir ? '目录引用' : formatBytes(st.size)
+      }
+    } catch {
+      // ignore
+    }
+    const key = makeRefFileKey(nodeId, ref.id)
+    const autoPin = nodeId === '_global' && meta.autoPins.includes(`ref:${ref.id}`)
+    items.push({
+      key,
+      nodeId,
+      nodeTitle: meta.title,
+      kind: isDir ? 'folder' : 'file',
+      source: 'external',
+      refId: ref.id,
+      title: ref.label || path.basename(absPath),
+      fileName: path.basename(absPath),
+      filePath: absPath,
+      displayPath: compactHome(absPath),
+      preview: ref.note ? `${ref.note} (${sizeInfo})` : `${compactHome(absPath)} (${sizeInfo})`,
+      note: ref.note || '',
+      exists,
+      autoPin,
+      checked: selectedSet.has(key),
+      updatedAt: ref.addedAt || 0
+    })
+  }
+
+  // 4. Outputs & Run Results in outputs/*
+  const outputs = []
+  if (nodeId !== '_global' && fs.existsSync(outputsDir)) {
+    const entries = fs
+      .readdirSync(outputsDir)
+      .filter((f) => !f.startsWith('.'))
+      .sort((a, b) => b.localeCompare(a, 'zh-CN'))
+
+    for (const entry of entries) {
+      const fullEntry = path.join(outputsDir, entry)
+      let st = null
+      try {
+        st = fs.statSync(fullEntry)
+      } catch {
+        continue
+      }
+
+      if (st.isDirectory()) {
+        const runMeta = readJsonSafe(path.join(fullEntry, 'run.json'), null)
+        const resultMdPath = path.join(fullEntry, 'result.md')
+        const briefMdPath = path.join(fullEntry, 'brief.md')
+        let summaryText = runMeta?.summary || ''
+        if (!summaryText && fs.existsSync(resultMdPath)) {
+          summaryText = fs
+            .readFileSync(resultMdPath, 'utf8')
+            .split('\n')
+            .filter((l) => l.trim() && !l.startsWith('#'))
+            .slice(0, 2)
+            .join(' ')
+            .slice(0, 160)
+        }
+
+        const rawFiles = Array.isArray(runMeta?.files) ? runMeta.files : []
+        const seenPaths = new Set()
+        const fileChips = []
+
+        for (const f of rawFiles) {
+          const p = typeof f === 'string' ? f : f?.path
+          if (!p) continue
+          const resolved = path.isAbsolute(expandHome(p))
+            ? path.resolve(expandHome(p))
+            : meta.workDir
+              ? path.resolve(expandHome(meta.workDir), p)
+              : path.resolve(fullEntry, p)
+          if (seenPaths.has(resolved)) continue
+          seenPaths.add(resolved)
+          const label = (typeof f === 'object' && f?.label) || path.basename(resolved)
+          const key = makeOutFileKey(nodeId, entry, resolved)
+          fileChips.push({
+            key,
+            name: label,
+            filePath: resolved,
+            displayPath: compactHome(resolved),
+            exists: fs.existsSync(resolved),
+            checked: selectedSet.has(key)
+          })
+        }
+
+        // Also include any deliverable files placed directly inside this run folder (plus result.md)
+        const localDeliverables = fs
+          .readdirSync(fullEntry)
+          .filter((fn) => !fn.startsWith('.') && fn !== 'run.json' && fn !== 'brief.md')
+          .sort()
+        for (const fn of localDeliverables) {
+          const resolved = path.join(fullEntry, fn)
+          if (seenPaths.has(resolved)) continue
+          seenPaths.add(resolved)
+          const key = makeOutFileKey(nodeId, entry, resolved)
+          fileChips.push({
+            key,
+            name: fn,
+            filePath: resolved,
+            displayPath: compactHome(resolved),
+            exists: true,
+            checked: selectedSet.has(key)
+          })
+        }
+
+        outputs.push({
+          id: entry,
+          nodeId,
+          title: runMeta?.title || entry,
+          agent: runMeta?.agent || 'Agent',
+          status: runMeta?.status || 'completed',
+          summary: summaryText || '已归档任务结果',
+          createdAt: runMeta?.createdAt || st.mtimeMs,
+          runDir: fullEntry,
+          resultMdPath: fs.existsSync(resultMdPath) ? resultMdPath : null,
+          briefMdPath: fs.existsSync(briefMdPath) ? briefMdPath : null,
+          files: fileChips
+        })
+      } else if (st.isFile()) {
+        // Loose output file dropped directly in outputs/
+        const key = makeOutFileKey(nodeId, '_loose', fullEntry)
+        outputs.push({
+          id: `loose-${entry}`,
+          nodeId,
+          title: entry,
+          agent: '本地产出文件',
+          status: 'completed',
+          summary: `直接归档于 outputs/ · ${formatBytes(st.size)}`,
+          createdAt: st.mtimeMs,
+          runDir: outputsDir,
+          resultMdPath: fullEntry.endsWith('.md') ? fullEntry : null,
+          briefMdPath: null,
+          files: [
+            {
+              key,
+              name: entry,
+              filePath: fullEntry,
+              displayPath: compactHome(fullEntry),
+              exists: true,
+              checked: selectedSet.has(key)
+            }
+          ]
+        })
+      }
+    }
+  }
+
+  const checkedCount =
+    items.filter((i) => i.checked).length +
+    outputs.reduce((acc, o) => acc + o.files.filter((f) => f.checked).length, 0)
+
+  return {
+    ...meta,
+    nodeDir,
+    displayWorkDir: meta.workDir ? compactHome(meta.workDir) : '',
+    depth: nodeId === '_global' ? 0 : nodeId.split('/').length,
+    parentId:
+      nodeId === '_global' || !nodeId.includes('/')
+        ? null
+        : nodeId.split('/').slice(0, -1).join('/'),
+    items,
+    outputs,
+    checkedCount
+  }
+}
+
+function scanProjectNodeIds(projectsRoot, relPrefix = '') {
+  const result = []
+  const dir = relPrefix ? path.join(projectsRoot, relPrefix) : projectsRoot
+  if (!fs.existsSync(dir)) return result
+
+  const reserved = new Set(['context', 'files', 'outputs'])
+  const entries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !reserved.has(d.name))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+
+  for (const entry of entries) {
+    const nodeId = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
+    result.push(nodeId)
+    result.push(...scanProjectNodeIds(projectsRoot, nodeId))
+  }
+  return result
+}
+
+export function getEffectiveSelectedSet(vaultDir, rawState) {
+  const globalDir = nodeIdToAbsDir(vaultDir, '_global')
+  const globalMeta = readNodeMeta(globalDir, '_global', '全局上下文')
+  const unpinned = new Set(rawState.unpinnedGlobals || [])
+  const set = new Set(rawState.selectedKeys || [])
+
+  for (const pin of globalMeta.autoPins) {
+    let key = ''
+    if (pin.startsWith('ref:')) key = makeRefFileKey('_global', pin.slice(4))
+    else if (pin.startsWith('vfile:')) key = makeVaultFileKey('_global', pin.slice(6))
+    else key = makeMdKey('_global', pin)
+    if (!unpinned.has(key)) {
+      set.add(key)
+    }
+  }
+  return set
+}
+
+export function getFullSnapshot(vaultDir = getMountedVaultDir()) {
+  const root = ensureVault(vaultDir)
+  const state = readVaultState(root)
+  const selectedSet = getEffectiveSelectedSet(root, state)
+
+  const nodeIds = ['_global', ...scanProjectNodeIds(path.join(root, 'projects'))]
+  const nodes = nodeIds.map((id) => readNodeDetails(root, id, selectedSet))
+
+  // Build selected basket summary in clean hierarchy order
+  const selectedItems = []
+  for (const node of nodes) {
+    for (const item of node.items) {
+      if (item.checked) {
+        selectedItems.push({
+          key: item.key,
+          nodeId: node.id,
+          nodeTitle: node.title,
+          kind: item.kind,
+          title: item.title,
+          filePath: item.filePath,
+          displayPath: item.displayPath,
+          autoPin: Boolean(item.autoPin)
+        })
+      }
+    }
+    for (const out of node.outputs) {
+      for (const f of out.files) {
+        if (f.checked) {
+          selectedItems.push({
+            key: f.key,
+            nodeId: node.id,
+            nodeTitle: node.title,
+            kind: 'output-file',
+            title: f.name,
+            filePath: f.filePath,
+            displayPath: f.displayPath,
+            autoPin: false
+          })
+        }
+      }
+    }
+  }
+
+  const focusedExists = nodes.some((n) => n.id === state.focusedNodeId)
+  const focusedNodeId = focusedExists ? state.focusedNodeId : '_global'
+
+  return {
+    vaultDir: root,
+    displayVaultDir: compactHome(root),
+    entryFilePath: path.join(root, 'ContextDock.contextdock'),
+    focusedNodeId,
+    dashboardPort: state.dashboardPort,
+    workspaceNodeMap: state.workspaceNodeMap,
+    nodes,
+    selectedItems
+  }
+}
+
+export function syncOrcaProjects(vaultDir, orcaProjects = [], orcaWorkspaces = []) {
+  const root = ensureVault(vaultDir)
+  const existingIds = new Set(scanProjectNodeIds(path.join(root, 'projects')))
+
+  // Build map of existing orcaProjectId -> nodeId so renamed folders don't duplicate
+  const projIdMap = new Map()
+  for (const id of existingIds) {
+    if (id.includes('/')) continue
+    const meta = readNodeMeta(nodeIdToAbsDir(root, id), id, id)
+    if (meta.orcaProjectId) projIdMap.set(meta.orcaProjectId, id)
+  }
+
+  for (const proj of orcaProjects) {
+    if (!proj || proj.hidden) continue
+    if (proj.hostId && proj.hostId !== 'local') continue
+    const rawName = proj.name || proj.displayName || path.basename(proj.path || '')
+    if (!rawName || rawName.includes('Home (~)')) continue
+
+    const nodeId = projIdMap.get(proj.id) || sanitizeSegment(rawName)
+    const nodeDir = nodeIdToAbsDir(root, nodeId)
+    fs.mkdirSync(path.join(nodeDir, 'context'), { recursive: true })
+    fs.mkdirSync(path.join(nodeDir, 'files'), { recursive: true })
+    fs.mkdirSync(path.join(nodeDir, 'outputs'), { recursive: true })
+
+    const curMeta = readNodeMeta(nodeDir, nodeId, rawName)
+    writeNodeMeta(nodeDir, {
+      ...curMeta,
+      title: curMeta.title || rawName,
+      kind: proj.kind || 'project',
+      workDir: proj.path || curMeta.workDir || '',
+      orcaProjectId: proj.id || curMeta.orcaProjectId
+    })
+    projIdMap.set(proj.id, nodeId)
+
+    // Sync distinct named child workspaces under this project as 2nd-level nodes
+    const childWorkspaces = orcaWorkspaces.filter(
+      (ws) =>
+        ws &&
+        (!ws.hostId || ws.hostId === 'local') &&
+        ws.projectId === proj.id &&
+        ws.name &&
+        ws.name !== 'main' &&
+        ws.name !== 'master' &&
+        sanitizeSegment(ws.name) !== nodeId
+    )
+
+    if (childWorkspaces.length >= 2) {
+      for (const ws of childWorkspaces) {
+        const subSeg = sanitizeSegment(ws.name)
+        const subId = `${nodeId}/${subSeg}`
+        const subDir = nodeIdToAbsDir(root, subId)
+        fs.mkdirSync(path.join(subDir, 'context'), { recursive: true })
+        fs.mkdirSync(path.join(subDir, 'files'), { recursive: true })
+        fs.mkdirSync(path.join(subDir, 'outputs'), { recursive: true })
+        const subMeta = readNodeMeta(subDir, subId, ws.name)
+        writeNodeMeta(subDir, {
+          ...subMeta,
+          title: subMeta.title || ws.name,
+          kind: 'subnode',
+          workDir: ws.path || proj.path || subMeta.workDir,
+          orcaProjectId: proj.id,
+          orcaWorkspaceId: ws.id
+        })
+      }
+    }
+  }
+
+  return getFullSnapshot(root)
+}
+
+export function resolveNodeForWorkspace(vaultDir, { workspaceId, workspaceName, cwd } = {}) {
+  const snap = getFullSnapshot(vaultDir)
+  if (workspaceId && snap.workspaceNodeMap[workspaceId]) {
+    const mapped = snap.workspaceNodeMap[workspaceId]
+    if (snap.nodes.some((n) => n.id === mapped)) return mapped
+  }
+
+  if (workspaceId) {
+    const exactWs = snap.nodes.find((n) => n.orcaWorkspaceId === workspaceId)
+    if (exactWs) return exactWs.id
+  }
+
+  const cleanCwd = cwd ? path.resolve(expandHome(cwd)) : ''
+  if (cleanCwd) {
+    if (snap.workspaceNodeMap[`path:${cleanCwd}`]) {
+      const mapped = snap.workspaceNodeMap[`path:${cleanCwd}`]
+      if (snap.nodes.some((n) => n.id === mapped)) return mapped
+    }
+    // Deepest matching node workDir
+    const candidates = snap.nodes
+      .filter((n) => n.id !== '_global' && n.workDir)
+      .filter((n) => {
+        const wd = path.resolve(expandHome(n.workDir))
+        return cleanCwd === wd || cleanCwd.startsWith(wd + path.sep)
+      })
+      .sort((a, b) => b.depth - a.depth || b.workDir.length - a.workDir.length)
+
+    if (candidates.length > 0) {
+      if (workspaceName) {
+        const byName = candidates.find(
+          (c) =>
+            c.title === workspaceName ||
+            c.id.endsWith('/' + sanitizeSegment(workspaceName))
+        )
+        if (byName) return byName.id
+      }
+      // Prefer currently focused node if it belongs to the same project tree
+      const rootProj = candidates[0].id.split('/')[0]
+      if (snap.focusedNodeId === rootProj || snap.focusedNodeId.startsWith(rootProj + '/')) {
+        return snap.focusedNodeId
+      }
+      return candidates[0].id
+    }
+  }
+
+  if (workspaceName) {
+    const seg = sanitizeSegment(workspaceName)
+    const found = snap.nodes.find((n) => n.id === seg || n.id.endsWith('/' + seg))
+    if (found) return found.id
+  }
+
+  return snap.focusedNodeId
+}
+
+export function setFocusedNode(vaultDir, nodeId, workspaceId = '', workDir = '') {
+  const root = ensureVault(vaultDir)
+  const state = readVaultState(root)
+  const nextMap = { ...state.workspaceNodeMap }
+  if (nodeId && nodeId !== '_global') {
+    if (workspaceId) nextMap[workspaceId] = nodeId
+    if (workDir) nextMap[`path:${path.resolve(expandHome(workDir))}`] = nodeId
+  }
+  saveVaultState(root, {
+    focusedNodeId: nodeId || '_global',
+    workspaceNodeMap: nextMap
+  })
+  return getFullSnapshot(root)
+}
+
+export function createNode(vaultDir, { parentNodeId = '', title, workDir = '' }) {
+  const root = ensureVault(vaultDir)
+  const seg = sanitizeSegment(title)
+  const nodeId =
+    parentNodeId && parentNodeId !== '_global' ? `${parentNodeId}/${seg}` : seg
+  const nodeDir = nodeIdToAbsDir(root, nodeId)
+
+  fs.mkdirSync(path.join(nodeDir, 'context'), { recursive: true })
+  fs.mkdirSync(path.join(nodeDir, 'files'), { recursive: true })
+  fs.mkdirSync(path.join(nodeDir, 'outputs'), { recursive: true })
+
+  let inheritedWorkDir = workDir ? expandHome(workDir) : ''
+  if (!inheritedWorkDir && parentNodeId && parentNodeId !== '_global') {
+    const parentMeta = readNodeMeta(
+      nodeIdToAbsDir(root, parentNodeId),
+      parentNodeId,
+      parentNodeId
+    )
+    inheritedWorkDir = parentMeta.workDir || ''
+  }
+
+  const cur = readNodeMeta(nodeDir, nodeId, title.trim() || seg)
+  writeNodeMeta(nodeDir, {
+    ...cur,
+    title: title.trim() || seg,
+    kind: parentNodeId && parentNodeId !== '_global' ? 'subnode' : 'project',
+    workDir: inheritedWorkDir || cur.workDir
+  })
+
+  saveVaultState(root, { focusedNodeId: nodeId })
+  return getFullSnapshot(root)
+}
+
+export function updateNodeWorkDir(vaultDir, { nodeId, workDir, title }) {
+  const root = ensureVault(vaultDir)
+  const nodeDir = nodeIdToAbsDir(root, nodeId)
+  const cur = readNodeMeta(nodeDir, nodeId, nodeId.split('/').pop())
+  writeNodeMeta(nodeDir, {
+    ...cur,
+    title: title ? title.trim() : cur.title,
+    workDir: typeof workDir === 'string' ? expandHome(workDir.trim()) : cur.workDir
+  })
+  return getFullSnapshot(root)
+}
+
+export function deleteNode(vaultDir, { nodeId }) {
+  if (!nodeId || nodeId === '_global') {
+    throw new Error('全局上下文节点不可删除')
+  }
+  const root = ensureVault(vaultDir)
+  const nodeDir = nodeIdToAbsDir(root, nodeId)
+  if (fs.existsSync(nodeDir)) {
+    fs.rmSync(nodeDir, { recursive: true, force: true })
+  }
+  const state = readVaultState(root)
+  const nextSelected = state.selectedKeys.filter((k) => !k.includes(`::${nodeId}::`) && !k.includes(`::${nodeId}/`))
+  saveVaultState(root, {
+    focusedNodeId: state.focusedNodeId.startsWith(nodeId) ? '_global' : state.focusedNodeId,
+    selectedKeys: nextSelected
+  })
+  return getFullSnapshot(root)
+}
+
+export function upsertMarkdownContext(
+  vaultDir,
+  { nodeId, title, oldFileName = '', content = '', autoPin, checked = true }
+) {
+  const root = ensureVault(vaultDir)
+  const nodeDir = nodeIdToAbsDir(root, nodeId)
+  const contextDir = path.join(nodeDir, 'context')
+  fs.mkdirSync(contextDir, { recursive: true })
+
+  const cleanBase = sanitizeSegment(title.replace(/\.md$/i, ''))
+  const fileName = `${cleanBase}.md`
+  const targetPath = path.join(contextDir, fileName)
+
+  if (oldFileName && oldFileName !== fileName) {
+    const oldPath = path.join(contextDir, oldFileName)
+    if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath)
+  }
+
+  fs.writeFileSync(targetPath, String(content || '').trimEnd() + '\n', 'utf8')
+
+  if (nodeId === '_global' && typeof autoPin === 'boolean') {
+    const meta = readNodeMeta(nodeDir, '_global', '全局上下文')
+    const pins = new Set(meta.autoPins.filter((p) => p !== oldFileName))
+    if (autoPin) pins.add(fileName)
+    else pins.delete(fileName)
+    writeNodeMeta(nodeDir, { ...meta, autoPins: [...pins] })
+  }
+
+  const state = readVaultState(root)
+  const oldKey = oldFileName ? makeMdKey(nodeId, oldFileName) : ''
+  const newKey = makeMdKey(nodeId, fileName)
+  const keys = new Set(state.selectedKeys.filter((k) => k !== oldKey))
+  if (checked) keys.add(newKey)
+  const unpinned = new Set(state.unpinnedGlobals.filter((k) => k !== oldKey))
+  if (checked) unpinned.delete(newKey)
+
+  saveVaultState(root, {
+    selectedKeys: [...keys],
+    unpinnedGlobals: [...unpinned]
+  })
+  return getFullSnapshot(root)
+}
+
+export function addFileContext(
+  vaultDir,
+  { nodeId, filePath, label = '', note = '', copyToVault = false, checked = true }
+) {
+  const root = ensureVault(vaultDir)
+  const nodeDir = nodeIdToAbsDir(root, nodeId)
+  const absSource = path.resolve(expandHome(filePath))
+  if (!fs.existsSync(absSource)) {
+    throw new Error(`文件或目录不存在: ${filePath}`)
+  }
+
+  let newKey = ''
+  if (copyToVault && fs.statSync(absSource).isFile()) {
+    const filesDir = path.join(nodeDir, 'files')
+    fs.mkdirSync(filesDir, { recursive: true })
+    const fileName = sanitizeSegment(label || path.basename(absSource))
+    const dest = path.join(filesDir, fileName)
+    fs.copyFileSync(absSource, dest)
+    newKey = makeVaultFileKey(nodeId, fileName)
+  } else {
+    const meta = readNodeMeta(nodeDir, nodeId, nodeId.split('/').pop())
+    const existing = meta.fileRefs.find(
+      (r) => path.resolve(expandHome(r.path)) === absSource
+    )
+    const refId = existing?.id || `f_${Date.now().toString(36)}`
+    const nextRefs = meta.fileRefs.filter((r) => r.id !== refId)
+    nextRefs.push({
+      id: refId,
+      path: absSource,
+      label: label.trim() || path.basename(absSource),
+      note: note.trim(),
+      addedAt: Date.now()
+    })
+    writeNodeMeta(nodeDir, { ...meta, fileRefs: nextRefs })
+    newKey = makeRefFileKey(nodeId, refId)
+  }
+
+  if (checked && newKey) {
+    const state = readVaultState(root)
+    const keys = new Set(state.selectedKeys)
+    keys.add(newKey)
+    saveVaultState(root, { selectedKeys: [...keys] })
+  }
+  return getFullSnapshot(root)
+}
+
+export function deleteContextItem(vaultDir, { key }) {
+  const root = ensureVault(vaultDir)
+  const parts = String(key || '').split('::')
+  const [kind, nodeId, idOrFile] = parts
+  const nodeDir = nodeIdToAbsDir(root, nodeId)
+
+  if (kind === 'md') {
+    const p = path.join(nodeDir, 'context', idOrFile)
+    if (fs.existsSync(p)) fs.unlinkSync(p)
+    if (nodeId === '_global') {
+      const meta = readNodeMeta(nodeDir, '_global', '全局上下文')
+      writeNodeMeta(nodeDir, {
+        ...meta,
+        autoPins: meta.autoPins.filter((x) => x !== idOrFile)
+      })
+    }
+  } else if (kind === 'vfile') {
+    const p = path.join(nodeDir, 'files', idOrFile)
+    if (fs.existsSync(p)) fs.unlinkSync(p)
+  } else if (kind === 'ref') {
+    const meta = readNodeMeta(nodeDir, nodeId, nodeId.split('/').pop())
+    writeNodeMeta(nodeDir, {
+      ...meta,
+      fileRefs: meta.fileRefs.filter((r) => r.id !== idOrFile)
+    })
+  }
+
+  const state = readVaultState(root)
+  saveVaultState(root, {
+    selectedKeys: state.selectedKeys.filter((k) => k !== key),
+    unpinnedGlobals: state.unpinnedGlobals.filter((k) => k !== key)
+  })
+  return getFullSnapshot(root)
+}
+
+export function toggleContextKey(vaultDir, { key, checked }) {
+  const root = ensureVault(vaultDir)
+  const state = readVaultState(root)
+  const effective = getEffectiveSelectedSet(root, state)
+  const willCheck = typeof checked === 'boolean' ? checked : !effective.has(key)
+
+  const keys = new Set(state.selectedKeys)
+  const unpinned = new Set(state.unpinnedGlobals)
+
+  if (willCheck) {
+    keys.add(key)
+    unpinned.delete(key)
+  } else {
+    keys.delete(key)
+    if (key.includes('::_global::')) {
+      unpinned.add(key)
+    }
+  }
+
+  saveVaultState(root, {
+    selectedKeys: [...keys],
+    unpinnedGlobals: [...unpinned]
+  })
+  return getFullSnapshot(root)
+}
+
+export function toggleGlobalPin(vaultDir, { key }) {
+  const root = ensureVault(vaultDir)
+  const parts = String(key || '').split('::')
+  const [kind, nodeId, idOrFile] = parts
+  if (nodeId !== '_global') return getFullSnapshot(root)
+
+  const pinToken =
+    kind === 'ref' ? `ref:${idOrFile}` : kind === 'vfile' ? `vfile:${idOrFile}` : idOrFile
+  const nodeDir = nodeIdToAbsDir(root, '_global')
+  const meta = readNodeMeta(nodeDir, '_global', '全局上下文')
+  const pins = new Set(meta.autoPins)
+  const turningOn = !pins.has(pinToken)
+  if (turningOn) pins.add(pinToken)
+  else pins.delete(pinToken)
+  writeNodeMeta(nodeDir, { ...meta, autoPins: [...pins] })
+
+  if (turningOn) {
+    const state = readVaultState(root)
+    saveVaultState(root, {
+      unpinnedGlobals: state.unpinnedGlobals.filter((k) => k !== key)
+    })
+  }
+  return getFullSnapshot(root)
+}
+
+export function clearSelections(vaultDir, { keepGlobalPins = true } = {}) {
+  const root = ensureVault(vaultDir)
+  if (keepGlobalPins) {
+    saveVaultState(root, { selectedKeys: [], unpinnedGlobals: [] })
+  } else {
+    const snap = getFullSnapshot(root)
+    const globalKeys = snap.nodes
+      .find((n) => n.id === '_global')
+      ?.items.filter((i) => i.autoPin)
+      .map((i) => i.key) || []
+    saveVaultState(root, { selectedKeys: [], unpinnedGlobals: globalKeys })
+  }
+  return getFullSnapshot(root)
+}
+
+export function selectNodeWithAncestors(vaultDir, { nodeId }) {
+  const root = ensureVault(vaultDir)
+  const snap = getFullSnapshot(root)
+  const keys = new Set()
+
+  // Build ancestor chain: e.g. "A/B" -> ["A", "A/B"]
+  const chain = new Set()
+  if (nodeId && nodeId !== '_global') {
+    const parts = nodeId.split('/')
+    for (let i = 1; i <= parts.length; i++) {
+      chain.add(parts.slice(0, i).join('/'))
+    }
+  }
+
+  for (const node of snap.nodes) {
+    if (chain.has(node.id)) {
+      for (const it of node.items) keys.add(it.key)
+    }
+  }
+
+  saveVaultState(root, {
+    focusedNodeId: nodeId || snap.focusedNodeId,
+    selectedKeys: [...keys],
+    unpinnedGlobals: []
+  })
+  return getFullSnapshot(root)
+}
+
+export function listDirectoryEntries(targetDir, subRel = '') {
+  const base = path.resolve(expandHome(targetDir))
+  const full = subRel ? path.resolve(base, subRel) : base
+  if (!full.startsWith(base) || !fs.existsSync(full)) {
+    return { baseDir: base, currentRel: '', entries: [] }
+  }
+  const ignored = new Set(['.git', 'node_modules', '.DS_Store', '.orca', 'dist', 'build'])
+  const entries = fs
+    .readdirSync(full, { withFileTypes: true })
+    .filter((d) => !ignored.has(d.name) && !d.name.startsWith('.'))
+    .map((d) => {
+      const abs = path.join(full, d.name)
+      const rel = path.relative(base, abs)
+      return {
+        name: d.name,
+        relPath: rel,
+        absPath: abs,
+        displayPath: compactHome(abs),
+        isDir: d.isDirectory()
+      }
+    })
+    .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, 'zh-CN'))
+    .slice(0, 120)
+
+  return {
+    baseDir: base,
+    displayBaseDir: compactHome(base),
+    currentRel: path.relative(base, full),
+    entries
+  }
+}
+
+export function compileActiveContext(
+  vaultDir = getMountedVaultDir(),
+  { nodeId = '', workspaceId = '', cwd = '', includeInlineTextFiles = true } = {}
+) {
+  const root = ensureVault(vaultDir)
+  const snap = getFullSnapshot(root)
+  const targetNodeId =
+    nodeId || resolveNodeForWorkspace(root, { workspaceId, cwd }) || snap.focusedNodeId
+  const targetNode =
+    snap.nodes.find((n) => n.id === targetNodeId) || snap.nodes[0]
+
+  const mdSections = []
+  const fileEntries = []
+
+  for (const node of snap.nodes) {
+    for (const it of node.items) {
+      if (!it.checked) continue
+      if (it.kind === 'md') {
+        mdSections.push({
+          nodeId: node.id,
+          nodeTitle: node.title,
+          title: it.title,
+          filePath: it.filePath,
+          content: it.content
+        })
+      } else {
+        let inlineSnippet = ''
+        if (includeInlineTextFiles && it.exists && it.kind === 'file') {
+          inlineSnippet = readSmallTextPreview(it.filePath)
+        }
+        fileEntries.push({
+          nodeId: node.id,
+          nodeTitle: node.title,
+          kind: it.kind,
+          title: it.title,
+          filePath: it.filePath,
+          note: it.note || '',
+          exists: it.exists,
+          inlineSnippet
+        })
+      }
+    }
+
+    for (const out of node.outputs) {
+      for (const f of out.files) {
+        if (!f.checked) continue
+        let inlineSnippet = ''
+        if (includeInlineTextFiles && f.exists) {
+          inlineSnippet = readSmallTextPreview(f.filePath)
+        }
+        fileEntries.push({
+          nodeId: node.id,
+          nodeTitle: `${node.title} (历史产出复用)`,
+          kind: 'output-file',
+          title: f.name,
+          filePath: f.filePath,
+          note: `来自任务「${out.title}」的产出文件`,
+          exists: f.exists,
+          inlineSnippet
+        })
+      }
+    }
+  }
+
+  const lines = [
+    `# ContextDock 激活上下文简报`,
+    `- 当前焦点项目节点: **${targetNode.id === '_global' ? '全局上下文' : targetNode.id}**`,
+    targetNode.workDir ? `- 关联本地工作目录: \`${targetNode.workDir}\`` : `- 上下文主库目录: \`${root}\``,
+    `- 已激活条目数: **${mdSections.length} 项 Markdown 规范 + ${fileEntries.length} 项文件/产出上下文**`,
+    ''
+  ]
+
+  if (mdSections.length > 0) {
+    lines.push('## 一、 激活的 Markdown 规范与背景上下文', '')
+    for (const sec of mdSections) {
+      const scopeTag = sec.nodeId === '_global' ? '🌐 全局上下文' : `📁 ${sec.nodeId}`
+      lines.push(`### [${scopeTag}] ${sec.title}`, '', sec.content.trim(), '')
+    }
+  }
+
+  if (fileEntries.length > 0) {
+    lines.push('## 二、 挂载的必读参考文件与历史产出文件', '')
+    lines.push(
+      '> 请根据任务需要直接使用你的文件读取工具读取下列绝对路径文件的完整最新内容：',
+      ''
+    )
+    for (const f of fileEntries) {
+      lines.push(
+        `- **[${f.nodeTitle}] ${f.title}** (${f.kind}) — 路径: \`${f.filePath}\`${f.note ? ` | 说明: ${f.note}` : ''}${f.exists ? '' : ' ⚠️ 路径当前不存在'}`
+      )
+      if (f.inlineSnippet) {
+        lines.push('  ```text', ...f.inlineSnippet.split('\n').map((l) => `  ${l}`), '  ```')
+      }
+    }
+    lines.push('')
+  }
+
+  lines.push(
+    '## 三、 产出归档约定',
+    '',
+    `- 完成任务交付物或得出核心结论后，请调用 \`context_dock\` MCP 的 \`record_task_output\` 工具（传入 \`nodeId: "${targetNode.id}"\`、简明 \`title\`、核心结论 \`summary\` 以及新增/修改的 \`files\` 路径数组），以便自动归档至该节点的「产出文件」栏。`
+  )
+
+  return {
+    vaultDir: root,
+    targetNodeId: targetNode.id,
+    targetNodeTitle: targetNode.title,
+    workDir: targetNode.workDir || '',
+    mdCount: mdSections.length,
+    fileCount: fileEntries.length,
+    mdSections,
+    fileEntries,
+    compiledMarkdown: lines.join('\n')
+  }
+}
+
+export function recordTaskOutput(
+  vaultDir = getMountedVaultDir(),
+  {
+    nodeId = '',
+    workspaceId = '',
+    cwd = '',
+    title = '工作任务产出',
+    agent = 'Orca Agent',
+    summary = '',
+    detailsMarkdown = '',
+    files = [],
+    status = 'completed'
+  } = {}
+) {
+  const root = ensureVault(vaultDir)
+  let resolvedNodeId =
+    nodeId || resolveNodeForWorkspace(root, { workspaceId, cwd })
+
+  const snap = getFullSnapshot(root)
+  if (!resolvedNodeId || resolvedNodeId === '_global') {
+    const firstProj = snap.nodes.find((n) => n.id !== '_global')
+    if (firstProj) {
+      resolvedNodeId = firstProj.id
+    } else {
+      createNode(root, { title: '默认工作项目', workDir: cwd || '' })
+      resolvedNodeId = '默认工作项目'
+    }
+  }
+
+  const nodeDir = nodeIdToAbsDir(root, resolvedNodeId)
+  const nodeMeta = readNodeMeta(nodeDir, resolvedNodeId, resolvedNodeId.split('/').pop())
+  const outputsDir = path.join(nodeDir, 'outputs')
+  fs.mkdirSync(outputsDir, { recursive: true })
+
+  const now = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  const slug = sanitizeSegment(title).slice(0, 28)
+  const folderName = `${stamp}_${slug}`
+  const runDir = path.join(outputsDir, folderName)
+  fs.mkdirSync(runDir, { recursive: true })
+
+  const compiled = compileActiveContext(root, {
+    nodeId: resolvedNodeId,
+    workspaceId,
+    cwd,
+    includeInlineTextFiles: false
+  })
+
+  const normalizedFiles = (Array.isArray(files) ? files : [])
+    .map((f) => {
+      const rawP = typeof f === 'string' ? f : f?.path
+      if (!rawP) return null
+      const abs = path.isAbsolute(expandHome(rawP))
+        ? path.resolve(expandHome(rawP))
+        : nodeMeta.workDir
+          ? path.resolve(expandHome(nodeMeta.workDir), rawP)
+          : cwd
+            ? path.resolve(expandHome(cwd), rawP)
+            : path.resolve(runDir, rawP)
+      return {
+        path: abs,
+        label: (typeof f === 'object' && f?.label) || path.basename(abs)
+      }
+    })
+    .filter(Boolean)
+
+  const briefPath = path.join(runDir, 'brief.md')
+  fs.writeFileSync(briefPath, compiled.compiledMarkdown + '\n', 'utf8')
+
+  const resultLines = [
+    `# ${title}`,
+    '',
+    `- **所属节点**: \`${resolvedNodeId}\``,
+    `- **执行客户端**: ${agent}`,
+    `- **归档时间**: ${now.toLocaleString('zh-CN', { hour12: false })}`,
+    `- **状态**: ${status}`,
+    '',
+    '## 核心结果摘要',
+    '',
+    summary || '（无摘要）',
+    ''
+  ]
+
+  if (normalizedFiles.length > 0) {
+    resultLines.push('## 产出与修改文件清单', '')
+    for (const nf of normalizedFiles) {
+      resultLines.push(`- **${nf.label}**: \`${nf.path}\``)
+    }
+    resultLines.push('')
+  }
+
+  if (detailsMarkdown && detailsMarkdown.trim()) {
+    resultLines.push('## 详细说明', '', detailsMarkdown.trim(), '')
+  }
+
+  const resultPath = path.join(runDir, 'result.md')
+  fs.writeFileSync(resultPath, resultLines.join('\n') + '\n', 'utf8')
+
+  const runData = {
+    id: folderName,
+    nodeId: resolvedNodeId,
+    title,
+    agent,
+    status,
+    summary,
+    files: normalizedFiles,
+    createdAt: Date.now()
+  }
+  writeJsonAtomic(path.join(runDir, 'run.json'), runData)
+
+  return {
+    runId: folderName,
+    nodeId: resolvedNodeId,
+    workDir: nodeMeta.workDir || cwd || '',
+    runDir,
+    resultPath,
+    briefPath,
+    snapshot: getFullSnapshot(root)
+  }
+}
+
+function readSmallTextPreview(filePath) {
+  const ext = path.extname(filePath).toLowerCase()
+  const textExts = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.toml', '.csv'])
+  if (!textExts.has(ext)) return ''
+  try {
+    const st = fs.statSync(filePath)
+    if (!st.isFile() || st.size > 6000) return ''
+    return fs.readFileSync(filePath, 'utf8').trim()
+  } catch {
+    return ''
+  }
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}

@@ -1,0 +1,10 @@
+# Personal mounted ContextVault data & local mount pointer
+ContextVault/
+.contextdock-mount.json
+
+# OS & Editor artifacts
+.DS_Store
+*.log
+.orca/
+context-dock-plugin/.orca/
+node_modules/

@@ -1,0 +1,1274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ContextDock · AI 上下文与产出管理工作台</title>
+<style>
+  :root {
+    --cd-bg: var(--orca-background, #ffffff);
+    --cd-fg: var(--orca-foreground, #111827);
+    --cd-card: var(--orca-card, #f8fafc);
+    --cd-card-fg: var(--orca-card-foreground, #111827);
+    --cd-muted: var(--orca-muted, #f1f5f9);
+    --cd-muted-fg: var(--orca-muted-foreground, #64748b);
+    --cd-accent: var(--orca-accent, #eef2ff);
+    --cd-accent-fg: var(--orca-accent-foreground, #111827);
+    --cd-primary: var(--orca-primary, #2563eb);
+    --cd-primary-fg: var(--orca-primary-foreground, #ffffff);
+    --cd-border: var(--orca-border, #e2e8f0);
+    --cd-danger: var(--orca-destructive, #dc2626);
+    --cd-radius: var(--orca-radius, 8px);
+    --cd-font: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
+    --cd-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    html:not(.light) {
+      --cd-bg: var(--orca-background, #0c0e12);
+      --cd-fg: var(--orca-foreground, #f1f5f9);
+      --cd-card: var(--orca-card, #14171f);
+      --cd-card-fg: var(--orca-card-foreground, #f1f5f9);
+      --cd-muted: var(--orca-muted, #1e222d);
+      --cd-muted-fg: var(--orca-muted-foreground, #94a3b8);
+      --cd-accent: var(--orca-accent, #1e2636);
+      --cd-accent-fg: var(--orca-accent-foreground, #f8fafc);
+      --cd-primary: var(--orca-primary, #3b82f6);
+      --cd-primary-fg: var(--orca-primary-foreground, #ffffff);
+      --cd-border: var(--orca-border, #262c3a);
+      --cd-danger: var(--orca-destructive, #ef4444);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--cd-bg);
+    color: var(--cd-fg);
+    font-family: var(--cd-font);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* Top Bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--cd-border);
+    background: var(--cd-card);
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-title {
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: -0.01em;
+  }
+  .mcp-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.14);
+    color: #10b981;
+    font-weight: 600;
+  }
+  .vault-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .vault-path {
+    font-family: var(--cd-mono);
+    font-size: 11.5px;
+    color: var(--cd-muted-fg);
+    background: var(--cd-bg);
+    border: 1px solid var(--cd-border);
+    padding: 4px 10px;
+    border-radius: 6px;
+    max-width: 400px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    border-radius: 6px;
+    border: 1px solid var(--cd-border);
+    background: var(--cd-bg);
+    color: var(--cd-fg);
+    padding: 5px 10px;
+    transition: all 0.12s ease;
+  }
+  button:hover {
+    background: var(--cd-accent);
+    color: var(--cd-accent-fg);
+  }
+  button.btn-primary {
+    background: var(--cd-primary);
+    color: var(--cd-primary-fg);
+    border-color: var(--cd-primary);
+    font-weight: 600;
+  }
+  button.btn-primary:hover { opacity: 0.92; }
+  button.btn-ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--cd-muted-fg);
+    padding: 3px 7px;
+  }
+  button.btn-ghost:hover {
+    background: var(--cd-muted);
+    color: var(--cd-fg);
+  }
+  button.btn-xs {
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+
+  /* Main 3-Column Grid */
+  .main-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 240px 1fr 310px;
+    gap: 12px;
+    padding: 12px 16px;
+    overflow: hidden;
+  }
+  @media (max-width: 960px) {
+    .main-grid {
+      grid-template-columns: 1fr;
+      overflow-y: auto;
+    }
+  }
+
+  .col-panel {
+    background: var(--cd-card);
+    border: 1px solid var(--cd-border);
+    border-radius: var(--cd-radius);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .panel-header {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--cd-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .panel-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--cd-muted-fg);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .scroll-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px;
+  }
+
+  /* Left Tree */
+  .tree-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 9px;
+    border-radius: 6px;
+    cursor: pointer;
+    margin-bottom: 2px;
+    gap: 6px;
+    user-select: none;
+  }
+  .tree-item:hover {
+    background: var(--cd-accent);
+    color: var(--cd-accent-fg);
+  }
+  .tree-item.active {
+    background: var(--cd-primary);
+    color: var(--cd-primary-fg);
+    font-weight: 600;
+  }
+  .tree-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+  }
+  .tree-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .tree-badge {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--cd-muted);
+    color: var(--cd-muted-fg);
+    font-weight: 600;
+  }
+  .tree-item.active .tree-badge {
+    background: rgba(0, 0, 0, 0.25);
+    color: #ffffff;
+  }
+  .tree-add-sub {
+    opacity: 0;
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 4px;
+  }
+  .tree-item:hover .tree-add-sub { opacity: 1; }
+  .tree-sep {
+    height: 1px;
+    background: var(--cd-border);
+    margin: 7px 2px;
+  }
+
+  /* Middle Column: Top Input Context + Bottom Outputs */
+  .mid-column {
+    display: grid;
+    grid-template-rows: 1.08fr 1fr;
+    gap: 12px;
+    overflow: hidden;
+  }
+
+  .workdir-bar {
+    padding: 6px 12px;
+    background: var(--cd-bg);
+    border-bottom: 1px solid var(--cd-border);
+    font-size: 11.5px;
+    color: var(--cd-muted-fg);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .workdir-code {
+    font-family: var(--cd-mono);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ctx-card {
+    background: var(--cd-bg);
+    border: 1px solid var(--cd-border);
+    border-radius: 7px;
+    padding: 9px 11px;
+    margin-bottom: 7px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    transition: border-color 0.12s;
+  }
+  .ctx-card:hover { border-color: var(--cd-primary); }
+  .ctx-card.checked {
+    border-color: var(--cd-primary);
+    box-shadow: inset 2px 0 0 var(--cd-primary);
+  }
+  .ctx-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+  }
+  .chk-box {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1.5px solid var(--cd-muted-fg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10.5px;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+  .ctx-card.checked .chk-box {
+    background: var(--cd-primary);
+    border-color: var(--cd-primary);
+    color: var(--cd-primary-fg);
+  }
+  .ctx-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .ctx-name {
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+  .kind-pill {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--cd-muted);
+    color: var(--cd-muted-fg);
+  }
+  .ctx-desc {
+    font-size: 11.5px;
+    color: var(--cd-muted-fg);
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ctx-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .pin-active {
+    border-color: var(--cd-primary);
+    color: var(--cd-primary);
+    font-weight: 600;
+  }
+
+  /* Lower Middle: Output Cards */
+  .out-card {
+    background: var(--cd-bg);
+    border: 1px solid var(--cd-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+  }
+  .out-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+  .out-title {
+    font-weight: 700;
+    font-size: 12.5px;
+  }
+  .out-meta {
+    font-size: 11px;
+    color: var(--cd-muted-fg);
+  }
+  .out-summary {
+    font-size: 12px;
+    color: var(--cd-fg);
+    padding-left: 9px;
+    border-left: 2.5px solid var(--cd-primary);
+    margin: 6px 0 8px;
+  }
+  .out-files-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--cd-border);
+    background: var(--cd-card);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+  }
+  .file-chip.checked {
+    border-color: var(--cd-primary);
+    box-shadow: 0 0 0 1px var(--cd-primary);
+  }
+  .chip-toggle {
+    cursor: pointer;
+    font-family: var(--cd-mono);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .chip-link {
+    cursor: pointer;
+    color: var(--cd-primary);
+    font-size: 11px;
+    border-left: 1px solid var(--cd-border);
+    padding-left: 6px;
+  }
+  .chip-link:hover { text-decoration: underline; }
+
+  /* Right Column: Launchpad */
+  .basket-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: var(--cd-bg);
+    border: 1px solid var(--cd-border);
+    margin-bottom: 5px;
+    font-size: 11.5px;
+    gap: 6px;
+  }
+  .basket-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .target-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+  .target-opt {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--cd-border);
+    background: var(--cd-bg);
+    cursor: pointer;
+    text-align: left;
+  }
+  .target-opt.active {
+    border-color: var(--cd-primary);
+    box-shadow: 0 0 0 1px var(--cd-primary);
+    font-weight: 600;
+  }
+  .target-hint {
+    font-size: 10.5px;
+    color: var(--cd-muted-fg);
+    font-weight: 400;
+  }
+
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 7px;
+  }
+  textarea, input[type="text"] {
+    width: 100%;
+    font-family: inherit;
+    font-size: 12.5px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--cd-border);
+    background: var(--cd-bg);
+    color: var(--cd-fg);
+  }
+  textarea:focus, input[type="text"]:focus {
+    outline: 1.5px solid var(--cd-primary);
+    border-color: var(--cd-primary);
+  }
+
+  .empty-tip {
+    padding: 18px 10px;
+    text-align: center;
+    color: var(--cd-muted-fg);
+    font-size: 12px;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 16px;
+    right: 16px;
+    background: var(--cd-fg);
+    color: var(--cd-bg);
+    padding: 9px 14px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.22);
+    display: none;
+    z-index: 100;
+    max-width: 420px;
+  }
+
+  /* Clean Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.48);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+    padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    background: var(--cd-card);
+    border: 1px solid var(--cd-border);
+    border-radius: 10px;
+    width: 100%;
+    max-width: 620px;
+    max-height: 85vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.3);
+  }
+  .modal-body {
+    padding: 14px 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .modal-foot {
+    padding: 10px 16px;
+    border-top: 1px solid var(--cd-border);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .file-browser-list {
+    max-height: 300px;
+    overflow-y: auto;
+    border: 1px solid var(--cd-border);
+    border-radius: 6px;
+    background: var(--cd-bg);
+  }
+  .fb-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--cd-border);
+    font-size: 12px;
+  }
+  .fb-row:last-child { border-bottom: none; }
+</style>
+</head>
+<body>
+
+<div class="app-shell">
+  <!-- Topbar -->
+  <div class="topbar">
+    <div class="brand-row">
+      <span class="brand-title">ContextDock</span>
+      <span class="mcp-pill">● context_dock MCP 已静默接通 Orca</span>
+    </div>
+    <div class="vault-bar">
+      <span id="vault-path-label" class="vault-path">加载挂载目录中…</span>
+      <button onclick="switchVaultMount()">切换挂载目录</button>
+      <button onclick="openVaultInFinder()">在 Finder 打开</button>
+      <button onclick="syncFromOrca()">↻ 同步 Orca 项目</button>
+    </div>
+  </div>
+
+  <!-- 3-Column Body -->
+  <div class="main-grid">
+    <!-- Left: Global + Multi-level Tree -->
+    <div class="col-panel">
+      <div class="panel-header">
+        <span class="panel-title">全局与项目层级树</span>
+        <button class="btn-xs" onclick="openNewNodeModal('')">+ 新建项目</button>
+      </div>
+      <div id="tree-container" class="scroll-body"></div>
+    </div>
+
+    <!-- Middle: Top Input Contexts / Bottom Outputs -->
+    <div class="mid-column">
+      <!-- Upper: Input Context -->
+      <div class="col-panel">
+        <div class="panel-header">
+          <span id="ctx-panel-title" class="panel-title">输入上下文</span>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button id="btn-auto-ancestors" class="btn-xs" onclick="selectNodeAncestors()">本级+父级全选</button>
+            <button class="btn-xs" onclick="openMdModal(null)">+ 文字 (MD)</button>
+            <button class="btn-xs" onclick="addFileNative()">+ 选文件</button>
+            <button class="btn-xs" onclick="openWorkDirBrowser()">📂 目录点选</button>
+          </div>
+        </div>
+        <div id="workdir-strip" class="workdir-bar" style="display:none;">
+          <span id="workdir-text" class="workdir-code"></span>
+          <div style="display:flex;gap:4px;flex-shrink:0;">
+            <button class="btn-xs" onclick="openNewNodeModal(state.focusedNodeId)">+ 子层级</button>
+            <button class="btn-xs" onclick="pickNodeWorkDir()">改绑定路径</button>
+          </div>
+        </div>
+        <div id="ctx-container" class="scroll-body"></div>
+      </div>
+
+      <!-- Lower: Outputs & Results -->
+      <div class="col-panel">
+        <div class="panel-header">
+          <span id="out-panel-title" class="panel-title">产出文件与工作结果</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <span style="font-size:11px;color:var(--cd-muted-fg);">勾选产出文件可继续作为下次上下文</span>
+            <button id="btn-manual-out" class="btn-xs" onclick="openManualOutputModal()">+ 登记产出</button>
+          </div>
+        </div>
+        <div id="out-container" class="scroll-body"></div>
+      </div>
+    </div>
+
+    <!-- Right: Launchpad -->
+    <div class="col-panel">
+      <div class="panel-header">
+        <span class="panel-title">已激活上下文 (<span id="sel-count">0</span>)</span>
+        <div style="display:flex;gap:4px;">
+          <button class="btn-xs" onclick="previewCompiledBrief()">预览简报</button>
+          <button class="btn-xs" onclick="clearBasket()">清空</button>
+        </div>
+      </div>
+      <div class="scroll-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div id="basket-container" style="max-height:200px;overflow-y:auto;"></div>
+
+        <div style="font-size:11px;color:var(--cd-muted-fg);background:var(--cd-bg);border:1px dashed var(--cd-border);padding:7px 9px;border-radius:6px;">
+          💡 <strong>零对话框填充</strong>：在 Orca 现有聊天窗直接发消息，AI 会通过 MCP 自动读取上方勾选的上下文；也可在下方一键拉起新会话。
+        </div>
+
+        <div>
+          <div class="panel-title" style="margin-bottom:6px;">启动客户端通道</div>
+          <div class="target-list">
+            <button class="target-opt active" data-target="orca-antigravity" onclick="selectTarget('orca-antigravity', this)">
+              <span>🐋 Orca · Antigravity</span>
+              <span class="target-hint">文档/调研/规划</span>
+            </button>
+            <button class="target-opt" data-target="orca-codex" onclick="selectTarget('orca-codex', this)">
+              <span>🐋 Orca · Codex</span>
+              <span class="target-hint">工程代码/测试</span>
+            </button>
+            <button class="target-opt" data-target="codex-app" onclick="selectTarget('codex-app', this)">
+              <span>🖥 Codex 桌面 App</span>
+              <span class="target-hint">屏幕操控最佳</span>
+            </button>
+            <button class="target-opt" data-target="orca-bg-codex" onclick="selectTarget('orca-bg-codex', this)">
+              <span>⚡ Orca 后台会话</span>
+              <span class="target-hint">不切走当前焦点</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div class="panel-title" style="margin-bottom:6px;">快捷任务指令（可留空直接开干净会话）</div>
+          <div class="preset-row">
+            <button class="btn-xs" onclick="setPreset('请结合当前激活上下文梳理方案并输出关键结论')">📑 调研梳理</button>
+            <button class="btn-xs" onclick="setPreset('请按当前激活规范完成实现并自测验证')">⚡ 按规范实现</button>
+            <button class="btn-xs" onclick="setPreset('请基于勾选的上一轮产出文件继续修订完善')">🔄 迭代修订</button>
+          </div>
+          <textarea id="task-prompt" rows="3" placeholder="输入一句话任务要求（留空则直接打开绑定上下文的新会话）…"></textarea>
+        </div>
+
+        <button id="launch-btn" class="btn-primary" style="padding:9px 12px;font-size:13px;margin-top:auto;" onclick="launchSession()">
+          🚀 一键在 Orca · Antigravity 启动
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Universal Modal -->
+<div id="modal" class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+  <div class="modal-card">
+    <div class="panel-header">
+      <span id="modal-title" class="panel-title">编辑</span>
+      <button class="btn-ghost" onclick="closeModal()">✕</button>
+    </div>
+    <div id="modal-body" class="modal-body"></div>
+    <div id="modal-foot" class="modal-foot"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script type="module">
+  // Orca CustomEditor document handshake (required when opened via ContextDock.contextdock)
+  const isOrcaFrame = typeof window !== 'undefined' && window.orca && window.orca.plugin
+  if (isOrcaFrame && window.orca.document) {
+    window.orca.document.onDidChange(() => {})
+  }
+
+  async function callHub(name, input = {}) {
+    if (isOrcaFrame) {
+      return await window.orca.plugin.request('hub.action', { name, input })
+    }
+    const resp = await fetch('/api/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, input })
+    })
+    const data = await resp.json()
+    if (!data.ok) throw new Error(data.error || '请求失败')
+    return data.output
+  }
+
+  const state = {
+    vaultDir: '',
+    displayVaultDir: '',
+    focusedNodeId: '_global',
+    nodes: [],
+    selectedItems: [],
+    launchTarget: 'orca-antigravity'
+  }
+  window.state = state
+
+  function showToast(msg) {
+    const el = document.getElementById('toast')
+    el.textContent = msg
+    el.style.display = 'block'
+    clearTimeout(window.__toastTimer)
+    window.__toastTimer = setTimeout(() => {
+      el.style.display = 'none'
+    }, 3400)
+  }
+
+  function applySnapshot(snap) {
+    if (!snap || !Array.isArray(snap.nodes)) return
+    state.vaultDir = snap.vaultDir
+    state.displayVaultDir = snap.displayVaultDir
+    state.focusedNodeId = snap.focusedNodeId || '_global'
+    state.nodes = snap.nodes
+    state.selectedItems = snap.selectedItems || []
+    renderAll()
+  }
+
+  function esc(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+  }
+
+  function renderAll() {
+    document.getElementById('vault-path-label').textContent = `挂载库: ${state.displayVaultDir}`
+    renderTree()
+    renderMiddle()
+    renderBasket()
+  }
+
+  function renderTree() {
+    const el = document.getElementById('tree-container')
+    el.innerHTML = state.nodes
+      .map((n, idx) => {
+        const isGlobal = n.id === '_global'
+        const active = n.id === state.focusedNodeId
+        const indent = isGlobal ? 0 : Math.max(0, (n.depth - 1) * 16)
+        const icon = isGlobal ? '🌐' : n.depth > 1 ? '↳' : '📁'
+        return `
+          ${idx === 1 ? '<div class="tree-sep"></div>' : ''}
+          <div class="tree-item ${active ? 'active' : ''}" style="padding-left:${9 + indent}px" onclick="focusNode('${esc(n.id)}')">
+            <span class="tree-label" title="${esc(n.id)}">${icon} ${esc(n.title)}</span>
+            <span class="tree-right">
+              ${!isGlobal ? `<span class="tree-add-sub" title="新建子层级" onclick="event.stopPropagation();openNewNodeModal('${esc(n.id)}')">+子级</span>` : ''}
+              ${n.checkedCount > 0 ? `<span class="tree-badge">${n.checkedCount}</span>` : ''}
+            </span>
+          </div>
+        `
+      })
+      .join('')
+  }
+
+  function renderMiddle() {
+    const node = state.nodes.find((n) => n.id === state.focusedNodeId) || state.nodes[0]
+    if (!node) return
+    const isGlobal = node.id === '_global'
+
+    document.getElementById('ctx-panel-title').textContent = `${isGlobal ? '🌐 全局上下文' : node.id} · 输入上下文 (${node.items.length})`
+    document.getElementById('out-panel-title').textContent = `${isGlobal ? '全局节点' : node.title} · 产出文件与工作结果 (${node.outputs.length})`
+    document.getElementById('btn-auto-ancestors').style.display = isGlobal ? 'none' : 'inline-block'
+    document.getElementById('btn-manual-out').style.display = isGlobal ? 'none' : 'inline-block'
+
+    const wdStrip = document.getElementById('workdir-strip')
+    if (isGlobal) {
+      wdStrip.style.display = 'none'
+    } else {
+      wdStrip.style.display = 'flex'
+      document.getElementById('workdir-text').textContent = node.displayWorkDir
+        ? `工作目录: ${node.displayWorkDir}`
+        : '未绑定外部代码/文档目录（点击右侧可绑定）'
+    }
+
+    const ctxEl = document.getElementById('ctx-container')
+    if (node.items.length === 0) {
+      ctxEl.innerHTML = `<div class="empty-tip">当前层级暂无上下文，点击右上角「+ 文字 (MD)」或「+ 选文件」即可添加。</div>`
+    } else {
+      ctxEl.innerHTML = node.items
+        .map((it) => {
+          const kindLabel = it.kind === 'md' ? 'MD 文字' : it.kind === 'folder' ? '目录' : '文件'
+          return `
+            <div class="ctx-card ${it.checked ? 'checked' : ''}">
+              <div class="ctx-main" onclick="toggleKey('${esc(it.key)}')">
+                <div class="chk-box">${it.checked ? '✓' : ''}</div>
+                <div style="min-width:0;flex:1;">
+                  <div class="ctx-title-row">
+                    <span class="ctx-name">${esc(it.title)}</span>
+                    <span class="kind-pill">${kindLabel}</span>
+                  </div>
+                  <div class="ctx-desc" title="${esc(it.preview)}">${esc(it.preview)}</div>
+                </div>
+              </div>
+              <div class="ctx-actions">
+                ${
+                  isGlobal
+                    ? `<button class="btn-xs ${it.autoPin ? 'pin-active' : ''}" onclick="togglePin('${esc(it.key)}')">${it.autoPin ? '📌 常驻' : '设常驻'}</button>`
+                    : ''
+                }
+                ${
+                  it.kind === 'md'
+                    ? `<button class="btn-xs" onclick="editMdByKey('${esc(it.key)}')">编辑</button>`
+                    : `<button class="btn-xs" onclick="openFile('${esc(it.filePath)}','orca','${esc(node.workDir)}')">打开</button>`
+                }
+                <button class="btn-xs btn-ghost" title="移除" onclick="deleteItem('${esc(it.key)}')">✕</button>
+              </div>
+            </div>
+          `
+        })
+        .join('')
+    }
+
+    const outEl = document.getElementById('out-container')
+    if (isGlobal) {
+      outEl.innerHTML = `<div class="empty-tip">全局节点用于存放跨所有项目共享的个人规范与参考文件；请选择左侧具体项目查看其产出文件。</div>`
+    } else if (node.outputs.length === 0) {
+      outEl.innerHTML = `<div class="empty-tip">该层级暂无历史产出归档。AI 完成任务调用 <code>record_task_output</code> 后，总结与产出文件会自动归档于此。</div>`
+    } else {
+      outEl.innerHTML = node.outputs
+        .map((o) => {
+          const timeStr = new Date(o.createdAt).toLocaleString('zh-CN', {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false
+          })
+          return `
+            <div class="out-card">
+              <div class="out-head">
+                <span class="out-title">✅ ${esc(o.title)}</span>
+                <span class="out-meta">[${esc(o.agent)}] · ${timeStr}</span>
+              </div>
+              <div class="out-summary">${esc(o.summary)}</div>
+              <div class="out-files-wrap">
+                ${o.files
+                  .map(
+                    (f) => `
+                  <span class="file-chip ${f.checked ? 'checked' : ''}">
+                    <span class="chip-toggle" title="勾选作为下一轮上下文 (${esc(f.displayPath)})" onclick="toggleKey('${esc(f.key)}')">
+                      ${f.checked ? '☑' : '☐'} 📄 ${esc(f.name)}
+                    </span>
+                    <span class="chip-link" onclick="openFile('${esc(f.filePath)}','orca','${esc(node.workDir)}')">打开</span>
+                    <span class="chip-link" onclick="openFile('${esc(f.filePath)}','finder','${esc(node.workDir)}')">Finder</span>
+                  </span>
+                `
+                  )
+                  .join('')}
+                ${
+                  o.resultMdPath
+                    ? `<button class="btn-xs" onclick="previewTextFile('${esc(o.resultMdPath)}', '${esc(o.title)} · 结果报告')">查看报告</button>`
+                    : ''
+                }
+              </div>
+            </div>
+          `
+        })
+        .join('')
+    }
+  }
+
+  function renderBasket() {
+    document.getElementById('sel-count').textContent = state.selectedItems.length
+    const el = document.getElementById('basket-container')
+    if (state.selectedItems.length === 0) {
+      el.innerHTML = `<div style="font-size:11.5px;color:var(--cd-muted-fg);padding:6px 0;">暂未勾选任何上下文</div>`
+      return
+    }
+    el.innerHTML = state.selectedItems
+      .map((item) => {
+        const prefix = item.nodeId === '_global' ? '🌐 全局' : item.kind === 'output-file' ? `🔄 ${item.nodeTitle}` : item.nodeTitle
+        return `
+          <div class="basket-item">
+            <span class="basket-text" title="${esc(item.displayPath)}"><strong>${esc(prefix)}</strong> / ${esc(item.title)}</span>
+            <button class="btn-ghost btn-xs" onclick="toggleKey('${esc(item.key)}', false)">✕</button>
+          </div>
+        `
+      })
+      .join('')
+  }
+
+  // Interactive handlers exposed on window
+  window.focusNode = async (nodeId) => {
+    applySnapshot(await callHub('node.focus', { nodeId }))
+  }
+
+  window.toggleKey = async (key, checked) => {
+    applySnapshot(await callHub('context.toggle', { key, checked }))
+  }
+
+  window.togglePin = async (key) => {
+    applySnapshot(await callHub('context.togglePin', { key }))
+    showToast('已更新全局默认常驻状态')
+  }
+
+  window.clearBasket = async () => {
+    applySnapshot(await callHub('context.clear', { keepGlobalPins: true }))
+    showToast('已重置（保留全局常驻项）')
+  }
+
+  window.selectNodeAncestors = async () => {
+    applySnapshot(await callHub('node.selectWithAncestors', { nodeId: state.focusedNodeId }))
+    showToast('已自动勾选本级与父级全部上下文')
+  }
+
+  window.deleteItem = async (key) => {
+    applySnapshot(await callHub('context.delete', { key }))
+    showToast('已移除该上下文条目')
+  }
+
+  window.openFile = async (filePath, mode, workDir) => {
+    try {
+      await callHub('file.open', { filePath, mode, workDir })
+    } catch (e) {
+      showToast(e.message)
+    }
+  }
+
+  window.openVaultInFinder = async () => {
+    await callHub('file.open', { filePath: state.vaultDir, mode: 'finder' })
+  }
+
+  window.switchVaultMount = async () => {
+    const snap = await callHub('vault.switchMount', { pickNative: true })
+    applySnapshot(snap)
+    showToast(`已挂载至 ${snap.displayVaultDir}`)
+  }
+
+  window.syncFromOrca = async () => {
+    const snap = await callHub('vault.syncOrca', {})
+    applySnapshot(snap)
+    showToast('已与 Orca 项目与工作区树同步')
+  }
+
+  window.addFileNative = async () => {
+    try {
+      const snap = await callHub('context.addFile', {
+        nodeId: state.focusedNodeId,
+        pickNative: true
+      })
+      applySnapshot(snap)
+    } catch (e) {
+      showToast(e.message)
+    }
+  }
+
+  window.pickNodeWorkDir = async () => {
+    const res = await callHub('vault.pickFolder', {
+      mode: 'folder',
+      prompt: '选择该节点关联的本地工作目录'
+    })
+    if (!res.cancelled && res.path) {
+      applySnapshot(
+        await callHub('node.update', {
+          nodeId: state.focusedNodeId,
+          workDir: res.path
+        })
+      )
+      showToast('已更新绑定工作目录')
+    }
+  }
+
+  window.selectTarget = (target, btn) => {
+    state.launchTarget = target
+    document.querySelectorAll('.target-opt').forEach((b) => b.classList.remove('active'))
+    btn.classList.add('active')
+    const names = {
+      'orca-antigravity': 'Orca · Antigravity',
+      'orca-codex': 'Orca · Codex',
+      'codex-app': 'Codex 桌面 App',
+      'orca-bg-codex': 'Orca 后台会话'
+    }
+    document.getElementById('launch-btn').textContent = `🚀 一键在 ${names[target]} 启动`
+  }
+
+  window.setPreset = (txt) => {
+    document.getElementById('task-prompt').value = txt
+  }
+
+  window.launchSession = async () => {
+    const btn = document.getElementById('launch-btn')
+    const oldText = btn.textContent
+    btn.disabled = true
+    btn.textContent = '正在拉起会话…'
+    try {
+      const prompt = document.getElementById('task-prompt').value
+      const res = await callHub('agent.launch', {
+        nodeId: state.focusedNodeId,
+        target: state.launchTarget,
+        prompt
+      })
+      showToast(res.message || '已启动会话')
+    } catch (e) {
+      showToast(`启动失败: ${e.message}`)
+    } finally {
+      btn.disabled = false
+      btn.textContent = oldText
+    }
+  }
+
+  // Modals
+  function openModal(title, bodyHtml, footHtml) {
+    document.getElementById('modal-title').textContent = title
+    document.getElementById('modal-body').innerHTML = bodyHtml
+    document.getElementById('modal-foot').innerHTML = footHtml
+    document.getElementById('modal').classList.add('open')
+  }
+  window.closeModal = () => document.getElementById('modal').classList.remove('open')
+
+  window.openNewNodeModal = (parentNodeId) => {
+    const parentLabel = parentNodeId ? `在「${parentNodeId}」下新建子层级` : '新建一级项目节点'
+    openModal(
+      parentLabel,
+      `
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">节点名称（例如：插图绘制 / 文章撰写 / 后端接口）</div>
+          <input id="m-node-title" type="text" placeholder="输入清晰目录名称" />
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">关联工作目录（可选，子层级默认继承父项目工作目录）</div>
+          <div style="display:flex;gap:6px;">
+            <input id="m-node-workdir" type="text" placeholder="~/Work/..." />
+            <button onclick="pickIntoInput('m-node-workdir','folder')">选择…</button>
+          </div>
+        </div>
+      `,
+      `
+        <button onclick="closeModal()">取消</button>
+        <button class="btn-primary" onclick="submitNewNode('${esc(parentNodeId)}')">创建节点</button>
+      `
+    )
+  }
+
+  window.pickIntoInput = async (inputId, mode) => {
+    const res = await callHub('vault.pickFolder', { mode })
+    if (!res.cancelled && res.path) {
+      document.getElementById(inputId).value = res.path
+    }
+  }
+
+  window.submitNewNode = async (parentNodeId) => {
+    const title = document.getElementById('m-node-title').value.trim()
+    const workDir = document.getElementById('m-node-workdir').value.trim()
+    if (!title) return showToast('请输入节点名称')
+    applySnapshot(await callHub('node.create', { parentNodeId, title, workDir }))
+    closeModal()
+    showToast(`已创建节点「${title}」`)
+  }
+
+  window.editMdByKey = (key) => {
+    for (const n of state.nodes) {
+      const found = n.items.find((i) => i.key === key)
+      if (found) return openMdModal(found)
+    }
+  }
+
+  window.openMdModal = (item) => {
+    const isGlobal = state.focusedNodeId === '_global'
+    openModal(
+      item ? `编辑 Markdown 上下文 · ${item.title}` : `新建 Markdown 文字上下文 (${state.focusedNodeId})`,
+      `
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">标题（对应 Vault 中的 .md 文件名）</div>
+          <input id="m-md-title" type="text" value="${esc(item ? item.title : '')}" placeholder="例如：科研绘图配色与字号规范" />
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Markdown 内容</div>
+          <textarea id="m-md-content" rows="11" style="font-family:var(--cd-mono);font-size:12px;" placeholder="# 规范要求&#10;- ...">${esc(item ? item.content : '')}</textarea>
+        </div>
+        ${
+          isGlobal
+            ? `<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                <input id="m-md-pin" type="checkbox" ${item?.autoPin ? 'checked' : ''} />
+                📌 设为全局默认常驻（所有项目默认自动勾选）
+               </label>`
+            : ''
+        }
+      `,
+      `
+        <button onclick="closeModal()">取消</button>
+        <button class="btn-primary" onclick="submitMd('${esc(item ? item.fileName : '')}')">保存并激活</button>
+      `
+    )
+  }
+
+  window.submitMd = async (oldFileName) => {
+    const title = document.getElementById('m-md-title').value.trim()
+    const content = document.getElementById('m-md-content').value
+    const pinEl = document.getElementById('m-md-pin')
+    if (!title) return showToast('请输入标题')
+    applySnapshot(
+      await callHub('context.upsertMd', {
+        nodeId: state.focusedNodeId,
+        title,
+        oldFileName,
+        content,
+        autoPin: pinEl ? pinEl.checked : undefined,
+        checked: true
+      })
+    )
+    closeModal()
+    showToast(`已保存 ${title}.md`)
+  }
+
+  window.openWorkDirBrowser = async (subRel = '') => {
+    const data = await callHub('context.browseWorkDir', {
+      nodeId: state.focusedNodeId,
+      subRel
+    })
+    const parentRel = data.currentRel ? data.currentRel.split('/').slice(0, -1).join('/') : ''
+    openModal(
+      `从目录快速点选关联文件 · ${data.displayBaseDir || ''}/${data.currentRel || ''}`,
+      `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-family:var(--cd-mono);font-size:11.5px;color:var(--cd-muted-fg);">当前路径: /${esc(data.currentRel)}</span>
+          ${data.currentRel ? `<button class="btn-xs" onclick="openWorkDirBrowser('${esc(parentRel)}')">⬆ 返回上级</button>` : ''}
+        </div>
+        <div class="file-browser-list">
+          ${
+            data.entries.length === 0
+              ? '<div class="empty-tip">此目录下无可见文件</div>'
+              : data.entries
+                  .map(
+                    (e) => `
+                <div class="fb-row">
+                  <span style="font-family:var(--cd-mono);cursor:${e.isDir ? 'pointer' : 'default'};" ${e.isDir ? `onclick="openWorkDirBrowser('${esc(e.relPath)}')"` : ''}>
+                    ${e.isDir ? '📁' : '📄'} ${esc(e.name)}
+                  </span>
+                  <div style="display:flex;gap:5px;">
+                    ${e.isDir ? `<button class="btn-xs" onclick="openWorkDirBrowser('${esc(e.relPath)}')">进入</button>` : ''}
+                    <button class="btn-xs btn-primary" onclick="attachFromBrowser('${esc(e.absPath)}')">+ 挂载</button>
+                  </div>
+                </div>
+              `
+                  )
+                  .join('')
+          }
+        </div>
+      `,
+      `<button onclick="closeModal()">完成</button>`
+    )
+  }
+
+  window.attachFromBrowser = async (absPath) => {
+    applySnapshot(
+      await callHub('context.addFile', {
+        nodeId: state.focusedNodeId,
+        filePath: absPath,
+        checked: true
+      })
+    )
+    showToast(`已挂载 ${absPath.split('/').pop()}`)
+  }
+
+  window.openManualOutputModal = () => {
+    openModal(
+      `登记产出文件与结果 (${state.focusedNodeId})`,
+      `
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">结果标题</div>
+          <input id="m-out-title" type="text" placeholder="例如：第二章架构插图定稿" />
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">核心结论摘要</div>
+          <textarea id="m-out-sum" rows="3" placeholder="简述完成内容与关键结论…"></textarea>
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">关联产出文件路径（可选）</div>
+          <div style="display:flex;gap:6px;">
+            <input id="m-out-file" type="text" placeholder="选择或填写产出文件路径" />
+            <button onclick="pickIntoInput('m-out-file','file')">选文件…</button>
+          </div>
+        </div>
+      `,
+      `
+        <button onclick="closeModal()">取消</button>
+        <button class="btn-primary" onclick="submitManualOut()">归档产出</button>
+      `
+    )
+  }
+
+  window.submitManualOut = async () => {
+    const title = document.getElementById('m-out-title').value.trim()
+    const summary = document.getElementById('m-out-sum').value.trim()
+    const file = document.getElementById('m-out-file').value.trim()
+    if (!title) return showToast('请输入结果标题')
+    applySnapshot(
+      await callHub('output.record', {
+        nodeId: state.focusedNodeId,
+        title,
+        summary,
+        agent: '手动登记',
+        files: file ? [file] : []
+      })
+    )
+    closeModal()
+    showToast('已归档至产出文件栏')
+  }
+
+  window.previewCompiledBrief = async () => {
+    const res = await callHub('context.previewCompiled', { nodeId: state.focusedNodeId })
+    openModal(
+      `MCP 实时输出的上下文简报预览 (${res.mdCount} MD + ${res.fileCount} 文件)`,
+      `<pre style="margin:0;padding:12px;background:var(--cd-bg);border:1px solid var(--cd-border);border-radius:6px;font-family:var(--cd-mono);font-size:11.5px;white-space:pre-wrap;">${esc(res.compiledMarkdown)}</pre>`,
+      `<button class="btn-primary" onclick="closeModal()">关闭</button>`
+    )
+  }
+
+  window.previewTextFile = async (filePath, title) => {
+    const res = await callHub('file.readText', { filePath })
+    openModal(
+      title || filePath.split('/').pop(),
+      `<pre style="margin:0;padding:12px;background:var(--cd-bg);border:1px solid var(--cd-border);border-radius:6px;font-family:var(--cd-mono);font-size:12px;white-space:pre-wrap;">${esc(res.text)}</pre>`,
+      `
+        <button onclick="openFile('${esc(filePath)}','orca','')">在 Orca 标签页打开</button>
+        <button class="btn-primary" onclick="closeModal()">关闭</button>
+      `
+    )
+  }
+
+  // Subscribe to live updates
+  if (isOrcaFrame) {
+    window.orca.plugin.on('vault.changed', (snap) => applySnapshot(snap))
+  } else if (typeof EventSource !== 'undefined') {
+    const es = new EventSource('/api/events')
+    es.addEventListener('vault.changed', (e) => {
+      try {
+        applySnapshot(JSON.parse(e.data))
+      } catch {}
+    })
+  }
+
+  // Initial load
+  callHub('vault.getSnapshot').then(applySnapshot).catch((e) => showToast(e.message))
+</script>
+</body>
+</html>

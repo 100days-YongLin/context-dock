@@ -1,0 +1,111 @@
+{
+  "manifestVersion": 2,
+  "id": "context-dock",
+  "name": "ContextDock",
+  "version": "1.0.0",
+  "description": "项目多层级上下文点选、底层 MCP 无感注入与产出文件归档工作台。",
+  "author": {
+    "name": "Yonglin Chen",
+    "url": "https://github.com/100days-YongLin"
+  },
+  "repository": "https://github.com/100days-YongLin/context-dock",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "context-dock",
+        "title": "ContextDock",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "context-dock-console",
+        "title": "ContextDock 总控台",
+        "extensions": [
+          ".contextdock"
+        ],
+        "entry": "src/editor.html",
+        "priority": "default",
+        "frame": "isolated"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "context_dock",
+        "command": "/usr/local/bin/node",
+        "args": [
+          "/Users/chenyonglin/Work/261208AI上下文管理/context-dock-plugin/src/mcp-server.mjs"
+        ]
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "active-context",
+        "text": "ContextDock",
+        "icon": "layers",
+        "tone": "accent",
+        "tooltip": "点击展开 ContextDock 全宽三栏总控台 (Cmd+Shift+K)",
+        "command": "context-dock.openDashboard"
+      }
+    ],
+    "commands": [
+      {
+        "id": "context-dock.openDashboard",
+        "title": "ContextDock: 打开全宽三栏总控台",
+        "when": "global"
+      },
+      {
+        "id": "context-dock.syncProjects",
+        "title": "ContextDock: 同步 Orca 项目与工作区树",
+        "when": "global"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "context-dock.openDashboard",
+        "key": "Mod+Shift+K",
+        "when": "global"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "workspace.created"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "pass"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}

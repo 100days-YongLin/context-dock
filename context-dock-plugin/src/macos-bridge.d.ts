@@ -45,3 +45,17 @@ export function launchWithContext(opts: {
 }>
 
 export function openOrcaBrowserTab(url: string): Promise<boolean>
+
+export function launchAiContextBootstrap(opts: {
+  vaultDir: string
+  nodeId?: string
+  scope?: 'self' | 'group-children'
+  agent?: string
+  focus?: boolean
+}): Promise<{
+  ok: boolean
+  nodeId: string
+  agentId: string
+  scope: string
+  message: string
+}>

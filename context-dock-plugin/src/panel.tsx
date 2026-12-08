@@ -120,7 +120,7 @@ function buildNestedTreeItems(nodes: VaultNodeDto[]): TreeItem[] {
 
     return {
       key: node.id,
-      label: node.runningCount && node.runningCount > 0 ? `🟡 ${node.title}` : node.title,
+      label: node.title,
       description: descParts.length > 0 ? descParts.join(' · ') : undefined,
       icon: node.id === '_global' ? 'globe' : children.length > 0 ? 'folder' : 'branch',
       children: children.length > 0 ? children : undefined
@@ -333,6 +333,31 @@ export default function ContextDockPanel() {
       set(statusNoticeAtom, err instanceof Error ? err.message : String(err))
     } finally {
       set(launchingAtom, false)
+    }
+  }
+
+  async function triggerAiPopulate(
+    scope: 'self' | 'group-children' = 'self',
+    focus = false
+  ): Promise<void> {
+    const preferredAgent = launchTarget.includes('codex') ? 'codex' : 'antigravity'
+    set(statusNoticeAtom, '正在派发 AI 扫描目录并自动提炼上下文…')
+    try {
+      const res = (await plugin.request('hub.action', {
+        name: 'context.aiPopulate',
+        input: {
+          nodeId: activeNode.id,
+          scope,
+          agent: preferredAgent,
+          focus
+        }
+      })) as { message?: string } | null
+      set(
+        statusNoticeAtom,
+        res?.message || '已启动 AI 自动扫描填充，完成后上下文将实时显示在下方！'
+      )
+    } catch (err) {
+      set(statusNoticeAtom, err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -556,6 +581,17 @@ export default function ContextDockPanel() {
         {/* 快捷添加动作栏 */}
         <Row justify="between" align="center" wrap gap="xs">
           <Row gap="xs" wrap>
+            {!isGlobal ? (
+              <Button
+                size="xs"
+                tone="accent"
+                icon="zap"
+                tooltip="无需手打，让 AI 自动扫描项目目录生成 Markdown 规范并挂载关键文件"
+                onPress={() => void triggerAiPopulate('self', false)}
+              >
+                AI 填充
+              </Button>
+            ) : null}
             <Button
               size="xs"
               variant={composerMode === 'md' ? 'solid' : 'outline'}
@@ -587,10 +623,10 @@ export default function ContextDockPanel() {
                 set(composerModeAtom, composerMode === 'subnode' ? 'none' : 'subnode')
               }
             >
-              {isGlobal ? '新项目' : '新子模块'}
+              {isGlobal ? '新分组' : '新子模块'}
             </Button>
           </Row>
-          {!isGlobal ? (
+          {!isGlobal && activeNode.items.length > 0 ? (
             <Button
               size="xs"
               variant="ghost"
@@ -686,10 +722,37 @@ export default function ContextDockPanel() {
       >
         {activeNode.items.length === 0 ? (
           <EmptyState
-            icon="file-text"
+            icon="lightbulb"
             title="当前层级暂无上下文"
-            description="点击上方「+ 文字」或「+ 选文件」添加"
-          />
+            description={
+              activeNode.kind === 'group'
+                ? '无需手打！一键让 AI 扫描本组项目自动提炼公共上下文，或批量初始化组内所有项目'
+                : '无需手打！一键让 AI 自动扫描项目目录，提炼 Markdown 规范并挂载核心必读文件'
+            }
+          >
+            {!isGlobal ? (
+              <Row gap="xs" wrap justify="center">
+                <Button
+                  size="xs"
+                  tone="accent"
+                  icon="zap"
+                  onPress={() => void triggerAiPopulate('self', false)}
+                >
+                  {activeNode.kind === 'group' ? 'AI 提炼本组公共上下文' : 'AI 自动扫描填充本项目'}
+                </Button>
+                {activeNode.kind === 'group' && level2Nodes.length > 0 ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    icon="layers"
+                    onPress={() => void triggerAiPopulate('group-children', false)}
+                  >
+                    {`AI 批量初始化组内 ${level2Nodes.length} 个项目`}
+                  </Button>
+                ) : null}
+              </Row>
+            ) : null}
+          </EmptyState>
         ) : (
           <Stack gap="xs">
             {activeNode.items.map((it) => (

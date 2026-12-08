@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  launchAiContextBootstrap,
   launchWithContext,
   openPathTarget,
   pickMacPath,
@@ -227,6 +228,16 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         target: payload?.target || 'orca-antigravity',
         prompt: payload?.prompt || '',
         focus: payload?.focus !== false
+      })
+    }
+
+    case 'context.aiPopulate': {
+      return await launchAiContextBootstrap({
+        vaultDir,
+        nodeId: payload?.nodeId || '',
+        scope: payload?.scope || 'self',
+        agent: payload?.agent || 'antigravity',
+        focus: Boolean(payload?.focus)
       })
     }
 

@@ -697,6 +697,7 @@
         <div class="panel-header">
           <span id="ctx-panel-title" class="panel-title">输入上下文</span>
           <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button id="btn-ai-fill" class="btn-xs btn-primary" onclick="aiPopulateNode('self')">✨ AI 自动填充</button>
             <button id="btn-auto-ancestors" class="btn-xs" onclick="selectNodeAncestors()">本级+父级全选</button>
             <button class="btn-xs" onclick="openMdModal(null)">+ 文字 (MD)</button>
             <button class="btn-xs" onclick="addFileNative()">+ 选文件</button>
@@ -1034,6 +1035,7 @@
     document.getElementById('ctx-panel-title').textContent = `${isGlobal ? '🌐 全局上下文' : node.id} · 输入上下文 (${node.items.length})`
     document.getElementById('out-panel-title').textContent = `${isGlobal ? '全局节点' : node.title} · 产出文件与工作结果 (${node.outputs.length})`
     document.getElementById('btn-auto-ancestors').style.display = isGlobal ? 'none' : 'inline-block'
+    document.getElementById('btn-ai-fill').style.display = isGlobal ? 'none' : 'inline-block'
     document.getElementById('btn-manual-out').style.display = isGlobal ? 'none' : 'inline-block'
 
     const wdStrip = document.getElementById('workdir-strip')
@@ -1048,7 +1050,27 @@
 
     const ctxEl = document.getElementById('ctx-container')
     if (node.items.length === 0) {
-      ctxEl.innerHTML = `<div class="empty-tip">当前层级暂无上下文，点击右上角「+ 文字 (MD)」或「+ 选文件」即可添加。</div>`
+      if (isGlobal) {
+        ctxEl.innerHTML = `<div class="empty-tip">全局上下文为空，点击右上角「+ 文字 (MD)」或「+ 选文件」添加跨项目共享规范。</div>`
+      } else if (node.kind === 'group') {
+        const childCount = state.nodes.filter((c) => c.parentId === node.id).length
+        ctxEl.innerHTML = `
+          <div class="empty-tip" style="display:flex;flex-direction:column;align-items:center;gap:10px;">
+            <div>无需手打！一键让 AI 只读扫描「${esc(node.title)}」下的关联项目，自动生成并挂载上下文卡片：</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+              <button class="btn-primary" onclick="aiPopulateNode('self')">✨ AI 提炼本组公共上下文</button>
+              ${childCount > 0 ? `<button onclick="aiPopulateNode('group-children')">✨ AI 批量填充组内 ${childCount} 个项目</button>` : ''}
+            </div>
+          </div>
+        `
+      } else {
+        ctxEl.innerHTML = `
+          <div class="empty-tip" style="display:flex;flex-direction:column;align-items:center;gap:10px;">
+            <div>无需手打！一键让 AI 自动扫描项目目录，提炼 Markdown 核心脉络并挂载必读文件：</div>
+            <button class="btn-primary" onclick="aiPopulateNode('self')">✨ AI 自动扫描目录填充本项目</button>
+          </div>
+        `
+      }
     } else {
       ctxEl.innerHTML = node.items
         .map((it) => {
@@ -1154,6 +1176,22 @@
   }
 
   // Interactive handlers exposed on window
+  window.aiPopulateNode = async (scope = 'self') => {
+    try {
+      const agent = state.launchTarget.includes('codex') ? 'codex' : 'antigravity'
+      showToast('正在派发 AI 后台扫描目录并自动提炼上下文…')
+      const res = await callHub('context.aiPopulate', {
+        nodeId: state.focusedNodeId,
+        scope,
+        agent,
+        focus: false
+      })
+      showToast(res.message || '已派发 AI 自动填充任务')
+    } catch (e) {
+      showToast(`AI 填充启动失败: ${e.message}`)
+    }
+  }
+
   window.focusNode = async (nodeId) => {
     applySnapshot(await callHub('node.focus', { nodeId }))
   }

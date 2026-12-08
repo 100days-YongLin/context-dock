@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
+import path from 'node:path'
 import {
+  addFileContext,
   compileActiveContext,
+  createNode,
   getFullSnapshot,
   getMountedVaultDir,
+  nodeIdToAbsDir,
   recordTaskOutput,
+  resolveNodeForWorkspace,
+  sanitizeSegment,
   saveVaultState,
   toggleContextKey,
   upsertMarkdownContext
@@ -95,28 +101,105 @@ const TOOLS = [
   {
     name: 'save_context_markdown',
     description:
-      'Create or update a reusable Markdown context card under Global ("_global") or a specific Project/Sub-module node in ContextDock Vault.',
+      'Create, update, or append to a reusable Markdown context card under Global ("_global") or a Project/Sub-module node in ContextDock Vault. Use this when the user asks to save conventions/decisions/notes back into context, or when bootstrapping context cards for a project.',
     inputSchema: {
       type: 'object',
       properties: {
         nodeId: {
           type: 'string',
-          description: '"_global" or project node path such as "博士开题 - PhD Proposal/插图绘制"'
+          description:
+            '"_global" or project node path such as "博士开题 - PhD Proposal/插图绘制". Omit to target the current workspace’s active node.'
         },
         title: {
           type: 'string',
-          description: 'Title of the Markdown context card'
+          description: 'Title of the Markdown context card (becomes <title>.md)'
         },
         content: {
           type: 'string',
-          description: 'Markdown content'
+          description: 'Markdown content to write or append'
+        },
+        mode: {
+          type: 'string',
+          enum: ['overwrite', 'append'],
+          description:
+            '"overwrite" (default) creates or replaces the card; "append" appends new rules/notes to the end of an existing card.'
         },
         autoPin: {
           type: 'boolean',
           description: 'For "_global" only: whether to pin as always-on default across all projects'
+        },
+        checked: {
+          type: 'boolean',
+          description: 'Whether to immediately check/activate this card (default: true)'
+        },
+        cwd: {
+          type: 'string',
+          description: 'Current workspace path (used when nodeId is omitted)'
         }
       },
-      required: ['nodeId', 'title', 'content']
+      required: ['title', 'content']
+    }
+  },
+  {
+    name: 'add_context_file',
+    description:
+      'Mount a file or folder path into a ContextDock node’s Input Contexts so future AI sessions automatically know to read it. Supports zero-copy external path reference (default) or copying into the Vault.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: {
+          type: 'string',
+          description: 'Absolute path (or path relative to cwd) of the file or directory to mount as context'
+        },
+        nodeId: {
+          type: 'string',
+          description: 'Target nodeId ("_global" or project/sub-node). Omit to use current workspace’s active node.'
+        },
+        label: {
+          type: 'string',
+          description: 'Optional display title for this file card'
+        },
+        note: {
+          type: 'string',
+          description: 'Brief note explaining why this file is important context (e.g. "核心数据库 Schema 定义")'
+        },
+        copyToVault: {
+          type: 'boolean',
+          description: 'If true, copies a snapshot of the file into ContextVault/<node>/files/; default false keeps a live path link.'
+        },
+        checked: {
+          type: 'boolean',
+          description: 'Whether to immediately check/activate this file in ContextDock (default: true)'
+        },
+        cwd: {
+          type: 'string',
+          description: 'Current workspace path'
+        }
+      },
+      required: ['filePath']
+    }
+  },
+  {
+    name: 'create_context_node',
+    description:
+      'Create a new top-level Project or nested Sub-module node (e.g. "前端交互", "后端接口", "插图绘制") in ContextDock Vault so the AI can help initialize and structure multi-level project contexts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: {
+          type: 'string',
+          description: 'Name of the new project or sub-module folder'
+        },
+        parentNodeId: {
+          type: 'string',
+          description: 'Parent project nodeId when creating a 2nd/3rd-level sub-module; omit or empty for top-level project'
+        },
+        workDir: {
+          type: 'string',
+          description: 'Optional bound working directory path (sub-modules inherit parent workDir automatically)'
+        }
+      },
+      required: ['title']
     }
   },
   {
@@ -262,18 +345,92 @@ async function handleToolCall(name, args = {}) {
   }
 
   if (name === 'save_context_markdown') {
+    const targetNodeId =
+      args.nodeId ||
+      fallbackNodeId ||
+      resolveNodeForWorkspace(vaultDir, {
+        workspaceId: fallbackWsId,
+        cwd: args.cwd || fallbackCwd
+      }) ||
+      '_global'
+
+    let finalContent = String(args.content || '')
+    if (args.mode === 'append') {
+      const cleanBase = sanitizeSegment(String(args.title || '').replace(/\.md$/i, ''))
+      const existingPath = path.join(
+        nodeIdToAbsDir(vaultDir, targetNodeId),
+        'context',
+        `${cleanBase}.md`
+      )
+      if (fs.existsSync(existingPath)) {
+        const prev = fs.readFileSync(existingPath, 'utf8').trimEnd()
+        finalContent = `${prev}\n\n${finalContent.trim()}`
+      }
+    }
+
     upsertMarkdownContext(vaultDir, {
-      nodeId: args.nodeId,
+      nodeId: targetNodeId,
       title: args.title,
-      content: args.content,
+      content: finalContent,
       autoPin: args.autoPin,
-      checked: true
+      checked: args.checked !== false
     })
     return {
       content: [
         {
           type: 'text',
-          text: `已保存并激活 Markdown 上下文: [${args.nodeId}] ${args.title}.md`
+          text: `已写入 ContextDock 上下文 (${args.mode === 'append' ? '增量追加' : '保存'}): [${targetNodeId}] ${args.title}.md`
+        }
+      ]
+    }
+  }
+
+  if (name === 'add_context_file') {
+    const baseCwd = args.cwd || fallbackCwd
+    const targetNodeId =
+      args.nodeId ||
+      fallbackNodeId ||
+      resolveNodeForWorkspace(vaultDir, {
+        workspaceId: fallbackWsId,
+        cwd: baseCwd
+      }) ||
+      '_global'
+
+    const rawFile = String(args.filePath || '')
+    const resolvedPath =
+      path.isAbsolute(rawFile) || rawFile.startsWith('~/')
+        ? rawFile
+        : path.resolve(baseCwd, rawFile)
+
+    addFileContext(vaultDir, {
+      nodeId: targetNodeId,
+      filePath: resolvedPath,
+      label: args.label || '',
+      note: args.note || '',
+      copyToVault: Boolean(args.copyToVault),
+      checked: args.checked !== false
+    })
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `已将文件挂载至 ContextDock 节点 [${targetNodeId}] 输入上下文: ${resolvedPath}`
+        }
+      ]
+    }
+  }
+
+  if (name === 'create_context_node') {
+    const snap = createNode(vaultDir, {
+      parentNodeId: args.parentNodeId || '',
+      title: args.title,
+      workDir: args.workDir || ''
+    })
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `已在 ContextDock 创建节点: ${snap.focusedNodeId}`
         }
       ]
     }

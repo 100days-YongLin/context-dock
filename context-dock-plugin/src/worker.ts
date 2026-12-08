@@ -15,6 +15,8 @@ import {
 
 let diskWatcher: fs.FSWatcher | null = null
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let statusPollTimer: ReturnType<typeof setInterval> | null = null
+let lastRunningSignature = ''
 
 interface CachedWorkspaceInfo {
   id: string
@@ -22,6 +24,7 @@ interface CachedWorkspaceInfo {
   path: string
   hostId: string | null
   projectId: string | null
+  state?: 'working' | 'permission' | 'done' | 'active' | 'inactive'
 }
 
 const workspaceCache = new Map<string, CachedWorkspaceInfo>()
@@ -36,18 +39,101 @@ function isWslPath(p: string): boolean {
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  function enrichWithLiveStatus(rawSnap: VaultSnapshotDto): VaultSnapshotDto {
+    const nodeRunCount = new Map<string, number>()
+    const nodeStateMap = new Map<string, 'working' | 'permission'>()
+    const runningWorkspaces: NonNullable<VaultSnapshotDto['runningWorkspaces']> = []
+
+    for (const ws of workspaceCache.values()) {
+      if (ws.state !== 'working' && ws.state !== 'permission') continue
+      const matchedId = resolveNodeForWorkspace(rawSnap.vaultDir, {
+        workspaceId: ws.id,
+        workspaceName: ws.name,
+        cwd: ws.path
+      })
+      const nodeId = matchedId && matchedId !== '_global' ? matchedId : ''
+      const rootId = nodeId ? nodeId.split('/')[0] : ''
+      const rootNode = rawSnap.nodes.find((n) => n.id === rootId)
+
+      runningWorkspaces.push({
+        workspaceId: ws.id,
+        name: ws.name,
+        projectTitle: rootNode?.title || ws.name,
+        nodeId: nodeId || '_global',
+        state: ws.state
+      })
+
+      if (nodeId) {
+        const parts = nodeId.split('/')
+        for (let i = 1; i <= parts.length; i++) {
+          const anc = parts.slice(0, i).join('/')
+          nodeRunCount.set(anc, (nodeRunCount.get(anc) || 0) + 1)
+          const prev = nodeStateMap.get(anc)
+          if (ws.state === 'permission' || !prev) {
+            nodeStateMap.set(anc, ws.state)
+          }
+        }
+      }
+    }
+
+    const nodes = rawSnap.nodes.map((n) => ({
+      ...n,
+      liveState: nodeStateMap.get(n.id) || null,
+      runningCount: nodeRunCount.get(n.id) || 0
+    }))
+
+    return {
+      ...rawSnap,
+      nodes,
+      runningWorkspaces
+    }
+  }
+
+  async function refreshWorkspaceStatusesOnly(): Promise<boolean> {
+    try {
+      const wsRes = await orca.host.call('workspace.list', { includeStatus: true })
+      workspaceCache.clear()
+      const sigParts: string[] = []
+      for (const ws of wsRes.workspaces || []) {
+        const st = ws.status?.state
+        workspaceCache.set(ws.id, {
+          id: ws.id,
+          name: ws.name,
+          path: ws.path,
+          hostId: ws.hostId,
+          projectId: ws.projectId ?? null,
+          state: st
+        })
+        if (st === 'working' || st === 'permission') {
+          sigParts.push(`${ws.id}:${st}`)
+        }
+      }
+      const nextSig = sigParts.sort().join('|')
+      const changed = nextSig !== lastRunningSignature
+      lastRunningSignature = nextSig
+      return changed
+    } catch {
+      return false
+    }
+  }
+
   async function updateStatusBar(snap?: VaultSnapshotDto): Promise<void> {
     try {
-      const current = snap || getFullSnapshot(getMountedVaultDir())
+      const current = enrichWithLiveStatus(snap || getFullSnapshot(getMountedVaultDir()))
       const nodeLabel =
         current.focusedNodeId === '_global'
           ? '全局'
           : current.focusedNodeId.split('/').pop() || 'ContextDock'
+      const runCount = current.runningWorkspaces?.length || 0
+      const prefix = runCount > 0 ? `🟡 运行中 ${runCount} · ` : ''
       await orca.host.call('statusBar.update', {
         id: 'active-context',
-        text: `ContextDock · ${nodeLabel} (${current.selectedItems.length})`,
-        tone: current.selectedItems.length > 0 ? 'accent' : 'neutral',
-        tooltip: `当前焦点: ${current.focusedNodeId} | 已激活 ${current.selectedItems.length} 项上下文 (点击打开全宽总控台)`
+        text: `${prefix}ContextDock · ${nodeLabel} (${current.selectedItems.length})`,
+        tone: runCount > 0 ? 'warning' : current.selectedItems.length > 0 ? 'accent' : 'neutral',
+        tooltip:
+          runCount > 0
+            ? `当前有 ${runCount} 个工作区正在运行: ${current.runningWorkspaces?.map((r) => r.projectTitle).join(', ')}`
+            : `当前焦点: ${current.focusedNodeId} | 已激活 ${current.selectedItems.length} 项上下文`
       })
     } catch {
       // statusBar is desktop-only; ignore in headless test runners
@@ -56,7 +142,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   function notifyAllSurfaces(): void {
     try {
-      const snap = getFullSnapshot(getMountedVaultDir())
+      const snap = enrichWithLiveStatus(getFullSnapshot(getMountedVaultDir()))
       orca.panels.post('vault.changed', snap)
       void updateStatusBar(snap)
     } catch (err) {
@@ -88,7 +174,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const [projRes, wsRes] = await Promise.all([
         orca.host.call('project.list'),
-        orca.host.call('workspace.list')
+        orca.host.call('workspace.list', { includeStatus: true })
       ])
       workspaceCache.clear()
       for (const ws of wsRes.workspaces || []) {
@@ -97,18 +183,21 @@ export default function activate(orca: OrcaWorkerApi): void {
           name: ws.name,
           path: ws.path,
           hostId: ws.hostId,
-          projectId: ws.projectId ?? null
+          projectId: ws.projectId ?? null,
+          state: ws.status?.state
         })
       }
-      const snap = syncOrcaProjects(
-        getMountedVaultDir(),
-        projRes.projects || [],
-        wsRes.workspaces || []
+      const snap = enrichWithLiveStatus(
+        syncOrcaProjects(
+          getMountedVaultDir(),
+          projRes.projects || [],
+          wsRes.workspaces || []
+        )
       )
       await updateStatusBar(snap)
       return snap
     } catch {
-      const snap = getFullSnapshot(getMountedVaultDir())
+      const snap = enrichWithLiveStatus(getFullSnapshot(getMountedVaultDir()))
       await updateStatusBar(snap)
       return snap
     }
@@ -148,12 +237,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (input?.syncHost) {
       return await syncFromOrcaHost()
     }
-    const snap = getFullSnapshot(getMountedVaultDir())
+    await refreshWorkspaceStatusesOnly()
+    const snap = enrichWithLiveStatus(getFullSnapshot(getMountedVaultDir()))
     void updateStatusBar(snap)
     return snap
   })
 
   orca.panels.handle('hub.action', async ({ name, input }) => {
+    if (name === 'orca.openWorkspace' && input?.workspaceId) {
+      await orca.host.call('workspace.open', { workspaceId: String(input.workspaceId) })
+      return enrichWithLiveStatus(getFullSnapshot(getMountedVaultDir()))
+    }
     if (name === 'vault.syncOrca') {
       const snap = await syncFromOrcaHost()
       orca.panels.post('vault.changed', snap)
@@ -260,9 +354,23 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   watchMountedVault()
   void syncFromOrcaHost()
+
+  // Lightweight background status sync so parent-node running indicators update automatically
+  if (orca.host.has('statusBar.update')) {
+    statusPollTimer = setInterval(() => {
+      void refreshWorkspaceStatusesOnly().then((changed) => {
+        if (changed) notifyAllSurfaces()
+      })
+    }, 3500)
+    statusPollTimer.unref?.()
+  }
 }
 
 export function deactivate(): void {
+  if (statusPollTimer) {
+    clearInterval(statusPollTimer)
+    statusPollTimer = null
+  }
   if (debounceTimer) {
     clearTimeout(debounceTimer)
     debounceTimer = null

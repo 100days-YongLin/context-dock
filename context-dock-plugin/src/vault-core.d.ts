@@ -57,6 +57,16 @@ export interface VaultNodeDto {
   items: ContextItemDto[]
   outputs: OutputRunDto[]
   checkedCount: number
+  liveState?: 'working' | 'permission' | null
+  runningCount?: number
+}
+
+export interface RunningWorkspaceDto {
+  workspaceId: string
+  name: string
+  projectTitle: string
+  nodeId: string
+  state: 'working' | 'permission'
 }
 
 export interface SelectedBasketItemDto {
@@ -79,6 +89,7 @@ export interface VaultSnapshotDto {
   workspaceNodeMap: Record<string, string>
   nodes: VaultNodeDto[]
   selectedItems: SelectedBasketItemDto[]
+  runningWorkspaces?: RunningWorkspaceDto[]
 }
 
 export function getMountedVaultDir(): string

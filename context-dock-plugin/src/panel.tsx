@@ -110,12 +110,17 @@ function buildNestedTreeItems(nodes: VaultNodeDto[]): TreeItem[] {
     const children = childrenNodes.map(toTreeItem)
     const subtreeChecked = totalCheckedInSubtree.get(node.id) || 0
     const descParts: string[] = []
+    if (node.runningCount && node.runningCount > 0) {
+      descParts.push(
+        node.liveState === 'permission' ? `🟠 待确认 ${node.runningCount}` : `🟡 运行中 ${node.runningCount}`
+      )
+    }
     if (children.length > 0) descParts.push(`${children.length} 子项`)
     if (subtreeChecked > 0) descParts.push(`已勾 ${subtreeChecked}`)
 
     return {
       key: node.id,
-      label: node.title,
+      label: node.runningCount && node.runningCount > 0 ? `🟡 ${node.title}` : node.title,
       description: descParts.length > 0 ? descParts.join(' · ') : undefined,
       icon: node.id === '_global' ? 'globe' : children.length > 0 ? 'folder' : 'branch',
       children: children.length > 0 ? children : undefined
@@ -192,12 +197,21 @@ export default function ContextDockPanel() {
     const subCount = descendants.length - 1
     const totalChecked = descendants.reduce((acc, n) => acc + n.checkedCount, 0)
     const metaTags: string[] = []
+    if (root.runningCount && root.runningCount > 0) {
+      metaTags.push(root.liveState === 'permission' ? '待确认' : `运行中 ${root.runningCount}`)
+    }
     if (subCount > 0) metaTags.push(`${subCount} 子级`)
     if (totalChecked > 0) metaTags.push(`已勾 ${totalChecked}`)
     const suffix = metaTags.length > 0 ? ` (${metaTags.join(' · ')})` : ''
+    const statusIcon =
+      root.runningCount && root.runningCount > 0
+        ? root.liveState === 'permission'
+          ? '🟠 '
+          : '🟡 '
+        : '📁 '
     return {
       value: root.id,
-      label: `📁 ${root.title}${suffix}`
+      label: `${statusIcon}${root.title}${suffix}`
     }
   })
 
@@ -216,11 +230,13 @@ export default function ContextDockPanel() {
           },
           ...currentProjectDescendants.map((sub) => {
             const relDepth = Math.max(0, sub.depth - 2)
-            const prefix = relDepth > 0 ? `${'  '.repeat(relDepth)}↳ ` : '🔹 '
+            const runIcon = sub.runningCount && sub.runningCount > 0 ? '🟡 ' : '🔹 '
+            const prefix = relDepth > 0 ? `${'  '.repeat(relDepth)}↳ ` : runIcon
             const checkedTag = sub.checkedCount > 0 ? ` · 已勾 ${sub.checkedCount}` : ''
+            const runTag = sub.runningCount && sub.runningCount > 0 ? ' · 运行中' : ''
             return {
               value: sub.id,
-              label: `${prefix}${sub.title}${checkedTag}`
+              label: `${prefix}${sub.title}${runTag}${checkedTag}`
             }
           })
         ]
@@ -331,6 +347,45 @@ export default function ContextDockPanel() {
             />
           </Row>
         </Callout>
+      ) : null}
+
+      {/* 全局运行态冒泡概览：折叠时也能一眼看到哪个父项目正在跑任务并一键跳转 */}
+      {snap.runningWorkspaces && snap.runningWorkspaces.length > 0 ? (
+        <Box
+          direction="column"
+          gap="xs"
+          padding="xs"
+          border="warning"
+          radius="md"
+          background="warning"
+        >
+          <Row justify="between" align="center">
+            <Text size="xs" weight="semibold" tone="warning">
+              {`🟡 正在运行 (${snap.runningWorkspaces.length})`}
+            </Text>
+            <Text size="xs" muted>
+              点击直达工作区
+            </Text>
+          </Row>
+          <Row gap="xs" wrap>
+            {snap.runningWorkspaces.map((rw) => (
+              <Button
+                key={rw.workspaceId}
+                size="xs"
+                variant="outline"
+                tone="warning"
+                icon="activity"
+                onPress={() =>
+                  void runAction('orca.openWorkspace', { workspaceId: rw.workspaceId })
+                }
+              >
+                {rw.projectTitle === rw.name
+                  ? rw.projectTitle
+                  : `${rw.projectTitle} / ${rw.name}`}
+              </Button>
+            ))}
+          </Row>
+        </Box>
       ) : null}
 
       {/* 清晰双级父子导航器 + 可折叠原生目录树 */}

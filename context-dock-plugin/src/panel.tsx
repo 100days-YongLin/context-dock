@@ -182,25 +182,33 @@ export default function ContextDockPanel() {
     snap.nodes.find((n) => n.id === snap.focusedNodeId) || snap.nodes[0]
   const isGlobal = activeNode.id === '_global'
 
-  // 一级根节点（仅包含 全局上下文 + 一级大项目，绝不混入子节点！）
-  const rootId = isGlobal ? '_global' : activeNode.id.split('/')[0]
-  const topLevelNodes = snap.nodes.filter((n) => n.id === '_global' || n.depth === 1)
+  // 解析当前路径层级: depth 1 (大分组/顶层) -> depth 2 (组内项目) -> depth 3+ (项目细分模块)
+  const pathParts = isGlobal ? [] : activeNode.id.split('/')
+  const level1Id = isGlobal ? '_global' : pathParts[0]
+  const level2Id = pathParts.length >= 2 ? `${pathParts[0]}/${pathParts[1]}` : ''
 
-  const topLevelOptions = topLevelNodes.map((root) => {
+  const level1Nodes = snap.nodes.filter((n) => n.id === '_global' || n.depth === 1)
+  const level1NodeObj = snap.nodes.find((n) => n.id === level1Id)
+
+  const level1Options = level1Nodes.map((root) => {
     if (root.id === '_global') {
       const suffix = root.checkedCount > 0 ? ` · 已勾 ${root.checkedCount}` : ''
       return { value: '_global', label: `🌐 全局上下文${suffix}` }
     }
+    const directChildren = snap.nodes.filter((n) => n.parentId === root.id)
     const descendants = snap.nodes.filter(
       (n) => n.id === root.id || n.id.startsWith(root.id + '/')
     )
-    const subCount = descendants.length - 1
     const totalChecked = descendants.reduce((acc, n) => acc + n.checkedCount, 0)
     const metaTags: string[] = []
     if (root.runningCount && root.runningCount > 0) {
       metaTags.push(root.liveState === 'permission' ? '待确认' : `运行中 ${root.runningCount}`)
     }
-    if (subCount > 0) metaTags.push(`${subCount} 子级`)
+    if (directChildren.length > 0) {
+      metaTags.push(
+        root.kind === 'group' ? `${directChildren.length} 项目` : `${directChildren.length} 子级`
+      )
+    }
     if (totalChecked > 0) metaTags.push(`已勾 ${totalChecked}`)
     const suffix = metaTags.length > 0 ? ` (${metaTags.join(' · ')})` : ''
     const statusIcon =
@@ -208,35 +216,66 @@ export default function ContextDockPanel() {
         ? root.liveState === 'permission'
           ? '🟠 '
           : '🟡 '
-        : '📁 '
+        : root.kind === 'group'
+          ? '🗂 '
+          : '📁 '
     return {
       value: root.id,
       label: `${statusIcon}${root.title}${suffix}`
     }
   })
 
-  // 当前一级大项目下的子层级列表（仅当选中具体项目且该项目有子模块时出现，层级分明！）
-  const currentProjectDescendants = isGlobal
+  // 第 2 级：当前大组下的项目列表
+  const level2Nodes = isGlobal
     ? []
-    : snap.nodes.filter((n) => n.id.startsWith(rootId + '/'))
-  const rootProjectNode = snap.nodes.find((n) => n.id === rootId)
+    : snap.nodes.filter((n) => n.parentId === level1Id)
 
-  const subLevelOptions =
-    !isGlobal && rootProjectNode
+  const level2Options =
+    !isGlobal && level1NodeObj && level2Nodes.length > 0
       ? [
           {
-            value: rootProjectNode.id,
-            label: `📌 项目公共级 (${rootProjectNode.title})${rootProjectNode.checkedCount > 0 ? ` · 已勾 ${rootProjectNode.checkedCount}` : ''}`
+            value: level1NodeObj.id,
+            label: `📌 [本组公共级] ${level1NodeObj.title}${level1NodeObj.checkedCount > 0 ? ` · 已勾 ${level1NodeObj.checkedCount}` : ''}`
           },
-          ...currentProjectDescendants.map((sub) => {
-            const relDepth = Math.max(0, sub.depth - 2)
-            const runIcon = sub.runningCount && sub.runningCount > 0 ? '🟡 ' : '🔹 '
-            const prefix = relDepth > 0 ? `${'  '.repeat(relDepth)}↳ ` : runIcon
+          ...level2Nodes.map((proj) => {
+            const projDescendants = snap.nodes.filter(
+              (n) => n.id === proj.id || n.id.startsWith(proj.id + '/')
+            )
+            const subCount = projDescendants.length - 1
+            const projChecked = projDescendants.reduce((a, b) => a + b.checkedCount, 0)
+            const runIcon = proj.runningCount && proj.runningCount > 0 ? '🟡 ' : '📁 '
+            const tags: string[] = []
+            if (proj.runningCount && proj.runningCount > 0) tags.push('运行中')
+            if (subCount > 0) tags.push(`${subCount} 子模块`)
+            if (projChecked > 0) tags.push(`已勾 ${projChecked}`)
+            return {
+              value: proj.id,
+              label: `${runIcon}${proj.title}${tags.length ? ` (${tags.join(' · ')})` : ''}`
+            }
+          })
+        ]
+      : []
+
+  // 第 3 级：仅当选中的具体项目下面建了自定义子模块（如 插图绘制 / 文章撰写）时才显示！
+  const level2NodeObj = level2Id ? snap.nodes.find((n) => n.id === level2Id) : null
+  const level3Nodes = level2Id
+    ? snap.nodes.filter((n) => n.id.startsWith(level2Id + '/'))
+    : []
+
+  const level3Options =
+    level2NodeObj && level3Nodes.length > 0
+      ? [
+          {
+            value: level2NodeObj.id,
+            label: `📌 [项目公共级] ${level2NodeObj.title}${level2NodeObj.checkedCount > 0 ? ` · 已勾 ${level2NodeObj.checkedCount}` : ''}`
+          },
+          ...level3Nodes.map((sub) => {
+            const relDepth = Math.max(0, sub.depth - 3)
+            const prefix = relDepth > 0 ? `${'  '.repeat(relDepth)}↳ ` : '🔹 '
             const checkedTag = sub.checkedCount > 0 ? ` · 已勾 ${sub.checkedCount}` : ''
-            const runTag = sub.runningCount && sub.runningCount > 0 ? ' · 运行中' : ''
             return {
               value: sub.id,
-              label: `${prefix}${sub.title}${runTag}${checkedTag}`
+              label: `${prefix}${sub.title}${checkedTag}`
             }
           })
         ]
@@ -267,14 +306,14 @@ export default function ContextDockPanel() {
       set(statusNoticeAtom, '请填写子层级或项目名称')
       return
     }
-    const parentId = isGlobal ? '' : rootId
+    const parentId = isGlobal ? '' : activeNode.id
     await runAction('node.create', {
       parentNodeId: parentId,
       title: subTitle.trim()
     })
     set(subNodeTitleAtom, '')
     set(composerModeAtom, 'none')
-    set(statusNoticeAtom, `已在「${parentId || '根目录'}」下创建「${subTitle.trim()}」`)
+    set(statusNoticeAtom, `已在「${activeNode.title}」下创建「${subTitle.trim()}」`)
   }
 
   async function handleLaunch(): Promise<void> {
@@ -388,11 +427,11 @@ export default function ContextDockPanel() {
         </Box>
       ) : null}
 
-      {/* 清晰双级父子导航器 + 可折叠原生目录树 */}
+      {/* 清晰分级导航器（与 Orca 左栏 5 个顶层大组 1:1 对齐） + 可折叠原生目录树 */}
       <Box direction="column" gap="xs" padding="sm" border radius="md" background="card">
         <Row justify="between" align="center">
           <Text size="xs" weight="semibold" muted>
-            1. 一级大项目
+            {level1NodeObj?.kind === 'group' ? '1. 顶层项目分组 (5 组)' : '1. 顶层分组 / 项目'}
           </Text>
           <Button
             size="xs"
@@ -405,15 +444,23 @@ export default function ContextDockPanel() {
         </Row>
 
         <Select
-          label="一级项目"
+          label="顶层分组"
           labelHidden
-          value={rootId}
-          options={topLevelOptions}
-          onChange={(val) => void runAction('node.focus', { nodeId: val })}
+          value={level1Id}
+          options={level1Options}
+          onChange={(val) => {
+            if (val === '_global') {
+              void runAction('node.focus', { nodeId: '_global' })
+              return
+            }
+            // 默认自动定位到该分组下的第一个项目（无项目则定位分组本身）
+            const firstProj = snap.nodes.find((n) => n.parentId === val)
+            void runAction('node.focus', { nodeId: firstProj ? firstProj.id : val })
+          }}
         />
 
-        {/* 二级子模块选择器：仅在有子层级时独立分区显示，父子一目了然 */}
-        {!isGlobal && currentProjectDescendants.length > 0 ? (
+        {/* 第 2 级：组内项目（仅当该分组下有项目时显示） */}
+        {!isGlobal && level2Options.length > 0 ? (
           <Box
             direction="column"
             gap="xs"
@@ -422,15 +469,38 @@ export default function ContextDockPanel() {
             radius="sm"
             background="muted"
           >
+            <Text size="xs" weight="semibold" muted>
+              {`↳ 2. 组内项目 (${level2Nodes.length})`}
+            </Text>
+            <Select
+              label="组内项目"
+              labelHidden
+              value={level2Id || level1Id}
+              options={level2Options}
+              onChange={(val) => void runAction('node.focus', { nodeId: val })}
+            />
+          </Box>
+        ) : null}
+
+        {/* 第 3 级：项目内自定义子模块（仅当你在该项目下建了子切面如“插图绘制/文章撰写”时才出现！） */}
+        {!isGlobal && level3Options.length > 0 ? (
+          <Box
+            direction="column"
+            gap="xs"
+            padding="xs"
+            border="accent"
+            radius="sm"
+            background="none"
+          >
             <Row justify="between" align="center">
               <Text size="xs" weight="semibold" tone="accent">
-                {`↳ 2. 子模块 (${currentProjectDescendants.length})`}
+                {`↳ 3. 项目子切面 (${level3Nodes.length})`}
               </Text>
-              {activeNode.depth > 1 ? (
+              {activeNode.depth >= 3 ? (
                 <IconButton
                   icon="delete"
-                  label="删除当前子模块"
-                  tooltip={`删除子层级「${activeNode.title}」`}
+                  label="删除当前子切面"
+                  tooltip={`删除子切面「${activeNode.title}」`}
                   size="xs"
                   variant="ghost"
                   onPress={() =>
@@ -440,10 +510,10 @@ export default function ContextDockPanel() {
               ) : null}
             </Row>
             <Select
-              label="二级子模块"
+              label="项目子切面"
               labelHidden
               value={activeNode.id}
-              options={subLevelOptions}
+              options={level3Options}
               onChange={(val) => void runAction('node.focus', { nodeId: val })}
             />
           </Box>
@@ -580,8 +650,8 @@ export default function ContextDockPanel() {
         <Card
           title={
             isGlobal
-              ? '新建一级大项目'
-              : `在「${rootProjectNode?.title || activeNode.title}」下新建子模块`
+              ? '新建顶层分组或项目'
+              : `在「${activeNode.title}」下新建子层级`
           }
         >
           <Stack gap="xs">

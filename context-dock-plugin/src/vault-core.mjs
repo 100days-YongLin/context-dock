@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -201,7 +202,9 @@ function readNodeMeta(nodeDir, fallbackId, fallbackTitle) {
     id: fallbackId,
     title: meta.title || fallbackTitle,
     kind: fallbackId === '_global' ? 'global' : meta.kind || 'project',
+    sortOrder: typeof meta.sortOrder === 'number' ? meta.sortOrder : 999,
     workDir: meta.workDir || '',
+    orcaGroupId: meta.orcaGroupId || '',
     orcaProjectId: meta.orcaProjectId || '',
     orcaWorkspaceId: meta.orcaWorkspaceId || '',
     defaultTarget: meta.defaultTarget || 'orca-antigravity',
@@ -511,7 +514,16 @@ function scanProjectNodeIds(projectsRoot, relPrefix = '') {
   const entries = fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !reserved.has(d.name))
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+    .map((d) => {
+      const childDir = path.join(dir, d.name)
+      const meta = readJsonSafe(path.join(childDir, 'node.json'), {})
+      const sortOrder = typeof meta.sortOrder === 'number' ? meta.sortOrder : 999
+      return { name: d.name, sortOrder }
+    })
+    .sort(
+      (a, b) =>
+        a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'zh-CN')
+    )
 
   for (const entry of entries) {
     const nodeId = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
@@ -597,11 +609,108 @@ export function getFullSnapshot(vaultDir = getMountedVaultDir()) {
   }
 }
 
-export function syncOrcaProjects(vaultDir, orcaProjects = [], orcaWorkspaces = []) {
-  const root = ensureVault(vaultDir)
-  const existingIds = new Set(scanProjectNodeIds(path.join(root, 'projects')))
+function tryReadOrcaProfileGroups() {
+  if (process.env.CONTEXT_DOCK_VAULT) return null
+  const sqliteBin = '/usr/bin/sqlite3'
+  const userDataDir =
+    process.env.ORCA_USER_DATA_PATH ||
+    path.join(os.homedir(), 'Library', 'Application Support', 'orca')
+  const dbPath = path.join(userDataDir, 'profiles', 'local-default', 'profile-state.db')
+  if (!fs.existsSync(sqliteBin) || !fs.existsSync(dbPath)) return null
 
-  // Build map of existing orcaProjectId -> nodeId so renamed folders don't duplicate
+  try {
+    const out = execFileSync(
+      sqliteBin,
+      ['-readonly', '-json', dbPath, 'SELECT * FROM profile_state_documents;'],
+      { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }
+    ).trim()
+    if (!out) return null
+    const rows = JSON.parse(out)
+    const map = {}
+    for (const r of rows) {
+      const vals = Object.values(r)
+      if (vals.length >= 2) {
+        const k = String(vals[0])
+        if (k === 'projectGroups' || k === 'repos') {
+          map[k] = String(vals[1])
+        }
+      }
+    }
+    if (map.projectGroups && map.repos) {
+      return {
+        groups: JSON.parse(map.projectGroups),
+        repos: JSON.parse(map.repos)
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+export function syncOrcaProjects(vaultDir, orcaProjects = [], _orcaWorkspaces = []) {
+  const root = ensureVault(vaultDir)
+  const profileTree =
+    vaultDir === getMountedVaultDir() ? tryReadOrcaProfileGroups() : null
+
+  if (profileTree && Array.isArray(profileTree.groups) && profileTree.groups.length > 0) {
+    const sortedGroups = [...profileTree.groups].sort(
+      (a, b) => (a.tabOrder ?? 999) - (b.tabOrder ?? 999)
+    )
+
+    for (let gIdx = 0; gIdx < sortedGroups.length; gIdx++) {
+      const g = sortedGroups[gIdx]
+      if (!g || !g.name) continue
+      const groupSeg = sanitizeSegment(g.name)
+      const groupDir = nodeIdToAbsDir(root, groupSeg)
+      fs.mkdirSync(path.join(groupDir, 'context'), { recursive: true })
+      fs.mkdirSync(path.join(groupDir, 'files'), { recursive: true })
+      fs.mkdirSync(path.join(groupDir, 'outputs'), { recursive: true })
+
+      const gMeta = readNodeMeta(groupDir, groupSeg, g.name)
+      writeNodeMeta(groupDir, {
+        ...gMeta,
+        title: g.name,
+        kind: 'group',
+        sortOrder: typeof g.tabOrder === 'number' ? g.tabOrder : gIdx,
+        orcaGroupId: g.id || ''
+      })
+
+      const groupRepos = (profileTree.repos || [])
+        .filter((r) => r && !r.isHidden && r.projectGroupId === g.id)
+        .filter((r) => path.resolve(r.path || '') !== root)
+        .sort((a, b) => (a.projectGroupOrder ?? 999) - (b.projectGroupOrder ?? 999))
+
+      for (let rIdx = 0; rIdx < groupRepos.length; rIdx++) {
+        const r = groupRepos[rIdx]
+        const rawName = r.displayName || r.name || path.basename(r.path || '')
+        if (!rawName) continue
+        const projSeg = sanitizeSegment(rawName)
+        const projNodeId = `${groupSeg}/${projSeg}`
+        const projDir = nodeIdToAbsDir(root, projNodeId)
+        fs.mkdirSync(path.join(projDir, 'context'), { recursive: true })
+        fs.mkdirSync(path.join(projDir, 'files'), { recursive: true })
+        fs.mkdirSync(path.join(projDir, 'outputs'), { recursive: true })
+
+        const pMeta = readNodeMeta(projDir, projNodeId, rawName)
+        writeNodeMeta(projDir, {
+          ...pMeta,
+          title: rawName,
+          kind: r.kind || 'project',
+          sortOrder: typeof r.projectGroupOrder === 'number' ? r.projectGroupOrder : rIdx,
+          workDir: r.path || pMeta.workDir || '',
+          orcaGroupId: g.id || '',
+          orcaProjectId: r.projectId || r.id || pMeta.orcaProjectId
+        })
+      }
+    }
+
+    return getFullSnapshot(root)
+  }
+
+  // Fallback when no Orca profile projectGroups exist (e.g. unit tests or ungrouped hosts):
+  // Only sync top-level projects; NEVER import ephemeral chat/worktree tabs as permanent sub-nodes!
+  const existingIds = new Set(scanProjectNodeIds(path.join(root, 'projects')))
   const projIdMap = new Map()
   for (const id of existingIds) {
     if (id.includes('/')) continue
@@ -609,9 +718,11 @@ export function syncOrcaProjects(vaultDir, orcaProjects = [], orcaWorkspaces = [
     if (meta.orcaProjectId) projIdMap.set(meta.orcaProjectId, id)
   }
 
-  for (const proj of orcaProjects) {
+  for (let idx = 0; idx < orcaProjects.length; idx++) {
+    const proj = orcaProjects[idx]
     if (!proj || proj.hidden) continue
     if (proj.hostId && proj.hostId !== 'local') continue
+    if (proj.path && path.resolve(proj.path) === root) continue
     const rawName = proj.name || proj.displayName || path.basename(proj.path || '')
     if (!rawName || rawName.includes('Home (~)')) continue
 
@@ -626,42 +737,11 @@ export function syncOrcaProjects(vaultDir, orcaProjects = [], orcaWorkspaces = [
       ...curMeta,
       title: curMeta.title || rawName,
       kind: proj.kind || 'project',
+      sortOrder: curMeta.sortOrder !== 999 ? curMeta.sortOrder : idx,
       workDir: proj.path || curMeta.workDir || '',
       orcaProjectId: proj.id || curMeta.orcaProjectId
     })
     projIdMap.set(proj.id, nodeId)
-
-    // Sync distinct named child workspaces under this project as 2nd-level nodes
-    const childWorkspaces = orcaWorkspaces.filter(
-      (ws) =>
-        ws &&
-        (!ws.hostId || ws.hostId === 'local') &&
-        ws.projectId === proj.id &&
-        ws.name &&
-        ws.name !== 'main' &&
-        ws.name !== 'master' &&
-        sanitizeSegment(ws.name) !== nodeId
-    )
-
-    if (childWorkspaces.length >= 2) {
-      for (const ws of childWorkspaces) {
-        const subSeg = sanitizeSegment(ws.name)
-        const subId = `${nodeId}/${subSeg}`
-        const subDir = nodeIdToAbsDir(root, subId)
-        fs.mkdirSync(path.join(subDir, 'context'), { recursive: true })
-        fs.mkdirSync(path.join(subDir, 'files'), { recursive: true })
-        fs.mkdirSync(path.join(subDir, 'outputs'), { recursive: true })
-        const subMeta = readNodeMeta(subDir, subId, ws.name)
-        writeNodeMeta(subDir, {
-          ...subMeta,
-          title: subMeta.title || ws.name,
-          kind: 'subnode',
-          workDir: ws.path || proj.path || subMeta.workDir,
-          orcaProjectId: proj.id,
-          orcaWorkspaceId: ws.id
-        })
-      }
-    }
   }
 
   return getFullSnapshot(root)

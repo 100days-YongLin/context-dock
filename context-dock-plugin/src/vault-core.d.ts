@@ -111,6 +111,8 @@ export function readOrcaActiveTabForPath(opts?: {
   workDir?: string
   workspaceId?: string
 }): {
+  worktreeId?: string
+  workDir?: string
   tabId: string
   tabTitle: string
   tabKind: string

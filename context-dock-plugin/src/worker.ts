@@ -19,6 +19,7 @@ let diskWatcher: fs.FSWatcher | null = null
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let statusPollTimer: ReturnType<typeof setInterval> | null = null
 let lastRunningSignature = ''
+let lastAutoFollowedDialogWt = ''
 let cachedLiveFocusContext: {
   workspaceId?: string
   branch: string
@@ -91,23 +92,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     }))
 
     let focusedDialog: FocusedDialogDto | null = null
-    if (cachedLiveFocusContext) {
+    // Prefer globally newest visited tab/worktree from Orca session (tracks Sessions sidebar switches too!)
+    const globalNewestTab = readOrcaActiveTabForPath()
+    if (globalNewestTab || cachedLiveFocusContext) {
       const ctx = cachedLiveFocusContext
-      const ws = ctx.workspaceId ? workspaceCache.get(ctx.workspaceId) : undefined
+      const activeWtId = globalNewestTab?.worktreeId || ctx?.workspaceId || ''
+      const ws = activeWtId ? workspaceCache.get(activeWtId) : undefined
+      const effectivePath = globalNewestTab?.workDir || ws?.path || ''
+
       const matchedNodeId =
         resolveNodeForWorkspace(rawSnap.vaultDir, {
-          workspaceId: ctx.workspaceId || '',
-          workspaceName: ctx.displayName || ws?.name || '',
-          cwd: ws?.path || ''
+          workspaceId: activeWtId,
+          workspaceName: ws?.name || ctx?.displayName || '',
+          cwd: effectivePath
         }) || '_global'
 
-      const tabInfo = readOrcaActiveTabForPath({
-        workDir: ws?.path || '',
-        workspaceId: ctx.workspaceId || ''
-      })
-
       const terminalFallbackTitle =
-        ctx.terminals && ctx.terminals.length > 0
+        ctx?.terminals && ctx.terminals.length > 0
           ? ctx.terminals[0].title || '终端会话'
           : ''
 
@@ -120,27 +121,28 @@ export default function activate(orca: OrcaWorkerApi): void {
 
       const breadcrumb =
         matchedNodeId === '_global'
-          ? ctx.displayName || '未关联项目'
+          ? ws?.name || ctx?.displayName || '未关联项目'
           : matchedNodeId.split('/').join(' ▸ ')
 
       focusedDialog = {
-        workspaceId: ctx.workspaceId || '',
-        workspaceName: ctx.displayName || ws?.name || '',
-        branch: ctx.branch || '',
-        tabId: tabInfo?.tabId || '',
+        workspaceId: activeWtId,
+        workspaceName: ws?.name || ctx?.displayName || '',
+        branch: ctx?.workspaceId === activeWtId ? ctx?.branch || '' : '',
+        tabId: globalNewestTab?.tabId || '',
         tabTitle:
-          tabInfo?.tabTitle ||
+          globalNewestTab?.tabTitle ||
           terminalFallbackTitle ||
-          ctx.displayName ||
+          ws?.name ||
+          ctx?.displayName ||
           '当前工作区会话',
         tabKind:
-          tabInfo?.tabKind ||
-          (ctx.terminals && ctx.terminals.length > 0 ? 'terminal' : 'workspace'),
-        agent: tabInfo?.agent || null,
+          globalNewestTab?.tabKind ||
+          (ctx?.terminals && ctx.terminals.length > 0 ? 'terminal' : 'workspace'),
+        agent: globalNewestTab?.agent || null,
         state: liveState,
         nodeId: matchedNodeId,
         nodeBreadcrumb: breadcrumb,
-        totalTabs: tabInfo?.totalTabs || ctx.terminals?.length || 1
+        totalTabs: globalNewestTab?.totalTabs || ctx?.terminals?.length || 1
       }
     }
 
@@ -175,15 +177,28 @@ export default function activate(orca: OrcaWorkerApi): void {
           sigParts.push(`${ws.id}:${st}`)
         }
       }
-      if (liveCtx) {
-        const liveWs = liveCtx.workspaceId ? workspaceCache.get(liveCtx.workspaceId) : undefined
-        const tabInfo = readOrcaActiveTabForPath({
-          workDir: liveWs?.path || '',
-          workspaceId: liveCtx.workspaceId || ''
-        })
+      const globalTab = readOrcaActiveTabForPath()
+      if (globalTab) {
         sigParts.push(
-          `focus:${liveCtx.workspaceId || ''}:${liveCtx.displayName}:${tabInfo?.tabId || ''}:${tabInfo?.tabTitle || ''}`
+          `focus:${globalTab.worktreeId || ''}:${globalTab.tabId}:${globalTab.tabTitle}`
         )
+        // Auto-follow panel node when user switches to a different conversation worktree in Orca!
+        if (
+          globalTab.worktreeId &&
+          globalTab.worktreeId !== lastAutoFollowedDialogWt
+        ) {
+          lastAutoFollowedDialogWt = globalTab.worktreeId
+          const vaultDir = getMountedVaultDir()
+          const targetNode = resolveNodeForWorkspace(vaultDir, {
+            workspaceId: globalTab.worktreeId,
+            cwd: globalTab.workDir || ''
+          })
+          if (targetNode && targetNode !== '_global') {
+            setFocusedNode(vaultDir, targetNode, globalTab.worktreeId, globalTab.workDir || '')
+          }
+        }
+      } else if (liveCtx) {
+        sigParts.push(`focus:${liveCtx.workspaceId || ''}:${liveCtx.displayName}`)
       }
       const nextSig = sigParts.sort().join('|')
       const changed = nextSig !== lastRunningSignature

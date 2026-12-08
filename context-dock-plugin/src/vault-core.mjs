@@ -681,20 +681,26 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '' } = {}
     const parsedFromWs = extractPathFromOrcaWorkspaceId(workspaceId)
     const effectiveDir = workDir || parsedFromWs.path || ''
     const cleanDir = effectiveDir ? path.resolve(expandHome(effectiveDir)) : ''
-    const candidateWts = [...unifiedByWt.keys()].filter((wtKey) => {
-      if (workspaceId && wtKey === workspaceId) return true
-      if (cleanDir) {
-        return (
-          wtKey.endsWith(`::${cleanDir}`) ||
-          wtKey.includes(`::${cleanDir}::workspace:`)
-        )
-      }
-      return false
-    })
+
+    let candidateWts = [...unifiedByWt.keys()]
+    if (workspaceId || cleanDir) {
+      const filtered = candidateWts.filter((wtKey) => {
+        if (workspaceId && wtKey === workspaceId) return true
+        if (cleanDir) {
+          return (
+            wtKey.endsWith(`::${cleanDir}`) ||
+            wtKey.includes(`::${cleanDir}::workspace:`)
+          )
+        }
+        return false
+      })
+      if (filtered.length > 0) candidateWts = filtered
+    }
 
     if (candidateWts.length === 0) return null
     candidateWts.sort((a, b) => (visitedByWt.get(b) || 0) - (visitedByWt.get(a) || 0))
     const bestWt = candidateWts[0]
+    const bestParsed = extractPathFromOrcaWorkspaceId(bestWt)
 
     const tabs = Array.isArray(unifiedByWt.get(bestWt)) ? unifiedByWt.get(bestWt) : []
     if (tabs.length === 0) return null
@@ -710,6 +716,8 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '' } = {}
 
     if (!activeTab) return null
     return {
+      worktreeId: bestWt,
+      workDir: bestParsed.path || cleanDir,
       tabId: activeTab.id || '',
       tabTitle: activeTab.customLabel || activeTab.label || '未命名标签页',
       tabKind: activeTab.contentType || 'workspace',

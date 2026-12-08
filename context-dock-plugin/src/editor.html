@@ -737,6 +737,7 @@
         </div>
       </div>
       <div class="scroll-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div id="focused-dialog-card" style="display:none;background:var(--cd-bg);border:1px solid var(--cd-primary);border-radius:7px;padding:8px 10px;"></div>
         <div id="basket-container" style="max-height:200px;overflow-y:auto;"></div>
 
         <div style="font-size:11px;color:var(--cd-muted-fg);background:var(--cd-bg);border:1px dashed var(--cd-border);padding:7px 9px;border-radius:6px;">
@@ -848,6 +849,7 @@
     state.focusedNodeId = snap.focusedNodeId || '_global'
     state.nodes = snap.nodes
     state.selectedItems = snap.selectedItems || []
+    state.focusedDialog = snap.focusedDialog || null
 
     // Always keep ancestors of focused node expanded; on first load also expand roots with checked items
     if (state.focusedNodeId && state.focusedNodeId !== '_global') {
@@ -1156,6 +1158,33 @@
   }
 
   function renderBasket() {
+    const fdCard = document.getElementById('focused-dialog-card')
+    const fd = state.focusedDialog
+    if (fd) {
+      fdCard.style.display = 'block'
+      const aligned =
+        fd.nodeId &&
+        fd.nodeId !== '_global' &&
+        (state.focusedNodeId === fd.nodeId || state.focusedNodeId.startsWith(fd.nodeId + '/'))
+      const agentTag = fd.agent ? fd.agent.toUpperCase() : fd.tabKind
+      fdCard.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+          <span style="font-size:11px;font-weight:700;color:var(--cd-primary);">🎯 当前焦点对话 · ${esc(agentTag)}</span>
+          ${
+            aligned
+              ? `<span style="font-size:10.5px;color:#10b981;font-weight:600;">✓ 已对齐</span>`
+              : fd.nodeId && fd.nodeId !== '_global'
+                ? `<button class="btn-xs" onclick="focusNode('${esc(fd.nodeId)}')">定位此项目</button>`
+                : ''
+          }
+        </div>
+        <div style="font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(fd.tabTitle)}">💬 ${esc(fd.tabTitle)}</div>
+        <div style="font-size:11px;color:var(--cd-muted-fg);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📂 ${esc(fd.nodeBreadcrumb)}${fd.branch ? ` (${esc(fd.branch)})` : ''}</div>
+      `
+    } else {
+      fdCard.style.display = 'none'
+    }
+
     document.getElementById('sel-count').textContent = state.selectedItems.length
     const el = document.getElementById('basket-container')
     if (state.selectedItems.length === 0) {

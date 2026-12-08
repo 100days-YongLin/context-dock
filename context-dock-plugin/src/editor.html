@@ -1034,8 +1034,21 @@
     if (!node) return
     const isGlobal = node.id === '_global'
 
-    document.getElementById('ctx-panel-title').textContent = `${isGlobal ? '🌐 全局上下文' : node.id} · 输入上下文 (${node.items.length})`
-    document.getElementById('out-panel-title').textContent = `${isGlobal ? '全局节点' : node.title} · 产出文件与工作结果 (${node.outputs.length})`
+    const subtreeNodes = isGlobal
+      ? [node]
+      : state.nodes.filter((n) => n.id === node.id || n.id.startsWith(node.id + '/'))
+
+    const aggItems = []
+    const aggOutputs = []
+    for (const sn of subtreeNodes) {
+      const subTag = sn.id === node.id ? '' : sn.id.slice(node.id.length + 1)
+      for (const it of sn.items) aggItems.push({ ...it, _subTag: subTag, _workDir: sn.workDir })
+      for (const o of sn.outputs) aggOutputs.push({ ...o, _subTag: subTag, _workDir: sn.workDir })
+    }
+    aggOutputs.sort((a, b) => b.createdAt - a.createdAt)
+
+    document.getElementById('ctx-panel-title').textContent = `${isGlobal ? '🌐 全局上下文' : node.title} · 输入上下文 (${aggItems.length})`
+    document.getElementById('out-panel-title').textContent = `${isGlobal ? '全局节点' : node.title} · 产出文件与工作结果 (${aggOutputs.length})`
     document.getElementById('btn-auto-ancestors').style.display = isGlobal ? 'none' : 'inline-block'
     document.getElementById('btn-ai-fill').style.display = isGlobal ? 'none' : 'inline-block'
     document.getElementById('btn-manual-out').style.display = isGlobal ? 'none' : 'inline-block'
@@ -1047,11 +1060,11 @@
       wdStrip.style.display = 'flex'
       document.getElementById('workdir-text').textContent = node.displayWorkDir
         ? `工作目录: ${node.displayWorkDir}`
-        : '未绑定外部代码/文档目录（点击右侧可绑定）'
+        : `分组路径: ${node.id}`
     }
 
     const ctxEl = document.getElementById('ctx-container')
-    if (node.items.length === 0) {
+    if (aggItems.length === 0) {
       if (isGlobal) {
         ctxEl.innerHTML = `<div class="empty-tip">全局上下文为空，点击右上角「+ 文字 (MD)」或「+ 选文件」添加跨项目共享规范。</div>`
       } else if (node.kind === 'group') {
@@ -1074,15 +1087,17 @@
         `
       }
     } else {
-      ctxEl.innerHTML = node.items
+      ctxEl.innerHTML = aggItems
         .map((it) => {
           const kindLabel = it.kind === 'md' ? 'MD 文字' : it.kind === 'folder' ? '目录' : '文件'
+          const subBadge = it._subTag ? `<span class="kind-pill" style="color:var(--cd-primary);font-weight:600;">${esc(it._subTag)}</span>` : ''
           return `
             <div class="ctx-card ${it.checked ? 'checked' : ''}">
               <div class="ctx-main" onclick="toggleKey('${esc(it.key)}')">
                 <div class="chk-box">${it.checked ? '✓' : ''}</div>
                 <div style="min-width:0;flex:1;">
                   <div class="ctx-title-row">
+                    ${subBadge}
                     <span class="ctx-name">${esc(it.title)}</span>
                     <span class="kind-pill">${kindLabel}</span>
                   </div>
@@ -1098,7 +1113,7 @@
                 ${
                   it.kind === 'md'
                     ? `<button class="btn-xs" onclick="editMdByKey('${esc(it.key)}')">编辑</button>`
-                    : `<button class="btn-xs" onclick="openFile('${esc(it.filePath)}','orca','${esc(node.workDir)}')">打开</button>`
+                    : `<button class="btn-xs" onclick="openFile('${esc(it.filePath)}','orca','${esc(it._workDir || node.workDir)}')">打开</button>`
                 }
                 <button class="btn-xs btn-ghost" title="移除" onclick="deleteItem('${esc(it.key)}')">✕</button>
               </div>
@@ -1111,10 +1126,10 @@
     const outEl = document.getElementById('out-container')
     if (isGlobal) {
       outEl.innerHTML = `<div class="empty-tip">全局节点用于存放跨所有项目共享的个人规范与参考文件；请选择左侧具体项目查看其产出文件。</div>`
-    } else if (node.outputs.length === 0) {
+    } else if (aggOutputs.length === 0) {
       outEl.innerHTML = `<div class="empty-tip">该层级暂无历史产出归档。AI 完成任务调用 <code>record_task_output</code> 后，总结与产出文件会自动归档于此。</div>`
     } else {
-      outEl.innerHTML = node.outputs
+      outEl.innerHTML = aggOutputs
         .map((o) => {
           const timeStr = new Date(o.createdAt).toLocaleString('zh-CN', {
             month: '2-digit',
@@ -1126,7 +1141,7 @@
           return `
             <div class="out-card">
               <div class="out-head">
-                <span class="out-title">✅ ${esc(o.title)}</span>
+                <span class="out-title">✅ ${o._subTag ? `[${esc(o._subTag)}] ` : ''}${esc(o.title)}</span>
                 <span class="out-meta">[${esc(o.agent)}] · ${timeStr}</span>
               </div>
               <div class="out-summary">${esc(o.summary)}</div>
@@ -1138,8 +1153,8 @@
                     <span class="chip-toggle" title="勾选作为下一轮上下文 (${esc(f.displayPath)})" onclick="toggleKey('${esc(f.key)}')">
                       ${f.checked ? '☑' : '☐'} 📄 ${esc(f.name)}
                     </span>
-                    <span class="chip-link" onclick="openFile('${esc(f.filePath)}','orca','${esc(node.workDir)}')">打开</span>
-                    <span class="chip-link" onclick="openFile('${esc(f.filePath)}','finder','${esc(node.workDir)}')">Finder</span>
+                    <span class="chip-link" onclick="openFile('${esc(f.filePath)}','orca','${esc(o._workDir || node.workDir)}')">打开</span>
+                    <span class="chip-link" onclick="openFile('${esc(f.filePath)}','finder','${esc(o._workDir || node.workDir)}')">Finder</span>
                   </span>
                 `
                   )

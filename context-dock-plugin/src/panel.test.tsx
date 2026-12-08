@@ -159,7 +159,7 @@ test('renders upper input contexts and lower output files cleanly', async () => 
   })
 
   panel = await mount(panelModule, { host })
-  assert.ok(panel.find({ text: /已激活 2/ }))
+  assert.ok(panel.find({ text: /生效的上下文 \(2 项\)/ }))
   assert.ok(panel.find({ text: /梳理第二章符号一致性/ }))
 
   await panel.toggle({ label: /符号对照表\.md/ })

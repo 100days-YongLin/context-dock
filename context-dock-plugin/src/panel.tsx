@@ -17,7 +17,6 @@ import {
   RelativeTime,
   Row,
   Select,
-  Separator,
   set,
   Stack,
   Switch,
@@ -29,12 +28,17 @@ import {
   type TreeItem
 } from 'orca'
 import './protocol'
-import type { VaultNodeDto, VaultSnapshotDto } from './vault-core.mjs'
+import type {
+  ContextItemDto,
+  OutputRunDto,
+  VaultNodeDto,
+  VaultSnapshotDto
+} from './vault-core.mjs'
 
 const snapshotAtom = atom<VaultSnapshotDto | null>(null)
 const statusNoticeAtom = atom<string>('')
 const composerModeAtom = atom<'none' | 'md' | 'subnode'>('none')
-const showTreeAtom = atom('showTreeOverview', false, { persist: 'plugin' })
+const showTreePickerAtom = atom('showTreePickerV2', false, { persist: 'plugin' })
 const expandedTreeKeysAtom = atom<string[]>('expandedTreeKeys', [], { persist: 'plugin' })
 
 const mdTitleAtom = atom('draftMdTitle', '', { persist: 'plugin' })
@@ -81,10 +85,7 @@ async function runAction(name: string, input: Record<string, unknown> = {}): Pro
   }
 }
 
-function buildNestedTreeItems(
-  nodes: VaultNodeDto[],
-  dialogNodeId = ''
-): TreeItem[] {
+function buildNestedTreeItems(nodes: VaultNodeDto[], dialogNodeId = ''): TreeItem[] {
   const byParent = new Map<string | null, VaultNodeDto[]>()
   const totalCheckedInSubtree = new Map<string, number>()
 
@@ -112,21 +113,18 @@ function buildNestedTreeItems(
     const childrenNodes = byParent.get(node.id) || []
     const children = childrenNodes.map(toTreeItem)
     const subtreeChecked = totalCheckedInSubtree.get(node.id) || 0
-    const isFocusedDialogTarget =
-      Boolean(dialogNodeId) &&
-      (node.id === dialogNodeId || dialogNodeId.startsWith(node.id + '/'))
+    const isExactDialog = Boolean(dialogNodeId) && node.id === dialogNodeId
+    const containsDialog =
+      Boolean(dialogNodeId) && !isExactDialog && dialogNodeId.startsWith(node.id + '/')
+
     const descParts: string[] = []
-    if (node.id === dialogNodeId) {
-      descParts.push('🎯 当前对话')
-    } else if (isFocusedDialogTarget) {
-      descParts.push('🎯 含当前对话')
-    }
+    if (isExactDialog) descParts.push('🎯 当前对话')
+    else if (containsDialog) descParts.push('🎯')
     if (node.runningCount && node.runningCount > 0) {
       descParts.push(
-        node.liveState === 'permission' ? `🟠 待确认 ${node.runningCount}` : `🟡 运行中 ${node.runningCount}`
+        node.liveState === 'permission' ? '🟠 待确认' : `🟡 运行中 ${node.runningCount}`
       )
     }
-    if (children.length > 0) descParts.push(`${children.length} 子项`)
     if (subtreeChecked > 0) descParts.push(`已勾 ${subtreeChecked}`)
 
     return {
@@ -165,7 +163,7 @@ export default function ContextDockPanel() {
   const snap = read(snapshotAtom)
   const notice = read(statusNoticeAtom)
   const composerMode = read(composerModeAtom)
-  const showTree = read(showTreeAtom)
+  const showTreePicker = read(showTreePickerAtom)
   const expandedKeys = read(expandedTreeKeysAtom)
   const mdTitle = read(mdTitleAtom)
   const mdBody = read(mdBodyAtom)
@@ -183,7 +181,7 @@ export default function ContextDockPanel() {
           <Badge tone="neutral">加载中</Badge>
         </Row>
         <Text muted size="xs">
-          正在读取本地 ContextVault 与 Orca 项目目录树…
+          正在读取本地 ContextVault…
         </Text>
       </Stack>
     )
@@ -192,108 +190,7 @@ export default function ContextDockPanel() {
   const activeNode =
     snap.nodes.find((n) => n.id === snap.focusedNodeId) || snap.nodes[0]
   const isGlobal = activeNode.id === '_global'
-
-  // 解析当前路径层级: depth 1 (大分组/顶层) -> depth 2 (组内项目) -> depth 3+ (项目细分模块)
-  const pathParts = isGlobal ? [] : activeNode.id.split('/')
-  const level1Id = isGlobal ? '_global' : pathParts[0]
-  const level2Id = pathParts.length >= 2 ? `${pathParts[0]}/${pathParts[1]}` : ''
-
-  const level1Nodes = snap.nodes.filter((n) => n.id === '_global' || n.depth === 1)
-  const level1NodeObj = snap.nodes.find((n) => n.id === level1Id)
-
-  const level1Options = level1Nodes.map((root) => {
-    if (root.id === '_global') {
-      const suffix = root.checkedCount > 0 ? ` · 已勾 ${root.checkedCount}` : ''
-      return { value: '_global', label: `🌐 全局上下文${suffix}` }
-    }
-    const directChildren = snap.nodes.filter((n) => n.parentId === root.id)
-    const descendants = snap.nodes.filter(
-      (n) => n.id === root.id || n.id.startsWith(root.id + '/')
-    )
-    const totalChecked = descendants.reduce((acc, n) => acc + n.checkedCount, 0)
-    const metaTags: string[] = []
-    if (root.runningCount && root.runningCount > 0) {
-      metaTags.push(root.liveState === 'permission' ? '待确认' : `运行中 ${root.runningCount}`)
-    }
-    if (directChildren.length > 0) {
-      metaTags.push(
-        root.kind === 'group' ? `${directChildren.length} 项目` : `${directChildren.length} 子级`
-      )
-    }
-    if (totalChecked > 0) metaTags.push(`已勾 ${totalChecked}`)
-    const suffix = metaTags.length > 0 ? ` (${metaTags.join(' · ')})` : ''
-    const statusIcon =
-      root.runningCount && root.runningCount > 0
-        ? root.liveState === 'permission'
-          ? '🟠 '
-          : '🟡 '
-        : root.kind === 'group'
-          ? '🗂 '
-          : '📁 '
-    return {
-      value: root.id,
-      label: `${statusIcon}${root.title}${suffix}`
-    }
-  })
-
-  // 第 2 级：当前大组下的项目列表
-  const level2Nodes = isGlobal
-    ? []
-    : snap.nodes.filter((n) => n.parentId === level1Id)
-
-  const level2Options =
-    !isGlobal && level1NodeObj && level2Nodes.length > 0
-      ? [
-          {
-            value: level1NodeObj.id,
-            label: `📌 [本组公共级] ${level1NodeObj.title}${level1NodeObj.checkedCount > 0 ? ` · 已勾 ${level1NodeObj.checkedCount}` : ''}`
-          },
-          ...level2Nodes.map((proj) => {
-            const projDescendants = snap.nodes.filter(
-              (n) => n.id === proj.id || n.id.startsWith(proj.id + '/')
-            )
-            const subCount = projDescendants.length - 1
-            const projChecked = projDescendants.reduce((a, b) => a + b.checkedCount, 0)
-            const runIcon = proj.runningCount && proj.runningCount > 0 ? '🟡 ' : '📁 '
-            const tags: string[] = []
-            if (proj.runningCount && proj.runningCount > 0) tags.push('运行中')
-            if (subCount > 0) tags.push(`${subCount} 子模块`)
-            if (projChecked > 0) tags.push(`已勾 ${projChecked}`)
-            return {
-              value: proj.id,
-              label: `${runIcon}${proj.title}${tags.length ? ` (${tags.join(' · ')})` : ''}`
-            }
-          })
-        ]
-      : []
-
-  // 第 3 级：仅当选中的具体项目下面建了自定义子模块（如 插图绘制 / 文章撰写）时才显示！
-  const level2NodeObj = level2Id ? snap.nodes.find((n) => n.id === level2Id) : null
-  const level3Nodes = level2Id
-    ? snap.nodes.filter((n) => n.id.startsWith(level2Id + '/'))
-    : []
-
-  const level3Options =
-    level2NodeObj && level3Nodes.length > 0
-      ? [
-          {
-            value: level2NodeObj.id,
-            label: `📌 [项目公共级] ${level2NodeObj.title}${level2NodeObj.checkedCount > 0 ? ` · 已勾 ${level2NodeObj.checkedCount}` : ''}`
-          },
-          ...level3Nodes.map((sub) => {
-            const relDepth = Math.max(0, sub.depth - 3)
-            const prefix = relDepth > 0 ? `${'  '.repeat(relDepth)}↳ ` : '🔹 '
-            const checkedTag = sub.checkedCount > 0 ? ` · 已勾 ${sub.checkedCount}` : ''
-            return {
-              value: sub.id,
-              label: `${prefix}${sub.title}${checkedTag}`
-            }
-          })
-        ]
-      : []
-
   const fd = snap.focusedDialog || null
-  const treeItems = buildNestedTreeItems(snap.nodes, fd?.nodeId || '')
 
   const agentBadgeLabel =
     fd?.agent === 'antigravity'
@@ -304,16 +201,43 @@ export default function ContextDockPanel() {
           ? 'Claude'
           : fd?.tabKind === 'terminal'
             ? '终端'
-            : fd?.tabKind === 'file'
-              ? '文件'
-              : fd?.tabKind === 'browser'
-                ? '浏览器'
-                : '会话'
+            : '会话'
 
-  const isAlignedWithDialog =
+  // 判断当前右侧浏览的节点是否就是中间聊天所在的项目（或其子模块）
+  const isViewingDialogProject =
     Boolean(fd?.nodeId) &&
     fd?.nodeId !== '_global' &&
-    (activeNode.id === fd.nodeId || activeNode.id.startsWith(fd.nodeId + '/'))
+    (activeNode.id === fd.nodeId ||
+      activeNode.id.startsWith(fd.nodeId + '/') ||
+      fd.nodeId.startsWith(activeNode.id + '/'))
+
+  // 聚合当前节点 + 所有下属子模块的上下文与产出文件（点击父项目时不再出现“0 项空白”的困惑！）
+  const subtreeNodes = isGlobal
+    ? [activeNode]
+    : snap.nodes.filter(
+        (n) => n.id === activeNode.id || n.id.startsWith(activeNode.id + '/')
+      )
+
+  const directChildren = isGlobal
+    ? []
+    : snap.nodes.filter((n) => n.parentId === activeNode.id)
+
+  const aggregatedItems: Array<{ item: ContextItemDto; subLabel: string }> = []
+  const aggregatedOutputs: Array<{ out: OutputRunDto; subLabel: string; workDir: string }> = []
+
+  for (const n of subtreeNodes) {
+    const relSub =
+      n.id === activeNode.id ? '' : n.id.slice(activeNode.id.length + 1)
+    for (const it of n.items) {
+      aggregatedItems.push({ item: it, subLabel: relSub })
+    }
+    for (const out of n.outputs) {
+      aggregatedOutputs.push({ out, subLabel: relSub, workDir: n.workDir })
+    }
+  }
+  aggregatedOutputs.sort((a, b) => b.out.createdAt - a.out.createdAt)
+
+  const treeItems = buildNestedTreeItems(snap.nodes, fd?.nodeId || '')
 
   async function saveNewMarkdown(): Promise<void> {
     if (!mdTitle.trim()) {
@@ -330,12 +254,12 @@ export default function ContextDockPanel() {
     set(mdTitleAtom, '')
     set(mdBodyAtom, '')
     set(composerModeAtom, 'none')
-    set(statusNoticeAtom, '已保存并勾选该 Markdown 上下文')
+    set(statusNoticeAtom, '已保存并自动勾选生效')
   }
 
   async function saveNewSubNode(): Promise<void> {
     if (!subTitle.trim()) {
-      set(statusNoticeAtom, '请填写子层级或项目名称')
+      set(statusNoticeAtom, '请填写子模块名称')
       return
     }
     const parentId = isGlobal ? '' : activeNode.id
@@ -345,7 +269,7 @@ export default function ContextDockPanel() {
     })
     set(subNodeTitleAtom, '')
     set(composerModeAtom, 'none')
-    set(statusNoticeAtom, `已在「${activeNode.title}」下创建「${subTitle.trim()}」`)
+    set(statusNoticeAtom, `已在「${activeNode.title}」下新建「${subTitle.trim()}」`)
   }
 
   async function handleLaunch(): Promise<void> {
@@ -360,7 +284,7 @@ export default function ContextDockPanel() {
           prompt: taskPrompt
         }
       })) as { message?: string } | null
-      set(statusNoticeAtom, res?.message || '已启动客户端会话')
+      set(statusNoticeAtom, res?.message || '已启动新会话')
     } catch (err) {
       set(statusNoticeAtom, err instanceof Error ? err.message : String(err))
     } finally {
@@ -369,8 +293,7 @@ export default function ContextDockPanel() {
   }
 
   async function triggerAiPopulate(
-    scope: 'self' | 'group-children' = 'self',
-    focus = false
+    scope: 'self' | 'group-children' = 'self'
   ): Promise<void> {
     const preferredAgent = launchTarget.includes('codex') ? 'codex' : 'antigravity'
     set(statusNoticeAtom, '正在派发 AI 扫描目录并自动提炼上下文…')
@@ -381,13 +304,10 @@ export default function ContextDockPanel() {
           nodeId: activeNode.id,
           scope,
           agent: preferredAgent,
-          focus
+          focus: false
         }
       })) as { message?: string } | null
-      set(
-        statusNoticeAtom,
-        res?.message || '已启动 AI 自动扫描填充，完成后上下文将实时显示在下方！'
-      )
+      set(statusNoticeAtom, res?.message || '已启动 AI 自动扫描填充')
     } catch (err) {
       set(statusNoticeAtom, err instanceof Error ? err.message : String(err))
     }
@@ -399,7 +319,7 @@ export default function ContextDockPanel() {
       set(
         statusNoticeAtom,
         res.openedInOrcaTab
-          ? '已在 Orca 主区域打开全宽三栏总控台'
+          ? '已在主区域打开全宽三栏总控台'
           : `全宽总控台已就绪: ${res.url}`
       )
     } catch (err) {
@@ -407,22 +327,24 @@ export default function ContextDockPanel() {
     }
   }
 
+  // 其他后台正在跑的工作区（排除当前正盯着看的窗口，避免重复啰嗦）
+  const backgroundRunning = (snap.runningWorkspaces || []).filter(
+    (rw) => rw.workspaceId !== fd?.workspaceId
+  )
+
   return (
     <Stack gap="sm">
-      {/* 顶部栏：状态 + 一键展开全宽三栏总控台 */}
-      <Row justify="between" align="center" wrap>
-        <Row gap="xs" align="center">
-          <Heading level={3}>ContextDock</Heading>
-          <Badge tone="accent">{`已激活 ${snap.selectedItems.length}`}</Badge>
-        </Row>
+      {/* 顶栏 */}
+      <Row justify="between" align="center">
+        <Heading level={3}>ContextDock</Heading>
         <Row gap="xs" align="center">
           <Button size="xs" variant="outline" icon="layers" onPress={openFullView}>
             全宽三栏台
           </Button>
           <IconButton
             icon="refresh"
-            label="同步 Orca 项目"
-            tooltip="从 Orca 左栏同步项目与工作区树"
+            label="同步项目"
+            tooltip="重新同步 Orca 项目结构"
             size="xs"
             variant="ghost"
             onPress={() => void runAction('vault.syncOrca')}
@@ -445,132 +367,37 @@ export default function ContextDockPanel() {
         </Callout>
       ) : null}
 
-      {/* 当前焦点对话框实时镜像卡：一眼看清中间正在聊哪个窗口、属于哪个项目 */}
-      {fd ? (
-        <Box
-          direction="column"
-          gap="xs"
-          padding="xs"
-          border={isAlignedWithDialog ? 'accent' : true}
-          radius="md"
-          background="card"
-        >
-          <Row justify="between" align="center" wrap gap="xs">
-            <Row gap="xs" align="center">
-              <Text size="xs" weight="semibold" tone="accent">
-                🎯 当前对话框焦点
-              </Text>
-              <Badge tone="accent">{agentBadgeLabel}</Badge>
-              {fd.state === 'working' ? (
-                <Badge tone="warning">生成中</Badge>
-              ) : fd.state === 'permission' ? (
-                <Badge tone="danger">待确认</Badge>
+      {/* ================= 区域 1：当前中间对话框 & 它正在使用的上下文 ================= */}
+      <Card
+        title={fd ? `🎯 当前对话：${fd.tabTitle}` : '🎯 当前已生效上下文'}
+        description={
+          fd
+            ? `所属项目：${fd.nodeBreadcrumb}`
+            : '以下勾选的上下文对 Orca 内所有对话实时生效'
+        }
+      >
+        <Stack gap="xs">
+          {fd ? (
+            <Row justify="between" align="center" wrap gap="xs">
+              <Row gap="xs" align="center">
+                <Badge tone="accent">{agentBadgeLabel}</Badge>
+                {fd.state === 'working' ? (
+                  <Badge tone="warning">生成中</Badge>
+                ) : null}
+              </Row>
+              {!isViewingDialogProject && fd.nodeId && fd.nodeId !== '_global' ? (
+                <Button
+                  size="xs"
+                  tone="accent"
+                  variant="outline"
+                  onPress={() => void runAction('node.focus', { nodeId: fd.nodeId })}
+                >
+                  切回此对话的项目
+                </Button>
               ) : null}
             </Row>
-            {isAlignedWithDialog ? (
-              <Badge tone="success">✓ 已对齐</Badge>
-            ) : fd.nodeId && fd.nodeId !== '_global' ? (
-              <Button
-                size="xs"
-                variant="outline"
-                tone="accent"
-                onPress={() => void runAction('node.focus', { nodeId: fd.nodeId })}
-              >
-                定位回此项目
-              </Button>
-            ) : null}
-          </Row>
+          ) : null}
 
-          <Text size="sm" weight="semibold" truncate>
-            {`💬 ${fd.tabTitle}`}
-          </Text>
-
-          <Row justify="between" align="center" wrap gap="xs">
-            <Text size="xs" muted truncate>
-              {`📂 ${fd.nodeBreadcrumb}${fd.branch ? ` (${fd.branch})` : ''}`}
-            </Text>
-            {fd.totalTabs > 1 ? (
-              <Text size="xs" muted>
-                {`共 ${fd.totalTabs} 个标签`}
-              </Text>
-            ) : null}
-          </Row>
-        </Box>
-      ) : null}
-
-      {/* 全局运行态冒泡概览：折叠时也能一眼看到哪个父项目正在跑任务并一键跳转 */}
-      {snap.runningWorkspaces && snap.runningWorkspaces.length > 0 ? (
-        <Box
-          direction="column"
-          gap="xs"
-          padding="xs"
-          border="warning"
-          radius="md"
-          background="warning"
-        >
-          <Row justify="between" align="center">
-            <Text size="xs" weight="semibold" tone="warning">
-              {`🟡 正在运行 (${snap.runningWorkspaces.length})`}
-            </Text>
-            <Text size="xs" muted>
-              点击直达工作区
-            </Text>
-          </Row>
-          <Row gap="xs" wrap>
-            {snap.runningWorkspaces.map((rw) => (
-              <Button
-                key={rw.workspaceId}
-                size="xs"
-                variant="outline"
-                tone="warning"
-                icon="activity"
-                onPress={() =>
-                  void runAction('orca.openWorkspace', { workspaceId: rw.workspaceId })
-                }
-              >
-                {rw.projectTitle === rw.name
-                  ? rw.projectTitle
-                  : `${rw.projectTitle} / ${rw.name}`}
-              </Button>
-            ))}
-          </Row>
-        </Box>
-      ) : null}
-
-      {/* 清晰分级导航器（与 Orca 左栏 5 个顶层大组 1:1 对齐） + 可折叠原生目录树 */}
-      <Box direction="column" gap="xs" padding="sm" border radius="md" background="card">
-        <Row justify="between" align="center">
-          <Text size="xs" weight="semibold" muted>
-            {level1NodeObj?.kind === 'group' ? '1. 顶层项目分组 (5 组)' : '1. 顶层分组 / 项目'}
-          </Text>
-          <Button
-            size="xs"
-            variant={showTree ? 'solid' : 'ghost'}
-            icon="folder"
-            onPress={() => set(showTreeAtom, !showTree)}
-          >
-            {showTree ? '收起树视图' : '折叠树视图'}
-          </Button>
-        </Row>
-
-        <Select
-          label="顶层分组"
-          labelHidden
-          value={level1Id}
-          options={level1Options}
-          onChange={(val) => {
-            if (val === '_global') {
-              void runAction('node.focus', { nodeId: '_global' })
-              return
-            }
-            // 默认自动定位到该分组下的第一个项目（无项目则定位分组本身）
-            const firstProj = snap.nodes.find((n) => n.parentId === val)
-            void runAction('node.focus', { nodeId: firstProj ? firstProj.id : val })
-          }}
-        />
-
-        {/* 第 2 级：组内项目（仅当该分组下有项目时显示） */}
-        {!isGlobal && level2Options.length > 0 ? (
           <Box
             direction="column"
             gap="xs"
@@ -579,78 +406,156 @@ export default function ContextDockPanel() {
             radius="sm"
             background="muted"
           >
-            <Text size="xs" weight="semibold" muted>
-              {`↳ 2. 组内项目 (${level2Nodes.length})`}
-            </Text>
-            <Select
-              label="组内项目"
-              labelHidden
-              value={level2Id || level1Id}
-              options={level2Options}
-              onChange={(val) => void runAction('node.focus', { nodeId: val })}
-            />
-          </Box>
-        ) : null}
-
-        {/* 第 3 级：项目内自定义子模块（仅当你在该项目下建了子切面如“插图绘制/文章撰写”时才出现！） */}
-        {!isGlobal && level3Options.length > 0 ? (
-          <Box
-            direction="column"
-            gap="xs"
-            padding="xs"
-            border="accent"
-            radius="sm"
-            background="none"
-          >
             <Row justify="between" align="center">
-              <Text size="xs" weight="semibold" tone="accent">
-                {`↳ 3. 项目子切面 (${level3Nodes.length})`}
+              <Text size="xs" weight="semibold">
+                {`✅ 已对此对话生效的上下文 (${snap.selectedItems.length} 项)`}
               </Text>
-              {activeNode.depth >= 3 ? (
-                <IconButton
-                  icon="delete"
-                  label="删除当前子切面"
-                  tooltip={`删除子切面「${activeNode.title}」`}
+              {snap.selectedItems.length > 0 ? (
+                <Button
                   size="xs"
                   variant="ghost"
                   onPress={() =>
-                    void runAction('node.delete', { nodeId: activeNode.id })
+                    void runAction('context.clear', { keepGlobalPins: true })
                   }
-                />
+                >
+                  重置
+                </Button>
               ) : null}
             </Row>
-            <Select
-              label="项目子切面"
-              labelHidden
-              value={activeNode.id}
-              options={level3Options}
-              onChange={(val) => void runAction('node.focus', { nodeId: val })}
-            />
-          </Box>
-        ) : null}
 
-        {/* 可选展开的 Orca 原生折叠树（默认仅展开当前项目，其余全部收起，清爽不刷屏） */}
-        {showTree ? (
-          <Box direction="column" gap="xs" padding="xs" border radius="sm" background="none">
-            <Row justify="between" align="center">
+            {snap.selectedItems.length === 0 ? (
               <Text size="xs" muted>
-                点击三角 ▸ 按需展开子级
+                暂未勾选任何上下文，请在下方列表中打勾即可生效
               </Text>
+            ) : (
+              <Stack gap="none">
+                {snap.selectedItems.map((sel) => (
+                  <Row key={sel.key} justify="between" align="center" gap="xs">
+                    <Text size="xs" truncate>
+                      {`${sel.nodeId === '_global' ? '🌐 [全局]' : `📁 [${sel.nodeTitle}]`} ${sel.title}`}
+                    </Text>
+                    <IconButton
+                      icon="close"
+                      label="取消勾选"
+                      tooltip="从生效清单中移除"
+                      size="xs"
+                      variant="ghost"
+                      onPress={() =>
+                        void runAction('context.toggle', {
+                          key: sel.key,
+                          checked: false
+                        })
+                      }
+                    />
+                  </Row>
+                ))}
+              </Stack>
+            )}
+          </Box>
+        </Stack>
+      </Card>
+
+      {/* 后台其它正在跑的任务提醒（只有当别的项目在后台跑时才显示） */}
+      {backgroundRunning.length > 0 ? (
+        <Box
+          direction="row"
+          justify="between"
+          align="center"
+          wrap
+          gap="xs"
+          padding="xs"
+          border="warning"
+          radius="sm"
+          background="warning"
+        >
+          <Text size="xs" weight="semibold" tone="warning">
+            {`🟡 后台运行中 (${backgroundRunning.length}):`}
+          </Text>
+          <Row gap="xs" wrap>
+            {backgroundRunning.map((rw) => (
+              <Button
+                key={rw.workspaceId}
+                size="xs"
+                variant="outline"
+                tone="warning"
+                onPress={() =>
+                  void runAction('orca.openWorkspace', { workspaceId: rw.workspaceId })
+                }
+              >
+                {rw.projectTitle}
+              </Button>
+            ))}
+          </Row>
+        </Box>
+      ) : null}
+
+      {/* ================= 区域 2：唯一一套项目切换器（默认收起成 1 行，彻底告别多层重复框！） ================= */}
+      <Box direction="column" gap="xs" padding="xs" border radius="md" background="card">
+        <Row justify="between" align="center" gap="xs">
+          <Text size="xs" weight="semibold" truncate>
+            {`📂 正在查看：${isGlobal ? '🌐 全局上下文' : activeNode.title}`}
+          </Text>
+          <Row gap="xs">
+            {!isGlobal ? (
               <Button
                 size="xs"
                 variant="ghost"
-                onPress={() => set(expandedTreeKeysAtom, [])}
+                onPress={() => void runAction('node.focus', { nodeId: '_global' })}
               >
-                全部收起
+                🌐 全局
               </Button>
-            </Row>
+            ) : null}
+            <Button
+              size="xs"
+              variant={showTreePicker ? 'solid' : 'outline'}
+              icon="folder"
+              onPress={() => set(showTreePickerAtom, !showTreePicker)}
+            >
+              {showTreePicker ? '收起目录 ▴' : '切换项目 ▾'}
+            </Button>
+          </Row>
+        </Row>
+
+        {/* 如果当前项目下有子切面（如 插图绘制 / 文章撰写），用一排直观的小按钮快速过滤，不用下拉框！ */}
+        {!isGlobal && (directChildren.length > 0 || activeNode.depth >= 3) ? (
+          <Row gap="xs" wrap align="center">
+            {activeNode.depth >= 3 && activeNode.parentId ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onPress={() =>
+                  void runAction('node.focus', { nodeId: activeNode.parentId! })
+                }
+              >
+                ⬅ 返回全部
+              </Button>
+            ) : null}
+            {directChildren.slice(0, 6).map((ch) => (
+              <Button
+                key={ch.id}
+                size="xs"
+                variant="ghost"
+                onPress={() => void runAction('node.focus', { nodeId: ch.id })}
+              >
+                {`🔹 ${ch.title}`}
+              </Button>
+            ))}
+          </Row>
+        ) : null}
+
+        {/* 点「切换项目 ▾」才展开唯一的折叠树，选完自动收起！ */}
+        {showTreePicker ? (
+          <Box direction="column" gap="xs" padding="xs" border radius="sm" background="none">
             <Tree
-              label="项目层级折叠树"
+              label="项目目录树"
               items={treeItems}
               selected={activeNode.id}
               expanded={expandedKeys}
               maxHeight="md"
-              onSelect={({ key }) => void runAction('node.focus', { nodeId: key })}
+              onSelect={({ key }) => {
+                void runAction('node.focus', { nodeId: key })
+                set(showTreePickerAtom, false)
+              }}
               onToggle={({ key, expanded }) => {
                 update(expandedTreeKeysAtom, (prev) => {
                   const s = new Set(prev)
@@ -662,345 +567,297 @@ export default function ContextDockPanel() {
             />
           </Box>
         ) : null}
-
-        {/* 快捷添加动作栏 */}
-        <Row justify="between" align="center" wrap gap="xs">
-          <Row gap="xs" wrap>
-            {!isGlobal ? (
-              <Button
-                size="xs"
-                tone="accent"
-                icon="zap"
-                tooltip="无需手打，让 AI 自动扫描项目目录生成 Markdown 规范并挂载关键文件"
-                onPress={() => void triggerAiPopulate('self', false)}
-              >
-                AI 填充
-              </Button>
-            ) : null}
-            <Button
-              size="xs"
-              variant={composerMode === 'md' ? 'solid' : 'outline'}
-              icon="add"
-              onPress={() =>
-                set(composerModeAtom, composerMode === 'md' ? 'none' : 'md')
-              }
-            >
-              文字
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              icon="file"
-              onPress={() =>
-                void runAction('context.addFile', {
-                  nodeId: activeNode.id,
-                  pickNative: true
-                })
-              }
-            >
-              选文件
-            </Button>
-            <Button
-              size="xs"
-              variant={composerMode === 'subnode' ? 'solid' : 'ghost'}
-              icon="branch"
-              onPress={() =>
-                set(composerModeAtom, composerMode === 'subnode' ? 'none' : 'subnode')
-              }
-            >
-              {isGlobal ? '新分组' : '新子模块'}
-            </Button>
-          </Row>
-          {!isGlobal && activeNode.items.length > 0 ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              onPress={() =>
-                void runAction('node.selectWithAncestors', { nodeId: activeNode.id })
-              }
-            >
-              全选本级+父级
-            </Button>
-          ) : null}
-        </Row>
       </Box>
 
-      {/* 轻量内联新建面板 */}
-      {composerMode === 'md' ? (
-        <Card title={`新建 Markdown 上下文 · ${activeNode.title}`}>
-          <Stack gap="xs">
-            <Input
-              label="标题"
-              labelHidden
-              value={mdTitle}
-              placeholder="输入标题（如：科研绘图配色规范）"
-              onChange={(v) => set(mdTitleAtom, v)}
-            />
-            <Textarea
-              label="内容"
-              labelHidden
-              rows={4}
-              value={mdBody}
-              placeholder="输入 Markdown 规则或背景说明…"
-              onChange={(v) => set(mdBodyAtom, v)}
-            />
-            {isGlobal ? (
-              <Switch
-                label="设为全局默认常驻 (所有项目自动预勾选)"
-                checked={mdPin}
-                onChange={(c) => set(mdAutoPinAtom, c)}
-              />
-            ) : null}
-            <Row justify="end" gap="xs">
-              <Button
-                size="xs"
-                variant="ghost"
-                onPress={() => set(composerModeAtom, 'none')}
-              >
-                取消
-              </Button>
-              <Button size="xs" tone="accent" onPress={saveNewMarkdown}>
-                保存并勾选
-              </Button>
-            </Row>
-          </Stack>
-        </Card>
-      ) : null}
-
-      {composerMode === 'subnode' ? (
-        <Card
-          title={
-            isGlobal
-              ? '新建顶层分组或项目'
-              : `在「${activeNode.title}」下新建子层级`
-          }
-        >
-          <Stack gap="xs">
-            <Input
-              label="节点名称"
-              labelHidden
-              value={subTitle}
-              placeholder="例如：插图绘制 / 文章撰写"
-              onChange={(v) => set(subNodeTitleAtom, v)}
-              onSubmit={() => void saveNewSubNode()}
-            />
-            <Row justify="end" gap="xs">
-              <Button
-                size="xs"
-                variant="ghost"
-                onPress={() => set(composerModeAtom, 'none')}
-              >
-                取消
-              </Button>
-              <Button size="xs" tone="accent" onPress={saveNewSubNode}>
-                创建
-              </Button>
-            </Row>
-          </Stack>
-        </Card>
-      ) : null}
-
-      {/* 上半区：输入上下文 */}
+      {/* ================= 区域 3A：输入上下文卡片（自动汇总本级 + 下属所有子模块！） ================= */}
       <Card
-        title={`${activeNode.title} · 输入上下文 (${activeNode.items.length})`}
-        description="勾选后通过 MCP 静默生效，无需填充对话框"
+        title={`输入上下文 (${aggregatedItems.length})`}
+        description={
+          directChildren.length > 0
+            ? `已自动汇总「${activeNode.title}」及下属子模块的全部上下文，打勾即加入顶部生效清单`
+            : '打勾即加入顶部生效清单，AI 对话自动读取'
+        }
       >
-        {activeNode.items.length === 0 ? (
-          <EmptyState
-            icon="lightbulb"
-            title="当前层级暂无上下文"
-            description={
-              activeNode.kind === 'group'
-                ? '无需手打！一键让 AI 扫描本组项目自动提炼公共上下文，或批量初始化组内所有项目'
-                : '无需手打！一键让 AI 自动扫描项目目录，提炼 Markdown 规范并挂载核心必读文件'
-            }
-          >
-            {!isGlobal ? (
-              <Row gap="xs" wrap justify="center">
+        <Stack gap="xs">
+          {/* 操作按钮直接放在上下文卡片内部顶栏，所见即所得 */}
+          <Row justify="between" align="center" wrap gap="xs">
+            <Row gap="xs" wrap>
+              {!isGlobal ? (
                 <Button
                   size="xs"
                   tone="accent"
                   icon="zap"
-                  onPress={() => void triggerAiPopulate('self', false)}
+                  onPress={() => void triggerAiPopulate('self')}
                 >
-                  {activeNode.kind === 'group' ? 'AI 提炼本组公共上下文' : 'AI 自动扫描填充本项目'}
+                  AI 自动填充
                 </Button>
-                {activeNode.kind === 'group' && level2Nodes.length > 0 ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    icon="layers"
-                    onPress={() => void triggerAiPopulate('group-children', false)}
-                  >
-                    {`AI 批量初始化组内 ${level2Nodes.length} 个项目`}
-                  </Button>
-                ) : null}
-              </Row>
-            ) : null}
-          </EmptyState>
-        ) : (
-          <Stack gap="xs">
-            {activeNode.items.map((it) => (
-              <Box
-                key={it.key}
-                direction="column"
-                gap="none"
-                padding="xs"
-                border={it.checked ? 'accent' : true}
-                radius="sm"
-                background={it.checked ? 'card' : 'none'}
+              ) : null}
+              <Button
+                size="xs"
+                variant={composerMode === 'md' ? 'solid' : 'outline'}
+                icon="add"
+                onPress={() =>
+                  set(composerModeAtom, composerMode === 'md' ? 'none' : 'md')
+                }
               >
-                <Row justify="between" align="start" gap="xs">
-                  <Checkbox
-                    label={`${it.kind === 'md' ? '📝' : '📄'} ${it.title}${it.autoPin ? ' [常驻]' : ''}`}
-                    description={it.preview}
-                    checked={it.checked}
-                    onChange={(checked) =>
-                      void runAction('context.toggle', { key: it.key, checked })
-                    }
-                  />
-                  <Row gap="none" align="center">
-                    {isGlobal ? (
-                      <IconButton
-                        icon="star"
-                        label="切换常驻"
-                        tooltip={it.autoPin ? '取消全局默认常驻' : '设为全局默认常驻'}
-                        size="xs"
-                        tone={it.autoPin ? 'accent' : 'neutral'}
-                        variant="ghost"
-                        onPress={() => void runAction('context.togglePin', { key: it.key })}
-                      />
-                    ) : null}
-                    <IconButton
-                      icon="open-external"
-                      label="在 Orca 打开"
-                      tooltip="在 Orca 编辑器标签页中打开查看或修改"
-                      size="xs"
-                      variant="ghost"
-                      onPress={() =>
-                        void runAction('file.open', {
-                          filePath: it.filePath,
-                          mode: 'orca',
-                          workDir: activeNode.workDir
-                        })
-                      }
-                    />
-                    <IconButton
-                      icon="delete"
-                      label="移除"
-                      tooltip="移除此上下文条目"
-                      size="xs"
-                      variant="ghost"
-                      onPress={() => void runAction('context.delete', { key: it.key })}
-                    />
-                  </Row>
-                </Row>
-              </Box>
-            ))}
-          </Stack>
-        )}
-      </Card>
+                文字
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                icon="file"
+                onPress={() =>
+                  void runAction('context.addFile', {
+                    nodeId: activeNode.id,
+                    pickNative: true
+                  })
+                }
+              >
+                选文件
+              </Button>
+              {!isGlobal ? (
+                <Button
+                  size="xs"
+                  variant={composerMode === 'subnode' ? 'solid' : 'ghost'}
+                  icon="branch"
+                  onPress={() =>
+                    set(composerModeAtom, composerMode === 'subnode' ? 'none' : 'subnode')
+                  }
+                >
+                  新子模块
+                </Button>
+              ) : null}
+            </Row>
+          </Row>
 
-      {/* 下半区：产出文件与工作结果 */}
-      <Card
-        title={`${activeNode.title} · 产出文件 (${activeNode.outputs.length})`}
-        description="点击打开查看；勾选产出文件即可作为下一轮输入上下文"
-      >
-        {isGlobal ? (
-          <Text muted size="xs">
-            全局节点仅存放通用上下文；切换到具体项目或子模块即可查看对应产出文件。
-          </Text>
-        ) : activeNode.outputs.length === 0 ? (
-          <EmptyState
-            icon="package"
-            title="暂无产出文件"
-            description="AI 完成任务调用 record_task_output 后将自动归档于此"
-          />
-        ) : (
-          <Stack gap="xs">
-            {activeNode.outputs.slice(0, 8).map((out) => (
-              <Box
-                key={out.id}
-                direction="column"
-                gap="xs"
-                padding="xs"
-                border
-                radius="sm"
-                background="muted"
-              >
-                <Row justify="between" align="center" wrap>
-                  <Text weight="semibold" size="xs">
-                    {`✅ ${out.title}`}
-                  </Text>
-                  <Row gap="xs" align="center">
-                    <Badge tone="neutral">{out.agent}</Badge>
-                    <RelativeTime at={out.createdAt} muted />
-                  </Row>
-                </Row>
-                <Text size="xs" muted>
-                  {out.summary}
-                </Text>
-                {out.files.length > 0 ? (
-                  <Stack gap="none">
-                    {out.files.map((f) => (
-                      <Row key={f.key} justify="between" align="center" gap="xs">
-                        <Checkbox
-                          label={`📄 ${f.name}`}
-                          checked={f.checked}
-                          onChange={(checked) =>
-                            void runAction('context.toggle', { key: f.key, checked })
-                          }
-                        />
-                        <Button
+          {/* 内联新建文字 */}
+          {composerMode === 'md' ? (
+            <Box direction="column" gap="xs" padding="xs" border radius="sm" background="muted">
+              <Input
+                label="标题"
+                labelHidden
+                value={mdTitle}
+                placeholder={`新建到「${activeNode.title}」：输入标题`}
+                onChange={(v) => set(mdTitleAtom, v)}
+              />
+              <Textarea
+                label="内容"
+                labelHidden
+                rows={4}
+                value={mdBody}
+                placeholder="输入 Markdown 规范内容…"
+                onChange={(v) => set(mdBodyAtom, v)}
+              />
+              {isGlobal ? (
+                <Switch
+                  label="设为全局默认常驻"
+                  checked={mdPin}
+                  onChange={(c) => set(mdAutoPinAtom, c)}
+                />
+              ) : null}
+              <Row justify="end" gap="xs">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onPress={() => set(composerModeAtom, 'none')}
+                >
+                  取消
+                </Button>
+                <Button size="xs" tone="accent" onPress={saveNewMarkdown}>
+                  保存并勾选
+                </Button>
+              </Row>
+            </Box>
+          ) : null}
+
+          {/* 内联新建子模块 */}
+          {composerMode === 'subnode' ? (
+            <Box direction="column" gap="xs" padding="xs" border radius="sm" background="muted">
+              <Input
+                label="子模块名称"
+                labelHidden
+                value={subTitle}
+                placeholder={`在「${activeNode.title}」下新建子分类（如：实验分析）`}
+                onChange={(v) => set(subNodeTitleAtom, v)}
+                onSubmit={() => void saveNewSubNode()}
+              />
+              <Row justify="end" gap="xs">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onPress={() => set(composerModeAtom, 'none')}
+                >
+                  取消
+                </Button>
+                <Button size="xs" tone="accent" onPress={saveNewSubNode}>
+                  创建
+                </Button>
+              </Row>
+            </Box>
+          ) : null}
+
+          {aggregatedItems.length === 0 ? (
+            <EmptyState
+              icon="lightbulb"
+              title="该项目下还没有上下文卡片"
+              description="点上方「AI 自动填充」让 AI 扫描目录自动生成，或在聊天框让 AI 帮你存入"
+            >
+              {!isGlobal && activeNode.kind === 'group' && directChildren.length > 0 ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  icon="layers"
+                  onPress={() => void triggerAiPopulate('group-children')}
+                >
+                  {`AI 批量扫描填充本组 ${directChildren.length} 个项目`}
+                </Button>
+              ) : null}
+            </EmptyState>
+          ) : (
+            <Stack gap="xs">
+              {aggregatedItems.map(({ item: it, subLabel }) => {
+                const prefixTag = subLabel ? `[${subLabel}] ` : ''
+                return (
+                  <Box
+                    key={it.key}
+                    direction="column"
+                    gap="none"
+                    padding="xs"
+                    border={it.checked ? 'accent' : true}
+                    radius="sm"
+                    background={it.checked ? 'card' : 'none'}
+                  >
+                    <Row justify="between" align="start" gap="xs">
+                      <Checkbox
+                        label={`${it.kind === 'md' ? '📝' : '📄'} ${prefixTag}${it.title}${it.autoPin ? ' [常驻]' : ''}`}
+                        description={it.preview}
+                        checked={it.checked}
+                        onChange={(checked) =>
+                          void runAction('context.toggle', { key: it.key, checked })
+                        }
+                      />
+                      <Row gap="none" align="center">
+                        {isGlobal ? (
+                          <IconButton
+                            icon="star"
+                            label="切换常驻"
+                            tooltip={it.autoPin ? '取消全局默认常驻' : '设为全局默认常驻'}
+                            size="xs"
+                            tone={it.autoPin ? 'accent' : 'neutral'}
+                            variant="ghost"
+                            onPress={() =>
+                              void runAction('context.togglePin', { key: it.key })
+                            }
+                          />
+                        ) : null}
+                        <IconButton
+                          icon="open-external"
+                          label="在 Orca 打开"
+                          tooltip="在 Orca 标签页中打开查看或编辑原文"
                           size="xs"
                           variant="ghost"
                           onPress={() =>
                             void runAction('file.open', {
-                              filePath: f.filePath,
+                              filePath: it.filePath,
                               mode: 'orca',
                               workDir: activeNode.workDir
                             })
                           }
-                        >
-                          打开
-                        </Button>
+                        />
+                        <IconButton
+                          icon="delete"
+                          label="移除"
+                          tooltip="删除此上下文"
+                          size="xs"
+                          variant="ghost"
+                          onPress={() =>
+                            void runAction('context.delete', { key: it.key })
+                          }
+                        />
                       </Row>
-                    ))}
-                  </Stack>
-                ) : null}
-              </Box>
-            ))}
-          </Stack>
-        )}
+                    </Row>
+                  </Box>
+                )
+              })}
+            </Stack>
+          )}
+        </Stack>
       </Card>
 
-      <Separator />
-
-      {/* 底部：跨层级已选清单与一键启动新会话 */}
-      <Collapsible
-        title={`跨级已选清单 (${snap.selectedItems.length}) 与一键启动`}
-        defaultOpen
-      >
-        <Stack gap="xs">
-          {snap.selectedItems.length > 0 ? (
-            <Row justify="between" align="center" wrap gap="xs">
-              <Text size="xs" muted truncate>
-                {snap.selectedItems.map((i) => i.title).join(' · ')}
-              </Text>
-              <Button
-                size="xs"
-                variant="ghost"
-                onPress={() => void runAction('context.clear', { keepGlobalPins: true })}
-              >
-                重置
-              </Button>
-            </Row>
+      {/* ================= 区域 3B：产出文件与工作结果（同样自动汇总子模块产出！） ================= */}
+      {!isGlobal ? (
+        <Card
+          title={`产出文件与结果 (${aggregatedOutputs.length})`}
+          description="点「打开」查看文件或报告；打勾即可作为下一轮输入上下文"
+        >
+          {aggregatedOutputs.length === 0 ? (
+            <EmptyState
+              icon="package"
+              title="暂无产出归档"
+              description="AI 完成任务后会自动把结果摘要与产出文件归档到这里"
+            />
           ) : (
-            <Text size="xs" muted>
-              当前未勾选任何上下文
-            </Text>
+            <Stack gap="xs">
+              {aggregatedOutputs.slice(0, 10).map(({ out, subLabel, workDir }) => (
+                <Box
+                  key={`${out.nodeId}::${out.id}`}
+                  direction="column"
+                  gap="xs"
+                  padding="xs"
+                  border
+                  radius="sm"
+                  background="muted"
+                >
+                  <Row justify="between" align="center" wrap>
+                    <Text weight="semibold" size="xs">
+                      {`✅ ${subLabel ? `[${subLabel}] ` : ''}${out.title}`}
+                    </Text>
+                    <Row gap="xs" align="center">
+                      <Badge tone="neutral">{out.agent}</Badge>
+                      <RelativeTime at={out.createdAt} muted />
+                    </Row>
+                  </Row>
+                  <Text size="xs" muted>
+                    {out.summary}
+                  </Text>
+                  {out.files.length > 0 ? (
+                    <Stack gap="none">
+                      {out.files.map((f) => (
+                        <Row key={f.key} justify="between" align="center" gap="xs">
+                          <Checkbox
+                            label={`📄 ${f.name}`}
+                            checked={f.checked}
+                            onChange={(checked) =>
+                              void runAction('context.toggle', { key: f.key, checked })
+                            }
+                          />
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onPress={() =>
+                              void runAction('file.open', {
+                                filePath: f.filePath,
+                                mode: 'orca',
+                                workDir
+                              })
+                            }
+                          >
+                            打开
+                          </Button>
+                        </Row>
+                      ))}
+                    </Stack>
+                  ) : null}
+                </Box>
+              ))}
+            </Stack>
           )}
+        </Card>
+      ) : null}
 
+      {/* 底部：默认收起的新开会话发射抽屉（平时直接在现有窗口聊，不占屏幕！） */}
+      <Collapsible title="🚀 用已选上下文新开会话 (可选)" defaultOpen={false}>
+        <Stack gap="xs">
           <Select
             label="启动客户端"
             labelHidden
@@ -1013,28 +870,22 @@ export default function ContextDockPanel() {
             ]}
             onChange={(v) => set(launchTargetAtom, v)}
           />
-
           <Textarea
             label="任务指令"
             labelHidden
             rows={2}
             value={taskPrompt}
-            placeholder="可选一句话任务（留空直接开新窗口，现有聊天无需重开直接生效）"
+            placeholder="可选一句话任务…"
             onChange={(v) => set(taskPromptAtom, v)}
           />
-
           <Button
             tone="accent"
             icon="rocket"
             disabled={launching}
             onPress={handleLaunch}
           >
-            {launching ? '正在启动会话…' : '一键带上下文启动新会话'}
+            {launching ? '正在启动…' : '一键启动新会话'}
           </Button>
-
-          <Text size="xs" muted>
-            {`挂载目录: ${snap.displayVaultDir}`}
-          </Text>
         </Stack>
       </Collapsible>
     </Stack>

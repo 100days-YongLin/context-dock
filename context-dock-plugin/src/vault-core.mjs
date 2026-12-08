@@ -184,16 +184,48 @@ export function readVaultState(vaultDir = getMountedVaultDir()) {
   }
 }
 
-export function saveVaultState(vaultDir, patch) {
-  const root = ensureVault(vaultDir)
-  const cur = readVaultState(root)
-  const next = {
-    ...cur,
-    ...patch,
-    updatedAt: Date.now()
+function acquireLockSync(lockPath, maxWaitMs = 1500) {
+  const start = Date.now()
+  while (Date.now() - start < maxWaitMs) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx')
+      fs.closeSync(fd)
+      return true
+    } catch {
+      // Spin wait briefly (Node single-process cross-process lock for concurrent MCP stdio calls)
+      const waitUntil = Date.now() + 12
+      while (Date.now() < waitUntil) {
+        // busy wait 12ms
+      }
+    }
   }
-  writeJsonAtomic(path.join(root, 'vault.json'), next)
-  return next
+  return false
+}
+
+function releaseLockSync(lockPath) {
+  try {
+    if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath)
+  } catch {}
+}
+
+export function saveVaultState(vaultDir, patchOrUpdater) {
+  const root = ensureVault(vaultDir)
+  const lockFile = path.join(root, '.vault.lock')
+  const locked = acquireLockSync(lockFile)
+  try {
+    const cur = readVaultState(root)
+    const patch =
+      typeof patchOrUpdater === 'function' ? patchOrUpdater(cur) : patchOrUpdater
+    const next = {
+      ...cur,
+      ...patch,
+      updatedAt: Date.now()
+    }
+    writeJsonAtomic(path.join(root, 'vault.json'), next)
+    return next
+  } finally {
+    if (locked) releaseLockSync(lockFile)
+  }
 }
 
 function readNodeMeta(nodeDir, fallbackId, fallbackTitle) {
@@ -646,7 +678,9 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '' } = {}
       else if (kind === 'lastVisitedAtByWorktreeId') visitedByWt.set(wtKey, Number(val) || 0)
     }
 
-    const cleanDir = workDir ? path.resolve(expandHome(workDir)) : ''
+    const parsedFromWs = extractPathFromOrcaWorkspaceId(workspaceId)
+    const effectiveDir = workDir || parsedFromWs.path || ''
+    const cleanDir = effectiveDir ? path.resolve(expandHome(effectiveDir)) : ''
     const candidateWts = [...unifiedByWt.keys()].filter((wtKey) => {
       if (workspaceId && wtKey === workspaceId) return true
       if (cleanDir) {
@@ -825,54 +859,85 @@ export function syncOrcaProjects(vaultDir, orcaProjects = [], _orcaWorkspaces = 
   return getFullSnapshot(root)
 }
 
+export function extractPathFromOrcaWorkspaceId(workspaceId) {
+  if (!workspaceId || typeof workspaceId !== 'string') return { repoId: '', path: '' }
+  if (!workspaceId.includes('::')) return { repoId: '', path: '' }
+  const parts = workspaceId.split('::')
+  const repoId = parts[0].replace(/^id:/, '').replace(/^worktree:/, '')
+  const candidatePath = parts[1] || ''
+  return {
+    repoId,
+    path: candidatePath.startsWith('/') ? candidatePath : ''
+  }
+}
+
 export function resolveNodeForWorkspace(vaultDir, { workspaceId, workspaceName, cwd } = {}) {
   const snap = getFullSnapshot(vaultDir)
+  const validNonGroup = (id) => {
+    const n = snap.nodes.find((x) => x.id === id)
+    return n && n.id !== '_global' && n.kind !== 'group' ? n.id : ''
+  }
+
+  const parsedWs = extractPathFromOrcaWorkspaceId(workspaceId)
+  const effectiveCwd = cwd
+    ? path.resolve(expandHome(cwd))
+    : parsedWs.path
+      ? path.resolve(parsedWs.path)
+      : ''
+
   if (workspaceId && snap.workspaceNodeMap[workspaceId]) {
-    const mapped = snap.workspaceNodeMap[workspaceId]
-    if (snap.nodes.some((n) => n.id === mapped)) return mapped
+    const mapped = validNonGroup(snap.workspaceNodeMap[workspaceId])
+    if (mapped) return mapped
   }
 
   if (workspaceId) {
-    const exactWs = snap.nodes.find((n) => n.orcaWorkspaceId === workspaceId)
+    const exactWs = snap.nodes.find(
+      (n) => n.kind !== 'group' && n.orcaWorkspaceId === workspaceId
+    )
     if (exactWs) return exactWs.id
   }
 
-  const cleanCwd = cwd ? path.resolve(expandHome(cwd)) : ''
-  if (cleanCwd) {
-    if (snap.workspaceNodeMap[`path:${cleanCwd}`]) {
-      const mapped = snap.workspaceNodeMap[`path:${cleanCwd}`]
-      if (snap.nodes.some((n) => n.id === mapped)) return mapped
+  if (parsedWs.repoId) {
+    const byRepo = snap.nodes.find(
+      (n) =>
+        n.kind !== 'group' &&
+        (n.orcaProjectId === parsedWs.repoId ||
+          n.orcaProjectId === `repo:${parsedWs.repoId}`)
+    )
+    if (byRepo) return byRepo.id
+  }
+
+  if (effectiveCwd) {
+    if (snap.workspaceNodeMap[`path:${effectiveCwd}`]) {
+      const mapped = validNonGroup(snap.workspaceNodeMap[`path:${effectiveCwd}`])
+      if (mapped) return mapped
     }
-    // Deepest matching node workDir
     const candidates = snap.nodes
-      .filter((n) => n.id !== '_global' && n.workDir)
+      .filter((n) => n.id !== '_global' && n.kind !== 'group' && n.workDir)
       .filter((n) => {
         const wd = path.resolve(expandHome(n.workDir))
-        return cleanCwd === wd || cleanCwd.startsWith(wd + path.sep)
+        return effectiveCwd === wd || effectiveCwd.startsWith(wd + path.sep)
       })
-      .sort((a, b) => b.depth - a.depth || b.workDir.length - a.workDir.length)
+      .sort((a, b) => a.depth - b.depth || b.workDir.length - a.workDir.length)
 
     if (candidates.length > 0) {
-      if (workspaceName) {
-        const byName = candidates.find(
-          (c) =>
-            c.title === workspaceName ||
-            c.id.endsWith('/' + sanitizeSegment(workspaceName))
-        )
-        if (byName) return byName.id
-      }
-      // Prefer currently focused node if it belongs to the same project tree
-      const rootProj = candidates[0].id.split('/')[0]
-      if (snap.focusedNodeId === rootProj || snap.focusedNodeId.startsWith(rootProj + '/')) {
+      // Prefer the project root (depth 2 under group, or depth 1 ungrouped) unless focusedNodeId is a child of it
+      const projNode = candidates[0]
+      if (
+        snap.focusedNodeId === projNode.id ||
+        snap.focusedNodeId.startsWith(projNode.id + '/')
+      ) {
         return snap.focusedNodeId
       }
-      return candidates[0].id
+      return projNode.id
     }
   }
 
   if (workspaceName) {
     const seg = sanitizeSegment(workspaceName)
-    const found = snap.nodes.find((n) => n.id === seg || n.id.endsWith('/' + seg))
+    const found = snap.nodes.find(
+      (n) => n.kind !== 'group' && (n.id === seg || n.id.endsWith('/' + seg))
+    )
     if (found) return found.id
   }
 
@@ -882,11 +947,28 @@ export function resolveNodeForWorkspace(vaultDir, { workspaceId, workspaceName, 
 export function setFocusedNode(vaultDir, nodeId, workspaceId = '', workDir = '') {
   const root = ensureVault(vaultDir)
   const state = readVaultState(root)
+  const snap = getFullSnapshot(root)
+  const targetNode = snap.nodes.find((n) => n.id === nodeId)
   const nextMap = { ...state.workspaceNodeMap }
-  if (nodeId && nodeId !== '_global') {
-    if (workspaceId) nextMap[workspaceId] = nodeId
-    if (workDir) nextMap[`path:${path.resolve(expandHome(workDir))}`] = nodeId
+
+  // Purge any accidental group mappings from older versions
+  for (const [k, v] of Object.entries(nextMap)) {
+    const mappedNode = snap.nodes.find((n) => n.id === v)
+    if (!mappedNode || mappedNode.kind === 'group' || mappedNode.id === '_global') {
+      delete nextMap[k]
+    }
   }
+
+  // Only record workspace -> node mapping when targetNode actually owns that workDir
+  if (targetNode && targetNode.id !== '_global' && targetNode.kind !== 'group') {
+    const targetWd = targetNode.workDir ? path.resolve(expandHome(targetNode.workDir)) : ''
+    const cleanWd = workDir ? path.resolve(expandHome(workDir)) : ''
+    if (targetWd && cleanWd && (cleanWd === targetWd || cleanWd.startsWith(targetWd + path.sep))) {
+      if (workspaceId) nextMap[workspaceId] = targetNode.id
+      nextMap[`path:${cleanWd}`] = targetNode.id
+    }
+  }
+
   saveVaultState(root, {
     focusedNodeId: nodeId || '_global',
     workspaceNodeMap: nextMap
@@ -985,17 +1067,17 @@ export function upsertMarkdownContext(
     writeNodeMeta(nodeDir, { ...meta, autoPins: [...pins] })
   }
 
-  const state = readVaultState(root)
-  const oldKey = oldFileName ? makeMdKey(nodeId, oldFileName) : ''
-  const newKey = makeMdKey(nodeId, fileName)
-  const keys = new Set(state.selectedKeys.filter((k) => k !== oldKey))
-  if (checked) keys.add(newKey)
-  const unpinned = new Set(state.unpinnedGlobals.filter((k) => k !== oldKey))
-  if (checked) unpinned.delete(newKey)
-
-  saveVaultState(root, {
-    selectedKeys: [...keys],
-    unpinnedGlobals: [...unpinned]
+  saveVaultState(root, (state) => {
+    const oldKey = oldFileName ? makeMdKey(nodeId, oldFileName) : ''
+    const newKey = makeMdKey(nodeId, fileName)
+    const keys = new Set(state.selectedKeys.filter((k) => k !== oldKey))
+    if (checked) keys.add(newKey)
+    const unpinned = new Set(state.unpinnedGlobals.filter((k) => k !== oldKey))
+    if (checked) unpinned.delete(newKey)
+    return {
+      selectedKeys: [...keys],
+      unpinnedGlobals: [...unpinned]
+    }
   })
   return getFullSnapshot(root)
 }
@@ -1038,10 +1120,11 @@ export function addFileContext(
   }
 
   if (checked && newKey) {
-    const state = readVaultState(root)
-    const keys = new Set(state.selectedKeys)
-    keys.add(newKey)
-    saveVaultState(root, { selectedKeys: [...keys] })
+    saveVaultState(root, (state) => {
+      const keys = new Set(state.selectedKeys)
+      keys.add(newKey)
+      return { selectedKeys: [...keys] }
+    })
   }
   return getFullSnapshot(root)
 }

@@ -46,6 +46,23 @@ const sampleSnapshot: VaultSnapshotDto = {
       outputs: []
     },
     {
+      id: '博士开题',
+      title: '博士开题',
+      kind: 'project',
+      workDir: '/Users/chenyonglin/ResearchWork/260911 PhD开题',
+      displayWorkDir: '~/ResearchWork/260911 PhD开题',
+      orcaProjectId: 'repo:phd',
+      orcaWorkspaceId: '',
+      defaultTarget: 'orca-antigravity',
+      autoPins: [],
+      nodeDir: '/tmp/ContextVault/projects/博士开题',
+      depth: 1,
+      parentId: null,
+      checkedCount: 0,
+      items: [],
+      outputs: []
+    },
+    {
       id: '博士开题/文章撰写',
       title: '文章撰写',
       kind: 'subnode',

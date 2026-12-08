@@ -193,23 +193,99 @@
     padding: 10px;
   }
 
-  /* Left Tree */
-  .tree-item {
+  /* Left Tree - Crisp Collapsible Parent/Child Hierarchy */
+  .tree-toolbar {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--cd-border);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    background: var(--cd-bg);
+  }
+  .tree-search {
+    flex: 1;
+    font-size: 11.5px !important;
+    padding: 4px 8px !important;
+  }
+  .tree-root-group {
+    margin-bottom: 5px;
+  }
+  .tree-parent-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 7px 9px;
-    border-radius: 6px;
+    border-radius: 7px;
     cursor: pointer;
-    margin-bottom: 2px;
     gap: 6px;
     user-select: none;
+    font-weight: 600;
+    font-size: 12.8px;
+    color: var(--cd-fg);
+    background: transparent;
+    transition: background 0.12s;
   }
-  .tree-item:hover {
+  .tree-parent-row:hover {
     background: var(--cd-accent);
     color: var(--cd-accent-fg);
   }
-  .tree-item.active {
+  .tree-parent-row.active {
+    background: var(--cd-primary);
+    color: var(--cd-primary-fg);
+  }
+  .tree-parent-row.has-active-child:not(.active) {
+    background: var(--cd-muted);
+  }
+  .tree-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    font-size: 10px;
+    color: var(--cd-muted-fg);
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .tree-chevron:hover {
+    background: rgba(128, 128, 128, 0.18);
+    color: var(--cd-fg);
+  }
+  .tree-parent-row.active .tree-chevron {
+    color: var(--cd-primary-fg);
+  }
+  .tree-children-box {
+    margin-left: 16px;
+    padding-left: 10px;
+    margin-top: 3px;
+    margin-bottom: 6px;
+    border-left: 1.5px solid var(--cd-border);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tree-children-box.active-branch {
+    border-left-color: var(--cd-primary);
+  }
+  .tree-child-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    gap: 6px;
+    user-select: none;
+    font-size: 12px;
+    font-weight: 450;
+    color: var(--cd-muted-fg);
+    transition: all 0.12s;
+  }
+  .tree-child-row:hover {
+    background: var(--cd-accent);
+    color: var(--cd-fg);
+  }
+  .tree-child-row.active {
     background: var(--cd-primary);
     color: var(--cd-primary-fg);
     font-weight: 600;
@@ -218,7 +294,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
   }
   .tree-right {
     display: flex;
@@ -226,29 +305,41 @@
     gap: 4px;
     flex-shrink: 0;
   }
+  .tree-subcount {
+    font-size: 10px;
+    color: var(--cd-muted-fg);
+    font-weight: 500;
+  }
+  .tree-parent-row.active .tree-subcount {
+    color: rgba(255, 255, 255, 0.8);
+  }
   .tree-badge {
-    font-size: 10.5px;
+    font-size: 10px;
     padding: 1px 6px;
     border-radius: 999px;
-    background: var(--cd-muted);
-    color: var(--cd-muted-fg);
-    font-weight: 600;
+    background: rgba(37, 99, 235, 0.15);
+    color: var(--cd-primary);
+    font-weight: 700;
   }
-  .tree-item.active .tree-badge {
-    background: rgba(0, 0, 0, 0.25);
+  .tree-parent-row.active .tree-badge,
+  .tree-child-row.active .tree-badge {
+    background: rgba(0, 0, 0, 0.28);
     color: #ffffff;
   }
-  .tree-add-sub {
+  .tree-hover-act {
     opacity: 0;
-    font-size: 11px;
-    padding: 0 5px;
+    font-size: 10.5px;
+    padding: 0 4px;
     border-radius: 4px;
   }
-  .tree-item:hover .tree-add-sub { opacity: 1; }
+  .tree-parent-row:hover .tree-hover-act,
+  .tree-child-row:hover .tree-hover-act {
+    opacity: 1;
+  }
   .tree-sep {
     height: 1px;
     background: var(--cd-border);
-    margin: 7px 2px;
+    margin: 8px 2px;
   }
 
   /* Middle Column: Top Input Context + Bottom Outputs */
@@ -586,11 +677,15 @@
 
   <!-- 3-Column Body -->
   <div class="main-grid">
-    <!-- Left: Global + Multi-level Tree -->
+    <!-- Left: Global + Multi-level Collapsible Tree -->
     <div class="col-panel">
       <div class="panel-header">
         <span class="panel-title">全局与项目层级树</span>
-        <button class="btn-xs" onclick="openNewNodeModal('')">+ 新建项目</button>
+        <button class="btn-xs" onclick="openNewNodeModal('')">+ 新项目</button>
+      </div>
+      <div class="tree-toolbar">
+        <input id="tree-filter" class="tree-search" type="text" placeholder="搜索项目或子模块…" oninput="setTreeFilter(this.value)" />
+        <button class="btn-xs" title="全部收起或展开" onclick="toggleExpandAll()">折叠/展开</button>
       </div>
       <div id="tree-container" class="scroll-body"></div>
     </div>
@@ -728,7 +823,10 @@
     focusedNodeId: '_global',
     nodes: [],
     selectedItems: [],
-    launchTarget: 'orca-antigravity'
+    launchTarget: 'orca-antigravity',
+    expandedIds: new Set(),
+    treeInitialized: false,
+    treeFilter: ''
   }
   window.state = state
 
@@ -749,6 +847,25 @@
     state.focusedNodeId = snap.focusedNodeId || '_global'
     state.nodes = snap.nodes
     state.selectedItems = snap.selectedItems || []
+
+    // Always keep ancestors of focused node expanded; on first load also expand roots with checked items
+    if (state.focusedNodeId && state.focusedNodeId !== '_global') {
+      const segs = state.focusedNodeId.split('/')
+      for (let i = 1; i < segs.length; i++) {
+        state.expandedIds.add(segs.slice(0, i).join('/'))
+      }
+    }
+    if (!state.treeInitialized) {
+      state.treeInitialized = true
+      for (const n of state.nodes) {
+        if (n.id !== '_global' && n.checkedCount > 0 && n.id.includes('/')) {
+          const segs = n.id.split('/')
+          for (let i = 1; i < segs.length; i++) {
+            state.expandedIds.add(segs.slice(0, i).join('/'))
+          }
+        }
+      }
+    }
     renderAll()
   }
 
@@ -767,26 +884,144 @@
     renderBasket()
   }
 
+  window.toggleNodeExpand = (nodeId, ev) => {
+    if (ev) ev.stopPropagation()
+    if (state.expandedIds.has(nodeId)) state.expandedIds.delete(nodeId)
+    else state.expandedIds.add(nodeId)
+    renderTree()
+  }
+
+  window.setTreeFilter = (val) => {
+    state.treeFilter = String(val || '').trim().toLowerCase()
+    renderTree()
+  }
+
+  window.toggleExpandAll = () => {
+    const expandable = state.nodes
+      .filter((n) => n.id !== '_global' && state.nodes.some((c) => c.parentId === n.id))
+      .map((n) => n.id)
+    const allOpen = expandable.every((id) => state.expandedIds.has(id))
+    if (allOpen) state.expandedIds.clear()
+    else expandable.forEach((id) => state.expandedIds.add(id))
+    renderTree()
+  }
+
+  window.deleteSubNode = async (nodeId, title, ev) => {
+    if (ev) ev.stopPropagation()
+    applySnapshot(await callHub('node.delete', { nodeId }))
+    showToast(`已删除节点「${title}」`)
+  }
+
   function renderTree() {
     const el = document.getElementById('tree-container')
-    el.innerHTML = state.nodes
-      .map((n, idx) => {
-        const isGlobal = n.id === '_global'
-        const active = n.id === state.focusedNodeId
-        const indent = isGlobal ? 0 : Math.max(0, (n.depth - 1) * 16)
-        const icon = isGlobal ? '🌐' : n.depth > 1 ? '↳' : '📁'
+    const byParent = new Map()
+    for (const n of state.nodes) {
+      const key = n.id === '_global' ? '__root__' : n.parentId || '__projects__'
+      if (!byParent.has(key)) byParent.set(key, [])
+      byParent.get(key).push(n)
+    }
+
+    function sumChecked(node) {
+      let total = node.checkedCount || 0
+      for (const ch of byParent.get(node.id) || []) total += sumChecked(ch)
+      return total
+    }
+
+    function matchesFilter(node) {
+      if (!state.treeFilter) return true
+      if (node.title.toLowerCase().includes(state.treeFilter) || node.id.toLowerCase().includes(state.treeFilter)) {
+        return true
+      }
+      return (byParent.get(node.id) || []).some(matchesFilter)
+    }
+
+    function renderSubBranch(parentId) {
+      const children = (byParent.get(parentId) || []).filter(matchesFilter)
+      if (children.length === 0) return ''
+      const isBranchActive =
+        state.focusedNodeId === parentId || state.focusedNodeId.startsWith(parentId + '/')
+      return `
+        <div class="tree-children-box ${isBranchActive ? 'active-branch' : ''}">
+          ${children
+            .map((ch) => {
+              const grandChildren = byParent.get(ch.id) || []
+              const hasKids = grandChildren.length > 0
+              const isOpen = Boolean(state.treeFilter) || state.expandedIds.has(ch.id)
+              const active = ch.id === state.focusedNodeId
+              const subChecked = sumChecked(ch)
+              return `
+                <div>
+                  <div class="tree-child-row ${active ? 'active' : ''}" onclick="focusNode('${esc(ch.id)}')">
+                    <span class="tree-label" title="${esc(ch.id)}">
+                      ${
+                        hasKids
+                          ? `<span class="tree-chevron" onclick="toggleNodeExpand('${esc(ch.id)}', event)">${isOpen ? '▾' : '▸'}</span>`
+                          : `<span style="opacity:0.55;font-size:11px;">•</span>`
+                      }
+                      <span>${esc(ch.title)}</span>
+                    </span>
+                    <span class="tree-right">
+                      <span class="tree-hover-act" title="新建下级" onclick="event.stopPropagation();openNewNodeModal('${esc(ch.id)}')">+</span>
+                      <span class="tree-hover-act" title="删除子模块" onclick="deleteSubNode('${esc(ch.id)}','${esc(ch.title)}',event)">✕</span>
+                      ${subChecked > 0 ? `<span class="tree-badge">${subChecked}</span>` : ''}
+                    </span>
+                  </div>
+                  ${hasKids && isOpen ? renderSubBranch(ch.id) : ''}
+                </div>
+              `
+            })
+            .join('')}
+        </div>
+      `
+    }
+
+    const globalNode = state.nodes.find((n) => n.id === '_global')
+    const globalHtml = globalNode
+      ? `
+        <div class="tree-parent-row ${state.focusedNodeId === '_global' ? 'active' : ''}" onclick="focusNode('_global')">
+          <span class="tree-label"><span>🌐</span><span>全局上下文</span></span>
+          <span class="tree-right">
+            ${globalNode.checkedCount > 0 ? `<span class="tree-badge">已勾 ${globalNode.checkedCount}</span>` : ''}
+          </span>
+        </div>
+        <div class="tree-sep"></div>
+      `
+      : ''
+
+    const topProjects = (byParent.get('__projects__') || []).filter(matchesFilter)
+    const projectsHtml = topProjects
+      .map((proj) => {
+        const kids = byParent.get(proj.id) || []
+        const hasKids = kids.length > 0
+        const isOpen = Boolean(state.treeFilter) || state.expandedIds.has(proj.id)
+        const isSelfActive = state.focusedNodeId === proj.id
+        const hasActiveChild = state.focusedNodeId.startsWith(proj.id + '/')
+        const subtreeChecked = sumChecked(proj)
         return `
-          ${idx === 1 ? '<div class="tree-sep"></div>' : ''}
-          <div class="tree-item ${active ? 'active' : ''}" style="padding-left:${9 + indent}px" onclick="focusNode('${esc(n.id)}')">
-            <span class="tree-label" title="${esc(n.id)}">${icon} ${esc(n.title)}</span>
-            <span class="tree-right">
-              ${!isGlobal ? `<span class="tree-add-sub" title="新建子层级" onclick="event.stopPropagation();openNewNodeModal('${esc(n.id)}')">+子级</span>` : ''}
-              ${n.checkedCount > 0 ? `<span class="tree-badge">${n.checkedCount}</span>` : ''}
-            </span>
+          <div class="tree-root-group">
+            <div class="tree-parent-row ${isSelfActive ? 'active' : ''} ${hasActiveChild ? 'has-active-child' : ''}" onclick="focusNode('${esc(proj.id)}')">
+              <span class="tree-label" title="${esc(proj.title)}">
+                ${
+                  hasKids
+                    ? `<span class="tree-chevron" onclick="toggleNodeExpand('${esc(proj.id)}', event)">${isOpen ? '▾' : '▸'}</span>`
+                    : `<span class="tree-chevron" style="opacity:0.35;">·</span>`
+                }
+                <span>📁</span>
+                <span style="overflow:hidden;text-overflow:ellipsis;">${esc(proj.title)}</span>
+              </span>
+              <span class="tree-right">
+                <span class="tree-hover-act" title="在此项目下新建子模块" onclick="event.stopPropagation();openNewNodeModal('${esc(proj.id)}')">+子级</span>
+                ${hasKids && !isOpen ? `<span class="tree-subcount">${kids.length}</span>` : ''}
+                ${subtreeChecked > 0 ? `<span class="tree-badge">${subtreeChecked}</span>` : ''}
+              </span>
+            </div>
+            ${hasKids && isOpen ? renderSubBranch(proj.id) : ''}
           </div>
         `
       })
       .join('')
+
+    el.innerHTML = globalHtml + (projectsHtml || '<div class="empty-tip">无匹配项目</div>')
   }
 
   function renderMiddle() {

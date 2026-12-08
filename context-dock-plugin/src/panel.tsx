@@ -23,14 +23,19 @@ import {
   Switch,
   Text,
   Textarea,
-  type PanelContext
+  Tree,
+  update,
+  type PanelContext,
+  type TreeItem
 } from 'orca'
 import './protocol'
-import type { VaultSnapshotDto } from './vault-core.mjs'
+import type { VaultNodeDto, VaultSnapshotDto } from './vault-core.mjs'
 
 const snapshotAtom = atom<VaultSnapshotDto | null>(null)
 const statusNoticeAtom = atom<string>('')
 const composerModeAtom = atom<'none' | 'md' | 'subnode'>('none')
+const showTreeAtom = atom('showTreeOverview', false, { persist: 'plugin' })
+const expandedTreeKeysAtom = atom<string[]>('expandedTreeKeys', [], { persist: 'plugin' })
 
 const mdTitleAtom = atom('draftMdTitle', '', { persist: 'plugin' })
 const mdBodyAtom = atom('draftMdBody', '', { persist: 'plugin' })
@@ -41,9 +46,27 @@ const launchTargetAtom = atom('launchTarget', 'orca-antigravity', { persist: 'pl
 const taskPromptAtom = atom('draftTaskPrompt', '', { persist: 'plugin' })
 const launchingAtom = atom<boolean>(false)
 
+function ensureActiveParentExpanded(focusedId: string): void {
+  if (!focusedId || focusedId === '_global') return
+  const parts = focusedId.split('/')
+  if (parts.length > 1) {
+    const ancestors: string[] = []
+    for (let i = 1; i < parts.length; i++) {
+      ancestors.push(parts.slice(0, i).join('/'))
+    }
+    update(expandedTreeKeysAtom, (prev) => {
+      const next = new Set(prev)
+      for (const a of ancestors) next.add(a)
+      return [...next]
+    })
+  }
+}
+
 function applySnap(next: unknown): void {
   if (next && typeof next === 'object' && 'nodes' in next) {
-    set(snapshotAtom, next as VaultSnapshotDto)
+    const typed = next as VaultSnapshotDto
+    set(snapshotAtom, typed)
+    ensureActiveParentExpanded(typed.focusedNodeId)
   }
 }
 
@@ -58,23 +81,67 @@ async function runAction(name: string, input: Record<string, unknown> = {}): Pro
   }
 }
 
+function buildNestedTreeItems(nodes: VaultNodeDto[]): TreeItem[] {
+  const byParent = new Map<string | null, VaultNodeDto[]>()
+  const totalCheckedInSubtree = new Map<string, number>()
+
+  for (const n of nodes) {
+    const p = n.id === '_global' ? null : n.parentId
+    const list = byParent.get(p) || []
+    list.push(n)
+    byParent.set(p, list)
+  }
+
+  function computeSubtreeChecked(node: VaultNodeDto): number {
+    let sum = node.checkedCount
+    for (const child of byParent.get(node.id) || []) {
+      sum += computeSubtreeChecked(child)
+    }
+    totalCheckedInSubtree.set(node.id, sum)
+    return sum
+  }
+
+  for (const root of byParent.get(null) || []) {
+    computeSubtreeChecked(root)
+  }
+
+  function toTreeItem(node: VaultNodeDto): TreeItem {
+    const childrenNodes = byParent.get(node.id) || []
+    const children = childrenNodes.map(toTreeItem)
+    const subtreeChecked = totalCheckedInSubtree.get(node.id) || 0
+    const descParts: string[] = []
+    if (children.length > 0) descParts.push(`${children.length} 子项`)
+    if (subtreeChecked > 0) descParts.push(`已勾 ${subtreeChecked}`)
+
+    return {
+      key: node.id,
+      label: node.title,
+      description: descParts.length > 0 ? descParts.join(' · ') : undefined,
+      icon: node.id === '_global' ? 'globe' : children.length > 0 ? 'folder' : 'branch',
+      children: children.length > 0 ? children : undefined
+    }
+  }
+
+  return (byParent.get(null) || []).map(toTreeItem)
+}
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(
     plugin.on('vault.changed', (snap) => {
-      set(snapshotAtom, snap)
+      applySnap(snap)
     })
   )
 
   ctx.subscriptions.push(
     on('workspace.changed', ({ context }) => {
       if (!context) return
-      void plugin.request('hub.getSnapshot').then((snap) => set(snapshotAtom, snap))
+      void plugin.request('hub.getSnapshot').then((snap) => applySnap(snap))
     })
   )
 
   void plugin
     .request('hub.getSnapshot', { syncHost: true })
-    .then((snap) => set(snapshotAtom, snap))
+    .then((snap) => applySnap(snap))
     .catch((err) => set(statusNoticeAtom, String(err)))
 }
 
@@ -82,6 +149,8 @@ export default function ContextDockPanel() {
   const snap = read(snapshotAtom)
   const notice = read(statusNoticeAtom)
   const composerMode = read(composerModeAtom)
+  const showTree = read(showTreeAtom)
+  const expandedKeys = read(expandedTreeKeysAtom)
   const mdTitle = read(mdTitleAtom)
   const mdBody = read(mdBodyAtom)
   const mdPin = read(mdAutoPinAtom)
@@ -108,15 +177,56 @@ export default function ContextDockPanel() {
     snap.nodes.find((n) => n.id === snap.focusedNodeId) || snap.nodes[0]
   const isGlobal = activeNode.id === '_global'
 
-  const nodeOptions = snap.nodes.map((n) => {
-    const indent = n.id === '_global' ? '' : '　'.repeat(Math.max(0, n.depth - 1))
-    const prefix = n.id === '_global' ? '🌐 ' : n.depth > 1 ? `${indent}↳ ` : '📁 '
-    const suffix = n.checkedCount > 0 ? ` (已勾 ${n.checkedCount})` : ''
+  // 一级根节点（仅包含 全局上下文 + 一级大项目，绝不混入子节点！）
+  const rootId = isGlobal ? '_global' : activeNode.id.split('/')[0]
+  const topLevelNodes = snap.nodes.filter((n) => n.id === '_global' || n.depth === 1)
+
+  const topLevelOptions = topLevelNodes.map((root) => {
+    if (root.id === '_global') {
+      const suffix = root.checkedCount > 0 ? ` · 已勾 ${root.checkedCount}` : ''
+      return { value: '_global', label: `🌐 全局上下文${suffix}` }
+    }
+    const descendants = snap.nodes.filter(
+      (n) => n.id === root.id || n.id.startsWith(root.id + '/')
+    )
+    const subCount = descendants.length - 1
+    const totalChecked = descendants.reduce((acc, n) => acc + n.checkedCount, 0)
+    const metaTags: string[] = []
+    if (subCount > 0) metaTags.push(`${subCount} 子级`)
+    if (totalChecked > 0) metaTags.push(`已勾 ${totalChecked}`)
+    const suffix = metaTags.length > 0 ? ` (${metaTags.join(' · ')})` : ''
     return {
-      value: n.id,
-      label: `${prefix}${n.title}${suffix}`
+      value: root.id,
+      label: `📁 ${root.title}${suffix}`
     }
   })
+
+  // 当前一级大项目下的子层级列表（仅当选中具体项目且该项目有子模块时出现，层级分明！）
+  const currentProjectDescendants = isGlobal
+    ? []
+    : snap.nodes.filter((n) => n.id.startsWith(rootId + '/'))
+  const rootProjectNode = snap.nodes.find((n) => n.id === rootId)
+
+  const subLevelOptions =
+    !isGlobal && rootProjectNode
+      ? [
+          {
+            value: rootProjectNode.id,
+            label: `📌 项目公共级 (${rootProjectNode.title})${rootProjectNode.checkedCount > 0 ? ` · 已勾 ${rootProjectNode.checkedCount}` : ''}`
+          },
+          ...currentProjectDescendants.map((sub) => {
+            const relDepth = Math.max(0, sub.depth - 2)
+            const prefix = relDepth > 0 ? `${'  '.repeat(relDepth)}↳ ` : '🔹 '
+            const checkedTag = sub.checkedCount > 0 ? ` · 已勾 ${sub.checkedCount}` : ''
+            return {
+              value: sub.id,
+              label: `${prefix}${sub.title}${checkedTag}`
+            }
+          })
+        ]
+      : []
+
+  const treeItems = buildNestedTreeItems(snap.nodes)
 
   async function saveNewMarkdown(): Promise<void> {
     if (!mdTitle.trim()) {
@@ -141,13 +251,14 @@ export default function ContextDockPanel() {
       set(statusNoticeAtom, '请填写子层级或项目名称')
       return
     }
+    const parentId = isGlobal ? '' : rootId
     await runAction('node.create', {
-      parentNodeId: isGlobal ? '' : activeNode.id,
+      parentNodeId: parentId,
       title: subTitle.trim()
     })
     set(subNodeTitleAtom, '')
     set(composerModeAtom, 'none')
-    set(statusNoticeAtom, `已创建节点「${subTitle.trim()}」`)
+    set(statusNoticeAtom, `已在「${parentId || '根目录'}」下创建「${subTitle.trim()}」`)
   }
 
   async function handleLaunch(): Promise<void> {
@@ -222,15 +333,102 @@ export default function ContextDockPanel() {
         </Callout>
       ) : null}
 
-      {/* 节点切换器（自动跟随 Orca 左栏工作区，也支持跨层级切过去借用上下文） */}
-      <Box direction="column" gap="xs" padding="xs" border radius="md" background="card">
+      {/* 清晰双级父子导航器 + 可折叠原生目录树 */}
+      <Box direction="column" gap="xs" padding="sm" border radius="md" background="card">
+        <Row justify="between" align="center">
+          <Text size="xs" weight="semibold" muted>
+            1. 一级大项目
+          </Text>
+          <Button
+            size="xs"
+            variant={showTree ? 'solid' : 'ghost'}
+            icon="folder"
+            onPress={() => set(showTreeAtom, !showTree)}
+          >
+            {showTree ? '收起树视图' : '折叠树视图'}
+          </Button>
+        </Row>
+
         <Select
-          label="当前项目或子层级"
+          label="一级项目"
           labelHidden
-          value={activeNode.id}
-          options={nodeOptions}
+          value={rootId}
+          options={topLevelOptions}
           onChange={(val) => void runAction('node.focus', { nodeId: val })}
         />
+
+        {/* 二级子模块选择器：仅在有子层级时独立分区显示，父子一目了然 */}
+        {!isGlobal && currentProjectDescendants.length > 0 ? (
+          <Box
+            direction="column"
+            gap="xs"
+            padding="xs"
+            border
+            radius="sm"
+            background="muted"
+          >
+            <Row justify="between" align="center">
+              <Text size="xs" weight="semibold" tone="accent">
+                {`↳ 2. 子模块 (${currentProjectDescendants.length})`}
+              </Text>
+              {activeNode.depth > 1 ? (
+                <IconButton
+                  icon="delete"
+                  label="删除当前子模块"
+                  tooltip={`删除子层级「${activeNode.title}」`}
+                  size="xs"
+                  variant="ghost"
+                  onPress={() =>
+                    void runAction('node.delete', { nodeId: activeNode.id })
+                  }
+                />
+              ) : null}
+            </Row>
+            <Select
+              label="二级子模块"
+              labelHidden
+              value={activeNode.id}
+              options={subLevelOptions}
+              onChange={(val) => void runAction('node.focus', { nodeId: val })}
+            />
+          </Box>
+        ) : null}
+
+        {/* 可选展开的 Orca 原生折叠树（默认仅展开当前项目，其余全部收起，清爽不刷屏） */}
+        {showTree ? (
+          <Box direction="column" gap="xs" padding="xs" border radius="sm" background="none">
+            <Row justify="between" align="center">
+              <Text size="xs" muted>
+                点击三角 ▸ 按需展开子级
+              </Text>
+              <Button
+                size="xs"
+                variant="ghost"
+                onPress={() => set(expandedTreeKeysAtom, [])}
+              >
+                全部收起
+              </Button>
+            </Row>
+            <Tree
+              label="项目层级折叠树"
+              items={treeItems}
+              selected={activeNode.id}
+              expanded={expandedKeys}
+              maxHeight="md"
+              onSelect={({ key }) => void runAction('node.focus', { nodeId: key })}
+              onToggle={({ key, expanded }) => {
+                update(expandedTreeKeysAtom, (prev) => {
+                  const s = new Set(prev)
+                  if (expanded) s.add(key)
+                  else s.delete(key)
+                  return [...s]
+                })
+              }}
+            />
+          </Box>
+        ) : null}
+
+        {/* 快捷添加动作栏 */}
         <Row justify="between" align="center" wrap gap="xs">
           <Row gap="xs" wrap>
             <Button
@@ -259,12 +457,12 @@ export default function ContextDockPanel() {
             <Button
               size="xs"
               variant={composerMode === 'subnode' ? 'solid' : 'ghost'}
-              icon="folder"
+              icon="branch"
               onPress={() =>
                 set(composerModeAtom, composerMode === 'subnode' ? 'none' : 'subnode')
               }
             >
-              {isGlobal ? '新项目' : '新子级'}
+              {isGlobal ? '新项目' : '新子模块'}
             </Button>
           </Row>
           {!isGlobal ? (
@@ -324,7 +522,13 @@ export default function ContextDockPanel() {
       ) : null}
 
       {composerMode === 'subnode' ? (
-        <Card title={isGlobal ? '新建一级项目' : `在「${activeNode.title}」下新建子层级`}>
+        <Card
+          title={
+            isGlobal
+              ? '新建一级大项目'
+              : `在「${rootProjectNode?.title || activeNode.title}」下新建子模块`
+          }
+        >
           <Stack gap="xs">
             <Input
               label="节点名称"
@@ -352,13 +556,13 @@ export default function ContextDockPanel() {
 
       {/* 上半区：输入上下文 */}
       <Card
-        title={`输入上下文 (${activeNode.items.length})`}
+        title={`${activeNode.title} · 输入上下文 (${activeNode.items.length})`}
         description="勾选后通过 MCP 静默生效，无需填充对话框"
       >
         {activeNode.items.length === 0 ? (
           <EmptyState
             icon="file-text"
-            title="当前节点暂无上下文"
+            title="当前层级暂无上下文"
             description="点击上方「+ 文字」或「+ 选文件」添加"
           />
         ) : (
@@ -426,7 +630,7 @@ export default function ContextDockPanel() {
 
       {/* 下半区：产出文件与工作结果 */}
       <Card
-        title={`产出文件与工作结果 (${activeNode.outputs.length})`}
+        title={`${activeNode.title} · 产出文件 (${activeNode.outputs.length})`}
         description="点击打开查看；勾选产出文件即可作为下一轮输入上下文"
       >
         {isGlobal ? (

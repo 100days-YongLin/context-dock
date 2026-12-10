@@ -61,13 +61,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         cwd: ws.path
       })
       const nodeId = matchedId && matchedId !== '_global' ? matchedId : ''
+      const matchedNode = nodeId ? rawSnap.nodes.find((n) => n.id === nodeId) : undefined
       const rootId = nodeId ? nodeId.split('/')[0] : ''
       const rootNode = rawSnap.nodes.find((n) => n.id === rootId)
 
       runningWorkspaces.push({
         workspaceId: ws.id,
         name: ws.name,
-        projectTitle: rootNode?.title || ws.name,
+        projectTitle: matchedNode?.title || ws.name || rootNode?.title || '工作区',
         nodeId: nodeId || '_global',
         state: ws.state
       })
@@ -96,8 +97,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     const globalNewestTab = readOrcaActiveTabForPath()
     if (globalNewestTab || cachedLiveFocusContext) {
       const ctx = cachedLiveFocusContext
-      const activeWtId = globalNewestTab?.worktreeId || ctx?.workspaceId || ''
-      const ws = activeWtId ? workspaceCache.get(activeWtId) : undefined
+      const rawWtId = globalNewestTab?.worktreeId || ctx?.workspaceId || ''
+      let ws = rawWtId ? workspaceCache.get(rawWtId) : undefined
+      if (!ws && (rawWtId || globalNewestTab?.workDir)) {
+        for (const candidate of workspaceCache.values()) {
+          if (
+            (rawWtId &&
+              (candidate.id === rawWtId ||
+                candidate.id.endsWith(':' + rawWtId) ||
+                candidate.id.endsWith('/' + rawWtId))) ||
+            (globalNewestTab?.workDir && candidate.path === globalNewestTab.workDir)
+          ) {
+            ws = candidate
+            break
+          }
+        }
+      }
+      const activeWtId = ws?.id || rawWtId
       const effectivePath = globalNewestTab?.workDir || ws?.path || ''
 
       const matchedNodeId =

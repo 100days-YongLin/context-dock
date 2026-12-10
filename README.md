@@ -8,7 +8,11 @@ ContextDock 解决在多项目、多层级子任务、多 AI 客户端（Orca / 
 - **全局常驻 + 多级树 + 跨层级混搭勾选**：
   - 顶部置顶 `🌐 全局上下文`（支持一键设为 `📌 默认常驻` 或按需点选）；
   - 自动双向同步 Orca 左栏项目与工作区树，并支持为任意项目划分多级子方向（如 `博士开题 ➔ 插图绘制 / 文章撰写`）；
-  - 支持跨任意层级勾选 **Markdown 文字上下文** 与 **本地文件引用**。
+  - 支持跨任意层级勾选 **Markdown 文字上下文**、**飞书云文档 URL** 与 **本地文件引用**。
+- **☁️ 飞书云文档托管 + 本地缓存按需增量拉取**：
+  - **直接粘贴飞书链接**：支持将飞书 `/docx/`、`/wiki/` 链接一键挂载为上下文卡片，自动拉取一份本地 `.md` 缓存留存；
+  - **本地 `.md` 一键上云**：支持把现有本地 `.md` 卡片单张或批量转为飞书云文档（日常直接在飞书里排版、协同管理）；
+  - **元数据秒查，有变更才重拉**：每次读取上下文前先通过 `drive metas batch_query` 比对远端 `latest_modify_time`，未改动时零等待直接读取本地 `.md` 缓存，仅在飞书端发生修改时才重新拉取最新正文更新缓存（断网时自动回退本地缓存）。
 - **告别“往对话框硬塞大段文本” (`context_dock` MCP 底层直供)**：
   - 通过 Orca `contributes.mcpServers` 自动向所有 Codex / Antigravity 会话挂载 `context_dock` MCP 服务；
   - 对话框保持 100% 干净，直接说正常人话即可自动拉取当前激活上下文；对话中途随时修改勾选，下一轮立即生效。
@@ -30,6 +34,7 @@ context-dock/
 │   ├── orca-plugin.json                # Orca Plugin Manifest v2 (>= 1.4.291)
 │   └── src/
 │       ├── vault-core.mjs              # ContextVault 本地文件系统存储引擎
+│       ├── feishu-sync.mjs             # 飞书 URL 挂载、MD 一键转飞书文档与增量同步引擎
 │       ├── mcp-server.mjs              # 标准 MCP (stdio) 上下文供血与产出归档服务
 │       ├── panel.tsx                   # Orca 右侧栏原生组件面板
 │       ├── editor.html                 # 全宽三栏总控台界面 (Custom Editor & Web Tab)

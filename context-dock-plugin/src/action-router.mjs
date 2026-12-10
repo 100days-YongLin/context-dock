@@ -1,5 +1,13 @@
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { promisify } from 'node:util'
+import {
+  bindFeishuUrlToContext,
+  convertAllUnboundMdsToFeishu,
+  convertLocalMdToFeishuDoc,
+  syncFeishuContextsIfChanged
+} from './feishu-sync.mjs'
 import {
   launchAiContextBootstrap,
   launchWithContext,
@@ -7,6 +15,8 @@ import {
   pickMacPath,
   queryOrcaProjectsAndWorkspaces
 } from './macos-bridge.mjs'
+
+const execFileAsync = promisify(execFile)
 import {
   addFileContext,
   clearSelections,
@@ -222,6 +232,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'agent.launch': {
+      await syncFeishuContextsIfChanged(vaultDir, { onlySelected: true }).catch(() => {})
       return await launchWithContext({
         vaultDir,
         nodeId: payload?.nodeId || '',
@@ -229,6 +240,49 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         prompt: payload?.prompt || '',
         focus: payload?.focus !== false
       })
+    }
+
+    case 'feishu.addUrl': {
+      return await bindFeishuUrlToContext(vaultDir, {
+        nodeId: payload?.nodeId || '_global',
+        url: String(payload?.url || ''),
+        customTitle: payload?.customTitle ? String(payload.customTitle) : '',
+        autoPin: typeof payload?.autoPin === 'boolean' ? payload.autoPin : undefined,
+        checked: payload?.checked !== false
+      })
+    }
+
+    case 'feishu.convertOne': {
+      return await convertLocalMdToFeishuDoc(vaultDir, {
+        key: String(payload?.key || ''),
+        parentToken: payload?.parentToken ? String(payload.parentToken) : ''
+      })
+    }
+
+    case 'feishu.convertAll': {
+      return await convertAllUnboundMdsToFeishu(vaultDir, {
+        nodeId: payload?.nodeId ? String(payload.nodeId) : '',
+        onlySelected: Boolean(payload?.onlySelected),
+        parentToken: payload?.parentToken ? String(payload.parentToken) : ''
+      })
+    }
+
+    case 'feishu.syncChanged': {
+      return await syncFeishuContextsIfChanged(vaultDir, {
+        onlySelected: Boolean(payload?.onlySelected),
+        nodeId: payload?.nodeId ? String(payload.nodeId) : '',
+        force: Boolean(payload?.force),
+        minCheckIntervalMs: payload?.force ? 0 : 3000
+      })
+    }
+
+    case 'feishu.openUrl': {
+      const url = String(payload?.url || '').trim()
+      if (!url.startsWith('https://') && !url.startsWith('http://')) {
+        throw new Error('无效的飞书文档链接')
+      }
+      await execFileAsync('/usr/bin/open', [url])
+      return { ok: true }
     }
 
     case 'context.aiPopulate': {

@@ -37,13 +37,15 @@ import type {
 
 const snapshotAtom = atom<VaultSnapshotDto | null>(null)
 const statusNoticeAtom = atom<string>('')
-const composerModeAtom = atom<'none' | 'md' | 'subnode'>('none')
+const composerModeAtom = atom<'none' | 'md' | 'feishu' | 'subnode'>('none')
 const showTreePickerAtom = atom('showTreePickerV2', false, { persist: 'plugin' })
 const expandedTreeKeysAtom = atom<string[]>('expandedTreeKeys', [], { persist: 'plugin' })
 
 const mdTitleAtom = atom('draftMdTitle', '', { persist: 'plugin' })
 const mdBodyAtom = atom('draftMdBody', '', { persist: 'plugin' })
 const mdAutoPinAtom = atom<boolean>(false)
+const feishuUrlAtom = atom<string>('')
+const feishuBusyAtom = atom<boolean>(false)
 
 const subNodeTitleAtom = atom<string>('')
 const launchTargetAtom = atom('launchTarget', 'orca-antigravity', { persist: 'plugin' })
@@ -168,6 +170,8 @@ export default function ContextDockPanel() {
   const mdTitle = read(mdTitleAtom)
   const mdBody = read(mdBodyAtom)
   const mdPin = read(mdAutoPinAtom)
+  const feishuUrl = read(feishuUrlAtom)
+  const feishuBusy = read(feishuBusyAtom)
   const subTitle = read(subNodeTitleAtom)
   const launchTarget = read(launchTargetAtom)
   const taskPrompt = read(taskPromptAtom)
@@ -237,7 +241,112 @@ export default function ContextDockPanel() {
   }
   aggregatedOutputs.sort((a, b) => b.out.createdAt - a.out.createdAt)
 
+  const unboundMdCount = aggregatedItems.filter(
+    ({ item }) => item.kind === 'md' && !item.feishu?.url
+  ).length
+  const boundFeishuCount = snap.nodes.reduce(
+    (acc, n) => acc + n.items.filter((i) => Boolean(i.feishu?.url)).length,
+    0
+  )
+
   const treeItems = buildNestedTreeItems(snap.nodes, fd?.nodeId || '')
+
+  async function saveFeishuUrl(): Promise<void> {
+    if (!feishuUrl.trim()) {
+      set(statusNoticeAtom, '请粘贴飞书文档或知识库 (Wiki) 链接')
+      return
+    }
+    set(feishuBusyAtom, true)
+    set(statusNoticeAtom, '正在从飞书解析文档并缓存本地副本…')
+    try {
+      const res = (await plugin.request('hub.action', {
+        name: 'feishu.addUrl',
+        input: {
+          nodeId: activeNode.id,
+          url: feishuUrl.trim(),
+          autoPin: isGlobal ? mdPin : undefined,
+          checked: true
+        }
+      })) as { title: string; url: string; snapshot: VaultSnapshotDto }
+      applySnap(res.snapshot)
+      set(feishuUrlAtom, '')
+      set(composerModeAtom, 'none')
+      set(statusNoticeAtom, `☁️ 已绑定飞书文档「${res.title}」并缓存至本地`)
+    } catch (err) {
+      set(statusNoticeAtom, err instanceof Error ? err.message : String(err))
+    } finally {
+      set(feishuBusyAtom, false)
+    }
+  }
+
+  async function convertOneToFeishu(key: string): Promise<void> {
+    set(feishuBusyAtom, true)
+    set(statusNoticeAtom, '正在将该本地 Markdown 上传创建为飞书云文档…')
+    try {
+      const res = (await plugin.request('hub.action', {
+        name: 'feishu.convertOne',
+        input: { key }
+      })) as { title: string; url: string; snapshot: VaultSnapshotDto }
+      applySnap(res.snapshot)
+      set(statusNoticeAtom, `☁️ 已转为飞书云文档：${res.title}`)
+    } catch (err) {
+      set(statusNoticeAtom, err instanceof Error ? err.message : String(err))
+    } finally {
+      set(feishuBusyAtom, false)
+    }
+  }
+
+  async function convertCurrentToFeishu(): Promise<void> {
+    set(feishuBusyAtom, true)
+    set(statusNoticeAtom, '正在批量将本地 Markdown 转为飞书云文档并建立绑定…')
+    try {
+      const res = (await plugin.request('hub.action', {
+        name: 'feishu.convertAll',
+        input: { nodeId: activeNode.id }
+      })) as { convertedCount: number; snapshot: VaultSnapshotDto }
+      applySnap(res.snapshot)
+      set(
+        statusNoticeAtom,
+        `☁️ 已成功将 ${res.convertedCount} 张卡片转为飞书云文档（点卡片右侧链接图标即可在飞书编辑）`
+      )
+    } catch (err) {
+      set(statusNoticeAtom, err instanceof Error ? err.message : String(err))
+    } finally {
+      set(feishuBusyAtom, false)
+    }
+  }
+
+  async function checkFeishuUpdates(): Promise<void> {
+    set(feishuBusyAtom, true)
+    set(statusNoticeAtom, '正在检查飞书云文档版本变更…')
+    try {
+      const res = (await plugin.request('hub.action', {
+        name: 'feishu.syncChanged',
+        input: { force: false }
+      })) as {
+        checkedCount: number
+        updatedCount: number
+        updatedTitles: string[]
+        snapshot: VaultSnapshotDto
+      }
+      applySnap(res.snapshot)
+      if (res.updatedCount > 0) {
+        set(
+          statusNoticeAtom,
+          `☁️ 检测到飞书变更，已拉取最新内容更新本地缓存：${res.updatedTitles.join('、')}`
+        )
+      } else {
+        set(
+          statusNoticeAtom,
+          `☁️ 已检查飞书文档：内容无变更，直接使用本地最新缓存`
+        )
+      }
+    } catch (err) {
+      set(statusNoticeAtom, err instanceof Error ? err.message : String(err))
+    } finally {
+      set(feishuBusyAtom, false)
+    }
+  }
 
   async function saveNewMarkdown(): Promise<void> {
     if (!mdTitle.trim()) {
@@ -343,11 +452,14 @@ export default function ContextDockPanel() {
           </Button>
           <IconButton
             icon="refresh"
-            label="同步项目"
-            tooltip="重新同步 Orca 项目结构"
+            label="同步项目与飞书变更"
+            tooltip="同步 Orca 项目结构并检查飞书文档是否有更新"
             size="xs"
             variant="ghost"
-            onPress={() => void runAction('vault.syncOrca')}
+            onPress={() => {
+              void runAction('vault.syncOrca')
+              if (boundFeishuCount > 0) void checkFeishuUpdates()
+            }}
           />
         </Row>
       </Row>
@@ -429,26 +541,35 @@ export default function ContextDockPanel() {
               </Text>
             ) : (
               <Stack gap="none">
-                {snap.selectedItems.map((sel) => (
-                  <Row key={sel.key} justify="between" align="center" gap="xs">
-                    <Text size="xs" truncate>
-                      {`${sel.nodeId === '_global' ? '🌐 [全局]' : `📁 [${sel.nodeTitle}]`} ${sel.title}`}
-                    </Text>
-                    <IconButton
-                      icon="close"
-                      label="取消勾选"
-                      tooltip="从生效清单中移除"
-                      size="xs"
-                      variant="ghost"
-                      onPress={() =>
-                        void runAction('context.toggle', {
-                          key: sel.key,
-                          checked: false
-                        })
-                      }
-                    />
-                  </Row>
-                ))}
+                {snap.selectedItems.map((sel) => {
+                  const fullNode = snap.nodes.find((n) => n.id === sel.nodeId)
+                  const fullIt = fullNode?.items.find((i) => i.key === sel.key)
+                  const iconTag = fullIt?.feishu?.url
+                    ? '☁️'
+                    : sel.nodeId === '_global'
+                      ? '🌐'
+                      : '📁'
+                  return (
+                    <Row key={sel.key} justify="between" align="center" gap="xs">
+                      <Text size="xs" truncate>
+                        {`${iconTag} [${sel.nodeId === '_global' ? '全局' : sel.nodeTitle}] ${sel.title}`}
+                      </Text>
+                      <IconButton
+                        icon="close"
+                        label="取消勾选"
+                        tooltip="从生效清单中移除"
+                        size="xs"
+                        variant="ghost"
+                        onPress={() =>
+                          void runAction('context.toggle', {
+                            key: sel.key,
+                            checked: false
+                          })
+                        }
+                      />
+                    </Row>
+                  )
+                })}
               </Stack>
             )}
           </Box>
@@ -582,14 +703,25 @@ export default function ContextDockPanel() {
           {/* 操作按钮直接放在上下文卡片内部顶栏，所见即所得 */}
           <Row justify="between" align="center" wrap gap="xs">
             <Row gap="xs" wrap>
+              <Button
+                size="xs"
+                tone="accent"
+                variant={composerMode === 'feishu' ? 'solid' : 'outline'}
+                icon="link"
+                onPress={() =>
+                  set(composerModeAtom, composerMode === 'feishu' ? 'none' : 'feishu')
+                }
+              >
+                飞书链接
+              </Button>
               {!isGlobal ? (
                 <Button
                   size="xs"
-                  tone="accent"
+                  variant="outline"
                   icon="zap"
                   onPress={() => void triggerAiPopulate('self')}
                 >
-                  AI 自动填充
+                  AI 填充
                 </Button>
               ) : null}
               <Button
@@ -615,6 +747,30 @@ export default function ContextDockPanel() {
               >
                 选文件
               </Button>
+              {unboundMdCount > 0 ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  icon="cloud"
+                  disabled={feishuBusy}
+                  tooltip="将当前展示的本地 Markdown 卡片一键创建为飞书云文档并建立自动同步"
+                  onPress={() => void convertCurrentToFeishu()}
+                >
+                  {`转飞书 (${unboundMdCount})`}
+                </Button>
+              ) : null}
+              {boundFeishuCount > 0 ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  icon="refresh"
+                  disabled={feishuBusy}
+                  tooltip="检查飞书云端是否有修改，有修改则拉取最新内容覆盖本地缓存"
+                  onPress={() => void checkFeishuUpdates()}
+                >
+                  查飞书更新
+                </Button>
+              ) : null}
               {!isGlobal ? (
                 <Button
                   size="xs"
@@ -629,6 +785,49 @@ export default function ContextDockPanel() {
               ) : null}
             </Row>
           </Row>
+
+          {/* 内联粘贴飞书 URL */}
+          {composerMode === 'feishu' ? (
+            <Box direction="column" gap="xs" padding="xs" border="accent" radius="sm" background="muted">
+              <Input
+                label="飞书链接"
+                labelHidden
+                value={feishuUrl}
+                placeholder="粘贴飞书文档或 Wiki 链接 (https://...feishu.cn/docx/... 或 /wiki/...)"
+                onChange={(v) => set(feishuUrlAtom, v)}
+                onSubmit={() => void saveFeishuUrl()}
+              />
+              {isGlobal ? (
+                <Switch
+                  label="设为全局默认常驻"
+                  checked={mdPin}
+                  onChange={(c) => set(mdAutoPinAtom, c)}
+                />
+              ) : null}
+              <Row justify="between" align="center">
+                <Text size="xs" muted>
+                  本地自动留存 Markdown 缓存，每次调用前自动检查飞书变更
+                </Text>
+                <Row gap="xs">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onPress={() => set(composerModeAtom, 'none')}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    size="xs"
+                    tone="accent"
+                    disabled={feishuBusy}
+                    onPress={saveFeishuUrl}
+                  >
+                    {feishuBusy ? '同步中…' : '绑定并拉取'}
+                  </Button>
+                </Row>
+              </Row>
+            </Box>
+          ) : null}
 
           {/* 内联新建文字 */}
           {composerMode === 'md' ? (
@@ -717,6 +916,9 @@ export default function ContextDockPanel() {
             <Stack gap="xs">
               {aggregatedItems.map(({ item: it, subLabel }) => {
                 const prefixTag = subLabel ? `[${subLabel}] ` : ''
+                const hasFeishu = Boolean(it.feishu?.url)
+                const itemIcon = hasFeishu ? '☁️' : it.kind === 'md' ? '📝' : '📄'
+                const feishuBadge = hasFeishu ? ' [飞书]' : ''
                 return (
                   <Box
                     key={it.key}
@@ -729,7 +931,7 @@ export default function ContextDockPanel() {
                   >
                     <Row justify="between" align="start" gap="xs">
                       <Checkbox
-                        label={`${it.kind === 'md' ? '📝' : '📄'} ${prefixTag}${it.title}${it.autoPin ? ' [常驻]' : ''}`}
+                        label={`${itemIcon} ${prefixTag}${it.title}${feishuBadge}${it.autoPin ? ' [常驻]' : ''}`}
                         description={it.preview}
                         checked={it.checked}
                         onChange={(checked) =>
@@ -750,20 +952,45 @@ export default function ContextDockPanel() {
                             }
                           />
                         ) : null}
-                        <IconButton
-                          icon="open-external"
-                          label="在 Orca 打开"
-                          tooltip="在 Orca 标签页中打开查看或编辑原文"
-                          size="xs"
-                          variant="ghost"
-                          onPress={() =>
-                            void runAction('file.open', {
-                              filePath: it.filePath,
-                              mode: 'orca',
-                              workDir: activeNode.workDir
-                            })
-                          }
-                        />
+                        {it.kind === 'md' && !hasFeishu ? (
+                          <IconButton
+                            icon="cloud"
+                            label="转为飞书文档"
+                            tooltip="将此本地 Markdown 一键创建为飞书云文档并绑定自动同步"
+                            size="xs"
+                            variant="ghost"
+                            disabled={feishuBusy}
+                            onPress={() => void convertOneToFeishu(it.key)}
+                          />
+                        ) : null}
+                        {hasFeishu ? (
+                          <IconButton
+                            icon="link"
+                            label="在飞书中打开编辑"
+                            tooltip={`在飞书中管理此文档 (${it.feishu!.url})`}
+                            size="xs"
+                            tone="accent"
+                            variant="ghost"
+                            onPress={() =>
+                              void runAction('feishu.openUrl', { url: it.feishu!.url })
+                            }
+                          />
+                        ) : (
+                          <IconButton
+                            icon="open-external"
+                            label="在 Orca 打开"
+                            tooltip="在 Orca 标签页中打开查看或编辑原文"
+                            size="xs"
+                            variant="ghost"
+                            onPress={() =>
+                              void runAction('file.open', {
+                                filePath: it.filePath,
+                                mode: 'orca',
+                                workDir: activeNode.workDir
+                              })
+                            }
+                          />
+                        )}
                         <IconButton
                           icon="delete"
                           label="移除"

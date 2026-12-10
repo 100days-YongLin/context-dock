@@ -3,6 +3,11 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  bindFeishuUrlToContext,
+  convertAllUnboundMdsToFeishu,
+  syncFeishuContextsIfChanged
+} from './feishu-sync.mjs'
+import {
   addFileContext,
   compileActiveContext,
   createNode,
@@ -203,6 +208,55 @@ const TOOLS = [
     }
   },
   {
+    name: 'add_feishu_context',
+    description:
+      'Bind a Feishu/Lark cloud document URL (/docx/ or /wiki/) as a ContextDock context card: caches a local Markdown copy and automatically checks Feishu for edits on future reads.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: {
+          type: 'string',
+          description: 'Feishu/Lark document or wiki URL'
+        },
+        nodeId: {
+          type: 'string',
+          description: 'Target nodeId ("_global" or project/sub-node). Omit for current workspace node.'
+        },
+        customTitle: {
+          type: 'string',
+          description: 'Optional custom card title (defaults to the Feishu document title)'
+        },
+        autoPin: {
+          type: 'boolean',
+          description: 'For "_global" only: pin as always-on default'
+        },
+        cwd: {
+          type: 'string',
+          description: 'Current workspace path'
+        }
+      },
+      required: ['url']
+    }
+  },
+  {
+    name: 'convert_local_mds_to_feishu',
+    description:
+      'Convert existing local Markdown context cards in ContextDock into live Feishu cloud documents and bind their URLs for future cloud editing and incremental sync.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nodeId: {
+          type: 'string',
+          description: 'Optional nodeId filter ("_all" to convert all unbound cards across Global and Projects)'
+        },
+        onlySelected: {
+          type: 'boolean',
+          description: 'If true, only convert currently checked/active local Markdown cards'
+        }
+      }
+    }
+  },
+  {
     name: 'toggle_context_selection',
     description: 'Check or uncheck a ContextDock context item or output file key.',
     inputSchema: {
@@ -257,6 +311,8 @@ async function handleToolCall(name, args = {}) {
   const fallbackWsId = process.env.CONTEXT_DOCK_WORKSPACE_ID || ''
 
   if (name === 'get_active_context') {
+    // Check Feishu metadata for any checked Feishu-backed docs; only re-fetches if modified in Feishu!
+    await syncFeishuContextsIfChanged(vaultDir, { onlySelected: true }).catch(() => {})
     const compiled = compileActiveContext(vaultDir, {
       nodeId: args.nodeId || fallbackNodeId,
       workspaceId: fallbackWsId,
@@ -431,6 +487,55 @@ async function handleToolCall(name, args = {}) {
         {
           type: 'text',
           text: `已在 ContextDock 创建节点: ${snap.focusedNodeId}`
+        }
+      ]
+    }
+  }
+
+  if (name === 'add_feishu_context') {
+    const baseCwd = args.cwd || fallbackCwd
+    const targetNodeId =
+      args.nodeId ||
+      fallbackNodeId ||
+      resolveNodeForWorkspace(vaultDir, {
+        workspaceId: fallbackWsId,
+        cwd: baseCwd
+      }) ||
+      '_global'
+
+    const res = await bindFeishuUrlToContext(vaultDir, {
+      nodeId: targetNodeId,
+      url: args.url,
+      customTitle: args.customTitle || '',
+      autoPin: args.autoPin,
+      checked: true
+    })
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `已绑定飞书文档并缓存本地副本: [${targetNodeId}] ${res.title} (${res.url})`
+        }
+      ]
+    }
+  }
+
+  if (name === 'convert_local_mds_to_feishu') {
+    const res = await convertAllUnboundMdsToFeishu(vaultDir, {
+      nodeId: args.nodeId || '_all',
+      onlySelected: Boolean(args.onlySelected)
+    })
+    const lines = res.createdDocs.map(
+      (d) => `- [${d.nodeId}] ${d.title}: ${d.url}`
+    )
+    return {
+      content: [
+        {
+          type: 'text',
+          text:
+            res.convertedCount === 0
+              ? '所有目标 Markdown 卡片均已绑定飞书文档，无需重复转换。'
+              : `已成功将 ${res.convertedCount} 张本地 Markdown 卡片转为飞书云文档并绑定：\n${lines.join('\n')}`
         }
       ]
     }

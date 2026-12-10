@@ -242,6 +242,10 @@ function readNodeMeta(nodeDir, fallbackId, fallbackTitle) {
     defaultTarget: meta.defaultTarget || 'orca-antigravity',
     autoPins: Array.isArray(meta.autoPins) ? meta.autoPins : [],
     fileRefs: Array.isArray(meta.fileRefs) ? meta.fileRefs : [],
+    feishuBindings:
+      meta.feishuBindings && typeof meta.feishuBindings === 'object'
+        ? meta.feishuBindings
+        : {},
     updatedAt: meta.updatedAt || 0
   }
 }
@@ -306,6 +310,7 @@ function readNodeDetails(vaultDir, nodeId, selectedSet) {
         .join(' · ')
         .slice(0, 110)
       const autoPin = nodeId === '_global' && meta.autoPins.includes(fileName)
+      const feishu = meta.feishuBindings[fileName] || null
       items.push({
         key,
         nodeId,
@@ -317,6 +322,7 @@ function readNodeDetails(vaultDir, nodeId, selectedSet) {
         displayPath: compactHome(fullPath),
         preview: preview || '（空 Markdown 上下文）',
         content,
+        feishu,
         autoPin,
         checked: selectedSet.has(key),
         updatedAt: mtimeMs
@@ -1063,6 +1069,13 @@ export function upsertMarkdownContext(
   if (oldFileName && oldFileName !== fileName) {
     const oldPath = path.join(contextDir, oldFileName)
     if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath)
+    const nMeta = readNodeMeta(nodeDir, nodeId, nodeId.split('/').pop())
+    if (nMeta.feishuBindings && nMeta.feishuBindings[oldFileName]) {
+      const nextBindings = { ...nMeta.feishuBindings }
+      nextBindings[fileName] = nextBindings[oldFileName]
+      delete nextBindings[oldFileName]
+      writeNodeMeta(nodeDir, { ...nMeta, feishuBindings: nextBindings })
+    }
   }
 
   fs.writeFileSync(targetPath, String(content || '').trimEnd() + '\n', 'utf8')
@@ -1146,13 +1159,14 @@ export function deleteContextItem(vaultDir, { key }) {
   if (kind === 'md') {
     const p = path.join(nodeDir, 'context', idOrFile)
     if (fs.existsSync(p)) fs.unlinkSync(p)
-    if (nodeId === '_global') {
-      const meta = readNodeMeta(nodeDir, '_global', '全局上下文')
-      writeNodeMeta(nodeDir, {
-        ...meta,
-        autoPins: meta.autoPins.filter((x) => x !== idOrFile)
-      })
-    }
+    const meta = readNodeMeta(nodeDir, nodeId, nodeId === '_global' ? '全局上下文' : nodeId.split('/').pop())
+    const nextBindings = { ...(meta.feishuBindings || {}) }
+    delete nextBindings[idOrFile]
+    writeNodeMeta(nodeDir, {
+      ...meta,
+      autoPins: nodeId === '_global' ? meta.autoPins.filter((x) => x !== idOrFile) : meta.autoPins,
+      feishuBindings: nextBindings
+    })
   } else if (kind === 'vfile') {
     const p = path.join(nodeDir, 'files', idOrFile)
     if (fs.existsSync(p)) fs.unlinkSync(p)
@@ -1547,6 +1561,25 @@ function readSmallTextPreview(filePath) {
   } catch {
     return ''
   }
+}
+
+export function setNodeFeishuBinding(vaultDir, { nodeId, fileName, binding }) {
+  const root = ensureVault(vaultDir)
+  const nodeDir = nodeIdToAbsDir(root, nodeId)
+  const meta = readNodeMeta(
+    nodeDir,
+    nodeId,
+    nodeId === '_global' ? '全局上下文' : nodeId.split('/').pop()
+  )
+  const nextBindings = { ...(meta.feishuBindings || {}) }
+  if (binding) {
+    nextBindings[fileName] = binding
+  } else {
+    delete nextBindings[fileName]
+  }
+  writeNodeMeta(nodeDir, { ...meta, feishuBindings: nextBindings })
+  saveVaultState(root, {})
+  return getFullSnapshot(root)
 }
 
 function formatBytes(bytes) {

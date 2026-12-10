@@ -1,3 +1,14 @@
+export interface FeishuBindingDto {
+  url: string
+  docToken: string
+  docType: string
+  title?: string
+  latestModifyTime: string
+  revisionId: number
+  lastCheckedAt: number
+  lastSyncedAt: number
+}
+
 export interface ContextItemDto {
   key: string
   nodeId: string
@@ -11,6 +22,7 @@ export interface ContextItemDto {
   displayPath: string
   preview: string
   content?: string
+  feishu?: FeishuBindingDto | null
   note?: string
   exists?: boolean
   autoPin: boolean
@@ -177,6 +189,10 @@ export function toggleContextKey(
   opts: { key: string; checked?: boolean }
 ): VaultSnapshotDto
 export function toggleGlobalPin(vaultDir: string, opts: { key: string }): VaultSnapshotDto
+export function setNodeFeishuBinding(
+  vaultDir: string,
+  opts: { nodeId: string; fileName: string; binding: FeishuBindingDto | null }
+): VaultSnapshotDto
 export function clearSelections(
   vaultDir: string,
   opts?: { keepGlobalPins?: boolean }

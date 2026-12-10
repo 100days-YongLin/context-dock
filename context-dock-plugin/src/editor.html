@@ -697,11 +697,13 @@
         <div class="panel-header">
           <span id="ctx-panel-title" class="panel-title">输入上下文</span>
           <div style="display:flex;gap:5px;flex-wrap:wrap;">
-            <button id="btn-ai-fill" class="btn-xs btn-primary" onclick="aiPopulateNode('self')">✨ AI 自动填充</button>
+            <button class="btn-xs btn-primary" onclick="openFeishuModal()">🔗 飞书链接</button>
+            <button class="btn-xs" onclick="syncFeishuNow()">↻ 查飞书更新</button>
+            <button class="btn-xs" onclick="convertNodeMdsToFeishu()">☁️ 本地MD转飞书</button>
+            <button id="btn-ai-fill" class="btn-xs" onclick="aiPopulateNode('self')">✨ AI 自动填充</button>
             <button id="btn-auto-ancestors" class="btn-xs" onclick="selectNodeAncestors()">本级+父级全选</button>
             <button class="btn-xs" onclick="openMdModal(null)">+ 文字 (MD)</button>
             <button class="btn-xs" onclick="addFileNative()">+ 选文件</button>
-            <button class="btn-xs" onclick="openWorkDirBrowser()">📂 目录点选</button>
           </div>
         </div>
         <div id="workdir-strip" class="workdir-bar" style="display:none;">
@@ -1089,7 +1091,8 @@
     } else {
       ctxEl.innerHTML = aggItems
         .map((it) => {
-          const kindLabel = it.kind === 'md' ? 'MD 文字' : it.kind === 'folder' ? '目录' : '文件'
+          const hasFeishu = Boolean(it.feishu && it.feishu.url)
+          const kindLabel = hasFeishu ? '☁️ 飞书文档' : it.kind === 'md' ? 'MD 文字' : it.kind === 'folder' ? '目录' : '文件'
           const subBadge = it._subTag ? `<span class="kind-pill" style="color:var(--cd-primary);font-weight:600;">${esc(it._subTag)}</span>` : ''
           return `
             <div class="ctx-card ${it.checked ? 'checked' : ''}">
@@ -1111,9 +1114,16 @@
                     : ''
                 }
                 ${
-                  it.kind === 'md'
-                    ? `<button class="btn-xs" onclick="editMdByKey('${esc(it.key)}')">编辑</button>`
-                    : `<button class="btn-xs" onclick="openFile('${esc(it.filePath)}','orca','${esc(it._workDir || node.workDir)}')">打开</button>`
+                  it.kind === 'md' && !hasFeishu
+                    ? `<button class="btn-xs" title="一键上传为飞书云文档" onclick="convertSingleToFeishu('${esc(it.key)}')">☁️ 转飞书</button>`
+                    : ''
+                }
+                ${
+                  hasFeishu
+                    ? `<button class="btn-xs btn-primary" onclick="openFeishuDoc('${esc(it.feishu.url)}')">飞书编辑</button>`
+                    : it.kind === 'md'
+                      ? `<button class="btn-xs" onclick="editMdByKey('${esc(it.key)}')">编辑</button>`
+                      : `<button class="btn-xs" onclick="openFile('${esc(it.filePath)}','orca','${esc(it._workDir || node.workDir)}')">打开</button>`
                 }
                 <button class="btn-xs btn-ghost" title="移除" onclick="deleteItem('${esc(it.key)}')">✕</button>
               </div>
@@ -1220,6 +1230,95 @@
   }
 
   // Interactive handlers exposed on window
+  window.openFeishuModal = () => {
+    const isGlobal = state.focusedNodeId === '_global'
+    openModal(
+      `粘贴飞书云文档 / Wiki 链接 (${state.focusedNodeId})`,
+      `
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">飞书文档或知识库链接</div>
+          <input id="m-feishu-url" type="text" placeholder="https://xxx.feishu.cn/docx/... 或 /wiki/..." />
+        </div>
+        <div style="font-size:11.5px;color:var(--cd-muted-fg);">
+          💡 绑定后会自动在本地留存一份 Markdown 缓存；每次 AI 读取上下文前会轻量检查飞书最后修改时间，<strong>只有你在飞书改过内容时才会自动拉取最新版更新本地缓存</strong>。
+        </div>
+        ${
+          isGlobal
+            ? `<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                <input id="m-feishu-pin" type="checkbox" checked />
+                📌 设为全局默认常驻
+               </label>`
+            : ''
+        }
+      `,
+      `
+        <button onclick="closeModal()">取消</button>
+        <button class="btn-primary" onclick="submitFeishuUrl()">绑定并拉取缓存</button>
+      `
+    )
+  }
+
+  window.submitFeishuUrl = async () => {
+    const url = document.getElementById('m-feishu-url').value.trim()
+    const pinEl = document.getElementById('m-feishu-pin')
+    if (!url) return showToast('请粘贴飞书文档链接')
+    showToast('正在解析飞书链接并拉取本地缓存…')
+    try {
+      const res = await callHub('feishu.addUrl', {
+        nodeId: state.focusedNodeId,
+        url,
+        autoPin: pinEl ? pinEl.checked : undefined,
+        checked: true
+      })
+      applySnapshot(res.snapshot)
+      closeModal()
+      showToast(`☁️ 已绑定飞书文档「${res.title}」`)
+    } catch (e) {
+      showToast(`绑定失败: ${e.message}`)
+    }
+  }
+
+  window.convertSingleToFeishu = async (key) => {
+    showToast('正在上传创建飞书云文档…')
+    try {
+      const res = await callHub('feishu.convertOne', { key })
+      applySnapshot(res.snapshot)
+      showToast(`☁️ 已转为飞书云文档：${res.title}`)
+    } catch (e) {
+      showToast(`转换失败: ${e.message}`)
+    }
+  }
+
+  window.convertNodeMdsToFeishu = async () => {
+    showToast('正在将当前节点的本地 Markdown 批量转为飞书云文档…')
+    try {
+      const res = await callHub('feishu.convertAll', { nodeId: state.focusedNodeId })
+      applySnapshot(res.snapshot)
+      showToast(`☁️ 已将 ${res.convertedCount} 张卡片转为飞书云文档`)
+    } catch (e) {
+      showToast(`批量转换失败: ${e.message}`)
+    }
+  }
+
+  window.syncFeishuNow = async () => {
+    showToast('正在检查飞书云文档版本变更…')
+    try {
+      const res = await callHub('feishu.syncChanged', { force: false })
+      applySnapshot(res.snapshot)
+      showToast(
+        res.updatedCount > 0
+          ? `☁️ 已从飞书拉取更新 ${res.updatedCount} 篇文档：${res.updatedTitles.join('、')}`
+          : '☁️ 飞书文档无变更，本地缓存已是最新'
+      )
+    } catch (e) {
+      showToast(`检查失败: ${e.message}`)
+    }
+  }
+
+  window.openFeishuDoc = async (url) => {
+    await callHub('feishu.openUrl', { url })
+  }
+
   window.aiPopulateNode = async (scope = 'self') => {
     try {
       const agent = state.launchTarget.includes('codex') ? 'codex' : 'antigravity'

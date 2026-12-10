@@ -12,11 +12,9 @@ import {
   read,
   RelativeTime,
   Row,
-  Select,
   Separator,
   set,
   Stack,
-  Switch,
   Text,
   Textarea,
   Tree,
@@ -34,27 +32,28 @@ import type {
 
 const snapshotAtom = atom<VaultSnapshotDto | null>(null)
 const statusNoticeAtom = atom<string>('')
-const omniboxAtom = atom<string>('')
-const composerModeAtom = atom<'none' | 'md' | 'subnode'>('none')
-const headerMoreOpenAtom = atom<boolean>(false)
-const openRowMenuKeyAtom = atom<string>('')
-const showRunningDrawerAtom = atom<boolean>(false)
-const showTreePickerAtom = atom('showTreePickerV3', false, { persist: 'plugin' })
-const expandedTreeKeysAtom = atom<string[]>('expandedTreeKeys', [], { persist: 'plugin' })
 
-const mdTitleAtom = atom('draftMdTitle', '', { persist: 'plugin' })
-const mdBodyAtom = atom('draftMdBody', '', { persist: 'plugin' })
-const mdAutoPinAtom = atom<boolean>(false)
+// 当前项目添加栏 & 按需展开的新建正文框
+const projOmniboxAtom = atom<string>('')
+const globalOmniboxAtom = atom<string>('')
+const globalAddOpenAtom = atom<boolean>(false)
+const draftMdTargetNodeAtom = atom<string>('')
+const mdTitleAtom = atom<string>('')
+const mdBodyAtom = atom<string>('')
+
+// 低频「⋯」与临时跨项目查看（切左栏对话时自动复位跟随当前对话）
+const projMoreOpenAtom = atom<boolean>(false)
+const showProjectPickerAtom = atom<boolean>(false)
+const manualProjectIdAtom = atom<string>('')
+const expandedTreeKeysAtom = atom<string[]>('expandedTreeKeysV4', [], {
+  persist: 'plugin'
+})
 const feishuBusyAtom = atom<boolean>(false)
 
-const subNodeTitleAtom = atom<string>('')
-const launchTargetAtom = atom('launchTarget', 'orca-antigravity', { persist: 'plugin' })
-const taskPromptAtom = atom('draftTaskPrompt', '', { persist: 'plugin' })
-const launchingAtom = atom<boolean>(false)
-
+let lastTrackedDialogNodeId = ''
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
 
-function notify(msg: string, autoClearMs = 3200): void {
+function notify(msg: string, autoClearMs = 2800): void {
   if (noticeTimer) {
     clearTimeout(noticeTimer)
     noticeTimer = null
@@ -69,7 +68,7 @@ function notify(msg: string, autoClearMs = 3200): void {
   }
 }
 
-/** 紧凑侧栏内精简双语长组名（如 "科研与博士课题 - Research & PhD" -> "科研与博士课题"） */
+/** 精简双语长标题（如 "博士开题 - PhD Proposal" -> "博士开题"） */
 function shortName(raw: string): string {
   const text = String(raw || '').trim()
   if (!text) return ''
@@ -80,103 +79,78 @@ function shortName(raw: string): string {
   return text
 }
 
-function singleLineText(raw: string): string {
-  return String(raw || '')
-    .replace(/\s+/g, ' ')
-    .trim()
+function isWebUrl(raw: string): boolean {
+  return /^https?:\/\/\S+/i.test(raw.trim())
 }
 
-function isLikelyFeishuOrWebUrl(raw: string): boolean {
-  const s = raw.trim()
-  return /^https?:\/\/\S+/i.test(s)
-}
-
-function ensureActiveParentExpanded(focusedId: string): void {
-  if (!focusedId || focusedId === '_global') return
-  const parts = focusedId.split('/')
-  if (parts.length > 1) {
-    const ancestors: string[] = []
-    for (let i = 1; i < parts.length; i++) {
-      ancestors.push(parts.slice(0, i).join('/'))
-    }
-    update(expandedTreeKeysAtom, (prev) => {
-      const next = new Set(prev)
-      for (const a of ancestors) next.add(a)
-      return [...next]
-    })
+/** 向上归并到具体项目根节点（停在顶层分组 group 之下），把项目与子分类合并到一张清单里 */
+function findProjectRoot(
+  nodes: VaultNodeDto[],
+  startId: string
+): VaultNodeDto | null {
+  if (!startId || startId === '_global') return null
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  let curr = byId.get(startId) || null
+  if (!curr || curr.kind === 'group') return curr
+  while (curr && curr.parentId) {
+    const parent = byId.get(curr.parentId)
+    if (!parent || parent.id === '_global' || parent.kind === 'group') break
+    curr = parent
   }
+  return curr
 }
 
 function applySnap(next: unknown): void {
-  if (next && typeof next === 'object' && 'nodes' in next) {
-    const typed = next as VaultSnapshotDto
-    set(snapshotAtom, typed)
-    ensureActiveParentExpanded(typed.focusedNodeId)
+  if (!next || typeof next !== 'object' || !('nodes' in next)) return
+  const typed = next as VaultSnapshotDto
+  const nextDialogNodeId = typed.focusedDialog?.nodeId || ''
+  if (nextDialogNodeId && nextDialogNodeId !== lastTrackedDialogNodeId) {
+    lastTrackedDialogNodeId = nextDialogNodeId
+    // 用户在 Orca 左栏切换了对话窗口 -> 右侧自动复位跟随新对话所属项目
+    set(manualProjectIdAtom, '')
+    set(showProjectPickerAtom, false)
+    set(projMoreOpenAtom, false)
   }
+  set(snapshotAtom, typed)
 }
 
-async function runAction(name: string, input: Record<string, unknown> = {}): Promise<unknown> {
+async function runAction(
+  name: string,
+  input: Record<string, unknown> = {}
+): Promise<unknown> {
   try {
     const out = await plugin.request('hub.action', { name, input })
     applySnap(out)
     return out
   } catch (err) {
-    notify(err instanceof Error ? err.message : String(err), 5000)
+    notify(err instanceof Error ? err.message : String(err), 4500)
     return null
   }
 }
 
-function buildNestedTreeItems(nodes: VaultNodeDto[], dialogNodeId = ''): TreeItem[] {
+function buildProjectPickerTree(nodes: VaultNodeDto[]): TreeItem[] {
+  const projectNodes = nodes.filter((n) => n.id !== '_global')
   const byParent = new Map<string | null, VaultNodeDto[]>()
-  const totalCheckedInSubtree = new Map<string, number>()
-
-  for (const n of nodes) {
-    const p = n.id === '_global' ? null : n.parentId
+  for (const n of projectNodes) {
+    // 只展示到项目层级（不展开琐碎第三级，保持一目了然）
+    if (n.depth >= 3) continue
+    const p = n.parentId
     const list = byParent.get(p) || []
     list.push(n)
     byParent.set(p, list)
   }
 
-  function computeSubtreeChecked(node: VaultNodeDto): number {
-    let sum = node.checkedCount
-    for (const child of byParent.get(node.id) || []) {
-      sum += computeSubtreeChecked(child)
-    }
-    totalCheckedInSubtree.set(node.id, sum)
-    return sum
-  }
-
-  for (const root of byParent.get(null) || []) {
-    computeSubtreeChecked(root)
-  }
-
-  function toTreeItem(node: VaultNodeDto): TreeItem {
-    const childrenNodes = byParent.get(node.id) || []
-    const children = childrenNodes.map(toTreeItem)
-    const subtreeChecked = totalCheckedInSubtree.get(node.id) || 0
-    const isExactDialog = Boolean(dialogNodeId) && node.id === dialogNodeId
-    const containsDialog =
-      Boolean(dialogNodeId) && !isExactDialog && dialogNodeId.startsWith(node.id + '/')
-
-    const descParts: string[] = []
-    if (isExactDialog || containsDialog) descParts.push('当前')
-    if (node.runningCount && node.runningCount > 0) {
-      descParts.push(
-        node.liveState === 'permission' ? '待确认' : `运行 ${node.runningCount}`
-      )
-    }
-    if (subtreeChecked > 0) descParts.push(`${subtreeChecked}`)
-
+  function toItem(node: VaultNodeDto): TreeItem {
+    const kids = (byParent.get(node.id) || []).map(toItem)
     return {
       key: node.id,
       label: shortName(node.title),
-      description: descParts.length > 0 ? descParts.join(' · ') : undefined,
-      icon: node.id === '_global' ? 'globe' : children.length > 0 ? 'folder' : 'branch',
-      children: children.length > 0 ? children : undefined
+      icon: kids.length > 0 || node.kind === 'group' ? 'folder' : 'branch',
+      children: kids.length > 0 ? kids : undefined
     }
   }
 
-  return (byParent.get(null) || []).map(toTreeItem)
+  return (byParent.get(null) || []).map(toItem)
 }
 
 export function setup(ctx: PanelContext): void {
@@ -196,406 +170,426 @@ export function setup(ctx: PanelContext): void {
   void plugin
     .request('hub.getSnapshot', { syncHost: true })
     .then((snap) => applySnap(snap))
-    .catch((err) => notify(String(err), 5000))
+    .catch((err) => notify(String(err), 4500))
 }
 
 export default function ContextDockPanel() {
   const snap = read(snapshotAtom)
   const notice = read(statusNoticeAtom)
-  const omniboxVal = read(omniboxAtom)
-  const composerMode = read(composerModeAtom)
-  const headerMoreOpen = read(headerMoreOpenAtom)
-  const openRowMenuKey = read(openRowMenuKeyAtom)
-  const showRunningDrawer = read(showRunningDrawerAtom)
-  const showTreePicker = read(showTreePickerAtom)
-  const expandedKeys = read(expandedTreeKeysAtom)
+  const projOmnibox = read(projOmniboxAtom)
+  const globalOmnibox = read(globalOmniboxAtom)
+  const globalAddOpen = read(globalAddOpenAtom)
+  const draftTargetNode = read(draftMdTargetNodeAtom)
   const mdTitle = read(mdTitleAtom)
   const mdBody = read(mdBodyAtom)
-  const mdPin = read(mdAutoPinAtom)
+  const projMoreOpen = read(projMoreOpenAtom)
+  const showProjectPicker = read(showProjectPickerAtom)
+  const manualProjectId = read(manualProjectIdAtom)
+  const expandedKeys = read(expandedTreeKeysAtom)
   const feishuBusy = read(feishuBusyAtom)
-  const subTitle = read(subNodeTitleAtom)
-  const launchTarget = read(launchTargetAtom)
-  const taskPrompt = read(taskPromptAtom)
-  const launching = read(launchingAtom)
 
   if (!snap) {
     return (
       <Stack gap="xs">
         <Text size="xs" muted>
-          正在加载 ContextDock…
+          正在加载…
         </Text>
       </Stack>
     )
   }
 
-  const activeNode =
-    snap.nodes.find((n) => n.id === snap.focusedNodeId) || snap.nodes[0]
-  const isGlobal = activeNode.id === '_global'
+  const globalNode = snap.nodes.find((n) => n.id === '_global')!
   const fd = snap.focusedDialog || null
 
-  const agentBadgeLabel =
-    fd?.agent === 'antigravity'
-      ? 'Antigravity'
-      : fd?.agent === 'codex'
-        ? 'Codex'
-        : fd?.agent === 'claude'
-          ? 'Claude'
-          : fd?.tabKind === 'terminal'
-            ? '终端'
-            : '当前'
+  // 自动锁定当前对话所属项目（除非用户在 ⋯ 中临时切换查看其他项目）
+  const dialogProjRoot =
+    fd?.nodeId && fd.nodeId !== '_global'
+      ? findProjectRoot(snap.nodes, fd.nodeId)
+      : null
+  const fallbackProjRoot =
+    snap.focusedNodeId && snap.focusedNodeId !== '_global'
+      ? findProjectRoot(snap.nodes, snap.focusedNodeId)
+      : snap.nodes.find((n) => n.id !== '_global' && n.kind !== 'group') || null
 
-  const isViewingDialogProject =
-    Boolean(fd?.nodeId) &&
-    fd?.nodeId !== '_global' &&
-    (activeNode.id === fd.nodeId ||
-      activeNode.id.startsWith(fd.nodeId + '/') ||
-      fd.nodeId.startsWith(activeNode.id + '/'))
+  const manualProjRoot = manualProjectId
+    ? findProjectRoot(snap.nodes, manualProjectId)
+    : null
 
-  const subtreeNodes = isGlobal
-    ? [activeNode]
-    : snap.nodes.filter(
-        (n) => n.id === activeNode.id || n.id.startsWith(activeNode.id + '/')
-      )
+  const currentProject = manualProjRoot || dialogProjRoot || fallbackProjRoot
+  const isPeekingOtherProject =
+    Boolean(manualProjRoot) &&
+    Boolean(dialogProjRoot) &&
+    manualProjRoot!.id !== dialogProjRoot!.id
 
-  const directChildren = isGlobal
-    ? []
-    : snap.nodes.filter((n) => n.parentId === activeNode.id)
+  // 汇总当前项目（及其子分类）的所有上下文与产出
+  const projectItems: Array<{ item: ContextItemDto; subLabel: string; workDir: string }> = []
+  const projectOutputs: Array<{ out: OutputRunDto; subLabel: string; workDir: string }> = []
 
-  const aggregatedItems: Array<{ item: ContextItemDto; subLabel: string }> = []
-  const aggregatedOutputs: Array<{ out: OutputRunDto; subLabel: string; workDir: string }> = []
-
-  for (const n of subtreeNodes) {
-    const relSub =
-      n.id === activeNode.id ? '' : n.id.slice(activeNode.id.length + 1)
-    for (const it of n.items) {
-      aggregatedItems.push({ item: it, subLabel: relSub })
+  if (currentProject) {
+    const subtree = snap.nodes.filter(
+      (n) =>
+        n.id === currentProject.id || n.id.startsWith(currentProject.id + '/')
+    )
+    for (const n of subtree) {
+      const sub =
+        n.id === currentProject.id ? '' : n.id.slice(currentProject.id.length + 1)
+      for (const it of n.items) {
+        projectItems.push({
+          item: it,
+          subLabel: sub,
+          workDir: n.workDir || currentProject.workDir
+        })
+      }
+      for (const out of n.outputs) {
+        projectOutputs.push({
+          out,
+          subLabel: sub,
+          workDir: n.workDir || currentProject.workDir
+        })
+      }
     }
-    for (const out of n.outputs) {
-      aggregatedOutputs.push({ out, subLabel: relSub, workDir: n.workDir })
-    }
+    projectOutputs.sort((a, b) => b.out.createdAt - a.out.createdAt)
   }
-  aggregatedOutputs.sort((a, b) => b.out.createdAt - a.out.createdAt)
 
-  const unboundMdCount = aggregatedItems.filter(
-    ({ item }) => item.kind === 'md' && !item.feishu?.url
+  const projCheckedCount = projectItems.filter((x) => x.item.checked).length
+  const projUnboundCount = projectItems.filter(
+    (x) => x.item.kind === 'md' && !x.item.feishu?.url
   ).length
-  const boundFeishuCount = snap.nodes.reduce(
-    (acc, n) => acc + n.items.filter((i) => Boolean(i.feishu?.url)).length,
-    0
+  const globalCheckedCount = globalNode.items.filter((i) => i.checked).length
+  const globalUnboundCount = globalNode.items.filter(
+    (i) => i.kind === 'md' && !i.feishu?.url
+  ).length
+  const anyBoundFeishu = snap.nodes.some((n) =>
+    n.items.some((i) => Boolean(i.feishu?.url))
   )
 
-  const treeItems = buildNestedTreeItems(snap.nodes, fd?.nodeId || '')
-
-  // 严格过滤掉当前正聚焦的对话所在工作区，杜绝自己出现在「后台运行」里
-  const backgroundRunning = (snap.runningWorkspaces || []).filter((rw) => {
-    if (!fd) return true
-    if (fd.workspaceId && (rw.workspaceId === fd.workspaceId || rw.workspaceId.endsWith(':' + fd.workspaceId))) {
-      return false
-    }
-    if (fd.nodeId && fd.nodeId !== '_global' && rw.nodeId === fd.nodeId) {
-      return false
-    }
-    return true
-  })
-
-  // 当前对话顶栏标题：精简为「项目名 · 对话短标题」，由单行 truncate 兜底绝不折行
-  const focusProjectName =
-    fd?.nodeId && fd.nodeId !== '_global'
-      ? shortName(fd.nodeId.split('/').pop() || '')
-      : shortName(fd?.workspaceName || '')
-  const focusTabClean = singleLineText(fd?.tabTitle || '')
-  const focusHeadline = !fd
-    ? '已生效上下文'
-    : focusProjectName && focusTabClean && focusTabClean !== focusProjectName
-      ? `${focusProjectName} · ${focusTabClean}`
-      : focusProjectName || focusTabClean || '当前对话'
-
-  async function bindFeishuUrl(rawUrl: string): Promise<void> {
+  async function bindFeishuToNode(targetNodeId: string, rawUrl: string): Promise<void> {
     const trimmed = rawUrl.trim()
     if (!trimmed) return
     set(feishuBusyAtom, true)
-    notify('正在解析飞书文档并同步本地缓存…', 0)
+    notify('正在同步飞书文档…', 0)
     try {
       const res = (await plugin.request('hub.action', {
         name: 'feishu.addUrl',
         input: {
-          nodeId: activeNode.id,
+          nodeId: targetNodeId,
           url: trimmed,
-          autoPin: isGlobal ? mdPin : undefined,
           checked: true
         }
-      })) as { title: string; url: string; snapshot: VaultSnapshotDto }
+      })) as { title: string; snapshot: VaultSnapshotDto }
       applySnap(res.snapshot)
-      set(omniboxAtom, '')
-      notify(`已绑定飞书文档：${res.title}`)
+      if (targetNodeId === '_global') {
+        set(globalOmniboxAtom, '')
+        set(globalAddOpenAtom, false)
+      } else {
+        set(projOmniboxAtom, '')
+      }
+      notify(`已绑定：${res.title}`)
     } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), 5000)
+      notify(err instanceof Error ? err.message : String(err), 4500)
     } finally {
       set(feishuBusyAtom, false)
     }
   }
 
-  async function handleOmniboxSubmit(submittedValue?: string): Promise<void> {
-    const val = String(submittedValue ?? omniboxVal ?? '').trim()
+  async function submitOmnibox(targetNodeId: string, rawText: string): Promise<void> {
+    const val = String(rawText || '').trim()
     if (!val) return
 
-    if (isLikelyFeishuOrWebUrl(val)) {
-      await bindFeishuUrl(val)
+    if (isWebUrl(val)) {
+      await bindFeishuToNode(targetNodeId, val)
       return
     }
 
     if (val.startsWith('/') || val.startsWith('~/')) {
       await runAction('context.addFile', {
-        nodeId: activeNode.id,
+        nodeId: targetNodeId,
         filePath: val,
         checked: true
       })
-      set(omniboxAtom, '')
-      notify('已挂载本地文件')
+      if (targetNodeId === '_global') {
+        set(globalOmniboxAtom, '')
+        set(globalAddOpenAtom, false)
+      } else {
+        set(projOmniboxAtom, '')
+      }
+      notify('已挂载文件')
       return
     }
 
-    // 输入普通文字标题回车 -> 展开轻量正文框完成新建
     set(mdTitleAtom, val)
-    set(omniboxAtom, '')
-    set(composerModeAtom, 'md')
+    set(mdBodyAtom, '')
+    set(draftMdTargetNodeAtom, targetNodeId)
+    if (targetNodeId === '_global') set(globalOmniboxAtom, '')
+    else set(projOmniboxAtom, '')
   }
 
   async function convertOneToFeishu(key: string): Promise<void> {
     set(feishuBusyAtom, true)
-    notify('正在创建飞书云文档…', 0)
+    notify('正在转为飞书文档…', 0)
     try {
       const res = (await plugin.request('hub.action', {
         name: 'feishu.convertOne',
         input: { key }
-      })) as { title: string; url: string; snapshot: VaultSnapshotDto }
+      })) as { title: string; snapshot: VaultSnapshotDto }
       applySnap(res.snapshot)
-      notify(`已转为飞书文档：${res.title}`)
+      notify(`已转为飞书：${res.title}`)
     } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), 5000)
+      notify(err instanceof Error ? err.message : String(err), 4500)
     } finally {
       set(feishuBusyAtom, false)
     }
   }
 
-  async function convertCurrentToFeishu(): Promise<void> {
+  async function convertNodeToFeishu(nodeId: string): Promise<void> {
     set(feishuBusyAtom, true)
-    set(headerMoreOpenAtom, false)
-    notify('正在批量转为飞书云文档…', 0)
+    set(projMoreOpenAtom, false)
+    notify('正在批量转为飞书文档…', 0)
     try {
       const res = (await plugin.request('hub.action', {
         name: 'feishu.convertAll',
-        input: { nodeId: activeNode.id }
+        input: { nodeId }
       })) as { convertedCount: number; snapshot: VaultSnapshotDto }
       applySnap(res.snapshot)
       notify(`已将 ${res.convertedCount} 项转为飞书文档`)
     } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), 5000)
+      notify(err instanceof Error ? err.message : String(err), 4500)
     } finally {
       set(feishuBusyAtom, false)
     }
   }
 
-  async function checkFeishuUpdates(silentIfUnchanged = false): Promise<void> {
-    set(feishuBusyAtom, true)
-    set(headerMoreOpenAtom, false)
-    if (!silentIfUnchanged) notify('正在检查飞书变更…', 0)
-    try {
-      const res = (await plugin.request('hub.action', {
-        name: 'feishu.syncChanged',
-        input: { force: false }
-      })) as {
-        checkedCount: number
-        updatedCount: number
-        updatedTitles: string[]
-        snapshot: VaultSnapshotDto
-      }
-      applySnap(res.snapshot)
-      if (res.updatedCount > 0) {
-        notify(`已从飞书更新：${res.updatedTitles.join('、')}`)
-      } else if (!silentIfUnchanged) {
-        notify('飞书无变更，本地缓存已是最新')
-      }
-    } catch (err) {
-      if (!silentIfUnchanged) {
-        notify(err instanceof Error ? err.message : String(err), 5000)
-      }
-    } finally {
-      set(feishuBusyAtom, false)
-    }
-  }
-
-  async function saveNewMarkdown(andConvertToFeishu = false): Promise<void> {
+  async function saveDraftMarkdown(asFeishu: boolean): Promise<void> {
+    const targetId = draftTargetNode || currentProject?.id || '_global'
     const cleanTitle = mdTitle.trim()
-    if (!cleanTitle) {
-      notify('请输入标题')
-      return
-    }
+    if (!cleanTitle) return
+
     const snapAfter = (await runAction('context.upsertMd', {
-      nodeId: activeNode.id,
+      nodeId: targetId,
       title: cleanTitle,
       content: mdBody,
-      autoPin: isGlobal ? mdPin : undefined,
       checked: true
     })) as VaultSnapshotDto | null
+
+    set(draftMdTargetNodeAtom, '')
     set(mdTitleAtom, '')
     set(mdBodyAtom, '')
-    set(composerModeAtom, 'none')
+    if (targetId === '_global') set(globalAddOpenAtom, false)
 
-    if (andConvertToFeishu && snapAfter) {
-      const targetNode = snapAfter.nodes.find((n) => n.id === activeNode.id)
-      const created = targetNode?.items.find((i) => i.title === cleanTitle && i.kind === 'md')
+    if (asFeishu && snapAfter) {
+      const targetN = snapAfter.nodes.find((n) => n.id === targetId)
+      const created = targetN?.items.find(
+        (i) => i.title === cleanTitle && i.kind === 'md'
+      )
       if (created) {
         await convertOneToFeishu(created.key)
         return
       }
     }
-    notify('已保存并勾选生效')
+    notify('已添加并启用')
   }
 
-  async function saveNewSubNode(): Promise<void> {
-    if (!subTitle.trim()) {
-      notify('请输入子模块名称')
-      return
-    }
-    const parentId = isGlobal ? '' : activeNode.id
-    await runAction('node.create', {
-      parentNodeId: parentId,
-      title: subTitle.trim()
-    })
-    set(subNodeTitleAtom, '')
-    set(composerModeAtom, 'none')
-    notify(`已新建子模块：${subTitle.trim()}`)
-  }
-
-  async function handleLaunch(): Promise<void> {
-    set(launchingAtom, true)
+  async function triggerAiPopulate(): Promise<void> {
+    if (!currentProject) return
+    set(projMoreOpenAtom, false)
+    notify('正在后台扫描目录提炼上下文…')
     try {
-      const res = (await plugin.request('hub.action', {
-        name: 'agent.launch',
-        input: {
-          nodeId: activeNode.id,
-          target: launchTarget,
-          prompt: taskPrompt
-        }
-      })) as { message?: string } | null
-      notify(res?.message || '已启动新会话')
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), 5000)
-    } finally {
-      set(launchingAtom, false)
-    }
-  }
-
-  async function triggerAiPopulate(
-    scope: 'self' | 'group-children' = 'self'
-  ): Promise<void> {
-    set(headerMoreOpenAtom, false)
-    const preferredAgent = launchTarget.includes('codex') ? 'codex' : 'antigravity'
-    notify('已派发 AI 后台扫描提炼上下文…')
-    try {
-      const res = (await plugin.request('hub.action', {
+      await plugin.request('hub.action', {
         name: 'context.aiPopulate',
         input: {
-          nodeId: activeNode.id,
-          scope,
-          agent: preferredAgent,
+          nodeId: currentProject.id,
+          scope: currentProject.kind === 'group' ? 'group-children' : 'self',
+          agent: 'antigravity',
           focus: false
         }
-      })) as { message?: string } | null
-      if (res?.message) notify(res.message)
+      })
     } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), 5000)
+      notify(err instanceof Error ? err.message : String(err), 4500)
     }
   }
 
-  async function openFullView(): Promise<void> {
-    try {
-      await plugin.request('hub.openFullDashboard')
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), 5000)
+  async function refreshAll(): Promise<void> {
+    void runAction('vault.syncOrca')
+    if (anyBoundFeishu) {
+      try {
+        const res = (await plugin.request('hub.action', {
+          name: 'feishu.syncChanged',
+          input: { force: false }
+        })) as { updatedCount: number; updatedTitles: string[]; snapshot: VaultSnapshotDto }
+        applySnap(res.snapshot)
+        if (res.updatedCount > 0) {
+          notify(`已同步飞书更新：${res.updatedTitles.join('、')}`)
+        }
+      } catch {
+        // ignore silent check errors
+      }
     }
   }
 
-  const urlDetected = isLikelyFeishuOrWebUrl(omniboxVal)
+  function renderContextRow(
+    it: ContextItemDto,
+    subLabel: string,
+    workDir: string,
+    isLast: boolean
+  ) {
+    const hasFeishu = Boolean(it.feishu?.url)
+    const rowTitle = subLabel
+      ? `${shortName(subLabel)} · ${it.title}`
+      : it.title
 
-  return (
-    <Stack gap="sm">
-      {/* ================= 极简顶栏 ================= */}
-      <Box direction="row" justify="between" align="center" gap="xs">
-        <Box direction="row" align="center" gap="xs">
-          <Text size="sm" weight="semibold">
-            ContextDock
-          </Text>
-          {backgroundRunning.length > 0 ? (
-            <Button
+    return (
+      <Box key={it.key} direction="column" gap="none">
+        <Box
+          direction="row"
+          align="center"
+          justify="between"
+          gap="xs"
+          paddingX="xs"
+          paddingY="xs"
+        >
+          <Box grow minWidth={0}>
+            <Checkbox
+              label={rowTitle}
+              checked={it.checked}
+              onChange={(checked) =>
+                void runAction('context.toggle', { key: it.key, checked })
+              }
+            />
+          </Box>
+
+          <Box direction="row" align="center" gap="xs" shrink={false}>
+            {hasFeishu ? (
+              <Badge tone="accent">飞书</Badge>
+            ) : it.kind === 'md' ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                icon="cloud"
+                disabled={feishuBusy}
+                tooltip="一键转为飞书云文档"
+                onPress={() => void convertOneToFeishu(it.key)}
+              >
+                转飞书
+              </Button>
+            ) : (
+              <Badge tone="neutral">文件</Badge>
+            )}
+
+            <IconButton
+              icon="open-external"
+              label={hasFeishu ? '在飞书打开' : '打开'}
+              tooltip={hasFeishu ? '在飞书中打开编辑' : '在 Orca 中打开'}
               size="xs"
-              variant={showRunningDrawer ? 'solid' : 'ghost'}
-              tone="warning"
-              tooltip="查看其他后台运行中的工作区"
-              onPress={() => set(showRunningDrawerAtom, !showRunningDrawer)}
-            >
-              {`后台 ${backgroundRunning.length}`}
-            </Button>
-          ) : null}
+              variant="ghost"
+              onPress={() => {
+                if (hasFeishu) {
+                  void runAction('feishu.openUrl', { url: it.feishu!.url })
+                } else {
+                  void runAction('file.open', {
+                    filePath: it.filePath,
+                    mode: 'orca',
+                    workDir
+                  })
+                }
+              }}
+            />
+            <IconButton
+              icon="close"
+              label="移除"
+              tooltip="移除此上下文"
+              size="xs"
+              variant="ghost"
+              onPress={() => void runAction('context.delete', { key: it.key })}
+            />
+          </Box>
         </Box>
-        <Box direction="row" align="center" gap="xs" shrink={false}>
+        {!isLast ? <Separator /> : null}
+      </Box>
+    )
+  }
+
+  function renderInlineDraftComposer() {
+    return (
+      <Box
+        direction="column"
+        gap="xs"
+        padding="xs"
+        border
+        radius="sm"
+        background="muted"
+      >
+        <Input
+          label="标题"
+          labelHidden
+          value={mdTitle}
+          placeholder="标题"
+          onChange={(v) => set(mdTitleAtom, v)}
+        />
+        <Textarea
+          label="内容"
+          labelHidden
+          rows={3}
+          value={mdBody}
+          placeholder="输入内容…"
+          onChange={(v) => set(mdBodyAtom, v)}
+        />
+        <Row justify="end" gap="xs">
           <Button
             size="xs"
             variant="ghost"
-            icon="layers"
-            tooltip="打开全宽三栏总控台 (Cmd+Shift+K)"
-            onPress={openFullView}
+            onPress={() => set(draftMdTargetNodeAtom, '')}
           >
-            三栏台
+            取消
           </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            onPress={() => void saveDraftMarkdown(false)}
+          >
+            存本地
+          </Button>
+          <Button
+            size="xs"
+            tone="accent"
+            icon="cloud"
+            disabled={feishuBusy}
+            onPress={() => void saveDraftMarkdown(true)}
+          >
+            存为飞书
+          </Button>
+        </Row>
+      </Box>
+    )
+  }
+
+  return (
+    <Stack gap="sm">
+      {/* 极简顶栏 */}
+      <Box direction="row" justify="between" align="center" gap="xs">
+        <Text size="sm" weight="semibold">
+          ContextDock
+        </Text>
+        <Box direction="row" align="center" gap="xs" shrink={false}>
+          <IconButton
+            icon="layers"
+            label="全宽总控台"
+            tooltip="打开全宽三栏总控台 (Cmd+Shift+K)"
+            size="xs"
+            variant="ghost"
+            onPress={() => void plugin.request('hub.openFullDashboard')}
+          />
           <IconButton
             icon="refresh"
             label="同步"
-            tooltip="同步项目结构并检查飞书文档更新"
+            tooltip="同步项目与检查飞书更新"
             size="xs"
             variant="ghost"
-            onPress={() => {
-              void runAction('vault.syncOrca')
-              if (boundFeishuCount > 0) void checkFeishuUpdates(true)
-            }}
+            onPress={() => void refreshAll()}
           />
         </Box>
       </Box>
 
-      {/* 点「后台 N」才展开的轻量跳转条（彻底干掉刺眼的黄色大警告框） */}
-      {showRunningDrawer && backgroundRunning.length > 0 ? (
-        <Box
-          direction="row"
-          wrap
-          align="center"
-          gap="xs"
-          paddingX="xs"
-          paddingY="xs"
-          border
-          radius="sm"
-          background="muted"
-        >
-          <Text size="xs" muted>
-            后台运行：
-          </Text>
-          {backgroundRunning.map((rw) => (
-            <Button
-              key={rw.workspaceId}
-              size="xs"
-              variant="outline"
-              onPress={() => {
-                set(showRunningDrawerAtom, false)
-                void runAction('orca.openWorkspace', { workspaceId: rw.workspaceId })
-              }}
-            >
-              {shortName(rw.projectTitle)}
-            </Button>
-          ))}
-        </Box>
-      ) : null}
-
-      {/* 3 秒自动消失的单行静默提示条（彻底取代带紫色「ⓘ 重要」的大号 Callout） */}
+      {/* 2.8 秒自动消失的单行静默反馈 */}
       {notice ? (
         <Box
           direction="row"
@@ -622,100 +616,205 @@ export default function ContextDockPanel() {
         </Box>
       ) : null}
 
-      {/* ================= 卡片 1：当前对话焦点 & 已生效上下文（扁平单层、单行截断） ================= */}
-      <Box
-        direction="column"
-        gap="xs"
-        padding="sm"
-        border
-        radius="md"
-        background="card"
-      >
-        <Box direction="row" align="center" justify="between" gap="xs">
-          <Box direction="row" align="center" gap="xs" grow minWidth={0}>
-            <Badge tone="accent">{agentBadgeLabel}</Badge>
-            <Box grow minWidth={0}>
-              <Text size="xs" weight="semibold" truncate>
-                {focusHeadline}
+      {/* ================= 区块 1：当前项目上下文（自动跟随左侧对话，打勾即生效） ================= */}
+      {currentProject ? (
+        <Box
+          direction="column"
+          gap="sm"
+          padding="sm"
+          border
+          radius="md"
+          background="card"
+        >
+          <Box direction="row" align="center" justify="between" gap="xs">
+            <Box direction="row" align="center" gap="xs" grow minWidth={0}>
+              <Text size="sm" weight="semibold" truncate>
+                {shortName(currentProject.title)}
+              </Text>
+              <Text size="xs" muted>
+                {`已启用 ${projCheckedCount}`}
               </Text>
             </Box>
-            {fd?.state === 'working' ? <Badge tone="warning">运行中</Badge> : null}
+            <Box direction="row" align="center" gap="xs" shrink={false}>
+              {isPeekingOtherProject ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  tone="accent"
+                  onPress={() => set(manualProjectIdAtom, '')}
+                >
+                  回当前对话
+                </Button>
+              ) : null}
+              <IconButton
+                icon="more"
+                label="项目操作"
+                tooltip="AI 提炼 / 批量转飞书 / 查看其他项目"
+                size="xs"
+                variant={projMoreOpen ? 'solid' : 'ghost'}
+                onPress={() => set(projMoreOpenAtom, !projMoreOpen)}
+              />
+            </Box>
           </Box>
-          <Box direction="row" align="center" gap="xs" shrink={false}>
-            <Text size="xs" muted>
-              {`生效 ${snap.selectedItems.length}`}
-            </Text>
-            {!isViewingDialogProject && fd?.nodeId && fd.nodeId !== '_global' ? (
+
+          {/* 点右上「⋯」才出现的低频菜单 */}
+          {projMoreOpen ? (
+            <Box
+              direction="row"
+              wrap
+              align="center"
+              gap="xs"
+              padding="xs"
+              border
+              radius="sm"
+              background="muted"
+            >
               <Button
                 size="xs"
                 variant="ghost"
-                tone="accent"
-                tooltip="将下方列表切回当前对话所属项目"
-                onPress={() => void runAction('node.focus', { nodeId: fd.nodeId })}
+                icon="zap"
+                onPress={() => void triggerAiPopulate()}
               >
-                定位
+                AI 自动提炼
               </Button>
-            ) : snap.selectedItems.length > 0 ? (
+              {projUnboundCount > 0 ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  icon="cloud"
+                  disabled={feishuBusy}
+                  onPress={() => void convertNodeToFeishu(currentProject.id)}
+                >
+                  {`全部转飞书 (${projUnboundCount})`}
+                </Button>
+              ) : null}
               <Button
                 size="xs"
-                variant="ghost"
-                tooltip="清空临时勾选（保留全局常驻）"
-                onPress={() =>
-                  void runAction('context.clear', { keepGlobalPins: true })
-                }
+                variant={showProjectPicker ? 'solid' : 'ghost'}
+                icon="folder"
+                onPress={() => set(showProjectPickerAtom, !showProjectPicker)}
               >
-                重置
+                切换其他项目
+              </Button>
+            </Box>
+          ) : null}
+
+          {showProjectPicker ? (
+            <Box
+              direction="column"
+              gap="xs"
+              padding="xs"
+              border
+              radius="sm"
+              background="muted"
+            >
+              <Tree
+                label="选择项目"
+                items={buildProjectPickerTree(snap.nodes)}
+                selected={currentProject.id}
+                expanded={expandedKeys}
+                maxHeight="sm"
+                onSelect={({ key }) => {
+                  const picked = snap.nodes.find((n) => n.id === key)
+                  if (picked && picked.kind === 'group') return
+                  set(manualProjectIdAtom, key)
+                  set(showProjectPickerAtom, false)
+                  set(projMoreOpenAtom, false)
+                }}
+                onToggle={({ key, expanded }) => {
+                  update(expandedTreeKeysAtom, (prev) => {
+                    const s = new Set(prev)
+                    if (expanded) s.add(key)
+                    else s.delete(key)
+                    return [...s]
+                  })
+                }}
+              />
+            </Box>
+          ) : null}
+
+          {/* 万能单行添加栏 */}
+          <Box direction="row" align="center" gap="xs">
+            <Box grow minWidth={0}>
+              <Input
+                label="添加项目上下文"
+                labelHidden
+                value={projOmnibox}
+                placeholder="粘贴飞书链接，或输入标题回车…"
+                disabled={feishuBusy}
+                onChange={(v) => set(projOmniboxAtom, v)}
+                onSubmit={(v) => void submitOmnibox(currentProject.id, v)}
+              />
+            </Box>
+            {isWebUrl(projOmnibox) ? (
+              <Button
+                size="xs"
+                tone="accent"
+                disabled={feishuBusy}
+                onPress={() => void submitOmnibox(currentProject.id, projOmnibox)}
+              >
+                {feishuBusy ? '同步中' : '绑定'}
               </Button>
             ) : null}
+            <IconButton
+              icon="folder"
+              label="选择本地文件"
+              tooltip="选择本地文件挂载到当前项目"
+              size="sm"
+              variant="outline"
+              onPress={() =>
+                void runAction('context.addFile', {
+                  nodeId: currentProject.id,
+                  pickNative: true
+                })
+              }
+            />
           </Box>
-        </Box>
 
-        <Separator />
+          {draftTargetNode && draftTargetNode !== '_global'
+            ? renderInlineDraftComposer()
+            : null}
 
-        {snap.selectedItems.length === 0 ? (
-          <Text size="xs" muted>
-            暂未勾选上下文，在下方打勾即自动生效
-          </Text>
-        ) : (
-          <Stack gap="none">
-            {snap.selectedItems.map((sel) => (
-              <Box
-                key={sel.key}
-                direction="row"
-                align="center"
-                justify="between"
-                gap="xs"
+          {projectItems.length === 0 ? (
+            <Box
+              direction="row"
+              align="center"
+              justify="between"
+              gap="xs"
+              paddingX="xs"
+              paddingY="xs"
+              border
+              radius="sm"
+              background="muted"
+            >
+              <Text size="xs" muted>
+                暂无项目专属上下文
+              </Text>
+              <Button
+                size="xs"
+                variant="ghost"
+                icon="zap"
+                onPress={() => void triggerAiPopulate()}
               >
-                <Box grow minWidth={0}>
-                  <Text size="xs" truncate>
-                    {sel.title}
-                  </Text>
-                </Box>
-                <Box direction="row" align="center" gap="xs" shrink={false}>
-                  <Text size="xs" muted>
-                    {sel.nodeId === '_global' ? '全局' : shortName(sel.nodeTitle)}
-                  </Text>
-                  <IconButton
-                    icon="close"
-                    label="取消勾选"
-                    tooltip="从生效清单移除"
-                    size="xs"
-                    variant="ghost"
-                    onPress={() =>
-                      void runAction('context.toggle', {
-                        key: sel.key,
-                        checked: false
-                      })
-                    }
-                  />
-                </Box>
-              </Box>
-            ))}
-          </Stack>
-        )}
-      </Box>
+                AI 提炼
+              </Button>
+            </Box>
+          ) : (
+            <Box direction="column" gap="none" border radius="sm" background="none">
+              {projectItems.map(({ item, subLabel, workDir }, idx) =>
+                renderContextRow(
+                  item,
+                  subLabel,
+                  workDir,
+                  idx === projectItems.length - 1
+                )
+              )}
+            </Box>
+          )}
+        </Box>
+      ) : null}
 
-      {/* ================= 卡片 2：方案 A · 输入上下文（范围切换 + 万能单行栏 + 单行紧致清单） ================= */}
+      {/* ================= 区块 2：全局默认（所有对话通用，打勾即全局生效） ================= */}
       <Box
         direction="column"
         gap="sm"
@@ -724,621 +823,177 @@ export default function ContextDockPanel() {
         radius="md"
         background="card"
       >
-        {/* 顶行：标题 + 计数 + 项目切换 + 单个「⋯」菜单 */}
         <Box direction="row" align="center" justify="between" gap="xs">
           <Box direction="row" align="center" gap="xs" grow minWidth={0}>
-            <Text size="sm" weight="semibold" truncate>
-              {isGlobal ? '输入上下文 · 全局' : shortName(activeNode.title)}
+            <Text size="sm" weight="semibold">
+              全局默认
             </Text>
-            <Badge tone="neutral">{aggregatedItems.length}</Badge>
+            <Text size="xs" muted>
+              {`所有对话通用 · 已启用 ${globalCheckedCount}`}
+            </Text>
           </Box>
           <Box direction="row" align="center" gap="xs" shrink={false}>
-            <Button
-              size="xs"
-              variant={isGlobal ? 'solid' : 'ghost'}
-              onPress={() => void runAction('node.focus', { nodeId: '_global' })}
-            >
-              全局
-            </Button>
-            <Button
-              size="xs"
-              variant={showTreePicker ? 'solid' : 'outline'}
-              onPress={() => set(showTreePickerAtom, !showTreePicker)}
-            >
-              {showTreePicker ? '收起' : '项目 ▾'}
-            </Button>
-            <IconButton
-              icon="more"
-              label="更多操作"
-              tooltip="批量转飞书 / AI 自动提炼 / 新建子模块"
-              size="xs"
-              variant={headerMoreOpen ? 'solid' : 'ghost'}
-              onPress={() => set(headerMoreOpenAtom, !headerMoreOpen)}
-            />
-          </Box>
-        </Box>
-
-        {/* 子模块快捷切面（仅在存在子模块时显示极简胶囊） */}
-        {!isGlobal && (directChildren.length > 0 || activeNode.depth >= 3) ? (
-          <Row gap="xs" wrap align="center">
-            {activeNode.depth >= 3 && activeNode.parentId ? (
-              <Button
-                size="xs"
-                variant="outline"
-                onPress={() =>
-                  void runAction('node.focus', { nodeId: activeNode.parentId! })
-                }
-              >
-                返回全部
-              </Button>
-            ) : null}
-            {directChildren.slice(0, 6).map((ch) => (
-              <Button
-                key={ch.id}
-                size="xs"
-                variant="ghost"
-                onPress={() => void runAction('node.focus', { nodeId: ch.id })}
-              >
-                {shortName(ch.title)}
-              </Button>
-            ))}
-          </Row>
-        ) : null}
-
-        {/* 按需展开的项目目录树 */}
-        {showTreePicker ? (
-          <Box
-            direction="column"
-            gap="xs"
-            padding="xs"
-            border
-            radius="sm"
-            background="muted"
-          >
-            <Tree
-              label="项目目录树"
-              items={treeItems}
-              selected={activeNode.id}
-              expanded={expandedKeys}
-              maxHeight="md"
-              onSelect={({ key }) => {
-                void runAction('node.focus', { nodeId: key })
-                set(showTreePickerAtom, false)
-              }}
-              onToggle={({ key, expanded }) => {
-                update(expandedTreeKeysAtom, (prev) => {
-                  const s = new Set(prev)
-                  if (expanded) s.add(key)
-                  else s.delete(key)
-                  return [...s]
-                })
-              }}
-            />
-          </Box>
-        ) : null}
-
-        {/* 顶栏「⋯」展开的低频工具条 */}
-        {headerMoreOpen ? (
-          <Box
-            direction="row"
-            wrap
-            align="center"
-            gap="xs"
-            padding="xs"
-            border
-            radius="sm"
-            background="muted"
-          >
-            {unboundMdCount > 0 ? (
+            {globalUnboundCount > 1 ? (
               <Button
                 size="xs"
                 variant="ghost"
                 icon="cloud"
                 disabled={feishuBusy}
-                onPress={() => void convertCurrentToFeishu()}
+                onPress={() => void convertNodeToFeishu('_global')}
               >
-                {`批量转飞书 (${unboundMdCount})`}
+                全转飞书
               </Button>
             ) : null}
-            {boundFeishuCount > 0 ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                icon="refresh"
-                disabled={feishuBusy}
-                onPress={() => void checkFeishuUpdates(false)}
-              >
-                查飞书更新
-              </Button>
-            ) : null}
-            {!isGlobal ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                icon="zap"
-                onPress={() => void triggerAiPopulate('self')}
-              >
-                AI 扫描提炼
-              </Button>
-            ) : null}
-            {!isGlobal ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                icon="branch"
-                onPress={() => {
-                  set(headerMoreOpenAtom, false)
-                  set(composerModeAtom, composerMode === 'subnode' ? 'none' : 'subnode')
-                }}
-              >
-                新建子模块
-              </Button>
-            ) : null}
-            <Button
-              size="xs"
-              variant="ghost"
+            <IconButton
               icon="add"
-              onPress={() => {
-                set(headerMoreOpenAtom, false)
-                set(composerModeAtom, composerMode === 'md' ? 'none' : 'md')
-              }}
-            >
-              新建文档
-            </Button>
-          </Box>
-        ) : null}
-
-        {/* 万能单行输入栏（粘贴飞书 URL 回车=绑定；输标题回车=新建；右侧文件夹=选本地文件） */}
-        <Box direction="row" align="center" gap="xs">
-          <Box grow minWidth={0}>
-            <Input
-              label="万能输入栏"
-              labelHidden
-              value={omniboxVal}
-              placeholder="粘贴飞书链接，或输入标题回车…"
-              disabled={feishuBusy}
-              onChange={(v) => set(omniboxAtom, v)}
-              onSubmit={(v) => void handleOmniboxSubmit(v)}
+              label="添加全局上下文"
+              tooltip="添加全局飞书链接或规则"
+              size="xs"
+              variant={globalAddOpen ? 'solid' : 'ghost'}
+              onPress={() => set(globalAddOpenAtom, !globalAddOpen)}
             />
           </Box>
-          {urlDetected ? (
-            <Button
-              size="xs"
-              tone="accent"
-              disabled={feishuBusy}
-              onPress={() => void handleOmniboxSubmit(omniboxVal)}
-            >
-              {feishuBusy ? '同步中' : '绑定'}
-            </Button>
-          ) : null}
-          <IconButton
-            icon="folder"
-            label="选择本地文件"
-            tooltip="选择本地文件挂载为上下文"
-            size="sm"
-            variant="outline"
-            onPress={() =>
-              void runAction('context.addFile', {
-                nodeId: activeNode.id,
-                pickNative: true
-              })
-            }
-          />
         </Box>
 
-        {/* 按需展开的新建文档编辑框 */}
-        {composerMode === 'md' ? (
-          <Box
-            direction="column"
-            gap="xs"
-            padding="xs"
-            border
-            radius="sm"
-            background="muted"
-          >
-            <Input
-              label="标题"
-              labelHidden
-              value={mdTitle}
-              placeholder="上下文标题"
-              onChange={(v) => set(mdTitleAtom, v)}
-            />
-            <Textarea
-              label="内容"
-              labelHidden
-              rows={3}
-              value={mdBody}
-              placeholder="输入规范或背景内容…"
-              onChange={(v) => set(mdBodyAtom, v)}
-            />
-            {isGlobal ? (
-              <Switch
-                label="设为全局常驻"
-                checked={mdPin}
-                onChange={(c) => set(mdAutoPinAtom, c)}
+        {globalAddOpen ? (
+          <Box direction="row" align="center" gap="xs">
+            <Box grow minWidth={0}>
+              <Input
+                label="添加全局上下文"
+                labelHidden
+                value={globalOmnibox}
+                placeholder="粘贴全局飞书链接，或输入标题回车…"
+                disabled={feishuBusy}
+                onChange={(v) => set(globalOmniboxAtom, v)}
+                onSubmit={(v) => void submitOmnibox('_global', v)}
               />
-            ) : null}
-            <Row justify="end" gap="xs">
-              <Button
-                size="xs"
-                variant="ghost"
-                onPress={() => set(composerModeAtom, 'none')}
-              >
-                取消
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                onPress={() => void saveNewMarkdown(false)}
-              >
-                存本地
-              </Button>
+            </Box>
+            {isWebUrl(globalOmnibox) ? (
               <Button
                 size="xs"
                 tone="accent"
-                icon="cloud"
                 disabled={feishuBusy}
-                onPress={() => void saveNewMarkdown(true)}
+                onPress={() => void submitOmnibox('_global', globalOmnibox)}
               >
-                存为飞书
-              </Button>
-            </Row>
-          </Box>
-        ) : null}
-
-        {/* 按需展开的新建子模块框 */}
-        {composerMode === 'subnode' ? (
-          <Box
-            direction="row"
-            align="center"
-            gap="xs"
-            padding="xs"
-            border
-            radius="sm"
-            background="muted"
-          >
-            <Box grow minWidth={0}>
-              <Input
-                label="子模块名称"
-                labelHidden
-                value={subTitle}
-                placeholder={`在「${shortName(activeNode.title)}」下新建子模块…`}
-                onChange={(v) => set(subNodeTitleAtom, v)}
-                onSubmit={() => void saveNewSubNode()}
-              />
-            </Box>
-            <Button
-              size="xs"
-              variant="ghost"
-              onPress={() => set(composerModeAtom, 'none')}
-            >
-              取消
-            </Button>
-            <Button size="xs" tone="accent" onPress={saveNewSubNode}>
-              创建
-            </Button>
-          </Box>
-        ) : null}
-
-        {/* 单行紧致上下文清单（无 3 行预览摘要、无 Emoji、无图标破框） */}
-        {aggregatedItems.length === 0 ? (
-          <Box
-            direction="row"
-            align="center"
-            justify="between"
-            gap="xs"
-            paddingX="xs"
-            paddingY="xs"
-            border
-            radius="sm"
-            background="muted"
-          >
-            <Text size="xs" muted>
-              当前项目暂无上下文
-            </Text>
-            {!isGlobal ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                icon="zap"
-                onPress={() =>
-                  void triggerAiPopulate(
-                    activeNode.kind === 'group' && directChildren.length > 0
-                      ? 'group-children'
-                      : 'self'
-                  )
-                }
-              >
-                AI 提炼
+                绑定
               </Button>
             ) : null}
+            <IconButton
+              icon="folder"
+              label="选择全局参考文件"
+              tooltip="选择全局参考文件"
+              size="sm"
+              variant="outline"
+              onPress={() =>
+                void runAction('context.addFile', {
+                  nodeId: '_global',
+                  pickNative: true
+                })
+              }
+            />
           </Box>
+        ) : null}
+
+        {draftTargetNode === '_global' ? renderInlineDraftComposer() : null}
+
+        {globalNode.items.length === 0 ? (
+          <Text size="xs" muted>
+            暂无全局默认上下文，点右上「+」可添加
+          </Text>
         ) : (
-          <Box
-            direction="column"
-            gap="none"
-            border
-            radius="sm"
-            background="none"
-          >
-            {aggregatedItems.map(({ item: it, subLabel }, idx) => {
-              const hasFeishu = Boolean(it.feishu?.url)
-              const isRowMenuOpen = openRowMenuKey === it.key
-              const rowLabel = subLabel
-                ? `${shortName(subLabel)} · ${it.title}`
-                : it.title
-
-              const badgeTone = it.autoPin
-                ? 'warning'
-                : hasFeishu
-                  ? 'accent'
-                  : 'neutral'
-              const badgeLabel = it.autoPin
-                ? '常驻'
-                : hasFeishu
-                  ? '飞书'
-                  : it.kind === 'md'
-                    ? '本地'
-                    : '文件'
-
-              return (
-                <Box key={it.key} direction="column" gap="none">
-                  <Box
-                    direction="row"
-                    align="center"
-                    justify="between"
-                    gap="xs"
-                    paddingX="xs"
-                    paddingY="xs"
-                  >
-                    <Box grow minWidth={0}>
-                      <Checkbox
-                        label={rowLabel}
-                        checked={it.checked}
-                        onChange={(checked) =>
-                          void runAction('context.toggle', { key: it.key, checked })
-                        }
-                      />
-                    </Box>
-
-                    <Box direction="row" align="center" gap="xs" shrink={false}>
-                      <Badge tone={badgeTone}>{badgeLabel}</Badge>
-                      <IconButton
-                        icon="open-external"
-                        label={hasFeishu ? '在飞书打开' : '打开'}
-                        tooltip={
-                          hasFeishu
-                            ? '在飞书中打开编辑'
-                            : '在 Orca 标签页中打开'
-                        }
-                        size="xs"
-                        variant="ghost"
-                        onPress={() => {
-                          if (hasFeishu) {
-                            void runAction('feishu.openUrl', {
-                              url: it.feishu!.url
-                            })
-                          } else {
-                            void runAction('file.open', {
-                              filePath: it.filePath,
-                              mode: 'orca',
-                              workDir: activeNode.workDir
-                            })
-                          }
-                        }}
-                      />
-                      <IconButton
-                        icon="more"
-                        label="更多"
-                        tooltip="更多操作"
-                        size="xs"
-                        variant={isRowMenuOpen ? 'solid' : 'ghost'}
-                        onPress={() =>
-                          set(openRowMenuKeyAtom, isRowMenuOpen ? '' : it.key)
-                        }
-                      />
-                    </Box>
-                  </Box>
-
-                  {/* 点击行尾「⋯」展开的内联操作条 */}
-                  {isRowMenuOpen ? (
-                    <Box
-                      direction="row"
-                      justify="end"
-                      align="center"
-                      wrap
-                      gap="xs"
-                      paddingX="xs"
-                      paddingY="xs"
-                      background="muted"
-                    >
-                      {it.kind === 'md' && !hasFeishu ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          icon="cloud"
-                          disabled={feishuBusy}
-                          onPress={() => {
-                            set(openRowMenuKeyAtom, '')
-                            void convertOneToFeishu(it.key)
-                          }}
-                        >
-                          转为飞书文档
-                        </Button>
-                      ) : null}
-                      {hasFeishu ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          icon="file-text"
-                          onPress={() => {
-                            set(openRowMenuKeyAtom, '')
-                            void runAction('file.open', {
-                              filePath: it.filePath,
-                              mode: 'orca',
-                              workDir: activeNode.workDir
-                            })
-                          }}
-                        >
-                          本地缓存
-                        </Button>
-                      ) : null}
-                      {isGlobal ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          icon="star"
-                          onPress={() => {
-                            set(openRowMenuKeyAtom, '')
-                            void runAction('context.togglePin', { key: it.key })
-                          }}
-                        >
-                          {it.autoPin ? '取消常驻' : '设为常驻'}
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        tone="danger"
-                        icon="delete"
-                        onPress={() => {
-                          set(openRowMenuKeyAtom, '')
-                          void runAction('context.delete', { key: it.key })
-                        }}
-                      >
-                        移除
-                      </Button>
-                    </Box>
-                  ) : null}
-
-                  {idx < aggregatedItems.length - 1 ? <Separator /> : null}
-                </Box>
+          <Box direction="column" gap="none" border radius="sm" background="none">
+            {globalNode.items.map((it, idx) =>
+              renderContextRow(
+                it,
+                '',
+                '',
+                idx === globalNode.items.length - 1
               )
-            })}
+            )}
           </Box>
         )}
       </Box>
 
-      {/* ================= 抽屉 3：产出归档（无产出时自动收起成单行，不占屏幕） ================= */}
-      {!isGlobal ? (
+      {/* ================= 区块 3：项目产出归档（仅在有产出时才出现，默认收起为 1 行） ================= */}
+      {projectOutputs.length > 0 ? (
         <Collapsible
-          title={`产出归档 (${aggregatedOutputs.length})`}
-          defaultOpen={aggregatedOutputs.length > 0}
+          title={`产出归档 (${projectOutputs.length})`}
+          defaultOpen={false}
         >
-          {aggregatedOutputs.length === 0 ? (
-            <Text size="xs" muted>
-              暂无产出记录，AI 完成任务调用归档工具后会自动收纳于此
-            </Text>
-          ) : (
-            <Stack gap="xs">
-              {aggregatedOutputs.slice(0, 10).map(({ out, subLabel, workDir }) => (
-                <Box
-                  key={`${out.nodeId}::${out.id}`}
-                  direction="column"
-                  gap="xs"
-                  padding="xs"
-                  border
-                  radius="sm"
-                  background="card"
-                >
-                  <Box direction="row" justify="between" align="center" gap="xs">
-                    <Box grow minWidth={0}>
-                      <Text weight="semibold" size="xs" truncate>
-                        {`${subLabel ? `${shortName(subLabel)} · ` : ''}${out.title}`}
-                      </Text>
-                    </Box>
-                    <Box direction="row" gap="xs" align="center" shrink={false}>
-                      <Text size="xs" muted>
-                        {out.agent}
-                      </Text>
-                      <RelativeTime at={out.createdAt} muted />
-                    </Box>
+          <Stack gap="xs">
+            {projectOutputs.slice(0, 10).map(({ out, subLabel, workDir }) => (
+              <Box
+                key={`${out.nodeId}::${out.id}`}
+                direction="column"
+                gap="xs"
+                padding="xs"
+                border
+                radius="sm"
+                background="card"
+              >
+                <Box direction="row" justify="between" align="center" gap="xs">
+                  <Box grow minWidth={0}>
+                    <Text weight="semibold" size="xs" truncate>
+                      {`${subLabel ? `${shortName(subLabel)} · ` : ''}${out.title}`}
+                    </Text>
                   </Box>
-                  <Text size="xs" muted>
-                    {out.summary}
-                  </Text>
-                  {out.files.length > 0 ? (
-                    <Stack gap="none">
-                      {out.files.map((f) => (
-                        <Box
-                          key={f.key}
-                          direction="row"
-                          justify="between"
-                          align="center"
-                          gap="xs"
-                        >
-                          <Box grow minWidth={0}>
-                            <Checkbox
-                              label={f.name}
-                              checked={f.checked}
-                              onChange={(checked) =>
-                                void runAction('context.toggle', {
-                                  key: f.key,
-                                  checked
-                                })
-                              }
-                            />
-                          </Box>
-                          <Box shrink={false}>
-                            <IconButton
-                              icon="open-external"
-                              label="打开产出文件"
-                              tooltip="在 Orca 中打开查看"
-                              size="xs"
-                              variant="ghost"
-                              onPress={() =>
-                                void runAction('file.open', {
-                                  filePath: f.filePath,
-                                  mode: 'orca',
-                                  workDir
-                                })
-                              }
-                            />
-                          </Box>
-                        </Box>
-                      ))}
-                    </Stack>
-                  ) : null}
+                  <Box direction="row" gap="xs" align="center" shrink={false}>
+                    <Text size="xs" muted>
+                      {out.agent}
+                    </Text>
+                    <RelativeTime at={out.createdAt} muted />
+                  </Box>
                 </Box>
-              ))}
-            </Stack>
-          )}
+                <Text size="xs" muted>
+                  {out.summary}
+                </Text>
+                {out.files.length > 0 ? (
+                  <Stack gap="none">
+                    {out.files.map((f) => (
+                      <Box
+                        key={f.key}
+                        direction="row"
+                        justify="between"
+                        align="center"
+                        gap="xs"
+                      >
+                        <Box grow minWidth={0}>
+                          <Checkbox
+                            label={f.name}
+                            checked={f.checked}
+                            onChange={(checked) =>
+                              void runAction('context.toggle', {
+                                key: f.key,
+                                checked
+                              })
+                            }
+                          />
+                        </Box>
+                        <Box shrink={false}>
+                          <IconButton
+                            icon="open-external"
+                            label="打开产出文件"
+                            tooltip="在 Orca 中打开查看"
+                            size="xs"
+                            variant="ghost"
+                            onPress={() =>
+                              void runAction('file.open', {
+                                filePath: f.filePath,
+                                mode: 'orca',
+                                workDir
+                              })
+                            }
+                          />
+                        </Box>
+                      </Box>
+                    ))}
+                  </Stack>
+                ) : null}
+              </Box>
+            ))}
+          </Stack>
         </Collapsible>
       ) : null}
-
-      {/* ================= 抽屉 4：用已选上下文新开会话（默认收起） ================= */}
-      <Collapsible title="用已选上下文新开会话" defaultOpen={false}>
-        <Stack gap="xs">
-          <Select
-            label="启动客户端"
-            labelHidden
-            value={launchTarget}
-            options={[
-              { value: 'orca-antigravity', label: 'Orca · Antigravity (文档/调研)' },
-              { value: 'orca-codex', label: 'Orca · Codex (代码/测试)' },
-              { value: 'codex-app', label: 'Codex 桌面 App (屏幕操控)' },
-              { value: 'orca-bg-codex', label: 'Orca 后台会话 (不切焦点)' }
-            ]}
-            onChange={(v) => set(launchTargetAtom, v)}
-          />
-          <Textarea
-            label="任务指令"
-            labelHidden
-            rows={2}
-            value={taskPrompt}
-            placeholder="可选一句话任务…"
-            onChange={(v) => set(taskPromptAtom, v)}
-          />
-          <Button
-            tone="accent"
-            icon="rocket"
-            disabled={launching}
-            onPress={handleLaunch}
-          >
-            {launching ? '正在启动…' : '启动新会话'}
-          </Button>
-        </Stack>
-      </Collapsible>
     </Stack>
   )
 }

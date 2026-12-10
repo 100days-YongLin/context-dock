@@ -216,6 +216,15 @@ export function listDirectoryEntries(
     isDir: boolean
   }[]
 }
+export function resolveProjectRootNode(
+  nodes: VaultNodeDto[],
+  targetNode?: VaultNodeDto | null
+): VaultNodeDto | null | undefined
+export function isNodeInActiveScope(
+  node: VaultNodeDto,
+  targetNode: VaultNodeDto | null | undefined,
+  allNodes: VaultNodeDto[]
+): boolean
 export function compileActiveContext(
   vaultDir?: string,
   opts?: {

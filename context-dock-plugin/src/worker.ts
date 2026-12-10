@@ -7,6 +7,7 @@ import './protocol'
 import {
   getFullSnapshot,
   getMountedVaultDir,
+  isNodeInActiveScope,
   readOrcaActiveTabForPath,
   resolveNodeForWorkspace,
   setFocusedNode,
@@ -228,20 +229,27 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function updateStatusBar(snap?: VaultSnapshotDto): Promise<void> {
     try {
       const current = enrichWithLiveStatus(snap || getFullSnapshot(getMountedVaultDir()))
-      const nodeLabel =
-        current.focusedNodeId === '_global'
+      const effectiveNodeId =
+        (current.focusedDialog?.nodeId && current.focusedDialog.nodeId !== '_global'
+          ? current.focusedDialog.nodeId
+          : current.focusedNodeId) || '_global'
+      const targetNode =
+        current.nodes.find((n) => n.id === effectiveNodeId) || current.nodes[0]
+      let scopedCheckedCount = 0
+      for (const n of current.nodes) {
+        if (!isNodeInActiveScope(n, targetNode, current.nodes)) continue
+        scopedCheckedCount += n.checkedCount || 0
+      }
+      const rawLabel =
+        effectiveNodeId === '_global'
           ? '全局'
-          : current.focusedNodeId.split('/').pop() || 'ContextDock'
-      const runCount = current.runningWorkspaces?.length || 0
-      const prefix = runCount > 0 ? `🟡 运行中 ${runCount} · ` : ''
+          : effectiveNodeId.split('/').pop() || 'ContextDock'
+      const nodeLabel = rawLabel.includes(' - ') ? rawLabel.split(' - ')[0].trim() : rawLabel
       await orca.host.call('statusBar.update', {
         id: 'active-context',
-        text: `${prefix}ContextDock · ${nodeLabel} (${current.selectedItems.length})`,
-        tone: runCount > 0 ? 'warning' : current.selectedItems.length > 0 ? 'accent' : 'neutral',
-        tooltip:
-          runCount > 0
-            ? `当前有 ${runCount} 个工作区正在运行: ${current.runningWorkspaces?.map((r) => r.projectTitle).join(', ')}`
-            : `当前焦点: ${current.focusedNodeId} | 已激活 ${current.selectedItems.length} 项上下文`
+        text: `ContextDock · ${nodeLabel} (${scopedCheckedCount})`,
+        tone: scopedCheckedCount > 0 ? 'accent' : 'neutral',
+        tooltip: `当前项目: ${nodeLabel} | 已启用 ${scopedCheckedCount} 项上下文（含全局默认）`
       })
     } catch {
       // statusBar is desktop-only; ignore in headless test runners

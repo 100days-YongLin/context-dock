@@ -159,7 +159,11 @@ test('renders upper input contexts and lower output files cleanly', async () => 
   })
 
   panel = await mount(panelModule, { host })
-  assert.ok(panel.find({ text: /生效 2/ }))
+  assert.ok(panel.find({ text: /博士开题/ }))
+  assert.ok(panel.find({ text: /全局默认/ }))
+
+  // 产出归档默认收起为 1 行，点击展开后即可查看并勾选产出文件
+  await panel.toggle({ label: /产出归档/ })
   assert.ok(panel.find({ text: /梳理第二章符号一致性/ }))
 
   await panel.toggle({ label: /符号对照表\.md/ })

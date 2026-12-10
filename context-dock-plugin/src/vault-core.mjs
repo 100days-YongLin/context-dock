@@ -1312,6 +1312,31 @@ export function listDirectoryEntries(targetDir, subRel = '') {
   }
 }
 
+export function resolveProjectRootNode(nodes, targetNode) {
+  if (!targetNode || targetNode.id === '_global') return targetNode
+  let curr = targetNode
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  while (curr && curr.parentId) {
+    const parent = byId.get(curr.parentId)
+    if (!parent || parent.id === '_global' || parent.kind === 'group') break
+    curr = parent
+  }
+  return curr
+}
+
+export function isNodeInActiveScope(node, targetNode, allNodes) {
+  if (!node) return false
+  if (node.id === '_global') return true
+  if (!targetNode || targetNode.id === '_global') return false
+  const projRoot = resolveProjectRootNode(allNodes, targetNode)
+  if (!projRoot || projRoot.id === '_global') return false
+  // 包含：该项目本身、该项目下属所有子分类、以及该项目所属顶层分组的公共上下文（绝不包含其他兄弟项目）
+  if (node.id === projRoot.id) return true
+  if (node.id.startsWith(projRoot.id + '/')) return true
+  if (projRoot.id.startsWith(node.id + '/')) return true
+  return false
+}
+
 export function compileActiveContext(
   vaultDir = getMountedVaultDir(),
   { nodeId = '', workspaceId = '', cwd = '', includeInlineTextFiles = true } = {}
@@ -1327,6 +1352,7 @@ export function compileActiveContext(
   const fileEntries = []
 
   for (const node of snap.nodes) {
+    if (!isNodeInActiveScope(node, targetNode, snap.nodes)) continue
     for (const it of node.items) {
       if (!it.checked) continue
       if (it.kind === 'md') {

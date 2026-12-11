@@ -53,6 +53,14 @@ export interface OutputRunDto {
   files: OutputFileChipDto[]
 }
 
+export interface FeishuFolderDto {
+  token: string
+  name?: string
+  title?: string
+  url: string
+  parentToken?: string
+}
+
 export interface VaultNodeDto {
   id: string
   title: string
@@ -63,6 +71,7 @@ export interface VaultNodeDto {
   orcaWorkspaceId: string
   defaultTarget: string
   autoPins: string[]
+  feishuFolder?: FeishuFolderDto | null
   nodeDir: string
   depth: number
   parentId: string | null
@@ -106,6 +115,22 @@ export interface SelectedBasketItemDto {
   autoPin: boolean
 }
 
+export interface ContextClipboardItemDto {
+  kind: 'md' | 'file' | 'folder'
+  title: string
+  content?: string
+  feishu?: FeishuBindingDto | null
+  filePath?: string
+  note?: string
+}
+
+export interface ContextClipboardDto {
+  fromNodeId: string
+  fromTitle: string
+  copiedAt: number
+  items: ContextClipboardItemDto[]
+}
+
 export interface VaultSnapshotDto {
   vaultDir: string
   displayVaultDir: string
@@ -113,19 +138,61 @@ export interface VaultSnapshotDto {
   focusedNodeId: string
   dashboardPort: number | null
   workspaceNodeMap: Record<string, string>
+  contextClipboard?: ContextClipboardDto | null
+  feishuRootFolder?: FeishuFolderDto | null
   nodes: VaultNodeDto[]
   selectedItems: SelectedBasketItemDto[]
   runningWorkspaces?: RunningWorkspaceDto[]
   focusedDialog?: FocusedDialogDto | null
 }
 
+export function sessionTabIdToNodeId(tabId: string): string
+export function ensureSessionNode(
+  vaultDir: string,
+  opts?: {
+    tabId?: string
+    nodeId?: string
+    title?: string
+    workDir?: string
+    workspaceId?: string
+    agent?: string
+  }
+): string
+export function copyNodeContexts(
+  vaultDir: string,
+  opts: { nodeId: string; keys?: string[] }
+): { copiedCount: number; snapshot: VaultSnapshotDto }
+export function pasteNodeContexts(
+  vaultDir: string,
+  opts: {
+    targetNodeId?: string
+    tabId?: string
+    title?: string
+    workDir?: string
+    workspaceId?: string
+  }
+): { pastedCount: number; fromTitle: string; snapshot: VaultSnapshotDto }
+export function resolveActiveConversationNode(
+  vaultDir?: string,
+  opts?: {
+    nodeId?: string
+    tabId?: string
+    title?: string
+    workspaceId?: string
+    cwd?: string
+    agent?: string
+  }
+): string
+
 export function readOrcaActiveTabForPath(opts?: {
   workDir?: string
   workspaceId?: string
+  agent?: string
 }): {
   worktreeId?: string
   workDir?: string
   tabId: string
+  sessionNodeId?: string
   tabTitle: string
   tabKind: string
   agent: string | null
@@ -192,6 +259,10 @@ export function toggleGlobalPin(vaultDir: string, opts: { key: string }): VaultS
 export function setNodeFeishuBinding(
   vaultDir: string,
   opts: { nodeId: string; fileName: string; binding: FeishuBindingDto | null }
+): VaultSnapshotDto
+export function setNodeFeishuFolder(
+  vaultDir: string,
+  opts: { nodeId: string; folder: FeishuFolderDto | null }
 ): VaultSnapshotDto
 export function clearSelections(
   vaultDir: string,

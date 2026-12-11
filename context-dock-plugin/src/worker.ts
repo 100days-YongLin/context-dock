@@ -5,6 +5,7 @@ import { ensureDashboardServer, stopDashboardServer } from './dashboard-server.m
 import { openOrcaBrowserTab } from './macos-bridge.mjs'
 import './protocol'
 import {
+  ensureSessionNode,
   getFullSnapshot,
   getMountedVaultDir,
   isNodeInActiveScope,
@@ -87,12 +88,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
 
-    const nodes = rawSnap.nodes.map((n) => ({
-      ...n,
-      liveState: nodeStateMap.get(n.id) || null,
-      runningCount: nodeRunCount.get(n.id) || 0
-    }))
-
     let focusedDialog: FocusedDialogDto | null = null
     // Prefer globally newest visited tab/worktree from Orca session (tracks Sessions sidebar switches too!)
     const globalNewestTab = readOrcaActiveTabForPath()
@@ -117,12 +112,26 @@ export default function activate(orca: OrcaWorkerApi): void {
       const activeWtId = ws?.id || rawWtId
       const effectivePath = globalNewestTab?.workDir || ws?.path || ''
 
-      const matchedNodeId =
-        resolveNodeForWorkspace(rawSnap.vaultDir, {
+      let matchedNodeId = '_global'
+      if (globalNewestTab?.tabId) {
+        matchedNodeId = ensureSessionNode(rawSnap.vaultDir, {
+          tabId: globalNewestTab.tabId,
+          title: globalNewestTab.tabTitle || ws?.name || '当前对话',
+          workDir: effectivePath,
           workspaceId: activeWtId,
-          workspaceName: ws?.name || ctx?.displayName || '',
-          cwd: effectivePath
-        }) || '_global'
+          agent: globalNewestTab.agent || ''
+        })
+        if (!rawSnap.nodes.some((n) => n.id === matchedNodeId)) {
+          rawSnap = getFullSnapshot(rawSnap.vaultDir)
+        }
+      } else {
+        matchedNodeId =
+          resolveNodeForWorkspace(rawSnap.vaultDir, {
+            workspaceId: activeWtId,
+            workspaceName: ws?.name || ctx?.displayName || '',
+            cwd: effectivePath
+          }) || '_global'
+      }
 
       const terminalFallbackTitle =
         ctx?.terminals && ctx.terminals.length > 0
@@ -165,7 +174,11 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     return {
       ...rawSnap,
-      nodes,
+      nodes: rawSnap.nodes.map((n) => ({
+        ...n,
+        liveState: nodeStateMap.get(n.id) || null,
+        runningCount: nodeRunCount.get(n.id) || 0
+      })),
       runningWorkspaces,
       focusedDialog
     }
@@ -480,7 +493,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       void refreshWorkspaceStatusesOnly().then((changed) => {
         if (changed) notifyAllSurfaces()
       })
-    }, 2200)
+    }, 1200)
     statusPollTimer.unref?.()
   }
 }

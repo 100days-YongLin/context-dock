@@ -15,6 +15,7 @@ import {
   getMountedVaultDir,
   nodeIdToAbsDir,
   recordTaskOutput,
+  resolveActiveConversationNode,
   resolveNodeForWorkspace,
   sanitizeSegment,
   saveVaultState,
@@ -309,14 +310,15 @@ async function handleToolCall(name, args = {}) {
   const fallbackCwd = process.env.CONTEXT_DOCK_WORKDIR || process.cwd()
   const fallbackNodeId = process.env.CONTEXT_DOCK_NODE_ID || ''
   const fallbackWsId = process.env.CONTEXT_DOCK_WORKSPACE_ID || ''
+  const callerAgent = process.env.ORCA_SHARED_TOOL_PROCESS_PROVIDER || ''
 
   if (name === 'get_active_context') {
-    // Check Feishu metadata for any checked Feishu-backed docs; only re-fetches if modified in Feishu!
     await syncFeishuContextsIfChanged(vaultDir, { onlySelected: true }).catch(() => {})
     const compiled = compileActiveContext(vaultDir, {
-      nodeId: args.nodeId || fallbackNodeId,
+      nodeId: args.nodeId || '',
       workspaceId: fallbackWsId,
       cwd: args.cwd || fallbackCwd,
+      agent: callerAgent,
       includeInlineTextFiles: true
     })
     return {
@@ -326,14 +328,11 @@ async function handleToolCall(name, args = {}) {
 
   if (name === 'record_task_output') {
     const res = recordTaskOutput(vaultDir, {
-      nodeId: args.nodeId || fallbackNodeId,
+      nodeId: args.nodeId || '',
       workspaceId: fallbackWsId,
       cwd: args.cwd || fallbackCwd,
       title: args.title || '任务产出归档',
-      agent:
-        args.agent ||
-        process.env.ORCA_SHARED_TOOL_PROCESS_PROVIDER ||
-        'Orca Agent',
+      agent: args.agent || callerAgent || 'Orca Agent',
       summary: args.summary || '',
       detailsMarkdown: args.detailsMarkdown || '',
       files: Array.isArray(args.files) ? args.files : [],
@@ -402,12 +401,13 @@ async function handleToolCall(name, args = {}) {
 
   if (name === 'save_context_markdown') {
     const targetNodeId =
-      args.nodeId ||
-      fallbackNodeId ||
-      resolveNodeForWorkspace(vaultDir, {
+      resolveActiveConversationNode(vaultDir, {
+        nodeId: args.nodeId || '',
         workspaceId: fallbackWsId,
-        cwd: args.cwd || fallbackCwd
+        cwd: args.cwd || fallbackCwd,
+        agent: callerAgent
       }) ||
+      fallbackNodeId ||
       '_global'
 
     let finalContent = String(args.content || '')
@@ -444,12 +444,13 @@ async function handleToolCall(name, args = {}) {
   if (name === 'add_context_file') {
     const baseCwd = args.cwd || fallbackCwd
     const targetNodeId =
-      args.nodeId ||
-      fallbackNodeId ||
-      resolveNodeForWorkspace(vaultDir, {
+      resolveActiveConversationNode(vaultDir, {
+        nodeId: args.nodeId || '',
         workspaceId: fallbackWsId,
-        cwd: baseCwd
+        cwd: baseCwd,
+        agent: callerAgent
       }) ||
+      fallbackNodeId ||
       '_global'
 
     const rawFile = String(args.filePath || '')
@@ -495,12 +496,13 @@ async function handleToolCall(name, args = {}) {
   if (name === 'add_feishu_context') {
     const baseCwd = args.cwd || fallbackCwd
     const targetNodeId =
-      args.nodeId ||
-      fallbackNodeId ||
-      resolveNodeForWorkspace(vaultDir, {
+      resolveActiveConversationNode(vaultDir, {
+        nodeId: args.nodeId || '',
         workspaceId: fallbackWsId,
-        cwd: baseCwd
+        cwd: baseCwd,
+        agent: callerAgent
       }) ||
+      fallbackNodeId ||
       '_global'
 
     const res = await bindFeishuUrlToContext(vaultDir, {

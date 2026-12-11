@@ -159,8 +159,8 @@ test('renders upper input contexts and lower output files cleanly', async () => 
   })
 
   panel = await mount(panelModule, { host })
-  assert.ok(panel.find({ text: /博士开题/ }))
-  assert.ok(panel.find({ text: /全局默认/ }))
+  assert.ok(panel.find({ text: /本对话/ }))
+  assert.ok(panel.find({ text: /全局生效/ }))
 
   // 产出归档默认收起为 1 行，点击展开后即可查看并勾选产出文件
   await panel.toggle({ label: /产出归档/ })

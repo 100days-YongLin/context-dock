@@ -21,13 +21,16 @@ import {
   addFileContext,
   clearSelections,
   compileActiveContext,
+  copyNodeContexts,
   createNode,
   deleteContextItem,
   deleteNode,
+  ensureSessionNode,
   expandHome,
   getFullSnapshot,
   getMountedVaultDir,
   listDirectoryEntries,
+  pasteNodeContexts,
   recordTaskOutput,
   selectNodeWithAncestors,
   setFocusedNode,
@@ -124,8 +127,16 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       if (!payload?.title || !String(payload.title).trim()) {
         throw new Error('请输入上下文标题')
       }
+      const targetNodeId = String(payload.nodeId || '_global')
+      if (targetNodeId.startsWith('session/')) {
+        ensureSessionNode(vaultDir, {
+          nodeId: targetNodeId,
+          title: payload.sessionTitle ? String(payload.sessionTitle) : '',
+          workDir: payload.workDir ? String(payload.workDir) : ''
+        })
+      }
       return upsertMarkdownContext(vaultDir, {
-        nodeId: payload.nodeId || '_global',
+        nodeId: targetNodeId,
         title: String(payload.title),
         oldFileName: payload.oldFileName || '',
         content: String(payload.content || ''),
@@ -135,14 +146,22 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'context.addFile': {
+      const targetNodeId = String(payload?.nodeId || '_global')
+      if (targetNodeId.startsWith('session/')) {
+        ensureSessionNode(vaultDir, {
+          nodeId: targetNodeId,
+          title: payload?.sessionTitle ? String(payload.sessionTitle) : '',
+          workDir: payload?.workDir ? String(payload.workDir) : ''
+        })
+      }
       let targetPath = payload?.filePath || ''
       if (!targetPath && payload?.pickNative) {
         const snap = getFullSnapshot(vaultDir)
-        const node = snap.nodes.find((n) => n.id === payload.nodeId)
+        const node = snap.nodes.find((n) => n.id === targetNodeId)
         const picked = await pickMacPath({
           mode: payload.pickMode === 'folder' ? 'folder' : 'file',
-          prompt: `为「${node?.title || '当前节点'}」选择上下文文件`,
-          defaultDir: node?.workDir || vaultDir
+          prompt: `为「${node?.title || '本对话'}」选择上下文文件`,
+          defaultDir: payload?.workDir || node?.workDir || vaultDir
         })
         if (picked.cancelled || !picked.path) {
           return snap
@@ -153,7 +172,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         throw new Error('请选择或输入有效的文件路径')
       }
       return addFileContext(vaultDir, {
-        nodeId: payload.nodeId || '_global',
+        nodeId: targetNodeId,
         filePath: targetPath,
         label: payload.label || '',
         note: payload.note || '',
@@ -242,9 +261,34 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       })
     }
 
+    case 'session.copy': {
+      return copyNodeContexts(vaultDir, {
+        nodeId: String(payload?.nodeId || ''),
+        keys: Array.isArray(payload?.keys) ? payload.keys : []
+      })
+    }
+
+    case 'session.paste': {
+      return pasteNodeContexts(vaultDir, {
+        targetNodeId: payload?.targetNodeId ? String(payload.targetNodeId) : '',
+        tabId: payload?.tabId ? String(payload.tabId) : '',
+        title: payload?.title ? String(payload.title) : '',
+        workDir: payload?.workDir ? String(payload.workDir) : '',
+        workspaceId: payload?.workspaceId ? String(payload.workspaceId) : ''
+      })
+    }
+
     case 'feishu.addUrl': {
+      const targetNodeId = String(payload?.nodeId || '_global')
+      if (targetNodeId.startsWith('session/')) {
+        ensureSessionNode(vaultDir, {
+          nodeId: targetNodeId,
+          title: payload?.sessionTitle ? String(payload.sessionTitle) : '',
+          workDir: payload?.workDir ? String(payload.workDir) : ''
+        })
+      }
       return await bindFeishuUrlToContext(vaultDir, {
-        nodeId: payload?.nodeId || '_global',
+        nodeId: targetNodeId,
         url: String(payload?.url || ''),
         customTitle: payload?.customTitle ? String(payload.customTitle) : '',
         autoPin: typeof payload?.autoPin === 'boolean' ? payload.autoPin : undefined,

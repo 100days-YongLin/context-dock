@@ -1,6 +1,23 @@
-import type { VaultSnapshotDto } from './vault-core.mjs'
+import type { FeishuFolderDto, VaultSnapshotDto } from './vault-core.mjs'
 
 export const LARK_CLI_BIN: string
+
+export function ensureNodeFeishuFolder(
+  vaultDir?: string,
+  nodeId?: string
+): Promise<FeishuFolderDto | null>
+
+export function moveFeishuDocToNodeFolder(
+  vaultDir?: string,
+  opts?: {
+    docToken: string
+    docType?: string
+    nodeId?: string
+  }
+): Promise<{
+  folder: FeishuFolderDto
+  moved: unknown
+}>
 
 export function bindFeishuUrlToContext(
   vaultDir?: string,

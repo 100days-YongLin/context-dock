@@ -10,6 +10,7 @@ import {
   nodeIdToAbsDir,
   sanitizeSegment,
   setNodeFeishuBinding,
+  setNodeFeishuFolder,
   upsertMarkdownContext
 } from './vault-core.mjs'
 
@@ -275,6 +276,125 @@ export async function bindFeishuUrlToContext(
   }
 }
 
+function cleanFeishuFolderName(raw, fallback = '任务对话') {
+  const s = String(raw || '')
+    .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!s) return fallback
+  return s.length > 36 ? s.slice(0, 36).trim() : s
+}
+
+export async function ensureNodeFeishuFolder(
+  vaultDir = getMountedVaultDir(),
+  nodeId = '_global'
+) {
+  const root = ensureVault(vaultDir)
+  const snap = getFullSnapshot(root)
+  const rootFolder = snap.feishuRootFolder
+  if (!rootFolder || !rootFolder.token) return null
+
+  const node = snap.nodes.find((n) => n.id === nodeId)
+  if (
+    node?.feishuFolder?.token &&
+    node.feishuFolder.parentToken === rootFolder.token
+  ) {
+    return node.feishuFolder
+  }
+
+  const folderName =
+    nodeId === '_global'
+      ? '全局'
+      : cleanFeishuFolderName(node?.title || nodeId.split('/').pop(), '任务对话')
+
+  // 1. 先检查 PromptRules 总目录下是否已有同名子文件夹（避免重复创建）
+  const listData = await runLarkJson([
+    'drive',
+    'files',
+    'list',
+    '--as',
+    'user',
+    '--params',
+    JSON.stringify({ folder_token: rootFolder.token, page_size: 200 }),
+    '--format',
+    'json'
+  ])
+
+  const existing = (listData.files || []).find(
+    (f) => f && f.type === 'folder' && f.name === folderName
+  )
+
+  let folderInfo = null
+  if (existing && existing.token) {
+    const baseOrigin = rootFolder.url.match(/^https?:\/\/[^/]+/)?.[0] || 'https://www.feishu.cn'
+    folderInfo = {
+      token: existing.token,
+      name: folderName,
+      url: existing.url || `${baseOrigin}/drive/folder/${existing.token}`,
+      parentToken: rootFolder.token
+    }
+  } else {
+    const created = await runLarkJson([
+      'drive',
+      '+create-folder',
+      '--as',
+      'user',
+      '--folder-token',
+      rootFolder.token,
+      '--name',
+      folderName,
+      '--format',
+      'json'
+    ])
+    const fToken = created.folder_token || created.token
+    if (!fToken) {
+      throw new Error(`创建飞书文件夹「${folderName}」失败：未返回 folder_token`)
+    }
+    const baseOrigin = rootFolder.url.match(/^https?:\/\/[^/]+/)?.[0] || 'https://www.feishu.cn'
+    folderInfo = {
+      token: fToken,
+      name: folderName,
+      url: created.url || `${baseOrigin}/drive/folder/${fToken}`,
+      parentToken: rootFolder.token
+    }
+  }
+
+  setNodeFeishuFolder(root, { nodeId, folder: folderInfo })
+  return folderInfo
+}
+
+export async function moveFeishuDocToNodeFolder(
+  vaultDir = getMountedVaultDir(),
+  { docToken, docType = 'docx', nodeId = '_global' }
+) {
+  const root = ensureVault(vaultDir)
+  const folder = await ensureNodeFeishuFolder(root, nodeId)
+  if (!folder?.token) {
+    throw new Error('未配置飞书总文件夹，无法移动文档')
+  }
+  const moved = await runLarkJson(
+    [
+      'drive',
+      '+move',
+      '--as',
+      'user',
+      '--file-token',
+      docToken,
+      '--type',
+      docType,
+      '--folder-token',
+      folder.token,
+      '--format',
+      'json'
+    ],
+    25000
+  )
+  return {
+    folder,
+    moved
+  }
+}
+
 export async function convertLocalMdToFeishuDoc(
   vaultDir = getMountedVaultDir(),
   { key, parentToken = '' }
@@ -301,6 +421,12 @@ export async function convertLocalMdToFeishuDoc(
     }
   }
 
+  let effectiveParentToken = parentToken
+  if (!effectiveParentToken) {
+    const autoFolder = await ensureNodeFeishuFolder(root, foundItem.nodeId)
+    effectiveParentToken = autoFolder?.token || ''
+  }
+
   const body = prepareMarkdownForFeishuCreate(foundItem.content || '', foundItem.title)
   const args = [
     'docs',
@@ -314,8 +440,8 @@ export async function convertLocalMdToFeishuDoc(
     '--content',
     '-'
   ]
-  if (parentToken) {
-    args.push('--parent-token', parentToken)
+  if (effectiveParentToken) {
+    args.push('--parent-token', effectiveParentToken)
   }
 
   const created = await runLarkWithStdin(args, body)

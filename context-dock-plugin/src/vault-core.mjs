@@ -81,10 +81,12 @@ function readJsonSafe(filePath, fallback) {
 export function ensureVault(vaultDir = getMountedVaultDir()) {
   const root = path.resolve(expandHome(vaultDir))
   const globalDir = path.join(root, '_global')
+  const sessionsDir = path.join(root, 'sessions')
   const projectsDir = path.join(root, 'projects')
 
   fs.mkdirSync(path.join(globalDir, 'context'), { recursive: true })
   fs.mkdirSync(path.join(globalDir, 'files'), { recursive: true })
+  fs.mkdirSync(sessionsDir, { recursive: true })
   fs.mkdirSync(projectsDir, { recursive: true })
 
   const globalMetaFile = path.join(globalDir, 'node.json')
@@ -148,10 +150,24 @@ export function ensureVault(vaultDir = getMountedVaultDir()) {
   return root
 }
 
+export function sessionTabIdToNodeId(tabId) {
+  const clean = sanitizeSegment(String(tabId || '').trim())
+  return clean ? `session/${clean}` : '_global'
+}
+
 export function nodeIdToAbsDir(vaultDir, nodeId) {
   const root = path.resolve(expandHome(vaultDir))
   if (!nodeId || nodeId === '_global') {
     return path.join(root, '_global')
+  }
+  if (String(nodeId).startsWith('session/')) {
+    const seg = sanitizeSegment(String(nodeId).slice('session/'.length))
+    const sessionsRoot = path.resolve(root, 'sessions')
+    const target = path.resolve(sessionsRoot, seg)
+    if (!target.startsWith(sessionsRoot + path.sep)) {
+      throw new Error(`Invalid session nodeId: ${nodeId}`)
+    }
+    return target
   }
   const cleanRel = String(nodeId)
     .normalize('NFC')
@@ -167,6 +183,12 @@ export function nodeIdToAbsDir(vaultDir, nodeId) {
   return target
 }
 
+const DEFAULT_FEISHU_ROOT_FOLDER = {
+  token: 'I8XyfKfVhl1Ki8dCESGc9RHDnXg',
+  title: 'PromptRules',
+  url: 'https://fcnupfi7uk2l.feishu.cn/drive/folder/I8XyfKfVhl1Ki8dCESGc9RHDnXg'
+}
+
 export function readVaultState(vaultDir = getMountedVaultDir()) {
   const root = ensureVault(vaultDir)
   const state = readJsonSafe(path.join(root, 'vault.json'), {})
@@ -179,6 +201,18 @@ export function readVaultState(vaultDir = getMountedVaultDir()) {
       state.workspaceNodeMap && typeof state.workspaceNodeMap === 'object'
         ? state.workspaceNodeMap
         : {},
+    contextClipboard:
+      state.contextClipboard &&
+      typeof state.contextClipboard === 'object' &&
+      Array.isArray(state.contextClipboard.items)
+        ? state.contextClipboard
+        : null,
+    feishuRootFolder:
+      state.feishuRootFolder &&
+      typeof state.feishuRootFolder === 'object' &&
+      state.feishuRootFolder.token
+        ? state.feishuRootFolder
+        : DEFAULT_FEISHU_ROOT_FOLDER,
     dashboardPort: typeof state.dashboardPort === 'number' ? state.dashboardPort : null,
     updatedAt: state.updatedAt || Date.now()
   }
@@ -242,6 +276,12 @@ function readNodeMeta(nodeDir, fallbackId, fallbackTitle) {
     defaultTarget: meta.defaultTarget || 'orca-antigravity',
     autoPins: Array.isArray(meta.autoPins) ? meta.autoPins : [],
     fileRefs: Array.isArray(meta.fileRefs) ? meta.fileRefs : [],
+    feishuFolder:
+      meta.feishuFolder &&
+      typeof meta.feishuFolder === 'object' &&
+      meta.feishuFolder.token
+        ? meta.feishuFolder
+        : null,
     feishuBindings:
       meta.feishuBindings && typeof meta.feishuBindings === 'object'
         ? meta.feishuBindings
@@ -571,6 +611,171 @@ function scanProjectNodeIds(projectsRoot, relPrefix = '') {
   return result
 }
 
+function scanSessionNodeIds(sessionsRoot) {
+  if (!fs.existsSync(sessionsRoot)) return []
+  return fs
+    .readdirSync(sessionsRoot, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+    .map((d) => `session/${d.name}`)
+}
+
+export function ensureSessionNode(
+  vaultDir,
+  { tabId = '', nodeId = '', title = '', workDir = '', workspaceId = '', agent = '' } = {}
+) {
+  const root = ensureVault(vaultDir)
+  const effectiveNodeId =
+    nodeId && String(nodeId).startsWith('session/')
+      ? String(nodeId)
+      : sessionTabIdToNodeId(tabId)
+  if (!effectiveNodeId || effectiveNodeId === '_global') return '_global'
+
+  const nodeDir = nodeIdToAbsDir(root, effectiveNodeId)
+  const metaPath = path.join(nodeDir, 'node.json')
+  const exists = fs.existsSync(metaPath)
+  if (!exists) {
+    fs.mkdirSync(path.join(nodeDir, 'context'), { recursive: true })
+    fs.mkdirSync(path.join(nodeDir, 'files'), { recursive: true })
+    fs.mkdirSync(path.join(nodeDir, 'outputs'), { recursive: true })
+  }
+  const cur = readNodeMeta(nodeDir, effectiveNodeId, title || '当前对话')
+  const nextTitle = title || cur.title || '当前对话'
+  const nextWorkDir = workDir || cur.workDir || ''
+  const nextWsId = workspaceId || cur.orcaWorkspaceId || ''
+  if (
+    !exists ||
+    cur.kind !== 'session' ||
+    cur.title !== nextTitle ||
+    cur.workDir !== nextWorkDir ||
+    cur.orcaWorkspaceId !== nextWsId
+  ) {
+    writeNodeMeta(nodeDir, {
+      ...cur,
+      title: nextTitle,
+      kind: 'session',
+      workDir: nextWorkDir,
+      orcaWorkspaceId: nextWsId,
+      defaultTarget: agent ? `orca-${agent}` : cur.defaultTarget
+    })
+  }
+  return effectiveNodeId
+}
+
+export function copyNodeContexts(vaultDir, { nodeId, keys = [] } = {}) {
+  const root = ensureVault(vaultDir)
+  const snap = getFullSnapshot(root)
+  const node = snap.nodes.find((n) => n.id === nodeId)
+  if (!node || node.items.length === 0) {
+    throw new Error('当前对话暂无可复制的上下文')
+  }
+
+  let chosen = []
+  if (Array.isArray(keys) && keys.length > 0) {
+    const kset = new Set(keys)
+    chosen = node.items.filter((i) => kset.has(i.key))
+  } else {
+    const checkedOnly = node.items.filter((i) => i.checked)
+    chosen = checkedOnly.length > 0 ? checkedOnly : node.items
+  }
+
+  if (chosen.length === 0) {
+    throw new Error('未选中可复制的上下文')
+  }
+
+  const clipItems = chosen.map((it) => {
+    if (it.kind === 'md') {
+      return {
+        kind: 'md',
+        title: it.title,
+        content: it.content || '',
+        feishu: it.feishu || null
+      }
+    }
+    return {
+      kind: it.kind,
+      title: it.title,
+      filePath: it.filePath,
+      note: it.note || ''
+    }
+  })
+
+  saveVaultState(root, {
+    contextClipboard: {
+      fromNodeId: node.id,
+      fromTitle: node.title,
+      copiedAt: Date.now(),
+      items: clipItems
+    }
+  })
+
+  return {
+    copiedCount: clipItems.length,
+    snapshot: getFullSnapshot(root)
+  }
+}
+
+export function pasteNodeContexts(
+  vaultDir,
+  { targetNodeId, tabId = '', title = '', workDir = '', workspaceId = '' } = {}
+) {
+  const root = ensureVault(vaultDir)
+  const state = readVaultState(root)
+  const clip = state.contextClipboard
+  if (!clip || !Array.isArray(clip.items) || clip.items.length === 0) {
+    throw new Error('剪贴板为空，请先在源对话点「复制」')
+  }
+
+  let destId = targetNodeId || (tabId ? sessionTabIdToNodeId(tabId) : '')
+  if (!destId) {
+    throw new Error('未识别到目标对话')
+  }
+  if (destId.startsWith('session/')) {
+    destId = ensureSessionNode(root, {
+      nodeId: destId,
+      tabId,
+      title,
+      workDir,
+      workspaceId
+    })
+  }
+
+  let pastedCount = 0
+  for (const item of clip.items) {
+    if (item.kind === 'md') {
+      upsertMarkdownContext(root, {
+        nodeId: destId,
+        title: item.title,
+        content: item.content || '',
+        checked: true
+      })
+      if (item.feishu && item.feishu.url) {
+        const fileName = `${sanitizeSegment(item.title)}.md`
+        setNodeFeishuBinding(root, {
+          nodeId: destId,
+          fileName,
+          binding: item.feishu
+        })
+      }
+      pastedCount++
+    } else if (item.filePath) {
+      addFileContext(root, {
+        nodeId: destId,
+        filePath: item.filePath,
+        label: item.title || '',
+        note: item.note || '',
+        checked: true
+      })
+      pastedCount++
+    }
+  }
+
+  return {
+    pastedCount,
+    fromTitle: clip.fromTitle || '',
+    snapshot: getFullSnapshot(root)
+  }
+}
+
 export function getEffectiveSelectedSet(vaultDir, rawState) {
   const globalDir = nodeIdToAbsDir(vaultDir, '_global')
   const globalMeta = readNodeMeta(globalDir, '_global', '全局上下文')
@@ -594,7 +799,11 @@ export function getFullSnapshot(vaultDir = getMountedVaultDir()) {
   const state = readVaultState(root)
   const selectedSet = getEffectiveSelectedSet(root, state)
 
-  const nodeIds = ['_global', ...scanProjectNodeIds(path.join(root, 'projects'))]
+  const nodeIds = [
+    '_global',
+    ...scanSessionNodeIds(path.join(root, 'sessions')),
+    ...scanProjectNodeIds(path.join(root, 'projects'))
+  ]
   const nodes = nodeIds.map((id) => readNodeDetails(root, id, selectedSet))
 
   // Build selected basket summary in clean hierarchy order
@@ -642,12 +851,22 @@ export function getFullSnapshot(vaultDir = getMountedVaultDir()) {
     focusedNodeId,
     dashboardPort: state.dashboardPort,
     workspaceNodeMap: state.workspaceNodeMap,
+    contextClipboard: state.contextClipboard,
+    feishuRootFolder: state.feishuRootFolder,
     nodes,
     selectedItems
   }
 }
 
-export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '' } = {}) {
+function isConversationTab(t) {
+  if (!t || typeof t !== 'object') return false
+  if (t.contentType === 'agent-session' || t.contentType === 'terminal') return true
+  if (typeof t.id === 'string' && t.id.startsWith('structured-agent-session-')) return true
+  if (t.agentSessionAgent) return true
+  return false
+}
+
+export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '', agent = '' } = {}) {
   if (process.env.CONTEXT_DOCK_VAULT) return null
   const sqliteBin = '/usr/bin/sqlite3'
   const userDataDir =
@@ -687,11 +906,15 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '' } = {}
     const parsedFromWs = extractPathFromOrcaWorkspaceId(workspaceId)
     const effectiveDir = workDir || parsedFromWs.path || ''
     const cleanDir = effectiveDir ? path.resolve(expandHome(effectiveDir)) : ''
+    const cleanAgent = String(agent || '').trim().toLowerCase()
 
     let candidateWts = [...unifiedByWt.keys()]
-    if (workspaceId || cleanDir) {
+    const hasFilter = Boolean(workspaceId || cleanDir)
+    if (hasFilter) {
       const filtered = candidateWts.filter((wtKey) => {
-        if (workspaceId && wtKey === workspaceId) return true
+        if (workspaceId && (wtKey === workspaceId || wtKey.endsWith(':' + workspaceId))) {
+          return true
+        }
         if (cleanDir) {
           return (
             wtKey.endsWith(`::${cleanDir}`) ||
@@ -704,31 +927,63 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '' } = {}
     }
 
     if (candidateWts.length === 0) return null
-    candidateWts.sort((a, b) => (visitedByWt.get(b) || 0) - (visitedByWt.get(a) || 0))
-    const bestWt = candidateWts[0]
+
+    // 收集所有候选工作区中的真实对话标签页，按最近聚焦时间 lastFocusedAt 精确锁定当前会话
+    const convCandidates = []
+    for (const wtKey of candidateWts) {
+      const tabs = Array.isArray(unifiedByWt.get(wtKey)) ? unifiedByWt.get(wtKey) : []
+      if (tabs.length === 0) continue
+      const convOnly = tabs.filter(isConversationTab)
+      const pool = convOnly.length > 0 ? convOnly : tabs
+      const activeGroupId = activeGroupByWt.get(wtKey)
+      const groups = Array.isArray(groupsByWt.get(wtKey)) ? groupsByWt.get(wtKey) : []
+      const activeGroup =
+        groups.find((g) => g && g.id === activeGroupId) || groups[0] || null
+
+      for (const t of pool) {
+        const isGroupActive = Boolean(activeGroup?.activeTabId && t.id === activeGroup.activeTabId)
+        const focusTs = Number(t.lastFocusedAt) || Number(visitedByWt.get(wtKey)) || 0
+        convCandidates.push({
+          wtKey,
+          tab: t,
+          totalTabs: pool.length,
+          isGroupActive,
+          focusTs
+        })
+      }
+    }
+
+    if (convCandidates.length === 0) return null
+
+    let finalPool = convCandidates
+    if (cleanAgent) {
+      const agentMatched = convCandidates.filter(
+        (c) => String(c.tab.agentSessionAgent || '').toLowerCase() === cleanAgent
+      )
+      if (agentMatched.length > 0) finalPool = agentMatched
+    }
+
+    finalPool.sort((a, b) => {
+      if (b.focusTs !== a.focusTs) return b.focusTs - a.focusTs
+      if (a.isGroupActive !== b.isGroupActive) return a.isGroupActive ? -1 : 1
+      return 0
+    })
+
+    const picked = finalPool[0]
+    const bestWt = picked.wtKey
+    const activeTab = picked.tab
     const bestParsed = extractPathFromOrcaWorkspaceId(bestWt)
+    const tabId = activeTab.id || ''
 
-    const tabs = Array.isArray(unifiedByWt.get(bestWt)) ? unifiedByWt.get(bestWt) : []
-    if (tabs.length === 0) return null
-
-    const activeGroupId = activeGroupByWt.get(bestWt)
-    const groups = Array.isArray(groupsByWt.get(bestWt)) ? groupsByWt.get(bestWt) : []
-    const activeGroup =
-      groups.find((g) => g && g.id === activeGroupId) || groups[0] || null
-
-    const activeTab =
-      (activeGroup?.activeTabId && tabs.find((t) => t && t.id === activeGroup.activeTabId)) ||
-      [...tabs].sort((a, b) => (b?.lastFocusedAt || 0) - (a?.lastFocusedAt || 0))[0]
-
-    if (!activeTab) return null
     return {
       worktreeId: bestWt,
       workDir: bestParsed.path || cleanDir,
-      tabId: activeTab.id || '',
-      tabTitle: activeTab.customLabel || activeTab.label || '未命名标签页',
+      tabId,
+      sessionNodeId: tabId ? sessionTabIdToNodeId(tabId) : '_global',
+      tabTitle: activeTab.customLabel || activeTab.label || '当前对话',
       tabKind: activeTab.contentType || 'workspace',
       agent: activeTab.agentSessionAgent || null,
-      totalTabs: tabs.length
+      totalTabs: picked.totalTabs
     }
   } catch {
     return null
@@ -1237,6 +1492,22 @@ export function toggleGlobalPin(vaultDir, { key }) {
   return getFullSnapshot(root)
 }
 
+export function setNodeFeishuFolder(vaultDir, { nodeId, folder }) {
+  const root = ensureVault(vaultDir)
+  const nodeDir = nodeIdToAbsDir(root, nodeId)
+  fs.mkdirSync(nodeDir, { recursive: true })
+  const meta = readNodeMeta(
+    nodeDir,
+    nodeId,
+    nodeId === '_global' ? '全局上下文' : nodeId.split('/').pop()
+  )
+  writeNodeMeta(nodeDir, {
+    ...meta,
+    feishuFolder: folder || null
+  })
+  return getFullSnapshot(root)
+}
+
 export function clearSelections(vaultDir, { keepGlobalPins = true } = {}) {
   const root = ensureVault(vaultDir)
   if (keepGlobalPins) {
@@ -1324,13 +1595,60 @@ export function resolveProjectRootNode(nodes, targetNode) {
   return curr
 }
 
+export function resolveActiveConversationNode(
+  vaultDir = getMountedVaultDir(),
+  { nodeId = '', tabId = '', title = '', workspaceId = '', cwd = '', agent = '' } = {}
+) {
+  const root = ensureVault(vaultDir)
+  if (nodeId) {
+    if (String(nodeId).startsWith('session/')) {
+      return ensureSessionNode(root, {
+        nodeId,
+        tabId,
+        title,
+        workDir: cwd,
+        workspaceId,
+        agent
+      })
+    }
+    return String(nodeId)
+  }
+  if (tabId) {
+    return ensureSessionNode(root, {
+      tabId,
+      title,
+      workDir: cwd,
+      workspaceId,
+      agent
+    })
+  }
+  const activeTab = readOrcaActiveTabForPath({
+    workDir: cwd,
+    workspaceId,
+    agent
+  })
+  if (activeTab && activeTab.tabId) {
+    return ensureSessionNode(root, {
+      tabId: activeTab.tabId,
+      title: title || activeTab.tabTitle,
+      workDir: activeTab.workDir || cwd,
+      workspaceId: activeTab.worktreeId || workspaceId,
+      agent: activeTab.agent || agent
+    })
+  }
+  return resolveNodeForWorkspace(root, { workspaceId, cwd })
+}
+
 export function isNodeInActiveScope(node, targetNode, allNodes) {
   if (!node) return false
   if (node.id === '_global') return true
   if (!targetNode || targetNode.id === '_global') return false
+  // 对话级隔离模型：仅「全局生效 (_global)」+「本对话生效 (session/<tabId>)」两层，零多余层级
+  if (targetNode.id.startsWith('session/') || targetNode.kind === 'session') {
+    return node.id === targetNode.id
+  }
   const projRoot = resolveProjectRootNode(allNodes, targetNode)
   if (!projRoot || projRoot.id === '_global') return false
-  // 包含：该项目本身、该项目下属所有子分类、以及该项目所属顶层分组的公共上下文（绝不包含其他兄弟项目）
   if (node.id === projRoot.id) return true
   if (node.id.startsWith(projRoot.id + '/')) return true
   if (projRoot.id.startsWith(node.id + '/')) return true
@@ -1339,12 +1657,18 @@ export function isNodeInActiveScope(node, targetNode, allNodes) {
 
 export function compileActiveContext(
   vaultDir = getMountedVaultDir(),
-  { nodeId = '', workspaceId = '', cwd = '', includeInlineTextFiles = true } = {}
+  { nodeId = '', tabId = '', workspaceId = '', cwd = '', agent = '', includeInlineTextFiles = true } = {}
 ) {
   const root = ensureVault(vaultDir)
-  const snap = getFullSnapshot(root)
   const targetNodeId =
-    nodeId || resolveNodeForWorkspace(root, { workspaceId, cwd }) || snap.focusedNodeId
+    resolveActiveConversationNode(root, {
+      nodeId,
+      tabId,
+      workspaceId,
+      cwd,
+      agent
+    }) || '_global'
+  const snap = getFullSnapshot(root)
   const targetNode =
     snap.nodes.find((n) => n.id === targetNodeId) || snap.nodes[0]
 
@@ -1469,8 +1793,12 @@ export function recordTaskOutput(
   } = {}
 ) {
   const root = ensureVault(vaultDir)
-  let resolvedNodeId =
-    nodeId || resolveNodeForWorkspace(root, { workspaceId, cwd })
+  let resolvedNodeId = resolveActiveConversationNode(root, {
+    nodeId,
+    workspaceId,
+    cwd,
+    agent
+  })
 
   const snap = getFullSnapshot(root)
   if (!resolvedNodeId || resolvedNodeId === '_global') {

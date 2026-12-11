@@ -184,9 +184,11 @@ export function nodeIdToAbsDir(vaultDir, nodeId) {
 }
 
 const DEFAULT_FEISHU_ROOT_FOLDER = {
-  token: 'I8XyfKfVhl1Ki8dCESGc9RHDnXg',
+  type: 'wiki',
+  spaceId: '7717925595329547265',
+  token: '7717925595329547265',
   title: 'PromptRules',
-  url: 'https://fcnupfi7uk2l.feishu.cn/drive/folder/I8XyfKfVhl1Ki8dCESGc9RHDnXg'
+  url: 'https://fcnupfi7uk2l.feishu.cn/wiki/space/7717925595329547265'
 }
 
 export function readVaultState(vaultDir = getMountedVaultDir()) {

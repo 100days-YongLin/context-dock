@@ -9,6 +9,7 @@ import {
   getMountedVaultDir,
   nodeIdToAbsDir,
   sanitizeSegment,
+  saveVaultState,
   setNodeFeishuBinding,
   setNodeFeishuFolder,
   upsertMarkdownContext
@@ -292,9 +293,95 @@ export async function ensureNodeFeishuFolder(
   const root = ensureVault(vaultDir)
   const snap = getFullSnapshot(root)
   const rootFolder = snap.feishuRootFolder
-  if (!rootFolder || !rootFolder.token) return null
+  if (!rootFolder || (!rootFolder.token && !rootFolder.spaceId)) return null
 
   const node = snap.nodes.find((n) => n.id === nodeId)
+  const folderName =
+    nodeId === '_global'
+      ? '全局'
+      : cleanFeishuFolderName(node?.title || nodeId.split('/').pop(), '任务对话')
+  const baseOrigin =
+    rootFolder.url?.match(/^https?:\/\/[^/]+/)?.[0] || 'https://fcnupfi7uk2l.feishu.cn'
+
+  // 模式 A：飞书知识库 Wiki Space（推荐：左侧目录树秒切）
+  if (rootFolder.type === 'wiki' || rootFolder.spaceId) {
+    const spaceId = String(rootFolder.spaceId || rootFolder.token)
+    if (
+      node?.feishuFolder?.token &&
+      node.feishuFolder.type === 'wiki' &&
+      node.feishuFolder.spaceId === spaceId
+    ) {
+      return node.feishuFolder
+    }
+
+    const listData = await runLarkJson([
+      'wiki',
+      '+node-list',
+      '--space-id',
+      spaceId,
+      '--as',
+      'user',
+      '--format',
+      'json'
+    ])
+
+    const existing = (listData.nodes || []).find(
+      (n) => n && n.title === folderName
+    )
+
+    let nodeToken = ''
+    if (existing && existing.node_token) {
+      nodeToken = existing.node_token
+    } else {
+      const created = await runLarkJson([
+        'wiki',
+        '+node-create',
+        '--space-id',
+        spaceId,
+        '--title',
+        folderName,
+        '--as',
+        'user',
+        '--format',
+        'json'
+      ])
+      nodeToken = created.node_token
+      if (!nodeToken) {
+        throw new Error(`创建知识库目录节点「${folderName}」失败：未返回 node_token`)
+      }
+    }
+
+    const folderInfo = {
+      type: 'wiki',
+      spaceId,
+      token: nodeToken,
+      name: folderName,
+      url: `${baseOrigin}/wiki/${nodeToken}`,
+      parentToken: spaceId
+    }
+
+    setNodeFeishuFolder(root, { nodeId, folder: folderInfo })
+    // 若全局入口链接还是泛 space 链接，自动更新为可直接打开带左侧树的全局首节点链接
+    if (
+      nodeId === '_global' &&
+      (!rootFolder.url ||
+        rootFolder.url.includes('/wiki/space/') ||
+        rootFolder.url.includes('/drive/folder/'))
+    ) {
+      saveVaultState(root, {
+        feishuRootFolder: {
+          ...rootFolder,
+          type: 'wiki',
+          spaceId,
+          token: spaceId,
+          url: folderInfo.url
+        }
+      })
+    }
+    return folderInfo
+  }
+
+  // 模式 B：普通云空间 Drive 文件夹
   if (
     node?.feishuFolder?.token &&
     node.feishuFolder.parentToken === rootFolder.token
@@ -302,12 +389,6 @@ export async function ensureNodeFeishuFolder(
     return node.feishuFolder
   }
 
-  const folderName =
-    nodeId === '_global'
-      ? '全局'
-      : cleanFeishuFolderName(node?.title || nodeId.split('/').pop(), '任务对话')
-
-  // 1. 先检查 PromptRules 总目录下是否已有同名子文件夹（避免重复创建）
   const listData = await runLarkJson([
     'drive',
     'files',
@@ -326,8 +407,8 @@ export async function ensureNodeFeishuFolder(
 
   let folderInfo = null
   if (existing && existing.token) {
-    const baseOrigin = rootFolder.url.match(/^https?:\/\/[^/]+/)?.[0] || 'https://www.feishu.cn'
     folderInfo = {
+      type: 'drive',
       token: existing.token,
       name: folderName,
       url: existing.url || `${baseOrigin}/drive/folder/${existing.token}`,
@@ -350,8 +431,8 @@ export async function ensureNodeFeishuFolder(
     if (!fToken) {
       throw new Error(`创建飞书文件夹「${folderName}」失败：未返回 folder_token`)
     }
-    const baseOrigin = rootFolder.url.match(/^https?:\/\/[^/]+/)?.[0] || 'https://www.feishu.cn'
     folderInfo = {
+      type: 'drive',
       token: fToken,
       name: folderName,
       url: created.url || `${baseOrigin}/drive/folder/${fToken}`,
@@ -370,8 +451,41 @@ export async function moveFeishuDocToNodeFolder(
   const root = ensureVault(vaultDir)
   const folder = await ensureNodeFeishuFolder(root, nodeId)
   if (!folder?.token) {
-    throw new Error('未配置飞书总文件夹，无法移动文档')
+    throw new Error('未配置飞书知识库或总目录，无法归档文档')
   }
+
+  if (folder.type === 'wiki' && folder.spaceId) {
+    const moved = await runLarkJson(
+      [
+        'wiki',
+        '+move',
+        '--as',
+        'user',
+        '--obj-type',
+        docType,
+        '--obj-token',
+        docToken,
+        '--target-space-id',
+        folder.spaceId,
+        '--target-parent-token',
+        folder.token,
+        '--format',
+        'json'
+      ],
+      30000
+    )
+    const wikiToken = moved.wiki_token || moved.node_token || ''
+    const baseOrigin =
+      folder.url?.match(/^https?:\/\/[^/]+/)?.[0] || 'https://fcnupfi7uk2l.feishu.cn'
+    const wikiUrl = wikiToken ? `${baseOrigin}/wiki/${wikiToken}` : ''
+    return {
+      folder,
+      wikiToken,
+      wikiUrl,
+      moved
+    }
+  }
+
   const moved = await runLarkJson(
     [
       'drive',
@@ -422,8 +536,9 @@ export async function convertLocalMdToFeishuDoc(
   }
 
   let effectiveParentToken = parentToken
+  let autoFolder = null
   if (!effectiveParentToken) {
-    const autoFolder = await ensureNodeFeishuFolder(root, foundItem.nodeId)
+    autoFolder = await ensureNodeFeishuFolder(root, foundItem.nodeId)
     effectiveParentToken = autoFolder?.token || ''
   }
 
@@ -444,13 +559,68 @@ export async function convertLocalMdToFeishuDoc(
     args.push('--parent-token', effectiveParentToken)
   }
 
-  const created = await runLarkWithStdin(args, body)
+  let created = null
+  try {
+    created = await runLarkWithStdin(args, body)
+  } catch (err) {
+    // 若 docs_ai 对 wiki parent_token 不兼容，回退为先建 docx 再 wiki +move 挂入节点下
+    if (autoFolder?.type === 'wiki' && effectiveParentToken) {
+      created = await runLarkWithStdin(
+        [
+          'docs',
+          '+create',
+          '--as',
+          'user',
+          '--doc-format',
+          'markdown',
+          '--title',
+          foundItem.title,
+          '--content',
+          '-'
+        ],
+        body
+      )
+    } else {
+      throw err
+    }
+  }
   const doc = created.document || created
   const docToken = doc.document_id
-  const docUrl = doc.url
+  let docUrl = doc.url
 
   if (!docToken || !docUrl) {
     throw new Error('飞书文档创建成功但未返回有效链接')
+  }
+
+  // 若归属在知识库 Wiki 下，确保实际已挂入 Wiki 树且拿到带左侧目录树的 /wiki/<node_token> 链接
+  if (autoFolder?.type === 'wiki' && autoFolder.spaceId) {
+    const baseOrigin =
+      autoFolder.url?.match(/^https?:\/\/[^/]+/)?.[0] ||
+      'https://fcnupfi7uk2l.feishu.cn'
+    try {
+      const wNode = await runLarkJson([
+        'wiki',
+        '+node-get',
+        '--node-token',
+        docUrl,
+        '--as',
+        'user',
+        '--format',
+        'json'
+      ])
+      if (wNode?.node_token) {
+        docUrl = `${baseOrigin}/wiki/${wNode.node_token}`
+      }
+    } catch {
+      const movedRes = await moveFeishuDocToNodeFolder(root, {
+        docToken,
+        docType: 'docx',
+        nodeId: foundItem.nodeId
+      })
+      if (movedRes.wikiUrl) {
+        docUrl = movedRes.wikiUrl
+      }
+    }
   }
 
   const metaMap = await queryFeishuDocMetas([{ docToken, docType: 'docx' }]).catch(

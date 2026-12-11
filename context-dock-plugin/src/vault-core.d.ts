@@ -54,6 +54,8 @@ export interface OutputRunDto {
 }
 
 export interface FeishuFolderDto {
+  type?: 'wiki' | 'drive'
+  spaceId?: string
   token: string
   name?: string
   title?: string

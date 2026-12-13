@@ -20,8 +20,8 @@
     renderAll(true);
   }
 
-  async function saveSelection(input,version) {
-    nextSelection = {input,version};
+  async function saveSelection(input,version,session) {
+    nextSelection = {input,version,session};
     if (savingSelection) return;
     savingSelection = true;
     try {
@@ -34,6 +34,10 @@
           if (request.input.op === 'addPage') {
             ui.snap = result;
             displayPage(result.activePageId);
+            if (request.session) {
+              const {orcaSessionId,host} = request.session;
+              void runUiTask(()=>continueSession({page:result.activePageId,session:orcaSessionId,host}));
+            }
           }
         } catch (error) {
           if (request.version !== navigationVersion) continue;
@@ -103,7 +107,7 @@
     return sorted;
   }
 
-  function openProject(item) {
+  function openProject(item,session) {
     if (!item) return;
     if (item.page) {
       if (pendingProject || item.page.id !== activePage()?.id) selectPage(item.page.id);
@@ -121,7 +125,7 @@
     loading.textContent = '正在打开 '+item.label+'…';
     renderChrome();
     void saveSelection({op:'addPage',reuseProject:true,title:p.title,
-      workDir:p.workDir,host:p.hostId || 'local'},++navigationVersion);
+      workDir:p.workDir,host:p.hostId || 'local'},++navigationVersion,session);
   }
 
   function renameOption(host, noun) {

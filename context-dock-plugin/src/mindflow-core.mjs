@@ -1,5 +1,6 @@
+import { contextHeader } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
-import { setTabLabel, renameTarget, renameOrca } from './labels.mjs'
+import { setDeskFlag, setTabLabel, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -8,15 +9,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
-  addFileContext,
   compactHome,
-  ensureSessionNode,
   ensureVault,
   expandHome,
   getFullSnapshot,
   getMountedVaultDir,
-  setNodeFeishuBinding,
-  upsertMarkdownContext
+  syncSessionInputs
 } from './vault-core.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -531,6 +529,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
 
   return {
     hubMode: 'local',
+    desk: raw.desk || {},
     tabLabels: raw.tabLabels || {},
     activePageId: raw.activePageId || enrichedPages[0]?.id || '',
     selectedNodeId: raw.selectedNodeId || '',
@@ -544,95 +543,17 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   }
 }
 
-/** 将节点上拖拽挂载的输入同步写入该会话的 ContextVault 节点，供 MCP get_active_context 自动读取 */
-function syncNodeInputsToVaultSession(vaultDir, orcaSessionId, nodeTitle, workDir, inputs = []) {
-  if (!orcaSessionId) return
-  const tabId = `structured-agent-session-${orcaSessionId}`
-  const sessionNodeId = ensureSessionNode(vaultDir, {
-    tabId,
-    title: nodeTitle,
-    workDir
+function resolveInputs(root,inputs=[]) {
+  if (!inputs.some(i=>i.sourceKey)) return inputs
+  const items = new Map(getFullSnapshot(root).nodes.flatMap(n=>n.items.map(i=>[i.key,i])))
+  return inputs.map(i=>{
+    const item = items.get(i.sourceKey)
+    return item ? {...i,title:item.title,content:item.content || i.content,filePath:item.filePath || i.filePath} : i
   })
-  const snap = getFullSnapshot(vaultDir)
-
-  for (const inp of inputs) {
-    if (!inp) continue
-    if (inp.sourceKey) {
-      // 从素材架拖入的已有卡片（含飞书文档绑定）
-      for (const vn of snap.nodes) {
-        const hit = vn.items.find((i) => i.key === inp.sourceKey)
-        if (hit) {
-          if (hit.kind === 'md') {
-            upsertMarkdownContext(vaultDir, {
-              nodeId: sessionNodeId,
-              title: hit.title,
-              content: hit.content || '',
-              checked: true
-            })
-            if (hit.feishu?.url) {
-              setNodeFeishuBinding(vaultDir, {
-                nodeId: sessionNodeId,
-                fileName: hit.fileName,
-                binding: hit.feishu
-              })
-            }
-          } else if (hit.filePath) {
-            addFileContext(vaultDir, {
-              nodeId: sessionNodeId,
-              filePath: hit.filePath,
-              label: hit.title,
-              checked: true
-            })
-          }
-          break
-        }
-      }
-    } else if (inp.filePath && fs.existsSync(expandHome(inp.filePath))) {
-      addFileContext(vaultDir, {
-        nodeId: sessionNodeId,
-        filePath: inp.filePath,
-        label: inp.title || path.basename(inp.filePath),
-        checked: true
-      })
-    }
-  }
 }
 
-function buildContextPromptHeader(vaultDir, inputs = [], prevHandoffNote = '') {
-  const lines = []
-  if (prevHandoffNote) {
-    lines.push(`【上游/前序节点接力背景】\n${prevHandoffNote}`, '')
-  }
-  if (Array.isArray(inputs) && inputs.length > 0) {
-    const snap = getFullSnapshot(vaultDir)
-    lines.push('【本节点挂载的输入上下文】')
-    for (const inp of inputs) {
-      let inlined = false
-      if (inp.sourceKey) {
-        for (const vn of snap.nodes) {
-          const hit = vn.items.find((i) => i.key === inp.sourceKey)
-          if (hit && hit.kind === 'md' && hit.content) {
-            lines.push(`### ${hit.title}${hit.feishu?.url ? ` (${hit.feishu.url})` : ''}\n${hit.content.trim()}`, '')
-            inlined = true
-            break
-          }
-        }
-      }
-      if (!inlined) {
-        if (inp.content) {
-          lines.push(`### ${inp.title}${inp.url ? ` (${inp.url})` : ''}\n${String(inp.content).trim()}`, '')
-        } else if (inp.filePath && fs.existsSync(expandHome(inp.filePath))) {
-          lines.push(`- 必读文件「${inp.title}」: \`${inp.filePath}\`${inp.url ? ` (飞书链接: ${inp.url})` : ''}`)
-        } else if (inp.url) {
-          lines.push(`- 关联飞书文档「${inp.title}」: ${inp.url}`)
-        } else if (inp.filePath) {
-          lines.push(`- 参考文件路径「${inp.title}」: \`${inp.filePath}\``)
-        }
-      }
-    }
-    lines.push('')
-  }
-  return lines.length > 0 ? lines.join('\n') + '\n' : ''
+function syncNodeInputsToVaultSession(root,sid,title,dir,inputs,previous) {
+  syncSessionInputs(root,sid,title,dir,resolveInputs(root,inputs),previous)
 }
 
 const localRunningLocks = new Set()
@@ -697,8 +618,8 @@ export async function runOrSteerMindflowNode(
     prevNote = `本节点前序阶段在 [${node.launchedAgent}/${node.launchedModel || '默认'}] 上的阶段结论：${node.lastAssistantMessage || '请结合当前工作区最新状态继续推进'}`
   }
 
-  const contextHeader = buildContextPromptHeader(root, node.inputs, prevNote)
-  const fullPrompt = `${contextHeader}【当前节点任务：${node.title}】\n${instruction}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`
+  const header = contextHeader(resolveInputs(root,node.inputs), prevNote)
+  const fullPrompt = `${header}【当前节点任务：${node.title}】\n${instruction}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`
 
   let execWorkDir = taskDir && fs.existsSync(taskDir) ? taskDir : ''
   if (!envSelector && node.workDir && !execWorkDir) throw Error('原会话工作目录不可用，请检查工作树')
@@ -853,6 +774,7 @@ export async function mutateMindflowGraph(
     if (target.kind === 'project') payload = {...payload,label:''}
   }
   saveMindflowRaw(root, (st) => {
+    if (op === 'setDeskFlag') return setDeskFlag(st,payload)
     if (op === 'setTabLabel') return setTabLabel(st, payload)
     if (op === 'selectPage') {
       const p = st.pages.find((x) => x.id === payload.pageId)
@@ -1052,8 +974,9 @@ export async function mutateMindflowGraph(
         return false
       })
       if (!dup) {
+        const previous = node.inputs || []
         node.inputs = [
-          ...(node.inputs || []),
+          ...previous,
           {
             id: uid('in'),
             kind: item.kind || 'feishu',
@@ -1071,7 +994,7 @@ export async function mutateMindflowGraph(
             node.orcaSessionId,
             node.title,
             node.workDir || page.workDir,
-            node.inputs
+            node.inputs,previous
           )
         }
       }
@@ -1081,7 +1004,9 @@ export async function mutateMindflowGraph(
     if (op === 'detachInput') {
       const node = page.nodes.find((n) => n.id === payload.nodeId)
       if (!node) return st
-      node.inputs = (node.inputs || []).filter((x) => x.id !== payload.inputId)
+      const previous = node.inputs || []
+      node.inputs = previous.filter(x=>x.id !== payload.inputId)
+      if (node.orcaSessionId) syncNodeInputsToVaultSession(root,node.orcaSessionId,node.title,node.workDir || page.workDir,node.inputs,previous)
       return st
     }
 

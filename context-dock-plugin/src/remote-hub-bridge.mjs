@@ -1,3 +1,4 @@
+import { workerPrompt } from './context.mjs'
 import { renameOrca } from './labels.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { execFile } from 'node:child_process'
@@ -8,14 +9,12 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { bindFeishuUrlToContext } from './feishu-sync.mjs'
 import {
-  addFileContext,
   compactHome,
-  ensureSessionNode,
   ensureVault,
   expandHome,
   getFullSnapshot,
   getMountedVaultDir,
-  upsertMarkdownContext
+  syncSessionInputs
 } from './vault-core.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -193,6 +192,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
   let stopped = false
   let heartbeatTimer = null
   let pollAbort = null
+  let selectionAck = []
   let seededPagesSent = false
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
   let modelsFetchedAt = 0
@@ -363,62 +363,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
     }
   }
 
-  function syncInputsToVault(orcaSessionId, node, workDir) {
-    if (!orcaSessionId) return
-    try {
-      const root = ensureVault(vaultDir)
-      const sessionNodeId = ensureSessionNode(root, {
-        tabId: `structured-agent-session-${orcaSessionId}`,
-        title: node.title || '任务会话',
-        workDir: workDir || ''
-      })
-      for (const inp of node.inputs || []) {
-        if (inp.content) {
-          upsertMarkdownContext(root, {
-            nodeId: sessionNodeId,
-            title: inp.title || '上下文规则',
-            content: inp.content,
-            checked: true
-          })
-        } else if (inp.filePath && fs.existsSync(expandHome(inp.filePath))) {
-          addFileContext(root, {
-            nodeId: sessionNodeId,
-            filePath: inp.filePath,
-            label: inp.title || path.basename(inp.filePath),
-            checked: true
-          })
-        }
-      }
-    } catch {}
-  }
-
-  function buildFullPrompt(node, modelChanged) {
-    const lines = []
-    if (node.orcaSessionId && modelChanged) {
-      lines.push(
-        '【上游/前序节点接力背景】',
-        `本节点前序阶段在 [${node.launchedAgent || node.agent}/${node.launchedModel || '默认'}] 上的结论：${node.lastAssistantMessage || '请结合当前工作区最新状态继续推进'}`,
-        ''
-      )
-    }
-    if (Array.isArray(node.inputs) && node.inputs.length > 0) {
-      lines.push('【本节点挂载的输入上下文】')
-      for (const inp of node.inputs) {
-        const localFile = inp.filePath ? expandHome(inp.filePath) : ''
-        if (inp.content) {
-          lines.push(`### ${inp.title}${inp.url ? ` (${inp.url})` : ''}\n${String(inp.content).trim()}`, '')
-        } else if (localFile && fs.existsSync(localFile)) {
-          lines.push(`- 必读文件「${inp.title}」: \`${localFile}\`${inp.url ? ` (飞书链接: ${inp.url})` : ''}`)
-        } else if (inp.url) {
-          lines.push(`- 关联飞书文档「${inp.title}」: ${inp.url}`)
-        } else if (inp.filePath) {
-          lines.push(`- 参考文件路径「${inp.title}」: \`${inp.filePath}\``)
-        }
-      }
-      lines.push('')
-    }
-    const header = lines.length > 0 ? lines.join('\n') + '\n' : ''
-    return `${header}【当前节点任务：${node.title}】\n${node.prompt}\n\n（注：可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`
+  function syncInputsToVault(sid,node,dir) {
+    syncSessionInputs(vaultDir,sid,node.title,dir,node.inputs,node.previousInputs)
   }
 
   async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir) {
@@ -477,7 +423,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             remappedWorkDir: remapped
           }
         } else {
-          const fullPrompt = buildFullPrompt(node, modelChanged)
+          const fullPrompt = workerPrompt(node, modelChanged)
           const launchRes = await launchAgentInWorkDir(node, fullPrompt, execDir)
           let sid =
             launchRes?.orcaSessionId ||
@@ -568,7 +514,13 @@ function createEmbeddedConnector(cfg, vaultDir) {
     void sendHeartbeat()
   }
 
-  async function sendHeartbeat() {
+  let heartbeatInFlight
+  function sendHeartbeat() {
+    heartbeatInFlight ??= pushHeartbeat().finally(()=>{ heartbeatInFlight=null })
+    return heartbeatInFlight
+  }
+
+  async function pushHeartbeat() {
     if (stopped) return
     try {
       const [cat, agentRes] = await Promise.all([
@@ -586,7 +538,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
           body: JSON.stringify({
             workerId: cfg.workerId,
             label: cfg.workerName,
-            capabilities: { rename: true,
+            selectionAck,
+            capabilities: { rename: true, managedInputs: true,
               feishuSync: true
             },
             agents: index.agents,
@@ -604,6 +557,16 @@ function createEmbeddedConnector(cfg, vaultDir) {
       seededPagesSent = true
       liveBridgeStatus = { connected: true, error: '' }
       const data = await res.json()
+      selectionAck = []
+      for (const change of data.selections || []) {
+        try {
+          syncInputsToVault(change.sid,change,change.workDir)
+          selectionAck.push(change.revision)
+        } catch {
+          // Leave this revision unacknowledged. Other jobs must still be delivered.
+          console.warn('MindFlow 资料未能写入，将在下次心跳重试')
+        }
+      }
       if (Array.isArray(data.jobs)) {
         for (const job of data.jobs) void executeJob(job)
       }

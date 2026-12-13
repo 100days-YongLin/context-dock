@@ -3,6 +3,7 @@
  * MindFlow Outbound Compute Worker Connector
  * Zero external npm dependencies (Node.js >= 18).
  */
+import { workerPrompt } from './context.mjs'
 import { renameOrca } from './labels.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -134,6 +135,7 @@ export function startMindflowWorkerConnector({
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
   let modelsFetchedAt = 0
   let dynamicModels = DEFAULT_MODELS
+  let selectionAck = []
   let seededPagesSent = false
   const helpersPromise = tryLoadColocatedVaultHelpers()
 
@@ -359,64 +361,11 @@ export function startMindflowWorkerConnector({
     }
   }
 
-  function buildPromptFromNodeInputs(node, modelChanged) {
-    const lines = []
-    if (node.orcaSessionId && modelChanged) {
-      lines.push(
-        '【上游/前序节点接力背景】',
-        `本节点前序阶段在 [${node.launchedAgent || node.agent}/${node.launchedModel || '默认'}] 上的结论：${node.lastAssistantMessage || '请结合当前工作区最新状态继续推进'}`,
-        ''
-      )
-    }
-    if (Array.isArray(node.inputs) && node.inputs.length > 0) {
-      lines.push('【本节点挂载的输入上下文】')
-      for (const inp of node.inputs) {
-        const localFile = inp.filePath ? expandLocalHome(inp.filePath) : ''
-        if (inp.content) {
-          lines.push(`### ${inp.title}${inp.url ? ` (${inp.url})` : ''}\n${String(inp.content).trim()}`, '')
-        } else if (localFile && fs.existsSync(localFile)) {
-          lines.push(`- 必读文件「${inp.title}」: \`${localFile}\`${inp.url ? ` (飞书链接: ${inp.url})` : ''}`)
-        } else if (inp.url) {
-          lines.push(`- 关联飞书文档「${inp.title}」: ${inp.url}`)
-        } else if (inp.filePath) {
-          lines.push(`- 参考文件路径「${inp.title}」: \`${inp.filePath}\``)
-        }
-      }
-      lines.push('')
-    }
-    const header = lines.length > 0 ? lines.join('\n') + '\n' : ''
-    return `${header}【当前节点任务：${node.title}】\n${node.prompt}\n\n（注：若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。）`
-  }
-
-  async function syncInputsIntoLocalVaultIfAvailable(orcaSessionId, node, workDir) {
-    const helpers = await helpersPromise
-    if (!helpers.vault || !orcaSessionId) return
-    try {
-      const targetVault = vaultDir || helpers.vault.getMountedVaultDir()
-      if (!targetVault || !fs.existsSync(targetVault)) return
-      const sessionNodeId = helpers.vault.ensureSessionNode(targetVault, {
-        tabId: `structured-agent-session-${orcaSessionId}`,
-        title: node.title || '任务会话',
-        workDir: workDir || ''
-      })
-      for (const inp of node.inputs || []) {
-        if (inp.content) {
-          helpers.vault.upsertMarkdownContext(targetVault, {
-            nodeId: sessionNodeId,
-            title: inp.title || '上下文规则',
-            content: inp.content,
-            checked: true
-          })
-        } else if (inp.filePath && fs.existsSync(helpers.vault.expandHome(inp.filePath))) {
-          helpers.vault.addFileContext(targetVault, {
-            nodeId: sessionNodeId,
-            filePath: inp.filePath,
-            label: inp.title || path.basename(inp.filePath),
-            checked: true
-          })
-        }
-      }
-    } catch {}
+  async function syncInputsIntoLocalVaultIfAvailable(sid,node,dir) {
+    const {vault} = await helpersPromise
+    if (!vault?.syncSessionInputs || !sid) return false
+    vault.syncSessionInputs(vaultDir || vault.getMountedVaultDir(),sid,node.title,dir,node.inputs,node.previousInputs)
+    return true
   }
 
   async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir) {
@@ -472,7 +421,7 @@ export function startMindflowWorkerConnector({
             remappedWorkDir: remapped
           }
         } else {
-          const fullPrompt = buildPromptFromNodeInputs(node, modelChanged)
+          const fullPrompt = workerPrompt(node, modelChanged)
           const launchRes = await launchAgentInWorkDir(node, fullPrompt, execDir)
 
           let sid =
@@ -567,7 +516,13 @@ export function startMindflowWorkerConnector({
     void sendHeartbeat()
   }
 
-  async function sendHeartbeat() {
+  let heartbeatInFlight
+  function sendHeartbeat() {
+    heartbeatInFlight ??= pushHeartbeat().finally(()=>{ heartbeatInFlight=null })
+    return heartbeatInFlight
+  }
+
+  async function pushHeartbeat() {
     if (stopped) return
     try {
       const [cat, agentRes, vaultTel] = await Promise.all([
@@ -584,7 +539,8 @@ export function startMindflowWorkerConnector({
         body: JSON.stringify({
           workerId: finalWorkerId,
           label: defaultLabel,
-          capabilities: { rename: true,
+          selectionAck,
+          capabilities: { rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
           agents: index?.agents || agentRes.agents || [],
@@ -603,6 +559,16 @@ export function startMindflowWorkerConnector({
       seededPagesSent = true
       onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
       const data = await res.json()
+      selectionAck = []
+      for (const change of data.selections || []) {
+        try {
+          await syncInputsIntoLocalVaultIfAvailable(change.sid,change,change.workDir)
+          selectionAck.push(change.revision)
+        } catch {
+          // Leave this revision unacknowledged. Other jobs must still be delivered.
+          console.warn('MindFlow 资料未能写入，将在下次心跳重试')
+        }
+      }
       if (Array.isArray(data.jobs)) {
         for (const job of data.jobs) void executeJob(job)
       }

@@ -75,3 +75,14 @@ export async function renameOrca(run, {kind,id,label}) {
   }
   return {renamed:true}
 }
+
+export function setDeskFlag(state,{key,flag,value}) {
+  if (typeof key !== 'string' || !/^(task|chat):.{1,512}$/.test(key) ||
+      !['pinned','archived'].includes(flag) || typeof value !== 'boolean') throw Error('无效的工作台设置')
+  const desk = state.desk ??= {}
+  const row = desk[key] ??= {}
+  if (value) row[flag] = true
+  else delete row[flag]
+  if (!Object.keys(row).length) delete desk[key]
+  return state
+}

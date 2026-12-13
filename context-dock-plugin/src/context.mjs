@@ -1,0 +1,47 @@
+// Preserve every original input ID and file; only collapse identical output summaries.
+export function contextGroups(inputs = []) {
+  const groups = [], summaries = new Map()
+  for (const input of inputs) {
+    const summary = input.kind === 'output' && input.content?.trim()
+    if (summary && summaries.has(summary)) {
+      summaries.get(summary).members.push(input)
+      continue
+    }
+    const group = {input,members:[input]}
+    groups.push(group)
+    if (summary) summaries.set(summary,group)
+  }
+  return groups
+}
+
+export function compactInputs(inputs) {
+  return contextGroups(inputs).map(({input,members}) => {
+    if (input.kind !== 'output' || !input.content) return input
+    const refs = [...new Set(members.map(m => m.filePath || m.url).filter(Boolean))]
+    return {...input,title:members.length > 1 ? '上游成果 · '+members.length+' 项' : input.title,
+      content:[input.content.trim(),...refs.map(ref=>'参考文件：'+ref)].join('\n')}
+  })
+}
+
+export function contextHeader(inputs, handoff = '') {
+  const lines = []
+  if (handoff) lines.push('【上游/前序节点接力背景】',handoff,'')
+  if (inputs?.length) {
+    lines.push('【本节点挂载的输入上下文】')
+    for (const i of compactInputs(inputs)) {
+      const title = i.title + (i.url ? ' ('+i.url+')' : '')
+      if (i.content) lines.push('### '+title,String(i.content).trim(),'')
+      else lines.push('- '+title+(i.filePath ? '：'+i.filePath : ''))
+    }
+    lines.push('')
+  }
+  return lines.length ? lines.join('\n')+'\n' : ''
+}
+
+export function workerPrompt(node, changed) {
+  const previous = node.orcaSessionId && changed
+    ? '前序阶段 ['+(node.launchedAgent || node.agent)+'/'+(node.launchedModel || '默认')+'] 的结论：'+
+      (node.lastAssistantMessage || '请结合当前工作区最新状态继续推进') : ''
+  return contextHeader(node.inputs,previous)+'【当前节点任务：'+node.title+'】\n'+node.prompt+
+    '\n\n（注：若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。）'
+}

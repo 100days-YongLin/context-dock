@@ -138,6 +138,10 @@
     }
 
     if (!switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
+    const version = JSON.stringify([node.liveState,node.lastAssistantMessage,node.agent,node.model]);
+    const busy = ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id);
+    if (!forceScrollBottom && !switching && box.version===version &&
+        Date.now()-box.checkedAt < (busy ? 2000 : 15000)) return;
     const reqSeq = ++ui.chatReqSeq;
     box.reading = reqSeq;
     const cached = recentChats.get(stream);
@@ -154,6 +158,19 @@
       });
       if (reqSeq !== ui.chatReqSeq) return;
       const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
+      box.version=version;
+      box.checkedAt=Date.now();
+      const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.entries]);
+      if (chat.state!=='offline' && cached?.signature===signature) {
+        paintChat(box,cached.html,cached.messages,nearBottom);
+        trackChanges();
+        return;
+      }
+      if (chat.state==='offline' && cached) {
+        paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages,nearBottom);
+        return;
+      }
+      trackChanges();
       const html = renderChatStreamHtml(
         chat.entries || [],
         modelMeta.cleanLabel,
@@ -164,13 +181,17 @@
       paintChat(box,html,messages,nearBottom);
       recentChats.delete(stream);
       if (chat.state !== 'offline' && html.length < 500000) {
-        recentChats.set(stream,{html,messages});
+        recentChats.set(stream,{html,messages,signature});
         if (recentChats.size > 8) recentChats.delete(recentChats.keys().next().value);
       }
     } catch (err) {
       if (reqSeq !== ui.chatReqSeq) return;
+      if (cached) {
+        paintChat(box,cached.html+'<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages,false);
+        return;
+      }
       box.lastHtml = null;
-      box.innerHTML = `<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`;
+      box.innerHTML = `<div class="sys-note-pill"  style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`;
     } finally {
       if (box.reading === reqSeq) box.reading = null;
     }

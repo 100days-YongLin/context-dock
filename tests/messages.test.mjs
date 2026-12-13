@@ -38,3 +38,10 @@ test('links stay external and images do not automatically fetch resources',()=>{
   assert.match(html,/rel="noopener noreferrer" href="https:\/\/example.com/)
   assert.doesNotMatch(html,/<img|<script|href="file:/)
 })
+
+test('worker handoff stays folded with attached summaries and files',async()=>{
+  const {workerPrompt}=await import('../mindflow-hub/context.mjs')
+  const envelope=workerPrompt({title:'test',prompt:'继续',orcaSessionId:'s',lastAssistantMessage:'old',inputs:[
+    {kind:'output',title:'A',content:'summary',filePath:'/a'}]},true)
+  assert.equal(context.unpackPrompt(envelope),'继续')
+})

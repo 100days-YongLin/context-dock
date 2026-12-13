@@ -181,11 +181,15 @@
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
     const inputs = node.inputs || [];
     const inExpanded = ui.expandedInputs.has(node.id);
-    const shownInputs = inExpanded ? inputs : inputs.slice(0, 4);
-    const hiddenInCount = inputs.length - shownInputs.length;
+    const inherited = inputs.filter(i=>i.kind==='output');
+    const grouped = inherited.length>1;
+    const direct = grouped && !inExpanded ? inputs.filter(i=>i.kind!=='output') : inputs;
+    const shownInputs = inExpanded ? inputs : direct.slice(0, 4);
+    const hiddenInCount = direct.length - shownInputs.length;
 
     const inputsHtml = inputs.length > 0
       ? `<div class="mount-rail">
+          ${grouped && !inExpanded ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">上游成果 · ${contextGroups(inherited).length} 组 / ${inherited.length} 项 ▸</button>` : ''}
           ${shownInputs.map((inp) => `
             <span class="in-pill ${inp.kind === 'output' ? 'output-ref' : ''}">
               ${inp.kind === 'output' ? ICONS.file : (inp.url ? ICONS.wiki : ICONS.file)}
@@ -194,7 +198,8 @@
             </span>
           `).join('')}
           ${hiddenInCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">+${hiddenInCount} 展开</button>` : ''}
-          ${inExpanded && inputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">收起</button>` : ''}
+          ${inExpanded && (grouped || inputs.length > 4) ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">收起</button>` : ''}
+          <button class="rail-more-btn" data-action="preview-inputs" data-node-id="${esc(node.id)}">预览资料</button>
         </div>`
       : '';
 

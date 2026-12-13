@@ -79,3 +79,25 @@ test('project list joins by session ID, retaining manual tasks, branches and sam
   assert.equal(c.projectEntries(page).length,3)
   assert.ok(!c.projectEntries(page).some(r=>r.unlinked))
 })
+
+test('desk indexes unopened workspaces without creating pages and tracks unread per device',()=>{
+  const project={id:'repo',hostId:'mac',workDir:'/repo',title:'repository'}
+  const session={host:'mac',workDir:'/repo',title:'chat',orcaSessionId:'s',messageVersion:'v1'}
+  const ui={snap:{catalog:{projects:[project,{...project,hostId:'mini'}]},pages:[],
+    orcaSessions:[session,{...session,host:'mini'}]}}
+  const badge={}
+  const c=vm.createContext({ui,byId:()=>badge,document:{hidden:true}})
+  for (const name of ['projects','sessions','desk']) {
+    vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8'),c)
+  }
+  c.trackChanges()
+  assert.equal(c.deskEntries().length,2)
+  assert(badge.hidden)
+  session.messageVersion='v2'
+  c.trackChanges()
+  const unread=c.deskEntries().filter(r=>r.unread)
+  assert.equal(unread.length,1)
+  assert.equal(unread[0].item.host,'mac')
+  assert.equal(badge.textContent,1)
+  assert.equal(ui.snap.pages.length,0)
+})

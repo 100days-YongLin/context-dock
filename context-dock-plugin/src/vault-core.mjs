@@ -1,3 +1,4 @@
+import { saveSelection, sessionSelection, mergeSelection, formatContext } from './session-context.mjs'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -1699,6 +1700,13 @@ export function isNodeInActiveScope(node, targetNode, allNodes) {
   return false
 }
 
+export function syncSessionInputs(root,sid,title,workDir,inputs=[],previous=inputs) {
+  if (!sid) return
+  const id = ensureSessionNode(root,{tabId:'structured-agent-session-'+sid,title,workDir})
+  if (!id.startsWith('session/')) throw Error('无效的会话标识')
+  saveSelection(nodeIdToAbsDir(root,id),inputs,previous,writeJsonAtomic)
+}
+
 export function compileActiveContext(
   vaultDir = getMountedVaultDir(),
   { nodeId = '', tabId = '', workspaceId = '', cwd = '', agent = '', includeInlineTextFiles = true } = {}
@@ -1716,13 +1724,14 @@ export function compileActiveContext(
   const targetNode =
     snap.nodes.find((n) => n.id === targetNodeId) || snap.nodes[0]
 
+  const selection = sessionSelection(nodeIdToAbsDir(root,targetNode.id))
   const mdSections = []
   const fileEntries = []
 
   for (const node of snap.nodes) {
     if (!isNodeInActiveScope(node, targetNode, snap.nodes)) continue
     for (const it of node.items) {
-      if (!it.checked) continue
+      if (!it.checked || (node.id === targetNode.id && selection.legacyMatch(it))) continue
       if (it.kind === 'md') {
         mdSections.push({
           nodeId: node.id,
@@ -1770,56 +1779,8 @@ export function compileActiveContext(
     }
   }
 
-  const lines = [
-    `# ContextDock 激活上下文简报`,
-    `- 当前焦点项目节点: **${targetNode.id === '_global' ? '全局上下文' : targetNode.id}**`,
-    targetNode.workDir ? `- 关联本地工作目录: \`${targetNode.workDir}\`` : `- 上下文主库目录: \`${root}\``,
-    `- 已激活条目数: **${mdSections.length} 项 Markdown 规范 + ${fileEntries.length} 项文件/产出上下文**`,
-    ''
-  ]
-
-  if (mdSections.length > 0) {
-    lines.push('## 一、 激活的 Markdown 规范与背景上下文', '')
-    for (const sec of mdSections) {
-      const scopeTag = sec.nodeId === '_global' ? '🌐 全局上下文' : `📁 ${sec.nodeId}`
-      lines.push(`### [${scopeTag}] ${sec.title}`, '', sec.content.trim(), '')
-    }
-  }
-
-  if (fileEntries.length > 0) {
-    lines.push('## 二、 挂载的必读参考文件与历史产出文件', '')
-    lines.push(
-      '> 请根据任务需要直接使用你的文件读取工具读取下列绝对路径文件的完整最新内容：',
-      ''
-    )
-    for (const f of fileEntries) {
-      lines.push(
-        `- **[${f.nodeTitle}] ${f.title}** (${f.kind}) — 路径: \`${f.filePath}\`${f.note ? ` | 说明: ${f.note}` : ''}${f.exists ? '' : ' ⚠️ 路径当前不存在'}`
-      )
-      if (f.inlineSnippet) {
-        lines.push('  ```text', ...f.inlineSnippet.split('\n').map((l) => `  ${l}`), '  ```')
-      }
-    }
-    lines.push('')
-  }
-
-  lines.push(
-    '## 三、 产出归档约定',
-    '',
-    `- 完成任务交付物或得出核心结论后，请调用 \`context_dock\` MCP 的 \`record_task_output\` 工具（传入 \`nodeId: "${targetNode.id}"\`、简明 \`title\`、核心结论 \`summary\` 以及新增/修改的 \`files\` 路径数组），以便自动归档至该节点的「产出文件」栏。`
-  )
-
-  return {
-    vaultDir: root,
-    targetNodeId: targetNode.id,
-    targetNodeTitle: targetNode.title,
-    workDir: targetNode.workDir || '',
-    mdCount: mdSections.length,
-    fileCount: fileEntries.length,
-    mdSections,
-    fileEntries,
-    compiledMarkdown: lines.join('\n')
-  }
+  mergeSelection(selection.inputs,targetNode,mdSections,fileEntries,expandHome,includeInlineTextFiles && readSmallTextPreview)
+  return formatContext(root,targetNode,mdSections,fileEntries)
 }
 
 export function recordTaskOutput(

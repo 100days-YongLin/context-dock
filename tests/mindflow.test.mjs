@@ -312,3 +312,63 @@ test('Orca CLI rename uses local immutable IDs and display fields only', async (
   await assert.rejects(renameOrca(run,{kind:'project',id:'missing',label}))
   assert.equal(calls.length,5)
 })
+
+test('group inherited summaries while retaining all file references and original IDs', async () => {
+  const {contextHeader,compactInputs} = await import('../mindflow-hub/context.mjs')
+  const inputs = Array.from({length:44},(_,id)=>({kind:'output',id,title:'file'+id,
+    content:'unique summary '+(id%11),filePath:'/test/'+id+'.md'}))
+  const header = contextHeader(inputs)
+  assert.equal((header.match(/unique summary/g)||[]).length,11)
+  assert.equal(compactInputs(inputs).length,11)
+  assert.equal(inputs.length,44)
+  for (const item of inputs) assert(header.includes(item.filePath))
+})
+
+test('session selection is replaced without deleting unrelated checked context or leaking to other sessions', t => {
+  const root=fixture(t)
+  const tabId='structured-agent-session-a'
+  const nodeId=vault.ensureSessionNode(root,{tabId,workDir:root})
+  vault.upsertMarkdownContext(root,{nodeId,title:'manual',content:'keep me'})
+  vault.upsertMarkdownContext(root,{nodeId,title:'legacy',content:'old summary'})
+  const previous=[{kind:'output',id:'legacy',title:'legacy',content:'old summary'}]
+  const inputs=[{kind:'output',id:'source',title:'new',content:'new summary',filePath:'/example'}]
+  const read=()=>vault.compileActiveContext(root,{tabId,cwd:root}).compiledMarkdown
+  vault.syncSessionInputs(root,'a','test',root,inputs,previous)
+  assert(!read().includes('old summary'))
+  assert(read().includes('new summary'))
+  assert(read().includes('keep me'))
+  assert(!vault.compileActiveContext(root,{tabId:'structured-agent-session-b',cwd:root}).compiledMarkdown.includes('new summary'))
+  vault.syncSessionInputs(root,'a','test',root,[])
+  assert(!read().includes('new summary'))
+  assert(!read().includes('old summary'))
+  assert(read().includes('keep me'))
+  assert(vault.getFullSnapshot(root).nodes.find(n=>n.id===nodeId).items.some(i=>i.title==='legacy'))
+})
+
+test('offline input removal retries until owner acknowledges latest selection, ignores stale ACK',async t=>{
+  const {dir,api}=await hub(t)
+  const node={id:'n',host:'next',launchedHost:'mac',orcaSessionId:'s',inputs:[{id:'a',title:'A'},{id:'b',title:'B'}]}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
+  const detach=inputId=>api('request',{name:'mindflow.mutate',input:{op:'detachInput',pageId:'p',nodeId:'n',inputId}})
+  const beat=(workerId,selectionAck=[])=>api('worker/heartbeat',{workerId,capabilities:{managedInputs:true},selectionAck})
+  assert((await detach('a')).ok)
+  assert.deepEqual((await beat('next')).selections,[])
+  const [first]=(await beat('mac')).selections
+  assert.equal(first.inputs.length,1)
+  assert((await detach('b')).ok)
+  const [last]=(await beat('mac',[first.revision])).selections
+  assert.deepEqual(last.inputs,[])
+  assert.equal(last.previousInputs.length,2)
+  assert.deepEqual((await beat('mac',[last.revision])).selections,[])
+})
+
+test('desk pins and archive persist independently of Orca sessions', async t=>{
+  const {api,buildSnapshot}=await hub(t)
+  const key='chat:["mac","s"]'
+  const change=(flag,value)=>api('request',{name:'mindflow.mutate',input:{op:'setDeskFlag',key,flag,value}})
+  for(const flag of ['pinned','archived']) assert((await change(flag,true)).ok)
+  assert.deepEqual(buildSnapshot().desk[key],{pinned:true,archived:true})
+  await change('archived',false)
+  assert.deepEqual(buildSnapshot().desk[key],{pinned:true})
+  assert.equal((await change('unrecognized',true)).ok,false)
+})

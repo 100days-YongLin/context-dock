@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+import { compactInputs } from './context.mjs'
 /**
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { setTabLabel, renameTarget } from './labels.mjs'
+import { setDeskFlag, setTabLabel, renameTarget } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -367,6 +368,7 @@ export function createStandaloneHub({
         id: wid,
         label,
         online,
+        managedInputs: online && Boolean(live?.managedInputs),
         canRename: online && Boolean(live?.canRename),
         modelKeys: (live?.models || []).map(m=>m?.value).filter(Boolean),
         kind: 'worker'
@@ -475,6 +477,7 @@ export function createStandaloneHub({
       .filter(a => a.orcaSessionId)
       .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .map(a => ({
+        messageVersion: a.lastAssistantMessage ? crypto.createHash('sha256').update(a.lastAssistantMessage).digest('hex').slice(0,16) : '',
         kind: a.kind,
         worktreeId: a.worktreeId || '',
         workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
@@ -492,6 +495,7 @@ export function createStandaloneHub({
 
     return {
       hubMode: 'standalone',
+      desk: raw.desk || {},
       tabLabels: raw.tabLabels || {},
       activePageId: raw.activePageId || pages[0]?.id || '',
       selectedNodeId: raw.selectedNodeId || '',
@@ -524,6 +528,7 @@ export function createStandaloneHub({
 
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
+      'setDeskFlag',
       'setTabLabel',
       'selectPage',
       'selectNode',
@@ -542,6 +547,7 @@ export function createStandaloneHub({
     }
 
     saveState((st) => {
+      if (op === 'setDeskFlag') return setDeskFlag(st,payload)
       if (op === 'setTabLabel') return setTabLabel(st, payload)
       if (op === 'selectPage') {
         const p = st.pages.find((x) => x.id === payload.pageId)
@@ -746,6 +752,15 @@ export function createStandaloneHub({
         return st
       }
 
+      function queueSelection(node,previous) {
+        if (!node.orcaSessionId) return
+        const host = resolveSessionOwnerHost(node,collectLiveSessionMap())
+        const updates = st.contextUpdates ??= {}
+        const key = JSON.stringify([host,node.orcaSessionId])
+        updates[key] = {host,revision:uid('ctx'),sid:node.orcaSessionId,title:node.title,
+          workDir:node.workDir || page.workDir,inputs:node.inputs,
+          previousInputs:updates[key]?.previousInputs ?? previous}
+      }
       if (op === 'attachInput') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
         const item = payload.item
@@ -759,8 +774,9 @@ export function createStandaloneHub({
           return false
         })
         if (!dup) {
+          const previous = node.inputs || []
           node.inputs = [
-            ...(node.inputs || []),
+            ...previous,
             {
               id: uid('in'),
               kind: item.kind || 'feishu',
@@ -771,6 +787,7 @@ export function createStandaloneHub({
               sourceKey: item.sourceKey || ''
             }
           ]
+          queueSelection(node,previous)
         }
         return st
       }
@@ -778,7 +795,9 @@ export function createStandaloneHub({
       if (op === 'detachInput') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
         if (!node) throw new Error('未找到目标节点')
-        node.inputs = (node.inputs || []).filter((x) => x.id !== payload.inputId)
+        const previous = node.inputs || []
+        node.inputs = previous.filter(x=>x.id !== payload.inputId)
+        if (previous.length !== node.inputs.length) queueSelection(node,previous)
         return st
       }
       return st
@@ -921,6 +940,7 @@ export function createStandaloneHub({
         const entry = prev || { id: wid, queue: [], pollRes: null }
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
+        entry.managedInputs = body.capabilities?.managedInputs === true
         entry.canRename = body.capabilities?.rename === true
         entry.hasFeishuSync = Boolean(body.capabilities?.feishuSync)
         entry.agents = Array.isArray(body.agents) ? body.agents : entry.agents || []
@@ -938,8 +958,17 @@ export function createStandaloneHub({
           }
         }
 
+        const selections = []
         let shelfChanged = false
         saveState((st) => {
+          if (entry.managedInputs) {
+            const ack = new Set(Array.isArray(body.selectionAck) ? body.selectionAck : [])
+            for (const [key,change] of Object.entries(st.contextUpdates || {})) {
+              if (change.host !== wid) continue
+              if (ack.has(change.revision)) delete st.contextUpdates[key]
+              else selections.push(change)
+            }
+          }
           st.knownWorkers = st.knownWorkers || {}
           const previous = st.knownWorkers[wid]
           const projects = entry.projects.length ? entry.projects : previous?.projects || []
@@ -1012,7 +1041,7 @@ export function createStandaloneHub({
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true, jobs: immediateJobs }))
+        res.end(JSON.stringify({ ok: true, selections, jobs: immediateJobs }))
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -1163,6 +1192,8 @@ export function createStandaloneHub({
               pageTitle: page.title,
               node: {
                 ...node,
+                inputs:target?.managedInputs ? node.inputs : compactInputs(node.inputs),
+                previousInputs:st.contextUpdates?.[JSON.stringify([target?.id,node.orcaSessionId])]?.previousInputs,
                 prompt: instruction,
                 lastAssistantMessage: latestLiveMsg
               },

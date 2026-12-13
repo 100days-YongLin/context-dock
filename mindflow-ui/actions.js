@@ -220,6 +220,16 @@
     if (actionEl) {
       const act = actionEl.dataset.action;
       if (act === 'find-task' && ui.snap) return browseTasks();
+      if (act === 'preview-inputs') {
+        const node=activePage().nodes.find(n=>n.id===actionEl.dataset.nodeId);
+        const text=contextHeader(node.inputs);
+        const cjk=(text.match(/[\u3400-\u9fff]/g)||[]).length;
+        const tokens=Math.ceil(cjk+(text.length-cjk)/3.5);
+        return openModal(`<div class="picker-head"><strong>任务资料 · 约 ${tokens.toLocaleString()} tokens</strong>
+          <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+          <small>仅估算本任务挂载的摘要和引用，不含对话历史、全局规则及文件正文。跨设备不会自动复制文件。</small>
+          <pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65">${esc(text)}</pre>`);
+      }
       if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
       if (act === 'toggle-theme') return toggleTheme();
       if (act === 'list-view' || act === 'map-view') return switchView(act === 'list-view');
@@ -385,6 +395,7 @@
     byId('sync-note').textContent = 'Hub 暂时离线 · 本地只读预览 · 正在重连';
     renderChrome();
     renderWorkflowTrees(forceTree);
+    trackChanges();
   }
 
   async function reloadSnapshot(forceTree = false) {
@@ -427,6 +438,7 @@
     requestAnimationFrame(drawEdges);
   });
 
+  let eventsLive = false;
   if (isOrcaFrame && window.orca?.plugin?.on) {
     try {
       window.orca.plugin.on('vault.changed', () => scheduleDebouncedReload());
@@ -434,8 +446,11 @@
   } else if (!isOrcaFrame && typeof EventSource !== 'undefined') {
     try {
       const es = new EventSource('/api/events');
+      es.onopen=()=>{ eventsLive=true; };
+      es.onerror=()=>{ eventsLive=false; };
       es.addEventListener('mindflow.changed', (ev) => {
         try {
+          if (document.hidden) return;
           const next = JSON.parse(ev.data);
           // 保留本地桥接信息（若当前为本地桥接入口）
           if (ui.snap?.hubMode === 'remote-bridged') {
@@ -453,11 +468,18 @@
     } catch {}
   }
 
-  // 串行 setTimeout 轮询（绝不产生并发请求堆积）
+  // SSE keeps the catalog current. Poll the active stream independently.
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) void reloadSnapshot(); });
   async function serialPollLoop() {
+    let last = Date.now();
     while (true) {
-      await new Promise((r) => setTimeout(r, 3500));
-      await reloadSnapshot(false);
+      await new Promise(r=>setTimeout(r,3000));
+      if (document.hidden) continue;
+      const busy = ui.snap?.totalRunning || ui.busyNodes.size;
+      if (Date.now()-last >= (eventsLive ? 18000 : busy ? 3000 : 9000)) {
+        last=Date.now();
+        await reloadSnapshot();
+      } else if (ui.inspectorOpen) await refreshInspectorChat();
     }
   }
   void serialPollLoop();

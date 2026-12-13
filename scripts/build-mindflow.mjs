@@ -18,11 +18,12 @@ const styles = [
   fontFace('code','Google Sans Code','font-weight:300 800;'),
   ...['theme','styles','workspace','chat'].map(name=>read(name+'.css'))
 ].join('\n')
-const parts = ['runtime', 'navigation', 'workspace', 'sessions', 'projects', 'canvas', 'messages', 'chat', 'actions']
+const context = fs.readFileSync(new URL('../mindflow-hub/context.mjs',import.meta.url),'utf8').split('export function workerPrompt')[0].replaceAll('export function ','function ')
+const parts = ['runtime', 'desk', 'navigation', 'workspace', 'sessions', 'projects', 'canvas', 'messages', 'chat', 'actions']
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => styles)
-  .replace('/* modules */', () => markdown + parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
+  .replace('/* modules */', () => markdown + context + parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
 for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/index.html']) {
   const file = fileURLToPath(new URL(name, root))
   if (process.argv.includes('--check')) {
@@ -30,7 +31,7 @@ for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/
   } else fs.writeFileSync(file, html)
 }
 
-for (const file of ['layout.mjs','labels.mjs']) {
+for (const file of ['layout.mjs','labels.mjs','context.mjs']) {
   const source = fs.readFileSync(new URL('../mindflow-hub/'+file, import.meta.url), 'utf8')
   const dest = new URL('context-dock-plugin/src/'+file, root)
   if (process.argv.includes('--check')) {

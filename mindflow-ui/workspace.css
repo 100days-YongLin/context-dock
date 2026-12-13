@@ -106,3 +106,9 @@
 
   #project-loading:not([hidden]) { flex:1; display:grid; place-items:center; font-size:14px; color:var(--muted); }
   #stage[inert] { display:none; }
+
+  .desk-line { display:flex; align-items:center; gap:4px; }
+  .desk-line .result-row { flex:1; min-width:0; }
+  .desk-line .mini-tool { white-space:nowrap; font-size:11px; }
+  #desk-count { font-size:11px; border-radius:10px; background:var(--accent-fg); color:var(--card); padding:1px 5px; }
+  [data-action=find-task] { white-space:nowrap; }

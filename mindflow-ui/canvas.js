@@ -42,8 +42,6 @@
     const curPage = activePage();
 
     renderProjectTabs(curPage);
-    if (pendingProject) byId('sessions-btn').style.display = 'none';
-    else renderProjectSessions(curPage);
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
     const hubBtn = document.getElementById('hub-status-btn');
@@ -111,7 +109,10 @@
       return;
     }
 
-    const sig = ui.listView + computeTreeSignature(page);
+    const entries = ui.listView ? projectEntries(page) : [];
+    const extras = entries.filter(e=>e.unlinked).map(e=>sessionEntryHtml(page,e.session)).join('');
+    const branches = new Map(entries.filter(e=>!e.unlinked && e.session).map(e=>[e.node.id,sessionBranch(page,e.session)]));
+    const sig = ui.listView + computeTreeSignature(page) + extras + JSON.stringify([...branches]);
     if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
       requestAnimationFrame(drawEdges);
       return;
@@ -131,12 +132,12 @@
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId)).join('');
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, branches)).join('') + extras;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
 
-  function renderBranchHtml(node, byParent, selectedId) {
+  function renderBranchHtml(node, byParent, selectedId, branches) {
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
     const isBusy = ui.busyNodes.has(node.id);
@@ -148,6 +149,7 @@
     const hostLabel = stripLeadingEmoji(hostMeta.label);
 
     const relation = node.parentId ? '子任务' : '主任务';
+    const meta = [relation,activity(node),ui.listView && node.orcaSessionId && agentLabel(node.launchedAgent || node.agent),hostLabel,branches.get(node.id)].filter(Boolean).join(' · ');
     const summary = node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
     const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     return `<div class="tree-branch">
@@ -156,14 +158,14 @@
         <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           <span class="row-head"><span class="dot ${dotClass}"></span><b>${esc(node.title)}</b></span>
-          <span class="row-note">${relation} · ${activity(node)} · ${esc(hostLabel)}</span>
+          <span class="row-note">${esc(meta)}</span>
           <span class="row-summary">${esc(summary)}</span>
         </button>
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
       </div>
         ${children.length > 0 ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, branches)).join('')}
           </div>
         ` : ''}
       </div>
@@ -325,7 +327,7 @@
   document.addEventListener('pointerdown', (e) => {
     if (!ui.menuOpen) return;
     if (e.target.closest('#pop-menu')) return;
-    const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"], [data-action="open-live-sessions"]');
+    const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"]');
     if (pillTrigger) return;
     closePopMenu();
   }, { capture: true });

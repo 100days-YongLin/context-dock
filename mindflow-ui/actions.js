@@ -226,7 +226,6 @@
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
       if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
-      if (act === 'open-live-sessions') return browseProjectSessions();
       if (act === 'open-hub-modal') return void runUiTask(openHubModal);
       if (act === 'open-feishu-root') {
         const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';

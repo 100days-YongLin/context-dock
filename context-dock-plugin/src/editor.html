@@ -1156,16 +1156,10 @@
   .grip { flex:none; display:flex; align-items:center; }
   #task-details .out-rail { overflow:auto; max-height:12vh; }
   .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
-  #orca-sessions { display:none; }
-  .list-view #orca-sessions:not(:empty) { display:block; border-top:1px solid var(--border); margin-top:18px; padding:16px 0; }
-  #orca-sessions h3 { display:flex; align-items:center; gap:8px; margin:0 10px 10px; font-size:13px; }
-  #orca-sessions h3 span,.orca-row small,.orca-state { font-size:11px; color:var(--muted); font-weight:450; }
-  .orca-row { width:100%; display:flex; align-items:center; gap:10px; padding:10px 12px; text-align:left; background:transparent; border:none; border-radius:10px; }
-  .orca-row:hover { background:var(--pill-hover); }
-  .orca-row.current { background:var(--accent-soft); color:var(--accent-fg); }
-  .orca-name { display:grid; min-width:0; flex:1; gap:4px; }
-  .orca-name b,.orca-name small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .orca-name b { font-weight:550; font-size:13px; }
+  .session-entry { display:flex; align-items:center; gap:11px; width:100%; min-width:0; padding:11px 12px; background:none; border:1px solid transparent; border-radius:12px; text-align:left; }
+  .session-entry:hover { background:var(--pill-hover); }
+  .session-entry > .ico { color:var(--muted); }
+  .session-entry .row-summary { color:var(--muted); }
   .subprojects { display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px; background:var(--chrome); border-bottom:1px solid var(--border); }
   .nav-label { color:var(--muted); font-size:11px; flex:none; padding:0 4px; }
   #group-tabs .ws-tab { padding:0 8px; gap:5px; }
@@ -1261,8 +1255,7 @@
     </nav>
 
     <div class="top-right">
-      <button class="icon-pill-btn" data-action="find-task" title="查找任务 ⌘K" aria-label="查找任务"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="hide-mobile-text">查找任务</span></button>
-      <button id="sessions-btn" class="icon-pill-btn" style="display:none" data-action="open-live-sessions"></button>
+      <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="hide-mobile-text">查找任务</span></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="24/7 Ubuntu 独立后端与算力机器总控"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换曜石深色 / 纸感浅色"></button>
     </div>
@@ -1285,8 +1278,7 @@
     <div class="work-hint"></div>
     <div id="canvas-plane" class="canvas-plane">
       <svg id="edges-svg"></svg>
-      <div id="trees-root" class="trees-stack"></div>
-      <section id="orca-sessions" aria-label="本项目 Orca 会话"></section>
+      <div id="trees-root" class="trees-stack" aria-label="任务和会话"></div>
     </div>
 
     <!-- 左下角缩放控制 -->
@@ -1671,15 +1663,16 @@ OTHER DEALINGS IN THE SOFTWARE.
   }
 
   function browseTasks() {
-    const tasks = ui.snap.pages.flatMap(page => page.nodes.map(node => ({page,node})));
+    const tasks = ui.snap.pages.flatMap(page => projectEntries(page).map(entry => ({page,...entry})));
     const filters = {
       '全部': () => true,
+      '本项目': (_,page) => page.id === activePage()?.id,
       '运行中': n => n.liveState === 'working' || ui.busyNodes.has(n.id),
       '待处理': n => ['waiting','blocked','offline'].includes(n.liveState) || !findHostMeta(n.host).online,
       '有产出': n => n.outputs?.length
     };
-    openModal(`<div class="picker-head"><strong>查找任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <input class="finder" id="task-query" placeholder="搜索工作区、任务、机器或模型" aria-label="查找任务">
+    openModal(`<div class="picker-head"><strong>查找任务和会话</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <input class="finder" id="task-query" placeholder="搜索工作区、任务、会话、机器或模型" aria-label="查找任务">
       <div class="filters"></div><div class="results"></div>`);
     const panel = byId('modal-panel');
     const input = byId('task-query');
@@ -1689,16 +1682,16 @@ OTHER DEALINGS IN THE SOFTWARE.
       tabs.replaceChildren();
       for (const [label,test] of Object.entries(filters)) {
         const button = document.createElement('button');
-        button.textContent = label + ' ' + tasks.filter(t => test(t.node)).length;
+        button.textContent = label + ' ' + tasks.filter(t => test(t.node,t.page)).length;
         button.setAttribute('aria-pressed', label === filter);
         button.onclick = () => { filter = label; draw(); };
         tabs.append(button);
       }
       const results = panel.querySelector('.results');
       results.replaceChildren();
-      for (const {page,node} of tasks) {
+      for (const {page,node,session,unlinked} of tasks) {
         const host = stripLeadingEmoji(findHostMeta(node.host).label);
-        if (!filters[filter](node) || ![page.title,node.title,host,node.model].join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
+        if (!filters[filter](node,page) || ![page.title,node.title,host,node.model,node.agent,session?.workspace,session?.title].join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
         const row = document.createElement('button');
         row.className = 'result-row';
         row.innerHTML = `<span><b>${esc(node.title)}</b><small>${esc(page.title)} · ${esc(host)}</small></span><span>${activity(node)}</span>`;
@@ -1706,6 +1699,7 @@ OTHER DEALINGS IN THE SOFTWARE.
           closeModal();
           closeInspector();
           if (pendingProject || activePage()?.id !== page.id) selectPage(page.id);
+          if (unlinked) return continueSession({page:page.id,session:session.orcaSessionId,host:session.host});
           locateTask(node.id);
         });
         results.append(row);
@@ -2066,48 +2060,41 @@ OTHER DEALINGS IN THE SOFTWARE.
     });
   }
 
-  function sessionRows(page,sessions) {
-    return sessions.map(s => {
-      const linked = page.nodes.find(n => n.orcaSessionId === s.orcaSessionId);
-      const selected = linked && linked.id === ui.inspectorNodeId && ui.inspectorOpen;
-      const branch = s.workDir && directoryKey(s.workDir) !== directoryKey(page.workDir)
-        ? ' · ' + (s.workspace || s.workDir.split('/').pop()) : '';
-      const provider = s.agent === 'codex' ? 'Codex' : s.agent === 'antigravity' ? 'Antigravity' : s.agent;
-      return `<button class="orca-row ${selected ? 'current' : ''}" data-action="pick-orca-session"
-        data-page="${esc(page.id)}" data-session="${esc(s.orcaSessionId)}" data-host="${esc(s.host)}">
-        <span class="dot ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}"></span>
-        <span class="orca-name"><b>${esc(s.title)}</b><small>${esc(provider)} · ${esc(stripLeadingEmoji(findHostMeta(s.host).label))}${esc(branch)}${linked ? ' · 已关联' : ''}</small></span>
-        <span class="orca-state">${esc(stateLabels[s.state] || '打开')}</span>
-      </button>`;
-    }).join('');
-  }
-
-  function renderProjectSessions(page) {
-    const list = byId('orca-sessions');
-    const sessions = projectSessions(page);
-    const html = sessions.length ? `<h3>Orca 会话 <span>${sessions.length}</span></h3>${sessionRows(page,sessions)}` : '';
-    if (list.dataset.signature !== html) {
-      list.innerHTML = html;
-      list.dataset.signature = html;
+  // Session IDs are the same keys used by importSession. Never merge by title.
+  function projectEntries(page) {
+    const sessions = new Map(projectSessions(page).map(s=>[s.orcaSessionId,s]));
+    const entries = page.nodes.map(node=>{
+      const session = sessions.get(node.orcaSessionId);
+      sessions.delete(node.orcaSessionId);
+      return {node,session};
+    });
+    for (const session of sessions.values()) {
+      entries.push({session,unlinked:true,node:{...session,liveState:session.state || 'done'}});
     }
-    const button = byId('sessions-btn');
-    button.style.display = sessions.length ? 'inline-flex' : 'none';
-    button.innerHTML = `${ICONS.chat}<span class="hide-mobile-text">本项目会话</span><span>${sessions.length}</span>`;
+    return entries;
   }
 
-  function browseProjectSessions() {
-    const page = activePage();
-    const sessions = projectSessions(page);
-    openModal(`<div class="picker-head"><strong>${esc(page.title)} · Orca 会话</strong>
-      <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <input id="session-query" class="finder" placeholder="搜索本项目会话" />
-      <div class="results" id="session-results">${sessionRows(page,sessions)}</div>`);
-    const input = byId('session-query');
-    input.oninput = () => {
-      const matches = sessions.filter(s => [s.title,s.agent,s.workspace].join(' ').toLowerCase().includes(input.value.trim().toLowerCase()));
-      byId('session-results').innerHTML = sessionRows(page,matches) || '没有匹配的会话';
-    };
-    input.focus();
+  function agentLabel(agent) {
+    return agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
+  }
+
+  function sessionBranch(page,session) {
+    if (!session?.workDir || directoryKey(session.workDir) === directoryKey(page.workDir)) return '';
+    return session.workspace || session.workDir.split('/').pop();
+  }
+
+  function sessionEntryHtml(page,session) {
+    const host = stripLeadingEmoji(findHostMeta(session.host).label);
+    const state = session.state || 'done';
+    const meta = [agentLabel(session.agent),stateLabels[state] || '可继续',host,sessionBranch(page,session)].filter(Boolean);
+    return `<button class="session-entry" data-action="pick-orca-session"
+      data-page="${esc(page.id)}" data-session="${esc(session.orcaSessionId)}" data-host="${esc(session.host)}">
+      ${ICONS.chat}<span class="task-row">
+        <span class="row-head"><span class="dot ${state === 'working' ? 'working' : 'done'}"></span><b>${esc(session.title)}</b></span>
+        <span class="row-note">${esc(meta.join(' · '))}</span>
+        <span class="row-summary">继续 Orca 对话</span>
+      </span>
+    </button>`;
   }
 
   let sessionIntent = 0;
@@ -2348,8 +2335,6 @@ OTHER DEALINGS IN THE SOFTWARE.
     const curPage = activePage();
 
     renderProjectTabs(curPage);
-    if (pendingProject) byId('sessions-btn').style.display = 'none';
-    else renderProjectSessions(curPage);
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
     const hubBtn = document.getElementById('hub-status-btn');
@@ -2417,7 +2402,10 @@ OTHER DEALINGS IN THE SOFTWARE.
       return;
     }
 
-    const sig = ui.listView + computeTreeSignature(page);
+    const entries = ui.listView ? projectEntries(page) : [];
+    const extras = entries.filter(e=>e.unlinked).map(e=>sessionEntryHtml(page,e.session)).join('');
+    const branches = new Map(entries.filter(e=>!e.unlinked && e.session).map(e=>[e.node.id,sessionBranch(page,e.session)]));
+    const sig = ui.listView + computeTreeSignature(page) + extras + JSON.stringify([...branches]);
     if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
       requestAnimationFrame(drawEdges);
       return;
@@ -2437,12 +2425,12 @@ OTHER DEALINGS IN THE SOFTWARE.
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId)).join('');
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, branches)).join('') + extras;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
 
-  function renderBranchHtml(node, byParent, selectedId) {
+  function renderBranchHtml(node, byParent, selectedId, branches) {
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
     const isBusy = ui.busyNodes.has(node.id);
@@ -2454,6 +2442,7 @@ OTHER DEALINGS IN THE SOFTWARE.
     const hostLabel = stripLeadingEmoji(hostMeta.label);
 
     const relation = node.parentId ? '子任务' : '主任务';
+    const meta = [relation,activity(node),ui.listView && node.orcaSessionId && agentLabel(node.launchedAgent || node.agent),hostLabel,branches.get(node.id)].filter(Boolean).join(' · ');
     const summary = node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
     const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     return `<div class="tree-branch">
@@ -2462,14 +2451,14 @@ OTHER DEALINGS IN THE SOFTWARE.
         <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           <span class="row-head"><span class="dot ${dotClass}"></span><b>${esc(node.title)}</b></span>
-          <span class="row-note">${relation} · ${activity(node)} · ${esc(hostLabel)}</span>
+          <span class="row-note">${esc(meta)}</span>
           <span class="row-summary">${esc(summary)}</span>
         </button>
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
       </div>
         ${children.length > 0 ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, branches)).join('')}
           </div>
         ` : ''}
       </div>
@@ -2631,7 +2620,7 @@ OTHER DEALINGS IN THE SOFTWARE.
   document.addEventListener('pointerdown', (e) => {
     if (!ui.menuOpen) return;
     if (e.target.closest('#pop-menu')) return;
-    const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"], [data-action="open-live-sessions"]');
+    const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"]');
     if (pillTrigger) return;
     closePopMenu();
   }, { capture: true });
@@ -2917,7 +2906,6 @@ OTHER DEALINGS IN THE SOFTWARE.
         applyViewportTransform();
       }
     }
-    renderProjectSessions(page);
     await refreshInspectorChat(isSwitchingNode);
   }
 
@@ -3380,7 +3368,6 @@ OTHER DEALINGS IN THE SOFTWARE.
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
       if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
-      if (act === 'open-live-sessions') return browseProjectSessions();
       if (act === 'open-hub-modal') return void runUiTask(openHubModal);
       if (act === 'open-feishu-root') {
         const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';

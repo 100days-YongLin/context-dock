@@ -54,3 +54,28 @@ test('opening a new project can be superseded or rolled back on failure',async()
   assert.equal(elements.stage.inert,false)
   assert.equal(c.activePage().id,'c')
 })
+
+test('project list joins by session ID, retaining manual tasks, branches and same-title chats',()=>{
+  const page={workDir:'/repo',projectHost:'mac',nodes:[
+    {id:'manual',title:'same'},
+    {id:'child',parentId:'manual',orcaSessionId:'linked',title:'renamed'}
+  ]}
+  const session={host:'mac',workDir:'/repo',title:'same',orcaSessionId:'other'}
+  const ui={snap:{catalog:{projects:[]},orcaSessions:[
+    {...session,orcaSessionId:'linked'},session,session,
+    {...session,host:'mini',orcaSessionId:'foreign'}
+  ]}}
+  const c=vm.createContext({ui})
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/sessions.js',import.meta.url),'utf8'),c)
+  const rows=c.projectEntries(page)
+  assert.equal(rows.length,3)
+  assert.equal(rows[0].node.id,'manual')
+  assert.equal(rows[1].node.parentId,'manual')
+  assert.equal(rows[1].session.orcaSessionId,'linked')
+  assert.equal(rows[1].node.title,'renamed')
+  assert.equal(rows[2].unlinked,true)
+  assert.equal(page.nodes.length,2)
+  page.nodes.push({id:'imported',orcaSessionId:'other'})
+  assert.equal(c.projectEntries(page).length,3)
+  assert.ok(!c.projectEntries(page).some(r=>r.unlinked))
+})

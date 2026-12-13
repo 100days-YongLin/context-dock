@@ -22,15 +22,16 @@
   }
 
   function browseTasks() {
-    const tasks = ui.snap.pages.flatMap(page => page.nodes.map(node => ({page,node})));
+    const tasks = ui.snap.pages.flatMap(page => projectEntries(page).map(entry => ({page,...entry})));
     const filters = {
       '全部': () => true,
+      '本项目': (_,page) => page.id === activePage()?.id,
       '运行中': n => n.liveState === 'working' || ui.busyNodes.has(n.id),
       '待处理': n => ['waiting','blocked','offline'].includes(n.liveState) || !findHostMeta(n.host).online,
       '有产出': n => n.outputs?.length
     };
-    openModal(`<div class="picker-head"><strong>查找任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <input class="finder" id="task-query" placeholder="搜索工作区、任务、机器或模型" aria-label="查找任务">
+    openModal(`<div class="picker-head"><strong>查找任务和会话</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <input class="finder" id="task-query" placeholder="搜索工作区、任务、会话、机器或模型" aria-label="查找任务">
       <div class="filters"></div><div class="results"></div>`);
     const panel = byId('modal-panel');
     const input = byId('task-query');
@@ -40,16 +41,16 @@
       tabs.replaceChildren();
       for (const [label,test] of Object.entries(filters)) {
         const button = document.createElement('button');
-        button.textContent = label + ' ' + tasks.filter(t => test(t.node)).length;
+        button.textContent = label + ' ' + tasks.filter(t => test(t.node,t.page)).length;
         button.setAttribute('aria-pressed', label === filter);
         button.onclick = () => { filter = label; draw(); };
         tabs.append(button);
       }
       const results = panel.querySelector('.results');
       results.replaceChildren();
-      for (const {page,node} of tasks) {
+      for (const {page,node,session,unlinked} of tasks) {
         const host = stripLeadingEmoji(findHostMeta(node.host).label);
-        if (!filters[filter](node) || ![page.title,node.title,host,node.model].join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
+        if (!filters[filter](node,page) || ![page.title,node.title,host,node.model,node.agent,session?.workspace,session?.title].join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
         const row = document.createElement('button');
         row.className = 'result-row';
         row.innerHTML = `<span><b>${esc(node.title)}</b><small>${esc(page.title)} · ${esc(host)}</small></span><span>${activity(node)}</span>`;
@@ -57,6 +58,7 @@
           closeModal();
           closeInspector();
           if (pendingProject || activePage()?.id !== page.id) selectPage(page.id);
+          if (unlinked) return continueSession({page:page.id,session:session.orcaSessionId,host:session.host});
           locateTask(node.id);
         });
         results.append(row);

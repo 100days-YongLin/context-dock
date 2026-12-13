@@ -76,16 +76,10 @@
   .grip { flex:none; display:flex; align-items:center; }
   #task-details .out-rail { overflow:auto; max-height:12vh; }
   .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
-  #orca-sessions { display:none; }
-  .list-view #orca-sessions:not(:empty) { display:block; border-top:1px solid var(--border); margin-top:18px; padding:16px 0; }
-  #orca-sessions h3 { display:flex; align-items:center; gap:8px; margin:0 10px 10px; font-size:13px; }
-  #orca-sessions h3 span,.orca-row small,.orca-state { font-size:11px; color:var(--muted); font-weight:450; }
-  .orca-row { width:100%; display:flex; align-items:center; gap:10px; padding:10px 12px; text-align:left; background:transparent; border:none; border-radius:10px; }
-  .orca-row:hover { background:var(--pill-hover); }
-  .orca-row.current { background:var(--accent-soft); color:var(--accent-fg); }
-  .orca-name { display:grid; min-width:0; flex:1; gap:4px; }
-  .orca-name b,.orca-name small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .orca-name b { font-weight:550; font-size:13px; }
+  .session-entry { display:flex; align-items:center; gap:11px; width:100%; min-width:0; padding:11px 12px; background:none; border:1px solid transparent; border-radius:12px; text-align:left; }
+  .session-entry:hover { background:var(--pill-hover); }
+  .session-entry > .ico { color:var(--muted); }
+  .session-entry .row-summary { color:var(--muted); }
   .subprojects { display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px; background:var(--chrome); border-bottom:1px solid var(--border); }
   .nav-label { color:var(--muted); font-size:11px; flex:none; padding:0 4px; }
   #group-tabs .ws-tab { padding:0 8px; gap:5px; }

@@ -22,48 +22,41 @@
     });
   }
 
-  function sessionRows(page,sessions) {
-    return sessions.map(s => {
-      const linked = page.nodes.find(n => n.orcaSessionId === s.orcaSessionId);
-      const selected = linked && linked.id === ui.inspectorNodeId && ui.inspectorOpen;
-      const branch = s.workDir && directoryKey(s.workDir) !== directoryKey(page.workDir)
-        ? ' · ' + (s.workspace || s.workDir.split('/').pop()) : '';
-      const provider = s.agent === 'codex' ? 'Codex' : s.agent === 'antigravity' ? 'Antigravity' : s.agent;
-      return `<button class="orca-row ${selected ? 'current' : ''}" data-action="pick-orca-session"
-        data-page="${esc(page.id)}" data-session="${esc(s.orcaSessionId)}" data-host="${esc(s.host)}">
-        <span class="dot ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}"></span>
-        <span class="orca-name"><b>${esc(s.title)}</b><small>${esc(provider)} · ${esc(stripLeadingEmoji(findHostMeta(s.host).label))}${esc(branch)}${linked ? ' · 已关联' : ''}</small></span>
-        <span class="orca-state">${esc(stateLabels[s.state] || '打开')}</span>
-      </button>`;
-    }).join('');
-  }
-
-  function renderProjectSessions(page) {
-    const list = byId('orca-sessions');
-    const sessions = projectSessions(page);
-    const html = sessions.length ? `<h3>Orca 会话 <span>${sessions.length}</span></h3>${sessionRows(page,sessions)}` : '';
-    if (list.dataset.signature !== html) {
-      list.innerHTML = html;
-      list.dataset.signature = html;
+  // Session IDs are the same keys used by importSession. Never merge by title.
+  function projectEntries(page) {
+    const sessions = new Map(projectSessions(page).map(s=>[s.orcaSessionId,s]));
+    const entries = page.nodes.map(node=>{
+      const session = sessions.get(node.orcaSessionId);
+      sessions.delete(node.orcaSessionId);
+      return {node,session};
+    });
+    for (const session of sessions.values()) {
+      entries.push({session,unlinked:true,node:{...session,liveState:session.state || 'done'}});
     }
-    const button = byId('sessions-btn');
-    button.style.display = sessions.length ? 'inline-flex' : 'none';
-    button.innerHTML = `${ICONS.chat}<span class="hide-mobile-text">本项目会话</span><span>${sessions.length}</span>`;
+    return entries;
   }
 
-  function browseProjectSessions() {
-    const page = activePage();
-    const sessions = projectSessions(page);
-    openModal(`<div class="picker-head"><strong>${esc(page.title)} · Orca 会话</strong>
-      <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <input id="session-query" class="finder" placeholder="搜索本项目会话" />
-      <div class="results" id="session-results">${sessionRows(page,sessions)}</div>`);
-    const input = byId('session-query');
-    input.oninput = () => {
-      const matches = sessions.filter(s => [s.title,s.agent,s.workspace].join(' ').toLowerCase().includes(input.value.trim().toLowerCase()));
-      byId('session-results').innerHTML = sessionRows(page,matches) || '没有匹配的会话';
-    };
-    input.focus();
+  function agentLabel(agent) {
+    return agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
+  }
+
+  function sessionBranch(page,session) {
+    if (!session?.workDir || directoryKey(session.workDir) === directoryKey(page.workDir)) return '';
+    return session.workspace || session.workDir.split('/').pop();
+  }
+
+  function sessionEntryHtml(page,session) {
+    const host = stripLeadingEmoji(findHostMeta(session.host).label);
+    const state = session.state || 'done';
+    const meta = [agentLabel(session.agent),stateLabels[state] || '可继续',host,sessionBranch(page,session)].filter(Boolean);
+    return `<button class="session-entry" data-action="pick-orca-session"
+      data-page="${esc(page.id)}" data-session="${esc(session.orcaSessionId)}" data-host="${esc(session.host)}">
+      ${ICONS.chat}<span class="task-row">
+        <span class="row-head"><span class="dot ${state === 'working' ? 'working' : 'done'}"></span><b>${esc(session.title)}</b></span>
+        <span class="row-note">${esc(meta.join(' · '))}</span>
+        <span class="row-summary">继续 Orca 对话</span>
+      </span>
+    </button>`;
   }
 
   let sessionIntent = 0;

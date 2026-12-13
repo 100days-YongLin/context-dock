@@ -97,7 +97,6 @@
         applyViewportTransform();
       }
     }
-    renderProjectSessions(page);
     await refreshInspectorChat(isSwitchingNode);
   }
 

@@ -398,6 +398,11 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       }
     }
 
+    case 'mindflow.plan': {
+      const remote = await callRemoteHubIfEnabled(vaultDir,'mindflow.plan',payload || {})
+      if (!remote) throw Error('运行计划需要连接 Ubuntu Hub')
+      return remote
+    }
     case 'mindflow.mutate': {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.mutate', payload || {})
       if (remote) return remote

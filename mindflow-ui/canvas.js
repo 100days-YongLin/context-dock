@@ -335,6 +335,7 @@
   }, { capture: true });
 
   document.addEventListener('keydown', (e) => {
+    if (planDialog.open) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
       if (ui.menuOpen) closePopMenu();

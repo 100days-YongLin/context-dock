@@ -232,6 +232,7 @@
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
+      <button class="mini-tool" data-action="plan" data-node-id="${id}">制定计划</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${page.nodes.length > 1 ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
     </div>${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;

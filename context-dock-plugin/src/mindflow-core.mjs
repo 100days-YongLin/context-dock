@@ -183,7 +183,7 @@ export async function discoverOrcaCatalog(force = false) {
     ]
 
     const projects = (repoRes.repos || [])
-      .filter((p) => p && !p.isHidden && !p.hidden && p.path)
+      .filter((p) => p && !p.isHidden && !p.hidden && !p.hiddenAt && p.path)
       .map((p) => ({
         id: p.id,
         title: shortTitle(p.displayName || p.name || path.basename(p.path)),

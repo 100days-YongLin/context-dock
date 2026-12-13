@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { workflows } from './workflows.mjs'
 import { compactInputs } from './context.mjs'
 /**
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
@@ -339,6 +340,9 @@ export function createStandaloneHub({
     return {needsProject,modelMissing}
   }
 
+  const plans=workflows({dataDir,write:writeJsonAtomic,dispatch:dispatchJobToWorker,
+    worker:id=>isWorkerOnline(workers.get(id)) ? workers.get(id) : null,
+    pages:()=>readState().pages,changed:()=>queueMicrotask(broadcastChanged)})
   function buildSnapshot() {
     const raw = readState()
     const hosts = []
@@ -495,6 +499,7 @@ export function createStandaloneHub({
 
     return {
       hubMode: 'standalone',
+      plans:plans.list(),
       desk: raw.desk || {},
       tabLabels: raw.tabLabels || {},
       activePageId: raw.activePageId || pages[0]?.id || '',
@@ -1124,6 +1129,8 @@ export function createStandaloneHub({
 
         if (name === 'mindflow.getSnapshot') {
           output = buildSnapshot()
+        } else if (name === 'mindflow.plan') {
+          output = await plans.action(input)
         } else if (name === 'mindflow.mutate') {
           const payload = input.payload || input
           if (payload.syncOrca === true) {
@@ -1333,6 +1340,9 @@ export function createStandaloneHub({
     res.end('Not found')
   })
 
+  const planTimer=setInterval(plans.tick,2000)
+  planTimer.unref()
+  server.once('close',()=>clearInterval(planTimer))
   return { server, buildSnapshot }
 }
 

@@ -219,6 +219,7 @@
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (act === 'plan') return void openPlans(actionEl.dataset.nodeId);
       if (act === 'find-task' && ui.snap) return browseTasks();
       if (act === 'preview-inputs') {
         const node=activePage().nodes.find(n=>n.id===actionEl.dataset.nodeId);
@@ -396,6 +397,9 @@
     renderChrome();
     renderWorkflowTrees(forceTree);
     trackChanges();
+    const count=(ui.snap.plans || []).filter(p=>p.state==='running').reduce((sum,p)=>sum+p.attention,0);
+    byId('plan-count').hidden=!count;
+    byId('plan-count').textContent=count ? ' · '+count : '';
   }
 
   async function reloadSnapshot(forceTree = false) {

@@ -33,7 +33,7 @@
   }
 
   async function callHub(name, input = {}) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {

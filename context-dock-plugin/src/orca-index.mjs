@@ -69,7 +69,7 @@ export async function indexOrca(projects,agents,rows) {
     return {...project,groupId:group?.id || '',groupName:group?.name || '',groupOrder:group?.tabOrder ?? 999,
       projectOrder:repo?.projectGroupOrder ?? 999}
   })
-  const merged = agents.map(a=>{
+  const merged = agents.filter(a=>!repos.get(String(a.worktreeId || '').split('::')[0])?.hiddenAt).map(a=>{
     const tab = tabs.get(a.orcaSessionId)
     if (!tab) return a
     tabs.delete(a.orcaSessionId)

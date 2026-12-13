@@ -16,10 +16,10 @@ function fontFace(file,family,axes) {
 const styles = [
   fontFace('flex','Google Sans Flex','font-weight:400 700;font-stretch:92% 100%;'),
   fontFace('code','Google Sans Code','font-weight:300 800;'),
-  ...['theme','styles','workspace','chat'].map(name=>read(name+'.css'))
+  ...['theme','styles','workspace','chat','plan'].map(name=>read(name+'.css'))
 ].join('\n')
 const context = fs.readFileSync(new URL('../mindflow-hub/context.mjs',import.meta.url),'utf8').split('export function workerPrompt')[0].replaceAll('export function ','function ')
-const parts = ['runtime', 'desk', 'navigation', 'workspace', 'sessions', 'projects', 'canvas', 'messages', 'chat', 'actions']
+const parts = ['runtime', 'desk', 'navigation', 'workspace', 'sessions', 'projects', 'canvas', 'messages', 'chat', 'plan-map','plans','actions']
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => styles)

@@ -249,7 +249,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       repos: []
     }))
     const projects = (repoRes.repos || [])
-      .filter((p) => p && !p.isHidden && !p.hidden && p.path)
+      .filter((p) => p && !p.isHidden && !p.hidden && !p.hiddenAt && p.path)
       .map((p) => ({
         id: p.id,
         title: shortTitle(p.displayName || p.name || path.basename(p.path)),
@@ -379,7 +379,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     try {
       return await runOrcaJson(buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 })
     } catch (err) {
-      if (targetWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
+      if (!node.planExecution && targetWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
         await runOrcaJson(['repo', 'add', '--path', targetWorkDir, '--kind', 'folder'], {
           cwd: targetWorkDir,
           timeoutMs: 6000
@@ -402,6 +402,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         catalogCache.fetchedAt = 0
       } else if (type === 'runNode') {
         const { workDir, node, modelChanged, forceNewLaunch } = payload
+        if (payload.workflow && (!workDir || !fs.existsSync(workDir))) throw Error('计划项目目录不可用')
         const instruction = String(node?.prompt || '').trim()
         if (!instruction) throw new Error('Empty instruction')
 
@@ -410,6 +411,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         }
         const { workDir: execDir, remapped } = await resolveExecutableWorkDir(workDir)
 
+        if (payload.workflow && remapped) throw Error('计划目录发生变化，请核对设备与项目')
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
           syncInputsToVault(node.orcaSessionId, node, execDir)
           await runOrcaJson(
@@ -424,18 +426,20 @@ function createEmbeddedConnector(cfg, vaultDir) {
             remappedWorkDir: remapped
           }
         } else {
-          const fullPrompt = workerPrompt(node, modelChanged)
-          const launchRes = await launchAgentInWorkDir(node, fullPrompt, execDir)
+          const fullPrompt = payload.workflow ? instruction : workerPrompt(node, modelChanged)
+          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir)
           let sid =
             launchRes?.orcaSessionId ||
             launchRes?.sessionId ||
             launchRes?.agent?.orcaSessionId ||
+            launchRes?.outcome?.orcaSessionId ||
+            launchRes?.outcome?.sessionId ||
             launchRes?.receipt?.orcaSessionId ||
             ''
           if (typeof sid === 'string' && sid.startsWith('orca_session_id:')) {
             sid = sid.slice('orca_session_id:'.length)
           }
-          if (!sid) {
+          if (!sid && !payload.workflow) {
             const listRes = await runOrcaJson(['agent', 'list'], { timeoutMs: 6000 }).catch(() => ({
               agents: []
             }))

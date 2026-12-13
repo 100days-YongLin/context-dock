@@ -36,24 +36,45 @@
     const hosts=()=>ui.snap.catalog.hosts.map(h=>[h.id,h.label+(h.online?'':' · 离线')]);
     const dirs=h=>ui.snap.catalog.projects.filter(p=>p.hostId===h).map(p=>[p.workDir,p.title+' · '+p.workDir]);
     const models=h=>(findHostMeta(h).modelKeys||[]).map(k=>[k,planModel(k)]);
+    const assignees=['codex::','antigravity::gemini'].map(prefix=>models(host).find(([key])=>key.startsWith(prefix))).filter(Boolean);
     function fresh() {
       const a=planStep('plan',null,host,dir),b=planStep('work',a,host,dir),c=planStep('review',b,host,dir);
       a.title='制定计划';b.title='编码实现';c.title='独立验收';c.repair=b.id;
       return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新计划',
-        goal:source ? [source.prompt || source.title,source.lastAssistantMessage && '当前任务最近回复\n'+source.lastAssistantMessage].filter(Boolean).join('\n\n').slice(0,10000) : '',
+        goal:(source?.prompt || source?.title || '').slice(0,10000),
         steps:[a,b,c],mode:'semi',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
     }
-    function choose(p) {
+    let simple=true,history=false,quick=false,choice='team',attach=false;
+    const context=source?.lastAssistantMessage || '';
+    function prepare() {
+      if(!quick)return;
+      const goal=plan.goal.trim();
+      if(attach && goal) {
+        const joined=goal+'\n\n当前任务最近回复\n'+context;
+        if(joined.length>10000)throw Error('附上回复后超过 10000 字，请取消附加或精简内容');
+        plan.goal=joined;
+      }
+      if(goal&&!source)plan.title=goal.split('\n')[0].slice(0,60);
+      quick=false;
+    }
+    function spotlight(p) {
+      return p.steps.find(n=>['approval','failed','manual'].includes(n.state)) ||
+        p.steps.find(n=>['running','sending'].includes(n.state)) ||
+        p.steps.find(n=>n.state==='pending') || p.steps.filter(n=>n.state==='done').at(-1) || p.steps[0];
+    }
+    function choose(p,isNew=false) {
+      quick=isNew;
+      history=false;choice='team';attach=false;
       plan=p;
       if (plan.steps.some(n=>n.x==null || n.y==null)) planLayout(plan.steps);
-      current=(p.steps.find(n=>['approval','failed','manual','running'].includes(n.state)) || p.steps[0]).id;
+      current=spotlight(p).id;
       tab=editable()?'settings':'node';link='';dirty=false;note='';chatSid='';focusAfter=true;
     }
     function msg(text,error=false) {
       const foot=$('.plan-foot');
       if (foot) {foot.textContent=text;foot.classList.toggle('err',error);}
     }
-    function changed() { dirty=true;msg('有未保存的修改 · 保存草稿不会启动模型'); }
+    function changed() { quick=false;dirty=true;msg('有未保存的修改 · 保存草稿不会启动模型'); }
     function discard() { return !dirty || confirm('放弃尚未保存的修改？'); }
     const field=(key,label,v,options,type='text')=>{
       const attr='data-field="'+key+'"';
@@ -168,6 +189,14 @@
       }
     }
     function render() {
+      planDialog.classList.toggle('dispatch',simple);
+      if(simple) {
+        clearInterval(chatTimer);
+        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,choices:quick?assignees:[],
+          choice,context:quick?context:'',attach,note});
+        if(editable()&&!history)$('textarea')?.focus();
+        return;
+      }
       const old=$('.plan-scroll'),sx=old?.scrollLeft || 0,sy=old?.scrollTop || 0,centering=focusAfter;
       const drafts=data.plans.filter(x=>x.id!==plan.id);
       const editing=editable();
@@ -178,7 +207,7 @@
         ${planOptions(drafts.map(x=>[x.id,(x.attention?'● ':'')+(ui.snap.pages.find(q=>q.id===x.pageId)?.title || '')+' / '+x.title+' · '+planStates[x.state]]),'')}</select>
         ${button('new','＋ 新计划')}${editing?button('save','保存草稿')+button('start','▶ 执行计划','cta'):
           (run || plan.state==='paused'?button(run?'pause':'resume',run?'暂停':'继续','cta')+button('cancel','取消计划','danger'):'')+button('copy','复制为草稿')}
-        ${button('close','关闭')}</div>
+        ${button('simple','简洁视图')}${button('close','关闭')}</div>
         <div class="plan-sub">${editing?button('quick-generate','✦ AI 规划','current')+'<select id="add-kind" aria-label="新增节点类型">'+planOptions(Object.entries(planKinds),'work')+'</select>'+button('add','＋ 添加节点')+button('layout','自动排列'):
            '<strong>'+planStates[plan.state]+'</strong> · 完成 '+plan.steps.filter(n=>n.state==='done').length+'/'+plan.steps.length+' · 调用 '+plan.used+'/'+plan.budget}
         ${button('minus','−')}${button('fit',Math.round(scale*100)+'%')}${button('plus','＋')}
@@ -194,6 +223,22 @@
     }
     function edit(ev) {
       const el=ev.target, key=el.dataset.field,n=step();
+      if(simple) {
+        if(key==='note')note=el.value;
+        else if(editable() && key) {
+          dirty=true;msg('');
+          if(key==='p.goal')plan.goal=el.value;
+          if(key==='attach')attach=el.checked;
+          if(key==='assignee') {
+            choice=el.value;
+            const preset=fresh();
+            plan.steps=choice==='team'?preset.steps:[{...preset.steps[1],model:choice,deps:[],prompt:'直接按用户要求完成任务，并说明结果。',title:'处理任务'}];
+            plan.mode=choice==='team'?'semi':'auto';
+            current=plan.steps[0].id;planLayout(plan.steps);render();
+          }
+        }
+        return;
+      }
       if(el.id==='plan-material' && el.value!=='' && editable()) {
         const item=[...(source?.inputs||[]),...(ui.snap.shelf||[])][Number(el.value)];
         if(!item) return;
@@ -227,6 +272,7 @@
     }
     async function fetchList() { data=await planRequest({op:'list'}); }
     async function save() {
+      quick=false;
       const p=await planRequest({op:'save',plan,id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source});
       plan=p;dirty=false;
       await fetchList();
@@ -241,8 +287,20 @@
       dirty=true;
     }
     async function action(key) {
+      if(key==='history'||key==='back') {history=key==='history';render();return;}
+      if(key==='graph'||key==='simple') {
+        if(key==='graph' && attach)prepare();
+        simple=key==='simple';focusAfter=true;render();return;
+      }
+      if(key==='dispatch') {
+        if(!plan.goal.trim())throw Error('请先写下任务要求');
+        if(plan.steps.some(s=>s.kind!=='human'&&(!s.dir||!s.model)))throw Error('缺少项目目录或模型，请在导图里选择');
+        prepare();
+        key='start';
+      }
       const [op,arg]=key.split(':');
       const n=step();
+      if(['add','child','delete'].includes(op))quick=false;
       if(op==='continue') {
         const row=deskEntries().find(r=>r.session?.orcaSessionId===chatSid);
         if(!row) throw Error('会话还未出现在 Orca 列表，请稍后重试');
@@ -254,13 +312,13 @@
       if(op==='close') { if(discard()) planDialog.close();return; }
       if(op==='quick-generate') {tab='settings';side();$('aside').scrollTop=$('aside').scrollHeight;return;}
       if(op==='tab') {tab=arg;side();return;}
-      if(op==='chat') {tab='chat';chatSid=arg||n.sid;side();return;}
+      if(op==='chat') {tab='chat';chatSid=arg||n.sid;if(simple)return action('continue');side();return;}
       if(op==='switch') {
-        if(!discard()) {$('#plan-switch').value='';return;}
+        if(!discard()) {if(!simple)$('#plan-switch').value='';return;}
         choose(await planRequest({op:'get',id:arg}));
       } else if(op==='new'||op==='preset') {
         if(!discard()) return;
-        choose(fresh());
+        choose(fresh(),true);
       } else if(op==='copy'||op==='use'||op==='version') {
         if(!discard()) return;
         makeCopy(op==='use'?data.templates[arg].plan:op==='version'?plan.versions[arg].plan:plan);
@@ -292,7 +350,7 @@
         if(op==='start'||op==='template') {
           if(editable() && (dirty || !plan.id)) await save();
           const destinations=[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>findHostMeta(s.host).label+' · '+s.dir))];
-          if(op==='start' && !confirm('启动 '+plan.steps.length+' 个步骤？本次最多派发 '+plan.budget+' 次模型调用，允许修改指定项目。跨设备只传文本，不自动同步文件。\n'+destinations.join('\n'))) {render();return;}
+          if(op==='start' && !simple && !confirm('启动 '+plan.steps.length+' 个步骤？本次最多派发 '+plan.budget+' 次模型调用，允许修改指定项目。跨设备只传文本，不自动同步文件。\n'+destinations.join('\n'))) {render();return;}
         }
         if(['cancel','pause'].includes(op)&&!confirm('停止后续派发？已启动的 Orca 会话不会被中断。'))return;
         if(['retry','override'].includes(op)&&!confirm('请先核实原会话状态，避免重复执行或误放行。继续？'))return;
@@ -306,17 +364,20 @@
     async function operate(key) {
       if(busy) return;
       busy=true;
-      try {await action(key);} catch(e) {msg(e.message,true);}
-      finally {busy=false;}
+      if(simple) $('section')?.setAttribute('inert','');
+      if(key==='dispatch')msg('正在派发…');
+      try {await action(key);} catch(e) {if(key==='dispatch')render();msg(e.message,true);}
+      finally {busy=false;$('section')?.removeAttribute('inert');}
     }
     async function poll() {
-      if(!planDialog.open||busy||dirty||!plan?.id||document.hidden||!['paused','running'].includes(plan.state))return;
+      if(!planDialog.open||busy||dirty||!plan?.id||history||document.hidden||!['paused','running'].includes(plan.state))return;
       const id=plan.id;
       try {
         const next=await planRequest({op:'get',id});
-        if(!planDialog.open||busy||plan.id!==id||next.rev===plan.rev||dirty)return;
+        if(!planDialog.open||busy||plan.id!==id||history||next.rev===plan.rev||dirty)return;
         if(next.state==='draft'){choose(next);render();return;}
         plan=next;
+        if(simple)current=spotlight(plan).id;
         const attention=plan.steps.find(x=>['approval','manual','failed'].includes(x.state));
         if(attention && !note && tab!=='chat') {current=attention.id;tab='node';focusAfter=true;}
         render();
@@ -327,14 +388,13 @@
     planDialog.onclick=e=>{const b=e.target.closest('[data-p]');if(b)void operate(b.dataset.p);};
     planDialog.oncancel=e=>{if(busy||!discard())e.preventDefault();};
     planDialog.onclose=()=>{clearInterval(runTimer);clearInterval(chatTimer);planDialog.replaceChildren();};
+    planDialog.classList.add('dispatch');
     planDialog.innerHTML='<div class="plan-foot">正在读取计划…</div>';planDialog.showModal();
     try{
       await fetchList();
       if(!planDialog.open)return;
-      const match=data.plans.find(x=>x.pageId===page.id&&(!source||x.source===source.id));
-      const urgent=!source && data.plans.find(x=>x.attention && x.state==='running');
-      const pick=urgent || match;
-      choose(pick?await planRequest({op:'get',id:pick.id}):fresh());
+      const pick=data.plans.find(x=>['running','paused'].includes(x.state)&&x.pageId===page.id&&(!source||x.source===source.id));
+      choose(pick?await planRequest({op:'get',id:pick.id}):fresh(),!pick);
       if(!planDialog.open)return;
       render();runTimer=setInterval(poll,3500);
     } catch(e){planDialog.close();showToast(e.message);}

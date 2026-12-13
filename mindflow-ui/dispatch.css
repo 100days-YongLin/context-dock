@@ -1,0 +1,17 @@
+  #plan-dialog.dispatch { width:min(580px,calc(100vw - 24px)); margin:auto; height:fit-content; border-radius:18px; max-height:90dvh; padding:18px; gap:16px; font-size:14px; }
+  .dispatch header,.dispatch footer { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .dispatch header strong { flex:1; min-width:0; font-size:17px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dispatch section { display:flex; flex-direction:column; overflow:auto; gap:12px; overflow-wrap:anywhere; }
+  .dispatch section>* { flex:none; min-width:0; }
+  .dispatch small,.dispatch details { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+  .dispatch summary { cursor:pointer; }
+  .dispatch details p { white-space:pre-wrap; max-height:120px; overflow:auto; }
+  #plan-dialog.dispatch textarea,.dispatch select { width:100%; background:var(--recessed); color:var(--fg); font:inherit; border-radius:12px; border:1px solid var(--border); padding:12px; line-height:1.6; resize:vertical; }
+  .dispatch select { font-size:13px; padding:8px; cursor:pointer; }
+  #plan-dialog.dispatch .plan-btn:not(.cta) { background:transparent; border-color:transparent; padding:6px; }
+  #plan-dialog.dispatch .plan-btn:hover:not(.cta) { background:var(--accent-soft); }
+  #plan-dialog.dispatch .dispatch-record { white-space:normal; text-align:left; font-size:14px; }
+  #plan-dialog.dispatch .cta { margin-left:auto; padding:9px 20px; font-size:14px; }
+  #plan-dialog.dispatch .cta:hover { background:var(--accent); color:white; filter:brightness(1.08); }
+  .dispatch .plan-foot:empty { display:none; }
+  .dispatch .msg-body { line-height:1.65; overflow-x:auto; }

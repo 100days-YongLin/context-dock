@@ -8,8 +8,8 @@
   function locateTask(id, edit = false) {
     const card = byId('wf-node-' + id);
     if (!card) return;
-    highlightSelectedNodeDomOnly(id);
-    if (ui.mobileStack && mobileMedia.matches) {
+    void openNodeChat(id);
+    if (ui.listView) {
       card.scrollIntoView({block:'center'});
     } else {
       const stage = byId('stage').getBoundingClientRect();
@@ -18,11 +18,7 @@
       ui.panY += stage.top + Math.max(75, (stage.height - box.height) / 2) - box.top;
       applyViewportTransform();
     }
-    if (edit) {
-      const title = card.querySelector('.node-title-input');
-      title.focus({preventScroll:true});
-      title.select();
-    }
+    if (edit) editTask(id);
   }
 
   function browseTasks() {
@@ -81,6 +77,8 @@
     if (!target) return;
     const shelf = ui.snap.shelf || [];
     openModal(`<div class="picker-head"><strong>添加到「${esc(target.title)}」</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <div class="source-actions"><button class="icon-pill-btn" data-action="open-feishu-root">飞书知识库</button><button class="icon-pill-btn" data-action="add-link">＋ 飞书链接</button></div>
+      <small>全局规则由执行机器的 MCP 提供。这里选择的资料只挂载到当前任务。</small>
       <input class="finder" id="source-query" placeholder="搜索上下文或工作区" aria-label="搜索上下文">
       <div class="results"></div>`);
     const input = byId('source-query');
@@ -96,11 +94,11 @@
         row.onclick = () => runUiTask(async () => {
           closeModal();
           if (page.id !== activePage()?.id) return showToast('工作区已变化，请重新选择');
-          await quickMountShelfItem(-1, item, target);
+          await quickMountShelfItem(item, target);
         });
         results.append(row);
       }
-      if (!results.children.length) results.textContent = shelf.length ? '没有匹配的上下文' : '素材架为空，请先从顶部添加飞书文档';
+      if (!results.children.length) results.textContent = shelf.length ? '没有匹配的上下文' : '暂无资料，可添加飞书链接';
     }
     input.oninput = draw;
     draw();
@@ -138,7 +136,10 @@
     if (composer.dataset.key === key) return;
     ui.chatReqSeq++;
     composer.dataset.key = key;
-    composer.value = readDraft(key) || '';
+    const node = activePage().nodes.find(n => n.id === nodeId);
+    composer.value = readDraft(key) ?? readDraft(draftKey(nodeId,'card')) ?? (node.orcaSessionId ? '' : node.prompt || '');
+    storeDraft(key,composer.value);
+    storeDraft(draftKey(nodeId,'card'),null);
     resizeComposer(composer);
   }
   function checkTarget(node) {

@@ -28,7 +28,7 @@
       } else {
         await reloadSnapshot(true);
       }
-      showToast('已加入顶部上下文胶囊架');
+      showToast('已加入素材库，请从「添加资料」选择挂载');
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -225,7 +225,10 @@
       if (act === 'find-task' && ui.snap) return browseTasks();
       if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
       if (act === 'toggle-theme') return toggleTheme();
-      if (act === 'toggle-mobile-stack') return toggleMobileStack();
+      if (act === 'list-view' || act === 'map-view') return switchView(act === 'list-view');
+      if (act === 'edit-task') return editTask(ui.inspectorNodeId);
+      if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
+      if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
       if (act === 'open-live-sessions') return openLiveSessionsMenu(actionEl);
       if (act === 'open-hub-modal') return void runUiTask(openHubModal);
@@ -253,9 +256,6 @@
       if (act === 'remove-page') {
         ev.stopPropagation();
         return void runUiTask(() => removePage(actionEl.dataset.pageId));
-      }
-      if (act === 'quick-mount-shelf') {
-        return void runUiTask(() => quickMountShelfItem(Number(actionEl.dataset.shelfIdx)));
       }
       if (act === 'open-input-target') {
         ev.stopPropagation();
@@ -349,10 +349,6 @@
           renderAll(true);
         });
       }
-      if (act === 'trigger-run-node') {
-        ev.stopPropagation();
-        return void triggerRunNode(actionEl.dataset.nodeId);
-      }
       if (act === 'create-page-from-project') {
         const p = window._sortedModalProjects?.[Number(actionEl.dataset.projIdx)];
         if (!p) return;
@@ -417,9 +413,10 @@
     if (ui.reloadInFlight) return;
     ui.reloadInFlight = true;
     try {
+      const previous = ui.inspectorNodeId;
       ui.snap = await callHub('mindflow.getSnapshot', {});
       renderAll(forceTree);
-      if (ui.inspectorOpen) await refreshInspectorChat(false);
+      if (ui.inspectorOpen && previous === ui.inspectorNodeId) await refreshInspectorChat(false);
     } catch (err) {
       byId('sync-note').hidden = false;
       byId('sync-note').textContent = '连接中断 · 草稿已保留，正在重连';

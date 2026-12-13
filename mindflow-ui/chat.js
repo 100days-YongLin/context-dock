@@ -73,7 +73,8 @@
   async function openNodeChat(nodeId) {
     const page = activePage();
     if (!page) return;
-    const isSwitchingNode = ui.inspectorNodeId !== nodeId;
+    if (!page.nodes.some(n => n.id === nodeId)) return;
+    const isSwitchingNode = ui.inspectorNodeId !== nodeId || !ui.inspectorOpen;
     ui.inspectorNodeId = nodeId;
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
@@ -83,6 +84,7 @@
 
   function closeInspector() {
     ui.inspectorOpen = false;
+    ui.inspectorNodeId = '';
     ui.chatReqSeq++;
     document.getElementById('inspector').classList.add('closed');
   }
@@ -97,32 +99,13 @@
     }
 
     restoreComposer(node.id);
-    document.getElementById('ins-title').textContent = node.title;
-    const modelMeta = findModelMeta(node.agent, node.model);
-    const sessionHostId = node.host;
-    const hostMeta = findHostMeta(sessionHostId);
-    const isWorking = ui.busyNodes.has(node.id) || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
-
-    document.getElementById('ins-meta').innerHTML = `
-      <span class="dot ${isWorking ? 'working' : (node.liveState === 'offline' ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'))}"></span>
-      <span>${esc(modelMeta.cleanLabel)}</span>
-      <span>·</span>
-      <span>${esc(stripLeadingEmoji(hostMeta.label))}</span>
-      ${node.orcaSessionId ? `<span>· #${esc(node.orcaSessionId.slice(0, 8))}</span>` : ''}
-    `;
-
-    if (hostMeta.online === false || (node.sessionHost && node.sessionHost !== node.host)) {
-      byId('ins-meta').insertAdjacentHTML('beforeend', `<button class="mini-tool" data-action="open-host-popover" data-node-id="${esc(node.id)}">${hostMeta.online === false ? '离线 · 换机器' : '新会话接力'}</button>`);
-    }
-    const sendBtn = document.getElementById('ins-send-btn');
-    sendBtn.disabled = ui.busyNodes.has(node.id) || findHostMeta(node.host).online === false;
-    sendBtn.innerHTML = ui.busyNodes.has(node.id) ? `${ICONS.spinner}<span>发送中</span>` : '发送';
-
+    const modelMeta = findModelMeta(node.agent,node.model);
+    showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
     if (!node.orcaSessionId) {
       box.innerHTML = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
-          此节点尚未启动对话。<br/>在卡片内或下方输入框填写需求并发送，即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上启动。
+          <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
         </div>`;
       return;
     }

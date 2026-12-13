@@ -54,8 +54,7 @@
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    mobileStack: mobileMedia.matches,
-    userToggledMobileStack: false,
+    listView: true,
     panX: 0,
     panY: 0,
     zoom: 1,
@@ -70,14 +69,11 @@
     expandedInputs: new Set(),
     expandedOutputs: new Set(),
 
-    draftTitles: new Map(),
+
     lastTreeSig: ''
   };
 
-  if (ui.mobileStack) {
-    document.body.classList.add('mobile-stack');
-  }
-
+  document.body.classList.add("list-view");
   // 完整 HTML 属性安全转义（含单引号 &#39;，彻底杜绝单引号路径截断或 XSS）
   function esc(str) {
     return String(str ?? '')
@@ -147,49 +143,23 @@
     }
   }
 
-  function toggleMobileStack() {
-    ui.userToggledMobileStack = true;
-    ui.mobileStack = !ui.mobileStack;
-    document.body.classList.toggle('mobile-stack', ui.mobileStack);
-    syncMobileLayoutButton();
-    applyViewportTransform();
-    requestAnimationFrame(drawEdges);
-  }
-
-  function syncMobileLayoutButton() {
-    const btn = document.getElementById('mobile-layout-btn');
-    btn.innerHTML = ui.mobileStack ? `${ICONS.flow}<span>导图</span>` : `${ICONS.stack}<span>单列</span>`;
-  }
-
-  mobileMedia.addEventListener('change', (ev) => {
-    if (!ui.userToggledMobileStack) {
-      ui.mobileStack = ev.matches;
-    } else if (!ev.matches) {
-      ui.mobileStack = false;
-    }
-    document.body.classList.toggle('mobile-stack', ui.mobileStack);
-    syncMobileLayoutButton();
-    applyViewportTransform();
-    requestAnimationFrame(drawEdges);
+  mobileMedia.addEventListener('change', () => {
+    if (ui.snap) renderAll(true);
   });
 
   function initStaticIcons() {
     document.getElementById('brand-icon').innerHTML = ICONS.flow;
     document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
-    document.getElementById('dock-wiki-ico').innerHTML = ICONS.wiki;
-    document.getElementById('add-feishu-btn').innerHTML = `${ICONS.plus}<span class="hide-mobile-text">飞书链接</span>`;
-    document.getElementById('mobile-add-root-btn').innerHTML = `${ICONS.plus}<span>主事项</span>`;
-    document.getElementById('add-root-btn').innerHTML = `${ICONS.plus}<span>主事项</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
     document.getElementById('ins-close-btn').innerHTML = ICONS.close;
     syncThemeButton();
-    syncMobileLayoutButton();
+
   }
 
   /* ================= 画布平移与以鼠标为中心的滚轮缩放 ================= */
   function applyViewportTransform() {
     const plane = document.getElementById('canvas-plane');
-    if (ui.mobileStack && mobileMedia.matches) {
+    if (ui.listView) {
       plane.style.transform = '';
       return;
     }
@@ -234,7 +204,7 @@
     let originPanY = 0;
 
     stage.addEventListener('wheel', (e) => {
-      if (ui.mobileStack && mobileMedia.matches) return;
+      if (ui.listView || draggingTask) return;
       if (e.target.closest('.inspector-drawer, .out-rail, textarea')) return;
       e.preventDefault();
       closePopMenu();
@@ -249,9 +219,9 @@
     }, { passive: false });
 
     stage.addEventListener('pointerdown', (e) => {
-      if (ui.mobileStack && mobileMedia.matches) return;
+      if (ui.listView || draggingTask) return;
       if (e.button !== 0 && e.button !== 1) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;

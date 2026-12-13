@@ -100,3 +100,32 @@ test('explicit unavailable machine remains selected and cannot silently fall bac
   assert.match(res.error,/离线/)
   assert.deepEqual((await api('worker/heartbeat',{workerId:'online'})).jobs,[])
 })
+
+for (const mode of ['local','hub']) {
+  test(mode+': drag, reorder and reset preserve hierarchy and session',async t => {
+    const data = {pages:[{id:'p',nodes:[
+      {id:'root',parentId:null,outputs:[]},
+      {id:'a',parentId:'root',orcaSessionId:'s',inputs:[{id:'keep'}]},
+      {id:'b',parentId:'root'}
+    ]}],activePageId:'p'}
+    const remote = mode === 'hub' ? await hub(t) : null
+    const dir = remote?.dir || fixture(t)
+    const file = path.join(dir,remote?'hub-state.json':'mindflow.json')
+    fs.writeFileSync(file,JSON.stringify(data))
+    async function move(change) {
+      const payload = {pageId:'p',nodeId:'a',...change}
+      if (remote) {
+        const res = await remote.api('request',{name:'mindflow.mutate',input:{op:'layout',...payload}})
+        if (!res.ok) throw Error(res.error)
+      } else await mutateMindflowGraph(dir,{op:'layout',payload})
+      return JSON.parse(fs.readFileSync(file)).pages[0].nodes
+    }
+    await move({x:90,y:-51})
+    const sorted = await move({siblingId:'b',after:true})
+    assert.deepEqual(sorted.map(n=>n.id),['root','b','a'])
+    assert.deepEqual(sorted[2],{...data.pages[0].nodes[1],offset:{x:90,y:-51}})
+    await assert.rejects(move({siblingId:'root'}),/同一父任务/)
+    await assert.rejects(move({x:'bad',y:1}),/无效/)
+    assert.deepEqual((await move({reset:true}))[2],data.pages[0].nodes[1])
+  })
+}

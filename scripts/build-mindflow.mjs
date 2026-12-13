@@ -3,10 +3,10 @@ import { fileURLToPath } from 'node:url'
 
 const root = new URL('../', import.meta.url)
 const read = name => fs.readFileSync(new URL('mindflow-ui/' + name, root), 'utf8').trimEnd()
-const parts = ['runtime', 'navigation', 'canvas', 'chat', 'actions']
+const parts = ['runtime', 'navigation', 'workspace', 'canvas', 'chat', 'actions']
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
-  .replace('/* styles */', () => read('styles.css'))
+  .replace('/* styles */', () => read('styles.css') + '\n' + read('workspace.css'))
   .replace('/* modules */', () => parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
 for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/index.html']) {
   const file = fileURLToPath(new URL(name, root))
@@ -14,3 +14,9 @@ for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/
     if (fs.readFileSync(file, 'utf8') !== html) throw Error('Rebuild ' + name)
   } else fs.writeFileSync(file, html)
 }
+
+const layout = fs.readFileSync(new URL('mindflow-hub/layout.mjs', root), 'utf8')
+const dest = new URL('context-dock-plugin/src/layout.mjs', root)
+if (process.argv.includes('--check')) {
+  if (fs.readFileSync(dest,'utf8') !== layout) throw Error('Rebuild layout module')
+} else fs.writeFileSync(dest, layout)

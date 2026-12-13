@@ -1,3 +1,4 @@
+import { applyLayout } from './layout.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -889,6 +890,11 @@ export async function mutateMindflowGraph(
 
     const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
     if (!page) throw new Error('未找到目标工作区页面')
+
+    if (op === 'layout') {
+      applyLayout(page, payload)
+      return st
+    }
 
     if (op === 'selectNode') {
       const hit = page.nodes.find((n) => n.id === payload.nodeId)

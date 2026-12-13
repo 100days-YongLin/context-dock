@@ -1,0 +1,226 @@
+  let draggingTask = false;
+  const fixedDetails = () => ui.listView && !mobileMedia.matches;
+
+  function switchView(list) {
+    if (draggingTask || ui.listView === list) return;
+    ui.listView = list;
+    document.body.classList.toggle('list-view',list);
+    if (!fixedDetails()) closeInspector();
+    applyViewportTransform();
+    renderAll(true);
+  }
+
+  function syncWorkspace(page) {
+    if (!page) return;
+    const selected = resolveSelectedNodeInPage(page);
+    byId('ins-close-btn').setAttribute('aria-label','返回任务');
+    byId('stage').querySelector('.work-hint').textContent = ui.listView
+      ? '拖动左侧手柄排序，点 ＋ 新建子任务'
+      : '拖动任务调整位置，连线表示父子关系';
+    for (const btn of document.querySelectorAll('.mode-tabs button')) {
+      btn.setAttribute('aria-pressed',btn.dataset.action === (ui.listView ? 'list-view':'map-view'));
+    }
+    if (ui.inspectorOpen && !page.nodes.some(n => n.id === ui.inspectorNodeId)) closeInspector();
+    if (selected && fixedDetails() && !ui.inspectorOpen) {
+      ui.inspectorOpen = true;
+      ui.inspectorNodeId = selected.id;
+      byId('inspector').classList.remove('closed');
+      void refreshInspectorChat(true);
+    }
+    const current = page.nodes.find(n => n.id === ui.inspectorNodeId);
+    if (ui.inspectorOpen && current) showTaskDetails(page,current);
+  }
+
+  function editTask(id) {
+    const page = activePage();
+    const node = page?.nodes.find(n => n.id === id);
+    if (!node) return;
+    const key = draftKey(id,'chat');
+    const original = readDraft(key) ?? '';
+    openModal(`<div class="picker-head"><strong>编辑任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <label for="task-name">任务名称</label><input class="finder" id="task-name" value="${esc(node.title)}">
+      <label for="task-text">${node.orcaSessionId ? '下一条指令草稿' : '启动指令'}</label>
+      <textarea class="finder" rows="6" id="task-text">${esc(original || (!node.orcaSessionId ? node.prompt : '') || '')}</textarea>
+      ${node.orcaSessionId && node.prompt ? '<button id="reuse-prompt" class="mini-tool">填入上次指令</button>' : ''}
+      <small>${node.orcaSessionId ? '草稿只保存在本标签页。' : '启动指令随任务保存。'}保存后不会自动发送。</small>
+      <div class="picker-head"><button class="icon-pill-btn" data-action="close-modal">取消</button>
+      <button class="icon-pill-btn primary" id="save-task">保存</button></div>`);
+    const name = byId('task-name');
+    const text = byId('task-text');
+    const save = byId('save-task');
+    if (byId('reuse-prompt')) byId('reuse-prompt').onclick = () => {
+      text.value = node.prompt;
+      text.focus();
+    };
+    name.select();
+    name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
+    save.onclick = () => runUiTask(async () => {
+      if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
+      const prompt = text.value;
+      save.disabled = true;
+      try {
+        const result = await callHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,
+          title:name.value.trim(),...(!node.orcaSessionId ? {prompt} : {})});
+        if (activePage()?.id === page.id) ui.snap = result;
+        storeDraft(key,prompt);
+        if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer); }
+        if (save.isConnected) closeModal();
+        renderAll(true);
+      } finally { save.disabled = false; }
+    });
+  }
+
+  async function moveTask(pageId,change) {
+    try {
+      const result = await callHub('mindflow.mutate',{op:'layout',pageId,...change});
+      if (activePage()?.id === pageId) {
+        ui.snap = result;
+        if (change.reset) resetViewport();
+      }
+    } finally { renderAll(true); }
+  }
+
+  function bindMove(card,page) {
+    const node = page.nodes.find(n => n.id === card.dataset.nodeId);
+    const grip = card.querySelector('.grip');
+    card.addEventListener('pointerdown',e => {
+      if (e.button !== 0 || !e.isPrimary || draggingTask) return;
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child')) return;
+      const start = node.offset || {x:0,y:0};
+      let target, after, position, moved = false;
+      const oldTransform = card.style.transform;
+      const clear = () => target?.classList.remove('insert-above','insert-below');
+      const move = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
+        if (!moved && Math.hypot(dx,dy) < 5) return;
+        if (!moved) {
+          moved = draggingTask = true;
+          card.setPointerCapture(e.pointerId);
+          card.classList.add('moving');
+        }
+        if (ui.listView) {
+          clear();
+          const plane = byId('canvas-plane');
+          const rect = plane.getBoundingClientRect();
+          if (ev.clientY > rect.bottom - 32) plane.scrollTop += 12;
+          if (ev.clientY < rect.top + 32) plane.scrollTop -= 12;
+          target = document.elementFromPoint(ev.clientX,ev.clientY)?.closest('.wf-node');
+          if (!target || target === card || target.dataset.parentId !== card.dataset.parentId) { target = null; return; }
+          const b = target.getBoundingClientRect();
+          after = ev.clientY > b.top + b.height/2;
+          target.classList.add(after ? 'insert-below':'insert-above');
+        } else {
+          position = {x:Math.round(start.x+dx/ui.zoom),y:Math.round(start.y+dy/ui.zoom)};
+          card.style.transform = `translate(${position.x}px,${position.y}px)`;
+          drawEdges();
+        }
+      };
+      const finish = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        window.removeEventListener('pointermove',move);
+        window.removeEventListener('pointerup',finish);
+        window.removeEventListener('pointercancel',finish);
+        if (!moved) return;
+        clear();
+        draggingTask = false;
+        card.classList.remove('moving');
+        card.addEventListener('click',stopClick,true);
+        function stopClick(event) { event.preventDefault(); event.stopImmediatePropagation(); }
+        setTimeout(() => card.removeEventListener('click',stopClick,true),0);
+        if (ev.type === 'pointercancel' || (ui.listView && !target)) {
+          card.style.transform = oldTransform;
+          if (ui.listView) showToast('请拖到同一层级的任务上');
+          drawEdges();
+          return;
+        }
+        const change = target ? {siblingId:target.dataset.nodeId,after} : position;
+        void runUiTask(() => moveTask(page.id,{nodeId:node.id,...change}));
+      };
+      window.addEventListener('pointermove',move);
+      window.addEventListener('pointerup',finish);
+      window.addEventListener('pointercancel',finish);
+    });
+  }
+
+  function showTaskDetails(page,node) {
+    const id = esc(node.id);
+    const host = findHostMeta(node.host);
+    const model = findModelMeta(node.agent,node.model);
+    const parent = page.nodes.find(n => n.id === node.parentId);
+    const relay = node.orcaSessionId && ((node.launchedModel && node.launchedModel !== node.model)
+      || (node.launchedAgent && node.launchedAgent !== node.agent)
+      || (node.sessionHost && node.sessionHost !== node.host)
+      || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
+    const inputs = node.inputs || [];
+    const inExpanded = ui.expandedInputs.has(node.id);
+    const shownInputs = inExpanded ? inputs : inputs.slice(0, 4);
+    const hiddenInCount = inputs.length - shownInputs.length;
+
+    const inputsHtml = inputs.length > 0
+      ? `<div class="mount-rail">
+          ${shownInputs.map((inp) => `
+            <span class="in-pill ${inp.kind === 'output' ? 'output-ref' : ''}">
+              ${inp.kind === 'output' ? ICONS.file : (inp.url ? ICONS.wiki : ICONS.file)}
+              <span class="pill-txt" data-action="open-input-target" data-url="${esc(inp.url || '')}" data-file-path="${esc(inp.filePath || '')}" title="${esc(inp.title)}">${esc(inp.title)}</span>
+              <span class="pill-rm" data-action="detach-node-input" data-node-id="${esc(node.id)}" data-input-id="${esc(inp.id)}" title="移除">×</span>
+            </span>
+          `).join('')}
+          ${hiddenInCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">+${hiddenInCount} 展开</button>` : ''}
+          ${inExpanded && inputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">收起</button>` : ''}
+        </div>`
+      : `<div class="mount-rail empty-hint">
+          <span class="rail-placeholder">${ICONS.plus} 拖入或单击顶部规则挂载</span>
+        </div>`;
+
+    const outputs = node.outputs || [];
+    const outExpanded = ui.expandedOutputs.has(node.id);
+    const shownOutputs = outExpanded ? outputs : outputs.slice(0, 4);
+    const hiddenOutCount = outputs.length - shownOutputs.length;
+
+    const outputsHtml = outputs.length > 0
+      ? `<div class="out-rail">
+          ${shownOutputs.map((out, oIdx) => `
+            <span class="out-pill"
+                  draggable="true"
+                  data-action="open-input-target"
+                  data-url=""
+                  data-file-path="${esc(out.filePath || '')}"
+                  data-node-id="${esc(node.id)}"
+                  data-out-idx="${oIdx}"
+                  title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
+              ${ICONS.file}
+              <span>${esc(out.title)}</span>
+            </span>
+          `).join('')}
+          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项产出</button>` : ''}
+          ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
+        </div>`
+      : '';
+
+    byId('ins-title').textContent = node.title;
+    const detail = `<div class="detail-actions">
+      <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
+      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
+      <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
+      ${page.nodes.length > 1 ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
+    </div>${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
+    if (byId('task-details').dataset.sig !== detail) {
+      byId('task-details').innerHTML = detail;
+      byId('task-details').dataset.sig = detail;
+      bindOutputs(page);
+    }
+    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}">${ICONS.spark} ${esc(model.cleanLabel)} ${ICONS.chevDown}</button>
+      <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><span class="dot ${host.online ? 'online':'offline'}"></span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线，切换机器'} ${ICONS.chevDown}</button>
+      ${relay ? '<span class="relay-hint-tag">下次发送将新建会话接力</span>':''}`;
+    const previousPrompt = node.orcaSessionId && node.prompt
+      ? `<details class="previous-prompt"><summary>上次指令</summary><p>${esc(node.prompt)}</p></details>` : '';
+    const attached = `<div class="attach-line"><button class="mini-tool" data-action="browse-inputs" data-node-id="${id}">${ICONS.plus} 添加资料</button>
+      <span>本任务 · ${inputs.length} 项</span>${previousPrompt}</div>${inputs.length ? inputsHtml : ''}`;
+    for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),attached]]) {
+      if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }
+    }
+    composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
+    byId('ins-send-btn').disabled = ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
+    byId('ins-send-btn').textContent = ui.busyNodes.has(node.id) ? '发送中' : relay ? '接力' : node.orcaSessionId ? '发送' : '启动任务';
+  }

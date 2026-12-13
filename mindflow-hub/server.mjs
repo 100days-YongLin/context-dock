@@ -3,6 +3,7 @@
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
+import { applyLayout } from './layout.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -519,6 +520,7 @@ export function createStandaloneHub({
     const SUPPORTED_OPS = new Set([
       'selectPage',
       'selectNode',
+      'layout',
       'addPage',
       'removePage',
       'addNode',
@@ -595,6 +597,11 @@ export function createStandaloneHub({
 
       const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
       if (!page) throw new Error('未找到目标工作区页面')
+
+      if (op === 'layout') {
+        applyLayout(page, payload)
+        return st
+      }
 
       if (op === 'selectNode') {
         const hit = page.nodes.find((n) => n.id === payload.nodeId)

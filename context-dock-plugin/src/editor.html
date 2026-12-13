@@ -344,111 +344,6 @@
   }
 
   /* ================= 2. 悬浮上下文胶囊架 (PromptRules Context Dock) ================= */
-  .floating-shelf-wrap {
-    position: absolute;
-    top: 52px;
-    left: 12px;
-    right: 12px;
-    z-index: 20;
-    pointer-events: none;
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .context-dock {
-    pointer-events: auto;
-    max-width: min(100%, 980px);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 9px;
-    border-radius: 13px;
-    background: var(--shelf-bg);
-    backdrop-filter: blur(20px) saturate(145%);
-    -webkit-backdrop-filter: blur(20px) saturate(145%);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-card);
-  }
-
-  .dock-main-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 100%;
-    min-width: 0;
-    flex: 1 1 auto;
-  }
-
-  .dock-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 8px;
-    border-radius: 7px;
-    background: var(--accent-soft);
-    color: var(--accent-fg);
-    font-size: 11.5px;
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-    border: none;
-    flex-shrink: 0;
-  }
-  .dock-badge:hover { filter: brightness(1.08); }
-
-  .dock-scroll {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    overflow-x: auto;
-    flex: 1 1 auto;
-    min-width: 0;
-    scrollbar-width: none;
-    padding: 1px 0;
-  }
-  .dock-scroll::-webkit-scrollbar { display: none; }
-
-  .ctx-capsule {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 25px;
-    padding: 0 9px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--card);
-    color: var(--fg-2);
-    font-size: 11.5px;
-    font-weight: 500;
-    white-space: nowrap;
-    flex-shrink: 0;
-    cursor: grab;
-    user-select: none;
-    transition: transform 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-  }
-  .ctx-capsule:hover {
-    color: var(--fg);
-    border-color: var(--accent);
-    transform: translateY(-1px);
-  }
-  .ctx-capsule:active { cursor: grabbing; }
-  .ctx-capsule .cap-tag {
-    font-size: 10px;
-    color: var(--muted);
-    padding-right: 1px;
-  }
-  .ctx-capsule .cap-action {
-    opacity: 0.58;
-    display: inline-flex;
-    align-items: center;
-    padding-left: 2px;
-    cursor: pointer;
-  }
-  .ctx-capsule .cap-action:hover { opacity: 1; color: var(--accent); }
-
   .inline-feishu-form {
     display: none;
     align-items: center;
@@ -586,28 +481,6 @@
     gap: 5px;
     min-height: 21px;
   }
-  .mount-rail.empty-hint .rail-placeholder {
-    opacity: 0.32;
-    transition: opacity 0.14s ease, border-color 0.14s ease;
-  }
-  body.dragging-context .mount-rail.empty-hint .rail-placeholder,
-  .wf-node:hover .mount-rail.empty-hint .rail-placeholder {
-    opacity: 0.92;
-    border-color: var(--accent);
-  }
-
-  .rail-placeholder {
-    font-size: 10.5px;
-    color: var(--muted);
-    height: 21px;
-    padding: 0 8px;
-    border-radius: 999px;
-    border: 1px dashed var(--border-strong);
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-
   .in-pill {
     display: inline-flex;
     align-items: center;
@@ -659,44 +532,6 @@
   }
 
   /* 节点标题与分支按钮行 */
-  .node-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .node-title-group {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: 1;
-    min-width: 0;
-  }
-  .node-title-input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    background: transparent;
-    color: var(--fg);
-    font-size: 13.5px;
-    font-weight: 640;
-    letter-spacing: -0.01em;
-    outline: none;
-    padding: 2px 4px;
-    margin-left: -4px;
-    border-radius: 6px;
-  }
-  .node-title-input:hover,
-  .node-title-input:focus {
-    background: var(--pill);
-  }
-
-  .node-head-tools {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-    flex-shrink: 0;
-  }
   .mini-tool {
     height: 23px;
     padding: 0 7px;
@@ -770,74 +605,6 @@
     background: var(--violet-soft);
     color: var(--violet-fg);
   }
-
-  /* AI 最新回复摘要条 */
-  .ai-digest {
-    padding: 7px 9px;
-    border-radius: 10px;
-    background: var(--pill);
-    color: var(--fg-2);
-    font-size: 11.5px;
-    line-height: 1.45;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    cursor: pointer;
-    border: 1px solid transparent;
-    transition: border-color 0.13s ease;
-  }
-  .ai-digest:hover {
-    border-color: var(--border-strong);
-    color: var(--fg);
-  }
-
-  /* 内嵌无框指令与实时纠偏栏 */
-  .prompt-dock {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 6px 5px 10px;
-    border-radius: 11px;
-    background: var(--recessed);
-    border: 1px solid var(--border);
-    transition: border-color 0.14s ease;
-  }
-  .prompt-dock:focus-within {
-    border-color: var(--accent);
-  }
-  .prompt-input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    background: transparent;
-    color: var(--fg);
-    font-size: 12px;
-    outline: none;
-    height: 24px;
-  }
-  .prompt-input::placeholder { color: var(--muted); }
-
-  .run-circle-btn {
-    width: 27px;
-    height: 27px;
-    border-radius: 50%;
-    border: none;
-    background: var(--accent);
-    color: #fff;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: transform 0.12s ease, filter 0.12s ease;
-  }
-  .run-circle-btn:hover:not(:disabled) {
-    transform: scale(1.05);
-    filter: brightness(1.1);
-  }
-  .run-circle-btn.steer { background: var(--amber); color: #090a0e; }
-  .run-circle-btn.relay { background: var(--violet); color: #fff; }
 
   /* 节点底部磁吸产出胶囊栏（默认最多显示 4 项 + 展开折叠，防止高度爆炸） */
   .out-rail {
@@ -1256,16 +1023,6 @@
       height: 27px;
       font-size: 11.5px;
     }
-    .floating-shelf-wrap {
-      top: 49px;
-      left: 8px;
-      right: 8px;
-    }
-    .context-dock {
-      width: 100%;
-      max-width: 100%;
-      padding: 5px 8px;
-    }
     .inspector-drawer {
       top: auto;
       left: 0;
@@ -1280,37 +1037,9 @@
     .inspector-drawer.closed {
       transform: translateY(105%);
     }
-    body.mobile-stack .stage {
-      overflow-y: auto;
-      cursor: default;
-    }
-    body.mobile-stack .canvas-plane {
-      position: relative;
-      transform: none !important;
-      padding: 100px 10px 92px 10px;
-    }
-    body.mobile-stack svg#edges-svg,
-    body.mobile-stack .zoom-hud {
-      display: none;
-    }
-    body.mobile-stack .tree-branch {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 12px;
-    }
-    body.mobile-stack .tree-children {
-      padding-left: 13px;
-      border-left: 2px solid var(--border-strong);
-      gap: 12px;
-    }
-    body.mobile-stack .wf-node {
-      width: 100%;
-    }
   }
 
-  .task-line, .picker-head, .result-row, .filters { display:flex; align-items:center; justify-content:space-between; gap:6px; }
-  .task-line { margin:-2px 0 0; }
-  .task-line .mini-tool { color:var(--accent-fg); background:var(--accent-soft); padding:4px 8px; border-radius:8px; }
+  .picker-head, .result-row, .filters { display:flex; align-items:center; justify-content:space-between; gap:6px; }
   .task-state { font-size:11px; color:var(--muted); letter-spacing:.04em; }
   .task-state.working { color:var(--accent-fg); }
   .switch-host, #sync-note, .task-state.offline, .task-state.blocked, .task-state.waiting { color:light-dark(#994600,#ffbe75); }
@@ -1318,9 +1047,9 @@
   :root[data-theme="light"] { color-scheme:light; }
   .switch-host, #sync-note { background:color-mix(in srgb, #eb912b 11%,var(--card)); border:1px solid #eb912b40; padding:8px; font-size:12px; border-radius:9px; }
   #sync-note {position:fixed; z-index:90; left:50%; bottom:18px; transform:translateX(-50%); width:max-content; max-width:94vw;}
-  textarea.prompt-input, textarea.ins-input { font:inherit; color:var(--fg); resize:none; min-width:0; font-size:13px; line-height:20px; max-height:144px; min-height:24px; padding:2px 0; }
+  textarea.ins-input { font:inherit; color:var(--fg); resize:none; min-width:0; font-size:13px; line-height:20px; max-height:144px; min-height:24px; padding:2px 0; }
   textarea.ins-input { padding:7px 10px; min-height:36px; }
-  .run-circle-btn:disabled, .pop-item:disabled, .result-row:disabled { opacity:.46; cursor:default; }
+  .pop-item:disabled, .result-row:disabled { opacity:.46; cursor:default; }
   .filters { justify-content:flex-start; flex-wrap:wrap; }
   .filters button, .result-row, .finder { border:0; color:var(--fg); background:var(--recessed); padding:8px 10px; font-size:12px; border-radius:9px; }
   .filters [aria-pressed=true], .result-row:hover { color:var(--accent-fg); background:var(--accent-soft); }
@@ -1333,10 +1062,7 @@
   .picker-head strong { overflow-wrap:anywhere; }
   button:focus-visible, .finder:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
   @media(max-width:768px) {
-    body.mobile-stack .canvas-plane { padding-top:58px; }
-    body.mobile-stack .tree-children { padding-left:8px; }
     .mini-tool, .tactile-pill { min-height:32px; }
-    .run-circle-btn { min-width:34px; height:34px; }
     .switch-host, .pop-item { min-height:40px; }
     .top-right { gap:4px; }
     .filters { gap:4px; }
@@ -1344,15 +1070,93 @@
     .modal-panel { padding:16px; }
     .ins-footer { padding-bottom:max(12px,env(safe-area-inset-bottom)); }
     .inspector-drawer { height:78dvh; }
-    textarea.prompt-input:focus, textarea.ins-input:focus, .finder { font-size:16px; }
+    textarea.ins-input:focus, .finder { font-size:16px; }
   }
 
   @media(max-width:768px) {
-    .inspector-drawer { position:fixed; }
+
     .tabs-bar-group { min-width:0; }
-    body.mobile-stack .wf-node { min-width:0; }
-    body.mobile-stack .tree-children .tree-children { padding-left:0; border:0; }
   }
+  .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
+  .work-tools,.work-hint { position:absolute; left:18px; top:18px; z-index:6; display:flex; align-items:center; gap:12px; }
+  .work-hint { top:65px; font-size:12px; color:var(--muted); pointer-events:none; }
+  .mode-tabs,.source-actions,.detail-actions,.attach-line { display:flex; gap:6px; align-items:center; }
+  .mode-tabs { padding:3px; gap:2px; background:var(--recessed); border:1px solid var(--border); border-radius:10px; }
+  .mode-tabs button { border:none; background:none; color:var(--muted); padding:6px 14px; border-radius:7px; font-size:13px; }
+  .mode-tabs [aria-pressed=true] { background:var(--accent-soft); color:var(--accent-fg); font-weight:650; }
+  .wf-node { position:relative; flex:none; flex-direction:row; align-items:center; gap:5px; padding:12px 10px; width:298px; touch-action:none; user-select:none; }
+  .task-row,.grip,.ins-title { text-align:left; background:none; border:none; color:var(--fg); min-width:0; padding:0; }
+  .task-row { flex:1; display:flex; flex-direction:column; gap:7px; }
+  .row-head { display:flex; align-items:center; gap:7px; width:100%; font-size:14px; }
+  .row-head b,.row-note,.row-summary,.parent-task { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row-note,.row-summary { color:var(--muted); font-size:12px; }
+  .row-summary { color:var(--fg-2); }
+  .grip { padding:8px 4px; font-size:18px; cursor:grab; color:var(--muted); touch-action:none; }
+  .wf-node.moving { cursor:grabbing; z-index:5; border-color:var(--accent); }
+  .wf-node.insert-above { box-shadow:0 -3px var(--accent); }
+  .wf-node.insert-below { box-shadow:0 3px var(--accent); }
+  .new-child { align-self:flex-start; padding:5px; }
+  .reset-layout { width:auto; padding:0 10px; }
+  .list-view .stage { background:var(--bg); cursor:default; }
+  .list-view .canvas-plane { inset:92px auto 0 0; width:var(--rail); min-width:0; min-height:0; overflow-y:auto; padding:0 12px 36px; transform:none!important; }
+  .list-view .trees-stack,.list-view .tree-branch,.list-view .tree-children { flex-direction:column; gap:6px; align-items:stretch; }
+  .list-view .tree-children { margin-left:20px; padding-left:10px; border-left:1px solid var(--border-strong); }
+  .list-view .tree-children .tree-children .tree-children { margin-left:0; padding-left:4px; }
+  .list-view .wf-node { width:100%; border-radius:12px; background:none; box-shadow:none; border-color:transparent; padding:11px 6px; touch-action:pan-y; }
+  .list-view .wf-node:hover { background:var(--pill-hover); }
+  .list-view .wf-node.selected { background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 42%,transparent); }
+  .list-view .wf-node.moving { opacity:.55; }
+  .list-view .zoom-hud,.list-view #edges-svg { display:none; }
+  .list-view .work-tools { right:calc(100% - var(--rail) + 18px); justify-content:space-between; }
+  .ins-title { font-size:17px; font-weight:650; }
+  .ins-title-row { justify-content:flex-start; }
+  .ins-title-row > div { margin-left:auto; flex:none; }
+  .ins-header { gap:9px; }
+  .detail-actions { flex-wrap:wrap; }
+  .detail-actions .parent-task { max-width:42%; display:block; }
+  .detail-actions .danger { margin-left:auto; }
+  .result-label { color:var(--muted); font-size:12px; margin:5px 0; }
+  .ins-messages { min-height:0; }
+  .ins-messages > * { flex:none; }
+  .compose { border:1px solid var(--border-strong); margin:12px; border-radius:16px; background:var(--recessed); }
+  .compose:focus-within { border-color:var(--accent); }
+  .compose .ins-input,.compose .ins-footer { border:0; background:none; }
+  .compose .ins-footer { padding:7px 10px 10px; align-items:flex-end; }
+  .compose .mount-rail { margin:6px 12px; overflow:auto; max-height:12vh; }
+  .attach-line { padding:9px 12px 0; color:var(--muted); font-size:12px; gap:10px; }
+  .attach-line button { color:var(--accent-fg); background:var(--accent-soft); padding:6px 10px; }
+  .inline-feishu-form { padding:8px 12px; }
+  #ins-send-btn { flex:none; }
+  #task-text { resize:vertical; line-height:1.6; }
+  @media(min-width:769px) {
+    .list-view .inspector-drawer { inset:0 0 0 var(--rail); width:auto; max-width:none; border-radius:0; border:0; border-left:1px solid var(--border); background:var(--card); box-shadow:none; transition:none; }
+    .list-view #ins-close-btn { display:none; }
+    .list-view .ins-header { padding:20px 28px 16px; }
+    .list-view .ins-messages { padding:25px max(28px,calc((100% - 860px)/2)); gap:18px; }
+    .list-view .msg-card { font-size:14px; line-height:1.75; max-width:92%; }
+    .list-view .compose { margin:0 max(24px,calc((100% - 890px)/2)) 24px; padding:4px; }
+    .list-view textarea.ins-input { font-size:14px; min-height:54px; }
+    .list-view .ins-title { font-size:19px; }
+    .list-view .tactile-pill { height:28px; }
+  }
+  @media(max-width:768px) {
+    .stage { --rail:100%; }
+    .list-view .canvas-plane { inset:92px 0 0; }
+    .inspector-drawer { height:100dvh; max-height:100%; border-radius:0; }
+    .ins-header { max-height:39dvh; overflow:auto; }
+    .compose { margin:6px 8px max(8px,env(safe-area-inset-bottom)); }
+    .grip { padding:10px 7px; }
+    .stage:not(.panning) .canvas-plane { touch-action:none; }
+    .list-view .stage:not(.panning) .canvas-plane { touch-action:pan-y; }
+  }
+
+  .grip { flex:none; display:flex; align-items:center; }
+  .previous-prompt { margin-left:auto; color:var(--fg-2); max-width:52%; }
+  .previous-prompt summary { cursor:pointer; }
+  .previous-prompt p { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:12vh; padding:8px 0; }
+  #task-details .out-rail { overflow:auto; max-height:12vh; }
+  .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
+  @media(max-width:768px) { .attach-line { flex-wrap:wrap; } .previous-prompt[open] { max-width:100%; width:100%; } }
 </style>
 </head>
 <body>
@@ -1371,43 +1175,20 @@
 
     <div class="top-right">
       <button class="icon-pill-btn" data-action="find-task" title="查找任务 ⌘K" aria-label="查找任务"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="hide-mobile-text">查找任务</span></button>
-      <button id="mobile-layout-btn" class="icon-pill-btn mobile-only" data-action="toggle-mobile-stack" title="切换单列/导图"></button>
       <button id="sessions-btn" class="icon-pill-btn" style="display:none" data-action="open-live-sessions"></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="24/7 Ubuntu 独立后端与算力机器总控"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换曜石深色 / 纸感浅色"></button>
     </div>
   </header>
 
-  <!-- 2. 悬浮上下文胶囊架 (飞书 PromptRules + 手机端新建主事项入口) -->
-  <div class="floating-shelf-wrap">
-    <div class="context-dock" id="context-dock">
-      <div class="dock-main-row">
-        <button class="dock-badge" data-action="open-feishu-root" title="打开飞书 PromptRules 知识库">
-          <span id="dock-wiki-ico"></span>
-          <span class="hide-mobile-text">PromptRules</span>
-        </button>
-        <div id="shelf-list" class="dock-scroll"></div>
-        <button id="add-feishu-btn" class="icon-pill-btn ghost" style="height:25px;padding:0 7px" data-action="toggle-feishu-form" title="粘贴飞书链接加入素材架"></button>
-        <button id="mobile-add-root-btn" class="icon-pill-btn mobile-only" style="height:25px;padding:0 7px" data-action="add-root-task" title="新建并行主事项"></button>
-      </div>
-      <div id="feishu-inline-form" class="inline-feishu-form">
-        <input
-          id="feishu-url-input"
-          class="inline-feishu-input"
-          placeholder="粘贴飞书 Wiki / Docx 链接回车…"
-        />
-        <button id="feishu-submit-btn" class="icon-pill-btn primary" style="height:26px;padding:0 9px" data-action="submit-feishu-url">接入</button>
-        <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
-      </div>
-    </div>
-
-    <div class="hide-mobile" style="pointer-events:auto;display:flex;gap:6px">
-      <button class="icon-pill-btn" style="background:var(--shelf-bg);backdrop-filter:blur(16px)" data-action="add-root-task" id="add-root-btn"></button>
-    </div>
-  </div>
-
-  <!-- 3. 无界点阵画布 -->
   <main id="stage" class="stage">
+    <div class="work-tools">
+      <div class="mode-tabs">
+        <button data-action="list-view">列表</button><button data-action="map-view">导图</button>
+      </div>
+      <button class="icon-pill-btn primary" data-action="add-root-task">＋ 新建任务</button>
+    </div>
+    <div class="work-hint"></div>
     <div id="canvas-plane" class="canvas-plane">
       <svg id="edges-svg"></svg>
       <div id="trees-root" class="trees-stack"></div>
@@ -1418,27 +1199,42 @@
       <button class="zoom-btn" data-action="zoom-out" title="缩小">−</button>
       <button id="zoom-readout" class="zoom-btn" data-action="zoom-reset" title="复位画布视图">100%</button>
       <button class="zoom-btn" data-action="zoom-in" title="放大">+</button>
+      <button class="zoom-btn reset-layout" data-action="reset-layout">自动排列</button>
     </div>
 
     <!-- 右侧悬浮毛玻璃对话检视器 -->
     <aside id="inspector" class="inspector-drawer closed">
       <div class="ins-header">
         <div class="ins-title-row">
-          <div id="ins-title" class="ins-title">节点实时对话</div>
+          <button id="ins-title" class="ins-title" data-action="edit-task" title="编辑任务"></button>
+          <button class="mini-tool" data-action="edit-task">编辑</button>
           <div style="display:flex;align-items:center;gap:4px">
             <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" style="height:25px;padding:0 8px" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
             <button class="icon-pill-btn ghost" style="height:25px;width:26px;padding:0;justify-content:center" data-action="close-inspector" id="ins-close-btn"></button>
           </div>
         </div>
+        <div id="task-details"></div>
         <div id="ins-meta" class="ins-meta"></div>
       </div>
       <div id="ins-messages" class="ins-messages"></div>
+      <section class="compose">
+      <div id="task-inputs"></div>
+      <div id="feishu-inline-form" class="inline-feishu-form">
+        <input
+          id="feishu-url-input"
+          class="inline-feishu-input"
+          placeholder="粘贴飞书 Wiki / Docx 链接回车…"
+        />
+        <button id="feishu-submit-btn" class="icon-pill-btn primary" style="height:26px;padding:0 9px" data-action="submit-feishu-url">接入</button>
+        <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
+      </div>
       <div class="ins-footer">
         <textarea rows="1" aria-label="发送消息" id="ins-input"
           class="ins-input"
           placeholder="追问或补充要求，Shift + 回车换行"></textarea>
         <button id="ins-send-btn" class="icon-pill-btn primary" style="height:33px;padding:0 13px" data-action="send-inspector-prompt">发送</button>
       </div>
+      </section>
     </aside>
   </main>
 </div>
@@ -1511,8 +1307,7 @@
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    mobileStack: mobileMedia.matches,
-    userToggledMobileStack: false,
+    listView: true,
     panX: 0,
     panY: 0,
     zoom: 1,
@@ -1527,14 +1322,11 @@
     expandedInputs: new Set(),
     expandedOutputs: new Set(),
 
-    draftTitles: new Map(),
+
     lastTreeSig: ''
   };
 
-  if (ui.mobileStack) {
-    document.body.classList.add('mobile-stack');
-  }
-
+  document.body.classList.add("list-view");
   // 完整 HTML 属性安全转义（含单引号 &#39;，彻底杜绝单引号路径截断或 XSS）
   function esc(str) {
     return String(str ?? '')
@@ -1604,49 +1396,23 @@
     }
   }
 
-  function toggleMobileStack() {
-    ui.userToggledMobileStack = true;
-    ui.mobileStack = !ui.mobileStack;
-    document.body.classList.toggle('mobile-stack', ui.mobileStack);
-    syncMobileLayoutButton();
-    applyViewportTransform();
-    requestAnimationFrame(drawEdges);
-  }
-
-  function syncMobileLayoutButton() {
-    const btn = document.getElementById('mobile-layout-btn');
-    btn.innerHTML = ui.mobileStack ? `${ICONS.flow}<span>导图</span>` : `${ICONS.stack}<span>单列</span>`;
-  }
-
-  mobileMedia.addEventListener('change', (ev) => {
-    if (!ui.userToggledMobileStack) {
-      ui.mobileStack = ev.matches;
-    } else if (!ev.matches) {
-      ui.mobileStack = false;
-    }
-    document.body.classList.toggle('mobile-stack', ui.mobileStack);
-    syncMobileLayoutButton();
-    applyViewportTransform();
-    requestAnimationFrame(drawEdges);
+  mobileMedia.addEventListener('change', () => {
+    if (ui.snap) renderAll(true);
   });
 
   function initStaticIcons() {
     document.getElementById('brand-icon').innerHTML = ICONS.flow;
     document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
-    document.getElementById('dock-wiki-ico').innerHTML = ICONS.wiki;
-    document.getElementById('add-feishu-btn').innerHTML = `${ICONS.plus}<span class="hide-mobile-text">飞书链接</span>`;
-    document.getElementById('mobile-add-root-btn').innerHTML = `${ICONS.plus}<span>主事项</span>`;
-    document.getElementById('add-root-btn').innerHTML = `${ICONS.plus}<span>主事项</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
     document.getElementById('ins-close-btn').innerHTML = ICONS.close;
     syncThemeButton();
-    syncMobileLayoutButton();
+
   }
 
   /* ================= 画布平移与以鼠标为中心的滚轮缩放 ================= */
   function applyViewportTransform() {
     const plane = document.getElementById('canvas-plane');
-    if (ui.mobileStack && mobileMedia.matches) {
+    if (ui.listView) {
       plane.style.transform = '';
       return;
     }
@@ -1691,7 +1457,7 @@
     let originPanY = 0;
 
     stage.addEventListener('wheel', (e) => {
-      if (ui.mobileStack && mobileMedia.matches) return;
+      if (ui.listView || draggingTask) return;
       if (e.target.closest('.inspector-drawer, .out-rail, textarea')) return;
       e.preventDefault();
       closePopMenu();
@@ -1706,9 +1472,9 @@
     }, { passive: false });
 
     stage.addEventListener('pointerdown', (e) => {
-      if (ui.mobileStack && mobileMedia.matches) return;
+      if (ui.listView || draggingTask) return;
       if (e.button !== 0 && e.button !== 1) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;
@@ -1752,8 +1518,8 @@
   function locateTask(id, edit = false) {
     const card = byId('wf-node-' + id);
     if (!card) return;
-    highlightSelectedNodeDomOnly(id);
-    if (ui.mobileStack && mobileMedia.matches) {
+    void openNodeChat(id);
+    if (ui.listView) {
       card.scrollIntoView({block:'center'});
     } else {
       const stage = byId('stage').getBoundingClientRect();
@@ -1762,11 +1528,7 @@
       ui.panY += stage.top + Math.max(75, (stage.height - box.height) / 2) - box.top;
       applyViewportTransform();
     }
-    if (edit) {
-      const title = card.querySelector('.node-title-input');
-      title.focus({preventScroll:true});
-      title.select();
-    }
+    if (edit) editTask(id);
   }
 
   function browseTasks() {
@@ -1825,6 +1587,8 @@
     if (!target) return;
     const shelf = ui.snap.shelf || [];
     openModal(`<div class="picker-head"><strong>添加到「${esc(target.title)}」</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <div class="source-actions"><button class="icon-pill-btn" data-action="open-feishu-root">飞书知识库</button><button class="icon-pill-btn" data-action="add-link">＋ 飞书链接</button></div>
+      <small>全局规则由执行机器的 MCP 提供。这里选择的资料只挂载到当前任务。</small>
       <input class="finder" id="source-query" placeholder="搜索上下文或工作区" aria-label="搜索上下文">
       <div class="results"></div>`);
     const input = byId('source-query');
@@ -1840,11 +1604,11 @@
         row.onclick = () => runUiTask(async () => {
           closeModal();
           if (page.id !== activePage()?.id) return showToast('工作区已变化，请重新选择');
-          await quickMountShelfItem(-1, item, target);
+          await quickMountShelfItem(item, target);
         });
         results.append(row);
       }
-      if (!results.children.length) results.textContent = shelf.length ? '没有匹配的上下文' : '素材架为空，请先从顶部添加飞书文档';
+      if (!results.children.length) results.textContent = shelf.length ? '没有匹配的上下文' : '暂无资料，可添加飞书链接';
     }
     input.oninput = draw;
     draw();
@@ -1882,7 +1646,10 @@
     if (composer.dataset.key === key) return;
     ui.chatReqSeq++;
     composer.dataset.key = key;
-    composer.value = readDraft(key) || '';
+    const node = activePage().nodes.find(n => n.id === nodeId);
+    composer.value = readDraft(key) ?? readDraft(draftKey(nodeId,'card')) ?? (node.orcaSessionId ? '' : node.prompt || '');
+    storeDraft(key,composer.value);
+    storeDraft(draftKey(nodeId,'card'),null);
     resizeComposer(composer);
   }
   function checkTarget(node) {
@@ -1890,6 +1657,233 @@
     if (findHostMeta(node.host).online !== false) return true;
     showToast('执行机器离线，请先选择在线机器。草稿已保留');
     return false;
+  }
+
+  let draggingTask = false;
+  const fixedDetails = () => ui.listView && !mobileMedia.matches;
+
+  function switchView(list) {
+    if (draggingTask || ui.listView === list) return;
+    ui.listView = list;
+    document.body.classList.toggle('list-view',list);
+    if (!fixedDetails()) closeInspector();
+    applyViewportTransform();
+    renderAll(true);
+  }
+
+  function syncWorkspace(page) {
+    if (!page) return;
+    const selected = resolveSelectedNodeInPage(page);
+    byId('ins-close-btn').setAttribute('aria-label','返回任务');
+    byId('stage').querySelector('.work-hint').textContent = ui.listView
+      ? '拖动左侧手柄排序，点 ＋ 新建子任务'
+      : '拖动任务调整位置，连线表示父子关系';
+    for (const btn of document.querySelectorAll('.mode-tabs button')) {
+      btn.setAttribute('aria-pressed',btn.dataset.action === (ui.listView ? 'list-view':'map-view'));
+    }
+    if (ui.inspectorOpen && !page.nodes.some(n => n.id === ui.inspectorNodeId)) closeInspector();
+    if (selected && fixedDetails() && !ui.inspectorOpen) {
+      ui.inspectorOpen = true;
+      ui.inspectorNodeId = selected.id;
+      byId('inspector').classList.remove('closed');
+      void refreshInspectorChat(true);
+    }
+    const current = page.nodes.find(n => n.id === ui.inspectorNodeId);
+    if (ui.inspectorOpen && current) showTaskDetails(page,current);
+  }
+
+  function editTask(id) {
+    const page = activePage();
+    const node = page?.nodes.find(n => n.id === id);
+    if (!node) return;
+    const key = draftKey(id,'chat');
+    const original = readDraft(key) ?? '';
+    openModal(`<div class="picker-head"><strong>编辑任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <label for="task-name">任务名称</label><input class="finder" id="task-name" value="${esc(node.title)}">
+      <label for="task-text">${node.orcaSessionId ? '下一条指令草稿' : '启动指令'}</label>
+      <textarea class="finder" rows="6" id="task-text">${esc(original || (!node.orcaSessionId ? node.prompt : '') || '')}</textarea>
+      ${node.orcaSessionId && node.prompt ? '<button id="reuse-prompt" class="mini-tool">填入上次指令</button>' : ''}
+      <small>${node.orcaSessionId ? '草稿只保存在本标签页。' : '启动指令随任务保存。'}保存后不会自动发送。</small>
+      <div class="picker-head"><button class="icon-pill-btn" data-action="close-modal">取消</button>
+      <button class="icon-pill-btn primary" id="save-task">保存</button></div>`);
+    const name = byId('task-name');
+    const text = byId('task-text');
+    const save = byId('save-task');
+    if (byId('reuse-prompt')) byId('reuse-prompt').onclick = () => {
+      text.value = node.prompt;
+      text.focus();
+    };
+    name.select();
+    name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
+    save.onclick = () => runUiTask(async () => {
+      if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
+      const prompt = text.value;
+      save.disabled = true;
+      try {
+        const result = await callHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,
+          title:name.value.trim(),...(!node.orcaSessionId ? {prompt} : {})});
+        if (activePage()?.id === page.id) ui.snap = result;
+        storeDraft(key,prompt);
+        if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer); }
+        if (save.isConnected) closeModal();
+        renderAll(true);
+      } finally { save.disabled = false; }
+    });
+  }
+
+  async function moveTask(pageId,change) {
+    try {
+      const result = await callHub('mindflow.mutate',{op:'layout',pageId,...change});
+      if (activePage()?.id === pageId) {
+        ui.snap = result;
+        if (change.reset) resetViewport();
+      }
+    } finally { renderAll(true); }
+  }
+
+  function bindMove(card,page) {
+    const node = page.nodes.find(n => n.id === card.dataset.nodeId);
+    const grip = card.querySelector('.grip');
+    card.addEventListener('pointerdown',e => {
+      if (e.button !== 0 || !e.isPrimary || draggingTask) return;
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child')) return;
+      const start = node.offset || {x:0,y:0};
+      let target, after, position, moved = false;
+      const oldTransform = card.style.transform;
+      const clear = () => target?.classList.remove('insert-above','insert-below');
+      const move = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
+        if (!moved && Math.hypot(dx,dy) < 5) return;
+        if (!moved) {
+          moved = draggingTask = true;
+          card.setPointerCapture(e.pointerId);
+          card.classList.add('moving');
+        }
+        if (ui.listView) {
+          clear();
+          const plane = byId('canvas-plane');
+          const rect = plane.getBoundingClientRect();
+          if (ev.clientY > rect.bottom - 32) plane.scrollTop += 12;
+          if (ev.clientY < rect.top + 32) plane.scrollTop -= 12;
+          target = document.elementFromPoint(ev.clientX,ev.clientY)?.closest('.wf-node');
+          if (!target || target === card || target.dataset.parentId !== card.dataset.parentId) { target = null; return; }
+          const b = target.getBoundingClientRect();
+          after = ev.clientY > b.top + b.height/2;
+          target.classList.add(after ? 'insert-below':'insert-above');
+        } else {
+          position = {x:Math.round(start.x+dx/ui.zoom),y:Math.round(start.y+dy/ui.zoom)};
+          card.style.transform = `translate(${position.x}px,${position.y}px)`;
+          drawEdges();
+        }
+      };
+      const finish = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        window.removeEventListener('pointermove',move);
+        window.removeEventListener('pointerup',finish);
+        window.removeEventListener('pointercancel',finish);
+        if (!moved) return;
+        clear();
+        draggingTask = false;
+        card.classList.remove('moving');
+        card.addEventListener('click',stopClick,true);
+        function stopClick(event) { event.preventDefault(); event.stopImmediatePropagation(); }
+        setTimeout(() => card.removeEventListener('click',stopClick,true),0);
+        if (ev.type === 'pointercancel' || (ui.listView && !target)) {
+          card.style.transform = oldTransform;
+          if (ui.listView) showToast('请拖到同一层级的任务上');
+          drawEdges();
+          return;
+        }
+        const change = target ? {siblingId:target.dataset.nodeId,after} : position;
+        void runUiTask(() => moveTask(page.id,{nodeId:node.id,...change}));
+      };
+      window.addEventListener('pointermove',move);
+      window.addEventListener('pointerup',finish);
+      window.addEventListener('pointercancel',finish);
+    });
+  }
+
+  function showTaskDetails(page,node) {
+    const id = esc(node.id);
+    const host = findHostMeta(node.host);
+    const model = findModelMeta(node.agent,node.model);
+    const parent = page.nodes.find(n => n.id === node.parentId);
+    const relay = node.orcaSessionId && ((node.launchedModel && node.launchedModel !== node.model)
+      || (node.launchedAgent && node.launchedAgent !== node.agent)
+      || (node.sessionHost && node.sessionHost !== node.host)
+      || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
+    const inputs = node.inputs || [];
+    const inExpanded = ui.expandedInputs.has(node.id);
+    const shownInputs = inExpanded ? inputs : inputs.slice(0, 4);
+    const hiddenInCount = inputs.length - shownInputs.length;
+
+    const inputsHtml = inputs.length > 0
+      ? `<div class="mount-rail">
+          ${shownInputs.map((inp) => `
+            <span class="in-pill ${inp.kind === 'output' ? 'output-ref' : ''}">
+              ${inp.kind === 'output' ? ICONS.file : (inp.url ? ICONS.wiki : ICONS.file)}
+              <span class="pill-txt" data-action="open-input-target" data-url="${esc(inp.url || '')}" data-file-path="${esc(inp.filePath || '')}" title="${esc(inp.title)}">${esc(inp.title)}</span>
+              <span class="pill-rm" data-action="detach-node-input" data-node-id="${esc(node.id)}" data-input-id="${esc(inp.id)}" title="移除">×</span>
+            </span>
+          `).join('')}
+          ${hiddenInCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">+${hiddenInCount} 展开</button>` : ''}
+          ${inExpanded && inputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">收起</button>` : ''}
+        </div>`
+      : `<div class="mount-rail empty-hint">
+          <span class="rail-placeholder">${ICONS.plus} 拖入或单击顶部规则挂载</span>
+        </div>`;
+
+    const outputs = node.outputs || [];
+    const outExpanded = ui.expandedOutputs.has(node.id);
+    const shownOutputs = outExpanded ? outputs : outputs.slice(0, 4);
+    const hiddenOutCount = outputs.length - shownOutputs.length;
+
+    const outputsHtml = outputs.length > 0
+      ? `<div class="out-rail">
+          ${shownOutputs.map((out, oIdx) => `
+            <span class="out-pill"
+                  draggable="true"
+                  data-action="open-input-target"
+                  data-url=""
+                  data-file-path="${esc(out.filePath || '')}"
+                  data-node-id="${esc(node.id)}"
+                  data-out-idx="${oIdx}"
+                  title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
+              ${ICONS.file}
+              <span>${esc(out.title)}</span>
+            </span>
+          `).join('')}
+          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项产出</button>` : ''}
+          ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
+        </div>`
+      : '';
+
+    byId('ins-title').textContent = node.title;
+    const detail = `<div class="detail-actions">
+      <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
+      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
+      <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
+      ${page.nodes.length > 1 ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
+    </div>${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
+    if (byId('task-details').dataset.sig !== detail) {
+      byId('task-details').innerHTML = detail;
+      byId('task-details').dataset.sig = detail;
+      bindOutputs(page);
+    }
+    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}">${ICONS.spark} ${esc(model.cleanLabel)} ${ICONS.chevDown}</button>
+      <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><span class="dot ${host.online ? 'online':'offline'}"></span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线，切换机器'} ${ICONS.chevDown}</button>
+      ${relay ? '<span class="relay-hint-tag">下次发送将新建会话接力</span>':''}`;
+    const previousPrompt = node.orcaSessionId && node.prompt
+      ? `<details class="previous-prompt"><summary>上次指令</summary><p>${esc(node.prompt)}</p></details>` : '';
+    const attached = `<div class="attach-line"><button class="mini-tool" data-action="browse-inputs" data-node-id="${id}">${ICONS.plus} 添加资料</button>
+      <span>本任务 · ${inputs.length} 项</span>${previousPrompt}</div>${inputs.length ? inputsHtml : ''}`;
+    for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),attached]]) {
+      if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }
+    }
+    composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
+    byId('ins-send-btn').disabled = ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
+    byId('ins-send-btn').textContent = ui.busyNodes.has(node.id) ? '发送中' : relay ? '接力' : node.orcaSessionId ? '发送' : '启动任务';
   }
 
   function activePage() {
@@ -1900,6 +1894,7 @@
   function resolveSelectedNodeInPage(page) {
     if (!page || !Array.isArray(page.nodes) || page.nodes.length === 0) return null;
     return (
+      (ui.inspectorOpen && page.nodes.find(n => n.id === ui.inspectorNodeId)) ||
       page.nodes.find((n) => n.id === ui.snap?.selectedNodeId) ||
       page.nodes.find((n) => n.id === page.selectedNodeId) ||
       page.nodes[0]
@@ -1973,47 +1968,6 @@
       hubBtn.innerHTML = `<span class="dot online"></span>${ICONS.server}<span class="hide-mobile-text">本地直连</span>`;
     }
 
-    // 4. 飞书 PromptRules 悬浮上下文胶囊架
-    const shelfEl = document.getElementById('shelf-list');
-    const shelf = ui.snap.shelf || [];
-    if (shelf.length === 0) {
-      shelfEl.innerHTML = `<span style="font-size:11.5px;color:var(--muted);padding:0 4px;white-space:nowrap">暂无规则，点右侧 + 接入飞书文档</span>`;
-    } else {
-      shelfEl.innerHTML = shelf.map((item, idx) => {
-        const ico = item.isGlobal ? ICONS.globe : (item.kind === 'feishu' ? ICONS.wiki : ICONS.file);
-        return `
-          <div class="ctx-capsule"
-               draggable="true"
-               data-action="quick-mount-shelf"
-               data-shelf-idx="${idx}"
-               title="拖拽到任意节点，或单击挂载到当前选中节点">
-            ${ico}
-            <span class="cap-tag">${esc(item.scope)}</span>
-            <span>${esc(item.title)}</span>
-            ${item.url ? `<span class="cap-action" data-action="open-external-url" data-url="${esc(item.url)}" title="打开飞书原文档">${ICONS.external}</span>` : ''}
-          </div>
-        `;
-      }).join('');
-
-      shelfEl.querySelectorAll('.ctx-capsule').forEach((el) => {
-        el.addEventListener('dragstart', (ev) => {
-          const item = shelf[Number(el.dataset.shelfIdx)];
-          if (!item) return;
-          document.body.classList.add('dragging-context');
-          ev.dataTransfer.setData('application/x-mindflow-ctx', JSON.stringify({
-            kind: item.kind,
-            title: item.title,
-            url: item.url || '',
-            filePath: item.filePath || '',
-            content: item.content || '',
-            sourceKey: item.key
-          }));
-        });
-        el.addEventListener('dragend', () => {
-          document.body.classList.remove('dragging-context');
-        });
-      });
-    }
   }
 
   /* ================= 思维导图工作流树构建与渲染 ================= */
@@ -2029,8 +1983,10 @@
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,
+        offset:n.offset,
         p: n.parentId,
         t: n.title,
+        prompt:n.prompt,
         a: n.agent,
         m: n.model,
         h: n.host,
@@ -2054,13 +2010,15 @@
 
   function renderWorkflowTrees(force = false) {
     const page = activePage();
+    if (draggingTask) return;
     const container = document.getElementById('trees-root');
+    syncWorkspace(page);
     if (!page) {
       container.innerHTML = '';
       return;
     }
 
-    const sig = computeTreeSignature(page);
+    const sig = ui.listView + computeTreeSignature(page);
     if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
       requestAnimationFrame(drawEdges);
       return;
@@ -2080,12 +2038,12 @@
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, roots.length === 1, selectedId)).join('');
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId)).join('');
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
 
-  function renderBranchHtml(node, byParent, isSoleRoot, selectedId) {
+  function renderBranchHtml(node, byParent, selectedId) {
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
     const isBusy = ui.busyNodes.has(node.id);
@@ -2093,169 +2051,26 @@
     const isOffline = node.liveState === 'offline';
     const dotClass = isWorking ? 'working' : (isOffline ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'));
 
-    const modelMeta = findModelMeta(node.agent, node.model);
     const hostMeta = findHostMeta(node.host);
     const hostLabel = stripLeadingEmoji(hostMeta.label);
-    const hostOnline = hostMeta.online !== false && hostMeta.kind !== 'placeholder';
 
-    const modelChanged = Boolean(node.orcaSessionId) && (
-      (node.launchedAgent && node.launchedAgent !== node.agent) ||
-      (node.launchedModel && node.model && node.launchedModel !== node.model) ||
-      (node.launchedHost && node.launchedHost !== 'local' && node.launchedHost !== 'auto' && node.launchedHost !== node.host)
-    );
-
-    const draftTitle = ui.draftTitles.has(node.id) ? ui.draftTitles.get(node.id) : node.title;
-    const draftPrompt = readDraft(draftKey(node.id,'card')) ?? (node.orcaSessionId ? '' : (node.prompt || ''));
-
-    let placeholder = mobileMedia.matches ? '输入任务，点击右侧启动…' : '输入任务，回车启动 · Shift + 回车换行';
-    let btnClass = '';
-    let btnIcon = isBusy ? ICONS.spinner : ICONS.play;
-    let btnTitle = '在此节点启动任务';
-    if (modelChanged) {
-      placeholder = `输入接力指令，切至 ${modelMeta.cleanLabel} 执行…`;
-      btnClass = 'relay';
-      btnIcon = isBusy ? ICONS.spinner : ICONS.relay;
-      btnTitle = '切换新模型/新机器接力运行';
-    } else if (isWorking && !isBusy) {
-      placeholder = '运行中 · 输入补充指令实时纠偏…';
-      btnClass = 'steer';
-      btnIcon = ICONS.arrowUp;
-      btnTitle = '向运行中的会话实时发送纠偏指令';
-    } else if (node.orcaSessionId) {
-      placeholder = '继续追问或补充下一步要求…';
-      btnIcon = isBusy ? ICONS.spinner : ICONS.arrowUp;
-      btnTitle = '在当前会话继续发送';
-    }
-
-    const inputs = node.inputs || [];
-    const inExpanded = ui.expandedInputs.has(node.id);
-    const shownInputs = inExpanded ? inputs : inputs.slice(0, 4);
-    const hiddenInCount = inputs.length - shownInputs.length;
-
-    const inputsHtml = inputs.length > 0
-      ? `<div class="mount-rail">
-          ${shownInputs.map((inp) => `
-            <span class="in-pill ${inp.kind === 'output' ? 'output-ref' : ''}">
-              ${inp.kind === 'output' ? ICONS.file : (inp.url ? ICONS.wiki : ICONS.file)}
-              <span class="pill-txt" data-action="open-input-target" data-url="${esc(inp.url || '')}" data-file-path="${esc(inp.filePath || '')}" title="${esc(inp.title)}">${esc(inp.title)}</span>
-              <span class="pill-rm" data-action="detach-node-input" data-node-id="${esc(node.id)}" data-input-id="${esc(inp.id)}" title="移除">×</span>
-            </span>
-          `).join('')}
-          ${hiddenInCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">+${hiddenInCount} 展开</button>` : ''}
-          ${inExpanded && inputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">收起</button>` : ''}
-        </div>`
-      : `<div class="mount-rail empty-hint">
-          <span class="rail-placeholder">${ICONS.plus} 拖入或单击顶部规则挂载</span>
-        </div>`;
-
-    const outputs = node.outputs || [];
-    const outExpanded = ui.expandedOutputs.has(node.id);
-    const shownOutputs = outExpanded ? outputs : outputs.slice(0, 4);
-    const hiddenOutCount = outputs.length - shownOutputs.length;
-
-    const outputsHtml = outputs.length > 0
-      ? `<div class="out-rail">
-          ${shownOutputs.map((out, oIdx) => `
-            <span class="out-pill"
-                  draggable="true"
-                  data-action="open-input-target"
-                  data-url=""
-                  data-file-path="${esc(out.filePath || '')}"
-                  data-node-id="${esc(node.id)}"
-                  data-out-idx="${oIdx}"
-                  title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
-              ${ICONS.file}
-              <span>${esc(out.title)}</span>
-            </span>
-          `).join('')}
-          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项产出</button>` : ''}
-          ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
-        </div>`
-      : '';
-
-    const digestText = node.lastAssistantMessage
-      ? node.lastAssistantMessage.replace(/::browser-complete\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim()
-      : (node.orcaSessionId ? (isOffline ? '所在算力机当前离线 · 点击查看状态' : '会话已就绪 · 点击查看完整对话流') : '');
-
-    return `
-      <div class="tree-branch">
-        <div class="wf-node ${isSelected ? 'selected' : ''} ${isWorking ? 'working' : ''}"
-             id="wf-node-${esc(node.id)}"
-             data-node-id="${esc(node.id)}"
-             data-parent-id="${esc(node.parentId || '')}">
-
-          <div class="task-line"><span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
-            <button class="mini-tool" data-action="browse-inputs" data-node-id="${esc(node.id)}">${ICONS.plus} 上下文${inputs.length ? ' · '+inputs.length : ''}</button>
-          </div>
-          ${inputs.length ? inputsHtml : ''}
-
-          <div class="node-head">
-            <div class="node-title-group">
-              <span class="dot ${dotClass}"></span>
-              <input class="node-title-input"
-                     data-title-node="${esc(node.id)}"
-                     value="${esc(draftTitle)}" />
-            </div>
-            <div class="node-head-tools">
-              <button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(node.id)}" title="打开对话检视器">
-                ${ICONS.chat}
-              </button>
-              <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新增子分支事项（自动继承本节点产出）">
-                ${ICONS.branch}<span>分支</span>
-              </button>
-              ${!isSoleRoot ? `
-                <button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}" title="删除此节点">
-                  ${ICONS.close}
-                </button>` : ''}
-            </div>
-          </div>
-
-          <div class="node-pills-row">
-            <button class="tactile-pill agent-${esc(node.agent || 'antigravity')}"
-                    data-action="open-model-popover"
-                    data-node-id="${esc(node.id)}"
-                    title="在此节点切换执行模型 (Antigravity / Codex)">
-              <span class="agent-mark">${node.agent === 'codex' ? ICONS.bolt : ICONS.spark}</span>
-              <span class="pill-label">${esc(modelMeta.cleanLabel)}</span>
-              ${ICONS.chevDown}
-            </button>
-
-            <button class="tactile-pill"
-                    data-action="open-host-popover"
-                    data-node-id="${esc(node.id)}"
-                    title="在此节点切换运行算力机器 (${hostOnline ? '当前在线' : '当前离线'})">
-              <span class="dot ${hostOnline ? 'online' : 'offline'}"></span>
-              <span class="pill-label">${esc(hostLabel)}</span>
-              ${ICONS.chevDown}
-            </button>
-
-            ${modelChanged ? `<span class="relay-hint-tag">新会话接力</span>` : ''}
-          </div>
-
-          ${!hostOnline ? `<button class="switch-host" data-action="open-host-popover" data-node-id="${esc(node.id)}">执行机器离线 · 选择在线机器 →</button>` : ''}
-          ${digestText && (!isOffline || node.lastAssistantMessage) ? `
-            <div class="ai-digest" data-action="open-node-chat" data-node-id="${esc(node.id)}" title="点击展开右侧完整对话">
-              ${esc(digestText)}
-            </div>
-          ` : ''}
-
-          <div class="prompt-dock">
-            <textarea class="prompt-input" rows="1" aria-label="任务指令" data-prompt-node="${esc(node.id)}" placeholder="${esc(placeholder)}">${esc(draftPrompt)}</textarea>
-            <button class="run-circle-btn ${btnClass}"
-                    data-action="trigger-run-node"
-                    data-node-id="${esc(node.id)}"
-                    ${isBusy || !hostOnline ? 'disabled' : ''}
-                    title="${esc(btnTitle)}">
-              ${btnIcon}
-            </button>
-          </div>
-
-          ${outputsHtml}
-        </div>
-
+    const relation = node.parentId ? '子任务' : '主任务';
+    const summary = node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
+    const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
+    return `<div class="tree-branch">
+      <div class="wf-node ${isSelected ? 'selected' : ''}" id="wf-node-${esc(node.id)}"
+        data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
+        <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
+        <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
+          <span class="row-head"><span class="dot ${dotClass}"></span><b>${esc(node.title)}</b></span>
+          <span class="row-note">${relation} · ${activity(node)} · ${esc(hostLabel)}</span>
+          <span class="row-summary">${esc(summary)}</span>
+        </button>
+        <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
+      </div>
         ${children.length > 0 ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, false, selectedId)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId)).join('')}
           </div>
         ` : ''}
       </div>
@@ -2278,50 +2093,9 @@
   }
 
   function bindNodeCardEvents(container, page) {
-    container.querySelectorAll('[data-title-node]').forEach((inp) => {
-      const nodeId = inp.dataset.titleNode;
-      inp.addEventListener('focus', () => highlightSelectedNodeDomOnly(nodeId));
-      inp.addEventListener('input', () => {
-        ui.draftTitles.set(nodeId, inp.value);
-      });
-      inp.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' && !ev.isComposing) inp.blur();
-      });
-      inp.addEventListener('blur', () => {
-        const val = inp.value.trim();
-        ui.draftTitles.delete(nodeId);
-        const node = page.nodes.find((n) => n.id === nodeId);
-        if (!val) {
-          if (node) inp.value = node.title;
-          return;
-        }
-        if (node && node.title !== val) {
-          runUiTask(async () => {
-            ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, title: val });
-            renderAll(true);
-          });
-        }
-      });
-    });
-
-    container.querySelectorAll('[data-prompt-node]').forEach((inp) => {
-      const nodeId = inp.dataset.promptNode;
-      if (inp.value) resizeComposer(inp);
-      inp.addEventListener('focus', () => highlightSelectedNodeDomOnly(nodeId));
-      inp.addEventListener('input', () => {
-        storeDraft(draftKey(nodeId,'card'), inp.value);
-        resizeComposer(inp);
-      });
-      inp.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' && !ev.shiftKey && !mobileMedia.matches && !ev.isComposing) {
-          ev.preventDefault();
-          void triggerRunNode(nodeId);
-        }
-      });
-    });
-
     container.querySelectorAll('.wf-node').forEach((card) => {
       const nodeId = card.dataset.nodeId;
+      bindMove(card, page);
       card.addEventListener('dragover', (ev) => {
         ev.preventDefault();
         card.classList.add('drop-hover');
@@ -2349,7 +2123,10 @@
       });
     });
 
-    container.querySelectorAll('.out-pill').forEach((pill) => {
+  }
+
+  function bindOutputs(page) {
+    byId('task-details').querySelectorAll('.out-pill').forEach((pill) => {
       pill.addEventListener('dragstart', (ev) => {
         const node = page.nodes.find((n) => n.id === pill.dataset.nodeId);
         const out = node?.outputs?.[Number(pill.dataset.outIdx)];
@@ -2371,7 +2148,7 @@
   /* ================= 丝滑三次贝塞尔连线绘制 ================= */
   function drawEdges() {
     const svg = document.getElementById('edges-svg');
-    if (ui.mobileStack && mobileMedia.matches) {
+    if (ui.listView) {
       svg.innerHTML = '';
       return;
     }
@@ -2395,11 +2172,14 @@
       const pr = parentEl.getBoundingClientRect();
       const cr = childEl.getBoundingClientRect();
 
-      const x1 = (pr.right - planeRect.left) / scale;
-      const y1 = (pr.top + pr.height / 2 - planeRect.top) / scale;
-      const x2 = (cr.left - planeRect.left) / scale;
-      const y2 = (cr.top + cr.height / 2 - planeRect.top) / scale;
-      const dx = Math.max(34, (x2 - x1) * 0.48);
+      const vertical = Math.abs(cr.left-pr.left) < pr.width && Math.abs(cr.top-pr.top) > pr.height;
+      const dir = vertical ? Math.sign(cr.top-pr.top) : (cr.left >= pr.left ? 1 : -1);
+      const dx = vertical ? 0 : dir, dy = vertical ? dir : 0;
+      const x1 = (pr.left + pr.width*(1+dx)/2 - planeRect.left)/scale;
+      const y1 = (pr.top + pr.height*(1+dy)/2 - planeRect.top)/scale;
+      const x2 = (cr.left + cr.width*(1-dx)/2 - planeRect.left)/scale;
+      const y2 = (cr.top + cr.height*(1-dy)/2 - planeRect.top)/scale;
+      const bend = Math.max(28,Math.abs(vertical ? y2-y1 : x2-x1)*0.48);
 
       const isWorking =
         ui.busyNodes.has(n.id) ||
@@ -2409,7 +2189,7 @@
       const isSel = selId === n.id || selId === n.parentId;
       const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : 'edge-curve');
 
-      paths.push(`<path class="${cls}" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}" />`);
+      paths.push(`<path class="${cls}" d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
     }
     svg.innerHTML = paths.join('');
   }
@@ -2462,7 +2242,7 @@
       if (ui.menuOpen) closePopMenu();
       else if (document.getElementById('modal-backdrop').classList.contains('open')) closeModal();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
-      else if (ui.inspectorOpen) closeInspector();
+      else if (ui.inspectorOpen && !fixedDetails()) closeInspector();
     }
   });
 
@@ -2600,7 +2380,7 @@
       op: 'addNode',
       pageId: page.id,
       parentId: null,
-      title: '新并行主事项'
+      title: '新任务'
     });
     renderAll(true);
     locateTask(ui.snap.selectedNodeId,true);
@@ -2613,7 +2393,7 @@
       op: 'addNode',
       pageId: page.id,
       parentId,
-      title: '子分支事项'
+      title: '新子任务'
     });
     renderAll(true);
     locateTask(ui.snap.selectedNodeId,true);
@@ -2624,10 +2404,10 @@
     if (!page) return;
     const node = page.nodes.find((n) => n.id === nodeId);
     const hasChildren = page.nodes.some((n) => n.parentId === nodeId);
-    if (hasChildren || node?.orcaSessionId) {
+    if (node) {
       const tip = hasChildren
         ? `确认删除「${node?.title || '该节点'}」及其下属全部子分支吗？`
-        : `确认从画布移除已关联会话的节点「${node?.title || ''}」吗？`;
+        : `确认移除任务「${node?.title || ''}」吗？`;
       if (!window.confirm(tip)) return;
     }
     closePopMenu();
@@ -2643,10 +2423,10 @@
     renderAll(true);
   }
 
-  async function quickMountShelfItem(idx, item = ui.snap?.shelf?.[idx], target = null) {
+  async function quickMountShelfItem(item, target) {
     const page = activePage();
     if (!item || !page) return;
-    const targetNode = target || resolveSelectedNodeInPage(page);
+    const targetNode = target;
     if (!targetNode) {
       showToast('当前页面暂无可挂载节点');
       return;
@@ -2667,49 +2447,6 @@
     showToast(`已挂载至「${targetNode.title}」`);
     renderAll(true);
   }
-
-  async function triggerRunNode(nodeId) {
-    if (ui.busyNodes.has(nodeId)) return;
-    const page = activePage();
-    if (!page) return;
-    const previousInspector = ui.inspectorNodeId;
-    const inp = document.querySelector(`[data-prompt-node="${CSS.escape(nodeId)}"]`);
-    const key = draftKey(nodeId,'card');
-    const typedText = (inp?.value ?? readDraft(key) ?? '').trim();
-    const node = page.nodes.find((n) => n.id === nodeId);
-    if (!checkTarget(node)) return;
-    const finalPrompt = typedText;
-    if (!finalPrompt) {
-      showToast('请先输入该节点的任务指令');
-      inp?.focus();
-      return;
-    }
-
-    ui.busyNodes.add(nodeId);
-    renderWorkflowTrees(true);
-    try {
-      showToast('正在派发至算力机器…');
-      const result = await callHub('mindflow.runNode', {
-        pageId: page.id,
-        nodeId,
-        promptOverride: finalPrompt
-      });
-      if (activePage()?.id === page.id) ui.snap = result;
-      // 仅在后端确认派发成功后才清空草稿，失败时完整保留用户已输入文本
-      if ((readDraft(key) ?? finalPrompt).trim() === finalPrompt) storeDraft(key,null);
-      const afterInp = document.querySelector(`[data-prompt-node="${CSS.escape(nodeId)}"]`);
-      if (afterInp && !readDraft(key)) afterInp.value = '';
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-      return;
-    } finally {
-      ui.busyNodes.delete(nodeId);
-      renderAll(true);
-    }
-    if (activePage()?.id === page.id && ui.inspectorNodeId === previousInspector) await openNodeChat(nodeId);
-  }
-
-  /* ================= 右侧悬浮对话检视器（支持工具聚合、系统条区分、竞态保护） ================= */
 
   function formatMessageBodyHtml(rawText) {
     const escaped = esc(rawText);
@@ -2786,7 +2523,8 @@
   async function openNodeChat(nodeId) {
     const page = activePage();
     if (!page) return;
-    const isSwitchingNode = ui.inspectorNodeId !== nodeId;
+    if (!page.nodes.some(n => n.id === nodeId)) return;
+    const isSwitchingNode = ui.inspectorNodeId !== nodeId || !ui.inspectorOpen;
     ui.inspectorNodeId = nodeId;
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
@@ -2796,6 +2534,7 @@
 
   function closeInspector() {
     ui.inspectorOpen = false;
+    ui.inspectorNodeId = '';
     ui.chatReqSeq++;
     document.getElementById('inspector').classList.add('closed');
   }
@@ -2810,32 +2549,13 @@
     }
 
     restoreComposer(node.id);
-    document.getElementById('ins-title').textContent = node.title;
-    const modelMeta = findModelMeta(node.agent, node.model);
-    const sessionHostId = node.host;
-    const hostMeta = findHostMeta(sessionHostId);
-    const isWorking = ui.busyNodes.has(node.id) || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
-
-    document.getElementById('ins-meta').innerHTML = `
-      <span class="dot ${isWorking ? 'working' : (node.liveState === 'offline' ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'))}"></span>
-      <span>${esc(modelMeta.cleanLabel)}</span>
-      <span>·</span>
-      <span>${esc(stripLeadingEmoji(hostMeta.label))}</span>
-      ${node.orcaSessionId ? `<span>· #${esc(node.orcaSessionId.slice(0, 8))}</span>` : ''}
-    `;
-
-    if (hostMeta.online === false || (node.sessionHost && node.sessionHost !== node.host)) {
-      byId('ins-meta').insertAdjacentHTML('beforeend', `<button class="mini-tool" data-action="open-host-popover" data-node-id="${esc(node.id)}">${hostMeta.online === false ? '离线 · 换机器' : '新会话接力'}</button>`);
-    }
-    const sendBtn = document.getElementById('ins-send-btn');
-    sendBtn.disabled = ui.busyNodes.has(node.id) || findHostMeta(node.host).online === false;
-    sendBtn.innerHTML = ui.busyNodes.has(node.id) ? `${ICONS.spinner}<span>发送中</span>` : '发送';
-
+    const modelMeta = findModelMeta(node.agent,node.model);
+    showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
     if (!node.orcaSessionId) {
       box.innerHTML = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
-          此节点尚未启动对话。<br/>在卡片内或下方输入框填写需求并发送，即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上启动。
+          <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
         </div>`;
       return;
     }
@@ -3030,7 +2750,7 @@
       } else {
         await reloadSnapshot(true);
       }
-      showToast('已加入顶部上下文胶囊架');
+      showToast('已加入素材库，请从「添加资料」选择挂载');
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -3227,7 +2947,10 @@
       if (act === 'find-task' && ui.snap) return browseTasks();
       if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
       if (act === 'toggle-theme') return toggleTheme();
-      if (act === 'toggle-mobile-stack') return toggleMobileStack();
+      if (act === 'list-view' || act === 'map-view') return switchView(act === 'list-view');
+      if (act === 'edit-task') return editTask(ui.inspectorNodeId);
+      if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
+      if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
       if (act === 'open-live-sessions') return openLiveSessionsMenu(actionEl);
       if (act === 'open-hub-modal') return void runUiTask(openHubModal);
@@ -3255,9 +2978,6 @@
       if (act === 'remove-page') {
         ev.stopPropagation();
         return void runUiTask(() => removePage(actionEl.dataset.pageId));
-      }
-      if (act === 'quick-mount-shelf') {
-        return void runUiTask(() => quickMountShelfItem(Number(actionEl.dataset.shelfIdx)));
       }
       if (act === 'open-input-target') {
         ev.stopPropagation();
@@ -3351,10 +3071,6 @@
           renderAll(true);
         });
       }
-      if (act === 'trigger-run-node') {
-        ev.stopPropagation();
-        return void triggerRunNode(actionEl.dataset.nodeId);
-      }
       if (act === 'create-page-from-project') {
         const p = window._sortedModalProjects?.[Number(actionEl.dataset.projIdx)];
         if (!p) return;
@@ -3419,9 +3135,10 @@
     if (ui.reloadInFlight) return;
     ui.reloadInFlight = true;
     try {
+      const previous = ui.inspectorNodeId;
       ui.snap = await callHub('mindflow.getSnapshot', {});
       renderAll(forceTree);
-      if (ui.inspectorOpen) await refreshInspectorChat(false);
+      if (ui.inspectorOpen && previous === ui.inspectorNodeId) await refreshInspectorChat(false);
     } catch (err) {
       byId('sync-note').hidden = false;
       byId('sync-note').textContent = '连接中断 · 草稿已保留，正在重连';

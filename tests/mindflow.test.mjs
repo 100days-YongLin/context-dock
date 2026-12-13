@@ -172,3 +172,36 @@ test('project catalog survives Hub restart and opening a project twice reuses it
   await open('second')
   assert.equal(buildSnapshot().pages.length,count+1)
 })
+
+test('local folder workspaces keep group and tab identity, excluding archived and remote folders',async()=>{
+  const {indexOrca}=await import('../context-dock-plugin/src/orca-index.mjs')
+  const folder={id:'f',projectGroupId:'g',folderPath:'/course',name:'课程'}
+  const rows=[
+    {domain:'workspaceSession',part_key:'["unifiedTabs","folder:f"]',
+      payload:'[{"id":"structured-agent-session-s","contentType":"agent-session"}]'},
+    {domain:'projectGroups',payload:'[{"id":"g","name":"教学"}]'},
+    {domain:'folderWorkspaces',payload:JSON.stringify([folder,
+      {...folder,id:'a',isArchived:true},{...folder,id:'b',connectionId:'remote'}])}
+  ]
+  const {projects,agents}=await indexOrca([],[],rows)
+  assert.deepEqual(projects.map(p=>[p.id,p.groupName,p.workDir]),[['folder:f','教学','/course']])
+  assert.equal(agents[0].folderPath,'/course')
+})
+
+test('imported worktree and its child dispatch in the directory reported by Orca',async t=>{
+  const {api}=await hub(t)
+  const pageId='page_default'
+  const agent={orcaSessionId:'s',worktreeId:'repo::/branch::workspace:1'}
+  await api('worker/heartbeat',{workerId:'mac',agents:[agent]})
+  const change=async input=>(await api('request',{name:'mindflow.mutate',input:{pageId,...input}})).output.pages[0].nodes.at(-1)
+  const parent=await change({op:'importSession',orcaSessionId:'s',workDir:'/incorrect'})
+  const child=await change({op:'addNode',parentId:parent.id})
+  for(const node of [parent,child]){
+    assert.equal(node.workDir,'/branch')
+    const pending=api('request',{name:'mindflow.runNode',input:{pageId,nodeId:node.id,promptOverride:'test'}})
+    const {jobs:[job]}=await api('worker/poll?workerId=mac')
+    assert.equal(job.payload.workDir,'/branch')
+    await api('worker/result',{jobId:job.jobId,result:{workerId:'mac',orcaSessionId:node.orcaSessionId||'child'}})
+    assert.equal((await pending).ok,true)
+  }
+})

@@ -461,7 +461,7 @@ export function createStandaloneHub({
       .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .map(a => ({
         worktreeId: a.worktreeId || '',
-        workDir: String(a.worktreeId || '').split('::')[1] || '',
+        workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
         workspace: a.workspace || '',
         updatedAt: a.updatedAt || 0,
         orcaSessionId: a.orcaSessionId,
@@ -629,6 +629,7 @@ export function createStandaloneHub({
         page.nodes.push({
           id: newId,
           parentId: parent ? parent.id : null,
+          workDir: parent?.workDir || '',
           title: payload.title || (parent ? '子分支任务' : '新主事项'),
           agent: payload.agent || parent?.agent || 'antigravity',
           model: payload.model || parent?.model || 'gemini-4-neon',
@@ -673,6 +674,7 @@ export function createStandaloneHub({
         page.nodes.push({
           id: newId,
           parentId: payload.parentId || null,
+          workDir: String(liveHit?.worktreeId || '').split('::')[1] || liveHit?.folderPath || '',
           title: shortTitle(payload.title || '导入会话'),
           agent,
           model,
@@ -1099,7 +1101,7 @@ export function createStandaloneHub({
                 (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
 
             const execRes = await dispatchJobToWorker(targetHost, 'runNode', {
-              workDir: page.workDir,
+              workDir: node.workDir || page.workDir,
               pageTitle: page.title,
               node: {
                 ...node,
@@ -1178,7 +1180,7 @@ export function createStandaloneHub({
             throw new Error(`该会话所在的算力机「${offlineLabel}」当前离线`)
           }
           const focusRes = await dispatchJobToWorker(hostWorker.id, 'focusNative', {
-            workDir: page.workDir,
+            workDir: node.workDir || page.workDir,
             orcaSessionId: node.orcaSessionId
           })
           output = {

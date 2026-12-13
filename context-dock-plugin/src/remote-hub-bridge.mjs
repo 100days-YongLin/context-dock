@@ -454,6 +454,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
         const instruction = String(node?.prompt || '').trim()
         if (!instruction) throw new Error('Empty instruction')
 
+        if (node.workDir && !fs.existsSync(expandHome(workDir))) {
+          throw Error('原会话工作目录不可用，请检查工作树或执行设备')
+        }
         const { workDir: execDir, remapped } = await resolveExecutableWorkDir(workDir)
 
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {

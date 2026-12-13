@@ -521,7 +521,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       workspace: a.workspace || '',
       worktreeId: a.worktreeId || '',
       updatedAt: a.updatedAt || 0,
-      workDir: String(a.worktreeId || '').split('::')[1] || '',
+      workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
       host: a._hostKey || 'local'
     }))
 
@@ -656,6 +656,7 @@ export async function runOrSteerMindflowNode(
 
   try {
 
+  const taskDir = node.workDir || page.workDir
   const envSelector = node.host?.startsWith('env:') ? node.host.slice(4) : ''
   const modelChanged =
     Boolean(node.orcaSessionId) &&
@@ -669,12 +670,12 @@ export async function runOrSteerMindflowNode(
       root,
       node.orcaSessionId,
       node.title,
-      page.workDir,
+      taskDir,
       node.inputs
     )
     const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction, '--now']
     if (envSelector) sendArgs.push('--environment', envSelector)
-    await runOrcaJson(sendArgs, { cwd: page.workDir, timeoutMs: 15000 })
+    await runOrcaJson(sendArgs, { cwd: taskDir, timeoutMs: 15000 })
 
     saveMindflowRaw(root, (st) => {
       const p = st.pages.find((x) => x.id === pageId)
@@ -694,7 +695,8 @@ export async function runOrSteerMindflowNode(
   const contextHeader = buildContextPromptHeader(root, node.inputs, prevNote)
   const fullPrompt = `${contextHeader}【当前节点任务：${node.title}】\n${instruction}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`
 
-  let execWorkDir = page.workDir && fs.existsSync(page.workDir) ? page.workDir : ''
+  let execWorkDir = taskDir && fs.existsSync(taskDir) ? taskDir : ''
+  if (!envSelector && node.workDir && !execWorkDir) throw Error('原会话工作目录不可用，请检查工作树')
   if (!envSelector && !execWorkDir) {
     const fallbackDir = path.join(os.homedir(), 'orca', 'projects', 'mindflow-workspace')
     fs.mkdirSync(fallbackDir, { recursive: true })
@@ -761,7 +763,7 @@ export async function runOrSteerMindflowNode(
   }
 
   if (newSessionId) {
-    syncNodeInputsToVaultSession(root, newSessionId, node.title, page.workDir, node.inputs)
+    syncNodeInputsToVaultSession(root, newSessionId, node.title, taskDir, node.inputs)
   }
 
   saveMindflowRaw(root, (st) => {
@@ -825,8 +827,9 @@ export async function focusNativeOrcaSession(
   const node = page?.nodes?.find((n) => n.id === nodeId)
   if (!page) throw new Error('未找到工作区')
 
-  if (page.workDir && fs.existsSync(page.workDir)) {
-    await runOrcaJson(['worktree', 'activate', '--worktree', `path:${page.workDir}`], {
+  const taskDir = node?.workDir || page.workDir
+  if (taskDir && fs.existsSync(taskDir)) {
+    await runOrcaJson(['worktree', 'activate', '--worktree', `path:${taskDir}`], {
       timeoutMs: 6000
     }).catch(() => {})
   }
@@ -941,6 +944,7 @@ export async function mutateMindflowGraph(
       page.nodes.push({
         id: newId,
         parentId: parent ? parent.id : null,
+        workDir: parent?.workDir || '',
         title: payload.title || (parent ? '新建子分支任务' : '新建独立主事项'),
         agent: payload.agent || parent?.agent || 'antigravity',
         model: payload.model || parent?.model || 'gemini-4-neon',
@@ -973,6 +977,7 @@ export async function mutateMindflowGraph(
       page.nodes.push({
         id: newId,
         parentId: payload.parentId || null,
+        workDir: payload.workDir || '',
         title: shortTitle(payload.title || '导入对话'),
         agent,
         model,
@@ -1051,7 +1056,7 @@ export async function mutateMindflowGraph(
             root,
             node.orcaSessionId,
             node.title,
-            page.workDir,
+            node.workDir || page.workDir,
             node.inputs
           )
         }

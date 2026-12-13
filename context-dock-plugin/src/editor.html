@@ -1928,7 +1928,12 @@
     return (ui.snap.orcaSessions || ui.snap.unboundLiveSessions || []).filter(s => {
       if (host && !['auto','local'].includes(host) && s.host !== host) return false;
       if (host === 'local' && ui.snap.hubMode === 'local' && s.host !== host) return false;
-      if (normalize(s.workDir) !== directory || !s.orcaSessionId) return false;
+      if (!s.orcaSessionId) return false;
+      if (normalize(s.workDir) !== directory) {
+        const [repo, path] = String(s.worktreeId || '').split('::');
+        if (!repo || !path || !projects.some(p => p.id === repo && (p.hostId || 'local') === s.host)) return false;
+        if (ui.snap.catalog.projects.some(p => (p.hostId || 'local') === s.host && normalize(p.workDir) === normalize(path))) return false;
+      }
       const key = JSON.stringify([s.host,s.orcaSessionId]);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -1940,11 +1945,13 @@
     return sessions.map(s => {
       const linked = page.nodes.find(n => n.orcaSessionId === s.orcaSessionId);
       const selected = linked && linked.id === ui.inspectorNodeId && ui.inspectorOpen;
+      const branch = s.workDir && directoryKey(s.workDir) !== directoryKey(page.workDir)
+        ? ' · ' + (s.workspace || s.workDir.split('/').pop()) : '';
       const provider = s.agent === 'codex' ? 'Codex' : s.agent === 'antigravity' ? 'Antigravity' : s.agent;
       return `<button class="orca-row ${selected ? 'current' : ''}" data-action="pick-orca-session"
         data-page="${esc(page.id)}" data-session="${esc(s.orcaSessionId)}" data-host="${esc(s.host)}">
         <span class="dot ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}"></span>
-        <span class="orca-name"><b>${esc(s.title)}</b><small>${esc(provider)} · ${esc(stripLeadingEmoji(findHostMeta(s.host).label))}${linked ? ' · 已关联' : ''}</small></span>
+        <span class="orca-name"><b>${esc(s.title)}</b><small>${esc(provider)} · ${esc(stripLeadingEmoji(findHostMeta(s.host).label))}${esc(branch)}${linked ? ' · 已关联' : ''}</small></span>
         <span class="orca-state">${esc(stateLabels[s.state] || '打开')}</span>
       </button>`;
     }).join('');
@@ -1990,7 +1997,7 @@
       let node = page.nodes.find(n => n.orcaSessionId === session);
       if (!node) {
         const result = await callHub('mindflow.mutate',{op:'importSession',pageId,orcaSessionId:session,
-          title:s.title,agent:s.agent,model:s.model || '',host});
+          title:s.title,agent:s.agent,model:s.model || '',workDir:s.workDir,host});
         if (activePage()?.id !== pageId) return;
         ui.snap = result;
         renderAll(true);

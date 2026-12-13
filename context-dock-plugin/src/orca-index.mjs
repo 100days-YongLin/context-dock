@@ -8,7 +8,7 @@ import fs from 'node:fs'
 const run = promisify(execFile)
 const query = `
 SELECT domain, '' AS part_key, payload FROM profile_state_documents
- WHERE domain IN ('repos','projectGroups')
+ WHERE domain IN ('repos','projectGroups','folderWorkspaces')
 UNION ALL
 SELECT domain, part_key, payload FROM profile_state_document_parts
  WHERE domain='workspaceSession' AND part_key LIKE '["unifiedTabs",%';`
@@ -31,7 +31,20 @@ async function profileRows() {
 export async function indexOrca(projects,agents,rows) {
   rows ??= await profileRows()
   const repos = new Map(), groups = new Map(), tabs = new Map()
-  const allowed = new Set(projects.map(p=>p.id))
+  const folders = new Map()
+  for (const row of rows.filter(r => r.domain === 'folderWorkspaces')) {
+    try {
+      for (const f of JSON.parse(row.payload)) {
+        if (!f.id || f.isArchived || f.connectionId || !path.isAbsolute(f.folderPath || '')) continue
+        const id = 'folder:' + f.id
+        const title = f.name || path.basename(f.folderPath)
+        folders.set(id,{id,title,fullName:title,workDir:f.folderPath,displayWorkDir:f.folderPath})
+        repos.set(id,{projectGroupId:f.projectGroupId,projectGroupOrder:f.sortOrder})
+      }
+    } catch { /* Older profiles can lack folder metadata. */ }
+  }
+  projects = [...projects,...[...folders.values()].filter(f => !projects.some(p => p.workDir === f.workDir))]
+  const allowed = new Set([...projects.map(p=>p.id),...folders.keys()])
   for (const row of rows) {
     try {
       const data = JSON.parse(row.payload)
@@ -62,5 +75,8 @@ export async function indexOrca(projects,agents,rows) {
     tabs.delete(a.orcaSessionId)
     return {...tab,...a,title:tab.title || a.title}
   })
-  return {projects:catalog,agents:[...merged,...tabs.values()]}
+  return {projects:catalog,agents:[...merged,...tabs.values()].map(a => {
+    const folder = folders.get(a.worktreeId)
+    return folder ? {...a,folderPath:folder.workDir} : a
+  })}
 }

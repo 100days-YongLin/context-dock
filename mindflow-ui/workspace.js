@@ -36,12 +36,16 @@
     const node = session || page?.nodes.find(n => n.id === id);
     if (!node) return;
     const key = draftKey(id,'chat');
+    const host = session ? session.host : node.sessionHost;
+    const chat = node.orcaSessionId && ui.snap.orcaSessions?.find(s =>
+      s.host === host && s.orcaSessionId === node.orcaSessionId && s.kind === 'chat');
     const original = session ? '' : readDraft(key) ?? (node.orcaSessionId ? '' : node.prompt || '');
     openModal(`<div class="picker-head"><strong>编辑任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
       <label for="task-name">任务名称</label><input class="finder" id="task-name" value="${esc(node.title)}">
+      ${node.orcaSessionId ? renameOption(chat?.host,'会话') : ''}
       <label for="task-note">列表备注 · 不发送给 AI</label>
       <input id="task-note" class="finder" maxlength="500" placeholder="留空显示自动摘要" value="${esc(node.note || '')}">
-      ${session ? '<small>保存后将此对话关联到 MindFlow 任务，保留 Orca 原名，不会发送消息。</small>' : `
+      ${session ? '<small>保存后将此对话关联到 MindFlow 任务，不会发送消息。</small>' : `
       <label for="task-text">${node.orcaSessionId ? '下一条指令草稿' : '启动指令'}</label>
       <textarea class="finder" rows="4" id="task-text">${esc(original)}</textarea>
       ${node.orcaSessionId && node.prompt ? '<button id="reuse-prompt" class="mini-tool">填入上次指令</button>' : ''}
@@ -49,6 +53,14 @@
       <div class="picker-head"><button class="icon-pill-btn" data-action="close-modal">取消</button>
       <button class="icon-pill-btn primary" id="save-task">保存</button></div>`);
     const name = byId('task-name');
+    const sync = byId('sync-orca');
+    // Existing task aliases may predate sync. A note-only edit must never push one.
+    if (sync) {
+      sync.checked = false;
+      let chosen = false;
+      sync.onchange = () => { chosen = true; };
+      name.oninput = () => { if (!chosen) sync.checked = name.value.trim() !== node.title; };
+    }
     const text = byId('task-text');
     const save = byId('save-task');
     if (byId('reuse-prompt')) byId('reuse-prompt').onclick = () => {
@@ -64,19 +76,24 @@
       save.disabled = true;
       try {
         const changes = {title:name.value.trim(),note};
+        if (sync?.checked && changes.title !== chat.title) {
+          Object.assign(changes,{syncOrca:true,expectedSessionId:node.orcaSessionId,expectedHost:host});
+          save.textContent = '同步中…';
+        }
         const input = session
           ? {op:'importSession',orcaSessionId:session.orcaSessionId,host:session.host,agent:session.agent,
             model:session.model || '',workDir:session.workDir,editLabel:true}
           : {op:'updateNode',nodeId:id,...(!node.orcaSessionId && prompt !== original ? {prompt} : {})};
         const result = await callHub('mindflow.mutate',{pageId:page.id,...input,...changes});
         if (activePage()?.id === page.id) ui.snap = result;
+        if (changes.syncOrca) showToast('已同步到 Orca');
         if (prompt !== original) {
           storeDraft(key,prompt);
           if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer); }
         }
         if (save.isConnected) closeModal();
         renderAll(true);
-      } finally { save.disabled = false; }
+      } finally { save.textContent = '保存'; save.disabled = false; }
     });
   }
 

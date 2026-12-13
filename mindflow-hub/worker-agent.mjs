@@ -3,6 +3,7 @@
  * MindFlow Outbound Compute Worker Connector
  * Zero external npm dependencies (Node.js >= 18).
  */
+import { renameOrca } from './labels.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -447,7 +448,10 @@ export function startMindflowWorkerConnector({
     let error = ''
 
     try {
-      if (type === 'runNode') {
+      if (type === 'renameOrca') {
+        result = await renameOrca(runOrcaJson, payload)
+        catalogCache.fetchedAt = 0
+      } else if (type === 'runNode') {
         const { workDir, node, modelChanged, forceNewLaunch } = payload
         const instruction = String(node?.prompt || '').trim()
         if (!instruction) throw new Error('Empty instruction')
@@ -580,7 +584,7 @@ export function startMindflowWorkerConnector({
         body: JSON.stringify({
           workerId: finalWorkerId,
           label: defaultLabel,
-          capabilities: {
+          capabilities: { rename: true,
             feishuSync: vaultTel.hasFeishuSync
           },
           agents: index?.agents || agentRes.agents || [],

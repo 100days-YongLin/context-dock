@@ -3,7 +3,7 @@
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { setTabLabel } from './labels.mjs'
+import { setTabLabel, renameTarget } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -367,6 +367,7 @@ export function createStandaloneHub({
         id: wid,
         label,
         online,
+        canRename: online && Boolean(live?.canRename),
         modelKeys: (live?.models || []).map(m=>m?.value).filter(Boolean),
         kind: 'worker'
       })
@@ -474,6 +475,7 @@ export function createStandaloneHub({
       .filter(a => a.orcaSessionId)
       .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .map(a => ({
+        kind: a.kind,
         worktreeId: a.worktreeId || '',
         workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
         workspace: a.workspace || '',
@@ -919,6 +921,7 @@ export function createStandaloneHub({
         const entry = prev || { id: wid, queue: [], pollRes: null }
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
+        entry.canRename = body.capabilities?.rename === true
         entry.hasFeishuSync = Boolean(body.capabilities?.feishuSync)
         entry.agents = Array.isArray(body.agents) ? body.agents : entry.agents || []
         entry.models = Array.isArray(body.models) ? body.models : entry.models || []
@@ -1093,7 +1096,23 @@ export function createStandaloneHub({
         if (name === 'mindflow.getSnapshot') {
           output = buildSnapshot()
         } else if (name === 'mindflow.mutate') {
-          output = mutateGraph(input.op, input.payload || input)
+          const payload = input.payload || input
+          if (payload.syncOrca === true) {
+            const target = renameTarget(buildSnapshot(), input.op, payload)
+            const {host, kind, id, label} = target
+            const result = await dispatchJobToWorker(host, 'renameOrca', {kind,id,label}, 12000)
+            if (!result?.renamed) throw Error('Orca 未确认改名，请刷新后检查')
+            const worker = workers.get(host)
+            if (kind === 'project') {
+              const project = worker?.projects.find(p => p.id === id)
+              if (project) Object.assign(project,{title:label,fullName:label})
+              payload.label = '' // Drop the local alias so future Orca changes stay visible.
+            } else {
+              const chat = worker?.agents.find(a => a.orcaSessionId === id)
+              if (chat) chat.title = label
+            }
+          }
+          output = mutateGraph(input.op, payload)
         } else if (name === 'mindflow.runNode') {
           const st = readState()
           const page = st.pages.find((p) => p.id === input.pageId)

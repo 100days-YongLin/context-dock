@@ -258,3 +258,57 @@ for (const mode of ['local','hub']) {
     assert.deepEqual(reset.tabLabels,{'project:["mac","r"]':'子项目'})
   })
 }
+
+test('rename is pinned to the current chat owner, with no local write on failure', async t => {
+  const {api,dir,buildSnapshot} = await hub(t)
+  const node = {id:'n',title:'old',orcaSessionId:'s',host:'next',launchedHost:'mac'}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({
+    pages:[{id:'p',nodes:[node]}],activePageId:'p'
+  }))
+  await api('worker/heartbeat',{workerId:'next'})
+  await api('worker/heartbeat',{workerId:'mac',capabilities:{rename:true},
+    agents:[{orcaSessionId:'s',kind:'chat'}],projects:[{id:'repo',workDir:'/test',title:'old'}]})
+  const mutate = input => api('request',{name:'mindflow.mutate',input:{syncOrca:true,...input}})
+  const change = {op:'updateNode',pageId:'p',nodeId:'n',title:'new',expectedSessionId:'s',expectedHost:'mac'}
+  assert.equal((await mutate({...change,expectedHost:'next'})).ok,false)
+  assert.equal((await mutate({...change,expectedSessionId:'other'})).ok,false)
+  assert.equal((await mutate({op:'setTabLabel',key:'group:g',label:'new'})).ok,false)
+  for (const ok of [false,true]) {
+    const request = mutate(change)
+    const {jobs:[job]} = await api('worker/poll?workerId=mac')
+    assert.equal(job.type,'renameOrca')
+    assert.deepEqual(job.payload,{kind:'chat',id:'s',label:'new'})
+    await api('worker/result',{jobId:job.jobId,ok,result:{renamed:ok}})
+    assert.equal((await request).ok,ok)
+    assert.equal(buildSnapshot().pages[0].nodes[0].title,ok?'new':'old')
+  }
+  const key = 'project:["mac","repo"]'
+  const request = mutate({op:'setTabLabel',key,label:'new'})
+  const {jobs:[job]} = await api('worker/poll?workerId=mac')
+  assert.deepEqual(job.payload,{kind:'project',id:'repo',label:'new'})
+  await api('worker/result',{jobId:job.jobId,result:{renamed:true}})
+  assert.equal((await request).ok,true)
+  assert.equal(buildSnapshot().catalog.projects[0].title,'new')
+  assert.equal(buildSnapshot().tabLabels[key],undefined)
+})
+
+test('Orca CLI rename uses local immutable IDs and display fields only', async () => {
+  const {renameOrca} = await import('../mindflow-hub/labels.mjs')
+  const calls = []
+  const run = async args => {
+    calls.push(args)
+    return {setups:[{id:'setup',repoId:'repo',hostId:'local'}]}
+  }
+  const label = '开题 - PhD'
+  await renameOrca(run,{kind:'chat',id:'s',label})
+  await renameOrca(run,{kind:'project',id:'folder:f',label})
+  await renameOrca(run,{kind:'project',id:'repo',label})
+  assert.deepEqual(calls,[
+    ['chat','rename','--session','s','--name',label,'--environment','local'],
+    ['worktree','set','--worktree','folder:f','--display-name',label,'--environment','local'],
+    ['project','setups','--environment','local'],
+    ['project','setup-update','--setup','setup','--host','local','--display-name',label,'--environment','local']
+  ])
+  await assert.rejects(renameOrca(run,{kind:'project',id:'missing',label}))
+  assert.equal(calls.length,5)
+})

@@ -1,3 +1,4 @@
+import { renameOrca } from './labels.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -449,7 +450,10 @@ function createEmbeddedConnector(cfg, vaultDir) {
     let error = ''
 
     try {
-      if (type === 'runNode') {
+      if (type === 'renameOrca') {
+        result = await renameOrca(runOrcaJson, payload)
+        catalogCache.fetchedAt = 0
+      } else if (type === 'runNode') {
         const { workDir, node, modelChanged, forceNewLaunch } = payload
         const instruction = String(node?.prompt || '').trim()
         if (!instruction) throw new Error('Empty instruction')
@@ -582,7 +586,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
           body: JSON.stringify({
             workerId: cfg.workerId,
             label: cfg.workerName,
-            capabilities: {
+            capabilities: { rename: true,
               feishuSync: true
             },
             agents: index.agents,

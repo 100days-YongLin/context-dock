@@ -124,14 +124,23 @@
       workDir:p.workDir,host:p.hostId || 'local'},++navigationVersion);
   }
 
+  function renameOption(host, noun) {
+    const device = ui.snap.catalog.hosts.find(h => h.id === host);
+    if (!device?.canRename) return '<small>仅保存在 MindFlow。当前设备或条目不支持同步改名。</small>';
+    return `<label><input type="checkbox" id="sync-orca" checked> 同步修改 ${esc(device.label || host)} 的 Orca ${noun}名称</label>`;
+  }
+
   function editTab(entry,kind) {
     const key = entry.editKey;
     const current = ui.snap.tabLabels?.[key];
+    const project = ui.snap.catalog.projects.find(p => p.id && key === 'project:'+JSON.stringify([p.hostId || 'local',p.id]));
+    const source = project?.fullName || entry.original;
     openModal(`<div class="picker-head"><strong>编辑${kind}名称</strong>
       <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <label for="tab-name">MindFlow 显示名</label>
-      <input id="tab-name" class="finder" maxlength="100" value="${esc(current || entry.original)}">
-      <small>保留 Orca 原名和文件夹路径。原名为「${esc(entry.original)}」。</small>
+      <label for="tab-name">显示名称</label>
+      <input id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
+      ${project ? renameOption(project.hostId || 'local','子项目') : '<small>仅修改 MindFlow 显示名。Orca 暂不支持同步此项。</small>'}
+      <small>原名为「${esc(source)}」。不会更改文件夹路径。</small>
       <div class="picker-head"><button class="icon-pill-btn" id="reset-tab" ${current?'':'disabled'}>恢复原名</button>
       <button id="save-tab" class="icon-pill-btn primary">保存</button></div>`);
     const field = byId('tab-name'), save = byId('save-tab'), reset = byId('reset-tab');
@@ -139,11 +148,17 @@
       if (save.disabled) return;
       save.disabled = reset.disabled = true;
       try {
-        const result = await callHub('mindflow.mutate',{op:'setTabLabel',key,label});
+        const syncOrca = !!(label && label !== source && byId('sync-orca')?.checked);
+        if (syncOrca) save.textContent = '同步中…';
+        const result = await callHub('mindflow.mutate',{op:'setTabLabel',key,label,syncOrca});
+        if (syncOrca) {
+          ui.snap.catalog.projects = result.catalog.projects;
+          showToast('已同步到 Orca');
+        }
         ui.snap.tabLabels = result.tabLabels;
         if (save.isConnected) closeModal();
         renderChrome();
-      } finally { save.disabled = false; reset.disabled = !current; }
+      } finally { save.textContent = "保存"; save.disabled = false; reset.disabled = !current; }
     });
     field.select();
     field.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };

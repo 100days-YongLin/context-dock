@@ -1,5 +1,5 @@
 import { indexOrca } from './orca-index.mjs'
-import { setTabLabel } from './labels.mjs'
+import { setTabLabel, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -119,6 +119,7 @@ export async function discoverOrcaCatalog(force = false) {
       id: 'local',
       label: localHostName,
       kind: 'local',
+      canRename: true,
       online: true,
       environmentSelector: ''
     }
@@ -489,6 +490,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
 
       return {
         ...node,
+        sessionHost: live?._hostKey,
         liveState,
         lastAssistantMessage: live?.lastAssistantMessage || node.lastAssistantMessage || '',
         outputs: collectNodeOutputs(node, vaultSnap)
@@ -513,6 +515,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   const orcaSessions = [...liveAgentMap.values()]
     .filter((a) => a.orcaSessionId)
     .map((a) => ({
+      kind: a.kind,
       orcaSessionId: a.orcaSessionId,
       title: a.title || a.workspace || '未命名对话',
       agent: a.agent || 'antigravity',
@@ -844,6 +847,11 @@ export async function mutateMindflowGraph(
 ) {
   const root = ensureVault(vaultDir)
 
+  if (payload.syncOrca === true) {
+    const target = renameTarget(await getMindflowSnapshot(root),op,payload)
+    await renameOrca(runOrcaJson,target)
+    if (target.kind === 'project') payload = {...payload,label:''}
+  }
   saveMindflowRaw(root, (st) => {
     if (op === 'setTabLabel') return setTabLabel(st, payload)
     if (op === 'selectPage') {
@@ -1080,5 +1088,5 @@ export async function mutateMindflowGraph(
     return st
   })
 
-  return await getMindflowSnapshot(root)
+  return await getMindflowSnapshot(root,{forceCatalog:payload.syncOrca === true})
 }

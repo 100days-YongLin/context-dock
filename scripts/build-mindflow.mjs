@@ -3,11 +3,14 @@ import { fileURLToPath } from 'node:url'
 
 const root = new URL('../', import.meta.url)
 const read = name => fs.readFileSync(new URL('mindflow-ui/' + name, root), 'utf8').trimEnd()
+// Bundle markdown-it 15.0.3 from the npm browser distribution for offline Orca frames.
+const markdown = '/*! markdown-it 15.0.3\n'+read('vendor/markdown-it.LICENSE')+'\n*/\n' +
+  read('vendor/markdown-it.js').replace(/\n\/\/# sourceMappingURL=.*$/, '') + '\n'
 const parts = ['runtime', 'navigation', 'workspace', 'sessions', 'projects', 'canvas', 'messages', 'chat', 'actions']
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => read('styles.css') + '\n' + read('workspace.css') + '\n' + read('chat.css'))
-  .replace('/* modules */', () => parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
+  .replace('/* modules */', () => markdown + parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
 for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/index.html']) {
   const file = fileURLToPath(new URL(name, root))
   if (process.argv.includes('--check')) {

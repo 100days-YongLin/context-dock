@@ -5,6 +5,7 @@ import vm from 'node:vm'
 
 const source = name => fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8')
 const context = vm.createContext({})
+vm.runInContext(source('vendor/markdown-it'),context)
 vm.runInContext(source('runtime').match(/function esc\(str\) \{[\s\S]*?\n  \}/)[0]+ '\n'+source('messages'),context)
 
 test('only generated prompts are collapsed, preserving user line breaks',()=>{
@@ -23,4 +24,17 @@ test('chat markup escapes HTML and keeps code literal',()=>{
   assert.match(html,/<strong>示例<\/strong>/)
   assert.match(html,/<code>\*\*literal\*\* &lt;b&gt;<\/code>/)
   assert.doesNotMatch(html,/<img|href=/)
+})
+
+test('Orca replies render block structures instead of literal separators',()=>{
+  const html=context.formatMessageBodyHtml('## 记录\n\n---\n\n1. 摘要\n   - 内容\n\n> 引用\n\n| 文件 | 状态 |\n|---|---|\n| a | 已完成 |')
+  for (const tag of ['h2','hr','ol','ul','blockquote','table','th','td']) assert.ok(html.includes('<'+tag+'>'),tag)
+  assert.match(html,/class="md-table"/)
+  assert.doesNotMatch(html,/---/)
+})
+
+test('links stay external and images do not automatically fetch resources',()=>{
+  const html=context.formatMessageBodyHtml('[文档](https://example.com) ![图](https://example.com/p.png) [本机](file:///tmp/test) <script>alert(1)</script>')
+  assert.match(html,/rel="noopener noreferrer" href="https:\/\/example.com/)
+  assert.doesNotMatch(html,/<img|<script|href="file:/)
 })

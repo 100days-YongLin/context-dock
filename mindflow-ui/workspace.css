@@ -18,6 +18,7 @@
   .wf-node.insert-below { box-shadow:0 3px var(--accent); }
   .new-child { align-self:flex-start; padding:5px; }
   .reset-layout { width:auto; padding:0 10px; }
+  #map-area { position:absolute; inset:0; overflow:clip; }
   .list-view .stage { background:var(--bg); cursor:default; }
   .list-view .canvas-plane { inset:92px auto 0 0; width:var(--rail); min-width:0; min-height:0; overflow-y:auto; padding:0 12px 36px; transform:none!important; }
   .list-view .trees-stack,.list-view .tree-branch,.list-view .tree-children { flex-direction:column; gap:6px; align-items:stretch; }
@@ -48,13 +49,16 @@
   #ins-send-btn { flex:none; }
   #task-text { resize:vertical; line-height:1.6; }
   @media(min-width:769px) {
-    .list-view .inspector-drawer { inset:0 0 0 var(--rail); width:auto; max-width:none; border-radius:0; border:0; border-left:1px solid var(--border); background:var(--card); box-shadow:none; transition:none; }
+    .stage { --chat-width:min(54%,calc(100% - 350px)); }
+    body:not(.list-view) #map-area:has(+ .inspector-drawer:not(.closed)) { right:var(--chat-width); }
+    .inspector-drawer { inset:0 0 0 auto; width:var(--chat-width); max-width:none; border-radius:0; border:0; border-left:1px solid var(--border); background:var(--card); box-shadow:none; transition:none; }
+    .list-view .inspector-drawer { left:var(--rail); width:auto; }
     .list-view #ins-close-btn { display:none; }
     .list-view .ins-header { padding:20px 28px 16px; }
-    .list-view .ins-messages { padding:25px max(28px,calc((100% - 860px)/2)); gap:18px; }
+    .ins-messages { padding:22px max(22px,calc((100% - 860px)/2)); gap:18px; }
     .list-view .msg-card { font-size:14px; line-height:1.75; max-width:92%; }
-    .list-view .compose { margin:0 max(24px,calc((100% - 890px)/2)) 24px; padding:4px; }
-    .list-view textarea.ins-input { font-size:14px; min-height:54px; }
+    .compose { margin:0 max(16px,calc((100% - 890px)/2)) 16px; padding:4px; }
+    textarea.ins-input { font-size:14px; min-height:54px; }
     .list-view .ins-title { font-size:19px; }
     .list-view .tactile-pill { height:28px; }
   }

@@ -12,7 +12,7 @@
     if (ui.listView) {
       card.scrollIntoView({block:'center'});
     } else {
-      const stage = byId('stage').getBoundingClientRect();
+      const stage = byId('map-area').getBoundingClientRect();
       const box = card.getBoundingClientRect();
       ui.panX += stage.left + (stage.width - box.width) / 2 - box.left;
       ui.panY += stage.top + Math.max(75, (stage.height - box.height) / 2) - box.top;

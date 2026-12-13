@@ -168,7 +168,7 @@
   }
 
   function stepZoom(delta, centerClientX, centerClientY) {
-    const stage = document.getElementById('stage');
+    const stage = document.getElementById('map-area');
     const rect = stage.getBoundingClientRect();
     const cx = typeof centerClientX === 'number' ? centerClientX - rect.left : rect.width / 2;
     const cy = typeof centerClientY === 'number' ? centerClientY - rect.top : rect.height / 2;

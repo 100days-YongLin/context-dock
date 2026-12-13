@@ -4,26 +4,21 @@
     return match ? match[1] : text;
   }
 
-  function inlineMessage(text) {
-    return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g).map((part,i) => {
-      if (!(i%2)) return esc(part);
-      if (part.startsWith('`')) return '<code>'+esc(part.slice(1,-1))+'</code>';
-      if (part.startsWith('**')) return '<strong>'+esc(part.slice(2,-2))+'</strong>';
-      const end = part.indexOf('](');
-      return '<a target="_blank" rel="noopener noreferrer" href="'+esc(part.slice(end+2,-1))+'">'+esc(part.slice(1,end))+'</a>';
-    }).join('');
-  }
-
+  const markdown = globalThis.markdownit({html:false, breaks:true, linkify:true});
+  // Untrusted chat replies cannot start resource requests or invoke local protocols.
+  markdown.validateLink = url => /^https?:\/\//i.test(url);
+  const rules = markdown.renderer.rules;
+  rules.link_open = (tokens,i) => '<a target="_blank" rel="noopener noreferrer" href="'+esc(tokens[i].attrGet('href'))+'">';
+  rules.image = (tokens,i) => '<a target="_blank" rel="noopener noreferrer" href="'+esc(tokens[i].attrGet('src'))+'">'+esc(tokens[i].content || '查看图片')+'</a>';
+  rules.table_open = () => '<div class="md-table"><table>';
+  rules.table_close = () => '</table></div>';
+  rules.fence = rules.code_block = (tokens,i) => {
+    const token = tokens[i];
+    const lang = (token.info || '').trim().split(/\s+/)[0];
+    return '<div class="code-block"><div>'+esc(lang)+
+      '<button class="mini-tool" data-chat="code">复制代码</button></div><pre><code>'+
+      esc(token.content.replace(/\n$/,''))+'</code></pre></div>';
+  };
   function formatMessageBodyHtml(text) {
-    return text.split(/^```([^\n]*\n[\s\S]*?)^```[ \t]*$/gm).map((part,i) => {
-      if (!(i%2)) return part.split('\n').map(line => {
-        const heading = line.match(/^#{1,6} +(.+)/);
-        if (heading) return '<strong class="chat-heading">'+inlineMessage(heading[1])+'</strong>';
-        return inlineMessage(line.replace(/^[-*] /,'• '));
-      }).join('\n');
-      const newline = part.indexOf('\n');
-      return '<div class="code-block"><div>'+esc(part.slice(0,newline))+
-        '<button class="mini-tool" data-chat="code">复制代码</button></div><pre><code>'+
-        esc(part.slice(newline+1).replace(/\n$/,''))+'</code></pre></div>';
-    }).join('');
+    return markdown.render(text);
   }

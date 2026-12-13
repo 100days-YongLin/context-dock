@@ -89,6 +89,14 @@
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
+    if (!ui.listView && !mobileMedia.matches) {
+      const bounds = byId('map-area').getBoundingClientRect();
+      const card = byId('wf-node-'+nodeId)?.getBoundingClientRect();
+      if (card && card.right > bounds.right - 16) {
+        ui.panX += Math.max(bounds.left + 12 - card.left,bounds.right - 16 - card.right);
+        applyViewportTransform();
+      }
+    }
     renderProjectSessions(page);
     await refreshInspectorChat(isSwitchingNode);
   }

@@ -230,3 +230,31 @@ test('Mini can launch without source machine, with explicit project and device-s
     if(ok)assert.equal(node.workDir,'/mini')
   }
 })
+
+for (const mode of ['local','hub']) {
+  test(mode+': tab labels and task notes persist independently of prompts and session IDs',async t=>{
+    const remote = mode === 'hub' ? await hub(t) : null
+    const dir = remote?.dir || fixture(t)
+    const file = path.join(dir,remote?'hub-state.json':'mindflow.json')
+    const node={id:'n',title:'任务',prompt:'原指令',orcaSessionId:'s',host:'mac',launchedHost:'mac'}
+    fs.writeFileSync(file,JSON.stringify({activePageId:'p',pages:[{id:'p',title:'原名',workDir:'/repo',nodes:[node]}]}))
+    async function mutate(op,payload) {
+      if (!remote) return mutateMindflowGraph(dir,{op,payload})
+      const res=await remote.api('request',{name:'mindflow.mutate',input:{op,...payload}})
+      if(!res.ok)throw Error(res.error)
+      return res.output
+    }
+    const key='group:["mac","g"]'
+    await mutate('setTabLabel',{key,label:'研究 - A'})
+    await mutate('setTabLabel',{key:'project:["mac","r"]',label:'子项目'})
+    const snap=await mutate('updateNode',{pageId:'p',nodeId:'n',title:'新名称',note:'自定义备注'})
+    assert.equal(snap.tabLabels[key],'研究 - A')
+    const page=JSON.parse(fs.readFileSync(file)).pages[0]
+    assert.deepEqual(page.nodes[0],{...node,title:'新名称',note:'自定义备注'})
+    assert.equal(page.title,'原名')
+    assert.equal(page.workDir,'/repo')
+    await assert.rejects(mutate('setTabLabel',{key:'__proto__',label:'x'}),/标识/)
+    const reset=await mutate('setTabLabel',{key,label:''})
+    assert.deepEqual(reset.tabLabels,{'project:["mac","r"]':'子项目'})
+  })
+}

@@ -49,14 +49,15 @@
     const host = stripLeadingEmoji(findHostMeta(session.host).label);
     const state = session.state || 'done';
     const meta = [agentLabel(session.agent),stateLabels[state] || '可继续',host,sessionBranch(page,session)].filter(Boolean);
-    return `<button class="session-entry" data-action="pick-orca-session"
+    return `<div class="session-line"><button class="session-entry" data-action="pick-orca-session"
       data-page="${esc(page.id)}" data-session="${esc(session.orcaSessionId)}" data-host="${esc(session.host)}">
       ${ICONS.chat}<span class="task-row">
         <span class="row-head"><span class="dot ${state === 'working' ? 'working' : 'done'}"></span><b>${esc(session.title)}</b></span>
         <span class="row-note">${esc(meta.join(' · '))}</span>
         <span class="row-summary">继续 Orca 对话</span>
       </span>
-    </button>`;
+    </button><button class="mini-tool row-edit" data-action="edit-session" data-session="${esc(session.orcaSessionId)}"
+      data-host="${esc(session.host)}" title="编辑会话显示名" aria-label="编辑会话 ${esc(session.title)}">${ICONS.pencil}</button></div>`;
   }
 
   let sessionIntent = 0;

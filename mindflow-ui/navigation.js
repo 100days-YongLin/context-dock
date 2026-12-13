@@ -22,7 +22,8 @@
   }
 
   function browseTasks() {
-    const tasks = ui.snap.pages.flatMap(page => projectEntries(page).map(entry => ({page,...entry})));
+    const tasks = projectGroups(ui.snap).flatMap(group=>group.items.flatMap(({page,label})=>
+      page ? projectEntries(page).map(entry=>({page,label,group:group.label,...entry})) : []));
     const filters = {
       '全部': () => true,
       '本项目': (_,page) => page.id === activePage()?.id,
@@ -48,12 +49,12 @@
       }
       const results = panel.querySelector('.results');
       results.replaceChildren();
-      for (const {page,node,session,unlinked} of tasks) {
+      for (const {page,label,group,node,session,unlinked} of tasks) {
         const host = stripLeadingEmoji(findHostMeta(node.host).label);
-        if (!filters[filter](node,page) || ![page.title,node.title,host,node.model,node.agent,session?.workspace,session?.title].join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
+        if (!filters[filter](node,page) || ![page.title,label,group,node.title,node.note,host,node.model,node.agent,session?.workspace,session?.title].join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
         const row = document.createElement('button');
         row.className = 'result-row';
-        row.innerHTML = `<span><b>${esc(node.title)}</b><small>${esc(page.title)} · ${esc(host)}</small></span><span>${activity(node)}</span>`;
+        row.innerHTML = `<span><b>${esc(node.title)}</b><small>${esc(label)} · ${esc(host)}</small></span><span>${activity(node)}</span>`;
         row.onclick = () => runUiTask(async () => {
           closeModal();
           closeInspector();

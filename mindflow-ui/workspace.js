@@ -31,18 +31,21 @@
     if (ui.inspectorOpen && current) showTaskDetails(page,current);
   }
 
-  function editTask(id) {
+  function editTask(id,session = null) {
     const page = activePage();
-    const node = page?.nodes.find(n => n.id === id);
+    const node = session || page?.nodes.find(n => n.id === id);
     if (!node) return;
     const key = draftKey(id,'chat');
-    const original = readDraft(key) ?? '';
+    const original = session ? '' : readDraft(key) ?? (node.orcaSessionId ? '' : node.prompt || '');
     openModal(`<div class="picker-head"><strong>编辑任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
       <label for="task-name">任务名称</label><input class="finder" id="task-name" value="${esc(node.title)}">
+      <label for="task-note">列表备注 · 不发送给 AI</label>
+      <input id="task-note" class="finder" maxlength="500" placeholder="留空显示自动摘要" value="${esc(node.note || '')}">
+      ${session ? '<small>保存后将此对话关联到 MindFlow 任务，保留 Orca 原名，不会发送消息。</small>' : `
       <label for="task-text">${node.orcaSessionId ? '下一条指令草稿' : '启动指令'}</label>
-      <textarea class="finder" rows="6" id="task-text">${esc(original || (!node.orcaSessionId ? node.prompt : '') || '')}</textarea>
+      <textarea class="finder" rows="4" id="task-text">${esc(original)}</textarea>
       ${node.orcaSessionId && node.prompt ? '<button id="reuse-prompt" class="mini-tool">填入上次指令</button>' : ''}
-      <small>${node.orcaSessionId ? '草稿只保存在本标签页。' : '启动指令随任务保存。'}保存后不会自动发送。</small>
+      <small>${node.orcaSessionId ? '草稿只保存在本标签页。' : '启动指令随任务保存。'}保存后不会自动发送。</small>`}
       <div class="picker-head"><button class="icon-pill-btn" data-action="close-modal">取消</button>
       <button class="icon-pill-btn primary" id="save-task">保存</button></div>`);
     const name = byId('task-name');
@@ -56,14 +59,21 @@
     name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
     save.onclick = () => runUiTask(async () => {
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
-      const prompt = text.value;
+      const prompt = text?.value ?? '';
+      const note = byId('task-note').value.trim();
       save.disabled = true;
       try {
-        const result = await callHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,
-          title:name.value.trim(),...(!node.orcaSessionId ? {prompt} : {})});
+        const changes = {title:name.value.trim(),note};
+        const input = session
+          ? {op:'importSession',orcaSessionId:session.orcaSessionId,host:session.host,agent:session.agent,
+            model:session.model || '',workDir:session.workDir,editLabel:true}
+          : {op:'updateNode',nodeId:id,...(!node.orcaSessionId && prompt !== original ? {prompt} : {})};
+        const result = await callHub('mindflow.mutate',{pageId:page.id,...input,...changes});
         if (activePage()?.id === page.id) ui.snap = result;
-        storeDraft(key,prompt);
-        if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer); }
+        if (prompt !== original) {
+          storeDraft(key,prompt);
+          if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer); }
+        }
         if (save.isConnected) closeModal();
         renderAll(true);
       } finally { save.disabled = false; }
@@ -85,7 +95,7 @@
     const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child')) return;
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit')) return;
       const start = node.offset || {x:0,y:0};
       let target, after, position, moved = false;
       const oldTransform = card.style.transform;

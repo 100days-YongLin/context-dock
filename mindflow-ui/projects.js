@@ -52,6 +52,7 @@
 
   // Match old workspaces by directory before falling back to their first node's host.
   function projectGroups(snapshot) {
+    const labels = snapshot.tabLabels || {};
     const projects = snapshot.catalog?.projects || [];
     const groups = new Map();
     function add(key, title, order, item) {
@@ -71,19 +72,26 @@
       for (const page of matches.length ? matches : [null]) {
         if (page) remaining.delete(page);
         add(group,title,p.groupOrder ?? 999,{project:p,page,title:matches.length > 1 ? page.title : p.title,
+          editKey:matches.length > 1 ? "page:"+page.id : "project:"+JSON.stringify([host,p.id || dir]),
           order:p.projectOrder ?? 999,host,dir});
       }
     }
     for (const page of remaining) {
-      add('custom','其他工作区',1000,{page,title:page.title,dir:page.workDir || '',order:999});
+      add('custom','其他工作区',1000,{page,editKey:'page:'+page.id,title:page.title,dir:page.workDir || '',order:999});
     }
     const sorted = [...groups.values()].sort((a,b) => a.order-b.order);
     for (const g of sorted) {
-      g.label = groupTitle(g.title);
-      if (sorted.some(other => other !== g && groupTitle(other.title) === g.label)) {
-        g.label += ' · ' + (g.items[0].project?.hostLabel || g.items[0].host);
+      g.editKey = 'group:'+g.key;
+      g.original = groupTitle(g.title);
+      g.label = labels[g.editKey] || g.original;
+      if (sorted.some(other => other !== g && (labels['group:'+other.key] || groupTitle(other.title)) === g.label)) {
+        g.label += ' · ' + (g.items[0].project?.hostLabel || g.items[0].host || '自建');
       }
       g.items.sort((a,b)=>a.order-b.order);
+      for (const item of g.items) {
+        item.original = item.title;
+        item.title = labels[item.editKey] || item.title;
+      }
       g.items.forEach((item,i)=>{
         item.label = item.title;
         if (g.items.some(other => other !== item && other.title === item.title)) {
@@ -116,7 +124,40 @@
       workDir:p.workDir,host:p.hostId || 'local'},++navigationVersion);
   }
 
+  function editTab(entry,kind) {
+    const key = entry.editKey;
+    const current = ui.snap.tabLabels?.[key];
+    openModal(`<div class="picker-head"><strong>编辑${kind}名称</strong>
+      <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <label for="tab-name">MindFlow 显示名</label>
+      <input id="tab-name" class="finder" maxlength="100" value="${esc(current || entry.original)}">
+      <small>保留 Orca 原名和文件夹路径。原名为「${esc(entry.original)}」。</small>
+      <div class="picker-head"><button class="icon-pill-btn" id="reset-tab" ${current?'':'disabled'}>恢复原名</button>
+      <button id="save-tab" class="icon-pill-btn primary">保存</button></div>`);
+    const field = byId('tab-name'), save = byId('save-tab'), reset = byId('reset-tab');
+    const submit = label => runUiTask(async()=>{
+      if (save.disabled) return;
+      save.disabled = reset.disabled = true;
+      try {
+        const result = await callHub('mindflow.mutate',{op:'setTabLabel',key,label});
+        ui.snap.tabLabels = result.tabLabels;
+        if (save.isConnected) closeModal();
+        renderChrome();
+      } finally { save.disabled = false; reset.disabled = !current; }
+    });
+    field.select();
+    field.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
+    save.onclick = () => field.value.trim() ? submit(field.value.trim()) : showToast('请填写名称');
+    reset.onclick = () => submit('');
+  }
+
   function paintTabs(track,rows,activeIndex,select) {
+    const kind = track.id === 'group-tabs' ? '项目' : '子项目';
+    const edit = track.previousElementSibling;
+    edit.onclick = () => editTab(rows[activeIndex],kind);
+    edit.title = '编辑'+kind+'名称';
+    edit.setAttribute('aria-label',edit.title);
+    if (!edit.querySelector('svg')) edit.insertAdjacentHTML('beforeend',ICONS.pencil);
     const signature = JSON.stringify([activeIndex,rows]);
     if (track.dataset.signature === signature) return;
     track.dataset.signature = signature;
@@ -128,6 +169,8 @@
       button.textContent = row.label;
       if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working"></span>');
       if (row.count) button.insertAdjacentHTML('beforeend',`<small>${row.count}</small>`);
+      button.oncontextmenu = e => { e.preventDefault(); editTab(row,kind); };
+      button.onkeydown = e => { if (e.key === 'F2') { e.preventDefault(); editTab(row,kind); } };
       button.onclick = () => runUiTask(()=>select(i));
       return button;
     });
@@ -155,11 +198,11 @@
     const preferred = group => group.items.find(i=>i.page?.id && i.page.id === groupHistory.get(group.key))
       || group.items.find(i=>i.page) || group.items[0];
     paintTabs(byId('group-tabs'),groups.map(g=>({
-      label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g).page?.id || preferred(g).dir,
+      editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g).page?.id || preferred(g).dir,
       key:g.key,busy:g.items.some(i=>i.page?.runningCount)
     })),groups.indexOf(selected),i=>openProject(preferred(groups[i])));
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
-      label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
+      editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       key:i.page?.id || i.host + i.dir,busy:i.page?.runningCount
     })),selected.items.findIndex(matches),i=>openProject(selected.items[i]));
   }

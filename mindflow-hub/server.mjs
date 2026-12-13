@@ -3,6 +3,7 @@
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
+import { setTabLabel } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -489,6 +490,7 @@ export function createStandaloneHub({
 
     return {
       hubMode: 'standalone',
+      tabLabels: raw.tabLabels || {},
       activePageId: raw.activePageId || pages[0]?.id || '',
       selectedNodeId: raw.selectedNodeId || '',
       totalRunning,
@@ -520,6 +522,7 @@ export function createStandaloneHub({
 
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
+      'setTabLabel',
       'selectPage',
       'selectNode',
       'layout',
@@ -537,6 +540,7 @@ export function createStandaloneHub({
     }
 
     saveState((st) => {
+      if (op === 'setTabLabel') return setTabLabel(st, payload)
       if (op === 'selectPage') {
         const p = st.pages.find((x) => x.id === payload.pageId)
         if (!p) throw new Error(`未找到目标工作区标签: ${payload.pageId}`)
@@ -667,6 +671,7 @@ export function createStandaloneHub({
         if (!payload.orcaSessionId) throw Error('请选择有效的 Orca 会话')
         const existing = page.nodes.find(n => n.orcaSessionId === payload.orcaSessionId)
         if (existing) {
+          if (payload.editLabel) throw Error('会话已关联，请在任务列表中编辑')
           page.selectedNodeId = existing.id
           if (st.activePageId === page.id) st.selectedNodeId = existing.id
           return st
@@ -689,7 +694,8 @@ export function createStandaloneHub({
           id: newId,
           parentId: payload.parentId || null,
           workDir: String(liveHit?.worktreeId || '').split('::')[1] || liveHit?.folderPath || '',
-          title: shortTitle(payload.title || '导入会话'),
+          note: typeof payload.note === 'string' ? payload.note.trim().slice(0,500) : '',
+          title: payload.editLabel && payload.title?.trim() || shortTitle(payload.title || '导入会话'),
           agent,
           model,
           host: resolvedHost,
@@ -711,6 +717,7 @@ export function createStandaloneHub({
       if (op === 'updateNode') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
         if (!node) throw new Error('未找到目标节点')
+        if (typeof payload.note === 'string') node.note = payload.note.trim().slice(0,500)
         for (const k of ['title', 'agent', 'model', 'host', 'prompt']) {
           if (typeof payload[k] === 'string') node[k] = payload[k]
         }

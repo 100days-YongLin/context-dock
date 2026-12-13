@@ -66,6 +66,7 @@
     const hosts = ui.snap?.catalog?.hosts || [];
     const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
     window._sortedModalProjects = sorted;
+    const currentLabel = sorted.find(item=>item.page?.id === activePage()?.id)?.label || activePage()?.title;
 
     const hostOptionsHtml = hosts
       .filter((h) => h.kind !== 'placeholder')
@@ -88,7 +89,7 @@
             <span style="white-space:nowrap;color:var(--accent-fg)">${item.page ? '切换' : '打开'}</span>
           </button>`).join('')}
       </div>
-      ${ui.snap.pages.length > 1 ? `<button class="mini-tool danger" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(activePage().title)}」</button>` : ''}
+      ${ui.snap.pages.length > 1 ? `<button class="mini-tool danger" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(currentLabel)}」</button>` : ''}
       <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
         <input id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
         <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
@@ -222,7 +223,13 @@
       if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
       if (act === 'toggle-theme') return toggleTheme();
       if (act === 'list-view' || act === 'map-view') return switchView(act === 'list-view');
-      if (act === 'edit-task') return editTask(ui.inspectorNodeId);
+      if (act === 'edit-session') {
+        const {session,host} = actionEl.dataset;
+        const hit = projectSessions(activePage()).find(s=>s.orcaSessionId===session && s.host===host);
+        if (hit) editTask(null,hit);
+        return;
+      }
+      if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
       if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();

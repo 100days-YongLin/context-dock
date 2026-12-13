@@ -17,7 +17,11 @@
   .wf-node.moving { cursor:grabbing; z-index:5; border-color:var(--accent); }
   .wf-node.insert-above { box-shadow:0 -3px var(--accent); }
   .wf-node.insert-below { box-shadow:0 3px var(--accent); }
-  .new-child { align-self:flex-start; padding:5px; }
+  .new-child,.row-edit { align-self:flex-start; padding:5px; flex:none; }
+  .row-edit:hover,.tab-edit:hover { color:var(--accent-fg); background:var(--accent-soft); }
+  .row-edit .ico,.tab-edit .ico { width:14px; height:14px; }
+  .mini-tool.tab-edit { flex:none; padding:4px 6px; }
+  .row-edit + .new-child { margin-left:-4px; }
   .reset-layout { width:auto; padding:0 10px; }
   #map-area { position:absolute; inset:0; overflow:clip; }
   .list-view .wf-node.selected .row-head { color:var(--accent-fg); }
@@ -79,8 +83,10 @@
   .grip { flex:none; display:flex; align-items:center; }
   #task-details .out-rail { overflow:auto; max-height:12vh; }
   .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
+  .session-line { display:flex; align-items:flex-start; border-radius:8px; }
+  .session-line .row-edit { margin:9px 6px 0 0; }
   .session-entry { display:flex; align-items:center; gap:11px; width:100%; min-width:0; padding:11px 12px; background:none; border:1px solid transparent; border-radius:8px; text-align:left; }
-  .session-entry:hover { background:var(--pill-hover); }
+  .session-line:hover { background:var(--pill-hover); }
   .session-entry > .ico { color:var(--muted); }
   .session-entry .row-summary { color:var(--muted); }
   .subprojects { display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px; background:var(--chrome); border-bottom:1px solid var(--border); }

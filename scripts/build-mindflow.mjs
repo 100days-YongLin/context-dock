@@ -30,8 +30,10 @@ for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/
   } else fs.writeFileSync(file, html)
 }
 
-const layout = fs.readFileSync(new URL('mindflow-hub/layout.mjs', root), 'utf8')
-const dest = new URL('context-dock-plugin/src/layout.mjs', root)
-if (process.argv.includes('--check')) {
-  if (fs.readFileSync(dest,'utf8') !== layout) throw Error('Rebuild layout module')
-} else fs.writeFileSync(dest, layout)
+for (const file of ['layout.mjs','labels.mjs']) {
+  const source = fs.readFileSync(new URL('../mindflow-hub/'+file, import.meta.url), 'utf8')
+  const dest = new URL('context-dock-plugin/src/'+file, root)
+  if (process.argv.includes('--check')) {
+    if (fs.readFileSync(dest,'utf8') !== source) throw Error('Rebuild '+file)
+  } else fs.writeFileSync(dest, source)
+}

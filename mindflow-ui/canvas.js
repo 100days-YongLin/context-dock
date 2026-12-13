@@ -77,6 +77,7 @@
         p: n.parentId,
         t: n.title,
         prompt:n.prompt,
+        note:n.note,
         a: n.agent,
         m: n.model,
         h: n.host,
@@ -150,7 +151,7 @@
 
     const relation = node.parentId ? '子任务' : '主任务';
     const meta = [relation,activity(node),ui.listView && node.orcaSessionId && agentLabel(node.launchedAgent || node.agent),hostLabel,branches.get(node.id)].filter(Boolean).join(' · ');
-    const summary = node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
+    const summary = node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
     const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     return `<div class="tree-branch">
       <div class="wf-node ${isSelected ? 'selected' : ''}" id="wf-node-${esc(node.id)}"
@@ -159,8 +160,9 @@
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           <span class="row-head"><span class="dot ${dotClass}"></span><b>${esc(node.title)}</b></span>
           <span class="row-note">${esc(meta)}</span>
-          <span class="row-summary">${esc(summary)}</span>
+          <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>
+        <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
       </div>
         ${children.length > 0 ? `

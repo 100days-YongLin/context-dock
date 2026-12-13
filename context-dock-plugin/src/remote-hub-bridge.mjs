@@ -598,6 +598,9 @@ export async function setHubConfig(vaultDir = getMountedVaultDir(), payload = {}
 export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}) {
   const cfg = readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
+  if (!activeConnector) {
+    void syncEmbeddedRemoteWorker(vaultDir)
+  }
 
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`

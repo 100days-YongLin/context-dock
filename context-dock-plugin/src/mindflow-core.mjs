@@ -85,11 +85,13 @@ export async function discoverOrcaCatalog(force = false) {
     return cachedCatalog
   }
 
+  const localHostName = os.hostname().replace(/\.local$/i, '').trim() || '本地 Mac'
   const hosts = [
     {
       id: 'local',
-      label: '💻 本地 Mac',
+      label: localHostName,
       kind: 'local',
+      online: true,
       environmentSelector: ''
     }
   ]
@@ -109,10 +111,12 @@ export async function discoverOrcaCatalog(force = false) {
     for (const env of envRes.environments || []) {
       if (!env?.name) continue
       seenEnvNames.add(env.name)
+      const matchedHost = (hostRes.hosts || []).find((h) => h?.name === env.name)
       hosts.push({
         id: `env:${env.name}`,
-        label: `🖥 远端 ${env.name}`,
+        label: `远端 ${env.name}`,
         kind: 'environment',
+        online: matchedHost ? matchedHost.connected !== false : true,
         environmentSelector: env.name
       })
     }
@@ -123,29 +127,31 @@ export async function discoverOrcaCatalog(force = false) {
       if (h.kind === 'environment') {
         hosts.push({
           id: `env:${h.name}`,
-          label: `🖥 远端 ${h.name}`,
+          label: `远端 ${h.name}`,
           kind: 'environment',
+          online: h.connected !== false,
           environmentSelector: h.name
         })
       } else if (h.kind === 'ssh' && h.connected) {
         hosts.push({
           id: `ssh:${h.id}`,
-          label: `☁️ SSH · ${h.name}`,
+          label: `SSH · ${h.name}`,
           kind: 'ssh',
+          online: true,
           environmentSelector: ''
         })
       }
     }
 
     const models = [
-      { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: '✦ Gemini 4 Neon' },
-      { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: '✦ Gemini 4 Carbon' },
-      { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: '✦ Gemini 4 Hydrogen' },
-      { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: '✦ Claude Opus 5.5' },
-      { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: '✦ Claude Sonnet 5.5' },
-      { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: '⚡ Codex · GPT-6.2-Sol' },
-      { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: '⚡ Codex · GPT-6-Sol' },
-      { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: '⚡ Codex · GPT-6-Luna' }
+      { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+      { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+      { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+      { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+      { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+      { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
+      { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
+      { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
     ]
 
     const homeDir = os.homedir()
@@ -167,8 +173,8 @@ export async function discoverOrcaCatalog(force = false) {
     return {
       hosts,
       models: [
-        { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: '✦ Gemini 4 Neon' },
-        { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: '⚡ Codex · GPT-6.2-Sol' }
+        { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+        { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' }
       ],
       projects: []
     }
@@ -384,6 +390,7 @@ function collectContextShelf(vaultSnap) {
         title: it.title,
         url: it.feishu?.url || '',
         filePath: it.filePath || '',
+        content: typeof it.content === 'string' ? it.content.slice(0, 12000) : '',
         feishu: it.feishu || null
       })
     }
@@ -484,6 +491,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     }))
 
   return {
+    hubMode: 'local',
     activePageId: raw.activePageId || enrichedPages[0]?.id || '',
     selectedNodeId: raw.selectedNodeId || '',
     totalRunning,

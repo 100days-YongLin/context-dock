@@ -1,6 +1,7 @@
 # Personal mounted ContextVault data & local mount pointer
 ContextVault/
 .contextdock-mount.json
+mindflow-hub/data/
 
 # OS & Editor artifacts
 .DS_Store

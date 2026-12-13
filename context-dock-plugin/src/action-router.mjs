@@ -22,6 +22,11 @@ import {
   readMindflowNodeChat,
   runOrSteerMindflowNode
 } from './mindflow-core.mjs'
+import {
+  callRemoteHubIfEnabled,
+  getHubConfig,
+  setHubConfig
+} from './remote-hub-bridge.mjs'
 
 const execFileAsync = promisify(execFile)
 import {
@@ -336,31 +341,67 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return { ok: true }
     }
 
+    case 'mindflow.getHubConfig': {
+      return getHubConfig(vaultDir)
+    }
+
+    case 'mindflow.setHubConfig': {
+      return await setHubConfig(vaultDir, payload || {})
+    }
+
     case 'mindflow.getSnapshot': {
-      return await getMindflowSnapshot(vaultDir, {
+      try {
+        const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.getSnapshot', payload || {})
+        if (remote) return remote
+      } catch (err) {
+        const localFallback = await getMindflowSnapshot(vaultDir, {
+          forceCatalog: Boolean(payload?.forceCatalog)
+        })
+        return {
+          ...localFallback,
+          hubConfig: {
+            ...getHubConfig(vaultDir),
+            connected: false,
+            lastError: err instanceof Error ? err.message : String(err)
+          }
+        }
+      }
+      const localSnap = await getMindflowSnapshot(vaultDir, {
         forceCatalog: Boolean(payload?.forceCatalog)
       })
+      return {
+        ...localSnap,
+        hubConfig: getHubConfig(vaultDir)
+      }
     }
 
     case 'mindflow.mutate': {
-      return await mutateMindflowGraph(vaultDir, {
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.mutate', payload || {})
+      if (remote) return remote
+      const localSnap = await mutateMindflowGraph(vaultDir, {
         op: String(payload?.op || ''),
         payload: (payload?.payload && typeof payload.payload === 'object'
           ? payload.payload
           : payload) || {}
       })
+      return { ...localSnap, hubConfig: getHubConfig(vaultDir) }
     }
 
     case 'mindflow.runNode': {
-      return await runOrSteerMindflowNode(vaultDir, {
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.runNode', payload || {})
+      if (remote) return remote
+      const localSnap = await runOrSteerMindflowNode(vaultDir, {
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || ''),
         promptOverride: payload?.promptOverride ? String(payload.promptOverride) : '',
         forceNewLaunch: Boolean(payload?.forceNewLaunch)
       })
+      return { ...localSnap, hubConfig: getHubConfig(vaultDir) }
     }
 
     case 'mindflow.readChat': {
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.readChat', payload || {})
+      if (remote) return remote
       return await readMindflowNodeChat(vaultDir, {
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || '')
@@ -368,6 +409,8 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.focusNative': {
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.focusNative', payload || {})
+      if (remote) return remote
       return await focusNativeOrcaSession(vaultDir, {
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || '')

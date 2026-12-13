@@ -41,10 +41,40 @@ context-dock/
 │       ├── dashboard-server.mjs        # 本地 127.0.0.1 实时 SSE 总控台服务
 │       ├── macos-bridge.mjs            # macOS 原生选文件弹窗 & 多端启动桥接
 │       └── worker.ts                   # Orca Worker (项目同步 / 状态栏 / Hooks)
+├── mindflow-hub/                       # 24/7 Ubuntu 独立常驻总控后端 + 多算力机器反向接入代理
+│   ├── server.mjs                      # 零第三方依赖常驻 HTTP/SSE/Long-Poll 总控服务 (Ubuntu)
+│   ├── worker-agent.mjs                # 算力机反向心跳与领任务代理 (Mac Mini / MacBook Pro)
+│   ├── public/index.html               # 曜石毛玻璃深色 × 苹果纸感浅色双主题画布 (含手机通勤端)
+│   └── deploy/
+│       ├── install-ubuntu-hub.sh       # Ubuntu systemd 一键常驻部署脚本
+│       └── install-mac-worker.sh       # Mac Mini launchd + orca serve 24h 无头算力接入脚本
 ├── scripts/
 │   └── configure-mcp-path.mjs          # 按当前克隆路径自动配置 MCP 启动路径
-├── open-console.sh                     # 一键在 Orca 标签页打开全宽三栏总控台
+├── open-console.sh                     # 一键在 Orca 标签页打开全宽总控画布
 └── ContextVault/                       # 默认本地挂载数据目录 (已默认加入 .gitignore)
+```
+
+---
+
+## MindFlow 2.0：24/7 Ubuntu 独立后端 + 多算力机器接入（支持手机通勤操控）
+
+MindFlow 支持 **纯本地直连模式**（默认零配置开箱即用）与 **24/7 Ubuntu 独立后端模式**（笔记本合盖通勤时，仍可在手机浏览器上把任务派发给家里/实验室常驻的 Mac Mini 执行；笔记本打开 Orca 后自动上线加入算力池）：
+
+```bash
+# 1. 在 24 小时在线的 Ubuntu 服务器上一键安装常驻总控 Hub (systemd)
+git clone https://github.com/100days-YongLin/context-dock.git && cd context-dock
+bash mindflow-hub/deploy/install-ubuntu-hub.sh --port 18960
+# 脚本会自动生成并打印 MINDFLOW_TOKEN，将 18960 端口通过反向代理暴露即可在手机端随时访问
+
+# 2. 在 24 小时开机的 Mac Mini 上一键配置无头算力守护 (launchd + orca serve)
+bash mindflow-hub/deploy/install-mac-worker.sh \
+  --hub https://<你的Ubuntu域名或IP:18960> \
+  --token <MINDFLOW_TOKEN> \
+  --id mac-mini --name "Mac Mini"
+
+# 3. 在随身 MacBook Pro 的 Orca 画布右上角点击「配置 Hub」，填入同一 URL 与 Token：
+#    - 打开电脑登录 Orca：MacBook Pro 自动显示在线，随时作为算力节点且可直接查看代码 Diff
+#    - 合盖出门通勤：MacBook Pro 自动显示离线，手机端直接切到在线的 Mac Mini 继续多线程派发任务
 ```
 
 ---

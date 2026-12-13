@@ -5,6 +5,10 @@ import { ensureDashboardServer, stopDashboardServer } from './dashboard-server.m
 import { openOrcaBrowserTab } from './macos-bridge.mjs'
 import './protocol'
 import {
+  stopEmbeddedRemoteWorker,
+  syncEmbeddedRemoteWorker
+} from './remote-hub-bridge.mjs'
+import {
   ensureSessionNode,
   getFullSnapshot,
   getMountedVaultDir,
@@ -409,6 +413,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const res = await dispatchHubAction(name, input || {})
     if (name === 'vault.switchMount') {
       watchMountedVault()
+      void syncEmbeddedRemoteWorker(getMountedVaultDir())
     }
     notifyAllSurfaces()
     return res
@@ -486,6 +491,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   watchMountedVault()
   void syncFromOrcaHost()
+  void syncEmbeddedRemoteWorker(getMountedVaultDir())
 
   // Lightweight background status sync so parent-node running indicators update automatically
   if (orca.host.has('statusBar.update')) {
@@ -513,5 +519,6 @@ export function deactivate(): void {
     } catch {}
     diskWatcher = null
   }
+  stopEmbeddedRemoteWorker()
   stopDashboardServer()
 }

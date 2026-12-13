@@ -1,0 +1,2590 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>MindFlow · 多线程 AI 工作流与上下文总控画布</title>
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('mindflow_theme');
+      if (saved === 'light' || saved === 'dark') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+    } catch (e) {}
+  })();
+</script>
+<style>
+  /* ================= 双主题设计系统：曜石毛玻璃深色 × 苹果纸感浅色 ================= */
+  :root,
+  html[data-theme="dark"] {
+    --bg: #090a0e;
+    --bg-aura: radial-gradient(720px circle at 18% 24%, rgba(59, 130, 246, 0.055), transparent 68%),
+               radial-gradient(640px circle at 78% 72%, rgba(16, 185, 129, 0.035), transparent 68%);
+    --dot: rgba(255, 255, 255, 0.085);
+    --chrome: rgba(13, 15, 21, 0.82);
+    --shelf-bg: rgba(18, 20, 28, 0.78);
+    --card: rgba(20, 22, 30, 0.84);
+    --card-hover: rgba(24, 27, 37, 0.92);
+    --recessed: rgba(8, 9, 13, 0.66);
+    --pill: rgba(255, 255, 255, 0.055);
+    --pill-hover: rgba(255, 255, 255, 0.1);
+    --fg: #f3f5f9;
+    --fg-2: #c2c9d6;
+    --muted: #768096;
+    --border: rgba(255, 255, 255, 0.085);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --shadow-card: 0 18px 42px -14px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.075);
+    --shadow-selected: 0 0 0 1px rgba(96, 165, 250, 0.55), 0 0 0 4px rgba(59, 130, 246, 0.14), 0 22px 48px -12px rgba(0, 0, 0, 0.78);
+    --shadow-working: 0 0 0 1px rgba(245, 158, 11, 0.5), 0 0 0 4px rgba(245, 158, 11, 0.12), 0 20px 44px -12px rgba(0, 0, 0, 0.75);
+    --shadow-pop: 0 24px 56px -10px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.11);
+    --shadow-drawer: -12px 0 44px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --accent: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.15);
+    --accent-fg: #93c5fd;
+    --codex: #10b981;
+    --codex-soft: rgba(16, 185, 129, 0.14);
+    --codex-fg: #6ee7b7;
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.16);
+    --amber-fg: #fcd34d;
+    --violet: #8b5cf6;
+    --violet-soft: rgba(139, 92, 246, 0.16);
+    --violet-fg: #c4b5fd;
+    --success: #22c55e;
+    --danger: #ef4444;
+    --wire-idle: rgba(148, 163, 184, 0.25);
+    --wire-selected: rgba(96, 165, 250, 0.78);
+    --wire-working: rgba(245, 158, 11, 0.85);
+    --modal-mask: rgba(3, 4, 7, 0.66);
+    --bubble-user: rgba(59, 130, 246, 0.16);
+    --bubble-ai: rgba(255, 255, 255, 0.045);
+  }
+
+  html[data-theme="light"] {
+    --bg: #f3f4f7;
+    --bg-aura: radial-gradient(760px circle at 15% 20%, rgba(37, 99, 235, 0.04), transparent 70%),
+               radial-gradient(640px circle at 82% 76%, rgba(16, 185, 129, 0.03), transparent 70%);
+    --dot: rgba(15, 23, 42, 0.115);
+    --chrome: rgba(255, 255, 255, 0.86);
+    --shelf-bg: rgba(255, 255, 255, 0.88);
+    --card: rgba(255, 255, 255, 0.97);
+    --card-hover: #ffffff;
+    --recessed: #f3f4f8;
+    --pill: rgba(15, 23, 42, 0.045);
+    --pill-hover: rgba(15, 23, 42, 0.082);
+    --fg: #0f172a;
+    --fg-2: #334155;
+    --muted: #64748b;
+    --border: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.15);
+    --shadow-card: 0 10px 28px -10px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.03);
+    --shadow-selected: 0 0 0 1.5px #2563eb, 0 0 0 4px rgba(37, 99, 235, 0.11), 0 16px 36px -10px rgba(37, 99, 235, 0.13);
+    --shadow-working: 0 0 0 1.5px #d97706, 0 0 0 4px rgba(217, 119, 6, 0.11), 0 16px 34px -10px rgba(217, 119, 6, 0.11);
+    --shadow-pop: 0 20px 48px -10px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.075);
+    --shadow-drawer: -10px 0 36px rgba(15, 23, 42, 0.09);
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.09);
+    --accent-fg: #1d4ed8;
+    --codex: #059669;
+    --codex-soft: rgba(5, 150, 105, 0.09);
+    --codex-fg: #047857;
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.11);
+    --amber-fg: #b45309;
+    --violet: #7c3aed;
+    --violet-soft: rgba(124, 58, 237, 0.09);
+    --violet-fg: #6d28d9;
+    --success: #16a34a;
+    --danger: #dc2626;
+    --wire-idle: rgba(100, 116, 139, 0.28);
+    --wire-selected: #2563eb;
+    --wire-working: #d97706;
+    --modal-mask: rgba(15, 23, 42, 0.34);
+    --bubble-user: rgba(37, 99, 235, 0.1);
+    --bubble-ai: #f4f5f8;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    width: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+
+  button, input, textarea {
+    font-family: inherit;
+    font-size: 12.5px;
+    color: inherit;
+  }
+
+  svg.ico {
+    width: 13.5px;
+    height: 13.5px;
+    flex-shrink: 0;
+    display: inline-block;
+    vertical-align: -2px;
+  }
+
+  .app-shell {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+    background-image: var(--bg-aura);
+  }
+
+  /* ================= 1. 顶部 Arc / Safari 紧凑工作区标签栏 ================= */
+  .topbar {
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 12px;
+    background: var(--chrome);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    border-bottom: 1px solid var(--border);
+    z-index: 30;
+    flex-shrink: 0;
+  }
+
+  .brand-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 650;
+    font-size: 12.5px;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+    padding-right: 6px;
+    border-right: 1px solid var(--border);
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .brand-glyph {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, var(--accent), #6366f1);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.32);
+  }
+
+  .tabs-track {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    flex: 1;
+    scrollbar-width: none;
+    padding: 2px 0;
+  }
+  .tabs-track::-webkit-scrollbar { display: none; }
+
+  .ws-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.14s ease;
+  }
+  .ws-tab:hover {
+    color: var(--fg);
+    background: var(--pill);
+  }
+  .ws-tab.active {
+    background: var(--card);
+    color: var(--fg);
+    border-color: var(--border-strong);
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .dot.idle { background: var(--muted); opacity: 0.45; }
+  .dot.online, .dot.done { background: var(--success); box-shadow: 0 0 7px rgba(34, 197, 94, 0.55); }
+  .dot.offline { background: transparent; border: 1.5px solid var(--muted); opacity: 0.65; }
+  .dot.working {
+    background: var(--amber);
+    box-shadow: 0 0 9px rgba(245, 158, 11, 0.8);
+    animation: dotPulse 1.4s ease-in-out infinite;
+  }
+
+  @keyframes dotPulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.32); opacity: 0.62; }
+  }
+
+  .tab-count {
+    font-size: 10.5px;
+    font-weight: 650;
+    padding: 0 5.5px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 999px;
+    background: var(--amber-soft);
+    color: var(--amber-fg);
+  }
+
+  .tab-close {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    color: var(--muted);
+    transition: opacity 0.12s, background 0.12s;
+  }
+  .ws-tab:hover .tab-close,
+  .ws-tab.active .tab-close { opacity: 0.65; }
+  .tab-close:hover { opacity: 1 !important; background: var(--pill-hover); color: var(--danger); }
+
+  .icon-pill-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--pill);
+    color: var(--fg-2);
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.14s ease;
+  }
+  .icon-pill-btn:hover {
+    background: var(--pill-hover);
+    color: var(--fg);
+    border-color: var(--border-strong);
+  }
+  .icon-pill-btn.ghost {
+    border-color: transparent;
+    background: transparent;
+  }
+  .icon-pill-btn.ghost:hover {
+    background: var(--pill);
+  }
+  .icon-pill-btn.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #fff;
+    font-weight: 600;
+  }
+  .icon-pill-btn.primary:hover { filter: brightness(1.08); }
+
+  .top-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  /* ================= 2. 悬浮上下文胶囊架 (PromptRules Context Dock) ================= */
+  .floating-shelf-wrap {
+    position: absolute;
+    top: 54px;
+    left: 14px;
+    right: 14px;
+    z-index: 20;
+    pointer-events: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .context-dock {
+    pointer-events: auto;
+    max-width: min(100%, 960px);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 10px;
+    border-radius: 13px;
+    background: var(--shelf-bg);
+    backdrop-filter: blur(20px) saturate(145%);
+    -webkit-backdrop-filter: blur(20px) saturate(145%);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+
+  .dock-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    border: none;
+    flex-shrink: 0;
+  }
+  .dock-badge:hover { filter: brightness(1.08); }
+
+  .dock-scroll {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 1px 0;
+  }
+  .dock-scroll::-webkit-scrollbar { display: none; }
+
+  .ctx-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 25px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--fg-2);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: grab;
+    user-select: none;
+    transition: transform 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .ctx-capsule:hover {
+    color: var(--fg);
+    border-color: var(--accent);
+    transform: translateY(-1px);
+  }
+  .ctx-capsule:active { cursor: grabbing; }
+  .ctx-capsule .cap-tag {
+    font-size: 10px;
+    color: var(--muted);
+    padding-right: 2px;
+  }
+  .ctx-capsule .cap-action {
+    opacity: 0.5;
+    display: inline-flex;
+    align-items: center;
+    padding-left: 2px;
+    cursor: pointer;
+  }
+  .ctx-capsule .cap-action:hover { opacity: 1; color: var(--accent); }
+
+  .inline-feishu-form {
+    display: none;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .inline-feishu-form.open { display: inline-flex; }
+  .inline-feishu-input {
+    width: 210px;
+    height: 25px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid var(--accent);
+    background: var(--recessed);
+    outline: none;
+    font-size: 11.5px;
+  }
+
+  /* ================= 3. 点阵无界工作流画布 ================= */
+  .stage {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    background-color: var(--bg);
+    background-image: radial-gradient(var(--dot) 1.05px, transparent 1.05px);
+    background-size: 22px 22px;
+    cursor: grab;
+  }
+  .stage.panning { cursor: grabbing; }
+
+  .canvas-plane {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    padding: 112px 120px 140px 68px;
+    min-width: 100%;
+    min-height: 100%;
+  }
+
+  svg#edges-svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 1;
+  }
+
+  .edge-curve {
+    fill: none;
+    stroke: var(--wire-idle);
+    stroke-width: 1.75;
+    transition: stroke 0.2s ease, stroke-width 0.2s ease;
+  }
+  .edge-curve.selected {
+    stroke: var(--wire-selected);
+    stroke-width: 2.1;
+  }
+  .edge-curve.working {
+    stroke: var(--wire-working);
+    stroke-width: 2.25;
+    stroke-dasharray: 6 5;
+    animation: flowStroke 0.85s linear infinite;
+  }
+  @keyframes flowStroke {
+    to { stroke-dashoffset: -22; }
+  }
+
+  .trees-stack {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 44px;
+  }
+
+  .tree-branch {
+    display: flex;
+    align-items: center;
+    gap: 78px;
+  }
+
+  .tree-children {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    justify-content: center;
+  }
+
+  /* ================= 4. 精品工作流节点卡片 (无原生 select / 磁吸输入输出) ================= */
+  .wf-node {
+    width: 344px;
+    border-radius: 16px;
+    background: var(--card);
+    backdrop-filter: blur(20px) saturate(140%);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
+    padding: 12px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    cursor: default;
+    transition: box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+    position: relative;
+  }
+  .wf-node:hover {
+    background: var(--card-hover);
+    border-color: var(--border-strong);
+  }
+  .wf-node.selected {
+    box-shadow: var(--shadow-selected);
+    border-color: transparent;
+  }
+  .wf-node.working {
+    box-shadow: var(--shadow-working);
+    border-color: transparent;
+  }
+  .wf-node.drop-hover {
+    outline: 2px dashed var(--accent);
+    outline-offset: 3px;
+  }
+
+  /* 节点顶部磁吸输入胶囊栏 */
+  .mount-rail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-height: 20px;
+  }
+  .mount-rail.empty-hint {
+    opacity: 0;
+    height: 0;
+    min-height: 0;
+    overflow: hidden;
+    transition: all 0.14s ease;
+  }
+  body.dragging-context .mount-rail.empty-hint,
+  .wf-node:hover .mount-rail.empty-hint {
+    opacity: 1;
+    height: auto;
+    min-height: 22px;
+  }
+
+  .rail-placeholder {
+    font-size: 11px;
+    color: var(--muted);
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px dashed var(--border-strong);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .in-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    height: 21px;
+    padding: 0 7.5px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .in-pill.output-ref {
+    background: var(--violet-soft);
+    color: var(--violet-fg);
+  }
+  .in-pill .pill-txt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 195px;
+    cursor: pointer;
+  }
+  .in-pill .pill-rm {
+    opacity: 0.6;
+    cursor: pointer;
+    padding-left: 2px;
+    font-size: 11px;
+  }
+  .in-pill .pill-rm:hover { opacity: 1; color: var(--danger); }
+
+  /* 节点标题与分支按钮行 */
+  .node-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .node-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+  }
+  .node-title-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    font-size: 13.5px;
+    font-weight: 640;
+    letter-spacing: -0.01em;
+    outline: none;
+    padding: 2px 4px;
+    margin-left: -4px;
+    border-radius: 6px;
+  }
+  .node-title-input:hover,
+  .node-title-input:focus {
+    background: var(--pill);
+  }
+
+  .node-head-tools {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+  .mini-tool {
+    height: 23px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 3.5px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+  .mini-tool:hover {
+    background: var(--pill-hover);
+    color: var(--fg);
+  }
+  .mini-tool.danger:hover {
+    color: var(--danger);
+  }
+
+  /* 节点内无边框模型 & 算力机器胶囊组 */
+  .node-pills-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tactile-pill {
+    height: 25px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--pill);
+    color: var(--fg-2);
+    font-size: 11.5px;
+    font-weight: 550;
+    display: inline-flex;
+    align-items: center;
+    gap: 5.5px;
+    cursor: pointer;
+    transition: all 0.13s ease;
+    max-width: 185px;
+  }
+  .tactile-pill:hover {
+    background: var(--pill-hover);
+    border-color: var(--border-strong);
+    color: var(--fg);
+  }
+  .tactile-pill.agent-antigravity .agent-mark { color: var(--accent); }
+  .tactile-pill.agent-codex .agent-mark { color: var(--codex); }
+  .tactile-pill .pill-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tactile-pill .chev {
+    opacity: 0.5;
+    width: 11px;
+    height: 11px;
+  }
+
+  .relay-hint-tag {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--violet-soft);
+    color: var(--violet-fg);
+  }
+
+  /* AI 最新回复摘要条（点击滑出完整对话） */
+  .ai-digest {
+    padding: 7px 9px;
+    border-radius: 10px;
+    background: var(--pill);
+    color: var(--fg-2);
+    font-size: 11.5px;
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: border-color 0.13s ease;
+  }
+  .ai-digest:hover {
+    border-color: var(--border-strong);
+    color: var(--fg);
+  }
+
+  /* 内嵌无框指令与实时纠偏栏 */
+  .prompt-dock {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 6px 5px 10px;
+    border-radius: 11px;
+    background: var(--recessed);
+    border: 1px solid var(--border);
+    transition: border-color 0.14s ease;
+  }
+  .prompt-dock:focus-within {
+    border-color: var(--accent);
+  }
+  .prompt-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    font-size: 12px;
+    outline: none;
+    height: 24px;
+  }
+  .prompt-input::placeholder { color: var(--muted); }
+
+  .run-circle-btn {
+    width: 27px;
+    height: 27px;
+    border-radius: 50%;
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.12s ease, filter 0.12s ease;
+  }
+  .run-circle-btn:hover {
+    transform: scale(1.05);
+    filter: brightness(1.1);
+  }
+  .run-circle-btn.steer { background: var(--amber); color: #090a0e; }
+  .run-circle-btn.relay { background: var(--violet); color: #fff; }
+
+  /* 节点底部磁吸产出胶囊栏 */
+  .out-rail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding-top: 5px;
+    border-top: 1px dashed var(--border);
+  }
+  .out-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4.5px;
+    height: 21px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--codex-soft);
+    color: var(--codex-fg);
+    font-size: 11px;
+    font-weight: 550;
+    cursor: grab;
+    user-select: none;
+  }
+  .out-pill:hover { filter: brightness(1.08); }
+
+  /* ================= 5. 右侧悬浮毛玻璃 / iPad Slide-Over 对话抽屉 ================= */
+  .inspector-drawer {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: 400px;
+    max-width: calc(100vw - 24px);
+    border-radius: 18px;
+    background: var(--chrome);
+    backdrop-filter: blur(26px) saturate(160%);
+    -webkit-backdrop-filter: blur(26px) saturate(160%);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-drawer);
+    display: flex;
+    flex-direction: column;
+    z-index: 28;
+    transform: translateX(0);
+    opacity: 1;
+    transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.2, 1), opacity 0.18s ease;
+  }
+  .inspector-drawer.closed {
+    transform: translateX(calc(100% + 24px));
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .ins-header {
+    padding: 13px 15px 11px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ins-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ins-title {
+    font-size: 14px;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ins-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  .ins-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .msg-card {
+    padding: 10px 12px;
+    border-radius: 13px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+    border: 1px solid var(--border);
+  }
+  .msg-card.user {
+    align-self: flex-end;
+    max-width: 88%;
+    background: var(--bubble-user);
+    border-color: rgba(59, 130, 246, 0.24);
+  }
+  .msg-card.assistant {
+    align-self: flex-start;
+    max-width: 95%;
+    background: var(--bubble-ai);
+  }
+  .msg-role {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .ins-footer {
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .ins-input {
+    flex: 1;
+    height: 33px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--recessed);
+    outline: none;
+  }
+  .ins-input:focus { border-color: var(--accent); }
+
+  /* 左下角悬浮缩放胶囊 */
+  .zoom-hud {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    z-index: 22;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--shelf-bg);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
+  }
+  .zoom-btn {
+    height: 24px;
+    min-width: 26px;
+    padding: 0 6px;
+    border-radius: 7px;
+    border: none;
+    background: transparent;
+    color: var(--fg-2);
+    font-size: 11.5px;
+    font-weight: 550;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .zoom-btn:hover { background: var(--pill-hover); color: var(--fg); }
+
+  /* ================= 6. 无边框悬浮胶囊下拉菜单 (Portal) ================= */
+  .pop-menu {
+    position: fixed;
+    z-index: 120;
+    min-width: 215px;
+    max-width: 280px;
+    max-height: 340px;
+    overflow-y: auto;
+    padding: 5px;
+    border-radius: 13px;
+    background: var(--chrome);
+    backdrop-filter: blur(26px) saturate(160%);
+    -webkit-backdrop-filter: blur(26px) saturate(160%);
+    box-shadow: var(--shadow-pop);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .pop-menu.open { display: flex; }
+  .pop-group-label {
+    font-size: 10.5px;
+    font-weight: 650;
+    color: var(--muted);
+    padding: 6px 9px 3px;
+    letter-spacing: 0.02em;
+  }
+  .pop-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    color: var(--fg-2);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    width: 100%;
+  }
+  .pop-item:hover {
+    background: var(--pill-hover);
+    color: var(--fg);
+  }
+  .pop-item.active {
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+  .pop-item-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .pop-item-sub {
+    font-size: 10.5px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .pop-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 4px 4px;
+  }
+
+  /* ================= 7. 模态框 (Ubuntu Hub 部署 / 新建工作区标签) ================= */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--modal-mask);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    z-index: 140;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+
+  .modal-panel {
+    width: 520px;
+    max-width: 100%;
+    max-height: 86vh;
+    overflow-y: auto;
+    border-radius: 18px;
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-pop);
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .field-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-2);
+    margin-bottom: 5px;
+    display: block;
+  }
+  .field-input {
+    width: 100%;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: var(--recessed);
+    color: var(--fg);
+    outline: none;
+  }
+  .field-input:focus { border-color: var(--accent); }
+
+  .code-box {
+    position: relative;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--recessed);
+    border: 1px solid var(--border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--fg-2);
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  .proj-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 310px;
+    overflow-y: auto;
+  }
+  .proj-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--recessed);
+    cursor: pointer;
+    transition: border-color 0.12s ease;
+  }
+  .proj-item:hover { border-color: var(--accent); }
+
+  .toast-pill {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 200;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--chrome);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-pop);
+    font-size: 12px;
+    font-weight: 550;
+    display: none;
+  }
+
+  /* ================= 8. 手机通勤响应式适配 (< 768px) ================= */
+  .mobile-only { display: none; }
+
+  @media (max-width: 768px) {
+    .brand-text, .hide-mobile { display: none !important; }
+    .mobile-only { display: inline-flex; }
+    .floating-shelf-wrap {
+      top: 50px;
+      left: 8px;
+      right: 8px;
+    }
+    .context-dock {
+      width: 100%;
+      padding: 5px 8px;
+    }
+    .inspector-drawer {
+      top: auto;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      max-width: 100%;
+      height: 78vh;
+      border-radius: 20px 20px 0 0;
+      transform: translateY(0);
+    }
+    .inspector-drawer.closed {
+      transform: translateY(105%);
+    }
+    /* 手机单列通勤视图：无需双指缩放即可单手拇指操控全部父子节点 */
+    body.mobile-stack .stage {
+      overflow-y: auto;
+      cursor: default;
+    }
+    body.mobile-stack .canvas-plane {
+      position: relative;
+      transform: none !important;
+      padding: 96px 12px 90px 12px;
+    }
+    body.mobile-stack svg#edges-svg,
+    body.mobile-stack .zoom-hud {
+      display: none;
+    }
+    body.mobile-stack .tree-branch {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+    }
+    body.mobile-stack .tree-children {
+      padding-left: 14px;
+      border-left: 2px solid var(--border-strong);
+      gap: 12px;
+    }
+    body.mobile-stack .wf-node {
+      width: 100%;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 1. 顶部工作区标签栏 -->
+  <header class="topbar">
+    <div class="brand-mark" title="MindFlow 多线程上下文总控画布">
+      <span class="brand-glyph" id="brand-icon"></span>
+      <span class="brand-text">MindFlow</span>
+    </div>
+
+    <div id="ws-tabs" class="tabs-track"></div>
+
+    <div class="top-right">
+      <button id="mobile-layout-btn" class="icon-pill-btn mobile-only" onclick="toggleMobileStack()" title="切换单列/导图"></button>
+      <button id="sessions-btn" class="icon-pill-btn" style="display:none" onclick="openLiveSessionsMenu(event)"></button>
+      <button id="hub-status-btn" class="icon-pill-btn" onclick="openHubModal()"></button>
+      <button id="theme-toggle-btn" class="icon-pill-btn" onclick="toggleTheme()" title="切换曜石深色 / 纸感浅色"></button>
+    </div>
+  </header>
+
+  <!-- 2. 悬浮上下文胶囊架 (飞书 PromptRules) -->
+  <div class="floating-shelf-wrap">
+    <div class="context-dock">
+      <button class="dock-badge" onclick="openFeishuWikiRoot()" title="打开飞书 PromptRules 知识库">
+        <span id="dock-wiki-ico"></span>
+        <span>PromptRules</span>
+      </button>
+      <div id="shelf-list" class="dock-scroll"></div>
+      <div id="feishu-inline-form" class="inline-feishu-form">
+        <input
+          id="feishu-url-input"
+          class="inline-feishu-input"
+          placeholder="粘贴飞书 Wiki/Docx 链接回车…"
+          onkeydown="if(event.key==='Enter'){submitFeishuUrl()}else if(event.key==='Escape'){toggleFeishuForm(false)}"
+        />
+        <button class="icon-pill-btn primary" style="height:25px;padding:0 8px" onclick="submitFeishuUrl()">接入</button>
+      </div>
+      <button id="add-feishu-btn" class="icon-pill-btn ghost" style="height:25px;padding:0 7px" onclick="toggleFeishuForm()" title="粘贴飞书链接加入素材架"></button>
+    </div>
+
+    <div class="hide-mobile" style="pointer-events:auto;display:flex;gap:6px">
+      <button class="icon-pill-btn" style="background:var(--shelf-bg);backdrop-filter:blur(16px)" onclick="addRootTask()" id="add-root-btn"></button>
+    </div>
+  </div>
+
+  <!-- 3. 无界点阵画布 -->
+  <main id="stage" class="stage">
+    <div id="canvas-plane" class="canvas-plane">
+      <svg id="edges-svg"></svg>
+      <div id="trees-root" class="trees-stack"></div>
+    </div>
+
+    <!-- 左下角缩放控制 -->
+    <div class="zoom-hud">
+      <button class="zoom-btn" onclick="stepZoom(-0.12)" title="缩小">−</button>
+      <button id="zoom-readout" class="zoom-btn" onclick="resetViewport()" title="复位画布视图">100%</button>
+      <button class="zoom-btn" onclick="stepZoom(0.12)" title="放大">+</button>
+    </div>
+
+    <!-- 右侧悬浮毛玻璃对话检视器 -->
+    <aside id="inspector" class="inspector-drawer closed">
+      <div class="ins-header">
+        <div class="ins-title-row">
+          <div id="ins-title" class="ins-title">节点实时对话</div>
+          <div style="display:flex;align-items:center;gap:4px">
+            <button id="ins-orca-btn" class="icon-pill-btn" style="height:25px;padding:0 8px" onclick="focusInOrca()" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
+            <button class="icon-pill-btn ghost" style="height:25px;width:26px;padding:0;justify-content:center" onclick="closeInspector()" id="ins-close-btn"></button>
+          </div>
+        </div>
+        <div id="ins-meta" class="ins-meta"></div>
+      </div>
+      <div id="ins-messages" class="ins-messages"></div>
+      <div class="ins-footer">
+        <input
+          id="ins-input"
+          class="ins-input"
+          placeholder="追问、补充上下文或实时干预当前会话…"
+          onkeydown="if(event.key==='Enter' && !event.isComposing){sendInspectorPrompt()}"
+        />
+        <button class="icon-pill-btn primary" style="height:33px;padding:0 13px" onclick="sendInspectorPrompt()">发送</button>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<!-- 悬浮无框胶囊菜单 Portal -->
+<div id="pop-menu" class="pop-menu"></div>
+
+<!-- 模态框 -->
+<div id="modal-backdrop" class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+  <div id="modal-panel" class="modal-panel"></div>
+</div>
+
+<div id="toast" class="toast-pill"></div>
+
+<script type="module">
+  /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
+  const ICONS = {
+    flow: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8"/></svg>',
+    spark: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/></svg>',
+    bolt: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+    server: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/></svg>',
+    wiki: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+    globe: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3.6" y1="9" x2="20.4" y2="9"/><line x1="3.6" y1="15" x2="20.4" y2="15"/><path d="M12 3a14.5 14.5 0 0 0 0 18 14.5 14.5 0 0 0 0-18z"/></svg>',
+    file: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+    branch: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
+    play: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 5.5v13l11-6.5-11-6.5z"/></svg>',
+    arrowUp: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>',
+    relay: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+    plus: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+    close: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    chevDown: '<svg class="ico chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+    check: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+    sun: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+    moon: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+    external: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+    chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    copy: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    stack: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>'
+  };
+
+  /* ================= 通信桥：同时兼容 Orca 内嵌 Frame 与独立 Ubuntu Web/手机端 ================= */
+  const isOrcaFrame = typeof window !== 'undefined' && Boolean(window.orca && window.orca.plugin);
+  if (isOrcaFrame && window.orca.document) {
+    window.orca.document.onDidChange(() => {});
+  }
+
+  async function callHub(name, input = {}) {
+    if (isOrcaFrame) {
+      return await window.orca.plugin.request('hub.action', { name, input });
+    }
+    const resp = await fetch('/api/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, input })
+    });
+    const data = await resp.json();
+    if (!data.ok) throw new Error(data.error || '请求失败');
+    return data.output;
+  }
+
+  /* ================= 全局界面状态 ================= */
+  const ui = {
+    snap: null,
+    theme: document.documentElement.getAttribute('data-theme') || 'dark',
+    mobileStack: window.innerWidth <= 768,
+    panX: 0,
+    panY: 0,
+    zoom: 1,
+    inspectorOpen: false,
+    inspectorNodeId: '',
+    chatEntries: [],
+    chatLoading: false,
+    menuOpen: false,
+    draftPrompts: new Map(),
+    draftTitles: new Map(),
+    lastTreeSig: ''
+  };
+
+  if (ui.mobileStack) {
+    document.body.classList.add('mobile-stack');
+  }
+
+  function esc(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function stripLeadingEmoji(label) {
+    return String(label || '').replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]+\s*/gu, '').trim();
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.style.display = 'block';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+  }
+
+  function initStaticIcons() {
+    document.getElementById('brand-icon').innerHTML = ICONS.flow;
+    document.getElementById('dock-wiki-ico').innerHTML = ICONS.wiki;
+    document.getElementById('add-feishu-btn').innerHTML = `${ICONS.plus}<span>飞书链接</span>`;
+    document.getElementById('add-root-btn').innerHTML = `${ICONS.plus}<span>主事项</span>`;
+    document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
+    document.getElementById('ins-close-btn').innerHTML = ICONS.close;
+    syncThemeButton();
+    syncMobileLayoutButton();
+  }
+
+  /* ================= 主题切换 (曜石深色 ⇄ 纸感浅色) ================= */
+  window.toggleTheme = function () {
+    ui.theme = ui.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', ui.theme);
+    try { localStorage.setItem('mindflow_theme', ui.theme); } catch (e) {}
+    syncThemeButton();
+    requestAnimationFrame(drawEdges);
+  };
+
+  function syncThemeButton() {
+    const btn = document.getElementById('theme-toggle-btn');
+    if (ui.theme === 'dark') {
+      btn.innerHTML = `${ICONS.moon}<span class="hide-mobile">曜石深色</span>`;
+    } else {
+      btn.innerHTML = `${ICONS.sun}<span class="hide-mobile">纸感浅色</span>`;
+    }
+  }
+
+  window.toggleMobileStack = function () {
+    ui.mobileStack = !ui.mobileStack;
+    document.body.classList.toggle('mobile-stack', ui.mobileStack);
+    syncMobileLayoutButton();
+    if (!ui.mobileStack) requestAnimationFrame(drawEdges);
+  };
+
+  function syncMobileLayoutButton() {
+    const btn = document.getElementById('mobile-layout-btn');
+    btn.innerHTML = ui.mobileStack ? `${ICONS.flow}<span>导图</span>` : `${ICONS.stack}<span>单列</span>`;
+  }
+
+  /* ================= 画布平移与缩放 ================= */
+  function applyViewportTransform() {
+    if (ui.mobileStack && window.innerWidth <= 768) return;
+    const plane = document.getElementById('canvas-plane');
+    plane.style.transform = `translate(${Math.round(ui.panX)}px, ${Math.round(ui.panY)}px) scale(${ui.zoom.toFixed(3)})`;
+    document.getElementById('zoom-readout').textContent = `${Math.round(ui.zoom * 100)}%`;
+  }
+
+  window.stepZoom = function (delta) {
+    ui.zoom = Math.min(1.4, Math.max(0.55, Number((ui.zoom + delta).toFixed(2))));
+    applyViewportTransform();
+    requestAnimationFrame(drawEdges);
+  };
+
+  window.resetViewport = function () {
+    ui.panX = 0;
+    ui.panY = 0;
+    ui.zoom = 1;
+    applyViewportTransform();
+    requestAnimationFrame(drawEdges);
+  };
+
+  function setupCanvasGestures() {
+    const stage = document.getElementById('stage');
+    let isPanning = false;
+    let startX = 0;
+    let startY = 0;
+    let originPanX = 0;
+    let originPanY = 0;
+
+    stage.addEventListener('wheel', (e) => {
+      if (ui.mobileStack && window.innerWidth <= 768) return;
+      if (e.target.closest('.inspector-drawer')) return;
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const factor = e.deltaY < 0 ? 0.06 : -0.06;
+        ui.zoom = Math.min(1.4, Math.max(0.55, ui.zoom + factor));
+      } else {
+        ui.panX -= e.deltaX;
+        ui.panY -= e.deltaY;
+      }
+      applyViewportTransform();
+    }, { passive: false });
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (ui.mobileStack && window.innerWidth <= 768) return;
+      if (e.button !== 0 && e.button !== 1) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud')) return;
+      closePopMenu();
+      isPanning = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      originPanX = ui.panX;
+      originPanY = ui.panY;
+      stage.classList.add('panning');
+      stage.setPointerCapture(e.pointerId);
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+      if (!isPanning) return;
+      ui.panX = originPanX + (e.clientX - startX);
+      ui.panY = originPanY + (e.clientY - startY);
+      applyViewportTransform();
+    });
+
+    const endPan = () => {
+      isPanning = false;
+      stage.classList.remove('panning');
+    };
+    stage.addEventListener('pointerup', endPan);
+    stage.addEventListener('pointercancel', endPan);
+  }
+
+  /* ================= 当前工作区与目录辅助 ================= */
+  function activePage() {
+    if (!ui.snap || !Array.isArray(ui.snap.pages)) return null;
+    return ui.snap.pages.find((p) => p.id === ui.snap.activePageId) || ui.snap.pages[0] || null;
+  }
+
+  function findHostMeta(hostId) {
+    const hosts = ui.snap?.catalog?.hosts || [];
+    return hosts.find((h) => h.id === hostId) || hosts[0] || { id: 'local', label: '本地 Mac', online: true };
+  }
+
+  function findModelMeta(agent, model) {
+    const models = ui.snap?.catalog?.models || [];
+    const key = `${agent || 'antigravity'}::${model || ''}`;
+    const hit = models.find((m) => m.value === key) || models.find((m) => m.agent === agent);
+    if (hit) return { ...hit, cleanLabel: stripLeadingEmoji(hit.label) };
+    return {
+      value: key,
+      agent: agent || 'antigravity',
+      model: model || 'gemini-4-neon',
+      cleanLabel: model || (agent === 'codex' ? 'Codex' : 'Gemini 4 Neon')
+    };
+  }
+
+  /* ================= 顶部标签栏、Hub 状态与上下文胶囊架渲染 ================= */
+  function renderChrome() {
+    if (!ui.snap) return;
+    const curPage = activePage();
+
+    // 1. 浏览器式工作区标签
+    const tabsEl = document.getElementById('ws-tabs');
+    const tabsHtml = (ui.snap.pages || []).map((p) => {
+      const isAct = curPage && p.id === curPage.id;
+      const busy = p.runningCount > 0;
+      return `
+        <button class="ws-tab ${isAct ? 'active' : ''}" onclick="selectPage('${esc(p.id)}')" title="${esc(p.displayWorkDir || p.title)}">
+          <span class="dot ${busy ? 'working' : (isAct ? 'done' : 'idle')}"></span>
+          <span>${esc(p.title)}</span>
+          ${busy ? `<span class="tab-count">${p.runningCount}</span>` : ''}
+          ${ui.snap.pages.length > 1 ? `<span class="tab-close" onclick="removePage(event, '${esc(p.id)}')">${ICONS.close}</span>` : ''}
+        </button>
+      `;
+    }).join('');
+    tabsEl.innerHTML = tabsHtml + `
+      <button class="icon-pill-btn ghost" style="height:28px;padding:0 8px" onclick="openAddWorkspaceModal()" title="打开新项目工作区标签">
+        ${ICONS.plus}
+      </button>
+    `;
+
+    // 2. 活跃未绑定会话快捷接入胶囊
+    const unbound = ui.snap.unboundLiveSessions || [];
+    const sessBtn = document.getElementById('sessions-btn');
+    if (unbound.length > 0) {
+      sessBtn.style.display = 'inline-flex';
+      sessBtn.innerHTML = `<span class="dot online"></span><span class="hide-mobile">活跃会话</span><span>(${unbound.length})</span>${ICONS.chevDown}`;
+    } else {
+      sessBtn.style.display = 'none';
+    }
+
+    // 3. Ubuntu Hub 与在线算力机状态胶囊
+    const hubBtn = document.getElementById('hub-status-btn');
+    const hosts = ui.snap.catalog?.hosts || [];
+    const onlineCount = hosts.filter((h) => h.online !== false && h.kind !== 'placeholder').length;
+    const mode = ui.snap.hubMode || 'local';
+    const hubCfg = ui.snap.hubConfig || {};
+    if (mode === 'standalone') {
+      hubBtn.innerHTML = `<span class="dot ${onlineCount > 0 ? 'online' : 'offline'}"></span><span>Ubuntu Hub · ${onlineCount} 台在线</span>`;
+    } else if (mode === 'remote-bridged' || (hubCfg.enabled && hubCfg.hubUrl)) {
+      const ok = hubCfg.connected !== false && !hubCfg.lastError;
+      hubBtn.innerHTML = `<span class="dot ${ok ? 'online' : 'working'}"></span><span>${ok ? `Ubuntu Hub · ${onlineCount} 台在线` : 'Hub 重连中'}</span>`;
+    } else {
+      hubBtn.innerHTML = `<span class="dot online"></span>${ICONS.server}<span class="hide-mobile">本地直连 · 配置 Hub</span>`;
+    }
+
+    // 4. 飞书 PromptRules 悬浮上下文胶囊架
+    const shelfEl = document.getElementById('shelf-list');
+    const shelf = ui.snap.shelf || [];
+    if (shelf.length === 0) {
+      shelfEl.innerHTML = `<span style="font-size:11.5px;color:var(--muted);padding:0 4px">暂无规则胶囊，点击右侧 + 粘贴飞书文档</span>`;
+    } else {
+      shelfEl.innerHTML = shelf.map((item, idx) => {
+        const ico = item.isGlobal ? ICONS.globe : (item.kind === 'feishu' ? ICONS.wiki : ICONS.file);
+        return `
+          <div class="ctx-capsule"
+               draggable="true"
+               data-shelf-idx="${idx}"
+               onclick="quickMountShelfItem(${idx})"
+               title="拖拽到任意节点挂载，或单击直接挂载到当前选中节点">
+            ${ico}
+            <span class="cap-tag">${esc(item.scope)}</span>
+            <span>${esc(item.title)}</span>
+            ${item.url ? `<span class="cap-action" onclick="event.stopPropagation();openExternalUrl('${esc(item.url)}')" title="打开飞书原文档">${ICONS.external}</span>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      shelfEl.querySelectorAll('.ctx-capsule').forEach((el) => {
+        el.addEventListener('dragstart', (ev) => {
+          const item = shelf[Number(el.dataset.shelfIdx)];
+          if (!item) return;
+          document.body.classList.add('dragging-context');
+          ev.dataTransfer.setData('application/x-mindflow-ctx', JSON.stringify({
+            kind: item.kind,
+            title: item.title,
+            url: item.url || '',
+            filePath: item.filePath || '',
+            content: item.content || '',
+            sourceKey: item.key
+          }));
+        });
+        el.addEventListener('dragend', () => {
+          document.body.classList.remove('dragging-context');
+        });
+      });
+    }
+  }
+
+  /* ================= 思维导图工作流树构建与渲染 ================= */
+  function computeTreeSignature(page) {
+    if (!page) return 'empty';
+    return JSON.stringify({
+      pageId: page.id,
+      sel: ui.snap.selectedNodeId,
+      hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
+      nodes: (page.nodes || []).map((n) => ({
+        id: n.id,
+        p: n.parentId,
+        t: n.title,
+        a: n.agent,
+        m: n.model,
+        h: n.host,
+        la: n.launchedAgent,
+        lm: n.launchedModel,
+        lh: n.launchedHost,
+        s: n.liveState,
+        sid: n.orcaSessionId,
+        msg: (n.lastAssistantMessage || '').slice(0, 120),
+        in: (n.inputs || []).map((i) => i.id + i.title),
+        out: (n.outputs || []).map((o) => (o.id || '') + o.title)
+      }))
+    });
+  }
+
+  function isUserEditingInCanvas() {
+    const act = document.activeElement;
+    if (!act) return false;
+    return Boolean(act.closest && act.closest('#trees-root') && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA'));
+  }
+
+  function renderWorkflowTrees(force = false) {
+    const page = activePage();
+    const container = document.getElementById('trees-root');
+    if (!page) {
+      container.innerHTML = '';
+      return;
+    }
+
+    const sig = computeTreeSignature(page);
+    if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
+      requestAnimationFrame(drawEdges);
+      return;
+    }
+    ui.lastTreeSig = sig;
+
+    const nodes = page.nodes || [];
+    const byParent = new Map();
+    const idSet = new Set(nodes.map((n) => n.id));
+    for (const n of nodes) {
+      const pid = n.parentId && idSet.has(n.parentId) ? n.parentId : '__root__';
+      if (!byParent.has(pid)) byParent.set(pid, []);
+      byParent.get(pid).push(n);
+    }
+
+    const roots = byParent.get('__root__') || [];
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, roots.length === 1)).join('');
+    bindNodeCardEvents(container, page);
+    requestAnimationFrame(drawEdges);
+  }
+
+  function renderBranchHtml(node, byParent, isSoleRoot) {
+    const children = byParent.get(node.id) || [];
+    const isSelected = ui.snap.selectedNodeId === node.id;
+    const isWorking = node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
+    const dotClass = isWorking ? 'working' : (node.orcaSessionId ? 'done' : 'idle');
+
+    const modelMeta = findModelMeta(node.agent, node.model);
+    const hostMeta = findHostMeta(node.host);
+    const hostLabel = stripLeadingEmoji(hostMeta.label);
+    const hostOnline = hostMeta.online !== false;
+
+    const modelChanged = Boolean(node.orcaSessionId) && (
+      (node.launchedAgent && node.launchedAgent !== node.agent) ||
+      (node.launchedModel && node.model && node.launchedModel !== node.model) ||
+      (node.launchedHost && node.launchedHost !== node.host)
+    );
+
+    const draftTitle = ui.draftTitles.has(node.id) ? ui.draftTitles.get(node.id) : node.title;
+    const draftPrompt = ui.draftPrompts.has(node.id) ? ui.draftPrompts.get(node.id) : (node.orcaSessionId ? '' : (node.prompt || ''));
+
+    let placeholder = '输入任务需求，回车启动…';
+    let btnClass = '';
+    let btnIcon = ICONS.play;
+    let btnTitle = '在此节点启动任务';
+    if (modelChanged) {
+      placeholder = `输入接力指令，切至 ${modelMeta.cleanLabel} 执行…`;
+      btnClass = 'relay';
+      btnIcon = ICONS.relay;
+      btnTitle = '切换新模型/新机器接力运行';
+    } else if (isWorking) {
+      placeholder = '运行中 · 输入补充指令实时纠偏…';
+      btnClass = 'steer';
+      btnIcon = ICONS.arrowUp;
+      btnTitle = '向运行中的会话实时发送纠偏指令';
+    } else if (node.orcaSessionId) {
+      placeholder = '继续追问或补充下一步要求…';
+      btnIcon = ICONS.arrowUp;
+      btnTitle = '在当前会话继续发送';
+    }
+
+    const inputs = node.inputs || [];
+    const inputsHtml = inputs.length > 0
+      ? `<div class="mount-rail">
+          ${inputs.map((inp) => `
+            <span class="in-pill ${inp.kind === 'output' ? 'output-ref' : ''}">
+              ${inp.kind === 'output' ? ICONS.file : (inp.url ? ICONS.wiki : ICONS.file)}
+              <span class="pill-txt" onclick="event.stopPropagation();openInputTarget('${esc(inp.url || '')}','${esc(inp.filePath || '')}')" title="${esc(inp.title)}">${esc(inp.title)}</span>
+              <span class="pill-rm" onclick="event.stopPropagation();detachNodeInput('${esc(node.id)}','${esc(inp.id)}')">×</span>
+            </span>
+          `).join('')}
+        </div>`
+      : `<div class="mount-rail empty-hint">
+          <span class="rail-placeholder">${ICONS.plus} 拖入顶部规则或上游产出</span>
+        </div>`;
+
+    const outputs = node.outputs || [];
+    const outputsHtml = outputs.length > 0
+      ? `<div class="out-rail">
+          ${outputs.map((out, oIdx) => `
+            <span class="out-pill"
+                  draggable="true"
+                  data-node-id="${esc(node.id)}"
+                  data-out-idx="${oIdx}"
+                  onclick="event.stopPropagation();openInputTarget('','${esc(out.filePath || '')}')"
+                  title="可拖拽至下游子节点作为输入 · ${esc(out.summary || out.filePath || out.title)}">
+              ${ICONS.file}
+              <span>${esc(out.title)}</span>
+            </span>
+          `).join('')}
+        </div>`
+      : '';
+
+    const digestText = node.lastAssistantMessage
+      ? node.lastAssistantMessage.replace(/\s+/g, ' ').trim()
+      : (node.orcaSessionId ? '会话已就绪 · 点击查看完整对话流' : '');
+
+    return `
+      <div class="tree-branch">
+        <div class="wf-node ${isSelected ? 'selected' : ''} ${isWorking ? 'working' : ''}"
+             id="wf-node-${esc(node.id)}"
+             data-node-id="${esc(node.id)}"
+             data-parent-id="${esc(node.parentId || '')}"
+             onclick="onNodeCardClick(event, '${esc(node.id)}')">
+
+          ${inputsHtml}
+
+          <div class="node-head">
+            <div class="node-title-group">
+              <span class="dot ${dotClass}"></span>
+              <input class="node-title-input"
+                     data-title-node="${esc(node.id)}"
+                     value="${esc(draftTitle)}"
+                     onclick="event.stopPropagation()"
+                     onkeydown="if(event.key==='Enter'){this.blur()}" />
+            </div>
+            <div class="node-head-tools">
+              <button class="mini-tool" onclick="event.stopPropagation();openNodeChat('${esc(node.id)}')" title="打开对话检视器">
+                ${ICONS.chat}
+              </button>
+              <button class="mini-tool" onclick="event.stopPropagation();spawnChildBranch('${esc(node.id)}')" title="新增子分支事项（自动继承本节点产出）">
+                ${ICONS.branch}<span>分支</span>
+              </button>
+              ${!isSoleRoot ? `
+                <button class="mini-tool danger" onclick="event.stopPropagation();removeNode('${esc(node.id)}')" title="删除此节点">
+                  ${ICONS.close}
+                </button>` : ''}
+            </div>
+          </div>
+
+          <div class="node-pills-row">
+            <button class="tactile-pill agent-${esc(node.agent || 'antigravity')}"
+                    onclick="event.stopPropagation();openModelPopover(event, '${esc(node.id)}')"
+                    title="在此节点切换执行模型 (Antigravity / Codex)">
+              <span class="agent-mark">${node.agent === 'codex' ? ICONS.bolt : ICONS.spark}</span>
+              <span class="pill-label">${esc(modelMeta.cleanLabel)}</span>
+              ${ICONS.chevDown}
+            </button>
+
+            <button class="tactile-pill"
+                    onclick="event.stopPropagation();openHostPopover(event, '${esc(node.id)}')"
+                    title="在此节点切换运行算力机器 (${hostOnline ? '当前在线' : '当前离线'})">
+              <span class="dot ${hostOnline ? 'online' : 'offline'}"></span>
+              <span class="pill-label">${esc(hostLabel)}</span>
+              ${ICONS.chevDown}
+            </button>
+
+            ${modelChanged ? `<span class="relay-hint-tag">切模型接力</span>` : ''}
+          </div>
+
+          ${digestText ? `
+            <div class="ai-digest" onclick="event.stopPropagation();openNodeChat('${esc(node.id)}')" title="点击展开右侧完整对话">
+              ${esc(digestText)}
+            </div>
+          ` : ''}
+
+          <div class="prompt-dock" onclick="event.stopPropagation()">
+            <input class="prompt-input"
+                   data-prompt-node="${esc(node.id)}"
+                   value="${esc(draftPrompt)}"
+                   placeholder="${esc(placeholder)}"
+                   onkeydown="if(event.key==='Enter' && !event.isComposing){triggerRunNode('${esc(node.id)}')}" />
+            <button class="run-circle-btn ${btnClass}"
+                    onclick="triggerRunNode('${esc(node.id)}')"
+                    title="${esc(btnTitle)}">
+              ${btnIcon}
+            </button>
+          </div>
+
+          ${outputsHtml}
+        </div>
+
+        ${children.length > 0 ? `
+          <div class="tree-children">
+            ${children.map((ch) => renderBranchHtml(ch, byParent, false)).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function bindNodeCardEvents(container, page) {
+    // 标题草稿与失焦保存
+    container.querySelectorAll('[data-title-node]').forEach((inp) => {
+      const nodeId = inp.dataset.titleNode;
+      inp.addEventListener('input', () => {
+        ui.draftTitles.set(nodeId, inp.value);
+      });
+      inp.addEventListener('blur', async () => {
+        const val = inp.value.trim();
+        ui.draftTitles.delete(nodeId);
+        if (!val) return;
+        const node = page.nodes.find((n) => n.id === nodeId);
+        if (node && node.title !== val) {
+          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, title: val });
+          renderAll();
+        }
+      });
+    });
+
+    // 指令输入框草稿保护（防止定时轮询冲掉用户输入）
+    container.querySelectorAll('[data-prompt-node]').forEach((inp) => {
+      const nodeId = inp.dataset.promptNode;
+      inp.addEventListener('input', () => {
+        ui.draftPrompts.set(nodeId, inp.value);
+      });
+    });
+
+    // 拖拽挂载输入胶囊
+    container.querySelectorAll('.wf-node').forEach((card) => {
+      const nodeId = card.dataset.nodeId;
+      card.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        card.classList.add('drop-hover');
+      });
+      card.addEventListener('dragleave', () => {
+        card.classList.remove('drop-hover');
+      });
+      card.addEventListener('drop', async (ev) => {
+        ev.preventDefault();
+        card.classList.remove('drop-hover');
+        document.body.classList.remove('dragging-context');
+        const raw = ev.dataTransfer.getData('application/x-mindflow-ctx');
+        if (!raw) return;
+        try {
+          const item = JSON.parse(raw);
+          ui.snap = await callHub('mindflow.mutate', {
+            op: 'attachInput',
+            pageId: page.id,
+            nodeId,
+            item
+          });
+          showToast(`已挂载「${item.title}」`);
+          renderAll(true);
+        } catch (err) {
+          showToast(err.message || '挂载失败');
+        }
+      });
+    });
+
+    // 节点底部产出胶囊支持拖往下游节点
+    container.querySelectorAll('.out-pill').forEach((pill) => {
+      pill.addEventListener('dragstart', (ev) => {
+        const node = page.nodes.find((n) => n.id === pill.dataset.nodeId);
+        const out = node?.outputs?.[Number(pill.dataset.outIdx)];
+        if (!out) return;
+        document.body.classList.add('dragging-context');
+        ev.dataTransfer.setData('application/x-mindflow-ctx', JSON.stringify({
+          kind: 'output',
+          title: out.title,
+          filePath: out.filePath || '',
+          content: out.summary || ''
+        }));
+      });
+      pill.addEventListener('dragend', () => {
+        document.body.classList.remove('dragging-context');
+      });
+    });
+  }
+
+  /* ================= 丝滑三次贝塞尔连线绘制 (精确适配任意缩放倍数) ================= */
+  function drawEdges() {
+    const svg = document.getElementById('edges-svg');
+    if (ui.mobileStack && window.innerWidth <= 768) {
+      svg.innerHTML = '';
+      return;
+    }
+    const plane = document.getElementById('canvas-plane');
+    const planeRect = plane.getBoundingClientRect();
+    const scale = ui.zoom || 1;
+    const page = activePage();
+    if (!page) {
+      svg.innerHTML = '';
+      return;
+    }
+
+    const paths = [];
+    for (const n of page.nodes || []) {
+      if (!n.parentId) continue;
+      const parentEl = document.getElementById(`wf-node-${n.parentId}`);
+      const childEl = document.getElementById(`wf-node-${n.id}`);
+      if (!parentEl || !childEl) continue;
+
+      const pr = parentEl.getBoundingClientRect();
+      const cr = childEl.getBoundingClientRect();
+
+      const x1 = (pr.right - planeRect.left) / scale;
+      const y1 = (pr.top + pr.height / 2 - planeRect.top) / scale;
+      const x2 = (cr.left - planeRect.left) / scale;
+      const y2 = (cr.top + cr.height / 2 - planeRect.top) / scale;
+      const dx = Math.max(34, (x2 - x1) * 0.48);
+
+      const isWorking = n.liveState === 'working' || n.liveState === 'blocked';
+      const isSel = ui.snap.selectedNodeId === n.id || ui.snap.selectedNodeId === n.parentId;
+      const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : 'edge-curve');
+
+      paths.push(`<path class="${cls}" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}" />`);
+    }
+    svg.innerHTML = paths.join('');
+  }
+
+  /* ================= 无边框胶囊浮层菜单 (模型选择 / 算力机器 / 活跃会话) ================= */
+  function openPopMenuAt(anchorEl, html) {
+    const menu = document.getElementById('pop-menu');
+    menu.innerHTML = html;
+    menu.classList.add('open');
+    ui.menuOpen = true;
+
+    const rect = anchorEl.getBoundingClientRect();
+    const mw = Math.min(265, window.innerWidth - 20);
+    let left = rect.left;
+    if (left + mw > window.innerWidth - 10) left = window.innerWidth - mw - 10;
+    let top = rect.bottom + 6;
+    if (top + 280 > window.innerHeight) top = Math.max(12, rect.top - 260);
+
+    menu.style.left = `${Math.max(10, Math.round(left))}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
+  function closePopMenu() {
+    const menu = document.getElementById('pop-menu');
+    if (menu.classList.contains('open')) {
+      menu.classList.remove('open');
+      ui.menuOpen = false;
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#pop-menu, .tactile-pill, #sessions-btn')) {
+      closePopMenu();
+    }
+  });
+
+  window.openModelPopover = function (ev, nodeId) {
+    const page = activePage();
+    const node = page?.nodes?.find((n) => n.id === nodeId);
+    if (!node) return;
+    const models = ui.snap?.catalog?.models || [];
+    const curVal = `${node.agent || 'antigravity'}::${node.model || ''}`;
+
+    const agModels = models.filter((m) => m.agent === 'antigravity');
+    const cxModels = models.filter((m) => m.agent === 'codex');
+
+    const renderGroup = (title, list, icon) => list.length === 0 ? '' : `
+      <div class="pop-group-label">${esc(title)}</div>
+      ${list.map((m) => {
+        const active = m.value === curVal;
+        return `
+          <button class="pop-item ${active ? 'active' : ''}" onclick="pickNodeModel('${esc(nodeId)}','${esc(m.agent)}','${esc(m.model)}')">
+            <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}</span></span>
+            ${active ? ICONS.check : ''}
+          </button>
+        `;
+      }).join('')}
+    `;
+
+    openPopMenuAt(
+      ev.currentTarget,
+      renderGroup('Antigravity · Gemini & Claude', agModels, ICONS.spark) +
+      '<div class="pop-divider"></div>' +
+      renderGroup('Codex · OpenAI', cxModels, ICONS.bolt)
+    );
+  };
+
+  window.pickNodeModel = async function (nodeId, agent, model) {
+    closePopMenu();
+    const page = activePage();
+    if (!page) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'updateNode',
+      pageId: page.id,
+      nodeId,
+      agent,
+      model
+    });
+    renderAll(true);
+  };
+
+  window.openHostPopover = function (ev, nodeId) {
+    const page = activePage();
+    const node = page?.nodes?.find((n) => n.id === nodeId);
+    if (!node) return;
+    const hosts = ui.snap?.catalog?.hosts || [];
+
+    const itemsHtml = hosts.map((h) => {
+      const active = h.id === node.host;
+      const online = h.online !== false && h.kind !== 'placeholder';
+      return `
+        <button class="pop-item ${active ? 'active' : ''}" onclick="pickNodeHost('${esc(nodeId)}','${esc(h.id)}')">
+          <span class="pop-item-left">
+            <span class="dot ${online ? 'online' : 'offline'}"></span>
+            <span>${esc(stripLeadingEmoji(h.label))}</span>
+          </span>
+          <span class="pop-item-sub">${online ? '在线' : '离线'}</span>
+        </button>
+      `;
+    }).join('');
+
+    openPopMenuAt(
+      ev.currentTarget,
+      `<div class="pop-group-label">运行算力机器</div>
+       ${itemsHtml}
+       <div class="pop-divider"></div>
+       <button class="pop-item" onclick="closePopMenu();openHubModal()">
+         <span class="pop-item-left">${ICONS.server}<span>配置 Ubuntu Hub / 新算力机…</span></span>
+       </button>`
+    );
+  };
+
+  window.pickNodeHost = async function (nodeId, hostId) {
+    closePopMenu();
+    const page = activePage();
+    if (!page) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'updateNode',
+      pageId: page.id,
+      nodeId,
+      host: hostId
+    });
+    renderAll(true);
+  };
+
+  window.openLiveSessionsMenu = function (ev) {
+    const list = ui.snap?.unboundLiveSessions || [];
+    if (list.length === 0) return;
+    const html = `
+      <div class="pop-group-label">一键拉上当前画布</div>
+      ${list.map((s, idx) => `
+        <button class="pop-item" onclick="importLiveSession(${idx})">
+          <span class="pop-item-left">
+            <span class="dot ${s.state === 'working' ? 'working' : 'done'}"></span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px">${esc(s.title)}</span>
+          </span>
+          <span class="pop-item-sub">${esc(s.agent)}</span>
+        </button>
+      `).join('')}
+    `;
+    openPopMenuAt(ev.currentTarget, html);
+  };
+
+  window.importLiveSession = async function (idx) {
+    closePopMenu();
+    const s = ui.snap?.unboundLiveSessions?.[idx];
+    const page = activePage();
+    if (!s || !page) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'importSession',
+      pageId: page.id,
+      orcaSessionId: s.orcaSessionId,
+      title: s.title,
+      agent: s.agent,
+      host: s.host
+    });
+    showToast(`已导入会话「${s.title}」`);
+    renderAll(true);
+  };
+
+  /* ================= 节点运行、分支、挂载与对话抽屉交互 ================= */
+  window.selectPage = async function (pageId) {
+    ui.snap = await callHub('mindflow.mutate', { op: 'selectPage', pageId });
+    ui.panX = 0;
+    ui.panY = 0;
+    applyViewportTransform();
+    renderAll(true);
+  };
+
+  window.removePage = async function (ev, pageId) {
+    ev.stopPropagation();
+    ui.snap = await callHub('mindflow.mutate', { op: 'removePage', pageId });
+    renderAll(true);
+  };
+
+  window.addRootTask = async function () {
+    const page = activePage();
+    if (!page) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'addNode',
+      pageId: page.id,
+      parentId: null,
+      title: '新并行主事项'
+    });
+    renderAll(true);
+  };
+
+  window.spawnChildBranch = async function (parentId) {
+    const page = activePage();
+    if (!page) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'addNode',
+      pageId: page.id,
+      parentId,
+      title: '子分支事项'
+    });
+    renderAll(true);
+  };
+
+  window.removeNode = async function (nodeId) {
+    const page = activePage();
+    if (!page) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'deleteNode',
+      pageId: page.id,
+      nodeId
+    });
+    if (ui.inspectorNodeId === nodeId) closeInspector();
+    renderAll(true);
+  };
+
+  window.detachNodeInput = async function (nodeId, inputId) {
+    const page = activePage();
+    if (!page) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'detachInput',
+      pageId: page.id,
+      nodeId,
+      inputId
+    });
+    renderAll(true);
+  };
+
+  window.quickMountShelfItem = async function (idx) {
+    const item = ui.snap?.shelf?.[idx];
+    const page = activePage();
+    if (!item || !page) return;
+    const targetNodeId = ui.snap.selectedNodeId || page.nodes?.[0]?.id;
+    if (!targetNodeId) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'attachInput',
+      pageId: page.id,
+      nodeId: targetNodeId,
+      item: {
+        kind: item.kind,
+        title: item.title,
+        url: item.url || '',
+        filePath: item.filePath || '',
+        content: item.content || '',
+        sourceKey: item.key
+      }
+    });
+    const targetNode = page.nodes.find((n) => n.id === targetNodeId);
+    showToast(`已挂载至「${targetNode?.title || '当前节点'}」`);
+    renderAll(true);
+  };
+
+  window.triggerRunNode = async function (nodeId) {
+    const page = activePage();
+    if (!page) return;
+    const inp = document.querySelector(`[data-prompt-node="${CSS.escape(nodeId)}"]`);
+    const text = (inp ? inp.value : ui.draftPrompts.get(nodeId) || '').trim();
+    const node = page.nodes.find((n) => n.id === nodeId);
+    const finalPrompt = text || (node && !node.orcaSessionId ? node.prompt : '');
+    if (!finalPrompt) {
+      showToast('请先输入该节点的任务指令');
+      inp?.focus();
+      return;
+    }
+    try {
+      showToast('正在派发至算力节点…');
+      ui.draftPrompts.delete(nodeId);
+      if (inp) inp.value = '';
+      ui.snap = await callHub('mindflow.runNode', {
+        pageId: page.id,
+        nodeId,
+        promptOverride: finalPrompt
+      });
+      renderAll(true);
+      openNodeChat(nodeId);
+    } catch (err) {
+      showToast(err.message || '执行失败');
+    }
+  };
+
+  window.onNodeCardClick = function (ev, nodeId) {
+    if (ev.target.closest('button, input, textarea')) return;
+    openNodeChat(nodeId);
+  };
+
+  window.openNodeChat = async function (nodeId) {
+    const page = activePage();
+    if (!page) return;
+    ui.snap.selectedNodeId = nodeId;
+    ui.inspectorNodeId = nodeId;
+    ui.inspectorOpen = true;
+    document.getElementById('inspector').classList.remove('closed');
+    renderWorkflowTrees(true);
+    await refreshInspectorChat();
+  };
+
+  window.closeInspector = function () {
+    ui.inspectorOpen = false;
+    document.getElementById('inspector').classList.add('closed');
+  };
+
+  async function refreshInspectorChat() {
+    if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
+    const page = activePage();
+    const node = page?.nodes?.find((n) => n.id === ui.inspectorNodeId);
+    if (!node) return;
+
+    document.getElementById('ins-title').textContent = node.title;
+    const modelMeta = findModelMeta(node.agent, node.model);
+    const hostMeta = findHostMeta(node.host);
+    document.getElementById('ins-meta').innerHTML = `
+      <span class="dot ${node.liveState === 'working' ? 'working' : (node.orcaSessionId ? 'done' : 'idle')}"></span>
+      <span>${esc(modelMeta.cleanLabel)}</span>
+      <span>·</span>
+      <span>${esc(stripLeadingEmoji(hostMeta.label))}</span>
+      ${node.orcaSessionId ? `<span>· #${esc(node.orcaSessionId.slice(0, 8))}</span>` : ''}
+    `;
+
+    const box = document.getElementById('ins-messages');
+    if (!node.orcaSessionId) {
+      box.innerHTML = `
+        <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
+          此节点尚未启动对话。<br/>在卡片内或下方输入框填写需求回车，即刻在 <strong>${esc(stripLeadingEmoji(hostMeta.label))}</strong> 上启动。
+        </div>`;
+      return;
+    }
+
+    try {
+      const chat = await callHub('mindflow.readChat', {
+        pageId: page.id,
+        nodeId: node.id
+      });
+      const entries = chat.entries || [];
+      if (entries.length === 0) {
+        box.innerHTML = `<div style="margin:auto;color:var(--muted);font-size:12px">会话已启动，正在等待首条响应…</div>`;
+        return;
+      }
+      const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      box.innerHTML = entries.map((e) => {
+        const isUser = e.role === 'user';
+        const text = e.text || e.content || e.summary || '';
+        if (!text) return '';
+        return `
+          <div class="msg-card ${isUser ? 'user' : 'assistant'}">
+            <div class="msg-role">${isUser ? '你' : esc(modelMeta.cleanLabel)}</div>
+            <div>${esc(text)}</div>
+          </div>
+        `;
+      }).join('');
+      if (nearBottom) box.scrollTop = box.scrollHeight;
+    } catch (err) {
+      box.innerHTML = `<div style="color:var(--muted);font-size:12px;padding:12px">读取会话记录暂不可用：${esc(err.message || '')}</div>`;
+    }
+  }
+
+  window.sendInspectorPrompt = async function () {
+    const page = activePage();
+    if (!page || !ui.inspectorNodeId) return;
+    const inp = document.getElementById('ins-input');
+    const text = inp.value.trim();
+    if (!text) return;
+    inp.value = '';
+    try {
+      ui.snap = await callHub('mindflow.runNode', {
+        pageId: page.id,
+        nodeId: ui.inspectorNodeId,
+        promptOverride: text
+      });
+      renderAll(true);
+      await refreshInspectorChat();
+    } catch (err) {
+      showToast(err.message || '发送失败');
+    }
+  };
+
+  window.focusInOrca = async function () {
+    const page = activePage();
+    if (!page || !ui.inspectorNodeId) return;
+    await callHub('mindflow.focusNative', {
+      pageId: page.id,
+      nodeId: ui.inspectorNodeId
+    });
+    showToast('已在 Orca 桌面端定位该工作区');
+  };
+
+  /* ================= 飞书链接与外部文件打开 ================= */
+  window.openExternalUrl = function (url) {
+    if (!url) return;
+    if (isOrcaFrame) {
+      callHub('feishu.openUrl', { url }).catch(() => {});
+    } else {
+      window.open(url, '_blank', 'noopener');
+    }
+  };
+
+  window.openFeishuWikiRoot = function () {
+    const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';
+    openExternalUrl(url);
+  };
+
+  window.openInputTarget = function (url, filePath) {
+    if (url) {
+      openExternalUrl(url);
+    } else if (filePath && isOrcaFrame) {
+      callHub('file.open', { path: filePath }).catch(() => {});
+    } else if (filePath) {
+      showToast(filePath);
+    }
+  };
+
+  window.toggleFeishuForm = function (force) {
+    const form = document.getElementById('feishu-inline-form');
+    const next = typeof force === 'boolean' ? force : !form.classList.contains('open');
+    form.classList.toggle('open', next);
+    if (next) document.getElementById('feishu-url-input').focus();
+  };
+
+  window.submitFeishuUrl = async function () {
+    const inp = document.getElementById('feishu-url-input');
+    const url = inp.value.trim();
+    if (!url) return;
+    try {
+      showToast('正在同步飞书文档至 PromptRules 素材架…');
+      await callHub('feishu.addUrl', { nodeId: '_global', url });
+      inp.value = '';
+      toggleFeishuForm(false);
+      await reloadSnapshot(true);
+      showToast('已加入顶部上下文胶囊架');
+    } catch (err) {
+      showToast(err.message || '绑定飞书链接失败');
+    }
+  };
+
+  /* ================= 模态框：新建工作区标签 & Ubuntu 独立后端 Hub 部署 ================= */
+  function openModal(html) {
+    document.getElementById('modal-panel').innerHTML = html;
+    document.getElementById('modal-backdrop').classList.add('open');
+  }
+
+  window.closeModal = function () {
+    document.getElementById('modal-backdrop').classList.remove('open');
+  };
+
+  window.openAddWorkspaceModal = function () {
+    const projects = ui.snap?.catalog?.projects || [];
+    const existingDirs = new Set((ui.snap?.pages || []).map((p) => p.workDir));
+    const sorted = [...projects].sort((a, b) => Number(existingDirs.has(a.workDir)) - Number(existingDirs.has(b.workDir)));
+
+    openModal(`
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <strong style="font-size:15px">打开工作区标签页</strong>
+        <button class="icon-pill-btn ghost" onclick="closeModal()">${ICONS.close}</button>
+      </div>
+      <div class="proj-grid">
+        ${sorted.map((p, idx) => `
+          <div class="proj-item" onclick="createPageFromProject(${idx})">
+            <div>
+              <div style="font-weight:600;font-size:13px">${esc(p.title)}</div>
+              <div style="font-size:11px;color:var(--muted)">${esc(p.displayWorkDir || p.workDir)}</div>
+            </div>
+            <span style="font-size:11px;color:var(--accent-fg)">${existingDirs.has(p.workDir) ? '再开一页' : '打开 →'}</span>
+          </div>
+        `).join('') || `<div style="color:var(--muted);font-size:12px">当前尚未发现本地仓库，可在下方直接输入工作区名称与目录。</div>`}
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;gap:8px">
+        <input id="custom-ws-title" class="field-input" placeholder="自定义标签名（如：论文实验）" style="flex:1" />
+        <input id="custom-ws-dir" class="field-input" placeholder="目录路径（可选）" style="flex:1.3" />
+        <button class="icon-pill-btn primary" style="height:34px" onclick="createCustomPage()">新建</button>
+      </div>
+    `);
+
+    window._sortedModalProjects = sorted;
+  };
+
+  window.createPageFromProject = async function (idx) {
+    const p = window._sortedModalProjects?.[idx];
+    if (!p) return;
+    closeModal();
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'addPage',
+      title: p.title,
+      workDir: p.workDir,
+      host: p.hostId || 'local'
+    });
+    renderAll(true);
+  };
+
+  window.createCustomPage = async function () {
+    const title = document.getElementById('custom-ws-title').value.trim() || '新工作区';
+    const workDir = document.getElementById('custom-ws-dir').value.trim();
+    closeModal();
+    ui.snap = await callHub('mindflow.mutate', { op: 'addPage', title, workDir });
+    renderAll(true);
+  };
+
+  window.openHubModal = async function () {
+    let cfg = ui.snap?.hubConfig || {};
+    try {
+      cfg = await callHub('mindflow.getHubConfig', {});
+    } catch {}
+
+    const isStandaloneServer = cfg.mode === 'standalone' || ui.snap?.hubMode === 'standalone';
+    const hosts = ui.snap?.catalog?.hosts || [];
+    const currentOrigin = window.location.origin;
+
+    const hostsListHtml = hosts.map((h) => {
+      const online = h.online !== false && h.kind !== 'placeholder';
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:var(--recessed);border:1px solid var(--border)">
+          <span style="display:inline-flex;align-items:center;gap:7px;font-weight:550">
+            <span class="dot ${online ? 'online' : 'offline'}"></span>
+            <span>${esc(stripLeadingEmoji(h.label))}</span>
+          </span>
+          <span style="font-size:11.5px;color:${online ? 'var(--success)' : 'var(--muted)'}">${online ? '在线 · 随时可派发' : '离线'}</span>
+        </div>
+      `;
+    }).join('');
+
+    const ubuntuCmd = `git clone https://github.com/100days-YongLin/context-dock.git && cd context-dock\nbash mindflow-hub/deploy/install-ubuntu-hub.sh --port 18960`;
+    const macMiniCmd = `bash mindflow-hub/deploy/install-mac-worker.sh \\\n  --hub ${isStandaloneServer ? currentOrigin : (cfg.hubUrl || 'https://<你的Ubuntu域名或IP:18960>')} \\\n  --token ${cfg.token || '<MINDFLOW_TOKEN>'} \\\n  --id mac-mini --name "Mac Mini"`;
+    window._copyUbuntuCmd = ubuntuCmd;
+    window._copyMacMiniCmd = macMiniCmd;
+
+    openModal(`
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <strong style="font-size:15px">24/7 Ubuntu 独立后端 & 多算力机器总控</strong>
+        <button class="icon-pill-btn ghost" onclick="closeModal()">${ICONS.close}</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <span class="field-label">已注册算力机器状态（通勤时 MacBook 合盖自动离线，Mac Mini 常驻在线）</span>
+        ${hostsListHtml}
+      </div>
+
+      ${!isStandaloneServer ? `
+        <div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--pill);border:1px solid var(--border)">
+          <div style="font-weight:600;font-size:12.5px">将本机 Orca 接入你的 24/7 Ubuntu Hub</div>
+          <div>
+            <label class="field-label">Ubuntu Hub 访问地址（留空则保持纯本地直连模式）</label>
+            <input id="hub-url-inp" class="field-input" placeholder="例如 https://mindflow.yourdomain.com 或 http://1.2.3.4:18960" value="${esc(cfg.hubUrl || '')}" />
+          </div>
+          <div style="display:flex;gap:8px">
+            <div style="flex:1">
+              <label class="field-label">访问密钥 (MINDFLOW_TOKEN)</label>
+              <input id="hub-token-inp" type="password" class="field-input" placeholder="Ubuntu 部署输出的 Token" value="${esc(cfg.token || '')}" />
+            </div>
+            <div style="width:165px">
+              <label class="field-label">本机算力显示名</label>
+              <input id="hub-wname-inp" class="field-input" placeholder="MacBook Pro" value="${esc(cfg.workerName || 'MacBook Pro')}" />
+            </div>
+          </div>
+          ${cfg.lastError ? `<div style="font-size:11.5px;color:var(--amber-fg)">上次连接提示：${esc(cfg.lastError)}</div>` : ''}
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            ${cfg.enabled ? `<button class="icon-pill-btn" onclick="disconnectRemoteHub()">切回本地直连</button>` : ''}
+            <button class="icon-pill-btn primary" onclick="saveRemoteHubBinding()">保存并接入 Ubuntu Hub</button>
+          </div>
+        </div>
+      ` : `
+        <div style="font-size:12px;color:var(--success);padding:8px 11px;border-radius:9px;background:var(--codex-soft)">
+          当前页面正直接运行于独立后端 Hub (${esc(cfg.hostname || currentOrigin)}) · 支持手机浏览器全天候访问
+        </div>
+      `}
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="field-label" style="margin:0">1. Ubuntu 服务器一键常驻部署 (systemd)</span>
+          <button class="mini-tool" onclick="copyText(window._copyUbuntuCmd)">${ICONS.copy}<span>复制</span></button>
+        </div>
+        <div class="code-box">${esc(ubuntuCmd)}</div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="field-label" style="margin:0">2. 家里/办公室 Mac Mini 24h 无头算力接入 (launchd + orca serve)</span>
+          <button class="mini-tool" onclick="copyText(window._copyMacMiniCmd)">${ICONS.copy}<span>复制</span></button>
+        </div>
+        <div class="code-box">${esc(macMiniCmd)}</div>
+      </div>
+    `);
+  };
+
+  window.copyText = async function (txt) {
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast('命令已复制到剪贴板');
+    } catch {
+      showToast('请手动选中复制');
+    }
+  };
+
+  window.saveRemoteHubBinding = async function () {
+    const hubUrl = document.getElementById('hub-url-inp').value.trim();
+    const token = document.getElementById('hub-token-inp').value.trim();
+    const workerName = document.getElementById('hub-wname-inp').value.trim() || 'MacBook Pro';
+    try {
+      showToast('正在验证并接入 Ubuntu Hub…');
+      await callHub('mindflow.setHubConfig', {
+        enabled: Boolean(hubUrl),
+        hubUrl,
+        token,
+        workerName
+      });
+      closeModal();
+      await reloadSnapshot(true);
+      showToast(hubUrl ? '已成功接入 Ubuntu Hub，本机已上线' : '已切回本地直连模式');
+    } catch (err) {
+      showToast(err.message || '连接 Ubuntu Hub 失败');
+    }
+  };
+
+  window.disconnectRemoteHub = async function () {
+    await callHub('mindflow.setHubConfig', { enabled: false });
+    closeModal();
+    await reloadSnapshot(true);
+    showToast('已切回纯本地直连模式');
+  };
+
+  /* ================= 主渲染循环与 SSE / 轮询同步 ================= */
+  function renderAll(forceTree = false) {
+    renderChrome();
+    renderWorkflowTrees(forceTree);
+  }
+
+  async function reloadSnapshot(forceTree = false) {
+    try {
+      ui.snap = await callHub('mindflow.getSnapshot', {});
+      renderAll(forceTree);
+      if (ui.inspectorOpen) await refreshInspectorChat();
+    } catch (err) {
+      console.warn('Snapshot refresh warning:', err);
+    }
+  }
+
+  initStaticIcons();
+  setupCanvasGestures();
+  applyViewportTransform();
+  await reloadSnapshot(true);
+
+  window.addEventListener('resize', () => requestAnimationFrame(drawEdges));
+
+  // Web / Ubuntu Hub 模式下启用 SSE 实时推送
+  if (!isOrcaFrame && typeof EventSource !== 'undefined') {
+    try {
+      const es = new EventSource('/api/events');
+      es.addEventListener('mindflow.changed', (ev) => {
+        try {
+          ui.snap = JSON.parse(ev.data);
+          renderAll(false);
+          if (ui.inspectorOpen) void refreshInspectorChat();
+        } catch {}
+      });
+      es.addEventListener('vault.changed', () => {
+        void reloadSnapshot(false);
+      });
+    } catch {}
+  }
+
+  // 保底轻量状态轮询（跟踪运行中节点的实时摘要与算力机上下线）
+  setInterval(() => {
+    void reloadSnapshot(false);
+  }, 3200);
+</script>
+</body>
+</html>

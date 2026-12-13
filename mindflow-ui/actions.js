@@ -63,14 +63,8 @@
   });
 
   function openAddWorkspaceModal() {
-    const projects = ui.snap?.catalog?.projects || [];
     const hosts = ui.snap?.catalog?.hosts || [];
-    const existingKeys = new Set((ui.snap?.pages || []).map((p) => `${p.nodes?.[0]?.host || ''}::${p.workDir}`));
-    const sorted = [...projects].sort((a, b) => {
-      const ka = `${a.hostId || ''}::${a.workDir}`;
-      const kb = `${b.hostId || ''}::${b.workDir}`;
-      return Number(existingKeys.has(ka)) - Number(existingKeys.has(kb));
-    });
+    const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
     window._sortedModalProjects = sorted;
 
     const hostOptionsHtml = hosts
@@ -83,24 +77,18 @@
         <strong style="font-size:15px">打开工作区标签页</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
+      <input id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
       <div class="proj-grid">
-        ${sorted.map((p, idx) => {
-          const hostName = stripLeadingEmoji(p.hostLabel || findHostMeta(p.hostId).label || '本地');
-          const opened = existingKeys.has(`${p.hostId || ''}::${p.workDir}`);
-          return `
-            <div class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
-              <div style="min-width:0">
-                <div style="font-weight:600;font-size:13px;display:flex;align-items:center;flex-wrap:wrap">
-                  <span>${esc(p.title)}</span>
-                  <span class="host-chip">${esc(hostName)}</span>
-                </div>
-                <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.displayWorkDir || p.workDir)}</div>
-              </div>
-              <span style="font-size:11px;color:var(--accent-fg);white-space:nowrap">${opened ? '再开一页' : '打开 →'}</span>
-            </div>
-          `;
-        }).join('') || `<div style="color:var(--muted);font-size:12px">尚未发现算力机代码仓库，可在下方自定义创建工作区标签。</div>`}
+        ${sorted.map((item,idx) => `
+          <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
+            <span style="min-width:0;text-align:left">
+              <b>${esc(item.label)}</b><span class="host-chip">${esc(item.group)}</span>
+              <span style="display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.project?.displayWorkDir || item.dir)}</span>
+            </span>
+            <span style="white-space:nowrap;color:var(--accent-fg)">${item.page ? '切换' : '打开'}</span>
+          </button>`).join('')}
       </div>
+      ${ui.snap.pages.length > 1 ? `<button class="mini-tool danger" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(activePage().title)}」</button>` : ''}
       <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
         <input id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
         <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
@@ -109,6 +97,14 @@
       </div>
     `);
 
+    const query = byId('project-query');
+    query.oninput = () => {
+      const key = query.value.trim().toLowerCase();
+      document.querySelectorAll('[data-proj-idx]').forEach((button,i) => {
+        const item = sorted[i];
+        button.style.display = [item.group,item.label,item.dir,item.project?.fullName].join(' ').toLowerCase().includes(key) ? '' : 'none';
+      });
+    };
     document.querySelectorAll('#custom-ws-title, #custom-ws-dir').forEach((el) => {
       el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !ev.isComposing) {
@@ -255,6 +251,8 @@
       if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
       if (act === 'remove-page') {
         ev.stopPropagation();
+        if (!window.confirm('移除该工作区及其中的 MindFlow 任务？Orca 项目和原有会话会保留。')) return;
+        closeModal();
         return void runUiTask(() => removePage(actionEl.dataset.pageId));
       }
       if (act === 'open-input-target') {
@@ -335,15 +333,7 @@
         const p = window._sortedModalProjects?.[Number(actionEl.dataset.projIdx)];
         if (!p) return;
         closeModal();
-        return void runUiTask(async () => {
-          ui.snap = await callHub('mindflow.mutate', {
-            op: 'addPage',
-            title: p.title,
-            workDir: p.workDir,
-            host: p.hostId || 'local'
-          });
-          renderAll(true);
-        });
+        return void runUiTask(() => openProject(p));
       }
       if (act === 'create-custom-page') return void runUiTask(createCustomPage);
       if (act === 'copy-ubuntu-cmd') return void copyText(window._copyUbuntuCmd || '');

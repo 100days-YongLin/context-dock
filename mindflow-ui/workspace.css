@@ -88,3 +88,17 @@
   .orca-name { display:grid; min-width:0; flex:1; gap:4px; }
   .orca-name b,.orca-name small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .orca-name b { font-weight:550; font-size:13px; }
+  .subprojects { display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px; background:var(--chrome); border-bottom:1px solid var(--border); }
+  .nav-label { color:var(--muted); font-size:11px; flex:none; padding:0 4px; }
+  #group-tabs .ws-tab { padding:0 8px; gap:5px; }
+  #group-tabs .ws-tab.active { background:var(--accent-soft); border-color:transparent; color:var(--accent-fg); box-shadow:none; }
+  #group-tabs small { font-size:10px; font-variant-numeric:tabular-nums; opacity:.8; }
+  #ws-tabs .ws-tab { height:27px; }
+  #ws-tabs .ws-tab.active { color:var(--accent-fg); }
+  #add-ws-tab-btn { flex:none; padding:0 8px; }
+  @media(max-width:1100px) { .top-right .hide-mobile-text { display:none; } }
+  @media(max-width:768px) {
+    .subprojects { padding:4px 8px; gap:4px; }
+    .nav-label { padding:0 2px; }
+    #group-tabs .ws-tab,#ws-tabs .ws-tab { font-size:12px; padding:0 7px; }
+  }

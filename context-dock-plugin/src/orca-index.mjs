@@ -53,7 +53,7 @@ export async function indexOrca(projects,agents,rows) {
   const catalog = projects.map(project=>{
     const repo = repos.get(project.id)
     const group = groups.get(repo?.projectGroupId)
-    return {...project,groupName:group?.name || '',groupOrder:group?.tabOrder ?? 999,
+    return {...project,groupId:group?.id || '',groupName:group?.name || '',groupOrder:group?.tabOrder ?? 999,
       projectOrder:repo?.projectGroupOrder ?? 999}
   })
   const merged = agents.map(a=>{

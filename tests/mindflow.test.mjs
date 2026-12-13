@@ -156,3 +156,19 @@ test('project sessions beyond 25 survive, and opening twice keeps the same task'
     assert.equal(res.output.orcaSessions.length,35)
   }
 })
+
+test('project catalog survives Hub restart and opening a project twice reuses its page',async t=>{
+  const {api,dir,buildSnapshot}=await hub(t)
+  const project={id:'repo',groupName:'研发',groupOrder:3,projectOrder:2,title:'项目',workDir:'/work/app'}
+  await api('worker/heartbeat',{workerId:'mac',projects:[project]})
+  const afterRestart=createStandaloneHub({dataDir:dir}).buildSnapshot()
+  assert.equal(afterRestart.catalog.projects[0].groupName,'研发')
+  assert.equal(afterRestart.catalog.projects[0].hostOnline,false)
+  const open=host=>api('request',{name:'mindflow.mutate',input:{op:'addPage',reuseProject:true,workDir:project.workDir,host}})
+  const page=await open('mac')
+  const count=buildSnapshot().pages.length
+  assert.equal((await open('mac')).output.activePageId,page.output.activePageId)
+  assert.equal(buildSnapshot().pages.length,count)
+  await open('second')
+  assert.equal(buildSnapshot().pages.length,count+1)
+})

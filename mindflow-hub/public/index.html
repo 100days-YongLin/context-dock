@@ -1168,6 +1168,20 @@
   .orca-name { display:grid; min-width:0; flex:1; gap:4px; }
   .orca-name b,.orca-name small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .orca-name b { font-weight:550; font-size:13px; }
+  .subprojects { display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px; background:var(--chrome); border-bottom:1px solid var(--border); }
+  .nav-label { color:var(--muted); font-size:11px; flex:none; padding:0 4px; }
+  #group-tabs .ws-tab { padding:0 8px; gap:5px; }
+  #group-tabs .ws-tab.active { background:var(--accent-soft); border-color:transparent; color:var(--accent-fg); box-shadow:none; }
+  #group-tabs small { font-size:10px; font-variant-numeric:tabular-nums; opacity:.8; }
+  #ws-tabs .ws-tab { height:27px; }
+  #ws-tabs .ws-tab.active { color:var(--accent-fg); }
+  #add-ws-tab-btn { flex:none; padding:0 8px; }
+  @media(max-width:1100px) { .top-right .hide-mobile-text { display:none; } }
+  @media(max-width:768px) {
+    .subprojects { padding:4px 8px; gap:4px; }
+    .nav-label { padding:0 2px; }
+    #group-tabs .ws-tab,#ws-tabs .ws-tab { font-size:12px; padding:0 7px; }
+  }
 </style>
 </head>
 <body>
@@ -1179,10 +1193,10 @@
       <span>MindFlow</span>
     </div>
 
-    <div class="tabs-bar-group">
-      <div id="ws-tabs" class="tabs-track"></div>
-      <button id="add-ws-tab-btn" class="icon-pill-btn ghost" style="height:28px;width:28px;padding:0;justify-content:center" data-action="open-add-workspace" title="打开新项目工作区标签"></button>
-    </div>
+    <nav class="tabs-bar-group" aria-label="项目">
+      <span class="nav-label">项目</span>
+      <div id="group-tabs" class="tabs-track"></div>
+    </nav>
 
     <div class="top-right">
       <button class="icon-pill-btn" data-action="find-task" title="查找任务 ⌘K" aria-label="查找任务"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="hide-mobile-text">查找任务</span></button>
@@ -1191,6 +1205,11 @@
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换曜石深色 / 纸感浅色"></button>
     </div>
   </header>
+  <nav class="subprojects" aria-label="子项目">
+    <span class="nav-label">子项目</span>
+    <div id="ws-tabs" class="tabs-track"></div>
+    <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
+  </nav>
 
   <main id="stage" class="stage">
     <div class="work-tools">
@@ -1983,6 +2002,116 @@
     } finally { openingSessions.delete(session); }
   }
 
+  const groupHistory = new Map();
+  const directoryKey = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
+  const groupTitle = text => text.split(' - ')[0].trim();
+  let openingProject = false;
+
+  // Match old workspaces by directory before falling back to their first node's host.
+  function projectGroups(snapshot) {
+    const projects = snapshot.catalog?.projects || [];
+    const groups = new Map();
+    function add(key, title, order, item) {
+      if (!groups.has(key)) groups.set(key,{key,title,order,items:[]});
+      groups.get(key).items.push(item);
+    }
+    const remaining = new Set(snapshot.pages);
+    for (const p of projects) {
+      const host = p.hostId || 'local';
+      const dir = directoryKey(p.workDir);
+      if (!dir) continue;
+      const unique = projects.filter(other => directoryKey(other.workDir) === dir).length === 1;
+      const group = JSON.stringify([host,p.groupId || p.groupName || '']);
+      const title = p.groupName || p.hostLabel || '未分组';
+      const matches = [...remaining].filter(page => directoryKey(page.workDir) === dir &&
+        (page.projectHost ? page.projectHost === host : unique || page.nodes[0]?.host === host));
+      for (const page of matches.length ? matches : [null]) {
+        if (page) remaining.delete(page);
+        add(group,title,p.groupOrder ?? 999,{project:p,page,title:matches.length > 1 ? page.title : p.title,
+          order:p.projectOrder ?? 999,host,dir});
+      }
+    }
+    for (const page of remaining) {
+      add('custom','其他工作区',1000,{page,title:page.title,dir:page.workDir || '',order:999});
+    }
+    const sorted = [...groups.values()].sort((a,b) => a.order-b.order);
+    for (const g of sorted) {
+      g.label = groupTitle(g.title);
+      if (sorted.some(other => other !== g && groupTitle(other.title) === g.label)) {
+        g.label += ' · ' + (g.items[0].project?.hostLabel || g.items[0].host);
+      }
+      g.items.sort((a,b)=>a.order-b.order);
+      g.items.forEach((item,i)=>{
+        item.label = item.title;
+        if (g.items.some(other => other !== item && other.title === item.title)) {
+          item.label += ' · ' + (item.dir.split('/').at(-2) || i+1);
+        }
+        if (g.items.slice(0,i).some(other => other.label === item.label)) item.label += ' ('+(i+1)+')';
+      });
+    }
+    return sorted;
+  }
+
+  async function openProject(item) {
+    if (!item || openingProject) return;
+    openingProject = true;
+    try {
+      if (item.page) {
+        if (item.page.id !== activePage()?.id) await selectPage(item.page.id);
+        return;
+      }
+      const p = item.project;
+      ui.snap = await callHub('mindflow.mutate',{op:'addPage',reuseProject:true,
+        title:p.title,workDir:p.workDir,host:p.hostId || 'local'});
+      closeInspector();
+      resetViewport();
+      renderAll(true);
+    } finally { openingProject = false; }
+  }
+
+  function paintTabs(track,rows,activeIndex,select) {
+    const signature = JSON.stringify([activeIndex,rows]);
+    if (track.dataset.signature === signature) return;
+    track.dataset.signature = signature;
+    const buttons = rows.map((row,i)=>{
+      const button = document.createElement('button');
+      button.className = 'ws-tab' + (i === activeIndex ? ' active' : '');
+      button.setAttribute('aria-pressed',String(i === activeIndex));
+      button.title = row.tooltip;
+      button.textContent = row.label;
+      if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working"></span>');
+      if (row.count) button.insertAdjacentHTML('beforeend',`<small>${row.count}</small>`);
+      button.onclick = () => runUiTask(()=>select(i));
+      return button;
+    });
+    track.replaceChildren(...buttons);
+    const focus = buttons[activeIndex];
+    if (focus) track.scrollLeft += focus.getBoundingClientRect().left - track.getBoundingClientRect().left -
+      (track.clientWidth-focus.offsetWidth)/2;
+    track.onwheel = e => {
+      if (track.scrollWidth <= track.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      track.scrollLeft += e.deltaY;
+    };
+  }
+
+  function renderProjectTabs(page) {
+    const groups = projectGroups(ui.snap);
+    const selected = groups.find(g => g.items.some(i => i.page === page));
+    if (!selected) return;
+    groupHistory.set(selected.key,page.id);
+    const preferred = group => group.items.find(i=>i.page?.id && i.page.id === groupHistory.get(group.key))
+      || group.items.find(i=>i.page) || group.items[0];
+    paintTabs(byId('group-tabs'),groups.map(g=>({
+      label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g).page?.id || preferred(g).dir,
+      key:g.key,busy:g.items.some(i=>i.page?.runningCount)
+    })),groups.indexOf(selected),i=>openProject(preferred(groups[i])));
+    paintTabs(byId('ws-tabs'),selected.items.map(i=>({
+      label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
+      key:i.page?.id || i.host + i.dir,busy:i.page?.runningCount
+    })),selected.items.findIndex(i=>i.page === page),i=>openProject(selected.items[i]));
+  }
+
   function activePage() {
     if (!ui.snap || !Array.isArray(ui.snap.pages)) return null;
     return ui.snap.pages.find((p) => p.id === ui.snap.activePageId) || ui.snap.pages[0] || null;
@@ -2025,21 +2154,7 @@
     if (!ui.snap) return;
     const curPage = activePage();
 
-    // 1. 浏览器式工作区标签页
-    const tabsEl = document.getElementById('ws-tabs');
-    tabsEl.innerHTML = (ui.snap.pages || []).map((p) => {
-      const isAct = curPage && p.id === curPage.id;
-      const busy = p.runningCount > 0;
-      return `
-        <button class="ws-tab ${isAct ? 'active' : ''}" data-action="select-page" data-page-id="${esc(p.id)}" title="${esc(p.displayWorkDir || p.title)}">
-          <span class="dot ${busy ? 'working' : (isAct ? 'done' : 'idle')}"></span>
-          <span>${esc(p.title)}</span>
-          ${busy ? `<span class="tab-count">${p.runningCount}</span>` : ''}
-          ${ui.snap.pages.length > 1 ? `<span class="tab-close" data-action="remove-page" data-page-id="${esc(p.id)}" title="关闭标签">${ICONS.close}</span>` : ''}
-        </button>
-      `;
-    }).join('');
-
+    renderProjectTabs(curPage);
     renderProjectSessions(curPage);
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
@@ -2853,14 +2968,8 @@
   });
 
   function openAddWorkspaceModal() {
-    const projects = ui.snap?.catalog?.projects || [];
     const hosts = ui.snap?.catalog?.hosts || [];
-    const existingKeys = new Set((ui.snap?.pages || []).map((p) => `${p.nodes?.[0]?.host || ''}::${p.workDir}`));
-    const sorted = [...projects].sort((a, b) => {
-      const ka = `${a.hostId || ''}::${a.workDir}`;
-      const kb = `${b.hostId || ''}::${b.workDir}`;
-      return Number(existingKeys.has(ka)) - Number(existingKeys.has(kb));
-    });
+    const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
     window._sortedModalProjects = sorted;
 
     const hostOptionsHtml = hosts
@@ -2873,24 +2982,18 @@
         <strong style="font-size:15px">打开工作区标签页</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
+      <input id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
       <div class="proj-grid">
-        ${sorted.map((p, idx) => {
-          const hostName = stripLeadingEmoji(p.hostLabel || findHostMeta(p.hostId).label || '本地');
-          const opened = existingKeys.has(`${p.hostId || ''}::${p.workDir}`);
-          return `
-            <div class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
-              <div style="min-width:0">
-                <div style="font-weight:600;font-size:13px;display:flex;align-items:center;flex-wrap:wrap">
-                  <span>${esc(p.title)}</span>
-                  <span class="host-chip">${esc(hostName)}</span>
-                </div>
-                <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.displayWorkDir || p.workDir)}</div>
-              </div>
-              <span style="font-size:11px;color:var(--accent-fg);white-space:nowrap">${opened ? '再开一页' : '打开 →'}</span>
-            </div>
-          `;
-        }).join('') || `<div style="color:var(--muted);font-size:12px">尚未发现算力机代码仓库，可在下方自定义创建工作区标签。</div>`}
+        ${sorted.map((item,idx) => `
+          <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
+            <span style="min-width:0;text-align:left">
+              <b>${esc(item.label)}</b><span class="host-chip">${esc(item.group)}</span>
+              <span style="display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.project?.displayWorkDir || item.dir)}</span>
+            </span>
+            <span style="white-space:nowrap;color:var(--accent-fg)">${item.page ? '切换' : '打开'}</span>
+          </button>`).join('')}
       </div>
+      ${ui.snap.pages.length > 1 ? `<button class="mini-tool danger" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(activePage().title)}」</button>` : ''}
       <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
         <input id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
         <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
@@ -2899,6 +3002,14 @@
       </div>
     `);
 
+    const query = byId('project-query');
+    query.oninput = () => {
+      const key = query.value.trim().toLowerCase();
+      document.querySelectorAll('[data-proj-idx]').forEach((button,i) => {
+        const item = sorted[i];
+        button.style.display = [item.group,item.label,item.dir,item.project?.fullName].join(' ').toLowerCase().includes(key) ? '' : 'none';
+      });
+    };
     document.querySelectorAll('#custom-ws-title, #custom-ws-dir').forEach((el) => {
       el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !ev.isComposing) {
@@ -3045,6 +3156,8 @@
       if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
       if (act === 'remove-page') {
         ev.stopPropagation();
+        if (!window.confirm('移除该工作区及其中的 MindFlow 任务？Orca 项目和原有会话会保留。')) return;
+        closeModal();
         return void runUiTask(() => removePage(actionEl.dataset.pageId));
       }
       if (act === 'open-input-target') {
@@ -3125,15 +3238,7 @@
         const p = window._sortedModalProjects?.[Number(actionEl.dataset.projIdx)];
         if (!p) return;
         closeModal();
-        return void runUiTask(async () => {
-          ui.snap = await callHub('mindflow.mutate', {
-            op: 'addPage',
-            title: p.title,
-            workDir: p.workDir,
-            host: p.hostId || 'local'
-          });
-          renderAll(true);
-        });
+        return void runUiTask(() => openProject(p));
       }
       if (act === 'create-custom-page') return void runUiTask(createCustomPage);
       if (act === 'copy-ubuntu-cmd') return void copyText(window._copyUbuntuCmd || '');

@@ -246,9 +246,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
     const repoRes = await runOrcaJson(['repo', 'list'], { timeoutMs: 5500 }).catch(() => ({
       repos: []
     }))
-    const homeDir = os.homedir()
     const projects = (repoRes.repos || [])
-      .filter((p) => p && !p.isHidden && !p.hidden && p.path && p.path !== homeDir)
+      .filter((p) => p && !p.isHidden && !p.hidden && p.path)
       .map((p) => ({
         id: p.id,
         title: shortTitle(p.displayName || p.name || path.basename(p.path)),

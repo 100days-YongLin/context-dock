@@ -34,10 +34,10 @@
       <span>MindFlow</span>
     </div>
 
-    <div class="tabs-bar-group">
-      <div id="ws-tabs" class="tabs-track"></div>
-      <button id="add-ws-tab-btn" class="icon-pill-btn ghost" style="height:28px;width:28px;padding:0;justify-content:center" data-action="open-add-workspace" title="打开新项目工作区标签"></button>
-    </div>
+    <nav class="tabs-bar-group" aria-label="项目">
+      <span class="nav-label">项目</span>
+      <div id="group-tabs" class="tabs-track"></div>
+    </nav>
 
     <div class="top-right">
       <button class="icon-pill-btn" data-action="find-task" title="查找任务 ⌘K" aria-label="查找任务"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="hide-mobile-text">查找任务</span></button>
@@ -46,6 +46,11 @@
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换曜石深色 / 纸感浅色"></button>
     </div>
   </header>
+  <nav class="subprojects" aria-label="子项目">
+    <span class="nav-label">子项目</span>
+    <div id="ws-tabs" class="tabs-track"></div>
+    <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
+  </nav>
 
   <main id="stage" class="stage">
     <div class="work-tools">

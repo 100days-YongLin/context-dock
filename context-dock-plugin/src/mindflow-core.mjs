@@ -181,9 +181,8 @@ export async function discoverOrcaCatalog(force = false) {
       { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
     ]
 
-    const homeDir = os.homedir()
     const projects = (repoRes.repos || [])
-      .filter((p) => p && !p.isHidden && !p.hidden && p.path && p.path !== homeDir)
+      .filter((p) => p && !p.isHidden && !p.hidden && p.path)
       .map((p) => ({
         id: p.id,
         title: shortTitle(p.displayName || p.name || path.basename(p.path)),
@@ -853,6 +852,15 @@ export async function mutateMindflowGraph(
     }
 
     if (op === 'addPage') {
+      if (payload.reuseProject && payload.workDir) {
+        const existing = st.pages.find(p => p.workDir === payload.workDir &&
+          (p.projectHost || p.nodes?.[0]?.host || 'local') === (payload.host || 'local'))
+        if (existing) {
+          st.activePageId = existing.id
+          st.selectedNodeId = existing.selectedNodeId || existing.nodes[0]?.id || ''
+          return st
+        }
+      }
       const id = uid('page')
       const rootNodeId = uid('node')
       const title = shortTitle(payload.title || path.basename(payload.workDir || '') || '新工作区')

@@ -358,11 +358,11 @@ export function createStandaloneHub({
         kind: 'worker'
       })
 
-      if (live) {
-        for (const m of live.models || []) {
+      if (live || knownMeta[wid]?.projects) {
+        for (const m of live?.models || []) {
           if (m?.value) modelMap.set(m.value, m)
         }
-        for (const p of live.projects || []) {
+        for (const p of live?.projects?.length ? live.projects : knownMeta[wid]?.projects || []) {
           const pk = `${wid}::${p.workDir}`
           if (p?.workDir && !seenProj.has(pk)) {
             seenProj.add(pk)
@@ -536,6 +536,15 @@ export function createStandaloneHub({
       }
 
       if (op === 'addPage') {
+        if (payload.reuseProject && payload.workDir) {
+          const existing = st.pages.find(p => p.workDir === payload.workDir &&
+            (p.projectHost || p.nodes?.[0]?.host || 'local') === (payload.host || 'local'))
+          if (existing) {
+            st.activePageId = existing.id
+            st.selectedNodeId = existing.selectedNodeId || existing.nodes[0]?.id || ''
+            return st
+          }
+        }
         const id = uid('page')
         const rootId = uid('node')
         const title = shortTitle(payload.title || '新工作区')
@@ -906,7 +915,9 @@ export function createStandaloneHub({
         let shelfChanged = false
         saveState((st) => {
           st.knownWorkers = st.knownWorkers || {}
-          st.knownWorkers[wid] = { label: entry.label, lastSeenAt: entry.lastSeenAt }
+          const previous = st.knownWorkers[wid]
+          const projects = entry.projects.length ? entry.projects : previous?.projects || []
+          st.knownWorkers[wid] = { label: entry.label, lastSeenAt: entry.lastSeenAt, projects }
 
           if (Array.isArray(body.shelf) && (body.shelfAuthoritative || body.shelf.length > 0)) {
             st.shelfByWorker = st.shelfByWorker || {}

@@ -40,21 +40,7 @@
     if (!ui.snap) return;
     const curPage = activePage();
 
-    // 1. 浏览器式工作区标签页
-    const tabsEl = document.getElementById('ws-tabs');
-    tabsEl.innerHTML = (ui.snap.pages || []).map((p) => {
-      const isAct = curPage && p.id === curPage.id;
-      const busy = p.runningCount > 0;
-      return `
-        <button class="ws-tab ${isAct ? 'active' : ''}" data-action="select-page" data-page-id="${esc(p.id)}" title="${esc(p.displayWorkDir || p.title)}">
-          <span class="dot ${busy ? 'working' : (isAct ? 'done' : 'idle')}"></span>
-          <span>${esc(p.title)}</span>
-          ${busy ? `<span class="tab-count">${p.runningCount}</span>` : ''}
-          ${ui.snap.pages.length > 1 ? `<span class="tab-close" data-action="remove-page" data-page-id="${esc(p.id)}" title="关闭标签">${ICONS.close}</span>` : ''}
-        </button>
-      `;
-    }).join('');
-
+    renderProjectTabs(curPage);
     renderProjectSessions(curPage);
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊

@@ -15,6 +15,13 @@ import {
   pickMacPath,
   queryOrcaProjectsAndWorkspaces
 } from './macos-bridge.mjs'
+import {
+  focusNativeOrcaSession,
+  getMindflowSnapshot,
+  mutateMindflowGraph,
+  readMindflowNodeChat,
+  runOrSteerMindflowNode
+} from './mindflow-core.mjs'
 
 const execFileAsync = promisify(execFile)
 import {
@@ -327,6 +334,44 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       }
       await execFileAsync('/usr/bin/open', [url])
       return { ok: true }
+    }
+
+    case 'mindflow.getSnapshot': {
+      return await getMindflowSnapshot(vaultDir, {
+        forceCatalog: Boolean(payload?.forceCatalog)
+      })
+    }
+
+    case 'mindflow.mutate': {
+      return await mutateMindflowGraph(vaultDir, {
+        op: String(payload?.op || ''),
+        payload: (payload?.payload && typeof payload.payload === 'object'
+          ? payload.payload
+          : payload) || {}
+      })
+    }
+
+    case 'mindflow.runNode': {
+      return await runOrSteerMindflowNode(vaultDir, {
+        pageId: String(payload?.pageId || ''),
+        nodeId: String(payload?.nodeId || ''),
+        promptOverride: payload?.promptOverride ? String(payload.promptOverride) : '',
+        forceNewLaunch: Boolean(payload?.forceNewLaunch)
+      })
+    }
+
+    case 'mindflow.readChat': {
+      return await readMindflowNodeChat(vaultDir, {
+        pageId: String(payload?.pageId || ''),
+        nodeId: String(payload?.nodeId || '')
+      })
+    }
+
+    case 'mindflow.focusNative': {
+      return await focusNativeOrcaSession(vaultDir, {
+        pageId: String(payload?.pageId || ''),
+        nodeId: String(payload?.nodeId || '')
+      })
     }
 
     case 'context.aiPopulate': {

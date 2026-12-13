@@ -495,17 +495,27 @@ export default function ContextDockPanel() {
           ContextDock
         </Text>
         <Box direction="row" align="center" gap="xs" shrink={false}>
+          <Button
+            size="xs"
+            variant="outline"
+            tone="accent"
+            icon="layers"
+            tooltip="打开 MindFlow 多线程思维导图任务画布 (Cmd+Shift+K)"
+            onPress={() => void plugin.request('hub.openFullDashboard')}
+          >
+            多线程画布
+          </Button>
           {feishuRoot?.url ? (
             <Button
               size="xs"
               variant="ghost"
               icon="folder"
-              tooltip="在飞书中打开 PromptRules 总文件夹"
+              tooltip="在飞书中打开 PromptRules 知识库"
               onPress={() =>
                 void runAction('feishu.openUrl', { url: feishuRoot.url })
               }
             >
-              {feishuRoot.title || '飞书目录'}
+              飞书库
             </Button>
           ) : null}
           <IconButton

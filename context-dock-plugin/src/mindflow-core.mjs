@@ -1,0 +1,947 @@
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import {
+  addFileContext,
+  compactHome,
+  ensureSessionNode,
+  ensureVault,
+  expandHome,
+  getFullSnapshot,
+  getMountedVaultDir,
+  setNodeFeishuBinding,
+  upsertMarkdownContext
+} from './vault-core.mjs'
+
+const execFileAsync = promisify(execFile)
+
+const ORCA_BIN =
+  process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca'
+
+function cleanOrcaEnv() {
+  const env = { ...process.env }
+  delete env.ORCA_SHARED_TOOL_PROCESS_PROVIDER
+  delete env.ORCA_STRUCTURED_SESSION
+  delete env.ORCA_PROVIDER_TREE
+  return env
+}
+
+async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
+  if (!fs.existsSync(ORCA_BIN)) {
+    throw new Error(`未找到 Orca CLI: ${ORCA_BIN}`)
+  }
+  const finalArgs = args.includes('--json') ? args : [...args, '--json']
+  const { stdout } = await execFileAsync(ORCA_BIN, finalArgs, {
+    cwd: cwd && fs.existsSync(cwd) ? cwd : undefined,
+    timeout: timeoutMs,
+    maxBuffer: 16 * 1024 * 1024,
+    env: cleanOrcaEnv()
+  })
+  const parsed = JSON.parse(stdout)
+  if (!parsed || parsed.ok === false) {
+    throw new Error(parsed?.error?.message || 'Orca CLI 调用返回错误')
+  }
+  return parsed.result ?? parsed
+}
+
+function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
+  fs.renameSync(tmp, filePath)
+}
+
+function readJsonSafe(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+  } catch {
+    return fallback
+  }
+}
+
+function shortTitle(raw) {
+  const s = String(raw || '').trim()
+  const idx = s.indexOf(' - ')
+  if (idx > 0 && /[\u4e00-\u9fa5]/.test(s.slice(0, idx))) {
+    return s.slice(0, idx).trim()
+  }
+  return s
+}
+
+function mindflowFilePath(vaultDir) {
+  return path.join(ensureVault(vaultDir), 'mindflow.json')
+}
+
+// 缓存机器列表与模型列表（避免每次轮询重复探测）
+let cachedCatalog = null
+let cachedCatalogAt = 0
+
+export async function discoverOrcaCatalog(force = false) {
+  const now = Date.now()
+  if (!force && cachedCatalog && now - cachedCatalogAt < 45000) {
+    return cachedCatalog
+  }
+
+  const hosts = [
+    {
+      id: 'local',
+      label: '💻 本地 Mac',
+      kind: 'local',
+      environmentSelector: ''
+    }
+  ]
+
+  try {
+    const [hostRes, envRes, repoRes] = await Promise.all([
+      runOrcaJson(['host', 'list'], { timeoutMs: 5000 }).catch(() => ({ hosts: [] })),
+      runOrcaJson(['environment', 'list'], { timeoutMs: 5000 }).catch(() => ({
+        environments: []
+      })),
+      runOrcaJson(['repo', 'list'], { timeoutMs: 5000 }).catch(() => ({
+        repos: []
+      }))
+    ])
+
+    const seenEnvNames = new Set()
+    for (const env of envRes.environments || []) {
+      if (!env?.name) continue
+      seenEnvNames.add(env.name)
+      hosts.push({
+        id: `env:${env.name}`,
+        label: `🖥 远端 ${env.name}`,
+        kind: 'environment',
+        environmentSelector: env.name
+      })
+    }
+
+    for (const h of hostRes.hosts || []) {
+      if (!h || h.kind === 'local') continue
+      if (h.kind === 'environment' && seenEnvNames.has(h.name)) continue
+      if (h.kind === 'environment') {
+        hosts.push({
+          id: `env:${h.name}`,
+          label: `🖥 远端 ${h.name}`,
+          kind: 'environment',
+          environmentSelector: h.name
+        })
+      } else if (h.kind === 'ssh' && h.connected) {
+        hosts.push({
+          id: `ssh:${h.id}`,
+          label: `☁️ SSH · ${h.name}`,
+          kind: 'ssh',
+          environmentSelector: ''
+        })
+      }
+    }
+
+    const models = [
+      { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: '✦ Gemini 4 Neon' },
+      { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: '✦ Gemini 4 Carbon' },
+      { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: '✦ Gemini 4 Hydrogen' },
+      { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: '✦ Claude Opus 5.5' },
+      { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: '✦ Claude Sonnet 5.5' },
+      { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: '⚡ Codex · GPT-6.2-Sol' },
+      { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: '⚡ Codex · GPT-6-Sol' },
+      { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: '⚡ Codex · GPT-6-Luna' }
+    ]
+
+    const homeDir = os.homedir()
+    const projects = (repoRes.repos || [])
+      .filter((p) => p && !p.isHidden && !p.hidden && p.path && p.path !== homeDir)
+      .map((p) => ({
+        id: p.id,
+        title: shortTitle(p.displayName || p.name || path.basename(p.path)),
+        fullName: p.displayName || p.name || path.basename(p.path),
+        workDir: p.path,
+        displayWorkDir: compactHome(p.path),
+        hostId: p.hostId || 'local'
+      }))
+
+    cachedCatalog = { hosts, models, projects }
+    cachedCatalogAt = now
+    return cachedCatalog
+  } catch {
+    return {
+      hosts,
+      models: [
+        { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: '✦ Gemini 4 Neon' },
+        { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: '⚡ Codex · GPT-6.2-Sol' }
+      ],
+      projects: []
+    }
+  }
+}
+
+function makeInitialMindflowState(vaultSnap) {
+  const pages = []
+
+  // 自动根据用户真实常用项目生成初始工作区浏览器标签页
+  const phdDir = '/Users/chenyonglin/ResearchWork/260911 PhD开题'
+  const cdDir = '/Users/chenyonglin/Work/261208AI上下文管理'
+  const robotDir = '/Users/chenyonglin/Work/261126 乐享机器人'
+
+  // 查找已迁移到飞书 PromptRules 的开题规范卡片
+  const phdSessionNode = vaultSnap.nodes.find((n) =>
+    n.id.includes('db18726a-38e7-4230-862b-28a81b666eb7')
+  )
+  const phdInputs = (phdSessionNode?.items || []).map((it) => ({
+    id: `in_${Math.random().toString(36).slice(2, 8)}`,
+    kind: it.feishu?.url ? 'feishu' : it.kind,
+    title: it.title,
+    url: it.feishu?.url || '',
+    filePath: it.filePath || '',
+    sourceKey: it.key
+  }))
+
+  if (fs.existsSync(phdDir)) {
+    const rootId = 'node_phd_root'
+    pages.push({
+      id: 'page_phd',
+      title: '博士开题',
+      workDir: phdDir,
+      nodes: [
+        {
+          id: rootId,
+          parentId: null,
+          title: '开题报告撰写总控',
+          agent: 'antigravity',
+          model: 'gemini-4-neon',
+          host: 'local',
+          prompt: '统筹博士开题报告各章节论证结构、文献精简与图表规范审查',
+          inputs: phdInputs,
+          outputs: [],
+          orcaSessionId: phdSessionNode ? 'db18726a-38e7-4230-862b-28a81b666eb7' : '',
+          launchedAgent: phdSessionNode ? 'antigravity' : '',
+          launchedModel: phdSessionNode ? 'gemini-4-carbon' : '',
+          launchedHost: phdSessionNode ? 'local' : '',
+          createdAt: Date.now()
+        },
+        {
+          id: 'node_phd_fig',
+          parentId: rootId,
+          title: '核心架构与认知发展插图',
+          agent: 'antigravity',
+          model: 'gemini-4-neon',
+          host: 'local',
+          prompt: '按极简学术黑白灰 + #1E3A5F 强调色生成矢量架构图',
+          inputs: phdInputs.filter((x) => x.title.includes('图表')),
+          outputs: [],
+          orcaSessionId: '',
+          launchedAgent: '',
+          launchedModel: '',
+          launchedHost: '',
+          createdAt: Date.now() + 1
+        },
+        {
+          id: 'node_phd_latex',
+          parentId: rootId,
+          title: 'LaTeX 编译与格式排错',
+          agent: 'codex',
+          model: 'gpt-6.2-sol',
+          host: 'local',
+          prompt: '检查 proposal.tex 编译警告与参考文献格式一致性',
+          inputs: [],
+          outputs: [],
+          orcaSessionId: 'f48d44c6-6d16-4752-8a39-3c001852f095',
+          launchedAgent: 'codex',
+          launchedModel: 'gpt-6.2-sol',
+          launchedHost: 'local',
+          createdAt: Date.now() + 2
+        }
+      ]
+    })
+  }
+
+  if (fs.existsSync(robotDir)) {
+    pages.push({
+      id: 'page_robot',
+      title: '乐享机器人',
+      workDir: robotDir,
+      nodes: [
+        {
+          id: 'node_robot_root',
+          parentId: null,
+          title: '乐享机器人接口与评测工作流',
+          agent: 'codex',
+          model: 'gpt-6.2-sol',
+          host: 'local',
+          prompt: '核对设备状态接口签名与平板评测 Demo 联调',
+          inputs: [],
+          outputs: [],
+          orcaSessionId: '05ceb26e-7fa0-4357-8d41-e511699e8539',
+          launchedAgent: 'codex',
+          launchedModel: 'gpt-6.2-sol',
+          launchedHost: 'local',
+          createdAt: Date.now() + 3
+        }
+      ]
+    })
+  }
+
+  pages.push({
+    id: 'page_cd',
+    title: '261208AI上下文管理',
+    workDir: fs.existsSync(cdDir) ? cdDir : vaultSnap.vaultDir,
+    nodes: [
+      {
+        id: 'node_cd_root',
+        parentId: null,
+        title: 'ContextDock 多线程画布迭代',
+        agent: 'antigravity',
+        model: 'gemini-4-neon',
+        host: 'local',
+        prompt: '构建浏览器多页面 + 节点内调参 + 跨机调度的思维导图任务控制面板',
+        inputs: [],
+        outputs: [],
+        orcaSessionId: 'c3ece1e3-b351-42d7-8e22-da4e005ca60f',
+        launchedAgent: 'antigravity',
+        launchedModel: 'gemini-4-carbon',
+        launchedHost: 'local',
+        createdAt: Date.now() + 4
+      }
+    ]
+  })
+
+  return {
+    version: 1,
+    activePageId: pages[0]?.id || 'page_cd',
+    selectedNodeId: pages[0]?.nodes?.[0]?.id || '',
+    pages,
+    updatedAt: Date.now()
+  }
+}
+
+export function readMindflowRaw(vaultDir = getMountedVaultDir()) {
+  const root = ensureVault(vaultDir)
+  const file = mindflowFilePath(root)
+  const existing = readJsonSafe(file, null)
+  if (existing && Array.isArray(existing.pages) && existing.pages.length > 0) {
+    return existing
+  }
+  const snap = getFullSnapshot(root)
+  const seeded = makeInitialMindflowState(snap)
+  writeJsonAtomic(file, seeded)
+  return seeded
+}
+
+export function saveMindflowRaw(vaultDir, updater) {
+  const root = ensureVault(vaultDir)
+  const cur = readMindflowRaw(root)
+  const next = typeof updater === 'function' ? updater(cur) : { ...cur, ...updater }
+  next.updatedAt = Date.now()
+  writeJsonAtomic(mindflowFilePath(root), next)
+  return next
+}
+
+async function fetchLiveAgentsByHost(hosts) {
+  const map = new Map()
+  const queries = [
+    runOrcaJson(['agent', 'list'], { timeoutMs: 4500 })
+      .then((r) => ({ hostKey: 'local', agents: r.agents || [] }))
+      .catch(() => ({ hostKey: 'local', agents: [] }))
+  ]
+
+  for (const h of hosts) {
+    if (h.kind === 'environment' && h.environmentSelector) {
+      queries.push(
+        runOrcaJson(['agent', 'list', '--environment', h.environmentSelector], {
+          timeoutMs: 4500
+        })
+          .then((r) => ({ hostKey: h.id, agents: r.agents || [] }))
+          .catch(() => ({ hostKey: h.id, agents: [] }))
+      )
+    }
+  }
+
+  const results = await Promise.all(queries)
+  for (const { hostKey, agents } of results) {
+    for (const a of agents) {
+      if (a && a.orcaSessionId) {
+        map.set(a.orcaSessionId, { ...a, _hostKey: hostKey })
+      }
+    }
+  }
+  return map
+}
+
+function collectContextShelf(vaultSnap) {
+  const shelf = []
+  const seen = new Set()
+  for (const n of vaultSnap.nodes) {
+    for (const it of n.items) {
+      const dedupeKey = it.feishu?.docToken || it.filePath || it.key
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+      shelf.push({
+        key: it.key,
+        scope: n.id === '_global' ? '全局' : shortTitle(n.title),
+        isGlobal: n.id === '_global',
+        checkedGlobal: n.id === '_global' && it.checked,
+        kind: it.feishu?.url ? 'feishu' : it.kind,
+        title: it.title,
+        url: it.feishu?.url || '',
+        filePath: it.filePath || '',
+        feishu: it.feishu || null
+      })
+    }
+  }
+  return shelf
+}
+
+export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false } = {}) {
+  const root = ensureVault(vaultDir)
+  const [vaultSnap, catalog] = await Promise.all([
+    Promise.resolve(getFullSnapshot(root)),
+    discoverOrcaCatalog(forceCatalog)
+  ])
+  const raw = readMindflowRaw(root)
+  const liveAgentMap = await fetchLiveAgentsByHost(catalog.hosts)
+
+  let totalRunning = 0
+
+  const enrichedPages = raw.pages.map((page) => {
+    let pageRunning = 0
+    const enrichedNodes = (page.nodes || []).map((node) => {
+      const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
+      const liveState = live?.state || (node.orcaSessionId ? 'done' : 'idle')
+      if (liveState === 'working' || liveState === 'blocked' || liveState === 'waiting') {
+        pageRunning++
+        totalRunning++
+      }
+
+      // 自动合并该会话通过 MCP record_task_output 归档的产出文件
+      const sessionVaultId = node.orcaSessionId
+        ? `session/structured-agent-session-${node.orcaSessionId}`
+        : ''
+      const sNode = sessionVaultId
+        ? vaultSnap.nodes.find((vn) => vn.id === sessionVaultId)
+        : null
+
+      const mergedOutputs = [...(node.outputs || [])]
+      const seenOut = new Set(mergedOutputs.map((o) => o.filePath || o.title))
+      if (sNode && Array.isArray(sNode.outputs)) {
+        for (const run of sNode.outputs) {
+          if (run.files && run.files.length > 0) {
+            for (const f of run.files) {
+              if (seenOut.has(f.filePath)) continue
+              seenOut.add(f.filePath)
+              mergedOutputs.push({
+                id: f.key,
+                title: f.name,
+                filePath: f.filePath,
+                summary: run.summary || run.title
+              })
+            }
+          } else if (!seenOut.has(run.title)) {
+            seenOut.add(run.title)
+            mergedOutputs.push({
+              id: run.id,
+              title: run.title,
+              filePath: run.resultMdPath || '',
+              summary: run.summary || ''
+            })
+          }
+        }
+      }
+
+      return {
+        ...node,
+        liveState,
+        lastAssistantMessage: live?.lastAssistantMessage || node.lastAssistantMessage || '',
+        outputs: mergedOutputs
+      }
+    })
+
+    return {
+      ...page,
+      displayWorkDir: compactHome(page.workDir || ''),
+      runningCount: pageRunning,
+      nodes: enrichedNodes
+    }
+  })
+
+  // 汇总当前工作区尚未上画布的活跃会话，方便一键导入
+  const boundSessionIds = new Set()
+  for (const p of enrichedPages) {
+    for (const n of p.nodes) {
+      if (n.orcaSessionId) boundSessionIds.add(n.orcaSessionId)
+    }
+  }
+  const unboundLiveSessions = [...liveAgentMap.values()]
+    .filter((a) => a.orcaSessionId && !boundSessionIds.has(a.orcaSessionId))
+    .slice(0, 20)
+    .map((a) => ({
+      orcaSessionId: a.orcaSessionId,
+      title: a.title || a.workspace || '未命名对话',
+      agent: a.agent || 'antigravity',
+      state: a.state || 'done',
+      repo: a.repo || '',
+      workDir: String(a.worktreeId || '').split('::')[1] || '',
+      host: a._hostKey || 'local'
+    }))
+
+  return {
+    activePageId: raw.activePageId || enrichedPages[0]?.id || '',
+    selectedNodeId: raw.selectedNodeId || '',
+    totalRunning,
+    feishuRootFolder: vaultSnap.feishuRootFolder || null,
+    catalog,
+    shelf: collectContextShelf(vaultSnap),
+    unboundLiveSessions,
+    pages: enrichedPages
+  }
+}
+
+/** 将节点上拖拽挂载的输入同步写入该会话的 ContextVault 节点，供 MCP get_active_context 自动读取 */
+function syncNodeInputsToVaultSession(vaultDir, orcaSessionId, nodeTitle, workDir, inputs = []) {
+  if (!orcaSessionId) return
+  const tabId = `structured-agent-session-${orcaSessionId}`
+  const sessionNodeId = ensureSessionNode(vaultDir, {
+    tabId,
+    title: nodeTitle,
+    workDir
+  })
+  const snap = getFullSnapshot(vaultDir)
+
+  for (const inp of inputs) {
+    if (!inp) continue
+    if (inp.sourceKey) {
+      // 从素材架拖入的已有卡片（含飞书文档绑定）
+      for (const vn of snap.nodes) {
+        const hit = vn.items.find((i) => i.key === inp.sourceKey)
+        if (hit) {
+          if (hit.kind === 'md') {
+            upsertMarkdownContext(vaultDir, {
+              nodeId: sessionNodeId,
+              title: hit.title,
+              content: hit.content || '',
+              checked: true
+            })
+            if (hit.feishu?.url) {
+              setNodeFeishuBinding(vaultDir, {
+                nodeId: sessionNodeId,
+                fileName: hit.fileName,
+                binding: hit.feishu
+              })
+            }
+          } else if (hit.filePath) {
+            addFileContext(vaultDir, {
+              nodeId: sessionNodeId,
+              filePath: hit.filePath,
+              label: hit.title,
+              checked: true
+            })
+          }
+          break
+        }
+      }
+    } else if (inp.filePath && fs.existsSync(expandHome(inp.filePath))) {
+      addFileContext(vaultDir, {
+        nodeId: sessionNodeId,
+        filePath: inp.filePath,
+        label: inp.title || path.basename(inp.filePath),
+        checked: true
+      })
+    }
+  }
+}
+
+function buildContextPromptHeader(vaultDir, inputs = [], prevHandoffNote = '') {
+  const lines = []
+  if (prevHandoffNote) {
+    lines.push(`【上游/前序节点接力背景】\n${prevHandoffNote}`, '')
+  }
+  if (Array.isArray(inputs) && inputs.length > 0) {
+    const snap = getFullSnapshot(vaultDir)
+    lines.push('【本节点挂载的输入上下文】')
+    for (const inp of inputs) {
+      let inlined = false
+      if (inp.sourceKey) {
+        for (const vn of snap.nodes) {
+          const hit = vn.items.find((i) => i.key === inp.sourceKey)
+          if (hit && hit.kind === 'md' && hit.content) {
+            lines.push(`### ${hit.title}${hit.feishu?.url ? ` (${hit.feishu.url})` : ''}\n${hit.content.trim()}`, '')
+            inlined = true
+            break
+          }
+        }
+      }
+      if (!inlined) {
+        if (inp.filePath) {
+          lines.push(`- 必读文件「${inp.title}」: \`${inp.filePath}\``)
+        } else if (inp.url) {
+          lines.push(`- 关联飞书文档「${inp.title}」: ${inp.url}`)
+        }
+      }
+    }
+    lines.push('')
+  }
+  return lines.length > 0 ? lines.join('\n') + '\n' : ''
+}
+
+export async function runOrSteerMindflowNode(
+  vaultDir = getMountedVaultDir(),
+  { pageId, nodeId, promptOverride = '', forceNewLaunch = false }
+) {
+  const root = ensureVault(vaultDir)
+  const raw = readMindflowRaw(root)
+  const page = raw.pages.find((p) => p.id === pageId)
+  if (!page) throw new Error('未找到对应工作区页面')
+  const node = (page.nodes || []).find((n) => n.id === nodeId)
+  if (!node) throw new Error('未找到对应任务节点')
+
+  const instruction = String(promptOverride || node.prompt || '').trim()
+  if (!instruction) {
+    throw new Error('请先在节点内填写任务需求或调整指令')
+  }
+
+  const envSelector = node.host?.startsWith('env:') ? node.host.slice(4) : ''
+  const modelChanged =
+    Boolean(node.orcaSessionId) &&
+    ((node.launchedAgent && node.launchedAgent !== node.agent) ||
+      (node.launchedHost && node.launchedHost !== node.host) ||
+      (node.launchedModel && node.model && node.launchedModel !== node.model))
+
+  // 情况 1：已有运行/就绪会话，且未切换模型或机器 -> 直接通过 orca agent send 在当前节点内实时追发/纠偏！
+  if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
+    syncNodeInputsToVaultSession(
+      root,
+      node.orcaSessionId,
+      node.title,
+      page.workDir,
+      node.inputs
+    )
+    const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction, '--now']
+    if (envSelector) sendArgs.push('--environment', envSelector)
+    await runOrcaJson(sendArgs, { cwd: page.workDir, timeoutMs: 15000 })
+
+    saveMindflowRaw(root, (st) => {
+      const p = st.pages.find((x) => x.id === pageId)
+      const n = p?.nodes.find((x) => x.id === nodeId)
+      if (n) n.prompt = instruction
+      return st
+    })
+    return await getMindflowSnapshot(root)
+  }
+
+  // 情况 2：首次启动，或在节点里切换了新模型/新机器接力！
+  let prevNote = ''
+  if (node.orcaSessionId && modelChanged) {
+    prevNote = `本节点前序阶段在 [${node.launchedAgent}/${node.launchedModel || '默认'}] 上的阶段结论：${node.lastAssistantMessage || '请结合当前工作区最新状态继续推进'}`
+  }
+
+  const contextHeader = buildContextPromptHeader(root, node.inputs, prevNote)
+  const fullPrompt = `${contextHeader}【当前节点任务：${node.title}】\n${instruction}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`
+
+  const launchArgs = ['agent', 'launch', '--agent', node.agent || 'antigravity']
+  if (node.model) launchArgs.push('--model', node.model)
+  if (envSelector) {
+    launchArgs.push('--environment', envSelector)
+  } else if (page.workDir && fs.existsSync(page.workDir)) {
+    launchArgs.push('--worktree', `path:${page.workDir}`)
+  }
+  launchArgs.push('--surface', 'chat', '--prompt', fullPrompt)
+
+  const launchRes = await runOrcaJson(launchArgs, {
+    cwd: !envSelector && page.workDir && fs.existsSync(page.workDir) ? page.workDir : undefined,
+    timeoutMs: 25000
+  })
+
+  // 从返回结果或最新 agent list 中提取新会话的 orcaSessionId
+  let newSessionId =
+    launchRes?.orcaSessionId ||
+    launchRes?.sessionId ||
+    launchRes?.agent?.orcaSessionId ||
+    launchRes?.receipt?.orcaSessionId ||
+    ''
+  if (typeof newSessionId === 'string' && newSessionId.startsWith('orca_session_id:')) {
+    newSessionId = newSessionId.slice('orca_session_id:'.length)
+  }
+
+  if (!newSessionId) {
+    const listArgs = ['agent', 'list']
+    if (envSelector) listArgs.push('--environment', envSelector)
+    const listRes = await runOrcaJson(listArgs, { timeoutMs: 6000 }).catch(() => ({
+      agents: []
+    }))
+    const candidates = (listRes.agents || [])
+      .filter((a) => a.orcaSessionId && a.agent === (node.agent || 'antigravity'))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    if (candidates[0]?.orcaSessionId) {
+      newSessionId = candidates[0].orcaSessionId
+    }
+  }
+
+  if (newSessionId) {
+    syncNodeInputsToVaultSession(root, newSessionId, node.title, page.workDir, node.inputs)
+  }
+
+  saveMindflowRaw(root, (st) => {
+    const p = st.pages.find((x) => x.id === pageId)
+    const n = p?.nodes.find((x) => x.id === nodeId)
+    if (n) {
+      n.prompt = instruction
+      if (newSessionId) n.orcaSessionId = newSessionId
+      n.launchedAgent = n.agent
+      n.launchedModel = n.model
+      n.launchedHost = n.host
+    }
+    st.selectedNodeId = nodeId
+    return st
+  })
+
+  return await getMindflowSnapshot(root)
+}
+
+export async function readMindflowNodeChat(
+  vaultDir = getMountedVaultDir(),
+  { pageId, nodeId }
+) {
+  const root = ensureVault(vaultDir)
+  const raw = readMindflowRaw(root)
+  const page = raw.pages.find((p) => p.id === pageId)
+  const node = page?.nodes?.find((n) => n.id === nodeId)
+  if (!node || !node.orcaSessionId) {
+    return {
+      orcaSessionId: '',
+      state: 'idle',
+      entries: []
+    }
+  }
+
+  const envSelector = node.host?.startsWith('env:') ? node.host.slice(4) : ''
+  const args = ['agent', 'read', `orca_session_id:${node.orcaSessionId}`]
+  if (envSelector) args.push('--environment', envSelector)
+
+  const data = await runOrcaJson(args, { timeoutMs: 8000 })
+  const entries = (data.entries || []).slice(-40)
+  return {
+    orcaSessionId: node.orcaSessionId,
+    agent: data.agent || node.agent,
+    state: data.state || 'done',
+    entries
+  }
+}
+
+export async function focusNativeOrcaSession(
+  vaultDir = getMountedVaultDir(),
+  { pageId, nodeId }
+) {
+  const root = ensureVault(vaultDir)
+  const raw = readMindflowRaw(root)
+  const page = raw.pages.find((p) => p.id === pageId)
+  const node = page?.nodes?.find((n) => n.id === nodeId)
+  if (!page) throw new Error('未找到工作区')
+
+  if (page.workDir && fs.existsSync(page.workDir)) {
+    await runOrcaJson(['worktree', 'activate', '--worktree', `path:${page.workDir}`], {
+      timeoutMs: 6000
+    }).catch(() => {})
+  }
+  return { ok: true, orcaSessionId: node?.orcaSessionId || '' }
+}
+
+export async function mutateMindflowGraph(
+  vaultDir = getMountedVaultDir(),
+  { op, payload = {} }
+) {
+  const root = ensureVault(vaultDir)
+
+  saveMindflowRaw(root, (st) => {
+    if (op === 'selectPage') {
+      st.activePageId = payload.pageId
+      const p = st.pages.find((x) => x.id === payload.pageId)
+      if (p && (!st.selectedNodeId || !p.nodes.some((n) => n.id === st.selectedNodeId))) {
+        st.selectedNodeId = p.nodes[0]?.id || ''
+      }
+      return st
+    }
+
+    if (op === 'addPage') {
+      const id = `page_${Date.now().toString(36)}`
+      const rootNodeId = `node_${Date.now().toString(36)}_r`
+      const title = shortTitle(payload.title || path.basename(payload.workDir || '') || '新工作区')
+      st.pages.push({
+        id,
+        title,
+        workDir: payload.workDir || '',
+        nodes: [
+          {
+            id: rootNodeId,
+            parentId: null,
+            title: `${title} 主控事项`,
+            agent: 'antigravity',
+            model: 'gemini-4-neon',
+            host: payload.host || 'local',
+            prompt: '',
+            inputs: [],
+            outputs: [],
+            orcaSessionId: '',
+            launchedAgent: '',
+            launchedModel: '',
+            launchedHost: '',
+            createdAt: Date.now()
+          }
+        ]
+      })
+      st.activePageId = id
+      st.selectedNodeId = rootNodeId
+      return st
+    }
+
+    if (op === 'removePage') {
+      if (st.pages.length <= 1) return st
+      st.pages = st.pages.filter((p) => p.id !== payload.pageId)
+      if (st.activePageId === payload.pageId) {
+        st.activePageId = st.pages[0]?.id || ''
+        st.selectedNodeId = st.pages[0]?.nodes?.[0]?.id || ''
+      }
+      return st
+    }
+
+    const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
+    if (!page) return st
+
+    if (op === 'selectNode') {
+      st.selectedNodeId = payload.nodeId || ''
+      return st
+    }
+
+    if (op === 'addNode') {
+      const parent = payload.parentId
+        ? page.nodes.find((n) => n.id === payload.parentId)
+        : null
+      const newId = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`
+      // 若从父节点派生子分支，默认自动将父节点的产出作为子节点的输入继承过来！
+      const inheritedInputs =
+        parent && Array.isArray(parent.outputs)
+          ? parent.outputs.map((o) => ({
+              id: `in_${Math.random().toString(36).slice(2, 8)}`,
+              kind: 'output',
+              title: o.title,
+              filePath: o.filePath || ''
+            }))
+          : []
+      page.nodes.push({
+        id: newId,
+        parentId: parent ? parent.id : null,
+        title: payload.title || (parent ? '新建子分支任务' : '新建独立主事项'),
+        agent: payload.agent || parent?.agent || 'antigravity',
+        model: payload.model || parent?.model || 'gemini-4-neon',
+        host: payload.host || parent?.host || 'local',
+        prompt: payload.prompt || '',
+        inputs: inheritedInputs,
+        outputs: [],
+        orcaSessionId: '',
+        launchedAgent: '',
+        launchedModel: '',
+        launchedHost: '',
+        createdAt: Date.now()
+      })
+      st.selectedNodeId = newId
+      return st
+    }
+
+    if (op === 'importSession') {
+      const newId = `node_${Date.now().toString(36)}`
+      page.nodes.push({
+        id: newId,
+        parentId: payload.parentId || null,
+        title: shortTitle(payload.title || '导入对话'),
+        agent: payload.agent || 'antigravity',
+        model: payload.agent === 'codex' ? 'gpt-6.2-sol' : 'gemini-4-neon',
+        host: payload.host || 'local',
+        prompt: '',
+        inputs: [],
+        outputs: [],
+        orcaSessionId: payload.orcaSessionId || '',
+        launchedAgent: payload.agent || 'antigravity',
+        launchedModel: '',
+        launchedHost: payload.host || 'local',
+        createdAt: Date.now()
+      })
+      st.selectedNodeId = newId
+      return st
+    }
+
+    if (op === 'updateNode') {
+      const node = page.nodes.find((n) => n.id === payload.nodeId)
+      if (!node) return st
+      if (typeof payload.title === 'string') node.title = payload.title
+      if (typeof payload.agent === 'string') node.agent = payload.agent
+      if (typeof payload.model === 'string') node.model = payload.model
+      if (typeof payload.host === 'string') node.host = payload.host
+      if (typeof payload.prompt === 'string') node.prompt = payload.prompt
+      return st
+    }
+
+    if (op === 'deleteNode') {
+      const toRemove = new Set([payload.nodeId])
+      let added = true
+      while (added) {
+        added = false
+        for (const n of page.nodes) {
+          if (n.parentId && toRemove.has(n.parentId) && !toRemove.has(n.id)) {
+            toRemove.add(n.id)
+            added = true
+          }
+        }
+      }
+      page.nodes = page.nodes.filter((n) => !toRemove.has(n.id))
+      if (toRemove.has(st.selectedNodeId)) {
+        st.selectedNodeId = page.nodes[0]?.id || ''
+      }
+      return st
+    }
+
+    if (op === 'attachInput') {
+      const node = page.nodes.find((n) => n.id === payload.nodeId)
+      if (!node || !payload.item) return st
+      const item = payload.item
+      const dup = (node.inputs || []).some(
+        (x) =>
+          (item.sourceKey && x.sourceKey === item.sourceKey) ||
+          (item.filePath && x.filePath === item.filePath) ||
+          x.title === item.title
+      )
+      if (!dup) {
+        node.inputs = [
+          ...(node.inputs || []),
+          {
+            id: `in_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            kind: item.kind || 'feishu',
+            title: item.title || '上下文',
+            url: item.url || '',
+            filePath: item.filePath || '',
+            sourceKey: item.sourceKey || ''
+          }
+        ]
+        // 若该节点已绑定活跃会话，立即同步写入该会话的 ContextVault 以便下一轮对话立刻生效！
+        if (node.orcaSessionId) {
+          syncNodeInputsToVaultSession(
+            root,
+            node.orcaSessionId,
+            node.title,
+            page.workDir,
+            node.inputs
+          )
+        }
+      }
+      return st
+    }
+
+    if (op === 'detachInput') {
+      const node = page.nodes.find((n) => n.id === payload.nodeId)
+      if (!node) return st
+      node.inputs = (node.inputs || []).filter((x) => x.id !== payload.inputId)
+      return st
+    }
+
+    return st
+  })
+
+  return await getMindflowSnapshot(root)
+}

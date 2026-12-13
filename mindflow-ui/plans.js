@@ -1,4 +1,4 @@
-  const planKinds={plan:'规划',work:'实施',review:'验收',human:'人工审批',condition:'条件判断',summary:'汇总'};
+  const planKinds={task:'任务',plan:'规划',work:'实施',review:'验收',human:'人工审批',condition:'条件判断',summary:'汇总'};
   const planStates={draft:'草稿',pending:'等待上游',manual:'待启动',approval:'待确认',sending:'派发中',running:'执行中',paused:'已暂停',done:'已完成',failed:'需处理',skipped:'已跳过',cancelled:'已取消'};
   const planModel=key=>ui.snap.catalog.models.find(m=>m.value===key)?.label || key?.split('::').pop() || '选择模型';
   const planRequest=input=>callHub('mindflow.plan',input);
@@ -8,7 +8,7 @@
   const planBtn=(key,label,cls='')=>`<button type="button" data-p="${esc(key)}" class="plan-btn ${cls}">${esc(label)}</button>`;
   const planOptions=(rows,value)=>rows.map(([k,label])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(label)}</option>`).join('');
   const planId=()=> 's'+Math.random().toString(36).slice(2,11);
-  const planDefaults={plan:'分析需求，列出实施步骤和可验证的验收标准。',work:'按上游计划完成实现，说明修改、测试和交付路径。',review:'独立检查实际文件和测试结果，逐项对照需求验收。',human:'确认上游成果是否符合预期。',condition:'判断上游结果是否满足条件。',summary:'汇总交付物、验证证据和未解决问题。'};
+  const planDefaults={task:'',plan:'分析需求，列出实施步骤和可验证的验收标准。',work:'按上游计划完成实现，说明修改、测试和交付路径。',review:'独立检查实际文件和测试结果，逐项对照需求验收。',human:'确认上游成果是否符合预期。',condition:'判断上游结果是否满足条件。',summary:'汇总交付物、验证证据和未解决问题。'};
   function planStep(kind,prev,host,dir) {
     const keys=findHostMeta(host).modelKeys || [];
     const agent=kind==='work'?'codex':'antigravity';
@@ -36,28 +36,24 @@
     const hosts=()=>ui.snap.catalog.hosts.map(h=>[h.id,h.label+(h.online?'':' · 离线')]);
     const dirs=h=>ui.snap.catalog.projects.filter(p=>p.hostId===h).map(p=>[p.workDir,p.title+' · '+p.workDir]);
     const models=h=>(findHostMeta(h).modelKeys||[]).map(k=>[k,planModel(k)]);
-    const planningPrompt='制定计划，列出步骤和验收标准。';
-    const soloPrompt='按要求完成任务并说明结果。';
-    function fresh() {
-      const a=planStep('plan',null,host,dir),b=planStep('work',a,host,dir),c=planStep('review',b,host,dir);
-      a.title='制定计划';b.title='编码实现';c.title='独立验收';a.prompt=planningPrompt;
-      b.prompt='按上一步计划实施，说明改动和测试结果。';
-      c.prompt='对照计划验收实施结果，列出证据和问题。';
-      return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新计划',
+    function fresh(preset='free') {
+      return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新任务',
         goal:(source?.prompt || source?.title || '').slice(0,10000),
-        steps:[a,b,c],mode:'auto',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
+        steps:presetSequence(preset,host,dir),mode:'auto',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
     }
-    let simple=true,history=false,quick=false,alternate=null,attach=false;
+    let simple=true,history=false,quick=false,preset='free',variants=new Map(),attach=false;
     const context=source?.lastAssistantMessage || '';
     function prepare() {
       if(!quick)return;
-      const goal=plan.goal.trim();
+      const goal=plan.goal.trim() || '按顺序完成各步骤的要求。';
+      const title=plan.goal.trim() || plan.steps[0].prompt.trim();
+      plan.goal=goal;
       if(attach && goal) {
         const joined=goal+'\n\n当前任务最近回复\n'+context;
         if(joined.length>10000)throw Error('附上回复后超过 10000 字，请取消附加或精简内容');
         plan.goal=joined;
       }
-      if(goal&&!source)plan.title=goal.split('\n')[0].slice(0,60);
+      if(title&&!source)plan.title=title.split('\n')[0].slice(0,60);
       quick=false;
     }
     function spotlight(p) {
@@ -67,7 +63,7 @@
     }
     function choose(p,isNew=false) {
       quick=isNew;
-      history=false;alternate=null;attach=false;
+      history=false;preset='free';variants=new Map();attach=false;
       plan=p;
       if (plan.steps.some(n=>n.x==null || n.y==null)) planLayout(plan.steps);
       current=spotlight(p).id;
@@ -195,7 +191,7 @@
       planDialog.classList.toggle('dispatch',simple);
       if(simple) {
         clearInterval(chatTimer);
-        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,models,context:quick?context:'',attach,note});
+        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,preset,models,context:quick?context:'',attach,note});
         if(editable()&&!history)$('textarea')?.focus();
         return;
       }
@@ -233,7 +229,10 @@
           if(key==='attach')attach=el.checked;
           if(key==='model'||key==='prompt') {
             const target=plan.steps.find(s=>s.id===el.dataset.step);
-            if(target)target[key]=el.value;
+            if(target) {
+              target[key]=el.value;
+              if(key==='prompt' && target.kind==='task')target.title=el.value.trim().split('\n')[0].slice(0,40)||'任务';
+            }
           }
         }
         return;
@@ -288,25 +287,42 @@
     async function action(key) {
       if(key==='history'||key==='back') {history=key==='history';render();return;}
       if(key==='graph'||key==='simple') {
-        if(key==='graph' && attach)prepare();
+        if(key==='graph' && quick && attach)prepare();
         simple=key==='simple';focusAfter=true;render();return;
       }
-      if(key==='toggle-team' && quick) {
-        const previous=plan.steps;
-        plan.steps=alternate || [{...planStep('work',null,host,dir),title:'处理任务',prompt:soloPrompt}];
-        alternate=previous;current=plan.steps[0].id;
-        planLayout(plan.steps);dirty=true;render();return;
+      let [op,arg]=key.split(':');
+      if(op==='sequence' && quick && Object.hasOwn(sequencePresets,arg)) {
+        variants.set(preset,plan.steps);
+        preset=arg;
+        plan.steps=variants.get(arg)||presetSequence(arg,host,dir);
+        current=plan.steps[0].id;dirty=true;render();return;
+      }
+      if(['append','earlier','later','drop'].includes(op) && editableSequence(plan)) {
+        const target=editSequence(plan.steps,op,arg);
+        if(!target)return;
+        current=target.id;dirty=true;
+        plan.budget=Math.max(plan.budget,plan.steps.length);
+        render();
+        const field=$('[data-field="prompt"][data-step="'+current+'"]');
+        field?.scrollIntoView({block:'nearest',inline:'nearest'});
+        if(op==='append')field?.focus({preventScroll:true});
+        return;
       }
       if(key==='dispatch') {
-        if(quick && plan.steps.some(s=>!s.prompt.trim()))throw Error('请写下每一步要做的事');
-        if(quick && !plan.goal.trim() && plan.steps[0].prompt.trim() && plan.steps[0].prompt!==(plan.steps.length===1?soloPrompt:planningPrompt))
-          plan.goal=plan.steps[0].prompt.trim();
-        if(!plan.goal.trim())throw Error('请先写下任务要求');
+        if(editableSequence(plan)) {
+          if(plan.steps.length===1 && !plan.steps[0].prompt.trim() && plan.goal.trim()) {
+            plan.steps[0].prompt='完成任务要求。';
+            plan.steps[0].title=plan.goal.trim().slice(0,40);
+          }
+          const blank=plan.steps.findIndex(s=>!s.prompt.trim());
+          if(blank>=0)throw Error('请写下第 '+(blank+1)+' 步要做的事');
+          if(!plan.goal.trim()&&!quick)plan.goal='按顺序完成各步骤的要求。';
+        }
+        if(!quick&&!plan.goal.trim())throw Error('请先写下任务要求');
         if(plan.steps.some(s=>s.kind!=='human'&&(!s.dir||!s.model)))throw Error('缺少项目目录或模型，请在导图里选择');
         prepare();
-        key='start';
+        op='start';
       }
-      const [op,arg]=key.split(':');
       const n=step();
       if(['add','child','delete'].includes(op))quick=false;
       if(op==='continue') {
@@ -326,7 +342,8 @@
         choose(await planRequest({op:'get',id:arg}));
       } else if(op==='new'||op==='preset') {
         if(!discard()) return;
-        choose(fresh(),true);
+        choose(fresh(op==='preset'?'dev':'free'),true);
+        if(op==='preset')preset='dev';
       } else if(op==='copy'||op==='use'||op==='version') {
         if(!discard()) return;
         makeCopy(op==='use'?data.templates[arg].plan:op==='version'?plan.versions[arg].plan:plan);

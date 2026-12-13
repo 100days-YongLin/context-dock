@@ -1533,6 +1533,28 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .dispatch-node:not(:last-child)::after { content:'↓'; left:50%; top:100%; transform:translateX(-50%); line-height:23px; font-size:17px; }
     .dispatch footer small { order:3; width:100%; }
   }
+  .sequence-presets,.sequence-actions { display:flex; align-items:center; gap:4px; }
+  #plan-dialog.dispatch .sequence-presets button { padding:7px 12px; font-size:13px; }
+  #plan-dialog.dispatch .sequence-presets button.current { background:var(--accent-soft); color:var(--accent-fg); }
+  .sequence-actions { margin-left:auto; }
+  .sequence-actions button { border:none; border-radius:6px; background:transparent; color:var(--muted); font-size:17px; width:26px; height:26px; }
+  .sequence-actions button:hover { background:var(--accent-soft); color:var(--accent-fg); }
+  #plan-dialog.dispatch button.sequence-add { color:var(--accent-fg); font-size:13px; }
+  .dispatch-node b { flex-shrink:0; }
+  .dispatch-node strong { overflow-wrap:anywhere; min-width:0; }
+  #plan-dialog.dispatch:has(.dispatch-node:only-child) { width:min(560px,calc(100vw - 24px)); }
+  .dispatch-chain.stacked { flex-direction:column; gap:22px; }
+  .stacked .dispatch-node { grid-template-columns:142px minmax(0,1fr); align-items:center; gap:6px 12px; padding:10px; }
+  .stacked .dispatch-node:not(:last-child)::after { content:'↓'; left:50%; top:100%; transform:translateX(-50%); line-height:23px; font-size:17px; }
+  .stacked .dispatch-node textarea,.stacked .dispatch-node small { grid-column:1/-1; }
+  #plan-dialog.dispatch .stacked .dispatch-node textarea { height:64px; }
+  @media(max-width:520px) {
+    #plan-dialog.dispatch { padding:12px; gap:10px; }
+    .sequence-actions { gap:0; }
+    .dispatch-node,.stacked .dispatch-node { grid-template-columns:minmax(0,1fr); }
+    .dispatch-node strong { grid-column:1/-1; }
+    #plan-dialog.dispatch .sequence-presets button { padding:7px 9px; }
+  }
 </style>
 </head>
 <body>
@@ -3801,20 +3823,87 @@ function contextHeader(inputs, handoff = '') {
     }
   }
 
-  function dispatchChain(steps,models) {
+  // Templates seed editable instructions. No task has an implicit development role.
+  const sequencePresets={
+    free:{label:'自由安排',items:[['','codex']]},
+    dev:{label:'开发需求',items:[
+      ['只做规划，列出实现步骤和验收标准。','antigravity'],
+      ['按计划实现，说明修改内容和测试结果。','codex'],
+      ['独立验收，对照计划检查实际成果，只报告证据和问题。','antigravity']]},
+    paper:{label:'论文写作',items:[
+      ['根据研究问题和现有材料，拟定论文提纲。','antigravity'],
+      ['按提纲撰写初稿，缺少依据之处标注待补，不编造数据或引文。','codex'],
+      ['审读初稿，检查论证、证据和引用，逐项提出修改建议。','antigravity'],
+      ['根据审读意见修订全文，保留待核实的标注。','codex']]}
+  };
+  function sequenceNode(host,dir,prompt='',agent='codex') {
+    const s=planStep('task',null,host,dir);
+    const prefix=agent==='antigravity'?'antigravity::gemini':agent+'::';
+    s.model=findHostMeta(host).modelKeys?.find(k=>k.startsWith(prefix))||s.model;
+    s.prompt=prompt;
+    return s;
+  }
+  function connectSequence(steps) {
+    steps.forEach((s,i)=>{
+      s.deps=i?[{id:steps[i-1].id,on:'always'}]:[];
+      s.title=s.prompt.trim().split('\n')[0].slice(0,40)||'第 '+(i+1)+' 步';
+    });
+    planLayout(steps);
+    return steps;
+  }
+  function presetSequence(key,host,dir) {
+    return connectSequence(sequencePresets[key].items.map(([prompt,agent])=>sequenceNode(host,dir,prompt,agent)));
+  }
+  function linearSequence(steps) {
+    return steps.every((s,i)=>s.kind!=='human' && (i===0?!s.deps.length:
+      s.deps.length===1 && s.deps[0].id===steps[i-1].id && s.deps[0].on==='always'));
+  }
+  function editableSequence(plan) {
+    const first=plan.steps[0];
+    return plan.state==='draft' && linearSequence(plan.steps) && plan.steps.every(s=>
+      s.kind==='task' && !s.repair && s.host===first.host && s.dir===first.dir);
+  }
+  function editSequence(steps,action,id) {
+    const i=steps.findIndex(s=>s.id===id);
+    if(action==='append') {
+      if(steps.length>=32)throw Error('最多 32 步');
+      const prev=steps.at(-1);
+      steps.push({...sequenceNode(prev.host,prev.dir),model:prev.model});
+    } else if(i<0) return;
+    else if(action==='drop') {
+      if(steps.length===1)return;
+      steps.splice(i,1);
+    } else {
+      const j=i+(action==='earlier'?-1:1);
+      if(j<0||j>=steps.length)return;
+      [steps[i],steps[j]]=[steps[j],steps[i]];
+    }
+    connectSequence(steps);
+    return action==='append'?steps.at(-1):steps.find(s=>s.id===id)||steps[Math.min(i,steps.length-1)];
+  }
+
+  function dispatchChain(steps,models,mutable) {
     const editing=!!models;
-    return '<div class="dispatch-chain">'+steps.map((s,i)=>{
-      const label=steps.length===1?'任务':planKinds[s.kind];
+    const stacked=steps.length>3;
+    return '<div class="dispatch-chain'+(stacked?' stacked':'')+'">'+steps.map((s,i)=>{
+      const label='第 '+(i+1)+' 步';
+      const caption=s.kind==='task'?(editing?'':esc(s.title)):planKinds[s.kind];
+      const vertical=stacked||mobileMedia.matches;
+      const tool=(op,tip,icon)=>`<button type="button" data-p="${op}:${esc(s.id)}" aria-label="${tip}${label}" title="${tip}">${icon}</button>`;
+      const tools=mutable&&steps.length>1?`<span class="sequence-actions">
+        ${i?tool('earlier','前移',vertical?'↑':'←'):''}
+        ${i<steps.length-1?tool('later','后移',vertical?'↓':'→'):''}
+        ${tool('drop','移除','×')}</span>`:'';
       const available=editing?models(s.host):[];
       if(editing&&!available.some(([key])=>key===s.model))available.unshift([s.model,'暂不可用 · '+planModel(s.model)]);
       const fields=editing?`<select data-step="${esc(s.id)}" data-field="model" aria-label="${label}模型">
         ${planOptions(available,s.model)}</select>
         <textarea rows="3" maxlength="6000" data-step="${esc(s.id)}" data-field="prompt" aria-label="${label}要求" placeholder="这一步要做什么？">${esc(s.prompt)}</textarea>`:
         `<span>${esc(planModel(s.model))}</span><small>${planStates[s.state]||''}</small>`;
-      return `<div class="dispatch-node" data-state="${s.state||'draft'}"><strong><b>${i+1}</b>${label}</strong>${fields}</div>`;
+      return `<div class="dispatch-node" data-state="${s.state||'draft'}"><strong><b>${i+1}</b>${caption}${tools}</strong>${fields}</div>`;
     }).join('')+'</div>';
   }
-  function dispatchView({plan,n,records,history,quick,models,context,attach,note}) {
+  function dispatchView({plan,n,records,history,quick,preset,models,context,attach,note}) {
     const draft=plan.state==='draft', running=plan.state==='running';
     const button=planBtn, primary=(key,label)=>button(key,label,'cta');
     const heading=history?'派活记录':draft?'派活':plan.title;
@@ -3825,19 +3914,20 @@ function contextHeader(inputs, handoff = '') {
     if(history) return frame('<section>'+records.map(x=>button('switch:'+x.id,
       (x.attention?'● ':'')+(ui.snap.pages.find(p=>p.id===x.pageId)?.title || '')+' / '+x.title+' · '+planStates[x.state],'dispatch-record')).join('')+'</section>');
     const graph=button('graph',draft?'高级编辑':'查看导图');
-    const chain=plan.steps.length===3 && plan.steps.every((s,i)=>s.kind===['plan','work','review'][i] &&
-      (i===0?!s.deps.length:s.deps.length===1 && s.deps[0].id===plan.steps[i-1].id));
+    const chain=linearSequence(plan.steps);
+    const mutable=editableSequence(plan);
     if(draft) {
       const destinations=[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>findHostMeta(s.host).label+' · '+(s.dir||'未选目录')))];
       const team=plan.steps.map(s=>s.kind==='human'?'人工':s.model.startsWith('antigravity::gemini')?'Gemini':s.model.startsWith('codex::')?'Codex':planModel(s.model));
       const roles=team.map((name,i)=>name+' '+planKinds[plan.steps[i].kind]).join(' → ');
       return frame(`<section>
-        <textarea autofocus data-field="p.goal" aria-label="任务要求" maxlength="10000" placeholder="这次要完成什么？" rows="2">${esc(plan.goal)}</textarea>
+        ${quick?'<nav class="sequence-presets">'+Object.entries(sequencePresets).map(([id,t])=>button('sequence:'+id,t.label,id===preset?'current':'')).join('')+'</nav>':''}
+        <textarea autofocus data-field="p.goal" aria-label="任务要求" maxlength="10000" placeholder="${mutable?'共同目标或背景（可选）':'这次要完成什么？'}" rows="2">${esc(plan.goal)}</textarea>
         ${context?`<details><summary>当前任务的上次回复</summary><label><input type="checkbox" data-field="attach" ${attach?'checked':''}>随任务发送</label><p>${esc(context)}</p></details>`:''}
-        ${quick||chain?dispatchChain(plan.steps,models):'<div>'+esc(roles)+'</div>'}
+        ${chain?dispatchChain(plan.steps,models,mutable):'<div>'+esc(roles)+'</div>'}
         <small>${esc(destinations.join('、'))}</small>
-      </section><footer>${quick?button('toggle-team',chain?'只派给一个 AI':'恢复三步分工'):''}${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':chain?'自动接力 · 验收会收到计划和实施结果':''}</small>
-      ${primary('dispatch','派发')}</footer>`);
+      </section><footer>${mutable&&plan.steps.length<32?button('append','＋ 添加一步','sequence-add'):''}${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':chain&&plan.steps.length>1?'按顺序执行，每步都会收到之前的结果':''}</small>
+      ${primary('dispatch',chain&&plan.steps.length>1?'派发 '+plan.steps.length+' 步':'派发')}</footer>`);
     }
     const approval=running&&['approval','manual'].includes(n.state);
     const upstream=approval?n.deps.map(d=>plan.steps.find(s=>s.id===d.id)?.result).filter(Boolean):[];
@@ -3847,7 +3937,7 @@ function contextHeader(inputs, handoff = '') {
     return frame(`<section>
       <small>${planStates[plan.state]} · ${plan.steps.filter(s=>['done','skipped'].includes(s.state)).length} / ${plan.steps.length}</small>
       ${chain?dispatchChain(plan.steps)+plan.steps.filter(s=>s!==n && s.result && !upstream.includes(s.result)).map(s=>
-        '<details><summary>'+planKinds[s.kind]+'结果</summary><div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div></details>').join(''):''}
+        '<details><summary>'+esc(s.title)+' · 结果</summary><div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div></details>').join(''):''}
       <strong>${esc(n.title)} · ${esc(n.kind==='human'?'人工':planModel(n.model))} · ${planStates[n.state]||''}</strong>
       ${result?'<div class="msg-body">'+formatMessageBodyHtml(result)+'</div>':''}
       ${n.error?'<div class="ps-failed">'+esc(n.error)+'</div>':''}
@@ -3855,7 +3945,7 @@ function contextHeader(inputs, handoff = '') {
     </section><footer>${graph}${n.sid?button('chat','查看对话'):''}${running?button('pause','暂停'):''}${next}</footer>`);
   }
 
-  const planKinds={plan:'规划',work:'实施',review:'验收',human:'人工审批',condition:'条件判断',summary:'汇总'};
+  const planKinds={task:'任务',plan:'规划',work:'实施',review:'验收',human:'人工审批',condition:'条件判断',summary:'汇总'};
   const planStates={draft:'草稿',pending:'等待上游',manual:'待启动',approval:'待确认',sending:'派发中',running:'执行中',paused:'已暂停',done:'已完成',failed:'需处理',skipped:'已跳过',cancelled:'已取消'};
   const planModel=key=>ui.snap.catalog.models.find(m=>m.value===key)?.label || key?.split('::').pop() || '选择模型';
   const planRequest=input=>callHub('mindflow.plan',input);
@@ -3865,7 +3955,7 @@ function contextHeader(inputs, handoff = '') {
   const planBtn=(key,label,cls='')=>`<button type="button" data-p="${esc(key)}" class="plan-btn ${cls}">${esc(label)}</button>`;
   const planOptions=(rows,value)=>rows.map(([k,label])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(label)}</option>`).join('');
   const planId=()=> 's'+Math.random().toString(36).slice(2,11);
-  const planDefaults={plan:'分析需求，列出实施步骤和可验证的验收标准。',work:'按上游计划完成实现，说明修改、测试和交付路径。',review:'独立检查实际文件和测试结果，逐项对照需求验收。',human:'确认上游成果是否符合预期。',condition:'判断上游结果是否满足条件。',summary:'汇总交付物、验证证据和未解决问题。'};
+  const planDefaults={task:'',plan:'分析需求，列出实施步骤和可验证的验收标准。',work:'按上游计划完成实现，说明修改、测试和交付路径。',review:'独立检查实际文件和测试结果，逐项对照需求验收。',human:'确认上游成果是否符合预期。',condition:'判断上游结果是否满足条件。',summary:'汇总交付物、验证证据和未解决问题。'};
   function planStep(kind,prev,host,dir) {
     const keys=findHostMeta(host).modelKeys || [];
     const agent=kind==='work'?'codex':'antigravity';
@@ -3893,28 +3983,24 @@ function contextHeader(inputs, handoff = '') {
     const hosts=()=>ui.snap.catalog.hosts.map(h=>[h.id,h.label+(h.online?'':' · 离线')]);
     const dirs=h=>ui.snap.catalog.projects.filter(p=>p.hostId===h).map(p=>[p.workDir,p.title+' · '+p.workDir]);
     const models=h=>(findHostMeta(h).modelKeys||[]).map(k=>[k,planModel(k)]);
-    const planningPrompt='制定计划，列出步骤和验收标准。';
-    const soloPrompt='按要求完成任务并说明结果。';
-    function fresh() {
-      const a=planStep('plan',null,host,dir),b=planStep('work',a,host,dir),c=planStep('review',b,host,dir);
-      a.title='制定计划';b.title='编码实现';c.title='独立验收';a.prompt=planningPrompt;
-      b.prompt='按上一步计划实施，说明改动和测试结果。';
-      c.prompt='对照计划验收实施结果，列出证据和问题。';
-      return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新计划',
+    function fresh(preset='free') {
+      return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新任务',
         goal:(source?.prompt || source?.title || '').slice(0,10000),
-        steps:[a,b,c],mode:'auto',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
+        steps:presetSequence(preset,host,dir),mode:'auto',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
     }
-    let simple=true,history=false,quick=false,alternate=null,attach=false;
+    let simple=true,history=false,quick=false,preset='free',variants=new Map(),attach=false;
     const context=source?.lastAssistantMessage || '';
     function prepare() {
       if(!quick)return;
-      const goal=plan.goal.trim();
+      const goal=plan.goal.trim() || '按顺序完成各步骤的要求。';
+      const title=plan.goal.trim() || plan.steps[0].prompt.trim();
+      plan.goal=goal;
       if(attach && goal) {
         const joined=goal+'\n\n当前任务最近回复\n'+context;
         if(joined.length>10000)throw Error('附上回复后超过 10000 字，请取消附加或精简内容');
         plan.goal=joined;
       }
-      if(goal&&!source)plan.title=goal.split('\n')[0].slice(0,60);
+      if(title&&!source)plan.title=title.split('\n')[0].slice(0,60);
       quick=false;
     }
     function spotlight(p) {
@@ -3924,7 +4010,7 @@ function contextHeader(inputs, handoff = '') {
     }
     function choose(p,isNew=false) {
       quick=isNew;
-      history=false;alternate=null;attach=false;
+      history=false;preset='free';variants=new Map();attach=false;
       plan=p;
       if (plan.steps.some(n=>n.x==null || n.y==null)) planLayout(plan.steps);
       current=spotlight(p).id;
@@ -4052,7 +4138,7 @@ function contextHeader(inputs, handoff = '') {
       planDialog.classList.toggle('dispatch',simple);
       if(simple) {
         clearInterval(chatTimer);
-        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,models,context:quick?context:'',attach,note});
+        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,preset,models,context:quick?context:'',attach,note});
         if(editable()&&!history)$('textarea')?.focus();
         return;
       }
@@ -4090,7 +4176,10 @@ function contextHeader(inputs, handoff = '') {
           if(key==='attach')attach=el.checked;
           if(key==='model'||key==='prompt') {
             const target=plan.steps.find(s=>s.id===el.dataset.step);
-            if(target)target[key]=el.value;
+            if(target) {
+              target[key]=el.value;
+              if(key==='prompt' && target.kind==='task')target.title=el.value.trim().split('\n')[0].slice(0,40)||'任务';
+            }
           }
         }
         return;
@@ -4145,25 +4234,42 @@ function contextHeader(inputs, handoff = '') {
     async function action(key) {
       if(key==='history'||key==='back') {history=key==='history';render();return;}
       if(key==='graph'||key==='simple') {
-        if(key==='graph' && attach)prepare();
+        if(key==='graph' && quick && attach)prepare();
         simple=key==='simple';focusAfter=true;render();return;
       }
-      if(key==='toggle-team' && quick) {
-        const previous=plan.steps;
-        plan.steps=alternate || [{...planStep('work',null,host,dir),title:'处理任务',prompt:soloPrompt}];
-        alternate=previous;current=plan.steps[0].id;
-        planLayout(plan.steps);dirty=true;render();return;
+      let [op,arg]=key.split(':');
+      if(op==='sequence' && quick && Object.hasOwn(sequencePresets,arg)) {
+        variants.set(preset,plan.steps);
+        preset=arg;
+        plan.steps=variants.get(arg)||presetSequence(arg,host,dir);
+        current=plan.steps[0].id;dirty=true;render();return;
+      }
+      if(['append','earlier','later','drop'].includes(op) && editableSequence(plan)) {
+        const target=editSequence(plan.steps,op,arg);
+        if(!target)return;
+        current=target.id;dirty=true;
+        plan.budget=Math.max(plan.budget,plan.steps.length);
+        render();
+        const field=$('[data-field="prompt"][data-step="'+current+'"]');
+        field?.scrollIntoView({block:'nearest',inline:'nearest'});
+        if(op==='append')field?.focus({preventScroll:true});
+        return;
       }
       if(key==='dispatch') {
-        if(quick && plan.steps.some(s=>!s.prompt.trim()))throw Error('请写下每一步要做的事');
-        if(quick && !plan.goal.trim() && plan.steps[0].prompt.trim() && plan.steps[0].prompt!==(plan.steps.length===1?soloPrompt:planningPrompt))
-          plan.goal=plan.steps[0].prompt.trim();
-        if(!plan.goal.trim())throw Error('请先写下任务要求');
+        if(editableSequence(plan)) {
+          if(plan.steps.length===1 && !plan.steps[0].prompt.trim() && plan.goal.trim()) {
+            plan.steps[0].prompt='完成任务要求。';
+            plan.steps[0].title=plan.goal.trim().slice(0,40);
+          }
+          const blank=plan.steps.findIndex(s=>!s.prompt.trim());
+          if(blank>=0)throw Error('请写下第 '+(blank+1)+' 步要做的事');
+          if(!plan.goal.trim()&&!quick)plan.goal='按顺序完成各步骤的要求。';
+        }
+        if(!quick&&!plan.goal.trim())throw Error('请先写下任务要求');
         if(plan.steps.some(s=>s.kind!=='human'&&(!s.dir||!s.model)))throw Error('缺少项目目录或模型，请在导图里选择');
         prepare();
-        key='start';
+        op='start';
       }
-      const [op,arg]=key.split(':');
       const n=step();
       if(['add','child','delete'].includes(op))quick=false;
       if(op==='continue') {
@@ -4183,7 +4289,8 @@ function contextHeader(inputs, handoff = '') {
         choose(await planRequest({op:'get',id:arg}));
       } else if(op==='new'||op==='preset') {
         if(!discard()) return;
-        choose(fresh(),true);
+        choose(fresh(op==='preset'?'dev':'free'),true);
+        if(op==='preset')preset='dev';
       } else if(op==='copy'||op==='use'||op==='version') {
         if(!discard()) return;
         makeCopy(op==='use'?data.templates[arg].plan:op==='version'?plan.versions[arg].plan:plan);

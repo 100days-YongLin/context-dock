@@ -1,17 +1,25 @@
-  function dispatchChain(steps,models) {
+  function dispatchChain(steps,models,mutable) {
     const editing=!!models;
-    return '<div class="dispatch-chain">'+steps.map((s,i)=>{
-      const label=steps.length===1?'任务':planKinds[s.kind];
+    const stacked=steps.length>3;
+    return '<div class="dispatch-chain'+(stacked?' stacked':'')+'">'+steps.map((s,i)=>{
+      const label='第 '+(i+1)+' 步';
+      const caption=s.kind==='task'?(editing?'':esc(s.title)):planKinds[s.kind];
+      const vertical=stacked||mobileMedia.matches;
+      const tool=(op,tip,icon)=>`<button type="button" data-p="${op}:${esc(s.id)}" aria-label="${tip}${label}" title="${tip}">${icon}</button>`;
+      const tools=mutable&&steps.length>1?`<span class="sequence-actions">
+        ${i?tool('earlier','前移',vertical?'↑':'←'):''}
+        ${i<steps.length-1?tool('later','后移',vertical?'↓':'→'):''}
+        ${tool('drop','移除','×')}</span>`:'';
       const available=editing?models(s.host):[];
       if(editing&&!available.some(([key])=>key===s.model))available.unshift([s.model,'暂不可用 · '+planModel(s.model)]);
       const fields=editing?`<select data-step="${esc(s.id)}" data-field="model" aria-label="${label}模型">
         ${planOptions(available,s.model)}</select>
         <textarea rows="3" maxlength="6000" data-step="${esc(s.id)}" data-field="prompt" aria-label="${label}要求" placeholder="这一步要做什么？">${esc(s.prompt)}</textarea>`:
         `<span>${esc(planModel(s.model))}</span><small>${planStates[s.state]||''}</small>`;
-      return `<div class="dispatch-node" data-state="${s.state||'draft'}"><strong><b>${i+1}</b>${label}</strong>${fields}</div>`;
+      return `<div class="dispatch-node" data-state="${s.state||'draft'}"><strong><b>${i+1}</b>${caption}${tools}</strong>${fields}</div>`;
     }).join('')+'</div>';
   }
-  function dispatchView({plan,n,records,history,quick,models,context,attach,note}) {
+  function dispatchView({plan,n,records,history,quick,preset,models,context,attach,note}) {
     const draft=plan.state==='draft', running=plan.state==='running';
     const button=planBtn, primary=(key,label)=>button(key,label,'cta');
     const heading=history?'派活记录':draft?'派活':plan.title;
@@ -22,19 +30,20 @@
     if(history) return frame('<section>'+records.map(x=>button('switch:'+x.id,
       (x.attention?'● ':'')+(ui.snap.pages.find(p=>p.id===x.pageId)?.title || '')+' / '+x.title+' · '+planStates[x.state],'dispatch-record')).join('')+'</section>');
     const graph=button('graph',draft?'高级编辑':'查看导图');
-    const chain=plan.steps.length===3 && plan.steps.every((s,i)=>s.kind===['plan','work','review'][i] &&
-      (i===0?!s.deps.length:s.deps.length===1 && s.deps[0].id===plan.steps[i-1].id));
+    const chain=linearSequence(plan.steps);
+    const mutable=editableSequence(plan);
     if(draft) {
       const destinations=[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>findHostMeta(s.host).label+' · '+(s.dir||'未选目录')))];
       const team=plan.steps.map(s=>s.kind==='human'?'人工':s.model.startsWith('antigravity::gemini')?'Gemini':s.model.startsWith('codex::')?'Codex':planModel(s.model));
       const roles=team.map((name,i)=>name+' '+planKinds[plan.steps[i].kind]).join(' → ');
       return frame(`<section>
-        <textarea autofocus data-field="p.goal" aria-label="任务要求" maxlength="10000" placeholder="这次要完成什么？" rows="2">${esc(plan.goal)}</textarea>
+        ${quick?'<nav class="sequence-presets">'+Object.entries(sequencePresets).map(([id,t])=>button('sequence:'+id,t.label,id===preset?'current':'')).join('')+'</nav>':''}
+        <textarea autofocus data-field="p.goal" aria-label="任务要求" maxlength="10000" placeholder="${mutable?'共同目标或背景（可选）':'这次要完成什么？'}" rows="2">${esc(plan.goal)}</textarea>
         ${context?`<details><summary>当前任务的上次回复</summary><label><input type="checkbox" data-field="attach" ${attach?'checked':''}>随任务发送</label><p>${esc(context)}</p></details>`:''}
-        ${quick||chain?dispatchChain(plan.steps,models):'<div>'+esc(roles)+'</div>'}
+        ${chain?dispatchChain(plan.steps,models,mutable):'<div>'+esc(roles)+'</div>'}
         <small>${esc(destinations.join('、'))}</small>
-      </section><footer>${quick?button('toggle-team',chain?'只派给一个 AI':'恢复三步分工'):''}${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':chain?'自动接力 · 验收会收到计划和实施结果':''}</small>
-      ${primary('dispatch','派发')}</footer>`);
+      </section><footer>${mutable&&plan.steps.length<32?button('append','＋ 添加一步','sequence-add'):''}${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':chain&&plan.steps.length>1?'按顺序执行，每步都会收到之前的结果':''}</small>
+      ${primary('dispatch',chain&&plan.steps.length>1?'派发 '+plan.steps.length+' 步':'派发')}</footer>`);
     }
     const approval=running&&['approval','manual'].includes(n.state);
     const upstream=approval?n.deps.map(d=>plan.steps.find(s=>s.id===d.id)?.result).filter(Boolean):[];
@@ -44,7 +53,7 @@
     return frame(`<section>
       <small>${planStates[plan.state]} · ${plan.steps.filter(s=>['done','skipped'].includes(s.state)).length} / ${plan.steps.length}</small>
       ${chain?dispatchChain(plan.steps)+plan.steps.filter(s=>s!==n && s.result && !upstream.includes(s.result)).map(s=>
-        '<details><summary>'+planKinds[s.kind]+'结果</summary><div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div></details>').join(''):''}
+        '<details><summary>'+esc(s.title)+' · 结果</summary><div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div></details>').join(''):''}
       <strong>${esc(n.title)} · ${esc(n.kind==='human'?'人工':planModel(n.model))} · ${planStates[n.state]||''}</strong>
       ${result?'<div class="msg-body">'+formatMessageBodyHtml(result)+'</div>':''}
       ${n.error?'<div class="ps-failed">'+esc(n.error)+'</div>':''}

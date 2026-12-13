@@ -34,3 +34,25 @@
     .dispatch-node:not(:last-child)::after { content:'↓'; left:50%; top:100%; transform:translateX(-50%); line-height:23px; font-size:17px; }
     .dispatch footer small { order:3; width:100%; }
   }
+  .sequence-presets,.sequence-actions { display:flex; align-items:center; gap:4px; }
+  #plan-dialog.dispatch .sequence-presets button { padding:7px 12px; font-size:13px; }
+  #plan-dialog.dispatch .sequence-presets button.current { background:var(--accent-soft); color:var(--accent-fg); }
+  .sequence-actions { margin-left:auto; }
+  .sequence-actions button { border:none; border-radius:6px; background:transparent; color:var(--muted); font-size:17px; width:26px; height:26px; }
+  .sequence-actions button:hover { background:var(--accent-soft); color:var(--accent-fg); }
+  #plan-dialog.dispatch button.sequence-add { color:var(--accent-fg); font-size:13px; }
+  .dispatch-node b { flex-shrink:0; }
+  .dispatch-node strong { overflow-wrap:anywhere; min-width:0; }
+  #plan-dialog.dispatch:has(.dispatch-node:only-child) { width:min(560px,calc(100vw - 24px)); }
+  .dispatch-chain.stacked { flex-direction:column; gap:22px; }
+  .stacked .dispatch-node { grid-template-columns:142px minmax(0,1fr); align-items:center; gap:6px 12px; padding:10px; }
+  .stacked .dispatch-node:not(:last-child)::after { content:'↓'; left:50%; top:100%; transform:translateX(-50%); line-height:23px; font-size:17px; }
+  .stacked .dispatch-node textarea,.stacked .dispatch-node small { grid-column:1/-1; }
+  #plan-dialog.dispatch .stacked .dispatch-node textarea { height:64px; }
+  @media(max-width:520px) {
+    #plan-dialog.dispatch { padding:12px; gap:10px; }
+    .sequence-actions { gap:0; }
+    .dispatch-node,.stacked .dispatch-node { grid-template-columns:minmax(0,1fr); }
+    .dispatch-node strong { grid-column:1/-1; }
+    #plan-dialog.dispatch .sequence-presets button { padding:7px 9px; }
+  }

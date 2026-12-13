@@ -15,6 +15,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed}) {
   const file=path.join(dataDir,'plans.json')
   const db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{plans:[],templates:[]}
   const pending=new Set()
+  const canModify=s=>s.kind==='work'||s.kind==='task'
   const persist=()=>write(file,db)
   const stamp=p=>{p.rev++;p.updated=Date.now();persist();changed()}
   function log(p,s,message) {
@@ -148,13 +149,13 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed}) {
         const dep=dependency(p,s)
         if(dep==='wait') continue
         if(dep==='skip') {s.state='skipped';dirty=true;continue}
-        if(s.kind==='human' || (!s.approved && (s.confirm || (p.mode==='semi' && s.kind==='work')))) {
+        if(s.kind==='human' || (!s.approved && (s.confirm || (p.mode==='semi' && canModify(s))))) {
           s.state='approval';log(p,s,'等待人工确认');dirty=true;continue
         }
         if(p.mode==='manual' && !s.approved) {s.state='manual';dirty=true;continue}
         if(p.steps.filter(active).length>=p.parallel) break
         if(db.plans.some(other=>['paused','running'].includes(other.state) && other.steps.some(n=>
-          active(n)&&n.host===s.host&&n.dir===s.dir&&(n.kind==='work'||s.kind==='work')))) continue
+          active(n)&&n.host===s.host&&n.dir===s.dir&&(canModify(n)||canModify(s))))) continue
         track(p,s,launch)
         if(s.state==='failed') break
       }

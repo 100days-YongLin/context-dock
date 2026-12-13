@@ -161,3 +161,16 @@ test('automatic handoff stops on a failed plan',async t=>{
   assert.equal((await q.read()).steps[0].state,'failed')
   assert.equal(q.jobs.length,1)
 })
+
+test('arbitrary sequence forwards prior results without assigning coding roles',async t=>{
+  const q=await setup(t,['提纲','草稿','审读','润色'].map((title,i)=>node('s'+i,'task',i?['s'+(i-1)]:[],{title,prompt:title})))
+  await q.act('start')
+  await q.tick()
+  for(let i=0;i<4;i++) {
+    assert.equal(q.jobs.length,i+1)
+    for(let j=0;j<i;j++) assert.ok(q.jobs[i].prompt.includes('成果'+j))
+    assert.doesNotMatch(q.jobs[i].prompt,/代码|测试结果|独立验收/)
+    await q.finish(i,'PASS','成果'+i)
+  }
+  assert.equal((await q.read()).state,'done')
+})

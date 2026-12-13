@@ -20,7 +20,7 @@ import {
   getMindflowSnapshot,
   mutateMindflowGraph,
   readMindflowNodeChat,
-  runOrSteerMindflowNode
+  readMindflowImage,runLocalMindflowPlan,runOrSteerMindflowNode
 } from './mindflow-core.mjs'
 import {
   callRemoteHubIfEnabled,
@@ -400,8 +400,11 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
 
     case 'mindflow.plan': {
       const remote = await callRemoteHubIfEnabled(vaultDir,'mindflow.plan',payload || {})
-      if (!remote) throw Error('运行计划需要连接 Ubuntu Hub')
-      return remote
+      return remote || runLocalMindflowPlan(vaultDir,payload || {})
+    }
+    case 'mindflow.readImage': {
+      const remote=await callRemoteHubIfEnabled(vaultDir,'mindflow.readImage',payload || {})
+      return remote || readMindflowImage(vaultDir,payload || {})
     }
     case 'mindflow.mutate': {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.mutate', payload || {})
@@ -422,6 +425,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || ''),
         promptOverride: payload?.promptOverride ? String(payload.promptOverride) : '',
+        images:payload?.images,
         forceNewLaunch: Boolean(payload?.forceNewLaunch)
       })
       return { ...localSnap, hubConfig: getHubConfig(vaultDir) }

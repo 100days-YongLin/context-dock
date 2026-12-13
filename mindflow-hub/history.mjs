@@ -35,8 +35,9 @@ export async function journalPage(sid, cursor, db) {
   const entries = rows.slice(0,pageSize).reverse().map(({ordinal,kind,role,blocks,name,state})=>{
     if (kind==='tool-call') return {ordinal,kind:'tool',name,state}
     const parts = typeof blocks==='string' ? JSON.parse(blocks) : blocks
-    const text = (parts || []).map(b=>b.type==='text' ? b.text : b.type==='image-ref' ? '［图片 · 请在 Orca 查看］' : '').filter(Boolean).join('\n')
-    return {ordinal,kind,role,text}
+    const text = (parts || []).map(b=>b.type==='text' ? b.text : '').filter(Boolean).join('\n')
+    const images=(parts || []).filter(b=>b.type==='image-ref' && typeof b.path==='string' && b.path).map(b=>({path:b.path}))
+    return {ordinal,kind,role,text,...images.length?{images}:{}}
   })
   return {epoch,entries,cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }

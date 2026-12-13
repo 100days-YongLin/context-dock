@@ -1,5 +1,6 @@
   /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
   const ICONS = {
+    image:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-4 3 2 5-6 4 5"/></svg>',
     pencil: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l4 4M4 20l4.7-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20z"/></svg>',
     flow: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8"/></svg>',
     spark: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/></svg>',
@@ -33,7 +34,7 @@
   }
 
   async function callHub(name, input = {}) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {

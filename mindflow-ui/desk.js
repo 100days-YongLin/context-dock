@@ -28,7 +28,7 @@
     }
     for (const row of rows) {
       Object.assign(row,ui.snap.desk?.[row.key]);
-      const time = row.session?.updatedAt || row.node.createdAt || 0;
+      const time = (row.node.planId && findNodePlan(row.node)?.updated) || row.session?.updatedAt || row.node.createdAt || 0;
       row.updated = Number(time) || Date.parse(time) || 0;
       row.unread = unreadKeys.has(row.key);
     }

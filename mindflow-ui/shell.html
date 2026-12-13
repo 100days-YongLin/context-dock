@@ -103,6 +103,7 @@
         <button id="feishu-submit-btn" class="icon-pill-btn primary" style="height:26px;padding:0 9px" data-action="submit-feishu-url">接入</button>
         <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
       </div>
+      <div id="compose-images" hidden></div>
       <div class="ins-footer">
         <textarea rows="1" aria-label="发送消息" id="ins-input"
           class="ins-input"
@@ -110,7 +111,9 @@
       </div>
       <div class="chat-bar">
         <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加资料" title="添加上下文资料"></button>
-        <div id="ins-meta" class="ins-meta"></div>
+        <button id="add-chat-image" class="mini-tool" aria-label="添加图片" title="添加图片（也支持直接粘贴或拖入图片）"></button>
+        <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+        <div id="ins-meta"  class="ins-meta"></div>
         <button id="ins-send-btn" class="icon-pill-btn primary" data-action="send-inspector-prompt">发送</button>
       </div>
       </section>

@@ -9,15 +9,75 @@ const done=s=>['done','skipped'].includes(s.state)
 const assert=(value,msg)=>{if(!value) throw Error(msg)}
 const copy=structuredClone
 
+const conclusion=p=>p.steps.filter(s=>s.state==='done' && s.result).at(-1)?.result || ''
+
+// Tree membership never depends on the execution graph.
+export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
+  return (p,{creating=false,quick=false}={})=>saveGraph(st=>{
+    const page=st.pages.find(x=>x.id===p.pageId)
+    let node=page?.nodes.find(n=>n.id===p.nodeId && n.planId===p.id)
+    if (creating) {
+      assert(page,'找不到所属项目')
+      const source=page.nodes.find(n=>n.id===p.source)
+      assert(!p.source || source,'任务已移除，请重新打开派活')
+      assert(!source || !locks.has(page.id+'::'+source.id),'任务正在派发，请稍后再试')
+      if (source && !source.orcaSessionId && !source.planId) {
+        node=source
+        node.usePlanTitle=!node.titleEdited && /^(新子任务|新任务|子分支任务|新建子分支任务|新主事项|新建独立主事项|.*主控事项)$/.test(node.title)
+      } else {
+        node={id:'node_'+uid(),parentId:source?.id || null,usePlanTitle:true,
+          workDir:source?.workDir || '',workDirHost:source?.workDirHost || source?.launchedHost || page.projectHost,
+          host:source?.host || page.projectHost || 'local',agent:source?.agent || 'antigravity',model:source?.model || '',
+          inputs:source?outputs(source).map(o=>({id:'in_'+uid(),kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''})):[],
+          outputs:[],orcaSessionId:'',prompt:'',createdAt:Date.now()}
+        page.nodes.push(node)
+      }
+      node.planId=p.id
+      p.nodeId=node.id
+      p.parentId=node.parentId || null
+      page.selectedNodeId=node.id
+      if (st.activePageId===page.id) st.selectedNodeId=node.id
+      if (quick) {
+        const first=p.steps[0]
+        let left=24000-first.materials.reduce((sum,i)=>sum+i.body.length,0)
+        for (const i of node.inputs || []) {
+          if (!left || i.kind!=='output') continue
+          const body=String(i.content || '').trim().slice(0,Math.min(left,2000))
+          if (!body || p.goal.includes(body) || first.materials.some(m=>m.body.includes(body))) continue
+          first.materials.push({title:String(i.title || '上级产出').slice(0,200),body})
+          left-=body.length
+        }
+      }
+    }
+    if (!node) return st
+    if (node.usePlanTitle) node.title=p.title
+    node.host=p.steps[0]?.host || node.host
+    // Independent branches may finish in a different order from the step list.
+    const latest=p.steps.reduce((prev,s)=>s.state==='done' && s.result &&
+      (!prev || s.ended>=prev.ended) ? s : prev,null)
+    const result=latest?.result || ''
+    node.lastAssistantMessage=result
+    node.outputs=(node.outputs || []).filter(o=>o.id!==p.id)
+    if (result) node.outputs.push({id:p.id,title:p.title+' · 派活结论',summary:result.slice(0,2000)})
+    return st
+  })
+}
+
 // Single writer. Persist dispatch intent before talking to a worker. Never replay an
 // ambiguous launch after a restart. A running step is resumed by reading its exact chat.
-export function workflows({dataDir,write,worker,dispatch,pages,changed}) {
+export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSync}) {
   const file=path.join(dataDir,'plans.json')
   const db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{plans:[],templates:[]}
   const pending=new Set()
   const canModify=s=>s.kind==='work'||s.kind==='task'
   const persist=()=>write(file,db)
-  const stamp=p=>{p.rev++;p.updated=Date.now();persist();changed()}
+  function stamp(p,sync=true) {
+    p.rev++
+    p.updated=Date.now()
+    persist()
+    if (sync && p.nodeId) onPlanSync?.(p)
+    changed()
+  }
   function log(p,s,message) {
     p.events.push({at:Date.now(),step:s?.title || '',message,sid:s?.sid || '',host:s?.host || ''})
   }
@@ -27,12 +87,13 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed}) {
     log(p,s,why)
   }
   function summary(p) {
-    return {id:p.id,title:p.title,pageId:p.pageId,source:p.source,state:p.state,rev:p.rev,updated:p.updated,
+    return {nodeId:p.nodeId || '',parentId:p.parentId || null,failed:p.steps.filter(s=>s.state==='failed').length,
+      goal:(p.goal || '').slice(0,140),summary:conclusion(p).slice(0,160),id:p.id,title:p.title,pageId:p.pageId,source:p.source,state:p.state,rev:p.rev,updated:p.updated,
       count:p.steps.length,finished:p.steps.filter(done).length,attention:p.steps.filter(s=>['approval','failed','manual'].includes(s.state)).length}
   }
   const list=()=>db.plans.map(summary).sort((a,b)=>b.updated-a.updated)
   for(const p of db.plans) for(const s of p.steps) if(s.state==='sending') {
-    stop(p,s,'Hub 重启时派发未确认，请先核对 Orca 再重试')
+    stop(p,s,'重启时派发未确认，请先核对 Orca 再重试')
     stamp(p)
   }
   function validateTarget(s) {
@@ -53,6 +114,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed}) {
       if (verdict==='fail') return stop(p,s,'生成计划失败')
       try {
         const generated=generatedDefinition(p,result)
+        generated.steps[0].materials=copy(s.materials)
         p.generator=copy(s)
         p.versions.push({at:Date.now(),plan:copy(generated)})
         Object.assign(p,generated,{state:'draft',generating:false})
@@ -182,25 +244,29 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed}) {
       const def=definition(input.plan)
       if(id) {
         assert(p && p.pageId===page.id && p.state==='draft' && p.rev===input.rev,'草稿已变化，请重新打开')
-        Object.assign(p,def)
+        if (p.nodeId) assert(page.nodes?.some(n=>n.id===p.nodeId && n.planId===p.id),'关联任务已移除，请复制为新草稿')
+        p={...copy(p),...def}
       } else {
-        p={...def,id:uid(),pageId:page.id,source:input.source || '',state:'draft',events:[],rev:0,versions:[]}
+        p={...def,id:uid(),pageId:page.id,source:input.nodeId || input.source || '',state:'draft',events:[],rev:0,versions:[]}
       }
       if(op==='generate') {
-        assert(!id && def.steps.length===1 && def.steps[0].kind==='plan','规划请求无效')
+        assert(def.steps.length===1 && def.steps[0].kind==='plan','规划请求无效')
         p.generating=true
         p.implementModel=String(input.implementModel || 'codex::gpt-6.2-sol')
         p.requestedMode=p.mode
         p.mode='auto'
         p.steps[0].confirm=false
         begin(p)
-      } else {
+      }
+      if (!id) onPlanSync?.(p,{creating:true,quick:input.quick!==false})
+      if (op==='save') {
         p.versions.push({at:Date.now(),plan:copy(def)})
         p.versions=p.versions.slice(-20)
         log(p,null,'保存草稿')
       }
-      if(!id) db.plans.push(p)
-      stamp(p)
+      if (!id) db.plans.push(p)
+      else db.plans[db.plans.findIndex(x=>x.id===id)]=p
+      stamp(p,Boolean(id))
       tick()
       return copy(p)
     }
@@ -243,6 +309,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed}) {
     }
     if(op==='start') {
       assert(p.state==='draft','请复制为新草稿再运行')
+      if (p.nodeId) assert(pages().find(x=>x.id===p.pageId)?.nodes.some(n=>n.id===p.nodeId && n.planId===p.id),'关联任务已移除，请复制为新草稿')
       begin(p)
     } else if(op==='pause' || op==='resume') {
       assert(p.state===(op==='pause'?'running':'paused'),'当前状态不能切换')
@@ -278,5 +345,13 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed}) {
     tick()
     return copy(p)
   }
-  return {action,list,tick}
+  function cancelNodes(nodes) {
+    const ids=new Set(nodes.map(n=>n.planId).filter(Boolean))
+    for (const p of db.plans) if (ids.has(p.id) && ['running','paused'].includes(p.state)) {
+      p.state='cancelled'
+      log(p,null,'任务已移除，取消后续派发')
+      stamp(p,false)
+    }
+  }
+  return {action,list,tick,cancelNodes}
 }

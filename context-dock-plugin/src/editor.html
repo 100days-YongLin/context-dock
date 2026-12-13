@@ -1361,9 +1361,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .chat-bar .tactile-pill:hover,#add-chat-context:hover { background:var(--pill-hover); }
   .chat-bar .tactile-pill span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .chat-bar .ico,.chat-bar .dot { flex:none; }
-  #ins-send-btn,#add-chat-context { width:32px; height:32px; border-radius:50%; justify-content:center; padding:0; flex:none; }
+  #ins-send-btn,#add-chat-context,#add-chat-image { width:32px; height:32px; border-radius:50%; justify-content:center; padding:0; flex:none; }
   #add-chat-context { border:1px solid var(--border); color:var(--fg); }
-  #ins-send-btn .ico,#add-chat-context .ico { width:18px; height:18px; }
+  #ins-send-btn .ico,#add-chat-context .ico,#add-chat-image .ico { width:18px; height:18px; }
   #relay-note { margin:8px 14px 0; color:var(--accent-fg); font-size:12px; }
   @container (max-width:470px) {
     .chat-bar { gap:4px; padding:4px 7px 8px; }
@@ -1396,6 +1396,30 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .history-link { border:1px solid var(--border); border-radius:16px; color:var(--accent-fg); background:var(--recessed); }
   .history-link:hover { background:var(--accent-soft); }
   .history-link:disabled { opacity:.6; cursor:wait; }
+  .compose[hidden], #ins-orca-btn[hidden], #compose-images[hidden] { display:none; }
+  .step-stack { font-size:13px; line-height:1.6; min-width:0; overflow-wrap:anywhere; }
+  .step-stack p { margin:6px 0 10px; white-space:pre-wrap; }
+  .step-card { border-radius:14px; padding:14px; border:1px solid var(--border); margin-top:12px; }
+  .step-title { display:flex; justify-content:space-between; gap:10px; }
+  .step-title span { color:var(--accent-fg); flex:none; }
+  .step-stack small,.step-card>p { color:var(--muted); }
+  .step-stack summary { cursor:pointer; color:var(--accent-fg); }
+  .step-card textarea { flex:1 0 100%; padding:10px; border-radius:10px; border:1px solid var(--border); background:var(--recessed); color:inherit; resize:vertical; }
+  .step-stack .detail-actions { flex-wrap:wrap; margin-top:8px; }
+  .plan-entry { display:block; margin:14px auto; color:var(--accent-fg); background:var(--accent-soft); }
+  .compose.drop-hover { outline:2px solid var(--accent); background:var(--accent-soft); }
+  #compose-images { display:flex; flex-wrap:wrap; gap:10px; padding:12px 12px 2px; }
+  #compose-images>span { position:relative; }
+  .image-thumb { overflow:hidden; border-radius:11px; padding:0; border:1px solid var(--border); background:var(--recessed); vertical-align:middle; max-width:100%; }
+  .image-thumb:disabled { font-size:12px; color:var(--muted); padding:5px; overflow-wrap:anywhere; }
+  .image-thumb img { width:96px; height:96px; display:block; object-fit:cover; }
+  #compose-images .image-thumb,#compose-images img { width:54px; height:54px; }
+  .image-remove { position:absolute; top:-6px; right:-6px; border-radius:50%; width:21px; height:21px; background:var(--recessed); color:var(--fg-2); border:1px solid var(--border); display:grid; place-items:center; padding:0; }
+  .image-remove .ico { width:13px; height:13px; }
+  .image-large { display:block; max-width:100%; max-height:76dvh; margin:auto; object-fit:contain; }
+  #modal-panel:has(.image-large) { width:min(92vw,1080px); }
+  .msg-card .image-thumb { margin:5px 4px 0 0; }
+  #ins-messages:has(.step-stack) [data-chat="reuse"],#ins-messages:has([data-panel="back"]) [data-chat="reuse"] { display:none; }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -1687,6 +1711,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
         <button id="feishu-submit-btn" class="icon-pill-btn primary" style="height:26px;padding:0 9px" data-action="submit-feishu-url">接入</button>
         <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
       </div>
+      <div id="compose-images" hidden></div>
       <div class="ins-footer">
         <textarea rows="1" aria-label="发送消息" id="ins-input"
           class="ins-input"
@@ -1694,7 +1719,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
       </div>
       <div class="chat-bar">
         <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加资料" title="添加上下文资料"></button>
-        <div id="ins-meta" class="ins-meta"></div>
+        <button id="add-chat-image" class="mini-tool" aria-label="添加图片" title="添加图片（也支持直接粘贴或拖入图片）"></button>
+        <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+        <div id="ins-meta"  class="ins-meta"></div>
         <button id="ins-send-btn" class="icon-pill-btn primary" data-action="send-inspector-prompt">发送</button>
       </div>
       </section>
@@ -1793,6 +1820,7 @@ function contextHeader(inputs, handoff = '') {
 
   /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
   const ICONS = {
+    image:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-4 3 2 5-6 4 5"/></svg>',
     pencil: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l4 4M4 20l4.7-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20z"/></svg>',
     flow: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8"/></svg>',
     spark: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/></svg>',
@@ -1826,7 +1854,7 @@ function contextHeader(inputs, handoff = '') {
   }
 
   async function callHub(name, input = {}) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
@@ -2080,7 +2108,7 @@ function contextHeader(inputs, handoff = '') {
     }
     for (const row of rows) {
       Object.assign(row,ui.snap.desk?.[row.key]);
-      const time = row.session?.updatedAt || row.node.createdAt || 0;
+      const time = (row.node.planId && findNodePlan(row.node)?.updated) || row.session?.updatedAt || row.node.createdAt || 0;
       row.updated = Number(time) || Date.parse(time) || 0;
       row.unread = unreadKeys.has(row.key);
     }
@@ -2194,7 +2222,14 @@ function contextHeader(inputs, handoff = '') {
 
   const byId = id => document.getElementById(id);
   const stateLabels = {working:'运行中', waiting:'等待中', blocked:'需处理', offline:'离线', idle:'待启动', done:'已就绪'};
-  const activity = n => ui.busyNodes.has(n.id) ? '派发中' :
+  const findNodePlan = node => node.planId && ui.snap?.plans?.find(p=>p.id===node.planId);
+  function planActivity(p) {
+    const count=p.finished+'/'+p.count;
+    const status=p.attention ? (p.failed?'需处理':'待确认')+' · '+count : '派活 '+count;
+    return {running:status,sending:status,paused:'已暂停 · '+count,draft:'派活草稿 · '+p.count+'步',
+      done:'已完成 · '+p.count+'步',cancelled:'已取消'}[p.state] || '派活';
+  }
+  const activity = n => findNodePlan(n) ? planActivity(findNodePlan(n)) : ui.busyNodes.has(n.id) ? '派发中' :
     findHostMeta(n.host).online === false ? '离线' :
     n.liveState === 'offline' && n.sessionHost && n.sessionHost !== n.host ? '可接力' :
     stateLabels[n.liveState] || (n.orcaSessionId ? '已就绪' : '待启动');
@@ -2271,7 +2306,13 @@ function contextHeader(inputs, handoff = '') {
     requestAnimationFrame(drawEdges);
   }
   const composer = byId('ins-input');
+  function updateSendAvailability() {
+    const send=byId('ins-send-btn');
+    const images=pendingImages(composer.dataset.images);
+    send.disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl);
+  }
   composer.oninput = () => {
+    updateSendAvailability();
     storeDraft(composer.dataset.key, composer.value);
     resizeComposer(composer);
   };
@@ -2280,6 +2321,8 @@ function contextHeader(inputs, handoff = '') {
     if (composer.dataset.key === key) return;
     ui.chatReqSeq++;
     composer.dataset.key = key;
+    composer.dataset.images=draftKey(nodeId,'images');
+    renderImages(composer.dataset.images);
     const node = activePage().nodes.find(n => n.id === nodeId);
     composer.value = readDraft(key) ?? readDraft(draftKey(nodeId,'card')) ?? (node.orcaSessionId ? '' : node.prompt || '');
     storeDraft(key,composer.value);
@@ -2340,7 +2383,7 @@ function contextHeader(inputs, handoff = '') {
       ${node.orcaSessionId ? renameOption(chat?.host,'会话') : ''}
       <label for="task-note">列表备注 · 不发送给 AI</label>
       <input id="task-note" class="finder" maxlength="500" placeholder="留空显示自动摘要" value="${esc(node.note || '')}">
-      ${session ? '<small>保存后将此对话关联到 MindFlow 任务，不会发送消息。</small>' : `
+      ${node.planId ? '' : session ? '<small>保存后将此对话关联到 MindFlow 任务，不会发送消息。</small>' : `
       <label for="task-text">${node.orcaSessionId ? '下一条指令草稿' : '启动指令'}</label>
       <textarea class="finder" rows="4" id="task-text">${esc(original)}</textarea>
       ${node.orcaSessionId && node.prompt ? '<button id="reuse-prompt" class="mini-tool">填入上次指令</button>' : ''}
@@ -2366,7 +2409,7 @@ function contextHeader(inputs, handoff = '') {
     name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
     save.onclick = () => runUiTask(async () => {
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
-      const prompt = text?.value ?? '';
+      const prompt = text?.value ?? original;
       const note = byId('task-note').value.trim();
       save.disabled = true;
       try {
@@ -2384,7 +2427,7 @@ function contextHeader(inputs, handoff = '') {
         if (changes.syncOrca) showToast('已同步到 Orca');
         if (prompt !== original) {
           storeDraft(key,prompt);
-          if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer); }
+          if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer);updateSendAvailability(); }
         }
         if (save.isConnected) closeModal();
         renderAll(true);
@@ -2524,12 +2567,15 @@ function contextHeader(inputs, handoff = '') {
       : '';
 
     byId('ins-title').textContent = node.title;
+    document.querySelector('.compose').hidden=Boolean(node.planId);
+    byId('ins-orca-btn').hidden=Boolean(node.planId);
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
-      <button class="mini-tool" data-action="plan" data-node-id="${id}">派活</button>
+      <button class="mini-tool" data-action="plan" data-node-id="${id}" title="${node.orcaSessionId || node.planId?'新建派活子任务':'作为派活执行'}">${node.planId?'派活子任务':'派活'}</button>
+      ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
-      ${page.nodes.length > 1 ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
+      ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
     </div>${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
@@ -2563,7 +2609,8 @@ function contextHeader(inputs, handoff = '') {
     }
     composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
     const send = byId('ins-send-btn');
-    send.disabled = !!missing || ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
+    send.dataset.blocked=String(!!missing || ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable);
+    updateSendAvailability();
     const label = ui.busyNodes.has(node.id) ? '发送中' : relay ? '新会话接力' : node.orcaSessionId ? node.liveState === 'working' ? '立即补充' : '发送' : '启动任务';
     send.title = label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label',label);
@@ -2963,7 +3010,7 @@ function contextHeader(inputs, handoff = '') {
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,
-        offset:n.offset,
+        plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
         p: n.parentId,
         t: n.title,
         prompt:n.prompt,
@@ -3034,14 +3081,15 @@ function contextHeader(inputs, handoff = '') {
     const isBusy = ui.busyNodes.has(node.id);
     const isWorking = isBusy || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
     const isOffline = node.liveState === 'offline';
-    const dotClass = isWorking ? 'working' : (isOffline ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'));
+    const plan=findNodePlan(node);
+    const dotClass = plan ? (['running','sending'].includes(plan.state)||plan.attention?'working':plan.state==='done'?'done':'idle') : isWorking ? 'working' : (isOffline ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'));
 
     const hostMeta = findHostMeta(node.host);
     const hostLabel = stripLeadingEmoji(hostMeta.label);
 
-    const relation = node.parentId ? '子任务' : '主任务';
+    const relation = (node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
     const meta = [relation,activity(node),ui.listView && node.orcaSessionId && agentLabel(node.launchedAgent || node.agent),hostLabel,branches.get(node.id)].filter(Boolean).join(' · ');
-    const summary = node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
+    const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
     const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     return `<div class="tree-branch">
       <div class="wf-node ${isSelected ? 'selected' : ''}" id="wf-node-${esc(node.id)}"
@@ -3358,7 +3406,8 @@ function contextHeader(inputs, handoff = '') {
     const node = page.nodes.find((n) => n.id === nodeId);
     const hasChildren = page.nodes.some((n) => n.parentId === nodeId);
     if (!node || !await askAction('移除「'+node.title+'」？',
-      hasChildren?'这项任务和全部子任务都会从 MindFlow 移除。':'这项任务会从 MindFlow 移除。',
+      (hasChildren?'这项任务和全部子任务都会从 MindFlow 移除。':'这项任务会从 MindFlow 移除。')+
+        (node.planId || hasChildren?'关联派活将停止后续派发，已启动的 Orca 会话保留。':''),
       hasChildren?'移除全部':'移除任务',true)) return;
     closePopMenu();
     ui.snap = await callHub('mindflow.mutate', {
@@ -3399,9 +3448,21 @@ function contextHeader(inputs, handoff = '') {
   }
 
   // Only collapse envelopes generated by the two MindFlow workers.
-  function unpackPrompt(text) {
+  function extractMessageImages(raw) {
+    const start=raw.lastIndexOf('\n\n【附图】\n');
+    if (start<0) return {text:raw,images:[]};
+    const images=[];
+    for (const line of raw.slice(start).trim().split('\n').slice(1)) {
+      const match=line.match(/^- \[附图 (\d+): ([^\]\n]+)\] (\/.+)$/);
+      if (!match || Number(match[1])!==images.length+1) return {text:raw,images:[]};
+      images.push({name:match[2],path:match[3]});
+    }
+    return {text:raw.slice(0,start),images};
+  }
+  function unpackPrompt(raw) {
+    const {text}=extractMessageImages(raw);
     const match = text.match(/^(?:【(?:上游\/前序节点接力背景|本节点挂载的输入上下文)】\n[\s\S]*?\n)?【当前节点任务：[^\n]+】\n([\s\S]+)\n\n（注：(?:(?:若上下文较多)?可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。|若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。)）$/);
-    return match ? match[1] : text;
+    return match ? extractMessageImages(match[1]).text : text;
   }
 
   const markdown = globalThis.markdownit({html:false, breaks:true, linkify:true});
@@ -3428,6 +3489,128 @@ function contextHeader(inputs, handoff = '') {
       if (markdownCache.size>128) markdownCache.delete(markdownCache.keys().next().value);
     }
     return html;
+  }
+
+  const imageDrafts=new Map(),imagePreviewCache=new Map();
+  const compose=document.querySelector('.compose');
+  const imagePicker=byId('chat-image-input');
+  const imageTray=byId('compose-images');
+  const imageTypes=imagePicker.accept.split(',');
+  const pendingImages=key=>imageDrafts.get(key) || [];
+
+  function magnifyImage(dataUrl,name) {
+    openModal(`<div class="picker-head"><strong>${esc(name)}</strong><button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div><img class="image-large" alt="">`);
+    byId('modal-panel').querySelector('img').src=dataUrl;
+  }
+  function renderImages(key) {
+    if (key!==composer.dataset.images) return;
+    const images=pendingImages(key);
+    updateSendAvailability();
+    imageTray.hidden=!images.length;
+    imageTray.replaceChildren();
+    for (const item of images) {
+      const card=document.createElement('span');
+      card.innerHTML=`<button class="image-thumb" aria-label="预览 ${esc(item.name)}" disabled>${ICONS.spinner}</button>
+        <button class="image-remove" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
+      const thumb=card.firstElementChild;
+      if (item.dataUrl) {
+        const img=new Image();
+        img.src=item.dataUrl;
+        img.alt=item.name;
+        thumb.disabled=false;
+        thumb.replaceChildren(img);
+        thumb.onclick=()=>magnifyImage(item.dataUrl,item.name);
+      }
+      card.lastElementChild.onclick=()=>{
+        removeImage(key,item);
+        composer.focus();
+      };
+      imageTray.append(card);
+    }
+  }
+  function removeImage(key,item) {
+    const remaining=pendingImages(key).filter(x=>x!==item);
+    if (remaining.length) imageDrafts.set(key,remaining);
+    else imageDrafts.delete(key);
+    renderImages(key);
+  }
+  function addImages(files) {
+    const key=composer.dataset.images;
+    if (!key || compose.hidden) return;
+    const all=[...pendingImages(key),...files];
+    if (all.length>4) return showToast('每条消息最多添加 4 张图片');
+    if (files.some(f=>!imageTypes.includes(f.type))) return showToast('仅支持 PNG、JPEG、WebP 和 GIF 图片');
+    if (files.some(f=>f.size>5*1024*1024)) return showToast('单张图片不能超过 5MB');
+    if (all.reduce((sum,x)=>sum+x.size,0)>8*1024*1024) return showToast('图片总大小不能超过 8MB');
+    for (const file of files) {
+      const item={name:file.name,size:file.size,mimeType:file.type};
+      imageDrafts.set(key,[...pendingImages(key),item]);
+      const reader=new FileReader();
+      reader.onload=()=>{item.dataUrl=reader.result;renderImages(key);};
+      reader.onerror=()=>{removeImage(key,item);showToast('图片读取失败，请重新选择');};
+      reader.readAsDataURL(file);
+    }
+    renderImages(key);
+  }
+  byId('add-chat-image').innerHTML=ICONS.image;
+  byId('add-chat-image').onclick=()=>imagePicker.click();
+  imagePicker.onchange=()=>{addImages([...imagePicker.files]);imagePicker.value='';};
+  compose.addEventListener('paste',ev=>{
+    const data=ev.clipboardData;
+    if (!data) return;
+    let files=[...data.items || []].filter(i=>i.kind==='file' && imageTypes.includes(i.type)).map(i=>i.getAsFile()).filter(Boolean);
+    if (!files.length) files=[...data.files || []].filter(f=>imageTypes.includes(f.type));
+    if (!files.length) return;
+    const text=data.getData('text/plain').trim();
+    if (!text || text.split(/\r?\n/).every(line=>files.some(f=>f.name===line.trim()) || /^[^\n\/\\]+\.(png|jpe?g|gif|webp)$/i.test(line.trim()) && files.some(f=>f.name==='image.png'))) ev.preventDefault();
+    addImages(files);
+  });
+  const fileDrag=ev=>ev.dataTransfer.types.includes('Files') && !ev.dataTransfer.types.includes('application/x-mindflow-ctx');
+  compose.addEventListener('dragover',ev=>{
+    if (!fileDrag(ev)) return;
+    ev.preventDefault();
+    compose.classList.add('drop-hover');
+  });
+  compose.addEventListener('dragleave',ev=>{
+    if (!compose.contains(ev.relatedTarget)) compose.classList.remove('drop-hover');
+  });
+  compose.addEventListener('drop',ev=>{
+    compose.classList.remove('drop-hover');
+    if (!fileDrag(ev)) return;
+    ev.preventDefault();
+    addImages([...ev.dataTransfer.files]);
+  });
+
+  function imageMarkup(images) {
+    return images.map(i=>`<button disabled class="image-thumb" data-preview="${esc(i.path)}">［附图 · ${esc(i.name || i.path.split('/').pop())}］</button>`).join('');
+  }
+  async function loadPreviews(box) {
+    const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!node) return;
+    const request={pageId:activePage().id,nodeId:node.id,expectedSessionId:box.stepSid || node.orcaSessionId};
+    for (const button of box.querySelectorAll('[data-preview]')) {
+      if (!button.isConnected) return;
+      const path=button.dataset.preview;
+      const key=JSON.stringify([box.dataset.stream,request.expectedSessionId,path]);
+      try {
+        if (!imagePreviewCache.has(key)) {
+          if (imagePreviewCache.size>=12) imagePreviewCache.delete(imagePreviewCache.keys().next().value);
+          imagePreviewCache.set(key,callHub('mindflow.readImage',{...request,path}));
+        }
+        const {dataUrl,name}=await imagePreviewCache.get(key);
+        if (!button.isConnected) return;
+        if (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(dataUrl)) throw Error();
+        const img=new Image();
+        img.alt=name;
+        img.src=dataUrl;
+        await img.decode();
+        const follow=box.scrollHeight-box.clientHeight-box.scrollTop<90;
+        button.disabled=false;
+        button.replaceChildren(img);
+        button.onclick=()=>magnifyImage(dataUrl,name);
+        if (follow) box.scrollTop=box.scrollHeight;
+      } catch {imagePreviewCache.delete(key);}
+    }
   }
 
   function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel) {
@@ -3463,7 +3646,7 @@ function contextHeader(inputs, handoff = '') {
       }
 
       const rawText = String(e.text || e.content || e.summary || '').trim();
-      if (!rawText) continue;
+      if (!rawText && !e.images?.length) continue;
 
       flushTools();
 
@@ -3479,10 +3662,13 @@ function contextHeader(inputs, handoff = '') {
       }
 
       const isUser = e.role === 'user';
-      const text = isUser ? unpackPrompt(rawText) : rawText;
+      const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[]};
+      const text=isUser?unpackPrompt(rawText):rawText;
+      const images=[...(e.images || []),...unpacked.images].filter(i=>typeof i?.path==='string');
       blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         <div class="msg-body">${isUser ? esc(text) : formatMessageBodyHtml(text)}</div>
-        ${text === rawText ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        ${imageMarkup(images)}
+        ${text === unpacked.text || images.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
           ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
@@ -3505,6 +3691,7 @@ function contextHeader(inputs, handoff = '') {
       const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
       box.innerHTML = html;
       box.lastHtml = html;
+      void loadPreviews(box);
       for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
     }
     box.messages = messages;
@@ -3570,7 +3757,7 @@ function contextHeader(inputs, handoff = '') {
     const modelMeta = findModelMeta(node.agent,node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
-    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId]);
+    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]);
     const switching = box.dataset.stream !== stream;
     if (switching) {
       ui.chatReqSeq++;
@@ -3578,12 +3765,16 @@ function contextHeader(inputs, handoff = '') {
       box.lastHtml = null;
       box.messages = [];
       box.history = null;
+      box.stepSid='';box.panelPlan=null;
     }
+    if (node.planId) return refreshPlanPanel(box,node,switching,forceScrollBottom);
     if (!node.orcaSessionId) {
-      box.innerHTML = `
+      const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
+          <button class="icon-pill-btn plan-entry" data-action="plan" data-node-id="${esc(node.id)}">作为多步派活执行…</button>
         </div>`;
+      paintChat(box,empty,[],false);
       return;
     }
 
@@ -3671,7 +3862,11 @@ function contextHeader(inputs, handoff = '') {
     }
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
-    if (!text || !checkTarget(page.nodes.find(n => n.id === targetNodeId))) return;
+    const imageKey=inp.dataset.images;
+    const images=pendingImages(imageKey);
+    const node=page.nodes.find(n=>n.id===targetNodeId);
+    if (node.planId || (!text && !images.length) || !checkTarget(node)) return;
+    if (images.some(i=>!i.dataUrl)) return showToast('正在读取图片，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
     const project = byId('target-project');
     if (!project.hidden && !project.value) {
@@ -3681,6 +3876,7 @@ function contextHeader(inputs, handoff = '') {
     const key = inp.dataset.key;
 
     ui.busyNodes.add(targetNodeId);
+    showTaskDetails(page,node);
     renderWorkflowTrees(true);
     if (!mobileMedia.matches) inp.focus();
 
@@ -3689,9 +3885,10 @@ function contextHeader(inputs, handoff = '') {
         pageId: page.id,
         nodeId: targetNodeId,
         ...(!project.hidden ? {targetWorkDir:project.value} : {}),
-        promptOverride: text
+        images,promptOverride: text
       });
       if (activePage()?.id === page.id) ui.snap = result;
+      for (const image of images) removeImage(imageKey,image);
       if ((readDraft(key) || '').trim() === text) {
         storeDraft(key,null);
         if (inp.dataset.key === key) { inp.value = ''; resizeComposer(inp); }
@@ -3702,6 +3899,7 @@ function contextHeader(inputs, handoff = '') {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
       ui.busyNodes.delete(targetNodeId);
+      if (ui.inspectorNodeId===targetNodeId && activePage()?.id===page.id) showTaskDetails(activePage(),activePage().nodes.find(n=>n.id===targetNodeId) || node);
       renderWorkflowTrees(true);
     }
   }
@@ -3815,7 +4013,7 @@ function contextHeader(inputs, handoff = '') {
     const raw = String(entry.text || entry.content || entry.summary || '').trim();
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
     if (action === 'copy') return void copyText(text,'消息已复制');
-    if (action === 'reuse') {
+    if (action === 'reuse' && !ev.target.closest('#ins-messages').stepSid) {
       if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
       composer.value = text;
       composer.oninput();
@@ -3972,7 +4170,7 @@ function contextHeader(inputs, handoff = '') {
       return `<div class="dispatch-node" data-state="${s.state||'draft'}"><strong><b>${i+1}</b>${caption}${tools}</strong>${fields}</div>`;
     }).join('')+'</div>';
   }
-  function dispatchView({plan,n,records,history,quick,preset,models,context,attach,note}) {
+  function dispatchView({plan,n,records,history,quick,preset,models,context,contextLabel,attach,note}) {
     const draft=plan.state==='draft', running=plan.state==='running';
     const button=planBtn, primary=(key,label)=>button(key,label,'cta');
     const heading=history?'派活记录':draft?'派活':plan.title;
@@ -3992,10 +4190,10 @@ function contextHeader(inputs, handoff = '') {
       return frame(`<section>
         ${quick?'<nav class="sequence-presets">'+Object.entries(sequencePresets).map(([id,t])=>button('sequence:'+id,t.label,id===preset?'current':'')).join('')+'</nav>':''}
         <textarea autofocus data-field="p.goal" aria-label="任务要求" maxlength="10000" placeholder="${mutable?'共同目标或背景（可选）':'这次要完成什么？'}" rows="2">${esc(plan.goal)}</textarea>
-        ${context?`<details><summary>当前任务的上次回复</summary><label><input type="checkbox" data-field="attach" ${attach?'checked':''}>随任务发送</label><p>${esc(context)}</p></details>`:''}
+        ${context?`<details><summary>${contextLabel}</summary><label><input type="checkbox" data-field="attach" ${attach?'checked':''}>随任务发送</label><p>${esc(context)}</p></details>`:''}
         ${chain?dispatchChain(plan.steps,models,mutable):'<div>'+esc(roles)+'</div>'}
         <small>${esc(destinations.join('、'))}</small>
-      </section><footer>${mutable&&plan.steps.length<32?button('append','＋ 添加一步','sequence-add'):''}${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':chain&&plan.steps.length>1?'按顺序执行，每步都会收到之前的结果':''}</small>
+      </section><footer>${mutable&&plan.steps.length<32?button('append','＋ 添加一步','sequence-add'):''}${button('save','保存草稿')}${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':chain&&plan.steps.length>1?'按顺序执行，每步都会收到之前的结果':''}</small>
       ${primary('dispatch',chain&&plan.steps.length>1?'派发 '+plan.steps.length+' 步':'派发')}</footer>`);
     }
     const approval=running&&['approval','manual'].includes(n.state);
@@ -4033,7 +4231,7 @@ function contextHeader(inputs, handoff = '') {
       deps:prev?[{id:prev.id,on:'always'}]:[],repair:'',confirm:false};
   }
 
-  async function openPlans(nodeId) {
+  async function openPlans(nodeId,create=false) {
     if (planDialog.open) return;
     const page=activePage();
     if (!page) return;
@@ -4054,22 +4252,25 @@ function contextHeader(inputs, handoff = '') {
     const models=h=>(findHostMeta(h).modelKeys||[]).map(k=>[k,planModel(k)]);
     function fresh(preset='free') {
       return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新任务',
-        goal:(source?.prompt || source?.title || '').slice(0,10000),
+        goal:(source?.prompt || (!placeholder && source?.title) || '').slice(0,10000),
         steps:presetSequence(preset,host,dir),mode:'auto',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
     }
     let simple=true,history=false,quick=false,preset='free',variants=new Map(),attach=false;
-    const context=source?.lastAssistantMessage || '';
+    const parent=page.nodes.find(n=>n.id===source?.parentId);
+    const context=source?.lastAssistantMessage || parent?.lastAssistantMessage || '';
+    const contextLabel=source?.lastAssistantMessage?'当前任务的上次回复':'上级任务的上次回复';
+    const placeholder=!source?.titleEdited && /^(新子任务|新任务|子分支任务|新建子分支任务|新主事项|新建独立主事项|.*主控事项)$/.test(source?.title);
     function prepare() {
       if(!quick)return;
       const goal=plan.goal.trim() || '按顺序完成各步骤的要求。';
       const title=plan.goal.trim() || plan.steps[0].prompt.trim();
       plan.goal=goal;
       if(attach && goal) {
-        const joined=goal+'\n\n当前任务最近回复\n'+context;
+        const joined=goal+'\n\n'+contextLabel+'\n'+context;
         if(joined.length>10000)throw Error('附上回复后超过 10000 字，请取消附加或精简内容');
         plan.goal=joined;
       }
-      if(title&&!source)plan.title=title.split('\n')[0].slice(0,60);
+      if(title)plan.title=title.split('\n')[0].slice(0,60);
       quick=false;
     }
     function spotlight(p) {
@@ -4116,10 +4317,15 @@ function contextHeader(inputs, handoff = '') {
         '<h4>AI 生成可编辑草稿</h4>'+target(plan.steps.find(s=>s.kind==='plan') || plan.steps[0])+
         button('generate','生成计划 · 调用 1 次')+'<p class="plan-note">只创建方案，检查草稿后再启动。以上设备与模型沿用规划节点设置。</p>';
     }
+    const materialShelf=()=>{
+      const bound=activePage()?.nodes.find(n=>n.id===plan.nodeId);
+      const inputs=(bound || (plan.source===source?.id && source))?.inputs || [];
+      return [...inputs,...(ui.snap.shelf || [])];
+    };
     function nodeEditor(n) {
       const deps=plan.steps.filter(x=>x!==n);
       const materials=n.materials || [];
-      const shelf=[...(source?.inputs||[]),...(ui.snap.shelf||[])];
+      const shelf=materialShelf();
       return field('title','步骤名称',n.title)+field('kind','节点类型',n.kind,Object.entries(planKinds))+
         (n.kind==='human'?'':target(n))+field('prompt','执行指令',n.prompt,null,'area')+
         field('output','预期交付物',n.output)+field('criteria','验收标准',n.criteria,null,'area')+
@@ -4207,7 +4413,7 @@ function contextHeader(inputs, handoff = '') {
       planDialog.classList.toggle('dispatch',simple);
       if(simple) {
         clearInterval(chatTimer);
-        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,preset,models,context:quick?context:'',attach,note});
+        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,preset,models,contextLabel,context:quick?context:'',attach,note});
         if(editable()&&!history)$('textarea')?.focus();
         return;
       }
@@ -4254,7 +4460,7 @@ function contextHeader(inputs, handoff = '') {
         return;
       }
       if(el.id==='plan-material' && el.value!=='' && editable()) {
-        const item=[...(source?.inputs||[]),...(ui.snap.shelf||[])][Number(el.value)];
+        const item=materialShelf()[Number(el.value)];
         if(!item) return;
         const body=[item.content,item.url,item.filePath].filter(Boolean).join('\n');
         if (!body || body.length>16000) return msg('资料为空或超过 16000 字，请选择较小的资料',true);
@@ -4285,10 +4491,23 @@ function contextHeader(inputs, handoff = '') {
       changed();map();
     }
     async function fetchList() { data=await planRequest({op:'list'}); }
+    async function reveal(p) {
+      if (!p.nodeId || activePage()?.id!==p.pageId) return;
+      const version=navigationVersion;
+      const snap=await callHub('mindflow.getSnapshot',{});
+      if (version!==navigationVersion || activePage()?.id!==p.pageId) return;
+      ui.snap=snap;
+      renderAll(true);
+      locateTask(p.nodeId);
+    }
     async function save() {
-      quick=false;
-      const p=await planRequest({op:'save',plan,id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source});
+      if (quick && !plan.goal.trim() && !plan.steps.some(s=>s.prompt.trim())) throw Error('请先填写目标或步骤要求');
+      const creating=!plan.id;
+      const simpleDraft=quick || simple;
+      prepare();
+      const p=await planRequest({op:'save',plan,quick:simpleDraft,id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source});
       plan=p;dirty=false;
+      if(creating)await reveal(p);
       await fetchList();
     }
     function makeCopy(def) {
@@ -4303,7 +4522,7 @@ function contextHeader(inputs, handoff = '') {
     async function action(key) {
       if(key==='history'||key==='back') {history=key==='history';render();return;}
       if(key==='graph'||key==='simple') {
-        if(key==='graph' && quick && attach)prepare();
+        if(key==='graph' && quick && (attach || plan.goal.trim() || plan.steps[0].prompt.trim()))prepare();
         simple=key==='simple';focusAfter=true;render();return;
       }
       let [op,arg]=key.split(':');
@@ -4380,13 +4599,14 @@ function contextHeader(inputs, handoff = '') {
       } else if(op==='generate') {
         const planner=plan.steps.find(x=>x.kind==='plan')||plan.steps[0];
         if(!plan.goal.trim()) throw Error('请先填写目标');
-        if(!await askAction('生成新计划？','保存当前草稿，并调用一次 '+planModel(planner.model)+'。后续步骤不会启动。','生成计划'))return;
-        await save();
-        const p=await planRequest({op:'generate',pageId:plan.pageId,source:plan.source,implementModel:plan.steps.find(x=>x.kind==='work')?.model,
+        if(!await askAction('生成新计划？','根据当前目标调用一次 '+planModel(planner.model)+'。后续步骤不会启动。','生成计划'))return;
+        const creating=!plan.id;
+        prepare();
+        const p=await planRequest({op:'generate',id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source,implementModel:plan.steps.find(x=>x.kind==='work')?.model,
           plan:{...plan,title:plan.title+' · AI',steps:[{...planner,kind:'plan',deps:[],repair:''}]}});
-        choose(p);await fetchList();
+        choose(p);if(creating)await reveal(p);await fetchList();
       } else if(op==='save') {
-        await save();render();msg('已保存到 Ubuntu Hub');return;
+        await save();render();msg('已保存草稿');return;
       } else {
         if(op==='start'||op==='template') {
           if(editable() && (dirty || !plan.id)) await save();
@@ -4399,6 +4619,11 @@ function contextHeader(inputs, handoff = '') {
         note='';await fetchList();
         if(op==='template') {side();msg('模板已保存');return;}
         choose(p);
+        if(key==='dispatch' && p.nodeId) {
+          planDialog.close();
+          void reloadSnapshot(true);
+          return;
+        }
       }
       link='';render();
     }
@@ -4434,12 +4659,109 @@ function contextHeader(inputs, handoff = '') {
     try{
       await fetchList();
       if(!planDialog.open)return;
-      const pick=data.plans.find(x=>['running','paused'].includes(x.state)&&x.pageId===page.id&&(!source||x.source===source.id));
+      const pick=!create && source?.planId && {id:source.planId};
       choose(pick?await planRequest({op:'get',id:pick.id}):fresh(),!pick);
       if(!planDialog.open)return;
+      if(pick && !editable()) simple=false;
       render();runTimer=setInterval(poll,3500);
     } catch(e){planDialog.close();showToast(e.message);}
   }
+
+  function planPanelHtml(p) {
+    const button=(op,label,id='',primary=false)=>`<button type="button" class="${primary?'icon-pill-btn primary':'mini-tool'}" data-panel="${op}" data-step="${esc(id)}">${label}</button>`;
+    const count=p.steps.filter(s=>['done','skipped'].includes(s.state)).length;
+    const control=p.state==='draft'?button('start',ICONS.play+'立即派发','',true)+button('edit','编辑步骤'):
+      p.state==='running'?button('pause','暂停'):p.state==='paused'?button('resume','继续'):'';
+    const focus=p.steps.find(s=>s.state==='failed') || p.steps.find(s=>['approval','manual'].includes(s.state))
+      || p.steps.find(s=>['running','sending'].includes(s.state)) || p.steps.findLast(s=>s.result);
+    const cards=p.steps.map((s,i)=>{
+      let action='';
+      if (p.state==='running' && s===focus) {
+        if (['approval','manual'].includes(s.state)) {
+          action=`<textarea rows="2" maxlength="3000" data-note="${esc(s.id)}" aria-label="补充要求" placeholder="补充要求（可选，驳回时请说明原因）"></textarea>`+
+            button('approve','确认继续',s.id,true)+(s.state==='approval'?button('reject','驳回',s.id):'');
+        } else if(s.state==='failed') action=button('retry','重试',s.id,true)+button('edit','编辑 / 高级处理');
+      }
+      const result=s.result?'<div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div>':'';
+      return `<section class="step-card">
+        <div class="step-title"><strong>${i+1}. ${esc(s.title)}</strong><span>${planStates[s.state] || '待启动'}</span></div>
+        <small>${s.kind==='human'?'人工':esc(planModel(s.model))}</small>
+        <p>${esc(s.prompt.slice(0,300))}${s.prompt.length>300?'…':''}</p>
+        ${s.error?'<p class="danger">'+esc(s.error)+'</p>':''}
+        ${result && focus!==s?'<details><summary>查看结果</summary>'+result+'</details>':result}
+        <div class="detail-actions">${action}${s.sid?button('chat','查看对话',s.sid):''}</div>
+      </section>`;
+    });
+    return `<div class="step-stack"><strong>共同目标</strong><p>${esc(p.goal)}</p>
+      <div class="detail-actions">已完成 ${count} / ${p.steps.length} 步 ${control}</div>${cards.join('')}</div>`;
+  }
+
+  async function refreshPlanPanel(box,node,switching,force) {
+    if (switching) {
+      box.panelPlan=null;
+      box.stepSid='';
+      box.textContent='正在读取派活…';
+    }
+    if (!force && box.reading===ui.chatReqSeq) return;
+    const prev=box.panelPlan, sid=box.stepSid;
+    if (!force && !sid && prev && !['running','paused'].includes(prev.state) && prev.rev===findNodePlan(node)?.rev && box.lastHtml) return;
+    const seq=++ui.chatReqSeq;
+    box.reading=seq;
+    try {
+      const data=await planRequest({op:sid?'chat':'get',id:node.planId,sid});
+      if (seq!==ui.chatReqSeq) return;
+      if (sid) {
+        const back='<button class="mini-tool" data-panel="back">← 返回派活步骤</button>';
+        const follow=force || box.scrollHeight-box.clientHeight-box.scrollTop<90;
+        paintChat(box,back+renderChatStreamHtml(data.entries,'Orca',data.state,data.offlineHostLabel),data.entries || [],follow);
+        return;
+      }
+      if (prev?.rev===data.rev && box.lastHtml && !force) return;
+      box.panelPlan=data;
+      const note=box.querySelector('[data-note]');
+      const focused=note && document.activeElement===note;
+      const top=box.scrollTop;
+      paintChat(box,planPanelHtml(data),[],false);
+      const next=box.querySelector('[data-note]');
+      if (note && next && next!==note && note.dataset.note===next.dataset.note) {
+        next.value=note.value;
+        if (focused) { next.focus({preventScroll:true});next.setSelectionRange(note.selectionStart,note.selectionEnd); }
+      }
+      box.scrollTop=switching?0:top;
+      if (findNodePlan(node)?.rev!==data.rev) void reloadSnapshot();
+    } catch(e) {
+      if (seq!==ui.chatReqSeq) return;
+      box.lastHtml=null;
+      box.innerHTML=(sid?'<button class="mini-tool" data-panel="back">← 返回派活步骤</button>':'')+'<p>'+esc(e.message)+'</p>';
+    } finally { if(box.reading===seq)box.reading=null; }
+  }
+
+  byId('ins-messages').addEventListener('click',ev=>{
+    const button=ev.target.closest('[data-panel]');
+    if (!button) return;
+    const box=ev.currentTarget, p=box.panelPlan;
+    const {panel:op,step}=button.dataset;
+    if (op==='edit') return void openPlans(p.nodeId);
+    if (op==='chat'||op==='back') {
+      box.stepSid=op==='chat'?step:'';
+      box.lastHtml=null;
+      box.textContent='正在读取…';
+      return void refreshInspectorChat(true);
+    }
+    const note=box.querySelector('[data-note]')?.value || '';
+    if (op==='reject'&&!note.trim()) return showToast('请填写修改意见');
+    button.disabled=true;
+    void runUiTask(async()=>{
+      try {
+        if (op==='retry' && !await askAction('重试这一步？','请先核对原对话，避免重复执行。','重试')) return;
+        await planRequest({op,id:p.id,rev:p.rev,stepId:step,note});
+        await reloadSnapshot(true);
+      } finally {
+        button.disabled=false;
+        if (box.panelPlan?.id===p.id) void refreshInspectorChat(true);
+      }
+    });
+  });
 
   const modal=byId('modal-backdrop');
   function openModal(html) {
@@ -4699,7 +5021,7 @@ function contextHeader(inputs, handoff = '') {
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
-      if (act === 'plan') return void openPlans(actionEl.dataset.nodeId);
+      if (act === 'plan' || act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId,act==='plan');
       if (act === 'find-task' && ui.snap) return browseTasks();
       if (act === 'preview-inputs') {
         const node=activePage().nodes.find(n=>n.id===actionEl.dataset.nodeId);

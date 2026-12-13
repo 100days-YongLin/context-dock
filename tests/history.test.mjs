@@ -6,6 +6,7 @@ import os from 'node:os'
 import vm from 'node:vm'
 import {execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
+import {readChatImageDataUrl} from '../mindflow-hub/images.mjs'
 import {journalPage} from '../mindflow-hub/history.mjs'
 
 test('Orca history respects epoch, visibility, tombstones and page boundaries',{skip:!fs.existsSync('/usr/bin/sqlite3')},async t=>{
@@ -30,7 +31,14 @@ test('Orca history respects epoch, visibility, tombstones and page boundaries',{
     UPDATE journal_items SET session_id='other' WHERE ordinal=108;
     UPDATE journal_items SET kind='tool-call',payload_json='{"body":{"name":"test","input":"secret","state":"done"}}' WHERE ordinal=109;
   `])
+  const file=path.join(dir,'native.gif')
+  fs.writeFileSync(file,'GIF89a')
+  execFileSync('/usr/bin/sqlite3',[db,`UPDATE journal_items SET payload_json='{"body":{"blocks":[{"type":"image-ref","path":"${file}"}]}}' WHERE ordinal=101`])
   const page=await journalPage(sid,null,db)
+  assert.deepEqual(page.entries.find(e=>e.ordinal===101).images,[{path:file}])
+  const read=orcaSessionId=>readChatImageDataUrl(file,{allowedDirs:[],dbPath:db,orcaSessionId})
+  assert.equal((await read(sid)).mimeType,'image/gif')
+  await assert.rejects(read(randomUUID()))
   assert.equal(page.entries.length,100)
   assert.deepEqual(page.entries.at(-1),{ordinal:109,kind:'tool',name:'test',state:'done'})
   const older=await journalPage(sid,page.cursor,db)

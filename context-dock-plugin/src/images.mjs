@@ -1,0 +1,104 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {randomUUID} from 'node:crypto'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+
+const MB = 1024 * 1024
+const extensions = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'}
+const root = () => process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
+const nativeDir = () => path.join(root(),'agent-session-attachments')
+const fallbackDir = vault => path.join(vault || os.tmpdir(),'attachments')
+
+function detect(bytes) {
+  const head=bytes.toString('latin1',0,12)
+  if (head.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png'
+  if (head.startsWith('\xff\xd8\xff')) return 'image/jpeg'
+  if (/^GIF8[79]a/.test(head)) return 'image/gif'
+  if (head.startsWith('RIFF') && head.slice(8)==='WEBP') return 'image/webp'
+  throw Error('无法识别图片格式')
+}
+
+export function validateIncomingImages(images=[]) {
+  if (!Array.isArray(images) || images.length>4) throw Error('每条消息最多添加 4 张图片')
+  let total=0
+  return images.map(item=>{
+    const url=typeof item==='string'?item:item?.dataUrl
+    const header=typeof url==='string' && /^data:(image\/(?:png|jpeg|webp|gif));base64,/.exec(url)
+    if (!header || [item.mimeType,item.type].some(t=>t && t!==header[1])) throw Error('仅支持 PNG、JPEG、WebP 和 GIF 图片，请核对类型')
+    const mimeType=header[1], encoded=url.slice(header[0].length)
+    if (encoded.length>4*Math.ceil(5*MB/3)) throw Error('单张图片不能超过 5MB')
+    const bytes=Buffer.from(encoded,'base64')
+    if (bytes.length>5*MB) throw Error('单张图片不能超过 5MB')
+    if ((total+=bytes.length)>8*MB) throw Error('图片总大小不能超过 8MB')
+    if (bytes.toString('base64')!==encoded || detect(bytes)!==mimeType) throw Error('图片数据与类型不符')
+    const ext=extensions[mimeType]
+    const name=path.basename(String(item.name || '').replaceAll('\\','/')).replace(/[\x00-\x1f\[\]\x7f]/g,'').slice(0,120)
+    return {bytes,mimeType,ext,name:name || 'image.'+ext}
+  })
+}
+
+export function saveIncomingImages(images,{attachmentDir,vaultDir}={}) {
+  const checked=validateIncomingImages(images)
+  if (!checked.length) return []
+  const isolated=process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
+  const dir=path.resolve(attachmentDir || (!isolated && fs.existsSync(root()) ? nativeDir() : fallbackDir(vaultDir)))
+  fs.mkdirSync(dir,{recursive:true,mode:0o700})
+  if (fs.lstatSync(dir).isSymbolicLink()) throw Error('附件目录不可用')
+  return checked.map(({bytes,ext,name,mimeType})=>{
+    const file=path.join(dir,'mindflow-paste-'+Date.now()+'-'+randomUUID().slice(0,8)+'.'+ext)
+    const tmp=file+'.'+randomUUID()
+    try {
+      fs.writeFileSync(tmp,bytes,{flag:'wx',mode:0o600})
+      fs.renameSync(tmp,file)
+    } finally { fs.rmSync(tmp,{force:true}) }
+    return {name,mimeType,path:file}
+  })
+}
+
+export function formatPromptWithImages(text,saved=[]) {
+  if (!saved.length) return text
+  return [text.trim() || '请查看附图。','\n【附图】',...saved.map((x,i)=>'- [附图 '+(i+1)+': '+x.name+'] '+x.path)].join('\n')
+}
+
+async function referenced(db,sid,file) {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sid) || !db || !fs.existsSync(db)) return false
+  const query=`SELECT 1 FROM journal_items j JOIN journal_chat_state s USING(session_id,epoch),
+    json_each(j.payload_json,'$.body.blocks') b
+    WHERE j.session_id='${sid}' AND j.kind='message' AND j.message_role IN ('user','assistant') AND j.root=1 AND j.hidden=0 AND j.subagent_row=0 AND j.signed_out=0
+    AND NOT EXISTS (SELECT 1 FROM journal_removed_turns r WHERE r.session_id=j.session_id AND r.epoch=j.epoch AND r.turn_id=j.turn_id)
+    AND NOT EXISTS (SELECT 1 FROM journal_item_tombstones t WHERE t.session_id=j.session_id AND t.epoch=j.epoch AND t.item_id=j.item_id)
+    AND json_extract(b.value,'$.type')='image-ref'
+    AND json_extract(b.value,'$.path')=CAST(X'${Buffer.from(file).toString('hex')}' AS TEXT) LIMIT 1`
+  const {stdout}=await promisify(execFile)('/usr/bin/sqlite3',['-readonly',db,query],{timeout:3000})
+  return stdout.trim()==='1'
+}
+
+export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath,orcaSessionId}={}) {
+  try {
+    if (typeof filePath!=='string' || !path.isAbsolute(filePath) || filePath.length>4096) throw Error()
+    const file=fs.realpathSync(filePath)
+    const isolated=process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
+    const dirs=allowedDirs || [fallbackDir(vaultDir),...(isolated?[]:[nativeDir()])]
+    const allowed=dirs.some(dir=>{
+      if (!fs.existsSync(dir) || fs.lstatSync(dir).isSymbolicLink()) return false
+      const rel=path.relative(fs.realpathSync(dir),file)
+      return rel && !rel.startsWith('..') && !path.isAbsolute(rel)
+    })
+    if (!allowed) {
+      const db=dbPath ?? (isolated ? '' : path.join(root(),'agent-session-domain.db'))
+      if (fs.lstatSync(filePath).isSymbolicLink() || !await referenced(db,orcaSessionId,filePath)) throw Error()
+      if (fs.realpathSync(filePath)!==file) throw Error()
+    }
+    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK)
+    try {
+      const stat=fs.fstatSync(fd)
+      if (!stat.isFile() || stat.size>8*MB) throw Error()
+      const bytes=Buffer.alloc(stat.size)
+      if (fs.readSync(fd,bytes)!==stat.size) throw Error()
+      const mimeType=detect(bytes)
+      return {mimeType,name:path.basename(file),dataUrl:'data:'+mimeType+';base64,'+bytes.toString('base64')}
+    } finally {fs.closeSync(fd)}
+  } catch {throw Error('图片不可用或无权读取')}
+}

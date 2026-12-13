@@ -73,7 +73,7 @@
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,
-        offset:n.offset,
+        plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
         p: n.parentId,
         t: n.title,
         prompt:n.prompt,
@@ -144,14 +144,15 @@
     const isBusy = ui.busyNodes.has(node.id);
     const isWorking = isBusy || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
     const isOffline = node.liveState === 'offline';
-    const dotClass = isWorking ? 'working' : (isOffline ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'));
+    const plan=findNodePlan(node);
+    const dotClass = plan ? (['running','sending'].includes(plan.state)||plan.attention?'working':plan.state==='done'?'done':'idle') : isWorking ? 'working' : (isOffline ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'));
 
     const hostMeta = findHostMeta(node.host);
     const hostLabel = stripLeadingEmoji(hostMeta.label);
 
-    const relation = node.parentId ? '子任务' : '主任务';
+    const relation = (node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
     const meta = [relation,activity(node),ui.listView && node.orcaSessionId && agentLabel(node.launchedAgent || node.agent),hostLabel,branches.get(node.id)].filter(Boolean).join(' · ');
-    const summary = node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
+    const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
     const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     return `<div class="tree-branch">
       <div class="wf-node ${isSelected ? 'selected' : ''}" id="wf-node-${esc(node.id)}"
@@ -468,7 +469,8 @@
     const node = page.nodes.find((n) => n.id === nodeId);
     const hasChildren = page.nodes.some((n) => n.parentId === nodeId);
     if (!node || !await askAction('移除「'+node.title+'」？',
-      hasChildren?'这项任务和全部子任务都会从 MindFlow 移除。':'这项任务会从 MindFlow 移除。',
+      (hasChildren?'这项任务和全部子任务都会从 MindFlow 移除。':'这项任务会从 MindFlow 移除。')+
+        (node.planId || hasChildren?'关联派活将停止后续派发，已启动的 Orca 会话保留。':''),
       hasChildren?'移除全部':'移除任务',true)) return;
     closePopMenu();
     ui.snap = await callHub('mindflow.mutate', {

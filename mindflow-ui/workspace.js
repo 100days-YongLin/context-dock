@@ -45,7 +45,7 @@
       ${node.orcaSessionId ? renameOption(chat?.host,'会话') : ''}
       <label for="task-note">列表备注 · 不发送给 AI</label>
       <input id="task-note" class="finder" maxlength="500" placeholder="留空显示自动摘要" value="${esc(node.note || '')}">
-      ${session ? '<small>保存后将此对话关联到 MindFlow 任务，不会发送消息。</small>' : `
+      ${node.planId ? '' : session ? '<small>保存后将此对话关联到 MindFlow 任务，不会发送消息。</small>' : `
       <label for="task-text">${node.orcaSessionId ? '下一条指令草稿' : '启动指令'}</label>
       <textarea class="finder" rows="4" id="task-text">${esc(original)}</textarea>
       ${node.orcaSessionId && node.prompt ? '<button id="reuse-prompt" class="mini-tool">填入上次指令</button>' : ''}
@@ -71,7 +71,7 @@
     name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
     save.onclick = () => runUiTask(async () => {
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
-      const prompt = text?.value ?? '';
+      const prompt = text?.value ?? original;
       const note = byId('task-note').value.trim();
       save.disabled = true;
       try {
@@ -89,7 +89,7 @@
         if (changes.syncOrca) showToast('已同步到 Orca');
         if (prompt !== original) {
           storeDraft(key,prompt);
-          if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer); }
+          if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer);updateSendAvailability(); }
         }
         if (save.isConnected) closeModal();
         renderAll(true);
@@ -229,12 +229,15 @@
       : '';
 
     byId('ins-title').textContent = node.title;
+    document.querySelector('.compose').hidden=Boolean(node.planId);
+    byId('ins-orca-btn').hidden=Boolean(node.planId);
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
-      <button class="mini-tool" data-action="plan" data-node-id="${id}">派活</button>
+      <button class="mini-tool" data-action="plan" data-node-id="${id}" title="${node.orcaSessionId || node.planId?'新建派活子任务':'作为派活执行'}">${node.planId?'派活子任务':'派活'}</button>
+      ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
-      ${page.nodes.length > 1 ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
+      ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
     </div>${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
@@ -268,7 +271,8 @@
     }
     composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
     const send = byId('ins-send-btn');
-    send.disabled = !!missing || ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
+    send.dataset.blocked=String(!!missing || ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable);
+    updateSendAvailability();
     const label = ui.busyNodes.has(node.id) ? '发送中' : relay ? '新会话接力' : node.orcaSessionId ? node.liveState === 'working' ? '立即补充' : '发送' : '启动任务';
     send.title = label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label',label);

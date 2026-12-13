@@ -3,6 +3,7 @@
  * MindFlow Outbound Compute Worker Connector
  * Zero external npm dependencies (Node.js >= 18).
  */
+import { saveIncomingImages,formatPromptWithImages,readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
 import { renameOrca } from './labels.mjs'
@@ -404,7 +405,9 @@ export function startMindflowWorkerConnector({
       } else if (type === 'runNode') {
         const { workDir, node, modelChanged, forceNewLaunch } = payload
         if (payload.workflow && (!workDir || !fs.existsSync(workDir))) throw Error('计划项目目录不可用')
-        const instruction = String(node?.prompt || '').trim()
+        const text = String(node?.prompt || '').trim()
+        const saved = saveIncomingImages(payload.images,{vaultDir})
+        const instruction = formatPromptWithImages(text,saved)
         if (!instruction) throw new Error('Empty instruction')
 
         const { workDir: execDir, remapped } = await resolveExecutableWorkDir(workDir)
@@ -424,7 +427,7 @@ export function startMindflowWorkerConnector({
             remappedWorkDir: remapped
           }
         } else {
-          const fullPrompt = payload.workflow ? instruction : workerPrompt(node, modelChanged)
+          const fullPrompt = payload.workflow ? instruction : formatPromptWithImages(workerPrompt({...node,prompt:text || '请查看附图。'}, modelChanged),saved)
           const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir)
 
           let sid =
@@ -458,6 +461,8 @@ export function startMindflowWorkerConnector({
             remappedWorkDir: remapped
           }
         }
+      } else if (type === 'readImage') {
+        result = await readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:payload.orcaSessionId})
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
         result = await readOrcaHistory(runOrcaJson,sid,payload.cursor)
@@ -532,7 +537,7 @@ export function startMindflowWorkerConnector({
           workerId: finalWorkerId,
           label: defaultLabel,
           selectionAck,
-          capabilities: { rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          capabilities: { pasteImages:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
           agents: index?.agents || agentRes.agents || [],

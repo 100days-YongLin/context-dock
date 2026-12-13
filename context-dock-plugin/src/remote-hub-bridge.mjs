@@ -1,3 +1,4 @@
+import { saveIncomingImages,formatPromptWithImages,readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
 import { renameOrca } from './labels.mjs'
@@ -403,7 +404,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
       } else if (type === 'runNode') {
         const { workDir, node, modelChanged, forceNewLaunch } = payload
         if (payload.workflow && (!workDir || !fs.existsSync(workDir))) throw Error('计划项目目录不可用')
-        const instruction = String(node?.prompt || '').trim()
+        const text = String(node?.prompt || '').trim()
+        const saved = saveIncomingImages(payload.images,{vaultDir})
+        const instruction = formatPromptWithImages(text,saved)
         if (!instruction) throw new Error('Empty instruction')
 
         if (node.workDir && !fs.existsSync(expandHome(workDir))) {
@@ -426,7 +429,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             remappedWorkDir: remapped
           }
         } else {
-          const fullPrompt = payload.workflow ? instruction : workerPrompt(node, modelChanged)
+          const fullPrompt = payload.workflow ? instruction : formatPromptWithImages(workerPrompt({...node,prompt:text || '请查看附图。'}, modelChanged),saved)
           const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir)
           let sid =
             launchRes?.orcaSessionId ||
@@ -457,6 +460,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
             remappedWorkDir: remapped
           }
         }
+      } else if (type === 'readImage') {
+        result = await readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:payload.orcaSessionId})
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
         result = await readOrcaHistory(runOrcaJson,sid,payload.cursor)
@@ -531,7 +536,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             workerId: cfg.workerId,
             label: cfg.workerName,
             selectionAck,
-            capabilities: { rename: true, managedInputs: true,
+            capabilities: { pasteImages:true, rename: true, managedInputs: true,
               feishuSync: true
             },
             agents: index.agents,

@@ -372,3 +372,92 @@ test('desk pins and archive persist independently of Orca sessions', async t=>{
   assert.deepEqual(buildSnapshot().desk[key],{pinned:true})
   assert.equal((await change('unrecognized',true)).ok,false)
 })
+
+test('Hub rejects legacy workers, delivers images without putting base64 in state and routes previews to owner',async t=>{
+  const {api,dir}=await hub(t)
+  const ids={pageId:'page_default',nodeId:'node_root_1'}
+  const images=[{dataUrl:'data:image/png;base64,iVBORw0KGgo='}]
+  const run=()=>api('request',{name:'mindflow.runNode',input:{...ids,images}})
+  await api('worker/heartbeat',{workerId:'a'})
+  assert.match((await run()).error,/尚未升级图片接收能力/)
+  await api('worker/heartbeat',{workerId:'a',capabilities:{pasteImages:true}})
+  const request=run()
+  const {jobs:[job]}=await api('worker/poll?workerId=a')
+  assert.deepEqual(job.payload.images,images)
+  await api('worker/result',{jobId:job.jobId,result:{workerId:'a',orcaSessionId:'sid'}})
+  assert.equal((await request).output.pages[0].nodes[0].prompt,'［附图］')
+  assert.doesNotMatch(fs.readFileSync(path.join(dir,'hub-state.json'),'utf8'),/base64/)
+  const preview=api('request',{name:'mindflow.readImage',input:{...ids,path:'/test.png'}})
+  const {jobs:[read]}=await api('worker/poll?workerId=a')
+  assert.equal(read.type,'readImage')
+  assert.equal(read.payload.orcaSessionId,'sid')
+  await api('worker/result',{jobId:read.jobId,result:images[0]})
+  assert.deepEqual((await preview).output,images[0])
+})
+
+test('Hub binds blank nodes, preserves sessions and titles, inherits results and cancels nested dispatches',async t=>{
+  const {api,dir,buildSnapshot}=await hub(t)
+  const pageId='p'
+  const parent={id:'chat',title:'已有对话',orcaSessionId:'sid',outputs:[{title:'文档',summary:'摘要'}]}
+  const nodes=[parent,{id:'empty',parentId:'chat',title:'新子任务',inputs:[{kind:'output',content:'上级摘要'}]},
+    {id:'named',title:'我的任务',inputs:[]}]
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({activePageId:pageId,pages:[{id:pageId,nodes}]}))
+  const call=async(name,input)=>{
+    const r=await api('request',{name,input:{pageId,...input}})
+    assert.ok(r.ok,r.error)
+    return r.output
+  }
+  const plan={title:'验收',goal:'核实',steps:[{kind:'human',id:'s',title:'核实'}]}
+  const save=source=>call('mindflow.plan',{op:'save',plan,source})
+  const act=(p,op)=>call('mindflow.plan',{id:p.id,rev:p.rev,op,stepId:'s',note:'可交接的结论'})
+  const node=id=>buildSnapshot().pages[0].nodes.find(n=>n.id===id)
+  const first=await save('empty')
+  assert.equal(first.nodeId,'empty')
+  assert.equal(first.parentId,'chat')
+  assert.equal(node('empty').title,'验收')
+  assert.equal(first.steps[0].materials[0].body,'上级摘要')
+  assert.equal(node((await save('named')).nodeId).title,'我的任务')
+  assert.equal(node((await save()).nodeId).parentId,null)
+  const child=await save('chat')
+  assert.equal(node('chat').orcaSessionId,'sid')
+  assert.equal(node(child.nodeId).parentId,'chat')
+  assert.equal(node(child.nodeId).planId,child.id)
+  assert.equal(node(child.nodeId).inputs[0].content,'摘要')
+  assert.equal(buildSnapshot().selectedNodeId,child.nodeId)
+  const finished=await act(await act(child,'start'),'approve')
+  assert.equal(finished.state,'done')
+  assert.equal(node(child.nodeId).lastAssistantMessage,'可交接的结论')
+  await call('mindflow.mutate',{op:'addNode',parentId:child.nodeId})
+  assert.equal(node(buildSnapshot().selectedNodeId).inputs[0].content,'可交接的结论')
+  const nested=await save(child.nodeId)
+  assert.equal(node(child.nodeId).planId,child.id)
+  assert.equal(nested.parentId,child.nodeId)
+  await act(await act(nested,'start'),'pause')
+  await act(first,'start')
+  await call('mindflow.mutate',{op:'deleteNode',nodeId:'chat'})
+  for (const id of [nested.id,first.id]) assert.equal(buildSnapshot().plans.find(p=>p.id===id).state,'cancelled')
+})
+
+test('AI generation reuses the saved tree binding and inherited materials stay within the per-step limit',async t=>{
+  const {api,dir,buildSnapshot}=await hub(t)
+  const inputs=Array.from({length:18},(_,id)=>({kind:'output',title:'摘要',content:id+'x'.repeat(3000)}))
+  const node={id:'n',title:'新任务',inputs}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({activePageId:'p',pages:[{id:'p',title:'test',workDir:'/demo',nodes:[node]}]}))
+  await api('worker/heartbeat',{workerId:'a',projects:[{workDir:'/demo'}],models:[{value:'codex::test'}]})
+  const plan={title:'项目规划',goal:'规划',steps:[{kind:'plan',id:'s',title:'规划',host:'a',dir:'/demo',model:'codex::test'}]}
+  const call=async input=>{
+    const res=await api('request',{name:'mindflow.plan',input:{nodeId:'n',pageId:'p',...input}})
+    assert.ok(res.ok,res.error)
+    return res.output
+  }
+  const draft=await call({op:'save',plan})
+  assert.equal(draft.steps[0].materials.reduce((n,i)=>n+i.body.length,0),24000)
+  const generated=await call({op:'generate',id:draft.id,rev:draft.rev,plan:draft})
+  assert.equal(generated.id,draft.id)
+  assert.equal(generated.nodeId,'n')
+  assert.equal(buildSnapshot().pages[0].nodes.length,1)
+  assert.equal(buildSnapshot().plans.length,1)
+  const {jobs:[job]}=await api('worker/poll?workerId=a')
+  assert.match(job.payload.node.prompt,/参考资料/)
+  await api('worker/result',{jobId:job.jobId,result:{workerId:'a',orcaSessionId:'generated'}})
+})

@@ -17,7 +17,7 @@
       deps:prev?[{id:prev.id,on:'always'}]:[],repair:'',confirm:false};
   }
 
-  async function openPlans(nodeId) {
+  async function openPlans(nodeId,create=false) {
     if (planDialog.open) return;
     const page=activePage();
     if (!page) return;
@@ -38,22 +38,25 @@
     const models=h=>(findHostMeta(h).modelKeys||[]).map(k=>[k,planModel(k)]);
     function fresh(preset='free') {
       return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新任务',
-        goal:(source?.prompt || source?.title || '').slice(0,10000),
+        goal:(source?.prompt || (!placeholder && source?.title) || '').slice(0,10000),
         steps:presetSequence(preset,host,dir),mode:'auto',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
     }
     let simple=true,history=false,quick=false,preset='free',variants=new Map(),attach=false;
-    const context=source?.lastAssistantMessage || '';
+    const parent=page.nodes.find(n=>n.id===source?.parentId);
+    const context=source?.lastAssistantMessage || parent?.lastAssistantMessage || '';
+    const contextLabel=source?.lastAssistantMessage?'当前任务的上次回复':'上级任务的上次回复';
+    const placeholder=!source?.titleEdited && /^(新子任务|新任务|子分支任务|新建子分支任务|新主事项|新建独立主事项|.*主控事项)$/.test(source?.title);
     function prepare() {
       if(!quick)return;
       const goal=plan.goal.trim() || '按顺序完成各步骤的要求。';
       const title=plan.goal.trim() || plan.steps[0].prompt.trim();
       plan.goal=goal;
       if(attach && goal) {
-        const joined=goal+'\n\n当前任务最近回复\n'+context;
+        const joined=goal+'\n\n'+contextLabel+'\n'+context;
         if(joined.length>10000)throw Error('附上回复后超过 10000 字，请取消附加或精简内容');
         plan.goal=joined;
       }
-      if(title&&!source)plan.title=title.split('\n')[0].slice(0,60);
+      if(title)plan.title=title.split('\n')[0].slice(0,60);
       quick=false;
     }
     function spotlight(p) {
@@ -100,10 +103,15 @@
         '<h4>AI 生成可编辑草稿</h4>'+target(plan.steps.find(s=>s.kind==='plan') || plan.steps[0])+
         button('generate','生成计划 · 调用 1 次')+'<p class="plan-note">只创建方案，检查草稿后再启动。以上设备与模型沿用规划节点设置。</p>';
     }
+    const materialShelf=()=>{
+      const bound=activePage()?.nodes.find(n=>n.id===plan.nodeId);
+      const inputs=(bound || (plan.source===source?.id && source))?.inputs || [];
+      return [...inputs,...(ui.snap.shelf || [])];
+    };
     function nodeEditor(n) {
       const deps=plan.steps.filter(x=>x!==n);
       const materials=n.materials || [];
-      const shelf=[...(source?.inputs||[]),...(ui.snap.shelf||[])];
+      const shelf=materialShelf();
       return field('title','步骤名称',n.title)+field('kind','节点类型',n.kind,Object.entries(planKinds))+
         (n.kind==='human'?'':target(n))+field('prompt','执行指令',n.prompt,null,'area')+
         field('output','预期交付物',n.output)+field('criteria','验收标准',n.criteria,null,'area')+
@@ -191,7 +199,7 @@
       planDialog.classList.toggle('dispatch',simple);
       if(simple) {
         clearInterval(chatTimer);
-        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,preset,models,context:quick?context:'',attach,note});
+        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,preset,models,contextLabel,context:quick?context:'',attach,note});
         if(editable()&&!history)$('textarea')?.focus();
         return;
       }
@@ -238,7 +246,7 @@
         return;
       }
       if(el.id==='plan-material' && el.value!=='' && editable()) {
-        const item=[...(source?.inputs||[]),...(ui.snap.shelf||[])][Number(el.value)];
+        const item=materialShelf()[Number(el.value)];
         if(!item) return;
         const body=[item.content,item.url,item.filePath].filter(Boolean).join('\n');
         if (!body || body.length>16000) return msg('资料为空或超过 16000 字，请选择较小的资料',true);
@@ -269,10 +277,23 @@
       changed();map();
     }
     async function fetchList() { data=await planRequest({op:'list'}); }
+    async function reveal(p) {
+      if (!p.nodeId || activePage()?.id!==p.pageId) return;
+      const version=navigationVersion;
+      const snap=await callHub('mindflow.getSnapshot',{});
+      if (version!==navigationVersion || activePage()?.id!==p.pageId) return;
+      ui.snap=snap;
+      renderAll(true);
+      locateTask(p.nodeId);
+    }
     async function save() {
-      quick=false;
-      const p=await planRequest({op:'save',plan,id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source});
+      if (quick && !plan.goal.trim() && !plan.steps.some(s=>s.prompt.trim())) throw Error('请先填写目标或步骤要求');
+      const creating=!plan.id;
+      const simpleDraft=quick || simple;
+      prepare();
+      const p=await planRequest({op:'save',plan,quick:simpleDraft,id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source});
       plan=p;dirty=false;
+      if(creating)await reveal(p);
       await fetchList();
     }
     function makeCopy(def) {
@@ -287,7 +308,7 @@
     async function action(key) {
       if(key==='history'||key==='back') {history=key==='history';render();return;}
       if(key==='graph'||key==='simple') {
-        if(key==='graph' && quick && attach)prepare();
+        if(key==='graph' && quick && (attach || plan.goal.trim() || plan.steps[0].prompt.trim()))prepare();
         simple=key==='simple';focusAfter=true;render();return;
       }
       let [op,arg]=key.split(':');
@@ -364,13 +385,14 @@
       } else if(op==='generate') {
         const planner=plan.steps.find(x=>x.kind==='plan')||plan.steps[0];
         if(!plan.goal.trim()) throw Error('请先填写目标');
-        if(!await askAction('生成新计划？','保存当前草稿，并调用一次 '+planModel(planner.model)+'。后续步骤不会启动。','生成计划'))return;
-        await save();
-        const p=await planRequest({op:'generate',pageId:plan.pageId,source:plan.source,implementModel:plan.steps.find(x=>x.kind==='work')?.model,
+        if(!await askAction('生成新计划？','根据当前目标调用一次 '+planModel(planner.model)+'。后续步骤不会启动。','生成计划'))return;
+        const creating=!plan.id;
+        prepare();
+        const p=await planRequest({op:'generate',id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source,implementModel:plan.steps.find(x=>x.kind==='work')?.model,
           plan:{...plan,title:plan.title+' · AI',steps:[{...planner,kind:'plan',deps:[],repair:''}]}});
-        choose(p);await fetchList();
+        choose(p);if(creating)await reveal(p);await fetchList();
       } else if(op==='save') {
-        await save();render();msg('已保存到 Ubuntu Hub');return;
+        await save();render();msg('已保存草稿');return;
       } else {
         if(op==='start'||op==='template') {
           if(editable() && (dirty || !plan.id)) await save();
@@ -383,6 +405,11 @@
         note='';await fetchList();
         if(op==='template') {side();msg('模板已保存');return;}
         choose(p);
+        if(key==='dispatch' && p.nodeId) {
+          planDialog.close();
+          void reloadSnapshot(true);
+          return;
+        }
       }
       link='';render();
     }
@@ -418,9 +445,10 @@
     try{
       await fetchList();
       if(!planDialog.open)return;
-      const pick=data.plans.find(x=>['running','paused'].includes(x.state)&&x.pageId===page.id&&(!source||x.source===source.id));
+      const pick=!create && source?.planId && {id:source.planId};
       choose(pick?await planRequest({op:'get',id:pick.id}):fresh(),!pick);
       if(!planDialog.open)return;
+      if(pick && !editable()) simple=false;
       render();runTimer=setInterval(poll,3500);
     } catch(e){planDialog.close();showToast(e.message);}
   }

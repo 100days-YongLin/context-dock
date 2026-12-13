@@ -31,7 +31,7 @@
       }
 
       const rawText = String(e.text || e.content || e.summary || '').trim();
-      if (!rawText) continue;
+      if (!rawText && !e.images?.length) continue;
 
       flushTools();
 
@@ -47,10 +47,13 @@
       }
 
       const isUser = e.role === 'user';
-      const text = isUser ? unpackPrompt(rawText) : rawText;
+      const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[]};
+      const text=isUser?unpackPrompt(rawText):rawText;
+      const images=[...(e.images || []),...unpacked.images].filter(i=>typeof i?.path==='string');
       blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         <div class="msg-body">${isUser ? esc(text) : formatMessageBodyHtml(text)}</div>
-        ${text === rawText ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        ${imageMarkup(images)}
+        ${text === unpacked.text || images.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
           ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
@@ -73,6 +76,7 @@
       const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
       box.innerHTML = html;
       box.lastHtml = html;
+      void loadPreviews(box);
       for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
     }
     box.messages = messages;
@@ -138,7 +142,7 @@
     const modelMeta = findModelMeta(node.agent,node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
-    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId]);
+    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]);
     const switching = box.dataset.stream !== stream;
     if (switching) {
       ui.chatReqSeq++;
@@ -146,12 +150,16 @@
       box.lastHtml = null;
       box.messages = [];
       box.history = null;
+      box.stepSid='';box.panelPlan=null;
     }
+    if (node.planId) return refreshPlanPanel(box,node,switching,forceScrollBottom);
     if (!node.orcaSessionId) {
-      box.innerHTML = `
+      const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
+          <button class="icon-pill-btn plan-entry" data-action="plan" data-node-id="${esc(node.id)}">作为多步派活执行…</button>
         </div>`;
+      paintChat(box,empty,[],false);
       return;
     }
 
@@ -239,7 +247,11 @@
     }
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
-    if (!text || !checkTarget(page.nodes.find(n => n.id === targetNodeId))) return;
+    const imageKey=inp.dataset.images;
+    const images=pendingImages(imageKey);
+    const node=page.nodes.find(n=>n.id===targetNodeId);
+    if (node.planId || (!text && !images.length) || !checkTarget(node)) return;
+    if (images.some(i=>!i.dataUrl)) return showToast('正在读取图片，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
     const project = byId('target-project');
     if (!project.hidden && !project.value) {
@@ -249,6 +261,7 @@
     const key = inp.dataset.key;
 
     ui.busyNodes.add(targetNodeId);
+    showTaskDetails(page,node);
     renderWorkflowTrees(true);
     if (!mobileMedia.matches) inp.focus();
 
@@ -257,9 +270,10 @@
         pageId: page.id,
         nodeId: targetNodeId,
         ...(!project.hidden ? {targetWorkDir:project.value} : {}),
-        promptOverride: text
+        images,promptOverride: text
       });
       if (activePage()?.id === page.id) ui.snap = result;
+      for (const image of images) removeImage(imageKey,image);
       if ((readDraft(key) || '').trim() === text) {
         storeDraft(key,null);
         if (inp.dataset.key === key) { inp.value = ''; resizeComposer(inp); }
@@ -270,6 +284,7 @@
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
       ui.busyNodes.delete(targetNodeId);
+      if (ui.inspectorNodeId===targetNodeId && activePage()?.id===page.id) showTaskDetails(activePage(),activePage().nodes.find(n=>n.id===targetNodeId) || node);
       renderWorkflowTrees(true);
     }
   }
@@ -383,7 +398,7 @@
     const raw = String(entry.text || entry.content || entry.summary || '').trim();
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
     if (action === 'copy') return void copyText(text,'消息已复制');
-    if (action === 'reuse') {
+    if (action === 'reuse' && !ev.target.closest('#ins-messages').stepSid) {
       if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
       composer.value = text;
       composer.oninput();

@@ -1,6 +1,13 @@
   const byId = id => document.getElementById(id);
   const stateLabels = {working:'运行中', waiting:'等待中', blocked:'需处理', offline:'离线', idle:'待启动', done:'已就绪'};
-  const activity = n => ui.busyNodes.has(n.id) ? '派发中' :
+  const findNodePlan = node => node.planId && ui.snap?.plans?.find(p=>p.id===node.planId);
+  function planActivity(p) {
+    const count=p.finished+'/'+p.count;
+    const status=p.attention ? (p.failed?'需处理':'待确认')+' · '+count : '派活 '+count;
+    return {running:status,sending:status,paused:'已暂停 · '+count,draft:'派活草稿 · '+p.count+'步',
+      done:'已完成 · '+p.count+'步',cancelled:'已取消'}[p.state] || '派活';
+  }
+  const activity = n => findNodePlan(n) ? planActivity(findNodePlan(n)) : ui.busyNodes.has(n.id) ? '派发中' :
     findHostMeta(n.host).online === false ? '离线' :
     n.liveState === 'offline' && n.sessionHost && n.sessionHost !== n.host ? '可接力' :
     stateLabels[n.liveState] || (n.orcaSessionId ? '已就绪' : '待启动');
@@ -77,7 +84,13 @@
     requestAnimationFrame(drawEdges);
   }
   const composer = byId('ins-input');
+  function updateSendAvailability() {
+    const send=byId('ins-send-btn');
+    const images=pendingImages(composer.dataset.images);
+    send.disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl);
+  }
   composer.oninput = () => {
+    updateSendAvailability();
     storeDraft(composer.dataset.key, composer.value);
     resizeComposer(composer);
   };
@@ -86,6 +99,8 @@
     if (composer.dataset.key === key) return;
     ui.chatReqSeq++;
     composer.dataset.key = key;
+    composer.dataset.images=draftKey(nodeId,'images');
+    renderImages(composer.dataset.images);
     const node = activePage().nodes.find(n => n.id === nodeId);
     composer.value = readDraft(key) ?? readDraft(draftKey(nodeId,'card')) ?? (node.orcaSessionId ? '' : node.prompt || '');
     storeDraft(key,composer.value);

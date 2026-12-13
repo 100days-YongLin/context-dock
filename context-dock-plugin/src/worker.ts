@@ -421,7 +421,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       watchMountedVault()
       void syncEmbeddedRemoteWorker(getMountedVaultDir())
     }
-    notifyAllSurfaces()
+    const readPlan = name === 'mindflow.plan' && ['get','list','chat'].includes(String(input?.op))
+    if (!readPlan && name !== 'mindflow.readImage') notifyAllSurfaces()
     return res
   })
 

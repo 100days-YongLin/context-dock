@@ -8,13 +8,14 @@ import { getFullSnapshot, getMountedVaultDir, saveVaultState } from './vault-cor
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const EDITOR_HTML_PATH = path.join(__dirname, 'editor.html')
 
-const MAX_BODY_BYTES = 8 * 1024 * 1024
+const MAX_BODY_BYTES = 16 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
 const READ_ONLY_ACTIONS = new Set([
   'vault.getSnapshot',
   'mindflow.getSnapshot',
   'mindflow.readChat',
+  'mindflow.readImage',
   'mindflow.getHubConfig',
   'mindflow.focusNative',
   'context.previewCompiled',
@@ -161,7 +162,8 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
         if (actionName === 'vault.switchMount') {
           attachVaultWatch(onVaultChange)
         }
-        if (!READ_ONLY_ACTIONS.has(actionName)) {
+        const planRead = actionName==='mindflow.plan' && ['get','chat','list'].includes(body.input?.op)
+        if (!planRead && !READ_ONLY_ACTIONS.has(actionName)) {
           broadcastVaultSnapshot()
           if (onVaultChange) onVaultChange()
         }

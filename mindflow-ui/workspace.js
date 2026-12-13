@@ -169,9 +169,7 @@
           ${hiddenInCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">+${hiddenInCount} 展开</button>` : ''}
           ${inExpanded && inputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">收起</button>` : ''}
         </div>`
-      : `<div class="mount-rail empty-hint">
-          <span class="rail-placeholder">${ICONS.plus} 拖入或单击顶部规则挂载</span>
-        </div>`;
+      : '';
 
     const outputs = node.outputs || [];
     const outExpanded = ui.expandedOutputs.has(node.id);
@@ -210,17 +208,21 @@
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
-    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}">${ICONS.spark} ${esc(model.cleanLabel)} ${ICONS.chevDown}</button>
-      <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><span class="dot ${host.online ? 'online':'offline'}"></span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线，切换机器'} ${ICONS.chevDown}</button>
-      ${relay ? '<span class="relay-hint-tag">下次发送将新建会话接力</span>':''}`;
-    const previousPrompt = node.orcaSessionId && node.prompt
-      ? `<details class="previous-prompt"><summary>上次指令</summary><p>${esc(node.prompt)}</p></details>` : '';
-    const attached = `<div class="attach-line"><button class="mini-tool" data-action="browse-inputs" data-node-id="${id}">${ICONS.plus} 添加资料</button>
-      <span>本任务 · ${inputs.length} 项</span>${previousPrompt}</div>${inputs.length ? inputsHtml : ''}`;
-    for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),attached]]) {
+    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
+      <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`;
+    byId('relay-note').hidden = !relay;
+    const add = byId('add-chat-context');
+    add.dataset.nodeId = node.id;
+    add.innerHTML = ICONS.plus;
+
+    for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),inputsHtml]]) {
       if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }
     }
     composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
-    byId('ins-send-btn').disabled = ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
-    byId('ins-send-btn').textContent = ui.busyNodes.has(node.id) ? '发送中' : relay ? '接力' : node.orcaSessionId ? '发送' : '启动任务';
+    const send = byId('ins-send-btn');
+    send.disabled = ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
+    const label = ui.busyNodes.has(node.id) ? '发送中' : relay ? '新会话接力' : node.orcaSessionId ? node.liveState === 'working' ? '立即补充' : '发送' : '启动任务';
+    send.title = label + ' · Enter 发送，Shift + Enter 换行';
+    send.setAttribute('aria-label',label);
+    send.innerHTML = ui.busyNodes.has(node.id) ? ICONS.spinner : relay ? ICONS.relay : ICONS.arrowUp;
   }

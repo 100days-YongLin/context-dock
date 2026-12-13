@@ -1,7 +1,7 @@
   .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
   .work-tools,.work-hint { position:absolute; left:18px; top:18px; z-index:6; display:flex; align-items:center; gap:12px; }
   .work-hint { top:65px; font-size:12px; color:var(--muted); pointer-events:none; }
-  .mode-tabs,.source-actions,.detail-actions,.attach-line { display:flex; gap:6px; align-items:center; }
+  .mode-tabs,.source-actions,.detail-actions { display:flex; gap:6px; align-items:center; }
   .mode-tabs { padding:3px; gap:2px; background:var(--recessed); border:1px solid var(--border); border-radius:10px; }
   .mode-tabs button { border:none; background:none; color:var(--muted); padding:6px 14px; border-radius:7px; font-size:13px; }
   .mode-tabs [aria-pressed=true] { background:var(--accent-soft); color:var(--accent-fg); font-weight:650; }
@@ -44,8 +44,6 @@
   .compose .ins-input,.compose .ins-footer { border:0; background:none; }
   .compose .ins-footer { padding:7px 10px 10px; align-items:flex-end; }
   .compose .mount-rail { margin:6px 12px; overflow:auto; max-height:12vh; }
-  .attach-line { padding:9px 12px 0; color:var(--muted); font-size:12px; gap:10px; }
-  .attach-line button { color:var(--accent-fg); background:var(--accent-soft); padding:6px 10px; }
   .inline-feishu-form { padding:8px 12px; }
   #ins-send-btn { flex:none; }
   #task-text { resize:vertical; line-height:1.6; }
@@ -72,12 +70,8 @@
   }
 
   .grip { flex:none; display:flex; align-items:center; }
-  .previous-prompt { margin-left:auto; color:var(--fg-2); max-width:52%; }
-  .previous-prompt summary { cursor:pointer; }
-  .previous-prompt p { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:12vh; padding:8px 0; }
   #task-details .out-rail { overflow:auto; max-height:12vh; }
   .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
-  @media(max-width:768px) { .attach-line { flex-wrap:wrap; } .previous-prompt[open] { max-width:100%; width:100%; } }
   #orca-sessions { display:none; }
   .list-view #orca-sessions:not(:empty) { display:block; border-top:1px solid var(--border); margin-top:18px; padding:16px 0; }
   #orca-sessions h3 { display:flex; align-items:center; gap:8px; margin:0 10px 10px; font-size:13px; }

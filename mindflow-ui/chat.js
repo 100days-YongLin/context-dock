@@ -1,8 +1,3 @@
-  function formatMessageBodyHtml(rawText) {
-    const escaped = esc(rawText);
-    return escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>');
-  }
-
   function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel) {
     if (chatState === 'offline') {
       return `
@@ -22,16 +17,13 @@
       if (toolBatch.length === 0) return;
       const running = toolBatch.some((t) => t.state === 'running');
       const uniqueNames = [...new Set(toolBatch.map((t) => t.name || 'tool'))].slice(0, 4);
-      blocks.push(`
-        <div class="tool-group-pill">
-          ${running ? ICONS.spinner : ICONS.tool}
-          <span>${running ? '正在执行工具' : `已执行 ${toolBatch.length} 步工具调用`} · ${esc(uniqueNames.join(', '))}</span>
-        </div>
-      `);
+      blocks.push(`<details class="tool-steps"><summary>
+        ${running ? ICONS.spinner : ICONS.tool} ${running ? '正在执行' : '已执行'} ${toolBatch.length} 步 · ${esc(uniqueNames.join('、'))}
+        </summary>${toolBatch.map(t=>'<div>'+esc(t.name || '工具')+' · '+esc(t.summary || t.state || '已调用')+'</div>').join('')}</details>`);
       toolBatch = [];
     };
 
-    for (const e of entries) {
+    for (const [index,e] of entries.entries()) {
       if (!e) continue;
       if (e.kind === 'tool') {
         toolBatch.push(e);
@@ -55,18 +47,22 @@
       }
 
       const isUser = e.role === 'user';
-      blocks.push(`
-        <div class="msg-card ${isUser ? 'user' : 'assistant'}">
-          <div class="msg-role">${isUser ? '你' : esc(modelLabel)}</div>
-          <div class="msg-body">${formatMessageBodyHtml(rawText)}</div>
+      const text = isUser ? unpackPrompt(rawText) : rawText;
+      blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}" aria-label="${isUser ? '你' : esc(modelLabel)}">
+        <div class="msg-body">${isUser ? esc(text) : formatMessageBodyHtml(text)}</div>
+        ${text === rawText ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        <div class="msg-actions">
+          <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
+          ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
         </div>
-      `);
+      </article>`);
     }
     flushTools();
 
     if (blocks.length === 0) {
       return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
     }
+    if (chatState === 'working') blocks.push(`<div class="chat-progress">${ICONS.spinner} 正在处理…</div>`);
     return blocks.join('');
   }
 
@@ -103,6 +99,13 @@
     const modelMeta = findModelMeta(node.agent,node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
+    const stream = JSON.stringify([page.id,node.id,node.orcaSessionId]);
+    const switching = box.dataset.stream !== stream;
+    if (switching) {
+      box.dataset.stream = stream;
+      box.lastHtml = null;
+      box.messages = [];
+    }
     if (!node.orcaSessionId) {
       box.innerHTML = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
@@ -111,8 +114,10 @@
       return;
     }
 
+    if (!switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
     const reqSeq = ++ui.chatReqSeq;
-    if (forceScrollBottom) {
+    box.reading = reqSeq;
+    if (switching) {
       box.innerHTML = `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`;
     }
 
@@ -122,18 +127,27 @@
         nodeId: node.id
       });
       if (reqSeq !== ui.chatReqSeq) return;
-      const nearBottom = forceScrollBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
+      const nearBottom = switching || forceScrollBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       const html = renderChatStreamHtml(
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
         chat.offlineHostLabel
       );
-      if (box.innerHTML !== html) box.innerHTML = html;
+      if (box.lastHtml !== html) {
+        const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
+        box.innerHTML = html;
+        box.lastHtml = html;
+        box.messages = chat.entries || [];
+        for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
+      }
       if (nearBottom) box.scrollTop = box.scrollHeight;
     } catch (err) {
       if (reqSeq !== ui.chatReqSeq) return;
+      box.lastHtml = null;
       box.innerHTML = `<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`;
+    } finally {
+      if (box.reading === reqSeq) box.reading = null;
     }
   }
 
@@ -153,9 +167,7 @@
 
     ui.busyNodes.add(targetNodeId);
     renderWorkflowTrees(true);
-    const sendBtn = document.getElementById('ins-send-btn');
-    sendBtn.disabled = true;
-    sendBtn.innerHTML = `${ICONS.spinner}<span>发送中</span>`;
+    if (!mobileMedia.matches) inp.focus();
 
     try {
       const result = await callHub('mindflow.runNode', {
@@ -169,12 +181,11 @@
         if (inp.dataset.key === key) { inp.value = ''; resizeComposer(inp); }
       }
       renderAll(true);
-      await refreshInspectorChat(true);
+      if (inp.dataset.key === key) await refreshInspectorChat(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
       ui.busyNodes.delete(targetNodeId);
-      if (inp.dataset.key === key) { sendBtn.disabled = false; sendBtn.innerHTML = '发送'; }
       renderWorkflowTrees(true);
     }
   }
@@ -270,3 +281,20 @@
 
     showToast('请长按或选中上方文本框内容复制');
   }
+
+  byId('ins-messages').addEventListener('click',ev=>{
+    const button = ev.target.closest('[data-chat]');
+    if (!button) return;
+    const action = button.dataset.chat;
+    if (action === 'code') return void copyText(button.closest('.code-block').querySelector('code').textContent,'代码已复制');
+    const entry = ev.currentTarget.messages[button.closest('article').dataset.index];
+    const raw = String(entry.text || entry.content || entry.summary || '').trim();
+    const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
+    if (action === 'copy') return void copyText(text,'消息已复制');
+    if (action === 'reuse') {
+      if (composer.value.trim() && !confirm('用这条消息替换当前草稿？')) return;
+      composer.value = text;
+      composer.oninput();
+      composer.focus();
+    }
+  });

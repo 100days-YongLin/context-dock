@@ -86,11 +86,11 @@
           </div>
         </div>
         <div id="task-details"></div>
-        <div id="ins-meta" class="ins-meta"></div>
       </div>
       <div id="ins-messages" class="ins-messages"></div>
       <section class="compose">
       <div id="task-inputs"></div>
+      <div id="relay-note" hidden>切换模型或设备后，将新建会话接力。</div>
       <div id="feishu-inline-form" class="inline-feishu-form">
         <input
           id="feishu-url-input"
@@ -104,7 +104,11 @@
         <textarea rows="1" aria-label="发送消息" id="ins-input"
           class="ins-input"
           placeholder="追问或补充要求，Shift + 回车换行"></textarea>
-        <button id="ins-send-btn" class="icon-pill-btn primary" style="height:33px;padding:0 13px" data-action="send-inspector-prompt">发送</button>
+      </div>
+      <div class="chat-bar">
+        <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加资料" title="添加上下文资料"></button>
+        <div id="ins-meta" class="ins-meta"></div>
+        <button id="ins-send-btn" class="icon-pill-btn primary" data-action="send-inspector-prompt">发送</button>
       </div>
       </section>
     </aside>

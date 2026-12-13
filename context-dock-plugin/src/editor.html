@@ -1081,7 +1081,7 @@
   .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
   .work-tools,.work-hint { position:absolute; left:18px; top:18px; z-index:6; display:flex; align-items:center; gap:12px; }
   .work-hint { top:65px; font-size:12px; color:var(--muted); pointer-events:none; }
-  .mode-tabs,.source-actions,.detail-actions,.attach-line { display:flex; gap:6px; align-items:center; }
+  .mode-tabs,.source-actions,.detail-actions { display:flex; gap:6px; align-items:center; }
   .mode-tabs { padding:3px; gap:2px; background:var(--recessed); border:1px solid var(--border); border-radius:10px; }
   .mode-tabs button { border:none; background:none; color:var(--muted); padding:6px 14px; border-radius:7px; font-size:13px; }
   .mode-tabs [aria-pressed=true] { background:var(--accent-soft); color:var(--accent-fg); font-weight:650; }
@@ -1124,8 +1124,6 @@
   .compose .ins-input,.compose .ins-footer { border:0; background:none; }
   .compose .ins-footer { padding:7px 10px 10px; align-items:flex-end; }
   .compose .mount-rail { margin:6px 12px; overflow:auto; max-height:12vh; }
-  .attach-line { padding:9px 12px 0; color:var(--muted); font-size:12px; gap:10px; }
-  .attach-line button { color:var(--accent-fg); background:var(--accent-soft); padding:6px 10px; }
   .inline-feishu-form { padding:8px 12px; }
   #ins-send-btn { flex:none; }
   #task-text { resize:vertical; line-height:1.6; }
@@ -1152,12 +1150,8 @@
   }
 
   .grip { flex:none; display:flex; align-items:center; }
-  .previous-prompt { margin-left:auto; color:var(--fg-2); max-width:52%; }
-  .previous-prompt summary { cursor:pointer; }
-  .previous-prompt p { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:12vh; padding:8px 0; }
   #task-details .out-rail { overflow:auto; max-height:12vh; }
   .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
-  @media(max-width:768px) { .attach-line { flex-wrap:wrap; } .previous-prompt[open] { max-width:100%; width:100%; } }
   #orca-sessions { display:none; }
   .list-view #orca-sessions:not(:empty) { display:block; border-top:1px solid var(--border); margin-top:18px; padding:16px 0; }
   #orca-sessions h3 { display:flex; align-items:center; gap:8px; margin:0 10px 10px; font-size:13px; }
@@ -1181,6 +1175,46 @@
     .subprojects { padding:4px 8px; gap:4px; }
     .nav-label { padding:0 2px; }
     #group-tabs .ws-tab,#ws-tabs .ws-tab { font-size:12px; padding:0 7px; }
+  }
+  .inspector-drawer { container-type:inline-size; }
+  .list-view .ins-header { padding:12px 18px; gap:5px; }
+  .list-view .ins-title { font-size:16px; }
+  .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
+  .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.7; }
+  .ins-messages .msg-card.user { padding:8px 14px; border:0; max-width:85%; border-radius:16px 16px 5px 16px; background:var(--pill-hover); }
+  .ins-messages .msg-card.assistant { padding:0; width:100%; max-width:100%; border:0; background:none; }
+  .msg-actions { display:flex; position:absolute; top:100%; left:0; padding-top:2px; }
+  .user .msg-actions { left:auto; right:0; white-space:nowrap; }
+  .msg-actions .mini-tool { min-height:0; padding:3px 5px; color:var(--muted); font-size:11px; }
+  .msg-actions .ico { width:13px; height:13px; }
+  .msg-body a { color:var(--accent-fg); text-underline-offset:3px; }
+  .chat-heading { font-size:1.1em; }
+  .code-block { overflow:hidden; border:1px solid var(--border); border-radius:10px; background:var(--recessed); }
+  .code-block > div { display:flex; justify-content:space-between; align-items:center; padding:5px 12px; color:var(--muted); font-size:12px; border-bottom:1px solid var(--border); }
+  .code-block pre { overflow:auto; padding:12px; margin:0; }
+  .msg-card .code-block code { font-size:13px; background:none; padding:0; }
+  .prompt-source,.tool-steps,.chat-progress { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+  .prompt-source summary,.tool-steps summary { cursor:pointer; }
+  .prompt-source pre { white-space:pre-wrap; max-height:32vh; overflow:auto; }
+  .tool-steps div { padding:4px 16px; border-left:1px solid var(--border); }
+  .compose { flex:none; background:var(--card); box-shadow:0 3px 14px #00000008; }
+  .compose .ins-footer { padding:6px 6px 0; }
+  .compose .ins-input { width:100%; max-height:22dvh; }
+  .chat-bar { display:flex; align-items:center; gap:6px; padding:6px 10px 10px; }
+  .chat-bar .ins-meta { flex:1; min-width:0; flex-wrap:nowrap; }
+  .chat-bar .tactile-pill { background:none; border:0; min-width:0; max-width:55%; padding:4px; font-size:12px; }
+  .chat-bar .tactile-pill:hover,#add-chat-context:hover { background:var(--pill-hover); }
+  .chat-bar .tactile-pill span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .chat-bar .ico,.chat-bar .dot { flex:none; }
+  #ins-send-btn,#add-chat-context { width:32px; height:32px; border-radius:50%; justify-content:center; padding:0; flex:none; }
+  #add-chat-context { border:1px solid var(--border); color:var(--fg); }
+  #ins-send-btn .ico,#add-chat-context .ico { width:18px; height:18px; }
+  #relay-note { margin:8px 14px 0; color:var(--accent-fg); font-size:12px; }
+  @container (max-width:470px) {
+    .chat-bar { gap:4px; padding:4px 7px 8px; }
+    .chat-bar .tactile-pill { font-size:11px; gap:3px; }
+    .chat-bar .tactile-pill:first-child > svg:first-child { display:none; }
+    .ins-messages .msg-card { margin-bottom:24px; }
   }
 </style>
 </head>
@@ -1245,11 +1279,11 @@
           </div>
         </div>
         <div id="task-details"></div>
-        <div id="ins-meta" class="ins-meta"></div>
       </div>
       <div id="ins-messages" class="ins-messages"></div>
       <section class="compose">
       <div id="task-inputs"></div>
+      <div id="relay-note" hidden>切换模型或设备后，将新建会话接力。</div>
       <div id="feishu-inline-form" class="inline-feishu-form">
         <input
           id="feishu-url-input"
@@ -1263,7 +1297,11 @@
         <textarea rows="1" aria-label="发送消息" id="ins-input"
           class="ins-input"
           placeholder="追问或补充要求，Shift + 回车换行"></textarea>
-        <button id="ins-send-btn" class="icon-pill-btn primary" style="height:33px;padding:0 13px" data-action="send-inspector-prompt">发送</button>
+      </div>
+      <div class="chat-bar">
+        <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加资料" title="添加上下文资料"></button>
+        <div id="ins-meta" class="ins-meta"></div>
+        <button id="ins-send-btn" class="icon-pill-btn primary" data-action="send-inspector-prompt">发送</button>
       </div>
       </section>
     </aside>
@@ -1861,9 +1899,7 @@
           ${hiddenInCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">+${hiddenInCount} 展开</button>` : ''}
           ${inExpanded && inputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">收起</button>` : ''}
         </div>`
-      : `<div class="mount-rail empty-hint">
-          <span class="rail-placeholder">${ICONS.plus} 拖入或单击顶部规则挂载</span>
-        </div>`;
+      : '';
 
     const outputs = node.outputs || [];
     const outExpanded = ui.expandedOutputs.has(node.id);
@@ -1902,19 +1938,23 @@
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
-    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}">${ICONS.spark} ${esc(model.cleanLabel)} ${ICONS.chevDown}</button>
-      <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><span class="dot ${host.online ? 'online':'offline'}"></span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线，切换机器'} ${ICONS.chevDown}</button>
-      ${relay ? '<span class="relay-hint-tag">下次发送将新建会话接力</span>':''}`;
-    const previousPrompt = node.orcaSessionId && node.prompt
-      ? `<details class="previous-prompt"><summary>上次指令</summary><p>${esc(node.prompt)}</p></details>` : '';
-    const attached = `<div class="attach-line"><button class="mini-tool" data-action="browse-inputs" data-node-id="${id}">${ICONS.plus} 添加资料</button>
-      <span>本任务 · ${inputs.length} 项</span>${previousPrompt}</div>${inputs.length ? inputsHtml : ''}`;
-    for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),attached]]) {
+    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
+      <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`;
+    byId('relay-note').hidden = !relay;
+    const add = byId('add-chat-context');
+    add.dataset.nodeId = node.id;
+    add.innerHTML = ICONS.plus;
+
+    for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),inputsHtml]]) {
       if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }
     }
     composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
-    byId('ins-send-btn').disabled = ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
-    byId('ins-send-btn').textContent = ui.busyNodes.has(node.id) ? '发送中' : relay ? '接力' : node.orcaSessionId ? '发送' : '启动任务';
+    const send = byId('ins-send-btn');
+    send.disabled = ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
+    const label = ui.busyNodes.has(node.id) ? '发送中' : relay ? '新会话接力' : node.orcaSessionId ? node.liveState === 'working' ? '立即补充' : '发送' : '启动任务';
+    send.title = label + ' · Enter 发送，Shift + Enter 换行';
+    send.setAttribute('aria-label',label);
+    send.innerHTML = ui.busyNodes.has(node.id) ? ICONS.spinner : relay ? ICONS.relay : ICONS.arrowUp;
   }
 
   // Worktree paths are machine-specific. Never match by display name.
@@ -2418,11 +2458,12 @@
     ui.menuKey = menuKey;
 
     const rect = anchorEl.getBoundingClientRect();
-    const mw = Math.min(275, window.innerWidth - 20);
+    menu.style.maxHeight = Math.min(340,Math.max(rect.top,window.innerHeight-rect.bottom)-18)+'px';
+    const mw = menu.offsetWidth;
     let left = rect.left;
     if (left + mw > window.innerWidth - 10) left = window.innerWidth - mw - 10;
     let top = rect.bottom + 6;
-    if (top + 280 > window.innerHeight) top = Math.max(12, rect.top - 260);
+    if (top + menu.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - menu.offsetHeight - 6);
 
     menu.style.left = `${Math.max(10, Math.round(left))}px`;
     menu.style.top = `${Math.round(top)}px`;
@@ -2637,9 +2678,34 @@
     renderAll(true);
   }
 
-  function formatMessageBodyHtml(rawText) {
-    const escaped = esc(rawText);
-    return escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  // Only collapse envelopes generated by the two MindFlow workers.
+  function unpackPrompt(text) {
+    const match = text.match(/^(?:【(?:上游\/前序节点接力背景|本节点挂载的输入上下文)】\n[\s\S]*?\n)?【当前节点任务：[^\n]+】\n([\s\S]+)\n\n（注：(?:若上下文较多)?可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）$/);
+    return match ? match[1] : text;
+  }
+
+  function inlineMessage(text) {
+    return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g).map((part,i) => {
+      if (!(i%2)) return esc(part);
+      if (part.startsWith('`')) return '<code>'+esc(part.slice(1,-1))+'</code>';
+      if (part.startsWith('**')) return '<strong>'+esc(part.slice(2,-2))+'</strong>';
+      const end = part.indexOf('](');
+      return '<a target="_blank" rel="noopener noreferrer" href="'+esc(part.slice(end+2,-1))+'">'+esc(part.slice(1,end))+'</a>';
+    }).join('');
+  }
+
+  function formatMessageBodyHtml(text) {
+    return text.split(/^```([^\n]*\n[\s\S]*?)^```[ \t]*$/gm).map((part,i) => {
+      if (!(i%2)) return part.split('\n').map(line => {
+        const heading = line.match(/^#{1,6} +(.+)/);
+        if (heading) return '<strong class="chat-heading">'+inlineMessage(heading[1])+'</strong>';
+        return inlineMessage(line.replace(/^[-*] /,'• '));
+      }).join('\n');
+      const newline = part.indexOf('\n');
+      return '<div class="code-block"><div>'+esc(part.slice(0,newline))+
+        '<button class="mini-tool" data-chat="code">复制代码</button></div><pre><code>'+
+        esc(part.slice(newline+1).replace(/\n$/,''))+'</code></pre></div>';
+    }).join('');
   }
 
   function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel) {
@@ -2661,16 +2727,13 @@
       if (toolBatch.length === 0) return;
       const running = toolBatch.some((t) => t.state === 'running');
       const uniqueNames = [...new Set(toolBatch.map((t) => t.name || 'tool'))].slice(0, 4);
-      blocks.push(`
-        <div class="tool-group-pill">
-          ${running ? ICONS.spinner : ICONS.tool}
-          <span>${running ? '正在执行工具' : `已执行 ${toolBatch.length} 步工具调用`} · ${esc(uniqueNames.join(', '))}</span>
-        </div>
-      `);
+      blocks.push(`<details class="tool-steps"><summary>
+        ${running ? ICONS.spinner : ICONS.tool} ${running ? '正在执行' : '已执行'} ${toolBatch.length} 步 · ${esc(uniqueNames.join('、'))}
+        </summary>${toolBatch.map(t=>'<div>'+esc(t.name || '工具')+' · '+esc(t.summary || t.state || '已调用')+'</div>').join('')}</details>`);
       toolBatch = [];
     };
 
-    for (const e of entries) {
+    for (const [index,e] of entries.entries()) {
       if (!e) continue;
       if (e.kind === 'tool') {
         toolBatch.push(e);
@@ -2694,18 +2757,22 @@
       }
 
       const isUser = e.role === 'user';
-      blocks.push(`
-        <div class="msg-card ${isUser ? 'user' : 'assistant'}">
-          <div class="msg-role">${isUser ? '你' : esc(modelLabel)}</div>
-          <div class="msg-body">${formatMessageBodyHtml(rawText)}</div>
+      const text = isUser ? unpackPrompt(rawText) : rawText;
+      blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}" aria-label="${isUser ? '你' : esc(modelLabel)}">
+        <div class="msg-body">${isUser ? esc(text) : formatMessageBodyHtml(text)}</div>
+        ${text === rawText ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        <div class="msg-actions">
+          <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
+          ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
         </div>
-      `);
+      </article>`);
     }
     flushTools();
 
     if (blocks.length === 0) {
       return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
     }
+    if (chatState === 'working') blocks.push(`<div class="chat-progress">${ICONS.spinner} 正在处理…</div>`);
     return blocks.join('');
   }
 
@@ -2742,6 +2809,13 @@
     const modelMeta = findModelMeta(node.agent,node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
+    const stream = JSON.stringify([page.id,node.id,node.orcaSessionId]);
+    const switching = box.dataset.stream !== stream;
+    if (switching) {
+      box.dataset.stream = stream;
+      box.lastHtml = null;
+      box.messages = [];
+    }
     if (!node.orcaSessionId) {
       box.innerHTML = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
@@ -2750,8 +2824,10 @@
       return;
     }
 
+    if (!switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
     const reqSeq = ++ui.chatReqSeq;
-    if (forceScrollBottom) {
+    box.reading = reqSeq;
+    if (switching) {
       box.innerHTML = `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`;
     }
 
@@ -2761,18 +2837,27 @@
         nodeId: node.id
       });
       if (reqSeq !== ui.chatReqSeq) return;
-      const nearBottom = forceScrollBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
+      const nearBottom = switching || forceScrollBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       const html = renderChatStreamHtml(
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
         chat.offlineHostLabel
       );
-      if (box.innerHTML !== html) box.innerHTML = html;
+      if (box.lastHtml !== html) {
+        const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
+        box.innerHTML = html;
+        box.lastHtml = html;
+        box.messages = chat.entries || [];
+        for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
+      }
       if (nearBottom) box.scrollTop = box.scrollHeight;
     } catch (err) {
       if (reqSeq !== ui.chatReqSeq) return;
+      box.lastHtml = null;
       box.innerHTML = `<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`;
+    } finally {
+      if (box.reading === reqSeq) box.reading = null;
     }
   }
 
@@ -2792,9 +2877,7 @@
 
     ui.busyNodes.add(targetNodeId);
     renderWorkflowTrees(true);
-    const sendBtn = document.getElementById('ins-send-btn');
-    sendBtn.disabled = true;
-    sendBtn.innerHTML = `${ICONS.spinner}<span>发送中</span>`;
+    if (!mobileMedia.matches) inp.focus();
 
     try {
       const result = await callHub('mindflow.runNode', {
@@ -2808,12 +2891,11 @@
         if (inp.dataset.key === key) { inp.value = ''; resizeComposer(inp); }
       }
       renderAll(true);
-      await refreshInspectorChat(true);
+      if (inp.dataset.key === key) await refreshInspectorChat(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
       ui.busyNodes.delete(targetNodeId);
-      if (inp.dataset.key === key) { sendBtn.disabled = false; sendBtn.innerHTML = '发送'; }
       renderWorkflowTrees(true);
     }
   }
@@ -2909,6 +2991,23 @@
 
     showToast('请长按或选中上方文本框内容复制');
   }
+
+  byId('ins-messages').addEventListener('click',ev=>{
+    const button = ev.target.closest('[data-chat]');
+    if (!button) return;
+    const action = button.dataset.chat;
+    if (action === 'code') return void copyText(button.closest('.code-block').querySelector('code').textContent,'代码已复制');
+    const entry = ev.currentTarget.messages[button.closest('article').dataset.index];
+    const raw = String(entry.text || entry.content || entry.summary || '').trim();
+    const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
+    if (action === 'copy') return void copyText(text,'消息已复制');
+    if (action === 'reuse') {
+      if (composer.value.trim() && !confirm('用这条消息替换当前草稿？')) return;
+      composer.value = text;
+      composer.oninput();
+      composer.focus();
+    }
+  });
 
   function toggleFeishuForm(force) {
     const form = document.getElementById('feishu-inline-form');

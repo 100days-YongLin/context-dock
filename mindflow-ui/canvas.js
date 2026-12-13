@@ -297,11 +297,12 @@
     ui.menuKey = menuKey;
 
     const rect = anchorEl.getBoundingClientRect();
-    const mw = Math.min(275, window.innerWidth - 20);
+    menu.style.maxHeight = Math.min(340,Math.max(rect.top,window.innerHeight-rect.bottom)-18)+'px';
+    const mw = menu.offsetWidth;
     let left = rect.left;
     if (left + mw > window.innerWidth - 10) left = window.innerWidth - mw - 10;
     let top = rect.bottom + 6;
-    if (top + 280 > window.innerHeight) top = Math.max(12, rect.top - 260);
+    if (top + menu.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - menu.offsetHeight - 6);
 
     menu.style.left = `${Math.max(10, Math.round(left))}px`;
     menu.style.top = `${Math.round(top)}px`;

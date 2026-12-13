@@ -1058,33 +1058,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
 
   /* ================= 7. 模态框 ================= */
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: var(--modal-mask);
-    z-index: 140;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-  }
-  .modal-backdrop.open { display: flex; }
-
-  .modal-panel {
-    width: 540px;
-    max-width: 100%;
-    max-height: 86vh;
-    overflow-y: auto;
-    border-radius: 18px;
-    background: var(--card);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-pop);
-    padding: 18px 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
   .field-label {
     font-size: 11.5px;
     font-weight: 600;
@@ -1555,6 +1528,85 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .dispatch-node strong { grid-column:1/-1; }
     #plan-dialog.dispatch .sequence-presets button { padding:7px 9px; }
   }
+  dialog.modal-backdrop { width:min(540px,calc(100vw - 28px)); max-width:none; margin:auto; padding:0; border:1px solid var(--border-strong); border-radius:16px; }
+  .modal-panel { display:flex; flex-direction:column; gap:12px; max-height:86dvh; overflow:auto; overscroll-behavior:contain; padding:18px 20px; }
+  .modal-panel>* { flex-shrink:0; }
+  .modal-panel>:first-child { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .modal-panel #modal-title { font-size:16px; line-height:1.4; }
+  .modal-panel label { font-size:13px; }
+  .modal-panel label:has(+.finder) { margin-bottom:-6px; }
+  .modal-panel small { color:var(--muted); line-height:1.55; }
+  .modal-panel .picker-head:last-child { justify-content:flex-end; gap:8px; }
+  .modal-panel #reset-tab { margin-right:auto; }
+  @media(max-width:600px) {
+    .modal-panel { padding:14px; }
+  }
+
+  /* Shared system surfaces for browser and embedded Orca windows. */
+  :is(dialog,#pop-menu,#toast) {
+    --surface:light-dark(rgb(249 249 251 / 97%),rgb(38 38 41 / 97%));
+    --control:light-dark(#fff,rgb(255 255 255 / 9%));
+    --line:light-dark(rgb(0 0 0 / 13%),rgb(255 255 255 / 14%));
+    --elevation:0 18px 55px rgb(0 0 0 / 24%),0 3px 9px rgb(0 0 0 / 9%),inset 0 1px rgb(255 255 255 / 9%);
+    color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;
+    font-size:13px; line-height:1.48; accent-color:var(--accent);
+  }
+  dialog.modal-backdrop,#plan-dialog,#action-confirm,#pop-menu,#toast {
+    background:var(--surface); border:1px solid var(--line); box-shadow:var(--elevation);
+    backdrop-filter:blur(24px) saturate(155%);
+  }
+  dialog::backdrop,dialog.modal-backdrop::backdrop,#plan-dialog::backdrop {
+    background:light-dark(rgb(15 18 28 / 19%),rgb(0 0 0 / 38%)); backdrop-filter:none;
+  }
+  #action-confirm { padding:20px; margin:auto; width:min(370px,calc(100vw - 32px)); max-width:none; max-height:88dvh; border-radius:15px; }
+  #action-confirm strong { display:block; font-size:16px; line-height:1.35; overflow-wrap:anywhere; }
+  #action-confirm p { color:var(--fg-2); font-size:13px; line-height:1.55; overflow-wrap:anywhere; white-space:pre-wrap; margin:8px 0 22px; }
+  #action-confirm footer { display:flex; gap:9px; justify-content:flex-end; }
+  #action-confirm button,.modal-panel .icon-pill-btn:not(.ghost),#plan-dialog .plan-btn {
+    border:1px solid var(--line); border-radius:7px; padding:5px 12px; min-height:30px; font-size:13px;
+    font-weight:500; background:var(--control); box-shadow:0 1px 2px rgb(0 0 0 / 6%); cursor:pointer;
+  }
+  #action-confirm button { min-width:82px; }
+  #action-confirm .accept,.modal-panel .icon-pill-btn.primary,#plan-dialog .cta,#plan-dialog .cta:hover {
+    color:white; background:light-dark(#006be6,#176bd5); border-color:transparent;
+  }
+  #action-confirm .destructive { background:light-dark(#d32e28,#ca3430); border-color:transparent; color:white; }
+  #action-confirm button:hover,dialog button:enabled:active { filter:brightness(.93); }
+  dialog :focus-visible,#plan-dialog :is(textarea,input,select):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .modal-panel :is(.finder,.field-input),#plan-dialog :is(input:not([type=checkbox]),textarea,select) {
+    color:var(--fg); background:var(--control); border:1px solid var(--line); border-radius:8px; font-size:13px; padding:8px 10px;
+  }
+  .modal-panel>:first-child [data-action=close-modal] {
+    background:var(--pill); color:var(--fg-2); border:0; border-radius:50%; display:grid; place-items:center; padding:0; width:25px; height:25px; min-height:25px; flex:none;
+  }
+  .modal-panel>:first-child [data-action=close-modal]:hover { background:var(--pill-hover); }
+  .modal-panel .result-row,.modal-panel .proj-item { background:transparent; border-radius:7px; }
+  .modal-panel :is(.result-row,.proj-item):hover { background:var(--accent-soft); }
+  .hub-setup { border-top:1px solid var(--line); padding-top:12px; }
+  .hub-setup summary { cursor:pointer; font-weight:500; }
+  .hub-setup>div { margin-top:12px; }
+  #plan-dialog { margin:auto; }
+  #plan-dialog.dispatch header { padding-bottom:12px; border-bottom:1px solid var(--line); }
+  #plan-dialog.dispatch header strong { font-size:16px; }
+  #plan-dialog.dispatch .plan-btn:not(.cta) { box-shadow:none; }
+  #plan-dialog.dispatch .cta { border-radius:8px; padding:6px 16px; font-size:13px; }
+  #plan-dialog.dispatch .dispatch-node { background:var(--control); border-radius:11px; }
+  #plan-dialog.dispatch .dispatch-node[data-state=running] { background:var(--accent-soft); }
+  #plan-dialog.dispatch .dispatch-node textarea { border:0; padding:5px; resize:vertical; }
+  #plan-dialog.dispatch .sequence-presets { padding:3px; gap:2px; border-radius:9px; width:fit-content; background:var(--pill); }
+  #plan-dialog.dispatch .sequence-presets button { padding:4px 10px; min-height:27px; }
+  #plan-dialog.dispatch .sequence-presets button.current { color:var(--fg); background:var(--control); border-color:var(--line); box-shadow:0 1px 3px rgb(0 0 0 / 10%); }
+  #pop-menu { inset:auto; margin:0; border-radius:11px; padding:5px; max-width:min(300px,calc(100vw - 20px)); }
+  #pop-menu .pop-item { border-radius:6px; font-size:13px; padding:6px 9px; color:var(--fg); }
+  #pop-menu .pop-item.active { background:transparent; font-weight:600; color:var(--accent-fg); }
+  #pop-menu .pop-item:enabled:is(:hover,:focus-visible) { background:#176bd5; color:white; outline:none; }
+  #pop-menu .pop-item:is(:hover,:focus-visible) .pop-item-sub { color:inherit; }
+  #toast { margin:0; top:auto; right:auto; padding:9px 16px; border-radius:11px; overflow-wrap:anywhere; }
+  @media(max-width:600px) {
+    #action-confirm button,.modal-panel .icon-pill-btn:not(.ghost),#plan-dialog.dispatch .cta { min-height:38px; }
+    .modal-panel :is(.finder,.field-input),#plan-dialog.dispatch :is(textarea,select) { font-size:16px; }
+    #plan-dialog.dispatch .sequence-presets button { padding:6px 8px; }
+  }
 </style>
 </head>
 <body>
@@ -1573,7 +1625,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 
     <div class="top-right">
       <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>工作台<b id="desk-count" hidden></b></button>
-      <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="24/7 Ubuntu 独立后端与算力机器总控"></button>
+      <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
   </header>
@@ -1651,15 +1703,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 </div>
 
 <!-- 悬浮无框胶囊菜单 Portal -->
-<div id="pop-menu" class="pop-menu"></div>
+<div id="pop-menu" popover="manual" class="pop-menu"></div>
 
 <!-- 模态框 -->
-<div id="modal-backdrop" class="modal-backdrop">
+<dialog id="modal-backdrop" class="modal-backdrop" aria-labelledby="modal-title">
   <div id="modal-panel" class="modal-panel"></div>
-</div>
+</dialog>
 
 <div id="sync-note" role="status" hidden></div>
-<div role="status" id="toast" class="toast-pill"></div>
+<div role="status" id="toast" popover="manual" class="toast-pill"></div>
 
 <script type="module">
 /*! markdown-it 15.0.3
@@ -1835,8 +1887,9 @@ function contextHeader(inputs, handoff = '') {
     const el = document.getElementById('toast');
     el.textContent = String(msg || '');
     el.style.display = 'block';
+    el.showPopover?.();
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3000);
+    toastTimer = setTimeout(() => { el.hidePopover?.();el.style.display = 'none'; }, 3000);
   }
 
   async function runUiTask(fn) {
@@ -2045,7 +2098,7 @@ function contextHeader(inputs, handoff = '') {
     for (const chat of ui.snap.orcaSessions || []) {
       const key = deskKey(chat);
       const version = chat.messageVersion || String(chat.updatedAt || 0);
-      const visible = !document.hidden && ui.inspectorOpen && !byId('modal-backdrop').classList.contains('open')
+      const visible = !document.hidden && ui.inspectorOpen && !byId('modal-backdrop').open
         && activePage()?.nodes.some(n=>n.id===ui.inspectorNodeId && deskKey(n)===key);
       if (first || visible) {
         if (seenChats[key] !== version) { seenChats[key]=version; changed=true; }
@@ -3129,14 +3182,26 @@ function contextHeader(inputs, handoff = '') {
   }
 
   /* ================= 无边框胶囊浮层菜单（支持二次点击 Toggle 关闭 + 捕获阶段全局关闭） ================= */
+  let menuAnchor=null;
+  byId('pop-menu').addEventListener('keydown',e=>{
+    const items=[...e.currentTarget.querySelectorAll('button:enabled')];
+    const index=items.indexOf(e.target);
+    if(e.key==='Tab')return closePopMenu();
+    if(!items.length||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+    e.preventDefault();
+    const next=e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
+    items[next].focus();
+  });
   function openPopMenuAt(anchorEl, menuKey, html) {
     const menu = document.getElementById('pop-menu');
     if (ui.menuOpen && ui.menuKey === menuKey) {
       closePopMenu();
       return;
     }
-    menu.innerHTML = html;
+    menuAnchor=anchorEl;
+    menu.innerHTML = html || '<div class="pop-group-label">当前设备暂无可用模型</div>';
     menu.classList.add('open');
+    menu.showPopover?.();
     ui.menuOpen = true;
     ui.menuKey = menuKey;
 
@@ -3150,12 +3215,17 @@ function contextHeader(inputs, handoff = '') {
 
     menu.style.left = `${Math.max(10, Math.round(left))}px`;
     menu.style.top = `${Math.round(top)}px`;
+    (menu.querySelector('.active:enabled')||menu.querySelector('button:enabled'))?.focus({preventScroll:true});
   }
 
   function closePopMenu() {
     const menu = document.getElementById('pop-menu');
     if (menu.classList.contains('open')) {
+      const restore=menu.contains(document.activeElement);
+      menu.hidePopover?.();
       menu.classList.remove('open');
+      if(restore)menuAnchor?.focus({preventScroll:true});
+      menuAnchor=null;
       ui.menuOpen = false;
       ui.menuKey = '';
       renderWorkflowTrees(false);
@@ -3172,11 +3242,10 @@ function contextHeader(inputs, handoff = '') {
   }, { capture: true });
 
   document.addEventListener('keydown', (e) => {
-    if (planDialog.open) return;
+    if (document.querySelector('dialog[open]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
       if (ui.menuOpen) closePopMenu();
-      else if (document.getElementById('modal-backdrop').classList.contains('open')) closeModal();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
       else if (ui.inspectorOpen && !fixedDetails()) closeInspector();
     }
@@ -3187,7 +3256,10 @@ function contextHeader(inputs, handoff = '') {
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
     const keys = findHostMeta(node.host).modelKeys;
-    const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value));
+    const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
+      const [agent,model]=(m.value||'').split('::');
+      return {...m,agent:m.agent||agent,model:m.model??model};
+    });
     const curVal = `${node.agent || 'antigravity'}::${node.model || ''}`;
 
     const agModels = models.filter((m) => m.agent === 'antigravity');
@@ -3245,11 +3317,11 @@ function contextHeader(inputs, handoff = '') {
     openPopMenuAt(
       anchorEl,
       `host:${nodeId}`,
-      `<div class="pop-group-label">运行算力机器</div>
+      `<div class="pop-group-label">运行设备</div>
        ${itemsHtml}
        <div class="pop-divider"></div>
        <button class="pop-item" data-action="open-hub-modal">
-         <span class="pop-item-left">${ICONS.server}<span>配置 Ubuntu Hub / 新算力机…</span></span>
+         <span class="pop-item-left">${ICONS.server}<span>Hub 与设备…</span></span>
        </button>`
     );
   }
@@ -3285,12 +3357,9 @@ function contextHeader(inputs, handoff = '') {
     if (!page) return;
     const node = page.nodes.find((n) => n.id === nodeId);
     const hasChildren = page.nodes.some((n) => n.parentId === nodeId);
-    if (node) {
-      const tip = hasChildren
-        ? `确认删除「${node?.title || '该节点'}」及其下属全部子分支吗？`
-        : `确认移除任务「${node?.title || ''}」吗？`;
-      if (!window.confirm(tip)) return;
-    }
+    if (!node || !await askAction('移除「'+node.title+'」？',
+      hasChildren?'这项任务和全部子任务都会从 MindFlow 移除。':'这项任务会从 MindFlow 移除。',
+      hasChildren?'移除全部':'移除任务',true)) return;
     closePopMenu();
     ui.snap = await callHub('mindflow.mutate', {
       op: 'deleteNode',
@@ -3729,7 +3798,7 @@ function contextHeader(inputs, handoff = '') {
     showToast('请长按或选中上方文本框内容复制');
   }
 
-  byId('ins-messages').addEventListener('click',ev=>{
+  byId('ins-messages').addEventListener('click',async ev=>{
     const button = ev.target.closest('[data-chat]');
     if (!button) return;
     const action = button.dataset.chat;
@@ -3747,7 +3816,7 @@ function contextHeader(inputs, handoff = '') {
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
     if (action === 'copy') return void copyText(text,'消息已复制');
     if (action === 'reuse') {
-      if (composer.value.trim() && !confirm('用这条消息替换当前草稿？')) return;
+      if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
       composer.value = text;
       composer.oninput();
       composer.focus();
@@ -4021,7 +4090,7 @@ function contextHeader(inputs, handoff = '') {
       if (foot) {foot.textContent=text;foot.classList.toggle('err',error);}
     }
     function changed() { quick=false;dirty=true;msg('有未保存的修改 · 保存草稿不会启动模型'); }
-    function discard() { return !dirty || confirm('放弃尚未保存的修改？'); }
+    function discard() { return !dirty || askAction('放弃修改？','尚未保存的步骤和要求将丢失。','放弃修改',true); }
     const field=(key,label,v,options,type='text')=>{
       const attr='data-field="'+key+'"';
       const control=options ? `<select ${attr}>${planOptions(options,v)}</select>`
@@ -4275,24 +4344,24 @@ function contextHeader(inputs, handoff = '') {
       if(op==='continue') {
         const row=deskEntries().find(r=>r.session?.orcaSessionId===chatSid);
         if(!row) throw Error('会话还未出现在 Orca 列表，请稍后重试');
-        if(!discard())return;
+        if(!await discard())return;
         planDialog.close();
         return openDeskRow(row);
       }
       if(op==='remove') {n.materials.splice(Number(arg),1);changed();side();return;}
-      if(op==='close') { if(discard()) planDialog.close();return; }
+      if(op==='close') { if(await discard()) planDialog.close();return; }
       if(op==='quick-generate') {tab='settings';side();$('aside').scrollTop=$('aside').scrollHeight;return;}
       if(op==='tab') {tab=arg;side();return;}
       if(op==='chat') {tab='chat';chatSid=arg||n.sid;if(simple)return action('continue');side();return;}
       if(op==='switch') {
-        if(!discard()) {if(!simple)$('#plan-switch').value='';return;}
+        if(!await discard()) {if(!simple)$('#plan-switch').value='';return;}
         choose(await planRequest({op:'get',id:arg}));
       } else if(op==='new'||op==='preset') {
-        if(!discard()) return;
+        if(!await discard()) return;
         choose(fresh(op==='preset'?'dev':'free'),true);
         if(op==='preset')preset='dev';
       } else if(op==='copy'||op==='use'||op==='version') {
-        if(!discard()) return;
+        if(!await discard()) return;
         makeCopy(op==='use'?data.templates[arg].plan:op==='version'?plan.versions[arg].plan:plan);
       } else if(op==='add'||op==='child') {
         if(plan.steps.length>=32) throw Error('最多 32 个步骤');
@@ -4300,7 +4369,7 @@ function contextHeader(inputs, handoff = '') {
         plan.steps.push(s);current=s.id;tab='node';planLayout(plan.steps);dirty=true;focusAfter=true;
       } else if(op==='delete') {
         if(plan.steps.length===1) throw Error('请至少保留一个步骤');
-        if(!confirm('移除此步骤和关联的连线？'))return;
+        if(!await askAction('移除这一步？','与这一步关联的连线也会移除。','移除步骤',true))return;
         plan.steps=plan.steps.filter(x=>x!==n);
         for (const x of plan.steps) {x.deps=x.deps.filter(d=>d.id!==n.id);if(x.repair===n.id)x.repair='';}
         current=plan.steps[0].id;dirty=true;
@@ -4311,7 +4380,7 @@ function contextHeader(inputs, handoff = '') {
       } else if(op==='generate') {
         const planner=plan.steps.find(x=>x.kind==='plan')||plan.steps[0];
         if(!plan.goal.trim()) throw Error('请先填写目标');
-        if(!confirm('保存当前草稿，并调用 '+planModel(planner.model)+' 生成一份独立计划？只调用一次，不启动后续步骤。'))return;
+        if(!await askAction('生成新计划？','保存当前草稿，并调用一次 '+planModel(planner.model)+'。后续步骤不会启动。','生成计划'))return;
         await save();
         const p=await planRequest({op:'generate',pageId:plan.pageId,source:plan.source,implementModel:plan.steps.find(x=>x.kind==='work')?.model,
           plan:{...plan,title:plan.title+' · AI',steps:[{...planner,kind:'plan',deps:[],repair:''}]}});
@@ -4322,10 +4391,10 @@ function contextHeader(inputs, handoff = '') {
         if(op==='start'||op==='template') {
           if(editable() && (dirty || !plan.id)) await save();
           const destinations=[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>findHostMeta(s.host).label+' · '+s.dir))];
-          if(op==='start' && !simple && !confirm('启动 '+plan.steps.length+' 个步骤？本次最多派发 '+plan.budget+' 次模型调用，允许修改指定项目。跨设备只传文本，不自动同步文件。\n'+destinations.join('\n'))) {render();return;}
+          if(op==='start' && !simple && !await askAction('启动 '+plan.steps.length+' 个步骤？','本次最多派发 '+plan.budget+' 次模型调用，允许修改指定项目。跨设备只传文本，不自动同步文件。\n'+destinations.join('\n'),'开始执行')) {render();return;}
         }
-        if(['cancel','pause'].includes(op)&&!confirm('停止后续派发？已启动的 Orca 会话不会被中断。'))return;
-        if(['retry','override'].includes(op)&&!confirm('请先核实原会话状态，避免重复执行或误放行。继续？'))return;
+        if(['cancel','pause'].includes(op)&&!await askAction(op==='pause'?'暂停派发？':'取消计划？','停止派发后续任务，已经启动的 Orca 会话将继续运行。',op==='pause'?'暂停':'取消计划',op==='cancel'))return;
+        if(['retry','override'].includes(op)&&!await askAction(op==='retry'?'重新执行这一步？':'手动标记完成？','请先核实原会话状态，避免重复执行或误放行。',op==='retry'?'重新执行':'标记完成'))return;
         const p=await planRequest({op,id:plan.id,stepId:n.id,rev:plan.rev,note});
         note='';await fetchList();
         if(op==='template') {side();msg('模板已保存');return;}
@@ -4358,7 +4427,7 @@ function contextHeader(inputs, handoff = '') {
     planDialog.oninput=edit;
     planDialog.onchange=e=>{if(e.target.id==='plan-switch'&&e.target.value) void operate('switch:'+e.target.value);};
     planDialog.onclick=e=>{const b=e.target.closest('[data-p]');if(b)void operate(b.dataset.p);};
-    planDialog.oncancel=e=>{if(busy||!discard())e.preventDefault();};
+    planDialog.oncancel=e=>{e.preventDefault();if(!busy)void operate('close');};
     planDialog.onclose=()=>{clearInterval(runTimer);clearInterval(chatTimer);planDialog.replaceChildren();};
     planDialog.classList.add('dispatch');
     planDialog.innerHTML='<div class="plan-foot">正在读取计划…</div>';planDialog.showModal();
@@ -4370,6 +4439,56 @@ function contextHeader(inputs, handoff = '') {
       if(!planDialog.open)return;
       render();runTimer=setInterval(poll,3500);
     } catch(e){planDialog.close();showToast(e.message);}
+  }
+
+  const modal=byId('modal-backdrop');
+  function openModal(html) {
+    closePopMenu();
+    const panel=byId('modal-panel');
+    panel.innerHTML=html;
+    const heading=panel.querySelector('strong');
+    if(heading)heading.id='modal-title';
+    const dismiss=panel.querySelector('[data-action="close-modal"]');
+    dismiss?.setAttribute('aria-label','关闭');
+    const first=panel.querySelector('input:not([type="checkbox"]):not([disabled]),textarea');
+    if(first)first.autofocus=true;
+    if(!modal.open)modal.showModal();
+    else (first||dismiss)?.focus();
+    panel.scrollTop=0;
+  }
+  function closeModal() { modal.close(); }
+
+  // Ignore pointer releases outside when a selection started inside the panel.
+  let outsideModal=false;
+  modal.addEventListener('pointerdown',e=>{outsideModal=e.target===modal;});
+  modal.addEventListener('click',e=>{
+    if(outsideModal&&e.target===modal)closeModal();
+    outsideModal=false;
+  });
+  planDialog.setAttribute('aria-label','派活');
+
+  // Use the browser's top layer even when a confirmation is opened from another dialog.
+  function askAction(title,detail,label,destructive=false) {
+    if(byId('action-confirm'))return Promise.resolve(false);
+    const box=document.createElement('dialog');
+    box.id='action-confirm';
+    box.setAttribute('role','alertdialog');
+    box.setAttribute('aria-labelledby','confirm-title');
+    box.setAttribute('aria-describedby','confirm-detail');
+    box.innerHTML=`<form method="dialog">
+      <strong id="confirm-title">${esc(title)}</strong>
+      <p id="confirm-detail">${esc(detail)}</p>
+      <footer><button value="cancel" autofocus>取消</button>
+      <button value="accept" class="${destructive?'destructive':'accept'}">${esc(label)}</button></footer>
+    </form>`;
+    document.body.append(box);
+    return new Promise(resolve=>{
+      box.onclose=()=>{
+        box.remove();
+        resolve(box.returnValue==='accept');
+      };
+      box.showModal();
+    });
   }
 
   function toggleFeishuForm(force) {
@@ -4422,20 +4541,6 @@ function contextHeader(inputs, handoff = '') {
   });
 
   /* ================= 模态框：多算力机工作区选择 & Ubuntu Hub 总控 ================= */
-  function openModal(html) {
-    closePopMenu();
-    document.getElementById('modal-panel').innerHTML = html;
-    document.getElementById('modal-backdrop').classList.add('open');
-  }
-
-  function closeModal() {
-    document.getElementById('modal-backdrop').classList.remove('open');
-  }
-
-  document.getElementById('modal-backdrop').addEventListener('click', (ev) => {
-    if (ev.target === ev.currentTarget) closeModal();
-  });
-
   function openAddWorkspaceModal() {
     const hosts = ui.snap?.catalog?.hosts || [];
     const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
@@ -4449,7 +4554,7 @@ function contextHeader(inputs, handoff = '') {
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">打开工作区标签页</strong>
+        <strong style="font-size:15px">打开工作区</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
       <input id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
@@ -4532,12 +4637,12 @@ function contextHeader(inputs, handoff = '') {
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">24/7 Ubuntu 独立后端 & 多算力机器总控</strong>
+        <strong style="font-size:15px">Hub 与设备</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:6px">
-        <span class="field-label">已注册算力机器状态（通勤时 MacBook 合盖自动离线，Mac Mini 常驻在线）</span>
+        <span class="field-label">已接入的设备</span>
         ${hostsListHtml}
       </div>
 
@@ -4570,6 +4675,7 @@ function contextHeader(inputs, handoff = '') {
         </div>
       `}
 
+      <details class="hub-setup"><summary>部署与接入命令</summary>
       <div style="display:flex;flex-direction:column;gap:6px">
         <div style="display:flex;align-items:center;justify-content:space-between">
           <span class="field-label" style="margin:0">1. Ubuntu 服务器一键常驻部署</span>
@@ -4584,12 +4690,12 @@ function contextHeader(inputs, handoff = '') {
           <button class="mini-tool" data-action="copy-macmini-cmd">${ICONS.copy}<span>复制</span></button>
         </div>
         <div class="code-box">${esc(macMiniCmd)}</div>
-      </div>
+      </div></details>
     `);
   }
 
   /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
-  document.addEventListener('click', (ev) => {
+  document.addEventListener('click', async (ev) => {
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
@@ -4642,7 +4748,7 @@ function contextHeader(inputs, handoff = '') {
       if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
       if (act === 'remove-page') {
         ev.stopPropagation();
-        if (!window.confirm('移除该工作区及其中的 MindFlow 任务？Orca 项目和原有会话会保留。')) return;
+        if (!await askAction('移除当前工作区？','工作区中的 MindFlow 任务会被移除。Orca 项目和原有会话会保留。','移除工作区',true)) return;
         closeModal();
         return void runUiTask(() => removePage(actionEl.dataset.pageId));
       }

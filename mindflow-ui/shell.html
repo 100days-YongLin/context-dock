@@ -41,7 +41,7 @@
 
     <div class="top-right">
       <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>工作台<b id="desk-count" hidden></b></button>
-      <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="24/7 Ubuntu 独立后端与算力机器总控"></button>
+      <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
   </header>
@@ -119,15 +119,15 @@
 </div>
 
 <!-- 悬浮无框胶囊菜单 Portal -->
-<div id="pop-menu" class="pop-menu"></div>
+<div id="pop-menu" popover="manual" class="pop-menu"></div>
 
 <!-- 模态框 -->
-<div id="modal-backdrop" class="modal-backdrop">
+<dialog id="modal-backdrop" class="modal-backdrop" aria-labelledby="modal-title">
   <div id="modal-panel" class="modal-panel"></div>
-</div>
+</dialog>
 
 <div id="sync-note" role="status" hidden></div>
-<div role="status" id="toast" class="toast-pill"></div>
+<div role="status" id="toast" popover="manual" class="toast-pill"></div>
 
 <script type="module">
 /* modules */

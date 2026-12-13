@@ -366,7 +366,7 @@
     showToast('请长按或选中上方文本框内容复制');
   }
 
-  byId('ins-messages').addEventListener('click',ev=>{
+  byId('ins-messages').addEventListener('click',async ev=>{
     const button = ev.target.closest('[data-chat]');
     if (!button) return;
     const action = button.dataset.chat;
@@ -384,7 +384,7 @@
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
     if (action === 'copy') return void copyText(text,'消息已复制');
     if (action === 'reuse') {
-      if (composer.value.trim() && !confirm('用这条消息替换当前草稿？')) return;
+      if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
       composer.value = text;
       composer.oninput();
       composer.focus();

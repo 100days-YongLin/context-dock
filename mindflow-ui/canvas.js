@@ -292,14 +292,26 @@
   }
 
   /* ================= 无边框胶囊浮层菜单（支持二次点击 Toggle 关闭 + 捕获阶段全局关闭） ================= */
+  let menuAnchor=null;
+  byId('pop-menu').addEventListener('keydown',e=>{
+    const items=[...e.currentTarget.querySelectorAll('button:enabled')];
+    const index=items.indexOf(e.target);
+    if(e.key==='Tab')return closePopMenu();
+    if(!items.length||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+    e.preventDefault();
+    const next=e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
+    items[next].focus();
+  });
   function openPopMenuAt(anchorEl, menuKey, html) {
     const menu = document.getElementById('pop-menu');
     if (ui.menuOpen && ui.menuKey === menuKey) {
       closePopMenu();
       return;
     }
-    menu.innerHTML = html;
+    menuAnchor=anchorEl;
+    menu.innerHTML = html || '<div class="pop-group-label">当前设备暂无可用模型</div>';
     menu.classList.add('open');
+    menu.showPopover?.();
     ui.menuOpen = true;
     ui.menuKey = menuKey;
 
@@ -313,12 +325,17 @@
 
     menu.style.left = `${Math.max(10, Math.round(left))}px`;
     menu.style.top = `${Math.round(top)}px`;
+    (menu.querySelector('.active:enabled')||menu.querySelector('button:enabled'))?.focus({preventScroll:true});
   }
 
   function closePopMenu() {
     const menu = document.getElementById('pop-menu');
     if (menu.classList.contains('open')) {
+      const restore=menu.contains(document.activeElement);
+      menu.hidePopover?.();
       menu.classList.remove('open');
+      if(restore)menuAnchor?.focus({preventScroll:true});
+      menuAnchor=null;
       ui.menuOpen = false;
       ui.menuKey = '';
       renderWorkflowTrees(false);
@@ -335,11 +352,10 @@
   }, { capture: true });
 
   document.addEventListener('keydown', (e) => {
-    if (planDialog.open) return;
+    if (document.querySelector('dialog[open]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
       if (ui.menuOpen) closePopMenu();
-      else if (document.getElementById('modal-backdrop').classList.contains('open')) closeModal();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
       else if (ui.inspectorOpen && !fixedDetails()) closeInspector();
     }
@@ -350,7 +366,10 @@
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
     const keys = findHostMeta(node.host).modelKeys;
-    const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value));
+    const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
+      const [agent,model]=(m.value||'').split('::');
+      return {...m,agent:m.agent||agent,model:m.model??model};
+    });
     const curVal = `${node.agent || 'antigravity'}::${node.model || ''}`;
 
     const agModels = models.filter((m) => m.agent === 'antigravity');
@@ -408,11 +427,11 @@
     openPopMenuAt(
       anchorEl,
       `host:${nodeId}`,
-      `<div class="pop-group-label">运行算力机器</div>
+      `<div class="pop-group-label">运行设备</div>
        ${itemsHtml}
        <div class="pop-divider"></div>
        <button class="pop-item" data-action="open-hub-modal">
-         <span class="pop-item-left">${ICONS.server}<span>配置 Ubuntu Hub / 新算力机…</span></span>
+         <span class="pop-item-left">${ICONS.server}<span>Hub 与设备…</span></span>
        </button>`
     );
   }
@@ -448,12 +467,9 @@
     if (!page) return;
     const node = page.nodes.find((n) => n.id === nodeId);
     const hasChildren = page.nodes.some((n) => n.parentId === nodeId);
-    if (node) {
-      const tip = hasChildren
-        ? `确认删除「${node?.title || '该节点'}」及其下属全部子分支吗？`
-        : `确认移除任务「${node?.title || ''}」吗？`;
-      if (!window.confirm(tip)) return;
-    }
+    if (!node || !await askAction('移除「'+node.title+'」？',
+      hasChildren?'这项任务和全部子任务都会从 MindFlow 移除。':'这项任务会从 MindFlow 移除。',
+      hasChildren?'移除全部':'移除任务',true)) return;
     closePopMenu();
     ui.snap = await callHub('mindflow.mutate', {
       op: 'deleteNode',

@@ -74,7 +74,7 @@
       if (foot) {foot.textContent=text;foot.classList.toggle('err',error);}
     }
     function changed() { quick=false;dirty=true;msg('有未保存的修改 · 保存草稿不会启动模型'); }
-    function discard() { return !dirty || confirm('放弃尚未保存的修改？'); }
+    function discard() { return !dirty || askAction('放弃修改？','尚未保存的步骤和要求将丢失。','放弃修改',true); }
     const field=(key,label,v,options,type='text')=>{
       const attr='data-field="'+key+'"';
       const control=options ? `<select ${attr}>${planOptions(options,v)}</select>`
@@ -328,24 +328,24 @@
       if(op==='continue') {
         const row=deskEntries().find(r=>r.session?.orcaSessionId===chatSid);
         if(!row) throw Error('会话还未出现在 Orca 列表，请稍后重试');
-        if(!discard())return;
+        if(!await discard())return;
         planDialog.close();
         return openDeskRow(row);
       }
       if(op==='remove') {n.materials.splice(Number(arg),1);changed();side();return;}
-      if(op==='close') { if(discard()) planDialog.close();return; }
+      if(op==='close') { if(await discard()) planDialog.close();return; }
       if(op==='quick-generate') {tab='settings';side();$('aside').scrollTop=$('aside').scrollHeight;return;}
       if(op==='tab') {tab=arg;side();return;}
       if(op==='chat') {tab='chat';chatSid=arg||n.sid;if(simple)return action('continue');side();return;}
       if(op==='switch') {
-        if(!discard()) {if(!simple)$('#plan-switch').value='';return;}
+        if(!await discard()) {if(!simple)$('#plan-switch').value='';return;}
         choose(await planRequest({op:'get',id:arg}));
       } else if(op==='new'||op==='preset') {
-        if(!discard()) return;
+        if(!await discard()) return;
         choose(fresh(op==='preset'?'dev':'free'),true);
         if(op==='preset')preset='dev';
       } else if(op==='copy'||op==='use'||op==='version') {
-        if(!discard()) return;
+        if(!await discard()) return;
         makeCopy(op==='use'?data.templates[arg].plan:op==='version'?plan.versions[arg].plan:plan);
       } else if(op==='add'||op==='child') {
         if(plan.steps.length>=32) throw Error('最多 32 个步骤');
@@ -353,7 +353,7 @@
         plan.steps.push(s);current=s.id;tab='node';planLayout(plan.steps);dirty=true;focusAfter=true;
       } else if(op==='delete') {
         if(plan.steps.length===1) throw Error('请至少保留一个步骤');
-        if(!confirm('移除此步骤和关联的连线？'))return;
+        if(!await askAction('移除这一步？','与这一步关联的连线也会移除。','移除步骤',true))return;
         plan.steps=plan.steps.filter(x=>x!==n);
         for (const x of plan.steps) {x.deps=x.deps.filter(d=>d.id!==n.id);if(x.repair===n.id)x.repair='';}
         current=plan.steps[0].id;dirty=true;
@@ -364,7 +364,7 @@
       } else if(op==='generate') {
         const planner=plan.steps.find(x=>x.kind==='plan')||plan.steps[0];
         if(!plan.goal.trim()) throw Error('请先填写目标');
-        if(!confirm('保存当前草稿，并调用 '+planModel(planner.model)+' 生成一份独立计划？只调用一次，不启动后续步骤。'))return;
+        if(!await askAction('生成新计划？','保存当前草稿，并调用一次 '+planModel(planner.model)+'。后续步骤不会启动。','生成计划'))return;
         await save();
         const p=await planRequest({op:'generate',pageId:plan.pageId,source:plan.source,implementModel:plan.steps.find(x=>x.kind==='work')?.model,
           plan:{...plan,title:plan.title+' · AI',steps:[{...planner,kind:'plan',deps:[],repair:''}]}});
@@ -375,10 +375,10 @@
         if(op==='start'||op==='template') {
           if(editable() && (dirty || !plan.id)) await save();
           const destinations=[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>findHostMeta(s.host).label+' · '+s.dir))];
-          if(op==='start' && !simple && !confirm('启动 '+plan.steps.length+' 个步骤？本次最多派发 '+plan.budget+' 次模型调用，允许修改指定项目。跨设备只传文本，不自动同步文件。\n'+destinations.join('\n'))) {render();return;}
+          if(op==='start' && !simple && !await askAction('启动 '+plan.steps.length+' 个步骤？','本次最多派发 '+plan.budget+' 次模型调用，允许修改指定项目。跨设备只传文本，不自动同步文件。\n'+destinations.join('\n'),'开始执行')) {render();return;}
         }
-        if(['cancel','pause'].includes(op)&&!confirm('停止后续派发？已启动的 Orca 会话不会被中断。'))return;
-        if(['retry','override'].includes(op)&&!confirm('请先核实原会话状态，避免重复执行或误放行。继续？'))return;
+        if(['cancel','pause'].includes(op)&&!await askAction(op==='pause'?'暂停派发？':'取消计划？','停止派发后续任务，已经启动的 Orca 会话将继续运行。',op==='pause'?'暂停':'取消计划',op==='cancel'))return;
+        if(['retry','override'].includes(op)&&!await askAction(op==='retry'?'重新执行这一步？':'手动标记完成？','请先核实原会话状态，避免重复执行或误放行。',op==='retry'?'重新执行':'标记完成'))return;
         const p=await planRequest({op,id:plan.id,stepId:n.id,rev:plan.rev,note});
         note='';await fetchList();
         if(op==='template') {side();msg('模板已保存');return;}
@@ -411,7 +411,7 @@
     planDialog.oninput=edit;
     planDialog.onchange=e=>{if(e.target.id==='plan-switch'&&e.target.value) void operate('switch:'+e.target.value);};
     planDialog.onclick=e=>{const b=e.target.closest('[data-p]');if(b)void operate(b.dataset.p);};
-    planDialog.oncancel=e=>{if(busy||!discard())e.preventDefault();};
+    planDialog.oncancel=e=>{e.preventDefault();if(!busy)void operate('close');};
     planDialog.onclose=()=>{clearInterval(runTimer);clearInterval(chatTimer);planDialog.replaceChildren();};
     planDialog.classList.add('dispatch');
     planDialog.innerHTML='<div class="plan-foot">正在读取计划…</div>';planDialog.showModal();

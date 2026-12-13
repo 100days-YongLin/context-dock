@@ -48,20 +48,6 @@
   });
 
   /* ================= 模态框：多算力机工作区选择 & Ubuntu Hub 总控 ================= */
-  function openModal(html) {
-    closePopMenu();
-    document.getElementById('modal-panel').innerHTML = html;
-    document.getElementById('modal-backdrop').classList.add('open');
-  }
-
-  function closeModal() {
-    document.getElementById('modal-backdrop').classList.remove('open');
-  }
-
-  document.getElementById('modal-backdrop').addEventListener('click', (ev) => {
-    if (ev.target === ev.currentTarget) closeModal();
-  });
-
   function openAddWorkspaceModal() {
     const hosts = ui.snap?.catalog?.hosts || [];
     const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
@@ -75,7 +61,7 @@
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">打开工作区标签页</strong>
+        <strong style="font-size:15px">打开工作区</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
       <input id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
@@ -158,12 +144,12 @@
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">24/7 Ubuntu 独立后端 & 多算力机器总控</strong>
+        <strong style="font-size:15px">Hub 与设备</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:6px">
-        <span class="field-label">已注册算力机器状态（通勤时 MacBook 合盖自动离线，Mac Mini 常驻在线）</span>
+        <span class="field-label">已接入的设备</span>
         ${hostsListHtml}
       </div>
 
@@ -196,6 +182,7 @@
         </div>
       `}
 
+      <details class="hub-setup"><summary>部署与接入命令</summary>
       <div style="display:flex;flex-direction:column;gap:6px">
         <div style="display:flex;align-items:center;justify-content:space-between">
           <span class="field-label" style="margin:0">1. Ubuntu 服务器一键常驻部署</span>
@@ -210,12 +197,12 @@
           <button class="mini-tool" data-action="copy-macmini-cmd">${ICONS.copy}<span>复制</span></button>
         </div>
         <div class="code-box">${esc(macMiniCmd)}</div>
-      </div>
+      </div></details>
     `);
   }
 
   /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
-  document.addEventListener('click', (ev) => {
+  document.addEventListener('click', async (ev) => {
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
@@ -268,7 +255,7 @@
       if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
       if (act === 'remove-page') {
         ev.stopPropagation();
-        if (!window.confirm('移除该工作区及其中的 MindFlow 任务？Orca 项目和原有会话会保留。')) return;
+        if (!await askAction('移除当前工作区？','工作区中的 MindFlow 任务会被移除。Orca 项目和原有会话会保留。','移除工作区',true)) return;
         closeModal();
         return void runUiTask(() => removePage(actionEl.dataset.pageId));
       }

@@ -1,0 +1,79 @@
+  dialog.modal-backdrop { width:min(540px,calc(100vw - 28px)); max-width:none; margin:auto; padding:0; border:1px solid var(--border-strong); border-radius:16px; }
+  .modal-panel { display:flex; flex-direction:column; gap:12px; max-height:86dvh; overflow:auto; overscroll-behavior:contain; padding:18px 20px; }
+  .modal-panel>* { flex-shrink:0; }
+  .modal-panel>:first-child { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .modal-panel #modal-title { font-size:16px; line-height:1.4; }
+  .modal-panel label { font-size:13px; }
+  .modal-panel label:has(+.finder) { margin-bottom:-6px; }
+  .modal-panel small { color:var(--muted); line-height:1.55; }
+  .modal-panel .picker-head:last-child { justify-content:flex-end; gap:8px; }
+  .modal-panel #reset-tab { margin-right:auto; }
+  @media(max-width:600px) {
+    .modal-panel { padding:14px; }
+  }
+
+  /* Shared system surfaces for browser and embedded Orca windows. */
+  :is(dialog,#pop-menu,#toast) {
+    --surface:light-dark(rgb(249 249 251 / 97%),rgb(38 38 41 / 97%));
+    --control:light-dark(#fff,rgb(255 255 255 / 9%));
+    --line:light-dark(rgb(0 0 0 / 13%),rgb(255 255 255 / 14%));
+    --elevation:0 18px 55px rgb(0 0 0 / 24%),0 3px 9px rgb(0 0 0 / 9%),inset 0 1px rgb(255 255 255 / 9%);
+    color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;
+    font-size:13px; line-height:1.48; accent-color:var(--accent);
+  }
+  dialog.modal-backdrop,#plan-dialog,#action-confirm,#pop-menu,#toast {
+    background:var(--surface); border:1px solid var(--line); box-shadow:var(--elevation);
+    backdrop-filter:blur(24px) saturate(155%);
+  }
+  dialog::backdrop,dialog.modal-backdrop::backdrop,#plan-dialog::backdrop {
+    background:light-dark(rgb(15 18 28 / 19%),rgb(0 0 0 / 38%)); backdrop-filter:none;
+  }
+  #action-confirm { padding:20px; margin:auto; width:min(370px,calc(100vw - 32px)); max-width:none; max-height:88dvh; border-radius:15px; }
+  #action-confirm strong { display:block; font-size:16px; line-height:1.35; overflow-wrap:anywhere; }
+  #action-confirm p { color:var(--fg-2); font-size:13px; line-height:1.55; overflow-wrap:anywhere; white-space:pre-wrap; margin:8px 0 22px; }
+  #action-confirm footer { display:flex; gap:9px; justify-content:flex-end; }
+  #action-confirm button,.modal-panel .icon-pill-btn:not(.ghost),#plan-dialog .plan-btn {
+    border:1px solid var(--line); border-radius:7px; padding:5px 12px; min-height:30px; font-size:13px;
+    font-weight:500; background:var(--control); box-shadow:0 1px 2px rgb(0 0 0 / 6%); cursor:pointer;
+  }
+  #action-confirm button { min-width:82px; }
+  #action-confirm .accept,.modal-panel .icon-pill-btn.primary,#plan-dialog .cta,#plan-dialog .cta:hover {
+    color:white; background:light-dark(#006be6,#176bd5); border-color:transparent;
+  }
+  #action-confirm .destructive { background:light-dark(#d32e28,#ca3430); border-color:transparent; color:white; }
+  #action-confirm button:hover,dialog button:enabled:active { filter:brightness(.93); }
+  dialog :focus-visible,#plan-dialog :is(textarea,input,select):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .modal-panel :is(.finder,.field-input),#plan-dialog :is(input:not([type=checkbox]),textarea,select) {
+    color:var(--fg); background:var(--control); border:1px solid var(--line); border-radius:8px; font-size:13px; padding:8px 10px;
+  }
+  .modal-panel>:first-child [data-action=close-modal] {
+    background:var(--pill); color:var(--fg-2); border:0; border-radius:50%; display:grid; place-items:center; padding:0; width:25px; height:25px; min-height:25px; flex:none;
+  }
+  .modal-panel>:first-child [data-action=close-modal]:hover { background:var(--pill-hover); }
+  .modal-panel .result-row,.modal-panel .proj-item { background:transparent; border-radius:7px; }
+  .modal-panel :is(.result-row,.proj-item):hover { background:var(--accent-soft); }
+  .hub-setup { border-top:1px solid var(--line); padding-top:12px; }
+  .hub-setup summary { cursor:pointer; font-weight:500; }
+  .hub-setup>div { margin-top:12px; }
+  #plan-dialog { margin:auto; }
+  #plan-dialog.dispatch header { padding-bottom:12px; border-bottom:1px solid var(--line); }
+  #plan-dialog.dispatch header strong { font-size:16px; }
+  #plan-dialog.dispatch .plan-btn:not(.cta) { box-shadow:none; }
+  #plan-dialog.dispatch .cta { border-radius:8px; padding:6px 16px; font-size:13px; }
+  #plan-dialog.dispatch .dispatch-node { background:var(--control); border-radius:11px; }
+  #plan-dialog.dispatch .dispatch-node[data-state=running] { background:var(--accent-soft); }
+  #plan-dialog.dispatch .dispatch-node textarea { border:0; padding:5px; resize:vertical; }
+  #plan-dialog.dispatch .sequence-presets { padding:3px; gap:2px; border-radius:9px; width:fit-content; background:var(--pill); }
+  #plan-dialog.dispatch .sequence-presets button { padding:4px 10px; min-height:27px; }
+  #plan-dialog.dispatch .sequence-presets button.current { color:var(--fg); background:var(--control); border-color:var(--line); box-shadow:0 1px 3px rgb(0 0 0 / 10%); }
+  #pop-menu { inset:auto; margin:0; border-radius:11px; padding:5px; max-width:min(300px,calc(100vw - 20px)); }
+  #pop-menu .pop-item { border-radius:6px; font-size:13px; padding:6px 9px; color:var(--fg); }
+  #pop-menu .pop-item.active { background:transparent; font-weight:600; color:var(--accent-fg); }
+  #pop-menu .pop-item:enabled:is(:hover,:focus-visible) { background:#176bd5; color:white; outline:none; }
+  #pop-menu .pop-item:is(:hover,:focus-visible) .pop-item-sub { color:inherit; }
+  #toast { margin:0; top:auto; right:auto; padding:9px 16px; border-radius:11px; overflow-wrap:anywhere; }
+  @media(max-width:600px) {
+    #action-confirm button,.modal-panel .icon-pill-btn:not(.ghost),#plan-dialog.dispatch .cta { min-height:38px; }
+    .modal-panel :is(.finder,.field-input),#plan-dialog.dispatch :is(textarea,select) { font-size:16px; }
+    #plan-dialog.dispatch .sequence-presets button { padding:6px 8px; }
+  }

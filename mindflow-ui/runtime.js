@@ -94,8 +94,9 @@
     const el = document.getElementById('toast');
     el.textContent = String(msg || '');
     el.style.display = 'block';
+    el.showPopover?.();
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3000);
+    toastTimer = setTimeout(() => { el.hidePopover?.();el.style.display = 'none'; }, 3000);
   }
 
   async function runUiTask(fn) {

@@ -46,7 +46,7 @@
     for (const chat of ui.snap.orcaSessions || []) {
       const key = deskKey(chat);
       const version = chat.messageVersion || String(chat.updatedAt || 0);
-      const visible = !document.hidden && ui.inspectorOpen && !byId('modal-backdrop').classList.contains('open')
+      const visible = !document.hidden && ui.inspectorOpen && !byId('modal-backdrop').open
         && activePage()?.nodes.some(n=>n.id===ui.inspectorNodeId && deskKey(n)===key);
       if (first || visible) {
         if (seenChats[key] !== version) { seenChats[key]=version; changed=true; }

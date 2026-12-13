@@ -88,3 +88,15 @@ test('Hub dispatch, concurrent click rejection, output sync and machine handoff'
     } else assert.equal(job.payload.node.lastAssistantMessage,'done')
   }
 })
+
+test('explicit unavailable machine remains selected and cannot silently fall back', async t => {
+  const {api,buildSnapshot} = await hub(t)
+  const ids = {pageId:'page_default',nodeId:'node_root_1'}
+  await api('worker/heartbeat',{workerId:'online'})
+  await api('request',{name:'mindflow.mutate',input:{...ids,op:'updateNode',host:'offline'}})
+  assert.equal(buildSnapshot().pages[0].nodes[0].host,'offline')
+  const res = await api('request',{name:'mindflow.runNode',input:{...ids,promptOverride:'test'}})
+  assert.equal(res.ok,false)
+  assert.match(res.error,/离线/)
+  assert.deepEqual((await api('worker/heartbeat',{workerId:'online'})).jobs,[])
+})

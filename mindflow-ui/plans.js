@@ -36,15 +36,18 @@
     const hosts=()=>ui.snap.catalog.hosts.map(h=>[h.id,h.label+(h.online?'':' · 离线')]);
     const dirs=h=>ui.snap.catalog.projects.filter(p=>p.hostId===h).map(p=>[p.workDir,p.title+' · '+p.workDir]);
     const models=h=>(findHostMeta(h).modelKeys||[]).map(k=>[k,planModel(k)]);
-    const assignees=['codex::','antigravity::gemini'].map(prefix=>models(host).find(([key])=>key.startsWith(prefix))).filter(Boolean);
+    const planningPrompt='制定计划，列出步骤和验收标准。';
+    const soloPrompt='按要求完成任务并说明结果。';
     function fresh() {
       const a=planStep('plan',null,host,dir),b=planStep('work',a,host,dir),c=planStep('review',b,host,dir);
-      a.title='制定计划';b.title='编码实现';c.title='独立验收';c.repair=b.id;
+      a.title='制定计划';b.title='编码实现';c.title='独立验收';a.prompt=planningPrompt;
+      b.prompt='按上一步计划实施，说明改动和测试结果。';
+      c.prompt='对照计划验收实施结果，列出证据和问题。';
       return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新计划',
         goal:(source?.prompt || source?.title || '').slice(0,10000),
-        steps:[a,b,c],mode:'semi',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
+        steps:[a,b,c],mode:'auto',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
     }
-    let simple=true,history=false,quick=false,choice='team',attach=false;
+    let simple=true,history=false,quick=false,alternate=null,attach=false;
     const context=source?.lastAssistantMessage || '';
     function prepare() {
       if(!quick)return;
@@ -64,7 +67,7 @@
     }
     function choose(p,isNew=false) {
       quick=isNew;
-      history=false;choice='team';attach=false;
+      history=false;alternate=null;attach=false;
       plan=p;
       if (plan.steps.some(n=>n.x==null || n.y==null)) planLayout(plan.steps);
       current=spotlight(p).id;
@@ -192,8 +195,7 @@
       planDialog.classList.toggle('dispatch',simple);
       if(simple) {
         clearInterval(chatTimer);
-        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,choices:quick?assignees:[],
-          choice,context:quick?context:'',attach,note});
+        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,models,context:quick?context:'',attach,note});
         if(editable()&&!history)$('textarea')?.focus();
         return;
       }
@@ -229,12 +231,9 @@
           dirty=true;msg('');
           if(key==='p.goal')plan.goal=el.value;
           if(key==='attach')attach=el.checked;
-          if(key==='assignee') {
-            choice=el.value;
-            const preset=fresh();
-            plan.steps=choice==='team'?preset.steps:[{...preset.steps[1],model:choice,deps:[],prompt:'直接按用户要求完成任务，并说明结果。',title:'处理任务'}];
-            plan.mode=choice==='team'?'semi':'auto';
-            current=plan.steps[0].id;planLayout(plan.steps);render();
+          if(key==='model'||key==='prompt') {
+            const target=plan.steps.find(s=>s.id===el.dataset.step);
+            if(target)target[key]=el.value;
           }
         }
         return;
@@ -292,7 +291,16 @@
         if(key==='graph' && attach)prepare();
         simple=key==='simple';focusAfter=true;render();return;
       }
+      if(key==='toggle-team' && quick) {
+        const previous=plan.steps;
+        plan.steps=alternate || [{...planStep('work',null,host,dir),title:'处理任务',prompt:soloPrompt}];
+        alternate=previous;current=plan.steps[0].id;
+        planLayout(plan.steps);dirty=true;render();return;
+      }
       if(key==='dispatch') {
+        if(quick && plan.steps.some(s=>!s.prompt.trim()))throw Error('请写下每一步要做的事');
+        if(quick && !plan.goal.trim() && plan.steps[0].prompt.trim() && plan.steps[0].prompt!==(plan.steps.length===1?soloPrompt:planningPrompt))
+          plan.goal=plan.steps[0].prompt.trim();
         if(!plan.goal.trim())throw Error('请先写下任务要求');
         if(plan.steps.some(s=>s.kind!=='human'&&(!s.dir||!s.model)))throw Error('缺少项目目录或模型，请在导图里选择');
         prepare();

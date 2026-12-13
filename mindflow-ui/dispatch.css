@@ -15,3 +15,22 @@
   #plan-dialog.dispatch .cta:hover { background:var(--accent); color:white; filter:brightness(1.08); }
   .dispatch .plan-foot:empty { display:none; }
   .dispatch .msg-body { line-height:1.65; overflow-x:auto; }
+  #plan-dialog.dispatch:has(.dispatch-chain) { width:min(884px,calc(100vw - 24px)); }
+  .dispatch-chain { display:flex; gap:30px; padding:2px; }
+  .dispatch-node { position:relative; flex:1; min-width:0; padding:12px; display:grid; align-content:start; gap:10px; border:1px solid var(--border); border-radius:14px; }
+  .dispatch-node strong { display:flex; gap:8px; align-items:center; }
+  .dispatch-node b { display:grid; place-items:center; border-radius:50%; width:23px; height:23px; font-size:12px; color:var(--accent-fg); background:var(--accent-soft); }
+  .dispatch-node:not(:last-child)::after { content:'→'; position:absolute; top:50%; left:100%; width:32px; text-align:center; transform:translateY(-50%); font-size:21px; color:var(--muted); }
+  .dispatch-node:is([data-state=running],[data-state=sending]) { border-color:var(--accent); background:var(--accent-soft); }
+  .dispatch-node[data-state=failed] { border-color:var(--danger); }
+  .dispatch-node[data-state=done] b { background:var(--accent); color:white; }
+  #plan-dialog.dispatch .dispatch-node textarea { font-size:14px; padding:8px; background:transparent; }
+  #plan-dialog.dispatch .dispatch-node select { font-size:13px; }
+  @media(max-width:740px) {
+    .dispatch-chain { flex-direction:column; gap:22px; }
+    .dispatch-node { grid-template-columns:auto minmax(0,1fr); align-items:center; gap:6px 12px; padding:9px; }
+    .dispatch-node textarea,.dispatch-node small { grid-column:1/-1; }
+    #plan-dialog.dispatch .dispatch-node textarea { height:64px; }
+    .dispatch-node:not(:last-child)::after { content:'↓'; left:50%; top:100%; transform:translateX(-50%); line-height:23px; font-size:17px; }
+    .dispatch footer small { order:3; width:100%; }
+  }

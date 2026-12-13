@@ -132,3 +132,32 @@ test('manual steps, supplemental instruction, device outage and cancellation do 
   await assert.rejects(q.act('approve','two'))
   assert.equal(q.jobs.length,2)
 })
+
+test('automatic handoff sends the plan to implementation and both results to review',async t=>{
+  const gemini={model:'antigravity::gemini'}
+  const q=await setup(t,[node('plan','plan',[],gemini),node('build','work',['plan'],{prompt:'实现筛选'}),node('check','review',['build'],gemini)])
+  q.w.models.push({value:gemini.model})
+  await q.act('start')
+  await q.tick()
+  assert.equal(q.jobs.length,1)
+  const plan='方案开头\n'+'验证筛选规则。'.repeat(800)+'\n方案结尾'
+  await q.finish(0,'PASS',plan)
+  assert.ok(q.jobs[1].prompt.includes(plan))
+  assert.match(q.jobs[1].prompt,/实现筛选/)
+  await q.finish(1,'PASS','实施记录 12 项通过')
+  assert.deepEqual(q.jobs.map(j=>j.agent),['antigravity','codex','antigravity'])
+  assert.ok(q.jobs[2].prompt.includes(plan))
+  assert.match(q.jobs[2].prompt,/实施记录 12 项通过/)
+  await q.finish(2,'PASS','验收通过')
+  assert.equal((await q.read()).state,'done')
+})
+
+test('automatic handoff stops on a failed plan',async t=>{
+  const q=await setup(t,[node('plan'),node('build','work',['plan']),node('check','review',['build'])])
+  await q.act('start')
+  await q.tick()
+  await q.finish(0,'FAIL','缺少文件')
+  await q.tick()
+  assert.equal((await q.read()).steps[0].state,'failed')
+  assert.equal(q.jobs.length,1)
+})

@@ -1514,6 +1514,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #plan-dialog.dispatch .cta:hover { background:var(--accent); color:white; filter:brightness(1.08); }
   .dispatch .plan-foot:empty { display:none; }
   .dispatch .msg-body { line-height:1.65; overflow-x:auto; }
+  #plan-dialog.dispatch:has(.dispatch-chain) { width:min(884px,calc(100vw - 24px)); }
+  .dispatch-chain { display:flex; gap:30px; padding:2px; }
+  .dispatch-node { position:relative; flex:1; min-width:0; padding:12px; display:grid; align-content:start; gap:10px; border:1px solid var(--border); border-radius:14px; }
+  .dispatch-node strong { display:flex; gap:8px; align-items:center; }
+  .dispatch-node b { display:grid; place-items:center; border-radius:50%; width:23px; height:23px; font-size:12px; color:var(--accent-fg); background:var(--accent-soft); }
+  .dispatch-node:not(:last-child)::after { content:'→'; position:absolute; top:50%; left:100%; width:32px; text-align:center; transform:translateY(-50%); font-size:21px; color:var(--muted); }
+  .dispatch-node:is([data-state=running],[data-state=sending]) { border-color:var(--accent); background:var(--accent-soft); }
+  .dispatch-node[data-state=failed] { border-color:var(--danger); }
+  .dispatch-node[data-state=done] b { background:var(--accent); color:white; }
+  #plan-dialog.dispatch .dispatch-node textarea { font-size:14px; padding:8px; background:transparent; }
+  #plan-dialog.dispatch .dispatch-node select { font-size:13px; }
+  @media(max-width:740px) {
+    .dispatch-chain { flex-direction:column; gap:22px; }
+    .dispatch-node { grid-template-columns:auto minmax(0,1fr); align-items:center; gap:6px 12px; padding:9px; }
+    .dispatch-node textarea,.dispatch-node small { grid-column:1/-1; }
+    #plan-dialog.dispatch .dispatch-node textarea { height:64px; }
+    .dispatch-node:not(:last-child)::after { content:'↓'; left:50%; top:100%; transform:translateX(-50%); line-height:23px; font-size:17px; }
+    .dispatch footer small { order:3; width:100%; }
+  }
 </style>
 </head>
 <body>
@@ -3782,7 +3801,20 @@ function contextHeader(inputs, handoff = '') {
     }
   }
 
-  function dispatchView({plan,n,records,history,choices,choice,context,attach,note}) {
+  function dispatchChain(steps,models) {
+    const editing=!!models;
+    return '<div class="dispatch-chain">'+steps.map((s,i)=>{
+      const label=steps.length===1?'任务':planKinds[s.kind];
+      const available=editing?models(s.host):[];
+      if(editing&&!available.some(([key])=>key===s.model))available.unshift([s.model,'暂不可用 · '+planModel(s.model)]);
+      const fields=editing?`<select data-step="${esc(s.id)}" data-field="model" aria-label="${label}模型">
+        ${planOptions(available,s.model)}</select>
+        <textarea rows="3" maxlength="6000" data-step="${esc(s.id)}" data-field="prompt" aria-label="${label}要求" placeholder="这一步要做什么？">${esc(s.prompt)}</textarea>`:
+        `<span>${esc(planModel(s.model))}</span><small>${planStates[s.state]||''}</small>`;
+      return `<div class="dispatch-node" data-state="${s.state||'draft'}"><strong><b>${i+1}</b>${label}</strong>${fields}</div>`;
+    }).join('')+'</div>';
+  }
+  function dispatchView({plan,n,records,history,quick,models,context,attach,note}) {
     const draft=plan.state==='draft', running=plan.state==='running';
     const button=planBtn, primary=(key,label)=>button(key,label,'cta');
     const heading=history?'派活记录':draft?'派活':plan.title;
@@ -3792,17 +3824,19 @@ function contextHeader(inputs, handoff = '') {
     const frame=body=>header+body+'<div class="plan-foot" role="status"></div>';
     if(history) return frame('<section>'+records.map(x=>button('switch:'+x.id,
       (x.attention?'● ':'')+(ui.snap.pages.find(p=>p.id===x.pageId)?.title || '')+' / '+x.title+' · '+planStates[x.state],'dispatch-record')).join('')+'</section>');
-    const graph=button('graph','查看导图');
+    const graph=button('graph',draft?'高级编辑':'查看导图');
+    const chain=plan.steps.length===3 && plan.steps.every((s,i)=>s.kind===['plan','work','review'][i] &&
+      (i===0?!s.deps.length:s.deps.length===1 && s.deps[0].id===plan.steps[i-1].id));
     if(draft) {
       const destinations=[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>findHostMeta(s.host).label+' · '+(s.dir||'未选目录')))];
       const team=plan.steps.map(s=>s.kind==='human'?'人工':s.model.startsWith('antigravity::gemini')?'Gemini':s.model.startsWith('codex::')?'Codex':planModel(s.model));
       const roles=team.map((name,i)=>name+' '+planKinds[plan.steps[i].kind]).join(' → ');
       return frame(`<section>
-        <textarea autofocus data-field="p.goal" aria-label="任务要求" maxlength="10000" placeholder="要做什么？写一句要求就可以派发" rows="4">${esc(plan.goal)}</textarea>
+        <textarea autofocus data-field="p.goal" aria-label="任务要求" maxlength="10000" placeholder="这次要完成什么？" rows="2">${esc(plan.goal)}</textarea>
         ${context?`<details><summary>当前任务的上次回复</summary><label><input type="checkbox" data-field="attach" ${attach?'checked':''}>随任务发送</label><p>${esc(context)}</p></details>`:''}
-        ${choices.length?`<select aria-label="交给谁" data-field="assignee">${planOptions([['team',choice==='team'?roles:'规划 → 实施 → 验收'],...choices.map(([key,label])=>[key,'只交给 '+label])],choice)}</select>`:`<div>${esc(roles)}</div>`}
+        ${quick||chain?dispatchChain(plan.steps,models):'<div>'+esc(roles)+'</div>'}
         <small>${esc(destinations.join('、'))}</small>
-      </section><footer>${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':'直接执行'}</small>
+      </section><footer>${quick?button('toggle-team',chain?'只派给一个 AI':'恢复三步分工'):''}${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':chain?'自动接力 · 验收会收到计划和实施结果':''}</small>
       ${primary('dispatch','派发')}</footer>`);
     }
     const approval=running&&['approval','manual'].includes(n.state);
@@ -3812,6 +3846,8 @@ function contextHeader(inputs, handoff = '') {
       running&&n.state==='failed'?primary('retry','重试'):plan.state==='paused'?primary('resume','继续'):'';
     return frame(`<section>
       <small>${planStates[plan.state]} · ${plan.steps.filter(s=>['done','skipped'].includes(s.state)).length} / ${plan.steps.length}</small>
+      ${chain?dispatchChain(plan.steps)+plan.steps.filter(s=>s!==n && s.result && !upstream.includes(s.result)).map(s=>
+        '<details><summary>'+planKinds[s.kind]+'结果</summary><div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div></details>').join(''):''}
       <strong>${esc(n.title)} · ${esc(n.kind==='human'?'人工':planModel(n.model))} · ${planStates[n.state]||''}</strong>
       ${result?'<div class="msg-body">'+formatMessageBodyHtml(result)+'</div>':''}
       ${n.error?'<div class="ps-failed">'+esc(n.error)+'</div>':''}
@@ -3857,15 +3893,18 @@ function contextHeader(inputs, handoff = '') {
     const hosts=()=>ui.snap.catalog.hosts.map(h=>[h.id,h.label+(h.online?'':' · 离线')]);
     const dirs=h=>ui.snap.catalog.projects.filter(p=>p.hostId===h).map(p=>[p.workDir,p.title+' · '+p.workDir]);
     const models=h=>(findHostMeta(h).modelKeys||[]).map(k=>[k,planModel(k)]);
-    const assignees=['codex::','antigravity::gemini'].map(prefix=>models(host).find(([key])=>key.startsWith(prefix))).filter(Boolean);
+    const planningPrompt='制定计划，列出步骤和验收标准。';
+    const soloPrompt='按要求完成任务并说明结果。';
     function fresh() {
       const a=planStep('plan',null,host,dir),b=planStep('work',a,host,dir),c=planStep('review',b,host,dir);
-      a.title='制定计划';b.title='编码实现';c.title='独立验收';c.repair=b.id;
+      a.title='制定计划';b.title='编码实现';c.title='独立验收';a.prompt=planningPrompt;
+      b.prompt='按上一步计划实施，说明改动和测试结果。';
+      c.prompt='对照计划验收实施结果，列出证据和问题。';
       return {pageId:page.id,source:source?.id,title:source?.title || page.title+' · 新计划',
         goal:(source?.prompt || source?.title || '').slice(0,10000),
-        steps:[a,b,c],mode:'semi',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
+        steps:[a,b,c],mode:'auto',budget:16,parallel:2,maxFix:3,timeout:60,state:'draft'};
     }
-    let simple=true,history=false,quick=false,choice='team',attach=false;
+    let simple=true,history=false,quick=false,alternate=null,attach=false;
     const context=source?.lastAssistantMessage || '';
     function prepare() {
       if(!quick)return;
@@ -3885,7 +3924,7 @@ function contextHeader(inputs, handoff = '') {
     }
     function choose(p,isNew=false) {
       quick=isNew;
-      history=false;choice='team';attach=false;
+      history=false;alternate=null;attach=false;
       plan=p;
       if (plan.steps.some(n=>n.x==null || n.y==null)) planLayout(plan.steps);
       current=spotlight(p).id;
@@ -4013,8 +4052,7 @@ function contextHeader(inputs, handoff = '') {
       planDialog.classList.toggle('dispatch',simple);
       if(simple) {
         clearInterval(chatTimer);
-        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,choices:quick?assignees:[],
-          choice,context:quick?context:'',attach,note});
+        planDialog.innerHTML=dispatchView({plan,n:step(),records:data.plans,history,quick,models,context:quick?context:'',attach,note});
         if(editable()&&!history)$('textarea')?.focus();
         return;
       }
@@ -4050,12 +4088,9 @@ function contextHeader(inputs, handoff = '') {
           dirty=true;msg('');
           if(key==='p.goal')plan.goal=el.value;
           if(key==='attach')attach=el.checked;
-          if(key==='assignee') {
-            choice=el.value;
-            const preset=fresh();
-            plan.steps=choice==='team'?preset.steps:[{...preset.steps[1],model:choice,deps:[],prompt:'直接按用户要求完成任务，并说明结果。',title:'处理任务'}];
-            plan.mode=choice==='team'?'semi':'auto';
-            current=plan.steps[0].id;planLayout(plan.steps);render();
+          if(key==='model'||key==='prompt') {
+            const target=plan.steps.find(s=>s.id===el.dataset.step);
+            if(target)target[key]=el.value;
           }
         }
         return;
@@ -4113,7 +4148,16 @@ function contextHeader(inputs, handoff = '') {
         if(key==='graph' && attach)prepare();
         simple=key==='simple';focusAfter=true;render();return;
       }
+      if(key==='toggle-team' && quick) {
+        const previous=plan.steps;
+        plan.steps=alternate || [{...planStep('work',null,host,dir),title:'处理任务',prompt:soloPrompt}];
+        alternate=previous;current=plan.steps[0].id;
+        planLayout(plan.steps);dirty=true;render();return;
+      }
       if(key==='dispatch') {
+        if(quick && plan.steps.some(s=>!s.prompt.trim()))throw Error('请写下每一步要做的事');
+        if(quick && !plan.goal.trim() && plan.steps[0].prompt.trim() && plan.steps[0].prompt!==(plan.steps.length===1?soloPrompt:planningPrompt))
+          plan.goal=plan.steps[0].prompt.trim();
         if(!plan.goal.trim())throw Error('请先写下任务要求');
         if(plan.steps.some(s=>s.kind!=='human'&&(!s.dir||!s.model)))throw Error('缺少项目目录或模型，请在导图里选择');
         prepare();

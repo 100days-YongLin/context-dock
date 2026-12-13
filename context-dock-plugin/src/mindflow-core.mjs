@@ -1,3 +1,4 @@
+import { indexOrca } from './orca-index.mjs'
 import { applyLayout } from './layout.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -471,6 +472,9 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   const raw = readMindflowRaw(root)
   const liveAgentMap = await fetchLiveAgentsByHost(catalog.hosts)
 
+  const local = [...liveAgentMap.values()].filter(a => a._hostKey === 'local')
+  const index = await indexOrca(catalog.projects || [], local)
+  for (const agent of index.agents) liveAgentMap.set(agent.orcaSessionId, {...agent,_hostKey:'local'})
   let totalRunning = 0
 
   const enrichedPages = raw.pages.map((page) => {
@@ -506,15 +510,18 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       if (n.orcaSessionId) boundSessionIds.add(n.orcaSessionId)
     }
   }
-  const unboundLiveSessions = [...liveAgentMap.values()]
-    .filter((a) => a.orcaSessionId && !boundSessionIds.has(a.orcaSessionId))
-    .slice(0, 20)
+  const orcaSessions = [...liveAgentMap.values()]
+    .filter((a) => a.orcaSessionId)
     .map((a) => ({
       orcaSessionId: a.orcaSessionId,
       title: a.title || a.workspace || '未命名对话',
       agent: a.agent || 'antigravity',
       state: a.state || 'done',
       repo: a.repo || '',
+      model: a.model || '',
+      workspace: a.workspace || '',
+      worktreeId: a.worktreeId || '',
+      updatedAt: a.updatedAt || 0,
       workDir: String(a.worktreeId || '').split('::')[1] || '',
       host: a._hostKey || 'local'
     }))
@@ -525,9 +532,10 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     selectedNodeId: raw.selectedNodeId || '',
     totalRunning,
     feishuRootFolder: vaultSnap.feishuRootFolder || null,
-    catalog,
+    catalog: {...catalog,projects:index.projects},
     shelf: collectContextShelf(vaultSnap),
-    unboundLiveSessions,
+    orcaSessions,
+    unboundLiveSessions: orcaSessions.filter(a => !boundSessionIds.has(a.orcaSessionId)).slice(0,20),
     pages: enrichedPages
   }
 }
@@ -654,7 +662,7 @@ export async function runOrSteerMindflowNode(
     Boolean(node.orcaSessionId) &&
     ((node.launchedAgent && node.launchedAgent !== node.agent) ||
       (node.launchedHost && node.launchedHost !== node.host) ||
-      (node.launchedModel && node.model && node.launchedModel !== node.model))
+      (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
 
   // 情况 1：已有运行/就绪会话，且未切换模型或机器 -> 直接通过 orca agent send 在当前节点内实时追发/纠偏！
   if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
@@ -852,6 +860,7 @@ export async function mutateMindflowGraph(
         id,
         title,
         workDir: payload.workDir || '',
+        projectHost: payload.host || 'local',
         selectedNodeId: rootNodeId,
         nodes: [
           {
@@ -942,9 +951,16 @@ export async function mutateMindflowGraph(
     }
 
     if (op === 'importSession') {
+      if (!payload.orcaSessionId) throw Error('请选择有效的 Orca 会话')
+      const existing = page.nodes.find(n => n.orcaSessionId === payload.orcaSessionId)
+      if (existing) {
+        page.selectedNodeId = existing.id
+        if (st.activePageId === page.id) st.selectedNodeId = existing.id
+        return st
+      }
       const newId = uid('node')
       const agent = payload.agent || 'antigravity'
-      const model = payload.model || (agent === 'codex' ? 'gpt-6.2-sol' : 'gemini-4-neon')
+      const model = payload.model || ''
       const host = payload.host || 'local'
       page.nodes.push({
         id: newId,

@@ -129,3 +129,30 @@ for (const mode of ['local','hub']) {
     assert.deepEqual((await move({reset:true}))[2],data.pages[0].nodes[1])
   })
 }
+
+test('Orca index keeps empty structured chats without duplicating a live session', async () => {
+  const { indexOrca } = await import('../context-dock-plugin/src/orca-index.mjs')
+  const tabs = ['a','b'].map(id => ({id:'structured-agent-session-'+id,
+    contentType:'agent-session',label:'Chat '+id,agentSessionAgent:'codex'}))
+  const rows = ['repo','hidden'].map(id => ({domain:'workspaceSession',
+    part_key:JSON.stringify(['unifiedTabs',id+'::/sample']),payload:JSON.stringify(tabs)}))
+  const index = await indexOrca([{id:'repo'}],[{orcaSessionId:'a',state:'working'}],rows)
+  assert.deepEqual(index.agents.map(a=>[a.orcaSessionId,a.state,a.worktreeId]),
+    [['a','working','repo::/sample'],['b','idle','repo::/sample']])
+})
+
+test('project sessions beyond 25 survive, and opening twice keeps the same task',async t => {
+  const {api,buildSnapshot} = await hub(t)
+  const agents = Array.from({length:35},(_,i)=>({orcaSessionId:'s'+i,agent:'codex',
+    title:'sample '+i,worktreeId:i===34?'p::/target':'q::/elsewhere',updatedAt:100-i}))
+  await api('worker/heartbeat',{workerId:'mac',agents,projects:[{title:'target',workDir:'/target'}]})
+  const s = buildSnapshot().orcaSessions.find(a=>a.workDir==='/target')
+  assert.equal(s.orcaSessionId,'s34')
+  for (let i=0;i<2;i++) {
+    const res = await api('request',{name:'mindflow.mutate',input:{...s,op:'importSession',pageId:'page_default'}})
+    assert.equal(res.ok,true)
+    assert.equal(res.output.pages[0].nodes.length,2)
+    assert.equal(res.output.pages[0].nodes[1].orcaSessionId,'s34')
+    assert.equal(res.output.orcaSessions.length,35)
+  }
+})

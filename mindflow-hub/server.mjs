@@ -455,36 +455,24 @@ export function createStandaloneHub({
       for (const n of p.nodes) if (n.orcaSessionId) boundIds.add(n.orcaSessionId)
     }
 
-    // 跨多台在线机器轮询交错抽取未上画布会话，防止单台机器排满 25 条挤掉 Mac Mini 会话
-    const perWorkerLists = [...sessionsByWorker.values()].map((arr) =>
-      arr
-        .filter((a) => a.orcaSessionId && !boundIds.has(a.orcaSessionId))
-        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-    )
-    const interleaved = []
-    let cursor = 0
-    while (interleaved.length < 25) {
-      let pushed = false
-      for (const list of perWorkerLists) {
-        if (cursor < list.length && interleaved.length < 25) {
-          interleaved.push(list[cursor])
-          pushed = true
-        }
-      }
-      if (!pushed) break
-      cursor++
-    }
-
-    const unboundLiveSessions = interleaved.map((a) => ({
-      orcaSessionId: a.orcaSessionId,
-      title: a.title || a.workspace || '未命名会话',
-      agent: a.agent || 'antigravity',
-      model: a.model || '',
-      state: a.state || 'done',
-      repo: a.repo || '',
-      host: a._workerId,
-      hostLabel: a._workerLabel
-    }))
+    // Filter by workspace on the client before limiting any visible list.
+    const orcaSessions = [...sessionsByWorker.values()].flat()
+      .filter(a => a.orcaSessionId)
+      .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .map(a => ({
+        worktreeId: a.worktreeId || '',
+        workDir: String(a.worktreeId || '').split('::')[1] || '',
+        workspace: a.workspace || '',
+        updatedAt: a.updatedAt || 0,
+        orcaSessionId: a.orcaSessionId,
+        title: a.title || a.workspace || '未命名会话',
+        agent: a.agent || 'antigravity',
+        model: a.model || '',
+        state: a.state || 'done',
+        repo: a.repo || '',
+        host: a._workerId,
+        hostLabel: a._workerLabel
+      }))
 
     return {
       hubMode: 'standalone',
@@ -498,7 +486,8 @@ export function createStandaloneHub({
         projects: allProjects
       },
       shelf: rebuildMergedShelf(raw),
-      unboundLiveSessions,
+      orcaSessions,
+      unboundLiveSessions: orcaSessions.filter(a => !boundIds.has(a.orcaSessionId)).slice(0,25),
       pages
     }
   }
@@ -558,6 +547,7 @@ export function createStandaloneHub({
           id,
           title,
           workDir: payload.workDir || '',
+          projectHost: defaultHost,
           selectedNodeId: rootId,
           nodes: [
             {
@@ -650,10 +640,17 @@ export function createStandaloneHub({
       }
 
       if (op === 'importSession') {
+        if (!payload.orcaSessionId) throw Error('请选择有效的 Orca 会话')
+        const existing = page.nodes.find(n => n.orcaSessionId === payload.orcaSessionId)
+        if (existing) {
+          page.selectedNodeId = existing.id
+          if (st.activePageId === page.id) st.selectedNodeId = existing.id
+          return st
+        }
         const newId = uid('node')
         const agent = payload.agent || 'antigravity'
         const model =
-          payload.model || (agent === 'codex' ? 'gpt-6.2-sol' : 'gemini-4-neon')
+          payload.model || ''
         const liveMap = collectLiveSessionMap()
         const liveHit = payload.orcaSessionId ? liveMap.get(payload.orcaSessionId) : null
         const resolvedHost =
@@ -1088,7 +1085,7 @@ export function createStandaloneHub({
               ((node.launchedAgent && node.launchedAgent !== node.agent) ||
                 (owner && owner !== 'auto' && owner !== 'local' &&
                   targetHost !== 'auto' && owner !== targetHost) ||
-                (node.launchedModel && node.model && node.launchedModel !== node.model))
+                (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
 
             const execRes = await dispatchJobToWorker(targetHost, 'runNode', {
               workDir: page.workDir,

@@ -26,7 +26,7 @@
     if (hit) return { ...hit, cleanLabel: stripLeadingEmoji(hit.label) };
     const fallbackLabel = model
       ? (agent === 'codex' && !String(model).toLowerCase().startsWith('codex') ? `Codex · ${model}` : model)
-      : (agent === 'codex' ? 'Codex' : 'Gemini 4 Neon');
+      : (agent === 'codex' ? 'Codex' : 'Antigravity') + ' · 原会话模型';
     return {
       value: key,
       agent: agent || 'antigravity',
@@ -55,15 +55,7 @@
       `;
     }).join('');
 
-    // 2. 活跃未绑定会话快捷接入胶囊
-    const unbound = ui.snap.unboundLiveSessions || [];
-    const sessBtn = document.getElementById('sessions-btn');
-    if (unbound.length > 0) {
-      sessBtn.style.display = 'inline-flex';
-      sessBtn.innerHTML = `<span class="dot online"></span><span class="hide-mobile-text">活跃会话</span><span>(${unbound.length})</span>${ICONS.chevDown}`;
-    } else {
-      sessBtn.style.display = 'none';
-    }
+    renderProjectSessions(curPage);
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
     const hubBtn = document.getElementById('hub-status-btn');
@@ -427,28 +419,6 @@
          <span class="pop-item-left">${ICONS.server}<span>配置 Ubuntu Hub / 新算力机…</span></span>
        </button>`
     );
-  }
-
-  function openLiveSessionsMenu(anchorEl) {
-    const list = ui.snap?.unboundLiveSessions || [];
-    if (list.length === 0) return;
-    const html = `
-      <div class="pop-group-label">一键导入活跃会话上画布</div>
-      ${list.map((s, idx) => {
-        const hostMeta = findHostMeta(s.host);
-        const hostName = stripLeadingEmoji(s.hostLabel || hostMeta.label || s.host);
-        return `
-          <button class="pop-item" data-action="import-live-session" data-session-idx="${idx}">
-            <span class="pop-item-left">
-              <span class="dot ${s.state === 'working' ? 'working' : 'done'}"></span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px">${esc(s.title)}</span>
-            </span>
-            <span class="pop-item-sub">${esc(hostName)} · ${esc(s.agent)}</span>
-          </button>
-        `;
-      }).join('')}
-    `;
-    openPopMenuAt(anchorEl, 'live-sessions', html);
   }
 
   /* ================= 核心业务交互动作 ================= */

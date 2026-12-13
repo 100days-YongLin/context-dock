@@ -12,7 +12,7 @@
     }
 
     if (!Array.isArray(entries) || entries.length === 0) {
-      return `<div style="margin:auto;color:var(--muted);font-size:12px">会话已启动，正在等待首条响应…</div>`;
+      return `<div style="margin:auto;color:var(--muted);font-size:12px">暂无消息，可在下方输入指令。</div>`;
     }
 
     const blocks = [];
@@ -58,7 +58,7 @@
       blocks.push(`
         <div class="msg-card ${isUser ? 'user' : 'assistant'}">
           <div class="msg-role">${isUser ? '你' : esc(modelLabel)}</div>
-          <div>${formatMessageBodyHtml(rawText)}</div>
+          <div class="msg-body">${formatMessageBodyHtml(rawText)}</div>
         </div>
       `);
     }
@@ -79,6 +79,7 @@
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
+    renderProjectSessions(page);
     await refreshInspectorChat(isSwitchingNode);
   }
 

@@ -709,10 +709,11 @@
     border-radius: 13px;
     font-size: 12.5px;
     line-height: 1.55;
-    white-space: pre-wrap;
-    word-break: break-word;
+    white-space: normal;
+    overflow-wrap: anywhere;
     border: 1px solid var(--border);
   }
+  .msg-body { white-space: pre-wrap; }
   .msg-card.user {
     align-self: flex-end;
     max-width: 88%;
@@ -1157,6 +1158,16 @@
   #task-details .out-rail { overflow:auto; max-height:12vh; }
   .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
   @media(max-width:768px) { .attach-line { flex-wrap:wrap; } .previous-prompt[open] { max-width:100%; width:100%; } }
+  #orca-sessions { display:none; }
+  .list-view #orca-sessions:not(:empty) { display:block; border-top:1px solid var(--border); margin-top:18px; padding:16px 0; }
+  #orca-sessions h3 { display:flex; align-items:center; gap:8px; margin:0 10px 10px; font-size:13px; }
+  #orca-sessions h3 span,.orca-row small,.orca-state { font-size:11px; color:var(--muted); font-weight:450; }
+  .orca-row { width:100%; display:flex; align-items:center; gap:10px; padding:10px 12px; text-align:left; background:transparent; border:none; border-radius:10px; }
+  .orca-row:hover { background:var(--pill-hover); }
+  .orca-row.current { background:var(--accent-soft); color:var(--accent-fg); }
+  .orca-name { display:grid; min-width:0; flex:1; gap:4px; }
+  .orca-name b,.orca-name small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .orca-name b { font-weight:550; font-size:13px; }
 </style>
 </head>
 <body>
@@ -1192,6 +1203,7 @@
     <div id="canvas-plane" class="canvas-plane">
       <svg id="edges-svg"></svg>
       <div id="trees-root" class="trees-stack"></div>
+      <section id="orca-sessions" aria-label="本项目 Orca 会话"></section>
     </div>
 
     <!-- 左下角缩放控制 -->
@@ -1809,7 +1821,7 @@
     const host = findHostMeta(node.host);
     const model = findModelMeta(node.agent,node.model);
     const parent = page.nodes.find(n => n.id === node.parentId);
-    const relay = node.orcaSessionId && ((node.launchedModel && node.launchedModel !== node.model)
+    const relay = node.orcaSessionId && ((node.launchedModel !== undefined && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
@@ -1886,6 +1898,91 @@
     byId('ins-send-btn').textContent = ui.busyNodes.has(node.id) ? '发送中' : relay ? '接力' : node.orcaSessionId ? '发送' : '启动任务';
   }
 
+  // Worktree paths are machine-specific. Never match by display name.
+  function projectSessions(page) {
+    if (!page?.workDir) return [];
+    const normalize = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
+    const directory = normalize(page.workDir);
+    const projects = (ui.snap.catalog?.projects || []).filter(p => normalize(p.workDir) === directory);
+    const host = page.projectHost || (projects.length === 1 ? projects[0].hostId : page.nodes[0]?.host);
+    const seen = new Set();
+    return (ui.snap.orcaSessions || ui.snap.unboundLiveSessions || []).filter(s => {
+      if (host && !['auto','local'].includes(host) && s.host !== host) return false;
+      if (host === 'local' && ui.snap.hubMode === 'local' && s.host !== host) return false;
+      if (normalize(s.workDir) !== directory || !s.orcaSessionId) return false;
+      const key = JSON.stringify([s.host,s.orcaSessionId]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function sessionRows(page,sessions) {
+    return sessions.map(s => {
+      const linked = page.nodes.find(n => n.orcaSessionId === s.orcaSessionId);
+      const selected = linked && linked.id === ui.inspectorNodeId && ui.inspectorOpen;
+      const provider = s.agent === 'codex' ? 'Codex' : s.agent === 'antigravity' ? 'Antigravity' : s.agent;
+      return `<button class="orca-row ${selected ? 'current' : ''}" data-action="pick-orca-session"
+        data-page="${esc(page.id)}" data-session="${esc(s.orcaSessionId)}" data-host="${esc(s.host)}">
+        <span class="dot ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}"></span>
+        <span class="orca-name"><b>${esc(s.title)}</b><small>${esc(provider)} · ${esc(stripLeadingEmoji(findHostMeta(s.host).label))}${linked ? ' · 已关联' : ''}</small></span>
+        <span class="orca-state">${esc(stateLabels[s.state] || '打开')}</span>
+      </button>`;
+    }).join('');
+  }
+
+  function renderProjectSessions(page) {
+    const list = byId('orca-sessions');
+    const sessions = projectSessions(page);
+    const html = sessions.length ? `<h3>Orca 会话 <span>${sessions.length}</span></h3>${sessionRows(page,sessions)}` : '';
+    if (list.dataset.signature !== html) {
+      list.innerHTML = html;
+      list.dataset.signature = html;
+    }
+    const button = byId('sessions-btn');
+    button.style.display = sessions.length ? 'inline-flex' : 'none';
+    button.innerHTML = `${ICONS.chat}<span class="hide-mobile-text">本项目会话</span><span>${sessions.length}</span>`;
+  }
+
+  function browseProjectSessions() {
+    const page = activePage();
+    const sessions = projectSessions(page);
+    openModal(`<div class="picker-head"><strong>${esc(page.title)} · Orca 会话</strong>
+      <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <input id="session-query" class="finder" placeholder="搜索本项目会话" />
+      <div class="results" id="session-results">${sessionRows(page,sessions)}</div>`);
+    const input = byId('session-query');
+    input.oninput = () => {
+      const matches = sessions.filter(s => [s.title,s.agent,s.workspace].join(' ').toLowerCase().includes(input.value.trim().toLowerCase()));
+      byId('session-results').innerHTML = sessionRows(page,matches) || '没有匹配的会话';
+    };
+    input.focus();
+  }
+
+  const openingSessions = new Set();
+  async function continueSession({page:pageId,session,host}) {
+    const page = activePage();
+    if (page?.id !== pageId || openingSessions.has(session)) return;
+    const s = projectSessions(page).find(a => a.orcaSessionId === session && a.host === host);
+    if (!s) return showToast('该会话已离线，请刷新后重试');
+    closeModal();
+    openingSessions.add(session);
+    try {
+      let node = page.nodes.find(n => n.orcaSessionId === session);
+      if (!node) {
+        const result = await callHub('mindflow.mutate',{op:'importSession',pageId,orcaSessionId:session,
+          title:s.title,agent:s.agent,model:s.model || '',host});
+        if (activePage()?.id !== pageId) return;
+        ui.snap = result;
+        renderAll(true);
+        node = activePage().nodes.find(n => n.orcaSessionId === session);
+      }
+      if (!node) return showToast('未找到对应任务，请刷新后重试');
+      if (ui.listView) await openNodeChat(node.id);
+      else locateTask(node.id);
+    } finally { openingSessions.delete(session); }
+  }
+
   function activePage() {
     if (!ui.snap || !Array.isArray(ui.snap.pages)) return null;
     return ui.snap.pages.find((p) => p.id === ui.snap.activePageId) || ui.snap.pages[0] || null;
@@ -1914,7 +2011,7 @@
     if (hit) return { ...hit, cleanLabel: stripLeadingEmoji(hit.label) };
     const fallbackLabel = model
       ? (agent === 'codex' && !String(model).toLowerCase().startsWith('codex') ? `Codex · ${model}` : model)
-      : (agent === 'codex' ? 'Codex' : 'Gemini 4 Neon');
+      : (agent === 'codex' ? 'Codex' : 'Antigravity') + ' · 原会话模型';
     return {
       value: key,
       agent: agent || 'antigravity',
@@ -1943,15 +2040,7 @@
       `;
     }).join('');
 
-    // 2. 活跃未绑定会话快捷接入胶囊
-    const unbound = ui.snap.unboundLiveSessions || [];
-    const sessBtn = document.getElementById('sessions-btn');
-    if (unbound.length > 0) {
-      sessBtn.style.display = 'inline-flex';
-      sessBtn.innerHTML = `<span class="dot online"></span><span class="hide-mobile-text">活跃会话</span><span>(${unbound.length})</span>${ICONS.chevDown}`;
-    } else {
-      sessBtn.style.display = 'none';
-    }
+    renderProjectSessions(curPage);
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
     const hubBtn = document.getElementById('hub-status-btn');
@@ -2317,28 +2406,6 @@
     );
   }
 
-  function openLiveSessionsMenu(anchorEl) {
-    const list = ui.snap?.unboundLiveSessions || [];
-    if (list.length === 0) return;
-    const html = `
-      <div class="pop-group-label">一键导入活跃会话上画布</div>
-      ${list.map((s, idx) => {
-        const hostMeta = findHostMeta(s.host);
-        const hostName = stripLeadingEmoji(s.hostLabel || hostMeta.label || s.host);
-        return `
-          <button class="pop-item" data-action="import-live-session" data-session-idx="${idx}">
-            <span class="pop-item-left">
-              <span class="dot ${s.state === 'working' ? 'working' : 'done'}"></span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px">${esc(s.title)}</span>
-            </span>
-            <span class="pop-item-sub">${esc(hostName)} · ${esc(s.agent)}</span>
-          </button>
-        `;
-      }).join('')}
-    `;
-    openPopMenuAt(anchorEl, 'live-sessions', html);
-  }
-
   /* ================= 核心业务交互动作 ================= */
   async function selectPage(pageId) {
     closePopMenu();
@@ -2462,7 +2529,7 @@
     }
 
     if (!Array.isArray(entries) || entries.length === 0) {
-      return `<div style="margin:auto;color:var(--muted);font-size:12px">会话已启动，正在等待首条响应…</div>`;
+      return `<div style="margin:auto;color:var(--muted);font-size:12px">暂无消息，可在下方输入指令。</div>`;
     }
 
     const blocks = [];
@@ -2508,7 +2575,7 @@
       blocks.push(`
         <div class="msg-card ${isUser ? 'user' : 'assistant'}">
           <div class="msg-role">${isUser ? '你' : esc(modelLabel)}</div>
-          <div>${formatMessageBodyHtml(rawText)}</div>
+          <div class="msg-body">${formatMessageBodyHtml(rawText)}</div>
         </div>
       `);
     }
@@ -2529,6 +2596,7 @@
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
+    renderProjectSessions(page);
     await refreshInspectorChat(isSwitchingNode);
   }
 
@@ -2952,7 +3020,7 @@
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
       if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
-      if (act === 'open-live-sessions') return openLiveSessionsMenu(actionEl);
+      if (act === 'open-live-sessions') return browseProjectSessions();
       if (act === 'open-hub-modal') return void runUiTask(openHubModal);
       if (act === 'open-feishu-root') {
         const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';
@@ -3052,25 +3120,7 @@
           if (ui.inspectorOpen) await refreshInspectorChat();
         });
       }
-      if (act === 'import-live-session') {
-        const s = ui.snap?.unboundLiveSessions?.[Number(actionEl.dataset.sessionIdx)];
-        closePopMenu();
-        const page = activePage();
-        if (!s || !page) return;
-        return void runUiTask(async () => {
-          ui.snap = await callHub('mindflow.mutate', {
-            op: 'importSession',
-            pageId: page.id,
-            orcaSessionId: s.orcaSessionId,
-            title: s.title,
-            agent: s.agent,
-            model: s.model || '',
-            host: s.host
-          });
-          showToast(`已导入会话「${s.title}」`);
-          renderAll(true);
-        });
-      }
+      if (act === 'pick-orca-session') return void runUiTask(() => continueSession(actionEl.dataset));
       if (act === 'create-page-from-project') {
         const p = window._sortedModalProjects?.[Number(actionEl.dataset.projIdx)];
         if (!p) return;

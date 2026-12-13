@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = new URL('../', import.meta.url)
 const read = name => fs.readFileSync(new URL('mindflow-ui/' + name, root), 'utf8').trimEnd()
-const parts = ['runtime', 'navigation', 'workspace', 'canvas', 'chat', 'actions']
+const parts = ['runtime', 'navigation', 'workspace', 'sessions', 'canvas', 'chat', 'actions']
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => read('styles.css') + '\n' + read('workspace.css'))

@@ -230,7 +230,7 @@
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
       if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
-      if (act === 'open-live-sessions') return openLiveSessionsMenu(actionEl);
+      if (act === 'open-live-sessions') return browseProjectSessions();
       if (act === 'open-hub-modal') return void runUiTask(openHubModal);
       if (act === 'open-feishu-root') {
         const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';
@@ -330,25 +330,7 @@
           if (ui.inspectorOpen) await refreshInspectorChat();
         });
       }
-      if (act === 'import-live-session') {
-        const s = ui.snap?.unboundLiveSessions?.[Number(actionEl.dataset.sessionIdx)];
-        closePopMenu();
-        const page = activePage();
-        if (!s || !page) return;
-        return void runUiTask(async () => {
-          ui.snap = await callHub('mindflow.mutate', {
-            op: 'importSession',
-            pageId: page.id,
-            orcaSessionId: s.orcaSessionId,
-            title: s.title,
-            agent: s.agent,
-            model: s.model || '',
-            host: s.host
-          });
-          showToast(`已导入会话「${s.title}」`);
-          renderAll(true);
-        });
-      }
+      if (act === 'pick-orca-session') return void runUiTask(() => continueSession(actionEl.dataset));
       if (act === 'create-page-from-project') {
         const p = window._sortedModalProjects?.[Number(actionEl.dataset.projIdx)];
         if (!p) return;

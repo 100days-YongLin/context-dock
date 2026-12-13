@@ -95,10 +95,14 @@ const DEFAULT_MODELS = [
 async function tryLoadColocatedVaultHelpers() {
   const vaultCorePath = path.resolve(__dirname, '../context-dock-plugin/src/vault-core.mjs')
   const feishuSyncPath = path.resolve(__dirname, '../context-dock-plugin/src/feishu-sync.mjs')
-  const helpers = { vault: null, feishu: null }
+  const helpers = { vault: null, feishu: null, indexOrca: null }
+  const indexPath = path.join(path.dirname(vaultCorePath),'orca-index.mjs')
   try {
     if (fs.existsSync(vaultCorePath)) {
       helpers.vault = await import(pathToFileURL(vaultCorePath).href)
+    }
+    if (fs.existsSync(indexPath)) {
+      helpers.indexOrca = (await import(pathToFileURL(indexPath).href)).indexOrca
     }
     if (fs.existsSync(feishuSyncPath)) {
       helpers.feishu = await import(pathToFileURL(feishuSyncPath).href)
@@ -569,6 +573,8 @@ export function startMindflowWorkerConnector({
         collectVaultTelemetry()
       ])
 
+      const { indexOrca } = await helpersPromise
+      const index = indexOrca ? await indexOrca(cat.projects,agentRes.agents || []) : null
       const res = await fetch(`${cleanHub}/api/worker/heartbeat`, {
         method: 'POST',
         headers: authHeaders(),
@@ -578,9 +584,9 @@ export function startMindflowWorkerConnector({
           capabilities: {
             feishuSync: vaultTel.hasFeishuSync
           },
-          agents: agentRes.agents || [],
+          agents: index?.agents || agentRes.agents || [],
           models: cat.models,
-          projects: cat.projects,
+          projects: index?.projects || cat.projects,
           shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
           shelfAuthoritative: vaultTel.shelfAuthoritative,
           outputsBySession: vaultTel.outputsBySession,

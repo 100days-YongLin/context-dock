@@ -78,3 +78,13 @@
   #task-details .out-rail { overflow:auto; max-height:12vh; }
   .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
   @media(max-width:768px) { .attach-line { flex-wrap:wrap; } .previous-prompt[open] { max-width:100%; width:100%; } }
+  #orca-sessions { display:none; }
+  .list-view #orca-sessions:not(:empty) { display:block; border-top:1px solid var(--border); margin-top:18px; padding:16px 0; }
+  #orca-sessions h3 { display:flex; align-items:center; gap:8px; margin:0 10px 10px; font-size:13px; }
+  #orca-sessions h3 span,.orca-row small,.orca-state { font-size:11px; color:var(--muted); font-weight:450; }
+  .orca-row { width:100%; display:flex; align-items:center; gap:10px; padding:10px 12px; text-align:left; background:transparent; border:none; border-radius:10px; }
+  .orca-row:hover { background:var(--pill-hover); }
+  .orca-row.current { background:var(--accent-soft); color:var(--accent-fg); }
+  .orca-name { display:grid; min-width:0; flex:1; gap:4px; }
+  .orca-name b,.orca-name small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .orca-name b { font-weight:550; font-size:13px; }

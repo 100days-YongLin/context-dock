@@ -148,7 +148,7 @@
     const host = findHostMeta(node.host);
     const model = findModelMeta(node.agent,node.model);
     const parent = page.nodes.find(n => n.id === node.parentId);
-    const relay = node.orcaSessionId && ((node.launchedModel && node.launchedModel !== node.model)
+    const relay = node.orcaSessionId && ((node.launchedModel !== undefined && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));

@@ -1,3 +1,4 @@
+import { indexOrca } from './orca-index.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -568,6 +569,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         collectCatalog(),
         runOrcaJson(['agent', 'list'], { timeoutMs: 5000 }).catch(() => ({ agents: [] }))
       ])
+      const index = await indexOrca(cat.projects, agentRes.agents || [])
       const vaultTel = collectVaultTelemetry()
 
       const res = await fetchWithTimeout(
@@ -581,9 +583,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
             capabilities: {
               feishuSync: true
             },
-            agents: agentRes.agents || [],
+            agents: index.agents,
             models: cat.models,
-            projects: cat.projects,
+            projects: index.projects,
             shelf: vaultTel.shelf,
             shelfAuthoritative: true,
             outputsBySession: vaultTel.outputsBySession,

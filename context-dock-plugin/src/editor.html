@@ -1243,6 +1243,7 @@
   .md-table th { background:var(--recessed); font-weight:600; }
   .md-table tbody tr:last-child td { border-bottom:0; }
   .assistant .code-block pre { white-space:pre; overflow-wrap:normal; }
+  #target-project { width:calc(100% - 28px); margin:8px 14px 0; border:1px solid var(--border); border-radius:8px; padding:7px; background:var(--card); }
 </style>
 </head>
 <body>
@@ -1315,6 +1316,7 @@
       <section class="compose">
       <div id="task-inputs"></div>
       <div id="relay-note" hidden>切换模型或设备后，将新建会话接力。</div>
+      <select id="target-project" aria-label="目标设备上的 Orca 项目" hidden></select>
       <div id="feishu-inline-form" class="inline-feishu-form">
         <input
           id="feishu-url-input"
@@ -2008,7 +2010,22 @@ OTHER DEALINGS IN THE SOFTWARE.
     }
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`;
-    byId('relay-note').hidden = !relay;
+    const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
+    const note = byId('relay-note');
+    note.hidden = !relay && !missing;
+    note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
+      : '将在 '+host.label+' 的 Orca 新建会话接力。';
+    const destination = byId('target-project');
+    destination.hidden = !node.launchOptions?.needsProject;
+    if (!destination.hidden) {
+      const projects = ui.snap.catalog.projects.filter(p=>p.hostId===host.id);
+      const signature = JSON.stringify([page.id,node.id,host.id,projects.map(p=>[p.title,p.workDir])]);
+      if (destination.dataset.sig !== signature) {
+        destination.dataset.sig = signature;
+        destination.replaceChildren(new Option('选择 '+host.label+' 的项目 · 不会同步本机文件',''),
+          ...projects.map(p=>new Option(p.title+' · '+p.workDir,p.workDir)));
+      }
+    }
     const add = byId('add-chat-context');
     add.dataset.nodeId = node.id;
     add.innerHTML = ICONS.plus;
@@ -2018,7 +2035,7 @@ OTHER DEALINGS IN THE SOFTWARE.
     }
     composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
     const send = byId('ins-send-btn');
-    send.disabled = ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
+    send.disabled = !!missing || ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
     const label = ui.busyNodes.has(node.id) ? '发送中' : relay ? '新会话接力' : node.orcaSessionId ? node.liveState === 'working' ? '立即补充' : '发送' : '启动任务';
     send.title = label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label',label);
@@ -2633,7 +2650,8 @@ OTHER DEALINGS IN THE SOFTWARE.
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
-    const models = ui.snap?.catalog?.models || [];
+    const keys = findHostMeta(node.host).modelKeys;
+    const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value));
     const curVal = `${node.agent || 'antigravity'}::${node.model || ''}`;
 
     const agModels = models.filter((m) => m.agent === 'antigravity');
@@ -2991,6 +3009,12 @@ OTHER DEALINGS IN THE SOFTWARE.
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
     if (!text || !checkTarget(page.nodes.find(n => n.id === targetNodeId))) return;
+    if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
+    const project = byId('target-project');
+    if (!project.hidden && !project.value) {
+      project.focus();
+      return showToast('请先选择目标机器的 Orca 项目');
+    }
     const key = inp.dataset.key;
 
     ui.busyNodes.add(targetNodeId);
@@ -3001,6 +3025,7 @@ OTHER DEALINGS IN THE SOFTWARE.
       const result = await callHub('mindflow.runNode', {
         pageId: page.id,
         nodeId: targetNodeId,
+        ...(!project.hidden ? {targetWorkDir:project.value} : {}),
         promptOverride: text
       });
       if (activePage()?.id === page.id) ui.snap = result;

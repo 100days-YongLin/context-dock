@@ -205,3 +205,28 @@ test('imported worktree and its child dispatch in the directory reported by Orca
     assert.equal((await pending).ok,true)
   }
 })
+
+test('Mini can launch without source machine, with explicit project and device-specific model',async t=>{
+  const {api,dir,buildSnapshot}=await hub(t)
+  const ids={pageId:'p',nodeId:'n'}
+  const old={id:'n',agent:'codex',model:'new',host:'mini',orcaSessionId:'old',launchedHost:'laptop',launchedModel:'new'}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({activePageId:'p',pages:[{id:'p',projectHost:'laptop',workDir:'/laptop',nodes:[old]}]}))
+  await api('worker/heartbeat',{workerId:'mini',projects:[{workDir:'/mini',title:'test'}],models:[{value:'codex::sol'}]})
+  const run=targetWorkDir=>api('request',{name:'mindflow.runNode',input:{...ids,targetWorkDir,promptOverride:'demo'}})
+  assert.equal(buildSnapshot().pages[0].nodes[0].launchOptions.modelMissing,true)
+  assert.match((await run('/mini')).error,/模型/)
+  await api('request',{name:'mindflow.mutate',input:{...ids,op:'updateNode',model:'sol'}})
+  assert.match((await run('/laptop')).error,/项目/)
+  for(const ok of [false,true]){
+    const pending=run('/mini')
+    const {jobs:[job]}=await api('worker/poll?workerId=mini')
+    assert.equal(job.payload.workDir,'/mini')
+    assert.equal(job.payload.modelChanged,true)
+    await api('worker/result',{jobId:job.jobId,ok,error:'Command failed: orca agent launch --prompt private',result:{workerId:'mini',orcaSessionId:'new'}})
+    const result=await pending
+    if(!ok)assert.doesNotMatch(result.error,/private|--prompt/)
+    const node=buildSnapshot().pages[0].nodes[0]
+    assert.equal(node.orcaSessionId,ok?'new':'old')
+    if(ok)assert.equal(node.workDir,'/mini')
+  }
+})

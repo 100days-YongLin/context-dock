@@ -286,7 +286,7 @@ export function createStandaloneHub({
         reject(new Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`))
       }, timeoutMs)
 
-      pendingJobs.set(jobId, { resolve, reject, timer })
+      pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type })
 
       if (target.pollRes) {
         const res = target.pollRes
@@ -326,6 +326,17 @@ export function createStandaloneHub({
     return node.host || 'auto'
   }
 
+  // Only launches need a matching model and project. Existing sessions stay on their owner.
+  function launchOptions(page,node,owner,target) {
+    if (!isWorkerOnline(target)) return {}
+    const source = node.orcaSessionId ? owner : node.workDirHost || page.projectHost
+    const crossHost = source && !['auto','local',target.id].includes(source)
+    const needsProject = !!(crossHost && (node.workDir || page.workDir))
+    const models = target.models || []
+    const modelMissing = !!(node.model && models.length && !models.some(m=>m.value === node.agent+'::'+node.model))
+    return {needsProject,modelMissing}
+  }
+
   function buildSnapshot() {
     const raw = readState()
     const hosts = []
@@ -355,6 +366,7 @@ export function createStandaloneHub({
         id: wid,
         label,
         online,
+        modelKeys: (live?.models || []).map(m=>m?.value).filter(Boolean),
         kind: 'worker'
       })
 
@@ -436,6 +448,7 @@ export function createStandaloneHub({
 
         return {
           ...n,
+          launchOptions: launchOptions(p,n,ownerHost,workers.get(effectiveHost)),
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
           liveState,
@@ -630,6 +643,7 @@ export function createStandaloneHub({
           id: newId,
           parentId: parent ? parent.id : null,
           workDir: parent?.workDir || '',
+          workDirHost: parent?.workDirHost || parent?.launchedHost || page.projectHost,
           title: payload.title || (parent ? '子分支任务' : '新主事项'),
           agent: payload.agent || parent?.agent || 'antigravity',
           model: payload.model || parent?.model || 'gemini-4-neon',
@@ -1042,7 +1056,13 @@ export function createStandaloneHub({
         if (pending) {
           clearTimeout(pending.timer)
           pendingJobs.delete(body.jobId)
-          if (body.ok === false) pending.reject(new Error(body.error || '算力节点执行失败'))
+          if (body.ok === false) {
+            const err = String(body.error || '算力节点执行失败')
+            // Older workers return Node's execFile error, including the complete prompt.
+            const unsafe = /command failed|--prompt|orca agent|orca_session_id:|【当前节点任务/i.test(err)
+            const message = unsafe ? 'Orca 命令失败，请核对目标设备的模型和项目目录，检查会话后再重试' : err.slice(0,220)
+            pending.reject(new Error('「'+pending.label+'」'+message))
+          }
           else pending.resolve(body.result)
         }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -1100,8 +1120,20 @@ export function createStandaloneHub({
                   targetHost !== 'auto' && owner !== targetHost) ||
                 (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
 
-            const execRes = await dispatchJobToWorker(targetHost, 'runNode', {
-              workDir: node.workDir || page.workDir,
+            const target = targetHost === 'auto' ? pickAutoWorker() : workers.get(targetHost)
+            let workDir = node.workDir || page.workDir
+            const launching = !node.orcaSessionId || modelChanged || input.forceNewLaunch
+            const {needsProject,modelMissing} = launchOptions(page,node,owner,target)
+            if (launching && modelMissing) {
+              throw Error('「'+target.label+'」未列出模型 '+node.model+'，请重新选择模型')
+            }
+            if (launching && needsProject) {
+              const match = target.projects?.find(p=>p.workDir && p.workDir===input.targetWorkDir)
+              if (!match) throw Error('请先选择「'+target.label+'」上的 Orca 项目，跨设备不会同步本地文件')
+              workDir = match.workDir
+            }
+            const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
+              workDir,
               pageTitle: page.title,
               node: {
                 ...node,
@@ -1120,6 +1152,10 @@ export function createStandaloneHub({
                 if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
                 if (execRes?.orcaSessionId) n.orcaSessionId = execRes.orcaSessionId
                 if (execRes?.workerId) n.host = execRes.workerId
+                if (launching && needsProject) {
+                  n.workDir = execRes?.execWorkDir || workDir
+                  n.workDirHost = target.id
+                }
                 n.launchedAgent = node.agent
                 n.launchedModel = node.model
                 n.launchedHost = n.host

@@ -189,6 +189,12 @@
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
     if (!text || !checkTarget(page.nodes.find(n => n.id === targetNodeId))) return;
+    if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
+    const project = byId('target-project');
+    if (!project.hidden && !project.value) {
+      project.focus();
+      return showToast('请先选择目标机器的 Orca 项目');
+    }
     const key = inp.dataset.key;
 
     ui.busyNodes.add(targetNodeId);
@@ -199,6 +205,7 @@
       const result = await callHub('mindflow.runNode', {
         pageId: page.id,
         nodeId: targetNodeId,
+        ...(!project.hidden ? {targetWorkDir:project.value} : {}),
         promptOverride: text
       });
       if (activePage()?.id === page.id) ui.snap = result;

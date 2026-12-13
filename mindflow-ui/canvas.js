@@ -344,7 +344,8 @@
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
-    const models = ui.snap?.catalog?.models || [];
+    const keys = findHostMeta(node.host).modelKeys;
+    const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value));
     const curVal = `${node.agent || 'antigravity'}::${node.model || ''}`;
 
     const agModels = models.filter((m) => m.agent === 'antigravity');

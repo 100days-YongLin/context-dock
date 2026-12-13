@@ -58,3 +58,4 @@
   .md-table th { background:var(--recessed); font-weight:600; }
   .md-table tbody tr:last-child td { border-bottom:0; }
   .assistant .code-block pre { white-space:pre; overflow-wrap:normal; }
+  #target-project { width:calc(100% - 28px); margin:8px 14px 0; border:1px solid var(--border); border-radius:8px; padding:7px; background:var(--card); }

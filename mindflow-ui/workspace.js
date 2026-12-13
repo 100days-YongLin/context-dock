@@ -210,7 +210,22 @@
     }
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`;
-    byId('relay-note').hidden = !relay;
+    const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
+    const note = byId('relay-note');
+    note.hidden = !relay && !missing;
+    note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
+      : '将在 '+host.label+' 的 Orca 新建会话接力。';
+    const destination = byId('target-project');
+    destination.hidden = !node.launchOptions?.needsProject;
+    if (!destination.hidden) {
+      const projects = ui.snap.catalog.projects.filter(p=>p.hostId===host.id);
+      const signature = JSON.stringify([page.id,node.id,host.id,projects.map(p=>[p.title,p.workDir])]);
+      if (destination.dataset.sig !== signature) {
+        destination.dataset.sig = signature;
+        destination.replaceChildren(new Option('选择 '+host.label+' 的项目 · 不会同步本机文件',''),
+          ...projects.map(p=>new Option(p.title+' · '+p.workDir,p.workDir)));
+      }
+    }
     const add = byId('add-chat-context');
     add.dataset.nodeId = node.id;
     add.innerHTML = ICONS.plus;
@@ -220,7 +235,7 @@
     }
     composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
     const send = byId('ins-send-btn');
-    send.disabled = ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
+    send.disabled = !!missing || ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable;
     const label = ui.busyNodes.has(node.id) ? '发送中' : relay ? '新会话接力' : node.orcaSessionId ? node.liveState === 'working' ? '立即补充' : '发送' : '启动任务';
     send.title = label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label',label);

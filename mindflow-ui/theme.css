@@ -1,0 +1,84 @@
+  /* Shared typography and surfaces for the web and embedded panels. */
+  :root {
+    color-scheme: dark;
+    --font: "Google Sans Flex", "Google Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --bg: #070708;
+    --chrome: #101013;
+    --card: #131317;
+    --card-hover: #1c1c22;
+    --recessed: #1e1e23;
+    --pill: rgb(255 255 255 / 7.5%);
+    --pill-hover: rgb(255 255 255 / 11%);
+    --fg: #fff;
+    --fg-2: #bcbdc6;
+    --muted: #96979f;
+    --border: rgb(255 255 255 / 11%);
+    --border-strong: rgb(255 255 255 / 20%);
+    --accent: #2f71e3;
+    --accent-fg: #9ec1ff;
+    --accent-soft: rgb(47 113 227 / 19%);
+    --success: #7aae66;
+    --danger: #de5555;
+    --amber: #cab43e;
+    --amber-fg: #e5cd63;
+    --violet: #a590e7;
+    --violet-fg: #cbbaff;
+    --shadow-pop: 0 8px 28px rgb(0 0 0 / 38%), 0 0 0 1px var(--border);
+    --modal-mask: rgb(0 0 0 / 52%);
+    --shadow-card: 0 1px 3px rgb(0 0 0 / 10%);
+    --shadow-selected: 0 0 0 1.5px var(--accent);
+    --shadow-working: 0 0 0 1px var(--amber);
+    --shadow-drawer: none;
+    --shelf-bg: var(--card);
+    --dot: color-mix(in srgb,var(--fg) 12%,transparent);
+    --codex: var(--success);
+    --codex-fg: light-dark(#406e32,#abd594);
+    --codex-soft: color-mix(in srgb,var(--success) 14%,transparent);
+    --violet-soft: color-mix(in srgb,var(--violet) 13%,transparent);
+    --amber-soft: color-mix(in srgb,var(--amber) 15%,transparent);
+    --wire-idle: color-mix(in srgb,var(--fg-2) 44%,transparent);
+    --wire-selected: var(--accent);
+    --wire-working: var(--amber);
+    --bubble-user: var(--recessed);
+    --bubble-ai: transparent;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f7f7f8;
+    --chrome: #fff;
+    --card: #fff;
+    --card-hover: #fafafa;
+    --recessed: #f2f2f4;
+    --pill: rgb(10 10 12 / 6%);
+    --pill-hover: rgb(10 10 12 / 9%);
+    --fg: #0a0a0c;
+    --fg-2: #3f3f46;
+    --muted: #696971;
+    --border: rgb(10 10 12 / 11%);
+    --border-strong: rgb(10 10 12 / 19%);
+    --accent: #2f75c3;
+    --accent-fg: #205ea5;
+    --accent-soft: rgb(47 117 195 / 11%);
+    --success: #63984f;
+    --danger: #cb3d3d;
+    --amber: #b38b1c;
+    --amber-fg: #815f08;
+    --violet: #7758b1;
+    --violet-fg: #62409c;
+    --shadow-pop: 0 8px 28px rgb(10 10 12 / 12%), 0 0 0 1px var(--border);
+    --modal-mask: rgb(10 10 12 / 26%);
+  }
+
+  body, button, input, select, textarea {
+    font-variation-settings:"ROND" 0, "slnt" 0, "wdth" 92;
+    font-variant-ligatures:no-contextual;
+    text-rendering:optimizeLegibility;
+  }
+  h1,h2,h3,.brand-mark,.ins-title,.row-head b,.picker-head strong {
+    font-variation-settings:"ROND" 20, "slnt" 0, "wdth" 100;
+  }
+  code,pre,kbd,samp,.code-box { font-family:var(--mono); font-variation-settings:normal; }
+  ::selection { background:color-mix(in srgb,var(--accent) 28%,transparent); }
+  * { scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
+  input::placeholder,textarea::placeholder { color:var(--muted); opacity:1; }

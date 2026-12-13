@@ -2,15 +2,14 @@
   .list-view .ins-header { padding:12px 18px; gap:5px; }
   .list-view .ins-title { font-size:16px; }
   .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
-  .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.7; }
-  .ins-messages .msg-card.user { padding:8px 14px; border:0; max-width:85%; border-radius:16px 16px 5px 16px; background:var(--pill-hover); }
+  .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
+  .ins-messages .msg-card.user { padding:8px 14px; border:0; max-width:85%; border-radius:16px 16px 5px 16px; background:var(--bubble-user); }
   .ins-messages .msg-card.assistant { padding:0; width:100%; max-width:100%; border:0; background:none; }
   .msg-actions { display:flex; position:absolute; top:100%; left:0; padding-top:2px; }
   .user .msg-actions { left:auto; right:0; white-space:nowrap; }
   .msg-actions .mini-tool { min-height:0; padding:3px 5px; color:var(--muted); font-size:11px; }
   .msg-actions .ico { width:13px; height:13px; }
   .msg-body a { color:var(--accent-fg); text-underline-offset:3px; }
-  .chat-heading { font-size:1.1em; }
   .code-block { overflow:hidden; border:1px solid var(--border); border-radius:10px; background:var(--recessed); }
   .code-block > div { display:flex; justify-content:space-between; align-items:center; padding:5px 12px; color:var(--muted); font-size:12px; border-bottom:1px solid var(--border); }
   .code-block pre { overflow:auto; padding:12px; margin:0; }
@@ -19,7 +18,8 @@
   .prompt-source summary,.tool-steps summary { cursor:pointer; }
   .prompt-source pre { white-space:pre-wrap; max-height:32vh; overflow:auto; }
   .tool-steps div { padding:4px 16px; border-left:1px solid var(--border); }
-  .compose { flex:none; background:var(--card); box-shadow:0 3px 14px #00000008; }
+  .compose { flex:none; background:var(--recessed); border-color:var(--border); }
+  .compose:focus-within { border-color:var(--accent); }
   .compose .ins-footer { padding:6px 6px 0; }
   .compose .ins-input { width:100%; max-height:22dvh; }
   .chat-bar { display:flex; align-items:center; gap:6px; padding:6px 10px 10px; }

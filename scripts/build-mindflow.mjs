@@ -6,10 +6,22 @@ const read = name => fs.readFileSync(new URL('mindflow-ui/' + name, root), 'utf8
 // Bundle markdown-it 15.0.3 from the npm browser distribution for offline Orca frames.
 const markdown = '/*! markdown-it 15.0.3\n'+read('vendor/markdown-it.LICENSE')+'\n*/\n' +
   read('vendor/markdown-it.js').replace(/\n\/\/# sourceMappingURL=.*$/, '') + '\n'
+// Google Fonts Latin variable faces. Keep both standalone entry points usable offline.
+function fontFace(file,family,axes) {
+  const base = 'vendor/fonts/google-sans-'+file
+  const data = fs.readFileSync(new URL('mindflow-ui/'+base+'.woff2',root)).toString('base64')
+  return `/*! ${read(base+'.LICENSE')} */
+@font-face {font-family:"${family}";${axes}font-display:swap;src:url(data:font/woff2;base64,${data}) format("woff2");}`
+}
+const styles = [
+  fontFace('flex','Google Sans Flex','font-weight:400 700;font-stretch:92% 100%;'),
+  fontFace('code','Google Sans Code','font-weight:300 800;'),
+  ...['theme','styles','workspace','chat'].map(name=>read(name+'.css'))
+].join('\n')
 const parts = ['runtime', 'navigation', 'workspace', 'sessions', 'projects', 'canvas', 'messages', 'chat', 'actions']
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
-  .replace('/* styles */', () => read('styles.css') + '\n' + read('workspace.css') + '\n' + read('chat.css'))
+  .replace('/* styles */', () => styles)
   .replace('/* modules */', () => markdown + parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
 for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/index.html']) {
   const file = fileURLToPath(new URL(name, root))

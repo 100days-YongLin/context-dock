@@ -137,9 +137,9 @@
   function syncThemeButton() {
     const btn = document.getElementById('theme-toggle-btn');
     if (ui.theme === 'dark') {
-      btn.innerHTML = `${ICONS.moon}<span class="hide-mobile-text">曜石深色</span>`;
+      btn.innerHTML = `${ICONS.moon}<span class="hide-mobile-text">深色</span>`;
     } else {
-      btn.innerHTML = `${ICONS.sun}<span class="hide-mobile-text">纸感浅色</span>`;
+      btn.innerHTML = `${ICONS.sun}<span class="hide-mobile-text">浅色</span>`;
     }
   }
 

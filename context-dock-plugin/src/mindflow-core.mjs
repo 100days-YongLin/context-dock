@@ -1,3 +1,4 @@
+import { readOrcaHistory } from './history.mjs'
 import { contextHeader } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { setDeskFlag, setTabLabel, renameTarget, renameOrca } from './labels.mjs'
@@ -715,7 +716,7 @@ export async function runOrSteerMindflowNode(
 
 export async function readMindflowNodeChat(
   vaultDir = getMountedVaultDir(),
-  { pageId, nodeId }
+  { pageId, nodeId, cursor, expectedSessionId }
 ) {
   const root = ensureVault(vaultDir)
   const raw = readMindflowRaw(root)
@@ -731,16 +732,8 @@ export async function readMindflowNodeChat(
 
   const ownerHost = node.launchedHost || node.host || 'local'
   const envSelector = ownerHost.startsWith('env:') ? ownerHost.slice(4) : ''
-  const args = ['agent', 'read', `orca_session_id:${node.orcaSessionId}`, '--limit', '100']
-  if (envSelector) args.push('--environment', envSelector)
-
-  const data = await runOrcaJson(args, { timeoutMs: 8000 })
-  return {
-    orcaSessionId: node.orcaSessionId,
-    agent: data.agent || node.agent,
-    state: data.state || 'done',
-    entries: data.entries || []
-  }
+  if (expectedSessionId && expectedSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新')
+  return readOrcaHistory(runOrcaJson,node.orcaSessionId,cursor,envSelector)
 }
 
 export async function focusNativeOrcaSession(

@@ -108,7 +108,24 @@
     document.getElementById('inspector').classList.add('closed');
   }
 
-  async function refreshInspectorChat(forceScrollBottom = false) {
+  function mergeHistory(previous,chat,older) {
+    const entries=chat.entries || [];
+    if (!chat.epoch || previous?.epoch!==chat.epoch) {
+      if (older) throw Error('会话记录已变更，请重新打开');
+      return {...chat,entries};
+    }
+    if (older) {
+      if (entries.some(e=>e.ordinal>=previous.cursor.before)) throw Error('历史记录位置已变更，请刷新');
+      return {...previous,entries:[...entries,...previous.entries],cursor:chat.cursor};
+    }
+    // Retain expanded history only while the two windows overlap.
+    if (chat.cursor && previous.entries.some(e=>e.ordinal===entries[0]?.ordinal)) {
+      return {...chat,entries:[...previous.entries.filter(e=>e.ordinal<entries[0].ordinal),...entries],cursor:previous.cursor};
+    }
+    return {...chat,entries};
+  }
+
+  async function refreshInspectorChat(forceScrollBottom = false, older = false) {
     if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === ui.inspectorNodeId);
@@ -128,6 +145,7 @@
       box.dataset.stream = stream;
       box.lastHtml = null;
       box.messages = [];
+      box.history = null;
     }
     if (!node.orcaSessionId) {
       box.innerHTML = `
@@ -137,30 +155,37 @@
       return;
     }
 
-    if (!switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
+    if (older && (switching || !box.history?.cursor)) return;
+    if (!older && !switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
     const version = JSON.stringify([node.liveState,node.lastAssistantMessage,node.agent,node.model]);
     const busy = ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id);
-    if (!forceScrollBottom && !switching && box.version===version &&
+    if (!older && !forceScrollBottom && !switching && box.version===version &&
         Date.now()-box.checkedAt < (busy ? 2000 : 15000)) return;
     const reqSeq = ++ui.chatReqSeq;
     box.reading = reqSeq;
     const cached = recentChats.get(stream);
     if (switching && cached) {
+      box.history=cached.history;
       paintChat(box,cached.html,cached.messages,true);
     } else if (switching) {
       box.innerHTML = `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`;
     }
 
     try {
-      const chat = await callHub('mindflow.readChat', {
-        pageId: page.id,
-        nodeId: node.id
+      const next = await callHub('mindflow.readChat', {
+        pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId,
+        cursor:older ? box.history.cursor : undefined
       });
-      if (reqSeq !== ui.chatReqSeq) return;
+      if (reqSeq !== ui.chatReqSeq || stream!==box.dataset.stream) return;
+      if (next.orcaSessionId && next.orcaSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新');
+      if (older && next.state==='offline') throw Error('设备离线，暂时不能加载更早记录');
+      const chat=mergeHistory(box.history,next,older);
+      chat.state ||= node.liveState;
+      if (chat.state!=='offline') box.history=chat;
       const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       box.version=version;
       box.checkedAt=Date.now();
-      const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.entries]);
+      const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html,cached.messages,nearBottom);
         trackChanges();
@@ -171,21 +196,27 @@
         return;
       }
       trackChanges();
-      const html = renderChatStreamHtml(
+      const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 Orca 记录 ↑</button>'
+        : chat.epoch ? '<div class="history-note">已到 Orca 当前会话开头</div>'
+        : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
+      const html = nav + renderChatStreamHtml(
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
         chat.offlineHostLabel
       );
       const messages = chat.entries || [];
-      paintChat(box,html,messages,nearBottom);
+      const offset=box.scrollHeight-box.scrollTop;
+      paintChat(box,html,messages,!older && nearBottom);
+      if (older) box.scrollTop=box.scrollHeight-offset;
       recentChats.delete(stream);
       if (chat.state !== 'offline' && html.length < 500000) {
-        recentChats.set(stream,{html,messages,signature});
+        recentChats.set(stream,{html,messages,signature,history:chat});
         if (recentChats.size > 8) recentChats.delete(recentChats.keys().next().value);
       }
     } catch (err) {
       if (reqSeq !== ui.chatReqSeq) return;
+      if (older || (box.history && !cached)) return showToast(err.message || '读取失败，请重试');
       if (cached) {
         paintChat(box,cached.html+'<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages,false);
         return;
@@ -339,6 +370,14 @@
     const button = ev.target.closest('[data-chat]');
     if (!button) return;
     const action = button.dataset.chat;
+    if (action === 'older') {
+      button.disabled=true;
+      button.textContent='正在读取…';
+      return void refreshInspectorChat(false,true).finally(()=>{
+        button.disabled=false;
+        button.textContent='加载更早的 Orca 记录 ↑';
+      });
+    }
     if (action === 'code') return void copyText(button.closest('.code-block').querySelector('code').textContent,'代码已复制');
     const entry = ev.currentTarget.messages[button.closest('article').dataset.index];
     const raw = String(entry.text || entry.content || entry.summary || '').trim();

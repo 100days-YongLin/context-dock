@@ -426,6 +426,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.readChat', payload || {})
       if (remote) return remote
       return await readMindflowNodeChat(vaultDir, {
+        cursor:payload?.cursor, expectedSessionId:payload?.expectedSessionId,
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || '')
       })

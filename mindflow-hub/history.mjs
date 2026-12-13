@@ -1,0 +1,58 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import os from 'node:os'
+import path from 'node:path'
+import fs from 'node:fs'
+
+const exec = promisify(execFile)
+const pageSize = 100
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+
+// Orca CLI exposes only the newest 100 entries. Read older visible rows from
+// the current local journal epoch. Never return raw tool input, output or reasoning.
+export async function journalPage(sid, cursor, db) {
+  if (!uuid.test(sid) || !fs.existsSync(db)) return null
+  if (cursor && (!Number.isSafeInteger(cursor.before) || cursor.before<1 || !uuid.test(cursor.epoch))) {
+    throw Error('历史记录位置无效，请重新打开会话')
+  }
+  const query = `
+    SELECT j.epoch, j.ordinal, j.kind, j.message_role AS role,
+      CASE WHEN j.kind='message' THEN json_extract(j.payload_json,'$.body.blocks') END AS blocks,
+      CASE WHEN j.kind='tool-call' THEN substr(json_extract(j.payload_json,'$.body.name'),1,160) END AS name,
+      CASE WHEN j.kind='tool-call' THEN substr(json_extract(j.payload_json,'$.body.state'),1,50) END AS state
+    FROM journal_items j JOIN journal_chat_state s USING(session_id,epoch)
+    WHERE j.session_id='${sid}' AND j.root=1 AND j.hidden=0 AND j.subagent_row=0 AND j.signed_out=0
+      AND (j.kind='tool-call' OR (j.kind='message' AND j.message_role IN ('user','assistant')))
+      AND NOT EXISTS (SELECT 1 FROM journal_removed_turns r WHERE r.session_id=j.session_id AND r.epoch=j.epoch AND r.turn_id=j.turn_id)
+      AND NOT EXISTS (SELECT 1 FROM journal_item_tombstones t WHERE t.session_id=j.session_id AND t.epoch=j.epoch AND t.item_id=j.item_id)
+      ${cursor ? 'AND j.ordinal<'+cursor.before : ''}
+    ORDER BY j.ordinal DESC LIMIT ${pageSize+1}`
+  const {stdout} = await exec('/usr/bin/sqlite3',['-readonly','-json',db,query],{timeout:3000,maxBuffer:8*1024*1024})
+  const rows = JSON.parse(stdout || '[]')
+  if (!rows.length) return cursor ? {epoch:cursor.epoch,entries:[],cursor:null} : null
+  const epoch = rows[0].epoch
+  if (!uuid.test(epoch) || (cursor && epoch!==cursor.epoch)) throw Error('会话历史已变更，请重新打开')
+  const entries = rows.slice(0,pageSize).reverse().map(({ordinal,kind,role,blocks,name,state})=>{
+    if (kind==='tool-call') return {ordinal,kind:'tool',name,state}
+    const parts = typeof blocks==='string' ? JSON.parse(blocks) : blocks
+    const text = (parts || []).map(b=>b.type==='text' ? b.text : b.type==='image-ref' ? '［图片 · 请在 Orca 查看］' : '').filter(Boolean).join('\n')
+    return {ordinal,kind,role,text}
+  })
+  return {epoch,entries,cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
+}
+
+export async function readOrcaHistory(run,sid,cursor,environment='') {
+  if (!sid) return {orcaSessionId:'',state:'idle',entries:[]}
+  const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
+  let page
+  if (!environment && process.env.CONTEXT_DOCK_DISABLE_ORCA_DB!=='1' && !process.env.ORCA_PLUGIN_CHECK) {
+    try { page=await journalPage(sid,cursor,path.join(root,'agent-session-domain.db')) }
+    catch { if (cursor) throw Error('无法读取更早记录，请刷新后重试') }
+  }
+  if (cursor && !page) throw Error('当前设备暂不支持加载更早记录')
+  if (page) return {orcaSessionId:sid,...page}
+  const args=['agent','read','orca_session_id:'+sid,'--limit','100']
+  if (environment) args.push('--environment',environment)
+  const data=await run(args,{timeoutMs:8000})
+  return {orcaSessionId:sid,agent:data.agent,state:data.state || 'done',entries:data.entries || []}
+}

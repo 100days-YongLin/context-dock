@@ -1236,6 +1236,7 @@ export function createStandaloneHub({
           if (!node || !node.orcaSessionId) {
             output = { orcaSessionId: '', state: 'idle', entries: [] }
           } else {
+            if (input.expectedSessionId && input.expectedSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新')
             const liveMap = collectLiveSessionMap()
             const sessionHost = resolveSessionOwnerHost(node, liveMap)
             const hostWorker = sessionHost !== 'auto' ? workers.get(sessionHost) : pickAutoWorker()
@@ -1252,7 +1253,7 @@ export function createStandaloneHub({
               output = await dispatchJobToWorker(
                 hostWorker.id,
                 'readChat',
-                { orcaSessionId: node.orcaSessionId },
+                { orcaSessionId: node.orcaSessionId, cursor:input.cursor },
                 12000
               )
             }

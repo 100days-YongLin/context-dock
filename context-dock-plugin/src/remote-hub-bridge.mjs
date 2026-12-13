@@ -1,3 +1,4 @@
+import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
 import { renameOrca } from './labels.mjs'
 import { indexOrca } from './orca-index.mjs'
@@ -454,20 +455,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         }
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
-        if (!sid) {
-          result = { orcaSessionId: '', state: 'idle', entries: [] }
-        } else {
-          const data = await runOrcaJson(
-            ['agent', 'read', `orca_session_id:${sid}`, '--limit', '100'],
-            { timeoutMs: 9000 }
-          )
-          result = {
-            orcaSessionId: sid,
-            agent: data.agent || 'antigravity',
-            state: data.state || 'done',
-            entries: data.entries || []
-          }
-        }
+        result = await readOrcaHistory(runOrcaJson,sid,payload.cursor)
       } else if (type === 'focusNative') {
         const expanded = expandHome(payload.workDir || '')
         let activatedWorkDir = ''

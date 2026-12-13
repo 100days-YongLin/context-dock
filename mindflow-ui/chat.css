@@ -59,3 +59,7 @@
   .md-table tbody tr:last-child td { border-bottom:0; }
   .assistant .code-block pre { white-space:pre; overflow-wrap:normal; }
   #target-project { width:calc(100% - 28px); margin:8px 14px 0; border:1px solid var(--border); border-radius:8px; padding:7px; background:var(--card); }
+  .history-link,.history-note { align-self:center; font-size:12px; color:var(--muted); padding:6px 12px; }
+  .history-link { border:1px solid var(--border); border-radius:16px; color:var(--accent-fg); background:var(--recessed); }
+  .history-link:hover { background:var(--accent-soft); }
+  .history-link:disabled { opacity:.6; cursor:wait; }

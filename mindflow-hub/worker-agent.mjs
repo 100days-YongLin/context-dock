@@ -3,6 +3,7 @@
  * MindFlow Outbound Compute Worker Connector
  * Zero external npm dependencies (Node.js >= 18).
  */
+import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
 import { renameOrca } from './labels.mjs'
 import { execFile } from 'node:child_process'
@@ -455,20 +456,7 @@ export function startMindflowWorkerConnector({
         }
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
-        if (!sid) {
-          result = { orcaSessionId: '', state: 'idle', entries: [] }
-        } else {
-          const data = await runOrcaJson(
-            ['agent', 'read', `orca_session_id:${sid}`, '--limit', '100'],
-            { timeoutMs: 9000 }
-          )
-          result = {
-            orcaSessionId: sid,
-            agent: data.agent || 'antigravity',
-            state: data.state || 'done',
-            entries: data.entries || []
-          }
-        }
+        result = await readOrcaHistory(runOrcaJson,sid,payload.cursor)
       } else if (type === 'focusNative') {
         const expanded = expandLocalHome(payload.workDir)
         let activatedWorkDir = ''

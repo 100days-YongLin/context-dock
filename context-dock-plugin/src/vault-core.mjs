@@ -188,7 +188,7 @@ const DEFAULT_FEISHU_ROOT_FOLDER = {
   spaceId: '7717925595329547265',
   token: '7717925595329547265',
   title: 'PromptRules',
-  url: 'https://fcnupfi7uk2l.feishu.cn/wiki/space/7717925595329547265'
+  url: 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh'
 }
 
 export function readVaultState(vaultDir = getMountedVaultDir()) {
@@ -676,12 +676,11 @@ export function copyNodeContexts(vaultDir, { nodeId, keys = [] } = {}) {
     const kset = new Set(keys)
     chosen = node.items.filter((i) => kset.has(i.key))
   } else {
-    const checkedOnly = node.items.filter((i) => i.checked)
-    chosen = checkedOnly.length > 0 ? checkedOnly : node.items
+    chosen = node.items.filter((i) => i.checked)
   }
 
   if (chosen.length === 0) {
-    throw new Error('未选中可复制的上下文')
+    throw new Error('当前对话未勾选任何可复制的上下文')
   }
 
   const clipItems = chosen.map((it) => {
@@ -741,17 +740,25 @@ export function pasteNodeContexts(
     })
   }
 
+  const existingDestNode = getFullSnapshot(root).nodes.find((n) => n.id === destId)
   let pastedCount = 0
   for (const item of clip.items) {
     if (item.kind === 'md') {
+      let targetTitle = item.title
+      const conflict = existingDestNode?.items?.find(
+        (x) => x.kind === 'md' && x.title === targetTitle && (x.content || '').trim() !== (item.content || '').trim()
+      )
+      if (conflict) {
+        targetTitle = `${item.title} (${clip.fromTitle || '副本'})`
+      }
       upsertMarkdownContext(root, {
         nodeId: destId,
-        title: item.title,
+        title: targetTitle,
         content: item.content || '',
         checked: true
       })
       if (item.feishu && item.feishu.url) {
-        const fileName = `${sanitizeSegment(item.title)}.md`
+        const fileName = `${sanitizeSegment(targetTitle)}.md`
         setNodeFeishuBinding(root, {
           nodeId: destId,
           fileName,
@@ -869,7 +876,18 @@ function isConversationTab(t) {
 }
 
 export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '', agent = '' } = {}) {
-  if (process.env.CONTEXT_DOCK_VAULT) return null
+  if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1') return null
+  if (process.env.CONTEXT_DOCK_VAULT) {
+    const customVault = path.resolve(expandHome(process.env.CONTEXT_DOCK_VAULT))
+    const tmpBase = path.resolve(os.tmpdir())
+    if (
+      customVault.startsWith(tmpBase + path.sep) ||
+      customVault.startsWith('/private/tmp/') ||
+      customVault.startsWith('/tmp/')
+    ) {
+      return null
+    }
+  }
   const sqliteBin = '/usr/bin/sqlite3'
   const userDataDir =
     process.env.ORCA_USER_DATA_PATH ||
@@ -1638,6 +1656,30 @@ export function resolveActiveConversationNode(
       agent: activeTab.agent || agent
     })
   }
+  // Headless / isolated Vault fallback: match most recently updated session node for this cwd/workspaceId
+  const normalizedCwd = cwd ? path.resolve(expandHome(cwd)) : ''
+  const sessionIds = scanSessionNodeIds(root)
+  if (sessionIds.length > 0 && (normalizedCwd || workspaceId)) {
+    let bestSessionId = ''
+    let bestUpdatedAt = -1
+    for (const sid of sessionIds) {
+      try {
+        const sDir = nodeIdToAbsDir(root, sid)
+        const meta = readNodeMeta(sDir, sid, sid)
+        const metaCwd = meta.workDir ? path.resolve(expandHome(meta.workDir)) : ''
+        const wsMatch = workspaceId && meta.orcaWorkspaceId && meta.orcaWorkspaceId === workspaceId
+        const cwdMatch = normalizedCwd && metaCwd && metaCwd === normalizedCwd
+        if (wsMatch || cwdMatch) {
+          const ts = Number(meta.updatedAt || 0)
+          if (ts > bestUpdatedAt) {
+            bestUpdatedAt = ts
+            bestSessionId = sid
+          }
+        }
+      } catch {}
+    }
+    if (bestSessionId) return bestSessionId
+  }
   return resolveNodeForWorkspace(root, { workspaceId, cwd })
 }
 
@@ -1822,8 +1864,12 @@ export function recordTaskOutput(
   const pad = (n) => String(n).padStart(2, '0')
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
   const slug = sanitizeSegment(title).slice(0, 28)
-  const folderName = `${stamp}_${slug}`
-  const runDir = path.join(outputsDir, folderName)
+  let folderName = `${stamp}_${slug}`
+  let runDir = path.join(outputsDir, folderName)
+  if (fs.existsSync(runDir)) {
+    folderName = `${stamp}-${Math.random().toString(36).slice(2, 6)}_${slug}`
+    runDir = path.join(outputsDir, folderName)
+  }
   fs.mkdirSync(runDir, { recursive: true })
 
   const compiled = compileActiveContext(root, {

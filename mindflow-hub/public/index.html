@@ -7,6 +7,13 @@
 <script>
   (function () {
     try {
+      var u = new URL(window.location.href);
+      if (u.searchParams.has('token')) {
+        u.searchParams.delete('token');
+        window.history.replaceState({}, '', u.pathname + (u.search || '') + (u.hash || ''));
+      }
+    } catch (e) {}
+    try {
       var saved = localStorage.getItem('mindflow_theme');
       if (saved === 'light' || saved === 'dark') {
         document.documentElement.setAttribute('data-theme', saved);
@@ -21,88 +28,88 @@
     --bg: #090a0e;
     --bg-aura: radial-gradient(720px circle at 18% 24%, rgba(59, 130, 246, 0.055), transparent 68%),
                radial-gradient(640px circle at 78% 72%, rgba(16, 185, 129, 0.035), transparent 68%);
-    --dot: rgba(255, 255, 255, 0.085);
-    --chrome: rgba(13, 15, 21, 0.82);
-    --shelf-bg: rgba(18, 20, 28, 0.78);
-    --card: rgba(20, 22, 30, 0.84);
-    --card-hover: rgba(24, 27, 37, 0.92);
-    --recessed: rgba(8, 9, 13, 0.66);
-    --pill: rgba(255, 255, 255, 0.055);
-    --pill-hover: rgba(255, 255, 255, 0.1);
+    --dot: rgba(255, 255, 255, 0.09);
+    --chrome: rgba(13, 15, 21, 0.84);
+    --shelf-bg: rgba(18, 20, 28, 0.82);
+    --card: rgba(20, 22, 30, 0.86);
+    --card-hover: rgba(24, 27, 37, 0.94);
+    --recessed: rgba(8, 9, 13, 0.7);
+    --pill: rgba(255, 255, 255, 0.06);
+    --pill-hover: rgba(255, 255, 255, 0.11);
     --fg: #f3f5f9;
-    --fg-2: #c2c9d6;
-    --muted: #768096;
-    --border: rgba(255, 255, 255, 0.085);
-    --border-strong: rgba(255, 255, 255, 0.16);
+    --fg-2: #c5ccd9;
+    --muted: #8590a6;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.17);
     --shadow-card: 0 18px 42px -14px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.075);
-    --shadow-selected: 0 0 0 1px rgba(96, 165, 250, 0.55), 0 0 0 4px rgba(59, 130, 246, 0.14), 0 22px 48px -12px rgba(0, 0, 0, 0.78);
-    --shadow-working: 0 0 0 1px rgba(245, 158, 11, 0.5), 0 0 0 4px rgba(245, 158, 11, 0.12), 0 20px 44px -12px rgba(0, 0, 0, 0.75);
-    --shadow-pop: 0 24px 56px -10px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.11);
+    --shadow-selected: 0 0 0 1.5px rgba(96, 165, 250, 0.65), 0 0 0 4px rgba(59, 130, 246, 0.16), 0 22px 48px -12px rgba(0, 0, 0, 0.78);
+    --shadow-working: 0 0 0 1.5px rgba(245, 158, 11, 0.58), 0 0 0 4px rgba(245, 158, 11, 0.14), 0 20px 44px -12px rgba(0, 0, 0, 0.75);
+    --shadow-pop: 0 24px 56px -10px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.12);
     --shadow-drawer: -12px 0 44px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
     --accent: #3b82f6;
-    --accent-soft: rgba(59, 130, 246, 0.15);
+    --accent-soft: rgba(59, 130, 246, 0.16);
     --accent-fg: #93c5fd;
     --codex: #10b981;
-    --codex-soft: rgba(16, 185, 129, 0.14);
+    --codex-soft: rgba(16, 185, 129, 0.15);
     --codex-fg: #6ee7b7;
     --amber: #f59e0b;
-    --amber-soft: rgba(245, 158, 11, 0.16);
+    --amber-soft: rgba(245, 158, 11, 0.17);
     --amber-fg: #fcd34d;
     --violet: #8b5cf6;
-    --violet-soft: rgba(139, 92, 246, 0.16);
+    --violet-soft: rgba(139, 92, 246, 0.17);
     --violet-fg: #c4b5fd;
     --success: #22c55e;
     --danger: #ef4444;
-    --wire-idle: rgba(148, 163, 184, 0.25);
-    --wire-selected: rgba(96, 165, 250, 0.78);
-    --wire-working: rgba(245, 158, 11, 0.85);
-    --modal-mask: rgba(3, 4, 7, 0.66);
-    --bubble-user: rgba(59, 130, 246, 0.16);
-    --bubble-ai: rgba(255, 255, 255, 0.045);
+    --wire-idle: rgba(148, 163, 184, 0.52);
+    --wire-selected: rgba(96, 165, 250, 0.88);
+    --wire-working: rgba(245, 158, 11, 0.92);
+    --modal-mask: rgba(3, 4, 7, 0.68);
+    --bubble-user: rgba(59, 130, 246, 0.18);
+    --bubble-ai: rgba(255, 255, 255, 0.05);
   }
 
   html[data-theme="light"] {
     --bg: #f3f4f7;
-    --bg-aura: radial-gradient(760px circle at 15% 20%, rgba(37, 99, 235, 0.04), transparent 70%),
-               radial-gradient(640px circle at 82% 76%, rgba(16, 185, 129, 0.03), transparent 70%);
-    --dot: rgba(15, 23, 42, 0.115);
-    --chrome: rgba(255, 255, 255, 0.86);
-    --shelf-bg: rgba(255, 255, 255, 0.88);
-    --card: rgba(255, 255, 255, 0.97);
+    --bg-aura: radial-gradient(760px circle at 15% 20%, rgba(37, 99, 235, 0.045), transparent 70%),
+               radial-gradient(640px circle at 82% 76%, rgba(16, 185, 129, 0.035), transparent 70%);
+    --dot: rgba(15, 23, 42, 0.125);
+    --chrome: rgba(255, 255, 255, 0.88);
+    --shelf-bg: rgba(255, 255, 255, 0.9);
+    --card: rgba(255, 255, 255, 0.98);
     --card-hover: #ffffff;
-    --recessed: #f3f4f8;
-    --pill: rgba(15, 23, 42, 0.045);
-    --pill-hover: rgba(15, 23, 42, 0.082);
+    --recessed: #f1f3f8;
+    --pill: rgba(15, 23, 42, 0.05);
+    --pill-hover: rgba(15, 23, 42, 0.09);
     --fg: #0f172a;
     --fg-2: #334155;
-    --muted: #64748b;
-    --border: rgba(15, 23, 42, 0.08);
-    --border-strong: rgba(15, 23, 42, 0.15);
-    --shadow-card: 0 10px 28px -10px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.03);
-    --shadow-selected: 0 0 0 1.5px #2563eb, 0 0 0 4px rgba(37, 99, 235, 0.11), 0 16px 36px -10px rgba(37, 99, 235, 0.13);
-    --shadow-working: 0 0 0 1.5px #d97706, 0 0 0 4px rgba(217, 119, 6, 0.11), 0 16px 34px -10px rgba(217, 119, 6, 0.11);
-    --shadow-pop: 0 20px 48px -10px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.075);
-    --shadow-drawer: -10px 0 36px rgba(15, 23, 42, 0.09);
+    --muted: #526075;
+    --border: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.16);
+    --shadow-card: 0 10px 28px -10px rgba(15, 23, 42, 0.085), 0 2px 6px rgba(15, 23, 42, 0.035);
+    --shadow-selected: 0 0 0 1.5px #2563eb, 0 0 0 4px rgba(37, 99, 235, 0.12), 0 16px 36px -10px rgba(37, 99, 235, 0.14);
+    --shadow-working: 0 0 0 1.5px #d97706, 0 0 0 4px rgba(217, 119, 6, 0.12), 0 16px 34px -10px rgba(217, 119, 6, 0.12);
+    --shadow-pop: 0 20px 48px -10px rgba(15, 23, 42, 0.17), 0 0 0 1px rgba(15, 23, 42, 0.08);
+    --shadow-drawer: -10px 0 36px rgba(15, 23, 42, 0.1);
     --accent: #2563eb;
-    --accent-soft: rgba(37, 99, 235, 0.09);
+    --accent-soft: rgba(37, 99, 235, 0.1);
     --accent-fg: #1d4ed8;
     --codex: #059669;
-    --codex-soft: rgba(5, 150, 105, 0.09);
+    --codex-soft: rgba(5, 150, 105, 0.1);
     --codex-fg: #047857;
     --amber: #d97706;
-    --amber-soft: rgba(217, 119, 6, 0.11);
+    --amber-soft: rgba(217, 119, 6, 0.12);
     --amber-fg: #b45309;
     --violet: #7c3aed;
-    --violet-soft: rgba(124, 58, 237, 0.09);
+    --violet-soft: rgba(124, 58, 237, 0.1);
     --violet-fg: #6d28d9;
     --success: #16a34a;
     --danger: #dc2626;
-    --wire-idle: rgba(100, 116, 139, 0.28);
+    --wire-idle: rgba(71, 85, 105, 0.5);
     --wire-selected: #2563eb;
     --wire-working: #d97706;
-    --modal-mask: rgba(15, 23, 42, 0.34);
-    --bubble-user: rgba(37, 99, 235, 0.1);
-    --bubble-ai: #f4f5f8;
+    --modal-mask: rgba(15, 23, 42, 0.36);
+    --bubble-user: rgba(37, 99, 235, 0.11);
+    --bubble-ai: #f3f4f8;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -119,10 +126,15 @@
     transition: background-color 0.18s ease, color 0.18s ease;
   }
 
-  button, input, textarea {
+  button, input, textarea, select {
     font-family: inherit;
     font-size: 12.5px;
     color: inherit;
+  }
+
+  button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed !important;
   }
 
   svg.ico {
@@ -131,6 +143,13 @@
     flex-shrink: 0;
     display: inline-block;
     vertical-align: -2px;
+  }
+
+  .spin {
+    animation: spin360 0.8s linear infinite;
+  }
+  @keyframes spin360 {
+    to { transform: rotate(360deg); }
   }
 
   .app-shell {
@@ -142,14 +161,14 @@
     background-image: var(--bg-aura);
   }
 
-  /* ================= 1. 顶部 Arc / Safari 紧凑工作区标签栏 ================= */
+  /* ================= 1. 顶部紧凑浏览器式工作区标签栏 ================= */
   .topbar {
     height: 44px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 0 12px;
+    gap: 8px;
+    padding: 0 10px;
     background: var(--chrome);
     backdrop-filter: blur(22px) saturate(150%);
     -webkit-backdrop-filter: blur(22px) saturate(150%);
@@ -183,12 +202,21 @@
     box-shadow: 0 2px 8px rgba(59, 130, 246, 0.32);
   }
 
+  .tabs-bar-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
   .tabs-track {
     display: flex;
     align-items: center;
     gap: 4px;
     overflow-x: auto;
-    flex: 1;
+    flex: 0 1 auto;
+    min-width: 0;
     scrollbar-width: none;
     padding: 2px 0;
   }
@@ -197,9 +225,9 @@
   .ws-tab {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     height: 30px;
-    padding: 0 11px;
+    padding: 0 10px;
     border-radius: 8px;
     border: 1px solid transparent;
     background: transparent;
@@ -208,6 +236,7 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     transition: all 0.14s ease;
   }
   .ws-tab:hover {
@@ -229,12 +258,12 @@
     display: inline-block;
     flex-shrink: 0;
   }
-  .dot.idle { background: var(--muted); opacity: 0.45; }
+  .dot.idle { background: var(--muted); opacity: 0.5; }
   .dot.online, .dot.done { background: var(--success); box-shadow: 0 0 7px rgba(34, 197, 94, 0.55); }
-  .dot.offline { background: transparent; border: 1.5px solid var(--muted); opacity: 0.65; }
+  .dot.offline { background: transparent; border: 1.5px solid var(--muted); opacity: 0.7; }
   .dot.working {
     background: var(--amber);
-    box-shadow: 0 0 9px rgba(245, 158, 11, 0.8);
+    box-shadow: 0 0 9px rgba(245, 158, 11, 0.85);
     animation: dotPulse 1.4s ease-in-out infinite;
   }
 
@@ -266,12 +295,12 @@
     transition: opacity 0.12s, background 0.12s;
   }
   .ws-tab:hover .tab-close,
-  .ws-tab.active .tab-close { opacity: 0.65; }
+  .ws-tab.active .tab-close { opacity: 0.68; }
   .tab-close:hover { opacity: 1 !important; background: var(--pill-hover); color: var(--danger); }
 
   .icon-pill-btn {
     height: 28px;
-    padding: 0 10px;
+    padding: 0 9px;
     border-radius: 8px;
     border: 1px solid var(--border);
     background: var(--pill);
@@ -280,12 +309,13 @@
     font-weight: 500;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5.5px;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     transition: all 0.14s ease;
   }
-  .icon-pill-btn:hover {
+  .icon-pill-btn:hover:not(:disabled) {
     background: var(--pill-hover);
     color: var(--fg);
     border-color: var(--border-strong);
@@ -294,7 +324,7 @@
     border-color: transparent;
     background: transparent;
   }
-  .icon-pill-btn.ghost:hover {
+  .icon-pill-btn.ghost:hover:not(:disabled) {
     background: var(--pill);
   }
   .icon-pill-btn.primary {
@@ -303,43 +333,52 @@
     color: #fff;
     font-weight: 600;
   }
-  .icon-pill-btn.primary:hover { filter: brightness(1.08); }
+  .icon-pill-btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
 
   .top-right {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     flex-shrink: 0;
   }
 
   /* ================= 2. 悬浮上下文胶囊架 (PromptRules Context Dock) ================= */
   .floating-shelf-wrap {
     position: absolute;
-    top: 54px;
-    left: 14px;
-    right: 14px;
+    top: 52px;
+    left: 12px;
+    right: 12px;
     z-index: 20;
     pointer-events: none;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
   }
 
   .context-dock {
     pointer-events: auto;
-    max-width: min(100%, 960px);
+    max-width: min(100%, 980px);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 7px;
-    padding: 6px 10px;
+    gap: 6px;
+    padding: 6px 9px;
     border-radius: 13px;
     background: var(--shelf-bg);
     backdrop-filter: blur(20px) saturate(145%);
     -webkit-backdrop-filter: blur(20px) saturate(145%);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-card);
-    overflow: hidden;
+  }
+
+  .dock-main-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-width: 0;
+    flex: 1 1 auto;
   }
 
   .dock-badge {
@@ -364,6 +403,8 @@
     align-items: center;
     gap: 6px;
     overflow-x: auto;
+    flex: 1 1 auto;
+    min-width: 0;
     scrollbar-width: none;
     padding: 1px 0;
   }
@@ -382,6 +423,7 @@
     font-size: 11.5px;
     font-weight: 500;
     white-space: nowrap;
+    flex-shrink: 0;
     cursor: grab;
     user-select: none;
     transition: transform 0.12s ease, border-color 0.12s ease, color 0.12s ease;
@@ -395,10 +437,10 @@
   .ctx-capsule .cap-tag {
     font-size: 10px;
     color: var(--muted);
-    padding-right: 2px;
+    padding-right: 1px;
   }
   .ctx-capsule .cap-action {
-    opacity: 0.5;
+    opacity: 0.58;
     display: inline-flex;
     align-items: center;
     padding-left: 2px;
@@ -410,18 +452,21 @@
     display: none;
     align-items: center;
     gap: 5px;
-    flex-shrink: 0;
+    width: 100%;
+    padding-top: 4px;
+    border-top: 1px dashed var(--border);
   }
-  .inline-feishu-form.open { display: inline-flex; }
+  .inline-feishu-form.open { display: flex; }
   .inline-feishu-input {
-    width: 210px;
-    height: 25px;
+    flex: 1 1 auto;
+    min-width: 120px;
+    height: 27px;
     padding: 0 9px;
     border-radius: 7px;
     border: 1px solid var(--accent);
     background: var(--recessed);
     outline: none;
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   /* ================= 3. 点阵无界工作流画布 ================= */
@@ -441,7 +486,7 @@
     top: 0;
     left: 0;
     transform-origin: 0 0;
-    padding: 112px 120px 140px 68px;
+    padding: 112px 140px 140px 64px;
     min-width: 100%;
     min-height: 100%;
   }
@@ -460,16 +505,16 @@
   .edge-curve {
     fill: none;
     stroke: var(--wire-idle);
-    stroke-width: 1.75;
+    stroke-width: 1.85;
     transition: stroke 0.2s ease, stroke-width 0.2s ease;
   }
   .edge-curve.selected {
     stroke: var(--wire-selected);
-    stroke-width: 2.1;
+    stroke-width: 2.2;
   }
   .edge-curve.working {
     stroke: var(--wire-working);
-    stroke-width: 2.25;
+    stroke-width: 2.3;
     stroke-dasharray: 6 5;
     animation: flowStroke 0.85s linear infinite;
   }
@@ -482,7 +527,7 @@
     z-index: 2;
     display: flex;
     flex-direction: column;
-    gap: 44px;
+    gap: 42px;
   }
 
   .tree-branch {
@@ -498,7 +543,7 @@
     justify-content: center;
   }
 
-  /* ================= 4. 精品工作流节点卡片 (无原生 select / 磁吸输入输出) ================= */
+  /* ================= 4. 精品工作流节点卡片 ================= */
   .wf-node {
     width: 344px;
     border-radius: 16px;
@@ -507,10 +552,10 @@
     -webkit-backdrop-filter: blur(20px) saturate(140%);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-card);
-    padding: 12px 13px;
+    padding: 11px 13px 12px;
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 8px;
     cursor: default;
     transition: box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
     position: relative;
@@ -532,32 +577,29 @@
     outline-offset: 3px;
   }
 
-  /* 节点顶部磁吸输入胶囊栏 */
+  /* 节点顶部磁吸输入胶囊栏：固定占位不跳变高度，防止 hover 时贝塞尔连线偏移 */
   .mount-rail {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 5px;
-    min-height: 20px;
+    min-height: 21px;
   }
-  .mount-rail.empty-hint {
-    opacity: 0;
-    height: 0;
-    min-height: 0;
-    overflow: hidden;
-    transition: all 0.14s ease;
+  .mount-rail.empty-hint .rail-placeholder {
+    opacity: 0.32;
+    transition: opacity 0.14s ease, border-color 0.14s ease;
   }
-  body.dragging-context .mount-rail.empty-hint,
-  .wf-node:hover .mount-rail.empty-hint {
-    opacity: 1;
-    height: auto;
-    min-height: 22px;
+  body.dragging-context .mount-rail.empty-hint .rail-placeholder,
+  .wf-node:hover .mount-rail.empty-hint .rail-placeholder {
+    opacity: 0.92;
+    border-color: var(--accent);
   }
 
   .rail-placeholder {
-    font-size: 11px;
+    font-size: 10.5px;
     color: var(--muted);
-    padding: 2px 8px;
+    height: 21px;
+    padding: 0 8px;
     border-radius: 999px;
     border: 1px dashed var(--border-strong);
     display: inline-flex;
@@ -590,12 +632,30 @@
     cursor: pointer;
   }
   .in-pill .pill-rm {
-    opacity: 0.6;
+    opacity: 0.65;
     cursor: pointer;
     padding-left: 2px;
     font-size: 11px;
   }
   .in-pill .pill-rm:hover { opacity: 1; color: var(--danger); }
+
+  .rail-more-btn {
+    height: 21px;
+    padding: 0 7.5px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--pill);
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+  }
+  .rail-more-btn:hover {
+    color: var(--fg);
+    background: var(--pill-hover);
+  }
 
   /* 节点标题与分支按钮行 */
   .node-head {
@@ -696,7 +756,7 @@
     white-space: nowrap;
   }
   .tactile-pill .chev {
-    opacity: 0.5;
+    opacity: 0.55;
     width: 11px;
     height: 11px;
   }
@@ -710,7 +770,7 @@
     color: var(--violet-fg);
   }
 
-  /* AI 最新回复摘要条（点击滑出完整对话） */
+  /* AI 最新回复摘要条 */
   .ai-digest {
     padding: 7px 9px;
     border-radius: 10px;
@@ -771,21 +831,23 @@
     flex-shrink: 0;
     transition: transform 0.12s ease, filter 0.12s ease;
   }
-  .run-circle-btn:hover {
+  .run-circle-btn:hover:not(:disabled) {
     transform: scale(1.05);
     filter: brightness(1.1);
   }
   .run-circle-btn.steer { background: var(--amber); color: #090a0e; }
   .run-circle-btn.relay { background: var(--violet); color: #fff; }
 
-  /* 节点底部磁吸产出胶囊栏 */
+  /* 节点底部磁吸产出胶囊栏（默认最多显示 4 项 + 展开折叠，防止高度爆炸） */
   .out-rail {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 5px;
-    padding-top: 5px;
+    padding-top: 6px;
     border-top: 1px dashed var(--border);
+    max-height: 152px;
+    overflow-y: auto;
   }
   .out-pill {
     display: inline-flex;
@@ -798,12 +860,18 @@
     color: var(--codex-fg);
     font-size: 11px;
     font-weight: 550;
+    max-width: 230px;
     cursor: grab;
     user-select: none;
   }
+  .out-pill span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .out-pill:hover { filter: brightness(1.08); }
 
-  /* ================= 5. 右侧悬浮毛玻璃 / iPad Slide-Over 对话抽屉 ================= */
+  /* ================= 5. 右侧悬浮毛玻璃对话抽屉 ================= */
   .inspector-drawer {
     position: absolute;
     top: 12px;
@@ -881,20 +949,51 @@
     align-self: flex-end;
     max-width: 88%;
     background: var(--bubble-user);
-    border-color: rgba(59, 130, 246, 0.24);
+    border-color: rgba(59, 130, 246, 0.26);
   }
   .msg-card.assistant {
     align-self: flex-start;
-    max-width: 95%;
+    max-width: 96%;
     background: var(--bubble-ai);
+  }
+  .msg-card code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--pill-hover);
   }
   .msg-role {
     font-size: 10.5px;
     font-weight: 600;
     color: var(--muted);
     margin-bottom: 3px;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.02em;
+  }
+
+  .tool-group-pill {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--pill);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11px;
+    max-width: 96%;
+  }
+
+  .sys-note-pill {
+    align-self: center;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: var(--pill);
+    color: var(--muted);
+    font-size: 11px;
+    text-align: center;
+    max-width: 92%;
   }
 
   .ins-footer {
@@ -953,8 +1052,8 @@
   .pop-menu {
     position: fixed;
     z-index: 120;
-    min-width: 215px;
-    max-width: 280px;
+    min-width: 220px;
+    max-width: 290px;
     max-height: 340px;
     overflow-y: auto;
     padding: 5px;
@@ -1010,6 +1109,7 @@
     font-size: 10.5px;
     color: var(--muted);
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .pop-divider {
     height: 1px;
@@ -1017,7 +1117,7 @@
     margin: 4px 4px;
   }
 
-  /* ================= 7. 模态框 (Ubuntu Hub 部署 / 新建工作区标签) ================= */
+  /* ================= 7. 模态框 ================= */
   .modal-backdrop {
     position: fixed;
     inset: 0;
@@ -1033,7 +1133,7 @@
   .modal-backdrop.open { display: flex; }
 
   .modal-panel {
-    width: 520px;
+    width: 540px;
     max-width: 100%;
     max-height: 86vh;
     overflow-y: auto;
@@ -1092,6 +1192,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     padding: 9px 12px;
     border-radius: 10px;
     border: 1px solid var(--border);
@@ -1100,6 +1201,19 @@
     transition: border-color 0.12s ease;
   }
   .proj-item:hover { border-color: var(--accent); }
+
+  .host-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--pill-hover);
+    color: var(--fg-2);
+    font-size: 10.5px;
+    font-weight: 600;
+    margin-left: 6px;
+  }
 
   .toast-pill {
     position: fixed;
@@ -1115,22 +1229,40 @@
     box-shadow: var(--shadow-pop);
     font-size: 12px;
     font-weight: 550;
+    max-width: 90vw;
+    text-align: center;
     display: none;
   }
 
-  /* ================= 8. 手机通勤响应式适配 (< 768px) ================= */
-  .mobile-only { display: none; }
+  /* ================= 8. 手机通勤响应式适配 (<= 768px) ================= */
+  .mobile-only { display: none !important; }
 
   @media (max-width: 768px) {
-    .brand-text, .hide-mobile { display: none !important; }
-    .mobile-only { display: inline-flex; }
+    .brand-mark,
+    .hide-mobile,
+    .hide-mobile-text {
+      display: none !important;
+    }
+    .mobile-only {
+      display: inline-flex !important;
+    }
+    .topbar {
+      padding: 0 8px;
+      gap: 6px;
+    }
+    .icon-pill-btn {
+      padding: 0 7px;
+      height: 27px;
+      font-size: 11.5px;
+    }
     .floating-shelf-wrap {
-      top: 50px;
+      top: 49px;
       left: 8px;
       right: 8px;
     }
     .context-dock {
       width: 100%;
+      max-width: 100%;
       padding: 5px 8px;
     }
     .inspector-drawer {
@@ -1147,7 +1279,6 @@
     .inspector-drawer.closed {
       transform: translateY(105%);
     }
-    /* 手机单列通勤视图：无需双指缩放即可单手拇指操控全部父子节点 */
     body.mobile-stack .stage {
       overflow-y: auto;
       cursor: default;
@@ -1155,7 +1286,7 @@
     body.mobile-stack .canvas-plane {
       position: relative;
       transform: none !important;
-      padding: 96px 12px 90px 12px;
+      padding: 100px 10px 92px 10px;
     }
     body.mobile-stack svg#edges-svg,
     body.mobile-stack .zoom-hud {
@@ -1167,7 +1298,7 @@
       gap: 12px;
     }
     body.mobile-stack .tree-children {
-      padding-left: 14px;
+      padding-left: 13px;
       border-left: 2px solid var(--border-strong);
       gap: 12px;
     }
@@ -1179,45 +1310,51 @@
 </head>
 <body>
 <div class="app-shell">
-  <!-- 1. 顶部工作区标签栏 -->
+  <!-- 1. 顶部工作区标签栏（+ 按钮独立在滚动轨道右侧，窄屏永不丢失；390px 手机端保留 >210px 标签热区） -->
   <header class="topbar">
     <div class="brand-mark" title="MindFlow 多线程上下文总控画布">
       <span class="brand-glyph" id="brand-icon"></span>
-      <span class="brand-text">MindFlow</span>
+      <span>MindFlow</span>
     </div>
 
-    <div id="ws-tabs" class="tabs-track"></div>
+    <div class="tabs-bar-group">
+      <div id="ws-tabs" class="tabs-track"></div>
+      <button id="add-ws-tab-btn" class="icon-pill-btn ghost" style="height:28px;width:28px;padding:0;justify-content:center" data-action="open-add-workspace" title="打开新项目工作区标签"></button>
+    </div>
 
     <div class="top-right">
-      <button id="mobile-layout-btn" class="icon-pill-btn mobile-only" onclick="toggleMobileStack()" title="切换单列/导图"></button>
-      <button id="sessions-btn" class="icon-pill-btn" style="display:none" onclick="openLiveSessionsMenu(event)"></button>
-      <button id="hub-status-btn" class="icon-pill-btn" onclick="openHubModal()"></button>
-      <button id="theme-toggle-btn" class="icon-pill-btn" onclick="toggleTheme()" title="切换曜石深色 / 纸感浅色"></button>
+      <button id="mobile-layout-btn" class="icon-pill-btn mobile-only" data-action="toggle-mobile-stack" title="切换单列/导图"></button>
+      <button id="sessions-btn" class="icon-pill-btn" style="display:none" data-action="open-live-sessions"></button>
+      <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="24/7 Ubuntu 独立后端与算力机器总控"></button>
+      <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换曜石深色 / 纸感浅色"></button>
     </div>
   </header>
 
-  <!-- 2. 悬浮上下文胶囊架 (飞书 PromptRules) -->
+  <!-- 2. 悬浮上下文胶囊架 (飞书 PromptRules + 手机端新建主事项入口) -->
   <div class="floating-shelf-wrap">
-    <div class="context-dock">
-      <button class="dock-badge" onclick="openFeishuWikiRoot()" title="打开飞书 PromptRules 知识库">
-        <span id="dock-wiki-ico"></span>
-        <span>PromptRules</span>
-      </button>
-      <div id="shelf-list" class="dock-scroll"></div>
+    <div class="context-dock" id="context-dock">
+      <div class="dock-main-row">
+        <button class="dock-badge" data-action="open-feishu-root" title="打开飞书 PromptRules 知识库">
+          <span id="dock-wiki-ico"></span>
+          <span class="hide-mobile-text">PromptRules</span>
+        </button>
+        <div id="shelf-list" class="dock-scroll"></div>
+        <button id="add-feishu-btn" class="icon-pill-btn ghost" style="height:25px;padding:0 7px" data-action="toggle-feishu-form" title="粘贴飞书链接加入素材架"></button>
+        <button id="mobile-add-root-btn" class="icon-pill-btn mobile-only" style="height:25px;padding:0 7px" data-action="add-root-task" title="新建并行主事项"></button>
+      </div>
       <div id="feishu-inline-form" class="inline-feishu-form">
         <input
           id="feishu-url-input"
           class="inline-feishu-input"
-          placeholder="粘贴飞书 Wiki/Docx 链接回车…"
-          onkeydown="if(event.key==='Enter'){submitFeishuUrl()}else if(event.key==='Escape'){toggleFeishuForm(false)}"
+          placeholder="粘贴飞书 Wiki / Docx 链接回车…"
         />
-        <button class="icon-pill-btn primary" style="height:25px;padding:0 8px" onclick="submitFeishuUrl()">接入</button>
+        <button id="feishu-submit-btn" class="icon-pill-btn primary" style="height:26px;padding:0 9px" data-action="submit-feishu-url">接入</button>
+        <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
       </div>
-      <button id="add-feishu-btn" class="icon-pill-btn ghost" style="height:25px;padding:0 7px" onclick="toggleFeishuForm()" title="粘贴飞书链接加入素材架"></button>
     </div>
 
     <div class="hide-mobile" style="pointer-events:auto;display:flex;gap:6px">
-      <button class="icon-pill-btn" style="background:var(--shelf-bg);backdrop-filter:blur(16px)" onclick="addRootTask()" id="add-root-btn"></button>
+      <button class="icon-pill-btn" style="background:var(--shelf-bg);backdrop-filter:blur(16px)" data-action="add-root-task" id="add-root-btn"></button>
     </div>
   </div>
 
@@ -1230,9 +1367,9 @@
 
     <!-- 左下角缩放控制 -->
     <div class="zoom-hud">
-      <button class="zoom-btn" onclick="stepZoom(-0.12)" title="缩小">−</button>
-      <button id="zoom-readout" class="zoom-btn" onclick="resetViewport()" title="复位画布视图">100%</button>
-      <button class="zoom-btn" onclick="stepZoom(0.12)" title="放大">+</button>
+      <button class="zoom-btn" data-action="zoom-out" title="缩小">−</button>
+      <button id="zoom-readout" class="zoom-btn" data-action="zoom-reset" title="复位画布视图">100%</button>
+      <button class="zoom-btn" data-action="zoom-in" title="放大">+</button>
     </div>
 
     <!-- 右侧悬浮毛玻璃对话检视器 -->
@@ -1241,8 +1378,8 @@
         <div class="ins-title-row">
           <div id="ins-title" class="ins-title">节点实时对话</div>
           <div style="display:flex;align-items:center;gap:4px">
-            <button id="ins-orca-btn" class="icon-pill-btn" style="height:25px;padding:0 8px" onclick="focusInOrca()" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
-            <button class="icon-pill-btn ghost" style="height:25px;width:26px;padding:0;justify-content:center" onclick="closeInspector()" id="ins-close-btn"></button>
+            <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" style="height:25px;padding:0 8px" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
+            <button class="icon-pill-btn ghost" style="height:25px;width:26px;padding:0;justify-content:center" data-action="close-inspector" id="ins-close-btn"></button>
           </div>
         </div>
         <div id="ins-meta" class="ins-meta"></div>
@@ -1253,9 +1390,8 @@
           id="ins-input"
           class="ins-input"
           placeholder="追问、补充上下文或实时干预当前会话…"
-          onkeydown="if(event.key==='Enter' && !event.isComposing){sendInspectorPrompt()}"
         />
-        <button class="icon-pill-btn primary" style="height:33px;padding:0 13px" onclick="sendInspectorPrompt()">发送</button>
+        <button id="ins-send-btn" class="icon-pill-btn primary" style="height:33px;padding:0 13px" data-action="send-inspector-prompt">发送</button>
       </div>
     </aside>
   </main>
@@ -1265,7 +1401,7 @@
 <div id="pop-menu" class="pop-menu"></div>
 
 <!-- 模态框 -->
-<div id="modal-backdrop" class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+<div id="modal-backdrop" class="modal-backdrop">
   <div id="modal-panel" class="modal-panel"></div>
 </div>
 
@@ -1285,6 +1421,7 @@
     play: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 5.5v13l11-6.5-11-6.5z"/></svg>',
     arrowUp: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>',
     relay: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+    spinner: '<svg class="ico spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
     plus: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
     close: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
     chevDown: '<svg class="ico chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
@@ -1294,10 +1431,11 @@
     external: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
     chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     copy: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
-    stack: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>'
+    stack: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
+    tool: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>'
   };
 
-  /* ================= 通信桥：同时兼容 Orca 内嵌 Frame 与独立 Ubuntu Web/手机端 ================= */
+  /* ================= 通信桥：兼容 Orca 内嵌沙箱 Frame 与独立 Web / 手机端 ================= */
   const isOrcaFrame = typeof window !== 'undefined' && Boolean(window.orca && window.orca.plugin);
   if (isOrcaFrame && window.orca.document) {
     window.orca.document.onDidChange(() => {});
@@ -1312,24 +1450,31 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, input })
     });
-    const data = await resp.json();
-    if (!data.ok) throw new Error(data.error || '请求失败');
+    const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
+    if (!resp.ok || !data.ok) throw new Error(data.error || `请求失败 (HTTP ${resp.status})`);
     return data.output;
   }
 
-  /* ================= 全局界面状态 ================= */
+  /* ================= 全局状态 ================= */
+  const mobileMedia = window.matchMedia('(max-width: 768px)');
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    mobileStack: window.innerWidth <= 768,
+    mobileStack: mobileMedia.matches,
+    userToggledMobileStack: false,
     panX: 0,
     panY: 0,
     zoom: 1,
     inspectorOpen: false,
     inspectorNodeId: '',
-    chatEntries: [],
-    chatLoading: false,
+    chatReqSeq: 0,
     menuOpen: false,
+    menuKey: '',
+    busyNodes: new Set(),
+    feishuBusy: false,
+    reloadInFlight: false,
+    expandedInputs: new Set(),
+    expandedOutputs: new Set(),
     draftPrompts: new Map(),
     draftTitles: new Map(),
     lastTreeSig: ''
@@ -1339,12 +1484,14 @@
     document.body.classList.add('mobile-stack');
   }
 
+  // 完整 HTML 属性安全转义（含单引号 &#39;，彻底杜绝单引号路径截断或 XSS）
   function esc(str) {
-    return String(str || '')
+    return String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function stripLeadingEmoji(label) {
@@ -1354,16 +1501,90 @@
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById('toast');
-    el.textContent = msg;
+    el.textContent = String(msg || '');
     el.style.display = 'block';
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3000);
   }
+
+  async function runUiTask(fn) {
+    try {
+      await fn();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /* ================= 主题持久化（支持 Orca isolated 沙箱 storage + localStorage 双通道） ================= */
+  async function loadPersistedTheme() {
+    if (isOrcaFrame && window.orca?.storage?.get) {
+      try {
+        const saved = await window.orca.storage.get('mindflow_theme');
+        if (saved === 'light' || saved === 'dark') {
+          ui.theme = saved;
+          document.documentElement.setAttribute('data-theme', saved);
+          syncThemeButton();
+        }
+      } catch {}
+    }
+  }
+
+  function savePersistedTheme(theme) {
+    try { localStorage.setItem('mindflow_theme', theme); } catch {}
+    if (isOrcaFrame && window.orca?.storage?.set) {
+      Promise.resolve(window.orca.storage.set('mindflow_theme', theme)).catch(() => {});
+    }
+  }
+
+  function toggleTheme() {
+    ui.theme = ui.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', ui.theme);
+    savePersistedTheme(ui.theme);
+    syncThemeButton();
+    requestAnimationFrame(drawEdges);
+  }
+
+  function syncThemeButton() {
+    const btn = document.getElementById('theme-toggle-btn');
+    if (ui.theme === 'dark') {
+      btn.innerHTML = `${ICONS.moon}<span class="hide-mobile-text">曜石深色</span>`;
+    } else {
+      btn.innerHTML = `${ICONS.sun}<span class="hide-mobile-text">纸感浅色</span>`;
+    }
+  }
+
+  function toggleMobileStack() {
+    ui.userToggledMobileStack = true;
+    ui.mobileStack = !ui.mobileStack;
+    document.body.classList.toggle('mobile-stack', ui.mobileStack);
+    syncMobileLayoutButton();
+    applyViewportTransform();
+    requestAnimationFrame(drawEdges);
+  }
+
+  function syncMobileLayoutButton() {
+    const btn = document.getElementById('mobile-layout-btn');
+    btn.innerHTML = ui.mobileStack ? `${ICONS.flow}<span>导图</span>` : `${ICONS.stack}<span>单列</span>`;
+  }
+
+  mobileMedia.addEventListener('change', (ev) => {
+    if (!ui.userToggledMobileStack) {
+      ui.mobileStack = ev.matches;
+    } else if (!ev.matches) {
+      ui.mobileStack = false;
+    }
+    document.body.classList.toggle('mobile-stack', ui.mobileStack);
+    syncMobileLayoutButton();
+    applyViewportTransform();
+    requestAnimationFrame(drawEdges);
+  });
 
   function initStaticIcons() {
     document.getElementById('brand-icon').innerHTML = ICONS.flow;
+    document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
     document.getElementById('dock-wiki-ico').innerHTML = ICONS.wiki;
-    document.getElementById('add-feishu-btn').innerHTML = `${ICONS.plus}<span>飞书链接</span>`;
+    document.getElementById('add-feishu-btn').innerHTML = `${ICONS.plus}<span class="hide-mobile-text">飞书链接</span>`;
+    document.getElementById('mobile-add-root-btn').innerHTML = `${ICONS.plus}<span>主事项</span>`;
     document.getElementById('add-root-btn').innerHTML = `${ICONS.plus}<span>主事项</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
     document.getElementById('ins-close-btn').innerHTML = ICONS.close;
@@ -1371,57 +1592,44 @@
     syncMobileLayoutButton();
   }
 
-  /* ================= 主题切换 (曜石深色 ⇄ 纸感浅色) ================= */
-  window.toggleTheme = function () {
-    ui.theme = ui.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', ui.theme);
-    try { localStorage.setItem('mindflow_theme', ui.theme); } catch (e) {}
-    syncThemeButton();
-    requestAnimationFrame(drawEdges);
-  };
-
-  function syncThemeButton() {
-    const btn = document.getElementById('theme-toggle-btn');
-    if (ui.theme === 'dark') {
-      btn.innerHTML = `${ICONS.moon}<span class="hide-mobile">曜石深色</span>`;
-    } else {
-      btn.innerHTML = `${ICONS.sun}<span class="hide-mobile">纸感浅色</span>`;
-    }
-  }
-
-  window.toggleMobileStack = function () {
-    ui.mobileStack = !ui.mobileStack;
-    document.body.classList.toggle('mobile-stack', ui.mobileStack);
-    syncMobileLayoutButton();
-    if (!ui.mobileStack) requestAnimationFrame(drawEdges);
-  };
-
-  function syncMobileLayoutButton() {
-    const btn = document.getElementById('mobile-layout-btn');
-    btn.innerHTML = ui.mobileStack ? `${ICONS.flow}<span>导图</span>` : `${ICONS.stack}<span>单列</span>`;
-  }
-
-  /* ================= 画布平移与缩放 ================= */
+  /* ================= 画布平移与以鼠标为中心的滚轮缩放 ================= */
   function applyViewportTransform() {
-    if (ui.mobileStack && window.innerWidth <= 768) return;
     const plane = document.getElementById('canvas-plane');
+    if (ui.mobileStack && mobileMedia.matches) {
+      plane.style.transform = '';
+      return;
+    }
     plane.style.transform = `translate(${Math.round(ui.panX)}px, ${Math.round(ui.panY)}px) scale(${ui.zoom.toFixed(3)})`;
     document.getElementById('zoom-readout').textContent = `${Math.round(ui.zoom * 100)}%`;
   }
 
-  window.stepZoom = function (delta) {
-    ui.zoom = Math.min(1.4, Math.max(0.55, Number((ui.zoom + delta).toFixed(2))));
+  function stepZoom(delta, centerClientX, centerClientY) {
+    const stage = document.getElementById('stage');
+    const rect = stage.getBoundingClientRect();
+    const cx = typeof centerClientX === 'number' ? centerClientX - rect.left : rect.width / 2;
+    const cy = typeof centerClientY === 'number' ? centerClientY - rect.top : rect.height / 2;
+    const prevZoom = ui.zoom;
+    const nextZoom = Math.min(1.4, Math.max(0.55, Number((prevZoom + delta).toFixed(3))));
+    if (nextZoom === prevZoom) return;
+
+    // 围绕指针位置补偿 panX / panY，避免深层节点缩放时飞出视野
+    const worldX = (cx - ui.panX) / prevZoom;
+    const worldY = (cy - ui.panY) / prevZoom;
+    ui.zoom = nextZoom;
+    ui.panX = cx - worldX * nextZoom;
+    ui.panY = cy - worldY * nextZoom;
+
     applyViewportTransform();
     requestAnimationFrame(drawEdges);
-  };
+  }
 
-  window.resetViewport = function () {
+  function resetViewport() {
     ui.panX = 0;
     ui.panY = 0;
     ui.zoom = 1;
     applyViewportTransform();
     requestAnimationFrame(drawEdges);
-  };
+  }
 
   function setupCanvasGestures() {
     const stage = document.getElementById('stage');
@@ -1432,21 +1640,22 @@
     let originPanY = 0;
 
     stage.addEventListener('wheel', (e) => {
-      if (ui.mobileStack && window.innerWidth <= 768) return;
-      if (e.target.closest('.inspector-drawer')) return;
+      if (ui.mobileStack && mobileMedia.matches) return;
+      if (e.target.closest('.inspector-drawer, .out-rail')) return;
       e.preventDefault();
+      closePopMenu();
       if (e.ctrlKey || e.metaKey) {
         const factor = e.deltaY < 0 ? 0.06 : -0.06;
-        ui.zoom = Math.min(1.4, Math.max(0.55, ui.zoom + factor));
+        stepZoom(factor, e.clientX, e.clientY);
       } else {
         ui.panX -= e.deltaX;
         ui.panY -= e.deltaY;
+        applyViewportTransform();
       }
-      applyViewportTransform();
     }, { passive: false });
 
     stage.addEventListener('pointerdown', (e) => {
-      if (ui.mobileStack && window.innerWidth <= 768) return;
+      if (ui.mobileStack && mobileMedia.matches) return;
       if (e.button !== 0 && e.button !== 1) return;
       if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud')) return;
       closePopMenu();
@@ -1456,7 +1665,7 @@
       originPanX = ui.panX;
       originPanY = ui.panY;
       stage.classList.add('panning');
-      stage.setPointerCapture(e.pointerId);
+      try { stage.setPointerCapture(e.pointerId); } catch {}
     });
 
     stage.addEventListener('pointermove', (e) => {
@@ -1472,12 +1681,27 @@
     };
     stage.addEventListener('pointerup', endPan);
     stage.addEventListener('pointercancel', endPan);
+
+    // 监听节点尺寸任何动态变化（如展开更多产出胶囊、窗口缩放）自动零误差重绘连线
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => requestAnimationFrame(drawEdges));
+      ro.observe(document.getElementById('trees-root'));
+    }
   }
 
-  /* ================= 当前工作区与目录辅助 ================= */
+  /* ================= 数据查询辅助 ================= */
   function activePage() {
     if (!ui.snap || !Array.isArray(ui.snap.pages)) return null;
     return ui.snap.pages.find((p) => p.id === ui.snap.activePageId) || ui.snap.pages[0] || null;
+  }
+
+  function resolveSelectedNodeInPage(page) {
+    if (!page || !Array.isArray(page.nodes) || page.nodes.length === 0) return null;
+    return (
+      page.nodes.find((n) => n.id === ui.snap?.selectedNodeId) ||
+      page.nodes.find((n) => n.id === page.selectedNodeId) ||
+      page.nodes[0]
+    );
   }
 
   function findHostMeta(hostId) {
@@ -1488,47 +1712,45 @@
   function findModelMeta(agent, model) {
     const models = ui.snap?.catalog?.models || [];
     const key = `${agent || 'antigravity'}::${model || ''}`;
-    const hit = models.find((m) => m.value === key) || models.find((m) => m.agent === agent);
+    const hit = models.find((m) => m.value === key);
     if (hit) return { ...hit, cleanLabel: stripLeadingEmoji(hit.label) };
+    const fallbackLabel = model
+      ? (agent === 'codex' && !String(model).toLowerCase().startsWith('codex') ? `Codex · ${model}` : model)
+      : (agent === 'codex' ? 'Codex' : 'Gemini 4 Neon');
     return {
       value: key,
       agent: agent || 'antigravity',
       model: model || 'gemini-4-neon',
-      cleanLabel: model || (agent === 'codex' ? 'Codex' : 'Gemini 4 Neon')
+      cleanLabel: stripLeadingEmoji(fallbackLabel)
     };
   }
 
-  /* ================= 顶部标签栏、Hub 状态与上下文胶囊架渲染 ================= */
+  /* ================= 顶部栏与飞书胶囊架渲染 ================= */
   function renderChrome() {
     if (!ui.snap) return;
     const curPage = activePage();
 
-    // 1. 浏览器式工作区标签
+    // 1. 浏览器式工作区标签页
     const tabsEl = document.getElementById('ws-tabs');
-    const tabsHtml = (ui.snap.pages || []).map((p) => {
+    tabsEl.innerHTML = (ui.snap.pages || []).map((p) => {
       const isAct = curPage && p.id === curPage.id;
       const busy = p.runningCount > 0;
       return `
-        <button class="ws-tab ${isAct ? 'active' : ''}" onclick="selectPage('${esc(p.id)}')" title="${esc(p.displayWorkDir || p.title)}">
+        <button class="ws-tab ${isAct ? 'active' : ''}" data-action="select-page" data-page-id="${esc(p.id)}" title="${esc(p.displayWorkDir || p.title)}">
           <span class="dot ${busy ? 'working' : (isAct ? 'done' : 'idle')}"></span>
           <span>${esc(p.title)}</span>
           ${busy ? `<span class="tab-count">${p.runningCount}</span>` : ''}
-          ${ui.snap.pages.length > 1 ? `<span class="tab-close" onclick="removePage(event, '${esc(p.id)}')">${ICONS.close}</span>` : ''}
+          ${ui.snap.pages.length > 1 ? `<span class="tab-close" data-action="remove-page" data-page-id="${esc(p.id)}" title="关闭标签">${ICONS.close}</span>` : ''}
         </button>
       `;
     }).join('');
-    tabsEl.innerHTML = tabsHtml + `
-      <button class="icon-pill-btn ghost" style="height:28px;padding:0 8px" onclick="openAddWorkspaceModal()" title="打开新项目工作区标签">
-        ${ICONS.plus}
-      </button>
-    `;
 
     // 2. 活跃未绑定会话快捷接入胶囊
     const unbound = ui.snap.unboundLiveSessions || [];
     const sessBtn = document.getElementById('sessions-btn');
     if (unbound.length > 0) {
       sessBtn.style.display = 'inline-flex';
-      sessBtn.innerHTML = `<span class="dot online"></span><span class="hide-mobile">活跃会话</span><span>(${unbound.length})</span>${ICONS.chevDown}`;
+      sessBtn.innerHTML = `<span class="dot online"></span><span class="hide-mobile-text">活跃会话</span><span>(${unbound.length})</span>${ICONS.chevDown}`;
     } else {
       sessBtn.style.display = 'none';
     }
@@ -1540,32 +1762,32 @@
     const mode = ui.snap.hubMode || 'local';
     const hubCfg = ui.snap.hubConfig || {};
     if (mode === 'standalone') {
-      hubBtn.innerHTML = `<span class="dot ${onlineCount > 0 ? 'online' : 'offline'}"></span><span>Ubuntu Hub · ${onlineCount} 台在线</span>`;
+      hubBtn.innerHTML = `<span class="dot ${onlineCount > 0 ? 'online' : 'offline'}"></span><span class="hide-mobile-text">Ubuntu Hub · </span><span>${onlineCount}台</span>`;
     } else if (mode === 'remote-bridged' || (hubCfg.enabled && hubCfg.hubUrl)) {
       const ok = hubCfg.connected !== false && !hubCfg.lastError;
-      hubBtn.innerHTML = `<span class="dot ${ok ? 'online' : 'working'}"></span><span>${ok ? `Ubuntu Hub · ${onlineCount} 台在线` : 'Hub 重连中'}</span>`;
+      hubBtn.innerHTML = `<span class="dot ${ok ? 'online' : 'working'}"></span><span class="hide-mobile-text">${ok ? 'Ubuntu Hub · ' : ''}</span><span>${ok ? `${onlineCount}台` : '重连中'}</span>`;
     } else {
-      hubBtn.innerHTML = `<span class="dot online"></span>${ICONS.server}<span class="hide-mobile">本地直连 · 配置 Hub</span>`;
+      hubBtn.innerHTML = `<span class="dot online"></span>${ICONS.server}<span class="hide-mobile-text">本地直连</span>`;
     }
 
     // 4. 飞书 PromptRules 悬浮上下文胶囊架
     const shelfEl = document.getElementById('shelf-list');
     const shelf = ui.snap.shelf || [];
     if (shelf.length === 0) {
-      shelfEl.innerHTML = `<span style="font-size:11.5px;color:var(--muted);padding:0 4px">暂无规则胶囊，点击右侧 + 粘贴飞书文档</span>`;
+      shelfEl.innerHTML = `<span style="font-size:11.5px;color:var(--muted);padding:0 4px;white-space:nowrap">暂无规则，点右侧 + 接入飞书文档</span>`;
     } else {
       shelfEl.innerHTML = shelf.map((item, idx) => {
         const ico = item.isGlobal ? ICONS.globe : (item.kind === 'feishu' ? ICONS.wiki : ICONS.file);
         return `
           <div class="ctx-capsule"
                draggable="true"
+               data-action="quick-mount-shelf"
                data-shelf-idx="${idx}"
-               onclick="quickMountShelfItem(${idx})"
-               title="拖拽到任意节点挂载，或单击直接挂载到当前选中节点">
+               title="拖拽到任意节点，或单击挂载到当前选中节点">
             ${ico}
             <span class="cap-tag">${esc(item.scope)}</span>
             <span>${esc(item.title)}</span>
-            ${item.url ? `<span class="cap-action" onclick="event.stopPropagation();openExternalUrl('${esc(item.url)}')" title="打开飞书原文档">${ICONS.external}</span>` : ''}
+            ${item.url ? `<span class="cap-action" data-action="open-external-url" data-url="${esc(item.url)}" title="打开飞书原文档">${ICONS.external}</span>` : ''}
           </div>
         `;
       }).join('');
@@ -1594,9 +1816,13 @@
   /* ================= 思维导图工作流树构建与渲染 ================= */
   function computeTreeSignature(page) {
     if (!page) return 'empty';
+    const selNode = resolveSelectedNodeInPage(page);
     return JSON.stringify({
       pageId: page.id,
-      sel: ui.snap.selectedNodeId,
+      sel: selNode?.id || '',
+      busy: [...ui.busyNodes],
+      expIn: [...ui.expandedInputs],
+      expOut: [...ui.expandedOutputs],
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,
@@ -1611,8 +1837,8 @@
         s: n.liveState,
         sid: n.orcaSessionId,
         msg: (n.lastAssistantMessage || '').slice(0, 120),
-        in: (n.inputs || []).map((i) => i.id + i.title),
-        out: (n.outputs || []).map((o) => (o.id || '') + o.title)
+        in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
+        out: (n.outputs || []).map((o) => `${o.id || ''}:${o.title}`)
       }))
     });
   }
@@ -1638,6 +1864,9 @@
     }
     ui.lastTreeSig = sig;
 
+    const selectedNode = resolveSelectedNodeInPage(page);
+    const selectedId = selectedNode?.id || '';
+
     const nodes = page.nodes || [];
     const byParent = new Map();
     const idSet = new Set(nodes.map((n) => n.id));
@@ -1648,26 +1877,28 @@
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, roots.length === 1)).join('');
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, roots.length === 1, selectedId)).join('');
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
 
-  function renderBranchHtml(node, byParent, isSoleRoot) {
+  function renderBranchHtml(node, byParent, isSoleRoot, selectedId) {
     const children = byParent.get(node.id) || [];
-    const isSelected = ui.snap.selectedNodeId === node.id;
-    const isWorking = node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
-    const dotClass = isWorking ? 'working' : (node.orcaSessionId ? 'done' : 'idle');
+    const isSelected = selectedId === node.id;
+    const isBusy = ui.busyNodes.has(node.id);
+    const isWorking = isBusy || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
+    const isOffline = node.liveState === 'offline';
+    const dotClass = isWorking ? 'working' : (isOffline ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'));
 
     const modelMeta = findModelMeta(node.agent, node.model);
     const hostMeta = findHostMeta(node.host);
     const hostLabel = stripLeadingEmoji(hostMeta.label);
-    const hostOnline = hostMeta.online !== false;
+    const hostOnline = hostMeta.online !== false && hostMeta.kind !== 'placeholder';
 
     const modelChanged = Boolean(node.orcaSessionId) && (
       (node.launchedAgent && node.launchedAgent !== node.agent) ||
       (node.launchedModel && node.model && node.launchedModel !== node.model) ||
-      (node.launchedHost && node.launchedHost !== node.host)
+      (node.launchedHost && node.launchedHost !== 'local' && node.launchedHost !== 'auto' && node.launchedHost !== node.host)
     );
 
     const draftTitle = ui.draftTitles.has(node.id) ? ui.draftTitles.get(node.id) : node.title;
@@ -1675,67 +1906,80 @@
 
     let placeholder = '输入任务需求，回车启动…';
     let btnClass = '';
-    let btnIcon = ICONS.play;
+    let btnIcon = isBusy ? ICONS.spinner : ICONS.play;
     let btnTitle = '在此节点启动任务';
     if (modelChanged) {
       placeholder = `输入接力指令，切至 ${modelMeta.cleanLabel} 执行…`;
       btnClass = 'relay';
-      btnIcon = ICONS.relay;
+      btnIcon = isBusy ? ICONS.spinner : ICONS.relay;
       btnTitle = '切换新模型/新机器接力运行';
-    } else if (isWorking) {
+    } else if (isWorking && !isBusy) {
       placeholder = '运行中 · 输入补充指令实时纠偏…';
       btnClass = 'steer';
       btnIcon = ICONS.arrowUp;
       btnTitle = '向运行中的会话实时发送纠偏指令';
     } else if (node.orcaSessionId) {
       placeholder = '继续追问或补充下一步要求…';
-      btnIcon = ICONS.arrowUp;
+      btnIcon = isBusy ? ICONS.spinner : ICONS.arrowUp;
       btnTitle = '在当前会话继续发送';
     }
 
     const inputs = node.inputs || [];
+    const inExpanded = ui.expandedInputs.has(node.id);
+    const shownInputs = inExpanded ? inputs : inputs.slice(0, 4);
+    const hiddenInCount = inputs.length - shownInputs.length;
+
     const inputsHtml = inputs.length > 0
       ? `<div class="mount-rail">
-          ${inputs.map((inp) => `
+          ${shownInputs.map((inp) => `
             <span class="in-pill ${inp.kind === 'output' ? 'output-ref' : ''}">
               ${inp.kind === 'output' ? ICONS.file : (inp.url ? ICONS.wiki : ICONS.file)}
-              <span class="pill-txt" onclick="event.stopPropagation();openInputTarget('${esc(inp.url || '')}','${esc(inp.filePath || '')}')" title="${esc(inp.title)}">${esc(inp.title)}</span>
-              <span class="pill-rm" onclick="event.stopPropagation();detachNodeInput('${esc(node.id)}','${esc(inp.id)}')">×</span>
+              <span class="pill-txt" data-action="open-input-target" data-url="${esc(inp.url || '')}" data-file-path="${esc(inp.filePath || '')}" title="${esc(inp.title)}">${esc(inp.title)}</span>
+              <span class="pill-rm" data-action="detach-node-input" data-node-id="${esc(node.id)}" data-input-id="${esc(inp.id)}" title="移除">×</span>
             </span>
           `).join('')}
+          ${hiddenInCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">+${hiddenInCount} 展开</button>` : ''}
+          ${inExpanded && inputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-in" data-node-id="${esc(node.id)}">收起</button>` : ''}
         </div>`
       : `<div class="mount-rail empty-hint">
-          <span class="rail-placeholder">${ICONS.plus} 拖入顶部规则或上游产出</span>
+          <span class="rail-placeholder">${ICONS.plus} 拖入或单击顶部规则挂载</span>
         </div>`;
 
     const outputs = node.outputs || [];
+    const outExpanded = ui.expandedOutputs.has(node.id);
+    const shownOutputs = outExpanded ? outputs : outputs.slice(0, 4);
+    const hiddenOutCount = outputs.length - shownOutputs.length;
+
     const outputsHtml = outputs.length > 0
       ? `<div class="out-rail">
-          ${outputs.map((out, oIdx) => `
+          ${shownOutputs.map((out, oIdx) => `
             <span class="out-pill"
                   draggable="true"
+                  data-action="open-input-target"
+                  data-url=""
+                  data-file-path="${esc(out.filePath || '')}"
                   data-node-id="${esc(node.id)}"
                   data-out-idx="${oIdx}"
-                  onclick="event.stopPropagation();openInputTarget('','${esc(out.filePath || '')}')"
-                  title="可拖拽至下游子节点作为输入 · ${esc(out.summary || out.filePath || out.title)}">
+                  title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
               ${ICONS.file}
               <span>${esc(out.title)}</span>
             </span>
           `).join('')}
+          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项产出</button>` : ''}
+          ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
         </div>`
       : '';
 
     const digestText = node.lastAssistantMessage
-      ? node.lastAssistantMessage.replace(/\s+/g, ' ').trim()
-      : (node.orcaSessionId ? '会话已就绪 · 点击查看完整对话流' : '');
+      ? node.lastAssistantMessage.replace(/::browser-complete\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim()
+      : (node.orcaSessionId ? (isOffline ? '所在算力机当前离线 · 点击查看状态' : '会话已就绪 · 点击查看完整对话流') : '');
 
     return `
       <div class="tree-branch">
         <div class="wf-node ${isSelected ? 'selected' : ''} ${isWorking ? 'working' : ''}"
              id="wf-node-${esc(node.id)}"
              data-node-id="${esc(node.id)}"
-             data-parent-id="${esc(node.parentId || '')}"
-             onclick="onNodeCardClick(event, '${esc(node.id)}')">
+             data-parent-id="${esc(node.parentId || '')}">
 
           ${inputsHtml}
 
@@ -1744,19 +1988,17 @@
               <span class="dot ${dotClass}"></span>
               <input class="node-title-input"
                      data-title-node="${esc(node.id)}"
-                     value="${esc(draftTitle)}"
-                     onclick="event.stopPropagation()"
-                     onkeydown="if(event.key==='Enter'){this.blur()}" />
+                     value="${esc(draftTitle)}" />
             </div>
             <div class="node-head-tools">
-              <button class="mini-tool" onclick="event.stopPropagation();openNodeChat('${esc(node.id)}')" title="打开对话检视器">
+              <button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(node.id)}" title="打开对话检视器">
                 ${ICONS.chat}
               </button>
-              <button class="mini-tool" onclick="event.stopPropagation();spawnChildBranch('${esc(node.id)}')" title="新增子分支事项（自动继承本节点产出）">
+              <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新增子分支事项（自动继承本节点产出）">
                 ${ICONS.branch}<span>分支</span>
               </button>
               ${!isSoleRoot ? `
-                <button class="mini-tool danger" onclick="event.stopPropagation();removeNode('${esc(node.id)}')" title="删除此节点">
+                <button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}" title="删除此节点">
                   ${ICONS.close}
                 </button>` : ''}
             </div>
@@ -1764,7 +2006,8 @@
 
           <div class="node-pills-row">
             <button class="tactile-pill agent-${esc(node.agent || 'antigravity')}"
-                    onclick="event.stopPropagation();openModelPopover(event, '${esc(node.id)}')"
+                    data-action="open-model-popover"
+                    data-node-id="${esc(node.id)}"
                     title="在此节点切换执行模型 (Antigravity / Codex)">
               <span class="agent-mark">${node.agent === 'codex' ? ICONS.bolt : ICONS.spark}</span>
               <span class="pill-label">${esc(modelMeta.cleanLabel)}</span>
@@ -1772,7 +2015,8 @@
             </button>
 
             <button class="tactile-pill"
-                    onclick="event.stopPropagation();openHostPopover(event, '${esc(node.id)}')"
+                    data-action="open-host-popover"
+                    data-node-id="${esc(node.id)}"
                     title="在此节点切换运行算力机器 (${hostOnline ? '当前在线' : '当前离线'})">
               <span class="dot ${hostOnline ? 'online' : 'offline'}"></span>
               <span class="pill-label">${esc(hostLabel)}</span>
@@ -1783,19 +2027,20 @@
           </div>
 
           ${digestText ? `
-            <div class="ai-digest" onclick="event.stopPropagation();openNodeChat('${esc(node.id)}')" title="点击展开右侧完整对话">
+            <div class="ai-digest" data-action="open-node-chat" data-node-id="${esc(node.id)}" title="点击展开右侧完整对话">
               ${esc(digestText)}
             </div>
           ` : ''}
 
-          <div class="prompt-dock" onclick="event.stopPropagation()">
+          <div class="prompt-dock">
             <input class="prompt-input"
                    data-prompt-node="${esc(node.id)}"
                    value="${esc(draftPrompt)}"
-                   placeholder="${esc(placeholder)}"
-                   onkeydown="if(event.key==='Enter' && !event.isComposing){triggerRunNode('${esc(node.id)}')}" />
+                   placeholder="${esc(placeholder)}" />
             <button class="run-circle-btn ${btnClass}"
-                    onclick="triggerRunNode('${esc(node.id)}')"
+                    data-action="trigger-run-node"
+                    data-node-id="${esc(node.id)}"
+                    ${isBusy ? 'disabled' : ''}
                     title="${esc(btnTitle)}">
               ${btnIcon}
             </button>
@@ -1806,41 +2051,69 @@
 
         ${children.length > 0 ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, false)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, false, selectedId)).join('')}
           </div>
         ` : ''}
       </div>
     `;
   }
 
+  function highlightSelectedNodeDomOnly(nodeId) {
+    if (!ui.snap) return;
+    ui.snap.selectedNodeId = nodeId;
+    const page = activePage();
+    if (page) page.selectedNodeId = nodeId;
+    document.querySelectorAll('.wf-node').forEach((el) => {
+      el.classList.toggle('selected', el.dataset.nodeId === nodeId);
+    });
+    drawEdges();
+    // 异步持久化选中节点到后端，杜绝 3.5s 轮询将选区跳回旧节点
+    if (page) {
+      callHub('mindflow.mutate', { op: 'selectNode', pageId: page.id, nodeId }).catch(() => {});
+    }
+  }
+
   function bindNodeCardEvents(container, page) {
-    // 标题草稿与失焦保存
     container.querySelectorAll('[data-title-node]').forEach((inp) => {
       const nodeId = inp.dataset.titleNode;
+      inp.addEventListener('focus', () => highlightSelectedNodeDomOnly(nodeId));
       inp.addEventListener('input', () => {
         ui.draftTitles.set(nodeId, inp.value);
       });
-      inp.addEventListener('blur', async () => {
+      inp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && !ev.isComposing) inp.blur();
+      });
+      inp.addEventListener('blur', () => {
         const val = inp.value.trim();
         ui.draftTitles.delete(nodeId);
-        if (!val) return;
         const node = page.nodes.find((n) => n.id === nodeId);
+        if (!val) {
+          if (node) inp.value = node.title;
+          return;
+        }
         if (node && node.title !== val) {
-          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, title: val });
-          renderAll();
+          runUiTask(async () => {
+            ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, title: val });
+            renderAll(true);
+          });
         }
       });
     });
 
-    // 指令输入框草稿保护（防止定时轮询冲掉用户输入）
     container.querySelectorAll('[data-prompt-node]').forEach((inp) => {
       const nodeId = inp.dataset.promptNode;
+      inp.addEventListener('focus', () => highlightSelectedNodeDomOnly(nodeId));
       inp.addEventListener('input', () => {
         ui.draftPrompts.set(nodeId, inp.value);
       });
+      inp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && !ev.isComposing) {
+          ev.preventDefault();
+          void triggerRunNode(nodeId);
+        }
+      });
     });
 
-    // 拖拽挂载输入胶囊
     container.querySelectorAll('.wf-node').forEach((card) => {
       const nodeId = card.dataset.nodeId;
       card.addEventListener('dragover', (ev) => {
@@ -1850,13 +2123,13 @@
       card.addEventListener('dragleave', () => {
         card.classList.remove('drop-hover');
       });
-      card.addEventListener('drop', async (ev) => {
+      card.addEventListener('drop', (ev) => {
         ev.preventDefault();
         card.classList.remove('drop-hover');
         document.body.classList.remove('dragging-context');
         const raw = ev.dataTransfer.getData('application/x-mindflow-ctx');
         if (!raw) return;
-        try {
+        runUiTask(async () => {
           const item = JSON.parse(raw);
           ui.snap = await callHub('mindflow.mutate', {
             op: 'attachInput',
@@ -1866,13 +2139,10 @@
           });
           showToast(`已挂载「${item.title}」`);
           renderAll(true);
-        } catch (err) {
-          showToast(err.message || '挂载失败');
-        }
+        });
       });
     });
 
-    // 节点底部产出胶囊支持拖往下游节点
     container.querySelectorAll('.out-pill').forEach((pill) => {
       pill.addEventListener('dragstart', (ev) => {
         const node = page.nodes.find((n) => n.id === pill.dataset.nodeId);
@@ -1892,10 +2162,10 @@
     });
   }
 
-  /* ================= 丝滑三次贝塞尔连线绘制 (精确适配任意缩放倍数) ================= */
+  /* ================= 丝滑三次贝塞尔连线绘制 ================= */
   function drawEdges() {
     const svg = document.getElementById('edges-svg');
-    if (ui.mobileStack && window.innerWidth <= 768) {
+    if (ui.mobileStack && mobileMedia.matches) {
       svg.innerHTML = '';
       return;
     }
@@ -1908,6 +2178,7 @@
       return;
     }
 
+    const selId = resolveSelectedNodeInPage(page)?.id || '';
     const paths = [];
     for (const n of page.nodes || []) {
       if (!n.parentId) continue;
@@ -1924,8 +2195,12 @@
       const y2 = (cr.top + cr.height / 2 - planeRect.top) / scale;
       const dx = Math.max(34, (x2 - x1) * 0.48);
 
-      const isWorking = n.liveState === 'working' || n.liveState === 'blocked';
-      const isSel = ui.snap.selectedNodeId === n.id || ui.snap.selectedNodeId === n.parentId;
+      const isWorking =
+        ui.busyNodes.has(n.id) ||
+        n.liveState === 'working' ||
+        n.liveState === 'blocked' ||
+        n.liveState === 'waiting';
+      const isSel = selId === n.id || selId === n.parentId;
       const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : 'edge-curve');
 
       paths.push(`<path class="${cls}" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}" />`);
@@ -1933,15 +2208,20 @@
     svg.innerHTML = paths.join('');
   }
 
-  /* ================= 无边框胶囊浮层菜单 (模型选择 / 算力机器 / 活跃会话) ================= */
-  function openPopMenuAt(anchorEl, html) {
+  /* ================= 无边框胶囊浮层菜单（支持二次点击 Toggle 关闭 + 捕获阶段全局关闭） ================= */
+  function openPopMenuAt(anchorEl, menuKey, html) {
     const menu = document.getElementById('pop-menu');
+    if (ui.menuOpen && ui.menuKey === menuKey) {
+      closePopMenu();
+      return;
+    }
     menu.innerHTML = html;
     menu.classList.add('open');
     ui.menuOpen = true;
+    ui.menuKey = menuKey;
 
     const rect = anchorEl.getBoundingClientRect();
-    const mw = Math.min(265, window.innerWidth - 20);
+    const mw = Math.min(275, window.innerWidth - 20);
     let left = rect.left;
     if (left + mw > window.innerWidth - 10) left = window.innerWidth - mw - 10;
     let top = rect.bottom + 6;
@@ -1956,16 +2236,30 @@
     if (menu.classList.contains('open')) {
       menu.classList.remove('open');
       ui.menuOpen = false;
+      ui.menuKey = '';
+      renderWorkflowTrees(false);
     }
   }
 
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#pop-menu, .tactile-pill, #sessions-btn')) {
-      closePopMenu();
+  // 捕获阶段监听 pointerdown：即使节点内子元素调了 stopPropagation 也能立即关闭悬空菜单
+  document.addEventListener('pointerdown', (e) => {
+    if (!ui.menuOpen) return;
+    if (e.target.closest('#pop-menu')) return;
+    const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"], [data-action="open-live-sessions"]');
+    if (pillTrigger) return;
+    closePopMenu();
+  }, { capture: true });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (ui.menuOpen) closePopMenu();
+      else if (document.getElementById('modal-backdrop').classList.contains('open')) closeModal();
+      else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
+      else if (ui.inspectorOpen) closeInspector();
     }
   });
 
-  window.openModelPopover = function (ev, nodeId) {
+  function openModelPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
@@ -1980,7 +2274,11 @@
       ${list.map((m) => {
         const active = m.value === curVal;
         return `
-          <button class="pop-item ${active ? 'active' : ''}" onclick="pickNodeModel('${esc(nodeId)}','${esc(m.agent)}','${esc(m.model)}')">
+          <button class="pop-item ${active ? 'active' : ''}"
+                  data-action="pick-node-model"
+                  data-node-id="${esc(nodeId)}"
+                  data-agent="${esc(m.agent)}"
+                  data-model="${esc(m.model)}">
             <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}</span></span>
             ${active ? ICONS.check : ''}
           </button>
@@ -1989,28 +2287,15 @@
     `;
 
     openPopMenuAt(
-      ev.currentTarget,
+      anchorEl,
+      `model:${nodeId}`,
       renderGroup('Antigravity · Gemini & Claude', agModels, ICONS.spark) +
-      '<div class="pop-divider"></div>' +
+      (agModels.length && cxModels.length ? '<div class="pop-divider"></div>' : '') +
       renderGroup('Codex · OpenAI', cxModels, ICONS.bolt)
     );
-  };
+  }
 
-  window.pickNodeModel = async function (nodeId, agent, model) {
-    closePopMenu();
-    const page = activePage();
-    if (!page) return;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'updateNode',
-      pageId: page.id,
-      nodeId,
-      agent,
-      model
-    });
-    renderAll(true);
-  };
-
-  window.openHostPopover = function (ev, nodeId) {
+  function openHostPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
@@ -2020,7 +2305,10 @@
       const active = h.id === node.host;
       const online = h.online !== false && h.kind !== 'placeholder';
       return `
-        <button class="pop-item ${active ? 'active' : ''}" onclick="pickNodeHost('${esc(nodeId)}','${esc(h.id)}')">
+        <button class="pop-item ${active ? 'active' : ''}"
+                data-action="pick-node-host"
+                data-node-id="${esc(nodeId)}"
+                data-host-id="${esc(h.id)}">
           <span class="pop-item-left">
             <span class="dot ${online ? 'online' : 'offline'}"></span>
             <span>${esc(stripLeadingEmoji(h.label))}</span>
@@ -2031,80 +2319,74 @@
     }).join('');
 
     openPopMenuAt(
-      ev.currentTarget,
+      anchorEl,
+      `host:${nodeId}`,
       `<div class="pop-group-label">运行算力机器</div>
        ${itemsHtml}
        <div class="pop-divider"></div>
-       <button class="pop-item" onclick="closePopMenu();openHubModal()">
+       <button class="pop-item" data-action="open-hub-modal">
          <span class="pop-item-left">${ICONS.server}<span>配置 Ubuntu Hub / 新算力机…</span></span>
        </button>`
     );
-  };
+  }
 
-  window.pickNodeHost = async function (nodeId, hostId) {
-    closePopMenu();
-    const page = activePage();
-    if (!page) return;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'updateNode',
-      pageId: page.id,
-      nodeId,
-      host: hostId
-    });
-    renderAll(true);
-  };
-
-  window.openLiveSessionsMenu = function (ev) {
+  function openLiveSessionsMenu(anchorEl) {
     const list = ui.snap?.unboundLiveSessions || [];
     if (list.length === 0) return;
     const html = `
-      <div class="pop-group-label">一键拉上当前画布</div>
-      ${list.map((s, idx) => `
-        <button class="pop-item" onclick="importLiveSession(${idx})">
-          <span class="pop-item-left">
-            <span class="dot ${s.state === 'working' ? 'working' : 'done'}"></span>
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px">${esc(s.title)}</span>
-          </span>
-          <span class="pop-item-sub">${esc(s.agent)}</span>
-        </button>
-      `).join('')}
+      <div class="pop-group-label">一键导入活跃会话上画布</div>
+      ${list.map((s, idx) => {
+        const hostMeta = findHostMeta(s.host);
+        const hostName = stripLeadingEmoji(s.hostLabel || hostMeta.label || s.host);
+        return `
+          <button class="pop-item" data-action="import-live-session" data-session-idx="${idx}">
+            <span class="pop-item-left">
+              <span class="dot ${s.state === 'working' ? 'working' : 'done'}"></span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px">${esc(s.title)}</span>
+            </span>
+            <span class="pop-item-sub">${esc(hostName)} · ${esc(s.agent)}</span>
+          </button>
+        `;
+      }).join('')}
     `;
-    openPopMenuAt(ev.currentTarget, html);
-  };
+    openPopMenuAt(anchorEl, 'live-sessions', html);
+  }
 
-  window.importLiveSession = async function (idx) {
+  /* ================= 核心业务交互动作 ================= */
+  async function selectPage(pageId) {
     closePopMenu();
-    const s = ui.snap?.unboundLiveSessions?.[idx];
-    const page = activePage();
-    if (!s || !page) return;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'importSession',
-      pageId: page.id,
-      orcaSessionId: s.orcaSessionId,
-      title: s.title,
-      agent: s.agent,
-      host: s.host
-    });
-    showToast(`已导入会话「${s.title}」`);
-    renderAll(true);
-  };
-
-  /* ================= 节点运行、分支、挂载与对话抽屉交互 ================= */
-  window.selectPage = async function (pageId) {
     ui.snap = await callHub('mindflow.mutate', { op: 'selectPage', pageId });
     ui.panX = 0;
     ui.panY = 0;
+    ui.zoom = 1;
     applyViewportTransform();
-    renderAll(true);
-  };
 
-  window.removePage = async function (ev, pageId) {
-    ev.stopPropagation();
+    // 若抽屉处于打开状态，自动同步切换到新页面节点或收起，绝不残留旧页面节点
+    const newPage = activePage();
+    if (ui.inspectorOpen && newPage) {
+      const sel = resolveSelectedNodeInPage(newPage);
+      if (sel && sel.orcaSessionId) {
+        ui.inspectorNodeId = sel.id;
+        renderAll(true);
+        await refreshInspectorChat(true);
+        return;
+      }
+      closeInspector();
+    }
+    renderAll(true);
+  }
+
+  async function removePage(pageId) {
+    closePopMenu();
     ui.snap = await callHub('mindflow.mutate', { op: 'removePage', pageId });
+    const cur = activePage();
+    if (ui.inspectorOpen && (!cur || !cur.nodes.some((n) => n.id === ui.inspectorNodeId))) {
+      closeInspector();
+    }
     renderAll(true);
-  };
+  }
 
-  window.addRootTask = async function () {
+  async function addRootTask() {
     const page = activePage();
     if (!page) return;
     ui.snap = await callHub('mindflow.mutate', {
@@ -2114,9 +2396,9 @@
       title: '新并行主事项'
     });
     renderAll(true);
-  };
+  }
 
-  window.spawnChildBranch = async function (parentId) {
+  async function spawnChildBranch(parentId) {
     const page = activePage();
     if (!page) return;
     ui.snap = await callHub('mindflow.mutate', {
@@ -2126,42 +2408,45 @@
       title: '子分支事项'
     });
     renderAll(true);
-  };
+  }
 
-  window.removeNode = async function (nodeId) {
+  async function removeNode(nodeId) {
     const page = activePage();
     if (!page) return;
+    const node = page.nodes.find((n) => n.id === nodeId);
+    const hasChildren = page.nodes.some((n) => n.parentId === nodeId);
+    if (hasChildren || node?.orcaSessionId) {
+      const tip = hasChildren
+        ? `确认删除「${node?.title || '该节点'}」及其下属全部子分支吗？`
+        : `确认从画布移除已关联会话的节点「${node?.title || ''}」吗？`;
+      if (!window.confirm(tip)) return;
+    }
+    closePopMenu();
     ui.snap = await callHub('mindflow.mutate', {
       op: 'deleteNode',
       pageId: page.id,
       nodeId
     });
-    if (ui.inspectorNodeId === nodeId) closeInspector();
+    const nextPage = activePage();
+    if (ui.inspectorOpen && (!nextPage || !nextPage.nodes.some((n) => n.id === ui.inspectorNodeId))) {
+      closeInspector();
+    }
     renderAll(true);
-  };
+  }
 
-  window.detachNodeInput = async function (nodeId, inputId) {
-    const page = activePage();
-    if (!page) return;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'detachInput',
-      pageId: page.id,
-      nodeId,
-      inputId
-    });
-    renderAll(true);
-  };
-
-  window.quickMountShelfItem = async function (idx) {
+  async function quickMountShelfItem(idx) {
     const item = ui.snap?.shelf?.[idx];
     const page = activePage();
     if (!item || !page) return;
-    const targetNodeId = ui.snap.selectedNodeId || page.nodes?.[0]?.id;
-    if (!targetNodeId) return;
+    const targetNode = resolveSelectedNodeInPage(page);
+    if (!targetNode) {
+      showToast('当前页面暂无可挂载节点');
+      return;
+    }
     ui.snap = await callHub('mindflow.mutate', {
       op: 'attachInput',
       pageId: page.id,
-      nodeId: targetNodeId,
+      nodeId: targetNode.id,
       item: {
         kind: item.kind,
         title: item.title,
@@ -2171,84 +2456,175 @@
         sourceKey: item.key
       }
     });
-    const targetNode = page.nodes.find((n) => n.id === targetNodeId);
-    showToast(`已挂载至「${targetNode?.title || '当前节点'}」`);
+    showToast(`已挂载至「${targetNode.title}」`);
     renderAll(true);
-  };
+  }
 
-  window.triggerRunNode = async function (nodeId) {
+  async function triggerRunNode(nodeId) {
+    if (ui.busyNodes.has(nodeId)) return;
     const page = activePage();
     if (!page) return;
     const inp = document.querySelector(`[data-prompt-node="${CSS.escape(nodeId)}"]`);
-    const text = (inp ? inp.value : ui.draftPrompts.get(nodeId) || '').trim();
+    const typedText = (inp ? inp.value : ui.draftPrompts.get(nodeId) || '').trim();
     const node = page.nodes.find((n) => n.id === nodeId);
-    const finalPrompt = text || (node && !node.orcaSessionId ? node.prompt : '');
+    const finalPrompt = typedText || (node && !node.orcaSessionId ? (node.prompt || '').trim() : '');
     if (!finalPrompt) {
       showToast('请先输入该节点的任务指令');
       inp?.focus();
       return;
     }
+
+    ui.busyNodes.add(nodeId);
+    renderWorkflowTrees(true);
     try {
-      showToast('正在派发至算力节点…');
-      ui.draftPrompts.delete(nodeId);
-      if (inp) inp.value = '';
+      showToast('正在派发至算力机器…');
       ui.snap = await callHub('mindflow.runNode', {
         pageId: page.id,
         nodeId,
         promptOverride: finalPrompt
       });
-      renderAll(true);
-      openNodeChat(nodeId);
+      // 仅在后端确认派发成功后才清空草稿，失败时完整保留用户已输入文本
+      ui.draftPrompts.delete(nodeId);
+      const afterInp = document.querySelector(`[data-prompt-node="${CSS.escape(nodeId)}"]`);
+      if (afterInp) afterInp.value = '';
     } catch (err) {
-      showToast(err.message || '执行失败');
+      showToast(err instanceof Error ? err.message : String(err));
+      return;
+    } finally {
+      ui.busyNodes.delete(nodeId);
+      renderAll(true);
     }
-  };
+    await openNodeChat(nodeId);
+  }
 
-  window.onNodeCardClick = function (ev, nodeId) {
-    if (ev.target.closest('button, input, textarea')) return;
-    openNodeChat(nodeId);
-  };
+  /* ================= 右侧悬浮对话检视器（支持工具聚合、系统条区分、竞态保护） ================= */
+  function formatMessageBodyHtml(rawText) {
+    const escaped = esc(rawText);
+    return escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  }
 
-  window.openNodeChat = async function (nodeId) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel) {
+    if (chatState === 'offline') {
+      return `
+        <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
+          该会话所在的算力机器 <strong>${esc(offlineHostLabel || '算力节点')}</strong> 当前离线。<br/>开机或打开 Orca 后将自动恢复在线对话流。
+        </div>`;
+    }
+
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return `<div style="margin:auto;color:var(--muted);font-size:12px">会话已启动，正在等待首条响应…</div>`;
+    }
+
+    const blocks = [];
+    let toolBatch = [];
+
+    const flushTools = () => {
+      if (toolBatch.length === 0) return;
+      const running = toolBatch.some((t) => t.state === 'running');
+      const uniqueNames = [...new Set(toolBatch.map((t) => t.name || 'tool'))].slice(0, 4);
+      blocks.push(`
+        <div class="tool-group-pill">
+          ${running ? ICONS.spinner : ICONS.tool}
+          <span>${running ? '正在执行工具' : `已执行 ${toolBatch.length} 步工具调用`} · ${esc(uniqueNames.join(', '))}</span>
+        </div>
+      `);
+      toolBatch = [];
+    };
+
+    for (const e of entries) {
+      if (!e) continue;
+      if (e.kind === 'tool') {
+        toolBatch.push(e);
+        continue;
+      }
+
+      const rawText = String(e.text || e.content || e.summary || '').trim();
+      if (!rawText) continue;
+
+      flushTools();
+
+      const browserMatch = rawText.match(/^::browser-complete\{title="([^"]*)"\}$/);
+      if (browserMatch) {
+        blocks.push(`<div class="tool-group-pill">${ICONS.check}<span>${esc(browserMatch[1] || '完成浏览器验证')}</span></div>`);
+        continue;
+      }
+
+      if (e.role === 'system' || e.kind === 'error') {
+        blocks.push(`<div class="sys-note-pill">${esc(rawText.slice(0, 260))}</div>`);
+        continue;
+      }
+
+      const isUser = e.role === 'user';
+      blocks.push(`
+        <div class="msg-card ${isUser ? 'user' : 'assistant'}">
+          <div class="msg-role">${isUser ? '你' : esc(modelLabel)}</div>
+          <div>${formatMessageBodyHtml(rawText)}</div>
+        </div>
+      `);
+    }
+    flushTools();
+
+    if (blocks.length === 0) {
+      return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
+    }
+    return blocks.join('');
+  }
+
+  async function openNodeChat(nodeId) {
     const page = activePage();
     if (!page) return;
-    ui.snap.selectedNodeId = nodeId;
+    const isSwitchingNode = ui.inspectorNodeId !== nodeId;
     ui.inspectorNodeId = nodeId;
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
-    renderWorkflowTrees(true);
-    await refreshInspectorChat();
-  };
+    highlightSelectedNodeDomOnly(nodeId);
+    await refreshInspectorChat(isSwitchingNode);
+  }
 
-  window.closeInspector = function () {
+  function closeInspector() {
     ui.inspectorOpen = false;
     document.getElementById('inspector').classList.add('closed');
-  };
+  }
 
-  async function refreshInspectorChat() {
+  async function refreshInspectorChat(forceScrollBottom = false) {
     if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === ui.inspectorNodeId);
-    if (!node) return;
+    if (!node) {
+      closeInspector();
+      return;
+    }
 
     document.getElementById('ins-title').textContent = node.title;
     const modelMeta = findModelMeta(node.agent, node.model);
-    const hostMeta = findHostMeta(node.host);
+    const sessionHostId = node.sessionHost || node.launchedHost || node.host;
+    const hostMeta = findHostMeta(sessionHostId);
+    const isWorking = ui.busyNodes.has(node.id) || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
+
     document.getElementById('ins-meta').innerHTML = `
-      <span class="dot ${node.liveState === 'working' ? 'working' : (node.orcaSessionId ? 'done' : 'idle')}"></span>
+      <span class="dot ${isWorking ? 'working' : (node.liveState === 'offline' ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'))}"></span>
       <span>${esc(modelMeta.cleanLabel)}</span>
       <span>·</span>
       <span>${esc(stripLeadingEmoji(hostMeta.label))}</span>
       ${node.orcaSessionId ? `<span>· #${esc(node.orcaSessionId.slice(0, 8))}</span>` : ''}
     `;
 
+    const sendBtn = document.getElementById('ins-send-btn');
+    sendBtn.disabled = ui.busyNodes.has(node.id);
+    sendBtn.innerHTML = ui.busyNodes.has(node.id) ? `${ICONS.spinner}<span>发送中</span>` : '发送';
+
     const box = document.getElementById('ins-messages');
     if (!node.orcaSessionId) {
       box.innerHTML = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
-          此节点尚未启动对话。<br/>在卡片内或下方输入框填写需求回车，即刻在 <strong>${esc(stripLeadingEmoji(hostMeta.label))}</strong> 上启动。
+          此节点尚未启动对话。<br/>在卡片内或下方输入框填写需求回车，即刻在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上启动。
         </div>`;
       return;
+    }
+
+    const reqSeq = ++ui.chatReqSeq;
+    if (forceScrollBottom) {
+      box.innerHTML = `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`;
     }
 
     try {
@@ -2256,178 +2632,293 @@
         pageId: page.id,
         nodeId: node.id
       });
-      const entries = chat.entries || [];
-      if (entries.length === 0) {
-        box.innerHTML = `<div style="margin:auto;color:var(--muted);font-size:12px">会话已启动，正在等待首条响应…</div>`;
-        return;
-      }
-      const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-      box.innerHTML = entries.map((e) => {
-        const isUser = e.role === 'user';
-        const text = e.text || e.content || e.summary || '';
-        if (!text) return '';
-        return `
-          <div class="msg-card ${isUser ? 'user' : 'assistant'}">
-            <div class="msg-role">${isUser ? '你' : esc(modelMeta.cleanLabel)}</div>
-            <div>${esc(text)}</div>
-          </div>
-        `;
-      }).join('');
+      if (reqSeq !== ui.chatReqSeq) return;
+      const nearBottom = forceScrollBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
+      box.innerHTML = renderChatStreamHtml(
+        chat.entries || [],
+        modelMeta.cleanLabel,
+        chat.state,
+        chat.offlineHostLabel
+      );
       if (nearBottom) box.scrollTop = box.scrollHeight;
     } catch (err) {
-      box.innerHTML = `<div style="color:var(--muted);font-size:12px;padding:12px">读取会话记录暂不可用：${esc(err.message || '')}</div>`;
+      if (reqSeq !== ui.chatReqSeq) return;
+      box.innerHTML = `<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`;
     }
   }
 
-  window.sendInspectorPrompt = async function () {
+  async function sendInspectorPrompt() {
     const page = activePage();
-    if (!page || !ui.inspectorNodeId) return;
+    const targetNodeId = ui.inspectorNodeId;
+    if (!page || !targetNodeId || ui.busyNodes.has(targetNodeId)) return;
+    if (!page.nodes.some((n) => n.id === targetNodeId)) {
+      showToast('当前抽屉节点不属于激活工作区，已自动收起');
+      closeInspector();
+      return;
+    }
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
     if (!text) return;
-    inp.value = '';
+
+    ui.busyNodes.add(targetNodeId);
+    renderWorkflowTrees(true);
+    const sendBtn = document.getElementById('ins-send-btn');
+    sendBtn.disabled = true;
+    sendBtn.innerHTML = `${ICONS.spinner}<span>发送中</span>`;
+
     try {
       ui.snap = await callHub('mindflow.runNode', {
         pageId: page.id,
-        nodeId: ui.inspectorNodeId,
+        nodeId: targetNodeId,
         promptOverride: text
       });
+      inp.value = '';
       renderAll(true);
-      await refreshInspectorChat();
+      await refreshInspectorChat(true);
     } catch (err) {
-      showToast(err.message || '发送失败');
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      ui.busyNodes.delete(targetNodeId);
+      sendBtn.disabled = false;
+      sendBtn.innerHTML = '发送';
+      renderWorkflowTrees(true);
     }
-  };
+  }
 
-  window.focusInOrca = async function () {
+  document.getElementById('ins-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.isComposing) {
+      ev.preventDefault();
+      void sendInspectorPrompt();
+    }
+  });
+
+  async function focusInOrca() {
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
-    await callHub('mindflow.focusNative', {
+    const res = await callHub('mindflow.focusNative', {
       pageId: page.id,
       nodeId: ui.inspectorNodeId
     });
-    showToast('已在 Orca 桌面端定位该工作区');
-  };
+    const localWorkerId = ui.snap?.hubConfig?.workerId || 'local';
+    if (res?.workerId && res.workerId !== 'local' && res.workerId !== localWorkerId) {
+      showToast(`已在远端算力机「${res.workerLabel || res.workerId}」激活工作区（可在桌面 Orca 配对环境中查看）`);
+    } else if (res?.activatedWorkDir || isOrcaFrame) {
+      showToast('已在 Orca 桌面端激活对应工作区');
+    } else {
+      showToast('已发送工作区激活指令');
+    }
+  }
 
-  /* ================= 飞书链接与外部文件打开 ================= */
-  window.openExternalUrl = function (url) {
+  /* ================= 飞书链接、文件打开与剪贴板（完全兼容 isolated 沙箱） ================= */
+  function openExternalUrl(url) {
     if (!url) return;
-    if (isOrcaFrame) {
+    if (isOrcaFrame && window.orca?.shell?.openExternal) {
+      window.orca.shell.openExternal(url).catch(() => {
+        callHub('feishu.openUrl', { url }).catch(() => {});
+      });
+    } else if (isOrcaFrame) {
       callHub('feishu.openUrl', { url }).catch(() => {});
     } else {
       window.open(url, '_blank', 'noopener');
     }
-  };
+  }
 
-  window.openFeishuWikiRoot = function () {
-    const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';
-    openExternalUrl(url);
-  };
-
-  window.openInputTarget = function (url, filePath) {
+  function openInputTarget(url, filePath) {
     if (url) {
       openExternalUrl(url);
-    } else if (filePath && isOrcaFrame) {
-      callHub('file.open', { path: filePath }).catch(() => {});
-    } else if (filePath) {
-      showToast(filePath);
+      return;
     }
-  };
+    if (!filePath) return;
+    const isLocalHostWeb =
+      window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    if (isOrcaFrame || isLocalHostWeb) {
+      runUiTask(async () => {
+        await callHub('file.open', { filePath });
+      });
+    } else {
+      void copyText(filePath, `已复制文件路径：${filePath}`);
+    }
+  }
 
-  window.toggleFeishuForm = function (force) {
+  async function copyText(txt, customToast = '命令已复制到剪贴板') {
+    if (!txt) return;
+    try {
+      if (!isOrcaFrame && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(txt);
+        showToast(customToast);
+        return;
+      }
+    } catch {}
+
+    try {
+      if (isOrcaFrame || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') {
+        await callHub('clipboard.copy', { text: txt });
+        showToast(customToast);
+        return;
+      }
+    } catch {}
+
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) {
+        showToast(customToast);
+        return;
+      }
+    } catch {}
+
+    showToast('请长按或选中上方文本框内容复制');
+  }
+
+  function toggleFeishuForm(force) {
     const form = document.getElementById('feishu-inline-form');
     const next = typeof force === 'boolean' ? force : !form.classList.contains('open');
     form.classList.toggle('open', next);
     if (next) document.getElementById('feishu-url-input').focus();
-  };
+  }
 
-  window.submitFeishuUrl = async function () {
+  async function submitFeishuUrl() {
+    if (ui.feishuBusy) return;
     const inp = document.getElementById('feishu-url-input');
+    const btn = document.getElementById('feishu-submit-btn');
     const url = inp.value.trim();
-    if (!url) return;
+    if (!url) {
+      inp.focus();
+      return;
+    }
+    ui.feishuBusy = true;
+    btn.disabled = true;
+    btn.innerHTML = `${ICONS.spinner}<span>同步中</span>`;
     try {
       showToast('正在同步飞书文档至 PromptRules 素材架…');
-      await callHub('feishu.addUrl', { nodeId: '_global', url });
+      const res = await callHub('feishu.addUrl', { nodeId: '_global', url });
       inp.value = '';
       toggleFeishuForm(false);
-      await reloadSnapshot(true);
+      if (res && Array.isArray(res.pages)) {
+        ui.snap = res;
+        renderAll(true);
+      } else {
+        await reloadSnapshot(true);
+      }
       showToast('已加入顶部上下文胶囊架');
     } catch (err) {
-      showToast(err.message || '绑定飞书链接失败');
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      ui.feishuBusy = false;
+      btn.disabled = false;
+      btn.textContent = '接入';
     }
-  };
+  }
 
-  /* ================= 模态框：新建工作区标签 & Ubuntu 独立后端 Hub 部署 ================= */
+  document.getElementById('feishu-url-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.isComposing) {
+      ev.preventDefault();
+      void submitFeishuUrl();
+    } else if (ev.key === 'Escape') {
+      toggleFeishuForm(false);
+    }
+  });
+
+  /* ================= 模态框：多算力机工作区选择 & Ubuntu Hub 总控 ================= */
   function openModal(html) {
+    closePopMenu();
     document.getElementById('modal-panel').innerHTML = html;
     document.getElementById('modal-backdrop').classList.add('open');
   }
 
-  window.closeModal = function () {
+  function closeModal() {
     document.getElementById('modal-backdrop').classList.remove('open');
-  };
+  }
 
-  window.openAddWorkspaceModal = function () {
+  document.getElementById('modal-backdrop').addEventListener('click', (ev) => {
+    if (ev.target === ev.currentTarget) closeModal();
+  });
+
+  function openAddWorkspaceModal() {
     const projects = ui.snap?.catalog?.projects || [];
-    const existingDirs = new Set((ui.snap?.pages || []).map((p) => p.workDir));
-    const sorted = [...projects].sort((a, b) => Number(existingDirs.has(a.workDir)) - Number(existingDirs.has(b.workDir)));
+    const hosts = ui.snap?.catalog?.hosts || [];
+    const existingKeys = new Set((ui.snap?.pages || []).map((p) => `${p.nodes?.[0]?.host || ''}::${p.workDir}`));
+    const sorted = [...projects].sort((a, b) => {
+      const ka = `${a.hostId || ''}::${a.workDir}`;
+      const kb = `${b.hostId || ''}::${b.workDir}`;
+      return Number(existingKeys.has(ka)) - Number(existingKeys.has(kb));
+    });
+    window._sortedModalProjects = sorted;
+
+    const hostOptionsHtml = hosts
+      .filter((h) => h.kind !== 'placeholder')
+      .map((h) => `<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))}${h.online === false ? ' (离线)' : ''}</option>`)
+      .join('');
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
         <strong style="font-size:15px">打开工作区标签页</strong>
-        <button class="icon-pill-btn ghost" onclick="closeModal()">${ICONS.close}</button>
+        <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
       <div class="proj-grid">
-        ${sorted.map((p, idx) => `
-          <div class="proj-item" onclick="createPageFromProject(${idx})">
-            <div>
-              <div style="font-weight:600;font-size:13px">${esc(p.title)}</div>
-              <div style="font-size:11px;color:var(--muted)">${esc(p.displayWorkDir || p.workDir)}</div>
+        ${sorted.map((p, idx) => {
+          const hostName = stripLeadingEmoji(p.hostLabel || findHostMeta(p.hostId).label || '本地');
+          const opened = existingKeys.has(`${p.hostId || ''}::${p.workDir}`);
+          return `
+            <div class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
+              <div style="min-width:0">
+                <div style="font-weight:600;font-size:13px;display:flex;align-items:center;flex-wrap:wrap">
+                  <span>${esc(p.title)}</span>
+                  <span class="host-chip">${esc(hostName)}</span>
+                </div>
+                <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.displayWorkDir || p.workDir)}</div>
+              </div>
+              <span style="font-size:11px;color:var(--accent-fg);white-space:nowrap">${opened ? '再开一页' : '打开 →'}</span>
             </div>
-            <span style="font-size:11px;color:var(--accent-fg)">${existingDirs.has(p.workDir) ? '再开一页' : '打开 →'}</span>
-          </div>
-        `).join('') || `<div style="color:var(--muted);font-size:12px">当前尚未发现本地仓库，可在下方直接输入工作区名称与目录。</div>`}
+          `;
+        }).join('') || `<div style="color:var(--muted);font-size:12px">尚未发现算力机代码仓库，可在下方自定义创建工作区标签。</div>`}
       </div>
-      <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;gap:8px">
-        <input id="custom-ws-title" class="field-input" placeholder="自定义标签名（如：论文实验）" style="flex:1" />
-        <input id="custom-ws-dir" class="field-input" placeholder="目录路径（可选）" style="flex:1.3" />
-        <button class="icon-pill-btn primary" style="height:34px" onclick="createCustomPage()">新建</button>
+      <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
+        <input id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
+        <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
+        ${hostOptionsHtml ? `<select id="custom-ws-host" class="field-input" style="width:130px">${hostOptionsHtml}</select>` : ''}
+        <button class="icon-pill-btn primary" style="height:34px" data-action="create-custom-page">新建</button>
       </div>
     `);
 
-    window._sortedModalProjects = sorted;
-  };
-
-  window.createPageFromProject = async function (idx) {
-    const p = window._sortedModalProjects?.[idx];
-    if (!p) return;
-    closeModal();
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'addPage',
-      title: p.title,
-      workDir: p.workDir,
-      host: p.hostId || 'local'
+    document.querySelectorAll('#custom-ws-title, #custom-ws-dir').forEach((el) => {
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && !ev.isComposing) {
+          ev.preventDefault();
+          void createCustomPage();
+        }
+      });
     });
-    renderAll(true);
-  };
+  }
 
-  window.createCustomPage = async function () {
-    const title = document.getElementById('custom-ws-title').value.trim() || '新工作区';
-    const workDir = document.getElementById('custom-ws-dir').value.trim();
+  async function createCustomPage() {
+    const title = document.getElementById('custom-ws-title')?.value.trim() || '新工作区';
+    const workDir = document.getElementById('custom-ws-dir')?.value.trim() || '';
+    const host = document.getElementById('custom-ws-host')?.value || '';
     closeModal();
-    ui.snap = await callHub('mindflow.mutate', { op: 'addPage', title, workDir });
+    ui.snap = await callHub('mindflow.mutate', { op: 'addPage', title, workDir, host });
     renderAll(true);
-  };
+  }
 
-  window.openHubModal = async function () {
+  async function openHubModal() {
     let cfg = ui.snap?.hubConfig || {};
     try {
       cfg = await callHub('mindflow.getHubConfig', {});
     } catch {}
 
-    const isStandaloneServer = cfg.mode === 'standalone' || ui.snap?.hubMode === 'standalone';
+    const isStandaloneServer = cfg.mode === 'standalone';
     const hosts = ui.snap?.catalog?.hosts || [];
-    const currentOrigin = window.location.origin;
+    const safeOrigin =
+      window.location.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : (cfg.hubUrl || 'http://<你的Ubuntu地址:18960>');
 
     const hostsListHtml = hosts.map((h) => {
       const online = h.online !== false && h.kind !== 'placeholder';
@@ -2443,14 +2934,14 @@
     }).join('');
 
     const ubuntuCmd = `git clone https://github.com/100days-YongLin/context-dock.git && cd context-dock\nbash mindflow-hub/deploy/install-ubuntu-hub.sh --port 18960`;
-    const macMiniCmd = `bash mindflow-hub/deploy/install-mac-worker.sh \\\n  --hub ${isStandaloneServer ? currentOrigin : (cfg.hubUrl || 'https://<你的Ubuntu域名或IP:18960>')} \\\n  --token ${cfg.token || '<MINDFLOW_TOKEN>'} \\\n  --id mac-mini --name "Mac Mini"`;
+    const macMiniCmd = `bash mindflow-hub/deploy/install-mac-worker.sh \\\n  --hub ${isStandaloneServer ? safeOrigin : (cfg.hubUrl || 'http://10.88.88.10:18960')} \\\n  --token ${cfg.token || '<MINDFLOW_TOKEN>'} \\\n  --id mac-mini --name "Mac Mini"`;
     window._copyUbuntuCmd = ubuntuCmd;
     window._copyMacMiniCmd = macMiniCmd;
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
         <strong style="font-size:15px">24/7 Ubuntu 独立后端 & 多算力机器总控</strong>
-        <button class="icon-pill-btn ghost" onclick="closeModal()">${ICONS.close}</button>
+        <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:6px">
@@ -2463,128 +2954,307 @@
           <div style="font-weight:600;font-size:12.5px">将本机 Orca 接入你的 24/7 Ubuntu Hub</div>
           <div>
             <label class="field-label">Ubuntu Hub 访问地址（留空则保持纯本地直连模式）</label>
-            <input id="hub-url-inp" class="field-input" placeholder="例如 https://mindflow.yourdomain.com 或 http://1.2.3.4:18960" value="${esc(cfg.hubUrl || '')}" />
+            <input id="hub-url-inp" class="field-input" placeholder="例如 http://10.88.88.10:18960" value="${esc(cfg.hubUrl || '')}" />
           </div>
-          <div style="display:flex;gap:8px">
-            <div style="flex:1">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <div style="flex:1;min-width:160px">
               <label class="field-label">访问密钥 (MINDFLOW_TOKEN)</label>
               <input id="hub-token-inp" type="password" class="field-input" placeholder="Ubuntu 部署输出的 Token" value="${esc(cfg.token || '')}" />
             </div>
-            <div style="width:165px">
+            <div style="width:160px">
               <label class="field-label">本机算力显示名</label>
               <input id="hub-wname-inp" class="field-input" placeholder="MacBook Pro" value="${esc(cfg.workerName || 'MacBook Pro')}" />
             </div>
           </div>
           ${cfg.lastError ? `<div style="font-size:11.5px;color:var(--amber-fg)">上次连接提示：${esc(cfg.lastError)}</div>` : ''}
           <div style="display:flex;justify-content:flex-end;gap:8px">
-            ${cfg.enabled ? `<button class="icon-pill-btn" onclick="disconnectRemoteHub()">切回本地直连</button>` : ''}
-            <button class="icon-pill-btn primary" onclick="saveRemoteHubBinding()">保存并接入 Ubuntu Hub</button>
+            ${cfg.enabled ? `<button class="icon-pill-btn" data-action="disconnect-remote-hub">切回本地直连</button>` : ''}
+            <button class="icon-pill-btn primary" data-action="save-remote-hub">保存并接入 Ubuntu Hub</button>
           </div>
         </div>
       ` : `
         <div style="font-size:12px;color:var(--success);padding:8px 11px;border-radius:9px;background:var(--codex-soft)">
-          当前页面正直接运行于独立后端 Hub (${esc(cfg.hostname || currentOrigin)}) · 支持手机浏览器全天候访问
+          当前页面直接运行于独立后端 Hub (${esc(cfg.hostname || safeOrigin)}) · 支持手机浏览器全天候访问
         </div>
       `}
 
       <div style="display:flex;flex-direction:column;gap:6px">
         <div style="display:flex;align-items:center;justify-content:space-between">
-          <span class="field-label" style="margin:0">1. Ubuntu 服务器一键常驻部署 (systemd)</span>
-          <button class="mini-tool" onclick="copyText(window._copyUbuntuCmd)">${ICONS.copy}<span>复制</span></button>
+          <span class="field-label" style="margin:0">1. Ubuntu 服务器一键常驻部署</span>
+          <button class="mini-tool" data-action="copy-ubuntu-cmd">${ICONS.copy}<span>复制</span></button>
         </div>
         <div class="code-box">${esc(ubuntuCmd)}</div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:6px">
         <div style="display:flex;align-items:center;justify-content:space-between">
-          <span class="field-label" style="margin:0">2. 家里/办公室 Mac Mini 24h 无头算力接入 (launchd + orca serve)</span>
-          <button class="mini-tool" onclick="copyText(window._copyMacMiniCmd)">${ICONS.copy}<span>复制</span></button>
+          <span class="field-label" style="margin:0">2. Mac Mini 24h 常驻算力接入 (launchd)</span>
+          <button class="mini-tool" data-action="copy-macmini-cmd">${ICONS.copy}<span>复制</span></button>
         </div>
         <div class="code-box">${esc(macMiniCmd)}</div>
       </div>
     `);
-  };
+  }
 
-  window.copyText = async function (txt) {
-    try {
-      await navigator.clipboard.writeText(txt);
-      showToast('命令已复制到剪贴板');
-    } catch {
-      showToast('请手动选中复制');
+  /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
+  document.addEventListener('click', (ev) => {
+    const actionEl = ev.target.closest('[data-action]');
+    if (actionEl) {
+      const act = actionEl.dataset.action;
+      if (act === 'toggle-theme') return toggleTheme();
+      if (act === 'toggle-mobile-stack') return toggleMobileStack();
+      if (act === 'open-add-workspace') return openAddWorkspaceModal();
+      if (act === 'open-live-sessions') return openLiveSessionsMenu(actionEl);
+      if (act === 'open-hub-modal') return void runUiTask(openHubModal);
+      if (act === 'open-feishu-root') {
+        const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';
+        return openExternalUrl(url);
+      }
+      if (act === 'open-external-url') {
+        ev.stopPropagation();
+        return openExternalUrl(actionEl.dataset.url || '');
+      }
+      if (act === 'toggle-feishu-form') return toggleFeishuForm();
+      if (act === 'close-feishu-form') return toggleFeishuForm(false);
+      if (act === 'submit-feishu-url') return void submitFeishuUrl();
+      if (act === 'add-root-task') return void runUiTask(addRootTask);
+      if (act === 'zoom-out') return stepZoom(-0.12);
+      if (act === 'zoom-in') return stepZoom(0.12);
+      if (act === 'zoom-reset') return resetViewport();
+      if (act === 'close-inspector') return closeInspector();
+      if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
+      if (act === 'send-inspector-prompt') return void sendInspectorPrompt();
+      if (act === 'close-modal') return closeModal();
+
+      if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
+      if (act === 'remove-page') {
+        ev.stopPropagation();
+        return void runUiTask(() => removePage(actionEl.dataset.pageId));
+      }
+      if (act === 'quick-mount-shelf') {
+        return void runUiTask(() => quickMountShelfItem(Number(actionEl.dataset.shelfIdx)));
+      }
+      if (act === 'open-input-target') {
+        ev.stopPropagation();
+        return openInputTarget(actionEl.dataset.url || '', actionEl.dataset.filePath || '');
+      }
+      if (act === 'detach-node-input') {
+        ev.stopPropagation();
+        const page = activePage();
+        if (!page) return;
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', {
+            op: 'detachInput',
+            pageId: page.id,
+            nodeId: actionEl.dataset.nodeId,
+            inputId: actionEl.dataset.inputId
+          });
+          renderAll(true);
+        });
+      }
+      if (act === 'toggle-expand-in') {
+        ev.stopPropagation();
+        const nid = actionEl.dataset.nodeId;
+        if (ui.expandedInputs.has(nid)) ui.expandedInputs.delete(nid);
+        else ui.expandedInputs.add(nid);
+        return renderWorkflowTrees(true);
+      }
+      if (act === 'toggle-expand-out') {
+        ev.stopPropagation();
+        const nid = actionEl.dataset.nodeId;
+        if (ui.expandedOutputs.has(nid)) ui.expandedOutputs.delete(nid);
+        else ui.expandedOutputs.add(nid);
+        return renderWorkflowTrees(true);
+      }
+      if (act === 'open-node-chat') {
+        ev.stopPropagation();
+        return void runUiTask(() => openNodeChat(actionEl.dataset.nodeId));
+      }
+      if (act === 'spawn-child-branch') {
+        ev.stopPropagation();
+        return void runUiTask(() => spawnChildBranch(actionEl.dataset.nodeId));
+      }
+      if (act === 'remove-node') {
+        ev.stopPropagation();
+        return void runUiTask(() => removeNode(actionEl.dataset.nodeId));
+      }
+      if (act === 'open-model-popover') {
+        ev.stopPropagation();
+        return openModelPopover(actionEl, actionEl.dataset.nodeId);
+      }
+      if (act === 'open-host-popover') {
+        ev.stopPropagation();
+        return openHostPopover(actionEl, actionEl.dataset.nodeId);
+      }
+      if (act === 'pick-node-model') {
+        const { nodeId, agent, model } = actionEl.dataset;
+        closePopMenu();
+        const page = activePage();
+        if (!page) return;
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, agent, model });
+          renderAll(true);
+        });
+      }
+      if (act === 'pick-node-host') {
+        const { nodeId, hostId } = actionEl.dataset;
+        closePopMenu();
+        const page = activePage();
+        if (!page) return;
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, host: hostId });
+          renderAll(true);
+        });
+      }
+      if (act === 'import-live-session') {
+        const s = ui.snap?.unboundLiveSessions?.[Number(actionEl.dataset.sessionIdx)];
+        closePopMenu();
+        const page = activePage();
+        if (!s || !page) return;
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', {
+            op: 'importSession',
+            pageId: page.id,
+            orcaSessionId: s.orcaSessionId,
+            title: s.title,
+            agent: s.agent,
+            model: s.model || '',
+            host: s.host
+          });
+          showToast(`已导入会话「${s.title}」`);
+          renderAll(true);
+        });
+      }
+      if (act === 'trigger-run-node') {
+        ev.stopPropagation();
+        return void triggerRunNode(actionEl.dataset.nodeId);
+      }
+      if (act === 'create-page-from-project') {
+        const p = window._sortedModalProjects?.[Number(actionEl.dataset.projIdx)];
+        if (!p) return;
+        closeModal();
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', {
+            op: 'addPage',
+            title: p.title,
+            workDir: p.workDir,
+            host: p.hostId || 'local'
+          });
+          renderAll(true);
+        });
+      }
+      if (act === 'create-custom-page') return void runUiTask(createCustomPage);
+      if (act === 'copy-ubuntu-cmd') return void copyText(window._copyUbuntuCmd || '');
+      if (act === 'copy-macmini-cmd') return void copyText(window._copyMacMiniCmd || '');
+      if (act === 'save-remote-hub') {
+        return void runUiTask(async () => {
+          const hubUrl = document.getElementById('hub-url-inp')?.value.trim() || '';
+          const token = document.getElementById('hub-token-inp')?.value.trim() || '';
+          const workerName = document.getElementById('hub-wname-inp')?.value.trim() || 'MacBook Pro';
+          showToast('正在验证并接入 Ubuntu Hub…');
+          await callHub('mindflow.setHubConfig', {
+            enabled: Boolean(hubUrl),
+            hubUrl,
+            token,
+            workerName
+          });
+          closeModal();
+          await reloadSnapshot(true);
+          showToast(hubUrl ? '已成功接入 Ubuntu Hub，本机已上线' : '已切回本地直连模式');
+        });
+      }
+      if (act === 'disconnect-remote-hub') {
+        return void runUiTask(async () => {
+          await callHub('mindflow.setHubConfig', { enabled: false });
+          closeModal();
+          await reloadSnapshot(true);
+          showToast('已切回纯本地直连模式');
+        });
+      }
+      return;
     }
-  };
 
-  window.saveRemoteHubBinding = async function () {
-    const hubUrl = document.getElementById('hub-url-inp').value.trim();
-    const token = document.getElementById('hub-token-inp').value.trim();
-    const workerName = document.getElementById('hub-wname-inp').value.trim() || 'MacBook Pro';
-    try {
-      showToast('正在验证并接入 Ubuntu Hub…');
-      await callHub('mindflow.setHubConfig', {
-        enabled: Boolean(hubUrl),
-        hubUrl,
-        token,
-        workerName
-      });
-      closeModal();
-      await reloadSnapshot(true);
-      showToast(hubUrl ? '已成功接入 Ubuntu Hub，本机已上线' : '已切回本地直连模式');
-    } catch (err) {
-      showToast(err.message || '连接 Ubuntu Hub 失败');
+    // 点击节点卡片空白区域打开右侧对话检视器
+    const nodeCard = ev.target.closest('.wf-node');
+    if (nodeCard && !ev.target.closest('button, input, textarea, select')) {
+      void runUiTask(() => openNodeChat(nodeCard.dataset.nodeId));
     }
-  };
+  });
 
-  window.disconnectRemoteHub = async function () {
-    await callHub('mindflow.setHubConfig', { enabled: false });
-    closeModal();
-    await reloadSnapshot(true);
-    showToast('已切回纯本地直连模式');
-  };
-
-  /* ================= 主渲染循环与 SSE / 轮询同步 ================= */
+  /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
   function renderAll(forceTree = false) {
     renderChrome();
     renderWorkflowTrees(forceTree);
   }
 
   async function reloadSnapshot(forceTree = false) {
+    if (ui.reloadInFlight) return;
+    ui.reloadInFlight = true;
     try {
       ui.snap = await callHub('mindflow.getSnapshot', {});
       renderAll(forceTree);
-      if (ui.inspectorOpen) await refreshInspectorChat();
+      if (ui.inspectorOpen) await refreshInspectorChat(false);
     } catch (err) {
       console.warn('Snapshot refresh warning:', err);
+    } finally {
+      ui.reloadInFlight = false;
     }
+  }
+
+  let debounceReloadTimer = null;
+  function scheduleDebouncedReload() {
+    if (debounceReloadTimer) clearTimeout(debounceReloadTimer);
+    debounceReloadTimer = setTimeout(() => {
+      debounceReloadTimer = null;
+      void reloadSnapshot(false);
+    }, 180);
   }
 
   initStaticIcons();
   setupCanvasGestures();
   applyViewportTransform();
+  await loadPersistedTheme();
   await reloadSnapshot(true);
 
-  window.addEventListener('resize', () => requestAnimationFrame(drawEdges));
+  window.addEventListener('resize', () => {
+    closePopMenu();
+    requestAnimationFrame(drawEdges);
+  });
 
-  // Web / Ubuntu Hub 模式下启用 SSE 实时推送
-  if (!isOrcaFrame && typeof EventSource !== 'undefined') {
+  if (isOrcaFrame && window.orca?.plugin?.on) {
+    try {
+      window.orca.plugin.on('vault.changed', () => scheduleDebouncedReload());
+    } catch {}
+  } else if (!isOrcaFrame && typeof EventSource !== 'undefined') {
     try {
       const es = new EventSource('/api/events');
       es.addEventListener('mindflow.changed', (ev) => {
         try {
-          ui.snap = JSON.parse(ev.data);
+          const next = JSON.parse(ev.data);
+          // 保留本地桥接信息（若当前为本地桥接入口）
+          if (ui.snap?.hubMode === 'remote-bridged') {
+            next.hubMode = 'remote-bridged';
+            next.hubConfig = ui.snap.hubConfig;
+          }
+          ui.snap = next;
           renderAll(false);
-          if (ui.inspectorOpen) void refreshInspectorChat();
+          if (ui.inspectorOpen) void refreshInspectorChat(false);
         } catch {}
       });
       es.addEventListener('vault.changed', () => {
-        void reloadSnapshot(false);
+        scheduleDebouncedReload();
       });
     } catch {}
   }
 
-  // 保底轻量状态轮询（跟踪运行中节点的实时摘要与算力机上下线）
-  setInterval(() => {
-    void reloadSnapshot(false);
-  }, 3200);
+  // 串行 setTimeout 轮询（绝不产生并发请求堆积）
+  async function serialPollLoop() {
+    while (true) {
+      await new Promise((r) => setTimeout(r, 3500));
+      await reloadSnapshot(false);
+    }
+  }
+  void serialPollLoop();
 </script>
 </body>
 </html>

@@ -8,6 +8,24 @@ import { getFullSnapshot, getMountedVaultDir, saveVaultState } from './vault-cor
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const EDITOR_HTML_PATH = path.join(__dirname, 'editor.html')
 
+const MAX_BODY_BYTES = 8 * 1024 * 1024
+
+// 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
+const READ_ONLY_ACTIONS = new Set([
+  'vault.getSnapshot',
+  'mindflow.getSnapshot',
+  'mindflow.readChat',
+  'mindflow.getHubConfig',
+  'mindflow.focusNative',
+  'context.previewCompiled',
+  'file.readText',
+  'file.open',
+  'feishu.openUrl',
+  'fs.listDir',
+  'fs.pickNative',
+  'clipboard.copy'
+])
+
 let activeServer = null
 let activePort = null
 const sseClients = new Set()
@@ -45,7 +63,6 @@ function attachVaultWatch(onChanged) {
       if (onChanged) onChanged()
     })
   } catch {
-    // fallback non-recursive watch on vault.json
     try {
       vaultWatcher = fs.watch(path.join(vaultDir, 'vault.json'), () => {
         broadcastVaultSnapshot()
@@ -53,6 +70,27 @@ function attachVaultWatch(onChanged) {
       })
     } catch {}
   }
+}
+
+function isAllowedLocalOrigin(req) {
+  const origin = String(req.headers.origin || '').trim()
+  if (!origin) return true
+  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)
+}
+
+async function readJsonBodyBounded(req) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of req) {
+    total += chunk.length
+    if (total > MAX_BODY_BYTES) {
+      const err = new Error('Request body exceeds 8MB limit')
+      err.statusCode = 413
+      throw err
+    }
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
 }
 
 export async function ensureDashboardServer({ preferredPort = 18960, onVaultChange } = {}) {
@@ -64,6 +102,12 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
 
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
+
+    if (req.method === 'GET' && urlObj.pathname === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ ok: true, service: 'context-dock-local' }))
+      return
+    }
 
     if (req.method === 'GET' && (urlObj.pathname === '/' || urlObj.pathname === '/index.html')) {
       try {
@@ -81,6 +125,11 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     }
 
     if (req.method === 'GET' && urlObj.pathname === '/api/events') {
+      if (!isAllowedLocalOrigin(req)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
+        res.end('Forbidden cross-origin SSE')
+        return
+      }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -93,20 +142,34 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     }
 
     if (req.method === 'POST' && urlObj.pathname === '/api/request') {
-      const chunks = []
-      for await (const chunk of req) chunks.push(chunk)
+      if (!isAllowedLocalOrigin(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, error: 'Blocked cross-origin request' }))
+        return
+      }
+      const ctype = String(req.headers['content-type'] || '').toLowerCase()
+      if (!ctype.includes('application/json')) {
+        res.writeHead(415, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, error: 'Content-Type must be application/json' }))
+        return
+      }
+
       try {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
-        const output = await dispatchHubAction(body.name, body.input || {})
-        if (body.name === 'vault.switchMount') {
+        const body = await readJsonBodyBounded(req)
+        const actionName = String(body.name || '')
+        const output = await dispatchHubAction(actionName, body.input || {})
+        if (actionName === 'vault.switchMount') {
           attachVaultWatch(onVaultChange)
         }
-        broadcastVaultSnapshot()
-        if (onVaultChange) onVaultChange()
+        if (!READ_ONLY_ACTIONS.has(actionName)) {
+          broadcastVaultSnapshot()
+          if (onVaultChange) onVaultChange()
+        }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: true, output }))
       } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+        const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
+        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(
           JSON.stringify({
             ok: false,
@@ -178,7 +241,6 @@ function listenWithFallback(server, startPort) {
   })
 }
 
-// Allow standalone CLI execution: `node src/dashboard-server.mjs`
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   ensureDashboardServer({ preferredPort: Number(process.env.PORT) || 18960 }).then(({ url }) => {
     console.log(`ContextDock Full-Width Dashboard running at ${url}`)

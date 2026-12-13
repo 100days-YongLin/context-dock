@@ -2,12 +2,6 @@
 /**
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
- *
- * Architecture:
- * - Stores workspace mindmap pages, workflow nodes, and cached Feishu PromptRules cards in DATA_DIR.
- * - Accepts outbound HTTP heartbeat + long-poll job connections from compute workers
- *   (e.g. 24/7 Mac Mini running `orca serve`, MacBook Pro when lid is open, or other servers).
- * - Serves the dual-theme (Obsidian Dark + Apple Paper Light) desktop & mobile web canvas.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -22,6 +16,11 @@ const DEFAULT_HTML_PATH = path.resolve(
   '../context-dock-plugin/src/editor.html'
 )
 const BUNDLED_HTML_PATH = path.join(__dirname, 'public', 'index.html')
+const MAX_BODY_BYTES = 8 * 1024 * 1024
+
+function uid(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`
+}
 
 function parseCliArgs(argv) {
   const out = {}
@@ -37,7 +36,7 @@ function parseCliArgs(argv) {
 
 function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
   fs.renameSync(tmp, filePath)
 }
@@ -60,6 +59,57 @@ function shortTitle(raw) {
   return s
 }
 
+function compactRemoteHome(p) {
+  const s = String(p || '').trim()
+  if (!s) return ''
+  return s.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~')
+}
+
+function parseCookies(cookieHeader) {
+  const map = Object.create(null)
+  const raw = String(cookieHeader || '')
+  if (!raw) return map
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx <= 0) continue
+    const k = part.slice(0, idx).trim()
+    const v = part.slice(idx + 1).trim()
+    if (!k) continue
+    try {
+      map[k] = decodeURIComponent(v)
+    } catch {
+      map[k] = v
+    }
+  }
+  return map
+}
+
+function rebuildMergedShelf(st) {
+  const seen = new Set()
+  const out = []
+  const byWorker = st.shelfByWorker && typeof st.shelfByWorker === 'object' ? st.shelfByWorker : {}
+  for (const wid of Object.keys(byWorker)) {
+    for (const item of byWorker[wid] || []) {
+      if (!item) continue
+      const dk = item.feishu?.docToken || item.url || item.filePath || item.key
+      if (!dk || seen.has(dk)) continue
+      seen.add(dk)
+      out.push(item)
+    }
+  }
+  for (const item of st.manualShelf || []) {
+    if (!item) continue
+    const dk = item.feishu?.docToken || item.url || item.filePath || item.key
+    if (!dk || seen.has(dk)) continue
+    seen.add(dk)
+    out.push(item)
+  }
+  if (out.length === 0 && Array.isArray(st.shelf) && Object.keys(byWorker).length === 0) {
+    return st.shelf
+  }
+  return out
+}
+
 export function createStandaloneHub({
   dataDir = process.env.MINDFLOW_DATA_DIR || path.join(__dirname, 'data'),
   authToken = process.env.MINDFLOW_TOKEN || '',
@@ -67,6 +117,56 @@ export function createStandaloneHub({
 } = {}) {
   fs.mkdirSync(dataDir, { recursive: true })
   const stateFile = path.join(dataDir, 'hub-state.json')
+
+  function normalizeLoadedState(st) {
+    let dirty = false
+    for (const p of st.pages || []) {
+      for (const n of p.nodes || []) {
+        if (n.orcaSessionId) {
+          // 修复历史迁移造成的 launchedHost === 'local'/'auto' 失配误触发「切模型接力」
+          if (
+            (!n.launchedHost || n.launchedHost === 'local' || n.launchedHost === 'auto') &&
+            n.host &&
+            n.host !== 'auto' &&
+            n.host !== 'local'
+          ) {
+            n.launchedHost = n.host
+            dirty = true
+          }
+          // 修复初始种子节点未手动改过模型但 model 与 launchedModel 不一致的旧数据
+          if (
+            !n.prompt &&
+            n.launchedModel === 'gemini-4-carbon' &&
+            n.model === 'gemini-4-neon' &&
+            (n.id === 'node_phd_root' || n.id === 'node_cd_root')
+          ) {
+            n.model = n.launchedModel
+            dirty = true
+          }
+        }
+      }
+      if (!p.selectedNodeId || !(p.nodes || []).some((n) => n.id === p.selectedNodeId)) {
+        p.selectedNodeId = p.nodes?.[0]?.id || ''
+      }
+    }
+    const activePage = (st.pages || []).find((p) => p.id === st.activePageId) || st.pages?.[0]
+    if (activePage) {
+      if (st.activePageId !== activePage.id) {
+        st.activePageId = activePage.id
+        dirty = true
+      }
+      if (!st.selectedNodeId || !(activePage.nodes || []).some((n) => n.id === st.selectedNodeId)) {
+        st.selectedNodeId = activePage.selectedNodeId || activePage.nodes?.[0]?.id || ''
+        dirty = true
+      }
+    }
+    if (dirty) {
+      try {
+        writeJsonAtomic(stateFile, st)
+      } catch {}
+    }
+    return st
+  }
 
   function readState() {
     const fallback = {
@@ -81,11 +181,14 @@ export function createStandaloneHub({
         url: 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh'
       },
       shelf: [],
+      shelfByWorker: {},
+      manualShelf: [],
       pages: [
         {
           id: 'page_default',
           title: '主力工作区',
           workDir: '',
+          selectedNodeId: 'node_root_1',
           nodes: [
             {
               id: 'node_root_1',
@@ -101,6 +204,7 @@ export function createStandaloneHub({
               launchedAgent: '',
               launchedModel: '',
               launchedHost: '',
+              lastAssistantMessage: '',
               createdAt: Date.now()
             }
           ]
@@ -110,21 +214,24 @@ export function createStandaloneHub({
       updatedAt: Date.now()
     }
     const loaded = readJsonSafe(stateFile, null)
-    return loaded && Array.isArray(loaded.pages) ? { ...fallback, ...loaded } : fallback
+    const merged =
+      loaded && Array.isArray(loaded.pages) ? { ...fallback, ...loaded } : fallback
+    return normalizeLoadedState(merged)
   }
 
   function saveState(updater) {
     const cur = readState()
     const next = typeof updater === 'function' ? updater(cur) : { ...cur, ...updater }
+    next.shelf = rebuildMergedShelf(next)
     next.updatedAt = Date.now()
     writeJsonAtomic(stateFile, next)
     return next
   }
 
-  // Live worker registry in memory: workerId -> { id, label, lastSeenAt, agents, models, projects, queue, pollRes }
+  // Live worker registry: workerId -> { id, label, lastSeenAt, hasFeishuSync, agents, models, projects, queue, pollRes }
   const workers = new Map()
-  // Pending RPC promises: jobId -> { resolve, reject, timer }
   const pendingJobs = new Map()
+  const runningNodeLocks = new Set()
   const browserSseClients = new Set()
 
   const WORKER_ONLINE_TTL_MS = 15000
@@ -133,32 +240,37 @@ export function createStandaloneHub({
     return Boolean(w && Date.now() - w.lastSeenAt < WORKER_ONLINE_TTL_MS)
   }
 
+  function pickAutoWorker({ preferFeishu = false } = {}) {
+    const onlineList = [...workers.values()].filter(isWorkerOnline)
+    if (onlineList.length === 0) return null
+    if (preferFeishu) {
+      const feishuCapable = onlineList.find((w) => w.hasFeishuSync)
+      if (feishuCapable) return feishuCapable
+    }
+    return onlineList[0]
+  }
+
   function dispatchJobToWorker(workerId, type, payload, timeoutMs = 28000) {
-    // Resolve 'auto' to first online worker (preferring Mac Mini / non-ephemeral if multiple)
-    let target = workers.get(workerId)
-    if ((!target || !isWorkerOnline(target)) && workerId === 'auto') {
-      for (const candidate of workers.values()) {
-        if (isWorkerOnline(candidate)) {
-          target = candidate
-          break
-        }
-      }
+    let target = workerId && workerId !== 'auto' ? workers.get(workerId) : null
+    if (!target && (!workerId || workerId === 'auto')) {
+      target = pickAutoWorker({ preferFeishu: type === 'bindFeishuUrl' })
     }
     if (!target || !isWorkerOnline(target)) {
+      const knownLabel = readState().knownWorkers?.[workerId]?.label || target?.label || workerId
       return Promise.reject(
         new Error(
-          `目标算力机器「${target?.label || workerId}」当前离线，请确认该机器已开机或切换至其他在线机器`
+          `目标算力机器「${knownLabel}」当前离线，请确认该机器已开机或切换至其他在线机器`
         )
       )
     }
 
-    const jobId = `job_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`
+    const jobId = uid('job')
     const job = { jobId, type, payload }
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pendingJobs.delete(jobId)
-        reject(new Error(`算力机器「${target.label}」执行超时 (${Math.round(timeoutMs / 1000)}s)`))
+        reject(new Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`))
       }, timeoutMs)
 
       pendingJobs.set(jobId, { resolve, reject, timer })
@@ -178,6 +290,29 @@ export function createStandaloneHub({
     })
   }
 
+  function collectLiveSessionMap() {
+    const liveSessionMap = new Map()
+    for (const [wid, live] of workers.entries()) {
+      if (!isWorkerOnline(live)) continue
+      for (const a of live.agents || []) {
+        if (a?.orcaSessionId) {
+          liveSessionMap.set(a.orcaSessionId, { ...a, _workerId: wid })
+        }
+      }
+    }
+    return liveSessionMap
+  }
+
+  function resolveSessionOwnerHost(node, liveSessionMap) {
+    if (node.orcaSessionId && liveSessionMap.has(node.orcaSessionId)) {
+      return liveSessionMap.get(node.orcaSessionId)._workerId
+    }
+    if (node.launchedHost && node.launchedHost !== 'auto' && node.launchedHost !== 'local') {
+      return node.launchedHost
+    }
+    return node.host || 'auto'
+  }
+
   function buildSnapshot() {
     const raw = readState()
     const hosts = []
@@ -186,6 +321,7 @@ export function createStandaloneHub({
     const modelMap = new Map([
       ['antigravity::gemini-4-neon', { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' }],
       ['antigravity::gemini-4-carbon', { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' }],
+      ['antigravity::gemini-4-hydrogen', { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' }],
       ['antigravity::claude-opus-5-5', { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' }],
       ['antigravity::claude-sonnet-5-5', { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' }],
       ['codex::gpt-6.2-sol', { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' }],
@@ -194,6 +330,7 @@ export function createStandaloneHub({
     ])
 
     const liveSessionMap = new Map()
+    const sessionsByWorker = new Map()
     const knownMeta = raw.knownWorkers || {}
     const allWorkerIds = new Set([...Object.keys(knownMeta), ...workers.keys()])
 
@@ -216,14 +353,27 @@ export function createStandaloneHub({
           const pk = `${wid}::${p.workDir}`
           if (p?.workDir && !seenProj.has(pk)) {
             seenProj.add(pk)
-            allProjects.push({ ...p, hostId: wid, hostLabel: label })
+            allProjects.push({
+              ...p,
+              displayWorkDir: p.displayWorkDir || compactRemoteHome(p.workDir),
+              hostId: wid,
+              hostLabel: label,
+              hostOnline: online
+            })
           }
         }
+      }
+      // 仅在线机器的实时会话才计入活跃运行态，杜绝笔记本合盖后残留僵尸 working 状态
+      if (live && online) {
+        const wSessions = []
         for (const a of live.agents || []) {
           if (a?.orcaSessionId) {
-            liveSessionMap.set(a.orcaSessionId, { ...a, _workerId: wid })
+            const enriched = { ...a, _workerId: wid, _workerLabel: label }
+            liveSessionMap.set(a.orcaSessionId, enriched)
+            wSessions.push(enriched)
           }
         }
+        sessionsByWorker.set(wid, wSessions)
       }
     }
 
@@ -236,30 +386,54 @@ export function createStandaloneHub({
       })
     }
 
+    const firstOnlineHostId = hosts.find((h) => h.online)?.id || hosts[0]?.id || 'auto'
+
     let totalRunning = 0
     const pages = raw.pages.map((p) => {
       let pageRunning = 0
       const nodes = (p.nodes || []).map((n) => {
+        const ownerHost = resolveSessionOwnerHost(n, liveSessionMap)
+        const ownerHostEntry = hosts.find((h) => h.id === ownerHost)
         const live = n.orcaSessionId ? liveSessionMap.get(n.orcaSessionId) : null
-        const liveState = live?.state || (n.orcaSessionId ? 'done' : 'idle')
+
+        let liveState = 'idle'
+        if (n.orcaSessionId) {
+          if (live?.state) {
+            liveState = live.state
+          } else if (ownerHostEntry && !ownerHostEntry.online) {
+            liveState = 'offline'
+          } else {
+            liveState = 'done'
+          }
+        }
+
         if (liveState === 'working' || liveState === 'blocked' || liveState === 'waiting') {
           pageRunning++
           totalRunning++
         }
-        const effectiveHost =
-          n.host && n.host !== 'auto' && hosts.some((h) => h.id === n.host)
-            ? n.host
-            : hosts.find((h) => h.online)?.id || hosts[0]?.id || 'auto'
+
+        // 已绑定会话的节点保留其真实指定机器，未绑定且为 auto 的新节点才默认指向首台在线机器
+        let effectiveHost = n.host
+        if (!effectiveHost || effectiveHost === 'auto' || effectiveHost === 'local') {
+          effectiveHost =
+            n.orcaSessionId && ownerHost && ownerHost !== 'auto' && ownerHost !== 'local'
+              ? ownerHost
+              : firstOnlineHostId
+        } else if (!hosts.some((h) => h.id === effectiveHost)) {
+          effectiveHost = firstOnlineHostId
+        }
+
         return {
           ...n,
           host: effectiveHost,
+          sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
           liveState,
           lastAssistantMessage: live?.lastAssistantMessage || n.lastAssistantMessage || ''
         }
       })
       return {
         ...p,
-        displayWorkDir: p.workDir || '',
+        displayWorkDir: compactRemoteHome(p.workDir || ''),
         runningCount: pageRunning,
         nodes
       }
@@ -269,17 +443,37 @@ export function createStandaloneHub({
     for (const p of pages) {
       for (const n of p.nodes) if (n.orcaSessionId) boundIds.add(n.orcaSessionId)
     }
-    const unboundLiveSessions = [...liveSessionMap.values()]
-      .filter((a) => a.orcaSessionId && !boundIds.has(a.orcaSessionId))
-      .slice(0, 25)
-      .map((a) => ({
-        orcaSessionId: a.orcaSessionId,
-        title: a.title || a.workspace || '未命名会话',
-        agent: a.agent || 'antigravity',
-        state: a.state || 'done',
-        repo: a.repo || '',
-        host: a._workerId
-      }))
+
+    // 跨多台在线机器轮询交错抽取未上画布会话，防止单台机器排满 25 条挤掉 Mac Mini 会话
+    const perWorkerLists = [...sessionsByWorker.values()].map((arr) =>
+      arr
+        .filter((a) => a.orcaSessionId && !boundIds.has(a.orcaSessionId))
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    )
+    const interleaved = []
+    let cursor = 0
+    while (interleaved.length < 25) {
+      let pushed = false
+      for (const list of perWorkerLists) {
+        if (cursor < list.length && interleaved.length < 25) {
+          interleaved.push(list[cursor])
+          pushed = true
+        }
+      }
+      if (!pushed) break
+      cursor++
+    }
+
+    const unboundLiveSessions = interleaved.map((a) => ({
+      orcaSessionId: a.orcaSessionId,
+      title: a.title || a.workspace || '未命名会话',
+      agent: a.agent || 'antigravity',
+      model: a.model || '',
+      state: a.state || 'done',
+      repo: a.repo || '',
+      host: a._workerId,
+      hostLabel: a._workerLabel
+    }))
 
     return {
       hubMode: 'standalone',
@@ -292,7 +486,7 @@ export function createStandaloneHub({
         models: [...modelMap.values()],
         projects: allProjects
       },
-      shelf: raw.shelf || [],
+      shelf: rebuildMergedShelf(raw),
       unboundLiveSessions,
       pages
     }
@@ -312,23 +506,47 @@ export function createStandaloneHub({
   }
 
   function mutateGraph(op, payload = {}) {
+    const SUPPORTED_OPS = new Set([
+      'selectPage',
+      'selectNode',
+      'addPage',
+      'removePage',
+      'addNode',
+      'importSession',
+      'updateNode',
+      'deleteNode',
+      'attachInput',
+      'detachInput'
+    ])
+    if (!SUPPORTED_OPS.has(op)) {
+      throw new Error(`不支持的画布操作: ${op}`)
+    }
+
     saveState((st) => {
       if (op === 'selectPage') {
-        st.activePageId = payload.pageId
         const p = st.pages.find((x) => x.id === payload.pageId)
-        if (p && (!st.selectedNodeId || !p.nodes.some((n) => n.id === st.selectedNodeId))) {
-          st.selectedNodeId = p.nodes[0]?.id || ''
-        }
+        if (!p) throw new Error(`未找到目标工作区标签: ${payload.pageId}`)
+        st.activePageId = p.id
+        st.selectedNodeId =
+          p.selectedNodeId && p.nodes.some((n) => n.id === p.selectedNodeId)
+            ? p.selectedNodeId
+            : p.nodes[0]?.id || ''
         return st
       }
+
       if (op === 'addPage') {
-        const id = `page_${Date.now().toString(36)}`
-        const rootId = `node_${Date.now().toString(36)}_r`
+        const id = uid('page')
+        const rootId = uid('node')
         const title = shortTitle(payload.title || '新工作区')
+        const defaultHost =
+          payload.host && payload.host !== 'local'
+            ? payload.host
+            : pickAutoWorker()?.id || 'auto'
         st.pages.push({
           id,
           title,
           workDir: payload.workDir || '',
+          selectedNodeId: rootId,
           nodes: [
             {
               id: rootId,
@@ -336,7 +554,7 @@ export function createStandaloneHub({
               title: `${title} 主控事项`,
               agent: 'antigravity',
               model: 'gemini-4-neon',
-              host: payload.host || 'auto',
+              host: defaultHost,
               prompt: '',
               inputs: [],
               outputs: [],
@@ -344,6 +562,7 @@ export function createStandaloneHub({
               launchedAgent: '',
               launchedModel: '',
               launchedHost: '',
+              lastAssistantMessage: '',
               createdAt: Date.now()
             }
           ]
@@ -352,29 +571,44 @@ export function createStandaloneHub({
         st.selectedNodeId = rootId
         return st
       }
+
       if (op === 'removePage') {
         if (st.pages.length <= 1) return st
         st.pages = st.pages.filter((p) => p.id !== payload.pageId)
         if (st.activePageId === payload.pageId) {
-          st.activePageId = st.pages[0]?.id || ''
-          st.selectedNodeId = st.pages[0]?.nodes?.[0]?.id || ''
+          const first = st.pages[0]
+          st.activePageId = first?.id || ''
+          st.selectedNodeId = first?.selectedNodeId || first?.nodes?.[0]?.id || ''
         }
         return st
       }
 
       const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
-      if (!page) return st
+      if (!page) throw new Error('未找到目标工作区页面')
+
+      if (op === 'selectNode') {
+        const hit = page.nodes.find((n) => n.id === payload.nodeId)
+        if (!hit) throw new Error('未找到目标节点')
+        page.selectedNodeId = hit.id
+        if (st.activePageId === page.id) {
+          st.selectedNodeId = hit.id
+        }
+        return st
+      }
 
       if (op === 'addNode') {
-        const parent = payload.parentId
-          ? page.nodes.find((n) => n.id === payload.parentId)
-          : null
-        const newId = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`
+        let parent = null
+        if (payload.parentId) {
+          parent = page.nodes.find((n) => n.id === payload.parentId)
+          if (!parent) throw new Error(`未找到父节点: ${payload.parentId}`)
+        }
+        const newId = uid('node')
         const inherited = (parent?.outputs || []).map((o) => ({
-          id: `in_${Math.random().toString(36).slice(2, 8)}`,
+          id: uid('in'),
           kind: 'output',
           title: o.title,
-          filePath: o.filePath || ''
+          filePath: o.filePath || '',
+          content: o.summary || ''
         }))
         page.nodes.push({
           id: newId,
@@ -382,7 +616,7 @@ export function createStandaloneHub({
           title: payload.title || (parent ? '子分支任务' : '新主事项'),
           agent: payload.agent || parent?.agent || 'antigravity',
           model: payload.model || parent?.model || 'gemini-4-neon',
-          host: payload.host || parent?.host || 'auto',
+          host: payload.host || parent?.host || pickAutoWorker()?.id || 'auto',
           prompt: payload.prompt || '',
           inputs: inherited,
           outputs: [],
@@ -390,37 +624,54 @@ export function createStandaloneHub({
           launchedAgent: '',
           launchedModel: '',
           launchedHost: '',
+          lastAssistantMessage: '',
           createdAt: Date.now()
         })
-        st.selectedNodeId = newId
+        page.selectedNodeId = newId
+        if (st.activePageId === page.id) st.selectedNodeId = newId
         return st
       }
 
       if (op === 'importSession') {
-        const newId = `node_${Date.now().toString(36)}`
+        const newId = uid('node')
+        const agent = payload.agent || 'antigravity'
+        const model =
+          payload.model || (agent === 'codex' ? 'gpt-6.2-sol' : 'gemini-4-neon')
+        const liveMap = collectLiveSessionMap()
+        const liveHit = payload.orcaSessionId ? liveMap.get(payload.orcaSessionId) : null
+        const resolvedHost =
+          (payload.host && payload.host !== 'auto' && payload.host !== 'local'
+            ? payload.host
+            : '') ||
+          liveHit?._workerId ||
+          pickAutoWorker()?.id ||
+          'auto'
+
         page.nodes.push({
           id: newId,
           parentId: payload.parentId || null,
           title: shortTitle(payload.title || '导入会话'),
-          agent: payload.agent || 'antigravity',
-          model: payload.agent === 'codex' ? 'gpt-6.2-sol' : 'gemini-4-neon',
-          host: payload.host || 'auto',
+          agent,
+          model,
+          host: resolvedHost,
           prompt: '',
           inputs: [],
           outputs: [],
           orcaSessionId: payload.orcaSessionId || '',
-          launchedAgent: payload.agent || 'antigravity',
-          launchedModel: '',
-          launchedHost: payload.host || 'auto',
+          launchedAgent: agent,
+          launchedModel: model,
+          launchedHost: resolvedHost,
+          lastAssistantMessage: liveHit?.lastAssistantMessage || '',
           createdAt: Date.now()
         })
-        st.selectedNodeId = newId
+        page.selectedNodeId = newId
+        if (st.activePageId === page.id) st.selectedNodeId = newId
         return st
       }
 
       if (op === 'updateNode') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
-        if (!node) return st
+        if (!node) throw new Error('未找到目标节点')
         for (const k of ['title', 'agent', 'model', 'host', 'prompt']) {
           if (typeof payload[k] === 'string') node[k] = payload[k]
         }
@@ -440,25 +691,30 @@ export function createStandaloneHub({
           }
         }
         page.nodes = page.nodes.filter((n) => !rm.has(n.id))
-        if (rm.has(st.selectedNodeId)) st.selectedNodeId = page.nodes[0]?.id || ''
+        if (rm.has(page.selectedNodeId)) page.selectedNodeId = page.nodes[0]?.id || ''
+        if (rm.has(st.selectedNodeId) && st.activePageId === page.id) {
+          st.selectedNodeId = page.selectedNodeId
+        }
         return st
       }
 
       if (op === 'attachInput') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
         const item = payload.item
-        if (!node || !item) return st
-        const dup = (node.inputs || []).some(
-          (x) =>
-            (item.sourceKey && x.sourceKey === item.sourceKey) ||
-            (item.filePath && x.filePath === item.filePath) ||
-            x.title === item.title
-        )
+        if (!node) throw new Error('未找到挂载目标节点')
+        if (!item) throw new Error('缺少挂载内容')
+        const dup = (node.inputs || []).some((x) => {
+          if (item.sourceKey && x.sourceKey) return x.sourceKey === item.sourceKey
+          if (item.url && x.url) return x.url === item.url
+          if (item.filePath && x.filePath) return x.filePath === item.filePath
+          if (!item.sourceKey && !item.url && !item.filePath) return x.title === item.title
+          return false
+        })
         if (!dup) {
           node.inputs = [
             ...(node.inputs || []),
             {
-              id: `in_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+              id: uid('in'),
               kind: item.kind || 'feishu',
               title: item.title || '上下文',
               url: item.url || '',
@@ -473,7 +729,8 @@ export function createStandaloneHub({
 
       if (op === 'detachInput') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
-        if (node) node.inputs = (node.inputs || []).filter((x) => x.id !== payload.inputId)
+        if (!node) throw new Error('未找到目标节点')
+        node.inputs = (node.inputs || []).filter((x) => x.id !== payload.inputId)
         return st
       }
       return st
@@ -488,19 +745,27 @@ export function createStandaloneHub({
     const header = String(req.headers.authorization || '')
     if (header === `Bearer ${authToken}`) return true
     if (urlObj.searchParams.get('token') === authToken) return true
-    const cookie = String(req.headers.cookie || '')
-    if (cookie.includes(`mf_token=${encodeURIComponent(authToken)}`)) return true
+    const cookies = parseCookies(req.headers.cookie)
+    if (cookies.mf_token === authToken) return true
     return false
   }
 
   async function readJsonBody(req) {
     const chunks = []
-    for await (const c of req) chunks.push(c)
+    let total = 0
+    for await (const c of req) {
+      total += c.length
+      if (total > MAX_BODY_BYTES) {
+        const err = new Error('Request body exceeds 8MB limit')
+        err.statusCode = 413
+        throw err
+      }
+      chunks.push(c)
+    }
     return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
   }
 
   const server = http.createServer(async (req, res) => {
-    // Allow cross-origin embeds from local Orca frame when Hub runs on remote Ubuntu
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
@@ -511,27 +776,57 @@ export function createStandaloneHub({
     }
 
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
+    const isAuthed = checkAuthorized(req, urlObj)
 
     if (urlObj.pathname === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(
-        JSON.stringify({
-          ok: true,
-          service: 'mindflow-hub',
-          hostname: os.hostname(),
-          onlineWorkers: [...workers.values()].filter(isWorkerOnline).map((w) => ({
-            id: w.id,
-            label: w.label
-          }))
-        })
-      )
+      if (isAuthed) {
+        res.end(
+          JSON.stringify({
+            ok: true,
+            service: 'mindflow-hub',
+            hostname: os.hostname(),
+            onlineWorkers: [...workers.values()].filter(isWorkerOnline).map((w) => ({
+              id: w.id,
+              label: w.label
+            }))
+          })
+        )
+      } else {
+        res.end(JSON.stringify({ ok: true, service: 'mindflow-hub' }))
+      }
       return
     }
 
-    if (!checkAuthorized(req, urlObj)) {
+    if (req.method === 'POST' && urlObj.pathname === '/api/auth') {
+      try {
+        const body = await readJsonBody(req)
+        const candidate = String(body.token || '').trim()
+        if (!authToken || candidate === authToken) {
+          if (authToken) {
+            res.setHeader(
+              'Set-Cookie',
+              `mf_token=${encodeURIComponent(authToken)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`
+            )
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ ok: true }))
+        } else {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ ok: false, error: '访问密钥 (MINDFLOW_TOKEN) 不正确，请检查后重试' }))
+        }
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, error: String(err.message || err) }))
+      }
+      return
+    }
+
+    if (!isAuthed) {
       if (req.method === 'GET' && (urlObj.pathname === '/' || urlObj.pathname === '/index.html')) {
+        const hadWrongQueryToken = Boolean(urlObj.searchParams.get('token'))
         res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' })
-        res.end(`<!DOCTYPE html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#0b0c0f;color:#f4f4f6;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><form onsubmit="event.preventDefault();document.cookie='mf_token='+encodeURIComponent(this.t.value)+';path=/;max-age=31536000';location.reload()" style="background:#16181f;padding:24px;border-radius:14px;border:1px solid #282c3a;display:flex;flex-direction:column;gap:12px;width:300px"><strong>MindFlow Hub 访问验证</strong><input name="t" type="password" placeholder="输入 MINDFLOW_TOKEN" style="padding:9px;border-radius:8px;border:1px solid #2c3140;background:#0b0c0f;color:#fff"/><button style="padding:9px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-weight:600;cursor:pointer">进入总控画布</button></form></body></html>`)
+        res.end(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MindFlow Hub 访问验证</title></head><body style="background:#090a0e;color:#f3f5f9;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><form id="f" style="background:#14161e;padding:24px;border-radius:16px;border:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;gap:12px;width:320px;box-shadow:0 20px 48px rgba(0,0,0,0.6)"><strong style="font-size:15px">MindFlow Hub 访问验证</strong><div id="err" style="font-size:12px;color:#f87171;display:${hadWrongQueryToken ? 'block' : 'none'}">${hadWrongQueryToken ? 'URL 中的访问密钥不正确，请重新输入' : ''}</div><input id="t" name="t" type="password" placeholder="输入 MINDFLOW_TOKEN" autofocus style="padding:10px 12px;border-radius:9px;border:1px solid rgba(255,255,255,0.14);background:#090a0e;color:#fff;outline:none"/><button id="b" type="submit" style="padding:10px;border-radius:9px;border:none;background:#3b82f6;color:#fff;font-weight:600;cursor:pointer">进入总控画布</button></form><script>document.getElementById('f').onsubmit=async(e)=>{e.preventDefault();const err=document.getElementById('err');const btn=document.getElementById('b');btn.disabled=true;err.style.display='none';try{const r=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:document.getElementById('t').value})});const d=await r.json();if(!r.ok||!d.ok){err.textContent=d.error||'访问密钥错误';err.style.display='block';btn.disabled=false;return;}location.replace('/');}catch(ex){err.textContent='网络请求失败';err.style.display='block';btn.disabled=false;}};</script></body></html>`)
         return
       }
       res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -543,7 +838,7 @@ export function createStandaloneHub({
       if (urlObj.searchParams.get('token') && authToken) {
         res.setHeader(
           'Set-Cookie',
-          `mf_token=${encodeURIComponent(authToken)}; Path=/; Max-Age=31536000; SameSite=Lax`
+          `mf_token=${encodeURIComponent(authToken)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`
         )
       }
       const html = fs.readFileSync(htmlPath, 'utf8')
@@ -572,13 +867,13 @@ export function createStandaloneHub({
         if (!wid) throw new Error('Missing workerId')
         const prev = workers.get(wid)
         const wasOnline = isWorkerOnline(prev)
-        // 检测是否有会话运行状态变化，以便实时推送到浏览器/手机端
         const prevStatesSig = JSON.stringify(
           (prev?.agents || []).map((a) => `${a.orcaSessionId}:${a.state}:${(a.lastAssistantMessage || '').slice(0, 40)}`)
         )
         const entry = prev || { id: wid, queue: [], pollRes: null }
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
+        entry.hasFeishuSync = Boolean(body.capabilities?.feishuSync)
         entry.agents = Array.isArray(body.agents) ? body.agents : entry.agents || []
         entry.models = Array.isArray(body.models) ? body.models : entry.models || []
         entry.projects = Array.isArray(body.projects) ? body.projects : entry.projects || []
@@ -587,27 +882,43 @@ export function createStandaloneHub({
           (entry.agents || []).map((a) => `${a.orcaSessionId}:${a.state}:${(a.lastAssistantMessage || '').slice(0, 40)}`)
         )
 
-        // 同步算力节点带回来的飞书 PromptRules 素材架与会话产出
+        const agentMsgBySid = new Map()
+        for (const a of entry.agents) {
+          if (a?.orcaSessionId && a?.lastAssistantMessage) {
+            agentMsgBySid.set(a.orcaSessionId, a.lastAssistantMessage)
+          }
+        }
+
+        let shelfChanged = false
         saveState((st) => {
           st.knownWorkers = st.knownWorkers || {}
           st.knownWorkers[wid] = { label: entry.label, lastSeenAt: entry.lastSeenAt }
-          if (Array.isArray(body.shelf) && body.shelf.length > 0) {
-            const byKey = new Map((st.shelf || []).map((s) => [s.key, s]))
-            for (const item of body.shelf) {
-              if (item?.key) byKey.set(item.key, item)
-            }
-            st.shelf = [...byKey.values()]
+
+          if (Array.isArray(body.shelf) && (body.shelfAuthoritative || body.shelf.length > 0)) {
+            st.shelfByWorker = st.shelfByWorker || {}
+            const prevShelfSig = JSON.stringify((st.shelfByWorker[wid] || []).map((x) => `${x.key}:${x.title}`))
+            const nextShelfSig = JSON.stringify(body.shelf.map((x) => `${x.key}:${x.title}`))
+            if (prevShelfSig !== nextShelfSig) shelfChanged = true
+            st.shelfByWorker[wid] = body.shelf
           }
-          if (body.outputsBySession && typeof body.outputsBySession === 'object') {
-            for (const p of st.pages) {
-              for (const n of p.nodes) {
-                if (n.orcaSessionId && Array.isArray(body.outputsBySession[n.orcaSessionId])) {
+
+          for (const p of st.pages) {
+            for (const n of p.nodes) {
+              if (n.orcaSessionId) {
+                if (
+                  body.outputsBySession &&
+                  Array.isArray(body.outputsBySession[n.orcaSessionId])
+                ) {
                   n.outputs = body.outputsBySession[n.orcaSessionId]
+                }
+                // 持续同步最新回复摘要，确保切模型接力时始终能带上上一轮真实结论
+                if (agentMsgBySid.has(n.orcaSessionId)) {
+                  n.lastAssistantMessage = agentMsgBySid.get(n.orcaSessionId)
                 }
               }
             }
           }
-          // 如果首次接入带上了本地初始化画布页面，且 Hub 仍为空模板，直接无缝迁移上云
+
           if (
             st.pages.length === 1 &&
             st.pages[0].id === 'page_default' &&
@@ -616,10 +927,19 @@ export function createStandaloneHub({
             if (Array.isArray(body.seedPages) && body.seedPages.length > 0) {
               st.pages = body.seedPages.map((p) => ({
                 ...p,
-                nodes: (p.nodes || []).map((n) => ({
-                  ...n,
-                  host: !n.host || n.host === 'local' ? wid : n.host
-                }))
+                selectedNodeId: p.selectedNodeId || p.nodes?.[0]?.id || '',
+                nodes: (p.nodes || []).map((n) => {
+                  const mappedHost = !n.host || n.host === 'local' ? wid : n.host
+                  const mappedLaunchedHost =
+                    n.orcaSessionId && (!n.launchedHost || n.launchedHost === 'local' || n.launchedHost === 'auto')
+                      ? mappedHost
+                      : n.launchedHost
+                  return {
+                    ...n,
+                    host: mappedHost,
+                    launchedHost: mappedLaunchedHost
+                  }
+                })
               }))
               st.activePageId = st.pages[0]?.id || 'page_default'
               st.selectedNodeId = st.pages[0]?.nodes?.[0]?.id || ''
@@ -633,19 +953,19 @@ export function createStandaloneHub({
           return st
         })
 
-        if (!wasOnline || prevStatesSig !== nextStatesSig) broadcastChanged()
+        if (!wasOnline || prevStatesSig !== nextStatesSig || shelfChanged) broadcastChanged()
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: true, jobs: immediateJobs }))
       } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+        const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
+        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: false, error: String(err.message || err) }))
       }
       return
     }
 
-    // Long-poll 领任务（零延迟响应手机/网页端点击，穿透一切反向代理！）
     if (req.method === 'GET' && urlObj.pathname === '/api/worker/poll') {
       const wid = String(urlObj.searchParams.get('workerId') || '').trim()
       const entry = workers.get(wid)
@@ -697,7 +1017,8 @@ export function createStandaloneHub({
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: true }))
       } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+        const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
+        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: false, error: String(err.message || err) }))
       }
       return
@@ -723,35 +1044,66 @@ export function createStandaloneHub({
           const instruction = String(input.promptOverride || node.prompt || '').trim()
           if (!instruction) throw new Error('请填写任务指令')
 
-          const modelChanged =
-            Boolean(node.orcaSessionId) &&
-            ((node.launchedAgent && node.launchedAgent !== node.agent) ||
-              (node.launchedHost && node.launchedHost !== node.host) ||
-              (node.launchedModel && node.model && node.launchedModel !== node.model))
+          const lockKey = `${page.id}::${node.id}`
+          if (runningNodeLocks.has(lockKey)) {
+            throw new Error('该节点正在派发执行中，请勿重复点击')
+          }
+          runningNodeLocks.add(lockKey)
 
-          const execRes = await dispatchJobToWorker(node.host || 'auto', 'runNode', {
-            workDir: page.workDir,
-            node: { ...node, prompt: instruction },
-            modelChanged,
-            forceNewLaunch: Boolean(input.forceNewLaunch)
-          })
+          try {
+            const liveMap = collectLiveSessionMap()
+            const latestLiveMsg =
+              (node.orcaSessionId && liveMap.get(node.orcaSessionId)?.lastAssistantMessage) ||
+              node.lastAssistantMessage ||
+              ''
 
-          saveState((s) => {
-            const p = s.pages.find((x) => x.id === input.pageId)
-            const n = p?.nodes?.find((x) => x.id === input.nodeId)
-            if (n) {
-              n.prompt = instruction
-              if (execRes?.orcaSessionId) n.orcaSessionId = execRes.orcaSessionId
-              if (execRes?.workerId) n.host = execRes.workerId
-              n.launchedAgent = n.agent
-              n.launchedModel = n.model
-              n.launchedHost = n.host
-            }
-            s.selectedNodeId = node.id
-            return s
-          })
-          broadcastChanged()
-          output = buildSnapshot()
+            const targetHost = node.host || 'auto'
+            const modelChanged =
+              Boolean(node.orcaSessionId) &&
+              ((node.launchedAgent && node.launchedAgent !== node.agent) ||
+                (node.launchedHost &&
+                  node.launchedHost !== 'local' &&
+                  node.launchedHost !== 'auto' &&
+                  targetHost !== 'auto' &&
+                  node.launchedHost !== targetHost) ||
+                (node.launchedModel && node.model && node.launchedModel !== node.model))
+
+            const execRes = await dispatchJobToWorker(targetHost, 'runNode', {
+              workDir: page.workDir,
+              pageTitle: page.title,
+              node: {
+                ...node,
+                prompt: instruction,
+                lastAssistantMessage: latestLiveMsg
+              },
+              modelChanged,
+              forceNewLaunch: Boolean(input.forceNewLaunch)
+            })
+
+            saveState((s) => {
+              const p = s.pages.find((x) => x.id === input.pageId)
+              const n = p?.nodes?.find((x) => x.id === input.nodeId)
+              if (n) {
+                n.prompt = instruction
+                if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
+                if (execRes?.orcaSessionId) n.orcaSessionId = execRes.orcaSessionId
+                if (execRes?.workerId) n.host = execRes.workerId
+                n.launchedAgent = n.agent
+                n.launchedModel = n.model
+                n.launchedHost = n.host
+              }
+              if (p) p.selectedNodeId = node.id
+              // 仅当当前激活标签仍是发起运行的页面时才更新全局 selectedNodeId，避免等待期间切页被拉回
+              if (s.activePageId === input.pageId) {
+                s.selectedNodeId = node.id
+              }
+              return s
+            })
+            broadcastChanged()
+            output = buildSnapshot()
+          } finally {
+            runningNodeLocks.delete(lockKey)
+          }
         } else if (name === 'mindflow.readChat') {
           const st = readState()
           const page = st.pages.find((p) => p.id === input.pageId)
@@ -759,37 +1111,66 @@ export function createStandaloneHub({
           if (!node || !node.orcaSessionId) {
             output = { orcaSessionId: '', state: 'idle', entries: [] }
           } else {
-            output = await dispatchJobToWorker(
-              node.host || 'auto',
-              'readChat',
-              { orcaSessionId: node.orcaSessionId },
-              12000
-            )
+            const liveMap = collectLiveSessionMap()
+            const sessionHost = resolveSessionOwnerHost(node, liveMap)
+            const hostWorker = sessionHost !== 'auto' ? workers.get(sessionHost) : pickAutoWorker()
+            if (!hostWorker || !isWorkerOnline(hostWorker)) {
+              const offlineLabel =
+                st.knownWorkers?.[sessionHost]?.label || hostWorker?.label || sessionHost
+              output = {
+                orcaSessionId: node.orcaSessionId,
+                state: 'offline',
+                offlineHostLabel: offlineLabel,
+                entries: []
+              }
+            } else {
+              output = await dispatchJobToWorker(
+                hostWorker.id,
+                'readChat',
+                { orcaSessionId: node.orcaSessionId },
+                12000
+              )
+            }
           }
         } else if (name === 'mindflow.focusNative') {
           const st = readState()
           const page = st.pages.find((p) => p.id === input.pageId)
           const node = page?.nodes?.find((n) => n.id === input.nodeId)
-          if (page && node) {
-            await dispatchJobToWorker(node.host || 'auto', 'focusNative', {
-              workDir: page.workDir,
-              orcaSessionId: node.orcaSessionId
-            }).catch(() => {})
+          if (!page || !node) throw new Error('未找到目标节点')
+          const liveMap = collectLiveSessionMap()
+          const sessionHost = node.orcaSessionId
+            ? resolveSessionOwnerHost(node, liveMap)
+            : node.host || 'auto'
+          const hostWorker = sessionHost !== 'auto' ? workers.get(sessionHost) : pickAutoWorker()
+          if (!hostWorker || !isWorkerOnline(hostWorker)) {
+            const offlineLabel =
+              st.knownWorkers?.[sessionHost]?.label || hostWorker?.label || sessionHost
+            throw new Error(`该会话所在的算力机「${offlineLabel}」当前离线`)
           }
-          output = { ok: true }
+          const focusRes = await dispatchJobToWorker(hostWorker.id, 'focusNative', {
+            workDir: page.workDir,
+            orcaSessionId: node.orcaSessionId
+          })
+          output = {
+            ok: true,
+            workerId: hostWorker.id,
+            workerLabel: hostWorker.label,
+            orcaSessionId: node.orcaSessionId || '',
+            activatedWorkDir: focusRes?.activatedWorkDir || ''
+          }
         } else if (name === 'feishu.addUrl') {
-          // 委托给任一在线且配置了 lark-cli 的算力机拉取飞书文档并同步回 Hub 素材架
           const fetched = await dispatchJobToWorker('auto', 'bindFeishuUrl', {
             url: input.url
           })
           if (fetched?.shelfItem) {
             saveState((s) => {
-              s.shelf = [
+              s.manualShelf = [
                 fetched.shelfItem,
-                ...(s.shelf || []).filter((x) => x.key !== fetched.shelfItem.key)
+                ...(s.manualShelf || []).filter((x) => x.key !== fetched.shelfItem.key)
               ]
               return s
             })
+            broadcastChanged()
           }
           output = buildSnapshot()
         } else if (name === 'mindflow.getHubConfig') {
@@ -810,7 +1191,8 @@ export function createStandaloneHub({
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: true, output }))
       } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+        const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
+        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(
           JSON.stringify({
             ok: false,

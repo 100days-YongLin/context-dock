@@ -130,13 +130,12 @@ export default function ContextDockPanel() {
   const fd = snap.focusedDialog || null
   const feishuRoot = snap.feishuRootFolder || null
 
-  // 锁定当前对话节点（优先用实时会话 tabId，测试环境回退到 focusedNodeId）
+  // 锁定当前对话节点（优先用实时会话 tabId，测试环境回退到 focusedNodeId；无活跃会话时绝不误绑任意历史会话）
   const activeSessionNodeId =
     (fd?.nodeId && fd.nodeId !== '_global' ? fd.nodeId : '') ||
     (snap.focusedNodeId && snap.focusedNodeId !== '_global'
       ? snap.focusedNodeId
       : '') ||
-    snap.nodes.find((n) => n.id !== '_global')?.id ||
     ''
 
   const matchedSessionNode = activeSessionNodeId
@@ -226,6 +225,7 @@ export default function ContextDockPanel() {
           sessionTitle: targetNodeId === '_global' ? '' : sessionTitle,
           workDir: targetNodeId === '_global' ? '' : sessionWorkDir,
           url: trimmed,
+          autoPin: targetNodeId === '_global' ? true : undefined,
           checked: true
         }
       })) as { title: string; snapshot: VaultSnapshotDto }
@@ -257,13 +257,14 @@ export default function ContextDockPanel() {
     }
 
     if (val.startsWith('/') || val.startsWith('~/')) {
-      await runAction('context.addFile', {
+      const added = await runAction('context.addFile', {
         nodeId: targetNodeId,
         sessionTitle: targetNodeId === '_global' ? '' : sessionTitle,
         workDir: targetNodeId === '_global' ? '' : sessionWorkDir,
         filePath: val,
         checked: true
       })
+      if (!added) return
       if (targetNodeId === '_global') {
         set(globalOmniboxAtom, '')
         set(globalAddOpenAtom, false)
@@ -309,8 +310,10 @@ export default function ContextDockPanel() {
       workDir: targetId === '_global' ? '' : sessionWorkDir,
       title: cleanTitle,
       content: mdBody,
+      autoPin: targetId === '_global' ? true : undefined,
       checked: true
     })) as VaultSnapshotDto | null
+    if (!snapAfter) return
 
     set(draftMdTargetNodeAtom, '')
     set(mdTitleAtom, '')
@@ -341,10 +344,13 @@ export default function ContextDockPanel() {
         })) as {
           updatedCount: number
           updatedTitles: string[]
+          offlineFallback?: boolean
           snapshot: VaultSnapshotDto
         }
         applySnap(res.snapshot)
-        if (res.updatedCount > 0) {
+        if (res.offlineFallback) {
+          notify('飞书离线回退：当前暂用本地缓存')
+        } else if (res.updatedCount > 0) {
           notify(`已拉取飞书最新修改：${res.updatedTitles.join('、')}`)
         } else {
           notify('飞书文档无变更，本地缓存已是最新')
@@ -383,6 +389,23 @@ export default function ContextDockPanel() {
           </Box>
 
           <Box direction="row" align="center" gap="xs" shrink={false}>
+            {it.nodeId === '_global' ? (
+              <Button
+                size="xs"
+                variant={it.autoPin ? 'outline' : 'ghost'}
+                tone={it.autoPin ? 'accent' : 'neutral'}
+                tooltip={
+                  it.autoPin
+                    ? '当前默认常驻（清空勾选时保留）；点击改为非常驻'
+                    : '点击设为全局默认常驻'
+                }
+                onPress={() =>
+                  void runAction('context.togglePin', { key: it.key })
+                }
+              >
+                {it.autoPin ? '常驻' : '设常驻'}
+              </Button>
+            ) : null}
             {hasFeishu ? (
               <Badge tone="accent">飞书</Badge>
             ) : it.kind === 'md' ? (

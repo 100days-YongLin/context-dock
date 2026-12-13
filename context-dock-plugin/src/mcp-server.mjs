@@ -305,17 +305,33 @@ function tryUpdateOrcaWorkspaceCard(workDir, title, summary) {
   )
 }
 
+function extractEnvSessionTabId() {
+  const raw =
+    process.env.CONTEXT_DOCK_TAB_ID ||
+    process.env.ORCA_SESSION_ID ||
+    process.env.ORCA_STRUCTURED_SESSION ||
+    ''
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  if (s.startsWith('structured-agent-session-')) return s
+  const uuidMatch = s.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)
+  if (uuidMatch) return `structured-agent-session-${uuidMatch[0]}`
+  return ''
+}
+
 async function handleToolCall(name, args = {}) {
   const vaultDir = getMountedVaultDir()
   const fallbackCwd = process.env.CONTEXT_DOCK_WORKDIR || process.cwd()
   const fallbackNodeId = process.env.CONTEXT_DOCK_NODE_ID || ''
   const fallbackWsId = process.env.CONTEXT_DOCK_WORKSPACE_ID || ''
   const callerAgent = process.env.ORCA_SHARED_TOOL_PROCESS_PROVIDER || ''
+  const envTabId = extractEnvSessionTabId()
 
   if (name === 'get_active_context') {
     await syncFeishuContextsIfChanged(vaultDir, { onlySelected: true }).catch(() => {})
     const compiled = compileActiveContext(vaultDir, {
       nodeId: args.nodeId || '',
+      tabId: envTabId,
       workspaceId: fallbackWsId,
       cwd: args.cwd || fallbackCwd,
       agent: callerAgent,
@@ -329,6 +345,7 @@ async function handleToolCall(name, args = {}) {
   if (name === 'record_task_output') {
     const res = recordTaskOutput(vaultDir, {
       nodeId: args.nodeId || '',
+      tabId: envTabId,
       workspaceId: fallbackWsId,
       cwd: args.cwd || fallbackCwd,
       title: args.title || '任务产出归档',

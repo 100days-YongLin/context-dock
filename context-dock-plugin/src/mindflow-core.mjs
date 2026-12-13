@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -28,17 +29,41 @@ function cleanOrcaEnv() {
   return env
 }
 
+function uid(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`
+}
+
 async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
   if (!fs.existsSync(ORCA_BIN)) {
     throw new Error(`未找到 Orca CLI: ${ORCA_BIN}`)
   }
   const finalArgs = args.includes('--json') ? args : [...args, '--json']
-  const { stdout } = await execFileAsync(ORCA_BIN, finalArgs, {
-    cwd: cwd && fs.existsSync(cwd) ? cwd : undefined,
-    timeout: timeoutMs,
-    maxBuffer: 16 * 1024 * 1024,
-    env: cleanOrcaEnv()
-  })
+  let stdout = ''
+  try {
+    const res = await execFileAsync(ORCA_BIN, finalArgs, {
+      cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
+      timeout: timeoutMs,
+      maxBuffer: 16 * 1024 * 1024,
+      env: cleanOrcaEnv()
+    })
+    stdout = res.stdout
+  } catch (err) {
+    if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
+      try {
+        const errJson = JSON.parse(err.stdout)
+        if (errJson?.error?.message) {
+          throw new Error(errJson.error.message)
+        }
+      } catch (parseErr) {
+        if (parseErr instanceof Error && !parseErr.message.includes('JSON')) {
+          throw parseErr
+        }
+      }
+    }
+    throw new Error(
+      `Orca 命令执行失败 (${args.slice(0, 2).join(' ')}): ${err?.stderr?.trim() || err?.message || err}`
+    )
+  }
   const parsed = JSON.parse(stdout)
   if (!parsed || parsed.ok === false) {
     throw new Error(parsed?.error?.message || 'Orca CLI 调用返回错误')
@@ -48,7 +73,7 @@ async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
 
 function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
   fs.renameSync(tmp, filePath)
 }
@@ -214,7 +239,7 @@ function makeInitialMindflowState(vaultSnap) {
           parentId: null,
           title: '开题报告撰写总控',
           agent: 'antigravity',
-          model: 'gemini-4-neon',
+          model: phdSessionNode ? 'gemini-4-carbon' : 'gemini-4-neon',
           host: 'local',
           prompt: '统筹博士开题报告各章节论证结构、文献精简与图表规范审查',
           inputs: phdInputs,
@@ -297,7 +322,7 @@ function makeInitialMindflowState(vaultSnap) {
         parentId: null,
         title: 'ContextDock 多线程画布迭代',
         agent: 'antigravity',
-        model: 'gemini-4-neon',
+        model: 'gemini-4-carbon',
         host: 'local',
         prompt: '构建浏览器多页面 + 节点内调参 + 跨机调度的思维导图任务控制面板',
         inputs: [],
@@ -578,10 +603,14 @@ function buildContextPromptHeader(vaultDir, inputs = [], prevHandoffNote = '') {
         }
       }
       if (!inlined) {
-        if (inp.filePath) {
-          lines.push(`- 必读文件「${inp.title}」: \`${inp.filePath}\``)
+        if (inp.content) {
+          lines.push(`### ${inp.title}${inp.url ? ` (${inp.url})` : ''}\n${String(inp.content).trim()}`, '')
+        } else if (inp.filePath && fs.existsSync(expandHome(inp.filePath))) {
+          lines.push(`- 必读文件「${inp.title}」: \`${inp.filePath}\`${inp.url ? ` (飞书链接: ${inp.url})` : ''}`)
         } else if (inp.url) {
           lines.push(`- 关联飞书文档「${inp.title}」: ${inp.url}`)
+        } else if (inp.filePath) {
+          lines.push(`- 参考文件路径「${inp.title}」: \`${inp.filePath}\``)
         }
       }
     }
@@ -589,6 +618,8 @@ function buildContextPromptHeader(vaultDir, inputs = [], prevHandoffNote = '') {
   }
   return lines.length > 0 ? lines.join('\n') + '\n' : ''
 }
+
+const localRunningLocks = new Set()
 
 export async function runOrSteerMindflowNode(
   vaultDir = getMountedVaultDir(),
@@ -605,6 +636,14 @@ export async function runOrSteerMindflowNode(
   if (!instruction) {
     throw new Error('请先在节点内填写任务需求或调整指令')
   }
+
+  const lockKey = `${pageId}::${nodeId}`
+  if (localRunningLocks.has(lockKey)) {
+    throw new Error('该节点正在派发执行中，请勿重复点击')
+  }
+  localRunningLocks.add(lockKey)
+
+  try {
 
   const envSelector = node.host?.startsWith('env:') ? node.host.slice(4) : ''
   const modelChanged =
@@ -644,19 +683,46 @@ export async function runOrSteerMindflowNode(
   const contextHeader = buildContextPromptHeader(root, node.inputs, prevNote)
   const fullPrompt = `${contextHeader}【当前节点任务：${node.title}】\n${instruction}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`
 
+  let execWorkDir = page.workDir && fs.existsSync(page.workDir) ? page.workDir : ''
+  if (!envSelector && !execWorkDir) {
+    const fallbackDir = path.join(os.homedir(), 'orca', 'projects', 'mindflow-workspace')
+    fs.mkdirSync(fallbackDir, { recursive: true })
+    await runOrcaJson(['repo', 'add', '--path', fallbackDir, '--kind', 'folder'], {
+      cwd: fallbackDir,
+      timeoutMs: 6000
+    }).catch(() => {})
+    execWorkDir = fallbackDir
+  }
+
   const launchArgs = ['agent', 'launch', '--agent', node.agent || 'antigravity']
   if (node.model) launchArgs.push('--model', node.model)
   if (envSelector) {
     launchArgs.push('--environment', envSelector)
-  } else if (page.workDir && fs.existsSync(page.workDir)) {
-    launchArgs.push('--worktree', `path:${page.workDir}`)
+  } else if (execWorkDir) {
+    launchArgs.push('--worktree', `path:${execWorkDir}`)
   }
   launchArgs.push('--surface', 'chat', '--prompt', fullPrompt)
 
-  const launchRes = await runOrcaJson(launchArgs, {
-    cwd: !envSelector && page.workDir && fs.existsSync(page.workDir) ? page.workDir : undefined,
-    timeoutMs: 25000
-  })
+  let launchRes
+  try {
+    launchRes = await runOrcaJson(launchArgs, {
+      cwd: !envSelector && execWorkDir ? execWorkDir : os.homedir(),
+      timeoutMs: 25000
+    })
+  } catch (err) {
+    if (!envSelector && execWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
+      await runOrcaJson(['repo', 'add', '--path', execWorkDir, '--kind', 'folder'], {
+        cwd: execWorkDir,
+        timeoutMs: 6000
+      }).catch(() => {})
+      launchRes = await runOrcaJson(launchArgs, {
+        cwd: execWorkDir,
+        timeoutMs: 25000
+      })
+    } else {
+      throw err
+    }
+  }
 
   // 从返回结果或最新 agent list 中提取新会话的 orcaSessionId
   let newSessionId =
@@ -697,11 +763,15 @@ export async function runOrSteerMindflowNode(
       n.launchedModel = n.model
       n.launchedHost = n.host
     }
-    st.selectedNodeId = nodeId
+    if (p) p.selectedNodeId = nodeId
+    if (st.activePageId === pageId) st.selectedNodeId = nodeId
     return st
   })
 
   return await getMindflowSnapshot(root)
+  } finally {
+    localRunningLocks.delete(lockKey)
+  }
 }
 
 export async function readMindflowNodeChat(
@@ -720,17 +790,17 @@ export async function readMindflowNodeChat(
     }
   }
 
-  const envSelector = node.host?.startsWith('env:') ? node.host.slice(4) : ''
-  const args = ['agent', 'read', `orca_session_id:${node.orcaSessionId}`]
+  const ownerHost = node.launchedHost || node.host || 'local'
+  const envSelector = ownerHost.startsWith('env:') ? ownerHost.slice(4) : ''
+  const args = ['agent', 'read', `orca_session_id:${node.orcaSessionId}`, '--limit', '100']
   if (envSelector) args.push('--environment', envSelector)
 
   const data = await runOrcaJson(args, { timeoutMs: 8000 })
-  const entries = (data.entries || []).slice(-40)
   return {
     orcaSessionId: node.orcaSessionId,
     agent: data.agent || node.agent,
     state: data.state || 'done',
-    entries
+    entries: data.entries || []
   }
 }
 
@@ -760,22 +830,25 @@ export async function mutateMindflowGraph(
 
   saveMindflowRaw(root, (st) => {
     if (op === 'selectPage') {
-      st.activePageId = payload.pageId
       const p = st.pages.find((x) => x.id === payload.pageId)
-      if (p && (!st.selectedNodeId || !p.nodes.some((n) => n.id === st.selectedNodeId))) {
-        st.selectedNodeId = p.nodes[0]?.id || ''
-      }
+      if (!p) throw new Error(`未找到目标工作区标签: ${payload.pageId}`)
+      st.activePageId = p.id
+      st.selectedNodeId =
+        p.selectedNodeId && p.nodes.some((n) => n.id === p.selectedNodeId)
+          ? p.selectedNodeId
+          : p.nodes[0]?.id || ''
       return st
     }
 
     if (op === 'addPage') {
-      const id = `page_${Date.now().toString(36)}`
-      const rootNodeId = `node_${Date.now().toString(36)}_r`
+      const id = uid('page')
+      const rootNodeId = uid('node')
       const title = shortTitle(payload.title || path.basename(payload.workDir || '') || '新工作区')
       st.pages.push({
         id,
         title,
         workDir: payload.workDir || '',
+        selectedNodeId: rootNodeId,
         nodes: [
           {
             id: rootNodeId,
@@ -804,33 +877,39 @@ export async function mutateMindflowGraph(
       if (st.pages.length <= 1) return st
       st.pages = st.pages.filter((p) => p.id !== payload.pageId)
       if (st.activePageId === payload.pageId) {
-        st.activePageId = st.pages[0]?.id || ''
-        st.selectedNodeId = st.pages[0]?.nodes?.[0]?.id || ''
+        const first = st.pages[0]
+        st.activePageId = first?.id || ''
+        st.selectedNodeId = first?.selectedNodeId || first?.nodes?.[0]?.id || ''
       }
       return st
     }
 
     const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
-    if (!page) return st
+    if (!page) throw new Error('未找到目标工作区页面')
 
     if (op === 'selectNode') {
-      st.selectedNodeId = payload.nodeId || ''
+      const hit = page.nodes.find((n) => n.id === payload.nodeId)
+      if (!hit) throw new Error('未找到目标节点')
+      page.selectedNodeId = hit.id
+      if (st.activePageId === page.id) st.selectedNodeId = hit.id
       return st
     }
 
     if (op === 'addNode') {
-      const parent = payload.parentId
-        ? page.nodes.find((n) => n.id === payload.parentId)
-        : null
-      const newId = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`
-      // 若从父节点派生子分支，默认自动将父节点的产出作为子节点的输入继承过来！
+      let parent = null
+      if (payload.parentId) {
+        parent = page.nodes.find((n) => n.id === payload.parentId)
+        if (!parent) throw new Error(`未找到父节点: ${payload.parentId}`)
+      }
+      const newId = uid('node')
       const inheritedInputs =
         parent && Array.isArray(parent.outputs)
           ? parent.outputs.map((o) => ({
-              id: `in_${Math.random().toString(36).slice(2, 8)}`,
+              id: uid('in'),
               kind: 'output',
               title: o.title,
-              filePath: o.filePath || ''
+              filePath: o.filePath || '',
+              content: o.summary || ''
             }))
           : []
       page.nodes.push({
@@ -854,24 +933,28 @@ export async function mutateMindflowGraph(
     }
 
     if (op === 'importSession') {
-      const newId = `node_${Date.now().toString(36)}`
+      const newId = uid('node')
+      const agent = payload.agent || 'antigravity'
+      const model = payload.model || (agent === 'codex' ? 'gpt-6.2-sol' : 'gemini-4-neon')
+      const host = payload.host || 'local'
       page.nodes.push({
         id: newId,
         parentId: payload.parentId || null,
         title: shortTitle(payload.title || '导入对话'),
-        agent: payload.agent || 'antigravity',
-        model: payload.agent === 'codex' ? 'gpt-6.2-sol' : 'gemini-4-neon',
-        host: payload.host || 'local',
+        agent,
+        model,
+        host,
         prompt: '',
         inputs: [],
         outputs: [],
         orcaSessionId: payload.orcaSessionId || '',
-        launchedAgent: payload.agent || 'antigravity',
-        launchedModel: '',
-        launchedHost: payload.host || 'local',
+        launchedAgent: agent,
+        launchedModel: model,
+        launchedHost: host,
         createdAt: Date.now()
       })
-      st.selectedNodeId = newId
+      page.selectedNodeId = newId
+      if (st.activePageId === page.id) st.selectedNodeId = newId
       return st
     }
 
@@ -907,23 +990,25 @@ export async function mutateMindflowGraph(
 
     if (op === 'attachInput') {
       const node = page.nodes.find((n) => n.id === payload.nodeId)
-      if (!node || !payload.item) return st
+      if (!node || !payload.item) throw new Error('未找到挂载目标节点')
       const item = payload.item
-      const dup = (node.inputs || []).some(
-        (x) =>
-          (item.sourceKey && x.sourceKey === item.sourceKey) ||
-          (item.filePath && x.filePath === item.filePath) ||
-          x.title === item.title
-      )
+      const dup = (node.inputs || []).some((x) => {
+        if (item.sourceKey && x.sourceKey) return x.sourceKey === item.sourceKey
+        if (item.url && x.url) return x.url === item.url
+        if (item.filePath && x.filePath) return x.filePath === item.filePath
+        if (!item.sourceKey && !item.url && !item.filePath) return x.title === item.title
+        return false
+      })
       if (!dup) {
         node.inputs = [
           ...(node.inputs || []),
           {
-            id: `in_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            id: uid('in'),
             kind: item.kind || 'feishu',
             title: item.title || '上下文',
             url: item.url || '',
             filePath: item.filePath || '',
+            content: item.content || '',
             sourceKey: item.sourceKey || ''
           }
         ]

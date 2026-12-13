@@ -25,7 +25,8 @@ import {
 import {
   callRemoteHubIfEnabled,
   getHubConfig,
-  setHubConfig
+  setHubConfig,
+  triggerEmbeddedHeartbeat
 } from './remote-hub-bridge.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -212,7 +213,9 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'context.delete': {
-      return deleteContextItem(vaultDir, { key: payload.key })
+      const snap = deleteContextItem(vaultDir, { key: payload.key })
+      await triggerEmbeddedHeartbeat(vaultDir).catch(() => {})
+      return snap
     }
 
     case 'context.clear': {
@@ -229,11 +232,27 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'file.open': {
+      const targetPath = String(payload?.filePath || payload?.path || '').trim()
+      if (!targetPath) {
+        throw new Error('缺少要打开的文件路径')
+      }
       return await openPathTarget({
-        filePath: payload.filePath,
-        mode: payload.mode || 'orca',
-        workDir: payload.workDir || ''
+        filePath: targetPath,
+        mode: payload?.mode || 'orca',
+        workDir: payload?.workDir || ''
       })
+    }
+
+    case 'clipboard.copy': {
+      const text = String(payload?.text || '')
+      await new Promise((resolve, reject) => {
+        const proc = execFile('/usr/bin/pbcopy', [], (err) => {
+          if (err) reject(err)
+          else resolve(null)
+        })
+        proc.stdin?.end(text, 'utf8')
+      })
+      return { ok: true }
     }
 
     case 'file.readText': {
@@ -299,13 +318,16 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
           workDir: payload?.workDir ? String(payload.workDir) : ''
         })
       }
-      return await bindFeishuUrlToContext(vaultDir, {
+      const bound = await bindFeishuUrlToContext(vaultDir, {
         nodeId: targetNodeId,
         url: String(payload?.url || ''),
         customTitle: payload?.customTitle ? String(payload.customTitle) : '',
         autoPin: typeof payload?.autoPin === 'boolean' ? payload.autoPin : undefined,
         checked: payload?.checked !== false
       })
+      // 若已接入远端 Ubuntu Hub，立即推送最新素材架心跳，确保画布刷新即刻可见、零延迟
+      await triggerEmbeddedHeartbeat(vaultDir).catch(() => {})
+      return bound
     }
 
     case 'feishu.convertOne': {

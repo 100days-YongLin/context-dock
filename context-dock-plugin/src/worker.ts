@@ -344,16 +344,21 @@ export default function activate(orca: OrcaWorkerApi): void {
       onVaultChange: () => notifyAllSurfaces()
     })
 
-    // First try opening ContextDock.contextdock directly in Orca's CustomEditor if inside a known workspace
+    // Only open .contextdock inside CustomEditor if it belongs to the CURRENTLY focused workspace
+    // (never yank the user away from e.g. 博士开题 into 主目录 (~) or another workspace!)
     const snap = getFullSnapshot(getMountedVaultDir())
-    for (const ws of workspaceCache.values()) {
+    const focusedWsId = cachedLiveFocusContext?.workspaceId
+    if (focusedWsId) {
+      const focusedWs = workspaceCache.get(focusedWsId)
       if (
-        (!ws.hostId || ws.hostId === 'local') &&
-        snap.entryFilePath.startsWith(ws.path + '/')
+        focusedWs &&
+        (!focusedWs.hostId || focusedWs.hostId === 'local') &&
+        focusedWs.path !== process.env.HOME &&
+        snap.entryFilePath.startsWith(focusedWs.path + '/')
       ) {
         try {
           await orca.host.call('editor.open', {
-            workspaceId: ws.id,
+            workspaceId: focusedWs.id,
             path: snap.entryFilePath
           })
           return { url, openedInOrcaTab: true }
@@ -390,8 +395,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
 
     // Prefer native Orca host editor.open when opening a file inside the focused workspace
-    if (name === 'file.open' && (!input?.mode || input?.mode === 'orca') && input?.filePath) {
-      const filePath = String(input.filePath)
+    const requestedFilePath = String(input?.filePath || input?.path || '').trim()
+    if (name === 'file.open' && (!input?.mode || input?.mode === 'orca') && requestedFilePath) {
+      const filePath = requestedFilePath
       for (const ws of workspaceCache.values()) {
         if (
           (!ws.hostId || ws.hostId === 'local') &&
@@ -492,6 +498,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   watchMountedVault()
   void syncFromOrcaHost()
   void syncEmbeddedRemoteWorker(getMountedVaultDir())
+  if (!process.env.ORCA_PLUGIN_CHECK) {
+    void ensureDashboardServer({
+      preferredPort: 18960,
+      onVaultChange: () => notifyAllSurfaces()
+    }).catch(() => {})
+  }
 
   // Lightweight background status sync so parent-node running indicators update automatically
   if (orca.host.has('statusBar.update')) {

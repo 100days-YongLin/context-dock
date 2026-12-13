@@ -2,18 +2,6 @@
 /**
  * MindFlow Outbound Compute Worker Connector
  * Zero external npm dependencies (Node.js >= 18).
- *
- * Usage:
- * 1) Standalone on 24/7 Mac Mini (running headless `orca serve --supervise`):
- *    node mindflow-hub/worker-agent.mjs \
- *      --hub https://mindflow.your-domain.com \
- *      --token <MINDFLOW_TOKEN> \
- *      --id mac-mini \
- *      --name "Mac Mini"
- *
- * 2) Embedded inside Orca's ContextDock plugin on MacBook Pro:
- *    import { startMindflowWorkerConnector } from '../../mindflow-hub/worker-agent.mjs'
- *    Automatically comes online when MacBook Pro opens Orca, and goes offline when lid closes.
  */
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -48,6 +36,14 @@ function shortTitle(raw) {
   return s
 }
 
+function expandLocalHome(p) {
+  const s = String(p || '').trim()
+  if (!s) return ''
+  if (s === '~') return os.homedir()
+  if (s.startsWith('~/')) return path.join(os.homedir(), s.slice(2))
+  return s
+}
+
 function compactHome(p) {
   const home = os.homedir()
   return p && p.startsWith(home) ? `~${p.slice(home.length)}` : p
@@ -77,11 +73,29 @@ function slugifyHost(name) {
   )
 }
 
+function formatModelLabel(agent, modelId, displayName) {
+  const cleanName = String(displayName || modelId || '').trim()
+  if (agent === 'codex') {
+    return cleanName.toLowerCase().startsWith('codex') ? cleanName : `Codex · ${cleanName}`
+  }
+  return cleanName
+}
+
+const DEFAULT_MODELS = [
+  { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+  { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+  { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+  { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+  { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
+  { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
+  { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
+]
+
 async function tryLoadColocatedVaultHelpers() {
   const vaultCorePath = path.resolve(__dirname, '../context-dock-plugin/src/vault-core.mjs')
   const feishuSyncPath = path.resolve(__dirname, '../context-dock-plugin/src/feishu-sync.mjs')
-  const mindflowCorePath = path.resolve(__dirname, '../context-dock-plugin/src/mindflow-core.mjs')
-  const helpers = { vault: null, feishu: null, mindflow: null }
+  const helpers = { vault: null, feishu: null }
   try {
     if (fs.existsSync(vaultCorePath)) {
       helpers.vault = await import(pathToFileURL(vaultCorePath).href)
@@ -89,12 +103,7 @@ async function tryLoadColocatedVaultHelpers() {
     if (fs.existsSync(feishuSyncPath)) {
       helpers.feishu = await import(pathToFileURL(feishuSyncPath).href)
     }
-    if (fs.existsSync(mindflowCorePath)) {
-      helpers.mindflow = await import(pathToFileURL(mindflowCorePath).href)
-    }
-  } catch {
-    // Standalone Mac Mini deployment without plugin folder still runs cleanly
-  }
+  } catch {}
   return helpers
 }
 
@@ -118,8 +127,10 @@ export function startMindflowWorkerConnector({
   let heartbeatTimer = null
   let pollAbort = null
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
+  let modelsFetchedAt = 0
+  let dynamicModels = DEFAULT_MODELS
   let seededPagesSent = false
-  let helpersPromise = tryLoadColocatedVaultHelpers()
+  const helpersPromise = tryLoadColocatedVaultHelpers()
 
   function authHeaders() {
     const h = { 'Content-Type': 'application/json' }
@@ -129,12 +140,32 @@ export function startMindflowWorkerConnector({
 
   async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
     const finalArgs = args.includes('--json') ? args : [...args, '--json']
-    const { stdout } = await execFileAsync(orcaBin, finalArgs, {
-      cwd: cwd && fs.existsSync(cwd) ? cwd : undefined,
-      timeout: timeoutMs,
-      maxBuffer: 16 * 1024 * 1024,
-      env: cleanOrcaEnv()
-    })
+    let stdout = ''
+    try {
+      const res = await execFileAsync(orcaBin, finalArgs, {
+        cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
+        timeout: timeoutMs,
+        maxBuffer: 16 * 1024 * 1024,
+        env: cleanOrcaEnv()
+      })
+      stdout = res.stdout
+    } catch (err) {
+      if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
+        try {
+          const errJson = JSON.parse(err.stdout)
+          if (errJson?.error?.message) {
+            throw new Error(errJson.error.message)
+          }
+        } catch (parseErr) {
+          if (parseErr instanceof Error && !parseErr.message.includes('JSON')) {
+            throw parseErr
+          }
+        }
+      }
+      throw new Error(
+        `Orca 命令执行失败 (${args.slice(0, 2).join(' ')}): ${err?.stderr?.trim() || err?.message || err}`
+      )
+    }
     const parsed = JSON.parse(stdout)
     if (!parsed || parsed.ok === false) {
       throw new Error(parsed?.error?.message || 'Orca CLI returned error')
@@ -147,6 +178,41 @@ export function startMindflowWorkerConnector({
     if (now - catalogCache.fetchedAt < 40000 && catalogCache.models.length > 0) {
       return catalogCache
     }
+
+    if (now - modelsFetchedAt > 300000) {
+      try {
+        const [agRes, cxRes] = await Promise.all([
+          runOrcaJson(['agent', 'models', '--agent', 'antigravity'], { timeoutMs: 5000 }).catch(() => null),
+          runOrcaJson(['agent', 'models', '--agent', 'codex'], { timeoutMs: 5000 }).catch(() => null)
+        ])
+        const map = new Map(DEFAULT_MODELS.map((m) => [m.value, m]))
+        for (const m of agRes?.models || []) {
+          const id = m.id || m.model
+          if (id) {
+            map.set(`antigravity::${id}`, {
+              value: `antigravity::${id}`,
+              agent: 'antigravity',
+              model: id,
+              label: formatModelLabel('antigravity', id, m.label || m.name || id)
+            })
+          }
+        }
+        for (const m of cxRes?.models || []) {
+          const id = m.id || m.model
+          if (id) {
+            map.set(`codex::${id}`, {
+              value: `codex::${id}`,
+              agent: 'codex',
+              model: id,
+              label: formatModelLabel('codex', id, m.label || m.name || id)
+            })
+          }
+        }
+        dynamicModels = [...map.values()]
+        modelsFetchedAt = now
+      } catch {}
+    }
+
     const repoRes = await runOrcaJson(['repo', 'list'], { timeoutMs: 6000 }).catch(() => ({
       repos: []
     }))
@@ -161,28 +227,58 @@ export function startMindflowWorkerConnector({
         displayWorkDir: compactHome(p.path)
       }))
 
-    const models = [
-      { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
-      { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
-      { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-      { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
-      { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
-      { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
-      { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
-      { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
-    ]
-
-    catalogCache = { models, projects, fetchedAt: now }
+    catalogCache = { models: dynamicModels, projects, fetchedAt: now }
     return catalogCache
+  }
+
+  /**
+   * 跨算力机目录自适应解析：
+   * 当页面 workDir 来自另一台 Mac（如 /Users/chenyonglin/... 发往 Mac Mini /Users/hzcxai/...）时，
+   * 依次尝试：原路径 -> 主目录同相对路径 -> 本机同名 Orca 项目 -> 自动挂载 ~/orca/projects/mindflow-workspace 兜底。
+   */
+  async function resolveExecutableWorkDir(requestedWorkDir) {
+    const expanded = expandLocalHome(requestedWorkDir)
+    if (expanded && fs.existsSync(expanded)) {
+      return { workDir: expanded, remapped: false }
+    }
+
+    if (expanded) {
+      const relFromUsers = expanded.replace(/^\/Users\/[^/]+\//, '').replace(/^\/home\/[^/]+\//, '')
+      if (relFromUsers && relFromUsers !== expanded) {
+        const homeCandidate = path.join(os.homedir(), relFromUsers)
+        if (fs.existsSync(homeCandidate)) {
+          return { workDir: homeCandidate, remapped: true }
+        }
+      }
+
+      const baseName = path.basename(expanded)
+      const cat = await refreshLocalCatalogIfNeeded()
+      const sameNameProj = (cat.projects || []).find(
+        (p) => path.basename(p.workDir) === baseName || p.title === baseName
+      )
+      if (sameNameProj && fs.existsSync(sameNameProj.workDir)) {
+        return { workDir: sameNameProj.workDir, remapped: true }
+      }
+    }
+
+    const fallbackDir = path.join(os.homedir(), 'orca', 'projects', 'mindflow-workspace')
+    fs.mkdirSync(fallbackDir, { recursive: true })
+    await runOrcaJson(['repo', 'add', '--path', fallbackDir, '--kind', 'folder'], {
+      cwd: fallbackDir,
+      timeoutMs: 6000
+    }).catch(() => {})
+    return { workDir: fallbackDir, remapped: true }
   }
 
   async function collectVaultTelemetry() {
     const helpers = await helpersPromise
-    if (!helpers.vault) return { shelf: [], outputsBySession: {}, seedPages: null }
+    if (!helpers.vault) {
+      return { shelf: [], shelfAuthoritative: false, hasFeishuSync: false, outputsBySession: {}, seedPages: null }
+    }
     try {
       const targetVault = vaultDir || helpers.vault.getMountedVaultDir()
       if (!targetVault || !fs.existsSync(targetVault)) {
-        return { shelf: [], outputsBySession: {}, seedPages: null }
+        return { shelf: [], shelfAuthoritative: false, hasFeishuSync: false, outputsBySession: {}, seedPages: null }
       }
       const snap = helpers.vault.getFullSnapshot(targetVault)
       const shelf = []
@@ -247,9 +343,15 @@ export function startMindflowWorkerConnector({
         }
       }
 
-      return { shelf, outputsBySession, seedPages }
+      return {
+        shelf,
+        shelfAuthoritative: true,
+        hasFeishuSync: Boolean(helpers.feishu),
+        outputsBySession,
+        seedPages
+      }
     } catch {
-      return { shelf: [], outputsBySession: {}, seedPages: null }
+      return { shelf: [], shelfAuthoritative: false, hasFeishuSync: false, outputsBySession: {}, seedPages: null }
     }
   }
 
@@ -257,7 +359,7 @@ export function startMindflowWorkerConnector({
     const lines = []
     if (node.orcaSessionId && modelChanged) {
       lines.push(
-        `【上游/前序节点接力背景】`,
+        '【上游/前序节点接力背景】',
         `本节点前序阶段在 [${node.launchedAgent || node.agent}/${node.launchedModel || '默认'}] 上的结论：${node.lastAssistantMessage || '请结合当前工作区最新状态继续推进'}`,
         ''
       )
@@ -265,12 +367,15 @@ export function startMindflowWorkerConnector({
     if (Array.isArray(node.inputs) && node.inputs.length > 0) {
       lines.push('【本节点挂载的输入上下文】')
       for (const inp of node.inputs) {
+        const localFile = inp.filePath ? expandLocalHome(inp.filePath) : ''
         if (inp.content) {
           lines.push(`### ${inp.title}${inp.url ? ` (${inp.url})` : ''}\n${String(inp.content).trim()}`, '')
-        } else if (inp.filePath) {
-          lines.push(`- 必读文件「${inp.title}」: \`${inp.filePath}\``)
+        } else if (localFile && fs.existsSync(localFile)) {
+          lines.push(`- 必读文件「${inp.title}」: \`${localFile}\`${inp.url ? ` (飞书链接: ${inp.url})` : ''}`)
         } else if (inp.url) {
           lines.push(`- 关联飞书文档「${inp.title}」: ${inp.url}`)
+        } else if (inp.filePath) {
+          lines.push(`- 参考文件路径「${inp.title}」: \`${inp.filePath}\``)
         }
       }
       lines.push('')
@@ -284,7 +389,7 @@ export function startMindflowWorkerConnector({
     if (!helpers.vault || !orcaSessionId) return
     try {
       const targetVault = vaultDir || helpers.vault.getMountedVaultDir()
-      if (!targetVault) return
+      if (!targetVault || !fs.existsSync(targetVault)) return
       const sessionNodeId = helpers.vault.ensureSessionNode(targetVault, {
         tabId: `structured-agent-session-${orcaSessionId}`,
         title: node.title || '任务会话',
@@ -310,6 +415,28 @@ export function startMindflowWorkerConnector({
     } catch {}
   }
 
+  async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir) {
+    const buildArgs = () => {
+      const args = ['agent', 'launch', '--agent', node.agent || 'antigravity']
+      if (node.model) args.push('--model', node.model)
+      if (targetWorkDir) args.push('--worktree', `path:${targetWorkDir}`)
+      args.push('--surface', 'chat', '--prompt', fullPrompt)
+      return args
+    }
+    try {
+      return await runOrcaJson(buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 })
+    } catch (err) {
+      if (targetWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
+        await runOrcaJson(['repo', 'add', '--path', targetWorkDir, '--kind', 'folder'], {
+          cwd: targetWorkDir,
+          timeoutMs: 6000
+        }).catch(() => {})
+        return await runOrcaJson(buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 })
+      }
+      throw err
+    }
+  }
+
   async function executeJob(job) {
     const { jobId, type, payload = {} } = job
     let result = null
@@ -322,26 +449,24 @@ export function startMindflowWorkerConnector({
         const instruction = String(node?.prompt || '').trim()
         if (!instruction) throw new Error('Empty instruction')
 
+        const { workDir: execDir, remapped } = await resolveExecutableWorkDir(workDir)
+
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
-          await syncInputsIntoLocalVaultIfAvailable(node.orcaSessionId, node, workDir)
+          await syncInputsIntoLocalVaultIfAvailable(node.orcaSessionId, node, execDir)
           await runOrcaJson(
             ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction, '--now'],
-            { cwd: workDir && fs.existsSync(workDir) ? workDir : undefined, timeoutMs: 18000 }
+            { cwd: execDir, timeoutMs: 18000 }
           )
-          result = { orcaSessionId: node.orcaSessionId, workerId: finalWorkerId, mode: 'steered' }
+          result = {
+            orcaSessionId: node.orcaSessionId,
+            workerId: finalWorkerId,
+            mode: 'steered',
+            execWorkDir: execDir,
+            remappedWorkDir: remapped
+          }
         } else {
           const fullPrompt = buildPromptFromNodeInputs(node, modelChanged)
-          const launchArgs = ['agent', 'launch', '--agent', node.agent || 'antigravity']
-          if (node.model) launchArgs.push('--model', node.model)
-          if (workDir && fs.existsSync(workDir)) {
-            launchArgs.push('--worktree', `path:${workDir}`)
-          }
-          launchArgs.push('--surface', 'chat', '--prompt', fullPrompt)
-
-          const launchRes = await runOrcaJson(launchArgs, {
-            cwd: workDir && fs.existsSync(workDir) ? workDir : undefined,
-            timeoutMs: 25000
-          })
+          const launchRes = await launchAgentInWorkDir(node, fullPrompt, execDir)
 
           let sid =
             launchRes?.orcaSessionId ||
@@ -362,45 +487,62 @@ export function startMindflowWorkerConnector({
             if (candidates[0]?.orcaSessionId) sid = candidates[0].orcaSessionId
           }
           if (sid) {
-            await syncInputsIntoLocalVaultIfAvailable(sid, node, workDir)
+            await syncInputsIntoLocalVaultIfAvailable(sid, node, execDir)
           }
-          result = { orcaSessionId: sid, workerId: finalWorkerId, mode: 'launched' }
+          result = {
+            orcaSessionId: sid,
+            workerId: finalWorkerId,
+            mode: 'launched',
+            execWorkDir: execDir,
+            remappedWorkDir: remapped
+          }
         }
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
         if (!sid) {
           result = { orcaSessionId: '', state: 'idle', entries: [] }
         } else {
-          const data = await runOrcaJson(['agent', 'read', `orca_session_id:${sid}`], {
-            timeoutMs: 9000
-          })
+          const data = await runOrcaJson(
+            ['agent', 'read', `orca_session_id:${sid}`, '--limit', '100'],
+            { timeoutMs: 9000 }
+          )
           result = {
             orcaSessionId: sid,
             agent: data.agent || 'antigravity',
             state: data.state || 'done',
-            entries: (data.entries || []).slice(-45)
+            entries: data.entries || []
           }
         }
       } else if (type === 'focusNative') {
-        if (payload.workDir && fs.existsSync(payload.workDir)) {
-          await runOrcaJson(['worktree', 'activate', '--worktree', `path:${payload.workDir}`], {
+        const expanded = expandLocalHome(payload.workDir)
+        let activatedWorkDir = ''
+        if (expanded && fs.existsSync(expanded)) {
+          await runOrcaJson(['worktree', 'activate', '--worktree', `path:${expanded}`], {
             timeoutMs: 6000
           }).catch(() => {})
+          activatedWorkDir = expanded
         }
-        result = { ok: true }
+        result = { ok: true, activatedWorkDir }
       } else if (type === 'bindFeishuUrl') {
         const helpers = await helpersPromise
         if (!helpers.feishu || !helpers.vault) {
           throw new Error('该算力机尚未安装飞书 lark-cli 同步模块')
         }
         const targetVault = vaultDir || helpers.vault.getMountedVaultDir()
-        await helpers.feishu.bindFeishuUrlToContext(targetVault, {
+        const bindRes = await helpers.feishu.bindFeishuUrlToContext(targetVault, {
           nodeId: '_global',
           url: String(payload.url || ''),
-          autoPin: false
+          autoPin: true
         })
         const { shelf } = await collectVaultTelemetry()
-        result = { shelfItem: shelf[0] || null }
+        const matched =
+          shelf.find(
+            (x) =>
+              (bindRes?.docToken && x.feishu?.docToken === bindRes.docToken) ||
+              (bindRes?.url && x.url === bindRes.url) ||
+              (bindRes?.title && x.title === bindRes.title)
+          ) || null
+        result = { shelfItem: matched }
       } else {
         throw new Error(`Unknown worker job type: ${type}`)
       }
@@ -415,7 +557,6 @@ export function startMindflowWorkerConnector({
       body: JSON.stringify({ jobId, workerId: finalWorkerId, ok, result, error })
     }).catch(() => {})
 
-    // 任务执行后立即补发一次心跳以便前端立刻拿到最新会话状态
     void sendHeartbeat()
   }
 
@@ -434,10 +575,14 @@ export function startMindflowWorkerConnector({
         body: JSON.stringify({
           workerId: finalWorkerId,
           label: defaultLabel,
+          capabilities: {
+            feishuSync: vaultTel.hasFeishuSync
+          },
           agents: agentRes.agents || [],
           models: cat.models,
           projects: cat.projects,
-          shelf: vaultTel.shelf,
+          shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
+          shelfAuthoritative: vaultTel.shelfAuthoritative,
           outputsBySession: vaultTel.outputsBySession,
           seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
         })

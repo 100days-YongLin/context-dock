@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -39,8 +40,7 @@ function shortTitle(raw) {
 
 function defaultWorkerName() {
   const host = os.hostname().replace(/\.local$/i, '').trim()
-  if (!host) return 'MacBook Pro'
-  return host
+  return host || 'MacBook Pro'
 }
 
 function slugifyHost(name) {
@@ -68,10 +68,29 @@ function remoteHubFilePath(vaultDir) {
 
 function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
   fs.renameSync(tmp, filePath)
 }
+
+function formatModelLabel(agent, modelId, displayName) {
+  const cleanName = String(displayName || modelId || '').trim()
+  if (agent === 'codex') {
+    return cleanName.toLowerCase().startsWith('codex') ? cleanName : `Codex · ${cleanName}`
+  }
+  return cleanName
+}
+
+const DEFAULT_MODELS = [
+  { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+  { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+  { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+  { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+  { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
+  { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
+  { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
+]
 
 export function readRemoteHubConfig(vaultDir = getMountedVaultDir()) {
   const wName = defaultWorkerName()
@@ -112,6 +131,7 @@ export function getHubConfig(vaultDir = getMountedVaultDir()) {
     enabled: cfg.enabled,
     hubUrl: cfg.hubUrl,
     token: cfg.token,
+    tokenConfigured: Boolean(cfg.token),
     workerId: cfg.workerId,
     workerName: cfg.workerName,
     connected: cfg.enabled ? liveBridgeStatus.connected : false,
@@ -134,12 +154,32 @@ async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
     throw new Error(`未找到 Orca CLI: ${ORCA_BIN}`)
   }
   const finalArgs = args.includes('--json') ? args : [...args, '--json']
-  const { stdout } = await execFileAsync(ORCA_BIN, finalArgs, {
-    cwd: cwd && fs.existsSync(cwd) ? cwd : undefined,
-    timeout: timeoutMs,
-    maxBuffer: 16 * 1024 * 1024,
-    env: cleanOrcaEnv()
-  })
+  let stdout = ''
+  try {
+    const res = await execFileAsync(ORCA_BIN, finalArgs, {
+      cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
+      timeout: timeoutMs,
+      maxBuffer: 16 * 1024 * 1024,
+      env: cleanOrcaEnv()
+    })
+    stdout = res.stdout
+  } catch (err) {
+    if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
+      try {
+        const errJson = JSON.parse(err.stdout)
+        if (errJson?.error?.message) {
+          throw new Error(errJson.error.message)
+        }
+      } catch (parseErr) {
+        if (parseErr instanceof Error && !parseErr.message.includes('JSON')) {
+          throw parseErr
+        }
+      }
+    }
+    throw new Error(
+      `Orca 命令执行失败 (${args.slice(0, 2).join(' ')}): ${err?.stderr?.trim() || err?.message || err}`
+    )
+  }
   const parsed = JSON.parse(stdout)
   if (!parsed || parsed.ok === false) {
     throw new Error(parsed?.error?.message || 'Orca CLI 返回错误')
@@ -153,6 +193,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
   let pollAbort = null
   let seededPagesSent = false
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
+  let modelsFetchedAt = 0
+  let dynamicModels = DEFAULT_MODELS
 
   function headers() {
     const h = { 'Content-Type': 'application/json' }
@@ -165,6 +207,41 @@ function createEmbeddedConnector(cfg, vaultDir) {
     if (now - catalogCache.fetchedAt < 40000 && catalogCache.models.length > 0) {
       return catalogCache
     }
+
+    if (now - modelsFetchedAt > 300000) {
+      try {
+        const [agRes, cxRes] = await Promise.all([
+          runOrcaJson(['agent', 'models', '--agent', 'antigravity'], { timeoutMs: 5000 }).catch(() => null),
+          runOrcaJson(['agent', 'models', '--agent', 'codex'], { timeoutMs: 5000 }).catch(() => null)
+        ])
+        const map = new Map(DEFAULT_MODELS.map((m) => [m.value, m]))
+        for (const m of agRes?.models || []) {
+          const id = m.id || m.model
+          if (id) {
+            map.set(`antigravity::${id}`, {
+              value: `antigravity::${id}`,
+              agent: 'antigravity',
+              model: id,
+              label: formatModelLabel('antigravity', id, m.label || m.name || id)
+            })
+          }
+        }
+        for (const m of cxRes?.models || []) {
+          const id = m.id || m.model
+          if (id) {
+            map.set(`codex::${id}`, {
+              value: `codex::${id}`,
+              agent: 'codex',
+              model: id,
+              label: formatModelLabel('codex', id, m.label || m.name || id)
+            })
+          }
+        }
+        dynamicModels = [...map.values()]
+        modelsFetchedAt = now
+      } catch {}
+    }
+
     const repoRes = await runOrcaJson(['repo', 'list'], { timeoutMs: 5500 }).catch(() => ({
       repos: []
     }))
@@ -178,18 +255,39 @@ function createEmbeddedConnector(cfg, vaultDir) {
         workDir: p.path,
         displayWorkDir: compactHome(p.path)
       }))
-    const models = [
-      { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
-      { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
-      { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-      { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
-      { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
-      { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
-      { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
-      { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
-    ]
-    catalogCache = { models, projects, fetchedAt: now }
+    catalogCache = { models: dynamicModels, projects, fetchedAt: now }
     return catalogCache
+  }
+
+  async function resolveExecutableWorkDir(requestedWorkDir) {
+    const expanded = expandHome(requestedWorkDir || '')
+    if (expanded && fs.existsSync(expanded)) {
+      return { workDir: expanded, remapped: false }
+    }
+    if (expanded) {
+      const relFromUsers = expanded.replace(/^\/Users\/[^/]+\//, '').replace(/^\/home\/[^/]+\//, '')
+      if (relFromUsers && relFromUsers !== expanded) {
+        const homeCandidate = path.join(os.homedir(), relFromUsers)
+        if (fs.existsSync(homeCandidate)) {
+          return { workDir: homeCandidate, remapped: true }
+        }
+      }
+      const baseName = path.basename(expanded)
+      const cat = await collectCatalog()
+      const sameNameProj = (cat.projects || []).find(
+        (p) => path.basename(p.workDir) === baseName || p.title === baseName
+      )
+      if (sameNameProj && fs.existsSync(sameNameProj.workDir)) {
+        return { workDir: sameNameProj.workDir, remapped: true }
+      }
+    }
+    const fallbackDir = path.join(os.homedir(), 'orca', 'projects', 'mindflow-workspace')
+    fs.mkdirSync(fallbackDir, { recursive: true })
+    await runOrcaJson(['repo', 'add', '--path', fallbackDir, '--kind', 'folder'], {
+      cwd: fallbackDir,
+      timeoutMs: 6000
+    }).catch(() => {})
+    return { workDir: fallbackDir, remapped: true }
   }
 
   function collectVaultTelemetry() {
@@ -305,18 +403,43 @@ function createEmbeddedConnector(cfg, vaultDir) {
     if (Array.isArray(node.inputs) && node.inputs.length > 0) {
       lines.push('【本节点挂载的输入上下文】')
       for (const inp of node.inputs) {
+        const localFile = inp.filePath ? expandHome(inp.filePath) : ''
         if (inp.content) {
           lines.push(`### ${inp.title}${inp.url ? ` (${inp.url})` : ''}\n${String(inp.content).trim()}`, '')
-        } else if (inp.filePath) {
-          lines.push(`- 必读文件「${inp.title}」: \`${inp.filePath}\``)
+        } else if (localFile && fs.existsSync(localFile)) {
+          lines.push(`- 必读文件「${inp.title}」: \`${localFile}\`${inp.url ? ` (飞书链接: ${inp.url})` : ''}`)
         } else if (inp.url) {
           lines.push(`- 关联飞书文档「${inp.title}」: ${inp.url}`)
+        } else if (inp.filePath) {
+          lines.push(`- 参考文件路径「${inp.title}」: \`${inp.filePath}\``)
         }
       }
       lines.push('')
     }
     const header = lines.length > 0 ? lines.join('\n') + '\n' : ''
     return `${header}【当前节点任务：${node.title}】\n${node.prompt}\n\n（注：可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`
+  }
+
+  async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir) {
+    const buildArgs = () => {
+      const args = ['agent', 'launch', '--agent', node.agent || 'antigravity']
+      if (node.model) args.push('--model', node.model)
+      if (targetWorkDir) args.push('--worktree', `path:${targetWorkDir}`)
+      args.push('--surface', 'chat', '--prompt', fullPrompt)
+      return args
+    }
+    try {
+      return await runOrcaJson(buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 })
+    } catch (err) {
+      if (targetWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
+        await runOrcaJson(['repo', 'add', '--path', targetWorkDir, '--kind', 'folder'], {
+          cwd: targetWorkDir,
+          timeoutMs: 6000
+        }).catch(() => {})
+        return await runOrcaJson(buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 })
+      }
+      throw err
+    }
   }
 
   async function executeJob(job) {
@@ -331,26 +454,24 @@ function createEmbeddedConnector(cfg, vaultDir) {
         const instruction = String(node?.prompt || '').trim()
         if (!instruction) throw new Error('Empty instruction')
 
+        const { workDir: execDir, remapped } = await resolveExecutableWorkDir(workDir)
+
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
-          syncInputsToVault(node.orcaSessionId, node, workDir)
+          syncInputsToVault(node.orcaSessionId, node, execDir)
           await runOrcaJson(
             ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction, '--now'],
-            { cwd: workDir && fs.existsSync(workDir) ? workDir : undefined, timeoutMs: 18000 }
+            { cwd: execDir, timeoutMs: 18000 }
           )
-          result = { orcaSessionId: node.orcaSessionId, workerId: cfg.workerId, mode: 'steered' }
+          result = {
+            orcaSessionId: node.orcaSessionId,
+            workerId: cfg.workerId,
+            mode: 'steered',
+            execWorkDir: execDir,
+            remappedWorkDir: remapped
+          }
         } else {
           const fullPrompt = buildFullPrompt(node, modelChanged)
-          const launchArgs = ['agent', 'launch', '--agent', node.agent || 'antigravity']
-          if (node.model) launchArgs.push('--model', node.model)
-          if (workDir && fs.existsSync(workDir)) {
-            launchArgs.push('--worktree', `path:${workDir}`)
-          }
-          launchArgs.push('--surface', 'chat', '--prompt', fullPrompt)
-
-          const launchRes = await runOrcaJson(launchArgs, {
-            cwd: workDir && fs.existsSync(workDir) ? workDir : undefined,
-            timeoutMs: 25000
-          })
+          const launchRes = await launchAgentInWorkDir(node, fullPrompt, execDir)
           let sid =
             launchRes?.orcaSessionId ||
             launchRes?.sessionId ||
@@ -369,39 +490,56 @@ function createEmbeddedConnector(cfg, vaultDir) {
               .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
             if (candidates[0]?.orcaSessionId) sid = candidates[0].orcaSessionId
           }
-          if (sid) syncInputsToVault(sid, node, workDir)
-          result = { orcaSessionId: sid, workerId: cfg.workerId, mode: 'launched' }
+          if (sid) syncInputsToVault(sid, node, execDir)
+          result = {
+            orcaSessionId: sid,
+            workerId: cfg.workerId,
+            mode: 'launched',
+            execWorkDir: execDir,
+            remappedWorkDir: remapped
+          }
         }
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
         if (!sid) {
           result = { orcaSessionId: '', state: 'idle', entries: [] }
         } else {
-          const data = await runOrcaJson(['agent', 'read', `orca_session_id:${sid}`], {
-            timeoutMs: 9000
-          })
+          const data = await runOrcaJson(
+            ['agent', 'read', `orca_session_id:${sid}`, '--limit', '100'],
+            { timeoutMs: 9000 }
+          )
           result = {
             orcaSessionId: sid,
             agent: data.agent || 'antigravity',
             state: data.state || 'done',
-            entries: (data.entries || []).slice(-45)
+            entries: data.entries || []
           }
         }
       } else if (type === 'focusNative') {
-        if (payload.workDir && fs.existsSync(payload.workDir)) {
-          await runOrcaJson(['worktree', 'activate', '--worktree', `path:${payload.workDir}`], {
+        const expanded = expandHome(payload.workDir || '')
+        let activatedWorkDir = ''
+        if (expanded && fs.existsSync(expanded)) {
+          await runOrcaJson(['worktree', 'activate', '--worktree', `path:${expanded}`], {
             timeoutMs: 6000
           }).catch(() => {})
+          activatedWorkDir = expanded
         }
-        result = { ok: true }
+        result = { ok: true, activatedWorkDir }
       } else if (type === 'bindFeishuUrl') {
-        await bindFeishuUrlToContext(vaultDir, {
+        const bindRes = await bindFeishuUrlToContext(vaultDir, {
           nodeId: '_global',
           url: String(payload.url || ''),
-          autoPin: false
+          autoPin: true
         })
         const { shelf } = collectVaultTelemetry()
-        result = { shelfItem: shelf[0] || null }
+        const matched =
+          shelf.find(
+            (x) =>
+              (bindRes?.docToken && x.feishu?.docToken === bindRes.docToken) ||
+              (bindRes?.url && x.url === bindRes.url) ||
+              (bindRes?.title && x.title === bindRes.title)
+          ) || null
+        result = { shelfItem: matched }
       } else {
         throw new Error(`Unknown job type: ${type}`)
       }
@@ -440,10 +578,14 @@ function createEmbeddedConnector(cfg, vaultDir) {
           body: JSON.stringify({
             workerId: cfg.workerId,
             label: cfg.workerName,
+            capabilities: {
+              feishuSync: true
+            },
             agents: agentRes.agents || [],
             models: cat.models,
             projects: cat.projects,
             shelf: vaultTel.shelf,
+            shelfAuthoritative: true,
             outputsBySession: vaultTel.outputsBySession,
             seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
           })
@@ -503,6 +645,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
   return {
     key: `${cfg.hubUrl}|${cfg.token}|${cfg.workerId}|${cfg.workerName}`,
     initialPromise,
+    triggerHeartbeat: sendHeartbeat,
     stop() {
       stopped = true
       if (heartbeatTimer) {
@@ -522,6 +665,16 @@ export function stopEmbeddedRemoteWorker() {
     activeConnector = null
   }
   liveBridgeStatus = { connected: false, error: '' }
+}
+
+export async function triggerEmbeddedHeartbeat(vaultDir = getMountedVaultDir()) {
+  const cfg = readRemoteHubConfig(vaultDir)
+  if (!cfg.enabled || !cfg.hubUrl) return
+  if (!activeConnector) {
+    await syncEmbeddedRemoteWorker(vaultDir)
+    return
+  }
+  await activeConnector.triggerHeartbeat()
 }
 
 export async function syncEmbeddedRemoteWorker(vaultDir = getMountedVaultDir()) {
@@ -620,7 +773,8 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}) {
     throw new Error(parsed?.error || `Ubuntu Hub 请求失败 (HTTP ${res.status})`)
   }
   const out = parsed.output
-  if (out && typeof out === 'object' && actionName === 'mindflow.getSnapshot') {
+  // 任何返回快照结构的动作 (getSnapshot / mutate / runNode / feishu.addUrl) 统一保留 remote-bridged 标记与 hubConfig
+  if (out && typeof out === 'object' && Array.isArray(out.pages)) {
     return {
       ...out,
       hubMode: 'remote-bridged',

@@ -96,3 +96,6 @@
     .nav-label { padding:0 2px; }
     #group-tabs .ws-tab,#ws-tabs .ws-tab { font-size:12px; padding:0 7px; }
   }
+
+  #project-loading:not([hidden]) { flex:1; display:grid; place-items:center; font-size:14px; color:var(--muted); }
+  #stage[inert] { display:none; }

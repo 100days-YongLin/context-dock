@@ -121,7 +121,7 @@
     const host = document.getElementById('custom-ws-host')?.value || '';
     closeModal();
     ui.snap = await callHub('mindflow.mutate', { op: 'addPage', title, workDir, host });
-    renderAll(true);
+    displayPage(ui.snap.activePageId);
   }
 
   async function openHubModal() {
@@ -386,7 +386,10 @@
     ui.reloadInFlight = true;
     try {
       const previous = ui.inspectorNodeId;
-      ui.snap = await callHub('mindflow.getSnapshot', {});
+      const version = navigationVersion;
+      const snapshot = await callHub('mindflow.getSnapshot', {});
+      if (version !== navigationVersion) return;
+      ui.snap = snapshot;
       renderAll(forceTree);
       if (ui.inspectorOpen && previous === ui.inspectorNodeId) await refreshInspectorChat(false);
     } catch (err) {

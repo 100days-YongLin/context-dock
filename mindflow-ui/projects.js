@@ -1,7 +1,54 @@
   const groupHistory = new Map();
   const directoryKey = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
   const groupTitle = text => text.split(' - ')[0].trim();
-  let openingProject = false;
+  let pendingProject = null;
+  let navigationVersion = 0;
+  let nextSelection = null;
+  let savingSelection = false;
+
+  // The displayed tab belongs to this panel. Background snapshots are shared by all devices.
+  function displayPage(pageId) {
+    navigationVersion++;
+    pendingProject = null;
+    byId('stage').inert = false;
+    byId('project-loading').hidden = true;
+    closePopMenu();
+    closeInspector();
+    ui.viewPageId = pageId;
+    resetViewport();
+    byId('canvas-plane').scrollTop = 0;
+    renderAll(true);
+  }
+
+  async function saveSelection(input,version) {
+    nextSelection = {input,version};
+    if (savingSelection) return;
+    savingSelection = true;
+    try {
+      while (nextSelection) {
+        const request = nextSelection;
+        nextSelection = null;
+        try {
+          const result = await callHub('mindflow.mutate',request.input);
+          if (request.version !== navigationVersion) continue;
+          if (request.input.op === 'addPage') {
+            ui.snap = result;
+            displayPage(result.activePageId);
+          }
+        } catch (error) {
+          if (request.version !== navigationVersion) continue;
+          if (pendingProject) displayPage(activePage().id);
+          showToast(request.input.op === 'addPage' ? '打开项目失败 · '+error.message : '当前选择暂未同步 · '+error.message);
+        }
+      }
+    } finally { savingSelection = false; }
+  }
+
+  function selectPage(pageId) {
+    if (!ui.snap.pages.some(p=>p.id === pageId)) return;
+    displayPage(pageId);
+    void saveSelection({op:'selectPage',pageId},navigationVersion);
+  }
 
   // Match old workspaces by directory before falling back to their first node's host.
   function projectGroups(snapshot) {
@@ -48,21 +95,25 @@
     return sorted;
   }
 
-  async function openProject(item) {
-    if (!item || openingProject) return;
-    openingProject = true;
-    try {
-      if (item.page) {
-        if (item.page.id !== activePage()?.id) await selectPage(item.page.id);
-        return;
-      }
-      const p = item.project;
-      ui.snap = await callHub('mindflow.mutate',{op:'addPage',reuseProject:true,
-        title:p.title,workDir:p.workDir,host:p.hostId || 'local'});
-      closeInspector();
-      resetViewport();
-      renderAll(true);
-    } finally { openingProject = false; }
+  function openProject(item) {
+    if (!item) return;
+    if (item.page) {
+      if (pendingProject || item.page.id !== activePage()?.id) selectPage(item.page.id);
+      return;
+    }
+    const p = item.project;
+    if (pendingProject?.host === item.host && pendingProject.dir === item.dir) return;
+    ui.viewPageId = activePage()?.id;
+    pendingProject = item;
+    closePopMenu();
+    closeInspector();
+    byId('stage').inert = true;
+    const loading = byId('project-loading');
+    loading.hidden = false;
+    loading.textContent = '正在打开 '+item.label+'…';
+    renderChrome();
+    void saveSelection({op:'addPage',reuseProject:true,title:p.title,
+      workDir:p.workDir,host:p.hostId || 'local'},++navigationVersion);
   }
 
   function paintTabs(track,rows,activeIndex,select) {
@@ -82,8 +133,11 @@
     });
     track.replaceChildren(...buttons);
     const focus = buttons[activeIndex];
-    if (focus) track.scrollLeft += focus.getBoundingClientRect().left - track.getBoundingClientRect().left -
-      (track.clientWidth-focus.offsetWidth)/2;
+    if (focus) {
+      const bounds = track.getBoundingClientRect(), tab = focus.getBoundingClientRect();
+      if (tab.left < bounds.left) track.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) track.scrollLeft += tab.right - bounds.right;
+    }
     track.onwheel = e => {
       if (track.scrollWidth <= track.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
       e.preventDefault();
@@ -93,9 +147,11 @@
 
   function renderProjectTabs(page) {
     const groups = projectGroups(ui.snap);
-    const selected = groups.find(g => g.items.some(i => i.page === page));
+    const matches = i => pendingProject
+      ? i.host === pendingProject.host && i.dir === pendingProject.dir : i.page === page;
+    const selected = groups.find(g => g.items.some(matches));
     if (!selected) return;
-    groupHistory.set(selected.key,page.id);
+    if (!pendingProject) groupHistory.set(selected.key,page.id);
     const preferred = group => group.items.find(i=>i.page?.id && i.page.id === groupHistory.get(group.key))
       || group.items.find(i=>i.page) || group.items[0];
     paintTabs(byId('group-tabs'),groups.map(g=>({
@@ -105,5 +161,5 @@
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       key:i.page?.id || i.host + i.dir,busy:i.page?.runningCount
-    })),selected.items.findIndex(i=>i.page === page),i=>openProject(selected.items[i]));
+    })),selected.items.findIndex(matches),i=>openProject(selected.items[i]));
   }

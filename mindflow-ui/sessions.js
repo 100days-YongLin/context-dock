@@ -66,26 +66,30 @@
     input.focus();
   }
 
-  const openingSessions = new Set();
+  let sessionIntent = 0;
+  const openingSessions = new Map();
   async function continueSession({page:pageId,session,host}) {
     const page = activePage();
-    if (page?.id !== pageId || openingSessions.has(session)) return;
+    if (page?.id !== pageId || pendingProject) return;
     const s = projectSessions(page).find(a => a.orcaSessionId === session && a.host === host);
     if (!s) return showToast('该会话已离线，请刷新后重试');
     closeModal();
-    openingSessions.add(session);
-    try {
-      let node = page.nodes.find(n => n.orcaSessionId === session);
-      if (!node) {
-        const result = await callHub('mindflow.mutate',{op:'importSession',pageId,orcaSessionId:session,
-          title:s.title,agent:s.agent,model:s.model || '',workDir:s.workDir,host});
-        if (activePage()?.id !== pageId) return;
-        ui.snap = result;
-        renderAll(true);
-        node = activePage().nodes.find(n => n.orcaSessionId === session);
+    const intent = ++sessionIntent;
+    let node = page.nodes.find(n => n.orcaSessionId === session);
+    if (!node) {
+      const key = JSON.stringify([pageId,host,session]);
+      if (!openingSessions.has(key)) {
+        openingSessions.set(key,callHub('mindflow.mutate',{op:'importSession',pageId,orcaSessionId:session,
+          title:s.title,agent:s.agent,model:s.model || '',workDir:s.workDir,host})
+          .finally(()=>openingSessions.delete(key)));
       }
-      if (!node) return showToast('未找到对应任务，请刷新后重试');
-      if (ui.listView) await openNodeChat(node.id);
-      else locateTask(node.id);
-    } finally { openingSessions.delete(session); }
+      const result = await openingSessions.get(key);
+      if (intent !== sessionIntent || activePage()?.id !== pageId) return;
+      ui.snap = result;
+      node = activePage().nodes.find(n => n.orcaSessionId === session);
+      renderAll(true);
+    }
+    if (!node) return showToast('未找到对应任务，请刷新后重试');
+    if (ui.listView) await openNodeChat(node.id);
+    else locateTask(node.id);
   }

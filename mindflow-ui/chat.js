@@ -66,10 +66,24 @@
     return blocks.join('');
   }
 
+  // Keep recent conversations in this panel only. Always revalidate on return.
+  const recentChats = new Map();
+  function paintChat(box, html, messages, follow) {
+    if (box.lastHtml !== html) {
+      const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
+      box.innerHTML = html;
+      box.lastHtml = html;
+      for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
+    }
+    box.messages = messages;
+    if (follow) box.scrollTop = box.scrollHeight;
+  }
+
   async function openNodeChat(nodeId) {
     const page = activePage();
     if (!page) return;
     if (!page.nodes.some(n => n.id === nodeId)) return;
+    sessionIntent++;
     const isSwitchingNode = ui.inspectorNodeId !== nodeId || !ui.inspectorOpen;
     ui.inspectorNodeId = nodeId;
     ui.inspectorOpen = true;
@@ -80,6 +94,7 @@
   }
 
   function closeInspector() {
+    sessionIntent++;
     ui.inspectorOpen = false;
     ui.inspectorNodeId = '';
     ui.chatReqSeq++;
@@ -99,9 +114,10 @@
     const modelMeta = findModelMeta(node.agent,node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
-    const stream = JSON.stringify([page.id,node.id,node.orcaSessionId]);
+    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId]);
     const switching = box.dataset.stream !== stream;
     if (switching) {
+      ui.chatReqSeq++;
       box.dataset.stream = stream;
       box.lastHtml = null;
       box.messages = [];
@@ -117,7 +133,10 @@
     if (!switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
     const reqSeq = ++ui.chatReqSeq;
     box.reading = reqSeq;
-    if (switching) {
+    const cached = recentChats.get(stream);
+    if (switching && cached) {
+      paintChat(box,cached.html,cached.messages,true);
+    } else if (switching) {
       box.innerHTML = `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`;
     }
 
@@ -127,21 +146,20 @@
         nodeId: node.id
       });
       if (reqSeq !== ui.chatReqSeq) return;
-      const nearBottom = switching || forceScrollBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
+      const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       const html = renderChatStreamHtml(
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
         chat.offlineHostLabel
       );
-      if (box.lastHtml !== html) {
-        const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
-        box.innerHTML = html;
-        box.lastHtml = html;
-        box.messages = chat.entries || [];
-        for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
+      const messages = chat.entries || [];
+      paintChat(box,html,messages,nearBottom);
+      recentChats.delete(stream);
+      if (chat.state !== 'offline' && html.length < 500000) {
+        recentChats.set(stream,{html,messages});
+        if (recentChats.size > 8) recentChats.delete(recentChats.keys().next().value);
       }
-      if (nearBottom) box.scrollTop = box.scrollHeight;
     } catch (err) {
       if (reqSeq !== ui.chatReqSeq) return;
       box.lastHtml = null;

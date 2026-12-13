@@ -56,7 +56,7 @@
         row.onclick = () => runUiTask(async () => {
           closeModal();
           closeInspector();
-          if (activePage()?.id !== page.id) await selectPage(page.id);
+          if (pendingProject || activePage()?.id !== page.id) selectPage(page.id);
           locateTask(node.id);
         });
         results.append(row);

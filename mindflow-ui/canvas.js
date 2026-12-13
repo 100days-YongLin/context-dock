@@ -1,6 +1,7 @@
   function activePage() {
     if (!ui.snap || !Array.isArray(ui.snap.pages)) return null;
-    return ui.snap.pages.find((p) => p.id === ui.snap.activePageId) || ui.snap.pages[0] || null;
+    return ui.snap.pages.find(p => p.id === ui.viewPageId) ||
+      ui.snap.pages.find((p) => p.id === ui.snap.activePageId) || ui.snap.pages[0] || null;
   }
 
   function resolveSelectedNodeInPage(page) {
@@ -41,7 +42,8 @@
     const curPage = activePage();
 
     renderProjectTabs(curPage);
-    renderProjectSessions(curPage);
+    if (pendingProject) byId('sessions-btn').style.display = 'none';
+    else renderProjectSessions(curPage);
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
     const hubBtn = document.getElementById('hub-status-btn');
@@ -102,6 +104,7 @@
     const page = activePage();
     if (draggingTask) return;
     const container = document.getElementById('trees-root');
+    if (pendingProject) return;
     syncWorkspace(page);
     if (!page) {
       container.innerHTML = '';
@@ -409,29 +412,6 @@
   }
 
   /* ================= 核心业务交互动作 ================= */
-  async function selectPage(pageId) {
-    closePopMenu();
-    ui.snap = await callHub('mindflow.mutate', { op: 'selectPage', pageId });
-    ui.panX = 0;
-    ui.panY = 0;
-    ui.zoom = 1;
-    applyViewportTransform();
-
-    // 若抽屉处于打开状态，自动同步切换到新页面节点或收起，绝不残留旧页面节点
-    const newPage = activePage();
-    if (ui.inspectorOpen && newPage) {
-      const sel = resolveSelectedNodeInPage(newPage);
-      if (sel && sel.orcaSessionId) {
-        ui.inspectorNodeId = sel.id;
-        renderAll(true);
-        await refreshInspectorChat(true);
-        return;
-      }
-      closeInspector();
-    }
-    renderAll(true);
-  }
-
   async function removePage(pageId) {
     closePopMenu();
     ui.snap = await callHub('mindflow.mutate', { op: 'removePage', pageId });
@@ -442,30 +422,19 @@
     renderAll(true);
   }
 
-  async function addRootTask() {
-    const page = activePage();
-    if (!page) return;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'addNode',
-      pageId: page.id,
-      parentId: null,
-      title: '新任务'
-    });
-    renderAll(true);
-    locateTask(ui.snap.selectedNodeId,true);
-  }
+  const addRootTask = () => spawnChildBranch(null);
 
   async function spawnChildBranch(parentId) {
     const page = activePage();
     if (!page) return;
+    const previous = new Set(page.nodes.map(n=>n.id));
     ui.snap = await callHub('mindflow.mutate', {
-      op: 'addNode',
-      pageId: page.id,
-      parentId,
-      title: '新子任务'
+      op: 'addNode', pageId: page.id, parentId, title: parentId ? '新子任务' : '新任务'
     });
     renderAll(true);
-    locateTask(ui.snap.selectedNodeId,true);
+    if (activePage()?.id !== page.id) return;
+    const created = activePage().nodes.find(n=>!previous.has(n.id) && n.parentId === parentId);
+    if (created) locateTask(created.id,true);
   }
 
   async function removeNode(nodeId) {

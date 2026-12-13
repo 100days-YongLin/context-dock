@@ -1,0 +1,90 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { once } from 'node:events'
+import { createStandaloneHub } from '../mindflow-hub/server.mjs'
+import * as vault from '../context-dock-plugin/src/vault-core.mjs'
+
+process.env.CONTEXT_DOCK_DISABLE_ORCA_DB = '1'
+process.env.ORCA_CLI_COMMAND = '/nonexistent/orca'
+const { mutateMindflowGraph } = await import('../context-dock-plugin/src/mindflow-core.mjs')
+
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'mindflow-'))
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}))
+  return dir
+}
+
+test('sessions in one project read and archive to the same explicit tab', t => {
+  const dir = fixture(t)
+  for (const tabId of ['a','b']) {
+    const nodeId = vault.ensureSessionNode(dir,{tabId,workDir:dir})
+    vault.upsertMarkdownContext(dir,{nodeId,title:'rule',content:tabId})
+  }
+  for (const tabId of ['b','a']) {
+    const opts = {tabId,cwd:dir}
+    const read = vault.compileActiveContext(dir,opts)
+    assert.deepEqual(read.mdSections.filter(m => m.title === 'rule').map(m => m.content.trim()),[tabId])
+    assert.equal(vault.recordTaskOutput(dir,opts).nodeId,'session/'+tabId)
+  }
+})
+
+test('local branch inherits the same archived outputs shown on its parent', async t => {
+  const dir = fixture(t)
+  vault.recordTaskOutput(dir,{nodeId:'session/structured-agent-session-a',title:'sample',summary:'handoff'})
+  const page = {id:'p',nodes:[{id:'parent',orcaSessionId:'a',inputs:[],outputs:[]}]}
+  fs.writeFileSync(path.join(dir,'mindflow.json'),JSON.stringify({pages:[page],activePageId:'p'}))
+  const snap = await mutateMindflowGraph(dir,{op:'addNode',payload:{pageId:'p',parentId:'parent'}})
+  const [parent,child] = snap.pages[0].nodes
+  assert.equal(child.inputs.length,1)
+  assert.equal(child.inputs[0].filePath,parent.outputs[0].filePath)
+  assert.equal(child.inputs[0].content,'handoff')
+})
+
+async function hub(t) {
+  const dir = fixture(t)
+  const {server,buildSnapshot} = createStandaloneHub({dataDir:dir,authToken:'test'})
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(() => {server.closeAllConnections();server.close()})
+  async function api(route,body) {
+    const res = await fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{
+      method:body?'POST':'GET',body:JSON.stringify(body),
+      headers:{Authorization:'Bearer test','Content-Type':'application/json'},signal:AbortSignal.timeout(4000)
+    })
+    return res.json()
+  }
+  return {dir,buildSnapshot,api}
+}
+
+test('old shelf survives upgrade and an empty worker heartbeat', async t => {
+  const {dir,api,buildSnapshot} = await hub(t)
+  const data = {pages:buildSnapshot().pages,shelf:[{key:'old',title:'legacy'}]}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify(data))
+  await api('worker/heartbeat',{workerId:'a',shelf:[],shelfAuthoritative:true})
+  assert.equal(buildSnapshot().shelf[0].key,'old')
+})
+
+test('Hub dispatch, concurrent click rejection, output sync and machine handoff', async t => {
+  const {api,buildSnapshot} = await hub(t)
+  const beat = (workerId,extra={}) => api('worker/heartbeat',{workerId,...extra})
+  await beat('a')
+  await beat('b')
+  const ids = {pageId:'page_default',nodeId:'node_root_1'}
+  const run = () => api('request',{name:'mindflow.runNode',input:{...ids,promptOverride:'test'}})
+  for (const workerId of ['a','b']) {
+    const pending = run()
+    const {jobs:[job]} = await api('worker/poll?workerId='+workerId)
+    assert.equal(job.payload.modelChanged,workerId==='b')
+    assert.equal((await run()).ok,false)
+    await api('worker/result',{jobId:job.jobId,result:{workerId,orcaSessionId:'s'+workerId}})
+    assert.equal((await pending).output.pages[0].nodes[0].orcaSessionId,'s'+workerId)
+    if (workerId === 'a') {
+      await beat('a',{agents:[{orcaSessionId:'sa',lastAssistantMessage:'done'}],outputsBySession:{sa:[{title:'report'}]}})
+      assert.equal(buildSnapshot().pages[0].nodes[0].outputs.length,1)
+      await api('request',{name:'mindflow.mutate',input:{...ids,op:'updateNode',host:'b'}})
+    } else assert.equal(job.payload.node.lastAssistantMessage,'done')
+  }
+})

@@ -302,8 +302,10 @@ export function compileActiveContext(
   vaultDir?: string,
   opts?: {
     nodeId?: string
+    tabId?: string
     workspaceId?: string
     cwd?: string
+    agent?: string
     includeInlineTextFiles?: boolean
   }
 ): {
@@ -319,6 +321,7 @@ export function recordTaskOutput(
   vaultDir?: string,
   opts?: {
     nodeId?: string
+    tabId?: string
     workspaceId?: string
     cwd?: string
     title?: string

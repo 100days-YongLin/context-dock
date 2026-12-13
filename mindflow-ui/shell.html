@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>MindFlow · 多线程 AI 工作流与上下文总控画布</title>
+<script>
+  (function () {
+    try {
+      var u = new URL(window.location.href);
+      if (u.searchParams.has('token')) {
+        u.searchParams.delete('token');
+        window.history.replaceState({}, '', u.pathname + (u.search || '') + (u.hash || ''));
+      }
+    } catch (e) {}
+    try {
+      var saved = localStorage.getItem('mindflow_theme');
+      if (saved === 'light' || saved === 'dark') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+    } catch (e) {}
+  })();
+</script>
+<style>
+/* styles */
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 1. 顶部工作区标签栏（+ 按钮独立在滚动轨道右侧，窄屏永不丢失；390px 手机端保留 >210px 标签热区） -->
+  <header class="topbar">
+    <div class="brand-mark" title="MindFlow 多线程上下文总控画布">
+      <span class="brand-glyph" id="brand-icon"></span>
+      <span>MindFlow</span>
+    </div>
+
+    <div class="tabs-bar-group">
+      <div id="ws-tabs" class="tabs-track"></div>
+      <button id="add-ws-tab-btn" class="icon-pill-btn ghost" style="height:28px;width:28px;padding:0;justify-content:center" data-action="open-add-workspace" title="打开新项目工作区标签"></button>
+    </div>
+
+    <div class="top-right">
+      <button class="icon-pill-btn" data-action="find-task" title="查找任务 ⌘K" aria-label="查找任务"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="hide-mobile-text">查找任务</span></button>
+      <button id="mobile-layout-btn" class="icon-pill-btn mobile-only" data-action="toggle-mobile-stack" title="切换单列/导图"></button>
+      <button id="sessions-btn" class="icon-pill-btn" style="display:none" data-action="open-live-sessions"></button>
+      <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="24/7 Ubuntu 独立后端与算力机器总控"></button>
+      <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换曜石深色 / 纸感浅色"></button>
+    </div>
+  </header>
+
+  <!-- 2. 悬浮上下文胶囊架 (飞书 PromptRules + 手机端新建主事项入口) -->
+  <div class="floating-shelf-wrap">
+    <div class="context-dock" id="context-dock">
+      <div class="dock-main-row">
+        <button class="dock-badge" data-action="open-feishu-root" title="打开飞书 PromptRules 知识库">
+          <span id="dock-wiki-ico"></span>
+          <span class="hide-mobile-text">PromptRules</span>
+        </button>
+        <div id="shelf-list" class="dock-scroll"></div>
+        <button id="add-feishu-btn" class="icon-pill-btn ghost" style="height:25px;padding:0 7px" data-action="toggle-feishu-form" title="粘贴飞书链接加入素材架"></button>
+        <button id="mobile-add-root-btn" class="icon-pill-btn mobile-only" style="height:25px;padding:0 7px" data-action="add-root-task" title="新建并行主事项"></button>
+      </div>
+      <div id="feishu-inline-form" class="inline-feishu-form">
+        <input
+          id="feishu-url-input"
+          class="inline-feishu-input"
+          placeholder="粘贴飞书 Wiki / Docx 链接回车…"
+        />
+        <button id="feishu-submit-btn" class="icon-pill-btn primary" style="height:26px;padding:0 9px" data-action="submit-feishu-url">接入</button>
+        <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
+      </div>
+    </div>
+
+    <div class="hide-mobile" style="pointer-events:auto;display:flex;gap:6px">
+      <button class="icon-pill-btn" style="background:var(--shelf-bg);backdrop-filter:blur(16px)" data-action="add-root-task" id="add-root-btn"></button>
+    </div>
+  </div>
+
+  <!-- 3. 无界点阵画布 -->
+  <main id="stage" class="stage">
+    <div id="canvas-plane" class="canvas-plane">
+      <svg id="edges-svg"></svg>
+      <div id="trees-root" class="trees-stack"></div>
+    </div>
+
+    <!-- 左下角缩放控制 -->
+    <div class="zoom-hud">
+      <button class="zoom-btn" data-action="zoom-out" title="缩小">−</button>
+      <button id="zoom-readout" class="zoom-btn" data-action="zoom-reset" title="复位画布视图">100%</button>
+      <button class="zoom-btn" data-action="zoom-in" title="放大">+</button>
+    </div>
+
+    <!-- 右侧悬浮毛玻璃对话检视器 -->
+    <aside id="inspector" class="inspector-drawer closed">
+      <div class="ins-header">
+        <div class="ins-title-row">
+          <div id="ins-title" class="ins-title">节点实时对话</div>
+          <div style="display:flex;align-items:center;gap:4px">
+            <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" style="height:25px;padding:0 8px" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
+            <button class="icon-pill-btn ghost" style="height:25px;width:26px;padding:0;justify-content:center" data-action="close-inspector" id="ins-close-btn"></button>
+          </div>
+        </div>
+        <div id="ins-meta" class="ins-meta"></div>
+      </div>
+      <div id="ins-messages" class="ins-messages"></div>
+      <div class="ins-footer">
+        <textarea rows="1" aria-label="发送消息" id="ins-input"
+          class="ins-input"
+          placeholder="追问或补充要求，Shift + 回车换行"></textarea>
+        <button id="ins-send-btn" class="icon-pill-btn primary" style="height:33px;padding:0 13px" data-action="send-inspector-prompt">发送</button>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<!-- 悬浮无框胶囊菜单 Portal -->
+<div id="pop-menu" class="pop-menu"></div>
+
+<!-- 模态框 -->
+<div id="modal-backdrop" class="modal-backdrop">
+  <div id="modal-panel" class="modal-panel"></div>
+</div>
+
+<div id="sync-note" role="status" hidden></div>
+<div role="status" id="toast" class="toast-pill"></div>
+
+<script type="module">
+/* modules */
+</script>
+</body>
+</html>

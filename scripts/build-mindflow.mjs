@@ -1,0 +1,16 @@
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const root = new URL('../', import.meta.url)
+const read = name => fs.readFileSync(new URL('mindflow-ui/' + name, root), 'utf8').trimEnd()
+const parts = ['runtime', 'navigation', 'canvas', 'chat', 'actions']
+const html = read('shell.html')
+  .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
+  .replace('/* styles */', () => read('styles.css'))
+  .replace('/* modules */', () => parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
+for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/index.html']) {
+  const file = fileURLToPath(new URL(name, root))
+  if (process.argv.includes('--check')) {
+    if (fs.readFileSync(file, 'utf8') !== html) throw Error('Rebuild ' + name)
+  } else fs.writeFileSync(file, html)
+}

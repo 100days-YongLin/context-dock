@@ -381,6 +381,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         })
         return {
           ...localFallback,
+          remoteUnavailable: true,
           hubConfig: {
             ...getHubConfig(vaultDir),
             connected: false,

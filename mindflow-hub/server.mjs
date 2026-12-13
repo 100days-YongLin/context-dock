@@ -97,7 +97,7 @@ function rebuildMergedShelf(st) {
       out.push(item)
     }
   }
-  for (const item of st.manualShelf || []) {
+  for (const item of [...(st.manualShelf || []), ...(st.legacyShelf || [])]) {
     if (!item) continue
     const dk = item.feishu?.docToken || item.url || item.filePath || item.key
     if (!dk || seen.has(dk)) continue
@@ -216,6 +216,11 @@ export function createStandaloneHub({
     const loaded = readJsonSafe(stateFile, null)
     const merged =
       loaded && Array.isArray(loaded.pages) ? { ...fallback, ...loaded } : fallback
+    // Older deployments stored manual and worker cards in one array. Keep
+    // unmatched cards until a worker claims them in an authoritative heartbeat.
+    if (loaded && !loaded.shelfByWorker && Array.isArray(loaded.shelf)) {
+      merged.legacyShelf = loaded.shelf
+    }
     return normalizeLoadedState(merged)
   }
 
@@ -270,6 +275,13 @@ export function createStandaloneHub({
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pendingJobs.delete(jobId)
+        // An unclaimed job must never run after the caller has seen a timeout.
+        const index = target.queue.findIndex((queued) => queued.jobId === jobId)
+        if (index >= 0) target.queue.splice(index, 1)
+        else {
+          reject(new Error(`「${target.label}」已领取任务，结果尚未确认。请先检查会话，避免重复派发。`))
+          return
+        }
         reject(new Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`))
       }, timeoutMs)
 
@@ -419,8 +431,6 @@ export function createStandaloneHub({
             n.orcaSessionId && ownerHost && ownerHost !== 'auto' && ownerHost !== 'local'
               ? ownerHost
               : firstOnlineHostId
-        } else if (!hosts.some((h) => h.id === effectiveHost)) {
-          effectiveHost = firstOnlineHostId
         }
 
         return {
@@ -900,6 +910,10 @@ export function createStandaloneHub({
             const nextShelfSig = JSON.stringify(body.shelf.map((x) => `${x.key}:${x.title}`))
             if (prevShelfSig !== nextShelfSig) shelfChanged = true
             st.shelfByWorker[wid] = body.shelf
+            if (st.legacyShelf?.length) {
+              const claimed = new Set(body.shelf.map(item => item.key).filter(Boolean))
+              st.legacyShelf = st.legacyShelf.filter(item => !claimed.has(item.key))
+            }
           }
 
           for (const p of st.pages) {
@@ -1057,15 +1071,16 @@ export function createStandaloneHub({
               node.lastAssistantMessage ||
               ''
 
-            const targetHost = node.host || 'auto'
+            const owner = resolveSessionOwnerHost(node, liveMap)
+            const automatic = !node.host || ['local', 'auto'].includes(node.host)
+            const targetHost = automatic
+              ? (node.orcaSessionId && owner !== 'local' ? owner : 'auto')
+              : node.host
             const modelChanged =
               Boolean(node.orcaSessionId) &&
               ((node.launchedAgent && node.launchedAgent !== node.agent) ||
-                (node.launchedHost &&
-                  node.launchedHost !== 'local' &&
-                  node.launchedHost !== 'auto' &&
-                  targetHost !== 'auto' &&
-                  node.launchedHost !== targetHost) ||
+                (owner && owner !== 'auto' && owner !== 'local' &&
+                  targetHost !== 'auto' && owner !== targetHost) ||
                 (node.launchedModel && node.model && node.launchedModel !== node.model))
 
             const execRes = await dispatchJobToWorker(targetHost, 'runNode', {
@@ -1088,8 +1103,8 @@ export function createStandaloneHub({
                 if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
                 if (execRes?.orcaSessionId) n.orcaSessionId = execRes.orcaSessionId
                 if (execRes?.workerId) n.host = execRes.workerId
-                n.launchedAgent = n.agent
-                n.launchedModel = n.model
+                n.launchedAgent = node.agent
+                n.launchedModel = node.model
                 n.launchedHost = n.host
               }
               if (p) p.selectedNodeId = node.id

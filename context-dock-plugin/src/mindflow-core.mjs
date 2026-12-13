@@ -423,6 +423,44 @@ function collectContextShelf(vaultSnap) {
   return shelf
 }
 
+function collectNodeOutputs(node, vaultSnap) {
+  // 自动合并该会话通过 MCP record_task_output 归档的产出文件
+  const sessionVaultId = node.orcaSessionId
+    ? `session/structured-agent-session-${node.orcaSessionId}`
+    : ''
+  const sNode = sessionVaultId
+    ? vaultSnap.nodes.find((vn) => vn.id === sessionVaultId)
+    : null
+
+  const mergedOutputs = [...(node.outputs || [])]
+  const seenOut = new Set(mergedOutputs.map((o) => o.filePath || o.title))
+  if (sNode && Array.isArray(sNode.outputs)) {
+    for (const run of sNode.outputs) {
+      if (run.files && run.files.length > 0) {
+        for (const f of run.files) {
+          if (seenOut.has(f.filePath)) continue
+          seenOut.add(f.filePath)
+          mergedOutputs.push({
+            id: f.key,
+            title: f.name,
+            filePath: f.filePath,
+            summary: run.summary || run.title
+          })
+        }
+      } else if (!seenOut.has(run.title)) {
+        seenOut.add(run.title)
+        mergedOutputs.push({
+          id: run.id,
+          title: run.title,
+          filePath: run.resultMdPath || '',
+          summary: run.summary || ''
+        })
+      }
+    }
+  }
+  return mergedOutputs
+}
+
 export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false } = {}) {
   const root = ensureVault(vaultDir)
   const [vaultSnap, catalog] = await Promise.all([
@@ -444,46 +482,11 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
         totalRunning++
       }
 
-      // 自动合并该会话通过 MCP record_task_output 归档的产出文件
-      const sessionVaultId = node.orcaSessionId
-        ? `session/structured-agent-session-${node.orcaSessionId}`
-        : ''
-      const sNode = sessionVaultId
-        ? vaultSnap.nodes.find((vn) => vn.id === sessionVaultId)
-        : null
-
-      const mergedOutputs = [...(node.outputs || [])]
-      const seenOut = new Set(mergedOutputs.map((o) => o.filePath || o.title))
-      if (sNode && Array.isArray(sNode.outputs)) {
-        for (const run of sNode.outputs) {
-          if (run.files && run.files.length > 0) {
-            for (const f of run.files) {
-              if (seenOut.has(f.filePath)) continue
-              seenOut.add(f.filePath)
-              mergedOutputs.push({
-                id: f.key,
-                title: f.name,
-                filePath: f.filePath,
-                summary: run.summary || run.title
-              })
-            }
-          } else if (!seenOut.has(run.title)) {
-            seenOut.add(run.title)
-            mergedOutputs.push({
-              id: run.id,
-              title: run.title,
-              filePath: run.resultMdPath || '',
-              summary: run.summary || ''
-            })
-          }
-        }
-      }
-
       return {
         ...node,
         liveState,
         lastAssistantMessage: live?.lastAssistantMessage || node.lastAssistantMessage || '',
-        outputs: mergedOutputs
+        outputs: collectNodeOutputs(node, vaultSnap)
       }
     })
 
@@ -903,8 +906,8 @@ export async function mutateMindflowGraph(
       }
       const newId = uid('node')
       const inheritedInputs =
-        parent && Array.isArray(parent.outputs)
-          ? parent.outputs.map((o) => ({
+        parent
+          ? collectNodeOutputs(parent, getFullSnapshot(root)).map((o) => ({
               id: uid('in'),
               kind: 'output',
               title: o.title,

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
 <head>
+<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>MindFlow · 多线程 AI 工作流与上下文总控画布</title>
@@ -1306,6 +1307,52 @@
       width: 100%;
     }
   }
+
+  .task-line, .picker-head, .result-row, .filters { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+  .task-line { margin:-2px 0 0; }
+  .task-line .mini-tool { color:var(--accent-fg); background:var(--accent-soft); padding:4px 8px; border-radius:8px; }
+  .task-state { font-size:11px; color:var(--muted); letter-spacing:.04em; }
+  .task-state.working { color:var(--accent-fg); }
+  .switch-host, #sync-note, .task-state.offline, .task-state.blocked, .task-state.waiting { color:light-dark(#994600,#ffbe75); }
+  :root { color-scheme:dark; }
+  :root[data-theme="light"] { color-scheme:light; }
+  .switch-host, #sync-note { background:color-mix(in srgb, #eb912b 11%,var(--card)); border:1px solid #eb912b40; padding:8px; font-size:12px; border-radius:9px; }
+  #sync-note {position:fixed; z-index:90; left:50%; bottom:18px; transform:translateX(-50%); width:max-content; max-width:94vw;}
+  textarea.prompt-input, textarea.ins-input { font:inherit; color:var(--fg); resize:none; min-width:0; font-size:13px; line-height:20px; max-height:144px; min-height:24px; padding:2px 0; }
+  textarea.ins-input { padding:7px 10px; min-height:36px; }
+  .run-circle-btn:disabled, .pop-item:disabled, .result-row:disabled { opacity:.46; cursor:default; }
+  .filters { justify-content:flex-start; flex-wrap:wrap; }
+  .filters button, .result-row, .finder { border:0; color:var(--fg); background:var(--recessed); padding:8px 10px; font-size:12px; border-radius:9px; }
+  .filters [aria-pressed=true], .result-row:hover { color:var(--accent-fg); background:var(--accent-soft); }
+  .finder { font-size:14px; padding:12px; border:1px solid var(--border); }
+  .results { display:flex; flex-direction:column; gap:5px; overflow:auto; max-height:50vh; color:var(--muted); font-size:13px; }
+  .result-row { text-align:left; padding:12px; }
+  .result-row span:first-child { min-width:0; overflow-wrap:anywhere; }
+  .result-row span:last-child { flex:none; color:var(--accent-fg); }
+  .result-row small { display:block; margin-top:5px; color:var(--muted); font-size:11px; }
+  .picker-head strong { overflow-wrap:anywhere; }
+  button:focus-visible, .finder:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  @media(max-width:768px) {
+    body.mobile-stack .canvas-plane { padding-top:58px; }
+    body.mobile-stack .tree-children { padding-left:8px; }
+    .mini-tool, .tactile-pill { min-height:32px; }
+    .run-circle-btn { min-width:34px; height:34px; }
+    .switch-host, .pop-item { min-height:40px; }
+    .top-right { gap:4px; }
+    .filters { gap:4px; }
+    .filters button { padding:8px 6px; }
+    .modal-panel { padding:16px; }
+    .ins-footer { padding-bottom:max(12px,env(safe-area-inset-bottom)); }
+    .inspector-drawer { height:78dvh; }
+    textarea.prompt-input:focus, textarea.ins-input:focus, .finder { font-size:16px; }
+  }
+
+  @media(max-width:768px) {
+    .inspector-drawer { position:fixed; }
+    .tabs-bar-group { min-width:0; }
+    body.mobile-stack .wf-node { min-width:0; }
+    body.mobile-stack .tree-children .tree-children { padding-left:0; border:0; }
+  }
 </style>
 </head>
 <body>
@@ -1323,6 +1370,7 @@
     </div>
 
     <div class="top-right">
+      <button class="icon-pill-btn" data-action="find-task" title="查找任务 ⌘K" aria-label="查找任务"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="hide-mobile-text">查找任务</span></button>
       <button id="mobile-layout-btn" class="icon-pill-btn mobile-only" data-action="toggle-mobile-stack" title="切换单列/导图"></button>
       <button id="sessions-btn" class="icon-pill-btn" style="display:none" data-action="open-live-sessions"></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="24/7 Ubuntu 独立后端与算力机器总控"></button>
@@ -1386,11 +1434,9 @@
       </div>
       <div id="ins-messages" class="ins-messages"></div>
       <div class="ins-footer">
-        <input
-          id="ins-input"
+        <textarea rows="1" aria-label="发送消息" id="ins-input"
           class="ins-input"
-          placeholder="追问、补充上下文或实时干预当前会话…"
-        />
+          placeholder="追问或补充要求，Shift + 回车换行"></textarea>
         <button id="ins-send-btn" class="icon-pill-btn primary" style="height:33px;padding:0 13px" data-action="send-inspector-prompt">发送</button>
       </div>
     </aside>
@@ -1405,7 +1451,8 @@
   <div id="modal-panel" class="modal-panel"></div>
 </div>
 
-<div id="toast" class="toast-pill"></div>
+<div id="sync-note" role="status" hidden></div>
+<div role="status" id="toast" class="toast-pill"></div>
 
 <script type="module">
   /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
@@ -1442,12 +1489,16 @@
   }
 
   async function callHub(name, input = {}) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.focusNative'].includes(name)) {
+      throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
+    }
     if (isOrcaFrame) {
       return await window.orca.plugin.request('hub.action', { name, input });
     }
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(name === 'mindflow.runNode' || name === 'feishu.addUrl' ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -1475,7 +1526,7 @@
     reloadInFlight: false,
     expandedInputs: new Set(),
     expandedOutputs: new Set(),
-    draftPrompts: new Map(),
+
     draftTitles: new Map(),
     lastTreeSig: ''
   };
@@ -1641,7 +1692,7 @@
 
     stage.addEventListener('wheel', (e) => {
       if (ui.mobileStack && mobileMedia.matches) return;
-      if (e.target.closest('.inspector-drawer, .out-rail')) return;
+      if (e.target.closest('.inspector-drawer, .out-rail, textarea')) return;
       e.preventDefault();
       closePopMenu();
       if (e.ctrlKey || e.metaKey) {
@@ -1690,6 +1741,157 @@
   }
 
   /* ================= 数据查询辅助 ================= */
+
+  const byId = id => document.getElementById(id);
+  const stateLabels = {working:'运行中', waiting:'等待中', blocked:'需处理', offline:'离线', idle:'待启动', done:'已就绪'};
+  const activity = n => ui.busyNodes.has(n.id) ? '派发中' :
+    findHostMeta(n.host).online === false ? '离线' :
+    n.liveState === 'offline' && n.sessionHost && n.sessionHost !== n.host ? '可接力' :
+    stateLabels[n.liveState] || (n.orcaSessionId ? '已就绪' : '待启动');
+
+  function locateTask(id, edit = false) {
+    const card = byId('wf-node-' + id);
+    if (!card) return;
+    highlightSelectedNodeDomOnly(id);
+    if (ui.mobileStack && mobileMedia.matches) {
+      card.scrollIntoView({block:'center'});
+    } else {
+      const stage = byId('stage').getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      ui.panX += stage.left + (stage.width - box.width) / 2 - box.left;
+      ui.panY += stage.top + Math.max(75, (stage.height - box.height) / 2) - box.top;
+      applyViewportTransform();
+    }
+    if (edit) {
+      const title = card.querySelector('.node-title-input');
+      title.focus({preventScroll:true});
+      title.select();
+    }
+  }
+
+  function browseTasks() {
+    const tasks = ui.snap.pages.flatMap(page => page.nodes.map(node => ({page,node})));
+    const filters = {
+      '全部': () => true,
+      '运行中': n => n.liveState === 'working' || ui.busyNodes.has(n.id),
+      '待处理': n => ['waiting','blocked','offline'].includes(n.liveState) || !findHostMeta(n.host).online,
+      '有产出': n => n.outputs?.length
+    };
+    openModal(`<div class="picker-head"><strong>查找任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <input class="finder" id="task-query" placeholder="搜索工作区、任务、机器或模型" aria-label="查找任务">
+      <div class="filters"></div><div class="results"></div>`);
+    const panel = byId('modal-panel');
+    const input = byId('task-query');
+    let filter = '全部';
+    function draw() {
+      const tabs = panel.querySelector('.filters');
+      tabs.replaceChildren();
+      for (const [label,test] of Object.entries(filters)) {
+        const button = document.createElement('button');
+        button.textContent = label + ' ' + tasks.filter(t => test(t.node)).length;
+        button.setAttribute('aria-pressed', label === filter);
+        button.onclick = () => { filter = label; draw(); };
+        tabs.append(button);
+      }
+      const results = panel.querySelector('.results');
+      results.replaceChildren();
+      for (const {page,node} of tasks) {
+        const host = stripLeadingEmoji(findHostMeta(node.host).label);
+        if (!filters[filter](node) || ![page.title,node.title,host,node.model].join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
+        const row = document.createElement('button');
+        row.className = 'result-row';
+        row.innerHTML = `<span><b>${esc(node.title)}</b><small>${esc(page.title)} · ${esc(host)}</small></span><span>${activity(node)}</span>`;
+        row.onclick = () => runUiTask(async () => {
+          closeModal();
+          closeInspector();
+          if (activePage()?.id !== page.id) await selectPage(page.id);
+          locateTask(node.id);
+        });
+        results.append(row);
+      }
+      if (!results.children.length) results.textContent = '没有匹配的任务';
+    }
+    input.oninput = draw;
+    input.onkeydown = e => {
+      if (e.key === 'Enter' && !e.isComposing) panel.querySelector('.result-row')?.click();
+    };
+    draw();
+    input.focus();
+  }
+
+  function browseInputs(nodeId) {
+    const page = activePage();
+    const target = page.nodes.find(n => n.id === nodeId);
+    if (!target) return;
+    const shelf = ui.snap.shelf || [];
+    openModal(`<div class="picker-head"><strong>添加到「${esc(target.title)}」</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <input class="finder" id="source-query" placeholder="搜索上下文或工作区" aria-label="搜索上下文">
+      <div class="results"></div>`);
+    const input = byId('source-query');
+    const results = byId('modal-panel').querySelector('.results');
+    function draw() {
+      results.replaceChildren();
+      for (const item of shelf) {
+        if (![item.title,item.scope].join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
+        const row = document.createElement('button');
+        row.className = 'result-row';
+        row.disabled = (target.inputs || []).some(i => i.sourceKey === item.key);
+        row.innerHTML = `<span><b>${esc(item.title)}</b><small>${esc(item.scope)}</small></span><span>${row.disabled ? '已添加' : '添加'}</span>`;
+        row.onclick = () => runUiTask(async () => {
+          closeModal();
+          if (page.id !== activePage()?.id) return showToast('工作区已变化，请重新选择');
+          await quickMountShelfItem(-1, item, target);
+        });
+        results.append(row);
+      }
+      if (!results.children.length) results.textContent = shelf.length ? '没有匹配的上下文' : '素材架为空，请先从顶部添加飞书文档';
+    }
+    input.oninput = draw;
+    draw();
+    input.focus();
+  }
+
+  // Keep drafts in this browser tab only. Storage can be unavailable in an Orca frame.
+  const drafts = new Map();
+  function draftKey(nodeId, kind) {
+    return JSON.stringify(['mindflow-v2',ui.snap?.hubConfig?.hubUrl || ui.snap?.hubMode,activePage()?.id,nodeId,kind]);
+  }
+  function readDraft(key) {
+    if (drafts.has(key)) return drafts.get(key);
+    try { return sessionStorage.getItem(key); } catch { return null; }
+  }
+  function storeDraft(key, value) {
+    drafts.set(key, value);
+    try {
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key,value);
+    } catch {}
+  }
+  function resizeComposer(el) {
+    el.style.height = 'auto';
+    el.style.height = Math.min(144,el.scrollHeight + 2) + 'px';
+    requestAnimationFrame(drawEdges);
+  }
+  const composer = byId('ins-input');
+  composer.oninput = () => {
+    storeDraft(composer.dataset.key, composer.value);
+    resizeComposer(composer);
+  };
+  function restoreComposer(nodeId) {
+    const key = draftKey(nodeId,'chat');
+    if (composer.dataset.key === key) return;
+    ui.chatReqSeq++;
+    composer.dataset.key = key;
+    composer.value = readDraft(key) || '';
+    resizeComposer(composer);
+  }
+  function checkTarget(node) {
+    if (!node) return false;
+    if (findHostMeta(node.host).online !== false) return true;
+    showToast('执行机器离线，请先选择在线机器。草稿已保留');
+    return false;
+  }
+
   function activePage() {
     if (!ui.snap || !Array.isArray(ui.snap.pages)) return null;
     return ui.snap.pages.find((p) => p.id === ui.snap.activePageId) || ui.snap.pages[0] || null;
@@ -1706,7 +1908,8 @@
 
   function findHostMeta(hostId) {
     const hosts = ui.snap?.catalog?.hosts || [];
-    return hosts.find((h) => h.id === hostId) || hosts[0] || { id: 'local', label: '本地 Mac', online: true };
+    if (!hostId || hostId === 'auto') return hosts.find(h => h.online) || hosts[0] || {label:'等待接入', online:false};
+    return hosts.find(h => h.id === hostId) || {id:hostId, label:hostId, online:false};
   }
 
   function findModelMeta(agent, model) {
@@ -1902,9 +2105,9 @@
     );
 
     const draftTitle = ui.draftTitles.has(node.id) ? ui.draftTitles.get(node.id) : node.title;
-    const draftPrompt = ui.draftPrompts.has(node.id) ? ui.draftPrompts.get(node.id) : (node.orcaSessionId ? '' : (node.prompt || ''));
+    const draftPrompt = readDraft(draftKey(node.id,'card')) ?? (node.orcaSessionId ? '' : (node.prompt || ''));
 
-    let placeholder = '输入任务需求，回车启动…';
+    let placeholder = mobileMedia.matches ? '输入任务，点击右侧启动…' : '输入任务，回车启动 · Shift + 回车换行';
     let btnClass = '';
     let btnIcon = isBusy ? ICONS.spinner : ICONS.play;
     let btnTitle = '在此节点启动任务';
@@ -1981,7 +2184,10 @@
              data-node-id="${esc(node.id)}"
              data-parent-id="${esc(node.parentId || '')}">
 
-          ${inputsHtml}
+          <div class="task-line"><span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
+            <button class="mini-tool" data-action="browse-inputs" data-node-id="${esc(node.id)}">${ICONS.plus} 上下文${inputs.length ? ' · '+inputs.length : ''}</button>
+          </div>
+          ${inputs.length ? inputsHtml : ''}
 
           <div class="node-head">
             <div class="node-title-group">
@@ -2023,24 +2229,22 @@
               ${ICONS.chevDown}
             </button>
 
-            ${modelChanged ? `<span class="relay-hint-tag">切模型接力</span>` : ''}
+            ${modelChanged ? `<span class="relay-hint-tag">新会话接力</span>` : ''}
           </div>
 
-          ${digestText ? `
+          ${!hostOnline ? `<button class="switch-host" data-action="open-host-popover" data-node-id="${esc(node.id)}">执行机器离线 · 选择在线机器 →</button>` : ''}
+          ${digestText && (!isOffline || node.lastAssistantMessage) ? `
             <div class="ai-digest" data-action="open-node-chat" data-node-id="${esc(node.id)}" title="点击展开右侧完整对话">
               ${esc(digestText)}
             </div>
           ` : ''}
 
           <div class="prompt-dock">
-            <input class="prompt-input"
-                   data-prompt-node="${esc(node.id)}"
-                   value="${esc(draftPrompt)}"
-                   placeholder="${esc(placeholder)}" />
+            <textarea class="prompt-input" rows="1" aria-label="任务指令" data-prompt-node="${esc(node.id)}" placeholder="${esc(placeholder)}">${esc(draftPrompt)}</textarea>
             <button class="run-circle-btn ${btnClass}"
                     data-action="trigger-run-node"
                     data-node-id="${esc(node.id)}"
-                    ${isBusy ? 'disabled' : ''}
+                    ${isBusy || !hostOnline ? 'disabled' : ''}
                     title="${esc(btnTitle)}">
               ${btnIcon}
             </button>
@@ -2102,12 +2306,14 @@
 
     container.querySelectorAll('[data-prompt-node]').forEach((inp) => {
       const nodeId = inp.dataset.promptNode;
+      if (inp.value) resizeComposer(inp);
       inp.addEventListener('focus', () => highlightSelectedNodeDomOnly(nodeId));
       inp.addEventListener('input', () => {
-        ui.draftPrompts.set(nodeId, inp.value);
+        storeDraft(draftKey(nodeId,'card'), inp.value);
+        resizeComposer(inp);
       });
       inp.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' && !ev.isComposing) {
+        if (ev.key === 'Enter' && !ev.shiftKey && !mobileMedia.matches && !ev.isComposing) {
           ev.preventDefault();
           void triggerRunNode(nodeId);
         }
@@ -2251,6 +2457,7 @@
   }, { capture: true });
 
   document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
       if (ui.menuOpen) closePopMenu();
       else if (document.getElementById('modal-backdrop').classList.contains('open')) closeModal();
@@ -2306,7 +2513,7 @@
       const online = h.online !== false && h.kind !== 'placeholder';
       return `
         <button class="pop-item ${active ? 'active' : ''}"
-                data-action="pick-node-host"
+                data-action="pick-node-host" ${online ? '' : 'disabled'}
                 data-node-id="${esc(nodeId)}"
                 data-host-id="${esc(h.id)}">
           <span class="pop-item-left">
@@ -2396,6 +2603,7 @@
       title: '新并行主事项'
     });
     renderAll(true);
+    locateTask(ui.snap.selectedNodeId,true);
   }
 
   async function spawnChildBranch(parentId) {
@@ -2408,6 +2616,7 @@
       title: '子分支事项'
     });
     renderAll(true);
+    locateTask(ui.snap.selectedNodeId,true);
   }
 
   async function removeNode(nodeId) {
@@ -2434,11 +2643,10 @@
     renderAll(true);
   }
 
-  async function quickMountShelfItem(idx) {
-    const item = ui.snap?.shelf?.[idx];
+  async function quickMountShelfItem(idx, item = ui.snap?.shelf?.[idx], target = null) {
     const page = activePage();
     if (!item || !page) return;
-    const targetNode = resolveSelectedNodeInPage(page);
+    const targetNode = target || resolveSelectedNodeInPage(page);
     if (!targetNode) {
       showToast('当前页面暂无可挂载节点');
       return;
@@ -2464,10 +2672,13 @@
     if (ui.busyNodes.has(nodeId)) return;
     const page = activePage();
     if (!page) return;
+    const previousInspector = ui.inspectorNodeId;
     const inp = document.querySelector(`[data-prompt-node="${CSS.escape(nodeId)}"]`);
-    const typedText = (inp ? inp.value : ui.draftPrompts.get(nodeId) || '').trim();
+    const key = draftKey(nodeId,'card');
+    const typedText = (inp?.value ?? readDraft(key) ?? '').trim();
     const node = page.nodes.find((n) => n.id === nodeId);
-    const finalPrompt = typedText || (node && !node.orcaSessionId ? (node.prompt || '').trim() : '');
+    if (!checkTarget(node)) return;
+    const finalPrompt = typedText;
     if (!finalPrompt) {
       showToast('请先输入该节点的任务指令');
       inp?.focus();
@@ -2478,15 +2689,16 @@
     renderWorkflowTrees(true);
     try {
       showToast('正在派发至算力机器…');
-      ui.snap = await callHub('mindflow.runNode', {
+      const result = await callHub('mindflow.runNode', {
         pageId: page.id,
         nodeId,
         promptOverride: finalPrompt
       });
+      if (activePage()?.id === page.id) ui.snap = result;
       // 仅在后端确认派发成功后才清空草稿，失败时完整保留用户已输入文本
-      ui.draftPrompts.delete(nodeId);
+      if ((readDraft(key) ?? finalPrompt).trim() === finalPrompt) storeDraft(key,null);
       const afterInp = document.querySelector(`[data-prompt-node="${CSS.escape(nodeId)}"]`);
-      if (afterInp) afterInp.value = '';
+      if (afterInp && !readDraft(key)) afterInp.value = '';
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
       return;
@@ -2494,10 +2706,11 @@
       ui.busyNodes.delete(nodeId);
       renderAll(true);
     }
-    await openNodeChat(nodeId);
+    if (activePage()?.id === page.id && ui.inspectorNodeId === previousInspector) await openNodeChat(nodeId);
   }
 
   /* ================= 右侧悬浮对话检视器（支持工具聚合、系统条区分、竞态保护） ================= */
+
   function formatMessageBodyHtml(rawText) {
     const escaped = esc(rawText);
     return escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>');
@@ -2583,6 +2796,7 @@
 
   function closeInspector() {
     ui.inspectorOpen = false;
+    ui.chatReqSeq++;
     document.getElementById('inspector').classList.add('closed');
   }
 
@@ -2595,9 +2809,10 @@
       return;
     }
 
+    restoreComposer(node.id);
     document.getElementById('ins-title').textContent = node.title;
     const modelMeta = findModelMeta(node.agent, node.model);
-    const sessionHostId = node.sessionHost || node.launchedHost || node.host;
+    const sessionHostId = node.host;
     const hostMeta = findHostMeta(sessionHostId);
     const isWorking = ui.busyNodes.has(node.id) || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
 
@@ -2609,15 +2824,18 @@
       ${node.orcaSessionId ? `<span>· #${esc(node.orcaSessionId.slice(0, 8))}</span>` : ''}
     `;
 
+    if (hostMeta.online === false || (node.sessionHost && node.sessionHost !== node.host)) {
+      byId('ins-meta').insertAdjacentHTML('beforeend', `<button class="mini-tool" data-action="open-host-popover" data-node-id="${esc(node.id)}">${hostMeta.online === false ? '离线 · 换机器' : '新会话接力'}</button>`);
+    }
     const sendBtn = document.getElementById('ins-send-btn');
-    sendBtn.disabled = ui.busyNodes.has(node.id);
+    sendBtn.disabled = ui.busyNodes.has(node.id) || findHostMeta(node.host).online === false;
     sendBtn.innerHTML = ui.busyNodes.has(node.id) ? `${ICONS.spinner}<span>发送中</span>` : '发送';
 
     const box = document.getElementById('ins-messages');
     if (!node.orcaSessionId) {
       box.innerHTML = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
-          此节点尚未启动对话。<br/>在卡片内或下方输入框填写需求回车，即刻在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上启动。
+          此节点尚未启动对话。<br/>在卡片内或下方输入框填写需求并发送，即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上启动。
         </div>`;
       return;
     }
@@ -2634,12 +2852,13 @@
       });
       if (reqSeq !== ui.chatReqSeq) return;
       const nearBottom = forceScrollBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
-      box.innerHTML = renderChatStreamHtml(
+      const html = renderChatStreamHtml(
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
         chat.offlineHostLabel
       );
+      if (box.innerHTML !== html) box.innerHTML = html;
       if (nearBottom) box.scrollTop = box.scrollHeight;
     } catch (err) {
       if (reqSeq !== ui.chatReqSeq) return;
@@ -2658,7 +2877,8 @@
     }
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
-    if (!text) return;
+    if (!text || !checkTarget(page.nodes.find(n => n.id === targetNodeId))) return;
+    const key = inp.dataset.key;
 
     ui.busyNodes.add(targetNodeId);
     renderWorkflowTrees(true);
@@ -2667,26 +2887,29 @@
     sendBtn.innerHTML = `${ICONS.spinner}<span>发送中</span>`;
 
     try {
-      ui.snap = await callHub('mindflow.runNode', {
+      const result = await callHub('mindflow.runNode', {
         pageId: page.id,
         nodeId: targetNodeId,
         promptOverride: text
       });
-      inp.value = '';
+      if (activePage()?.id === page.id) ui.snap = result;
+      if ((readDraft(key) || '').trim() === text) {
+        storeDraft(key,null);
+        if (inp.dataset.key === key) { inp.value = ''; resizeComposer(inp); }
+      }
       renderAll(true);
       await refreshInspectorChat(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
       ui.busyNodes.delete(targetNodeId);
-      sendBtn.disabled = false;
-      sendBtn.innerHTML = '发送';
+      if (inp.dataset.key === key) { sendBtn.disabled = false; sendBtn.innerHTML = '发送'; }
       renderWorkflowTrees(true);
     }
   }
 
   document.getElementById('ins-input').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.isComposing) {
+    if (ev.key === 'Enter' && !ev.shiftKey && !mobileMedia.matches && !ev.isComposing) {
       ev.preventDefault();
       void sendInspectorPrompt();
     }
@@ -3001,6 +3224,8 @@
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (act === 'find-task' && ui.snap) return browseTasks();
+      if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
       if (act === 'toggle-theme') return toggleTheme();
       if (act === 'toggle-mobile-stack') return toggleMobileStack();
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
@@ -3104,6 +3329,7 @@
         return void runUiTask(async () => {
           ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, host: hostId });
           renderAll(true);
+          if (ui.inspectorOpen) await refreshInspectorChat();
         });
       }
       if (act === 'import-live-session') {
@@ -3183,6 +3409,8 @@
 
   /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
   function renderAll(forceTree = false) {
+    byId('sync-note').hidden = !ui.snap?.remoteUnavailable;
+    byId('sync-note').textContent = 'Hub 暂时离线 · 本地只读预览 · 正在重连';
     renderChrome();
     renderWorkflowTrees(forceTree);
   }
@@ -3195,6 +3423,8 @@
       renderAll(forceTree);
       if (ui.inspectorOpen) await refreshInspectorChat(false);
     } catch (err) {
+      byId('sync-note').hidden = false;
+      byId('sync-note').textContent = '连接中断 · 草稿已保留，正在重连';
       console.warn('Snapshot refresh warning:', err);
     } finally {
       ui.reloadInFlight = false;

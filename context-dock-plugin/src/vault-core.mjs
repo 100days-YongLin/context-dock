@@ -943,7 +943,7 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '', agent
         }
         return false
       })
-      if (filtered.length > 0) candidateWts = filtered
+      candidateWts = filtered
     }
 
     if (candidateWts.length === 0) return null
@@ -1658,7 +1658,7 @@ export function resolveActiveConversationNode(
   }
   // Headless / isolated Vault fallback: match most recently updated session node for this cwd/workspaceId
   const normalizedCwd = cwd ? path.resolve(expandHome(cwd)) : ''
-  const sessionIds = scanSessionNodeIds(root)
+  const sessionIds = scanSessionNodeIds(path.join(root, 'sessions'))
   if (sessionIds.length > 0 && (normalizedCwd || workspaceId)) {
     let bestSessionId = ''
     let bestUpdatedAt = -1
@@ -1826,6 +1826,7 @@ export function recordTaskOutput(
   vaultDir = getMountedVaultDir(),
   {
     nodeId = '',
+    tabId = '',
     workspaceId = '',
     cwd = '',
     title = '工作任务产出',
@@ -1839,6 +1840,7 @@ export function recordTaskOutput(
   const root = ensureVault(vaultDir)
   let resolvedNodeId = resolveActiveConversationNode(root, {
     nodeId,
+    tabId,
     workspaceId,
     cwd,
     agent

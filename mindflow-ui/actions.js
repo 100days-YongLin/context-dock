@@ -1,0 +1,485 @@
+  function toggleFeishuForm(force) {
+    const form = document.getElementById('feishu-inline-form');
+    const next = typeof force === 'boolean' ? force : !form.classList.contains('open');
+    form.classList.toggle('open', next);
+    if (next) document.getElementById('feishu-url-input').focus();
+  }
+
+  async function submitFeishuUrl() {
+    if (ui.feishuBusy) return;
+    const inp = document.getElementById('feishu-url-input');
+    const btn = document.getElementById('feishu-submit-btn');
+    const url = inp.value.trim();
+    if (!url) {
+      inp.focus();
+      return;
+    }
+    ui.feishuBusy = true;
+    btn.disabled = true;
+    btn.innerHTML = `${ICONS.spinner}<span>同步中</span>`;
+    try {
+      showToast('正在同步飞书文档至 PromptRules 素材架…');
+      const res = await callHub('feishu.addUrl', { nodeId: '_global', url });
+      inp.value = '';
+      toggleFeishuForm(false);
+      if (res && Array.isArray(res.pages)) {
+        ui.snap = res;
+        renderAll(true);
+      } else {
+        await reloadSnapshot(true);
+      }
+      showToast('已加入顶部上下文胶囊架');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      ui.feishuBusy = false;
+      btn.disabled = false;
+      btn.textContent = '接入';
+    }
+  }
+
+  document.getElementById('feishu-url-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.isComposing) {
+      ev.preventDefault();
+      void submitFeishuUrl();
+    } else if (ev.key === 'Escape') {
+      toggleFeishuForm(false);
+    }
+  });
+
+  /* ================= 模态框：多算力机工作区选择 & Ubuntu Hub 总控 ================= */
+  function openModal(html) {
+    closePopMenu();
+    document.getElementById('modal-panel').innerHTML = html;
+    document.getElementById('modal-backdrop').classList.add('open');
+  }
+
+  function closeModal() {
+    document.getElementById('modal-backdrop').classList.remove('open');
+  }
+
+  document.getElementById('modal-backdrop').addEventListener('click', (ev) => {
+    if (ev.target === ev.currentTarget) closeModal();
+  });
+
+  function openAddWorkspaceModal() {
+    const projects = ui.snap?.catalog?.projects || [];
+    const hosts = ui.snap?.catalog?.hosts || [];
+    const existingKeys = new Set((ui.snap?.pages || []).map((p) => `${p.nodes?.[0]?.host || ''}::${p.workDir}`));
+    const sorted = [...projects].sort((a, b) => {
+      const ka = `${a.hostId || ''}::${a.workDir}`;
+      const kb = `${b.hostId || ''}::${b.workDir}`;
+      return Number(existingKeys.has(ka)) - Number(existingKeys.has(kb));
+    });
+    window._sortedModalProjects = sorted;
+
+    const hostOptionsHtml = hosts
+      .filter((h) => h.kind !== 'placeholder')
+      .map((h) => `<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))}${h.online === false ? ' (离线)' : ''}</option>`)
+      .join('');
+
+    openModal(`
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <strong style="font-size:15px">打开工作区标签页</strong>
+        <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
+      </div>
+      <div class="proj-grid">
+        ${sorted.map((p, idx) => {
+          const hostName = stripLeadingEmoji(p.hostLabel || findHostMeta(p.hostId).label || '本地');
+          const opened = existingKeys.has(`${p.hostId || ''}::${p.workDir}`);
+          return `
+            <div class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
+              <div style="min-width:0">
+                <div style="font-weight:600;font-size:13px;display:flex;align-items:center;flex-wrap:wrap">
+                  <span>${esc(p.title)}</span>
+                  <span class="host-chip">${esc(hostName)}</span>
+                </div>
+                <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.displayWorkDir || p.workDir)}</div>
+              </div>
+              <span style="font-size:11px;color:var(--accent-fg);white-space:nowrap">${opened ? '再开一页' : '打开 →'}</span>
+            </div>
+          `;
+        }).join('') || `<div style="color:var(--muted);font-size:12px">尚未发现算力机代码仓库，可在下方自定义创建工作区标签。</div>`}
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
+        <input id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
+        <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
+        ${hostOptionsHtml ? `<select id="custom-ws-host" class="field-input" style="width:130px">${hostOptionsHtml}</select>` : ''}
+        <button class="icon-pill-btn primary" style="height:34px" data-action="create-custom-page">新建</button>
+      </div>
+    `);
+
+    document.querySelectorAll('#custom-ws-title, #custom-ws-dir').forEach((el) => {
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && !ev.isComposing) {
+          ev.preventDefault();
+          void createCustomPage();
+        }
+      });
+    });
+  }
+
+  async function createCustomPage() {
+    const title = document.getElementById('custom-ws-title')?.value.trim() || '新工作区';
+    const workDir = document.getElementById('custom-ws-dir')?.value.trim() || '';
+    const host = document.getElementById('custom-ws-host')?.value || '';
+    closeModal();
+    ui.snap = await callHub('mindflow.mutate', { op: 'addPage', title, workDir, host });
+    renderAll(true);
+  }
+
+  async function openHubModal() {
+    let cfg = ui.snap?.hubConfig || {};
+    try {
+      cfg = await callHub('mindflow.getHubConfig', {});
+    } catch {}
+
+    const isStandaloneServer = cfg.mode === 'standalone';
+    const hosts = ui.snap?.catalog?.hosts || [];
+    const safeOrigin =
+      window.location.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : (cfg.hubUrl || 'http://<你的Ubuntu地址:18960>');
+
+    const hostsListHtml = hosts.map((h) => {
+      const online = h.online !== false && h.kind !== 'placeholder';
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:var(--recessed);border:1px solid var(--border)">
+          <span style="display:inline-flex;align-items:center;gap:7px;font-weight:550">
+            <span class="dot ${online ? 'online' : 'offline'}"></span>
+            <span>${esc(stripLeadingEmoji(h.label))}</span>
+          </span>
+          <span style="font-size:11.5px;color:${online ? 'var(--success)' : 'var(--muted)'}">${online ? '在线 · 随时可派发' : '离线'}</span>
+        </div>
+      `;
+    }).join('');
+
+    const ubuntuCmd = `git clone https://github.com/100days-YongLin/context-dock.git && cd context-dock\nbash mindflow-hub/deploy/install-ubuntu-hub.sh --port 18960`;
+    const macMiniCmd = `bash mindflow-hub/deploy/install-mac-worker.sh \\\n  --hub ${isStandaloneServer ? safeOrigin : (cfg.hubUrl || 'http://10.88.88.10:18960')} \\\n  --token ${cfg.token || '<MINDFLOW_TOKEN>'} \\\n  --id mac-mini --name "Mac Mini"`;
+    window._copyUbuntuCmd = ubuntuCmd;
+    window._copyMacMiniCmd = macMiniCmd;
+
+    openModal(`
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <strong style="font-size:15px">24/7 Ubuntu 独立后端 & 多算力机器总控</strong>
+        <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <span class="field-label">已注册算力机器状态（通勤时 MacBook 合盖自动离线，Mac Mini 常驻在线）</span>
+        ${hostsListHtml}
+      </div>
+
+      ${!isStandaloneServer ? `
+        <div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--pill);border:1px solid var(--border)">
+          <div style="font-weight:600;font-size:12.5px">将本机 Orca 接入你的 24/7 Ubuntu Hub</div>
+          <div>
+            <label class="field-label">Ubuntu Hub 访问地址（留空则保持纯本地直连模式）</label>
+            <input id="hub-url-inp" class="field-input" placeholder="例如 http://10.88.88.10:18960" value="${esc(cfg.hubUrl || '')}" />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <div style="flex:1;min-width:160px">
+              <label class="field-label">访问密钥 (MINDFLOW_TOKEN)</label>
+              <input id="hub-token-inp" type="password" class="field-input" placeholder="Ubuntu 部署输出的 Token" value="${esc(cfg.token || '')}" />
+            </div>
+            <div style="width:160px">
+              <label class="field-label">本机算力显示名</label>
+              <input id="hub-wname-inp" class="field-input" placeholder="MacBook Pro" value="${esc(cfg.workerName || 'MacBook Pro')}" />
+            </div>
+          </div>
+          ${cfg.lastError ? `<div style="font-size:11.5px;color:var(--amber-fg)">上次连接提示：${esc(cfg.lastError)}</div>` : ''}
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            ${cfg.enabled ? `<button class="icon-pill-btn" data-action="disconnect-remote-hub">切回本地直连</button>` : ''}
+            <button class="icon-pill-btn primary" data-action="save-remote-hub">保存并接入 Ubuntu Hub</button>
+          </div>
+        </div>
+      ` : `
+        <div style="font-size:12px;color:var(--success);padding:8px 11px;border-radius:9px;background:var(--codex-soft)">
+          当前页面直接运行于独立后端 Hub (${esc(cfg.hostname || safeOrigin)}) · 支持手机浏览器全天候访问
+        </div>
+      `}
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="field-label" style="margin:0">1. Ubuntu 服务器一键常驻部署</span>
+          <button class="mini-tool" data-action="copy-ubuntu-cmd">${ICONS.copy}<span>复制</span></button>
+        </div>
+        <div class="code-box">${esc(ubuntuCmd)}</div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="field-label" style="margin:0">2. Mac Mini 24h 常驻算力接入 (launchd)</span>
+          <button class="mini-tool" data-action="copy-macmini-cmd">${ICONS.copy}<span>复制</span></button>
+        </div>
+        <div class="code-box">${esc(macMiniCmd)}</div>
+      </div>
+    `);
+  }
+
+  /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
+  document.addEventListener('click', (ev) => {
+    const actionEl = ev.target.closest('[data-action]');
+    if (actionEl) {
+      const act = actionEl.dataset.action;
+      if (act === 'find-task' && ui.snap) return browseTasks();
+      if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
+      if (act === 'toggle-theme') return toggleTheme();
+      if (act === 'toggle-mobile-stack') return toggleMobileStack();
+      if (act === 'open-add-workspace') return openAddWorkspaceModal();
+      if (act === 'open-live-sessions') return openLiveSessionsMenu(actionEl);
+      if (act === 'open-hub-modal') return void runUiTask(openHubModal);
+      if (act === 'open-feishu-root') {
+        const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';
+        return openExternalUrl(url);
+      }
+      if (act === 'open-external-url') {
+        ev.stopPropagation();
+        return openExternalUrl(actionEl.dataset.url || '');
+      }
+      if (act === 'toggle-feishu-form') return toggleFeishuForm();
+      if (act === 'close-feishu-form') return toggleFeishuForm(false);
+      if (act === 'submit-feishu-url') return void submitFeishuUrl();
+      if (act === 'add-root-task') return void runUiTask(addRootTask);
+      if (act === 'zoom-out') return stepZoom(-0.12);
+      if (act === 'zoom-in') return stepZoom(0.12);
+      if (act === 'zoom-reset') return resetViewport();
+      if (act === 'close-inspector') return closeInspector();
+      if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
+      if (act === 'send-inspector-prompt') return void sendInspectorPrompt();
+      if (act === 'close-modal') return closeModal();
+
+      if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
+      if (act === 'remove-page') {
+        ev.stopPropagation();
+        return void runUiTask(() => removePage(actionEl.dataset.pageId));
+      }
+      if (act === 'quick-mount-shelf') {
+        return void runUiTask(() => quickMountShelfItem(Number(actionEl.dataset.shelfIdx)));
+      }
+      if (act === 'open-input-target') {
+        ev.stopPropagation();
+        return openInputTarget(actionEl.dataset.url || '', actionEl.dataset.filePath || '');
+      }
+      if (act === 'detach-node-input') {
+        ev.stopPropagation();
+        const page = activePage();
+        if (!page) return;
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', {
+            op: 'detachInput',
+            pageId: page.id,
+            nodeId: actionEl.dataset.nodeId,
+            inputId: actionEl.dataset.inputId
+          });
+          renderAll(true);
+        });
+      }
+      if (act === 'toggle-expand-in') {
+        ev.stopPropagation();
+        const nid = actionEl.dataset.nodeId;
+        if (ui.expandedInputs.has(nid)) ui.expandedInputs.delete(nid);
+        else ui.expandedInputs.add(nid);
+        return renderWorkflowTrees(true);
+      }
+      if (act === 'toggle-expand-out') {
+        ev.stopPropagation();
+        const nid = actionEl.dataset.nodeId;
+        if (ui.expandedOutputs.has(nid)) ui.expandedOutputs.delete(nid);
+        else ui.expandedOutputs.add(nid);
+        return renderWorkflowTrees(true);
+      }
+      if (act === 'open-node-chat') {
+        ev.stopPropagation();
+        return void runUiTask(() => openNodeChat(actionEl.dataset.nodeId));
+      }
+      if (act === 'spawn-child-branch') {
+        ev.stopPropagation();
+        return void runUiTask(() => spawnChildBranch(actionEl.dataset.nodeId));
+      }
+      if (act === 'remove-node') {
+        ev.stopPropagation();
+        return void runUiTask(() => removeNode(actionEl.dataset.nodeId));
+      }
+      if (act === 'open-model-popover') {
+        ev.stopPropagation();
+        return openModelPopover(actionEl, actionEl.dataset.nodeId);
+      }
+      if (act === 'open-host-popover') {
+        ev.stopPropagation();
+        return openHostPopover(actionEl, actionEl.dataset.nodeId);
+      }
+      if (act === 'pick-node-model') {
+        const { nodeId, agent, model } = actionEl.dataset;
+        closePopMenu();
+        const page = activePage();
+        if (!page) return;
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, agent, model });
+          renderAll(true);
+        });
+      }
+      if (act === 'pick-node-host') {
+        const { nodeId, hostId } = actionEl.dataset;
+        closePopMenu();
+        const page = activePage();
+        if (!page) return;
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, host: hostId });
+          renderAll(true);
+          if (ui.inspectorOpen) await refreshInspectorChat();
+        });
+      }
+      if (act === 'import-live-session') {
+        const s = ui.snap?.unboundLiveSessions?.[Number(actionEl.dataset.sessionIdx)];
+        closePopMenu();
+        const page = activePage();
+        if (!s || !page) return;
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', {
+            op: 'importSession',
+            pageId: page.id,
+            orcaSessionId: s.orcaSessionId,
+            title: s.title,
+            agent: s.agent,
+            model: s.model || '',
+            host: s.host
+          });
+          showToast(`已导入会话「${s.title}」`);
+          renderAll(true);
+        });
+      }
+      if (act === 'trigger-run-node') {
+        ev.stopPropagation();
+        return void triggerRunNode(actionEl.dataset.nodeId);
+      }
+      if (act === 'create-page-from-project') {
+        const p = window._sortedModalProjects?.[Number(actionEl.dataset.projIdx)];
+        if (!p) return;
+        closeModal();
+        return void runUiTask(async () => {
+          ui.snap = await callHub('mindflow.mutate', {
+            op: 'addPage',
+            title: p.title,
+            workDir: p.workDir,
+            host: p.hostId || 'local'
+          });
+          renderAll(true);
+        });
+      }
+      if (act === 'create-custom-page') return void runUiTask(createCustomPage);
+      if (act === 'copy-ubuntu-cmd') return void copyText(window._copyUbuntuCmd || '');
+      if (act === 'copy-macmini-cmd') return void copyText(window._copyMacMiniCmd || '');
+      if (act === 'save-remote-hub') {
+        return void runUiTask(async () => {
+          const hubUrl = document.getElementById('hub-url-inp')?.value.trim() || '';
+          const token = document.getElementById('hub-token-inp')?.value.trim() || '';
+          const workerName = document.getElementById('hub-wname-inp')?.value.trim() || 'MacBook Pro';
+          showToast('正在验证并接入 Ubuntu Hub…');
+          await callHub('mindflow.setHubConfig', {
+            enabled: Boolean(hubUrl),
+            hubUrl,
+            token,
+            workerName
+          });
+          closeModal();
+          await reloadSnapshot(true);
+          showToast(hubUrl ? '已成功接入 Ubuntu Hub，本机已上线' : '已切回本地直连模式');
+        });
+      }
+      if (act === 'disconnect-remote-hub') {
+        return void runUiTask(async () => {
+          await callHub('mindflow.setHubConfig', { enabled: false });
+          closeModal();
+          await reloadSnapshot(true);
+          showToast('已切回纯本地直连模式');
+        });
+      }
+      return;
+    }
+
+    // 点击节点卡片空白区域打开右侧对话检视器
+    const nodeCard = ev.target.closest('.wf-node');
+    if (nodeCard && !ev.target.closest('button, input, textarea, select')) {
+      void runUiTask(() => openNodeChat(nodeCard.dataset.nodeId));
+    }
+  });
+
+  /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
+  function renderAll(forceTree = false) {
+    byId('sync-note').hidden = !ui.snap?.remoteUnavailable;
+    byId('sync-note').textContent = 'Hub 暂时离线 · 本地只读预览 · 正在重连';
+    renderChrome();
+    renderWorkflowTrees(forceTree);
+  }
+
+  async function reloadSnapshot(forceTree = false) {
+    if (ui.reloadInFlight) return;
+    ui.reloadInFlight = true;
+    try {
+      ui.snap = await callHub('mindflow.getSnapshot', {});
+      renderAll(forceTree);
+      if (ui.inspectorOpen) await refreshInspectorChat(false);
+    } catch (err) {
+      byId('sync-note').hidden = false;
+      byId('sync-note').textContent = '连接中断 · 草稿已保留，正在重连';
+      console.warn('Snapshot refresh warning:', err);
+    } finally {
+      ui.reloadInFlight = false;
+    }
+  }
+
+  let debounceReloadTimer = null;
+  function scheduleDebouncedReload() {
+    if (debounceReloadTimer) clearTimeout(debounceReloadTimer);
+    debounceReloadTimer = setTimeout(() => {
+      debounceReloadTimer = null;
+      void reloadSnapshot(false);
+    }, 180);
+  }
+
+  initStaticIcons();
+  setupCanvasGestures();
+  applyViewportTransform();
+  await loadPersistedTheme();
+  await reloadSnapshot(true);
+
+  window.addEventListener('resize', () => {
+    closePopMenu();
+    requestAnimationFrame(drawEdges);
+  });
+
+  if (isOrcaFrame && window.orca?.plugin?.on) {
+    try {
+      window.orca.plugin.on('vault.changed', () => scheduleDebouncedReload());
+    } catch {}
+  } else if (!isOrcaFrame && typeof EventSource !== 'undefined') {
+    try {
+      const es = new EventSource('/api/events');
+      es.addEventListener('mindflow.changed', (ev) => {
+        try {
+          const next = JSON.parse(ev.data);
+          // 保留本地桥接信息（若当前为本地桥接入口）
+          if (ui.snap?.hubMode === 'remote-bridged') {
+            next.hubMode = 'remote-bridged';
+            next.hubConfig = ui.snap.hubConfig;
+          }
+          ui.snap = next;
+          renderAll(false);
+          if (ui.inspectorOpen) void refreshInspectorChat(false);
+        } catch {}
+      });
+      es.addEventListener('vault.changed', () => {
+        scheduleDebouncedReload();
+      });
+    } catch {}
+  }
+
+  // 串行 setTimeout 轮询（绝不产生并发请求堆积）
+  async function serialPollLoop() {
+    while (true) {
+      await new Promise((r) => setTimeout(r, 3500));
+      await reloadSnapshot(false);
+    }
+  }
+  void serialPollLoop();

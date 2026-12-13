@@ -79,6 +79,25 @@ bash mindflow-hub/deploy/install-mac-worker.sh \
 
 ---
 
+### 画布操作
+
+- 点击顶部放大镜或按 `⌘K` / `Ctrl+K`，按工作区、任务、机器或模型搜索。可筛选运行中、待处理和有产出的节点，按回车定位首条结果。
+- 点击卡片上的「＋ 上下文」搜索并添加素材。新分支会继承创建时父节点已有的产出。
+- 桌面端回车发送，Shift + 回车换行。手机端回车换行，点击按钮发送。卡片与对话抽屉分别保存草稿，按工作区和节点隔离。浏览器允许 sessionStorage 时，同一标签页刷新可恢复草稿。
+- 机器离线时点击节点上的提示切换在线机器，确认目标后再发送。跨机接力会创建新会话并携带上轮摘要，工作目录和文件需在目标机器上可用。已领取但超时的任务请先核实执行情况。
+
+### 修改画布与回归检查
+
+编辑 `mindflow-ui/` 下的页面模板、样式和脚本。Orca 和 Ubuntu 分别加载独立 HTML，两个入口均从同一套源码生成，无需安装打包依赖。
+
+```bash
+node scripts/build-mindflow.mjs
+node scripts/build-mindflow.mjs --check
+node --test tests/*.test.mjs
+orca plugin check ./context-dock-plugin
+orca plugin test ./context-dock-plugin
+```
+
 ## 快速安装与启用 (macOS + Orca `>= 1.4.291`)
 
 ```bash

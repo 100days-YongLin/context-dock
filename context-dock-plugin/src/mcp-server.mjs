@@ -420,6 +420,7 @@ async function handleToolCall(name, args = {}) {
     const targetNodeId =
       resolveActiveConversationNode(vaultDir, {
         nodeId: args.nodeId || '',
+        tabId: envTabId,
         workspaceId: fallbackWsId,
         cwd: args.cwd || fallbackCwd,
         agent: callerAgent
@@ -463,6 +464,7 @@ async function handleToolCall(name, args = {}) {
     const targetNodeId =
       resolveActiveConversationNode(vaultDir, {
         nodeId: args.nodeId || '',
+        tabId: envTabId,
         workspaceId: fallbackWsId,
         cwd: baseCwd,
         agent: callerAgent
@@ -515,6 +517,7 @@ async function handleToolCall(name, args = {}) {
     const targetNodeId =
       resolveActiveConversationNode(vaultDir, {
         nodeId: args.nodeId || '',
+        tabId: envTabId,
         workspaceId: fallbackWsId,
         cwd: baseCwd,
         agent: callerAgent
@@ -644,6 +647,7 @@ async function dispatchRpc(msg) {
 
     if (method === 'resources/read') {
       const compiled = compileActiveContext(getMountedVaultDir(), {
+        tabId: extractEnvSessionTabId(),
         cwd: process.env.CONTEXT_DOCK_WORKDIR || process.cwd()
       })
       return {

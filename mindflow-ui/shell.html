@@ -44,11 +44,12 @@
     <nav class="tabs-bar-group" aria-label="项目">
       <button class="nav-label mini-tool tab-edit">项目</button>
       <div id="group-tabs" class="tabs-track"></div>
+      <button id="add-group-tab-btn" class="chrome-new-tab-btn" type="button" title="新建一级项目分组" aria-label="新建一级项目分组"></button>
     </nav>
 
     <div class="top-right">
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
-      <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>工作台<b id="desk-count" hidden></b></button>
+      <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="desk-label">工作台</span><b id="desk-count" hidden></b></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>

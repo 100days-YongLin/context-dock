@@ -87,29 +87,80 @@
   .session-line:hover { background:var(--pill-hover); }
   .session-entry > .ico { color:var(--muted); }
   .session-entry .row-summary { color:var(--muted); }
-  .subprojects { display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px; background:var(--chrome); border-bottom:1px solid var(--border); }
+  .subprojects {
+    position:relative; z-index:20; display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px;
+    background:var(--chrome-tab-surface); border-top:1px solid var(--chrome-tab-edge); border-bottom:1px solid var(--border);
+  }
   .nav-label { color:var(--muted); font-size:11px; flex:none; padding:0 4px; }
   .tabs-track { padding-inline:4px; }
   .ws-tab { position:relative; user-select:none; touch-action:pan-y; }
   .ws-tab.dragging { opacity:0.45; cursor:grabbing; }
   .tabs-track.reordering-tabs,.tabs-track.reordering-tabs .ws-tab { cursor:grabbing; touch-action:none; }
-  .ws-tab.drop-before::before,.ws-tab.drop-after::after {
-    content:''; position:absolute; top:4px; bottom:4px; width:2px;
+  .tabs-bar-group .tab-edit { height:26px; margin-bottom:6px; }
+  #group-tabs {
+    align-self:stretch; align-items:flex-end; gap:0; padding:6px 12px 0;
+    overflow-x:auto; overflow-y:hidden; scroll-padding-inline:12px;
+  }
+  #group-tabs .ws-tab {
+    height:30px; margin:0 2px 4px; padding:0 12px; gap:5px; font-size:12.5px;
+    border-radius:8px; background:transparent; color:var(--muted);
+  }
+  #group-tabs .ws-tab:not(.active):hover { background:var(--chrome-tab-hover); color:var(--fg); }
+  #group-tabs .ws-tab:not(.active)::before {
+    content:''; position:absolute; left:-3px; top:50%; transform:translateY(-50%);
+    height:14px; width:1px; background:var(--chrome-tab-sep); pointer-events:none;
+  }
+  #group-tabs .ws-tab:not(.active):is(:first-child,:hover,.drop-before)::before,
+  #group-tabs .ws-tab:is(.active,:hover,.drop-group-target) + .ws-tab:not(.active)::before { opacity:0; }
+
+  /* The extra four pixels sit below the text, over the toolbar's top rule. */
+  #group-tabs .ws-tab.active {
+    height:34px; margin-bottom:0; padding:0 13px 4px; border-radius:10px 10px 0 0;
+    background:var(--chrome-tab-surface); color:var(--fg); font-weight:600; z-index:3;
+    border:1px solid var(--chrome-tab-edge); border-bottom-color:var(--chrome-tab-surface);
+  }
+  #group-tabs .ws-tab.active::before,#group-tabs .ws-tab.active::after {
+    content:''; position:absolute; bottom:-1px; width:10px; height:10px; pointer-events:none;
+    background:
+      radial-gradient(circle at 0 0,transparent 8.8px,var(--chrome-tab-edge) 9px 9.8px,transparent 10px),
+      radial-gradient(circle at 0 0,var(--chrome-strip-bg) 8.8px,var(--chrome-tab-surface) 9px);
+  }
+  #group-tabs .ws-tab.active::before { left:-10px; }
+  #group-tabs .ws-tab.active::after { right:-10px; transform:scaleX(-1); }
+  #group-tabs .ws-tab small {
+    padding:0 5px; height:16px; line-height:16px; border-radius:999px; font-size:10.5px;
+    font-variant-numeric:tabular-nums; background:var(--pill); color:var(--muted);
+  }
+  #group-tabs .ws-tab.active small { background:var(--accent-soft); color:var(--accent-fg); font-weight:650; }
+  .chrome-new-tab-btn {
+    width:26px; height:26px; margin:0 4px 6px 2px; border-radius:50%; border:0;
+    background:transparent; color:var(--muted); display:inline-flex; align-items:center;
+    justify-content:center; flex:none; cursor:pointer;
+  }
+  .chrome-new-tab-btn:hover { background:var(--chrome-tab-hover); color:var(--fg); }
+
+  /* Keep the first row's pseudo-elements reserved for the curved corners. */
+  .tab-drop-line { position:absolute; pointer-events:none; }
+  #ws-tabs .ws-tab.drop-before::before,#ws-tabs .ws-tab.drop-after::after,
+  #group-tabs .ws-tab:is(.drop-before,.drop-after) .tab-drop-line {
+    content:''; position:absolute; top:4px; bottom:4px; width:2px; z-index:4;
     border-radius:2px; background:var(--accent); pointer-events:none;
   }
-  .ws-tab.drop-before::before { left:-4px; }
-  .ws-tab.drop-after::after { right:-4px; }
-  #group-tabs .ws-tab { padding:0 8px; gap:5px; }
-  #group-tabs .ws-tab.active { background:var(--accent-soft); border-color:transparent; color:var(--accent-fg); box-shadow:none; }
-  #group-tabs small { font-size:10px; font-variant-numeric:tabular-nums; opacity:.8; }
-  #ws-tabs .ws-tab { height:27px; }
-  #ws-tabs .ws-tab.active { color:var(--fg); background:var(--pill); border-color:transparent; }
+  #ws-tabs .drop-before::before,#group-tabs .drop-before .tab-drop-line { left:-4px; }
+  #ws-tabs .drop-after::after,#group-tabs .drop-after .tab-drop-line { right:-4px; }
+  #group-tabs .active .tab-drop-line { max-height:20px; }
+  #ws-tabs .ws-tab { height:27px; touch-action:none; }
+  #ws-tabs .ws-tab:not(.active):hover { background:var(--pill-hover); }
+  #ws-tabs .ws-tab.active {
+    background:var(--accent-soft); color:var(--accent-fg); font-weight:600;
+    border-color:color-mix(in srgb,var(--accent) 28%,transparent);
+  }
   #add-ws-tab-btn { flex:none; padding:0 8px; }
   @media(max-width:1100px) { .top-right .hide-mobile-text { display:none; } }
   @media(max-width:768px) {
     .subprojects { padding:4px 8px; gap:4px; }
     .nav-label { padding:0 2px; }
-    #group-tabs .ws-tab,#ws-tabs .ws-tab { font-size:12px; padding:0 7px; }
+    #group-tabs .ws-tab,#ws-tabs .ws-tab { font-size:12px; padding-inline:7px; }
   }
 
   #project-loading:not([hidden]) { flex:1; display:grid; place-items:center; font-size:14px; color:var(--muted); }
@@ -125,8 +176,18 @@
   .notif-pill.running { background:var(--amber-soft); color:var(--amber-fg); }
   .notif-pill.finished { background:var(--codex-soft); color:var(--codex-fg); }
 
-  #ws-tabs .ws-tab { touch-action:none; }
-  #group-tabs .ws-tab.drop-group-target {
+  /* Keep the scrollable project strip usable when both notification categories are present. */
+  @media(max-width:620px) {
+    .topbar { gap:3px; padding-inline:4px; }
+    .top-right .icon-pill-btn { gap:3px; padding-inline:5px; }
+    .top-right .desk-label,#desk-count { display:none; }
+    .top-right .notif-pill { padding:0; background:none; gap:0; }
+    .notif-pill > span:last-child { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+    .tabs-bar-group { gap:0; }
+    .tabs-bar-group .tab-edit { padding-inline:3px; }
+    .chrome-new-tab-btn { margin-inline:0; }
+  }
+  #group-tabs .ws-tab:not(.active).drop-group-target {
     outline:1px solid #479bff; outline-offset:-1px; background:rgba(55,144,255,.16);
     box-shadow:0 0 9px rgba(55,144,255,.24);
   }

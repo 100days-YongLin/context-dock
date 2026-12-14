@@ -184,6 +184,32 @@
     return hosts.map(h=>`<option value="${esc(h.id)}" ${selected===h.id?'selected':''}>${esc(stripLeadingEmoji(h.label || h.id))}${h.online===false?' (离线)':''}</option>`).join('');
   }
 
+  function openQuickGroup() {
+    openModal(`<div class="picker-head"><strong>新建项目分组</strong>
+      <button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div>
+      <input id="quick-group-title" class="finder" aria-label="项目分组名称" maxlength="100" placeholder="输入一级项目分组名称">
+      <button id="quick-group-create" class="icon-pill-btn primary">创建</button>`);
+    const field = byId('quick-group-title'), create = byId('quick-group-create');
+    field.focus();
+    field.onkeydown = e=>{ if (e.key==='Enter' && !e.isComposing) create.click(); };
+    create.onclick = ()=>runUiTask(async()=>{
+      const title = field.value.trim();
+      if (!title) { field.focus(); return showToast('请填写分组名称'); }
+      if (create.disabled) return;
+      create.disabled = true;
+      try {
+        ui.snap = await callHub('mindflow.mutate',{op:'createTabGroup',title});
+        const key = 'custom:'+ui.snap.customGroups.at(-1).id;
+        renderChrome();
+        if (!create.isConnected) return;
+        closeModal();
+        const tab = [...byId('group-tabs').children].find(el=>el.dataset.groupKey===key);
+        tab?.scrollIntoView({block:'nearest',inline:'nearest'});
+        tab?.focus({preventScroll:true});
+      } finally { create.disabled = false; }
+    });
+  }
+
   function editTab(entry,kind,scope) {
     const key = entry.editKey, group = kind === '项目', page = entry.page;
     const current = ui.snap.tabLabels?.[key];
@@ -423,6 +449,7 @@
       }
       button.title = row.tooltip;
       button.textContent = row.label;
+      if (track.id==='group-tabs') button.insertAdjacentHTML('beforeend','<span class="tab-drop-line" aria-hidden="true"></span>');
       if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working"></span>');
       if (row.count) button.insertAdjacentHTML('beforeend',`<small>${row.count}</small>`);
       button.oncontextmenu = e => { e.preventDefault(); editTab(row,kind,scope); };
@@ -443,8 +470,9 @@
     const focus = buttons[activeIndex];
     if (focus) {
       const bounds = track.getBoundingClientRect(), tab = focus.getBoundingClientRect();
-      if (tab.left < bounds.left) track.scrollLeft += tab.left - bounds.left;
-      else if (tab.right > bounds.right) track.scrollLeft += tab.right - bounds.right;
+      const inset = track.id==='group-tabs' ? 12 : 0;
+      if (tab.left < bounds.left+inset) track.scrollLeft += tab.left - bounds.left - inset;
+      else if (tab.right > bounds.right-inset) track.scrollLeft += tab.right - bounds.right + inset;
     }
     track.onwheel = e => {
       if (track.scrollWidth <= track.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;

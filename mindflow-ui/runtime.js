@@ -255,6 +255,9 @@
 
   function initStaticIcons() {
     document.getElementById('brand-icon').innerHTML = ICONS.flow;
+    const addGroup = byId('add-group-tab-btn');
+    addGroup.innerHTML = ICONS.plus;
+    addGroup.onclick = openQuickGroup;
     document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
     document.getElementById('ins-copy-sid-btn').innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;

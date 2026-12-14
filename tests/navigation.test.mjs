@@ -463,3 +463,23 @@ test('drawer width clamps, persists across both stores and supports keyboard and
   assert.equal(px,null)
   assert.equal(records.at(-1)[1],'')
 })
+
+test('Chrome project tabs share the subproject surface and keep drop markers separate from corners',()=>{
+  for (const file of ['mindflow-hub/public/index.html','context-dock-plugin/src/editor.html']) {
+    const html=fs.readFileSync(new URL('../'+file,import.meta.url),'utf8')
+    assert.match(html,/id="group-tabs"[^>]*><\/div>\s*<button id="add-group-tab-btn"/)
+    assert.match(html,/id="quick-group-title"/)
+    for (const [theme,strip,surface] of [[':root {','#0a0b0e','#181a20'],[':root[data-theme="light"] {','#dfe3ec','#ffffff']]) {
+      const start=html.indexOf(theme)
+      assert.ok(start>=0)
+      const block=html.slice(start,html.indexOf('}',start))
+      assert.ok(block?.includes('--chrome-strip-bg: '+strip))
+      assert.ok(block.includes('--chrome-tab-surface: '+surface))
+      for (const token of ['hover','edge','sep']) assert.ok(block.includes('--chrome-tab-'+token+':'))
+    }
+    assert.match(html,/#group-tabs \.ws-tab\.active\s*\{[^}]*background:var\(--chrome-tab-surface\)/)
+    assert.match(html,/\.subprojects\s*\{[^}]*background:var\(--chrome-tab-surface\)/)
+    assert.match(html,/#group-tabs \.ws-tab\.active::before,#group-tabs \.ws-tab\.active::after\s*\{[^}]*radial-gradient/)
+    assert.match(html,/#group-tabs \.ws-tab:is\(\.drop-before,\.drop-after\) \.tab-drop-line/)
+  }
+})

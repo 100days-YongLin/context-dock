@@ -225,6 +225,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     --mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace;
     --bg: #070708;
     --chrome: #101013;
+    --chrome-strip-bg: #0a0b0e;
+    --chrome-tab-surface: #181a20;
+    --chrome-tab-hover: rgb(255 255 255 / 7.5%);
+    --chrome-tab-edge: rgb(255 255 255 / 12%);
+    --chrome-tab-sep: rgb(255 255 255 / 13%);
     --card: #131317;
     --card-hover: #1c1c22;
     --recessed: #1e1e23;
@@ -279,6 +284,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     color-scheme: light;
     --bg: #f7f7f8;
     --chrome: #fff;
+    --chrome-strip-bg: #dfe3ec;
+    --chrome-tab-surface: #ffffff;
+    --chrome-tab-hover: rgb(10 12 18 / 6.5%);
+    --chrome-tab-edge: rgb(10 12 18 / 12%);
+    --chrome-tab-sep: rgb(10 12 18 / 15%);
     --card: #fff;
     --card-hover: #fafafa;
     --recessed: #f2f2f4;
@@ -371,14 +381,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 
   /* ================= 1. 顶部紧凑浏览器式工作区标签栏 ================= */
   .topbar {
-    height: 44px;
+    height: 42px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     padding: 0 10px;
-    background: var(--chrome);
-    border-bottom: 1px solid var(--border);
+    background: var(--chrome-strip-bg);
+    border-bottom: 0;
     z-index: 30;
     flex-shrink: 0;
   }
@@ -410,8 +420,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
 
   .tabs-bar-group {
+    position: relative;
+    z-index: 25;
+    align-self: stretch;
+    margin-bottom: -1px;
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     gap: 4px;
     flex: 1 1 auto;
     min-width: 0;
@@ -444,7 +458,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
-    transition: all 0.14s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .ws-tab:hover {
     color: var(--fg);
@@ -1579,29 +1593,80 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .session-line:hover { background:var(--pill-hover); }
   .session-entry > .ico { color:var(--muted); }
   .session-entry .row-summary { color:var(--muted); }
-  .subprojects { display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px; background:var(--chrome); border-bottom:1px solid var(--border); }
+  .subprojects {
+    position:relative; z-index:20; display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px;
+    background:var(--chrome-tab-surface); border-top:1px solid var(--chrome-tab-edge); border-bottom:1px solid var(--border);
+  }
   .nav-label { color:var(--muted); font-size:11px; flex:none; padding:0 4px; }
   .tabs-track { padding-inline:4px; }
   .ws-tab { position:relative; user-select:none; touch-action:pan-y; }
   .ws-tab.dragging { opacity:0.45; cursor:grabbing; }
   .tabs-track.reordering-tabs,.tabs-track.reordering-tabs .ws-tab { cursor:grabbing; touch-action:none; }
-  .ws-tab.drop-before::before,.ws-tab.drop-after::after {
-    content:''; position:absolute; top:4px; bottom:4px; width:2px;
+  .tabs-bar-group .tab-edit { height:26px; margin-bottom:6px; }
+  #group-tabs {
+    align-self:stretch; align-items:flex-end; gap:0; padding:6px 12px 0;
+    overflow-x:auto; overflow-y:hidden; scroll-padding-inline:12px;
+  }
+  #group-tabs .ws-tab {
+    height:30px; margin:0 2px 4px; padding:0 12px; gap:5px; font-size:12.5px;
+    border-radius:8px; background:transparent; color:var(--muted);
+  }
+  #group-tabs .ws-tab:not(.active):hover { background:var(--chrome-tab-hover); color:var(--fg); }
+  #group-tabs .ws-tab:not(.active)::before {
+    content:''; position:absolute; left:-3px; top:50%; transform:translateY(-50%);
+    height:14px; width:1px; background:var(--chrome-tab-sep); pointer-events:none;
+  }
+  #group-tabs .ws-tab:not(.active):is(:first-child,:hover,.drop-before)::before,
+  #group-tabs .ws-tab:is(.active,:hover,.drop-group-target) + .ws-tab:not(.active)::before { opacity:0; }
+
+  /* The extra four pixels sit below the text, over the toolbar's top rule. */
+  #group-tabs .ws-tab.active {
+    height:34px; margin-bottom:0; padding:0 13px 4px; border-radius:10px 10px 0 0;
+    background:var(--chrome-tab-surface); color:var(--fg); font-weight:600; z-index:3;
+    border:1px solid var(--chrome-tab-edge); border-bottom-color:var(--chrome-tab-surface);
+  }
+  #group-tabs .ws-tab.active::before,#group-tabs .ws-tab.active::after {
+    content:''; position:absolute; bottom:-1px; width:10px; height:10px; pointer-events:none;
+    background:
+      radial-gradient(circle at 0 0,transparent 8.8px,var(--chrome-tab-edge) 9px 9.8px,transparent 10px),
+      radial-gradient(circle at 0 0,var(--chrome-strip-bg) 8.8px,var(--chrome-tab-surface) 9px);
+  }
+  #group-tabs .ws-tab.active::before { left:-10px; }
+  #group-tabs .ws-tab.active::after { right:-10px; transform:scaleX(-1); }
+  #group-tabs .ws-tab small {
+    padding:0 5px; height:16px; line-height:16px; border-radius:999px; font-size:10.5px;
+    font-variant-numeric:tabular-nums; background:var(--pill); color:var(--muted);
+  }
+  #group-tabs .ws-tab.active small { background:var(--accent-soft); color:var(--accent-fg); font-weight:650; }
+  .chrome-new-tab-btn {
+    width:26px; height:26px; margin:0 4px 6px 2px; border-radius:50%; border:0;
+    background:transparent; color:var(--muted); display:inline-flex; align-items:center;
+    justify-content:center; flex:none; cursor:pointer;
+  }
+  .chrome-new-tab-btn:hover { background:var(--chrome-tab-hover); color:var(--fg); }
+
+  /* Keep the first row's pseudo-elements reserved for the curved corners. */
+  .tab-drop-line { position:absolute; pointer-events:none; }
+  #ws-tabs .ws-tab.drop-before::before,#ws-tabs .ws-tab.drop-after::after,
+  #group-tabs .ws-tab:is(.drop-before,.drop-after) .tab-drop-line {
+    content:''; position:absolute; top:4px; bottom:4px; width:2px; z-index:4;
     border-radius:2px; background:var(--accent); pointer-events:none;
   }
-  .ws-tab.drop-before::before { left:-4px; }
-  .ws-tab.drop-after::after { right:-4px; }
-  #group-tabs .ws-tab { padding:0 8px; gap:5px; }
-  #group-tabs .ws-tab.active { background:var(--accent-soft); border-color:transparent; color:var(--accent-fg); box-shadow:none; }
-  #group-tabs small { font-size:10px; font-variant-numeric:tabular-nums; opacity:.8; }
-  #ws-tabs .ws-tab { height:27px; }
-  #ws-tabs .ws-tab.active { color:var(--fg); background:var(--pill); border-color:transparent; }
+  #ws-tabs .drop-before::before,#group-tabs .drop-before .tab-drop-line { left:-4px; }
+  #ws-tabs .drop-after::after,#group-tabs .drop-after .tab-drop-line { right:-4px; }
+  #group-tabs .active .tab-drop-line { max-height:20px; }
+  #ws-tabs .ws-tab { height:27px; touch-action:none; }
+  #ws-tabs .ws-tab:not(.active):hover { background:var(--pill-hover); }
+  #ws-tabs .ws-tab.active {
+    background:var(--accent-soft); color:var(--accent-fg); font-weight:600;
+    border-color:color-mix(in srgb,var(--accent) 28%,transparent);
+  }
   #add-ws-tab-btn { flex:none; padding:0 8px; }
   @media(max-width:1100px) { .top-right .hide-mobile-text { display:none; } }
   @media(max-width:768px) {
     .subprojects { padding:4px 8px; gap:4px; }
     .nav-label { padding:0 2px; }
-    #group-tabs .ws-tab,#ws-tabs .ws-tab { font-size:12px; padding:0 7px; }
+    #group-tabs .ws-tab,#ws-tabs .ws-tab { font-size:12px; padding-inline:7px; }
   }
 
   #project-loading:not([hidden]) { flex:1; display:grid; place-items:center; font-size:14px; color:var(--muted); }
@@ -1617,8 +1682,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .notif-pill.running { background:var(--amber-soft); color:var(--amber-fg); }
   .notif-pill.finished { background:var(--codex-soft); color:var(--codex-fg); }
 
-  #ws-tabs .ws-tab { touch-action:none; }
-  #group-tabs .ws-tab.drop-group-target {
+  /* Keep the scrollable project strip usable when both notification categories are present. */
+  @media(max-width:620px) {
+    .topbar { gap:3px; padding-inline:4px; }
+    .top-right .icon-pill-btn { gap:3px; padding-inline:5px; }
+    .top-right .desk-label,#desk-count { display:none; }
+    .top-right .notif-pill { padding:0; background:none; gap:0; }
+    .notif-pill > span:last-child { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+    .tabs-bar-group { gap:0; }
+    .tabs-bar-group .tab-edit { padding-inline:3px; }
+    .chrome-new-tab-btn { margin-inline:0; }
+  }
+  #group-tabs .ws-tab:not(.active).drop-group-target {
     outline:1px solid #479bff; outline-offset:-1px; background:rgba(55,144,255,.16);
     box-shadow:0 0 9px rgba(55,144,255,.24);
   }
@@ -2116,11 +2191,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     <nav class="tabs-bar-group" aria-label="项目">
       <button class="nav-label mini-tool tab-edit">项目</button>
       <div id="group-tabs" class="tabs-track"></div>
+      <button id="add-group-tab-btn" class="chrome-new-tab-btn" type="button" title="新建一级项目分组" aria-label="新建一级项目分组"></button>
     </nav>
 
     <div class="top-right">
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
-      <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>工作台<b id="desk-count" hidden></b></button>
+      <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="desk-label">工作台</span><b id="desk-count" hidden></b></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
@@ -2611,6 +2687,9 @@ function documentLink(value) {
 
   function initStaticIcons() {
     document.getElementById('brand-icon').innerHTML = ICONS.flow;
+    const addGroup = byId('add-group-tab-btn');
+    addGroup.innerHTML = ICONS.plus;
+    addGroup.onclick = openQuickGroup;
     document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
     document.getElementById('ins-copy-sid-btn').innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
@@ -4046,6 +4125,32 @@ function documentLink(value) {
     return hosts.map(h=>`<option value="${esc(h.id)}" ${selected===h.id?'selected':''}>${esc(stripLeadingEmoji(h.label || h.id))}${h.online===false?' (离线)':''}</option>`).join('');
   }
 
+  function openQuickGroup() {
+    openModal(`<div class="picker-head"><strong>新建项目分组</strong>
+      <button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div>
+      <input id="quick-group-title" class="finder" aria-label="项目分组名称" maxlength="100" placeholder="输入一级项目分组名称">
+      <button id="quick-group-create" class="icon-pill-btn primary">创建</button>`);
+    const field = byId('quick-group-title'), create = byId('quick-group-create');
+    field.focus();
+    field.onkeydown = e=>{ if (e.key==='Enter' && !e.isComposing) create.click(); };
+    create.onclick = ()=>runUiTask(async()=>{
+      const title = field.value.trim();
+      if (!title) { field.focus(); return showToast('请填写分组名称'); }
+      if (create.disabled) return;
+      create.disabled = true;
+      try {
+        ui.snap = await callHub('mindflow.mutate',{op:'createTabGroup',title});
+        const key = 'custom:'+ui.snap.customGroups.at(-1).id;
+        renderChrome();
+        if (!create.isConnected) return;
+        closeModal();
+        const tab = [...byId('group-tabs').children].find(el=>el.dataset.groupKey===key);
+        tab?.scrollIntoView({block:'nearest',inline:'nearest'});
+        tab?.focus({preventScroll:true});
+      } finally { create.disabled = false; }
+    });
+  }
+
   function editTab(entry,kind,scope) {
     const key = entry.editKey, group = kind === '项目', page = entry.page;
     const current = ui.snap.tabLabels?.[key];
@@ -4285,6 +4390,7 @@ function documentLink(value) {
       }
       button.title = row.tooltip;
       button.textContent = row.label;
+      if (track.id==='group-tabs') button.insertAdjacentHTML('beforeend','<span class="tab-drop-line" aria-hidden="true"></span>');
       if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working"></span>');
       if (row.count) button.insertAdjacentHTML('beforeend',`<small>${row.count}</small>`);
       button.oncontextmenu = e => { e.preventDefault(); editTab(row,kind,scope); };
@@ -4305,8 +4411,9 @@ function documentLink(value) {
     const focus = buttons[activeIndex];
     if (focus) {
       const bounds = track.getBoundingClientRect(), tab = focus.getBoundingClientRect();
-      if (tab.left < bounds.left) track.scrollLeft += tab.left - bounds.left;
-      else if (tab.right > bounds.right) track.scrollLeft += tab.right - bounds.right;
+      const inset = track.id==='group-tabs' ? 12 : 0;
+      if (tab.left < bounds.left+inset) track.scrollLeft += tab.left - bounds.left - inset;
+      else if (tab.right > bounds.right-inset) track.scrollLeft += tab.right - bounds.right + inset;
     }
     track.onwheel = e => {
       if (track.scrollWidth <= track.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;

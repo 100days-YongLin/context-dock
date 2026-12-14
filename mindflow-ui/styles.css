@@ -48,14 +48,14 @@
 
   /* ================= 1. 顶部紧凑浏览器式工作区标签栏 ================= */
   .topbar {
-    height: 44px;
+    height: 42px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     padding: 0 10px;
-    background: var(--chrome);
-    border-bottom: 1px solid var(--border);
+    background: var(--chrome-strip-bg);
+    border-bottom: 0;
     z-index: 30;
     flex-shrink: 0;
   }
@@ -87,8 +87,12 @@
   }
 
   .tabs-bar-group {
+    position: relative;
+    z-index: 25;
+    align-self: stretch;
+    margin-bottom: -1px;
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     gap: 4px;
     flex: 1 1 auto;
     min-width: 0;
@@ -121,7 +125,7 @@
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
-    transition: all 0.14s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .ws-tab:hover {
     color: var(--fg);

@@ -217,12 +217,22 @@
         ev.stopPropagation();
         return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId));
       }
+      const src = activePage()?.nodes.find(n=>n.id===ui.linkingFromId);
       cancelLinkMode();
-      if (!targetCard) return;
+      if (!targetCard) return openDownstreamAt(src,ev.target);
     }
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (act==='add-resource') return openResourceModal();
+      if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);
+      if (act==='disconnect-resource' || act==='remove-resource') return void runUiTask(async()=>{
+        const {nodeId,taskId,resourceId,direction} = actionEl.dataset;
+        const pageId = activePage().id;
+        if (act==='remove-resource' && !await askAction('移除资料节点？','仅移除卡片和连线，保留原文件、文档和所有任务。','移除',true)) return;
+        await resourceMutation(pageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
+        if (byId('modal-backdrop').open) closeModal();
+      });
       if (act === 'plan' || act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId,act==='plan');
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
       if (act === 'jump-notif') {
@@ -425,7 +435,8 @@
 
     // 点击节点卡片空白区域打开右侧对话检视器
     const nodeCard = ev.target.closest('.wf-node');
-    if (nodeCard && !ev.target.closest('button, input, textarea, select')) {
+    if (nodeCard && !ev.target.closest('button, input, textarea, select, a')) {
+      if (nodeCard.classList.contains('resource-node')) return resourceDetails(nodeCard.dataset.nodeId);
       void runUiTask(() => openNodeChat(nodeCard.dataset.nodeId));
     }
   });

@@ -3,7 +3,7 @@
  * MindFlow Outbound Compute Worker Connector
  * Zero external npm dependencies (Node.js >= 18).
  */
-import { saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
+import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
@@ -456,6 +456,10 @@ export function startMindflowWorkerConnector({
             remappedWorkDir: remapped
           }
         }
+      } else if (type === 'saveCanvasFile') {
+        result = saveCanvasFile(payload.file,{vaultDir})
+      } else if (type === 'inspectFeishuResource') {
+        result = await inspectCanvasDoc(payload.url,(await helpersPromise).feishu)
       } else if (type === 'readClipboardFiles') {
         result = await readClipboardFilesLocal({ hintText: payload.hintText || '' })
       } else if (type === 'listWorkspaceFiles') {

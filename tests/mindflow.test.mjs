@@ -866,3 +866,68 @@ for (const mode of ['local','hub']) {
     assert.deepEqual(JSON.parse(fs.readFileSync(file)).tabGroups,s.tabGroups)
   })
 }
+
+for (const mode of ['local','hub']) {
+  test(mode+': resource edges stay separate from parent links and detach on deletion',async t=>{
+    const remote=mode==='hub'?await hub(t):null
+    const dir=remote?.dir || fixture(t)
+    const file=path.join(dir,remote?'hub-state.json':'mindflow.json')
+    fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',nodes:[{id:'a',inputs:[],outputs:[]},{id:'b',parentId:'a'}]}],activePageId:'p'}))
+    async function change(op,data) {
+      const payload={pageId:'p',...data}
+      if (!remote) return (await mutateMindflowGraph(dir,{op,payload})).pages[0].nodes
+      const res=await remote.api('request',{name:'mindflow.mutate',input:{op,...payload}})
+      if (!res.ok) throw Error(res.error)
+      return res.output.pages[0].nodes
+    }
+    const url='https://demo.feishu.cn/wiki/testAbc'
+    const doc={resourceType:'feishu',url:url+'?from=share',connectToTaskId:'a',connectDirection:'downstream'}
+    await assert.rejects(change('addResourceNode',{...doc,url:'https://fakefeishu.cn/wiki/test'}))
+    await change('addResourceNode',doc)
+    let nodes=await change('addResourceNode',{...doc,url})
+    assert.equal(nodes.length,3)
+    const id=nodes[2].id
+    assert.deepEqual(nodes[0].downstreamIds,[id])
+    assert.equal(nodes[2].docToken,'testAbc')
+    await change('updateResourceNode',{nodeId:id,title:'手填标题'})
+    nodes=await change('updateResourceNode',{nodeId:id,expectedUrl:url,title:'网络标题',content:'x'.repeat(20000)})
+    assert.equal(nodes[2].title,'手填标题')
+    assert.equal(nodes[2].content.length,16000)
+    const link={taskId:'b',resourceId:id,direction:'upstream'}
+    nodes=await change('linkResource',link)
+    assert.deepEqual(nodes[1].upstreamIds,[id])
+    assert.equal(nodes[1].parentId,'a')
+    nodes=await change('unlinkResource',link)
+    assert.deepEqual(nodes[1].upstreamIds,[])
+    await change('linkResource',link)
+    nodes=await change('addResourceNode',{resourceType:'file',filePath:"'/tmp/file name'",connectToTaskId:'a'})
+    assert.equal(nodes[3].filePath,'/tmp/file name')
+    assert.deepEqual(nodes[0].upstreamIds,[nodes[3].id])
+    await assert.rejects(change('linkResource',{...link,resourceId:nodes[3].id,direction:'downstream'}))
+    await assert.rejects(change('setParent',{nodeId:'b',parentId:id}))
+    nodes=await change('deleteNode',{nodeId:id})
+    assert.deepEqual(nodes[1].upstreamIds,[])
+    assert.deepEqual(nodes[0].downstreamIds,[])
+    assert.equal(nodes[1].parentId,'a')
+    assert.equal(nodes.length,3)
+  })
+}
+
+test('Hub routes canvas upload to the target worker and returns a connected file',async t=>{
+  const {api,buildSnapshot,dir}=await hub(t)
+  const {saveCanvasFile}=await import('../mindflow-hub/images.mjs')
+  await api('worker/heartbeat',{workerId:'mac',agents:[]})
+  const page=buildSnapshot().pages[0]
+  const file={name:'示例.md',dataUrl:'data:text/plain;base64,'+Buffer.from('测试原文').toString('base64')}
+  const pending=api('request',{name:'mindflow.createCanvasFileNode',input:{pageId:page.id,host:'mac',file,connectToTaskId:page.nodes[0].id}})
+  const {jobs:[job]}=await api('worker/poll?workerId=mac')
+  assert.equal(job.type,'saveCanvasFile')
+  const saved=saveCanvasFile(job.payload.file,{attachmentDir:dir})
+  await api('worker/result',{jobId:job.jobId,result:saved})
+  const {output}=await pending
+  const nodes=output.snapshot.pages[0].nodes
+  assert.equal(nodes.at(-1).content,'测试原文')
+  assert.equal(nodes.at(-1).host,'mac')
+  assert.deepEqual(nodes[0].upstreamIds,[output.nodeId])
+  assert.equal(fs.readFileSync(nodes.at(-1).filePath,'utf8'),'测试原文')
+})

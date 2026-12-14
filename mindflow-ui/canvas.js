@@ -10,7 +10,7 @@
       (ui.inspectorOpen && page.nodes.find(n => n.id === ui.inspectorNodeId)) ||
       page.nodes.find((n) => n.id === ui.snap?.selectedNodeId) ||
       page.nodes.find((n) => n.id === page.selectedNodeId) ||
-      page.nodes[0]
+      page.nodes.find(n=>n.kind!=='resource')
     );
   }
 
@@ -72,7 +72,7 @@
       expOut: [...ui.expandedOutputs],
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
       nodes: (page.nodes || []).map((n) => ({
-        id: n.id,
+        id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,bytes:n.size,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         q:(n.messageQueue || []).length,
@@ -125,7 +125,8 @@
     const selectedNode = resolveSelectedNodeInPage(page);
     const selectedId = selectedNode?.id || '';
 
-    const nodes = page.nodes || [];
+    const nodes = page.nodes.filter(n=>n.kind!=='resource');
+    const resources = resourceLayout(page);
     const byParent = new Map();
     const idSet = new Set(nodes.map((n) => n.id));
     for (const n of nodes) {
@@ -135,7 +136,7 @@
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, branches)).join('') + extras;
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, branches,resources.positions)).join('') + extras + resources.free;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
@@ -148,7 +149,8 @@
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, branches) {
+  function renderBranchHtml(node, byParent, selectedId, branches,positions) {
+    const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
     const isBusy = ui.busyNodes.has(node.id);
@@ -182,6 +184,7 @@
     const showInlineSubBadge = ui.listView && isSubagent && modelShort;
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
+      ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${!ui.listView && node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
@@ -196,9 +199,10 @@
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
         ${!ui.listView ? `<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>` : ''}
       </div>
-        ${children.length > 0 ? `
+        ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, branches)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, branches,positions)).join('')}
+            ${downstream.join('')}
           </div>
         ` : ''}
       </div>
@@ -241,6 +245,8 @@
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
     if (!child || !parent) return;
+    if (parent.kind==='resource') return changeResourceLink(child,parent,'upstream');
+    if (child.kind==='resource') return changeResourceLink(parent,child,'downstream');
     const disconnecting = child.parentId === parentId;
     ui.snap = await callHub('mindflow.mutate', {
       op: 'setParent',
@@ -264,6 +270,12 @@
     });
     renderAll(true);
     showToast(`已断开「${child.title}」与上级的连线`);
+  }
+
+  function openDownstreamAt(src,target) {
+    if (src && src.kind!=='resource' && target?.closest('#map-area') && !target.closest('.work-tools,.zoom-hud,.wf-node')) {
+      openResourceModal(src);
+    }
   }
 
   function bindLinkPort(card, nodeId) {
@@ -315,6 +327,7 @@
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
         clearHover();
+        if (ui.linkingFromId!==nodeId) return;
         if (up.type === 'pointercancel') {
           cancelLinkMode();
           return;
@@ -325,6 +338,9 @@
           cancelLinkMode();
           if (targetId && targetId !== nodeId) {
             void runUiTask(() => finishManualLink(nodeId, targetId));
+          } else if (!targetId) {
+            const src = activePage()?.nodes.find(n=>n.id===nodeId);
+            openDownstreamAt(src,document.elementFromPoint(up.clientX,up.clientY));
           }
           return;
         }
@@ -333,7 +349,8 @@
         const hint = document.querySelector('.work-hint');
         const srcNode = activePage()?.nodes?.find((n) => n.id === nodeId);
         if (hint && srcNode) {
-          hint.textContent = `正在从「${srcNode.title}」连线：请点击目标子任务卡片（按 Esc 或点空白处取消）`;
+          hint.textContent = srcNode.kind==='resource' ? '点击任务卡片添加输入资料，按 Esc 取消' :
+            '点击目标卡片连接，或点画布空白处绑定下游飞书文档，按 Esc 取消';
         }
         drawEdges();
       };
@@ -360,6 +377,7 @@
       const nodeId = card.dataset.nodeId;
       bindMove(card, page);
       bindLinkPort(card, nodeId);
+      if (card.classList.contains('resource-node')) return;
       card.addEventListener('dragover', (ev) => {
         ev.preventDefault();
         card.classList.add('drop-hover');
@@ -427,7 +445,8 @@
 
     const selId = resolveSelectedNodeInPage(page)?.id || '';
     const paths = [];
-    for (const n of page.nodes || []) {
+    const {edges} = resourceLayout(page,false);
+    for (const n of [...page.nodes,...edges]) {
       if (!n.parentId) continue;
       const parentEl = document.getElementById(`wf-node-${n.parentId}`);
       const childEl = document.getElementById(`wf-node-${n.id}`);
@@ -454,14 +473,14 @@
         n.liveState === 'blocked' ||
         n.liveState === 'waiting';
       const isSel = selId === n.id || selId === n.parentId;
-      const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
+      const cls = n.direction ? 'edge-curve data-flow '+n.direction : isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
 
       paths.push(`<path class="${cls}" d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
-      const wireModel = shortNodeModel(n);
+      const wireModel = n.direction ? n.label : shortNodeModel(n);
       if (wireModel) {
         const mx = Math.round((x1 + x2) / 2);
         const my = Math.round((y1 + y2) / 2);
-        const agentCls = (n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag';
+        const agentCls = n.direction || ((n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag');
         paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${agentCls}">${esc(wireModel)}</div></foreignObject>`);
       }
     }

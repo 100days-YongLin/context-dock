@@ -2,7 +2,7 @@
 // can change a node's parent, session, inputs or execution settings.
 export function applyLayout(page, change) {
   if (change.reset === true) {
-    for (const node of page.nodes) delete node.offset
+    for (const node of page.nodes) { delete node.offset; delete node.freePosition }
     return
   }
   const node = page.nodes.find(n => n.id === change.nodeId)
@@ -19,5 +19,6 @@ export function applyLayout(page, change) {
   }
   const {x, y} = change
   if (![x,y].every(v => Number.isFinite(v) && Math.abs(v) <= 100000)) throw Error('无效的节点位置')
+  if (node.freePosition && page.nodes.filter(n=>n.upstreamIds?.includes(node.id) || n.downstreamIds?.includes(node.id)).length===1) delete node.freePosition
   node.offset = {x:Math.round(x), y:Math.round(y)}
 }

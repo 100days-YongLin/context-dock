@@ -1,3 +1,5 @@
+import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
+import * as canvasFeishu from './feishu-sync.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -441,6 +443,16 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return await readClipboardFilesLocal({ hintText: payload?.hintText || '' })
     }
 
+    case 'mindflow.createCanvasFileNode':
+    case 'mindflow.inspectFeishuResource': {
+      const remote = await callRemoteHubIfEnabled(vaultDir,action,payload || {},extra)
+      if (remote) return remote
+      return canvasAction(action,payload,{
+        snapshot:await getMindflowSnapshot(vaultDir),
+        mutate:async(op,payload)=>({...await mutateMindflowGraph(vaultDir,{op,payload}),hubConfig:getHubConfig(vaultDir)}),
+        job:(type,data)=>type==='saveCanvasFile' ? {...saveCanvasFile(data.file,{vaultDir}),host:'local'} : inspectCanvasDoc(data.url,canvasFeishu)
+      })
+    }
     case 'mindflow.listWorkspaceFiles': {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.listWorkspaceFiles', payload || {})
       if (remote) return remote

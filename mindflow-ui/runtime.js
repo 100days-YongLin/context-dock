@@ -41,7 +41,7 @@
   }
 
   async function callHub(name, input = {}) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
@@ -50,7 +50,7 @@
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(['mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
+      signal: AbortSignal.timeout(['mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -324,7 +324,7 @@
 
     stage.addEventListener('pointerdown', (e) => {
       if (ui.listView || draggingTask) return;
-      if (e.button !== 0 && e.button !== 1) return;
+      if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
       if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools')) return;
       closePopMenu();
       isPanning = true;

@@ -206,3 +206,28 @@ test('role resolution ignores placeholders, walks selected descendants and merge
   assert.equal(current(),blank)
   assert.equal(fallbackParent(page,new Map()),blank)
 })
+
+test('canvas references are visible on launch and follow-up but never appear as agents or in chat bubbles',async()=>{
+  const {teamPromptPrefix,taskInputs}=await import('../mindflow-hub/team.mjs')
+  const {workerPrompt}=await import('../mindflow-hub/context.mjs')
+  const {unpackPrompt}=await import('../context-dock-plugin/src/prompt-decoder.mjs')
+  const task={id:'t',title:'写作',upstreamIds:['src','f'],downstreamIds:['dest']}
+  const page={id:'p',nodes:[task,
+    {kind:'resource',id:'src',parentId:'t',title:'需求',url:'https://a.feishu.cn/docx/x',docToken:'x',content:'a'.repeat(1300)+'结尾'},
+    {kind:'resource',id:'f',title:'样本',filePath:'/tmp/sample.md'},
+    {kind:'resource',id:'dest',title:'定稿',url:'https://a.feishu.cn/wiki/y',docToken:'y'}]}
+  const team=resolveNodeTeam({pages:[page]},{nodeId:'t'})
+  assert.equal(team.children.length,0)
+  assert.equal(team.upstreams.length,2)
+  assert.equal(team.downstreams.length,1)
+  assert.equal(resolveNodeTeam({pages:[page]},{nodeId:'src'}),null)
+  const prompt='写出到下游的飞书文档里'
+  const launch=workerPrompt({...task,prompt,inputs:taskInputs(page,task),teamRoster:teamPromptPrefix(team,true)})
+  assert.match(launch,/结尾/)
+  const follow=teamPromptPrefix(team,false)+prompt
+  assert.doesNotMatch(follow,/结尾/)
+  for (const raw of [launch,follow]) {
+    assert.ok(raw.includes('/tmp/sample.md') && raw.includes('wiki/y') && raw.includes('token(y)') && raw.includes('docx/x'))
+    assert.equal(unpackPrompt(raw),prompt)
+  }
+})

@@ -180,6 +180,16 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   assert.equal(c.activeNotifications()[0].kind, 'finished')
   assert.match(elements.get('notif-btn').innerHTML, /已完成 1/)
 
+  page.nodes.push({id:'busy',title:'后台',liveState:'working',host:'mac'},
+    {id:'res',kind:'resource',title:'资料',liveState:'working'})
+  const notifications=c.computeNotifications()
+  assert.deepEqual(Array.from(notifications,n=>n.kind),['running','finished'])
+  const pop={}
+  c.paintNotifPopover(pop,[notifications[0]],[notifications[1]],[])
+  assert.match(pop.innerHTML,/运行中 · 1[\s\S]*已完成 · 1/)
+  page.nodes.splice(2)
+  c.computeNotifications()
+
   // 4. Late-connecting worker with historical old session does NOT flood finished notifications
   ui.snap.orcaSessions.push({
     host: 'mac', workDir: '/repo', title: '三天前旧对话', orcaSessionId: 'ancient', state: 'done', messageVersion: 'a0', updatedAt: now - 3 * 86400000

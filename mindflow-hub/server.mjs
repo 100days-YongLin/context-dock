@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { validateIncomingImages, validateIncomingFiles } from './images.mjs'
+import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { workflows,planTree } from './workflows.mjs'
 import { compactInputs } from './context.mjs'
 /**
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { resourceOps, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
@@ -457,6 +457,7 @@ export function createStandaloneHub({
     const pages = raw.pages.map((p) => {
       let pageRunning = 0
       const nodes = (p.nodes || []).map((n) => {
+        if (n.kind==='resource') return n
         const ownerHost = resolveSessionOwnerHost(n, liveSessionMap)
         const ownerHostEntry = hosts.find((h) => h.id === ownerHost)
         const live = n.orcaSessionId ? liveSessionMap.get(n.orcaSessionId) : null
@@ -589,7 +590,7 @@ export function createStandaloneHub({
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
       'setDeskFlag',
-      ...Object.keys(tabMutations),
+      ...Object.keys(tabMutations), ...resourceOps,
       'selectPage',
       'selectNode',
       'setParent',
@@ -642,6 +643,8 @@ export function createStandaloneHub({
 
       const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
       if (!page) throw new Error('未找到目标工作区页面')
+
+      if (mutateResources(page,op,payload,uid,queueSelection)) return st
 
       if (op === 'layout') {
         applyLayout(page, payload)
@@ -812,7 +815,7 @@ export function createStandaloneHub({
         }
         plans.cancelNodes(removedNodes)
         page.nodes = page.nodes.filter((n) => !rm.has(n.id))
-        if (page.nodes.length === 0) {
+        if (!page.nodes.some(n=>n.kind!=='resource')) {
           page.nodes.push({
             id: uid('node'),
             parentId: null,
@@ -831,7 +834,7 @@ export function createStandaloneHub({
             createdAt: Date.now()
           })
         }
-        if (rm.has(page.selectedNodeId) || !page.selectedNodeId) page.selectedNodeId = page.nodes[0]?.id || ''
+        if (rm.has(page.selectedNodeId) || !page.selectedNodeId) page.selectedNodeId = page.nodes.find(n=>n.kind!=='resource')?.id || ''
         if (rm.has(st.selectedNodeId) && st.activePageId === page.id) {
           st.selectedNodeId = page.selectedNodeId
         }
@@ -844,7 +847,7 @@ export function createStandaloneHub({
         const updates = st.contextUpdates ??= {}
         const key = JSON.stringify([host,node.orcaSessionId])
         updates[key] = {host,revision:uid('ctx'),sid:node.orcaSessionId,title:node.title,
-          workDir:node.workDir || page.workDir,inputs:node.inputs,
+          workDir:node.workDir || page.workDir,inputs:taskInputs(page,node),
           previousInputs:updates[key]?.previousInputs ?? previous}
       }
       if (op === 'attachInput') {
@@ -873,7 +876,7 @@ export function createStandaloneHub({
               sourceKey: item.sourceKey || ''
             }
           ]
-          queueSelection(node,previous)
+          queueSelection(node,taskInputs(page,node,previous))
         }
         return st
       }
@@ -883,7 +886,7 @@ export function createStandaloneHub({
         if (!node) throw new Error('未找到目标节点')
         const previous = node.inputs || []
         node.inputs = previous.filter(x=>x.id !== payload.inputId)
-        if (previous.length !== node.inputs.length) queueSelection(node,previous)
+        if (previous.length !== node.inputs.length) queueSelection(node,taskInputs(page,node,previous))
         return st
       }
       return st
@@ -1293,7 +1296,7 @@ export function createStandaloneHub({
           saveState((st) => {
             const page = st.pages.find((p) => p.id === pageId)
             const node = page?.nodes?.find((n) => n.id === nodeId)
-            if (!page || !node) throw new Error('未找到目标任务节点')
+            if (!page || !node || node.kind==='resource') throw new Error('未找到目标任务节点')
             node.messageQueue = Array.isArray(node.messageQueue) ? node.messageQueue : []
             if (op === 'enqueue') {
               if (node.messageQueue.length >= 20) throw new Error('单节点待发队列最多 20 条消息')
@@ -1359,6 +1362,19 @@ export function createStandaloneHub({
             queueMicrotask(drainMessageQueues)
           }
           output = { snapshot: buildSnapshot(), withdrawn: withdrawnPayload }
+        } else if (name==='mindflow.createCanvasFileNode' || name==='mindflow.inspectFeishuResource') {
+          output = await canvasAction(name,input,{
+            snapshot:buildSnapshot(), mutate:mutateGraph,
+            async job(type,payload,host) {
+              const inspect = type==='inspectFeishuResource'
+              let worker = workers.get(host)
+              if (inspect && (!worker?.hasFeishuSync || !isWorkerOnline(worker))) worker = pickAutoWorker({preferFeishu:true})
+              if (!worker && ['local','auto'].includes(host)) worker = pickAutoWorker()
+              if (!worker || !isWorkerOnline(worker)) throw Error('目标设备离线')
+              const result = await dispatchJobToWorker(worker.id,type,payload,30000)
+              return {...result,host:worker.id}
+            }
+          })
         } else if (name === 'mindflow.listWorkspaceFiles') {
           const preferred =
             (input.host && input.host !== 'auto' && input.host !== 'local' ? workers.get(input.host) : null) ||
@@ -1472,7 +1488,7 @@ export function createStandaloneHub({
               page.nodes.push(parentNode)
             }
 
-            if (!parentNode && input.parentNodeId) throw Error('未找到指定主控节点')
+            if (parentNode?.kind==='resource' || (!parentNode && input.parentNodeId)) throw Error('未找到指定主控节点')
             if (!parentNode) parentNode = fallbackParent(page,liveMap)
 
             const desiredHost =
@@ -1675,7 +1691,7 @@ export function createStandaloneHub({
           const st = readState()
           const page = st.pages.find((p) => p.id === input.pageId)
           const node = page?.nodes?.find((n) => n.id === input.nodeId)
-          if (!page || !node) throw new Error('未找到目标节点')
+          if (!page || !node || node.kind==='resource') throw new Error('未找到目标节点')
           const liveMap = collectLiveSessionMap()
           const sessionHost = node.orcaSessionId
             ? resolveSessionOwnerHost(node, liveMap)
@@ -1750,7 +1766,7 @@ export function createStandaloneHub({
     const st = readState()
     const page = st.pages.find((p) => p.id === input.pageId)
     const node = page?.nodes?.find((n) => n.id === input.nodeId)
-    if (!page || !node) throw new Error('未找到目标节点')
+    if (!page || !node || node.kind==='resource') throw new Error('未找到目标节点')
     if (node.planId) throw Error('请在派活步骤中操作')
     const hasImages = validateIncomingImages(input.images).length > 0
     const hasFiles = validateIncomingFiles(input.files).length > 0
@@ -1802,6 +1818,7 @@ export function createStandaloneHub({
         workDir = match.workDir
       }
       const team = resolveNodeTeam(buildSnapshot(),{pageId:page.id,nodeId:node.id})
+      const inputs = taskInputs(page,node)
       const prefix = teamPromptPrefix(team,launching)
       const body = instruction || (hasImages && !hasFiles ? '请查看附图。' : '请查看并处理所附文件。')
       const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
@@ -1812,7 +1829,7 @@ export function createStandaloneHub({
         steer: Boolean(input.steer),
         node: {
           ...node,
-          inputs: target?.managedInputs ? node.inputs : compactInputs(node.inputs),
+          inputs: target?.managedInputs ? inputs : compactInputs(inputs),
           previousInputs: st.contextUpdates?.[JSON.stringify([target?.id,node.orcaSessionId])]?.previousInputs,
           teamRoster: launching ? prefix : '',
           prompt: launching || !prefix ? instruction : prefix + body,

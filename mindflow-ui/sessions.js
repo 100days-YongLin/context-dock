@@ -25,7 +25,7 @@
   // Session IDs are the same keys used by importSession. Never merge by title.
   function projectEntries(page) {
     const sessions = new Map(projectSessions(page).map(s=>[s.orcaSessionId,s]));
-    const entries = page.nodes.map(node=>{
+    const entries = page.nodes.filter(n=>n.kind!=='resource').map(node=>{
       const session = sessions.get(node.orcaSessionId);
       sessions.delete(node.orcaSessionId);
       return {node,session};

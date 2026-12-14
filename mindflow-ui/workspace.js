@@ -188,8 +188,8 @@
     const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
-      const start = node.offset || {x:0,y:0};
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.resource-tools,.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
+      const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
       let target, after, position, moved = false;
       const oldTransform = card.style.transform;
       const clear = () => target?.classList.remove('insert-above','insert-below');
@@ -316,7 +316,7 @@
         ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
         : '';
     }
-    const children = page.nodes.filter(c=>c.parentId === node.id);
+    const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === node.id);
     const roles = children.length ? `<div class="child-roles">
       <span>下属角色 · ${children.length}</span>
       ${children.map(c=>{
@@ -334,7 +334,7 @@
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
-    </div>${roles}${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
+    </div>${roles}${resourceChips(page,node)}${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
       byId('task-details').dataset.sig = detail;

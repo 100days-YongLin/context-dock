@@ -153,3 +153,40 @@ export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath
     } finally {fs.closeSync(fd)}
   } catch {throw Error('图片不可用或无权读取')}
 }
+
+export function saveCanvasFile(file,options) {
+  const [saved] = saveIncomingFiles([file],options)
+  const text = saved.size<=65536 && (/^text\//i.test(saved.mimeType) || /\.(md|txt|json|csv|html|js|ts|py)$/i.test(saved.name))
+  return {filePath:saved.path,title:saved.name,size:saved.size,content:text?fs.readFileSync(saved.path,'utf8').slice(0,12000):''}
+}
+
+export async function inspectCanvasDoc(url,api) {
+  const {title,docToken} = await api.inspectFeishuUrl(url)
+  const {markdown} = await api.fetchFeishuDocContent(docToken,title)
+  return {title,docToken,content:markdown.slice(0,16000)}
+}
+
+export async function canvasAction(name,input,{snapshot,mutate,job}) {
+  const page = snapshot.pages.find(p=>p.id===input.pageId)
+  if (!page) throw Error('工作区不存在')
+  const {pageId,nodeId,connectToTaskId,offset} = input
+  if (name==='mindflow.inspectFeishuResource') {
+    const doc = page.nodes.find(n=>n.id===nodeId && n.kind==='resource' && n.resourceType==='feishu')
+    if (!doc || (input.url && input.url.split(/[?#]/)[0].replace(/\/$/,'')!==doc.url)) return {nodeId}
+    try {
+      const info = await job('inspectFeishuResource',{url:doc.url},doc.host)
+      return {nodeId,snapshot:await mutate('updateResourceNode',{pageId,nodeId,expectedUrl:doc.url,...info})}
+    } catch { return {nodeId} }
+  }
+  const task = page.nodes.find(n=>n.id===connectToTaskId && n.kind!=='resource')
+  if (connectToTaskId && !task) throw Error('未找到目标任务')
+  const host = input.host || task?.sessionHost || task?.host || page.projectHost || 'local'
+  let saved = {host,filePath:String(input.filePath || '').trim().replace(/^(['"])(.*)\1$/, '$2').trim()}
+  if (!saved.filePath) {
+    validateIncomingFiles([input.file])
+    saved = {...await job('saveCanvasFile',{file:input.file},host)}
+  }
+  const next = await mutate('addResourceNode',{pageId,resourceType:'file',connectToTaskId,offset,...saved})
+  const node = next.pages.find(p=>p.id===pageId).nodes.find(n=>n.kind==='resource' && n.filePath===saved.filePath && n.host===saved.host)
+  return {nodeId:node?.id,snapshot:next}
+}

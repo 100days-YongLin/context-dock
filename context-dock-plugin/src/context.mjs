@@ -38,6 +38,15 @@ export function contextHeader(inputs, handoff = '') {
   return lines.length ? lines.join('\n')+'\n' : ''
 }
 
+export function documentLink(value) {
+  let url
+  try { url = new URL(value) } catch {}
+  const token = url?.pathname.match(/^\/(?:docx|wiki|docs|sheets|base)\/([\w-]+)\/?$/)?.[1]
+  if (!token || !/^https?:$/.test(url.protocol) || url.username || url.password ||
+      !/(^|\.)(feishu\.cn|larksuite\.com|feishu\.net|doubao\.com)$/i.test(url.hostname)) throw Error('请填写有效的飞书文档或 Wiki 链接')
+  return {url:url.origin+url.pathname.replace(/\/$/,''),docToken:token}
+}
+
 export function workerPrompt(node, changed) {
   const previous = node.orcaSessionId && changed
     ? '前序阶段 ['+(node.launchedAgent || node.agent)+'/'+(node.launchedModel || '默认')+'] 的结论：'+

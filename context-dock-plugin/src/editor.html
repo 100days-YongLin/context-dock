@@ -1464,6 +1464,28 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 
     .tabs-bar-group { min-width:0; }
   }
+
+  .tree-upstreams { display:flex; flex-direction:column; gap:24px; margin-right:-20px; }
+  .wf-node.resource-node { width:268px; padding:10px; gap:7px; border-radius:14px; }
+  .wf-node.free-resource { position:absolute; left:0; top:0; }
+  .resource-tools { display:grid; grid-template-columns:auto auto; align-items:center; }
+  .resource-tools a { grid-column:span 2; font-size:11px; }
+  .resource-badge { font-size:11px; font-weight:600; padding:2px 7px; color:light-dark(#865109,#ffcc82); background:#edaa331b; border-radius:6px; }
+  .resource-badge.cloud { background:#368cff1b; color:light-dark(#1d60bc,#90bfff); }
+  .resource-tools a,.resource-chip a { color:var(--accent-fg); text-decoration:none; }
+  .resource-chip { display:inline-flex; align-items:center; max-width:100%; background:var(--accent-soft); border-radius:16px; padding-left:8px; }
+  .resource-chip a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .res-preview { max-height:210px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .edge-curve.data-flow { stroke:#5895da; stroke-width:1.6; }
+  .edge-curve.data-flow.downstream { stroke:#22afae; }
+  .edge-above-label.downstream { color:light-dark(#00736a,#61d8d0); }
+  .edge-above-label.upstream { color:var(--accent-fg); }
+  .dropping-resource #map-area::after {
+    content:'松手添加为画布输入节点（直接拖到任务卡上可自动连线）';
+    position:absolute; inset:10px; border:2px dashed var(--accent); border-radius:16px;
+    pointer-events:none; z-index:9; text-align:center; padding-top:52px; font-size:14px;
+    color:var(--accent-fg); background:var(--accent-soft);
+  }
   .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
   .work-tools,.work-hint { position:absolute; left:18px; top:18px; z-index:6; display:flex; align-items:center; gap:12px; }
   .work-hint { top:65px; font-size:12px; color:var(--muted); pointer-events:none; }
@@ -2119,6 +2141,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
         <button data-action="list-view">列表</button><button data-action="map-view">导图</button><button data-action="plan" title="交给 AI 处理">派活<b id="plan-count" hidden></b></button>
       </div>
       <button class="icon-pill-btn primary" data-action="add-root-task">＋ 新建任务</button>
+      <button class="icon-pill-btn" data-action="add-resource">＋ 资料 / 飞书</button>
     </div>
     <div class="work-hint"></div>
     <div id="canvas-plane" class="canvas-plane">
@@ -2300,6 +2323,15 @@ function contextHeader(inputs, handoff = '') {
   return lines.length ? lines.join('\n')+'\n' : ''
 }
 
+function documentLink(value) {
+  let url
+  try { url = new URL(value) } catch {}
+  const token = url?.pathname.match(/^\/(?:docx|wiki|docs|sheets|base)\/([\w-]+)\/?$/)?.[1]
+  if (!token || !/^https?:$/.test(url.protocol) || url.username || url.password ||
+      !/(^|\.)(feishu\.cn|larksuite\.com|feishu\.net|doubao\.com)$/i.test(url.hostname)) throw Error('请填写有效的飞书文档或 Wiki 链接')
+  return {url:url.origin+url.pathname.replace(/\/$/,''),docToken:token}
+}
+
   /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
   const ICONS = {
     image:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-4 3 2 5-6 4 5"/></svg>',
@@ -2343,7 +2375,7 @@ function contextHeader(inputs, handoff = '') {
   }
 
   async function callHub(name, input = {}) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
@@ -2352,7 +2384,7 @@ function contextHeader(inputs, handoff = '') {
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(['mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
+      signal: AbortSignal.timeout(['mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -2626,7 +2658,7 @@ function contextHeader(inputs, handoff = '') {
 
     stage.addEventListener('pointerdown', (e) => {
       if (ui.listView || draggingTask) return;
-      if (e.button !== 0 && e.button !== 1) return;
+      if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
       if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools')) return;
       closePopMenu();
       isPanning = true;
@@ -2672,6 +2704,7 @@ function contextHeader(inputs, handoff = '') {
     for (const group of groups) for (const item of group.items) {
       if (!item.page) continue;
       for (const node of item.page.nodes) {
+        if (node.kind==='resource') continue;
         const key = deskKey(node);
         if (node.orcaSessionId) linked.add(key);
         rows.push({key,node,page:item.page,item,group:group.label});
@@ -2904,7 +2937,8 @@ function contextHeader(inputs, handoff = '') {
     }
 
     if (dirty) saveNotifStore();
-    items.sort((a, b) => b.sortTime - a.sortTime);
+    items.sort((a,b) => Number(b.kind==='running') - Number(a.kind==='running')
+      || Number(!!b.attention) - Number(!!a.attention) || b.sortTime - a.sortTime);
     currentNotifItems = items;
     return items;
   }
@@ -3025,11 +3059,11 @@ function contextHeader(inputs, handoff = '') {
   function paintNotifPopover(pop, runningList, finishedList, mutedRunning) {
     const totalActive = runningList.length + finishedList.length;
     let body = '';
-    if (finishedList.length > 0) {
-      body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
-    }
     if (runningList.length > 0) {
       body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
+    }
+    if (finishedList.length > 0) {
+      body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
     }
     if (!totalActive) {
       body += `<div class="notif-empty">暂无新的运行或完成通知</div>`;
@@ -3497,8 +3531,8 @@ function contextHeader(inputs, handoff = '') {
     const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
-      const start = node.offset || {x:0,y:0};
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.resource-tools,.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
+      const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
       let target, after, position, moved = false;
       const oldTransform = card.style.transform;
       const clear = () => target?.classList.remove('insert-above','insert-below');
@@ -3625,7 +3659,7 @@ function contextHeader(inputs, handoff = '') {
         ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
         : '';
     }
-    const children = page.nodes.filter(c=>c.parentId === node.id);
+    const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === node.id);
     const roles = children.length ? `<div class="child-roles">
       <span>下属角色 · ${children.length}</span>
       ${children.map(c=>{
@@ -3643,7 +3677,7 @@ function contextHeader(inputs, handoff = '') {
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
-    </div>${roles}${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
+    </div>${roles}${resourceChips(page,node)}${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
       byId('task-details').dataset.sig = detail;
@@ -3734,7 +3768,7 @@ function contextHeader(inputs, handoff = '') {
   // Session IDs are the same keys used by importSession. Never merge by title.
   function projectEntries(page) {
     const sessions = new Map(projectSessions(page).map(s=>[s.orcaSessionId,s]));
-    const entries = page.nodes.map(node=>{
+    const entries = page.nodes.filter(n=>n.kind!=='resource').map(node=>{
       const session = sessions.get(node.orcaSessionId);
       sessions.delete(node.orcaSessionId);
       return {node,session};
@@ -4275,6 +4309,208 @@ function contextHeader(inputs, handoff = '') {
     })),selected.items.findIndex(matches),i=>openProject(selected.items[i]),'items:'+selected.key);
   }
 
+  function resourceLayout(page,render=true) {
+    const positions = new Map(), edges = [], resources = new Map();
+    for (const n of page.nodes) if (n.kind==='resource') resources.set(n.id,n);
+    const links = new Map();
+    for (const task of page.nodes) {
+      if (task.kind==='resource') continue;
+      for (const direction of ['upstream','downstream']) for (const id of task[direction+'Ids'] || []) {
+        const r = resources.get(id);
+        if (!r) continue;
+        const input = direction==='upstream';
+        const edge = {task,r,direction,id:input?task.id:id,parentId:input?id:task.id,
+          label:input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
+        edges.push(edge);
+        if (!links.has(id)) links.set(id,[]);
+        links.get(id).push(edge);
+      }
+    }
+    if (!render) return {edges};
+    const free = [];
+    for (const r of resources.values()) {
+      const attached = links.get(r.id) || [];
+      if (ui.listView || attached.length!==1) free.push(resourceCard(r,attached,true));
+      else {
+        const {task,direction} = attached[0];
+        if (!positions.has(task.id)) positions.set(task.id,{upstream:[],downstream:[]});
+        positions.get(task.id)[direction].push(resourceCard(r,attached,false));
+      }
+    }
+    return {edges,positions,free:free.join('')};
+  }
+
+  function disconnectButton({task,r,direction},cls='mini-tool') {
+    return `<button class="${cls}" data-action="disconnect-resource" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${direction}" aria-label="断开连线" title="断开连线">×</button>`;
+  }
+
+  function resourceCard(r,links,free) {
+    const id = esc(r.id), placed = free && r.freePosition && r.offset && !ui.listView;
+    const offset = !ui.listView && (free || !r.freePosition) && r.offset;
+    const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
+    const badge = r.url?'飞书文档':'本地文件'+(r.size?' · '+formatFileSize(r.size):'');
+    return `<div class="wf-node resource-node ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
+      ${links.length===1?disconnectButton(links[0],'unlink-port'):''}
+      <button class="grip" aria-label="移动资料">⠿</button>
+      <button class="task-row" data-action="resource-details" data-node-id="${id}">
+        <span class="resource-badge ${r.url?'cloud':''}">${esc(badge)}</span>
+        <span class="row-head"><b>${esc(r.title)}</b></span>
+        <span class="row-note" title="${esc(r.url || r.filePath)}">${esc(r.url ? new URL(r.url).hostname : r.filePath)}</span>
+      </button>
+      <div class="resource-tools">
+        <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="编辑资料">${ICONS.pencil}</button>
+        <button class="mini-tool danger" data-action="remove-resource" data-node-id="${id}" aria-label="删除资料">×</button>
+        ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="打开文档">↗ 打开文档</a>`:''}
+      </div>
+      <button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>
+    </div>`;
+  }
+
+  function resourceChips(page,node) {
+    return ['upstream','downstream'].map(direction=>{
+      const refs = page.nodes.filter(r=>r.kind==='resource' && node[direction+'Ids']?.includes(r.id));
+      if (!refs.length) return '';
+      return `<div class="child-roles"><span>${direction==='upstream'?'上游输入资料':'下游飞书输出'} · ${refs.length}</span>
+        ${refs.map(r=>`<span class="resource-chip">${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a>`:
+          `<button class="mini-tool" data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}${disconnectButton({task:node,r,direction})}</span>`).join('')}</div>`;
+    }).join('');
+  }
+
+  async function resourceMutation(pageId,op,params) {
+    ui.snap = await callHub('mindflow.mutate',{pageId,op,...params});
+    renderAll(true);
+    return ui.snap.pages.find(p=>p.id===pageId);
+  }
+
+  async function changeResourceLink(task,r,direction) {
+    if (task.kind==='resource') throw Error('请将资料节点连向 AI 任务节点');
+    const remove = task[direction+'Ids']?.includes(r.id);
+    await resourceMutation(activePage().id,remove?'unlinkResource':'linkResource',{taskId:task.id,resourceId:r.id,direction});
+    showToast(remove?'已断开资料连线':direction==='upstream'?'已关联输入资料':'已连接下游飞书文档');
+  }
+
+  async function inspectResource(pageId,r,manual=false) {
+    const {id:nodeId,url} = r;
+    try {
+      const result = await callHub('mindflow.inspectFeishuResource',{pageId,nodeId,url});
+      if (result?.snapshot) {
+        await reloadSnapshot();
+        if (manual) showToast('飞书正文已同步');
+        return;
+      }
+    } catch {}
+    if (manual) showToast('正文暂不可用，请检查飞书登录和访问权限');
+  }
+
+  function resourceDetails(id) {
+    const page = activePage(), r = page.nodes.find(n=>n.id===id);
+    if (!r) return;
+    const links = resourceLayout(page,false).edges.filter(e=>e.r===r);
+    openModal(`<div class="picker-head"><strong>资料节点详情</strong><button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div>
+      <label for="res-title">显示标题</label><input class="finder" id="res-title" maxlength="160" value="${esc(r.title)}">
+      <label for="res-source">${r.url?'飞书文档链接':'文件路径 · '+esc(r.host)}</label><input class="finder" id="res-source" value="${esc(r.url || r.filePath)}">
+      ${r.url?`<div class="tab-controls"><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">↗ 打开文档</a>
+        <button class="mini-tool" id="res-sync">重新同步飞书正文</button></div>`:''}
+      ${r.content?`<details><summary>正文预览</summary><pre class="res-preview">${esc(r.content)}</pre></details>`:''}
+      ${links.map(edge=>`<div class="picker-head"><span>${edge.direction==='upstream'?'输入到':'接收输出自'} · ${esc(edge.task.title)}</span>${disconnectButton(edge)}</div>`).join('')}
+      <div class="tab-controls"><button class="mini-tool danger" data-action="remove-resource" data-node-id="${esc(id)}">删除资料节点</button>
+      <button id="res-save" class="icon-pill-btn primary">保存</button></div>`);
+    if (r.url) byId('res-sync').onclick = ()=>inspectResource(page.id,r,true);
+    byId('res-save').onclick = ()=>runUiTask(async()=>{
+      const source = byId('res-source').value.trim(), title = byId('res-title').value.trim();
+      const change = r.url ? {url:documentLink(source).url} : {filePath:source};
+      if (title!==r.title) change.title=title;
+      const next = await resourceMutation(page.id,'updateResourceNode',{nodeId:id,...change});
+      closeModal();
+      if (r.url && change.url!==r.url) void inspectResource(page.id,next.nodes.find(n=>n.id===id));
+    });
+  }
+
+  async function addCanvasSource(page,text,params) {
+    const link = text.match(/https?:\/\/[^\s<>"']+/i)?.[0];
+    if (!link) {
+      const filePath = text.trim().replace(/^(['"])(.*)\1$/,'$2');
+      if (params.connectDirection==='downstream' || !/^~?\//.test(filePath)) throw Error('请粘贴飞书链接或完整文件路径');
+      const result = await callHub('mindflow.createCanvasFileNode',{pageId:page.id,filePath,...params});
+      ui.snap = result.snapshot;
+      renderAll(true);
+      return;
+    }
+    const doc = documentLink(link.replace(/[，。；、）】),.]+$/,''));
+    const next = await resourceMutation(page.id,'addResourceNode',{resourceType:'feishu',...doc,...params});
+    const r = next.nodes.find(n=>n.kind==='resource' && n.url===doc.url);
+    if (r) void inspectResource(page.id,r);
+  }
+
+  async function addCanvasFiles(page,files,params) {
+    if (!files.length || files.length>5) throw Error('每次请选择 1 到 5 个文件');
+    if (files.some(f=>f.size>15*1024*1024)) throw Error('单个文件不能超过 15 MB');
+    for (const [i,file] of files.entries()) {
+      const dataUrl = await new Promise((resolve,reject)=>{
+        const reader = new FileReader();
+        reader.onload = ()=>resolve(reader.result);
+        reader.onerror = ()=>reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const offset = params.offset && {...params.offset,y:params.offset.y+i*116};
+      const result = await callHub('mindflow.createCanvasFileNode',{pageId:page.id,...params,offset,
+        file:{name:file.name,mimeType:file.type,size:file.size,dataUrl}});
+      ui.snap = result.snapshot;
+      renderAll(true);
+    }
+  }
+
+  function openResourceModal(task=null) {
+    const page = activePage();
+    openModal(`<div class="picker-head"><strong>${task?'为「'+esc(task.title)+'」连接下游节点':'添加资料 / 飞书'}</strong>
+      <button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div>
+      <label for="res-source">${task?'下游飞书文档链接（输出目标）':'飞书文档链接或本地路径'}</label>
+      <input class="finder" id="res-source" placeholder="粘贴飞书云文档 / Wiki 链接，如 https://xxx.feishu.cn/docx/...">
+      <label for="res-title">显示标题</label><input class="finder" id="res-title" maxlength="160" placeholder="留空自动读取标题">
+      <button id="res-create" class="icon-pill-btn primary">${task?'连接下游飞书文档':'添加到画布'}</button>
+      ${task?'<button class="mini-tool" id="res-child">或直接新建下游 AI 子任务 →</button>':
+        '<label for="res-files">或选择本地文件（最多 5 个，每个 15 MB）</label><input type="file" id="res-files" multiple>'}`);
+    const submit=byId('res-create'), input=byId('res-source');
+    input.focus();
+    submit.onclick=()=>runUiTask(async()=>{
+      if (submit.disabled) return;
+      submit.disabled=true;
+      try {
+        const files = byId('res-files')?.files;
+        if (files?.length) await addCanvasFiles(page,[...files],{});
+        else await addCanvasSource(page,input.value,{title:byId('res-title').value.trim(),connectToTaskId:task?.id,connectDirection:task?'downstream':'upstream'});
+        if (submit.isConnected) closeModal();
+      } finally { submit.disabled=false; }
+    });
+    for (const el of [input,byId('res-title')]) el.onkeydown=e=>{if (e.key==='Enter' && !e.isComposing) submit.click();};
+    if (task) byId('res-child').onclick=()=>{closeModal();void runUiTask(()=>spawnChildBranch(task.id));};
+  }
+
+  function bindResourceDrop(stage) {
+    const external = ev=>ev.target.closest('#map-area') && !ev.dataTransfer.types.includes('application/x-mindflow-ctx');
+    stage.addEventListener('dragover',ev=>{
+      if (!external(ev)) return;
+      ev.preventDefault();
+      stage.classList.add('dropping-resource');
+    });
+    stage.addEventListener('dragleave',ev=>{
+      if (!stage.contains(ev.relatedTarget)) stage.classList.remove('dropping-resource');
+    });
+    stage.addEventListener('drop',ev=>{
+      stage.classList.remove('dropping-resource');
+      if (!external(ev)) return;
+      ev.preventDefault();
+      const page = activePage(), dt = ev.dataTransfer;
+      const task = ev.target.closest('.wf-node:not(.resource-node)');
+      const bounds = byId('trees-root').getBoundingClientRect();
+      const params = task ? {connectToTaskId:task.dataset.nodeId} :
+        {offset:{x:(ev.clientX-bounds.left)/ui.zoom-100,y:(ev.clientY-bounds.top)/ui.zoom-36}};
+      const files = [...dt.files], text = dt.getData('text/uri-list') || dt.getData('text/plain');
+      void runUiTask(()=>files.length ? addCanvasFiles(page,files,params) : addCanvasSource(page,text,params));
+    });
+  }
+  bindResourceDrop(byId('stage'));
+
   function activePage() {
     if (!ui.snap || !Array.isArray(ui.snap.pages)) return null;
     return ui.snap.pages.find(p => p.id === ui.viewPageId) ||
@@ -4287,7 +4523,7 @@ function contextHeader(inputs, handoff = '') {
       (ui.inspectorOpen && page.nodes.find(n => n.id === ui.inspectorNodeId)) ||
       page.nodes.find((n) => n.id === ui.snap?.selectedNodeId) ||
       page.nodes.find((n) => n.id === page.selectedNodeId) ||
-      page.nodes[0]
+      page.nodes.find(n=>n.kind!=='resource')
     );
   }
 
@@ -4349,7 +4585,7 @@ function contextHeader(inputs, handoff = '') {
       expOut: [...ui.expandedOutputs],
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
       nodes: (page.nodes || []).map((n) => ({
-        id: n.id,
+        id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,bytes:n.size,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         q:(n.messageQueue || []).length,
@@ -4402,7 +4638,8 @@ function contextHeader(inputs, handoff = '') {
     const selectedNode = resolveSelectedNodeInPage(page);
     const selectedId = selectedNode?.id || '';
 
-    const nodes = page.nodes || [];
+    const nodes = page.nodes.filter(n=>n.kind!=='resource');
+    const resources = resourceLayout(page);
     const byParent = new Map();
     const idSet = new Set(nodes.map((n) => n.id));
     for (const n of nodes) {
@@ -4412,7 +4649,7 @@ function contextHeader(inputs, handoff = '') {
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, branches)).join('') + extras;
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, branches,resources.positions)).join('') + extras + resources.free;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
@@ -4425,7 +4662,8 @@ function contextHeader(inputs, handoff = '') {
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, branches) {
+  function renderBranchHtml(node, byParent, selectedId, branches,positions) {
+    const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
     const isBusy = ui.busyNodes.has(node.id);
@@ -4459,6 +4697,7 @@ function contextHeader(inputs, handoff = '') {
     const showInlineSubBadge = ui.listView && isSubagent && modelShort;
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
+      ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${!ui.listView && node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
@@ -4473,9 +4712,10 @@ function contextHeader(inputs, handoff = '') {
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
         ${!ui.listView ? `<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>` : ''}
       </div>
-        ${children.length > 0 ? `
+        ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, branches)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, branches,positions)).join('')}
+            ${downstream.join('')}
           </div>
         ` : ''}
       </div>
@@ -4518,6 +4758,8 @@ function contextHeader(inputs, handoff = '') {
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
     if (!child || !parent) return;
+    if (parent.kind==='resource') return changeResourceLink(child,parent,'upstream');
+    if (child.kind==='resource') return changeResourceLink(parent,child,'downstream');
     const disconnecting = child.parentId === parentId;
     ui.snap = await callHub('mindflow.mutate', {
       op: 'setParent',
@@ -4541,6 +4783,12 @@ function contextHeader(inputs, handoff = '') {
     });
     renderAll(true);
     showToast(`已断开「${child.title}」与上级的连线`);
+  }
+
+  function openDownstreamAt(src,target) {
+    if (src && src.kind!=='resource' && target?.closest('#map-area') && !target.closest('.work-tools,.zoom-hud,.wf-node')) {
+      openResourceModal(src);
+    }
   }
 
   function bindLinkPort(card, nodeId) {
@@ -4592,6 +4840,7 @@ function contextHeader(inputs, handoff = '') {
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
         clearHover();
+        if (ui.linkingFromId!==nodeId) return;
         if (up.type === 'pointercancel') {
           cancelLinkMode();
           return;
@@ -4602,6 +4851,9 @@ function contextHeader(inputs, handoff = '') {
           cancelLinkMode();
           if (targetId && targetId !== nodeId) {
             void runUiTask(() => finishManualLink(nodeId, targetId));
+          } else if (!targetId) {
+            const src = activePage()?.nodes.find(n=>n.id===nodeId);
+            openDownstreamAt(src,document.elementFromPoint(up.clientX,up.clientY));
           }
           return;
         }
@@ -4610,7 +4862,8 @@ function contextHeader(inputs, handoff = '') {
         const hint = document.querySelector('.work-hint');
         const srcNode = activePage()?.nodes?.find((n) => n.id === nodeId);
         if (hint && srcNode) {
-          hint.textContent = `正在从「${srcNode.title}」连线：请点击目标子任务卡片（按 Esc 或点空白处取消）`;
+          hint.textContent = srcNode.kind==='resource' ? '点击任务卡片添加输入资料，按 Esc 取消' :
+            '点击目标卡片连接，或点画布空白处绑定下游飞书文档，按 Esc 取消';
         }
         drawEdges();
       };
@@ -4637,6 +4890,7 @@ function contextHeader(inputs, handoff = '') {
       const nodeId = card.dataset.nodeId;
       bindMove(card, page);
       bindLinkPort(card, nodeId);
+      if (card.classList.contains('resource-node')) return;
       card.addEventListener('dragover', (ev) => {
         ev.preventDefault();
         card.classList.add('drop-hover');
@@ -4704,7 +4958,8 @@ function contextHeader(inputs, handoff = '') {
 
     const selId = resolveSelectedNodeInPage(page)?.id || '';
     const paths = [];
-    for (const n of page.nodes || []) {
+    const {edges} = resourceLayout(page,false);
+    for (const n of [...page.nodes,...edges]) {
       if (!n.parentId) continue;
       const parentEl = document.getElementById(`wf-node-${n.parentId}`);
       const childEl = document.getElementById(`wf-node-${n.id}`);
@@ -4731,14 +4986,14 @@ function contextHeader(inputs, handoff = '') {
         n.liveState === 'blocked' ||
         n.liveState === 'waiting';
       const isSel = selId === n.id || selId === n.parentId;
-      const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
+      const cls = n.direction ? 'edge-curve data-flow '+n.direction : isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
 
       paths.push(`<path class="${cls}" d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
-      const wireModel = shortNodeModel(n);
+      const wireModel = n.direction ? n.label : shortNodeModel(n);
       if (wireModel) {
         const mx = Math.round((x1 + x2) / 2);
         const my = Math.round((y1 + y2) / 2);
-        const agentCls = (n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag';
+        const agentCls = n.direction || ((n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag');
         paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${agentCls}">${esc(wireModel)}</div></foreignObject>`);
       }
     }
@@ -7474,12 +7729,22 @@ function contextHeader(inputs, handoff = '') {
         ev.stopPropagation();
         return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId));
       }
+      const src = activePage()?.nodes.find(n=>n.id===ui.linkingFromId);
       cancelLinkMode();
-      if (!targetCard) return;
+      if (!targetCard) return openDownstreamAt(src,ev.target);
     }
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (act==='add-resource') return openResourceModal();
+      if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);
+      if (act==='disconnect-resource' || act==='remove-resource') return void runUiTask(async()=>{
+        const {nodeId,taskId,resourceId,direction} = actionEl.dataset;
+        const pageId = activePage().id;
+        if (act==='remove-resource' && !await askAction('移除资料节点？','仅移除卡片和连线，保留原文件、文档和所有任务。','移除',true)) return;
+        await resourceMutation(pageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
+        if (byId('modal-backdrop').open) closeModal();
+      });
       if (act === 'plan' || act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId,act==='plan');
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
       if (act === 'jump-notif') {
@@ -7682,7 +7947,8 @@ function contextHeader(inputs, handoff = '') {
 
     // 点击节点卡片空白区域打开右侧对话检视器
     const nodeCard = ev.target.closest('.wf-node');
-    if (nodeCard && !ev.target.closest('button, input, textarea, select')) {
+    if (nodeCard && !ev.target.closest('button, input, textarea, select, a')) {
+      if (nodeCard.classList.contains('resource-node')) return resourceDetails(nodeCard.dataset.nodeId);
       void runUiTask(() => openNodeChat(nodeCard.dataset.nodeId));
     }
   });

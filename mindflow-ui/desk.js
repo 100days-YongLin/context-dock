@@ -9,6 +9,7 @@
     for (const group of groups) for (const item of group.items) {
       if (!item.page) continue;
       for (const node of item.page.nodes) {
+        if (node.kind==='resource') continue;
         const key = deskKey(node);
         if (node.orcaSessionId) linked.add(key);
         rows.push({key,node,page:item.page,item,group:group.label});
@@ -241,7 +242,8 @@
     }
 
     if (dirty) saveNotifStore();
-    items.sort((a, b) => b.sortTime - a.sortTime);
+    items.sort((a,b) => Number(b.kind==='running') - Number(a.kind==='running')
+      || Number(!!b.attention) - Number(!!a.attention) || b.sortTime - a.sortTime);
     currentNotifItems = items;
     return items;
   }
@@ -362,11 +364,11 @@
   function paintNotifPopover(pop, runningList, finishedList, mutedRunning) {
     const totalActive = runningList.length + finishedList.length;
     let body = '';
-    if (finishedList.length > 0) {
-      body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
-    }
     if (runningList.length > 0) {
       body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
+    }
+    if (finishedList.length > 0) {
+      body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
     }
     if (!totalActive) {
       body += `<div class="notif-empty">暂无新的运行或完成通知</div>`;

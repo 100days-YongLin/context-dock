@@ -1145,3 +1145,25 @@
 
     .tabs-bar-group { min-width:0; }
   }
+
+  .tree-upstreams { display:flex; flex-direction:column; gap:24px; margin-right:-20px; }
+  .wf-node.resource-node { width:268px; padding:10px; gap:7px; border-radius:14px; }
+  .wf-node.free-resource { position:absolute; left:0; top:0; }
+  .resource-tools { display:grid; grid-template-columns:auto auto; align-items:center; }
+  .resource-tools a { grid-column:span 2; font-size:11px; }
+  .resource-badge { font-size:11px; font-weight:600; padding:2px 7px; color:light-dark(#865109,#ffcc82); background:#edaa331b; border-radius:6px; }
+  .resource-badge.cloud { background:#368cff1b; color:light-dark(#1d60bc,#90bfff); }
+  .resource-tools a,.resource-chip a { color:var(--accent-fg); text-decoration:none; }
+  .resource-chip { display:inline-flex; align-items:center; max-width:100%; background:var(--accent-soft); border-radius:16px; padding-left:8px; }
+  .resource-chip a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .res-preview { max-height:210px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .edge-curve.data-flow { stroke:#5895da; stroke-width:1.6; }
+  .edge-curve.data-flow.downstream { stroke:#22afae; }
+  .edge-above-label.downstream { color:light-dark(#00736a,#61d8d0); }
+  .edge-above-label.upstream { color:var(--accent-fg); }
+  .dropping-resource #map-area::after {
+    content:'松手添加为画布输入节点（直接拖到任务卡上可自动连线）';
+    position:absolute; inset:10px; border:2px dashed var(--accent); border-radius:16px;
+    pointer-events:none; z-index:9; text-align:center; padding-top:52px; font-size:14px;
+    color:var(--accent-fg); background:var(--accent-soft);
+  }

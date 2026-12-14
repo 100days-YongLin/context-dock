@@ -3,7 +3,7 @@ import { validateIncomingImages, validateIncomingFiles, formatPromptWithAttachme
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
-import { resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
@@ -541,6 +541,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   const enrichedPages = raw.pages.map((page) => {
     let pageRunning = 0
     const enrichedNodes = (page.nodes || []).map((node) => {
+      if (node.kind==='resource') return node
       const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
       const state=planStates.get(node.planId)
       const stepBusy = node.planStepState === 'sending' || node.planStepState === 'running'
@@ -757,7 +758,7 @@ export async function manageLocalMindflowQueue(
   saveMindflowRaw(root, (st) => {
     const page = st.pages.find((p) => p.id === pageId)
     const node = page?.nodes?.find((n) => n.id === nodeId)
-    if (!page || !node) throw new Error('未找到目标任务节点')
+    if (!page || !node || node.kind==='resource') throw new Error('未找到目标任务节点')
     node.messageQueue = Array.isArray(node.messageQueue) ? node.messageQueue : []
     if (op === 'enqueue') {
       if (node.messageQueue.length >= 20) throw new Error('单节点待发队列最多 20 条消息')
@@ -827,7 +828,7 @@ export async function runOrSteerMindflowNode(
   const page = raw.pages.find((p) => p.id === pageId)
   if (!page) throw new Error('未找到对应工作区页面')
   const node = (page.nodes || []).find((n) => n.id === nodeId)
-  if (!node) throw new Error('未找到对应任务节点')
+  if (!node || node.kind==='resource') throw new Error('未找到对应任务节点')
 
   if (node.planId) throw Error('请在派活步骤中操作')
   if (images!==undefined && !Array.isArray(images)) throw Error('图片格式不正确')
@@ -862,6 +863,7 @@ export async function runOrSteerMindflowNode(
   const team = page.nodes.some(c=>c.parentId === nodeId)
     ? resolveNodeTeam(await getMindflowSnapshot(root),{pageId,nodeId})
     : resolveNodeTeam(raw,{pageId,nodeId})
+  const inputs = taskInputs(page,node)
   const prefix = teamPromptPrefix(team,launching)
 
   // 情况 1：已有运行/就绪会话，且未切换模型或机器 -> 通过 orca agent send 排队或立即插队 (--now)
@@ -871,7 +873,7 @@ export async function runOrSteerMindflowNode(
       node.orcaSessionId,
       node.title,
       taskDir,
-      node.inputs
+      inputs
     )
     const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
     if (steer) sendArgs.push('--now')
@@ -893,7 +895,7 @@ export async function runOrSteerMindflowNode(
     prevNote = `本节点前序阶段在 [${node.launchedAgent}/${node.launchedModel || '默认'}] 上的阶段结论：${node.lastAssistantMessage || '请结合当前工作区最新状态继续推进'}`
   }
 
-  const header = contextHeader(resolveInputs(root,node.inputs), prevNote)
+  const header = contextHeader(resolveInputs(root,inputs), prevNote)
   const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
   const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。${nodeIdentityHint(node,true)}）`,savedImages,savedFiles)
 
@@ -965,7 +967,7 @@ export async function runOrSteerMindflowNode(
   }
 
   if (newSessionId) {
-    syncNodeInputsToVaultSession(root, newSessionId, node.title, taskDir, node.inputs)
+    syncNodeInputsToVaultSession(root, newSessionId, node.title, taskDir, inputs)
   }
 
   saveMindflowRaw(root, (st) => {
@@ -1080,7 +1082,7 @@ export async function spawnLocalMindflowSubagent(
       page.nodes.push(parentNode)
     }
 
-    if (!parentNode && input.parentNodeId) throw Error('未找到指定主控节点')
+    if (parentNode?.kind==='resource' || (!parentNode && input.parentNodeId)) throw Error('未找到指定主控节点')
     if (!parentNode) parentNode = fallbackParent(page,liveAgentMap)
 
     const host = input.host || parentNode?.host || page.projectHost || 'local'
@@ -1263,6 +1265,10 @@ export async function mutateMindflowGraph(
     const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
     if (!page) throw new Error('未找到目标工作区页面')
 
+    if (mutateResources(page,op,payload,uid,(n,previous)=>{
+      syncNodeInputsToVaultSession(root,n.orcaSessionId,n.title,n.workDir || page.workDir,taskInputs(page,n),previous)
+    })) return st
+
     if (op === 'layout') {
       applyLayout(page, payload)
       return st
@@ -1404,7 +1410,7 @@ export async function mutateMindflowGraph(
       }
       localScheduler(root).cancelNodes(page.nodes.filter(n=>toRemove.has(n.id)))
       page.nodes = page.nodes.filter((n) => !toRemove.has(n.id))
-      if (page.nodes.length === 0) {
+      if (!page.nodes.some(n=>n.kind!=='resource')) {
         page.nodes.push({
           id: uid('node'),
           parentId: null,
@@ -1422,9 +1428,9 @@ export async function mutateMindflowGraph(
           createdAt: Date.now()
         })
       }
-      if (toRemove.has(page.selectedNodeId) || !page.selectedNodeId) page.selectedNodeId=page.nodes[0]?.id || ''
+      if (toRemove.has(page.selectedNodeId) || !page.selectedNodeId) page.selectedNodeId=page.nodes.find(n=>n.kind!=='resource')?.id || ''
       if (toRemove.has(st.selectedNodeId)) {
-        st.selectedNodeId = page.nodes[0]?.id || ''
+        st.selectedNodeId = page.nodes.find(n=>n.kind!=='resource')?.id || ''
       }
       return st
     }
@@ -1461,7 +1467,7 @@ export async function mutateMindflowGraph(
             node.orcaSessionId,
             node.title,
             node.workDir || page.workDir,
-            node.inputs,previous
+            taskInputs(page,node),taskInputs(page,node,previous)
           )
         }
       }
@@ -1473,7 +1479,7 @@ export async function mutateMindflowGraph(
       if (!node) return st
       const previous = node.inputs || []
       node.inputs = previous.filter(x=>x.id !== payload.inputId)
-      if (node.orcaSessionId) syncNodeInputsToVaultSession(root,node.orcaSessionId,node.title,node.workDir || page.workDir,node.inputs,previous)
+      if (node.orcaSessionId) syncNodeInputsToVaultSession(root,node.orcaSessionId,node.title,node.workDir || page.workDir,taskInputs(page,node),taskInputs(page,node,previous))
       return st
     }
 

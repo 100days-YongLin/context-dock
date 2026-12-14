@@ -104,7 +104,7 @@ test('rapid queue moves stay optimistic through refresh and roll back only the f
   const page={id:'p',nodes:[node]}, requests=[], errors=[]
   const tray={dataset:{},classList:{contains:()=>false},contains:()=>false,addEventListener(){}}
   const ui={snap:{pages:[page]},inspectorNodeId:'n'}
-  const ctx=vm.createContext({ui,activePage:()=>page,byId:()=>tray,document:{},esc:String,
+  const ctx=vm.createContext({ui,activePage:()=>page,byId:()=>tray,ICONS:{pencil:"",bolt:""},document:{},esc:String,
     showToast:msg=>errors.push(msg),
     callHub:(_,input)=>new Promise((resolve,reject)=>requests.push({input,resolve,reject}))})
   vm.runInContext(source.slice(source.indexOf('  const queueTray ='),source.indexOf("  queueTray?.addEventListener('click'")),ctx)
@@ -124,4 +124,37 @@ test('rapid queue moves stay optimistic through refresh and roll back only the f
   await saving
   assert.equal(ids(),'cabe')
   assert.match(errors[0],/offline/)
+})
+
+test('queue projections survive stale snapshots before and after enqueue and withdrawal',()=>{
+  const source=fs.readFileSync(new URL('../mindflow-ui/chat.js',import.meta.url),'utf8')
+  const context=vm.createContext({byId:()=>null})
+  vm.runInContext(source.slice(source.indexOf('  const queueTray ='),source.indexOf('  function restoreQueueDraft')),context)
+  const item={id:'q_abcdef',text:'hello'}
+  const project=(queueRevision,messageQueue)=>{
+    const node={id:'n',queueRevision,messageQueue}
+    const ledger=context.reconcileNodeQueue('p',node)
+    return {ledger,count:node.messageQueue.length}
+  }
+  const {ledger}=project(0,[])
+  ledger.enqueuing.set(item.id,item)
+  ledger.writes.push({input:{op:'enqueue',itemId:item.id}})
+  assert.equal(project(0,[]).count,1)
+  assert.equal(project(1,[item]).count,1)
+  ledger.writes.shift()
+  assert.equal(project(0,[]).count,1)
+  ledger.suppressed.set(item.id,Date.now()+10000)
+  assert.equal(project(1,[item]).count,0)
+  assert.equal(project(2,[]).count,0)
+  ledger.suppressed.clear()
+  assert.equal(project(1,[item]).count,0)
+})
+
+test('queue tray uses icon actions, compact numbering and only a multi-item heading',()=>{
+  for (const file of ['mindflow-hub/public/index.html','context-dock-plugin/src/editor.html']) {
+    const html=fs.readFileSync(new URL('../'+file,import.meta.url),'utf8')
+    for (const token of ['clientQueueLedger','localQueuedAttachments','reconcileNodeQueue','排队 · ${queue.length}',
+      'aria-label="撤回修改"','aria-label="立即插队发送"','aria-label="移除"','${ICONS.paperclip}${attCount>1']) assert.ok(html.includes(token),token)
+    assert.doesNotMatch(html,/q_opt_|class="queue-grip"|class="queue-idx">#|（当前轮完成后按序自动发送）/)
+  }
 })

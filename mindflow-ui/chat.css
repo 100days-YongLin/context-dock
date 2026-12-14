@@ -123,7 +123,6 @@
   .queue-card { position:relative; flex:none; display:flex; align-items:center; gap:7px; padding:4px 6px; border-radius:7px; background:var(--recessed); font-size:12px; }
   .queue-card.movable { cursor:grab; user-select:none; touch-action:none; }
   .queue-card:focus-visible { outline:1px solid var(--accent); outline-offset:1px; }
-  .queue-grip { flex:none; color:var(--muted); font-size:14px; line-height:1; }
   .queue-card.dragging { opacity:.45; }
   .reordering-queue,.reordering-queue .queue-card { cursor:grabbing; }
   .queue-card.drop-before::before,.queue-card.drop-after::after {
@@ -132,11 +131,14 @@
   }
   .queue-card.drop-before::before { top:-4px; }
   .queue-card.drop-after::after { bottom:-4px; }
-  .queue-idx { font-size:10.5px; font-weight:700; color:var(--amber-fg); background:var(--amber-soft); padding:1px 5.5px; border-radius:999px; flex:none; }
+  .queue-idx { flex:none; width:18px; height:18px; display:grid; place-items:center; font:600 11px system-ui; color:var(--muted); background:var(--pill); border-radius:50%; }
   .queue-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); }
-  .queue-att-tag { color:var(--accent-fg); font-size:11px; }
+  .queue-att-tag { display:inline-flex; align-items:center; gap:2px; color:var(--accent-fg); font-size:11px; }
   .queue-ops { display:inline-flex; align-items:center; gap:2px; flex:none; }
-  .queue-ops .mini-tool { height:21px; padding:0 5px; font-size:11px; }
+  .queue-ops .mini-tool { width:22px; height:22px; padding:0; justify-content:center; font-size:15px; opacity:.62; }
+  .queue-card:hover .mini-tool, .queue-card:focus-within .mini-tool { opacity:1; }
+  .queue-ops .danger:hover { color:var(--danger); }
+  .queue-card .ico { width:13px; height:13px; }
   .queue-ops .queue-now { color:var(--amber-fg); font-weight:600; }
   .at-file-popover { position:absolute; left:10px; right:10px; bottom:calc(100% + 6px); z-index:40; background:var(--card); border:1px solid var(--border-strong); border-radius:11px; padding:4px; box-shadow:var(--shadow-pop); display:flex; flex-direction:column; gap:2px; max-height:220px; overflow-y:auto; }
   .at-item { display:flex; align-items:center; gap:7px; padding:6px 9px; border:0; border-radius:7px; background:none; color:var(--fg); text-align:left; cursor:pointer; font-size:12px; }

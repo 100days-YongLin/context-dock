@@ -1162,3 +1162,24 @@ test('ambiguous launch selects the matching main worktree once and preserves pro
   },args,{cwd:dir},{model:'m'}),/selector_ambiguous/)
   assert.equal(launches,2)
 })
+
+for (const mode of ['local','hub']) test(mode+': retrying a client queue ID preserves original message and payload',async t=>{
+  const remote=mode==='hub'?await hub(t):null
+  const dir=remote?.dir || fixture(t)
+  const file=path.join(dir,remote?'hub-state.json':'mindflow.json')
+  const {manageLocalMindflowQueue}=await import('../context-dock-plugin/src/mindflow-core.mjs')
+  const node={id:'n',planId:'manual-hold',inputs:[],outputs:[]}
+  fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
+  const itemId='q_client_123', images=[{name:'screen.png',dataUrl:'data:image/png;base64,iVBORw0KGgo='}]
+  async function change(params) {
+    const input={op:'enqueue',pageId:'p',nodeId:'n',itemId,text:'original',...params}
+    return remote ? (await remote.api('request',{name:'mindflow.queue',input})).output : manageLocalMindflowQueue(dir,input)
+  }
+  await change({images})
+  const {snapshot}=await change({text:'retry'})
+  const saved=snapshot.pages[0].nodes[0]
+  assert.deepEqual(saved.messageQueue.map(q=>[q.id,q.text]),[[itemId,'original']])
+  assert.equal(saved.queueRevision,1)
+  assert.deepEqual((await change({op:'withdraw'})).withdrawn.images,images)
+  assert.notEqual((await change({itemId:'../invalid'})).snapshot.pages[0].nodes[0].messageQueue[0].id,'../invalid')
+})

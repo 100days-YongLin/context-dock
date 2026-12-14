@@ -266,3 +266,7 @@
 
   .closed .inspector-resizer { display:none; }
   @media(max-width:768px) { .inspector-resizer { display:none; } }
+
+.detail-actions .ins-meta-toggle { min-width:0; max-width:100%; gap:4px; font-size:11px; background:var(--pill); font-variant-numeric:tabular-nums; }
+.ins-meta-toggle span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.detail-actions .ins-meta-toggle[aria-expanded="true"] { color:var(--accent-fg); background:var(--accent-soft); }

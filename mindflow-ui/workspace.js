@@ -281,7 +281,11 @@
         : '';
     }
     const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === node.id);
-    const roles = children.length ? `<span class="ins-meta-key">下属 · ${children.length}</span>
+    const countResources = ids=>page.nodes.filter(r=>r.kind==='resource' && ids?.includes(r.id)).length;
+    const summary = [['下属',children.length],['输入',countResources(node.upstreamIds)],
+      ['输出',countResources(node.downstreamIds)],['产出',outputs.length]]
+      .filter(([,count])=>count).map(([label,count])=>label+' '+count).join(' · ');
+    const roles = ui.insMetaOpen && children.length ? `<span class="ins-meta-key">下属 · ${children.length}</span>
       <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
         const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
@@ -290,7 +294,7 @@
           <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
-    const rows = roles + resourceChips(page,node) + (outputs.length ? `<span class="ins-meta-key">产出 · ${outputs.length}</span>${outputsHtml}` : '');
+    const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + (outputs.length ? `<span class="ins-meta-key">产出 · ${outputs.length}</span>${outputsHtml}` : '');
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
     const detail = `<div class="detail-actions">
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${status.state==='working'?' run-orbit':''}"></span>${esc(status.label)}</span>
@@ -298,6 +302,7 @@
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
+      ${summary ? `<button class="mini-tool ins-meta-toggle" data-action="toggle-ins-meta" aria-expanded="${ui.insMetaOpen}" title="${summary}"><span>${summary}</span>${ui.insMetaOpen?'▾':'▸'}</button>` : ''}
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
     </div>${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
     if (byId('task-details').dataset.sig !== detail) {

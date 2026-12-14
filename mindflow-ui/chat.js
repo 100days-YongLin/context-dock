@@ -371,50 +371,117 @@
   }
 
   const queueTray = byId('compose-queue');
-  const queueWrites = new Map();
+  const clientQueueLedger = new Map(), localQueuedAttachments = new Map();
+  const queueKey = (pageId,nodeId)=>JSON.stringify([pageId,nodeId]);
 
-  // Replay pending moves over confirmed IDs, retaining only messages still in the live queue.
-  function projectQueueOrder(queue,write) {
-    const items = new Map(queue.map(item=>[item.id,item]));
-    const ids = [...new Set([...write.saved,...items.keys()])].filter(id=>items.has(id));
-    for (const {itemId,toIndex} of write.moves) {
-      const from = ids.indexOf(itemId);
-      if (from >= 0) ids.splice(toIndex,0,ids.splice(from,1)[0]);
+  function applyQueueOp(items,{op,itemId,toIndex},item) {
+    const index = items.findIndex(q=>q.id===itemId);
+    if (op==='enqueue') {
+      if (index<0 && item) items.push(item);
+    } else if (index>=0) {
+      const [removed] = items.splice(index,1);
+      if (op==='reorder') items.splice(toIndex,0,removed);
     }
-    return ids.map(id=>items.get(id));
   }
 
-  async function moveQueueItem(page,node,itemId,toIndex) {
+  // Never treat our own projection as a server acknowledgement.
+  function reconcileNodeQueue(pageId,node) {
+    const key = queueKey(pageId,node.id);
+    let ledger = clientQueueLedger.get(key);
+    if (!ledger) {
+      ledger = {revision:0,base:[],writes:[],enqueuing:new Map(),suppressed:new Map()};
+      clientQueueLedger.set(key,ledger);
+    }
+    const revision = node.queueRevision || 0;
+    if (node.messageQueue!==ledger.view && revision>=ledger.revision) {
+      const next = node.messageQueue || [];
+      for (const q of ledger.base) {
+        if (!next.some(x=>x.id===q.id)) localQueuedAttachments.delete(q.id);
+      }
+      for (const q of next) ledger.enqueuing.delete(q.id);
+      ledger.base = next;
+      ledger.revision = revision;
+    }
+    const items = ledger.base.slice();
+    for (const {input} of ledger.writes) applyQueueOp(items,input,ledger.enqueuing.get(input.itemId));
+    for (const [id,until] of ledger.suppressed) if (until<=Date.now()) ledger.suppressed.delete(id);
+    ledger.view = node.messageQueue = items.filter(q=>!ledger.suppressed.has(q.id));
+    return ledger;
+  }
+
+  function restoreQueueDraft({key,imageKey},text,payload,focus=false) {
+    const current = composer.dataset.key===key;
+    if (text) {
+      const value = [text,current ? composer.value : readDraft(key)].filter(Boolean).join('\n');
+      storeDraft(key,value);
+      if (current) { composer.value=value; resizeComposer(composer); }
+    }
+    const attachments = [...(payload?.images || []).map(x=>({...x,isImage:true})),
+      ...(payload?.files || []).map(x=>({...x,isImage:false}))];
+    if (attachments.length) {
+      imageDrafts.set(imageKey,[...pendingImages(imageKey),...attachments]);
+      renderImages(imageKey);
+    }
+    if (current) {
+      updateSendAvailability();
+      if (focus) composer.focus();
+    }
+  }
+
+  // Serialize dependent writes only within a task. The UI replays them synchronously.
+  async function writeQueue(page,node,change,draft) {
+    const pageId=page.id, nodeId=node.id;
+    const ledger = reconcileNodeQueue(pageId,node);
+    ledger.writes.push({input:{pageId,nodeId,...change},draft});
+    renderQueueTray(page,node);
+    if (ledger.writes.length>1) return;
+    while (ledger.writes.length) {
+      const {input,draft:origin}=ledger.writes[0];
+      const {op,itemId}=input;
+      const removing = op!=='enqueue' && op!=='reorder';
+      try {
+        const {snapshot,withdrawn} = await callHub('mindflow.queue',input);
+        const saved = snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
+        if (saved?.queueRevision) reconcileNodeQueue(pageId,saved);
+        else applyQueueOp(ledger.base,input,ledger.enqueuing.get(itemId));
+        if (removing) {
+          ledger.suppressed.set(itemId,Date.now()+10000);
+          localQueuedAttachments.delete(itemId);
+          if (withdrawn && origin?.needsAttachments) restoreQueueDraft(origin,'',withdrawn);
+        }
+      } catch (err) {
+        if (op==='enqueue') {
+          const cancelled = ledger.writes.some(w=>w.input.itemId===itemId && w.input.op==='remove');
+          if (!cancelled && ledger.enqueuing.has(itemId)) restoreQueueDraft(origin,input.text,input);
+          localQueuedAttachments.delete(itemId);
+          ledger.writes = ledger.writes.filter((w,i)=>!i || w.input.itemId!==itemId);
+          ledger.suppressed.delete(itemId);
+        } else if (removing) {
+          ledger.suppressed.delete(itemId);
+          if (/已发送或不存在/.test(err.message)) {
+            applyQueueOp(ledger.base,input);
+            localQueuedAttachments.delete(itemId);
+          }
+        }
+        showToast((op==='reorder'?'队列顺序保存失败 · ':'')+err.message);
+      }
+      if (op==='enqueue') ledger.enqueuing.delete(itemId);
+      ledger.writes.shift();
+      const current = ui.snap.pages.find(p=>p.id===pageId);
+      const live = current?.nodes.find(n=>n.id===nodeId);
+      if (live) reconcileNodeQueue(pageId,live);
+      if (live && activePage()?.id===pageId && ui.inspectorNodeId===nodeId) {
+        renderQueueTray(current,live);
+        if (op==='sendNow') void refreshInspectorChat(true);
+      }
+    }
+  }
+
+  function moveQueueItem(page,node,itemId,toIndex) {
     const queue = node.messageQueue;
     const from = queue.findIndex(q=>q.id===itemId);
     if (from<0 || toIndex<0 || toIndex>=queue.length || from===toIndex) return;
-    if (queue.some(q=>q.pending)) return showToast('消息正在入队，请稍后调整顺序');
-    const pageId = page.id, nodeId = node.id;
-    const key = JSON.stringify([pageId,nodeId]);
-    const pending = queueWrites.get(key);
-    const write = pending || {saved:queue.map(q=>q.id),moves:[]};
-    write.moves.push({op:'reorder',pageId,nodeId,itemId,toIndex});
-    queueWrites.set(key,write);
-    renderQueueTray(page,node);
-    if (pending) return;
-
-    // Serialize requests for this node so rapid keyboard moves cannot overtake each other.
-    while (write.moves.length) {
-      try {
-        const {snapshot} = await callHub('mindflow.queue',write.moves[0]);
-        const saved = snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
-        if (saved) write.saved = (saved.messageQueue || []).map(q=>q.id);
-      } catch (err) {
-        showToast('队列顺序保存失败 · '+err.message);
-      }
-      write.moves.shift();
-      if (!write.moves.length) queueWrites.delete(key);
-      const current = ui.snap.pages.find(p=>p.id===pageId);
-      const live = current?.nodes.find(n=>n.id===nodeId);
-      if (!live?.messageQueue) continue;
-      live.messageQueue = projectQueueOrder(live.messageQueue,write);
-      if (activePage()?.id===pageId && ui.inspectorNodeId===nodeId) renderQueueTray(current,live);
-    }
+    return writeQueue(page,node,{op:'reorder',itemId,toIndex});
   }
 
   function bindQueueReorder(tray) {
@@ -497,12 +564,11 @@
     const tray = queueTray;
     if (!tray) return;
     const key = JSON.stringify([page.id,node.id]);
-    const pending = queueWrites.get(key);
-    if (pending && node.messageQueue) node.messageQueue = projectQueueOrder(node.messageQueue,pending);
+    reconcileNodeQueue(page.id,node);
     if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
-    const sig = JSON.stringify([key,queue]);
+    const sig = JSON.stringify([key,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -513,19 +579,20 @@
     const focused = tray.contains(document.activeElement) && document.activeElement.closest('.queue-card')?.dataset.qid;
     const movable = queue.length>1;
     tray.hidden = false;
-    tray.innerHTML = `<div class="queue-head"><span>待发队列 · ${queue.length} 条（当前轮完成后按序自动发送）</span></div>` +
+    tray.title = '当前轮完成后按序自动发送';
+    tray.innerHTML = (movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
       queue.map((q, idx) => {
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
         return `<div class="queue-card${movable?' movable':''}" data-qid="${esc(q.id)}" tabindex="0"
           ${movable?'aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="上下拖动调整发送顺序 · Alt+↑/↓"':''}>
-          ${movable?'<span class="queue-grip" aria-hidden="true">⠿</span>':''}
-          <span class="queue-idx">#${idx + 1}</span>
-          <span class="queue-text" title="${esc(q.sendError || q.text || attNames)}">${q.sendError?'⚠ 发送失败 · ':''}${esc(q.text || '［仅附件］')}${attCount ? ` <small class="queue-att-tag">附件×${attCount}</small>` : ''}</span>
+          <span class="queue-idx">${idx+1}</span>
+          <span class="queue-text" title="${esc(q.sendError || q.text || attNames)}">${q.sendError?'⚠ ':''}${esc(q.text || attNames)}</span>
+          ${attCount?`<span class="queue-att-tag" title="${esc(attNames)}">${ICONS.paperclip}${attCount>1?attCount:''}</span>`:''}
           <span class="queue-ops">
-            <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回至输入框编辑">编辑</button>
-            <button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送 (--now)">插队</button>
-            <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除">×</button>
+            <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回修改" aria-label="撤回修改">${ICONS.pencil}</button>
+            <button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>
+            <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除" aria-label="移除">×</button>
           </span>
         </div>`;
       }).join('');
@@ -544,32 +611,19 @@
     if (!page || !nodeId) return;
     const op = btn.dataset.queueOp;
     const itemId = btn.dataset.qid;
-    btn.disabled = true;
-    void runUiTask(async () => {
-      try {
-        const res = await callHub('mindflow.queue',{op,pageId:page.id,nodeId,itemId});
-        if (res?.snapshot && activePage()?.id === page.id) ui.snap = res.snapshot;
-        if (op === 'withdraw' && res?.withdrawn) {
-          const inp = byId('ins-input');
-          const cur = inp.value.trim();
-          inp.value = cur ? `${res.withdrawn.text}\n${cur}`.trim() : (res.withdrawn.text || '');
-          storeDraft(inp.dataset.key, inp.value);
-          resizeComposer(inp);
-          const restoredAtts = [
-            ...(res.withdrawn.images || []).map(x => ({ ...x, isImage: true })),
-            ...(res.withdrawn.files || []).map(x => ({ ...x, isImage: false }))
-          ];
-          if (restoredAtts.length) addPreloadedAttachments(restoredAtts);
-          updateSendAvailability();
-          inp.focus();
-        }
-        renderAll(true);
-        const updatedNode = activePage()?.nodes?.find(n => n.id === nodeId);
-        if (updatedNode) showTaskDetails(activePage(), updatedNode);
-      } finally {
-        btn.disabled = false;
-      }
-    });
+    const node = page.nodes.find(n=>n.id===nodeId);
+    if (!node || queueTray.dataset.key!==queueKey(page.id,nodeId)) return;
+    const ledger = reconcileNodeQueue(page.id,node);
+    const q = node.messageQueue.find(item=>item.id===itemId);
+    if (!q) return;
+    const cached = localQueuedAttachments.get(itemId) ||
+      ledger.writes.find(w=>w.input.op==='enqueue' && w.input.itemId===itemId)?.input;
+    const draft = {key:composer.dataset.key,imageKey:composer.dataset.images,
+      needsAttachments:!cached && Boolean(q.imageMeta?.length || q.fileMeta?.length)};
+    if (op==='withdraw') restoreQueueDraft(draft,q.text,cached,true);
+    ledger.suppressed.set(itemId,Infinity);
+    const action = op==='withdraw' && cached ? 'remove' : op;
+    void writeQueue(page,node,{op:action,itemId},draft);
   });
 
   async function dispatchOptimisticSend(optEntry) {
@@ -630,6 +684,7 @@
     const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
+    if (!checkAttachmentLimits([],allAttachments)) return;
     if (allAttachments.some(i=>!i.dataUrl)) return showToast('正在读取附件，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
     const project = byId('target-project');
@@ -660,42 +715,14 @@
     if (!mobileMedia.matches) inp.focus();
 
     if (isSessionBusy && !steer) {
-      const tempId = 'q_opt_' + Date.now();
-      node.messageQueue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
-      node.messageQueue.push({
-        id: tempId,
-        text,
-        imageMeta: rawImages.map(x => ({ name: x.name })),
-        fileMeta: rawFiles.map(x => ({ name: x.name, size: x.size })),
-        pending: true
-      });
-      renderQueueTray(page, node);
-      try {
-        const qRes = await callHub('mindflow.queue', {
-          op: 'enqueue',
-          pageId: page.id,
-          nodeId: targetNodeId,
-          text,
-          images: rawImages,
-          files: rawFiles
-        });
-        if (qRes?.snapshot && activePage()?.id === page.id) ui.snap = qRes.snapshot;
-        renderAll(true);
-        const refreshedNode = activePage()?.nodes?.find(n => n.id === targetNodeId);
-        if (refreshedNode) showTaskDetails(activePage(), refreshedNode);
-      } catch (err) {
-        node.messageQueue = (node.messageQueue || []).filter(q => q.id !== tempId);
-        renderQueueTray(page, node);
-        if (!inp.value.trim()) {
-          inp.value = text;
-          storeDraft(key, text);
-          resizeComposer(inp);
-        }
-        if ([...rawImages, ...rawFiles].length) addPreloadedAttachments([...rawImages, ...rawFiles]);
-        updateSendAvailability();
-        showToast(err instanceof Error ? err.message : String(err));
-      }
-      return;
+      const itemId = 'q_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+      const createdAt = Date.now();
+      const ledger = reconcileNodeQueue(page.id,node);
+      ledger.enqueuing.set(itemId,{id:itemId,text,createdAt,
+        imageMeta:rawImages.map(({name})=>({name})),fileMeta:rawFiles.map(({name,size})=>({name,size}))});
+      localQueuedAttachments.set(itemId,{images:rawImages,files:rawFiles,createdAt});
+      if (localQueuedAttachments.size>30) localQueuedAttachments.delete(localQueuedAttachments.keys().next().value);
+      return writeQueue(page,node,{op:'enqueue',itemId,text,images:rawImages,files:rawFiles},{key,imageKey});
     }
 
     if (ui.busyNodes.has(targetNodeId) && !steer) return;

@@ -598,3 +598,12 @@ test('nested activity excludes resources and offline sessions and groups native 
   assert.equal(c.runningDescendants(page,root).length,2)
   assert.equal(Array.from(c.notificationTrees(rows)).length,1)
 })
+
+test('inspector summary toggles the optional relations grid and persists across surfaces',()=>{
+  for (const file of ['mindflow-hub/public/index.html','context-dock-plugin/src/editor.html']) {
+    const html=fs.readFileSync(new URL('../'+file,import.meta.url),'utf8')
+    for (const token of ['insMetaOpen: false','mindflow_ins_meta_open_v1','data-action="toggle-ins-meta"',
+      'aria-expanded="${ui.insMetaOpen}"','const rows = !ui.insMetaOpen','saveInsMetaOpen(!ui.insMetaOpen)',
+      'storage.set(insMetaKey','localStorage.setItem(insMetaKey','class="ins-meta-grid"']) assert.ok(html.includes(token),token)
+  }
+})

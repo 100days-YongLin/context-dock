@@ -342,6 +342,14 @@
         else ui.expandedInputs.add(nid);
         return renderWorkflowTrees(true);
       }
+      if (act === 'toggle-ins-meta') {
+        const page = activePage(), node = page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+        if (!node) return;
+        saveInsMetaOpen(!ui.insMetaOpen);
+        showTaskDetails(page,node);
+        byId('task-details').querySelector('.ins-meta-toggle')?.focus({preventScroll:true});
+        return;
+      }
       if (act === 'toggle-expand-out') {
         ev.stopPropagation();
         const nid = actionEl.dataset.nodeId;
@@ -449,6 +457,9 @@
   /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
   function renderAll(forceTree = false) {
     overlayPendingNodes();
+    for (const page of ui.snap?.pages || []) for (const node of page.nodes) {
+      if (node.queueRevision || clientQueueLedger.has(queueKey(page.id,node.id))) reconcileNodeQueue(page.id,node);
+    }
     byId('sync-note').hidden = !ui.snap?.remoteUnavailable;
     byId('sync-note').textContent = 'Hub 暂时离线 · 本地只读预览 · 正在重连';
     trackChanges();

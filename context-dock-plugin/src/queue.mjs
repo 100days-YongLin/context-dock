@@ -41,16 +41,17 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     catch (err) { console.warn('待发附件清理失败',err.message) }
   }
 
-  function queue(state,{pageId,nodeId}) {
+  function queue(state,{pageId,nodeId},writing=false) {
     const node=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
     if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
+    if (writing) node.queueRevision=(node.queueRevision || 0)+1
     return node.messageQueue ??= []
   }
 
   function remove(input) {
     let removed
     save(state=>{
-      const items=queue(state,input)
+      const items=queue(state,input,true)
       const idx=items.findIndex(q=>q.id===input.itemId)
       if (idx<0) throw Error('该排队消息已发送或不存在')
       removed=items.splice(idx,1)[0]
@@ -74,7 +75,10 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     } catch (err) {
       save(state=>{
         const pending=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue?.find(q=>q.id===itemId)
-        if (pending) pending.sendError='发送失败，请检查附件或重试'
+        if (pending) {
+          queue(state,input,true)
+          pending.sendError='发送失败，请检查附件或重试'
+        }
         return state
       })
       changed()
@@ -84,6 +88,14 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   async function mutate(input) {
     const {op,itemId}=input
+    const clientId=op==='enqueue' && typeof itemId==='string' && /^q_[a-z0-9_]{6,48}$/i.test(itemId)
+    if (clientId) {
+      const state=read()
+      if (queue(state,input).some(item=>item.id===itemId)) return null
+      // Attachment sidecars share a directory, including on case-insensitive volumes.
+      if (state.pages.some(p=>p.nodes.some(n=>n.messageQueue?.some(q=>q.id.toLowerCase()===itemId.toLowerCase()))))
+        throw Error('排队消息标识已被占用')
+    }
     if (sending.has(itemId)) throw Error('该消息正在发送')
     if (op==='sendNow') { await deliver(input,true); return null }
     if (op==='remove' || op==='withdraw') {
@@ -96,7 +108,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     let added
     try {
       save(state=>{
-        const items=queue(state,input)
+        const items=queue(state,input,true)
         if (op==='reorder') reorderMessageQueue(items,input)
         else if (op==='enqueue') {
           if (items.length>=20) throw Error('单节点待发队列最多 20 条消息')
@@ -104,7 +116,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
           const imgs=validateIncomingImages(images), fls=validateIncomingFiles(files)
           const text=String(input.text || '').trim()
           if (!text && !imgs.length && !fls.length) throw Error('不能加入空消息')
-          added={id:'q_'+randomUUID(),text,createdAt:Date.now(),
+          added={id:clientId ? itemId : 'q_'+randomUUID(),text,createdAt:Date.now(),
             imageMeta:imgs.map(({name})=>({name})),fileMeta:fls.map(({name,size})=>({name,size}))}
           if (imgs.length || fls.length) persist(added.id,{images,files})
           items.push(added)

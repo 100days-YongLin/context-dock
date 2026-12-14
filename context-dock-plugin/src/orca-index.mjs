@@ -12,7 +12,49 @@ SELECT domain, '' AS part_key, payload FROM profile_state_documents
 UNION ALL
 SELECT domain, part_key, payload FROM profile_state_document_parts
  WHERE domain='workspaceSession' AND part_key LIKE '["unifiedTabs",%';`
+
+const lineageQuery = `
+SELECT r.session_id AS sid,
+       json_extract(r.record_json, '$.options.model') AS model,
+       substr((SELECT json_extract(j.payload_json, '$.body.blocks[0].text')
+                 FROM journal_items j
+                WHERE j.session_id = r.session_id AND j.kind = 'message' AND j.message_role = 'user'
+                ORDER BY j.ordinal ASC LIMIT 1), 1, 380) AS first_msg
+  FROM agent_session_records r;`
+
 let cached, expires = 0
+let cachedLineage, lineageExpires = 0
+
+export function extractParentOrcaSessionId(firstMsg, selfSid = '') {
+  const text = String(firstMsg || '')
+  if (!text) return ''
+  const coordMatch = text.match(/Your coordinator's Orca session ID is:\s*orca_session_id:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)
+  const fromMatch = !coordMatch && text.match(/^────\s*From:\s*ORCA_SESSION_ID:[0-9a-f-]+\s*\(orca_session_id:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/im)
+  const hit = (coordMatch?.[1] || fromMatch?.[1] || '').toLowerCase()
+  if (!hit || hit === String(selfSid || '').toLowerCase()) return ''
+  return hit
+}
+
+async function sessionLineageMap() {
+  if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || process.env.ORCA_PLUGIN_CHECK) return new Map()
+  const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
+  const file = path.join(root,'agent-session-domain.db')
+  if (!fs.existsSync(file)) return new Map()
+  if (Date.now() < lineageExpires && cachedLineage) return cachedLineage
+  try {
+    const {stdout} = await run('/usr/bin/sqlite3',['-readonly','-json',file,lineageQuery],{timeout:1800,maxBuffer:16777216})
+    const map = new Map()
+    for (const row of JSON.parse(stdout || '[]')) {
+      if (!row?.sid) continue
+      const model = typeof row.model === 'string' ? row.model.trim() : ''
+      const parentSessionId = extractParentOrcaSessionId(row.first_msg, row.sid)
+      if (model || parentSessionId) map.set(row.sid, { model, parentSessionId })
+    }
+    cachedLineage = map
+    lineageExpires = Date.now() + 3000
+    return map
+  } catch { return new Map() }
+}
 
 async function profileRows() {
   if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || process.env.ORCA_PLUGIN_CHECK) return []
@@ -28,8 +70,10 @@ async function profileRows() {
   } catch { return [] }
 }
 
-export async function indexOrca(projects,agents,rows) {
+export async function indexOrca(projects,agents,rows,lineageOverride) {
+  const explicitRows = rows !== undefined
   rows ??= await profileRows()
+  const lineage = lineageOverride ?? (explicitRows ? new Map() : await sessionLineageMap())
   const repos = new Map(), groups = new Map(), tabs = new Map()
   const folders = new Map()
   for (const row of rows.filter(r => r.domain === 'folderWorkspaces')) {
@@ -77,6 +121,14 @@ export async function indexOrca(projects,agents,rows) {
   })
   return {projects:catalog,agents:[...merged,...tabs.values()].map(a => {
     const folder = folders.get(a.worktreeId)
-    return folder ? {...a,folderPath:folder.workDir} : a
+    const meta = lineage.get(a.orcaSessionId)
+    const model = a.model || meta?.model || ''
+    const parentSessionId = a.parentSessionId || meta?.parentSessionId || ''
+    return {
+      ...a,
+      ...(folder ? {folderPath:folder.workDir} : {}),
+      ...(model && !a.model ? {model} : {}),
+      ...(parentSessionId && !a.parentSessionId ? {parentSessionId} : {})
+    }
   })}
 }

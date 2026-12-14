@@ -68,6 +68,8 @@
     menuOpen: false,
     menuKey: '',
     notifOpen: false,
+    linkingFromId: '',
+    linkPreview: null,
     initialNavRestored: false,
     persistedNav: null,
     busyNodes: new Set(),

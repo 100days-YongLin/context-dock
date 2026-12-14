@@ -635,3 +635,93 @@ test('Hub messageQueue supports enqueue with files (zero base64 in state), reord
   await api('worker/result', { jobId: autoJob2.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'q_sid_1' } })
   assert.equal(buildSnapshot().pages[0].nodes[0].messageQueue.length, 0)
 })
+
+test('Orca native coordinator/handoff lineage auto-links existing nodes, auto-spawns child subagents, and respects manual setParent / unlink', async t => {
+  const { extractParentOrcaSessionId, indexOrca } = await import('../context-dock-plugin/src/orca-index.mjs')
+  const pSid = '21ea5a1a-f5fe-420c-807c-84fe43a6d11a'
+  const cSid = '8e0f0a3a-dbd2-48c8-8822-ea7c6c3dad48'
+  assert.equal(
+    extractParentOrcaSessionId(`You are a dispatched worker.\nYour coordinator's Orca session ID is: orca_session_id:${pSid}\nYour Orca session ID is: orca_session_id:${cSid}`, cSid),
+    pSid
+  )
+  assert.equal(
+    extractParentOrcaSessionId(`──── From: ORCA_SESSION_ID:${pSid.toUpperCase()} (orca_session_id:${pSid}) (handoff) ────\nSubject: Demo`, cSid),
+    pSid
+  )
+
+  const lineage = new Map([[cSid, { model: 'gpt-6.3-astra', parentSessionId: pSid }]])
+  const indexed = await indexOrca([{ id: 'repo' }], [{ orcaSessionId: cSid, state: 'working', worktreeId: 'repo::/yokid' }], [], lineage)
+  assert.equal(indexed.agents[0].model, 'gpt-6.3-astra')
+  assert.equal(indexed.agents[0].parentSessionId, pSid)
+
+  const { api, dir, buildSnapshot } = await hub(t)
+  // Seed two unlinked root nodes (like Design + 实现优儿宝... with manual offset)
+  fs.writeFileSync(path.join(dir, 'hub-state.json'), JSON.stringify({
+    activePageId: 'p_yokid',
+    pages: [{
+      id: 'p_yokid',
+      title: '育儿阿宝',
+      workDir: '/yokid',
+      projectHost: 'macbook-pro',
+      nodes: [
+        { id: 'n_design', parentId: null, title: 'Design', agent: 'antigravity', model: 'gemini-4-carbon', orcaSessionId: pSid, host: 'macbook-pro' },
+        { id: 'n_tob', parentId: null, title: '实现优儿宝 ToB', agent: 'codex', model: '', orcaSessionId: cSid, host: 'macbook-pro', offset: { x: 402, y: -132 } },
+        { id: 'n_other', parentId: null, title: '独立笔记', agent: 'antigravity', model: 'gemini-4-neon', host: 'macbook-pro' }
+      ]
+    }]
+  }))
+
+  // 1. Worker heartbeat reports native parentSessionId + brand-new 2nd child worker -> auto-links n_tob (clearing stale offset & backfilling model) AND auto-creates 2nd child!
+  const cSid2 = '99999999-1111-2222-3333-444444444444'
+  await api('worker/heartbeat', {
+    workerId: 'macbook-pro',
+    label: 'MacBook Pro',
+    agents: [
+      { orcaSessionId: pSid, agent: 'antigravity', model: 'gemini-4-carbon', state: 'working', worktreeId: 'r::/yokid' },
+      { orcaSessionId: cSid, agent: 'codex', model: 'gpt-6.3-astra', parentSessionId: pSid, state: 'working', worktreeId: 'r::/yokid' },
+      { orcaSessionId: cSid2, agent: 'codex', model: 'gpt-6.3-astra', parentSessionId: pSid, title: '第二子代理验收', state: 'working', worktreeId: 'r::/yokid' }
+    ]
+  })
+  let nodes = buildSnapshot().pages[0].nodes
+  const tob = nodes.find(n => n.id === 'n_tob')
+  assert.equal(tob.parentId, 'n_design')
+  assert.equal(tob.subagent, true)
+  assert.equal(tob.model, 'gpt-6.3-astra')
+  assert.equal(tob.offset, undefined)
+  const autoChild2 = nodes.find(n => n.orcaSessionId === cSid2)
+  assert.ok(autoChild2)
+  assert.equal(autoChild2.parentId, 'n_design')
+
+  // 2. Manual unlink (setParent: null) sets manualRoot so next heartbeat does NOT force re-link!
+  const unlinked = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_yokid', nodeId: 'n_tob', parentId: null } })
+  assert.equal(unlinked.ok, true)
+  assert.equal(unlinked.output.pages[0].nodes.find(n => n.id === 'n_tob').parentId, null)
+  await api('worker/heartbeat', {
+    workerId: 'macbook-pro',
+    agents: [
+      { orcaSessionId: pSid, state: 'working' },
+      { orcaSessionId: cSid, model: 'gpt-6.3-astra', parentSessionId: pSid, state: 'working' },
+      { orcaSessionId: cSid2, model: 'gpt-6.3-astra', parentSessionId: pSid, state: 'working' }
+    ]
+  })
+  assert.equal(buildSnapshot().pages[0].nodes.find(n => n.id === 'n_tob').parentId, null)
+
+  // 3. Manual link (setParent) connects n_other -> n_tob, and cycle prevention blocks connecting n_design under its own child!
+  const relink = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_yokid', nodeId: 'n_tob', parentId: 'n_design' } })
+  assert.equal(relink.ok, true)
+  assert.equal(relink.output.pages[0].nodes.find(n => n.id === 'n_tob').parentId, 'n_design')
+  const cycleAttempt = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_yokid', nodeId: 'n_design', parentId: 'n_tob' } })
+  assert.equal(cycleAttempt.ok, false)
+  assert.match(cycleAttempt.error, /不能将上级任务连为自己的子任务/)
+
+  // 4. Deleting an auto-spawned child records dismissedSessions so heartbeat does NOT recreate it
+  await api('request', { name: 'mindflow.mutate', input: { op: 'deleteNode', pageId: 'p_yokid', nodeId: autoChild2.id } })
+  await api('worker/heartbeat', {
+    workerId: 'macbook-pro',
+    agents: [
+      { orcaSessionId: pSid, state: 'working' },
+      { orcaSessionId: cSid2, model: 'gpt-6.3-astra', parentSessionId: pSid, state: 'working' }
+    ]
+  })
+  assert.equal(buildSnapshot().pages[0].nodes.some(n => n.orcaSessionId === cSid2), false)
+})

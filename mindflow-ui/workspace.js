@@ -3,6 +3,7 @@
 
   function switchView(list) {
     if (draggingTask || ui.listView === list) return;
+    if (typeof cancelLinkMode === 'function') cancelLinkMode();
     ui.listView = list;
     document.body.classList.toggle('list-view',list);
     if (typeof savePersistedViewMode === 'function') savePersistedViewMode(list);
@@ -15,9 +16,11 @@
     if (!page) return;
     const selected = resolveSelectedNodeInPage(page);
     byId('ins-close-btn').setAttribute('aria-label','返回任务');
-    byId('stage').querySelector('.work-hint').textContent = ui.listView
-      ? '拖动左侧手柄排序，点 ＋ 新建子任务'
-      : '拖动任务调整位置，连线表示父子关系';
+    if (!ui.linkingFromId) {
+      byId('stage').querySelector('.work-hint').textContent = ui.listView
+        ? '拖动左侧手柄排序，点 ＋ 新建子任务'
+        : '拖动卡片调整位置，拖动卡片右侧圆点可手动连线，左端 × 可断开连线';
+    }
     for (const btn of document.querySelectorAll('.mode-tabs button')) {
       btn.setAttribute('aria-pressed',btn.dataset.action === (ui.listView ? 'list-view':'map-view'));
     }
@@ -185,7 +188,7 @@
     const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit')) return;
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit,.link-port,.unlink-port')) return;
       const start = node.offset || {x:0,y:0};
       let target, after, position, moved = false;
       const oldTransform = card.style.transform;
@@ -306,7 +309,7 @@
     byId('ins-orca-btn').hidden=Boolean(node.planId);
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
-      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
+      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}
       <button class="mini-tool" data-action="plan" data-node-id="${id}" title="${node.orcaSessionId || node.planId?'新建派活子任务':'作为派活执行'}">${node.planId?'派活子任务':'派活'}</button>
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>

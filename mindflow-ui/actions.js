@@ -203,6 +203,17 @@
 
   /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
   document.addEventListener('click', async (ev) => {
+    if (ui.linkingFromId) {
+      if (ev.target.closest('.link-port')) return;
+      const targetCard = ev.target.closest('.wf-node');
+      if (targetCard && targetCard.dataset.nodeId && targetCard.dataset.nodeId !== ui.linkingFromId) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId));
+      }
+      cancelLinkMode();
+      if (!targetCard) return;
+    }
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
@@ -317,6 +328,10 @@
       if (act === 'remove-node') {
         ev.stopPropagation();
         return void runUiTask(() => removeNode(actionEl.dataset.nodeId));
+      }
+      if (act === 'unlink-parent') {
+        ev.stopPropagation();
+        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId));
       }
       if (act === 'open-model-popover') {
         ev.stopPropagation();

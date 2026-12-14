@@ -484,6 +484,7 @@ export function createStandaloneHub({
         messageVersion: a.lastAssistantMessage ? crypto.createHash('sha256').update(a.lastAssistantMessage).digest('hex').slice(0,16) : '',
         lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
         kind: a.kind,
+        parentSessionId: a.parentSessionId || '',
         worktreeId: a.worktreeId || '',
         workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
         workspace: a.workspace || '',
@@ -532,12 +533,27 @@ export function createStandaloneHub({
     }
   }
 
+  function wouldCreateCycle(nodes, childId, candidateParentId) {
+    if (!candidateParentId) return false
+    if (childId === candidateParentId) return true
+    const byId = new Map((nodes || []).map((n) => [n.id, n]))
+    const seen = new Set([childId])
+    let curr = candidateParentId
+    while (curr) {
+      if (seen.has(curr)) return true
+      seen.add(curr)
+      curr = byId.get(curr)?.parentId || null
+    }
+    return false
+  }
+
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
       'setDeskFlag',
       'setTabLabel',
       'selectPage',
       'selectNode',
+      'setParent',
       'layout',
       'addPage',
       'removePage',
@@ -644,6 +660,28 @@ export function createStandaloneHub({
         return st
       }
 
+      if (op === 'setParent') {
+        const node = page.nodes.find((n) => n.id === payload.nodeId)
+        if (!node) throw new Error('未找到目标节点')
+        const nextParentId = payload.parentId ? String(payload.parentId) : null
+        if (nextParentId) {
+          const parent = page.nodes.find((n) => n.id === nextParentId)
+          if (!parent) throw new Error('未找到上级节点')
+          if (wouldCreateCycle(page.nodes, node.id, parent.id)) {
+            throw new Error('不能将上级任务连为自己的子任务')
+          }
+          node.parentId = parent.id
+          delete node.manualRoot
+          delete node.offset
+        } else {
+          node.parentId = null
+          node.manualRoot = true
+          delete node.subagent
+          delete node.offset
+        }
+        return st
+      }
+
       if (op === 'addNode') {
         let parent = null
         if (payload.parentId) {
@@ -692,11 +730,22 @@ export function createStandaloneHub({
           return st
         }
         const newId = uid('node')
-        const agent = payload.agent || 'antigravity'
-        const model =
-          payload.model || ''
         const liveMap = collectLiveSessionMap()
         const liveHit = payload.orcaSessionId ? liveMap.get(payload.orcaSessionId) : null
+        const agent = payload.agent || liveHit?.agent || 'antigravity'
+        const model = payload.model || liveHit?.model || ''
+        if (Array.isArray(page.dismissedSessions)) {
+          page.dismissedSessions = page.dismissedSessions.filter((sid) => sid !== payload.orcaSessionId)
+        }
+        let resolvedParentId = payload.parentId || null
+        let isAutoSubagent = false
+        if (!resolvedParentId && liveHit?.parentSessionId) {
+          const autoParent = page.nodes.find((n) => n.orcaSessionId === liveHit.parentSessionId)
+          if (autoParent) {
+            resolvedParentId = autoParent.id
+            isAutoSubagent = true
+          }
+        }
         const resolvedHost =
           (payload.host && payload.host !== 'auto' && payload.host !== 'local'
             ? payload.host
@@ -707,7 +756,8 @@ export function createStandaloneHub({
 
         page.nodes.push({
           id: newId,
-          parentId: payload.parentId || null,
+          parentId: resolvedParentId,
+          ...(isAutoSubagent ? { subagent: true } : {}),
           workDir: String(liveHit?.worktreeId || '').split('::')[1] || liveHit?.folderPath || '',
           note: typeof payload.note === 'string' ? payload.note.trim().slice(0,500) : '',
           title: payload.editLabel && payload.title?.trim() || shortTitle(payload.title || '导入会话'),
@@ -755,7 +805,12 @@ export function createStandaloneHub({
             }
           }
         }
-        plans.cancelNodes(page.nodes.filter(n=>rm.has(n.id)))
+        const removedNodes = page.nodes.filter(n=>rm.has(n.id))
+        const removedSids = removedNodes.map(n => n.orcaSessionId).filter(Boolean)
+        if (removedSids.length) {
+          page.dismissedSessions = [...new Set([...(page.dismissedSessions || []), ...removedSids])].slice(-120)
+        }
+        plans.cancelNodes(removedNodes)
         page.nodes = page.nodes.filter((n) => !rm.has(n.id))
         if (page.nodes.length === 0) {
           page.nodes.push({
@@ -985,14 +1040,19 @@ export function createStandaloneHub({
         )
 
         const agentMsgBySid = new Map()
+        const agentBySid = new Map()
         for (const a of entry.agents) {
-          if (a?.orcaSessionId && a?.lastAssistantMessage) {
-            agentMsgBySid.set(a.orcaSessionId, a.lastAssistantMessage)
+          if (a?.orcaSessionId) {
+            agentBySid.set(a.orcaSessionId, a)
+            if (a.lastAssistantMessage) {
+              agentMsgBySid.set(a.orcaSessionId, a.lastAssistantMessage)
+            }
           }
         }
 
         const selections = []
         let shelfChanged = false
+        let graphChanged = false
         saveState((st) => {
           if (entry.managedInputs) {
             const ack = new Set(Array.isArray(body.selectionAck) ? body.selectionAck : [])
@@ -1022,6 +1082,21 @@ export function createStandaloneHub({
           for (const p of st.pages) {
             for (const n of p.nodes) {
               if (n.orcaSessionId) {
+                const liveA = agentBySid.get(n.orcaSessionId)
+                if (liveA?.model && !n.model) {
+                  n.model = liveA.model
+                  if (!n.launchedModel) n.launchedModel = liveA.model
+                  graphChanged = true
+                }
+                if (liveA?.parentSessionId && !n.parentId && !n.manualRoot) {
+                  const parentNode = p.nodes.find((x) => x.orcaSessionId === liveA.parentSessionId)
+                  if (parentNode && !wouldCreateCycle(p.nodes, n.id, parentNode.id)) {
+                    n.parentId = parentNode.id
+                    n.subagent = true
+                    delete n.offset
+                    graphChanged = true
+                  }
+                }
                 if (
                   body.outputsBySession &&
                   Array.isArray(body.outputsBySession[n.orcaSessionId])
@@ -1033,6 +1108,40 @@ export function createStandaloneHub({
                   n.lastAssistantMessage = agentMsgBySid.get(n.orcaSessionId)
                 }
               }
+            }
+
+            // 自动将父会话已在本页画布上的 Orca 原生派生子代理 (orchestration worker / handoff) 挂载并连线到父节点下
+            const dismissed = new Set(p.dismissedSessions || [])
+            for (const a of entry.agents) {
+              if (!a?.orcaSessionId || !a?.parentSessionId) continue
+              if (dismissed.has(a.orcaSessionId)) continue
+              if (p.nodes.some((x) => x.orcaSessionId === a.orcaSessionId)) continue
+              const parentNode = p.nodes.find((x) => x.orcaSessionId === a.parentSessionId)
+              if (!parentNode) continue
+              p.nodes.push({
+                id: uid('node'),
+                parentId: parentNode.id,
+                subagent: true,
+                subagentFromSid: parentNode.orcaSessionId,
+                workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || parentNode.workDir || p.workDir || '',
+                title: shortTitle(a.title || '子代理任务'),
+                agent: a.agent || 'codex',
+                model: a.model || '',
+                host: wid,
+                prompt: '',
+                inputs: [],
+                outputs:
+                  body.outputsBySession && Array.isArray(body.outputsBySession[a.orcaSessionId])
+                    ? body.outputsBySession[a.orcaSessionId]
+                    : [],
+                orcaSessionId: a.orcaSessionId,
+                launchedAgent: a.agent || 'codex',
+                launchedModel: a.model || '',
+                launchedHost: wid,
+                lastAssistantMessage: a.lastAssistantMessage || '',
+                createdAt: Date.now()
+              })
+              graphChanged = true
             }
           }
 
@@ -1070,7 +1179,7 @@ export function createStandaloneHub({
           return st
         })
 
-        if (!wasOnline || prevStatesSig !== nextStatesSig || shelfChanged) broadcastChanged()
+        if (!wasOnline || prevStatesSig !== nextStatesSig || shelfChanged || graphChanged) broadcastChanged()
         queueMicrotask(drainMessageQueues)
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)

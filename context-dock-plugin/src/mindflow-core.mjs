@@ -482,7 +482,59 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   const index = await indexOrca(catalog.projects || [], local)
   for (const agent of index.agents) liveAgentMap.set(agent.orcaSessionId, {...agent,_hostKey:'local'})
   localPlans.update(catalog,index)
-  const raw=readMindflowRaw(root)
+  let raw=readMindflowRaw(root)
+  let autoLinked = false
+  saveMindflowRaw(root, (st) => {
+    for (const p of st.pages || []) {
+      for (const n of p.nodes || []) {
+        if (!n.orcaSessionId) continue
+        const liveA = liveAgentMap.get(n.orcaSessionId)
+        if (liveA?.model && !n.model) {
+          n.model = liveA.model
+          if (!n.launchedModel) n.launchedModel = liveA.model
+          autoLinked = true
+        }
+        if (liveA?.parentSessionId && !n.parentId && !n.manualRoot) {
+          const parentNode = p.nodes.find((x) => x.orcaSessionId === liveA.parentSessionId)
+          if (parentNode && !wouldCreateCycleLocal(p.nodes, n.id, parentNode.id)) {
+            n.parentId = parentNode.id
+            n.subagent = true
+            delete n.offset
+            autoLinked = true
+          }
+        }
+      }
+      const dismissed = new Set(p.dismissedSessions || [])
+      for (const a of liveAgentMap.values()) {
+        if (!a?.orcaSessionId || !a?.parentSessionId || dismissed.has(a.orcaSessionId)) continue
+        if (p.nodes.some((x) => x.orcaSessionId === a.orcaSessionId)) continue
+        const parentNode = p.nodes.find((x) => x.orcaSessionId === a.parentSessionId)
+        if (!parentNode) continue
+        p.nodes.push({
+          id: uid('node'),
+          parentId: parentNode.id,
+          subagent: true,
+          subagentFromSid: parentNode.orcaSessionId,
+          workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || parentNode.workDir || p.workDir || '',
+          title: shortTitle(a.title || '子代理任务'),
+          agent: a.agent || 'codex',
+          model: a.model || '',
+          host: a._hostKey || 'local',
+          prompt: '',
+          inputs: [],
+          outputs: [],
+          orcaSessionId: a.orcaSessionId,
+          launchedAgent: a.agent || 'codex',
+          launchedModel: a.model || '',
+          launchedHost: a._hostKey || 'local',
+          createdAt: Date.now()
+        })
+        autoLinked = true
+      }
+    }
+    return st
+  })
+  if (autoLinked) raw = readMindflowRaw(root)
   const summaries=localPlans.list()
   const planStates=new Map(summaries.map(p=>[p.id,p.state]))
   let totalRunning = 0
@@ -527,6 +579,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     .filter((a) => a.orcaSessionId)
     .map((a) => ({
       kind: a.kind,
+      parentSessionId: a.parentSessionId || '',
       orcaSessionId: a.orcaSessionId,
       title: a.title || a.workspace || '未命名对话',
       lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
@@ -1141,6 +1194,20 @@ export async function focusNativeOrcaSession(
   return { ok: true, orcaSessionId: node?.orcaSessionId || '' }
 }
 
+function wouldCreateCycleLocal(nodes, childId, candidateParentId) {
+  if (!candidateParentId) return false
+  if (childId === candidateParentId) return true
+  const byId = new Map((nodes || []).map((n) => [n.id, n]))
+  const seen = new Set([childId])
+  let curr = candidateParentId
+  while (curr) {
+    if (seen.has(curr)) return true
+    seen.add(curr)
+    curr = byId.get(curr)?.parentId || null
+  }
+  return false
+}
+
 export async function mutateMindflowGraph(
   vaultDir = getMountedVaultDir(),
   { op, payload = {} }
@@ -1234,6 +1301,28 @@ export async function mutateMindflowGraph(
       if (!hit) throw new Error('未找到目标节点')
       page.selectedNodeId = hit.id
       if (st.activePageId === page.id) st.selectedNodeId = hit.id
+      return st
+    }
+
+    if (op === 'setParent') {
+      const node = page.nodes.find((n) => n.id === payload.nodeId)
+      if (!node) throw new Error('未找到目标节点')
+      const nextParentId = payload.parentId ? String(payload.parentId) : null
+      if (nextParentId) {
+        const parent = page.nodes.find((n) => n.id === nextParentId)
+        if (!parent) throw new Error('未找到上级节点')
+        if (wouldCreateCycleLocal(page.nodes, node.id, parent.id)) {
+          throw new Error('不能将上级任务连为自己的子任务')
+        }
+        node.parentId = parent.id
+        delete node.manualRoot
+        delete node.offset
+      } else {
+        node.parentId = null
+        node.manualRoot = true
+        delete node.subagent
+        delete node.offset
+      }
       return st
     }
 

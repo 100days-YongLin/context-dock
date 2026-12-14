@@ -594,41 +594,124 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     stroke: color-mix(in srgb,var(--codex) 56%,var(--wire-idle));
     stroke-width: 2.05;
   }
+  .edge-curve.preview {
+    stroke: var(--accent);
+    stroke-width: 2.2;
+    stroke-dasharray: 5 5;
+    opacity: 0.9;
+  }
   .edge-fo {
     overflow: visible;
     pointer-events: none;
   }
-  .edge-pill {
+  .edge-above-label {
     width: max-content;
-    max-width: 148px;
+    max-width: 164px;
     margin: 0 auto;
-    height: 20px;
-    padding: 0 7.5px;
-    border-radius: 999px;
-    background: var(--card);
-    border: 1px solid var(--border-strong);
+    height: 18px;
+    line-height: 18px;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
     color: var(--fg-2);
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 650;
-    display: flex;
-    align-items: center;
-    gap: 4.5px;
-    box-shadow: 0 2px 6px rgb(0 0 0 / 18%);
+    letter-spacing: -0.01em;
+    text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .edge-pill.codex {
+  .edge-above-label.codex {
     color: var(--codex-fg);
-    border-color: color-mix(in srgb,var(--codex) 42%,var(--border-strong));
   }
-  .edge-pill.ag {
+  .edge-above-label.ag {
     color: var(--accent-fg);
-    border-color: color-mix(in srgb,var(--accent) 38%,var(--border-strong));
   }
-  .edge-pill.working {
+  .edge-above-label.working {
     color: var(--amber-fg);
-    border-color: var(--amber);
+  }
+  .wf-node.linking-source {
+    box-shadow: 0 0 0 2px var(--accent);
+    border-color: var(--accent);
+  }
+  .wf-node.link-target {
+    box-shadow: 0 0 0 2px var(--codex), 0 8px 24px rgb(0 0 0 / 24%);
+    border-color: var(--codex);
+  }
+  .link-port {
+    position: absolute;
+    right: -9px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1.5px solid var(--border-strong);
+    background: var(--card);
+    cursor: crosshair;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    opacity: 0.65;
+    transition: opacity 0.14s ease, transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+    z-index: 4;
+  }
+  .link-port::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-fg);
+  }
+  .wf-node:hover .link-port,
+  .wf-node.selected .link-port,
+  .wf-node.linking-source .link-port {
+    opacity: 1;
+    border-color: var(--accent);
+  }
+  .link-port:hover,
+  .wf-node.linking-source .link-port {
+    transform: translateY(-50%) scale(1.18);
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .link-port:hover::after,
+  .wf-node.linking-source .link-port::after {
+    background: #fff;
+  }
+  .unlink-port {
+    position: absolute;
+    left: -9px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1.5px solid var(--border-strong);
+    background: var(--card);
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    opacity: 0;
+    transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    z-index: 4;
+  }
+  .wf-node:hover .unlink-port,
+  .wf-node.selected .unlink-port {
+    opacity: 0.92;
+  }
+  .unlink-port:hover {
+    opacity: 1 !important;
+    color: var(--danger);
+    border-color: var(--danger);
+  }
+  body.linking-mode .wf-node:not(.linking-source) {
+    cursor: pointer;
   }
   .edge-curve.working {
     stroke: var(--wire-working);
@@ -1987,6 +2070,8 @@ function contextHeader(inputs, handoff = '') {
     menuOpen: false,
     menuKey: '',
     notifOpen: false,
+    linkingFromId: '',
+    linkPreview: null,
     initialNavRestored: false,
     persistedNav: null,
     busyNodes: new Set(),
@@ -2921,6 +3006,7 @@ function contextHeader(inputs, handoff = '') {
 
   function switchView(list) {
     if (draggingTask || ui.listView === list) return;
+    if (typeof cancelLinkMode === 'function') cancelLinkMode();
     ui.listView = list;
     document.body.classList.toggle('list-view',list);
     if (typeof savePersistedViewMode === 'function') savePersistedViewMode(list);
@@ -2933,9 +3019,11 @@ function contextHeader(inputs, handoff = '') {
     if (!page) return;
     const selected = resolveSelectedNodeInPage(page);
     byId('ins-close-btn').setAttribute('aria-label','返回任务');
-    byId('stage').querySelector('.work-hint').textContent = ui.listView
-      ? '拖动左侧手柄排序，点 ＋ 新建子任务'
-      : '拖动任务调整位置，连线表示父子关系';
+    if (!ui.linkingFromId) {
+      byId('stage').querySelector('.work-hint').textContent = ui.listView
+        ? '拖动左侧手柄排序，点 ＋ 新建子任务'
+        : '拖动卡片调整位置，拖动卡片右侧圆点可手动连线，左端 × 可断开连线';
+    }
     for (const btn of document.querySelectorAll('.mode-tabs button')) {
       btn.setAttribute('aria-pressed',btn.dataset.action === (ui.listView ? 'list-view':'map-view'));
     }
@@ -3103,7 +3191,7 @@ function contextHeader(inputs, handoff = '') {
     const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit')) return;
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit,.link-port,.unlink-port')) return;
       const start = node.offset || {x:0,y:0};
       let target, after, position, moved = false;
       const oldTransform = card.style.transform;
@@ -3224,7 +3312,7 @@ function contextHeader(inputs, handoff = '') {
     byId('ins-orca-btn').hidden=Boolean(node.planId);
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
-      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
+      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}
       <button class="mini-tool" data-action="plan" data-node-id="${id}" title="${node.orcaSessionId || node.planId?'新建派活子任务':'作为派活执行'}">${node.planId?'派活子任务':'派活'}</button>
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
@@ -3760,7 +3848,7 @@ function contextHeader(inputs, handoff = '') {
   function shortNodeModel(node) {
     const agent = node.launchedAgent || node.agent || 'antigravity';
     const model = node.launchedModel || node.model || '';
-    if (!model && !node.subagent && !node.planStepId && !node.orcaSessionId) return '';
+    if (!model && !node.parentId && !node.subagent && !node.planStepId && !node.orcaSessionId) return '';
     const meta = findModelMeta(agent, model);
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
@@ -3786,26 +3874,31 @@ function contextHeader(inputs, handoff = '') {
     const effectiveAgent = node.launchedAgent || node.agent || 'antigravity';
 
     const relation = (isSubagent ? '子代理' : node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
+    const showModelInMeta = modelShort && (ui.listView ? (!isSubagent && node.orcaSessionId) : !node.parentId);
     const meta = [
       relation,
       activity(node),
-      !isSubagent && modelShort && (node.orcaSessionId || !ui.listView) ? modelShort : '',
+      showModelInMeta ? modelShort : '',
       hostLabel,
       branches.get(node.id)
     ].filter(Boolean).join(' · ');
     const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
     const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
+    const showInlineSubBadge = ui.listView && isSubagent && modelShort;
+    const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
-      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
+        ${!ui.listView && node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
         <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}"></span>${isSubagent && modelShort ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
+          <span class="row-head"><span class="dot ${dotClass}"></span>${showInlineSubBadge ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
           <span class="row-note">${esc(meta)}</span>
           <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>
         <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
+        ${!ui.listView ? `<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>` : ''}
       </div>
         ${children.length > 0 ? `
           <div class="tree-children">
@@ -3832,10 +3925,145 @@ function contextHeader(inputs, handoff = '') {
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
   }
 
+  function cancelLinkMode() {
+    if (!ui.linkingFromId && !ui.linkPreview) return;
+    ui.linkingFromId = '';
+    ui.linkPreview = null;
+    document.body.classList.remove('linking-mode');
+    document.querySelectorAll('.wf-node.linking-source,.wf-node.link-target').forEach((el) => {
+      el.classList.remove('linking-source', 'link-target');
+    });
+    const page = activePage();
+    if (page && typeof syncWorkspace === 'function') syncWorkspace(page);
+    requestAnimationFrame(drawEdges);
+  }
+
+  async function finishManualLink(parentId, childId) {
+    const page = activePage();
+    cancelLinkMode();
+    if (!page || !parentId || !childId || parentId === childId) return;
+    const child = page.nodes.find((n) => n.id === childId);
+    const parent = page.nodes.find((n) => n.id === parentId);
+    if (!child || !parent) return;
+    const disconnecting = child.parentId === parentId;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'setParent',
+      pageId: page.id,
+      nodeId: child.id,
+      parentId: disconnecting ? null : parent.id
+    });
+    renderAll(true);
+    showToast(disconnecting ? `已断开「${child.title}」连线` : `已连线：${parent.title} → ${child.title}`);
+  }
+
+  async function unlinkNodeParent(nodeId) {
+    const page = activePage();
+    const child = page?.nodes?.find((n) => n.id === nodeId);
+    if (!page || !child || !child.parentId) return;
+    ui.snap = await callHub('mindflow.mutate', {
+      op: 'setParent',
+      pageId: page.id,
+      nodeId: child.id,
+      parentId: null
+    });
+    renderAll(true);
+    showToast(`已断开「${child.title}」与上级的连线`);
+  }
+
+  function bindLinkPort(card, nodeId) {
+    const port = card.querySelector('.link-port');
+    if (!port) return;
+    port.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || ui.listView) return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (ui.linkingFromId === nodeId && !ui.linkPreview?.dragging) {
+        cancelLinkMode();
+        return;
+      }
+      cancelLinkMode();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let dragged = false;
+      let hoveredCard = null;
+      ui.linkingFromId = nodeId;
+      ui.linkPreview = { fromId: nodeId, clientX: startX, clientY: startY, dragging: true };
+      card.classList.add('linking-source');
+      document.body.classList.add('linking-mode');
+
+      const clearHover = () => {
+        if (hoveredCard) {
+          hoveredCard.classList.remove('link-target');
+          hoveredCard = null;
+        }
+      };
+
+      const onMove = (mv) => {
+        if (mv.pointerId !== e.pointerId) return;
+        if (!dragged && Math.hypot(mv.clientX - startX, mv.clientY - startY) >= 5) {
+          dragged = true;
+        }
+        ui.linkPreview = { fromId: nodeId, clientX: mv.clientX, clientY: mv.clientY, dragging: true };
+        clearHover();
+        const hit = document.elementFromPoint(mv.clientX, mv.clientY)?.closest('.wf-node');
+        if (hit && hit.dataset.nodeId !== nodeId) {
+          hoveredCard = hit;
+          hoveredCard.classList.add('link-target');
+        }
+        drawEdges();
+      };
+
+      const onUp = (up) => {
+        if (up.pointerId !== e.pointerId) return;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        clearHover();
+        if (up.type === 'pointercancel') {
+          cancelLinkMode();
+          return;
+        }
+        if (dragged) {
+          const hit = document.elementFromPoint(up.clientX, up.clientY)?.closest('.wf-node');
+          const targetId = hit?.dataset?.nodeId || '';
+          cancelLinkMode();
+          if (targetId && targetId !== nodeId) {
+            void runUiTask(() => finishManualLink(nodeId, targetId));
+          }
+          return;
+        }
+        // 单击锚点：进入点击目标卡片连线模式
+        ui.linkPreview = { fromId: nodeId, clientX: up.clientX, clientY: up.clientY, dragging: false };
+        const hint = document.querySelector('.work-hint');
+        const srcNode = activePage()?.nodes?.find((n) => n.id === nodeId);
+        if (hint && srcNode) {
+          hint.textContent = `正在从「${srcNode.title}」连线：请点击目标子任务卡片（按 Esc 或点空白处取消）`;
+        }
+        drawEdges();
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  }
+
+  document.addEventListener('pointermove', (mv) => {
+    if (!ui.linkingFromId || ui.linkPreview?.dragging || ui.listView) return;
+    ui.linkPreview = { fromId: ui.linkingFromId, clientX: mv.clientX, clientY: mv.clientY, dragging: false };
+    document.querySelectorAll('.wf-node.link-target').forEach((el) => el.classList.remove('link-target'));
+    const hit = mv.target?.closest?.('.wf-node');
+    if (hit && hit.dataset.nodeId !== ui.linkingFromId) {
+      hit.classList.add('link-target');
+    }
+    requestAnimationFrame(drawEdges);
+  });
+
   function bindNodeCardEvents(container, page) {
     container.querySelectorAll('.wf-node').forEach((card) => {
       const nodeId = card.dataset.nodeId;
       bindMove(card, page);
+      bindLinkPort(card, nodeId);
       card.addEventListener('dragover', (ev) => {
         ev.preventDefault();
         card.classList.add('drop-hover');
@@ -3933,15 +4161,25 @@ function contextHeader(inputs, handoff = '') {
       const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
 
       paths.push(`<path class="${cls}" d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
-      if (isSub || (n.parentId && (n.orcaSessionId || isWorking))) {
-        const wireModel = shortNodeModel(n);
-        if (wireModel) {
-          const mx = Math.round((x1 + x2) / 2);
-          const my = Math.round((y1 + y2) / 2);
-          const agentCls = (n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag';
-          const dotCls = isWorking ? 'working' : (n.orcaSessionId || n.planStepState === 'done' ? 'done' : 'idle');
-          paths.push(`<foreignObject x="${mx - 76}" y="${my - 12}" width="152" height="24" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-pill ${isWorking ? 'working' : ''} ${agentCls}"><span class="dot ${dotCls}"></span><span>${esc(wireModel)}</span></div></foreignObject>`);
-        }
+      const wireModel = shortNodeModel(n);
+      if (wireModel) {
+        const mx = Math.round((x1 + x2) / 2);
+        const my = Math.round((y1 + y2) / 2);
+        const agentCls = (n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag';
+        paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${agentCls}">${esc(wireModel)}</div></foreignObject>`);
+      }
+    }
+    if (ui.linkingFromId && ui.linkPreview) {
+      const srcEl = document.getElementById(`wf-node-${ui.linkingFromId}`);
+      if (srcEl) {
+        const sr = srcEl.getBoundingClientRect();
+        const px1 = (sr.right - planeRect.left) / scale;
+        const py1 = (sr.top + sr.height / 2 - planeRect.top) / scale;
+        const px2 = (ui.linkPreview.clientX - planeRect.left) / scale;
+        const py2 = (ui.linkPreview.clientY - planeRect.top) / scale;
+        const dir = px2 >= px1 ? 1 : -1;
+        const pbend = Math.max(28, Math.abs(px2 - px1) * 0.45);
+        paths.push(`<path class="edge-curve preview" d="M ${px1} ${py1} C ${px1 + dir * pbend} ${py1}, ${px2 - dir * pbend} ${py2}, ${px2} ${py2}" />`);
       }
     }
     svg.innerHTML = paths.join('');
@@ -4015,7 +4253,8 @@ function contextHeader(inputs, handoff = '') {
     if (document.querySelector('dialog[open]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
-      if (ui.notifOpen) closeNotifPopover();
+      if (ui.linkingFromId) cancelLinkMode();
+      else if (ui.notifOpen) closeNotifPopover();
       else if (ui.menuOpen) closePopMenu();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
       else if (ui.inspectorOpen && !fixedDetails()) closeInspector();
@@ -6132,6 +6371,17 @@ function contextHeader(inputs, handoff = '') {
 
   /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
   document.addEventListener('click', async (ev) => {
+    if (ui.linkingFromId) {
+      if (ev.target.closest('.link-port')) return;
+      const targetCard = ev.target.closest('.wf-node');
+      if (targetCard && targetCard.dataset.nodeId && targetCard.dataset.nodeId !== ui.linkingFromId) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId));
+      }
+      cancelLinkMode();
+      if (!targetCard) return;
+    }
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
@@ -6246,6 +6496,10 @@ function contextHeader(inputs, handoff = '') {
       if (act === 'remove-node') {
         ev.stopPropagation();
         return void runUiTask(() => removeNode(actionEl.dataset.nodeId));
+      }
+      if (act === 'unlink-parent') {
+        ev.stopPropagation();
+        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId));
       }
       if (act === 'open-model-popover') {
         ev.stopPropagation();

@@ -3,7 +3,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dispatchHubAction } from './action-router.mjs'
-import { getFullSnapshot, getMountedVaultDir, saveVaultState } from './vault-core.mjs'
+import { getFullSnapshot, getMountedVaultDir, readVaultState, saveVaultState } from './vault-core.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const EDITOR_HTML_PATH = path.join(__dirname, 'editor.html')
@@ -11,7 +11,7 @@ const EDITOR_HTML_PATH = path.join(__dirname, 'editor.html')
 const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
-const READ_ONLY_ACTIONS = new Set([
+export const READ_ONLY_ACTIONS = new Set([
   'vault.getSnapshot',
   'mindflow.getSnapshot',
   'mindflow.readChat',
@@ -30,12 +30,12 @@ const READ_ONLY_ACTIONS = new Set([
 let activeServer = null
 let activePort = null
 const sseClients = new Set()
-let vaultWatcher = null
+let vaultWatcher = null, watchTimer
 
-export function broadcastVaultSnapshot() {
+export function broadcastVaultSnapshot(snapshot) {
   if (sseClients.size === 0) return
   try {
-    const snap = getFullSnapshot(getMountedVaultDir())
+    const snap = snapshot ?? getFullSnapshot(getMountedVaultDir())
     const frame = `event: vault.changed\ndata: ${JSON.stringify(snap)}\n\n`
     for (const res of sseClients) {
       try {
@@ -57,18 +57,16 @@ function attachVaultWatch(onChanged) {
     vaultWatcher = null
   }
   const vaultDir = getMountedVaultDir()
+  const changed = (_evt, filename) => {
+    if (/\.tmp-|\.state\.json$/.test(filename || '')) return
+    clearTimeout(watchTimer)
+    watchTimer = setTimeout(() => { broadcastVaultSnapshot(); onChanged?.() }, 150)
+  }
   try {
-    vaultWatcher = fs.watch(vaultDir, { recursive: true }, (_evt, filename) => {
-      if (filename && String(filename).includes('.tmp-')) return
-      broadcastVaultSnapshot()
-      if (onChanged) onChanged()
-    })
+    vaultWatcher = fs.watch(vaultDir, { recursive: true }, changed)
   } catch {
     try {
-      vaultWatcher = fs.watch(path.join(vaultDir, 'vault.json'), () => {
-        broadcastVaultSnapshot()
-        if (onChanged) onChanged()
-      })
+      vaultWatcher = fs.watch(path.join(vaultDir, 'vault.json'), changed)
     } catch {}
   }
 }
@@ -94,12 +92,10 @@ async function readJsonBodyBounded(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
 }
 
-export async function ensureDashboardServer({ preferredPort = 18960, onVaultChange } = {}) {
+export async function ensureDashboardServer({ preferredPort = 18960, onVaultChange, onMountChange } = {}) {
   if (activeServer && activePort) {
     return { port: activePort, url: `http://127.0.0.1:${activePort}` }
   }
-
-  attachVaultWatch(onVaultChange)
 
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
@@ -110,7 +106,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
       return
     }
 
-    if (req.method === 'GET' && (urlObj.pathname === '/' || urlObj.pathname === '/index.html')) {
+    if (['GET','HEAD'].includes(req.method) && (urlObj.pathname === '/' || urlObj.pathname === '/index.html')) {
       try {
         const html = fs.readFileSync(EDITOR_HTML_PATH, 'utf8')
         res.writeHead(200, {
@@ -160,7 +156,8 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
         const actionName = String(body.name || '')
         const output = await dispatchHubAction(actionName, body.input || {})
         if (actionName === 'vault.switchMount') {
-          attachVaultWatch(onVaultChange)
+          if (onMountChange) onMountChange()
+          else attachVaultWatch(onVaultChange)
         }
         const planRead = actionName==='mindflow.plan' && ['get','chat','list'].includes(body.input?.op)
         if (!planRead && !READ_ONLY_ACTIONS.has(actionName)) {
@@ -190,12 +187,14 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
   activeServer = server
   activePort = port
   try {
-    saveVaultState(getMountedVaultDir(), { dashboardPort: port })
+    if (readVaultState().dashboardPort !== port) saveVaultState(getMountedVaultDir(), { dashboardPort: port })
   } catch {}
+  if (!onMountChange) attachVaultWatch(onVaultChange)
   return { port, url: `http://127.0.0.1:${port}` }
 }
 
 export function stopDashboardServer() {
+  clearTimeout(watchTimer)
   if (vaultWatcher) {
     try {
       vaultWatcher.close()
@@ -211,6 +210,8 @@ export function stopDashboardServer() {
   if (activeServer) {
     try {
       activeServer.close()
+      activeServer.closeIdleConnections?.()
+      activeServer.closeAllConnections?.()
     } catch {}
     activeServer = null
     activePort = null

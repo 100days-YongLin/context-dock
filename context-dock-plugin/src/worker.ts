@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { dispatchHubAction } from './action-router.mjs'
-import { ensureDashboardServer, stopDashboardServer } from './dashboard-server.mjs'
+import { broadcastVaultSnapshot, ensureDashboardServer, READ_ONLY_ACTIONS, stopDashboardServer } from './dashboard-server.mjs'
 import { openOrcaBrowserTab } from './macos-bridge.mjs'
 import './protocol'
 import {
@@ -53,7 +53,7 @@ function isWslPath(p: string): boolean {
   )
 }
 
-export default function activate(orca: OrcaWorkerApi): void {
+export default function activate(orca: OrcaWorkerApi) {
   function enrichWithLiveStatus(rawSnap: VaultSnapshotDto): VaultSnapshotDto {
     const nodeRunCount = new Map<string, number>()
     const nodeStateMap = new Map<string, 'working' | 'permission'>()
@@ -305,6 +305,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const snap = enrichWithLiveStatus(getFullSnapshot(getMountedVaultDir()))
       postVaultChanged(snap)
+      broadcastVaultSnapshot(snap)
       void updateStatusBar(snap)
     } catch (err) {
       orca.log(`notifyAllSurfaces error: ${String(err)}`)
@@ -321,7 +322,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const vaultDir = getMountedVaultDir()
       diskWatcher = fs.watch(vaultDir, { recursive: true }, (_evt, filename) => {
-        if (filename && String(filename).includes('.tmp-')) return
+        if (/\.tmp-|\.state\.json$/.test(filename || '')) return
         if (debounceTimer) clearTimeout(debounceTimer)
         debounceTimer = setTimeout(() => notifyAllSurfaces(), 120)
       })
@@ -367,10 +368,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function openFullConsole(): Promise<{ url: string; openedInOrcaTab: boolean }> {
-    const { url } = await ensureDashboardServer({
-      preferredPort: 18960,
-      onVaultChange: () => notifyAllSurfaces()
-    })
+    const { url } = await ensureDashboardServer({ preferredPort: 18960, onMountChange: watchMountedVault })
 
     // Only open .contextdock inside CustomEditor if it belongs to the CURRENTLY focused workspace
     // (never yank the user away from e.g. 博士开题 into 主目录 (~) or another workspace!)
@@ -450,7 +448,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       void syncEmbeddedRemoteWorker(getMountedVaultDir())
     }
     const readPlan = name === 'mindflow.plan' && ['get','list','chat'].includes(String(input?.op))
-    if (!readPlan && name !== 'mindflow.readImage') notifyAllSurfaces()
+    if (!readPlan && !READ_ONLY_ACTIONS.has(name)) notifyAllSurfaces()
     return res
   })
 
@@ -528,10 +526,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   void syncFromOrcaHost()
   void syncEmbeddedRemoteWorker(getMountedVaultDir())
   if (!process.env.ORCA_PLUGIN_CHECK) {
-    void ensureDashboardServer({
-      preferredPort: 18960,
-      onVaultChange: () => notifyAllSurfaces()
-    }).catch(() => {})
+    void ensureDashboardServer({ preferredPort: 18960, onMountChange: watchMountedVault }).catch(() => {})
   }
 
   // Lightweight background status sync so parent-node running indicators update automatically
@@ -543,6 +538,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }, 1200)
     statusPollTimer.unref?.()
   }
+  return { dispose() { deactivate() } }
 }
 
 export function deactivate(): void {

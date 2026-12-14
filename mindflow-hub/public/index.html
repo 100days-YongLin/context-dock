@@ -1563,8 +1563,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .kind-github .res-title { font-size:15.5px; font-weight:680; }
   .res-sub { font-size:11.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .res-preview { max-height:210px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
-  .edge-curve.data-flow { stroke:#5895da; stroke-width:1.6; }
-  .edge-curve.data-flow.downstream { stroke:#22afae; }
+  #edges-svg { --input-wire:#5895da; --output-wire:#22afae; }
+  #mf-arrow-upstream { fill:var(--input-wire); }
+  #mf-arrow-downstream { fill:var(--output-wire); }
+  .edge-curve.data-flow { stroke:var(--input-wire); stroke-width:1.6; stroke-dasharray:none; animation:none; }
+  .edge-curve.data-flow.downstream { stroke:var(--output-wire); }
   .edge-above-label.downstream { color:light-dark(#00736a,#61d8d0); }
   .edge-above-label.upstream { color:var(--accent-fg); }
   .dropping-resource #map-area::after {
@@ -1766,17 +1769,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     background:var(--accent-soft); color:var(--accent-fg); font-weight:600;
     border-color:color-mix(in srgb,var(--accent) 28%,transparent);
   }
-  /* Keep motion inside the tab. Its outer corners and drag indicators stay independent. */
+  /* Leave room for the active tab’s curved corners next to a tinted tab. */
   #group-tabs .ws-tab.active + .ws-tab:is(.is-running,.is-finished) { margin-left:7px; }
   #group-tabs .ws-tab:is(.is-running,.is-finished):has(+ .active) { margin-right:7px; }
-  .tab-fx { position:absolute; inset:0; border-radius:inherit; overflow:hidden; pointer-events:none; }
-  .ws-tab .run-orbit { width:12px; height:12px; flex:none; }
+  .ws-tab .tab-running-dot { width:7px; height:7px; border-radius:50%; flex:none; background:var(--amber-fg); }
   .ws-tab.is-running { --tab-light:232 207 106; }
-  .ws-tab.is-finished:not(.is-running) { --tab-light:56 206 132; --tab-line:light-dark(#159a62,#4ade80); }
+  .ws-tab.is-finished:not(.is-running) { --tab-light:56 206 132; }
   :root[data-theme="light"] .ws-tab.is-running { --tab-light:205 143 16; }
   #group-tabs .ws-tab:is(.is-running,.is-finished):not(.active):not(.drop-group-target),
   #ws-tabs .ws-tab:is(.is-running,.is-finished):not(.active) {
-    background:linear-gradient(180deg,rgb(var(--tab-light) / 16%),rgb(var(--tab-light) / 5%));
+    background:rgb(var(--tab-light) / 10%);
     border-color:rgb(var(--tab-light) / 36%); color:var(--fg);
   }
   #group-tabs .ws-tab.active:is(.is-running,.is-finished),
@@ -1785,33 +1787,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     border-top-color:rgb(var(--tab-light) / 55%);
   }
   #group-tabs .ws-tab.is-running small { background:var(--amber-soft); color:var(--amber-fg); font-weight:650; }
-  #group-tabs .ws-tab.is-running .tab-fx::before {
-    content:''; position:absolute; top:0; left:-45%; width:45%; height:2px;
-    background:linear-gradient(90deg,transparent,var(--beam-mid),var(--beam-peak),transparent);
-    animation:mfTabSweep 2.6s cubic-bezier(.4,0,.2,1) infinite;
-  }
-  @keyframes mfTabSweep { to { transform:translateX(325%); } }
-  #ws-tabs .ws-tab.is-running { box-shadow:0 0 12px -3px rgb(218 186 68 / 38%); }
-  #ws-tabs .ws-tab.is-running .tab-fx::after {
-    content:''; position:absolute; inset:0; border-radius:inherit; padding:1.5px;
-    background:conic-gradient(from var(--mf-beam-angle),transparent 0deg 185deg,var(--beam-mid) 295deg,var(--beam-peak) 340deg,transparent);
-    mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
-    mask-composite:exclude; animation:mfBeamSweep 2.6s linear infinite;
-  }
   .tab-done-badge {
     display:inline-flex; align-items:center; height:16px; padding:0 5px; border-radius:999px;
     font-size:10px; font-weight:700; font-variant-numeric:tabular-nums;
     background:rgb(46 194 126 / 20%); color:light-dark(#18794e,#5ce0a0); border:1px solid rgb(46 194 126 / 38%);
-  }
-  .ws-tab.is-finished:not(.is-running) .tab-fx::before {
-    content:''; position:absolute; inset:0 6% auto; height:1.5px;
-    background:linear-gradient(90deg,transparent,var(--tab-line),transparent);
-    box-shadow:0 1px 8px rgb(var(--tab-light) / 45%); animation:mfTabGlow 2.8s ease-in-out infinite;
-  }
-  @keyframes mfTabGlow { 0%,100% { opacity:.42; } 50% { opacity:1; } }
-  @media (prefers-reduced-motion:reduce) {
-    .ws-tab .tab-fx::before,.ws-tab .tab-fx::after,.ws-tab .run-orbit::before { animation:none !important; }
-    #group-tabs .ws-tab.is-running .tab-fx::before { left:27.5%; }
   }
 
   #ws-tabs { flex:0 1 auto; min-width:0; overflow-x:auto; }
@@ -4715,8 +4694,7 @@ SOFTWARE.
       button.setAttribute('aria-label',[row.label,...status].join('，'));
       button.textContent = row.label;
       if (track.id==='group-tabs') button.insertAdjacentHTML('beforeend','<span class="tab-drop-line" aria-hidden="true"></span>');
-      if (row.busy || row.done) button.insertAdjacentHTML('afterbegin','<span class="tab-fx" aria-hidden="true"></span>');
-      if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working run-orbit" aria-hidden="true"></span>');
+      if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="tab-running-dot" aria-hidden="true"></span>');
       if (row.count) button.insertAdjacentHTML('beforeend',`<small>${row.count}</small>`);
       if (row.done) button.insertAdjacentHTML('beforeend',`<span class="tab-done-badge" aria-hidden="true">✓${row.done>1?row.done:''}</span>`);
       button.oncontextmenu = e => { e.preventDefault(); editTab(row,kind,scope); };
@@ -5447,7 +5425,10 @@ SOFTWARE.
     }
 
     const selId = resolveSelectedNodeInPage(page)?.id || '';
-    const paths = [];
+    const paths = [`<defs>${['upstream','downstream'].map(direction=>`
+      <marker id="mf-arrow-${direction}" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto">
+        <path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/>
+      </marker>`).join('')}</defs>`];
     const {edges} = resourceLayout(page,false);
     for (const n of [...page.nodes,...edges]) {
       if (!n.parentId) continue;
@@ -5469,16 +5450,17 @@ SOFTWARE.
 
       const isSub = Boolean(n.subagent || n.planStepId);
       const isStepWorking = n.planStepState === 'sending' || n.planStepState === 'running';
-      const isWorking =
+      const isWorking = !n.direction && (
         ui.busyNodes.has(n.id) ||
         isStepWorking ||
         n.liveState === 'working' ||
         n.liveState === 'blocked' ||
-        n.liveState === 'waiting';
+        n.liveState === 'waiting');
       const isSel = selId === n.id || selId === n.parentId;
       const cls = n.direction ? 'edge-curve data-flow '+n.direction : isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
 
-      paths.push(`<path class="${cls}" d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
+      const marker = n.direction ? ` marker-end="url(#mf-arrow-${n.direction})"` : '';
+      paths.push(`<path class="${cls}"${marker} d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
       const wireModel = n.direction ? n.label : shortNodeModel(n);
       if (wireModel) {
         const mx = Math.round((x1 + x2) / 2);

@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 // Shared model catalog defaults & fuzzy sub-agent model resolver (e.g. "astra6.3" -> codex::gpt-6.3-astra).
 export const DEFAULT_MODELS = [
   { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
@@ -43,7 +45,34 @@ export function effortChanged(node,models) {
   return Boolean(node.effort && node.effort !== (node.launchedEffort || modelFor(node,models)?.defaultEffort || ''))
 }
 
+// A directory can be shared by a repository worktree and several virtual workspaces.
+export function exactWorktreeSelector(worktrees,dir) {
+  const normalize=value=>path.normalize(value).normalize('NFC').replace(/\/+$/,'') || '/'
+  const target=normalize(dir)
+  const ids=worktrees.filter(w=>w?.path && w.worktreeId && normalize(w.path)===target).map(w=>w.worktreeId)
+  const id=ids.find(id=>!id.includes('::workspace:') && !id.startsWith('folder:')) ||
+    ids.find(id=>id.startsWith('folder:')) || ids[0]
+  return !id || id.startsWith('folder:') ? id : 'id:'+id
+}
+
 export async function launchWithEffort(run,args,options,node) {
+  try {
+    return await attemptLaunch(run,args,options,node)
+  } catch (err) {
+    const index=args.indexOf('--worktree')
+    if (!/selector_ambiguous/i.test(err.code || '') && !/selector_ambiguous/i.test(err.message)) throw err
+    if (index<0 || !args[index+1]?.startsWith('path:')) throw err
+    const dir=args[index+1].slice(5)
+    const ps=await run(['worktree','ps','--limit','200'],{cwd:dir,timeoutMs:6000})
+    const exact=exactWorktreeSelector(ps?.worktrees || [],dir)
+    if (!exact) throw err
+    const retry=args.slice()
+    retry[index+1]=exact
+    return attemptLaunch(run,retry,options,node)
+  }
+}
+
+async function attemptLaunch(run,args,options,node) {
   const index=args.indexOf('--model')
   if (!node.model || index<0 || !validEfforts.has(node.effort)) return run(args,options)
   const command=args.slice()

@@ -454,8 +454,7 @@
       button.setAttribute('aria-label',[row.label,...status].join('，'));
       button.textContent = row.label;
       if (track.id==='group-tabs') button.insertAdjacentHTML('beforeend','<span class="tab-drop-line" aria-hidden="true"></span>');
-      if (row.busy || row.done) button.insertAdjacentHTML('afterbegin','<span class="tab-fx" aria-hidden="true"></span>');
-      if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working run-orbit" aria-hidden="true"></span>');
+      if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="tab-running-dot" aria-hidden="true"></span>');
       if (row.count) button.insertAdjacentHTML('beforeend',`<small>${row.count}</small>`);
       if (row.done) button.insertAdjacentHTML('beforeend',`<span class="tab-done-badge" aria-hidden="true">✓${row.done>1?row.done:''}</span>`);
       button.oncontextmenu = e => { e.preventDefault(); editTab(row,kind,scope); };

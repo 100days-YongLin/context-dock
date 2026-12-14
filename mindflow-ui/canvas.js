@@ -422,7 +422,10 @@
     }
 
     const selId = resolveSelectedNodeInPage(page)?.id || '';
-    const paths = [];
+    const paths = [`<defs>${['upstream','downstream'].map(direction=>`
+      <marker id="mf-arrow-${direction}" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto">
+        <path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/>
+      </marker>`).join('')}</defs>`];
     const {edges} = resourceLayout(page,false);
     for (const n of [...page.nodes,...edges]) {
       if (!n.parentId) continue;
@@ -444,16 +447,17 @@
 
       const isSub = Boolean(n.subagent || n.planStepId);
       const isStepWorking = n.planStepState === 'sending' || n.planStepState === 'running';
-      const isWorking =
+      const isWorking = !n.direction && (
         ui.busyNodes.has(n.id) ||
         isStepWorking ||
         n.liveState === 'working' ||
         n.liveState === 'blocked' ||
-        n.liveState === 'waiting';
+        n.liveState === 'waiting');
       const isSel = selId === n.id || selId === n.parentId;
       const cls = n.direction ? 'edge-curve data-flow '+n.direction : isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
 
-      paths.push(`<path class="${cls}" d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
+      const marker = n.direction ? ` marker-end="url(#mf-arrow-${n.direction})"` : '';
+      paths.push(`<path class="${cls}"${marker} d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
       const wireModel = n.direction ? n.label : shortNodeModel(n);
       if (wireModel) {
         const mx = Math.round((x1 + x2) / 2);

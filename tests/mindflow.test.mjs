@@ -1126,3 +1126,39 @@ test('missing queue payload never silently degrades to a text-only send',async t
   await queue.mutate({...input,op:'remove'})
   assert.equal(node.messageQueue.length,0)
 })
+
+test('ambiguous launch selects the matching main worktree once and preserves prompt and effort',async()=>{
+  const {launchWithEffort,exactWorktreeSelector}=await import('../mindflow-hub/subagent.mjs')
+  const dir='/Users/test/博士 开题'
+  const virtual={path:dir,worktreeId:'repo::'+dir+'::workspace:sub'}
+  const folder={path:dir,worktreeId:'folder:'+dir}
+  const main={path:dir+'/',worktreeId:'repo::'+dir}
+  const worktrees=[{path:dir+'2',worktreeId:'other'},virtual,folder,main]
+  assert.equal(exactWorktreeSelector([virtual,folder],dir),folder.worktreeId)
+  assert.equal(exactWorktreeSelector([virtual],dir),'id:'+virtual.worktreeId)
+  assert.equal(exactWorktreeSelector(worktrees,'/absent'),undefined)
+  const args=['agent','launch','--model','m','--worktree','path:'+dir,'--prompt','path:'+dir]
+  const calls=[]
+  const run=async (cmd,options)=>{
+    calls.push(cmd)
+    if (calls.length===1) throw Object.assign(Error('Multiple matching worktrees'),{code:'selector_ambiguous'})
+    if (cmd[0]==='worktree') {
+      assert.deepEqual(options,{cwd:dir,timeoutMs:6000})
+      return {worktrees}
+    }
+    return {orcaSessionId:'ok'}
+  }
+  const result=await launchWithEffort(run,args,{cwd:dir},{model:'m',effort:'high'})
+  assert.equal(result.orcaSessionId,'ok')
+  assert.equal(calls.length,3)
+  assert.deepEqual(calls[1],['worktree','ps','--limit','200'])
+  assert.deepEqual(calls[2],['agent','launch','--model','m','--effort','high','--worktree','id:'+main.worktreeId,'--prompt','path:'+dir])
+  assert.equal(args[5],'path:'+dir)
+  let launches=0
+  await assert.rejects(launchWithEffort(async cmd=>{
+    if(cmd[0]==='worktree')return {worktrees}
+    launches++
+    throw Error('selector_ambiguous')
+  },args,{cwd:dir},{model:'m'}),/selector_ambiguous/)
+  assert.equal(launches,2)
+})

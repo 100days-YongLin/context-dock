@@ -1216,8 +1216,11 @@
   .kind-github .res-title { font-size:15.5px; font-weight:680; }
   .res-sub { font-size:11.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .res-preview { max-height:210px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
-  .edge-curve.data-flow { stroke:#5895da; stroke-width:1.6; }
-  .edge-curve.data-flow.downstream { stroke:#22afae; }
+  #edges-svg { --input-wire:#5895da; --output-wire:#22afae; }
+  #mf-arrow-upstream { fill:var(--input-wire); }
+  #mf-arrow-downstream { fill:var(--output-wire); }
+  .edge-curve.data-flow { stroke:var(--input-wire); stroke-width:1.6; stroke-dasharray:none; animation:none; }
+  .edge-curve.data-flow.downstream { stroke:var(--output-wire); }
   .edge-above-label.downstream { color:light-dark(#00736a,#61d8d0); }
   .edge-above-label.upstream { color:var(--accent-fg); }
   .dropping-resource #map-area::after {

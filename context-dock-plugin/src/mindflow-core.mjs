@@ -58,8 +58,8 @@ async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
     if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
       try {
         const errJson = JSON.parse(err.stdout)
-        if (errJson?.error?.message) {
-          throw new Error(errJson.error.message)
+        if (errJson?.error?.message || errJson?.error?.code) {
+          throw Object.assign(new Error(errJson.error.message || errJson.error.code),{code:errJson.error.code})
         }
       } catch (parseErr) {
         if (parseErr instanceof Error && !parseErr.message.includes('JSON')) {
@@ -73,7 +73,7 @@ async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
   }
   const parsed = JSON.parse(stdout)
   if (!parsed || parsed.ok === false) {
-    throw new Error(parsed?.error?.message || 'Orca CLI 调用返回错误')
+    throw Object.assign(new Error(parsed?.error?.message || parsed?.error?.code || 'Orca CLI 调用返回错误'),{code:parsed?.error?.code})
   }
   return parsed.result ?? parsed
 }
@@ -644,8 +644,8 @@ async function dispatchLocalPlan(host,type,payload) {
     await runOrcaJson(['agent','send','orca_session_id:'+node.orcaSessionId,node.prompt,'--now'],options)
     return {orcaSessionId:node.orcaSessionId,execWorkDir:workDir}
   }
-  const result=await runOrcaJson(['agent','launch','--agent',node.agent,'--model',node.model,
-    '--worktree','path:'+workDir,'--surface','chat','--prompt',node.prompt],options)
+  const result=await launchWithEffort(runOrcaJson,['agent','launch','--agent',node.agent,'--model',node.model,
+    '--worktree','path:'+workDir,'--surface','chat','--prompt',node.prompt],options,node)
   const sid=result.orcaSessionId || result.sessionId || result.agent?.orcaSessionId || result.receipt?.orcaSessionId || result.outcome?.orcaSessionId || result.outcome?.sessionId
   return {orcaSessionId:sid?.replace(/^orca_session_id:/,''),execWorkDir:workDir}
 }

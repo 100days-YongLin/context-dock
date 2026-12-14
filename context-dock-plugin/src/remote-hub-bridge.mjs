@@ -164,8 +164,8 @@ async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
     if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
       try {
         const errJson = JSON.parse(err.stdout)
-        if (errJson?.error?.message) {
-          throw new Error(errJson.error.message)
+        if (errJson?.error?.message || errJson?.error?.code) {
+          throw Object.assign(new Error(errJson.error.message || errJson.error.code),{code:errJson.error.code})
         }
       } catch (parseErr) {
         if (parseErr instanceof Error && !parseErr.message.includes('JSON')) {
@@ -179,7 +179,7 @@ async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
   }
   const parsed = JSON.parse(stdout)
   if (!parsed || parsed.ok === false) {
-    throw new Error(parsed?.error?.message || 'Orca CLI 返回错误')
+    throw Object.assign(new Error(parsed?.error?.message || parsed?.error?.code || 'Orca CLI 返回错误'),{code:parsed?.error?.code})
   }
   return parsed.result ?? parsed
 }

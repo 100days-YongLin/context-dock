@@ -563,13 +563,16 @@ test('tab activity follows stable project keys, muted running work and unread co
   assert.deepEqual([groups[0].busy,groups[0].done],[2,0])
 })
 
-test('built tab indicators update after notification tracking and respect reduced motion',()=>{
+test('tabs use static state indicators and resource edges show flow direction',()=>{
   const html=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
-  for(const selector of ['.ws-tab.is-running','.ws-tab.is-finished','.tab-fx','.tab-done-badge','mfTabSweep','mfTabGlow'])
+  for(const selector of ['.ws-tab.is-running','.ws-tab.is-finished','.tab-running-dot','.tab-done-badge','marker-end="url(#mf-arrow-','orient="auto"'])
     assert.ok(html.includes(selector),selector)
   const render=html.slice(html.indexOf('function renderAll('),html.indexOf('let hiddenSnapDirty'))
   assert.match(render,/trackChanges\(\);\s*renderChrome\(\);/)
-  assert.match(html,/@media \(prefers-reduced-motion:reduce\)\s*\{\s*\.ws-tab \.tab-fx::before[^}]+animation:none/)
+  assert.doesNotMatch(html,/tab-fx|mfTabSweep|mfTabGlow/)
+  assert.match(html,/\.edge-curve\.data-flow\s*\{[^}]*animation:none/)
+  const tabs=html.slice(html.indexOf('function paintTabs('),html.indexOf('function applyTabActivity('))
+  assert.doesNotMatch(tabs,/run-orbit|dot working/)
 })
 
 test('nested activity excludes resources and offline sessions and groups native descendants without cycles',()=>{

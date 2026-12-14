@@ -155,8 +155,8 @@ export function startMindflowWorkerConnector({
       if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
         try {
           const errJson = JSON.parse(err.stdout)
-          if (errJson?.error?.message) {
-            throw new Error(errJson.error.message)
+          if (errJson?.error?.message || errJson?.error?.code) {
+            throw Object.assign(new Error(errJson.error.message || errJson.error.code),{code:errJson.error.code})
           }
         } catch (parseErr) {
           if (parseErr instanceof Error && !parseErr.message.includes('JSON')) {
@@ -170,7 +170,7 @@ export function startMindflowWorkerConnector({
     }
     const parsed = JSON.parse(stdout)
     if (!parsed || parsed.ok === false) {
-      throw new Error(parsed?.error?.message || 'Orca CLI returned error')
+      throw Object.assign(new Error(parsed?.error?.message || parsed?.error?.code || 'Orca CLI returned error'),{code:parsed?.error?.code})
     }
     return parsed.result ?? parsed
   }

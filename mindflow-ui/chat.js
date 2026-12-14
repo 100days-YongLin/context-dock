@@ -49,10 +49,17 @@
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const text=isUser?unpackPrompt(rawText):rawText;
-      const images=[...(e.images || []),...unpacked.images].filter(i=>typeof i?.path==='string');
+      const seenImgPaths=new Set();
+      const images=[];
+      for (const candidate of [...unpacked.images,...(e.images || [])]) {
+        if (typeof candidate?.path!=='string' || !candidate.path || seenImgPaths.has(candidate.path)) continue;
+        seenImgPaths.add(candidate.path);
+        images.push(candidate);
+      }
       const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
-      blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}" aria-label="${isUser ? '你' : esc(modelLabel)}">
-        <div class="msg-body">${isUser ? esc(text) : formatMessageBodyHtml(text)}</div>
+      const visibleText = isUser && images.length && text.trim() === '请查看附图。' ? '' : text;
+      blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
+        ${visibleText.trim() ? `<div class="msg-body">${isUser ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
         ${text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}

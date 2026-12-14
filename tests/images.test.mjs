@@ -92,3 +92,31 @@ test('arbitrary file attachments (PDF, Markdown, code) save atomically and unpac
   assert.equal(unpacked.files.length, 2)
   assert.equal(unpacked.files[0].name, '博士开题报告.pdf')
 })
+
+test('chat image gallery cleans paste hashes and builds bento gallery markup safely', () => {
+  const runtimeSrc = fs.readFileSync(new URL('../mindflow-ui/runtime.js', import.meta.url), 'utf8')
+  const chatImgSrc = fs.readFileSync(new URL('../mindflow-ui/chat-images.js', import.meta.url), 'utf8')
+  const escFn = runtimeSrc.match(/function esc\(str\) \{[\s\S]*?\n  \}/)[0]
+  const cleanFn = chatImgSrc.match(/function cleanImageDisplayName\([\s\S]*?\n  \}/)[0]
+  const markupFn = chatImgSrc.match(/function imageMarkup\([\s\S]*?\n  \}/)[0]
+  const ctx = vm.createContext({ ICONS: { image: '<svg class="ico"></svg>' } })
+  const api = vm.runInContext(`${escFn}\n${cleanFn}\n${markupFn}\n;({ cleanImageDisplayName, imageMarkup })`, ctx)
+
+  assert.equal(api.cleanImageDisplayName('mindflow-paste-1797219699513-1272ff57.png', 0), '附图 1')
+  assert.equal(api.cleanImageDisplayName('orca-paste-1796905577226-70b932af-f23b.png', 1), '附图 2')
+  assert.equal(api.cleanImageDisplayName('image.png', 2), '附图 3')
+  assert.equal(api.cleanImageDisplayName('韩系组件规范图.png', 0), '韩系组件规范图.png')
+
+  assert.equal(api.imageMarkup([]), '')
+  const single = api.imageMarkup([{ name: 'image.png', path: '/tmp/mindflow-paste-1797219699513-1272ff57.png' }])
+  assert.match(single, /class="msg-gallery" data-count="1"/)
+  assert.match(single, /附图 1/)
+  assert.doesNotMatch(single, /［附图/)
+
+  const multi = api.imageMarkup([
+    { name: 'a.png', path: '/tmp/a.png' },
+    { name: 'b.png', path: '/tmp/b.png' },
+    { name: 'c.png', path: '/tmp/c.png' }
+  ])
+  assert.match(multi, /class="msg-gallery" data-count="3"/)
+})

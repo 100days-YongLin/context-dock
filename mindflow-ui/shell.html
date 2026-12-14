@@ -137,6 +137,31 @@
   <div id="modal-panel" class="modal-panel"></div>
 </dialog>
 
+<!-- 全屏毛玻璃图片预览灯箱 -->
+<dialog id="image-lightbox" class="image-lightbox" tabindex="-1" autofocus aria-label="图片大图预览">
+  <header class="lb-topbar">
+    <div class="lb-meta">
+      <strong id="lb-title" class="lb-title">图片预览</strong>
+      <span id="lb-spec" class="lb-spec" hidden></span>
+      <span id="lb-counter" class="lb-counter" hidden></span>
+    </div>
+    <div class="lb-toolbar">
+      <button type="button" id="lb-zoom-out" class="lb-btn" data-lb="zoom-out" title="缩小 (-)" aria-label="缩小"></button>
+      <button type="button" id="lb-zoom-val" class="lb-zoom-pill" data-lb="zoom-reset" title="切换适应窗口 / 原始比例 (0)">适应</button>
+      <button type="button" id="lb-zoom-in" class="lb-btn" data-lb="zoom-in" title="放大 (+)" aria-label="放大"></button>
+      <span class="lb-sep"></span>
+      <button type="button" id="lb-download" class="lb-btn" data-lb="download" title="保存图片" aria-label="保存图片"></button>
+      <button type="button" id="lb-close" class="lb-btn lb-close" data-lb="close" title="关闭 (Esc)" aria-label="关闭"></button>
+    </div>
+  </header>
+  <div id="lb-stage" class="lb-stage">
+    <button type="button" id="lb-prev" class="lb-nav prev" data-lb="prev" title="上一张 (←)" aria-label="上一张" hidden></button>
+    <img id="lb-img" class="lb-img" alt="" draggable="false">
+    <button type="button" id="lb-next" class="lb-nav next" data-lb="next" title="下一张 (→)" aria-label="下一张" hidden></button>
+  </div>
+  <footer id="lb-strip" class="lb-strip" hidden></footer>
+</dialog>
+
 <div id="sync-note" role="status" hidden></div>
 <div role="status" id="toast" popover="manual" class="toast-pill"></div>
 

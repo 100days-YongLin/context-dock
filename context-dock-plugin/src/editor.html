@@ -1540,17 +1540,41 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .step-stack .detail-actions { flex-wrap:wrap; margin-top:8px; }
   .plan-entry { display:block; margin:14px auto; color:var(--accent-fg); background:var(--accent-soft); }
   .compose.drop-hover { outline:2px solid var(--accent); background:var(--accent-soft); }
-  #compose-images { display:flex; flex-wrap:wrap; gap:10px; padding:12px 12px 2px; }
+  #compose-images { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px 4px; }
   #compose-images>span { position:relative; }
-  .image-thumb { overflow:hidden; border-radius:11px; padding:0; border:1px solid var(--border); background:var(--recessed); vertical-align:middle; max-width:100%; }
-  .image-thumb:disabled { font-size:12px; color:var(--muted); padding:5px; overflow-wrap:anywhere; }
-  .image-thumb img { width:96px; height:96px; display:block; object-fit:cover; }
-  #compose-images .image-thumb,#compose-images img { width:54px; height:54px; }
-  .image-remove { position:absolute; top:-6px; right:-6px; border-radius:50%; width:21px; height:21px; background:var(--recessed); color:var(--fg-2); border:1px solid var(--border); display:grid; place-items:center; padding:0; }
-  .image-remove .ico { width:13px; height:13px; }
+  .att-img-wrap { display:inline-flex; position:relative; }
+  .image-thumb { position:relative; overflow:hidden; border-radius:12px; padding:0; border:0; background:light-dark(rgb(0 0 0 / 4%),rgb(255 255 255 / 5%)); box-shadow:inset 0 0 0 1px light-dark(rgb(0 0 0 / 10%),rgb(255 255 255 / 12%)),0 3px 12px rgb(0 0 0 / 10%); vertical-align:middle; max-width:100%; cursor:zoom-in; transition:transform 0.16s cubic-bezier(0.2,0.8,0.2,1),box-shadow 0.16s ease; }
+  .image-thumb:not(:disabled):hover { transform:translateY(-1px); box-shadow:inset 0 0 0 1px var(--accent),0 8px 22px rgb(0 0 0 / 18%); }
+  .image-thumb:disabled { cursor:default; box-shadow:inset 0 0 0 1px var(--border); }
+  .img-zoom-badge { position:absolute; right:7px; bottom:7px; width:24px; height:24px; border-radius:7px; background:rgb(12 14 20 / 68%); backdrop-filter:blur(8px); color:#fff; display:grid; place-items:center; opacity:0; transform:scale(0.92); transition:opacity 0.15s ease,transform 0.15s ease; pointer-events:none; box-shadow:0 2px 6px rgb(0 0 0 / 28%),inset 0 0 0 1px rgb(255 255 255 / 16%); }
+  .img-zoom-badge .ico { width:13px; height:13px; }
+  .image-thumb:not(:disabled):hover .img-zoom-badge { opacity:1; transform:scale(1); }
+  #compose-images .image-thumb { width:62px; height:62px; border-radius:11px; display:grid; place-items:center; }
+  #compose-images .image-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+  #compose-images .img-zoom-badge { right:4px; bottom:4px; width:20px; height:20px; border-radius:6px; }
+  #compose-images .img-zoom-badge .ico { width:11px; height:11px; }
+  .image-remove { position:absolute; top:-6px; right:-6px; z-index:2; border-radius:50%; width:19px; height:19px; background:rgb(22 24 30 / 88%); color:#fff; border:1.5px solid rgb(255 255 255 / 26%); box-shadow:0 2px 6px rgb(0 0 0 / 26%); display:grid; place-items:center; padding:0; cursor:pointer; transition:transform 0.12s ease,background 0.12s ease; }
+  .image-remove:hover { background:var(--danger); border-color:transparent; transform:scale(1.08); }
+  .image-remove .ico { width:11px; height:11px; }
+  .ins-messages .msg-card.media-only.user { padding:0; background:transparent; }
+  .msg-gallery { margin-top:8px; max-width:min(316px,100%); }
+  .msg-card.media-only .msg-gallery { margin-top:0; }
+  .msg-card.media-only.user .msg-gallery { margin-left:auto; }
+  .msg-gallery[data-count="1"] { display:flex; width:fit-content; }
+  .msg-gallery[data-count="1"] .image-thumb { display:inline-flex; max-width:100%; }
+  .msg-gallery[data-count="1"] .image-thumb img { width:auto; height:auto; max-width:100%; max-height:220px; min-width:96px; min-height:68px; object-fit:contain; display:block; background:light-dark(rgb(0 0 0 / 3%),rgb(0 0 0 / 26%)); }
+  .msg-gallery:not([data-count="1"]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; width:min(316px,100%); }
+  .msg-gallery:not([data-count="1"]) .image-thumb { width:100%; aspect-ratio:4 / 3; display:block; border-radius:10px; }
+  .msg-gallery[data-count="3"] .image-thumb:first-child { grid-column:span 2; aspect-ratio:16 / 9; }
+  .msg-gallery:not([data-count="1"]) .image-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+  .image-thumb.is-loading,.image-thumb.is-error { min-width:168px; min-height:92px; display:grid; place-items:center; padding:12px 14px; }
+  .msg-gallery:not([data-count="1"]) .image-thumb.is-loading,.msg-gallery:not([data-count="1"]) .image-thumb.is-error { min-width:0; min-height:0; }
+  .image-thumb.is-loading { background:linear-gradient(110deg,var(--recessed) 25%,color-mix(in srgb,var(--fg) 7%,var(--recessed)) 45%,var(--recessed) 65%); background-size:220% 100%; animation:imgShimmer 1.35s ease-in-out infinite; }
+  @keyframes imgShimmer { 0%{background-position:100% 0} 100%{background-position:-100% 0} }
+  .img-skeleton { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); max-width:100%; }
+  .img-skeleton span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .img-skeleton .ico { width:15px; height:15px; flex:none; opacity:0.75; }
   .image-large { display:block; max-width:100%; max-height:76dvh; margin:auto; object-fit:contain; }
-  #modal-panel:has(.image-large) { width:min(92vw,1080px); }
-  .msg-card .image-thumb { margin:5px 4px 0 0; }
   #ins-messages:has(.step-stack) [data-chat="reuse"],#ins-messages:has([data-panel="back"]) [data-chat="reuse"] { display:none; }
   .compose { position:relative; }
   .att-file-chip { display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 9px; border-radius:8px; background:var(--card); border:1px solid var(--border-strong); font-size:12px; max-width:240px; }
@@ -1808,6 +1832,90 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .modal-panel :is(.finder,.field-input),#plan-dialog.dispatch :is(textarea,select) { font-size:16px; }
     #plan-dialog.dispatch .sequence-presets button { padding:6px 8px; }
   }
+
+  /* 全屏毛玻璃图片预览灯箱 */
+  dialog.image-lightbox,dialog.image-lightbox:focus,dialog.image-lightbox:focus-visible {
+    width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0;
+    background:transparent; color:#f5f6fa; overflow:hidden; outline:none;
+  }
+  dialog.image-lightbox[open] { display:flex; flex-direction:column; }
+  dialog.image-lightbox::backdrop {
+    background:rgb(8 10 16 / 84%); backdrop-filter:blur(22px) saturate(140%);
+  }
+  .lb-topbar {
+    position:relative; z-index:4; display:flex; align-items:center; justify-content:space-between;
+    gap:12px; padding:14px 20px 8px; pointer-events:none;
+  }
+  .lb-meta,.lb-toolbar {
+    pointer-events:auto; display:inline-flex; align-items:center; gap:8px;
+    padding:6px 12px; border-radius:999px; background:rgb(22 25 34 / 76%);
+    border:1px solid rgb(255 255 255 / 13%); box-shadow:0 10px 30px rgb(0 0 0 / 35%);
+    backdrop-filter:blur(16px);
+  }
+  .lb-meta { max-width:min(58vw,560px); min-width:0; }
+  .lb-title { font-size:13px; font-weight:600; color:#fff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .lb-spec,.lb-counter {
+    flex:none; font-size:11.5px; color:rgb(255 255 255 / 68%); padding:1px 7px;
+    border-radius:999px; background:rgb(255 255 255 / 9%); font-variant-numeric:tabular-nums;
+  }
+  .lb-counter { color:#fff; background:rgb(255 255 255 / 15%); font-weight:600; }
+  .lb-toolbar { padding:4px 6px; gap:3px; }
+  .lb-btn,.lb-zoom-pill {
+    border:0; background:transparent; color:rgb(255 255 255 / 88%); cursor:pointer;
+    border-radius:999px; display:inline-flex; align-items:center; justify-content:center;
+    transition:background 0.14s ease,color 0.14s ease;
+  }
+  .lb-btn { width:30px; height:30px; padding:0; }
+  .lb-btn .ico { width:16px; height:16px; }
+  .lb-zoom-pill { height:28px; min-width:52px; padding:0 9px; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .lb-btn:hover,.lb-zoom-pill:hover { background:rgb(255 255 255 / 14%); color:#fff; }
+  .lb-close:hover { background:rgb(235 72 68 / 85%); color:#fff; }
+  .lb-sep { width:1px; height:16px; background:rgb(255 255 255 / 15%); margin:0 3px; }
+  .lb-stage {
+    flex:1; min-height:0; position:relative; display:grid; place-items:center;
+    padding:8px 64px 18px; overflow:hidden; user-select:none;
+  }
+  .lb-img {
+    max-width:min(90vw,1480px); max-height:calc(100dvh - 148px); width:auto; height:auto;
+    object-fit:contain; border-radius:10px; cursor:zoom-in; will-change:transform;
+    box-shadow:0 26px 80px rgb(0 0 0 / 58%),0 0 0 1px rgb(255 255 255 / 12%);
+    background:rgb(16 18 24 / 45%);
+  }
+  .lb-img.is-zoomed { cursor:grab; }
+  .lb-img.is-panning { cursor:grabbing; }
+  .lb-nav {
+    position:absolute; top:50%; transform:translateY(-50%); z-index:3;
+    width:42px; height:42px; border-radius:50%; border:1px solid rgb(255 255 255 / 15%);
+    background:rgb(22 25 34 / 74%); color:#fff; backdrop-filter:blur(14px);
+    display:grid; place-items:center; padding:0; cursor:pointer;
+    box-shadow:0 8px 24px rgb(0 0 0 / 36%); transition:background 0.14s ease,transform 0.14s ease;
+  }
+  .lb-nav.prev { left:18px; }
+  .lb-nav.next { right:18px; }
+  .lb-nav:hover { background:rgb(255 255 255 / 20%); transform:translateY(-50%) scale(1.06); }
+  .lb-nav .ico { width:20px; height:20px; }
+  .lb-strip {
+    position:relative; z-index:4; align-self:center; display:inline-flex; align-items:center;
+    gap:7px; margin:0 0 16px; padding:6px 8px; border-radius:14px;
+    background:rgb(22 25 34 / 76%); border:1px solid rgb(255 255 255 / 13%);
+    backdrop-filter:blur(16px); box-shadow:0 10px 30px rgb(0 0 0 / 38%);
+    max-width:calc(100vw - 32px); overflow-x:auto;
+  }
+  .lb-strip-item {
+    width:44px; height:44px; padding:0; border-radius:8px; overflow:hidden; flex:none;
+    border:1.5px solid transparent; background:rgb(255 255 255 / 6%); opacity:0.58;
+    cursor:pointer; transition:opacity 0.14s ease,transform 0.14s ease,border-color 0.14s ease;
+  }
+  .lb-strip-item:hover { opacity:0.9; }
+  .lb-strip-item.active { opacity:1; border-color:#fff; transform:scale(1.05); box-shadow:0 2px 10px rgb(0 0 0 / 40%); }
+  .lb-strip-item img { width:100%; height:100%; object-fit:cover; display:block; }
+  .lb-spec[hidden],.lb-counter[hidden],.lb-nav[hidden],.lb-strip[hidden] { display:none; }
+  @media(max-width:600px) {
+    .lb-topbar { padding:10px 12px 6px; }
+    .lb-stage { padding:6px 12px 14px; }
+    .lb-nav.prev { left:8px; }
+    .lb-nav.next { right:8px; }
+  }
 </style>
 </head>
 <body>
@@ -1919,6 +2027,31 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   <div id="modal-panel" class="modal-panel"></div>
 </dialog>
 
+<!-- 全屏毛玻璃图片预览灯箱 -->
+<dialog id="image-lightbox" class="image-lightbox" tabindex="-1" autofocus aria-label="图片大图预览">
+  <header class="lb-topbar">
+    <div class="lb-meta">
+      <strong id="lb-title" class="lb-title">图片预览</strong>
+      <span id="lb-spec" class="lb-spec" hidden></span>
+      <span id="lb-counter" class="lb-counter" hidden></span>
+    </div>
+    <div class="lb-toolbar">
+      <button type="button" id="lb-zoom-out" class="lb-btn" data-lb="zoom-out" title="缩小 (-)" aria-label="缩小"></button>
+      <button type="button" id="lb-zoom-val" class="lb-zoom-pill" data-lb="zoom-reset" title="切换适应窗口 / 原始比例 (0)">适应</button>
+      <button type="button" id="lb-zoom-in" class="lb-btn" data-lb="zoom-in" title="放大 (+)" aria-label="放大"></button>
+      <span class="lb-sep"></span>
+      <button type="button" id="lb-download" class="lb-btn" data-lb="download" title="保存图片" aria-label="保存图片"></button>
+      <button type="button" id="lb-close" class="lb-btn lb-close" data-lb="close" title="关闭 (Esc)" aria-label="关闭"></button>
+    </div>
+  </header>
+  <div id="lb-stage" class="lb-stage">
+    <button type="button" id="lb-prev" class="lb-nav prev" data-lb="prev" title="上一张 (←)" aria-label="上一张" hidden></button>
+    <img id="lb-img" class="lb-img" alt="" draggable="false">
+    <button type="button" id="lb-next" class="lb-nav next" data-lb="next" title="下一张 (→)" aria-label="下一张" hidden></button>
+  </div>
+  <footer id="lb-strip" class="lb-strip" hidden></footer>
+</dialog>
+
 <div id="sync-note" role="status" hidden></div>
 <div role="status" id="toast" popover="manual" class="toast-pill"></div>
 
@@ -2028,7 +2161,12 @@ function contextHeader(inputs, handoff = '') {
     stack: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
     paperclip: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
     bell: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
-    tool: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>'
+    tool: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+    zoomIn: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.35" y2="16.35"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>',
+    zoomOut: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.35" y2="16.35"/><line x1="8" y1="11" x2="14" y2="11"/></svg>',
+    download: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    chevLeft: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>',
+    chevRight: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>'
   };
 
   /* ================= 通信桥：兼容 Orca 内嵌沙箱 Frame 与独立 Web / 手机端 ================= */
@@ -4506,9 +4644,254 @@ function contextHeader(inputs, handoff = '') {
     return `data:${safeMime};base64,${b64}`;
   }
 
-  function magnifyImage(dataUrl,name) {
-    openModal(`<div class="picker-head"><strong>${esc(name)}</strong><button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div><img class="image-large" alt="">`);
-    byId('modal-panel').querySelector('img').src=dataUrl;
+  function cleanImageDisplayName(rawName, index = 0) {
+    const base = String(rawName || '').split(/[\\/]/).pop().trim();
+    if (!base || /^(?:mindflow-paste|orca-paste)-\d+-[a-z0-9-]+(?:\.[a-z0-9]+)?$/i.test(base) || /^image(?:\.[a-z0-9]+)?$/i.test(base)) {
+      return `附图 ${index + 1}`;
+    }
+    return base;
+  }
+
+  function detectDataUrlFormatLabel(dataUrl, fallbackName = '') {
+    const m = /^data:image\/([a-z0-9+.-]+);/i.exec(String(dataUrl || ''));
+    if (m) return m[1].replace('jpeg', 'jpg').toUpperCase();
+    const ext = /\.([a-z0-9]{2,5})$/i.exec(fallbackName);
+    return ext ? ext[1].toUpperCase() : 'IMG';
+  }
+
+  /* ================= 全屏毛玻璃图片预览灯箱 (Quick Look 风格) ================= */
+  const lbDialog = byId('image-lightbox');
+  const lbImg = byId('lb-img');
+  const lbStage = byId('lb-stage');
+  const lbTitle = byId('lb-title');
+  const lbSpec = byId('lb-spec');
+  const lbCounter = byId('lb-counter');
+  const lbZoomVal = byId('lb-zoom-val');
+  const lbPrev = byId('lb-prev');
+  const lbNext = byId('lb-next');
+  const lbStrip = byId('lb-strip');
+  const lbState = { items: [], idx: 0, scale: 1, panX: 0, panY: 0, dragging: false, moved: false, startX: 0, startY: 0, basePanX: 0, basePanY: 0 };
+
+  if (lbDialog) {
+    byId('lb-zoom-out').innerHTML = ICONS.zoomOut;
+    byId('lb-zoom-in').innerHTML = ICONS.zoomIn;
+    byId('lb-download').innerHTML = ICONS.download;
+    byId('lb-close').innerHTML = ICONS.close;
+    lbPrev.innerHTML = ICONS.chevLeft;
+    lbNext.innerHTML = ICONS.chevRight;
+  }
+
+  function applyLightboxTransform(animate = false) {
+    if (!lbImg) return;
+    if (lbState.scale <= 1.001) {
+      lbState.scale = 1;
+      lbState.panX = 0;
+      lbState.panY = 0;
+    }
+    lbImg.classList.toggle('is-zoomed', lbState.scale > 1.01);
+    lbImg.classList.toggle('is-panning', lbState.dragging);
+    lbImg.style.transition = animate ? 'transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none';
+    lbImg.style.transform = `translate3d(${lbState.panX}px, ${lbState.panY}px, 0) scale(${lbState.scale})`;
+    if (lbZoomVal) {
+      lbZoomVal.textContent = lbState.scale === 1 ? '适应' : `${Math.round(lbState.scale * 100)}%`;
+    }
+  }
+
+  function setLightboxScale(nextScale, animate = true) {
+    const clamped = Math.min(5, Math.max(0.5, Number(nextScale) || 1));
+    if (clamped <= 1) {
+      lbState.scale = clamped;
+      lbState.panX = 0;
+      lbState.panY = 0;
+    } else {
+      const ratio = clamped / lbState.scale;
+      lbState.panX *= ratio;
+      lbState.panY *= ratio;
+      lbState.scale = clamped;
+    }
+    applyLightboxTransform(animate);
+  }
+
+  function syncLightboxSlide() {
+    if (!lbDialog || !lbState.items.length) return;
+    const item = lbState.items[lbState.idx] || lbState.items[0];
+    const multi = lbState.items.length > 1;
+    lbState.scale = 1;
+    lbState.panX = 0;
+    lbState.panY = 0;
+    applyLightboxTransform(false);
+
+    lbTitle.textContent = item.name || cleanImageDisplayName(item.rawName, lbState.idx);
+    lbSpec.hidden = true;
+    lbSpec.textContent = '';
+    lbCounter.hidden = !multi;
+    if (multi) lbCounter.textContent = `${lbState.idx + 1} / ${lbState.items.length}`;
+    lbPrev.hidden = !multi;
+    lbNext.hidden = !multi;
+
+    lbImg.onload = () => {
+      const fmt = detectDataUrlFormatLabel(item.dataUrl, item.rawName || item.name);
+      if (lbImg.naturalWidth && lbImg.naturalHeight) {
+        lbSpec.textContent = `${lbImg.naturalWidth} × ${lbImg.naturalHeight} · ${fmt}`;
+        lbSpec.hidden = false;
+      }
+    };
+    lbImg.alt = lbTitle.textContent;
+    lbImg.src = item.dataUrl;
+
+    lbStrip.hidden = !multi;
+    if (multi) {
+      lbStrip.innerHTML = lbState.items.map((it, i) => `
+        <button type="button" class="lb-strip-item${i === lbState.idx ? ' active' : ''}" data-lb-idx="${i}" aria-label="查看第 ${i + 1} 张">
+          <img src="${esc(it.dataUrl)}" alt="">
+        </button>
+      `).join('');
+    } else {
+      lbStrip.innerHTML = '';
+    }
+  }
+
+  function openLightbox(items, startIndex = 0) {
+    const valid = (items || []).filter(x => x?.dataUrl);
+    if (!valid.length) return;
+    if (!lbDialog) {
+      openModal(`<div class="picker-head"><strong>${esc(valid[0].name || '图片预览')}</strong><button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div><img class="image-large" alt="">`);
+      byId('modal-panel').querySelector('img').src = valid[0].dataUrl;
+      return;
+    }
+    closePopMenu();
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
+    lbState.items = valid;
+    lbState.idx = Math.min(valid.length - 1, Math.max(0, Number(startIndex) || 0));
+    syncLightboxSlide();
+    if (!lbDialog.open) {
+      lbDialog.showModal();
+      lbDialog.focus({ preventScroll: true });
+    }
+  }
+
+  function magnifyImage(dataUrl, name) {
+    openLightbox([{ dataUrl, name: cleanImageDisplayName(name, 0), rawName: name }], 0);
+  }
+
+  if (lbDialog) {
+    lbDialog.addEventListener('click', (ev) => {
+      const stripBtn = ev.target.closest('[data-lb-idx]');
+      if (stripBtn) {
+        lbState.idx = Number(stripBtn.dataset.lbIdx) || 0;
+        syncLightboxSlide();
+        return;
+      }
+      const actionBtn = ev.target.closest('[data-lb]');
+      if (!actionBtn) return;
+      const act = actionBtn.dataset.lb;
+      if (act === 'close') lbDialog.close();
+      else if (act === 'zoom-in') setLightboxScale(lbState.scale < 1 ? 1 : lbState.scale * 1.35);
+      else if (act === 'zoom-out') setLightboxScale(lbState.scale <= 1.2 ? 1 : lbState.scale / 1.35);
+      else if (act === 'zoom-reset') {
+        if (lbState.scale !== 1) setLightboxScale(1);
+        else {
+          const rect = lbImg.getBoundingClientRect();
+          const nativeRatio = rect.width > 0 && lbImg.naturalWidth > rect.width ? lbImg.naturalWidth / rect.width : 2;
+          setLightboxScale(Math.min(4, Math.max(1.75, nativeRatio)));
+        }
+      } else if (act === 'prev' && lbState.items.length > 1) {
+        lbState.idx = (lbState.idx - 1 + lbState.items.length) % lbState.items.length;
+        syncLightboxSlide();
+      } else if (act === 'next' && lbState.items.length > 1) {
+        lbState.idx = (lbState.idx + 1) % lbState.items.length;
+        syncLightboxSlide();
+      } else if (act === 'download') {
+        const cur = lbState.items[lbState.idx];
+        if (!cur?.dataUrl) return;
+        const ext = detectDataUrlFormatLabel(cur.dataUrl, cur.rawName || cur.name).toLowerCase();
+        const rawBase = String(cur.rawName || cur.name || 'mindflow-image').replace(/\.[a-z0-9]+$/i, '');
+        const a = document.createElement('a');
+        a.href = cur.dataUrl;
+        a.download = `${rawBase}.${ext}`;
+        document.body.append(a);
+        a.click();
+        a.remove();
+      }
+    });
+
+    lbStage.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
+      const factor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
+      const next = Math.min(5, Math.max(1, lbState.scale * factor));
+      setLightboxScale(next, false);
+    }, { passive: false });
+
+    lbImg.addEventListener('dblclick', (ev) => {
+      ev.preventDefault();
+      if (lbState.scale > 1.02) {
+        setLightboxScale(1, true);
+      } else {
+        const rect = lbImg.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        lbState.scale = 2.2;
+        lbState.panX = (cx - ev.clientX) * 0.9;
+        lbState.panY = (cy - ev.clientY) * 0.9;
+        applyLightboxTransform(true);
+      }
+    });
+
+    lbStage.addEventListener('pointerdown', (ev) => {
+      if (ev.target.closest('[data-lb]')) return;
+      lbState.moved = false;
+      lbState.startX = ev.clientX;
+      lbState.startY = ev.clientY;
+      if (ev.target === lbImg && lbState.scale > 1.01) {
+        ev.preventDefault();
+        lbState.dragging = true;
+        lbState.basePanX = lbState.panX;
+        lbState.basePanY = lbState.panY;
+        lbImg.classList.add('is-panning');
+        lbStage.setPointerCapture?.(ev.pointerId);
+      }
+    });
+
+    lbStage.addEventListener('pointermove', (ev) => {
+      if (Math.hypot(ev.clientX - lbState.startX, ev.clientY - lbState.startY) > 5) lbState.moved = true;
+      if (!lbState.dragging) return;
+      lbState.panX = lbState.basePanX + (ev.clientX - lbState.startX);
+      lbState.panY = lbState.basePanY + (ev.clientY - lbState.startY);
+      applyLightboxTransform(false);
+    });
+
+    const endLightboxPointer = (ev) => {
+      const wasDragging = lbState.dragging;
+      lbState.dragging = false;
+      lbImg?.classList.remove('is-panning');
+      if (wasDragging) return;
+      if (!lbState.moved && (ev.target === lbStage || ev.target === lbDialog)) {
+        lbDialog.close();
+      }
+    };
+    lbStage.addEventListener('pointerup', endLightboxPointer);
+    lbStage.addEventListener('pointercancel', () => { lbState.dragging = false; lbImg?.classList.remove('is-panning'); });
+
+    lbDialog.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowLeft' && lbState.items.length > 1) {
+        ev.preventDefault();
+        lbState.idx = (lbState.idx - 1 + lbState.items.length) % lbState.items.length;
+        syncLightboxSlide();
+      } else if (ev.key === 'ArrowRight' && lbState.items.length > 1) {
+        ev.preventDefault();
+        lbState.idx = (lbState.idx + 1) % lbState.items.length;
+        syncLightboxSlide();
+      } else if (ev.key === '+' || ev.key === '=') {
+        ev.preventDefault();
+        setLightboxScale(lbState.scale * 1.3);
+      } else if (ev.key === '-') {
+        ev.preventDefault();
+        setLightboxScale(lbState.scale <= 1.2 ? 1 : lbState.scale / 1.3);
+      } else if (ev.key === '0') {
+        ev.preventDefault();
+        setLightboxScale(1);
+      }
+    });
   }
 
   function renderImages(key) {
@@ -4517,20 +4900,31 @@ function contextHeader(inputs, handoff = '') {
     updateSendAvailability();
     imageTray.hidden=!items.length;
     imageTray.replaceChildren();
+    const loadedDraftImgs = items.filter(x => x.isImage && x.dataUrl);
+    let imgIdx = 0;
     for (const item of items) {
       const card=document.createElement('span');
       if (item.isImage) {
+        const curImgIdx = imgIdx++;
+        const friendly = cleanImageDisplayName(item.name, curImgIdx);
         card.className='att-img-wrap';
-        card.innerHTML=`<button type="button" class="image-thumb" aria-label="预览 ${esc(item.name)}" disabled>${ICONS.spinner}</button>
-          <button type="button" class="image-remove" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
+        card.innerHTML=`<button type="button" class="image-thumb draft-thumb" aria-label="预览 ${esc(friendly)}" disabled>${ICONS.spinner}</button>
+          <button type="button" class="image-remove" title="移除" aria-label="移除 ${esc(friendly)}">${ICONS.close}</button>`;
         const thumb=card.firstElementChild;
         if (item.dataUrl) {
           const img=new Image();
           img.src=item.dataUrl;
-          img.alt=item.name;
+          img.alt=friendly;
+          const badge=document.createElement('span');
+          badge.className='img-zoom-badge';
+          badge.innerHTML=ICONS.zoomIn;
           thumb.disabled=false;
-          thumb.replaceChildren(img);
-          thumb.onclick=()=>magnifyImage(item.dataUrl,item.name);
+          thumb.replaceChildren(img, badge);
+          const galleryPos = loadedDraftImgs.indexOf(item);
+          thumb.onclick=()=>openLightbox(
+            loadedDraftImgs.map((d, idx) => ({ dataUrl: d.dataUrl, name: cleanImageDisplayName(d.name, idx), rawName: d.name })),
+            Math.max(0, galleryPos)
+          );
         }
         card.lastElementChild.onclick=()=>{
           removeImage(key,item);
@@ -4782,8 +5176,18 @@ function contextHeader(inputs, handoff = '') {
   }
 
   function imageMarkup(images) {
-    return images.map(i=>`<button disabled class="image-thumb" data-preview="${esc(i.path)}">［附图 · ${esc(i.name || i.path.split('/').pop())}］</button>`).join('');
+    if (!images?.length) return '';
+    const count = Math.min(images.length, 4);
+    const cards = images.map((img, idx) => {
+      const rawName = img.name || img.path.split('/').pop() || '';
+      const friendly = cleanImageDisplayName(rawName, idx);
+      return `<button type="button" disabled class="image-thumb is-loading" data-preview="${esc(img.path)}" data-name="${esc(rawName)}" data-idx="${idx}" aria-label="${esc(friendly)}">
+        <span class="img-skeleton">${ICONS.image}<span>${esc(friendly)}</span></span>
+      </button>`;
+    }).join('');
+    return `<div class="msg-gallery" data-count="${count}">${cards}</div>`;
   }
+
   async function loadPreviews(box) {
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
     if (!node) return;
@@ -4791,25 +5195,47 @@ function contextHeader(inputs, handoff = '') {
     for (const button of box.querySelectorAll('[data-preview]')) {
       if (!button.isConnected) return;
       const path=button.dataset.preview;
+      const idx=Number(button.dataset.idx) || 0;
+      const hintName=button.dataset.name || '';
       const key=JSON.stringify([box.dataset.stream,request.expectedSessionId,path]);
       try {
         if (!imagePreviewCache.has(key)) {
-          if (imagePreviewCache.size>=12) imagePreviewCache.delete(imagePreviewCache.keys().next().value);
+          if (imagePreviewCache.size>=16) imagePreviewCache.delete(imagePreviewCache.keys().next().value);
           imagePreviewCache.set(key,callHub('mindflow.readImage',{...request,path}));
         }
         const {dataUrl,name}=await imagePreviewCache.get(key);
         if (!button.isConnected) return;
         if (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(dataUrl)) throw Error();
+        const rawName = hintName && !/^image(?:\.[a-z0-9]+)?$/i.test(hintName) ? hintName : (name || hintName);
+        const displayName = cleanImageDisplayName(rawName, idx);
         const img=new Image();
-        img.alt=name;
+        img.alt=displayName;
         img.src=dataUrl;
         await img.decode();
         const follow=box.scrollHeight-box.clientHeight-box.scrollTop<90;
+        const badge=document.createElement('span');
+        badge.className='img-zoom-badge';
+        badge.innerHTML=ICONS.zoomIn;
+        button.classList.remove('is-loading','is-error');
         button.disabled=false;
-        button.replaceChildren(img);
-        button.onclick=()=>magnifyImage(dataUrl,name);
+        button._imgItem={dataUrl,name:displayName,rawName};
+        button.replaceChildren(img,badge);
+        button.onclick=()=>{
+          const gallery=button.closest('.msg-gallery');
+          const peers=gallery?[...gallery.querySelectorAll('.image-thumb')].filter(b=>b._imgItem):[button];
+          const items=peers.map(b=>b._imgItem);
+          const pos=Math.max(0,peers.indexOf(button));
+          openLightbox(items,pos);
+        };
         if (follow) box.scrollTop=box.scrollHeight;
-      } catch {imagePreviewCache.delete(key);}
+      } catch {
+        imagePreviewCache.delete(key);
+        if (button.isConnected) {
+          button.classList.remove('is-loading');
+          button.classList.add('is-error');
+          button.innerHTML=`<span class="img-skeleton">${ICONS.image}<span>图片暂不可用</span></span>`;
+        }
+      }
     }
   }
 
@@ -4864,10 +5290,17 @@ function contextHeader(inputs, handoff = '') {
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const text=isUser?unpackPrompt(rawText):rawText;
-      const images=[...(e.images || []),...unpacked.images].filter(i=>typeof i?.path==='string');
+      const seenImgPaths=new Set();
+      const images=[];
+      for (const candidate of [...unpacked.images,...(e.images || [])]) {
+        if (typeof candidate?.path!=='string' || !candidate.path || seenImgPaths.has(candidate.path)) continue;
+        seenImgPaths.add(candidate.path);
+        images.push(candidate);
+      }
       const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
-      blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}" aria-label="${isUser ? '你' : esc(modelLabel)}">
-        <div class="msg-body">${isUser ? esc(text) : formatMessageBodyHtml(text)}</div>
+      const visibleText = isUser && images.length && text.trim() === '请查看附图。' ? '' : text;
+      blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
+        ${visibleText.trim() ? `<div class="msg-body">${isUser ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
         ${text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}

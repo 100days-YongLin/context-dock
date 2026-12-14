@@ -576,27 +576,38 @@ function createEmbeddedConnector(cfg, vaultDir) {
 
   async function longPollLoop() {
     while (!stopped) {
+      let pollTimeout = null
       try {
         pollAbort = new AbortController()
+        const ctrl = pollAbort
+        pollTimeout = setTimeout(() => ctrl.abort(), 20000)
+        pollTimeout.unref?.()
         const res = await fetch(
           `${cfg.hubUrl}/api/worker/poll?workerId=${encodeURIComponent(cfg.workerId)}`,
           {
             method: 'GET',
             headers: headers(),
-            signal: pollAbort.signal
+            signal: ctrl.signal
           }
         )
         if (!res.ok) {
-          await new Promise((r) => setTimeout(r, 3000))
+          await new Promise((r) => setTimeout(r, 1200))
           continue
         }
         const data = await res.json()
+        if (data?.unregistered) {
+          await sendHeartbeat()
+          await new Promise((r) => setTimeout(r, 200))
+          continue
+        }
         if (Array.isArray(data.jobs) && data.jobs.length > 0) {
           for (const job of data.jobs) void executeJob(job)
         }
       } catch {
         if (stopped) break
-        await new Promise((r) => setTimeout(r, 3000))
+        await new Promise((r) => setTimeout(r, 600))
+      } finally {
+        if (pollTimeout) clearTimeout(pollTimeout)
       }
     }
   }

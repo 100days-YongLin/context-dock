@@ -45,3 +45,26 @@ test('worker handoff stays folded with attached summaries and files',async()=>{
     {kind:'output',title:'A',content:'summary',filePath:'/a'}]},true)
   assert.equal(context.unpackPrompt(envelope),'继续')
 })
+
+test('optimistic send reconciles only against newly persisted tail user turns', () => {
+  const chatSrc = fs.readFileSync(new URL('../mindflow-ui/chat.js', import.meta.url), 'utf8')
+  const reconcileMatch = chatSrc.match(/const optimisticSends = new Map\(\);[\s\S]*?function reconcileOptimisticSends\([\s\S]*?\n  \}/)
+  assert.ok(reconcileMatch, 'reconcileOptimisticSends extracted')
+  const subCtx = vm.createContext({ unpackPrompt: context.unpackPrompt })
+  const api = vm.runInContext(`${reconcileMatch[0]}\n;({ optimisticSends, reconcileOptimisticSends })`, subCtx)
+
+  // Old '继续' at index 0 (baselineUserCount = 1) must NOT prematurely clear a new optimistic '继续'
+  api.optimisticSends.set('n1', [
+    { id: 'opt1', text: '继续', baselineUserCount: 1, state: 'sent', sentAt: Date.now() }
+  ])
+  api.reconcileOptimisticSends('n1', [{ role: 'user', text: '继续' }, { role: 'assistant', text: '好的' }])
+  assert.equal(api.optimisticSends.get('n1')?.length, 1)
+
+  // Once the 2nd user entry '继续' arrives in Orca history, optimistic bubble retires cleanly
+  api.reconcileOptimisticSends('n1', [
+    { role: 'user', text: '继续' },
+    { role: 'assistant', text: '好的' },
+    { role: 'user', text: '【当前节点任务：T】\n继续\n\n（注：可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）' }
+  ])
+  assert.equal(api.optimisticSends.has('n1'), false)
+})

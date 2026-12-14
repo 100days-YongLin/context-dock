@@ -135,3 +135,15 @@
   .at-item.active,.at-item:hover { background:var(--accent-soft); color:var(--accent-fg); }
   .at-item-path { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:11.5px; }
   .at-item small { color:var(--muted); font-size:11px; flex:none; }
+  .msg-card.optimistic.state-sending { opacity:0.92; }
+  .msg-card.optimistic.state-failed { outline:1px solid color-mix(in srgb,var(--danger) 55%,transparent); }
+  .msg-delivery { display:flex; align-items:center; justify-content:flex-end; gap:5px; margin-top:6px; font-size:11.5px; line-height:1.35; color:var(--muted); }
+  .msg-delivery .ico { width:12.5px; height:12.5px; flex:none; }
+  .msg-delivery.sending { color:var(--amber-fg); }
+  .msg-delivery.sent { color:var(--codex-fg); }
+  .msg-delivery.failed { flex-wrap:wrap; justify-content:space-between; gap:8px; padding:5px 8px; margin-top:7px; border-radius:8px; background:color-mix(in srgb,var(--danger) 14%,transparent); color:var(--danger); }
+  .msg-delivery-err { flex:1; min-width:120px; text-align:left; font-weight:500; }
+  .msg-delivery-ops { display:inline-flex; align-items:center; gap:5px; flex:none; }
+  .opt-act { border:1px solid color-mix(in srgb,var(--danger) 38%,transparent); background:var(--card); color:var(--fg); border-radius:6px; padding:2px 8px; font-size:11px; font-weight:600; cursor:pointer; }
+  .opt-act.retry { background:var(--danger); border-color:transparent; color:#fff; }
+  .opt-act:hover { filter:brightness(1.06); }

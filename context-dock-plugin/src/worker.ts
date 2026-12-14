@@ -261,7 +261,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         effectiveNodeId === '_global'
           ? '全局'
           : effectiveNodeId.split('/').pop() || 'ContextDock'
-      const nodeLabel = rawLabel.includes(' - ') ? rawLabel.split(' - ')[0].trim() : rawLabel
+      const rawSplit = rawLabel.includes(' - ') ? rawLabel.split(' - ')[0].trim() : rawLabel
+      const nodeLabel = rawSplit.length > 26 ? rawSplit.slice(0, 25) + '…' : rawSplit
       await orca.host.call('statusBar.update', {
         id: 'active-context',
         text: `ContextDock · ${nodeLabel} (${scopedCheckedCount})`,
@@ -273,10 +274,37 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  function postVaultChanged(snap: VaultSnapshotDto): void {
+    try {
+      const raw = JSON.stringify(snap)
+      if (Buffer.byteLength(raw, 'utf8') <= 220 * 1024) {
+        orca.panels.post('vault.changed', snap)
+        return
+      }
+      const compact: VaultSnapshotDto = {
+        ...snap,
+        nodes: (snap.nodes || []).map((n) => ({
+          ...n,
+          items: (n.items || []).map((it) => ({
+            ...it,
+            content: typeof it.content === 'string' && it.content.length > 240 ? it.content.slice(0, 240) + '…' : it.content
+          })),
+          outputs: (n.outputs || []).slice(0, 8).map((o) => ({
+            ...o,
+            summary: typeof o.summary === 'string' && o.summary.length > 180 ? o.summary.slice(0, 180) + '…' : o.summary
+          }))
+        }))
+      }
+      if (Buffer.byteLength(JSON.stringify(compact), 'utf8') <= 245 * 1024) {
+        orca.panels.post('vault.changed', compact)
+      }
+    } catch {}
+  }
+
   function notifyAllSurfaces(): void {
     try {
       const snap = enrichWithLiveStatus(getFullSnapshot(getMountedVaultDir()))
-      orca.panels.post('vault.changed', snap)
+      postVaultChanged(snap)
       void updateStatusBar(snap)
     } catch (err) {
       orca.log(`notifyAllSurfaces error: ${String(err)}`)
@@ -390,7 +418,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     if (name === 'vault.syncOrca') {
       const snap = await syncFromOrcaHost()
-      orca.panels.post('vault.changed', snap)
+      postVaultChanged(snap)
       return snap
     }
 
@@ -438,7 +466,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.commands.register('context-dock.syncProjects', async () => {
     const snap = await syncFromOrcaHost()
-    orca.panels.post('vault.changed', snap)
+    postVaultChanged(snap)
     return `已同步 ${snap.nodes.length - 1} 个项目节点至 ${snap.displayVaultDir}`
   })
 
@@ -460,13 +488,13 @@ export default function activate(orca: OrcaWorkerApi): void {
         context.workspaceId || '',
         wsInfo?.path || ''
       )
-      orca.panels.post('vault.changed', snap)
+      postVaultChanged(snap)
       void updateStatusBar(snap)
     }
   })
 
   orca.events.on('workspace.created', () => {
-    void syncFromOrcaHost().then((snap) => orca.panels.post('vault.changed', snap))
+    void syncFromOrcaHost().then((snap) => postVaultChanged(snap))
   })
 
   // Hook: silently attach active ContextDock environment variables on local terminal agent launches

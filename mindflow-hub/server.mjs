@@ -297,12 +297,28 @@ export function createStandaloneHub({
       if (target.pollRes) {
         const res = target.pollRes
         target.pollRes = null
-        try {
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-          res.end(JSON.stringify({ ok: true, jobs: [job] }))
-          return
-        } catch {
-          // fall back to queue
+        const sock = res.socket
+        const alive = !res.writableEnded && !res.destroyed && sock && !sock.destroyed && sock.writable
+        if (alive) {
+          let requeued = false
+          const rescueIfAborted = () => {
+            if (requeued || res.writableFinished || !pendingJobs.has(jobId)) return
+            requeued = true
+            if (!target.queue.some((q) => q.jobId === jobId)) target.queue.unshift(job)
+          }
+          res.once('error', rescueIfAborted)
+          res.once('close', rescueIfAborted)
+          try {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+            res.end(JSON.stringify({ ok: true, jobs: [job] }), () => {
+              res.removeListener('error', rescueIfAborted)
+              res.removeListener('close', rescueIfAborted)
+            })
+            return
+          } catch {
+            res.removeListener('error', rescueIfAborted)
+            res.removeListener('close', rescueIfAborted)
+          }
         }
       }
       target.queue.push(job)
@@ -1197,20 +1213,20 @@ export function createStandaloneHub({
       const wid = String(urlObj.searchParams.get('workerId') || '').trim()
       const entry = workers.get(wid)
       if (!entry) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true, jobs: [] }))
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+        res.end(JSON.stringify({ ok: true, unregistered: true, jobs: [] }))
         return
       }
       entry.lastSeenAt = Date.now()
       if (entry.queue.length > 0) {
         const jobs = entry.queue.splice(0, entry.queue.length)
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
         res.end(JSON.stringify({ ok: true, jobs }))
         return
       }
       if (entry.pollRes) {
         try {
-          entry.pollRes.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+          entry.pollRes.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
           entry.pollRes.end(JSON.stringify({ ok: true, jobs: [] }))
         } catch {}
       }
@@ -1219,11 +1235,11 @@ export function createStandaloneHub({
         if (entry.pollRes === res) {
           entry.pollRes = null
           try {
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
             res.end(JSON.stringify({ ok: true, jobs: [] }))
           } catch {}
         }
-      }, 22000)
+      }, 15000)
       req.on('close', () => {
         clearTimeout(holdTimer)
         if (entry.pollRes === res) entry.pollRes = null

@@ -8,7 +8,7 @@ import { getFullSnapshot, getMountedVaultDir, saveVaultState } from './vault-cor
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const EDITOR_HTML_PATH = path.join(__dirname, 'editor.html')
 
-const MAX_BODY_BYTES = 16 * 1024 * 1024
+const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
 const READ_ONLY_ACTIONS = new Set([

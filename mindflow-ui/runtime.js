@@ -45,7 +45,7 @@
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
-      return await window.orca.plugin.request('hub.action', { name, input });
+      return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: 45000 });
     }
     const resp = await fetch('/api/request', {
       method: 'POST',

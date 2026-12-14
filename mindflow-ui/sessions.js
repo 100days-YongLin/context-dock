@@ -52,7 +52,7 @@
     return `<div class="session-line"><button class="session-entry" data-action="pick-orca-session"
       data-page="${esc(page.id)}" data-session="${esc(session.orcaSessionId)}" data-host="${esc(session.host)}">
       ${ICONS.chat}<span class="task-row">
-        <span class="row-head"><span class="dot ${state === 'working' ? 'working' : 'done'}"></span><b>${esc(session.title)}</b></span>
+        <span class="row-head"><span class="dot ${state === 'working' ? 'working run-orbit' : 'done'}"></span><b>${esc(session.title)}</b></span>
         <span class="row-note">${esc(meta.join(' · '))}</span>
         <span class="row-summary">继续 Orca 对话</span>
       </span>

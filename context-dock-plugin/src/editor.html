@@ -256,8 +256,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     --wire-idle: color-mix(in srgb,var(--fg-2) 44%,transparent);
     --wire-selected: var(--accent);
     --wire-working: var(--amber);
+    --beam-track: rgb(229 205 99 / 22%);
+    --beam-tail: rgb(202 180 62 / 18%);
+    --beam-mid: #e8cf6a;
+    --beam-peak: #fff9e2;
+    --beam-counter-tail: rgb(158 193 255 / 11%);
+    --beam-counter-peak: rgb(236 228 202 / 48%);
+    --shadow-working-ambient: 0 10px 28px -10px rgb(218 186 68 / 24%), 0 2px 8px rgb(0 0 0 / 28%);
     --bubble-user: var(--recessed);
     --bubble-ai: transparent;
+  }
+  @property --mf-beam-angle {
+    syntax: "<angle>";
+    initial-value: 0deg;
+    inherits: false;
   }
   :root[data-theme="light"] {
     color-scheme: light;
@@ -284,6 +296,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     --violet-fg: #62409c;
     --shadow-pop: 0 8px 28px rgb(10 10 12 / 12%), 0 0 0 1px var(--border);
     --modal-mask: rgb(10 10 12 / 26%);
+    --beam-track: rgb(196 146 22 / 22%);
+    --beam-tail: rgb(218 162 28 / 16%);
+    --beam-mid: #e0a320;
+    --beam-peak: #c28108;
+    --beam-counter-tail: rgb(47 117 195 / 11%);
+    --beam-counter-peak: rgb(196 142 28 / 50%);
+    --shadow-working-ambient: 0 10px 26px -10px rgb(190 140 20 / 22%), 0 2px 6px rgb(10 10 12 / 6%);
   }
 
   body, button, input, select, textarea {
@@ -448,6 +467,44 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .dot.working {
     background: var(--amber);
     animation: dotPulse 1.4s ease-in-out infinite;
+  }
+
+  .dot.run-orbit {
+    width: 13px;
+    height: 13px;
+    position: relative;
+    background: transparent;
+    animation: none;
+    display: inline-grid;
+    place-items: center;
+  }
+  .dot.run-orbit::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    padding: 1.6px;
+    background: conic-gradient(
+      from 0deg,
+      color-mix(in srgb, var(--amber) 18%, transparent) 0deg 92deg,
+      color-mix(in srgb, var(--amber) 56%, transparent) 215deg,
+      var(--beam-mid) 312deg,
+      var(--beam-peak) 352deg,
+      color-mix(in srgb, var(--amber) 18%, transparent) 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: spin360 1.05s linear infinite;
+  }
+  .dot.run-orbit::after {
+    content: "";
+    width: 3.5px;
+    height: 3.5px;
+    border-radius: 50%;
+    background: var(--amber-fg);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--amber) 65%, transparent);
   }
 
   @keyframes dotPulse {
@@ -715,12 +772,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
   .edge-curve.working {
     stroke: var(--wire-working);
-    stroke-width: 2.3;
-    stroke-dasharray: 6 5;
-    animation: flowStroke 0.85s linear infinite;
+    stroke-width: 2.15;
+    stroke-dasharray: 8 6;
+    stroke-linecap: round;
+    animation: flowStroke 1.15s linear infinite;
   }
   @keyframes flowStroke {
-    to { stroke-dashoffset: -22; }
+    to { stroke-dashoffset: -28; }
+  }
+  @keyframes mfBeamSweep {
+    to { --mf-beam-angle: 360deg; }
   }
 
   .trees-stack {
@@ -768,8 +829,68 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     border-color: transparent;
   }
   .wf-node.working {
-    box-shadow: var(--shadow-working);
-    border-color: transparent;
+    border-color: var(--beam-track);
+    box-shadow: var(--shadow-working-ambient);
+  }
+  .wf-node.working.selected {
+    background: color-mix(in srgb, var(--accent) 5.5%, var(--card));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 52%, transparent), var(--shadow-working-ambient);
+  }
+  .wf-node.working::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1.6px;
+    background: conic-gradient(
+      from var(--mf-beam-angle),
+      transparent 0deg 96deg,
+      var(--beam-counter-tail) 136deg,
+      var(--beam-counter-peak) 172deg,
+      transparent 182deg 246deg,
+      var(--beam-tail) 284deg,
+      var(--beam-mid) 330deg,
+      var(--beam-peak) 354deg,
+      transparent 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 2;
+    animation: mfBeamSweep 3.2s linear infinite;
+  }
+  .wf-node.working::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 18px;
+    padding: 3.5px;
+    background: conic-gradient(
+      from var(--mf-beam-angle),
+      transparent 0deg 275deg,
+      var(--beam-tail) 315deg,
+      var(--beam-mid) 346deg,
+      var(--beam-peak) 356deg,
+      transparent 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    filter: blur(5px);
+    opacity: 0.5;
+    pointer-events: none;
+    z-index: 1;
+    animation: mfBeamSweep 3.2s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wf-node.working::before,
+    .wf-node.working::after,
+    .dot.run-orbit::before {
+      animation: none;
+    }
   }
   .wf-node.drop-hover {
     outline: 2px dashed var(--accent);
@@ -1379,6 +1500,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .list-view .tree-children { margin-left:20px; padding-left:10px; border-left:1px solid var(--border-strong); }
   .list-view .tree-children .tree-children .tree-children { margin-left:0; padding-left:4px; }
   .list-view .wf-node { width:100%; border-radius:8px; background:none; box-shadow:none; border-color:transparent; padding:11px 6px; touch-action:pan-y; }
+  .list-view .wf-node.working,.list-view .wf-node.working.selected { box-shadow:none; border-color:transparent; }
+  .list-view .wf-node.working::before,.list-view .wf-node.working::after { display:none; }
   .list-view .wf-node:hover { background:var(--pill-hover); }
   .list-view .wf-node.selected { background:var(--accent-soft); border-color:transparent; }
   .list-view .wf-node.moving { opacity:.55; }
@@ -3574,7 +3697,7 @@ function contextHeader(inputs, handoff = '') {
     return `<div class="session-line"><button class="session-entry" data-action="pick-orca-session"
       data-page="${esc(page.id)}" data-session="${esc(session.orcaSessionId)}" data-host="${esc(session.host)}">
       ${ICONS.chat}<span class="task-row">
-        <span class="row-head"><span class="dot ${state === 'working' ? 'working' : 'done'}"></span><b>${esc(session.title)}</b></span>
+        <span class="row-head"><span class="dot ${state === 'working' ? 'working run-orbit' : 'done'}"></span><b>${esc(session.title)}</b></span>
         <span class="row-note">${esc(meta.join(' · '))}</span>
         <span class="row-summary">继续 Orca 对话</span>
       </span>
@@ -3997,13 +4120,13 @@ function contextHeader(inputs, handoff = '') {
     const isBusy = ui.busyNodes.has(node.id);
     const isSubagent = Boolean(node.subagent || node.planStepId);
     const isStepRunning = node.planStepState === 'sending' || node.planStepState === 'running';
-    const isWorking = isBusy || isStepRunning || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
-    const isOffline = node.liveState === 'offline';
     const plan=findNodePlan(node);
+    const isPlanRunning = Boolean(plan && ['running','sending'].includes(plan.state));
+    const isWorking = isBusy || isStepRunning || isPlanRunning || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
+    const isOffline = node.liveState === 'offline';
     const dotClass = plan
-      ? (['running','sending'].includes(plan.state)||plan.attention?'working':plan.state==='done'?'done':'idle')
+      ? (isPlanRunning||plan.attention?'working':plan.state==='done'?'done':'idle')
       : isWorking ? 'working'
-      : node.planStepState === 'failed' ? 'working'
       : (isOffline ? 'offline' : (node.orcaSessionId || node.planStepState === 'done' ? 'done' : 'idle'));
 
     const hostMeta = findHostMeta(node.host);
@@ -4030,7 +4153,7 @@ function contextHeader(inputs, handoff = '') {
         ${!ui.listView && node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
         <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}"></span>${showInlineSubBadge ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
+          <span class="row-head"><span class="dot ${dotClass}${isWorking ? ' run-orbit' : ''}"></span>${showInlineSubBadge ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
           <span class="row-note">${esc(meta)}</span>
           <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>

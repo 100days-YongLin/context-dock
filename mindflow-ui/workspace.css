@@ -34,6 +34,8 @@
   .list-view .tree-children { margin-left:20px; padding-left:10px; border-left:1px solid var(--border-strong); }
   .list-view .tree-children .tree-children .tree-children { margin-left:0; padding-left:4px; }
   .list-view .wf-node { width:100%; border-radius:8px; background:none; box-shadow:none; border-color:transparent; padding:11px 6px; touch-action:pan-y; }
+  .list-view .wf-node.working,.list-view .wf-node.working.selected { box-shadow:none; border-color:transparent; }
+  .list-view .wf-node.working::before,.list-view .wf-node.working::after { display:none; }
   .list-view .wf-node:hover { background:var(--pill-hover); }
   .list-view .wf-node.selected { background:var(--accent-soft); border-color:transparent; }
   .list-view .wf-node.moving { opacity:.55; }

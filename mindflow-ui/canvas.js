@@ -154,13 +154,13 @@
     const isBusy = ui.busyNodes.has(node.id);
     const isSubagent = Boolean(node.subagent || node.planStepId);
     const isStepRunning = node.planStepState === 'sending' || node.planStepState === 'running';
-    const isWorking = isBusy || isStepRunning || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
-    const isOffline = node.liveState === 'offline';
     const plan=findNodePlan(node);
+    const isPlanRunning = Boolean(plan && ['running','sending'].includes(plan.state));
+    const isWorking = isBusy || isStepRunning || isPlanRunning || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
+    const isOffline = node.liveState === 'offline';
     const dotClass = plan
-      ? (['running','sending'].includes(plan.state)||plan.attention?'working':plan.state==='done'?'done':'idle')
+      ? (isPlanRunning||plan.attention?'working':plan.state==='done'?'done':'idle')
       : isWorking ? 'working'
-      : node.planStepState === 'failed' ? 'working'
       : (isOffline ? 'offline' : (node.orcaSessionId || node.planStepState === 'done' ? 'done' : 'idle'));
 
     const hostMeta = findHostMeta(node.host);
@@ -187,7 +187,7 @@
         ${!ui.listView && node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
         <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}"></span>${showInlineSubBadge ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
+          <span class="row-head"><span class="dot ${dotClass}${isWorking ? ' run-orbit' : ''}"></span>${showInlineSubBadge ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
           <span class="row-note">${esc(meta)}</span>
           <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>

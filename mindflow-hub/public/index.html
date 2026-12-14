@@ -1485,9 +1485,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .wf-node.moving { cursor:grabbing; z-index:5; border-color:var(--accent); }
   .wf-node.insert-above { box-shadow:0 -3px var(--accent); }
   .wf-node.insert-below { box-shadow:0 3px var(--accent); }
-  .new-child,.row-edit { align-self:flex-start; padding:5px; flex:none; }
-  .row-edit:hover,.tab-edit:hover { color:var(--accent-fg); background:var(--accent-soft); }
-  .row-edit .ico,.tab-edit .ico { width:14px; height:14px; }
+  .new-child,.row-edit,.row-copy-id { align-self:flex-start; padding:5px; flex:none; }
+  .row-edit:hover,.row-copy-id:hover,.tab-edit:hover { color:var(--accent-fg); background:var(--accent-soft); }
+  .row-edit .ico,.row-copy-id .ico,.tab-edit .ico { width:14px; height:14px; }
+  .row-copy-id { position:absolute; top:12px; right:62px; opacity:0; pointer-events:none; background:var(--card-hover); border:1px solid var(--border); box-shadow:0 2px 8px rgb(0 0 0 / 16%); z-index:3; transition:opacity 0.14s ease,background 0.14s ease,color 0.14s ease; }
+  .wf-node:hover .row-copy-id,.row-copy-id:focus-visible { opacity:1; pointer-events:auto; }
+  .list-view .row-copy-id { top:10px; right:58px; }
   .mini-tool.tab-edit { flex:none; padding:4px 6px; }
   .row-edit + .new-child { margin-left:-4px; }
   .reset-layout { width:auto; padding:0 10px; }
@@ -1651,7 +1654,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .history-link { border:1px solid var(--border); border-radius:16px; color:var(--accent-fg); background:var(--recessed); }
   .history-link:hover { background:var(--accent-soft); }
   .history-link:disabled { opacity:.6; cursor:wait; }
-  .compose[hidden], #ins-orca-btn[hidden], #compose-images[hidden], #compose-queue[hidden], #at-file-popover[hidden], #ins-steer-btn[hidden] { display:none; }
+  .compose[hidden], #ins-orca-btn[hidden], #ins-copy-sid-btn[hidden], #compose-images[hidden], #compose-queue[hidden], #at-file-popover[hidden], #ins-steer-btn[hidden] { display:none; }
   .step-stack { font-size:13px; line-height:1.6; min-width:0; overflow-wrap:anywhere; }
   .step-stack p { margin:6px 0 10px; white-space:pre-wrap; }
   .step-card { border-radius:14px; padding:14px; border:1px solid var(--border); margin-top:12px; }
@@ -2112,6 +2115,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
           <button id="ins-title" class="ins-title" data-action="edit-task" title="编辑任务"></button>
           <button class="mini-tool" data-action="edit-task">编辑</button>
           <div style="display:flex;align-items:center;gap:4px">
+            <button id="ins-copy-sid-btn" class="icon-pill-btn" style="height:25px;padding:0 8px" data-action="copy-orca-id" title="复制 Orca 会话 ID（粘贴到其他对话即可让 AI 自动读取本对话内容）" hidden></button>
             <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" style="height:25px;padding:0 8px" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
             <button class="icon-pill-btn ghost" style="height:25px;width:26px;padding:0;justify-content:center" data-action="close-inspector" id="ins-close-btn"></button>
           </div>
@@ -2523,6 +2527,7 @@ function contextHeader(inputs, handoff = '') {
   function initStaticIcons() {
     document.getElementById('brand-icon').innerHTML = ICONS.flow;
     document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
+    document.getElementById('ins-copy-sid-btn').innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
     document.getElementById('ins-close-btn').innerHTML = ICONS.close;
     syncThemeButton();
@@ -3464,7 +3469,7 @@ function contextHeader(inputs, handoff = '') {
     const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit,.link-port,.unlink-port')) return;
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
       const start = node.offset || {x:0,y:0};
       let target, after, position, moved = false;
       const oldTransform = card.style.transform;
@@ -3583,6 +3588,15 @@ function contextHeader(inputs, handoff = '') {
     byId('ins-title').textContent = node.title;
     document.querySelector('.compose').hidden=Boolean(node.planId);
     byId('ins-orca-btn').hidden=Boolean(node.planId);
+    const copySidBtn = byId('ins-copy-sid-btn');
+    if (copySidBtn) {
+      copySidBtn.hidden = !node.orcaSessionId;
+      copySidBtn.dataset.nodeId = node.id;
+      copySidBtn.dataset.orcaSid = node.orcaSessionId || '';
+      copySidBtn.title = node.orcaSessionId
+        ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
+        : '';
+    }
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}
@@ -4169,6 +4183,7 @@ function contextHeader(inputs, handoff = '') {
           <span class="row-note">${esc(meta)}</span>
           <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>
+        ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
         <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
         ${!ui.listView ? `<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>` : ''}
@@ -5234,7 +5249,11 @@ function contextHeader(inputs, handoff = '') {
   function applyAtCandidate(idx) {
     const item = atState.items[idx];
     if (!item) return;
-    const insertText = item.kind === 'shelf' ? `@[${item.label}] ` : `@${item.path} `;
+    const insertText = item.kind === 'session'
+      ? `orca_session_id:${item.orcaSessionId} `
+      : item.kind === 'shelf'
+        ? `@[${item.label}] `
+        : `@${item.path} `;
     composer.setRangeText(insertText, atState.startIdx, atState.endIdx, 'end');
     if (item.kind === 'shelf' && item.shelfItem) {
       const page = activePage();
@@ -5254,7 +5273,7 @@ function contextHeader(inputs, handoff = '') {
     atPopover.hidden = false;
     atPopover.innerHTML = atState.items.map((it, idx) => `
       <button type="button" class="at-item ${idx === atState.activeIdx ? 'active' : ''}" data-at-idx="${idx}">
-        ${it.kind === 'shelf' ? ICONS.wiki : ICONS.file}
+        ${it.kind === 'session' ? ICONS.chat : it.kind === 'shelf' ? ICONS.wiki : ICONS.file}
         <span class="at-item-path">${esc(it.label)}</span>
         <small>${esc(it.sub || '')}</small>
       </button>
@@ -5283,15 +5302,33 @@ function contextHeader(inputs, handoff = '') {
     void (async () => {
       const files = await loadWorkspaceFilesForNode(page, node);
       if ((composer.selectionStart ?? 0) !== pos) return;
+      const seenSids = new Set();
+      const sessionCandidates = [];
+      for (const p of [page, ...(ui.snap?.pages || []).filter(x => x && x.id !== page?.id)]) {
+        for (const n of p?.nodes || []) {
+          if (!n?.orcaSessionId || n.id === ui.inspectorNodeId || seenSids.has(n.orcaSessionId)) continue;
+          seenSids.add(n.orcaSessionId);
+          sessionCandidates.push({ node: n, samePage: p.id === page?.id, pageTitle: p.title || '' });
+        }
+      }
+      const sessionHits = sessionCandidates
+        .filter(({ node: n, pageTitle }) => !query || `${n.title || ''} ${pageTitle} ${n.orcaSessionId}`.toLowerCase().includes(query))
+        .slice(0, 4)
+        .map(({ node: n, samePage, pageTitle }) => ({
+          kind: 'session',
+          orcaSessionId: n.orcaSessionId,
+          label: `${n.title || '会话'} (${n.orcaSessionId.slice(0, 8)}…)`,
+          sub: samePage ? '引用同页对话' : `引用对话 · ${pageTitle}`
+        }));
       const fileHits = files
         .filter(f => !query || f.toLowerCase().includes(query))
-        .slice(0, 7)
+        .slice(0, 6)
         .map(f => ({ kind: 'file', path: f, label: f, sub: '工作区文件' }));
       const shelfHits = (ui.snap?.shelf || [])
         .filter(s => !query || String(s.title || '').toLowerCase().includes(query))
         .slice(0, 3)
         .map(s => ({ kind: 'shelf', label: s.title, sub: '上下文资料', shelfItem: s }));
-      const merged = [...fileHits, ...shelfHits].slice(0, 8);
+      const merged = [...sessionHits, ...fileHits, ...shelfHits].slice(0, 9);
       if (!merged.length) {
         closeAtPopover();
         return;
@@ -7206,6 +7243,23 @@ function contextHeader(inputs, handoff = '') {
       if (act === 'zoom-in') return stepZoom(0.12);
       if (act === 'zoom-reset') return resetViewport();
       if (act === 'close-inspector') return closeInspector();
+      if (act === 'copy-orca-id') {
+        ev.stopPropagation();
+        const page = activePage();
+        const targetNode = page?.nodes?.find(n => n.id === (actionEl.dataset.nodeId || ui.inspectorNodeId));
+        const sid = String(actionEl.dataset.orcaSid || targetNode?.orcaSessionId || '').trim();
+        if (!sid) return showToast('当前任务尚未绑定 Orca 会话，启动后即可复制');
+        const token = sid.startsWith('orca_session_id:') ? sid : `orca_session_id:${sid}`;
+        void copyText(token, `已复制 ${token.slice(0, 24)}…（可粘贴到其他对话引用）`);
+        if (actionEl.id === 'ins-copy-sid-btn') {
+          actionEl.innerHTML = `${ICONS.check}<span>已复制</span>`;
+          clearTimeout(actionEl._copiedTimer);
+          actionEl._copiedTimer = setTimeout(() => {
+            if (actionEl.isConnected) actionEl.innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
+          }, 1400);
+        }
+        return;
+      }
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
       if (act === 'send-inspector-prompt') return void sendInspectorPrompt({ steer: false });
       if (act === 'steer-inspector-prompt') return void sendInspectorPrompt({ steer: true });

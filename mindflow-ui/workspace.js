@@ -188,7 +188,7 @@
     const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit,.link-port,.unlink-port')) return;
+      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
       const start = node.offset || {x:0,y:0};
       let target, after, position, moved = false;
       const oldTransform = card.style.transform;
@@ -307,6 +307,15 @@
     byId('ins-title').textContent = node.title;
     document.querySelector('.compose').hidden=Boolean(node.planId);
     byId('ins-orca-btn').hidden=Boolean(node.planId);
+    const copySidBtn = byId('ins-copy-sid-btn');
+    if (copySidBtn) {
+      copySidBtn.hidden = !node.orcaSessionId;
+      copySidBtn.dataset.nodeId = node.id;
+      copySidBtn.dataset.orcaSid = node.orcaSessionId || '';
+      copySidBtn.title = node.orcaSessionId
+        ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
+        : '';
+    }
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}

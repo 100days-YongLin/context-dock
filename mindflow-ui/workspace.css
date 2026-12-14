@@ -19,9 +19,12 @@
   .wf-node.moving { cursor:grabbing; z-index:5; border-color:var(--accent); }
   .wf-node.insert-above { box-shadow:0 -3px var(--accent); }
   .wf-node.insert-below { box-shadow:0 3px var(--accent); }
-  .new-child,.row-edit { align-self:flex-start; padding:5px; flex:none; }
-  .row-edit:hover,.tab-edit:hover { color:var(--accent-fg); background:var(--accent-soft); }
-  .row-edit .ico,.tab-edit .ico { width:14px; height:14px; }
+  .new-child,.row-edit,.row-copy-id { align-self:flex-start; padding:5px; flex:none; }
+  .row-edit:hover,.row-copy-id:hover,.tab-edit:hover { color:var(--accent-fg); background:var(--accent-soft); }
+  .row-edit .ico,.row-copy-id .ico,.tab-edit .ico { width:14px; height:14px; }
+  .row-copy-id { position:absolute; top:12px; right:62px; opacity:0; pointer-events:none; background:var(--card-hover); border:1px solid var(--border); box-shadow:0 2px 8px rgb(0 0 0 / 16%); z-index:3; transition:opacity 0.14s ease,background 0.14s ease,color 0.14s ease; }
+  .wf-node:hover .row-copy-id,.row-copy-id:focus-visible { opacity:1; pointer-events:auto; }
+  .list-view .row-copy-id { top:10px; right:58px; }
   .mini-tool.tab-edit { flex:none; padding:4px 6px; }
   .row-edit + .new-child { margin-left:-4px; }
   .reset-layout { width:auto; padding:0 10px; }

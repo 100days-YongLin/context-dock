@@ -63,7 +63,7 @@
   .history-link { border:1px solid var(--border); border-radius:16px; color:var(--accent-fg); background:var(--recessed); }
   .history-link:hover { background:var(--accent-soft); }
   .history-link:disabled { opacity:.6; cursor:wait; }
-  .compose[hidden], #ins-orca-btn[hidden], #compose-images[hidden], #compose-queue[hidden], #at-file-popover[hidden], #ins-steer-btn[hidden] { display:none; }
+  .compose[hidden], #ins-orca-btn[hidden], #ins-copy-sid-btn[hidden], #compose-images[hidden], #compose-queue[hidden], #at-file-popover[hidden], #ins-steer-btn[hidden] { display:none; }
   .step-stack { font-size:13px; line-height:1.6; min-width:0; overflow-wrap:anywhere; }
   .step-stack p { margin:6px 0 10px; white-space:pre-wrap; }
   .step-card { border-radius:14px; padding:14px; border:1px solid var(--border); margin-top:12px; }

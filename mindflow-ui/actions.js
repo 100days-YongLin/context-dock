@@ -273,6 +273,23 @@
       if (act === 'zoom-in') return stepZoom(0.12);
       if (act === 'zoom-reset') return resetViewport();
       if (act === 'close-inspector') return closeInspector();
+      if (act === 'copy-orca-id') {
+        ev.stopPropagation();
+        const page = activePage();
+        const targetNode = page?.nodes?.find(n => n.id === (actionEl.dataset.nodeId || ui.inspectorNodeId));
+        const sid = String(actionEl.dataset.orcaSid || targetNode?.orcaSessionId || '').trim();
+        if (!sid) return showToast('当前任务尚未绑定 Orca 会话，启动后即可复制');
+        const token = sid.startsWith('orca_session_id:') ? sid : `orca_session_id:${sid}`;
+        void copyText(token, `已复制 ${token.slice(0, 24)}…（可粘贴到其他对话引用）`);
+        if (actionEl.id === 'ins-copy-sid-btn') {
+          actionEl.innerHTML = `${ICONS.check}<span>已复制</span>`;
+          clearTimeout(actionEl._copiedTimer);
+          actionEl._copiedTimer = setTimeout(() => {
+            if (actionEl.isConnected) actionEl.innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
+          }, 1400);
+        }
+        return;
+      }
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
       if (act === 'send-inspector-prompt') return void sendInspectorPrompt({ steer: false });
       if (act === 'steer-inspector-prompt') return void sendInspectorPrompt({ steer: true });

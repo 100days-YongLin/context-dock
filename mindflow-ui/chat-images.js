@@ -495,7 +495,11 @@
   function applyAtCandidate(idx) {
     const item = atState.items[idx];
     if (!item) return;
-    const insertText = item.kind === 'shelf' ? `@[${item.label}] ` : `@${item.path} `;
+    const insertText = item.kind === 'session'
+      ? `orca_session_id:${item.orcaSessionId} `
+      : item.kind === 'shelf'
+        ? `@[${item.label}] `
+        : `@${item.path} `;
     composer.setRangeText(insertText, atState.startIdx, atState.endIdx, 'end');
     if (item.kind === 'shelf' && item.shelfItem) {
       const page = activePage();
@@ -515,7 +519,7 @@
     atPopover.hidden = false;
     atPopover.innerHTML = atState.items.map((it, idx) => `
       <button type="button" class="at-item ${idx === atState.activeIdx ? 'active' : ''}" data-at-idx="${idx}">
-        ${it.kind === 'shelf' ? ICONS.wiki : ICONS.file}
+        ${it.kind === 'session' ? ICONS.chat : it.kind === 'shelf' ? ICONS.wiki : ICONS.file}
         <span class="at-item-path">${esc(it.label)}</span>
         <small>${esc(it.sub || '')}</small>
       </button>
@@ -544,15 +548,33 @@
     void (async () => {
       const files = await loadWorkspaceFilesForNode(page, node);
       if ((composer.selectionStart ?? 0) !== pos) return;
+      const seenSids = new Set();
+      const sessionCandidates = [];
+      for (const p of [page, ...(ui.snap?.pages || []).filter(x => x && x.id !== page?.id)]) {
+        for (const n of p?.nodes || []) {
+          if (!n?.orcaSessionId || n.id === ui.inspectorNodeId || seenSids.has(n.orcaSessionId)) continue;
+          seenSids.add(n.orcaSessionId);
+          sessionCandidates.push({ node: n, samePage: p.id === page?.id, pageTitle: p.title || '' });
+        }
+      }
+      const sessionHits = sessionCandidates
+        .filter(({ node: n, pageTitle }) => !query || `${n.title || ''} ${pageTitle} ${n.orcaSessionId}`.toLowerCase().includes(query))
+        .slice(0, 4)
+        .map(({ node: n, samePage, pageTitle }) => ({
+          kind: 'session',
+          orcaSessionId: n.orcaSessionId,
+          label: `${n.title || '会话'} (${n.orcaSessionId.slice(0, 8)}…)`,
+          sub: samePage ? '引用同页对话' : `引用对话 · ${pageTitle}`
+        }));
       const fileHits = files
         .filter(f => !query || f.toLowerCase().includes(query))
-        .slice(0, 7)
+        .slice(0, 6)
         .map(f => ({ kind: 'file', path: f, label: f, sub: '工作区文件' }));
       const shelfHits = (ui.snap?.shelf || [])
         .filter(s => !query || String(s.title || '').toLowerCase().includes(query))
         .slice(0, 3)
         .map(s => ({ kind: 'shelf', label: s.title, sub: '上下文资料', shelfItem: s }));
-      const merged = [...fileHits, ...shelfHits].slice(0, 8);
+      const merged = [...sessionHits, ...fileHits, ...shelfHits].slice(0, 9);
       if (!merged.length) {
         closeAtPopover();
         return;

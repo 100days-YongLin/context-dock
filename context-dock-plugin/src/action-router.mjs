@@ -378,7 +378,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
 
     case 'mindflow.getSnapshot': {
       try {
-        const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.getSnapshot', payload || {})
+        const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.getSnapshot', payload || {}, extra)
         if (remote) return remote
       } catch (err) {
         const localFallback = await getMindflowSnapshot(vaultDir, {
@@ -424,7 +424,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.spawnSubagent': {
-      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.spawnSubagent', payload || {})
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.spawnSubagent', payload || {}, extra)
       if (remote) {
         saveVaultState(vaultDir, {})
         return remote
@@ -448,7 +448,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.queue': {
-      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.queue', payload || {})
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.queue', payload || {}, extra)
       if (remote) return remote
       const localOut = await manageLocalMindflowQueue(vaultDir, payload || {})
       return {
@@ -458,7 +458,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.runNode': {
-      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.runNode', payload || {})
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.runNode', payload || {}, extra)
       if (remote) return remote
       const localSnap = await runOrSteerMindflowNode(vaultDir, {
         pageId: String(payload?.pageId || ''),
@@ -473,7 +473,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.readChat': {
-      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.readChat', payload || {})
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.readChat', payload || {}, extra)
       if (remote) return remote
       return await readMindflowNodeChat(vaultDir, {
         cursor:payload?.cursor, expectedSessionId:payload?.expectedSessionId,

@@ -31,7 +31,14 @@ for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/
   } else fs.writeFileSync(file, html)
 }
 
-for (const file of ['layout.mjs','labels.mjs','context.mjs','history.mjs','images.mjs','workflows.mjs','plan-graph.mjs','subagent.mjs','attachments-local.mjs']) {
+// Share the browser's envelope decoder with the MCP chat reader, without markdown-it.
+const decoder = read('messages.js').split('  const markdown =')[0] + 'export { unpackPrompt }\n'
+const decoderFile = new URL('context-dock-plugin/src/prompt-decoder.mjs', root)
+if (process.argv.includes('--check')) {
+  if (fs.readFileSync(decoderFile,'utf8') !== decoder) throw Error('Rebuild prompt-decoder.mjs')
+} else fs.writeFileSync(decoderFile,decoder)
+
+for (const file of ['layout.mjs','team.mjs','labels.mjs','context.mjs','history.mjs','images.mjs','workflows.mjs','plan-graph.mjs','subagent.mjs','attachments-local.mjs']) {
   const source = fs.readFileSync(new URL('../mindflow-hub/'+file, import.meta.url), 'utf8')
   const dest = new URL('context-dock-plugin/src/'+file, root)
   if (process.argv.includes('--check')) {

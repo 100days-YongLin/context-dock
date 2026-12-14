@@ -49,6 +49,10 @@
   .ins-title-row > div { margin-left:auto; flex:none; }
   .ins-header { gap:9px; }
   .detail-actions { flex-wrap:wrap; }
+  .child-roles { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-top:8px; color:var(--muted); font-size:11px; }
+  .child-roles .mini-tool { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:4px 9px; border-radius:999px; background:var(--pill); }
+  .child-roles .mini-tool:hover { background:var(--pill-hover); }
+  .child-roles button span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .detail-actions .parent-task { max-width:42%; display:block; }
   .detail-actions .danger { margin-left:auto; }
   .result-label { color:var(--muted); font-size:12px; margin:5px 0; }

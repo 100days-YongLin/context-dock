@@ -726,10 +726,10 @@ export async function setHubConfig(vaultDir = getMountedVaultDir(), payload = {}
   return await syncEmbeddedRemoteWorker(vaultDir)
 }
 
-export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}) {
+export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false}={}) {
   const cfg = readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
-  if (!activeConnector) {
+  if (!clientOnly && !activeConnector) {
     void syncEmbeddedRemoteWorker(vaultDir)
   }
 

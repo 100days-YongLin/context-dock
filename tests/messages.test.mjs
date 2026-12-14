@@ -68,3 +68,22 @@ test('optimistic send reconciles only against newly persisted tail user turns', 
   ])
   assert.equal(api.optimisticSends.has('n1'), false)
 })
+
+test('team envelopes preserve user text and trailing image and file references',async()=>{
+  const {workerPrompt}=await import('../mindflow-hub/context.mjs')
+  const {formatPromptWithAttachments}=await import('../mindflow-hub/images.mjs')
+  const {unpackPrompt}=await import('../context-dock-plugin/src/prompt-decoder.mjs')
+  const teamRoster='【当前节点团队拓扑】\n- [角色: Review]\n\n'
+  const prompt='第一行\n\n第二行'
+  for (const envelope of [teamRoster+'【当前节点指令】\n'+prompt,teamRoster+'【用户指令】\n'+prompt,
+    workerPrompt({teamRoster,title:'设计',prompt},false),
+    workerPrompt({teamRoster,title:'设计',prompt,inputs:[{title:'参考',content:'资料'}]},false)]) {
+    const raw=formatPromptWithAttachments(envelope,[{name:'a.png',path:'/a'}],[{name:'b.pdf',path:'/b'}])
+    const {images,files}=context.extractMessageImages(raw)
+    assert.equal(images[0].path,'/a')
+    assert.equal(files[0].path,'/b')
+    assert.equal(context.unpackPrompt(raw),prompt)
+    assert.equal(unpackPrompt(raw),prompt)
+  }
+  assert.equal(context.unpackPrompt(teamRoster+prompt),teamRoster+prompt)
+})

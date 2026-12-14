@@ -1515,6 +1515,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .ins-title-row > div { margin-left:auto; flex:none; }
   .ins-header { gap:9px; }
   .detail-actions { flex-wrap:wrap; }
+  .child-roles { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-top:8px; color:var(--muted); font-size:11px; }
+  .child-roles .mini-tool { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:4px 9px; border-radius:999px; background:var(--pill); }
+  .child-roles .mini-tool:hover { background:var(--pill-hover); }
+  .child-roles button span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .detail-actions .parent-task { max-width:42%; display:block; }
   .detail-actions .danger { margin-left:auto; }
   .result-label { color:var(--muted); font-size:12px; margin:5px 0; }
@@ -3607,6 +3611,16 @@ function contextHeader(inputs, handoff = '') {
         ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
         : '';
     }
+    const children = page.nodes.filter(c=>c.parentId === node.id);
+    const roles = children.length ? `<div class="child-roles">
+      <span>下属角色 · ${children.length}</span>
+      ${children.map(c=>{
+        const state = ['working','waiting','blocked'].includes(c.liveState) ? 'working' : c.orcaSessionId ? 'done' : 'idle';
+        const info = [c.agent,c.model || '默认',c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
+        return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
+          <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
+      }).join('')}
+    </div>` : '';
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}
@@ -3615,7 +3629,7 @@ function contextHeader(inputs, handoff = '') {
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
-    </div>${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
+    </div>${roles}${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
       byId('task-details').dataset.sig = detail;
@@ -4856,7 +4870,9 @@ function contextHeader(inputs, handoff = '') {
   }
   function unpackPrompt(raw) {
     const {text}=extractMessageImages(raw);
-    const match = text.match(/^(?:【(?:上游\/前序节点接力背景|本节点挂载的输入上下文)】\n[\s\S]*?\n)?【当前节点任务：[^\n]+】\n([\s\S]+)\n\n（注：(?:(?:若上下文较多)?可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。|若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。)）$/);
+    const followUp = text.match(/^【当前节点团队拓扑】\n[\s\S]*?\n\n【(?:当前节点指令|用户指令)】\n([\s\S]*)$/);
+    if (followUp) return followUp[1];
+    const match = text.match(/^(?:【(?:上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点团队拓扑)】\n[\s\S]*?\n)?【当前节点任务：[^\n]+】\n([\s\S]+)\n\n（注：(?:(?:若上下文较多)?可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。|若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。)）$/);
     return match ? extractMessageImages(match[1]).text : text;
   }
 

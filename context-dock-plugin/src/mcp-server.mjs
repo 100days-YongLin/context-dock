@@ -7,6 +7,7 @@ import {
   convertAllUnboundMdsToFeishu,
   syncFeishuContextsIfChanged
 } from './feishu-sync.mjs'
+import { teamTools, callTeamTool, providerSessionId, rosterMarkdown } from './team-tools.mjs'
 import { dispatchHubAction } from './action-router.mjs'
 import {
   addFileContext,
@@ -27,12 +28,16 @@ import {
 const ORCA_BIN =
   process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca'
 
+// MCP processes are Hub clients. Only the installed plugin should poll for worker jobs.
+const requestMindflow = (name,input)=>dispatchHubAction(name,input,{clientOnly:true})
+
 const SERVER_INFO = {
   name: 'context_dock',
   version: '1.0.0'
 }
 
 const TOOLS = [
+  ...teamTools,
   {
     name: 'get_active_context',
     description:
@@ -366,7 +371,22 @@ async function handleToolCall(name, args = {}) {
   const fallbackNodeId = process.env.CONTEXT_DOCK_NODE_ID || ''
   const fallbackWsId = process.env.CONTEXT_DOCK_WORKSPACE_ID || ''
   const callerAgent = process.env.ORCA_SHARED_TOOL_PROCESS_PROVIDER || ''
-  const envTabId = extractEnvSessionTabId()
+  const providerId = await providerSessionId()
+  const envTabId = providerId ? 'structured-agent-session-'+providerId : extractEnvSessionTabId()
+  const workDir = args.cwd || fallbackCwd
+  const sessionFrom = id => String(id || '').match(/^(?:session\/)?structured-agent-session-(.+)$/)?.[1] || ''
+
+  if (teamTools.some(tool=>tool.name === name)) {
+    const nodeId = args.nodeId || ''
+    let parentSessionId = args.parentSessionId || ''
+    if (!nodeId && !parentSessionId) {
+      parentSessionId = sessionFrom(envTabId) || sessionFrom(resolveActiveConversationNode(vaultDir,{
+        workspaceId:fallbackWsId,cwd:workDir,agent:callerAgent
+      }))
+    }
+    const result = await callTeamTool(requestMindflow,name,args,{nodeId,parentSessionId,workDir})
+    return {content:[{type:'text',text:JSON.stringify(result,null,2)}]}
+  }
 
   if (name === 'get_active_context') {
     await syncFeishuContextsIfChanged(vaultDir, { onlySelected: true }).catch(() => {})
@@ -378,13 +398,16 @@ async function handleToolCall(name, args = {}) {
       agent: callerAgent,
       includeInlineTextFiles: true
     })
+    const roster = await rosterMarkdown(requestMindflow,{
+      parentSessionId:sessionFrom(envTabId) || sessionFrom(compiled.targetNodeId),workDir
+    })
     return {
       content: [
         {
           type: 'text',
           text:
             compiled.compiledMarkdown +
-            '\n\n> [MindFlow 子代理派生提示] 若用户要求“先 plan 再让某模型/子代理（如 astra6.3）执行”，请先完成规划，再调用 `spawn_subagent_task` 工具（传入 `model: "astra6.3"`, `title`, `prompt`, `planSummary`），MindFlow 画布会自动从当前任务引出该子代理连线并启动执行。'
+            '\n\n> [MindFlow 子代理派生提示] 若用户要求“先 plan 再让某模型/子代理（如 astra6.3）执行”，请先完成规划，再调用 `spawn_subagent_task` 工具（传入 `model: "astra6.3"`, `title`, `prompt`, `planSummary`），MindFlow 画布会自动从当前任务引出该子代理连线并启动执行。' + roster
         }
       ]
     }
@@ -643,7 +666,7 @@ async function handleToolCall(name, args = {}) {
         parentSessionId = activeNodeId.slice('session/structured-agent-session-'.length)
       }
     }
-    const res = await dispatchHubAction('mindflow.spawnSubagent', {
+    const res = await requestMindflow('mindflow.spawnSubagent', {
       modelQuery: args.model || 'astra6.3',
       title: args.title,
       prompt: args.prompt,

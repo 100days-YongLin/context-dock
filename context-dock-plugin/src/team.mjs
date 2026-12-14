@@ -1,0 +1,69 @@
+const cleanSid = value => String(value || '').trim().replace(/^orca_session_id:/i,'')
+const directory = value => String(value || '').normalize('NFC').replace(/\/+$/,'') || (value === '/' ? '/' : '')
+
+function describeChild(c,page) {
+  return {
+    nodeId:c.id, pageId:page.id, roleName:String(c.title || '').trim() || '子任务',
+    note:String(c.note || '').trim(), agent:c.agent || 'antigravity', model:c.model || '',
+    host:c.sessionHost || c.host || page.projectHost || 'local',
+    orcaSessionId:c.orcaSessionId || '', state:c.liveState || (c.orcaSessionId ? 'done' : 'idle'),
+    queuedCount:Array.isArray(c.messageQueue) ? c.messageQueue.length : 0,
+    latestSummary:String(c.lastAssistantMessage || '').slice(0,320),
+    outputs:(c.outputs || []).slice(0,5).map(o=>({
+      title:o.title, filePath:o.filePath || '', summary:String(o.summary || '').slice(0,200)
+    }))
+  }
+}
+
+export function resolveNodeTeam(snapshot,{parentSessionId='',nodeId='',pageId='',workDir=''}={}) {
+  const pages = (snapshot?.pages || []).filter(p=>!pageId || p.id === pageId)
+  const all = pages.flatMap(page=>(page.nodes || []).map(selfNode=>({page,selfNode})))
+  const sid = cleanSid(parentSessionId)
+  let matches = nodeId ? all.filter(x=>x.selfNode.id === nodeId) : []
+  if (!matches.length && sid) matches = all.filter(x=>x.selfNode.orcaSessionId === sid)
+  if (!nodeId && !parentSessionId && workDir) {
+    matches = all.filter(({page,selfNode})=>directory(page.workDir) === directory(workDir) &&
+      !selfNode.parentId && page.nodes.some(c=>c.parentId === selfNode.id))
+  }
+  if (matches.length !== 1) return null
+  const {page,selfNode} = matches[0]
+  const parent = page.nodes.find(n=>n.id === selfNode.parentId) || null
+  const children = page.nodes.filter(c=>c.parentId === selfNode.id).map(c=>describeChild(c,page))
+  return {page,selfNode,parent,children}
+}
+
+export function matchChildByRole(children=[],query='') {
+  const q = String(query || '').trim(), lower = q.toLowerCase(), sid = cleanSid(q)
+  if (q) {
+    for (const test of [
+      c=>c.nodeId === q || (sid && c.orcaSessionId === sid) || c.roleName.toLowerCase() === lower,
+      c=>c.roleName.toLowerCase().includes(lower) || (c.roleName.length >= 2 && lower.includes(c.roleName.toLowerCase())),
+      c=>c.note?.toLowerCase().includes(lower)
+    ]) {
+      const matches = children.filter(test)
+      if (matches.length === 1) return matches[0]
+      if (matches.length) break
+    }
+  }
+  throw Error('未找到匹配「'+query+'」的唯一下属角色；当前可用子节点角色：'+(children.map(c=>c.roleName).join('、') || '无'))
+}
+
+const line = value => String(value || '').replace(/[\r\n]+/g,' ').trim()
+export function formatTeamRosterBlock({selfNode,parent,children=[]}={}) {
+  if (!children.length && !parent) return ''
+  const lines = ['【当前节点团队拓扑】']
+  if (parent) lines.push('上级主控节点：「'+line(parent.title)+'」'+(parent.orcaSessionId?' (orca_session_id:'+parent.orcaSessionId+')':''))
+  if (children.length) {
+    lines.push('直属子节点（主控 nodeId='+selfNode.id+'）。按角色名调用 context_dock MCP 的 dispatch_to_child_agent 分配任务，read_child_agent 查看对话与产出，list_child_agents 刷新名册。')
+    for (const c of children) {
+      const session = c.orcaSessionId ? 'orca_session_id:'+c.orcaSessionId : '未启动，调用 dispatch_to_child_agent 可按角色名直接拉起'
+      lines.push(line('- [角色: '+c.roleName+']'+(c.note?' 备注('+c.note+')':'')+' 模型('+c.agent+'/'+(c.model || '默认')+') 设备('+c.host+') 状态('+c.state+(c.orcaSessionId?'':'·待首次启动')+') session('+session+')'))
+    }
+  }
+  return lines.join('\n')+'\n\n'
+}
+
+export function teamPromptPrefix(team,launching) {
+  if (!team || (!launching && !team.children.length)) return ''
+  return formatTeamRosterBlock(team) + (launching ? '' : '【当前节点指令】\n')
+}

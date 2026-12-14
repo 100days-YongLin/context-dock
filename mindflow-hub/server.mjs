@@ -6,6 +6,7 @@ import { compactInputs } from './context.mjs'
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
+import { resolveNodeTeam, teamPromptPrefix } from './team.mjs'
 import { setDeskFlag, setTabLabel, setTabOrder, renameTarget } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
@@ -1581,14 +1582,14 @@ export function createStandaloneHub({
           broadcastChanged()
 
           try {
-            const childSnapshotNode = readState()
-              .pages.find((p) => p.id === targetPageId)
-              ?.nodes.find((n) => n.id === childId)
+            const team = resolveNodeTeam(buildSnapshot(),{pageId:targetPageId,nodeId:childId})
+            const childSnapshotNode = team.selfNode
             const execRes = await dispatchJobToWorker(chosenWorker.id, 'runNode', {
               workDir: execDir,
-              pageTitle: readState().pages.find((p) => p.id === targetPageId)?.title || '',
+              pageTitle: team.page.title,
               node: {
                 ...childSnapshotNode,
+                teamRoster: teamPromptPrefix(team,true),
                 inputs: chosenWorker.managedInputs ? inheritedInputs : compactInputs(inheritedInputs),
                 prompt
               },
@@ -1818,6 +1819,9 @@ export function createStandaloneHub({
         if (!match) throw Error('请先选择「'+target.label+'」上的 Orca 项目，跨设备不会同步本地文件')
         workDir = match.workDir
       }
+      const team = resolveNodeTeam(buildSnapshot(),{pageId:page.id,nodeId:node.id})
+      const prefix = teamPromptPrefix(team,launching)
+      const body = instruction || (hasImages && !hasFiles ? '请查看附图。' : '请查看并处理所附文件。')
       const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
         workDir,
         pageTitle: page.title,
@@ -1828,7 +1832,8 @@ export function createStandaloneHub({
           ...node,
           inputs: target?.managedInputs ? node.inputs : compactInputs(node.inputs),
           previousInputs: st.contextUpdates?.[JSON.stringify([target?.id,node.orcaSessionId])]?.previousInputs,
-          prompt: instruction,
+          teamRoster: launching ? prefix : '',
+          prompt: launching || !prefix ? instruction : prefix + body,
           lastAssistantMessage: latestLiveMsg
         },
         modelChanged,

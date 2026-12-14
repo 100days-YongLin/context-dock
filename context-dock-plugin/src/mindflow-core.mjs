@@ -3,6 +3,7 @@ import { validateIncomingImages, validateIncomingFiles, formatPromptWithAttachme
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
+import { resolveNodeTeam, teamPromptPrefix } from './team.mjs'
 import { setDeskFlag, setTabLabel, setTabOrder, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
@@ -857,8 +858,14 @@ export async function runOrSteerMindflowNode(
       (node.launchedHost && node.launchedHost !== node.host) ||
       (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
 
+  const launching = !node.orcaSessionId || modelChanged || forceNewLaunch
+  const team = page.nodes.some(c=>c.parentId === nodeId)
+    ? resolveNodeTeam(await getMindflowSnapshot(root),{pageId,nodeId})
+    : resolveNodeTeam(raw,{pageId,nodeId})
+  const prefix = teamPromptPrefix(team,launching)
+
   // 情况 1：已有运行/就绪会话，且未切换模型或机器 -> 通过 orca agent send 排队或立即插队 (--now)
-  if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
+  if (!launching) {
     syncNodeInputsToVaultSession(
       root,
       node.orcaSessionId,
@@ -866,7 +873,7 @@ export async function runOrSteerMindflowNode(
       taskDir,
       node.inputs
     )
-    const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
+    const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
     if (steer) sendArgs.push('--now')
     if (envSelector) sendArgs.push('--environment', envSelector)
     await runOrcaJson(sendArgs, { cwd: taskDir, timeoutMs: 15000 })
@@ -888,7 +895,7 @@ export async function runOrSteerMindflowNode(
 
   const header = contextHeader(resolveInputs(root,node.inputs), prevNote)
   const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
-  const fullPrompt = formatPromptWithAttachments(`${header}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`,savedImages,savedFiles)
+  const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`,savedImages,savedFiles)
 
   let execWorkDir = taskDir && fs.existsSync(taskDir) ? taskDir : ''
   if (!envSelector && node.workDir && !execWorkDir) throw Error('原会话工作目录不可用，请检查工作树')

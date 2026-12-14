@@ -354,3 +354,59 @@
     send.setAttribute('aria-label', label);
     send.innerHTML = launchBusyBlock ? ICONS.spinner : relay ? ICONS.relay : isSessionActive ? ICONS.stack : ICONS.arrowUp;
   }
+
+  function bindInspectorResizer(handle,stage,drawer) {
+    let pointer = null, width;
+    function update(value) {
+      const max = Math.max(320,Math.floor(stage.getBoundingClientRect().width-260));
+      const next = Math.max(320,Math.min(max,Math.round(value ?? drawer.getBoundingClientRect().width)));
+      handle.setAttribute('aria-valuemin','320');
+      handle.setAttribute('aria-valuemax',String(max));
+      handle.setAttribute('aria-valuenow',String(next));
+      handle.setAttribute('aria-valuetext',next+' 像素');
+      if (value!=null) {
+        width = next;
+        document.documentElement.style.setProperty('--user-chat-width',next+'px');
+      }
+    }
+    function commit(value) {
+      savePersistedChatWidth(value);
+      update();
+      requestAnimationFrame(drawEdges);
+    }
+    handle.onpointerdown = e=>{
+      if (e.button!==0 || mobileMedia.matches || pointer!==null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handle.setPointerCapture(e.pointerId);
+      pointer=e.pointerId;
+      width=null;
+      stage.classList.add('resizing-chat');
+    };
+    handle.onpointermove = e=>{
+      if (pointer===e.pointerId) update(stage.getBoundingClientRect().right-e.clientX);
+    };
+    handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = e=>{
+      if (pointer!==e.pointerId) return;
+      pointer=null;
+      stage.classList.remove('resizing-chat');
+      if (width!=null) commit(width);
+    };
+    handle.ondblclick = ()=>commit(null);
+    handle.onkeydown = e=>{
+      if (mobileMedia.matches || !['ArrowLeft','ArrowRight','0','Home','Backspace'].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.key.startsWith('Arrow')) return commit(null);
+      const step = e.shiftKey?64:24;
+      update(drawer.getBoundingClientRect().width+(e.key==='ArrowLeft'?step:-step));
+      commit(width);
+    };
+    update();
+    if (typeof ResizeObserver!=='undefined') {
+      const observer = new ResizeObserver(()=>update());
+      observer.observe(stage);
+      observer.observe(drawer);
+    }
+  }
+  bindInspectorResizer(byId('inspector-resizer'),byId('stage'),byId('inspector'));

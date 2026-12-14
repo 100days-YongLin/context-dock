@@ -121,17 +121,35 @@
   }
 
   /* ================= 主题、导图视图与激活页面持久化（支持 Orca isolated 沙箱 storage + localStorage 双通道） ================= */
+  const chatWidthKey = 'mindflow_chat_width_v1';
+  function restoreChatWidth(value) {
+    const width = Number(value);
+    const style = document.documentElement.style;
+    if (value==='') style.removeProperty('--user-chat-width');
+    else if (Number.isFinite(width) && width>=320 && width<=3200) style.setProperty('--user-chat-width',width+'px');
+  }
+
+  function savePersistedChatWidth(width) {
+    const value = String(width ?? '');
+    restoreChatWidth(value);
+    try { localStorage.setItem(chatWidthKey,value); } catch {}
+    if (window.orca?.storage?.set) Promise.resolve(window.orca.storage.set(chatWidthKey,value)).catch(()=>{});
+  }
+
   async function loadPersistedTheme() {
+    try { restoreChatWidth(localStorage.getItem(chatWidthKey)); } catch {}
     try {
       const localNav = localStorage.getItem('mindflow_client_nav_v1');
       if (localNav) ui.persistedNav = JSON.parse(localNav);
     } catch {}
     if (isOrcaFrame && window.orca?.storage?.get) {
       try {
-        const [saved, savedNav] = await Promise.all([
+        const [saved, savedNav, savedWidth] = await Promise.all([
           window.orca.storage.get('mindflow_theme'),
-          window.orca.storage.get('mindflow_client_nav_v1')
+          window.orca.storage.get('mindflow_client_nav_v1'),
+          Promise.resolve(window.orca.storage.get(chatWidthKey)).catch(()=>null)
         ]);
+        restoreChatWidth(savedWidth);
         if (saved === 'light' || saved === 'dark') {
           ui.theme = saved;
           document.documentElement.setAttribute('data-theme', saved);

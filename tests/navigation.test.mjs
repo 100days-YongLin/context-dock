@@ -426,3 +426,40 @@ test('a lone child tab can move vertically to another group and roll back on fai
   await tick()
   assert.equal(c.ui.snap.tabGroups['page:a'],undefined)
 })
+
+test('drawer width clamps, persists across both stores and supports keyboard and pointer reset',()=>{
+  const read=name=>fs.readFileSync(new URL('../'+name,import.meta.url),'utf8')
+  const html=read('mindflow-hub/public/index.html')
+  assert.match(html,/<aside id="inspector"[^>]*>\s*<div id="inspector-resizer"/)
+  assert.match(html,/clamp\(320px, var\(--user-chat-width, var\(--default-chat-width\)\), calc\(100% - 260px\)\)/)
+  const records=[],values={},classes=new Set()
+  classes.remove=classes.delete
+  const handle={setPointerCapture(){},setAttribute(k,v){values[k]=v}}
+  const stage={classList:classes,getBoundingClientRect:()=>({right:1100,width:1000})}
+  let px
+  const drawer={getBoundingClientRect:()=>({width:parseInt(px)||540})}
+  const style={setProperty(k,v){px=v},removeProperty(){px=null}}
+  const runtime=read('mindflow-ui/runtime.js'), workspace=read('mindflow-ui/workspace.js')
+  const store={setItem:(k,v)=>records.push([k,v])}
+  vm.runInNewContext(runtime.slice(runtime.indexOf('  const chatWidthKey'),runtime.indexOf('  async function loadPersistedTheme'))+
+    workspace.slice(workspace.indexOf('  function bindInspectorResizer')),{
+      byId:id=>({'inspector-resizer':handle,stage,inspector:drawer})[id],document:{documentElement:{style}},
+      localStorage:store,window:{orca:{storage:{set:store.setItem}}},mobileMedia:{matches:false},requestAnimationFrame(){},drawEdges(){}
+    })
+  const ev={button:0,pointerId:1,preventDefault(){},stopPropagation(){}}
+  handle.onpointerdown(ev)
+  handle.onpointermove({...ev,clientX:0})
+  assert.equal(px,'740px')
+  handle.onpointermove({...ev,clientX:1099})
+  handle.onpointerup(ev)
+  assert.equal(classes.size,0)
+  assert.equal(values['aria-valuenow'],'320')
+  assert.deepEqual(records,[['mindflow_chat_width_v1','320'],['mindflow_chat_width_v1','320']])
+  handle.onkeydown({...ev,key:'ArrowLeft',shiftKey:true})
+  assert.equal(px,'384px')
+  handle.onkeydown({...ev,key:'ArrowRight'})
+  assert.equal(px,'360px')
+  handle.ondblclick()
+  assert.equal(px,null)
+  assert.equal(records.at(-1)[1],'')
+})

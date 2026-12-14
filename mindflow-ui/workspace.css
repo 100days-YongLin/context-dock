@@ -48,8 +48,23 @@
   #ins-send-btn { flex:none; }
   #task-text { resize:vertical; line-height:1.6; }
   @media(min-width:769px) {
-    .stage { --chat-width:min(54%,calc(100% - 350px)); }
-    body:not(.list-view) #map-area:has(+ .inspector-drawer:not(.closed)) { right:var(--chat-width); }
+    .stage {
+      --default-chat-width:min(54%,calc(100% - 350px));
+      --chat-width:clamp(320px, var(--user-chat-width, var(--default-chat-width)), calc(100% - 260px));
+    }
+    .inspector-resizer {
+      position:absolute; inset:0 auto 0 -5px; width:10px; cursor:col-resize; z-index:32;
+      touch-action:none; user-select:none; outline:none;
+    }
+    .inspector-resizer::after,.inspector-resizer::before {
+      content:''; position:absolute; inset:0 auto 0 4px; width:2px; opacity:0;
+      background:var(--accent); transition:opacity .12s;
+    }
+    .inspector-resizer::before { width:4px; height:32px; left:3px; margin:auto; border-radius:4px; }
+    .inspector-resizer:is(:hover,:focus-visible)::after,.inspector-resizer:is(:hover,:focus-visible)::before,
+    .resizing-chat .inspector-resizer::after,.resizing-chat .inspector-resizer::before { opacity:.85; }
+    .stage.resizing-chat,.stage.resizing-chat * { cursor:col-resize!important; user-select:none!important; }
+    #map-area:has(+ .inspector-drawer:not(.closed)) { right:var(--chat-width); }
     .inspector-drawer { inset:0 0 0 auto; width:var(--chat-width); max-width:none; border-radius:0; border:0; border-left:1px solid var(--border); background:var(--card); box-shadow:none; transition:none; }
     .ins-messages { padding:22px max(22px,calc((100% - 860px)/2)); gap:18px; }
     .compose { margin:0 max(16px,calc((100% - 890px)/2)) 16px; padding:4px; }
@@ -123,3 +138,6 @@
   .new-tab-group { border-top:1px solid var(--border); padding-top:12px; }
   .new-tab-group summary { color:var(--accent-fg); cursor:pointer; }
   .new-tab-group[open] summary { margin-bottom:10px; }
+
+  .closed .inspector-resizer { display:none; }
+  @media(max-width:768px) { .inspector-resizer { display:none; } }

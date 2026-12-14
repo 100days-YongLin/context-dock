@@ -19,6 +19,10 @@
       if (saved === 'light' || saved === 'dark') {
         document.documentElement.setAttribute('data-theme', saved);
       }
+      var width = Number(localStorage.getItem('mindflow_chat_width_v1'));
+      if (Number.isFinite(width) && width >= 320 && width <= 3200) {
+        document.documentElement.style.setProperty('--user-chat-width', width + 'px');
+      }
       localStorage.removeItem('mindflow_view_mode');
     } catch (e) {}
     document.documentElement.setAttribute('data-view', 'map');
@@ -80,6 +84,8 @@
 
     <!-- 右侧对话分栏 -->
     <aside id="inspector" class="inspector-drawer closed">
+      <div id="inspector-resizer" class="inspector-resizer" role="separator" aria-orientation="vertical" aria-controls="inspector"
+        aria-label="拖动调整右侧抽屉宽度（双击恢复默认）" title="左右拖动调整宽度 · 双击恢复默认" tabindex="0"></div>
       <div class="ins-header">
         <div class="ins-title-row">
           <button id="ins-title" class="ins-title" data-action="edit-task" title="编辑任务"></button>

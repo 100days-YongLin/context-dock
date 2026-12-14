@@ -931,3 +931,32 @@ test('Hub routes canvas upload to the target worker and returns a connected file
   assert.deepEqual(nodes[0].upstreamIds,[output.nodeId])
   assert.equal(fs.readFileSync(nodes.at(-1).filePath,'utf8'),'测试原文')
 })
+
+test('GitHub resources normalize HTTPS and SSH, deduplicate per branch and inject remote references',async t=>{
+  const {githubRepoLink,contextHeader}=await import('../mindflow-hub/context.mjs')
+  const {resolveNodeTeam,teamPromptPrefix,taskInputs}=await import('../mindflow-hub/team.mjs')
+  const {unpackPrompt}=await import('../context-dock-plugin/src/prompt-decoder.mjs')
+  const root='https://github.com/Team/repo',ssh='git@github.com:Team/repo.git'
+  for (const ref of [root,root+'/',root+'.git','ssh://git@github.com/Team/repo.git',root+'/issues/12']) {
+    assert.deepEqual(githubRepoLink(ref),{url:root,repoSlug:'Team/repo',remoteUrl:root+'.git'})
+  }
+  for (const bad of ['https://github.com/orgs/team','https://github.com/settings','https://github.com.evil/a/b',root+'/tree/../x','git@github.com:org/..']) assert.throws(()=>githubRepoLink(bad))
+  const dir=fixture(t),pageId='p'
+  fs.writeFileSync(path.join(dir,'mindflow.json'),JSON.stringify({pages:[{id:pageId,nodes:[{id:'a',inputs:[]}]}],activePageId:pageId}))
+  const add=(url,connectDirection)=>mutateMindflowGraph(dir,{op:'addResourceNode',payload:{pageId,url,resourceType:'github',connectToTaskId:'a',connectDirection}})
+  await add(ssh)
+  await add(root.toLowerCase())
+  const snapshot=await add(root+'/tree/feature/story?tab=readme','downstream')
+  const team=resolveNodeTeam(snapshot,{nodeId:'a'})
+  assert.equal(team.page.nodes.length,3)
+  assert.equal(team.upstreams[0].remoteUrl,ssh)
+  assert.equal(team.downstreams[0].branch,'feature/story')
+  assert.equal(team.downstreams[0].title,'Team/repo (feature/story)')
+  assert.ok(contextHeader(taskInputs(team.page,team.selfNode)).includes(ssh))
+  for (const launching of [true,false]) {
+    const block=teamPromptPrefix(team,launching)
+    assert.ok(block.includes(ssh) && block.includes('目标GitHub仓库') && block.includes('分支(feature/story)'))
+    assert.doesNotMatch(block,/飞书文档/)
+    if (!launching) assert.equal(unpackPrompt(block+'看一下仓库'),'看一下仓库')
+  }
+})

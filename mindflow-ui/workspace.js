@@ -4,7 +4,7 @@
     if (!page) return;
     byId('ins-close-btn').setAttribute('aria-label','返回任务');
     if (!ui.linkingFromId) {
-      byId('stage').querySelector('.work-hint').textContent = '拖动卡片调整位置，拖入文件或飞书链接作输入，右端圆点拉线可连接子任务或下游飞书文档';
+      byId('stage').querySelector('.work-hint').textContent = '拖动卡片调整位置，拖入文件、飞书或 GitHub 链接作输入，右端圆点拉线连接子任务或下游目标';
     }
     if (ui.inspectorOpen && !page.nodes.some(n => n.id === ui.inspectorNodeId)) closeInspector();
     const current = page.nodes.find(n => n.id === ui.inspectorNodeId);

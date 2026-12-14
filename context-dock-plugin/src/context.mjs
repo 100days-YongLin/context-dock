@@ -29,6 +29,10 @@ export function contextHeader(inputs, handoff = '') {
   if (inputs?.length) {
     lines.push('【本节点挂载的输入上下文】')
     for (const i of compactInputs(inputs)) {
+      if (i.kind==='github') {
+        lines.push('- GitHub 仓库 '+i.repoSlug+(i.branch?' 分支 '+i.branch:'')+' 链接 '+i.url+' 远端 '+i.remoteUrl)
+        continue
+      }
       const title = i.title + (i.url ? ' ('+i.url+')' : '')
       if (i.content) lines.push('### '+title,String(i.content).trim(),'')
       else lines.push('- '+title+(i.filePath ? '：'+i.filePath : ''))
@@ -36,6 +40,27 @@ export function contextHeader(inputs, handoff = '') {
     lines.push('')
   }
   return lines.length ? lines.join('\n')+'\n' : ''
+}
+
+export function githubRepoLink(value) {
+  const raw = String(value || '').trim()
+  const ssh = /^git@github\.com:/i.test(raw)
+  const ref = raw.replace(/^(?:git@github\.com:|ssh:\/\/git@github\.com\/)/i,'https://github.com/')
+  const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)(\/[^?#\s]*)?(?:[?#].*)?$/i.exec(ref)
+  const owner = match?.[1], repo = match?.[2].replace(/\.git$/i,'')
+  if (!repo || [owner,repo].some(s=>/^\.+$/.test(s)) ||
+      /^(settings|notifications|orgs|users|login|marketplace|topics|search|features|collections|sponsors)$/i.test(owner)) {
+    throw Error('请输入有效的 GitHub 仓库地址')
+  }
+  const repoSlug = owner+'/'+repo, root = 'https://github.com/'+repoSlug
+  const tree = match[3]?.match(/^\/tree\/(.+)/)?.[1].replace(/\/+$/,'')
+  let branch = ''
+  if (tree) {
+    try { branch=decodeURIComponent(tree) } catch { throw Error('分支名称编码无效') }
+    if (/[\s\\\x00-\x1f]/.test(branch) || branch.split('/').some(s=>!s || /^\.+$/.test(s))) throw Error('分支名称无效')
+  }
+  const url = root+(branch?'/tree/'+branch.split('/').map(encodeURIComponent).join('/'):'')
+  return {url,repoSlug,remoteUrl:ssh ? raw : root+'.git',...(branch && {branch})}
 }
 
 export function documentLink(value) {

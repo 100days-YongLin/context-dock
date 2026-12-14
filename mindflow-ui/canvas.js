@@ -344,7 +344,7 @@
         const srcNode = activePage()?.nodes?.find((n) => n.id === nodeId);
         if (hint && srcNode) {
           hint.textContent = srcNode.kind==='resource' ? '点击任务卡片添加输入资料，按 Esc 取消' :
-            '点击目标卡片连接，或点画布空白处绑定下游飞书文档，按 Esc 取消';
+            '点击目标卡片连接，或点画布空白处绑定下游飞书文档或仓库，按 Esc 取消';
         }
         drawEdges();
       };

@@ -1,5 +1,4 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { querySqliteJson } from './history.mjs'
 import os from 'node:os'
 import path from 'node:path'
 import { matchChildByRole, resolveNodeTeam, formatTeamRosterBlock } from './team.mjs'
@@ -22,17 +21,13 @@ export const teamTools = [
 ]
 
 const sessionCache = new Map()
-const exec = promisify(execFile)
 function sessionDB(env) {
   if (env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || env.ORCA_PLUGIN_CHECK) return ''
   const root = env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
   return path.join(root,'agent-session-domain.db')
 }
 
-async function querySessions(db,sql) {
-  const {stdout} = await exec('/usr/bin/sqlite3',['-readonly','-json',db,sql],{timeout:1000})
-  return JSON.parse(stdout || '[]')
-}
+const querySessions = (db,sql)=>querySqliteJson(db,sql,{timeout:1000})
 
 export async function providerSessionId(env=process.env) {
   const db = sessionDB(env)

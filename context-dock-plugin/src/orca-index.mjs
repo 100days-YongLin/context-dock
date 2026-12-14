@@ -1,12 +1,8 @@
 // Read tab metadata only. Empty structured chats can be absent from agent list.
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import path from 'node:path'
 import os from 'node:os'
-import fs from 'node:fs'
-import { currentTool } from './history.mjs'
+import { currentTool, profileDatabase, querySqliteJson } from './history.mjs'
 
-const run = promisify(execFile)
 const query = `
 SELECT domain, '' AS part_key, payload FROM profile_state_documents
  WHERE domain IN ('repos','projectGroups','folderWorkspaces')
@@ -36,8 +32,20 @@ SELECT r.session_id AS sid,
           ORDER BY j.ordinal LIMIT 3)) AS messages
   FROM agent_session_records r LEFT JOIN journal_chat_state s ON s.session_id=r.session_id;`
 
-let cached, expires = 0
-let cachedLineage, lineageExpires = 0
+// Keep successful reads isolated by database, including across active profile changes.
+const cache = new Map()
+async function readIndex(file,empty,load) {
+  const previous = cache.get(file)
+  if (previous && Date.now() < previous.expires) return previous.value
+  try {
+    const value = await load()
+    cache.set(file,{value,expires:Date.now()+3000})
+    return value
+  } catch {
+    if (previous) previous.expires = Date.now()+1000
+    return previous?.value ?? empty
+  }
+}
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 const coordinator = new RegExp(String.raw`Your coordinator's Orca session ID is:\s*orca_session_id:(${uuid})`,'i')
 const delegated = new RegExp(String.raw`(?:【来自上级主控「[^」]*」|上级主控节点[：:]\s*「[^」]*」)\s*\(orca_session_id:(${uuid})\)`,'i')
@@ -69,36 +77,24 @@ async function sessionLineageMap() {
   if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || process.env.ORCA_PLUGIN_CHECK) return new Map()
   const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
   const file = path.join(root,'agent-session-domain.db')
-  if (!fs.existsSync(file)) return new Map()
-  if (Date.now() < lineageExpires && cachedLineage) return cachedLineage
-  try {
-    const {stdout} = await run('/usr/bin/sqlite3',['-readonly','-json',file,lineageQuery],{timeout:1800,maxBuffer:16777216})
+  return readIndex(file,new Map(),async()=>{
+    const rows = await querySqliteJson(file,lineageQuery,{timeout:1800,maxBuffer:16777216})
     const map = new Map()
-    for (const row of JSON.parse(stdout || '[]')) {
+    for (const row of rows) {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
       map.set(row.sid,{model,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
         hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
         hasRunningTool:!!row.has_running_tool,lastRole:row.last_role,lastActivityAt:row.last_activity_at})
     }
-    cachedLineage = map
-    lineageExpires = Date.now() + 3000
     return map
-  } catch { return new Map() }
+  })
 }
 
 async function profileRows() {
   if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || process.env.ORCA_PLUGIN_CHECK) return []
-  const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
-  const file = path.join(root,'profiles/local-default/profile-state.db')
-  if (!fs.existsSync(file)) return []
-  if (Date.now() < expires) return cached
-  try {
-    const {stdout} = await run('/usr/bin/sqlite3',['-readonly','-json',file,query],{timeout:1800,maxBuffer:8388608})
-    cached = JSON.parse(stdout)
-    expires = Date.now()+3000
-    return cached
-  } catch { return [] }
+  const file = profileDatabase()
+  return readIndex(file,[],()=>querySqliteJson(file,query,{timeout:1800}))
 }
 
 export async function indexOrca(projects,agents,rows,lineageOverride) {

@@ -10,10 +10,11 @@ import {readChatImageDataUrl} from '../mindflow-hub/images.mjs'
 import {journalPage} from '../mindflow-hub/history.mjs'
 
 test('Orca history respects epoch, visibility, tombstones and page boundaries',{skip:!fs.existsSync('/usr/bin/sqlite3')},async t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'orca-test-'))
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'Orca 会话 #?% '))
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
-  const db=path.join(dir,'chat.db'), sid=randomUUID(), epoch=randomUUID()
+  const db=path.join(dir,'agent-session-domain.db'), sid=randomUUID(), epoch=randomUUID()
   execFileSync('/usr/bin/sqlite3',[db,`
+    PRAGMA journal_mode=WAL;
     CREATE TABLE journal_chat_state(session_id,epoch,derived_turn_item_id);
     CREATE TABLE journal_items(session_id,epoch,ordinal,item_id,turn_id,kind,message_role,root,hidden,subagent_row,signed_out,payload_json);
     CREATE TABLE journal_removed_turns(session_id,epoch,turn_id);
@@ -34,12 +35,15 @@ test('Orca history respects epoch, visibility, tombstones and page boundaries',{
   const file=path.join(dir,'native.gif')
   fs.writeFileSync(file,'GIF89a')
   execFileSync('/usr/bin/sqlite3',[db,`UPDATE journal_items SET payload_json='{"body":{"blocks":[{"type":"image-ref","path":"${file}"}]}}' WHERE ordinal=101`])
+  execFileSync('/usr/bin/sqlite3',[db,'PRAGMA wal_checkpoint(TRUNCATE);'])
+  for (const suffix of ['-wal','-shm']) if (fs.existsSync(db+suffix)) fs.unlinkSync(db+suffix)
   const page=await journalPage(sid,null,db)
   assert.deepEqual(page.entries.find(e=>e.ordinal===101).images,[{path:file}])
   const read=orcaSessionId=>readChatImageDataUrl(file,{allowedDirs:[],dbPath:db,orcaSessionId})
   assert.equal((await read(sid)).mimeType,'image/gif')
   await assert.rejects(read(randomUUID()))
   assert.equal(page.state,'done')
+  assert.equal(fs.existsSync(db+'-wal') || fs.existsSync(db+'-shm'),false)
   execFileSync('/usr/bin/sqlite3',[db,"UPDATE journal_chat_state SET derived_turn_item_id='active'"])
   assert.equal((await journalPage(sid,null,db)).state,'working')
   execFileSync('/usr/bin/sqlite3',[db,`UPDATE journal_chat_state SET derived_turn_item_id='';

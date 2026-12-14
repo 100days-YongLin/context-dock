@@ -1,5 +1,5 @@
 import { saveSelection, sessionSelection, mergeSelection, formatContext } from './session-context.mjs'
-import { execFileSync } from 'node:child_process'
+import { execSqliteReadOnlySync, profileDatabase } from './history.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -889,21 +889,13 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '', agent
       return null
     }
   }
-  const sqliteBin = '/usr/bin/sqlite3'
-  const userDataDir =
-    process.env.ORCA_USER_DATA_PATH ||
-    path.join(os.homedir(), 'Library', 'Application Support', 'orca')
-  const dbPath = path.join(userDataDir, 'profiles', 'local-default', 'profile-state.db')
-  if (!fs.existsSync(sqliteBin) || !fs.existsSync(dbPath)) return null
+  const dbPath = profileDatabase()
+  if (!fs.existsSync(dbPath)) return null
 
   try {
     const sql =
       "SELECT part_key, payload FROM profile_state_document_parts WHERE domain='workspaceSession' AND (part_key LIKE '[\"unifiedTabs\",%' OR part_key LIKE '[\"tabGroups\",%' OR part_key LIKE '[\"activeGroupIdByWorktree\",%' OR part_key LIKE '[\"lastVisitedAtByWorktreeId\",%');"
-    const out = execFileSync(sqliteBin, ['-readonly', '-json', dbPath, sql], {
-      encoding: 'utf8',
-      timeout: 2500,
-      stdio: ['ignore', 'pipe', 'ignore']
-    }).trim()
+    const out = execSqliteReadOnlySync(dbPath,sql)
     if (!out) return null
 
     const rows = JSON.parse(out)
@@ -1013,19 +1005,12 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '', agent
 
 function tryReadOrcaProfileGroups() {
   if (process.env.CONTEXT_DOCK_VAULT) return null
-  const sqliteBin = '/usr/bin/sqlite3'
-  const userDataDir =
-    process.env.ORCA_USER_DATA_PATH ||
-    path.join(os.homedir(), 'Library', 'Application Support', 'orca')
-  const dbPath = path.join(userDataDir, 'profiles', 'local-default', 'profile-state.db')
-  if (!fs.existsSync(sqliteBin) || !fs.existsSync(dbPath)) return null
+  const dbPath = profileDatabase()
+  if (!fs.existsSync(dbPath)) return null
 
   try {
-    const out = execFileSync(
-      sqliteBin,
-      ['-readonly', '-json', dbPath, 'SELECT * FROM profile_state_documents;'],
-      { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }
-    ).trim()
+    const out = execSqliteReadOnlySync(dbPath,
+      "SELECT domain,payload FROM profile_state_documents WHERE domain IN ('projectGroups','repos')",3000)
     if (!out) return null
     const rows = JSON.parse(out)
     const map = {}

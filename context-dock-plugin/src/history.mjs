@@ -1,10 +1,53 @@
-import { execFile } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 
 const exec = promisify(execFile)
+const sqlite = '/usr/bin/sqlite3'
+const defaultBuffer = 8 * 1024 * 1024
+
+export function profileDatabase(root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')) {
+  const database = id=>path.join(root,'profiles',id,'profile-state.db')
+  try {
+    const {activeProfileId:id} = JSON.parse(fs.readFileSync(path.join(root,'orca-profile-index.json'),'utf8'))
+    if (typeof id === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(id) && fs.existsSync(database(id))) {
+      return database(id)
+    }
+  } catch { /* A missing or rotating index falls back to the local profile. */ }
+  return database('local-default')
+}
+
+// Live readers must see uncheckpointed WAL frames. After a checkpoint, immutable
+// mode can read the main file without creating sidecars in Orca's data directory.
+function readTargets(file) {
+  const immutable = pathToFileURL(file).href + '?immutable=1'
+  return fs.existsSync(file+'-wal') || fs.existsSync(file+'-shm') ? [file,immutable] : [immutable]
+}
+
+export async function querySqliteJson(file,sql,{timeout=3000,maxBuffer=defaultBuffer}={}) {
+  const read = async target=>{
+    const {stdout} = await exec(sqlite,['-readonly','-json',target,sql],{timeout,maxBuffer})
+    const rows = JSON.parse(stdout.trim() || '[]')
+    if (!Array.isArray(rows)) throw Error('SQLite 查询结果格式错误')
+    return rows
+  }
+  const [first,retry] = readTargets(file)
+  if (!retry) return read(first)
+  return read(first).catch(()=>read(retry))
+}
+
+export function execSqliteReadOnlySync(file,sql,timeout=2500) {
+  const read = target=>execFileSync(sqlite,['-readonly','-json',target,sql],{
+    encoding:'utf8',timeout,maxBuffer:defaultBuffer,stdio:['ignore','pipe','ignore']
+  }).trim()
+  const [first,retry] = readTargets(file)
+  if (!retry) return read(first)
+  try { return read(first) } catch { return read(retry) }
+}
+
 const pageSize = 100
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
@@ -38,8 +81,7 @@ export async function journalPage(sid, cursor, db) {
       AND NOT EXISTS (SELECT 1 FROM journal_item_tombstones t WHERE t.session_id=j.session_id AND t.epoch=j.epoch AND t.item_id=j.item_id)
       ${cursor ? 'AND j.ordinal<'+cursor.before : ''}
     ORDER BY j.ordinal DESC LIMIT ${pageSize+1}`
-  const {stdout} = await exec('/usr/bin/sqlite3',['-readonly','-json',db,query],{timeout:3000,maxBuffer:8*1024*1024})
-  const rows = JSON.parse(stdout || '[]')
+  const rows = await querySqliteJson(db,query)
   if (!rows.length) return cursor ? {epoch:cursor.epoch,entries:[],cursor:null} : null
   const epoch = rows[0].epoch
   if (!uuid.test(epoch) || (cursor && epoch!==cursor.epoch)) throw Error('会话历史已变更，请重新打开')

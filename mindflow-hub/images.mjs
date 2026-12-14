@@ -2,8 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {execFile} from 'node:child_process'
-import {promisify} from 'node:util'
+import {querySqliteJson} from './history.mjs'
 
 const MB = 1024 * 1024
 const extensions = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'}
@@ -124,8 +123,7 @@ async function referenced(db,sid,file) {
     AND NOT EXISTS (SELECT 1 FROM journal_item_tombstones t WHERE t.session_id=j.session_id AND t.epoch=j.epoch AND t.item_id=j.item_id)
     AND json_extract(b.value,'$.type')='image-ref'
     AND json_extract(b.value,'$.path')=CAST(X'${Buffer.from(file).toString('hex')}' AS TEXT) LIMIT 1`
-  const {stdout}=await promisify(execFile)('/usr/bin/sqlite3',['-readonly',db,query],{timeout:3000})
-  return stdout.trim()==='1'
+  return (await querySqliteJson(db,query)).length === 1
 }
 
 export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath,orcaSessionId}={}) {

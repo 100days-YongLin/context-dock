@@ -26,6 +26,20 @@ const BUNDLED_HTML_PATH = path.join(__dirname, 'public', 'index.html')
 const MAX_BODY_BYTES = 36 * 1024 * 1024
 const queuedAttachmentPayloads = new Map()
 
+function preserveProjectGroups(projects,previous=[]) {
+  if (!projects.length || projects.some(p=>p.groupId || p.groupName)) return projects
+  const grouped = previous.filter(p=>p.groupId || p.groupName)
+  if (!grouped.length) return projects
+  const byId = new Map(grouped.map(p=>[p.id,p]))
+  const byDir = new Map(grouped.map(p=>[p.workDir,p]))
+  return projects.map(project=>{
+    const known = (project.id && byId.get(project.id)) || (project.workDir && byDir.get(project.workDir))
+    if (!known) return project
+    const {groupId,groupName,groupOrder,projectOrder} = known
+    return {...project,groupId,groupName,groupOrder,projectOrder}
+  })
+}
+
 function agentSignature(agents=[]) {
   return JSON.stringify(agents.map(({orcaSessionId,state,lastAssistantMessage:msg})=>
     [orcaSessionId,state,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
@@ -1086,6 +1100,7 @@ export function createStandaloneHub({
           }
           st.knownWorkers = st.knownWorkers || {}
           const previous = st.knownWorkers[wid]
+          entry.projects = preserveProjectGroups(entry.projects,previous?.projects)
           const projects = entry.projects.length ? entry.projects : previous?.projects || []
           st.knownWorkers[wid] = { label: entry.label, lastSeenAt: entry.lastSeenAt, projects }
 

@@ -800,3 +800,20 @@ test('Hub binds a launching card once, heals empty model and corrects stale stat
     assert.equal(nodes()[1].liveState,cursor?'working':'done')
   }
 })
+
+test('Hub restores missing project groups only for a completely ungrouped heartbeat from the same worker',async t=>{
+  const {api,buildSnapshot,dir}=await hub(t)
+  const beat=(projects,workerId='mac')=>api('worker/heartbeat',{workerId,projects})
+  const groups={groupId:'g',groupName:'优儿业务',groupOrder:1,projectOrder:3}
+  await beat([{id:'a',workDir:'/a',...groups},{id:'b',workDir:'/b',...groups,projectOrder:4}])
+  const missing=[{id:'a',workDir:'/moved',title:'renamed',groupId:'',groupName:''},
+    {id:'new-id',workDir:'/b'},{id:'c',workDir:'/c'}]
+  await beat(missing)
+  const saved=JSON.parse(fs.readFileSync(path.join(dir,'hub-state.json'))).knownWorkers.mac.projects
+  assert.deepEqual(saved,[{...missing[0],...groups},{...missing[1],...groups,projectOrder:4},missing[2]])
+  assert.deepEqual(buildSnapshot().catalog.projects.map(p=>p.groupName),['优儿业务','优儿业务',undefined])
+  await beat(missing,'mini')
+  assert.ok(buildSnapshot().catalog.projects.filter(p=>p.hostId==='mini').every(p=>!p.groupName))
+  await beat([missing[0],{...missing[1],groupName:'新分区'}])
+  assert.equal(buildSnapshot().catalog.projects.find(p=>p.hostId==='mac' && p.id==='a').groupName,'')
+})

@@ -112,10 +112,7 @@
       return;
     }
 
-    const entries = ui.listView ? projectEntries(page) : [];
-    const extras = entries.filter(e=>e.unlinked).map(e=>sessionEntryHtml(page,e.session)).join('');
-    const branches = new Map(entries.filter(e=>!e.unlinked && e.session).map(e=>[e.node.id,sessionBranch(page,e.session)]));
-    const sig = ui.listView + computeTreeSignature(page) + extras + JSON.stringify([...branches]);
+    const sig = computeTreeSignature(page);
     if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
       requestAnimationFrame(drawEdges);
       return;
@@ -136,7 +133,7 @@
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, branches,resources.positions)).join('') + extras + resources.free;
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions)).join('') + resources.free;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
@@ -149,7 +146,7 @@
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, branches,positions) {
+  function renderBranchHtml(node, byParent, selectedId, positions) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
@@ -168,40 +165,37 @@
     const hostMeta = findHostMeta(node.host);
     const hostLabel = stripLeadingEmoji(hostMeta.label);
     const modelShort = shortNodeModel(node);
-    const effectiveAgent = node.launchedAgent || node.agent || 'antigravity';
 
     const relation = (isSubagent ? '子代理' : node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
-    const showModelInMeta = modelShort && (ui.listView ? (!isSubagent && node.orcaSessionId) : !node.parentId);
+    const showModelInMeta = modelShort && !node.parentId;
     const meta = [
       relation,
       activity(node),
       showModelInMeta ? modelShort : '',
-      hostLabel,
-      branches.get(node.id)
+      hostLabel
     ].filter(Boolean).join(' · ');
     const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
-    const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
-    const showInlineSubBadge = ui.listView && isSubagent && modelShort;
+    const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
-        ${!ui.listView && node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
-        <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
+        ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
+        <button class="grip" title="拖动移动任务" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}${isWorking ? ' run-orbit' : ''}"></span>${showInlineSubBadge ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
+          <span class="row-head"><span class="dot ${dotClass}${isWorking ? ' run-orbit' : ''}"></span><b>${esc(node.title)}</b></span>
           <span class="row-note">${esc(meta)}</span>
           <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>
         ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
         <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
-        ${!ui.listView ? `<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>` : ''}
+        <button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, branches,positions)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -282,7 +276,7 @@
     const port = card.querySelector('.link-port');
     if (!port) return;
     port.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || ui.listView) return;
+      if (e.button !== 0) return;
       e.stopPropagation();
       e.preventDefault();
       if (ui.linkingFromId === nodeId && !ui.linkPreview?.dragging) {
@@ -362,7 +356,7 @@
   }
 
   document.addEventListener('pointermove', (mv) => {
-    if (!ui.linkingFromId || ui.linkPreview?.dragging || ui.listView) return;
+    if (!ui.linkingFromId || ui.linkPreview?.dragging) return;
     ui.linkPreview = { fromId: ui.linkingFromId, clientX: mv.clientX, clientY: mv.clientY, dragging: false };
     document.querySelectorAll('.wf-node.link-target').forEach((el) => el.classList.remove('link-target'));
     const hit = mv.target?.closest?.('.wf-node');
@@ -430,10 +424,6 @@
   /* ================= 丝滑三次贝塞尔连线绘制 ================= */
   function drawEdges() {
     const svg = document.getElementById('edges-svg');
-    if (ui.listView) {
-      svg.innerHTML = '';
-      return;
-    }
     const plane = document.getElementById('canvas-plane');
     const planeRect = plane.getBoundingClientRect();
     const scale = ui.zoom || 1;
@@ -572,7 +562,7 @@
       else if (ui.notifOpen) closeNotifPopover();
       else if (ui.menuOpen) closePopMenu();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
-      else if (ui.inspectorOpen && !fixedDetails()) closeInspector();
+      else if (ui.inspectorOpen) closeInspector();
     }
   });
 

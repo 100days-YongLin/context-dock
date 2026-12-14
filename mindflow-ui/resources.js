@@ -19,7 +19,7 @@
     const free = [];
     for (const r of resources.values()) {
       const attached = links.get(r.id) || [];
-      if (ui.listView || attached.length!==1) free.push(resourceCard(r,attached,true));
+      if (attached.length!==1) free.push(resourceCard(r,attached,true));
       else {
         const {task,direction} = attached[0];
         if (!positions.has(task.id)) positions.set(task.id,{upstream:[],downstream:[]});
@@ -34,8 +34,8 @@
   }
 
   function resourceCard(r,links,free) {
-    const id = esc(r.id), placed = free && r.freePosition && r.offset && !ui.listView;
-    const offset = !ui.listView && (free || !r.freePosition) && r.offset;
+    const id = esc(r.id), placed = free && r.freePosition && r.offset;
+    const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
     const badge = r.url?'飞书文档':'本地文件'+(r.size?' · '+formatFileSize(r.size):'');
     return `<div class="wf-node resource-node ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">

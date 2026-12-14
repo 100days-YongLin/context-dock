@@ -1,36 +1,12 @@
   let draggingTask = false;
-  const fixedDetails = () => ui.listView && !mobileMedia.matches;
-
-  function switchView(list) {
-    if (draggingTask || ui.listView === list) return;
-    if (typeof cancelLinkMode === 'function') cancelLinkMode();
-    ui.listView = list;
-    document.body.classList.toggle('list-view',list);
-    if (typeof savePersistedViewMode === 'function') savePersistedViewMode(list);
-    if (!fixedDetails()) closeInspector();
-    applyViewportTransform();
-    renderAll(true);
-  }
 
   function syncWorkspace(page) {
     if (!page) return;
-    const selected = resolveSelectedNodeInPage(page);
     byId('ins-close-btn').setAttribute('aria-label','返回任务');
     if (!ui.linkingFromId) {
-      byId('stage').querySelector('.work-hint').textContent = ui.listView
-        ? '拖动左侧手柄排序，点 ＋ 新建子任务'
-        : '拖动卡片调整位置，拖动卡片右侧圆点可手动连线，左端 × 可断开连线';
-    }
-    for (const btn of document.querySelectorAll('.mode-tabs button')) {
-      btn.setAttribute('aria-pressed',btn.dataset.action === (ui.listView ? 'list-view':'map-view'));
+      byId('stage').querySelector('.work-hint').textContent = '拖动卡片调整位置，拖入文件或飞书链接作输入，右端圆点拉线可连接子任务或下游飞书文档';
     }
     if (ui.inspectorOpen && !page.nodes.some(n => n.id === ui.inspectorNodeId)) closeInspector();
-    if (selected && fixedDetails() && !ui.inspectorOpen) {
-      ui.inspectorOpen = true;
-      ui.inspectorNodeId = selected.id;
-      byId('inspector').classList.remove('closed');
-      void refreshInspectorChat(true);
-    }
     const current = page.nodes.find(n => n.id === ui.inspectorNodeId);
     if (ui.inspectorOpen && current) showTaskDetails(page,current);
   }
@@ -185,14 +161,12 @@
 
   function bindMove(card,page) {
     const node = page.nodes.find(n => n.id === card.dataset.nodeId);
-    const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.resource-tools,.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
+      if (e.target.closest('.resource-tools,.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
-      let target, after, position, moved = false;
+      let position, moved = false;
       const oldTransform = card.style.transform;
-      const clear = () => target?.classList.remove('insert-above','insert-below');
       const move = ev => {
         if (ev.pointerId !== e.pointerId) return;
         const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
@@ -202,22 +176,9 @@
           card.setPointerCapture(e.pointerId);
           card.classList.add('moving');
         }
-        if (ui.listView) {
-          clear();
-          const plane = byId('canvas-plane');
-          const rect = plane.getBoundingClientRect();
-          if (ev.clientY > rect.bottom - 32) plane.scrollTop += 12;
-          if (ev.clientY < rect.top + 32) plane.scrollTop -= 12;
-          target = document.elementFromPoint(ev.clientX,ev.clientY)?.closest('.wf-node');
-          if (!target || target === card || target.dataset.parentId !== card.dataset.parentId) { target = null; return; }
-          const b = target.getBoundingClientRect();
-          after = ev.clientY > b.top + b.height/2;
-          target.classList.add(after ? 'insert-below':'insert-above');
-        } else {
-          position = {x:Math.round(start.x+dx/ui.zoom),y:Math.round(start.y+dy/ui.zoom)};
-          card.style.transform = `translate(${position.x}px,${position.y}px)`;
-          drawEdges();
-        }
+        position = {x:Math.round(start.x+dx/ui.zoom),y:Math.round(start.y+dy/ui.zoom)};
+        card.style.transform = `translate(${position.x}px,${position.y}px)`;
+        drawEdges();
       };
       const finish = ev => {
         if (ev.pointerId !== e.pointerId) return;
@@ -225,20 +186,17 @@
         window.removeEventListener('pointerup',finish);
         window.removeEventListener('pointercancel',finish);
         if (!moved) return;
-        clear();
         draggingTask = false;
         card.classList.remove('moving');
         card.addEventListener('click',stopClick,true);
         function stopClick(event) { event.preventDefault(); event.stopImmediatePropagation(); }
         setTimeout(() => card.removeEventListener('click',stopClick,true),0);
-        if (ev.type === 'pointercancel' || (ui.listView && !target)) {
+        if (ev.type === 'pointercancel') {
           card.style.transform = oldTransform;
-          if (ui.listView) showToast('请拖到同一层级的任务上');
           drawEdges();
           return;
         }
-        const change = target ? {siblingId:target.dataset.nodeId,after} : position;
-        void runUiTask(() => moveTask(page.id,{nodeId:node.id,...change}));
+        void runUiTask(() => moveTask(page.id,{nodeId:node.id,...position}));
       };
       window.addEventListener('pointermove',move);
       window.addEventListener('pointerup',finish);
@@ -329,7 +287,6 @@
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}
-      <button class="mini-tool" data-action="plan" data-node-id="${id}" title="${node.orcaSessionId || node.planId?'新建派活子任务':'作为派活执行'}">${node.planId?'派活子任务':'派活'}</button>
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>

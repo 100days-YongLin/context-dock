@@ -20,9 +20,9 @@
       if (saved === 'light' || saved === 'dark') {
         document.documentElement.setAttribute('data-theme', saved);
       }
-      var savedView = localStorage.getItem('mindflow_view_mode');
-      document.documentElement.setAttribute('data-view', savedView === 'list' ? 'list' : 'map');
+      localStorage.removeItem('mindflow_view_mode');
     } catch (e) {}
+    document.documentElement.setAttribute('data-view', 'map');
   })();
 </script>
 <style>
@@ -1489,10 +1489,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
   .work-tools,.work-hint { position:absolute; left:18px; top:18px; z-index:6; display:flex; align-items:center; gap:12px; }
   .work-hint { top:65px; font-size:12px; color:var(--muted); pointer-events:none; }
-  .mode-tabs,.source-actions,.detail-actions { display:flex; gap:6px; align-items:center; }
-  .mode-tabs { padding:3px; gap:2px; background:var(--recessed); border:1px solid var(--border); border-radius:10px; }
-  .mode-tabs button { border:none; background:none; color:var(--muted); padding:6px 14px; border-radius:7px; font-size:13px; }
-  .mode-tabs [aria-pressed=true] { background:var(--accent-soft); color:var(--accent-fg); font-weight:600; }
+  .source-actions,.detail-actions { display:flex; gap:6px; align-items:center; }
   .wf-node { position:relative; flex:none; flex-direction:row; align-items:center; gap:5px; padding:12px 10px; width:298px; touch-action:none; user-select:none; }
   .task-row,.grip,.ins-title { text-align:left; background:none; border:none; color:var(--fg); min-width:0; padding:0; }
   .task-row { flex:1; display:flex; flex-direction:column; gap:7px; }
@@ -1512,26 +1509,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .row-edit .ico,.row-copy-id .ico,.tab-edit .ico { width:14px; height:14px; }
   .row-copy-id { position:absolute; top:12px; right:62px; opacity:0; pointer-events:none; background:var(--card-hover); border:1px solid var(--border); box-shadow:0 2px 8px rgb(0 0 0 / 16%); z-index:3; transition:opacity 0.14s ease,background 0.14s ease,color 0.14s ease; }
   .wf-node:hover .row-copy-id,.row-copy-id:focus-visible { opacity:1; pointer-events:auto; }
-  .list-view .row-copy-id { top:10px; right:58px; }
   .mini-tool.tab-edit { flex:none; padding:4px 6px; }
   .row-edit + .new-child { margin-left:-4px; }
   .reset-layout { width:auto; padding:0 10px; }
   #map-area { position:absolute; inset:0; overflow:clip; }
-  .list-view .wf-node.selected .row-head { color:var(--accent-fg); }
-  .list-view .wf-node.selected .row-note { color:var(--fg-2); }
-  .list-view .stage { background:var(--bg); cursor:default; }
-  .list-view .canvas-plane { inset:92px auto 0 0; width:var(--rail); min-width:0; min-height:0; overflow-y:auto; padding:0 12px 36px; transform:none!important; }
-  .list-view .trees-stack,.list-view .tree-branch,.list-view .tree-children { flex-direction:column; gap:6px; align-items:stretch; }
-  .list-view .tree-children { margin-left:20px; padding-left:10px; border-left:1px solid var(--border-strong); }
-  .list-view .tree-children .tree-children .tree-children { margin-left:0; padding-left:4px; }
-  .list-view .wf-node { width:100%; border-radius:8px; background:none; box-shadow:none; border-color:transparent; padding:11px 6px; touch-action:pan-y; }
-  .list-view .wf-node.working,.list-view .wf-node.working.selected { box-shadow:none; border-color:transparent; }
-  .list-view .wf-node.working::before,.list-view .wf-node.working::after { display:none; }
-  .list-view .wf-node:hover { background:var(--pill-hover); }
-  .list-view .wf-node.selected { background:var(--accent-soft); border-color:transparent; }
-  .list-view .wf-node.moving { opacity:.55; }
-  .list-view .zoom-hud,.list-view #edges-svg { display:none; }
-  .list-view .work-tools { right:calc(100% - var(--rail) + 18px); justify-content:space-between; }
   .ins-title { font-size:17px; font-weight:650; }
   .ins-title-row { justify-content:flex-start; }
   .ins-title-row > div { margin-left:auto; flex:none; }
@@ -1558,30 +1539,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .stage { --chat-width:min(54%,calc(100% - 350px)); }
     body:not(.list-view) #map-area:has(+ .inspector-drawer:not(.closed)) { right:var(--chat-width); }
     .inspector-drawer { inset:0 0 0 auto; width:var(--chat-width); max-width:none; border-radius:0; border:0; border-left:1px solid var(--border); background:var(--card); box-shadow:none; transition:none; }
-    .list-view .inspector-drawer { left:var(--rail); width:auto; }
-    .list-view #ins-close-btn { display:none; }
-    .list-view .ins-header { padding:20px 28px 16px; }
     .ins-messages { padding:22px max(22px,calc((100% - 860px)/2)); gap:18px; }
-    .list-view .msg-card { font-size:14px; line-height:1.75; max-width:92%; }
     .compose { margin:0 max(16px,calc((100% - 890px)/2)) 16px; padding:4px; }
     textarea.ins-input { font-size:14px; min-height:54px; }
-    .list-view .ins-title { font-size:19px; }
-    .list-view .tactile-pill { height:28px; }
   }
   @media(max-width:768px) {
     .stage { --rail:100%; }
-    .list-view .canvas-plane { inset:92px 0 0; }
     .inspector-drawer { height:100dvh; max-height:100%; border-radius:0; }
     .ins-header { max-height:39dvh; overflow:auto; }
     .compose { margin:6px 8px max(8px,env(safe-area-inset-bottom)); }
     .grip { padding:10px 7px; }
     .stage:not(.panning) .canvas-plane { touch-action:none; }
-    .list-view .stage:not(.panning) .canvas-plane { touch-action:pan-y; }
   }
 
   .grip { flex:none; display:flex; align-items:center; }
   #task-details .out-rail { overflow:auto; max-height:12vh; }
-  .list-view .wf-node.drop-hover { border-color:var(--accent); background:var(--accent-soft); }
   .session-line { display:flex; align-items:flex-start; border-radius:8px; }
   .session-line .row-edit { margin:9px 6px 0 0; }
   .session-entry { display:flex; align-items:center; gap:11px; width:100%; min-width:0; padding:11px 12px; background:none; border:1px solid transparent; border-radius:8px; text-align:left; }
@@ -1640,8 +1612,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .new-tab-group summary { color:var(--accent-fg); cursor:pointer; }
   .new-tab-group[open] summary { margin-bottom:10px; }
   .inspector-drawer { container-type:inline-size; }
-  .list-view .ins-header { padding:12px 18px; gap:5px; }
-  .list-view .ins-title { font-size:16px; }
   .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
   .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
   .ins-messages .msg-card.user { padding:8px 14px; border:0; max-width:85%; border-radius:16px 16px 5px 16px; background:var(--bubble-user); }
@@ -1714,7 +1684,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .step-stack summary { cursor:pointer; color:var(--accent-fg); }
   .step-card textarea { flex:1 0 100%; padding:10px; border-radius:10px; border:1px solid var(--border); background:var(--recessed); color:inherit; resize:vertical; }
   .step-stack .detail-actions { flex-wrap:wrap; margin-top:8px; }
-  .plan-entry { display:block; margin:14px auto; color:var(--accent-fg); background:var(--accent-soft); }
   .compose.drop-hover { outline:2px solid var(--accent); background:var(--accent-soft); }
   #compose-images { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px 4px; }
   #compose-images>span { position:relative; }
@@ -1836,8 +1805,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #plan-chat .msg-card { width:100%; max-width:none; margin:12px 0; }
   #plan-chat .msg-actions { display:none; }
   #plan-chat pre { overflow:auto; }
-  .work-tools [data-action=plan] { color:var(--accent-fg); }
-  .list-view .work-tools { gap:4px; }
   @media(max-width:768px) {
     #plan-dialog { width:100vw; height:100dvh; border:0; border-radius:0; }
     .plan-bar,.plan-sub { padding:8px; gap:5px; }
@@ -1846,7 +1813,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     #plan-dialog .plan-btn { padding:7px; }
     .plan-bar .grow { min-width:125px; }
     .plan-foot { padding:6px; }
-    .mode-tabs button { padding:6px 9px; }
   }
   .plan-main h4 { margin:18px 0 8px; font-size:13px; }
   .plan-main details summary { cursor:pointer; overflow-wrap:anywhere; }
@@ -1854,7 +1820,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #plan-dialog #plan-switch { min-width:160px; }
   .plan-bar .grow { max-width:55%; }
   .plan-main .plan-actions { position:sticky; bottom:0; background:var(--card); padding:8px 0; }
-  #plan-count { color:var(--amber-fg); }
   @media(max-width:768px) {
     #plan-dialog #plan-switch { flex-basis:calc(100% - 90px); }
     .plan-sub small { display:none; }
@@ -2137,9 +2102,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   <main id="stage" class="stage">
     <div id="map-area">
     <div class="work-tools">
-      <div class="mode-tabs">
-        <button data-action="list-view">列表</button><button data-action="map-view">导图</button><button data-action="plan" title="交给 AI 处理">派活<b id="plan-count" hidden></b></button>
-      </div>
       <button class="icon-pill-btn primary" data-action="add-root-task">＋ 新建任务</button>
       <button class="icon-pill-btn" data-action="add-resource">＋ 资料 / 飞书</button>
     </div>
@@ -2397,7 +2359,7 @@ function documentLink(value) {
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    listView: document.documentElement.getAttribute('data-view') === 'list',
+    listView: false,
     panX: 0,
     panY: 0,
     zoom: 1,
@@ -2421,7 +2383,7 @@ function documentLink(value) {
     lastTreeSig: ''
   };
 
-  document.body.classList.toggle("list-view", ui.listView);
+  document.body.classList.remove('list-view');
   // 完整 HTML 属性安全转义（含单引号 &#39;，彻底杜绝单引号路径截断或 XSS）
   function esc(str) {
     return String(str ?? '')
@@ -2462,20 +2424,14 @@ function documentLink(value) {
     } catch {}
     if (isOrcaFrame && window.orca?.storage?.get) {
       try {
-        const [saved, savedView, savedNav] = await Promise.all([
+        const [saved, savedNav] = await Promise.all([
           window.orca.storage.get('mindflow_theme'),
-          window.orca.storage.get('mindflow_view_mode'),
           window.orca.storage.get('mindflow_client_nav_v1')
         ]);
         if (saved === 'light' || saved === 'dark') {
           ui.theme = saved;
           document.documentElement.setAttribute('data-theme', saved);
           syncThemeButton();
-        }
-        if (savedView === 'list' || savedView === 'map') {
-          ui.listView = savedView === 'list';
-          document.documentElement.setAttribute('data-view', savedView);
-          document.body.classList.toggle('list-view', ui.listView);
         }
         if (savedNav) {
           const parsedNav = typeof savedNav === 'string' ? JSON.parse(savedNav) : savedNav;
@@ -2486,15 +2442,6 @@ function documentLink(value) {
           }
         }
       } catch {}
-    }
-  }
-
-  function savePersistedViewMode(isList) {
-    const mode = isList ? 'list' : 'map';
-    document.documentElement.setAttribute('data-view', mode);
-    try { localStorage.setItem('mindflow_view_mode', mode); } catch {}
-    if (isOrcaFrame && window.orca?.storage?.set) {
-      Promise.resolve(window.orca.storage.set('mindflow_view_mode', mode)).catch(() => {});
     }
   }
 
@@ -2597,10 +2544,6 @@ function documentLink(value) {
   /* ================= 画布平移与以鼠标为中心的滚轮缩放 ================= */
   function applyViewportTransform() {
     const plane = document.getElementById('canvas-plane');
-    if (ui.listView) {
-      plane.style.transform = '';
-      return;
-    }
     plane.style.transform = `translate(${Math.round(ui.panX)}px, ${Math.round(ui.panY)}px) scale(${ui.zoom.toFixed(3)})`;
     document.getElementById('zoom-readout').textContent = `${Math.round(ui.zoom * 100)}%`;
   }
@@ -2642,7 +2585,7 @@ function documentLink(value) {
     let originPanY = 0;
 
     stage.addEventListener('wheel', (e) => {
-      if (ui.listView || draggingTask) return;
+      if (draggingTask) return;
       if (e.target.closest('.inspector-drawer, .out-rail, textarea')) return;
       e.preventDefault();
       closePopMenu();
@@ -2657,7 +2600,7 @@ function documentLink(value) {
     }, { passive: false });
 
     stage.addEventListener('pointerdown', (e) => {
-      if (ui.listView || draggingTask) return;
+      if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
       if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools')) return;
       closePopMenu();
@@ -3240,15 +3183,11 @@ function documentLink(value) {
     const card = byId('wf-node-' + id);
     if (!card) return;
     void openNodeChat(id);
-    if (ui.listView) {
-      card.scrollIntoView({block:'center'});
-    } else {
-      const stage = byId('map-area').getBoundingClientRect();
-      const box = card.getBoundingClientRect();
-      ui.panX += stage.left + (stage.width - box.width) / 2 - box.left;
-      ui.panY += stage.top + Math.max(75, (stage.height - box.height) / 2) - box.top;
-      applyViewportTransform();
-    }
+    const stage = byId('map-area').getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    ui.panX += stage.left + (stage.width - box.width) / 2 - box.left;
+    ui.panY += stage.top + Math.max(75, (stage.height - box.height) / 2) - box.top;
+    applyViewportTransform();
     if (edit) editTask(id);
   }
 
@@ -3342,38 +3281,14 @@ function documentLink(value) {
   }
 
   let draggingTask = false;
-  const fixedDetails = () => ui.listView && !mobileMedia.matches;
-
-  function switchView(list) {
-    if (draggingTask || ui.listView === list) return;
-    if (typeof cancelLinkMode === 'function') cancelLinkMode();
-    ui.listView = list;
-    document.body.classList.toggle('list-view',list);
-    if (typeof savePersistedViewMode === 'function') savePersistedViewMode(list);
-    if (!fixedDetails()) closeInspector();
-    applyViewportTransform();
-    renderAll(true);
-  }
 
   function syncWorkspace(page) {
     if (!page) return;
-    const selected = resolveSelectedNodeInPage(page);
     byId('ins-close-btn').setAttribute('aria-label','返回任务');
     if (!ui.linkingFromId) {
-      byId('stage').querySelector('.work-hint').textContent = ui.listView
-        ? '拖动左侧手柄排序，点 ＋ 新建子任务'
-        : '拖动卡片调整位置，拖动卡片右侧圆点可手动连线，左端 × 可断开连线';
-    }
-    for (const btn of document.querySelectorAll('.mode-tabs button')) {
-      btn.setAttribute('aria-pressed',btn.dataset.action === (ui.listView ? 'list-view':'map-view'));
+      byId('stage').querySelector('.work-hint').textContent = '拖动卡片调整位置，拖入文件或飞书链接作输入，右端圆点拉线可连接子任务或下游飞书文档';
     }
     if (ui.inspectorOpen && !page.nodes.some(n => n.id === ui.inspectorNodeId)) closeInspector();
-    if (selected && fixedDetails() && !ui.inspectorOpen) {
-      ui.inspectorOpen = true;
-      ui.inspectorNodeId = selected.id;
-      byId('inspector').classList.remove('closed');
-      void refreshInspectorChat(true);
-    }
     const current = page.nodes.find(n => n.id === ui.inspectorNodeId);
     if (ui.inspectorOpen && current) showTaskDetails(page,current);
   }
@@ -3528,14 +3443,12 @@ function documentLink(value) {
 
   function bindMove(card,page) {
     const node = page.nodes.find(n => n.id === card.dataset.nodeId);
-    const grip = card.querySelector('.grip');
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (ui.listView ? !grip.contains(e.target) : e.target.closest('.resource-tools,.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
+      if (e.target.closest('.resource-tools,.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
-      let target, after, position, moved = false;
+      let position, moved = false;
       const oldTransform = card.style.transform;
-      const clear = () => target?.classList.remove('insert-above','insert-below');
       const move = ev => {
         if (ev.pointerId !== e.pointerId) return;
         const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
@@ -3545,22 +3458,9 @@ function documentLink(value) {
           card.setPointerCapture(e.pointerId);
           card.classList.add('moving');
         }
-        if (ui.listView) {
-          clear();
-          const plane = byId('canvas-plane');
-          const rect = plane.getBoundingClientRect();
-          if (ev.clientY > rect.bottom - 32) plane.scrollTop += 12;
-          if (ev.clientY < rect.top + 32) plane.scrollTop -= 12;
-          target = document.elementFromPoint(ev.clientX,ev.clientY)?.closest('.wf-node');
-          if (!target || target === card || target.dataset.parentId !== card.dataset.parentId) { target = null; return; }
-          const b = target.getBoundingClientRect();
-          after = ev.clientY > b.top + b.height/2;
-          target.classList.add(after ? 'insert-below':'insert-above');
-        } else {
-          position = {x:Math.round(start.x+dx/ui.zoom),y:Math.round(start.y+dy/ui.zoom)};
-          card.style.transform = `translate(${position.x}px,${position.y}px)`;
-          drawEdges();
-        }
+        position = {x:Math.round(start.x+dx/ui.zoom),y:Math.round(start.y+dy/ui.zoom)};
+        card.style.transform = `translate(${position.x}px,${position.y}px)`;
+        drawEdges();
       };
       const finish = ev => {
         if (ev.pointerId !== e.pointerId) return;
@@ -3568,20 +3468,17 @@ function documentLink(value) {
         window.removeEventListener('pointerup',finish);
         window.removeEventListener('pointercancel',finish);
         if (!moved) return;
-        clear();
         draggingTask = false;
         card.classList.remove('moving');
         card.addEventListener('click',stopClick,true);
         function stopClick(event) { event.preventDefault(); event.stopImmediatePropagation(); }
         setTimeout(() => card.removeEventListener('click',stopClick,true),0);
-        if (ev.type === 'pointercancel' || (ui.listView && !target)) {
+        if (ev.type === 'pointercancel') {
           card.style.transform = oldTransform;
-          if (ui.listView) showToast('请拖到同一层级的任务上');
           drawEdges();
           return;
         }
-        const change = target ? {siblingId:target.dataset.nodeId,after} : position;
-        void runUiTask(() => moveTask(page.id,{nodeId:node.id,...change}));
+        void runUiTask(() => moveTask(page.id,{nodeId:node.id,...position}));
       };
       window.addEventListener('pointermove',move);
       window.addEventListener('pointerup',finish);
@@ -3672,7 +3569,6 @@ function documentLink(value) {
     const detail = `<div class="detail-actions">
       <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}
-      <button class="mini-tool" data-action="plan" data-node-id="${id}" title="${node.orcaSessionId || node.planId?'新建派活子任务':'作为派活执行'}">${node.planId?'派活子任务':'派活'}</button>
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
@@ -3827,8 +3723,7 @@ function documentLink(value) {
       renderAll(true);
     }
     if (!node) return showToast('未找到对应任务，请刷新后重试');
-    if (ui.listView) await openNodeChat(node.id);
-    else locateTask(node.id);
+    locateTask(node.id);
   }
 
   const groupHistory = new Map();
@@ -4330,7 +4225,7 @@ function documentLink(value) {
     const free = [];
     for (const r of resources.values()) {
       const attached = links.get(r.id) || [];
-      if (ui.listView || attached.length!==1) free.push(resourceCard(r,attached,true));
+      if (attached.length!==1) free.push(resourceCard(r,attached,true));
       else {
         const {task,direction} = attached[0];
         if (!positions.has(task.id)) positions.set(task.id,{upstream:[],downstream:[]});
@@ -4345,8 +4240,8 @@ function documentLink(value) {
   }
 
   function resourceCard(r,links,free) {
-    const id = esc(r.id), placed = free && r.freePosition && r.offset && !ui.listView;
-    const offset = !ui.listView && (free || !r.freePosition) && r.offset;
+    const id = esc(r.id), placed = free && r.freePosition && r.offset;
+    const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
     const badge = r.url?'飞书文档':'本地文件'+(r.size?' · '+formatFileSize(r.size):'');
     return `<div class="wf-node resource-node ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
@@ -4625,10 +4520,7 @@ function documentLink(value) {
       return;
     }
 
-    const entries = ui.listView ? projectEntries(page) : [];
-    const extras = entries.filter(e=>e.unlinked).map(e=>sessionEntryHtml(page,e.session)).join('');
-    const branches = new Map(entries.filter(e=>!e.unlinked && e.session).map(e=>[e.node.id,sessionBranch(page,e.session)]));
-    const sig = ui.listView + computeTreeSignature(page) + extras + JSON.stringify([...branches]);
+    const sig = computeTreeSignature(page);
     if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
       requestAnimationFrame(drawEdges);
       return;
@@ -4649,7 +4541,7 @@ function documentLink(value) {
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, branches,resources.positions)).join('') + extras + resources.free;
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions)).join('') + resources.free;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
@@ -4662,7 +4554,7 @@ function documentLink(value) {
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, branches,positions) {
+  function renderBranchHtml(node, byParent, selectedId, positions) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
@@ -4681,40 +4573,37 @@ function documentLink(value) {
     const hostMeta = findHostMeta(node.host);
     const hostLabel = stripLeadingEmoji(hostMeta.label);
     const modelShort = shortNodeModel(node);
-    const effectiveAgent = node.launchedAgent || node.agent || 'antigravity';
 
     const relation = (isSubagent ? '子代理' : node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
-    const showModelInMeta = modelShort && (ui.listView ? (!isSubagent && node.orcaSessionId) : !node.parentId);
+    const showModelInMeta = modelShort && !node.parentId;
     const meta = [
       relation,
       activity(node),
       showModelInMeta ? modelShort : '',
-      hostLabel,
-      branches.get(node.id)
+      hostLabel
     ].filter(Boolean).join(' · ');
     const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
-    const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
-    const showInlineSubBadge = ui.listView && isSubagent && modelShort;
+    const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
-        ${!ui.listView && node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
-        <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
+        ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
+        <button class="grip" title="拖动移动任务" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}${isWorking ? ' run-orbit' : ''}"></span>${showInlineSubBadge ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
+          <span class="row-head"><span class="dot ${dotClass}${isWorking ? ' run-orbit' : ''}"></span><b>${esc(node.title)}</b></span>
           <span class="row-note">${esc(meta)}</span>
           <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>
         ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
         <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
         <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
-        ${!ui.listView ? `<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>` : ''}
+        <button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, branches,positions)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -4795,7 +4684,7 @@ function documentLink(value) {
     const port = card.querySelector('.link-port');
     if (!port) return;
     port.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || ui.listView) return;
+      if (e.button !== 0) return;
       e.stopPropagation();
       e.preventDefault();
       if (ui.linkingFromId === nodeId && !ui.linkPreview?.dragging) {
@@ -4875,7 +4764,7 @@ function documentLink(value) {
   }
 
   document.addEventListener('pointermove', (mv) => {
-    if (!ui.linkingFromId || ui.linkPreview?.dragging || ui.listView) return;
+    if (!ui.linkingFromId || ui.linkPreview?.dragging) return;
     ui.linkPreview = { fromId: ui.linkingFromId, clientX: mv.clientX, clientY: mv.clientY, dragging: false };
     document.querySelectorAll('.wf-node.link-target').forEach((el) => el.classList.remove('link-target'));
     const hit = mv.target?.closest?.('.wf-node');
@@ -4943,10 +4832,6 @@ function documentLink(value) {
   /* ================= 丝滑三次贝塞尔连线绘制 ================= */
   function drawEdges() {
     const svg = document.getElementById('edges-svg');
-    if (ui.listView) {
-      svg.innerHTML = '';
-      return;
-    }
     const plane = document.getElementById('canvas-plane');
     const planeRect = plane.getBoundingClientRect();
     const scale = ui.zoom || 1;
@@ -5085,7 +4970,7 @@ function documentLink(value) {
       else if (ui.notifOpen) closeNotifPopover();
       else if (ui.menuOpen) closePopMenu();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
-      else if (ui.inspectorOpen && !fixedDetails()) closeInspector();
+      else if (ui.inspectorOpen) closeInspector();
     }
   });
 
@@ -6168,7 +6053,7 @@ function documentLink(value) {
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
-    if (!ui.listView && !mobileMedia.matches) {
+    if (!mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
       const card = byId('wf-node-'+nodeId)?.getBoundingClientRect();
       if (card && card.right > bounds.right - 16) {
@@ -6240,7 +6125,6 @@ function documentLink(value) {
       const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
-          <button class="icon-pill-btn plan-entry" data-action="plan" data-node-id="${esc(node.id)}">作为多步派活执行…</button>
         </div>`;
       paintChat(box,empty,[],Boolean(getNodeOptimisticSends(node.id).length));
       return;
@@ -7745,7 +7629,7 @@ function documentLink(value) {
         await resourceMutation(pageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
         if (byId('modal-backdrop').open) closeModal();
       });
-      if (act === 'plan' || act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId,act==='plan');
+      if (act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId);
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
       if (act === 'jump-notif') {
         ev.stopPropagation();
@@ -7772,7 +7656,6 @@ function documentLink(value) {
       }
       if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
       if (act === 'toggle-theme') return toggleTheme();
-      if (act === 'list-view' || act === 'map-view') return switchView(act === 'list-view');
       if (act === 'edit-session') {
         const {session,host} = actionEl.dataset;
         const hit = projectSessions(activePage()).find(s=>s.orcaSessionId===session && s.host===host);
@@ -7960,9 +7843,6 @@ function documentLink(value) {
     renderChrome();
     renderWorkflowTrees(forceTree);
     trackChanges();
-    const count=(ui.snap.plans || []).filter(p=>p.state==='running').reduce((sum,p)=>sum+p.attention,0);
-    byId('plan-count').hidden=!count;
-    byId('plan-count').textContent=count ? ' · '+count : '';
   }
 
   let hiddenSnapDirty = false;

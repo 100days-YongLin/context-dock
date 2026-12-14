@@ -237,7 +237,7 @@ test('default view mode is mindmap and refresh restores persisted active page an
     })
     vm.runInContext(runtimeSrc.split('  mobileMedia.addEventListener')[0].replace('const mobileMedia = window.matchMedia(\'(max-width: 768px)\');', 'const mobileMedia = { matches: false };'), ctx)
     ctx.callHub = async (name, input) => { calls.push([name, input]); return {} }
-    return vm.runInContext('({ ui, savePersistedViewMode, savePersistedNavState, restoreInitialNavFromSnapshot })', ctx)
+    return vm.runInContext('({ ui, savePersistedNavState, restoreInitialNavFromSnapshot })', ctx)
   }
 
   // 1. Default view mode (when data-view is 'map' / unset) is Mindmap (listView === false)
@@ -255,9 +255,11 @@ test('default view mode is mindmap and refresh restores persisted active page an
   boot1.ui.viewPageId = 'page_b'
   boot1.ui.inspectorNodeId = 'b2'
   boot1.ui.inspectorOpen = true
-  boot1.savePersistedViewMode(false)
+  store.set('mindflow_view_mode','list')
   boot1.savePersistedNavState('page_b')
-  assert.equal(store.get('mindflow_view_mode'), 'map')
+  const html=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
+  assert.doesNotMatch(html,/class="mode-tabs"|data-action="(?:list-view|map-view|plan)"|id="plan-count"/)
+  assert.match(html,/data-action="add-resource"/)
 
   // 2. Simulate full browser refresh where server activePageId was left on page_a
   const boot2 = makeCtx(store.get('mindflow_view_mode'))

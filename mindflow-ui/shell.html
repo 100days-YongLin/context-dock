@@ -19,9 +19,9 @@
       if (saved === 'light' || saved === 'dark') {
         document.documentElement.setAttribute('data-theme', saved);
       }
-      var savedView = localStorage.getItem('mindflow_view_mode');
-      document.documentElement.setAttribute('data-view', savedView === 'list' ? 'list' : 'map');
+      localStorage.removeItem('mindflow_view_mode');
     } catch (e) {}
+    document.documentElement.setAttribute('data-view', 'map');
   })();
 </script>
 <style>
@@ -59,9 +59,6 @@
   <main id="stage" class="stage">
     <div id="map-area">
     <div class="work-tools">
-      <div class="mode-tabs">
-        <button data-action="list-view">列表</button><button data-action="map-view">导图</button><button data-action="plan" title="交给 AI 处理">派活<b id="plan-count" hidden></b></button>
-      </div>
       <button class="icon-pill-btn primary" data-action="add-root-task">＋ 新建任务</button>
       <button class="icon-pill-btn" data-action="add-resource">＋ 资料 / 飞书</button>
     </div>

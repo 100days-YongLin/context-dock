@@ -84,6 +84,5 @@
       renderAll(true);
     }
     if (!node) return showToast('未找到对应任务，请刷新后重试');
-    if (ui.listView) await openNodeChat(node.id);
-    else locateTask(node.id);
+    locateTask(node.id);
   }

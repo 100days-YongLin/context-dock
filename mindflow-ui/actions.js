@@ -233,7 +233,7 @@
         await resourceMutation(pageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
         if (byId('modal-backdrop').open) closeModal();
       });
-      if (act === 'plan' || act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId,act==='plan');
+      if (act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId);
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
       if (act === 'jump-notif') {
         ev.stopPropagation();
@@ -260,7 +260,6 @@
       }
       if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
       if (act === 'toggle-theme') return toggleTheme();
-      if (act === 'list-view' || act === 'map-view') return switchView(act === 'list-view');
       if (act === 'edit-session') {
         const {session,host} = actionEl.dataset;
         const hit = projectSessions(activePage()).find(s=>s.orcaSessionId===session && s.host===host);
@@ -448,9 +447,6 @@
     renderChrome();
     renderWorkflowTrees(forceTree);
     trackChanges();
-    const count=(ui.snap.plans || []).filter(p=>p.state==='running').reduce((sum,p)=>sum+p.attention,0);
-    byId('plan-count').hidden=!count;
-    byId('plan-count').textContent=count ? ' · '+count : '';
   }
 
   let hiddenSnapDirty = false;

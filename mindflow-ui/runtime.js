@@ -63,7 +63,7 @@
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    listView: document.documentElement.getAttribute('data-view') === 'list',
+    listView: false,
     panX: 0,
     panY: 0,
     zoom: 1,
@@ -87,7 +87,7 @@
     lastTreeSig: ''
   };
 
-  document.body.classList.toggle("list-view", ui.listView);
+  document.body.classList.remove('list-view');
   // 完整 HTML 属性安全转义（含单引号 &#39;，彻底杜绝单引号路径截断或 XSS）
   function esc(str) {
     return String(str ?? '')
@@ -128,20 +128,14 @@
     } catch {}
     if (isOrcaFrame && window.orca?.storage?.get) {
       try {
-        const [saved, savedView, savedNav] = await Promise.all([
+        const [saved, savedNav] = await Promise.all([
           window.orca.storage.get('mindflow_theme'),
-          window.orca.storage.get('mindflow_view_mode'),
           window.orca.storage.get('mindflow_client_nav_v1')
         ]);
         if (saved === 'light' || saved === 'dark') {
           ui.theme = saved;
           document.documentElement.setAttribute('data-theme', saved);
           syncThemeButton();
-        }
-        if (savedView === 'list' || savedView === 'map') {
-          ui.listView = savedView === 'list';
-          document.documentElement.setAttribute('data-view', savedView);
-          document.body.classList.toggle('list-view', ui.listView);
         }
         if (savedNav) {
           const parsedNav = typeof savedNav === 'string' ? JSON.parse(savedNav) : savedNav;
@@ -152,15 +146,6 @@
           }
         }
       } catch {}
-    }
-  }
-
-  function savePersistedViewMode(isList) {
-    const mode = isList ? 'list' : 'map';
-    document.documentElement.setAttribute('data-view', mode);
-    try { localStorage.setItem('mindflow_view_mode', mode); } catch {}
-    if (isOrcaFrame && window.orca?.storage?.set) {
-      Promise.resolve(window.orca.storage.set('mindflow_view_mode', mode)).catch(() => {});
     }
   }
 
@@ -263,10 +248,6 @@
   /* ================= 画布平移与以鼠标为中心的滚轮缩放 ================= */
   function applyViewportTransform() {
     const plane = document.getElementById('canvas-plane');
-    if (ui.listView) {
-      plane.style.transform = '';
-      return;
-    }
     plane.style.transform = `translate(${Math.round(ui.panX)}px, ${Math.round(ui.panY)}px) scale(${ui.zoom.toFixed(3)})`;
     document.getElementById('zoom-readout').textContent = `${Math.round(ui.zoom * 100)}%`;
   }
@@ -308,7 +289,7 @@
     let originPanY = 0;
 
     stage.addEventListener('wheel', (e) => {
-      if (ui.listView || draggingTask) return;
+      if (draggingTask) return;
       if (e.target.closest('.inspector-drawer, .out-rail, textarea')) return;
       e.preventDefault();
       closePopMenu();
@@ -323,7 +304,7 @@
     }, { passive: false });
 
     stage.addEventListener('pointerdown', (e) => {
-      if (ui.listView || draggingTask) return;
+      if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
       if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools')) return;
       closePopMenu();

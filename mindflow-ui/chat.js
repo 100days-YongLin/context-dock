@@ -213,7 +213,7 @@
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
-    if (!ui.listView && !mobileMedia.matches) {
+    if (!mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
       const card = byId('wf-node-'+nodeId)?.getBoundingClientRect();
       if (card && card.right > bounds.right - 16) {
@@ -285,7 +285,6 @@
       const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
-          <button class="icon-pill-btn plan-entry" data-action="plan" data-node-id="${esc(node.id)}">作为多步派活执行…</button>
         </div>`;
       paintChat(box,empty,[],Boolean(getNodeOptimisticSends(node.id).length));
       return;

@@ -16,15 +16,11 @@
     const card = byId('wf-node-' + id);
     if (!card) return;
     void openNodeChat(id);
-    if (ui.listView) {
-      card.scrollIntoView({block:'center'});
-    } else {
-      const stage = byId('map-area').getBoundingClientRect();
-      const box = card.getBoundingClientRect();
-      ui.panX += stage.left + (stage.width - box.width) / 2 - box.left;
-      ui.panY += stage.top + Math.max(75, (stage.height - box.height) / 2) - box.top;
-      applyViewportTransform();
-    }
+    const stage = byId('map-area').getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    ui.panX += stage.left + (stage.width - box.width) / 2 - box.left;
+    ui.panY += stage.top + Math.max(75, (stage.height - box.height) / 2) - box.top;
+    applyViewportTransform();
     if (edit) editTask(id);
   }
 

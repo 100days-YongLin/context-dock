@@ -46,8 +46,6 @@
   #plan-chat .msg-card { width:100%; max-width:none; margin:12px 0; }
   #plan-chat .msg-actions { display:none; }
   #plan-chat pre { overflow:auto; }
-  .work-tools [data-action=plan] { color:var(--accent-fg); }
-  .list-view .work-tools { gap:4px; }
   @media(max-width:768px) {
     #plan-dialog { width:100vw; height:100dvh; border:0; border-radius:0; }
     .plan-bar,.plan-sub { padding:8px; gap:5px; }
@@ -56,7 +54,6 @@
     #plan-dialog .plan-btn { padding:7px; }
     .plan-bar .grow { min-width:125px; }
     .plan-foot { padding:6px; }
-    .mode-tabs button { padding:6px 9px; }
   }
   .plan-main h4 { margin:18px 0 8px; font-size:13px; }
   .plan-main details summary { cursor:pointer; overflow-wrap:anywhere; }
@@ -64,7 +61,6 @@
   #plan-dialog #plan-switch { min-width:160px; }
   .plan-bar .grow { max-width:55%; }
   .plan-main .plan-actions { position:sticky; bottom:0; background:var(--card); padding:8px 0; }
-  #plan-count { color:var(--amber-fg); }
   @media(max-width:768px) {
     #plan-dialog #plan-switch { flex-basis:calc(100% - 90px); }
     .plan-sub small { display:none; }

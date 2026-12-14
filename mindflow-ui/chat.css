@@ -1,6 +1,4 @@
   .inspector-drawer { container-type:inline-size; }
-  .list-view .ins-header { padding:12px 18px; gap:5px; }
-  .list-view .ins-title { font-size:16px; }
   .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
   .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
   .ins-messages .msg-card.user { padding:8px 14px; border:0; max-width:85%; border-radius:16px 16px 5px 16px; background:var(--bubble-user); }
@@ -73,7 +71,6 @@
   .step-stack summary { cursor:pointer; color:var(--accent-fg); }
   .step-card textarea { flex:1 0 100%; padding:10px; border-radius:10px; border:1px solid var(--border); background:var(--recessed); color:inherit; resize:vertical; }
   .step-stack .detail-actions { flex-wrap:wrap; margin-top:8px; }
-  .plan-entry { display:block; margin:14px auto; color:var(--accent-fg); background:var(--accent-soft); }
   .compose.drop-hover { outline:2px solid var(--accent); background:var(--accent-soft); }
   #compose-images { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px 4px; }
   #compose-images>span { position:relative; }

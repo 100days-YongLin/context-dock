@@ -62,6 +62,59 @@ export function formatPromptWithImages(text,saved=[]) {
   return [text.trim() || '请查看附图。','\n【附图】',...saved.map((x,i)=>'- [附图 '+(i+1)+': '+x.name+'] '+x.path)].join('\n')
 }
 
+export function validateIncomingFiles(files=[]) {
+  if (files === undefined || files === null) return []
+  if (!Array.isArray(files) || files.length > 8) throw Error('每条消息最多添加 8 个附件文件')
+  let total = 0
+  return files.map(item => {
+    const url = typeof item === 'string' ? item : item?.dataUrl
+    const header = typeof url === 'string' && /^data:([^;,]*);base64,/.exec(url)
+    if (!header) throw Error('文件数据格式无效，请重新粘贴或选择文件')
+    const mimeType = header[1] || item?.mimeType || 'application/octet-stream'
+    const encoded = url.slice(header[0].length)
+    if (encoded.length > 4 * Math.ceil(15 * MB / 3)) throw Error('单个附件不能超过 15MB')
+    const bytes = Buffer.from(encoded, 'base64')
+    if (!bytes.length && encoded.length > 0) throw Error('文件编码无效')
+    if (bytes.length > 15 * MB) throw Error('单个附件不能超过 15MB')
+    if ((total += bytes.length) > 24 * MB) throw Error('附件总大小不能超过 24MB')
+    const rawName = path.basename(String(item?.name || 'attachment.bin').replaceAll('\\', '/'))
+      .replace(/[\x00-\x1f\[\]\x7f]/g, '')
+      .trim()
+      .slice(0, 120)
+    const safeDiskName = rawName.replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, '_').slice(0, 80) || 'file.bin'
+    return { bytes, mimeType, name: rawName || 'file.bin', safeDiskName, size: bytes.length }
+  })
+}
+
+export function saveIncomingFiles(files, { attachmentDir, vaultDir } = {}) {
+  const checked = validateIncomingFiles(files)
+  if (!checked.length) return []
+  const isolated = process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1'
+  const dir = path.resolve(attachmentDir || (!isolated && fs.existsSync(root()) ? nativeDir() : fallbackDir(vaultDir)))
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (fs.lstatSync(dir).isSymbolicLink()) throw Error('附件目录不可用')
+  return checked.map(({ bytes, name, safeDiskName, mimeType, size }) => {
+    const file = path.join(dir, 'mindflow-file-' + Date.now() + '-' + randomUUID().slice(0, 8) + '-' + safeDiskName)
+    const tmp = file + '.' + randomUUID()
+    try {
+      fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600 })
+      fs.renameSync(tmp, file)
+    } finally { fs.rmSync(tmp, { force: true }) }
+    return { name, mimeType, size, path: file }
+  })
+}
+
+export function formatPromptWithAttachments(text, savedImages = [], savedFiles = []) {
+  const defaultText = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
+  let out = savedImages.length
+    ? formatPromptWithImages(text, savedImages)
+    : (text.trim() || (savedFiles.length ? defaultText : ''))
+  if (savedFiles.length) {
+    out = [out, '\n【附件文件】', ...savedFiles.map((x, i) => `- [附件 ${i + 1}: ${x.name}] ${x.path}`)].filter(Boolean).join('\n')
+  }
+  return out
+}
+
 async function referenced(db,sid,file) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sid) || !db || !fs.existsSync(db)) return false
   const query=`SELECT 1 FROM journal_items j JOIN journal_chat_state s USING(session_id,epoch),

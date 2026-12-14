@@ -74,6 +74,8 @@
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
+        sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
+        q:(n.messageQueue || []).length,
         p: n.parentId,
         t: n.title,
         prompt:n.prompt,
@@ -138,28 +140,50 @@
     requestAnimationFrame(drawEdges);
   }
 
+  function shortNodeModel(node) {
+    const agent = node.launchedAgent || node.agent || 'antigravity';
+    const model = node.launchedModel || node.model || '';
+    if (!model && !node.subagent && !node.planStepId && !node.orcaSessionId) return '';
+    const meta = findModelMeta(agent, model);
+    return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
+  }
+
   function renderBranchHtml(node, byParent, selectedId, branches) {
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
     const isBusy = ui.busyNodes.has(node.id);
-    const isWorking = isBusy || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
+    const isSubagent = Boolean(node.subagent || node.planStepId);
+    const isStepRunning = node.planStepState === 'sending' || node.planStepState === 'running';
+    const isWorking = isBusy || isStepRunning || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
     const isOffline = node.liveState === 'offline';
     const plan=findNodePlan(node);
-    const dotClass = plan ? (['running','sending'].includes(plan.state)||plan.attention?'working':plan.state==='done'?'done':'idle') : isWorking ? 'working' : (isOffline ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'));
+    const dotClass = plan
+      ? (['running','sending'].includes(plan.state)||plan.attention?'working':plan.state==='done'?'done':'idle')
+      : isWorking ? 'working'
+      : node.planStepState === 'failed' ? 'working'
+      : (isOffline ? 'offline' : (node.orcaSessionId || node.planStepState === 'done' ? 'done' : 'idle'));
 
     const hostMeta = findHostMeta(node.host);
     const hostLabel = stripLeadingEmoji(hostMeta.label);
+    const modelShort = shortNodeModel(node);
+    const effectiveAgent = node.launchedAgent || node.agent || 'antigravity';
 
-    const relation = (node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
-    const meta = [relation,activity(node),ui.listView && node.orcaSessionId && agentLabel(node.launchedAgent || node.agent),hostLabel,branches.get(node.id)].filter(Boolean).join(' · ');
+    const relation = (isSubagent ? '子代理' : node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
+    const meta = [
+      relation,
+      activity(node),
+      !isSubagent && modelShort && (node.orcaSessionId || !ui.listView) ? modelShort : '',
+      hostLabel,
+      branches.get(node.id)
+    ].filter(Boolean).join(' · ');
     const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
     const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     return `<div class="tree-branch">
-      <div class="wf-node ${isSelected ? 'selected' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}"></span><b>${esc(node.title)}</b></span>
+          <span class="row-head"><span class="dot ${dotClass}"></span>${isSubagent && modelShort ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
           <span class="row-note">${esc(meta)}</span>
           <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>
@@ -188,6 +212,7 @@
     if (page) {
       callHub('mindflow.mutate', { op: 'selectNode', pageId: page.id, nodeId }).catch(() => {});
     }
+    if (typeof savePersistedNavState === 'function') savePersistedNavState();
   }
 
   function bindNodeCardEvents(container, page) {
@@ -279,15 +304,28 @@
       const y2 = (cr.top + cr.height*(1-dy)/2 - planeRect.top)/scale;
       const bend = Math.max(28,Math.abs(vertical ? y2-y1 : x2-x1)*0.48);
 
+      const isSub = Boolean(n.subagent || n.planStepId);
+      const isStepWorking = n.planStepState === 'sending' || n.planStepState === 'running';
       const isWorking =
         ui.busyNodes.has(n.id) ||
+        isStepWorking ||
         n.liveState === 'working' ||
         n.liveState === 'blocked' ||
         n.liveState === 'waiting';
       const isSel = selId === n.id || selId === n.parentId;
-      const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : 'edge-curve');
+      const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
 
       paths.push(`<path class="${cls}" d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
+      if (isSub || (n.parentId && (n.orcaSessionId || isWorking))) {
+        const wireModel = shortNodeModel(n);
+        if (wireModel) {
+          const mx = Math.round((x1 + x2) / 2);
+          const my = Math.round((y1 + y2) / 2);
+          const agentCls = (n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag';
+          const dotCls = isWorking ? 'working' : (n.orcaSessionId || n.planStepState === 'done' ? 'done' : 'idle');
+          paths.push(`<foreignObject x="${mx - 76}" y="${my - 12}" width="152" height="24" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-pill ${isWorking ? 'working' : ''} ${agentCls}"><span class="dot ${dotCls}"></span><span>${esc(wireModel)}</span></div></foreignObject>`);
+        }
+      }
     }
     svg.innerHTML = paths.join('');
   }
@@ -304,6 +342,7 @@
     items[next].focus();
   });
   function openPopMenuAt(anchorEl, menuKey, html) {
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
     const menu = document.getElementById('pop-menu');
     if (ui.menuOpen && ui.menuKey === menuKey) {
       closePopMenu();
@@ -345,6 +384,9 @@
 
   // 捕获阶段监听 pointerdown：即使节点内子元素调了 stopPropagation 也能立即关闭悬空菜单
   document.addEventListener('pointerdown', (e) => {
+    if (ui.notifOpen && !e.target.closest('#notif-popover') && !e.target.closest('#notif-btn')) {
+      closeNotifPopover();
+    }
     if (!ui.menuOpen) return;
     if (e.target.closest('#pop-menu')) return;
     const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"]');
@@ -356,7 +398,8 @@
     if (document.querySelector('dialog[open]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
-      if (ui.menuOpen) closePopMenu();
+      if (ui.notifOpen) closeNotifPopover();
+      else if (ui.menuOpen) closePopMenu();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
       else if (ui.inspectorOpen && !fixedDetails()) closeInspector();
     }

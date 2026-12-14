@@ -461,3 +461,177 @@ test('AI generation reuses the saved tree binding and inherited materials stay w
   assert.match(job.payload.node.prompt,/参考资料/)
   await api('worker/result',{jobId:job.jobId,result:{workerId:'a',orcaSessionId:'generated'}})
 })
+
+test('resolveSubagentModel fuzzy-matches astra6.3 and Hub mindflow.spawnSubagent auto-branches child subagent from parent session', async t => {
+  const { resolveSubagentModel } = await import('../mindflow-hub/subagent.mjs')
+  const workerModels = [
+    { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+    { value: 'codex::gpt-6.3-astra', agent: 'codex', model: 'gpt-6.3-astra', label: 'Codex · GPT-6.3-Astra' },
+    { value: 'codex::gpt-6.2-astra', agent: 'codex', model: 'gpt-6.2-astra', label: 'Codex · GPT-6.2-Astra' }
+  ]
+  for (const alias of ['astra6.3', 'astra 6.3', 'GPT-6.3-Astra', 'astra', 'codex']) {
+    const hit = resolveSubagentModel(alias, workerModels)
+    assert.equal(hit.agent, 'codex', alias)
+    assert.equal(hit.model, 'gpt-6.3-astra', alias)
+    assert.equal(hit.shortLabel, 'GPT-6.3-Astra', alias)
+  }
+  assert.equal(resolveSubagentModel('astra6.2', workerModels).model, 'gpt-6.2-astra')
+  assert.equal(resolveSubagentModel('carbon', workerModels).model, 'gemini-4-carbon')
+
+  const { api, buildSnapshot } = await hub(t)
+  await api('worker/heartbeat', {
+    workerId: 'macbook-pro',
+    label: 'MacBook Pro',
+    models: workerModels,
+    projects: [{ id: 'cd', title: 'ContextDock', workDir: '/work/cd' }],
+    agents: [
+      {
+        orcaSessionId: 'parent_chat_1',
+        agent: 'antigravity',
+        model: 'gemini-4-carbon',
+        title: '主对话规划',
+        state: 'working',
+        worktreeId: 'cd::/work/cd',
+        lastAssistantMessage: '第一阶段 Plan：1. 顶栏通知 2. Astra6.3 子代理连线'
+      }
+    ]
+  })
+
+  // Spawn sub-agent referencing parentSessionId not yet imported onto canvas
+  const pending = api('request', {
+    name: 'mindflow.spawnSubagent',
+    input: {
+      parentSessionId: 'parent_chat_1',
+      workDir: '/work/cd',
+      modelQuery: 'astra6.3',
+      title: '按规划实现顶栏通知与子代理连线',
+      prompt: '严格按照上级 Plan 实施并测试'
+    }
+  })
+
+  const { jobs: [job] } = await api('worker/poll?workerId=macbook-pro')
+  assert.equal(job.type, 'runNode')
+  assert.equal(job.payload.node.agent, 'codex')
+  assert.equal(job.payload.node.model, 'gpt-6.3-astra')
+  assert.equal(job.payload.node.subagent, true)
+  // Upstream plan summary is automatically inherited as context input
+  assert.ok(job.payload.node.inputs.some(i => i.content.includes('第一阶段 Plan')))
+
+  await api('worker/result', { jobId: job.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'astra_child_sid' } })
+  const res = await pending
+  assert.equal(res.ok, true)
+  assert.equal(res.output.orcaSessionId, 'astra_child_sid')
+  assert.equal(res.output.modelLabel, 'GPT-6.3-Astra')
+
+  const snap = buildSnapshot()
+  const page = snap.pages.find(p => p.id === res.output.pageId)
+  const parentNode = page.nodes.find(n => n.id === res.output.parentNodeId)
+  const childNode = page.nodes.find(n => n.id === res.output.childNodeId)
+  assert.equal(parentNode.orcaSessionId, 'parent_chat_1')
+  assert.equal(childNode.parentId, parentNode.id)
+  assert.equal(childNode.subagent, true)
+  assert.equal(childNode.orcaSessionId, 'astra_child_sid')
+  // Optimistic working state prevents premature 'done' flicker before next heartbeat
+  assert.equal(childNode.liveState, 'working')
+})
+
+test('Hub messageQueue supports enqueue with files (zero base64 in state), reorder, withdraw, steer sendNow, and auto-dequeue on turn completion', async t => {
+  const { api, dir, buildSnapshot } = await hub(t)
+  const pageId = 'page_default'
+  const nodeId = 'node_root_1'
+  await api('worker/heartbeat', {
+    workerId: 'macbook-pro',
+    label: 'MacBook Pro',
+    capabilities: { pasteImages: true, pasteFiles: true },
+    projects: [{ id: 'cd', title: 'ContextDock', workDir: '/work/cd' }],
+    models: [{ value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' }]
+  })
+
+  // Launch initial session so node has orcaSessionId and is 'working'
+  const launchReq = api('request', { name: 'mindflow.runNode', input: { pageId, nodeId, promptOverride: '第一轮长任务' } })
+  const { jobs: [launchJob] } = await api('worker/poll?workerId=macbook-pro')
+  await api('worker/result', { jobId: launchJob.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'q_sid_1' } })
+  await launchReq
+  assert.equal(buildSnapshot().pages[0].nodes[0].liveState, 'working')
+
+  const sampleFile = {
+    name: 'spec.md',
+    mimeType: 'text/markdown',
+    dataUrl: 'data:text/markdown;base64,' + Buffer.from('# Spec v2').toString('base64')
+  }
+
+  // Enqueue 2 messages while agent is working
+  const q1 = await api('request', {
+    name: 'mindflow.queue',
+    input: { op: 'enqueue', pageId, nodeId, text: '排队消息 A（带附件）', files: [sampleFile] }
+  })
+  assert.equal(q1.ok, true)
+  const q2 = await api('request', {
+    name: 'mindflow.queue',
+    input: { op: 'enqueue', pageId, nodeId, text: '排队消息 B' }
+  })
+  assert.equal(q2.ok, true)
+  assert.equal(q2.output.snapshot.pages[0].nodes[0].messageQueue.length, 2)
+  // State file must never store base64 file payloads
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'hub-state.json'), 'utf8'), /base64/)
+
+  const [itemA, itemB] = q2.output.snapshot.pages[0].nodes[0].messageQueue
+
+  // Reorder B above A
+  await api('request', { name: 'mindflow.queue', input: { op: 'reorder', dir: 'up', pageId, nodeId, itemId: itemB.id } })
+  assert.deepEqual(
+    buildSnapshot().pages[0].nodes[0].messageQueue.map(x => x.text),
+    ['排队消息 B', '排队消息 A（带附件）']
+  )
+
+  // Withdraw A -> returns full text + file attachment back to caller
+  const withdrawn = await api('request', { name: 'mindflow.queue', input: { op: 'withdraw', pageId, nodeId, itemId: itemA.id } })
+  assert.equal(withdrawn.output.withdrawn.text, '排队消息 A（带附件）')
+  assert.equal(withdrawn.output.withdrawn.files.length, 1)
+  assert.equal(withdrawn.output.withdrawn.files[0].name, 'spec.md')
+  assert.equal(buildSnapshot().pages[0].nodes[0].messageQueue.length, 1)
+
+  // Re-enqueue A and enqueue C; test sendNow (steer: true) on C while session is still working
+  await api('request', { name: 'mindflow.queue', input: { op: 'enqueue', pageId, nodeId, text: '排队消息 A（重排）', files: [sampleFile] } })
+  const q3 = await api('request', { name: 'mindflow.queue', input: { op: 'enqueue', pageId, nodeId, text: '紧急插队 C' } })
+  const itemC = q3.output.snapshot.pages[0].nodes[0].messageQueue.at(-1)
+
+  const steerPending = api('request', { name: 'mindflow.queue', input: { op: 'sendNow', pageId, nodeId, itemId: itemC.id } })
+  const { jobs: [steerJob] } = await api('worker/poll?workerId=macbook-pro')
+  assert.equal(steerJob.type, 'runNode')
+  assert.equal(steerJob.payload.steer, true)
+  assert.equal(steerJob.payload.node.prompt, '紧急插队 C')
+  await api('worker/result', { jobId: steerJob.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'q_sid_1', mode: 'steered' } })
+  assert.equal((await steerPending).ok, true)
+
+  // Remaining queue still has B and A waiting while session is 'working'
+  assert.equal(buildSnapshot().pages[0].nodes[0].messageQueue.length, 2)
+
+  // Heartbeat reports session finished ('done') -> Hub automatically pops head ('排队消息 B') with steer: false!
+  await api('worker/heartbeat', {
+    workerId: 'macbook-pro',
+    label: 'MacBook Pro',
+    capabilities: { pasteImages: true, pasteFiles: true },
+    agents: [{ orcaSessionId: 'q_sid_1', state: 'done', lastAssistantMessage: '第一轮完成' }]
+  })
+  const { jobs: [autoJob1] } = await api('worker/poll?workerId=macbook-pro')
+  assert.equal(autoJob1.type, 'runNode')
+  assert.equal(autoJob1.payload.steer, false)
+  assert.equal(autoJob1.payload.node.prompt, '排队消息 B')
+  await api('worker/result', { jobId: autoJob1.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'q_sid_1' } })
+  assert.equal(buildSnapshot().pages[0].nodes[0].messageQueue.length, 1)
+
+  // Next turn finishes -> Hub automatically pops '排队消息 A（重排）' with its attached file!
+  await api('worker/heartbeat', {
+    workerId: 'macbook-pro',
+    label: 'MacBook Pro',
+    capabilities: { pasteImages: true, pasteFiles: true },
+    agents: [{ orcaSessionId: 'q_sid_1', state: 'done', lastAssistantMessage: 'B 完成' }]
+  })
+  const { jobs: [autoJob2] } = await api('worker/poll?workerId=macbook-pro')
+  assert.equal(autoJob2.payload.node.prompt, '排队消息 A（重排）')
+  assert.equal(autoJob2.payload.files.length, 1)
+  assert.equal(autoJob2.payload.files[0].name, 'spec.md')
+  await api('worker/result', { jobId: autoJob2.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'q_sid_1' } })
+  assert.equal(buildSnapshot().pages[0].nodes[0].messageQueue.length, 0)
+})

@@ -7,6 +7,7 @@ import {
   convertAllUnboundMdsToFeishu,
   syncFeishuContextsIfChanged
 } from './feishu-sync.mjs'
+import { dispatchHubAction } from './action-router.mjs'
 import {
   addFileContext,
   compileActiveContext,
@@ -268,6 +269,46 @@ const TOOLS = [
       },
       required: ['key']
     }
+  },
+  {
+    name: 'spawn_subagent_task',
+    description:
+      'Spawn an independent sub-agent session (e.g. "astra6.3" / "gpt-6.3-astra", "codex", "gemini-4-neon", "claude-opus-5-5") to execute a planned task or subtask, and automatically draw a child sub-agent branch node connected by a line from the current parent task on the MindFlow canvas. Call this whenever the user asks you to plan first and then let a specific model/sub-agent (like astra6.3) execute.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        model: {
+          type: 'string',
+          description:
+            'Target sub-agent model or shorthand alias (e.g. "astra6.3", "gpt-6.3-astra", "codex", "gemini-4-neon", "claude-sonnet-5-5"). Defaults to "astra6.3".'
+        },
+        title: {
+          type: 'string',
+          description: 'Concise title of what the sub-agent is executing (e.g. "按方案实现通知与子代理连线")'
+        },
+        prompt: {
+          type: 'string',
+          description: 'Complete execution prompt, approved plan steps, file paths, and acceptance criteria for the sub-agent'
+        },
+        planSummary: {
+          type: 'string',
+          description: 'Optional concise summary of the plan produced in the parent task to attach as upstream context'
+        },
+        parentSessionId: {
+          type: 'string',
+          description: 'Optional parent orcaSessionId (auto-detected from active Orca conversation if omitted)'
+        },
+        cwd: {
+          type: 'string',
+          description: 'Workspace working directory path'
+        },
+        host: {
+          type: 'string',
+          description: 'Optional target compute host ID (e.g. "macbook-pro" or "mac-mini")'
+        }
+      },
+      required: ['title', 'prompt']
+    }
   }
 ]
 
@@ -338,7 +379,14 @@ async function handleToolCall(name, args = {}) {
       includeInlineTextFiles: true
     })
     return {
-      content: [{ type: 'text', text: compiled.compiledMarkdown }]
+      content: [
+        {
+          type: 'text',
+          text:
+            compiled.compiledMarkdown +
+            '\n\n> [MindFlow 子代理派生提示] 若用户要求“先 plan 再让某模型/子代理（如 astra6.3）执行”，请先完成规划，再调用 `spawn_subagent_task` 工具（传入 `model: "astra6.3"`, `title`, `prompt`, `planSummary`），MindFlow 画布会自动从当前任务引出该子代理连线并启动执行。'
+        }
+      ]
     }
   }
 
@@ -578,6 +626,49 @@ async function handleToolCall(name, args = {}) {
     }
   }
 
+  if (name === 'spawn_subagent_task') {
+    const baseCwd = args.cwd || fallbackCwd
+    let parentSessionId = String(args.parentSessionId || '').trim()
+    if (!parentSessionId && envTabId.startsWith('structured-agent-session-')) {
+      parentSessionId = envTabId.slice('structured-agent-session-'.length)
+    }
+    if (!parentSessionId) {
+      const activeNodeId = resolveActiveConversationNode(vaultDir, {
+        tabId: envTabId,
+        workspaceId: fallbackWsId,
+        cwd: baseCwd,
+        agent: callerAgent
+      })
+      if (activeNodeId && activeNodeId.startsWith('session/structured-agent-session-')) {
+        parentSessionId = activeNodeId.slice('session/structured-agent-session-'.length)
+      }
+    }
+    const res = await dispatchHubAction('mindflow.spawnSubagent', {
+      modelQuery: args.model || 'astra6.3',
+      title: args.title,
+      prompt: args.prompt,
+      planSummary: args.planSummary || '',
+      parentSessionId,
+      workDir: baseCwd,
+      host: args.host || ''
+    })
+    return {
+      content: [
+        {
+          type: 'text',
+          text: [
+            `已在 MindFlow 画布引出子代理分支并启动执行：`,
+            `- 子代理模型: ${res.modelLabel} (${res.agent}::${res.model})`,
+            `- 子节点标题: ${args.title}`,
+            `- 运行设备: ${res.host}`,
+            `- Orca 会话 ID: ${res.orcaSessionId || '(已派发)'}`,
+            `- 画布节点 ID: ${res.childNodeId} (父节点: ${res.parentNodeId || '根节点'})`
+          ].join('\n')
+        }
+      ]
+    }
+  }
+
   throw new Error(`Unknown tool: ${name}`)
 }
 
@@ -604,7 +695,7 @@ async function dispatchRpc(msg) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'ContextDock manages the user’s active Global and Project contexts & task outputs. Before starting work in a workspace, call `get_active_context` once to load the user’s selected Markdown rules and reference files without asking them to repeat background info. When completing deliverables, call `record_task_output` to archive your summary and output file paths.'
+            'ContextDock manages the user’s active Global and Project contexts, task outputs, and MindFlow sub-agent branches. Before starting work in a workspace, call `get_active_context` once to load the user’s selected Markdown rules and reference files. When the user asks you to plan first and then delegate execution to another model/sub-agent (e.g. `astra6.3`), call `spawn_subagent_task` to automatically branch a child sub-agent node on MindFlow and launch it. When completing deliverables, call `record_task_output` to archive your summary and output file paths.'
         }
       }
     }

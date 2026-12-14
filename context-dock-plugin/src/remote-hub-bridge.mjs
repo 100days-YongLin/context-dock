@@ -1,7 +1,9 @@
-import { saveIncomingImages,formatPromptWithImages,readChatImageDataUrl } from './images.mjs'
+import { saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
+import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
 import { renameOrca } from './labels.mjs'
+import { DEFAULT_MODELS } from './subagent.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -84,16 +86,7 @@ function formatModelLabel(agent, modelId, displayName) {
   return cleanName
 }
 
-const DEFAULT_MODELS = [
-  { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
-  { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
-  { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-  { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
-  { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
-  { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
-  { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
-  { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
-]
+// Shared DEFAULT_MODELS imported from ./subagent.mjs
 
 export function readRemoteHubConfig(vaultDir = getMountedVaultDir()) {
   const wName = defaultWorkerName()
@@ -405,8 +398,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
         const { workDir, node, modelChanged, forceNewLaunch } = payload
         if (payload.workflow && (!workDir || !fs.existsSync(workDir))) throw Error('计划项目目录不可用')
         const text = String(node?.prompt || '').trim()
-        const saved = saveIncomingImages(payload.images,{vaultDir})
-        const instruction = formatPromptWithImages(text,saved)
+        const savedImages = saveIncomingImages(payload.images,{vaultDir})
+        const savedFiles = saveIncomingFiles(payload.files,{vaultDir})
+        const instruction = formatPromptWithAttachments(text,savedImages,savedFiles)
         if (!instruction) throw new Error('Empty instruction')
 
         if (node.workDir && !fs.existsSync(expandHome(workDir))) {
@@ -417,19 +411,19 @@ function createEmbeddedConnector(cfg, vaultDir) {
         if (payload.workflow && remapped) throw Error('计划目录发生变化，请核对设备与项目')
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
           syncInputsToVault(node.orcaSessionId, node, execDir)
-          await runOrcaJson(
-            ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction, '--now'],
-            { cwd: execDir, timeoutMs: 18000 }
-          )
+          const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
+          if (payload.steer || payload.workflow) sendArgs.push('--now')
+          await runOrcaJson(sendArgs, { cwd: execDir, timeoutMs: 18000 })
           result = {
             orcaSessionId: node.orcaSessionId,
             workerId: cfg.workerId,
-            mode: 'steered',
+            mode: payload.steer ? 'steered' : 'queued_or_sent',
             execWorkDir: execDir,
             remappedWorkDir: remapped
           }
         } else {
-          const fullPrompt = payload.workflow ? instruction : formatPromptWithImages(workerPrompt({...node,prompt:text || '请查看附图。'}, modelChanged),saved)
+          const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
+          const fullPrompt = payload.workflow ? instruction : formatPromptWithAttachments(workerPrompt({...node,prompt:text || defaultTaskPrompt}, modelChanged),savedImages,savedFiles)
           const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir)
           let sid =
             launchRes?.orcaSessionId ||
@@ -460,6 +454,11 @@ function createEmbeddedConnector(cfg, vaultDir) {
             remappedWorkDir: remapped
           }
         }
+      } else if (type === 'readClipboardFiles') {
+        result = await readClipboardFilesLocal({ hintText: payload.hintText || '' })
+      } else if (type === 'listWorkspaceFiles') {
+        const { workDir: execDir } = await resolveExecutableWorkDir(payload.workDir || '')
+        result = await listWorkspaceFilesLocal({ workDir: execDir })
       } else if (type === 'readImage') {
         result = await readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:payload.orcaSessionId})
       } else if (type === 'readChat') {
@@ -536,7 +535,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             workerId: cfg.workerId,
             label: cfg.workerName,
             selectionAck,
-            capabilities: { pasteImages:true, rename: true, managedInputs: true,
+            capabilities: { pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true
             },
             agents: index.agents,
@@ -725,7 +724,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}) {
 
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
-  const timeoutMs = actionName === 'mindflow.runNode' ? 30000 : 12000
+  const timeoutMs = ['mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
 
   const res = await fetchWithTimeout(
     `${cfg.hubUrl}/api/request`,

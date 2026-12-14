@@ -1,6 +1,7 @@
   const modal=byId('modal-backdrop');
   function openModal(html) {
     closePopMenu();
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
     const panel=byId('modal-panel');
     panel.innerHTML=html;
     const heading=panel.querySelector('strong');

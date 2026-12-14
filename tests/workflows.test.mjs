@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {workflows} from '../mindflow-hub/workflows.mjs'
+import {workflows,planTree} from '../mindflow-hub/workflows.mjs'
 import {definition,parseReceipt} from '../mindflow-hub/plan-graph.mjs'
 
 const wait=()=>new Promise(resolve=>setImmediate(resolve))
@@ -173,4 +173,76 @@ test('arbitrary sequence forwards prior results without assigning coding roles',
     await q.finish(i,'PASS','成果'+i)
   }
   assert.equal((await q.read()).state,'done')
+})
+
+test('multi-step planTree materializes downstream sub-agent execution steps as child branch nodes', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-tree-'))
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  const state = {
+    activePageId: 'p',
+    pages: [{ id: 'p', projectHost: 'mac', workDir: '/project', nodes: [{ id: 'root', title: '主需求对话', orcaSessionId: 'parent_sid', host: 'mac', outputs: [] }] }]
+  }
+  const w = {
+    agents: [],
+    projects: [{ workDir: '/project' }],
+    models: [{ value: 'antigravity::gemini-4-neon' }, { value: 'codex::gpt-6.3-astra' }]
+  }
+  const jobs = []
+  const app = workflows({
+    dataDir,
+    worker: id => id === 'mac' ? w : null,
+    pages: () => state.pages,
+    write: (f, d) => fs.writeFileSync(f, JSON.stringify(d)),
+    changed: () => {},
+    onPlanSync: planTree(fn => { fn(state); return state }, new Set()),
+    dispatch: async (host, type, payload) => {
+      const sid = payload.node.orcaSessionId || 'step_sid_' + jobs.length
+      jobs.push({ ...payload.node, sid })
+      if (!payload.node.orcaSessionId) w.agents.push({ orcaSessionId: sid, state: 'working' })
+      return { orcaSessionId: sid }
+    }
+  })
+
+  const saved = await app.action({
+    op: 'save',
+    pageId: 'p',
+    source: 'root',
+    plan: {
+      title: '先规划再Astra执行',
+      goal: '完成规划与实施',
+      mode: 'auto',
+      steps: [
+        node('s1', 'plan', [], { title: '规划方案', model: 'antigravity::gemini-4-neon' }),
+        node('s2', 'work', ['s1'], { title: 'Astra实施', model: 'codex::gpt-6.3-astra' })
+      ]
+    }
+  })
+  // Before downstream step starts, only root + plan node exist
+  assert.equal(state.pages[0].nodes.length, 2)
+  await app.action({ op: 'start', id: saved.id, rev: saved.rev })
+  await wait(); app.tick(); await wait()
+  assert.equal(jobs.length, 1)
+
+  // Finish step 1 (plan) -> step 2 (codex::gpt-6.3-astra) launches and branches a child subagent node!
+  const token0 = jobs[0].prompt.match(/MF_[a-f0-9]+/)[0]
+  w.agents[0].state = 'done'
+  w.agents[0].lastAssistantMessage = '详细规划步骤 1-3\n' + token0 + ' PASS'
+  app.tick(); await wait(); await wait()
+  assert.equal(jobs.length, 2)
+
+  const subNode = state.pages[0].nodes.find(n => n.planStepId === 's2')
+  assert.ok(subNode, 'Expected child subagent node for s2')
+  assert.equal(subNode.parentId, saved.nodeId)
+  assert.equal(subNode.subagent, true)
+  assert.equal(subNode.agent, 'codex')
+  assert.equal(subNode.model, 'gpt-6.3-astra')
+  assert.equal(subNode.orcaSessionId, 'step_sid_1')
+
+  // Finish step 2 -> result synced onto child subagent node
+  const token1 = jobs[1].prompt.match(/MF_[a-f0-9]+/)[0]
+  w.agents[1].state = 'done'
+  w.agents[1].lastAssistantMessage = 'Astra 已完成代码实施与自测\n' + token1 + ' PASS'
+  app.tick(); await wait()
+  assert.equal(subNode.lastAssistantMessage, 'Astra 已完成代码实施与自测')
+  assert.equal(subNode.planStepState, 'done')
 })

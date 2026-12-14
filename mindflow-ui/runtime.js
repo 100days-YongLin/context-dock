@@ -24,6 +24,8 @@
     chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     copy: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     stack: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
+    paperclip: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
+    bell: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
     tool: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>'
   };
 
@@ -34,7 +36,7 @@
   }
 
   async function callHub(name, input = {}) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
@@ -43,7 +45,7 @@
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(name === 'mindflow.runNode' || name === 'feishu.addUrl' ? 35000 : 16000),
+      signal: AbortSignal.timeout(['mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -56,7 +58,7 @@
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    listView: true,
+    listView: document.documentElement.getAttribute('data-view') === 'list',
     panX: 0,
     panY: 0,
     zoom: 1,
@@ -65,6 +67,9 @@
     chatReqSeq: 0,
     menuOpen: false,
     menuKey: '',
+    notifOpen: false,
+    initialNavRestored: false,
+    persistedNav: null,
     busyNodes: new Set(),
     feishuBusy: false,
     reloadInFlight: false,
@@ -75,7 +80,7 @@
     lastTreeSig: ''
   };
 
-  document.body.classList.add("list-view");
+  document.body.classList.toggle("list-view", ui.listView);
   // 完整 HTML 属性安全转义（含单引号 &#39;，彻底杜绝单引号路径截断或 XSS）
   function esc(str) {
     return String(str ?? '')
@@ -108,17 +113,105 @@
     }
   }
 
-  /* ================= 主题持久化（支持 Orca isolated 沙箱 storage + localStorage 双通道） ================= */
+  /* ================= 主题、导图视图与激活页面持久化（支持 Orca isolated 沙箱 storage + localStorage 双通道） ================= */
   async function loadPersistedTheme() {
+    try {
+      const localNav = localStorage.getItem('mindflow_client_nav_v1');
+      if (localNav) ui.persistedNav = JSON.parse(localNav);
+    } catch {}
     if (isOrcaFrame && window.orca?.storage?.get) {
       try {
-        const saved = await window.orca.storage.get('mindflow_theme');
+        const [saved, savedView, savedNav] = await Promise.all([
+          window.orca.storage.get('mindflow_theme'),
+          window.orca.storage.get('mindflow_view_mode'),
+          window.orca.storage.get('mindflow_client_nav_v1')
+        ]);
         if (saved === 'light' || saved === 'dark') {
           ui.theme = saved;
           document.documentElement.setAttribute('data-theme', saved);
           syncThemeButton();
         }
+        if (savedView === 'list' || savedView === 'map') {
+          ui.listView = savedView === 'list';
+          document.documentElement.setAttribute('data-view', savedView);
+          document.body.classList.toggle('list-view', ui.listView);
+        }
+        if (savedNav) {
+          const parsedNav = typeof savedNav === 'string' ? JSON.parse(savedNav) : savedNav;
+          if (parsedNav && typeof parsedNav === 'object') {
+            if (!ui.persistedNav || Number(parsedNav.updatedAt || 0) >= Number(ui.persistedNav.updatedAt || 0)) {
+              ui.persistedNav = parsedNav;
+            }
+          }
+        }
       } catch {}
+    }
+  }
+
+  function savePersistedViewMode(isList) {
+    const mode = isList ? 'list' : 'map';
+    document.documentElement.setAttribute('data-view', mode);
+    try { localStorage.setItem('mindflow_view_mode', mode); } catch {}
+    if (isOrcaFrame && window.orca?.storage?.set) {
+      Promise.resolve(window.orca.storage.set('mindflow_view_mode', mode)).catch(() => {});
+    }
+  }
+
+  function savePersistedNavState(explicitPageId) {
+    if (!ui.snap || !Array.isArray(ui.snap.pages)) return;
+    const pid = explicitPageId || ui.viewPageId || ui.snap.activePageId || '';
+    const page = ui.snap.pages.find((p) => p.id === pid) || ui.snap.pages[0];
+    if (!page) return;
+    const payload = {
+      pageId: page.id,
+      workDir: page.workDir || '',
+      projectHost: page.projectHost || '',
+      selectedNodeId: ui.inspectorNodeId || page.selectedNodeId || ui.snap.selectedNodeId || '',
+      inspectorOpen: Boolean(ui.inspectorOpen),
+      updatedAt: Date.now()
+    };
+    ui.persistedNav = payload;
+    const raw = JSON.stringify(payload);
+    try { localStorage.setItem('mindflow_client_nav_v1', raw); } catch {}
+    if (isOrcaFrame && window.orca?.storage?.set) {
+      Promise.resolve(window.orca.storage.set('mindflow_client_nav_v1', raw)).catch(() => {});
+    }
+  }
+
+  function restoreInitialNavFromSnapshot() {
+    if (ui.initialNavRestored || !ui.snap || !Array.isArray(ui.snap.pages) || !ui.snap.pages.length) return;
+    ui.initialNavRestored = true;
+    const nav = ui.persistedNav;
+    if (!nav || typeof nav !== 'object') {
+      ui.viewPageId = ui.snap.activePageId || ui.snap.pages[0].id;
+      return;
+    }
+    const norm = (p) => String(p || '').normalize('NFC').replace(/\/+$/, '');
+    const hitPage =
+      (nav.pageId && ui.snap.pages.find((p) => p.id === nav.pageId)) ||
+      (nav.workDir &&
+        ui.snap.pages.find(
+          (p) =>
+            norm(p.workDir) === norm(nav.workDir) &&
+            (!nav.projectHost || !p.projectHost || p.projectHost === nav.projectHost)
+        )) ||
+      (nav.workDir && ui.snap.pages.find((p) => norm(p.workDir) === norm(nav.workDir))) ||
+      ui.snap.pages.find((p) => p.id === ui.snap.activePageId) ||
+      ui.snap.pages[0];
+
+    if (!hitPage) return;
+    ui.viewPageId = hitPage.id;
+    if (nav.selectedNodeId && hitPage.nodes?.some((n) => n.id === nav.selectedNodeId)) {
+      hitPage.selectedNodeId = nav.selectedNodeId;
+      ui.snap.selectedNodeId = nav.selectedNodeId;
+      if (nav.inspectorOpen) {
+        ui.inspectorNodeId = nav.selectedNodeId;
+        ui.inspectorOpen = true;
+        document.getElementById('inspector')?.classList.remove('closed');
+      }
+    }
+    if (ui.snap.activePageId !== hitPage.id) {
+      callHub('mindflow.mutate', { op: 'selectPage', pageId: hitPage.id }).catch(() => {});
     }
   }
 

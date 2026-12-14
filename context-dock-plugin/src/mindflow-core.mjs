@@ -1,10 +1,11 @@
 import { workflows,planTree } from './workflows.mjs'
-import { formatPromptWithImages,saveIncomingImages,readChatImageDataUrl } from './images.mjs'
+import { validateIncomingImages, validateIncomingFiles, formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { setDeskFlag, setTabLabel, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
+import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -173,16 +174,21 @@ export async function discoverOrcaCatalog(force = false) {
       }
     }
 
-    const models = [
-      { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
-      { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
-      { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-      { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
-      { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
-      { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
-      { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
-      { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
-    ]
+    const modelMap = new Map(DEFAULT_MODELS.map((m) => [m.value, m]))
+    const [agModelsRes, cxModelsRes] = await Promise.all([
+      runOrcaJson(['agent', 'models', '--agent', 'antigravity'], { timeoutMs: 4000 }).catch(() => null),
+      runOrcaJson(['agent', 'models', '--agent', 'codex'], { timeoutMs: 4000 }).catch(() => null)
+    ])
+    for (const [agent, res] of [['antigravity', agModelsRes], ['codex', cxModelsRes]]) {
+      for (const m of res?.models || []) {
+        const id = m.id || m.model
+        if (!id) continue
+        const rawLabel = String(m.label || m.name || id).trim()
+        const label = agent === 'codex' && !rawLabel.toLowerCase().startsWith('codex') ? `Codex · ${rawLabel}` : rawLabel
+        modelMap.set(`${agent}::${id}`, { value: `${agent}::${id}`, agent, model: id, label })
+      }
+    }
+    const models = [...modelMap.values()]
 
     const projects = (repoRes.repos || [])
       .filter((p) => p && !p.isHidden && !p.hidden && !p.hiddenAt && p.path)
@@ -202,10 +208,7 @@ export async function discoverOrcaCatalog(force = false) {
   } catch {
     return {
       hosts,
-      models: [
-        { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
-        { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' }
-      ],
+      models: DEFAULT_MODELS,
       projects: []
     }
   }
@@ -489,7 +492,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     const enrichedNodes = (page.nodes || []).map((node) => {
       const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
       const state=planStates.get(node.planId)
-      const liveState = live?.state || (state==='running'?'working':node.orcaSessionId || state==='done'?'done':'idle')
+      const stepBusy = node.planStepState === 'sending' || node.planStepState === 'running'
+      const liveState = live?.state || (state==='running' || stepBusy ? 'working' : node.orcaSessionId || state==='done' || node.planStepState==='done' ? 'done' : 'idle')
       if (liveState === 'working' || liveState === 'blocked' || liveState === 'waiting') {
         pageRunning++
         totalRunning++
@@ -525,6 +529,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       kind: a.kind,
       orcaSessionId: a.orcaSessionId,
       title: a.title || a.workspace || '未命名对话',
+      lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
       agent: a.agent || 'antigravity',
       state: a.state || 'done',
       repo: a.repo || '',
@@ -535,6 +540,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
       host: a._hostKey || 'local'
     }))
+
+  queueMicrotask(() => { void drainLocalMessageQueues(root, liveAgentMap) })
 
   return {
     hubMode: 'local',
@@ -636,9 +643,129 @@ export async function readMindflowImage(vaultDir,input) {
   return readChatImageDataUrl(input.path || input.filePath,{vaultDir,orcaSessionId:sid})
 }
 
+const localQueuedAttachments = new Map()
+let localQueueDraining = false
+
+async function drainLocalMessageQueues(root, liveAgentMap) {
+  if (localQueueDraining) return
+  localQueueDraining = true
+  try {
+    const raw = readMindflowRaw(root)
+    for (const page of raw.pages || []) {
+      for (const node of page.nodes || []) {
+        if (!Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
+        if (node.planId) continue
+        const lockKey = `${page.id}::${node.id}`
+        if (localRunningLocks.has(lockKey)) continue
+        const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
+        if (live && ['working', 'waiting', 'blocked'].includes(live.state)) continue
+        const head = node.messageQueue[0]
+        if (!head) continue
+        let popped = null
+        saveMindflowRaw(root, (st) => {
+          const p = st.pages.find((x) => x.id === page.id)
+          const n = p?.nodes?.find((x) => x.id === node.id)
+          if (n && Array.isArray(n.messageQueue) && n.messageQueue[0]?.id === head.id) {
+            popped = n.messageQueue.shift()
+          }
+          return st
+        })
+        if (!popped) continue
+        const att = localQueuedAttachments.get(popped.id) || { images: [], files: [] }
+        localQueuedAttachments.delete(popped.id)
+        try {
+          await runOrSteerMindflowNode(root, {
+            pageId: page.id,
+            nodeId: node.id,
+            promptOverride: popped.text,
+            images: att.images,
+            files: att.files,
+            steer: false
+          })
+        } catch {}
+      }
+    }
+  } finally {
+    localQueueDraining = false
+  }
+}
+
+export async function manageLocalMindflowQueue(
+  vaultDir = getMountedVaultDir(),
+  input = {}
+) {
+  const root = ensureVault(vaultDir)
+  const { op, pageId, nodeId, itemId } = input
+  let withdrawnPayload = null
+  let sendNowItem = null
+
+  saveMindflowRaw(root, (st) => {
+    const page = st.pages.find((p) => p.id === pageId)
+    const node = page?.nodes?.find((n) => n.id === nodeId)
+    if (!page || !node) throw new Error('未找到目标任务节点')
+    node.messageQueue = Array.isArray(node.messageQueue) ? node.messageQueue : []
+    if (op === 'enqueue') {
+      if (node.messageQueue.length >= 20) throw new Error('单节点待发队列最多 20 条消息')
+      const imgs = validateIncomingImages(input.images || [])
+      const fls = validateIncomingFiles(input.files || [])
+      const text = String(input.text || '').trim()
+      if (!text && !imgs.length && !fls.length) throw new Error('不能加入空消息')
+      const qid = uid('q')
+      if ((input.images && input.images.length) || (input.files && input.files.length)) {
+        localQueuedAttachments.set(qid, { images: input.images || [], files: input.files || [] })
+      }
+      node.messageQueue.push({
+        id: qid,
+        text,
+        imageMeta: imgs.map((x) => ({ name: x.name })),
+        fileMeta: fls.map((x) => ({ name: x.name, size: x.size })),
+        createdAt: Date.now()
+      })
+    } else if (op === 'remove' || op === 'withdraw') {
+      const idx = node.messageQueue.findIndex((x) => x.id === itemId)
+      if (idx < 0) throw new Error('该排队消息已发送或不存在')
+      const [removed] = node.messageQueue.splice(idx, 1)
+      const att = localQueuedAttachments.get(removed.id) || { images: [], files: [] }
+      localQueuedAttachments.delete(removed.id)
+      if (op === 'withdraw') withdrawnPayload = { ...removed, images: att.images, files: att.files }
+    } else if (op === 'reorder') {
+      const idx = node.messageQueue.findIndex((x) => x.id === itemId)
+      if (idx >= 0) {
+        const targetIdx = input.dir === 'up' ? idx - 1 : idx + 1
+        if (targetIdx >= 0 && targetIdx < node.messageQueue.length) {
+          const [moved] = node.messageQueue.splice(idx, 1)
+          node.messageQueue.splice(targetIdx, 0, moved)
+        }
+      }
+    } else if (op === 'sendNow') {
+      const idx = node.messageQueue.findIndex((x) => x.id === itemId)
+      if (idx < 0) throw new Error('该排队消息已发送或不存在')
+      const [removed] = node.messageQueue.splice(idx, 1)
+      const att = localQueuedAttachments.get(removed.id) || { images: [], files: [] }
+      localQueuedAttachments.delete(removed.id)
+      sendNowItem = { ...removed, images: att.images, files: att.files }
+    } else {
+      throw new Error(`未知队列操作: ${op}`)
+    }
+    return st
+  })
+
+  if (sendNowItem) {
+    await runOrSteerMindflowNode(root, {
+      pageId,
+      nodeId,
+      promptOverride: sendNowItem.text,
+      images: sendNowItem.images,
+      files: sendNowItem.files,
+      steer: true
+    })
+  }
+  return { snapshot: await getMindflowSnapshot(root), withdrawn: withdrawnPayload }
+}
+
 export async function runOrSteerMindflowNode(
   vaultDir = getMountedVaultDir(),
-  { pageId, nodeId, promptOverride = '', images, forceNewLaunch = false }
+  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false }
 ) {
   const root = ensureVault(vaultDir)
   const raw = readMindflowRaw(root)
@@ -649,9 +776,11 @@ export async function runOrSteerMindflowNode(
 
   if (node.planId) throw Error('请在派活步骤中操作')
   if (images!==undefined && !Array.isArray(images)) throw Error('图片格式不正确')
-  if (images?.length && node.host && !['auto','local'].includes(node.host)) throw Error('该环境不支持传图，请选择本机或使用 Hub worker')
-  const text = String(promptOverride || (images?.length ? '' : node.prompt) || '').trim()
-  if (!text && !images?.length) {
+  if (files!==undefined && !Array.isArray(files)) throw Error('文件格式不正确')
+  const hasAttachment = Boolean(images?.length || files?.length)
+  if (hasAttachment && node.host && !['auto','local'].includes(node.host)) throw Error('该环境不支持传附件，请选择本机或使用 Hub worker')
+  const text = String(promptOverride || (hasAttachment ? '' : node.prompt) || '').trim()
+  if (!text && !hasAttachment) {
     throw new Error('请先在节点内填写任务需求或调整指令')
   }
 
@@ -663,8 +792,9 @@ export async function runOrSteerMindflowNode(
 
   try {
 
-  const saved=saveIncomingImages(images,{vaultDir:root})
-  const instruction=formatPromptWithImages(text,saved)
+  const savedImages=saveIncomingImages(images,{vaultDir:root})
+  const savedFiles=saveIncomingFiles(files,{vaultDir:root})
+  const instruction=formatPromptWithAttachments(text,savedImages,savedFiles)
   const taskDir = node.workDir || page.workDir
   const envSelector = node.host?.startsWith('env:') ? node.host.slice(4) : ''
   const modelChanged =
@@ -673,7 +803,7 @@ export async function runOrSteerMindflowNode(
       (node.launchedHost && node.launchedHost !== node.host) ||
       (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
 
-  // 情况 1：已有运行/就绪会话，且未切换模型或机器 -> 直接通过 orca agent send 在当前节点内实时追发/纠偏！
+  // 情况 1：已有运行/就绪会话，且未切换模型或机器 -> 通过 orca agent send 排队或立即插队 (--now)
   if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
     syncNodeInputsToVaultSession(
       root,
@@ -682,14 +812,15 @@ export async function runOrSteerMindflowNode(
       taskDir,
       node.inputs
     )
-    const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction, '--now']
+    const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
+    if (steer) sendArgs.push('--now')
     if (envSelector) sendArgs.push('--environment', envSelector)
     await runOrcaJson(sendArgs, { cwd: taskDir, timeoutMs: 15000 })
 
     saveMindflowRaw(root, (st) => {
       const p = st.pages.find((x) => x.id === pageId)
       const n = p?.nodes.find((x) => x.id === nodeId)
-      if (n) n.prompt = text || '［附图］'
+      if (n) n.prompt = text || (savedImages.length && !savedFiles.length ? '［附图］' : '［附件］')
       return st
     })
     return await getMindflowSnapshot(root)
@@ -702,7 +833,8 @@ export async function runOrSteerMindflowNode(
   }
 
   const header = contextHeader(resolveInputs(root,node.inputs), prevNote)
-  const fullPrompt = formatPromptWithImages(`${header}【当前节点任务：${node.title}】\n${text || '请查看附图。'}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`,saved)
+  const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
+  const fullPrompt = formatPromptWithAttachments(`${header}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`,savedImages,savedFiles)
 
   let execWorkDir = taskDir && fs.existsSync(taskDir) ? taskDir : ''
   if (!envSelector && node.workDir && !execWorkDir) throw Error('原会话工作目录不可用，请检查工作树')
@@ -779,7 +911,7 @@ export async function runOrSteerMindflowNode(
     const p = st.pages.find((x) => x.id === pageId)
     const n = p?.nodes.find((x) => x.id === nodeId)
     if (n) {
-      n.prompt = text || '［附图］'
+      n.prompt = text || (savedImages.length && !savedFiles.length ? '［附图］' : '［附件］')
       if (newSessionId) n.orcaSessionId = newSessionId
       n.launchedAgent = n.agent
       n.launchedModel = n.model
@@ -793,6 +925,178 @@ export async function runOrSteerMindflowNode(
   return await getMindflowSnapshot(root)
   } finally {
     localRunningLocks.delete(lockKey)
+  }
+}
+
+export async function spawnLocalMindflowSubagent(
+  vaultDir = getMountedVaultDir(),
+  input = {}
+) {
+  const root = ensureVault(vaultDir)
+  const prompt = String(input.prompt || '').trim()
+  if (!prompt) throw new Error('请填写子代理执行指令')
+
+  const cleanDir = (d) => String(d || '').normalize('NFC').replace(/\/+$/, '')
+  const reqDir = cleanDir(input.workDir || '')
+  const parentSid = String(input.parentSessionId || '')
+    .replace(/^orca_session_id:|^structured-agent-session-/, '')
+    .trim()
+
+  const [vaultSnap, catalog] = await Promise.all([
+    Promise.resolve(getFullSnapshot(root)),
+    discoverOrcaCatalog(false)
+  ])
+  const liveAgentMap = await fetchLiveAgentsByHost(catalog.hosts)
+  const local = [...liveAgentMap.values()].filter((a) => a._hostKey === 'local')
+  const index = await indexOrca(catalog.projects || [], local)
+  for (const agent of index.agents) liveAgentMap.set(agent.orcaSessionId, { ...agent, _hostKey: 'local' })
+
+  const liveParent = parentSid ? liveAgentMap.get(parentSid) : null
+  const liveParentDir = liveParent
+    ? cleanDir(String(liveParent.worktreeId || '').split('::')[1] || liveParent.folderPath || '')
+    : ''
+  const effectiveDir = reqDir || liveParentDir
+
+  const query =
+    input.modelQuery ||
+    (input.agent && input.model ? `${input.agent}::${input.model}` : input.model || 'astra6.3')
+  const resolved = resolveSubagentModel(query, catalog.models || [])
+
+  let targetPageId = ''
+  let parentId = ''
+  let childId = ''
+
+  saveMindflowRaw(root, (st) => {
+    let page =
+      (input.pageId && st.pages.find((p) => p.id === input.pageId)) ||
+      (parentSid && st.pages.find((p) => p.nodes?.some((n) => n.orcaSessionId === parentSid))) ||
+      (effectiveDir && st.pages.find((p) => cleanDir(p.workDir) === effectiveDir)) ||
+      null
+
+    if (!page && effectiveDir) {
+      page = {
+        id: uid('page'),
+        title: shortTitle(path.basename(effectiveDir) || '工作区'),
+        workDir: effectiveDir,
+        projectHost: input.host || 'local',
+        selectedNodeId: '',
+        nodes: []
+      }
+      st.pages.push(page)
+    }
+    page = page || st.pages.find((p) => p.id === st.activePageId) || st.pages[0]
+    if (!page) throw new Error('未找到可用工作区页面')
+    targetPageId = page.id
+
+    let parentNode =
+      (input.parentNodeId && page.nodes.find((n) => n.id === input.parentNodeId)) ||
+      (parentSid && page.nodes.find((n) => n.orcaSessionId === parentSid)) ||
+      null
+
+    if (!parentNode && parentSid) {
+      const pHost = liveParent?._hostKey || page.projectHost || 'local'
+      const pAgent = liveParent?.agent || 'antigravity'
+      const pModel = liveParent?.model || ''
+      parentNode = {
+        id: uid('node'),
+        parentId: null,
+        workDir: effectiveDir || page.workDir || '',
+        title: shortTitle(liveParent?.title || page.title || '主任务'),
+        agent: pAgent,
+        model: pModel,
+        host: pHost,
+        prompt: '',
+        inputs: [],
+        outputs: [],
+        orcaSessionId: parentSid,
+        launchedAgent: pAgent,
+        launchedModel: pModel,
+        launchedHost: pHost,
+        lastAssistantMessage: liveParent?.lastAssistantMessage || '',
+        createdAt: Date.now()
+      }
+      page.nodes.push(parentNode)
+    }
+
+    if (!parentNode) {
+      parentNode = page.nodes.find((n) => n.id === page.selectedNodeId) || page.nodes[0] || null
+    }
+
+    const host = input.host || parentNode?.host || page.projectHost || 'local'
+    const execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
+    const inheritedInputs = parentNode
+      ? collectNodeOutputs(parentNode, vaultSnap).map((o) => ({
+          id: uid('in'),
+          kind: 'output',
+          title: o.title,
+          filePath: o.filePath || '',
+          content: o.summary || ''
+        }))
+      : []
+
+    const upstreamPlan =
+      String(input.planSummary || '').trim() ||
+      (parentNode?.orcaSessionId && liveAgentMap.get(parentNode.orcaSessionId)?.lastAssistantMessage) ||
+      parentNode?.lastAssistantMessage ||
+      ''
+    if (upstreamPlan && !inheritedInputs.some((i) => i.content && upstreamPlan.includes(i.content.slice(0, 80)))) {
+      inheritedInputs.unshift({
+        id: uid('in'),
+        kind: 'output',
+        title: `${parentNode?.title || '上级任务'} · 规划上下文`,
+        filePath: '',
+        content: upstreamPlan.slice(0, 4000)
+      })
+    }
+
+    childId = uid('node')
+    parentId = parentNode?.id || null
+    const childTitle =
+      String(input.title || '').trim().slice(0, 100) ||
+      `执行 · ${(parentNode?.title || '子代理任务').slice(0, 36)}`
+
+    page.nodes.push({
+      id: childId,
+      parentId,
+      subagent: true,
+      subagentFromSid: parentNode?.orcaSessionId || parentSid || '',
+      workDir: execDir,
+      title: childTitle,
+      agent: resolved.agent,
+      model: resolved.model,
+      host,
+      prompt,
+      inputs: inheritedInputs,
+      outputs: [],
+      orcaSessionId: '',
+      launchedAgent: '',
+      launchedModel: '',
+      launchedHost: '',
+      createdAt: Date.now()
+    })
+    page.selectedNodeId = childId
+    if (st.activePageId === page.id) st.selectedNodeId = childId
+    return st
+  })
+
+  const snap = await runOrSteerMindflowNode(root, {
+    pageId: targetPageId,
+    nodeId: childId,
+    promptOverride: prompt,
+    forceNewLaunch: true
+  })
+  const created = snap.pages.find((p) => p.id === targetPageId)?.nodes.find((n) => n.id === childId)
+  return {
+    ok: true,
+    pageId: targetPageId,
+    parentNodeId: parentId,
+    childNodeId: childId,
+    orcaSessionId: created?.orcaSessionId || '',
+    agent: resolved.agent,
+    model: resolved.model,
+    modelLabel: resolved.shortLabel,
+    host: created?.host || 'local',
+    snapshot: snap
   }
 }
 

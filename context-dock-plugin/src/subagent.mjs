@@ -1,0 +1,132 @@
+// Shared model catalog defaults & fuzzy sub-agent model resolver (e.g. "astra6.3" -> codex::gpt-6.3-astra).
+export const DEFAULT_MODELS = [
+  { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+  { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+  { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+  { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+  { value: 'codex::gpt-6.3-astra', agent: 'codex', model: 'gpt-6.3-astra', label: 'Codex · GPT-6.3-Astra' },
+  { value: 'codex::gpt-6.2-astra', agent: 'codex', model: 'gpt-6.2-astra', label: 'Codex · GPT-6.2-Astra' },
+  { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
+  { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
+  { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
+]
+
+export function shortModelDisplay(agent, model, label = '') {
+  const raw = String(label || model || agent || '').trim()
+  return raw.replace(/^Codex\s*·\s*/i, '').trim()
+}
+
+function tokenizeModelQuery(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/([a-z])(\d)/g, '$1 $2')
+    .replace(/(\d)([a-z])/g, '$1 $2')
+    .split(/[\s_:\/-]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+}
+
+export function resolveSubagentModel(query, availableModels = []) {
+  const raw = String(query || '').trim()
+  const availSet = new Set()
+  const pool = []
+
+  for (const m of availableModels || []) {
+    if (!m?.value) continue
+    const [a, mod] = String(m.value).split('::')
+    const entry = {
+      value: m.value,
+      agent: m.agent || a || 'codex',
+      model: m.model || mod || '',
+      label: m.label || mod || m.value
+    }
+    availSet.add(entry.value)
+    pool.push(entry)
+  }
+  for (const m of DEFAULT_MODELS) {
+    if (!pool.some((x) => x.value === m.value)) pool.push(m)
+  }
+
+  if (!raw) {
+    const def =
+      pool.find((m) => availSet.has(m.value) && m.value === 'codex::gpt-6.3-astra') ||
+      pool.find((m) => availSet.has(m.value) && m.agent === 'codex') ||
+      pool.find((m) => m.value === 'codex::gpt-6.3-astra') ||
+      pool[0]
+    return { ...def, shortLabel: shortModelDisplay(def.agent, def.model, def.label) }
+  }
+
+  const lower = raw.toLowerCase()
+  const exact = pool.find(
+    (m) =>
+      m.value.toLowerCase() === lower ||
+      m.model.toLowerCase() === lower ||
+      m.label.toLowerCase() === lower ||
+      shortModelDisplay(m.agent, m.model, m.label).toLowerCase() === lower
+  )
+  if (exact) {
+    return { ...exact, shortLabel: shortModelDisplay(exact.agent, exact.model, exact.label) }
+  }
+
+  if (lower === 'codex' || lower === 'antigravity') {
+    const byAgent =
+      pool.find((m) => availSet.has(m.value) && m.agent === lower) ||
+      pool.find((m) => m.agent === lower)
+    if (byAgent) {
+      return { ...byAgent, shortLabel: shortModelDisplay(byAgent.agent, byAgent.model, byAgent.label) }
+    }
+  }
+
+  const tokens = tokenizeModelQuery(raw)
+  const compactQuery = lower.replace(/[\s._:-]+/g, '')
+  let best = null
+  let bestScore = -1
+
+  for (const m of pool) {
+    const hay = `${m.value} ${m.model} ${m.label}`.toLowerCase()
+    const compactHay = hay.replace(/[\s._:-]+/g, '')
+    let score = 0
+
+    if (compactQuery && compactHay.includes(compactQuery)) score += 60
+    const matchedTokens = tokens.filter((t) => hay.includes(t) || compactHay.includes(t.replace(/\./g, '')))
+    if (tokens.length > 0 && matchedTokens.length === tokens.length) {
+      score += 80 + matchedTokens.length * 10
+    } else if (matchedTokens.length > 0) {
+      score += matchedTokens.length * 18
+    }
+
+    if (score <= 0) continue
+    if (availSet.has(m.value)) score += 25
+    if (m.model.includes('6.3')) score += 6
+    else if (m.model.includes('6.2')) score += 4
+    if (score > bestScore) {
+      bestScore = score
+      best = m
+    }
+  }
+
+  if (best) {
+    return { ...best, shortLabel: shortModelDisplay(best.agent, best.model, best.label) }
+  }
+
+  if (raw.includes('::')) {
+    const [agent, model] = raw.split('::')
+    return {
+      value: `${agent}::${model}`,
+      agent: agent || 'codex',
+      model: model || '',
+      label: model || raw,
+      shortLabel: shortModelDisplay(agent, model, model)
+    }
+  }
+
+  const inferredAgent = /^(gpt|o\d|codex|astra|sol|luna)/i.test(raw) ? 'codex' : 'antigravity'
+  return {
+    value: `${inferredAgent}::${raw}`,
+    agent: inferredAgent,
+    model: raw,
+    label: raw,
+    shortLabel: shortModelDisplay(inferredAgent, raw, raw)
+  }
+}

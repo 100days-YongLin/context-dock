@@ -86,8 +86,11 @@
   const composer = byId('ins-input');
   function updateSendAvailability() {
     const send=byId('ins-send-btn');
+    const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
-    send.disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl);
+    const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl);
+    send.disabled=disabled;
+    if (steer) steer.disabled=disabled;
   }
   composer.oninput = () => {
     updateSendAvailability();

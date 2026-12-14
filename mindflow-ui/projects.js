@@ -13,8 +13,10 @@
     byId('stage').inert = false;
     byId('project-loading').hidden = true;
     closePopMenu();
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
     closeInspector();
     ui.viewPageId = pageId;
+    if (typeof savePersistedNavState === 'function') savePersistedNavState(pageId);
     resetViewport();
     byId('canvas-plane').scrollTop = 0;
     renderAll(true);
@@ -118,6 +120,7 @@
     ui.viewPageId = activePage()?.id;
     pendingProject = item;
     closePopMenu();
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
     closeInspector();
     byId('stage').inert = true;
     const loading = byId('project-loading');

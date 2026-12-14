@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f71e3' stroke-width='2.2'%3E%3Ccircle cx='6' cy='12' r='2.5'/%3E%3Ccircle cx='18' cy='7' r='2.5'/%3E%3Ccircle cx='18' cy='17' r='2.5'/%3E%3Cpath d='M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8'/%3E%3C/svg%3E" />
 <title>MindFlow · 多线程 AI 工作流与上下文总控画布</title>
 <script>
   (function () {
@@ -18,6 +19,8 @@
       if (saved === 'light' || saved === 'dark') {
         document.documentElement.setAttribute('data-theme', saved);
       }
+      var savedView = localStorage.getItem('mindflow_view_mode');
+      document.documentElement.setAttribute('data-view', savedView === 'list' ? 'list' : 'map');
     } catch (e) {}
   })();
 </script>
@@ -40,6 +43,7 @@
     </nav>
 
     <div class="top-right">
+      <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
       <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>工作台<b id="desk-count" hidden></b></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
@@ -91,6 +95,7 @@
       </div>
       <div id="ins-messages" class="ins-messages"></div>
       <section class="compose">
+      <div id="compose-queue" class="compose-queue" hidden></div>
       <div id="task-inputs"></div>
       <div id="relay-note" hidden>切换模型或设备后，将新建会话接力。</div>
       <select id="target-project" aria-label="目标设备上的 Orca 项目" hidden></select>
@@ -104,16 +109,18 @@
         <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
       </div>
       <div id="compose-images" hidden></div>
+      <div id="at-file-popover" class="at-file-popover" hidden></div>
       <div class="ins-footer">
         <textarea rows="1" aria-label="发送消息" id="ins-input"
           class="ins-input"
-          placeholder="追问或补充要求，Shift + 回车换行"></textarea>
+          placeholder="随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…"></textarea>
       </div>
       <div class="chat-bar">
-        <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加资料" title="添加上下文资料"></button>
-        <button id="add-chat-image" class="mini-tool" aria-label="添加图片" title="添加图片（也支持直接粘贴或拖入图片）"></button>
-        <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+        <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加上下文资料" title="挂载上下文资料"></button>
+        <button id="add-chat-image" class="mini-tool" aria-label="添加文件或图片" title="添加任意文件或图片（支持粘贴 Finder / 微信文件与拖拽）"></button>
+        <input id="chat-image-input" type="file" multiple hidden>
         <div id="ins-meta"  class="ins-meta"></div>
+        <button id="ins-steer-btn" class="mini-tool steer-btn" data-action="steer-inspector-prompt" title="立即插队到当前运行轮次 (--now · ⌘Enter)" hidden>插队</button>
         <button id="ins-send-btn" class="icon-pill-btn primary" data-action="send-inspector-prompt">发送</button>
       </div>
       </section>
@@ -123,6 +130,7 @@
 
 <!-- 悬浮无框胶囊菜单 Portal -->
 <div id="pop-menu" popover="manual" class="pop-menu"></div>
+<div id="notif-popover" popover="manual" class="notif-popover" role="region" aria-label="运行中与已完成任务通知"></div>
 
 <!-- 模态框 -->
 <dialog id="modal-backdrop" class="modal-backdrop" aria-labelledby="modal-title">

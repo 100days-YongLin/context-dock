@@ -207,6 +207,19 @@
     if (actionEl) {
       const act = actionEl.dataset.action;
       if (act === 'plan' || act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId,act==='plan');
+      if (act === 'toggle-notif-popover') return toggleNotifPopover();
+      if (act === 'jump-notif') {
+        ev.stopPropagation();
+        return void runUiTask(() => jumpToNotification(actionEl.dataset.notifKey));
+      }
+      if (act === 'dismiss-notif') {
+        ev.stopPropagation();
+        return dismissNotification(actionEl.dataset.notifKey);
+      }
+      if (act === 'clear-all-notifs') {
+        ev.stopPropagation();
+        return clearAllNotifications();
+      }
       if (act === 'find-task' && ui.snap) return browseTasks();
       if (act === 'preview-inputs') {
         const node=activePage().nodes.find(n=>n.id===actionEl.dataset.nodeId);
@@ -228,6 +241,7 @@
         return;
       }
       if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
+      if (act === 'open-spawn-subagent') return openSpawnSubagentModal(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
       if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
@@ -249,7 +263,8 @@
       if (act === 'zoom-reset') return resetViewport();
       if (act === 'close-inspector') return closeInspector();
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
-      if (act === 'send-inspector-prompt') return void sendInspectorPrompt();
+      if (act === 'send-inspector-prompt') return void sendInspectorPrompt({ steer: false });
+      if (act === 'steer-inspector-prompt') return void sendInspectorPrompt({ steer: true });
       if (act === 'close-modal') return closeModal();
 
       if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
@@ -398,8 +413,9 @@
       const snapshot = await callHub('mindflow.getSnapshot', {});
       if (version !== navigationVersion) return;
       ui.snap = snapshot;
+      restoreInitialNavFromSnapshot();
       renderAll(forceTree);
-      if (ui.inspectorOpen && previous === ui.inspectorNodeId) await refreshInspectorChat(false);
+      if (ui.inspectorOpen && (previous === ui.inspectorNodeId || !previous)) await refreshInspectorChat(false);
     } catch (err) {
       byId('sync-note').hidden = false;
       byId('sync-note').textContent = '连接中断 · 草稿已保留，正在重连';
@@ -422,10 +438,12 @@
   setupCanvasGestures();
   applyViewportTransform();
   await loadPersistedTheme();
+  await loadPersistedNotifs();
   await reloadSnapshot(true);
 
   window.addEventListener('resize', () => {
     closePopMenu();
+    closeNotifPopover();
     requestAnimationFrame(drawEdges);
   });
 

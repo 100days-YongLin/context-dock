@@ -59,6 +59,58 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
     node.lastAssistantMessage=result
     node.outputs=(node.outputs || []).filter(o=>o.id!==p.id)
     if (result) node.outputs.push({id:p.id,title:p.title+' · 派活结论',summary:result.slice(0,2000)})
+    if (!p.generating && p.steps.length > 1) {
+      for (let idx = 1; idx < p.steps.length; idx++) {
+        const s = p.steps[idx]
+        if (s.kind === 'human' || !['sending','running','done','failed'].includes(s.state)) continue
+        const [sAgent, sModel] = String(s.model || '').split('::')
+        let stepNode = page.nodes.find(n => n.parentPlanId === p.id && n.planStepId === s.id)
+        if (!stepNode) {
+          stepNode = {
+            id: 'node_' + uid(),
+            parentId: node.id,
+            parentPlanId: p.id,
+            planStepId: s.id,
+            subagent: true,
+            usePlanTitle: true,
+            workDir: s.dir || node.workDir || '',
+            workDirHost: s.host || node.workDirHost || page.projectHost,
+            host: s.host || node.host,
+            agent: sAgent || 'codex',
+            model: sModel || '',
+            launchedAgent: sAgent || 'codex',
+            launchedModel: sModel || '',
+            launchedHost: s.host || node.host,
+            inputs: [],
+            outputs: [],
+            orcaSessionId: s.sid || '',
+            prompt: s.prompt || '',
+            lastAssistantMessage: '',
+            createdAt: Date.now()
+          }
+          page.nodes.push(stepNode)
+        }
+        if (stepNode.usePlanTitle && !stepNode.titleEdited) stepNode.title = s.title
+        stepNode.host = s.host || stepNode.host
+        stepNode.agent = sAgent || stepNode.agent
+        stepNode.model = sModel || stepNode.model
+        stepNode.planStepState = s.state
+        if (s.sid) {
+          stepNode.orcaSessionId = s.sid
+          stepNode.launchedAgent = sAgent || stepNode.agent
+          stepNode.launchedModel = sModel || stepNode.model
+          stepNode.launchedHost = s.host || stepNode.host
+        }
+        if (s.result) {
+          stepNode.lastAssistantMessage = s.result
+          const outId = p.id + ':' + s.id
+          stepNode.outputs = (stepNode.outputs || []).filter(o => o.id !== outId)
+          stepNode.outputs.push({ id: outId, title: s.title + ' · 结果', summary: s.result.slice(0, 2000) })
+        } else if (s.error) {
+          stepNode.lastAssistantMessage = s.error
+        }
+      }
+    }
     return st
   })
 }
@@ -252,7 +304,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       if(op==='generate') {
         assert(def.steps.length===1 && def.steps[0].kind==='plan','规划请求无效')
         p.generating=true
-        p.implementModel=String(input.implementModel || 'codex::gpt-6.2-sol')
+        p.implementModel=String(input.implementModel || 'codex::gpt-6.3-astra')
         p.requestedMode=p.mode
         p.mode='auto'
         p.steps[0].confirm=false

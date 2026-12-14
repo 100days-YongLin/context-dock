@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { validateIncomingImages } from './images.mjs'
+import { validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { workflows,planTree } from './workflows.mjs'
 import { compactInputs } from './context.mjs'
 /**
@@ -8,6 +8,7 @@ import { compactInputs } from './context.mjs'
  */
 import { setDeskFlag, setTabLabel, renameTarget } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
+import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -21,7 +22,8 @@ const DEFAULT_HTML_PATH = path.resolve(
   '../context-dock-plugin/src/editor.html'
 )
 const BUNDLED_HTML_PATH = path.join(__dirname, 'public', 'index.html')
-const MAX_BODY_BYTES = 16 * 1024 * 1024
+const MAX_BODY_BYTES = 36 * 1024 * 1024
+const queuedAttachmentPayloads = new Map()
 
 function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`
@@ -349,16 +351,7 @@ export function createStandaloneHub({
     const hosts = []
     const allProjects = []
     const seenProj = new Set()
-    const modelMap = new Map([
-      ['antigravity::gemini-4-neon', { value: 'antigravity::gemini-4-neon', agent: 'antigravity', model: 'gemini-4-neon', label: 'Gemini 4 Neon' }],
-      ['antigravity::gemini-4-carbon', { value: 'antigravity::gemini-4-carbon', agent: 'antigravity', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' }],
-      ['antigravity::gemini-4-hydrogen', { value: 'antigravity::gemini-4-hydrogen', agent: 'antigravity', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' }],
-      ['antigravity::claude-opus-5-5', { value: 'antigravity::claude-opus-5-5', agent: 'antigravity', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' }],
-      ['antigravity::claude-sonnet-5-5', { value: 'antigravity::claude-sonnet-5-5', agent: 'antigravity', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' }],
-      ['codex::gpt-6.2-sol', { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' }],
-      ['codex::gpt-6-sol', { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' }],
-      ['codex::gpt-6-luna', { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }]
-    ])
+    const modelMap = new Map(DEFAULT_MODELS.map((m) => [m.value, m]))
 
     const liveSessionMap = new Map()
     const sessionsByWorker = new Map()
@@ -433,12 +426,15 @@ export function createStandaloneHub({
         const live = n.orcaSessionId ? liveSessionMap.get(n.orcaSessionId) : null
 
         const state=planStates.get(n.planId)
-        let liveState = state==='running'?'working':state==='done'?'done':'idle'
+        const stepBusy = n.planStepState === 'sending' || n.planStepState === 'running'
+        let liveState = state==='running' || stepBusy ? 'working' : (state==='done' || n.planStepState==='done' ? 'done' : 'idle')
         if (n.orcaSessionId) {
           if (live?.state) {
             liveState = live.state
           } else if (ownerHostEntry && !ownerHostEntry.online) {
             liveState = 'offline'
+          } else if (stepBusy) {
+            liveState = 'working'
           } else {
             liveState = 'done'
           }
@@ -486,6 +482,7 @@ export function createStandaloneHub({
       .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .map(a => ({
         messageVersion: a.lastAssistantMessage ? crypto.createHash('sha256').update(a.lastAssistantMessage).digest('hex').slice(0,16) : '',
+        lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
         kind: a.kind,
         worktreeId: a.worktreeId || '',
         workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
@@ -975,6 +972,7 @@ export function createStandaloneHub({
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
         entry.pasteImages = body.capabilities?.pasteImages === true
+        entry.pasteFiles = body.capabilities?.pasteFiles === true
         entry.managedInputs = body.capabilities?.managedInputs === true
         entry.canRename = body.capabilities?.rename === true
         entry.hasFeishuSync = Boolean(body.capabilities?.feishuSync)
@@ -1073,6 +1071,7 @@ export function createStandaloneHub({
         })
 
         if (!wasOnline || prevStatesSig !== nextStatesSig || shelfChanged) broadcastChanged()
+        queueMicrotask(drainMessageQueues)
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -1180,97 +1179,345 @@ export function createStandaloneHub({
           }
           output = mutateGraph(input.op, payload)
         } else if (name === 'mindflow.runNode') {
-          const st = readState()
-          const page = st.pages.find((p) => p.id === input.pageId)
-          const node = page?.nodes?.find((n) => n.id === input.nodeId)
-          if (!page || !node) throw new Error('未找到目标节点')
-          if (node.planId) throw Error('请在派活步骤中操作')
-          const attached = validateIncomingImages(input.images).length > 0
-          const instruction = String(input.promptOverride || (attached ? '' : node.prompt) || '').trim()
-          if (!instruction && !attached) throw new Error('请填写任务指令')
-
-          const lockKey = `${page.id}::${node.id}`
-          if (runningNodeLocks.has(lockKey)) {
-            throw new Error('该节点正在派发执行中，请勿重复点击')
+          output = await executeNodeRun(input)
+        } else if (name === 'mindflow.queue') {
+          const { op, pageId, nodeId, itemId } = input
+          let withdrawnPayload = null
+          let sendNowItem = null
+          saveState((st) => {
+            const page = st.pages.find((p) => p.id === pageId)
+            const node = page?.nodes?.find((n) => n.id === nodeId)
+            if (!page || !node) throw new Error('未找到目标任务节点')
+            node.messageQueue = Array.isArray(node.messageQueue) ? node.messageQueue : []
+            if (op === 'enqueue') {
+              if (node.messageQueue.length >= 20) throw new Error('单节点待发队列最多 20 条消息')
+              const imgs = validateIncomingImages(input.images || [])
+              const fls = validateIncomingFiles(input.files || [])
+              const text = String(input.text || '').trim()
+              if (!text && !imgs.length && !fls.length) throw new Error('不能加入空消息')
+              const qid = uid('q')
+              if ((input.images && input.images.length) || (input.files && input.files.length)) {
+                queuedAttachmentPayloads.set(qid, {
+                  images: input.images || [],
+                  files: input.files || []
+                })
+              }
+              node.messageQueue.push({
+                id: qid,
+                text,
+                imageMeta: imgs.map((x) => ({ name: x.name })),
+                fileMeta: fls.map((x) => ({ name: x.name, size: x.size })),
+                createdAt: Date.now()
+              })
+            } else if (op === 'remove' || op === 'withdraw') {
+              const idx = node.messageQueue.findIndex((x) => x.id === itemId)
+              if (idx < 0) throw new Error('该排队消息已发送或不存在')
+              const [removed] = node.messageQueue.splice(idx, 1)
+              const att = queuedAttachmentPayloads.get(removed.id) || { images: [], files: [] }
+              queuedAttachmentPayloads.delete(removed.id)
+              if (op === 'withdraw') {
+                withdrawnPayload = { ...removed, images: att.images, files: att.files }
+              }
+            } else if (op === 'reorder') {
+              const idx = node.messageQueue.findIndex((x) => x.id === itemId)
+              if (idx >= 0) {
+                const targetIdx = input.dir === 'up' ? idx - 1 : idx + 1
+                if (targetIdx >= 0 && targetIdx < node.messageQueue.length) {
+                  const [moved] = node.messageQueue.splice(idx, 1)
+                  node.messageQueue.splice(targetIdx, 0, moved)
+                }
+              }
+            } else if (op === 'sendNow') {
+              const idx = node.messageQueue.findIndex((x) => x.id === itemId)
+              if (idx < 0) throw new Error('该排队消息已发送或不存在')
+              const [removed] = node.messageQueue.splice(idx, 1)
+              const att = queuedAttachmentPayloads.get(removed.id) || { images: [], files: [] }
+              queuedAttachmentPayloads.delete(removed.id)
+              sendNowItem = { ...removed, images: att.images, files: att.files }
+            } else {
+              throw new Error(`未知队列操作: ${op}`)
+            }
+            return st
+          })
+          broadcastChanged()
+          if (sendNowItem) {
+            await executeNodeRun({
+              pageId,
+              nodeId,
+              promptOverride: sendNowItem.text,
+              images: sendNowItem.images,
+              files: sendNowItem.files,
+              steer: true
+            })
+          } else {
+            queueMicrotask(drainMessageQueues)
           }
-          runningNodeLocks.add(lockKey)
+          output = { snapshot: buildSnapshot(), withdrawn: withdrawnPayload }
+        } else if (name === 'mindflow.listWorkspaceFiles') {
+          const preferred =
+            (input.host && input.host !== 'auto' && input.host !== 'local' ? workers.get(input.host) : null) ||
+            pickAutoWorker()
+          if (!preferred || !isWorkerOnline(preferred)) {
+            output = { files: [] }
+          } else {
+            output = await dispatchJobToWorker(preferred.id, 'listWorkspaceFiles', {
+              workDir: input.workDir || ''
+            }, 8000).catch(() => ({ files: [] }))
+          }
+        } else if (name === 'clipboard.readFiles') {
+          const macbook = [...workers.values()].find((w) => isWorkerOnline(w) && /macbook/i.test(`${w.id} ${w.label}`))
+          const preferred =
+            macbook ||
+            (input.host && input.host !== 'auto' && input.host !== 'local' ? workers.get(input.host) : null) ||
+            pickAutoWorker()
+          if (!preferred || !isWorkerOnline(preferred)) {
+            output = { files: [] }
+          } else {
+            output = await dispatchJobToWorker(preferred.id, 'readClipboardFiles', {
+              hintText: input.hintText || ''
+            }, 6000).catch(() => ({ files: [] }))
+          }
+        } else if (name === 'mindflow.spawnSubagent') {
+          const prompt = String(input.prompt || '').trim()
+          if (!prompt) throw new Error('请填写子代理执行指令')
+          const cleanDir = (d) => String(d || '').normalize('NFC').replace(/\/+$/, '')
+          const reqDir = cleanDir(input.workDir || '')
+          const parentSid = String(input.parentSessionId || '')
+            .replace(/^orca_session_id:|^structured-agent-session-/, '')
+            .trim()
+          const liveMap = collectLiveSessionMap()
+          const liveParent = parentSid ? liveMap.get(parentSid) : null
+          const liveParentDir = liveParent
+            ? cleanDir(String(liveParent.worktreeId || '').split('::')[1] || liveParent.folderPath || '')
+            : ''
+          const effectiveDir = reqDir || liveParentDir
+
+          let targetPageId = ''
+          let parentId = ''
+          let childId = ''
+          let resolved = null
+          let chosenWorker = null
+          let execDir = ''
+          let inheritedInputs = []
+
+          saveState((st) => {
+            let page =
+              (input.pageId && st.pages.find((p) => p.id === input.pageId)) ||
+              (parentSid && st.pages.find((p) => p.nodes?.some((n) => n.orcaSessionId === parentSid))) ||
+              (effectiveDir &&
+                st.pages.find(
+                  (p) =>
+                    cleanDir(p.workDir) === effectiveDir &&
+                    (!liveParent?._workerId || !p.projectHost || p.projectHost === liveParent._workerId)
+                )) ||
+              (effectiveDir && st.pages.find((p) => cleanDir(p.workDir) === effectiveDir)) ||
+              null
+
+            if (!page && effectiveDir) {
+              const hostForPage =
+                (input.host && input.host !== 'auto' && input.host !== 'local' ? input.host : '') ||
+                liveParent?._workerId ||
+                pickAutoWorker()?.id ||
+                'auto'
+              const newPageId = uid('page')
+              const projTitle = shortTitle(path.basename(effectiveDir) || '工作区')
+              page = {
+                id: newPageId,
+                title: projTitle,
+                workDir: effectiveDir,
+                projectHost: hostForPage,
+                selectedNodeId: '',
+                nodes: []
+              }
+              st.pages.push(page)
+            }
+            page = page || st.pages.find((p) => p.id === st.activePageId) || st.pages[0]
+            if (!page) throw new Error('未找到可用工作区页面')
+            targetPageId = page.id
+
+            let parentNode =
+              (input.parentNodeId && page.nodes.find((n) => n.id === input.parentNodeId)) ||
+              (parentSid && page.nodes.find((n) => n.orcaSessionId === parentSid)) ||
+              null
+
+            if (!parentNode && parentSid) {
+              const pHost = liveParent?._workerId || page.projectHost || pickAutoWorker()?.id || 'auto'
+              const pAgent = liveParent?.agent || 'antigravity'
+              const pModel = liveParent?.model || ''
+              parentNode = {
+                id: uid('node'),
+                parentId: null,
+                workDir: effectiveDir || page.workDir || '',
+                title: shortTitle(liveParent?.title || page.title || '主任务'),
+                agent: pAgent,
+                model: pModel,
+                host: pHost,
+                prompt: '',
+                inputs: [],
+                outputs: [],
+                orcaSessionId: parentSid,
+                launchedAgent: pAgent,
+                launchedModel: pModel,
+                launchedHost: pHost,
+                lastAssistantMessage: liveParent?.lastAssistantMessage || '',
+                createdAt: Date.now()
+              }
+              page.nodes.push(parentNode)
+            }
+
+            if (!parentNode) {
+              parentNode =
+                page.nodes.find((n) => n.id === page.selectedNodeId) ||
+                page.nodes[0] ||
+                null
+            }
+
+            const desiredHost =
+              (input.host && !['auto', 'local'].includes(input.host) ? input.host : '') ||
+              (parentNode ? resolveSessionOwnerHost(parentNode, liveMap) : '') ||
+              page.projectHost ||
+              'auto'
+            chosenWorker =
+              desiredHost && desiredHost !== 'auto' && desiredHost !== 'local'
+                ? workers.get(desiredHost)
+                : pickAutoWorker()
+            if (!chosenWorker || !isWorkerOnline(chosenWorker)) {
+              const fallbackOnline = pickAutoWorker()
+              if (!input.host && fallbackOnline && isWorkerOnline(fallbackOnline)) {
+                chosenWorker = fallbackOnline
+              } else {
+                throw new Error(`目标算力设备「${desiredHost}」当前离线，无法派生子代理`)
+              }
+            }
+
+            const query =
+              input.modelQuery ||
+              (input.agent && input.model ? `${input.agent}::${input.model}` : input.model || 'astra6.3')
+            resolved = resolveSubagentModel(query, chosenWorker.models || [])
+            execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
+
+            inheritedInputs = (parentNode?.outputs || []).map((o) => ({
+              id: uid('in'),
+              kind: 'output',
+              title: o.title,
+              filePath: o.filePath || '',
+              content: o.summary || ''
+            }))
+            const upstreamPlan =
+              String(input.planSummary || '').trim() ||
+              (parentNode?.orcaSessionId && liveMap.get(parentNode.orcaSessionId)?.lastAssistantMessage) ||
+              parentNode?.lastAssistantMessage ||
+              ''
+            if (upstreamPlan && !inheritedInputs.some((i) => i.content && upstreamPlan.includes(i.content.slice(0, 80)))) {
+              inheritedInputs.unshift({
+                id: uid('in'),
+                kind: 'output',
+                title: `${parentNode?.title || '上级任务'} · 规划上下文`,
+                filePath: '',
+                content: upstreamPlan.slice(0, 4000)
+              })
+            }
+
+            childId = uid('node')
+            parentId = parentNode?.id || null
+            const childTitle =
+              String(input.title || '').trim().slice(0, 100) ||
+              `执行 · ${(parentNode?.title || '子代理任务').slice(0, 36)}`
+
+            page.nodes.push({
+              id: childId,
+              parentId,
+              subagent: true,
+              subagentFromSid: parentNode?.orcaSessionId || parentSid || '',
+              workDir: execDir,
+              workDirHost: chosenWorker.id,
+              title: childTitle,
+              agent: resolved.agent,
+              model: resolved.model,
+              host: chosenWorker.id,
+              prompt,
+              inputs: inheritedInputs,
+              outputs: [],
+              orcaSessionId: '',
+              planStepState: 'sending',
+              launchedAgent: resolved.agent,
+              launchedModel: resolved.model,
+              launchedHost: chosenWorker.id,
+              lastAssistantMessage: '',
+              createdAt: Date.now()
+            })
+            page.selectedNodeId = childId
+            if (st.activePageId === page.id) st.selectedNodeId = childId
+            return st
+          })
+
+          broadcastChanged()
 
           try {
-            const liveMap = collectLiveSessionMap()
-            const latestLiveMsg =
-              (node.orcaSessionId && liveMap.get(node.orcaSessionId)?.lastAssistantMessage) ||
-              node.lastAssistantMessage ||
-              ''
-
-            const owner = resolveSessionOwnerHost(node, liveMap)
-            const automatic = !node.host || ['local', 'auto'].includes(node.host)
-            const targetHost = automatic
-              ? (node.orcaSessionId && owner !== 'local' ? owner : 'auto')
-              : node.host
-            const modelChanged =
-              Boolean(node.orcaSessionId) &&
-              ((node.launchedAgent && node.launchedAgent !== node.agent) ||
-                (owner && owner !== 'auto' && owner !== 'local' &&
-                  targetHost !== 'auto' && owner !== targetHost) ||
-                (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
-
-            const target = targetHost === 'auto' ? pickAutoWorker() : workers.get(targetHost)
-            if (attached && isWorkerOnline(target) && target.pasteImages !== true) {
-              throw Error('「'+target.label+'」尚未升级图片接收能力，请先更新该设备 worker 或切换其他设备')
-            }
-            let workDir = node.workDir || page.workDir
-            const launching = !node.orcaSessionId || modelChanged || input.forceNewLaunch
-            const {needsProject,modelMissing} = launchOptions(page,node,owner,target)
-            if (launching && modelMissing) {
-              throw Error('「'+target.label+'」未列出模型 '+node.model+'，请重新选择模型')
-            }
-            if (launching && needsProject) {
-              const match = target.projects?.find(p=>p.workDir && p.workDir===input.targetWorkDir)
-              if (!match) throw Error('请先选择「'+target.label+'」上的 Orca 项目，跨设备不会同步本地文件')
-              workDir = match.workDir
-            }
-            const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
-              workDir,
-              pageTitle: page.title,
-              images:input.images,
+            const childSnapshotNode = readState()
+              .pages.find((p) => p.id === targetPageId)
+              ?.nodes.find((n) => n.id === childId)
+            const execRes = await dispatchJobToWorker(chosenWorker.id, 'runNode', {
+              workDir: execDir,
+              pageTitle: readState().pages.find((p) => p.id === targetPageId)?.title || '',
               node: {
-                ...node,
-                inputs:target?.managedInputs ? node.inputs : compactInputs(node.inputs),
-                previousInputs:st.contextUpdates?.[JSON.stringify([target?.id,node.orcaSessionId])]?.previousInputs,
-                prompt: instruction,
-                lastAssistantMessage: latestLiveMsg
+                ...childSnapshotNode,
+                inputs: chosenWorker.managedInputs ? inheritedInputs : compactInputs(inheritedInputs),
+                prompt
               },
-              modelChanged,
-              forceNewLaunch: Boolean(input.forceNewLaunch)
+              modelChanged: false,
+              forceNewLaunch: true
             })
-
-            saveState((s) => {
-              const p = s.pages.find((x) => x.id === input.pageId)
-              const n = p?.nodes?.find((x) => x.id === input.nodeId)
+            const newSid = execRes?.orcaSessionId || ''
+            if (newSid) {
+              chosenWorker.agents = Array.isArray(chosenWorker.agents) ? chosenWorker.agents : []
+              if (!chosenWorker.agents.some((a) => a?.orcaSessionId === newSid)) {
+                chosenWorker.agents.unshift({
+                  orcaSessionId: newSid,
+                  agent: resolved.agent,
+                  model: resolved.model,
+                  title: childSnapshotNode?.title || '子代理任务',
+                  state: 'working',
+                  worktreeId: execDir ? `repo::${execDir}` : '',
+                  updatedAt: Date.now()
+                })
+              }
+            }
+            saveState((st) => {
+              const p = st.pages.find((x) => x.id === targetPageId)
+              const n = p?.nodes?.find((x) => x.id === childId)
               if (n) {
-                n.prompt = instruction || '［附图］'
-                if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
-                if (execRes?.orcaSessionId) n.orcaSessionId = execRes.orcaSessionId
-                if (execRes?.workerId) n.host = execRes.workerId
-                if (launching && needsProject) {
-                  n.workDir = execRes?.execWorkDir || workDir
-                  n.workDirHost = target.id
-                }
-                n.launchedAgent = node.agent
-                n.launchedModel = node.model
-                n.launchedHost = n.host
+                if (newSid) n.orcaSessionId = newSid
+                if (execRes?.execWorkDir) n.workDir = execRes.execWorkDir
+                delete n.planStepState
               }
-              if (p) p.selectedNodeId = node.id
-              // 仅当当前激活标签仍是发起运行的页面时才更新全局 selectedNodeId，避免等待期间切页被拉回
-              if (s.activePageId === input.pageId) {
-                s.selectedNodeId = node.id
-              }
-              return s
+              return st
             })
             broadcastChanged()
-            output = buildSnapshot()
-          } finally {
-            runningNodeLocks.delete(lockKey)
+            output = {
+              ok: true,
+              pageId: targetPageId,
+              parentNodeId: parentId,
+              childNodeId: childId,
+              orcaSessionId: newSid,
+              agent: resolved.agent,
+              model: resolved.model,
+              modelLabel: resolved.shortLabel,
+              host: chosenWorker.id,
+              snapshot: buildSnapshot()
+            }
+          } catch (err) {
+            saveState((st) => {
+              const p = st.pages.find((x) => x.id === targetPageId)
+              const n = p?.nodes?.find((x) => x.id === childId)
+              if (n) {
+                delete n.planStepState
+                n.note = `派发失败：${String(err.message || err).slice(0, 120)}`
+              }
+              return st
+            })
+            broadcastChanged()
+            throw err
           }
         } else if (name === 'mindflow.readImage') {
           const page=readState().pages.find(p=>p.id===input.pageId)
@@ -1389,7 +1636,181 @@ export function createStandaloneHub({
     res.end('Not found')
   })
 
-  const planTimer=setInterval(plans.tick,2000)
+  async function executeNodeRun(input) {
+    const st = readState()
+    const page = st.pages.find((p) => p.id === input.pageId)
+    const node = page?.nodes?.find((n) => n.id === input.nodeId)
+    if (!page || !node) throw new Error('未找到目标节点')
+    if (node.planId) throw Error('请在派活步骤中操作')
+    const hasImages = validateIncomingImages(input.images).length > 0
+    const hasFiles = validateIncomingFiles(input.files).length > 0
+    const attached = hasImages || hasFiles
+    const instruction = String(input.promptOverride || (attached ? '' : node.prompt) || '').trim()
+    if (!instruction && !attached) throw new Error('请填写任务指令')
+
+    const lockKey = `${page.id}::${node.id}`
+    if (runningNodeLocks.has(lockKey)) {
+      throw new Error('该节点正在派发执行中，请勿重复点击')
+    }
+    runningNodeLocks.add(lockKey)
+
+    try {
+      const liveMap = collectLiveSessionMap()
+      const latestLiveMsg =
+        (node.orcaSessionId && liveMap.get(node.orcaSessionId)?.lastAssistantMessage) ||
+        node.lastAssistantMessage ||
+        ''
+
+      const owner = resolveSessionOwnerHost(node, liveMap)
+      const automatic = !node.host || ['local', 'auto'].includes(node.host)
+      const targetHost = automatic
+        ? (node.orcaSessionId && owner !== 'local' ? owner : 'auto')
+        : node.host
+      const modelChanged =
+        Boolean(node.orcaSessionId) &&
+        ((node.launchedAgent && node.launchedAgent !== node.agent) ||
+          (owner && owner !== 'auto' && owner !== 'local' &&
+            targetHost !== 'auto' && owner !== targetHost) ||
+          (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
+
+      const target = targetHost === 'auto' ? pickAutoWorker() : workers.get(targetHost)
+      if (hasImages && isWorkerOnline(target) && target.pasteImages !== true) {
+        throw Error('「'+target.label+'」尚未升级图片接收能力，请先更新该设备 worker 或切换其他设备')
+      }
+      if (hasFiles && isWorkerOnline(target) && target.pasteFiles !== true) {
+        throw Error('「'+target.label+'」尚未升级文件附件接收能力，请先更新该设备 worker 或切换其他设备')
+      }
+      let workDir = node.workDir || page.workDir
+      const launching = !node.orcaSessionId || modelChanged || input.forceNewLaunch
+      const {needsProject,modelMissing} = launchOptions(page,node,owner,target)
+      if (launching && modelMissing) {
+        throw Error('「'+target.label+'」未列出模型 '+node.model+'，请重新选择模型')
+      }
+      if (launching && needsProject) {
+        const match = target.projects?.find(p=>p.workDir && p.workDir===input.targetWorkDir)
+        if (!match) throw Error('请先选择「'+target.label+'」上的 Orca 项目，跨设备不会同步本地文件')
+        workDir = match.workDir
+      }
+      const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
+        workDir,
+        pageTitle: page.title,
+        images: input.images,
+        files: input.files,
+        steer: Boolean(input.steer),
+        node: {
+          ...node,
+          inputs: target?.managedInputs ? node.inputs : compactInputs(node.inputs),
+          previousInputs: st.contextUpdates?.[JSON.stringify([target?.id,node.orcaSessionId])]?.previousInputs,
+          prompt: instruction,
+          lastAssistantMessage: latestLiveMsg
+        },
+        modelChanged,
+        forceNewLaunch: Boolean(input.forceNewLaunch)
+      })
+
+      const activeSid = execRes?.orcaSessionId || node.orcaSessionId
+      if (activeSid && target) {
+        target.agents = Array.isArray(target.agents) ? target.agents : []
+        const existingAgent = target.agents.find((a) => a?.orcaSessionId === activeSid)
+        if (existingAgent) {
+          existingAgent.state = 'working'
+          existingAgent.updatedAt = Date.now()
+        } else {
+          target.agents.unshift({
+            orcaSessionId: activeSid,
+            agent: node.agent,
+            model: node.model,
+            title: node.title,
+            state: 'working',
+            worktreeId: workDir ? `repo::${workDir}` : '',
+            updatedAt: Date.now()
+          })
+        }
+      }
+
+      saveState((s) => {
+        const p = s.pages.find((x) => x.id === input.pageId)
+        const n = p?.nodes?.find((x) => x.id === input.nodeId)
+        if (n) {
+          n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')
+          if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
+          if (execRes?.orcaSessionId) n.orcaSessionId = execRes.orcaSessionId
+          if (execRes?.workerId) n.host = execRes.workerId
+          if (launching && needsProject) {
+            n.workDir = execRes?.execWorkDir || workDir
+            n.workDirHost = target.id
+          }
+          n.launchedAgent = node.agent
+          n.launchedModel = node.model
+          n.launchedHost = n.host
+        }
+        if (p) p.selectedNodeId = node.id
+        if (s.activePageId === input.pageId) {
+          s.selectedNodeId = node.id
+        }
+        return s
+      })
+      broadcastChanged()
+      return buildSnapshot()
+    } finally {
+      runningNodeLocks.delete(lockKey)
+    }
+  }
+
+  let drainingQueues = false
+  async function drainMessageQueues() {
+    if (drainingQueues) return
+    drainingQueues = true
+    try {
+      const st = readState()
+      const liveMap = collectLiveSessionMap()
+      for (const page of st.pages || []) {
+        for (const node of page.nodes || []) {
+          if (!Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
+          if (node.planId) continue
+          const lockKey = `${page.id}::${node.id}`
+          if (runningNodeLocks.has(lockKey)) continue
+          const live = node.orcaSessionId ? liveMap.get(node.orcaSessionId) : null
+          if (live && ['working', 'waiting', 'blocked'].includes(live.state)) continue
+          const owner = resolveSessionOwnerHost(node, liveMap)
+          const target = owner && owner !== 'auto' && owner !== 'local' ? workers.get(owner) : pickAutoWorker()
+          if (!target || !isWorkerOnline(target)) continue
+
+          const head = node.messageQueue[0]
+          if (!head) continue
+          let popped = null
+          saveState((s) => {
+            const p = s.pages.find((x) => x.id === page.id)
+            const n = p?.nodes?.find((x) => x.id === node.id)
+            if (n && Array.isArray(n.messageQueue) && n.messageQueue[0]?.id === head.id) {
+              popped = n.messageQueue.shift()
+            }
+            return s
+          })
+          if (!popped) continue
+          const att = queuedAttachmentPayloads.get(popped.id) || { images: [], files: [] }
+          queuedAttachmentPayloads.delete(popped.id)
+          broadcastChanged()
+          try {
+            await executeNodeRun({
+              pageId: page.id,
+              nodeId: node.id,
+              promptOverride: popped.text,
+              images: att.images,
+              files: att.files,
+              steer: false
+            })
+          } catch (err) {
+            console.warn('MindFlow queue auto-send failed:', err?.message || err)
+          }
+        }
+      }
+    } finally {
+      drainingQueues = false
+    }
+  }
+
+  const planTimer=setInterval(()=>{ plans.tick(); void drainMessageQueues() },2000)
   planTimer.unref()
   server.once('close',()=>clearInterval(planTimer))
   return { server, buildSnapshot }

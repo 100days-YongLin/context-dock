@@ -10,6 +10,8 @@
   .task-row { flex:1; display:flex; flex-direction:column; gap:7px; }
   .row-head { display:flex; align-items:center; gap:7px; width:100%; font-size:14px; }
   .row-head b { font-weight:600; }
+  .subagent-badge { flex:none; font-size:10.5px; font-weight:650; padding:1px 6.5px; border-radius:999px; background:var(--accent-soft); color:var(--accent-fg); }
+  .subagent-badge.codex { background:var(--codex-soft); color:var(--codex-fg); }
   .row-head b,.row-note,.row-summary,.parent-task { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .row-note,.row-summary { color:var(--muted); font-size:12px; }
   .row-summary { color:var(--fg-2); }
@@ -112,3 +114,7 @@
   .desk-line .mini-tool { white-space:nowrap; font-size:11px; }
   #desk-count { font-size:11px; border-radius:10px; background:var(--accent-fg); color:var(--card); padding:1px 5px; }
   [data-action=find-task] { white-space:nowrap; }
+  .notif-btn.has-active { background:var(--pill); border-color:var(--border); padding:0 7px; gap:5px; }
+  .notif-pill { display:inline-flex; align-items:center; gap:4px; height:19px; padding:0 6.5px; border-radius:999px; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .notif-pill.running { background:var(--amber-soft); color:var(--amber-fg); }
+  .notif-pill.finished { background:var(--codex-soft); color:var(--codex-fg); }

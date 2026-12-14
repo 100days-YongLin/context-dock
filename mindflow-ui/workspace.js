@@ -5,6 +5,7 @@
     if (draggingTask || ui.listView === list) return;
     ui.listView = list;
     document.body.classList.toggle('list-view',list);
+    if (typeof savePersistedViewMode === 'function') savePersistedViewMode(list);
     if (!fixedDetails()) closeInspector();
     applyViewportTransform();
     renderAll(true);
@@ -94,6 +95,78 @@
         if (save.isConnected) closeModal();
         renderAll(true);
       } finally { save.textContent = '保存'; save.disabled = false; }
+    });
+  }
+
+  function openSpawnSubagentModal(nodeId) {
+    const page = activePage();
+    const parent = page?.nodes.find((n) => n.id === nodeId);
+    if (!page || !parent) return;
+    const hostId = parent.sessionHost || parent.host || page.projectHost || 'auto';
+    const hostMeta = findHostMeta(hostId);
+    const keys = hostMeta.modelKeys;
+    const models = (ui.snap?.catalog?.models || []).filter((m) => !keys?.length || keys.includes(m.value));
+    const preferred =
+      models.find((m) => m.value === 'codex::gpt-6.3-astra')?.value ||
+      models.find((m) => m.agent === 'codex')?.value ||
+      models[0]?.value ||
+      'codex::gpt-6.3-astra';
+    const defaultTitle = `执行 · ${String(parent.title || '子任务').slice(0, 32)}`;
+    const defaultPrompt = parent.lastAssistantMessage
+      ? '请按上级任务已确认的规划方案直接执行实现，并进行完整自测，完成后归档改动文件与验证结论。'
+      : '';
+
+    openModal(`<div class="picker-head"><strong>从「${esc(parent.title)}」派生子代理执行</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <small>将在画布右侧自动引出一条标注子代理模型的分支连线，继承当前任务上下文与产出并立即启动。</small>
+      <label for="subagent-model">执行子代理模型</label>
+      <select class="finder" id="subagent-model">
+        ${models.map((m) => `<option value="${esc(m.value)}" ${m.value === preferred ? 'selected' : ''}>${esc(stripLeadingEmoji(m.label))}</option>`).join('')}
+      </select>
+      <label for="subagent-title">子代理任务标题</label>
+      <input class="finder" id="subagent-title" maxlength="100" value="${esc(defaultTitle)}">
+      <label for="subagent-prompt">执行指令</label>
+      <textarea class="finder" rows="4" id="subagent-prompt" placeholder="例如：按上级规划方案完成代码实现与测试验证">${esc(defaultPrompt)}</textarea>
+      <div class="picker-head"><button class="icon-pill-btn" data-action="close-modal">取消</button>
+      <button class="icon-pill-btn primary" id="launch-subagent-btn">${ICONS.bolt} 立即派生执行</button></div>`);
+
+    const btn = byId('launch-subagent-btn');
+    const promptEl = byId('subagent-prompt');
+    const titleEl = byId('subagent-title');
+    const modelEl = byId('subagent-model');
+    promptEl.focus();
+    btn.onclick = () => runUiTask(async () => {
+      const prompt = promptEl.value.trim();
+      if (!prompt) {
+        promptEl.focus();
+        return showToast('请填写子代理执行指令');
+      }
+      const title = titleEl.value.trim() || defaultTitle;
+      const modelVal = modelEl.value || preferred;
+      btn.disabled = true;
+      btn.textContent = '正在派生…';
+      try {
+        const res = await callHub('mindflow.spawnSubagent', {
+          pageId: page.id,
+          parentNodeId: parent.id,
+          parentSessionId: parent.orcaSessionId || '',
+          workDir: parent.workDir || page.workDir || '',
+          host: hostMeta.id || parent.host,
+          modelQuery: modelVal,
+          title,
+          prompt
+        });
+        if (res?.snapshot) ui.snap = res.snapshot;
+        else await reloadSnapshot(true);
+        if (btn.isConnected) closeModal();
+        renderAll(true);
+        if (res?.childNodeId && activePage()?.id === page.id) {
+          locateTask(res.childNodeId);
+        }
+        showToast(`已引出子代理「${res?.modelLabel || modelVal}」开始执行`);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `${ICONS.bolt} 立即派生执行`;
+      }
     });
   }
 
@@ -236,6 +309,7 @@
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
       <button class="mini-tool" data-action="plan" data-node-id="${id}" title="${node.orcaSessionId || node.planId?'新建派活子任务':'作为派活执行'}">${node.planId?'派活子任务':'派活'}</button>
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
+      <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
     </div>${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
@@ -269,12 +343,35 @@
     for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),inputsHtml]]) {
       if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }
     }
-    composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
+    if (typeof renderQueueTray === 'function') renderQueueTray(page, node);
+    composer.placeholder = node.orcaSessionId
+      ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
+      : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
+    const isSessionActive = Boolean(
+      node.orcaSessionId &&
+      !relay &&
+      (['working', 'waiting', 'blocked'].includes(node.liveState) || ui.busyNodes.has(node.id))
+    );
     const send = byId('ins-send-btn');
-    send.dataset.blocked=String(!!missing || ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable);
+    const steerBtn = byId('ins-steer-btn');
+    const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
+    send.dataset.blocked = String(!!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
+    if (steerBtn) {
+      steerBtn.hidden = !isSessionActive;
+    }
     updateSendAvailability();
-    const label = ui.busyNodes.has(node.id) ? '发送中' : relay ? '新会话接力' : node.orcaSessionId ? node.liveState === 'working' ? '立即补充' : '发送' : '启动任务';
-    send.title = label + ' · Enter 发送，Shift + Enter 换行';
-    send.setAttribute('aria-label',label);
-    send.innerHTML = ui.busyNodes.has(node.id) ? ICONS.spinner : relay ? ICONS.relay : ICONS.arrowUp;
+    const label = launchBusyBlock
+      ? '启动中'
+      : relay
+        ? '新会话接力'
+        : isSessionActive
+          ? '加入待发队列'
+          : node.orcaSessionId
+            ? '发送'
+            : '启动任务';
+    send.title = isSessionActive
+      ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
+      : label + ' · Enter 发送，Shift + Enter 换行';
+    send.setAttribute('aria-label', label);
+    send.innerHTML = launchBusyBlock ? ICONS.spinner : relay ? ICONS.relay : isSessionActive ? ICONS.stack : ICONS.arrowUp;
   }

@@ -13,7 +13,7 @@
   }
 
   /* Shared system surfaces for browser and embedded Orca windows. */
-  :is(dialog,#pop-menu,#toast) {
+  :is(dialog,#pop-menu,#notif-popover,#toast) {
     --surface:light-dark(rgb(249 249 251 / 97%),rgb(38 38 41 / 97%));
     --control:light-dark(#fff,rgb(255 255 255 / 9%));
     --line:light-dark(rgb(0 0 0 / 13%),rgb(255 255 255 / 14%));
@@ -21,7 +21,7 @@
     color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;
     font-size:13px; line-height:1.48; accent-color:var(--accent);
   }
-  dialog.modal-backdrop,#plan-dialog,#action-confirm,#pop-menu,#toast {
+  dialog.modal-backdrop,#plan-dialog,#action-confirm,#pop-menu,#notif-popover,#toast {
     background:var(--surface); border:1px solid var(--line); box-shadow:var(--elevation);
     backdrop-filter:blur(24px) saturate(155%);
   }
@@ -72,6 +72,27 @@
   #pop-menu .pop-item:enabled:is(:hover,:focus-visible) { background:#176bd5; color:white; outline:none; }
   #pop-menu .pop-item:is(:hover,:focus-visible) .pop-item-sub { color:inherit; }
   #toast { margin:0; top:auto; right:auto; padding:9px 16px; border-radius:11px; overflow-wrap:anywhere; }
+  #notif-popover { position:fixed; inset:auto; margin:0; display:none; flex-direction:column; width:min(368px,calc(100vw - 20px)); border-radius:13px; padding:0; overflow:hidden; z-index:95; }
+  #notif-popover.open { display:flex; }
+  .notif-head { display:flex; align-items:center; justify-content:space-between; padding:10px 12px 8px; border-bottom:1px solid var(--line); }
+  .notif-head strong { font-size:13px; font-weight:650; }
+  .notif-list { display:flex; flex-direction:column; gap:3px; padding:6px; overflow-y:auto; max-height:380px; }
+  .notif-sec-label { font-size:11px; font-weight:600; color:var(--muted); padding:4px 7px 2px; }
+  .notif-sec-label.muted { margin-top:4px; border-top:1px dashed var(--line); padding-top:7px; }
+  .notif-empty { padding:20px 12px; text-align:center; color:var(--muted); font-size:12px; }
+  .notif-item { display:flex; align-items:flex-start; gap:4px; border-radius:9px; padding:3px; transition:background 0.12s ease; }
+  .notif-item:hover { background:var(--pill-hover); }
+  .notif-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; padding:5px 7px; border:0; background:none; text-align:left; cursor:pointer; color:var(--fg); }
+  .notif-title-line { display:flex; align-items:center; gap:6px; min-width:0; }
+  .notif-title-line b { flex:1; min-width:0; font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .notif-state-tag { flex:none; font-size:10.5px; font-weight:600; padding:1px 6px; border-radius:999px; }
+  .notif-state-tag.running { background:var(--amber-soft); color:var(--amber-fg); }
+  .notif-state-tag.done { background:var(--codex-soft); color:var(--codex-fg); }
+  .notif-state-tag.warn { background:color-mix(in srgb,var(--danger) 16%,transparent); color:var(--danger); }
+  .notif-meta-line,.notif-sum-line { font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .notif-sum-line { color:var(--fg-2); }
+  .notif-dismiss { flex:none; margin-top:5px; width:23px; height:23px; padding:0; justify-content:center; border-radius:6px; }
+  .notif-dismiss:hover { color:var(--danger); background:color-mix(in srgb,var(--danger) 14%,transparent); }
   @media(max-width:600px) {
     #action-confirm button,.modal-panel .icon-pill-btn:not(.ghost),#plan-dialog.dispatch .cta { min-height:38px; }
     .modal-panel :is(.finder,.field-input),#plan-dialog.dispatch :is(textarea,select) { font-size:16px; }

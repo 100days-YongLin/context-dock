@@ -18,10 +18,15 @@ import {
 import {
   focusNativeOrcaSession,
   getMindflowSnapshot,
+  manageLocalMindflowQueue,
   mutateMindflowGraph,
   readMindflowNodeChat,
-  readMindflowImage,runLocalMindflowPlan,runOrSteerMindflowNode
+  readMindflowImage,
+  runLocalMindflowPlan,
+  runOrSteerMindflowNode,
+  spawnLocalMindflowSubagent
 } from './mindflow-core.mjs'
+import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
 import {
   callRemoteHubIfEnabled,
   getHubConfig,
@@ -418,6 +423,40 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return { ...localSnap, hubConfig: getHubConfig(vaultDir) }
     }
 
+    case 'mindflow.spawnSubagent': {
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.spawnSubagent', payload || {})
+      if (remote) {
+        saveVaultState(vaultDir, {})
+        return remote
+      }
+      const localRes = await spawnLocalMindflowSubagent(vaultDir, payload || {})
+      saveVaultState(vaultDir, {})
+      return {
+        ...localRes,
+        snapshot: { ...localRes.snapshot, hubConfig: getHubConfig(vaultDir) }
+      }
+    }
+
+    case 'clipboard.readFiles': {
+      return await readClipboardFilesLocal({ hintText: payload?.hintText || '' })
+    }
+
+    case 'mindflow.listWorkspaceFiles': {
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.listWorkspaceFiles', payload || {})
+      if (remote) return remote
+      return await listWorkspaceFilesLocal({ workDir: payload?.workDir || '' })
+    }
+
+    case 'mindflow.queue': {
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.queue', payload || {})
+      if (remote) return remote
+      const localOut = await manageLocalMindflowQueue(vaultDir, payload || {})
+      return {
+        ...localOut,
+        snapshot: { ...localOut.snapshot, hubConfig: getHubConfig(vaultDir) }
+      }
+    }
+
     case 'mindflow.runNode': {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.runNode', payload || {})
       if (remote) return remote
@@ -425,7 +464,9 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || ''),
         promptOverride: payload?.promptOverride ? String(payload.promptOverride) : '',
-        images:payload?.images,
+        images: payload?.images,
+        files: payload?.files,
+        steer: Boolean(payload?.steer),
         forceNewLaunch: Boolean(payload?.forceNewLaunch)
       })
       return { ...localSnap, hubConfig: getHubConfig(vaultDir) }

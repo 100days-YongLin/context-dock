@@ -4,6 +4,7 @@
 <!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f71e3' stroke-width='2.2'%3E%3Ccircle cx='6' cy='12' r='2.5'/%3E%3Ccircle cx='18' cy='7' r='2.5'/%3E%3Ccircle cx='18' cy='17' r='2.5'/%3E%3Cpath d='M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8'/%3E%3C/svg%3E" />
 <title>MindFlow · 多线程 AI 工作流与上下文总控画布</title>
 <script>
   (function () {
@@ -19,6 +20,8 @@
       if (saved === 'light' || saved === 'dark') {
         document.documentElement.setAttribute('data-theme', saved);
       }
+      var savedView = localStorage.getItem('mindflow_view_mode');
+      document.documentElement.setAttribute('data-view', savedView === 'list' ? 'list' : 'map');
     } catch (e) {}
   })();
 </script>
@@ -587,6 +590,46 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     stroke: var(--wire-selected);
     stroke-width: 2.2;
   }
+  .edge-curve.subagent {
+    stroke: color-mix(in srgb,var(--codex) 56%,var(--wire-idle));
+    stroke-width: 2.05;
+  }
+  .edge-fo {
+    overflow: visible;
+    pointer-events: none;
+  }
+  .edge-pill {
+    width: max-content;
+    max-width: 148px;
+    margin: 0 auto;
+    height: 20px;
+    padding: 0 7.5px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-2);
+    font-size: 10.5px;
+    font-weight: 650;
+    display: flex;
+    align-items: center;
+    gap: 4.5px;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 18%);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .edge-pill.codex {
+    color: var(--codex-fg);
+    border-color: color-mix(in srgb,var(--codex) 42%,var(--border-strong));
+  }
+  .edge-pill.ag {
+    color: var(--accent-fg);
+    border-color: color-mix(in srgb,var(--accent) 38%,var(--border-strong));
+  }
+  .edge-pill.working {
+    color: var(--amber-fg);
+    border-color: var(--amber);
+  }
   .edge-curve.working {
     stroke: var(--wire-working);
     stroke-width: 2.3;
@@ -608,7 +651,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .tree-branch {
     display: flex;
     align-items: center;
-    gap: 78px;
+    gap: 108px;
   }
 
   .tree-children {
@@ -1229,6 +1272,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .task-row { flex:1; display:flex; flex-direction:column; gap:7px; }
   .row-head { display:flex; align-items:center; gap:7px; width:100%; font-size:14px; }
   .row-head b { font-weight:600; }
+  .subagent-badge { flex:none; font-size:10.5px; font-weight:650; padding:1px 6.5px; border-radius:999px; background:var(--accent-soft); color:var(--accent-fg); }
+  .subagent-badge.codex { background:var(--codex-soft); color:var(--codex-fg); }
   .row-head b,.row-note,.row-summary,.parent-task { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .row-note,.row-summary { color:var(--muted); font-size:12px; }
   .row-summary { color:var(--fg-2); }
@@ -1331,6 +1376,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .desk-line .mini-tool { white-space:nowrap; font-size:11px; }
   #desk-count { font-size:11px; border-radius:10px; background:var(--accent-fg); color:var(--card); padding:1px 5px; }
   [data-action=find-task] { white-space:nowrap; }
+  .notif-btn.has-active { background:var(--pill); border-color:var(--border); padding:0 7px; gap:5px; }
+  .notif-pill { display:inline-flex; align-items:center; gap:4px; height:19px; padding:0 6.5px; border-radius:999px; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .notif-pill.running { background:var(--amber-soft); color:var(--amber-fg); }
+  .notif-pill.finished { background:var(--codex-soft); color:var(--codex-fg); }
   .inspector-drawer { container-type:inline-size; }
   .list-view .ins-header { padding:12px 18px; gap:5px; }
   .list-view .ins-title { font-size:16px; }
@@ -1396,7 +1445,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .history-link { border:1px solid var(--border); border-radius:16px; color:var(--accent-fg); background:var(--recessed); }
   .history-link:hover { background:var(--accent-soft); }
   .history-link:disabled { opacity:.6; cursor:wait; }
-  .compose[hidden], #ins-orca-btn[hidden], #compose-images[hidden] { display:none; }
+  .compose[hidden], #ins-orca-btn[hidden], #compose-images[hidden], #compose-queue[hidden], #at-file-popover[hidden], #ins-steer-btn[hidden] { display:none; }
   .step-stack { font-size:13px; line-height:1.6; min-width:0; overflow-wrap:anywhere; }
   .step-stack p { margin:6px 0 10px; white-space:pre-wrap; }
   .step-card { border-radius:14px; padding:14px; border:1px solid var(--border); margin-top:12px; }
@@ -1420,6 +1469,30 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #modal-panel:has(.image-large) { width:min(92vw,1080px); }
   .msg-card .image-thumb { margin:5px 4px 0 0; }
   #ins-messages:has(.step-stack) [data-chat="reuse"],#ins-messages:has([data-panel="back"]) [data-chat="reuse"] { display:none; }
+  .compose { position:relative; }
+  .att-file-chip { display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 9px; border-radius:8px; background:var(--card); border:1px solid var(--border-strong); font-size:12px; max-width:240px; }
+  .att-file-chip small { color:var(--muted); font-size:11px; flex:none; }
+  .att-file-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+  .att-file-rm { border:0; background:none; color:var(--muted); cursor:pointer; padding:2px; display:inline-flex; }
+  .att-file-rm:hover { color:var(--danger); }
+  .msg-files { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .att-file-chip.msg-chip { height:25px; background:var(--pill); border-color:var(--border); }
+  .steer-btn { height:28px; padding:0 9px; border-radius:999px; border:1px solid var(--amber); background:var(--amber-soft); color:var(--amber-fg); font-weight:600; flex:none; }
+  .steer-btn:hover:not(:disabled) { background:color-mix(in srgb,var(--amber) 26%,transparent); color:var(--amber-fg); }
+  .compose-queue { display:flex; flex-direction:column; gap:5px; margin:8px 10px 2px; padding:7px 9px; border-radius:11px; background:var(--card); border:1px solid var(--border); max-height:145px; overflow-y:auto; }
+  .queue-head { font-size:11px; font-weight:600; color:var(--amber-fg); display:flex; align-items:center; justify-content:space-between; }
+  .queue-card { display:flex; align-items:center; gap:7px; padding:4px 6px; border-radius:7px; background:var(--recessed); font-size:12px; }
+  .queue-idx { font-size:10.5px; font-weight:700; color:var(--amber-fg); background:var(--amber-soft); padding:1px 5.5px; border-radius:999px; flex:none; }
+  .queue-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); }
+  .queue-att-tag { color:var(--accent-fg); font-size:11px; }
+  .queue-ops { display:inline-flex; align-items:center; gap:2px; flex:none; }
+  .queue-ops .mini-tool { height:21px; padding:0 5px; font-size:11px; }
+  .queue-ops .queue-now { color:var(--amber-fg); font-weight:600; }
+  .at-file-popover { position:absolute; left:10px; right:10px; bottom:calc(100% + 6px); z-index:40; background:var(--card); border:1px solid var(--border-strong); border-radius:11px; padding:4px; box-shadow:var(--shadow-pop); display:flex; flex-direction:column; gap:2px; max-height:220px; overflow-y:auto; }
+  .at-item { display:flex; align-items:center; gap:7px; padding:6px 9px; border:0; border-radius:7px; background:none; color:var(--fg); text-align:left; cursor:pointer; font-size:12px; }
+  .at-item.active,.at-item:hover { background:var(--accent-soft); color:var(--accent-fg); }
+  .at-item-path { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:11.5px; }
+  .at-item small { color:var(--muted); font-size:11px; flex:none; }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -1567,7 +1640,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
 
   /* Shared system surfaces for browser and embedded Orca windows. */
-  :is(dialog,#pop-menu,#toast) {
+  :is(dialog,#pop-menu,#notif-popover,#toast) {
     --surface:light-dark(rgb(249 249 251 / 97%),rgb(38 38 41 / 97%));
     --control:light-dark(#fff,rgb(255 255 255 / 9%));
     --line:light-dark(rgb(0 0 0 / 13%),rgb(255 255 255 / 14%));
@@ -1575,7 +1648,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;
     font-size:13px; line-height:1.48; accent-color:var(--accent);
   }
-  dialog.modal-backdrop,#plan-dialog,#action-confirm,#pop-menu,#toast {
+  dialog.modal-backdrop,#plan-dialog,#action-confirm,#pop-menu,#notif-popover,#toast {
     background:var(--surface); border:1px solid var(--line); box-shadow:var(--elevation);
     backdrop-filter:blur(24px) saturate(155%);
   }
@@ -1626,6 +1699,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #pop-menu .pop-item:enabled:is(:hover,:focus-visible) { background:#176bd5; color:white; outline:none; }
   #pop-menu .pop-item:is(:hover,:focus-visible) .pop-item-sub { color:inherit; }
   #toast { margin:0; top:auto; right:auto; padding:9px 16px; border-radius:11px; overflow-wrap:anywhere; }
+  #notif-popover { position:fixed; inset:auto; margin:0; display:none; flex-direction:column; width:min(368px,calc(100vw - 20px)); border-radius:13px; padding:0; overflow:hidden; z-index:95; }
+  #notif-popover.open { display:flex; }
+  .notif-head { display:flex; align-items:center; justify-content:space-between; padding:10px 12px 8px; border-bottom:1px solid var(--line); }
+  .notif-head strong { font-size:13px; font-weight:650; }
+  .notif-list { display:flex; flex-direction:column; gap:3px; padding:6px; overflow-y:auto; max-height:380px; }
+  .notif-sec-label { font-size:11px; font-weight:600; color:var(--muted); padding:4px 7px 2px; }
+  .notif-sec-label.muted { margin-top:4px; border-top:1px dashed var(--line); padding-top:7px; }
+  .notif-empty { padding:20px 12px; text-align:center; color:var(--muted); font-size:12px; }
+  .notif-item { display:flex; align-items:flex-start; gap:4px; border-radius:9px; padding:3px; transition:background 0.12s ease; }
+  .notif-item:hover { background:var(--pill-hover); }
+  .notif-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; padding:5px 7px; border:0; background:none; text-align:left; cursor:pointer; color:var(--fg); }
+  .notif-title-line { display:flex; align-items:center; gap:6px; min-width:0; }
+  .notif-title-line b { flex:1; min-width:0; font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .notif-state-tag { flex:none; font-size:10.5px; font-weight:600; padding:1px 6px; border-radius:999px; }
+  .notif-state-tag.running { background:var(--amber-soft); color:var(--amber-fg); }
+  .notif-state-tag.done { background:var(--codex-soft); color:var(--codex-fg); }
+  .notif-state-tag.warn { background:color-mix(in srgb,var(--danger) 16%,transparent); color:var(--danger); }
+  .notif-meta-line,.notif-sum-line { font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .notif-sum-line { color:var(--fg-2); }
+  .notif-dismiss { flex:none; margin-top:5px; width:23px; height:23px; padding:0; justify-content:center; border-radius:6px; }
+  .notif-dismiss:hover { color:var(--danger); background:color-mix(in srgb,var(--danger) 14%,transparent); }
   @media(max-width:600px) {
     #action-confirm button,.modal-panel .icon-pill-btn:not(.ghost),#plan-dialog.dispatch .cta { min-height:38px; }
     .modal-panel :is(.finder,.field-input),#plan-dialog.dispatch :is(textarea,select) { font-size:16px; }
@@ -1648,6 +1742,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     </nav>
 
     <div class="top-right">
+      <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
       <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>工作台<b id="desk-count" hidden></b></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
@@ -1699,6 +1794,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
       </div>
       <div id="ins-messages" class="ins-messages"></div>
       <section class="compose">
+      <div id="compose-queue" class="compose-queue" hidden></div>
       <div id="task-inputs"></div>
       <div id="relay-note" hidden>切换模型或设备后，将新建会话接力。</div>
       <select id="target-project" aria-label="目标设备上的 Orca 项目" hidden></select>
@@ -1712,16 +1808,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
         <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
       </div>
       <div id="compose-images" hidden></div>
+      <div id="at-file-popover" class="at-file-popover" hidden></div>
       <div class="ins-footer">
         <textarea rows="1" aria-label="发送消息" id="ins-input"
           class="ins-input"
-          placeholder="追问或补充要求，Shift + 回车换行"></textarea>
+          placeholder="随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…"></textarea>
       </div>
       <div class="chat-bar">
-        <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加资料" title="添加上下文资料"></button>
-        <button id="add-chat-image" class="mini-tool" aria-label="添加图片" title="添加图片（也支持直接粘贴或拖入图片）"></button>
-        <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+        <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加上下文资料" title="挂载上下文资料"></button>
+        <button id="add-chat-image" class="mini-tool" aria-label="添加文件或图片" title="添加任意文件或图片（支持粘贴 Finder / 微信文件与拖拽）"></button>
+        <input id="chat-image-input" type="file" multiple hidden>
         <div id="ins-meta"  class="ins-meta"></div>
+        <button id="ins-steer-btn" class="mini-tool steer-btn" data-action="steer-inspector-prompt" title="立即插队到当前运行轮次 (--now · ⌘Enter)" hidden>插队</button>
         <button id="ins-send-btn" class="icon-pill-btn primary" data-action="send-inspector-prompt">发送</button>
       </div>
       </section>
@@ -1731,6 +1829,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 
 <!-- 悬浮无框胶囊菜单 Portal -->
 <div id="pop-menu" popover="manual" class="pop-menu"></div>
+<div id="notif-popover" popover="manual" class="notif-popover" role="region" aria-label="运行中与已完成任务通知"></div>
 
 <!-- 模态框 -->
 <dialog id="modal-backdrop" class="modal-backdrop" aria-labelledby="modal-title">
@@ -1844,6 +1943,8 @@ function contextHeader(inputs, handoff = '') {
     chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     copy: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     stack: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
+    paperclip: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
+    bell: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
     tool: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>'
   };
 
@@ -1854,7 +1955,7 @@ function contextHeader(inputs, handoff = '') {
   }
 
   async function callHub(name, input = {}) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
@@ -1863,7 +1964,7 @@ function contextHeader(inputs, handoff = '') {
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(name === 'mindflow.runNode' || name === 'feishu.addUrl' ? 35000 : 16000),
+      signal: AbortSignal.timeout(['mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -1876,7 +1977,7 @@ function contextHeader(inputs, handoff = '') {
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    listView: true,
+    listView: document.documentElement.getAttribute('data-view') === 'list',
     panX: 0,
     panY: 0,
     zoom: 1,
@@ -1885,6 +1986,9 @@ function contextHeader(inputs, handoff = '') {
     chatReqSeq: 0,
     menuOpen: false,
     menuKey: '',
+    notifOpen: false,
+    initialNavRestored: false,
+    persistedNav: null,
     busyNodes: new Set(),
     feishuBusy: false,
     reloadInFlight: false,
@@ -1895,7 +1999,7 @@ function contextHeader(inputs, handoff = '') {
     lastTreeSig: ''
   };
 
-  document.body.classList.add("list-view");
+  document.body.classList.toggle("list-view", ui.listView);
   // 完整 HTML 属性安全转义（含单引号 &#39;，彻底杜绝单引号路径截断或 XSS）
   function esc(str) {
     return String(str ?? '')
@@ -1928,17 +2032,105 @@ function contextHeader(inputs, handoff = '') {
     }
   }
 
-  /* ================= 主题持久化（支持 Orca isolated 沙箱 storage + localStorage 双通道） ================= */
+  /* ================= 主题、导图视图与激活页面持久化（支持 Orca isolated 沙箱 storage + localStorage 双通道） ================= */
   async function loadPersistedTheme() {
+    try {
+      const localNav = localStorage.getItem('mindflow_client_nav_v1');
+      if (localNav) ui.persistedNav = JSON.parse(localNav);
+    } catch {}
     if (isOrcaFrame && window.orca?.storage?.get) {
       try {
-        const saved = await window.orca.storage.get('mindflow_theme');
+        const [saved, savedView, savedNav] = await Promise.all([
+          window.orca.storage.get('mindflow_theme'),
+          window.orca.storage.get('mindflow_view_mode'),
+          window.orca.storage.get('mindflow_client_nav_v1')
+        ]);
         if (saved === 'light' || saved === 'dark') {
           ui.theme = saved;
           document.documentElement.setAttribute('data-theme', saved);
           syncThemeButton();
         }
+        if (savedView === 'list' || savedView === 'map') {
+          ui.listView = savedView === 'list';
+          document.documentElement.setAttribute('data-view', savedView);
+          document.body.classList.toggle('list-view', ui.listView);
+        }
+        if (savedNav) {
+          const parsedNav = typeof savedNav === 'string' ? JSON.parse(savedNav) : savedNav;
+          if (parsedNav && typeof parsedNav === 'object') {
+            if (!ui.persistedNav || Number(parsedNav.updatedAt || 0) >= Number(ui.persistedNav.updatedAt || 0)) {
+              ui.persistedNav = parsedNav;
+            }
+          }
+        }
       } catch {}
+    }
+  }
+
+  function savePersistedViewMode(isList) {
+    const mode = isList ? 'list' : 'map';
+    document.documentElement.setAttribute('data-view', mode);
+    try { localStorage.setItem('mindflow_view_mode', mode); } catch {}
+    if (isOrcaFrame && window.orca?.storage?.set) {
+      Promise.resolve(window.orca.storage.set('mindflow_view_mode', mode)).catch(() => {});
+    }
+  }
+
+  function savePersistedNavState(explicitPageId) {
+    if (!ui.snap || !Array.isArray(ui.snap.pages)) return;
+    const pid = explicitPageId || ui.viewPageId || ui.snap.activePageId || '';
+    const page = ui.snap.pages.find((p) => p.id === pid) || ui.snap.pages[0];
+    if (!page) return;
+    const payload = {
+      pageId: page.id,
+      workDir: page.workDir || '',
+      projectHost: page.projectHost || '',
+      selectedNodeId: ui.inspectorNodeId || page.selectedNodeId || ui.snap.selectedNodeId || '',
+      inspectorOpen: Boolean(ui.inspectorOpen),
+      updatedAt: Date.now()
+    };
+    ui.persistedNav = payload;
+    const raw = JSON.stringify(payload);
+    try { localStorage.setItem('mindflow_client_nav_v1', raw); } catch {}
+    if (isOrcaFrame && window.orca?.storage?.set) {
+      Promise.resolve(window.orca.storage.set('mindflow_client_nav_v1', raw)).catch(() => {});
+    }
+  }
+
+  function restoreInitialNavFromSnapshot() {
+    if (ui.initialNavRestored || !ui.snap || !Array.isArray(ui.snap.pages) || !ui.snap.pages.length) return;
+    ui.initialNavRestored = true;
+    const nav = ui.persistedNav;
+    if (!nav || typeof nav !== 'object') {
+      ui.viewPageId = ui.snap.activePageId || ui.snap.pages[0].id;
+      return;
+    }
+    const norm = (p) => String(p || '').normalize('NFC').replace(/\/+$/, '');
+    const hitPage =
+      (nav.pageId && ui.snap.pages.find((p) => p.id === nav.pageId)) ||
+      (nav.workDir &&
+        ui.snap.pages.find(
+          (p) =>
+            norm(p.workDir) === norm(nav.workDir) &&
+            (!nav.projectHost || !p.projectHost || p.projectHost === nav.projectHost)
+        )) ||
+      (nav.workDir && ui.snap.pages.find((p) => norm(p.workDir) === norm(nav.workDir))) ||
+      ui.snap.pages.find((p) => p.id === ui.snap.activePageId) ||
+      ui.snap.pages[0];
+
+    if (!hitPage) return;
+    ui.viewPageId = hitPage.id;
+    if (nav.selectedNodeId && hitPage.nodes?.some((n) => n.id === nav.selectedNodeId)) {
+      hitPage.selectedNodeId = nav.selectedNodeId;
+      ui.snap.selectedNodeId = nav.selectedNodeId;
+      if (nav.inspectorOpen) {
+        ui.inspectorNodeId = nav.selectedNodeId;
+        ui.inspectorOpen = true;
+        document.getElementById('inspector')?.classList.remove('closed');
+      }
+    }
+    if (ui.snap.activePageId !== hitPage.id) {
+      callHub('mindflow.mutate', { op: 'selectPage', pageId: hitPage.id }).catch(() => {});
     }
   }
 
@@ -2117,7 +2309,389 @@ function contextHeader(inputs, handoff = '') {
 
   const unreadKeys = new Set();
   let seenChats;
-  try { seenChats = JSON.parse(localStorage.getItem('mf-seen-v1')); } catch {}
+  try { if (typeof localStorage !== 'undefined') seenChats = JSON.parse(localStorage.getItem('mf-seen-v1')); } catch {}
+
+  let notifStore = null;
+  let currentNotifItems = [];
+
+  function loadNotifStore() {
+    if (notifStore) return notifStore;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem('mf-notif-v1');
+        if (raw) notifStore = JSON.parse(raw);
+      }
+    } catch {}
+    if (!notifStore || typeof notifStore !== 'object') {
+      notifStore = { seeded: false, seededAt: 0, dismissed: {}, knownDone: {}, runningKeys: {}, finishedAt: {} };
+    }
+    notifStore.dismissed ||= {};
+    notifStore.knownDone ||= {};
+    notifStore.runningKeys ||= {};
+    notifStore.finishedAt ||= {};
+    return notifStore;
+  }
+
+  function saveNotifStore() {
+    if (!notifStore) return;
+    for (const field of ['dismissed', 'knownDone', 'finishedAt']) {
+      const keys = Object.keys(notifStore[field] || {});
+      if (keys.length > 400) {
+        for (const k of keys.slice(0, keys.length - 300)) delete notifStore[field][k];
+      }
+    }
+    const serialized = JSON.stringify(notifStore);
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('mf-notif-v1', serialized);
+    } catch {}
+    if (typeof isOrcaFrame !== 'undefined' && isOrcaFrame && window.orca?.storage?.set) {
+      Promise.resolve(window.orca.storage.set('mf-notif-v1', serialized)).catch(() => {});
+    }
+  }
+
+  async function loadPersistedNotifs() {
+    if (typeof isOrcaFrame !== 'undefined' && isOrcaFrame && window.orca?.storage?.get) {
+      try {
+        const saved = await window.orca.storage.get('mf-notif-v1');
+        if (saved) {
+          const parsed = typeof saved === 'string' ? JSON.parse(saved) : saved;
+          if (parsed && typeof parsed === 'object') {
+            notifStore = {
+              seeded: Boolean(parsed.seeded),
+              seededAt: Number(parsed.seededAt) || 0,
+              dismissed: parsed.dismissed || {},
+              knownDone: parsed.knownDone || {},
+              runningKeys: parsed.runningKeys || {},
+              finishedAt: parsed.finishedAt || {}
+            };
+          }
+        }
+      } catch {}
+    }
+  }
+
+  function domNotifEl(id) {
+    return typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById(id)
+      : null;
+  }
+
+  function notifModelShort(node) {
+    if (typeof findModelMeta === 'function') {
+      const m = findModelMeta(node.launchedAgent || node.agent, node.launchedModel || node.model);
+      return String(m.cleanLabel || '').replace(/^Codex\s*·\s*/i, '').trim();
+    }
+    return node.launchedModel || node.model || node.agent || '';
+  }
+
+  function computeNotifications() {
+    if (!ui.snap) return [];
+    const store = loadNotifStore();
+    const firstSeed = !store.seeded;
+    let dirty = false;
+    if (firstSeed) {
+      store.seeded = true;
+      store.seededAt = Date.now();
+      dirty = true;
+    }
+
+    const rows = deskEntries();
+    const seenRowKeys = new Set();
+    const items = [];
+
+    for (const row of rows) {
+      seenRowKeys.add(row.key);
+      if (row.archived || ui.snap.desk?.[row.key]?.archived) continue;
+      const n = row.node;
+      const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
+      const busy = Boolean(ui.busyNodes && ui.busyNodes.has(n.id));
+      const online = typeof findHostMeta === 'function'
+        ? findHostMeta(n.sessionHost || n.host).online !== false
+        : true;
+
+      const isPlanRunning = Boolean(plan && ['running', 'sending'].includes(plan.state));
+      const isStepRunning = n.planStepState === 'sending' || n.planStepState === 'running';
+      const isChatRunning = !plan && (busy || (online && ['working', 'waiting', 'blocked'].includes(n.liveState)));
+      const isRunning = isPlanRunning || isStepRunning || isChatRunning;
+
+      if (isRunning) {
+        let startedAt = store.runningKeys[row.key];
+        if (!startedAt) {
+          startedAt = Date.now();
+          store.runningKeys[row.key] = startedAt;
+          dirty = true;
+        }
+        if (store.finishedAt[row.key]) {
+          delete store.finishedAt[row.key];
+          dirty = true;
+        }
+        const att = plan?.attention ? ':att:' + plan.rev : '';
+        const token = 'run:' + startedAt + att;
+        const muted = store.dismissed[row.key] === token;
+        items.push({
+          key: row.key,
+          kind: 'running',
+          token,
+          muted,
+          row,
+          sortTime: startedAt,
+          attention: Boolean(plan?.attention || n.liveState === 'blocked')
+        });
+        continue;
+      }
+
+      let doneToken = '';
+      if (plan) {
+        if (plan.state === 'done' || (plan.failed > 0 && !['draft', 'cancelled'].includes(plan.state))) {
+          doneToken = 'plan-done:' + plan.id + ':' + plan.rev + ':' + plan.state;
+        }
+      } else if (n.orcaSessionId && n.liveState !== 'offline' && n.liveState !== 'idle') {
+        const msgSig = row.session?.messageVersion ||
+          (n.lastAssistantMessage ? n.lastAssistantMessage.slice(0, 120) : '') ||
+          (row.updated ? String(row.updated) : '');
+        if (msgSig) doneToken = 'done:' + n.orcaSessionId + ':' + msgSig;
+      }
+
+      if (!doneToken) {
+        if (store.runningKeys[row.key]) {
+          delete store.runningKeys[row.key];
+          dirty = true;
+        }
+        continue;
+      }
+
+      const wasRunning = Boolean(store.runningKeys[row.key]);
+      if (wasRunning) {
+        delete store.runningKeys[row.key];
+        store.finishedAt[row.key] = Date.now();
+        dirty = true;
+      }
+
+      if (firstSeed) {
+        if (store.knownDone[row.key] !== doneToken) {
+          store.knownDone[row.key] = doneToken;
+          dirty = true;
+        }
+        continue;
+      }
+
+      if (!store.knownDone[row.key] && !wasRunning) {
+        const recentNode = row.page?.nodes?.some(x => x.id === n.id && Number(x.createdAt || 0) >= (store.seededAt || 0) - 30000);
+        const isHistorical = row.updated > 0 && store.seededAt > 0 && row.updated < store.seededAt - 30000 && !recentNode;
+        if (isHistorical) {
+          store.knownDone[row.key] = doneToken;
+          dirty = true;
+          continue;
+        }
+      }
+
+      if (store.dismissed[row.key] === doneToken) {
+        if (store.knownDone[row.key] !== doneToken) {
+          store.knownDone[row.key] = doneToken;
+          dirty = true;
+        }
+        continue;
+      }
+
+      if (store.knownDone[row.key] === doneToken && !wasRunning && !store.finishedAt[row.key]) {
+        continue;
+      }
+
+      if (!store.finishedAt[row.key]) {
+        store.finishedAt[row.key] = row.updated > 1e12 ? row.updated : Date.now();
+        dirty = true;
+      }
+      items.push({
+        key: row.key,
+        kind: 'finished',
+        token: doneToken,
+        muted: false,
+        row,
+        sortTime: store.finishedAt[row.key],
+        failed: Boolean(plan?.failed)
+      });
+    }
+
+    if (dirty) saveNotifStore();
+    items.sort((a, b) => b.sortTime - a.sortTime);
+    currentNotifItems = items;
+    return items;
+  }
+
+  function activeNotifications() {
+    return currentNotifItems.filter(x => !x.muted);
+  }
+
+  function dismissNotification(key) {
+    const store = loadNotifStore();
+    const hit = currentNotifItems.find(x => x.key === key);
+    if (!hit) return;
+    store.dismissed[key] = hit.token;
+    if (hit.kind === 'finished') {
+      store.knownDone[key] = hit.token;
+      delete store.finishedAt[key];
+    }
+    if (hit.row.session && seenChats) {
+      const ver = hit.row.session.messageVersion || String(hit.row.session.updatedAt || 0);
+      seenChats[key] = ver;
+      try { if (typeof localStorage !== 'undefined') localStorage.setItem('mf-seen-v1', JSON.stringify(seenChats)); } catch {}
+    }
+    saveNotifStore();
+    syncNotificationUi();
+  }
+
+  function clearAllNotifications() {
+    const store = loadNotifStore();
+    let changed = false;
+    for (const hit of currentNotifItems) {
+      if (hit.muted) continue;
+      store.dismissed[hit.key] = hit.token;
+      if (hit.kind === 'finished') {
+        store.knownDone[hit.key] = hit.token;
+        delete store.finishedAt[hit.key];
+      }
+      if (hit.row.session && seenChats) {
+        seenChats[hit.key] = hit.row.session.messageVersion || String(hit.row.session.updatedAt || 0);
+      }
+      changed = true;
+    }
+    if (changed) {
+      try { if (typeof localStorage !== 'undefined') localStorage.setItem('mf-seen-v1', JSON.stringify(seenChats)); } catch {}
+      saveNotifStore();
+    }
+    syncNotificationUi();
+  }
+
+  async function jumpToNotification(key) {
+    const hit = currentNotifItems.find(x => x.key === key);
+    if (!hit) return;
+    const row = hit.row;
+    dismissNotification(key);
+    closeNotifPopover();
+    await openDeskRow(row);
+  }
+
+  function renderNotifRowHtml(hit) {
+    const { row } = hit;
+    const n = row.node;
+    const host = typeof findHostMeta === 'function'
+      ? stripLeadingEmoji(findHostMeta(n.sessionHost || n.host).label)
+      : (n.host || '');
+    const model = notifModelShort(n);
+    const statusText = hit.kind === 'running'
+      ? (typeof activity === 'function' ? activity(n) : '运行中')
+      : (hit.failed ? '需处理' : '已完成');
+    const meta = [row.item?.label || row.page?.title, model, host].filter(Boolean).join(' · ');
+    const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
+    const rawSum = plan
+      ? (plan.summary || n.lastAssistantMessage || plan.goal || '')
+      : (n.lastAssistantMessage || row.session?.lastPreview || n.note || n.prompt || '');
+    const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim().slice(0, 88);
+    const dotCls = hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
+    const tagCls = hit.kind === 'running' ? 'running' : (hit.failed ? 'warn' : 'done');
+    return `<div class="notif-item ${hit.kind}" data-notif-key="${esc(hit.key)}">
+      <button type="button" class="notif-main" data-action="jump-notif" data-notif-key="${esc(hit.key)}" title="点击跳转到该任务${hit.muted ? '' : '并消除通知'}">
+        <span class="notif-title-line">
+          <span class="dot ${dotCls}"></span>
+          <b>${esc(n.title)}</b>
+          <span class="notif-state-tag ${tagCls}">${esc(statusText)}</span>
+        </span>
+        <span class="notif-meta-line">${esc(meta)}</span>
+        ${cleanSum ? `<span class="notif-sum-line">${esc(cleanSum)}</span>` : ''}
+      </button>
+      ${hit.muted ? '' : `<button type="button" class="mini-tool notif-dismiss" data-action="dismiss-notif" data-notif-key="${esc(hit.key)}" title="手动消除通知" aria-label="消除通知 ${esc(n.title)}">${ICONS.close}</button>`}
+    </div>`;
+  }
+
+  function syncNotificationUi() {
+    const items = computeNotifications();
+    const btn = domNotifEl('notif-btn');
+    if (!btn || typeof ICONS === 'undefined') return;
+    const runningList = items.filter(x => x.kind === 'running' && !x.muted);
+    const mutedRunning = items.filter(x => x.kind === 'running' && x.muted);
+    const finishedList = items.filter(x => x.kind === 'finished');
+    const totalActive = runningList.length + finishedList.length;
+
+    btn.classList.toggle('has-active', totalActive > 0);
+    btn.setAttribute('aria-expanded', String(Boolean(ui.notifOpen)));
+    if (totalActive > 0) {
+      btn.innerHTML = `${ICONS.bell}` +
+        (runningList.length ? `<span class="notif-pill running"><span class="dot working"></span><span>运行中 ${runningList.length}</span></span>` : '') +
+        (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>已完成 ${finishedList.length}</span></span>` : '');
+    } else if (mutedRunning.length > 0) {
+      btn.innerHTML = `${ICONS.bell}<span class="hide-mobile-text">通知</span><span class="dot working" title="后台运行中 ${mutedRunning.length}"></span>`;
+    } else {
+      btn.innerHTML = `${ICONS.bell}<span class="hide-mobile-text">通知</span>`;
+    }
+
+    const pop = domNotifEl('notif-popover');
+    if (pop && ui.notifOpen) {
+      paintNotifPopover(pop, runningList, finishedList, mutedRunning);
+      positionNotifPopover(btn, pop);
+    }
+  }
+
+  function paintNotifPopover(pop, runningList, finishedList, mutedRunning) {
+    const totalActive = runningList.length + finishedList.length;
+    let body = '';
+    if (finishedList.length > 0) {
+      body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
+    }
+    if (runningList.length > 0) {
+      body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
+    }
+    if (!totalActive) {
+      body += `<div class="notif-empty">暂无新的运行或完成通知</div>`;
+    }
+    if (mutedRunning.length > 0) {
+      body += `<div class="notif-sec-label muted">后台仍在运行（已消除通知 · ${mutedRunning.length}）</div>` + mutedRunning.map(renderNotifRowHtml).join('');
+    }
+    pop.innerHTML = `<div class="notif-head">
+      <strong>任务动态通知</strong>
+      ${totalActive > 0 ? `<button type="button" class="mini-tool" data-action="clear-all-notifs">全部消除</button>` : ''}
+    </div>
+    <div class="notif-list">${body}</div>`;
+  }
+
+  function positionNotifPopover(btn, pop) {
+    const rect = btn.getBoundingClientRect();
+    const pw = pop.offsetWidth || 356;
+    let left = rect.right - pw;
+    if (left + pw > window.innerWidth - 10) left = window.innerWidth - pw - 10;
+    if (left < 10) left = 10;
+    let top = rect.bottom + 6;
+    pop.style.maxHeight = Math.min(440, Math.max(200, window.innerHeight - top - 14)) + 'px';
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+  }
+
+  function toggleNotifPopover() {
+    const btn = domNotifEl('notif-btn');
+    const pop = domNotifEl('notif-popover');
+    if (!btn || !pop) return;
+    if (ui.notifOpen) {
+      closeNotifPopover();
+      return;
+    }
+    if (typeof closePopMenu === 'function') closePopMenu();
+    ui.notifOpen = true;
+    pop.classList.add('open');
+    syncNotificationUi();
+    pop.showPopover?.();
+    positionNotifPopover(btn, pop);
+  }
+
+  function closeNotifPopover() {
+    const pop = domNotifEl('notif-popover');
+    const btn = domNotifEl('notif-btn');
+    if (pop && (ui.notifOpen || pop.classList.contains('open'))) {
+      pop.hidePopover?.();
+      pop.classList.remove('open');
+    }
+    ui.notifOpen = false;
+    btn?.setAttribute('aria-expanded', 'false');
+  }
+
   function trackChanges() {
     const first = !seenChats;
     seenChats ||= {};
@@ -2126,16 +2700,19 @@ function contextHeader(inputs, handoff = '') {
     for (const chat of ui.snap.orcaSessions || []) {
       const key = deskKey(chat);
       const version = chat.messageVersion || String(chat.updatedAt || 0);
-      const visible = !document.hidden && ui.inspectorOpen && !byId('modal-backdrop').open
+      const visible = !document.hidden && ui.inspectorOpen && !byId('modal-backdrop')?.open
         && activePage()?.nodes.some(n=>n.id===ui.inspectorNodeId && deskKey(n)===key);
       if (first || visible) {
         if (seenChats[key] !== version) { seenChats[key]=version; changed=true; }
       } else if (seenChats[key] !== version && !ui.snap.desk?.[key]?.archived) unreadKeys.add(key);
     }
-    if (changed) try { localStorage.setItem('mf-seen-v1',JSON.stringify(seenChats)); } catch {}
+    if (changed) try { if (typeof localStorage !== 'undefined') localStorage.setItem('mf-seen-v1',JSON.stringify(seenChats)); } catch {}
+    syncNotificationUi();
     const badge = byId('desk-count');
-    badge.textContent = unreadKeys.size || '';
-    badge.hidden = !unreadKeys.size;
+    if (badge) {
+      badge.textContent = unreadKeys.size || '';
+      badge.hidden = !unreadKeys.size;
+    }
   }
 
   async function openDeskRow(row) {
@@ -2308,8 +2885,11 @@ function contextHeader(inputs, handoff = '') {
   const composer = byId('ins-input');
   function updateSendAvailability() {
     const send=byId('ins-send-btn');
+    const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
-    send.disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl);
+    const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl);
+    send.disabled=disabled;
+    if (steer) steer.disabled=disabled;
   }
   composer.oninput = () => {
     updateSendAvailability();
@@ -2343,6 +2923,7 @@ function contextHeader(inputs, handoff = '') {
     if (draggingTask || ui.listView === list) return;
     ui.listView = list;
     document.body.classList.toggle('list-view',list);
+    if (typeof savePersistedViewMode === 'function') savePersistedViewMode(list);
     if (!fixedDetails()) closeInspector();
     applyViewportTransform();
     renderAll(true);
@@ -2432,6 +3013,78 @@ function contextHeader(inputs, handoff = '') {
         if (save.isConnected) closeModal();
         renderAll(true);
       } finally { save.textContent = '保存'; save.disabled = false; }
+    });
+  }
+
+  function openSpawnSubagentModal(nodeId) {
+    const page = activePage();
+    const parent = page?.nodes.find((n) => n.id === nodeId);
+    if (!page || !parent) return;
+    const hostId = parent.sessionHost || parent.host || page.projectHost || 'auto';
+    const hostMeta = findHostMeta(hostId);
+    const keys = hostMeta.modelKeys;
+    const models = (ui.snap?.catalog?.models || []).filter((m) => !keys?.length || keys.includes(m.value));
+    const preferred =
+      models.find((m) => m.value === 'codex::gpt-6.3-astra')?.value ||
+      models.find((m) => m.agent === 'codex')?.value ||
+      models[0]?.value ||
+      'codex::gpt-6.3-astra';
+    const defaultTitle = `执行 · ${String(parent.title || '子任务').slice(0, 32)}`;
+    const defaultPrompt = parent.lastAssistantMessage
+      ? '请按上级任务已确认的规划方案直接执行实现，并进行完整自测，完成后归档改动文件与验证结论。'
+      : '';
+
+    openModal(`<div class="picker-head"><strong>从「${esc(parent.title)}」派生子代理执行</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+      <small>将在画布右侧自动引出一条标注子代理模型的分支连线，继承当前任务上下文与产出并立即启动。</small>
+      <label for="subagent-model">执行子代理模型</label>
+      <select class="finder" id="subagent-model">
+        ${models.map((m) => `<option value="${esc(m.value)}" ${m.value === preferred ? 'selected' : ''}>${esc(stripLeadingEmoji(m.label))}</option>`).join('')}
+      </select>
+      <label for="subagent-title">子代理任务标题</label>
+      <input class="finder" id="subagent-title" maxlength="100" value="${esc(defaultTitle)}">
+      <label for="subagent-prompt">执行指令</label>
+      <textarea class="finder" rows="4" id="subagent-prompt" placeholder="例如：按上级规划方案完成代码实现与测试验证">${esc(defaultPrompt)}</textarea>
+      <div class="picker-head"><button class="icon-pill-btn" data-action="close-modal">取消</button>
+      <button class="icon-pill-btn primary" id="launch-subagent-btn">${ICONS.bolt} 立即派生执行</button></div>`);
+
+    const btn = byId('launch-subagent-btn');
+    const promptEl = byId('subagent-prompt');
+    const titleEl = byId('subagent-title');
+    const modelEl = byId('subagent-model');
+    promptEl.focus();
+    btn.onclick = () => runUiTask(async () => {
+      const prompt = promptEl.value.trim();
+      if (!prompt) {
+        promptEl.focus();
+        return showToast('请填写子代理执行指令');
+      }
+      const title = titleEl.value.trim() || defaultTitle;
+      const modelVal = modelEl.value || preferred;
+      btn.disabled = true;
+      btn.textContent = '正在派生…';
+      try {
+        const res = await callHub('mindflow.spawnSubagent', {
+          pageId: page.id,
+          parentNodeId: parent.id,
+          parentSessionId: parent.orcaSessionId || '',
+          workDir: parent.workDir || page.workDir || '',
+          host: hostMeta.id || parent.host,
+          modelQuery: modelVal,
+          title,
+          prompt
+        });
+        if (res?.snapshot) ui.snap = res.snapshot;
+        else await reloadSnapshot(true);
+        if (btn.isConnected) closeModal();
+        renderAll(true);
+        if (res?.childNodeId && activePage()?.id === page.id) {
+          locateTask(res.childNodeId);
+        }
+        showToast(`已引出子代理「${res?.modelLabel || modelVal}」开始执行`);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `${ICONS.bolt} 立即派生执行`;
+      }
     });
   }
 
@@ -2574,6 +3227,7 @@ function contextHeader(inputs, handoff = '') {
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button>` : ''}
       <button class="mini-tool" data-action="plan" data-node-id="${id}" title="${node.orcaSessionId || node.planId?'新建派活子任务':'作为派活执行'}">${node.planId?'派活子任务':'派活'}</button>
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
+      <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
     </div>${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
@@ -2607,14 +3261,37 @@ function contextHeader(inputs, handoff = '') {
     for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),inputsHtml]]) {
       if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }
     }
-    composer.placeholder = node.orcaSessionId ? '继续追问，或补充下一步要求…' : '写下希望 AI 完成的任务…';
+    if (typeof renderQueueTray === 'function') renderQueueTray(page, node);
+    composer.placeholder = node.orcaSessionId
+      ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
+      : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
+    const isSessionActive = Boolean(
+      node.orcaSessionId &&
+      !relay &&
+      (['working', 'waiting', 'blocked'].includes(node.liveState) || ui.busyNodes.has(node.id))
+    );
     const send = byId('ins-send-btn');
-    send.dataset.blocked=String(!!missing || ui.busyNodes.has(node.id) || !host.online || !!ui.snap.remoteUnavailable);
+    const steerBtn = byId('ins-steer-btn');
+    const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
+    send.dataset.blocked = String(!!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
+    if (steerBtn) {
+      steerBtn.hidden = !isSessionActive;
+    }
     updateSendAvailability();
-    const label = ui.busyNodes.has(node.id) ? '发送中' : relay ? '新会话接力' : node.orcaSessionId ? node.liveState === 'working' ? '立即补充' : '发送' : '启动任务';
-    send.title = label + ' · Enter 发送，Shift + Enter 换行';
-    send.setAttribute('aria-label',label);
-    send.innerHTML = ui.busyNodes.has(node.id) ? ICONS.spinner : relay ? ICONS.relay : ICONS.arrowUp;
+    const label = launchBusyBlock
+      ? '启动中'
+      : relay
+        ? '新会话接力'
+        : isSessionActive
+          ? '加入待发队列'
+          : node.orcaSessionId
+            ? '发送'
+            : '启动任务';
+    send.title = isSessionActive
+      ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
+      : label + ' · Enter 发送，Shift + Enter 换行';
+    send.setAttribute('aria-label', label);
+    send.innerHTML = launchBusyBlock ? ICONS.spinner : relay ? ICONS.relay : isSessionActive ? ICONS.stack : ICONS.arrowUp;
   }
 
   // Worktree paths are machine-specific. Never match by display name.
@@ -2722,8 +3399,10 @@ function contextHeader(inputs, handoff = '') {
     byId('stage').inert = false;
     byId('project-loading').hidden = true;
     closePopMenu();
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
     closeInspector();
     ui.viewPageId = pageId;
+    if (typeof savePersistedNavState === 'function') savePersistedNavState(pageId);
     resetViewport();
     byId('canvas-plane').scrollTop = 0;
     renderAll(true);
@@ -2827,6 +3506,7 @@ function contextHeader(inputs, handoff = '') {
     ui.viewPageId = activePage()?.id;
     pendingProject = item;
     closePopMenu();
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
     closeInspector();
     byId('stage').inert = true;
     const loading = byId('project-loading');
@@ -3011,6 +3691,8 @@ function contextHeader(inputs, handoff = '') {
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
+        sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
+        q:(n.messageQueue || []).length,
         p: n.parentId,
         t: n.title,
         prompt:n.prompt,
@@ -3075,28 +3757,50 @@ function contextHeader(inputs, handoff = '') {
     requestAnimationFrame(drawEdges);
   }
 
+  function shortNodeModel(node) {
+    const agent = node.launchedAgent || node.agent || 'antigravity';
+    const model = node.launchedModel || node.model || '';
+    if (!model && !node.subagent && !node.planStepId && !node.orcaSessionId) return '';
+    const meta = findModelMeta(agent, model);
+    return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
+  }
+
   function renderBranchHtml(node, byParent, selectedId, branches) {
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
     const isBusy = ui.busyNodes.has(node.id);
-    const isWorking = isBusy || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
+    const isSubagent = Boolean(node.subagent || node.planStepId);
+    const isStepRunning = node.planStepState === 'sending' || node.planStepState === 'running';
+    const isWorking = isBusy || isStepRunning || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
     const isOffline = node.liveState === 'offline';
     const plan=findNodePlan(node);
-    const dotClass = plan ? (['running','sending'].includes(plan.state)||plan.attention?'working':plan.state==='done'?'done':'idle') : isWorking ? 'working' : (isOffline ? 'offline' : (node.orcaSessionId ? 'done' : 'idle'));
+    const dotClass = plan
+      ? (['running','sending'].includes(plan.state)||plan.attention?'working':plan.state==='done'?'done':'idle')
+      : isWorking ? 'working'
+      : node.planStepState === 'failed' ? 'working'
+      : (isOffline ? 'offline' : (node.orcaSessionId || node.planStepState === 'done' ? 'done' : 'idle'));
 
     const hostMeta = findHostMeta(node.host);
     const hostLabel = stripLeadingEmoji(hostMeta.label);
+    const modelShort = shortNodeModel(node);
+    const effectiveAgent = node.launchedAgent || node.agent || 'antigravity';
 
-    const relation = (node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
-    const meta = [relation,activity(node),ui.listView && node.orcaSessionId && agentLabel(node.launchedAgent || node.agent),hostLabel,branches.get(node.id)].filter(Boolean).join(' · ');
+    const relation = (isSubagent ? '子代理' : node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
+    const meta = [
+      relation,
+      activity(node),
+      !isSubagent && modelShort && (node.orcaSessionId || !ui.listView) ? modelShort : '',
+      hostLabel,
+      branches.get(node.id)
+    ].filter(Boolean).join(' · ');
     const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
     const style = !ui.listView && node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     return `<div class="tree-branch">
-      <div class="wf-node ${isSelected ? 'selected' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         <button class="grip" title="${ui.listView ? '拖动调整同级顺序' : '拖动移动任务'}" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}"></span><b>${esc(node.title)}</b></span>
+          <span class="row-head"><span class="dot ${dotClass}"></span>${isSubagent && modelShort ? `<span class="subagent-badge ${effectiveAgent === 'codex' ? 'codex' : 'ag'}">${esc(modelShort)}</span>` : ''}<b>${esc(node.title)}</b></span>
           <span class="row-note">${esc(meta)}</span>
           <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
         </button>
@@ -3125,6 +3829,7 @@ function contextHeader(inputs, handoff = '') {
     if (page) {
       callHub('mindflow.mutate', { op: 'selectNode', pageId: page.id, nodeId }).catch(() => {});
     }
+    if (typeof savePersistedNavState === 'function') savePersistedNavState();
   }
 
   function bindNodeCardEvents(container, page) {
@@ -3216,15 +3921,28 @@ function contextHeader(inputs, handoff = '') {
       const y2 = (cr.top + cr.height*(1-dy)/2 - planeRect.top)/scale;
       const bend = Math.max(28,Math.abs(vertical ? y2-y1 : x2-x1)*0.48);
 
+      const isSub = Boolean(n.subagent || n.planStepId);
+      const isStepWorking = n.planStepState === 'sending' || n.planStepState === 'running';
       const isWorking =
         ui.busyNodes.has(n.id) ||
+        isStepWorking ||
         n.liveState === 'working' ||
         n.liveState === 'blocked' ||
         n.liveState === 'waiting';
       const isSel = selId === n.id || selId === n.parentId;
-      const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : 'edge-curve');
+      const cls = isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
 
       paths.push(`<path class="${cls}" d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
+      if (isSub || (n.parentId && (n.orcaSessionId || isWorking))) {
+        const wireModel = shortNodeModel(n);
+        if (wireModel) {
+          const mx = Math.round((x1 + x2) / 2);
+          const my = Math.round((y1 + y2) / 2);
+          const agentCls = (n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag';
+          const dotCls = isWorking ? 'working' : (n.orcaSessionId || n.planStepState === 'done' ? 'done' : 'idle');
+          paths.push(`<foreignObject x="${mx - 76}" y="${my - 12}" width="152" height="24" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-pill ${isWorking ? 'working' : ''} ${agentCls}"><span class="dot ${dotCls}"></span><span>${esc(wireModel)}</span></div></foreignObject>`);
+        }
+      }
     }
     svg.innerHTML = paths.join('');
   }
@@ -3241,6 +3959,7 @@ function contextHeader(inputs, handoff = '') {
     items[next].focus();
   });
   function openPopMenuAt(anchorEl, menuKey, html) {
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
     const menu = document.getElementById('pop-menu');
     if (ui.menuOpen && ui.menuKey === menuKey) {
       closePopMenu();
@@ -3282,6 +4001,9 @@ function contextHeader(inputs, handoff = '') {
 
   // 捕获阶段监听 pointerdown：即使节点内子元素调了 stopPropagation 也能立即关闭悬空菜单
   document.addEventListener('pointerdown', (e) => {
+    if (ui.notifOpen && !e.target.closest('#notif-popover') && !e.target.closest('#notif-btn')) {
+      closeNotifPopover();
+    }
     if (!ui.menuOpen) return;
     if (e.target.closest('#pop-menu')) return;
     const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"]');
@@ -3293,7 +4015,8 @@ function contextHeader(inputs, handoff = '') {
     if (document.querySelector('dialog[open]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
-      if (ui.menuOpen) closePopMenu();
+      if (ui.notifOpen) closeNotifPopover();
+      else if (ui.menuOpen) closePopMenu();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
       else if (ui.inspectorOpen && !fixedDetails()) closeInspector();
     }
@@ -3447,17 +4170,28 @@ function contextHeader(inputs, handoff = '') {
     renderAll(true);
   }
 
-  // Only collapse envelopes generated by the two MindFlow workers.
-  function extractMessageImages(raw) {
-    const start=raw.lastIndexOf('\n\n【附图】\n');
-    if (start<0) return {text:raw,images:[]};
-    const images=[];
+  function extractMessageFiles(raw) {
+    const start = raw.lastIndexOf('\n\n【附件文件】\n');
+    if (start < 0) return { text: raw, files: [] };
+    const files = [];
     for (const line of raw.slice(start).trim().split('\n').slice(1)) {
+      const match = line.match(/^- \[附件 (\d+): ([^\]\n]+)\] (\/.+)$/);
+      if (!match || Number(match[1]) !== files.length + 1) return { text: raw, files: [] };
+      files.push({ name: match[2], path: match[3] });
+    }
+    return { text: raw.slice(0, start), files };
+  }
+  function extractMessageImages(raw) {
+    const { text: withoutFiles, files } = extractMessageFiles(raw);
+    const start=withoutFiles.lastIndexOf('\n\n【附图】\n');
+    if (start<0) return {text:withoutFiles,images:[],files};
+    const images=[];
+    for (const line of withoutFiles.slice(start).trim().split('\n').slice(1)) {
       const match=line.match(/^- \[附图 (\d+): ([^\]\n]+)\] (\/.+)$/);
-      if (!match || Number(match[1])!==images.length+1) return {text:raw,images:[]};
+      if (!match || Number(match[1])!==images.length+1) return {text:withoutFiles,images:[],files};
       images.push({name:match[2],path:match[3]});
     }
-    return {text:raw.slice(0,start),images};
+    return {text:withoutFiles.slice(0,start),images,files};
   }
   function unpackPrompt(raw) {
     const {text}=extractMessageImages(raw);
@@ -3491,80 +4225,200 @@ function contextHeader(inputs, handoff = '') {
     return html;
   }
 
-  const imageDrafts=new Map(),imagePreviewCache=new Map();
+  const imageDrafts=new Map(),imagePreviewCache=new Map(),wsFileCache=new Map();
   const compose=document.querySelector('.compose');
   const imagePicker=byId('chat-image-input');
   const imageTray=byId('compose-images');
-  const imageTypes=imagePicker.accept.split(',');
+  const atPopover=byId('at-file-popover');
+  const imageTypes=['image/png','image/jpeg','image/webp','image/gif'];
   const pendingImages=key=>imageDrafts.get(key) || [];
+
+  function formatFileSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function sniffBase64ImageMime(b64) {
+    try {
+      const bin = atob(String(b64 || '').slice(0, 24));
+      if (bin.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+      if (bin.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+      if (/^GIF8[79]a/.test(bin)) return 'image/gif';
+      if (bin.startsWith('RIFF') && bin.slice(8, 12) === 'WEBP') return 'image/webp';
+    } catch {}
+    return '';
+  }
+
+  function normalizeAttachmentDataUrl(item, rawDataUrl) {
+    const m = /^data:([^;,]*);base64,(.*)$/.exec(String(rawDataUrl || ''));
+    if (!m) return rawDataUrl;
+    const b64 = m[2];
+    const sniffed = item.size <= 5 * 1024 * 1024 ? sniffBase64ImageMime(b64) : '';
+    if (sniffed) {
+      item.isImage = true;
+      item.mimeType = sniffed;
+      return `data:${sniffed};base64,${b64}`;
+    }
+    item.isImage = false;
+    const safeMime = m[1] || item.mimeType || 'application/octet-stream';
+    item.mimeType = safeMime;
+    return `data:${safeMime};base64,${b64}`;
+  }
 
   function magnifyImage(dataUrl,name) {
     openModal(`<div class="picker-head"><strong>${esc(name)}</strong><button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div><img class="image-large" alt="">`);
     byId('modal-panel').querySelector('img').src=dataUrl;
   }
+
   function renderImages(key) {
     if (key!==composer.dataset.images) return;
-    const images=pendingImages(key);
+    const items=pendingImages(key);
     updateSendAvailability();
-    imageTray.hidden=!images.length;
+    imageTray.hidden=!items.length;
     imageTray.replaceChildren();
-    for (const item of images) {
+    for (const item of items) {
       const card=document.createElement('span');
-      card.innerHTML=`<button class="image-thumb" aria-label="预览 ${esc(item.name)}" disabled>${ICONS.spinner}</button>
-        <button class="image-remove" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
-      const thumb=card.firstElementChild;
-      if (item.dataUrl) {
-        const img=new Image();
-        img.src=item.dataUrl;
-        img.alt=item.name;
-        thumb.disabled=false;
-        thumb.replaceChildren(img);
-        thumb.onclick=()=>magnifyImage(item.dataUrl,item.name);
+      if (item.isImage) {
+        card.className='att-img-wrap';
+        card.innerHTML=`<button type="button" class="image-thumb" aria-label="预览 ${esc(item.name)}" disabled>${ICONS.spinner}</button>
+          <button type="button" class="image-remove" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
+        const thumb=card.firstElementChild;
+        if (item.dataUrl) {
+          const img=new Image();
+          img.src=item.dataUrl;
+          img.alt=item.name;
+          thumb.disabled=false;
+          thumb.replaceChildren(img);
+          thumb.onclick=()=>magnifyImage(item.dataUrl,item.name);
+        }
+        card.lastElementChild.onclick=()=>{
+          removeImage(key,item);
+          composer.focus();
+        };
+      } else {
+        card.className='att-file-chip';
+        card.innerHTML=`${item.dataUrl ? ICONS.file : ICONS.spinner}<span class="att-file-name" title="${esc(item.name)}">${esc(item.name)}</span><small>${esc(formatFileSize(item.size))}</small><button type="button" class="att-file-rm" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
+        card.querySelector('.att-file-rm').onclick=()=>{
+          removeImage(key,item);
+          composer.focus();
+        };
       }
-      card.lastElementChild.onclick=()=>{
-        removeImage(key,item);
-        composer.focus();
-      };
       imageTray.append(card);
     }
   }
+
   function removeImage(key,item) {
     const remaining=pendingImages(key).filter(x=>x!==item);
     if (remaining.length) imageDrafts.set(key,remaining);
     else imageDrafts.delete(key);
     renderImages(key);
   }
+
+  function checkAttachmentLimits(existing, incoming) {
+    const nextAll = [...existing, ...incoming];
+    const nextImgs = nextAll.filter(x => x.isImage);
+    const nextFiles = nextAll.filter(x => !x.isImage);
+    if (nextImgs.length > 4) { showToast('每条消息最多添加 4 张图片'); return false; }
+    if (nextFiles.length > 8) { showToast('每条消息最多添加 8 个文件'); return false; }
+    if (incoming.some(f => f.isImage && f.size > 5 * 1024 * 1024)) { showToast('单张预览图片不能超过 5MB'); return false; }
+    if (incoming.some(f => !f.isImage && f.size > 15 * 1024 * 1024)) { showToast('单个附件文件不能超过 15MB'); return false; }
+    if (nextImgs.reduce((s, x) => s + (x.size || 0), 0) > 8 * 1024 * 1024) { showToast('图片总大小不能超过 8MB'); return false; }
+    if (nextFiles.reduce((s, x) => s + (x.size || 0), 0) > 24 * 1024 * 1024) { showToast('附件文件总大小不能超过 24MB'); return false; }
+    return true;
+  }
+
   function addImages(files) {
     const key=composer.dataset.images;
-    if (!key || compose.hidden) return;
-    const all=[...pendingImages(key),...files];
-    if (all.length>4) return showToast('每条消息最多添加 4 张图片');
-    if (files.some(f=>!imageTypes.includes(f.type))) return showToast('仅支持 PNG、JPEG、WebP 和 GIF 图片');
-    if (files.some(f=>f.size>5*1024*1024)) return showToast('单张图片不能超过 5MB');
-    if (all.reduce((sum,x)=>sum+x.size,0)>8*1024*1024) return showToast('图片总大小不能超过 8MB');
-    for (const file of files) {
-      const item={name:file.name,size:file.size,mimeType:file.type};
+    if (!key || compose.hidden || !files?.length) return;
+    const staged = files.map(file => {
+      const looksImg = imageTypes.includes(file.type) || (!file.type && /\.(png|jpe?g|webp|gif)$/i.test(file.name || '') && file.size <= 5 * 1024 * 1024);
+      return { rawFile: file, name: file.name || 'attachment', size: file.size || 0, mimeType: file.type || 'application/octet-stream', isImage: looksImg };
+    });
+    if (!checkAttachmentLimits(pendingImages(key), staged)) return;
+    for (const s of staged) {
+      const item={name:s.name,size:s.size,mimeType:s.mimeType,isImage:s.isImage};
       imageDrafts.set(key,[...pendingImages(key),item]);
       const reader=new FileReader();
-      reader.onload=()=>{item.dataUrl=reader.result;renderImages(key);};
-      reader.onerror=()=>{removeImage(key,item);showToast('图片读取失败，请重新选择');};
-      reader.readAsDataURL(file);
+      reader.onload=()=>{
+        item.dataUrl=normalizeAttachmentDataUrl(item, reader.result);
+        renderImages(key);
+      };
+      reader.onerror=()=>{removeImage(key,item);showToast('文件读取失败，请重新选择');};
+      reader.readAsDataURL(s.rawFile);
     }
     renderImages(key);
   }
-  byId('add-chat-image').innerHTML=ICONS.image;
+
+  function addPreloadedAttachments(items) {
+    const key = composer.dataset.images;
+    if (!key || compose.hidden || !Array.isArray(items) || !items.length) return;
+    const normalized = items.map(x => {
+      const entry = {
+        name: x.name || 'clipboard-file',
+        size: Number(x.size) || 0,
+        mimeType: x.mimeType || 'application/octet-stream',
+        isImage: Boolean(x.isImage || imageTypes.includes(x.mimeType))
+      };
+      entry.dataUrl = normalizeAttachmentDataUrl(entry, x.dataUrl);
+      return entry;
+    });
+    if (!checkAttachmentLimits(pendingImages(key), normalized)) return;
+    imageDrafts.set(key, [...pendingImages(key), ...normalized]);
+    renderImages(key);
+  }
+
+  byId('add-chat-image').innerHTML=ICONS.paperclip || ICONS.image;
   byId('add-chat-image').onclick=()=>imagePicker.click();
   imagePicker.onchange=()=>{addImages([...imagePicker.files]);imagePicker.value='';};
+
   compose.addEventListener('paste',ev=>{
     const data=ev.clipboardData;
     if (!data) return;
-    let files=[...data.items || []].filter(i=>i.kind==='file' && imageTypes.includes(i.type)).map(i=>i.getAsFile()).filter(Boolean);
-    if (!files.length) files=[...data.files || []].filter(f=>imageTypes.includes(f.type));
-    if (!files.length) return;
-    const text=data.getData('text/plain').trim();
-    if (!text || text.split(/\r?\n/).every(line=>files.some(f=>f.name===line.trim()) || /^[^\n\/\\]+\.(png|jpe?g|gif|webp)$/i.test(line.trim()) && files.some(f=>f.name==='image.png'))) ev.preventDefault();
-    addImages(files);
+    let files=[...data.items || []].filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
+    if (!files.length) files=[...data.files || []];
+    const rawPlain=data.getData('text/plain');
+    const text=rawPlain.trim();
+    if (files.length) {
+      const onlyFilenames = !text || text.split(/\r?\n/).every(line =>
+        files.some(f => f.name === line.trim()) ||
+        (/^[^\n\/\\]+\.[a-z0-9]{1,12}$/i.test(line.trim()) && files.length > 0)
+      );
+      if (onlyFilenames) ev.preventDefault();
+      addImages(files);
+      return;
+    }
+    const types = [...(data.types || [])];
+    const looksLikeNativeFileCopy =
+      !rawPlain ||
+      types.includes('Files') ||
+      types.includes('text/uri-list') ||
+      (text.length > 0 && text.length <= 400 && text.split(/\r?\n/).every(line => /^[^\r\n\/\\]{1,200}\.[a-z0-9]{1,12}$/i.test(line.trim())));
+    if (!looksLikeNativeFileCopy) return;
+    ev.preventDefault();
+    const page = activePage();
+    const node = page?.nodes?.find(n => n.id === ui.inspectorNodeId);
+    void (async () => {
+      try {
+        const res = await callHub('clipboard.readFiles', {
+          hintText: rawPlain,
+          host: node?.sessionHost || node?.host || page?.projectHost || ''
+        });
+        if (res?.files?.length) {
+          addPreloadedAttachments(res.files);
+          return;
+        }
+      } catch {}
+      if (rawPlain) {
+        const start = composer.selectionStart ?? composer.value.length;
+        const end = composer.selectionEnd ?? composer.value.length;
+        composer.setRangeText(rawPlain, start, end, 'end');
+        composer.dispatchEvent(new Event('input'));
+      }
+    })();
   });
+
   const fileDrag=ev=>ev.dataTransfer.types.includes('Files') && !ev.dataTransfer.types.includes('application/x-mindflow-ctx');
   compose.addEventListener('dragover',ev=>{
     if (!fileDrag(ev)) return;
@@ -3580,6 +4434,113 @@ function contextHeader(inputs, handoff = '') {
     ev.preventDefault();
     addImages([...ev.dataTransfer.files]);
   });
+
+  /* ================= @ 引用工作区文件与资料联想菜单 ================= */
+  let atState = { open: false, startIdx: -1, endIdx: -1, items: [], activeIdx: 0 };
+
+  function closeAtPopover() {
+    atState.open = false;
+    if (atPopover) {
+      atPopover.hidden = true;
+      atPopover.innerHTML = '';
+    }
+  }
+
+  async function loadWorkspaceFilesForNode(page, node) {
+    const host = node?.sessionHost || node?.host || page?.projectHost || 'local';
+    const workDir = node?.workDir || page?.workDir || '';
+    if (!workDir) return [];
+    const cacheKey = `${host}::${workDir}`;
+    const hit = wsFileCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < 30000) return hit.files;
+    try {
+      const res = await callHub('mindflow.listWorkspaceFiles', { host, workDir });
+      const list = Array.isArray(res?.files) ? res.files : [];
+      wsFileCache.set(cacheKey, { at: Date.now(), files: list });
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  function applyAtCandidate(idx) {
+    const item = atState.items[idx];
+    if (!item) return;
+    const insertText = item.kind === 'shelf' ? `@[${item.label}] ` : `@${item.path} `;
+    composer.setRangeText(insertText, atState.startIdx, atState.endIdx, 'end');
+    if (item.kind === 'shelf' && item.shelfItem) {
+      const page = activePage();
+      const node = page?.nodes?.find(n => n.id === ui.inspectorNodeId);
+      if (node) void quickMountShelfItem(item.shelfItem, node);
+    }
+    closeAtPopover();
+    composer.focus();
+    composer.dispatchEvent(new Event('input'));
+  }
+
+  function renderAtPopover() {
+    if (!atPopover || !atState.open || !atState.items.length) {
+      closeAtPopover();
+      return;
+    }
+    atPopover.hidden = false;
+    atPopover.innerHTML = atState.items.map((it, idx) => `
+      <button type="button" class="at-item ${idx === atState.activeIdx ? 'active' : ''}" data-at-idx="${idx}">
+        ${it.kind === 'shelf' ? ICONS.wiki : ICONS.file}
+        <span class="at-item-path">${esc(it.label)}</span>
+        <small>${esc(it.sub || '')}</small>
+      </button>
+    `).join('');
+  }
+
+  atPopover?.addEventListener('mousedown', (ev) => {
+    const btn = ev.target.closest('[data-at-idx]');
+    if (!btn) return;
+    ev.preventDefault();
+    applyAtCandidate(Number(btn.dataset.atIdx));
+  });
+
+  composer.addEventListener('input', () => {
+    const pos = composer.selectionStart ?? 0;
+    const before = composer.value.slice(0, pos);
+    const m = /(?:^|[\s(])@([^\s@]{0,80})$/.exec(before);
+    if (!m) {
+      if (atState.open) closeAtPopover();
+      return;
+    }
+    const query = m[1].toLowerCase();
+    const atStart = pos - m[1].length - 1;
+    const page = activePage();
+    const node = page?.nodes?.find(n => n.id === ui.inspectorNodeId);
+    void (async () => {
+      const files = await loadWorkspaceFilesForNode(page, node);
+      if ((composer.selectionStart ?? 0) !== pos) return;
+      const fileHits = files
+        .filter(f => !query || f.toLowerCase().includes(query))
+        .slice(0, 7)
+        .map(f => ({ kind: 'file', path: f, label: f, sub: '工作区文件' }));
+      const shelfHits = (ui.snap?.shelf || [])
+        .filter(s => !query || String(s.title || '').toLowerCase().includes(query))
+        .slice(0, 3)
+        .map(s => ({ kind: 'shelf', label: s.title, sub: '上下文资料', shelfItem: s }));
+      const merged = [...fileHits, ...shelfHits].slice(0, 8);
+      if (!merged.length) {
+        closeAtPopover();
+        return;
+      }
+      atState = { open: true, startIdx: atStart, endIdx: pos, items: merged, activeIdx: 0 };
+      renderAtPopover();
+    })();
+  });
+
+  composer.addEventListener('blur', () => {
+    setTimeout(() => { if (atState.open) closeAtPopover(); }, 150);
+  });
+
+  function fileAttachmentMarkup(files = []) {
+    if (!files.length) return '';
+    return `<div class="msg-files">${files.map(f => `<span class="att-file-chip msg-chip" title="${esc(f.path)}">${ICONS.file}<span class="att-file-name">${esc(f.name || f.path.split('/').pop())}</span></span>`).join('')}</div>`;
+  }
 
   function imageMarkup(images) {
     return images.map(i=>`<button disabled class="image-thumb" data-preview="${esc(i.path)}">［附图 · ${esc(i.name || i.path.split('/').pop())}］</button>`).join('');
@@ -3662,13 +4623,15 @@ function contextHeader(inputs, handoff = '') {
       }
 
       const isUser = e.role === 'user';
-      const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[]};
+      const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const text=isUser?unpackPrompt(rawText):rawText;
       const images=[...(e.images || []),...unpacked.images].filter(i=>typeof i?.path==='string');
+      const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
       blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         <div class="msg-body">${isUser ? esc(text) : formatMessageBodyHtml(text)}</div>
         ${imageMarkup(images)}
-        ${text === unpacked.text || images.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
+        ${text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
           ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
@@ -3708,6 +4671,7 @@ function contextHeader(inputs, handoff = '') {
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
+    if (typeof savePersistedNavState === 'function') savePersistedNavState();
     if (!ui.listView && !mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
       const card = byId('wf-node-'+nodeId)?.getBoundingClientRect();
@@ -3725,6 +4689,7 @@ function contextHeader(inputs, handoff = '') {
     ui.inspectorNodeId = '';
     ui.chatReqSeq++;
     document.getElementById('inspector').classList.add('closed');
+    if (typeof savePersistedNavState === 'function') savePersistedNavState();
   }
 
   function mergeHistory(previous,chat,older) {
@@ -3769,6 +4734,10 @@ function contextHeader(inputs, handoff = '') {
     }
     if (node.planId) return refreshPlanPanel(box,node,switching,forceScrollBottom);
     if (!node.orcaSessionId) {
+      if (node.planStepState === 'sending' || node.planStepState === 'running') {
+        paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],false);
+        return;
+      }
       const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
@@ -3851,10 +4820,84 @@ function contextHeader(inputs, handoff = '') {
     }
   }
 
-  async function sendInspectorPrompt() {
+  function renderQueueTray(page, node) {
+    const tray = byId('compose-queue');
+    if (!tray) return;
+    const queue = Array.isArray(node?.messageQueue) ? node.messageQueue : [];
+    const sig = JSON.stringify(queue);
+    if (tray.dataset.sig === sig) return;
+    tray.dataset.sig = sig;
+    if (!queue.length) {
+      tray.hidden = true;
+      tray.innerHTML = '';
+      return;
+    }
+    tray.hidden = false;
+    tray.innerHTML = `<div class="queue-head"><span>待发队列 · ${queue.length} 条（当前轮完成后按序自动发送）</span></div>` +
+      queue.map((q, idx) => {
+        const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
+        const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
+        return `<div class="queue-card" data-qid="${esc(q.id)}">
+          <span class="queue-idx">#${idx + 1}</span>
+          <span class="queue-text" title="${esc(q.text || attNames)}">${esc(q.text || '［仅附件］')}${attCount ? ` <small class="queue-att-tag">附件×${attCount}</small>` : ''}</span>
+          <span class="queue-ops">
+            ${idx > 0 ? `<button type="button" class="mini-tool" data-queue-op="up" data-qid="${esc(q.id)}" title="上移">↑</button>` : ''}
+            ${idx < queue.length - 1 ? `<button type="button" class="mini-tool" data-queue-op="down" data-qid="${esc(q.id)}" title="下移">↓</button>` : ''}
+            <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回至输入框编辑">编辑</button>
+            <button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送 (--now)">插队</button>
+            <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除">×</button>
+          </span>
+        </div>`;
+      }).join('');
+  }
+
+  byId('compose-queue')?.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-queue-op]');
+    if (!btn) return;
+    const page = activePage();
+    const nodeId = ui.inspectorNodeId;
+    if (!page || !nodeId) return;
+    const op = btn.dataset.queueOp;
+    const itemId = btn.dataset.qid;
+    btn.disabled = true;
+    void runUiTask(async () => {
+      try {
+        const apiOp = op === 'up' || op === 'down' ? 'reorder' : op;
+        const res = await callHub('mindflow.queue', {
+          op: apiOp,
+          dir: op === 'up' ? 'up' : 'down',
+          pageId: page.id,
+          nodeId,
+          itemId
+        });
+        if (res?.snapshot && activePage()?.id === page.id) ui.snap = res.snapshot;
+        if (op === 'withdraw' && res?.withdrawn) {
+          const inp = byId('ins-input');
+          const cur = inp.value.trim();
+          inp.value = cur ? `${res.withdrawn.text}\n${cur}`.trim() : (res.withdrawn.text || '');
+          storeDraft(inp.dataset.key, inp.value);
+          resizeComposer(inp);
+          const restoredAtts = [
+            ...(res.withdrawn.images || []).map(x => ({ ...x, isImage: true })),
+            ...(res.withdrawn.files || []).map(x => ({ ...x, isImage: false }))
+          ];
+          if (restoredAtts.length) addPreloadedAttachments(restoredAtts);
+          updateSendAvailability();
+          inp.focus();
+        }
+        renderAll(true);
+        const updatedNode = activePage()?.nodes?.find(n => n.id === nodeId);
+        if (updatedNode) showTaskDetails(activePage(), updatedNode);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  async function sendInspectorPrompt({ steer = false } = {}) {
     const page = activePage();
     const targetNodeId = ui.inspectorNodeId;
-    if (!page || !targetNodeId || ui.busyNodes.has(targetNodeId)) return;
+    if (!page || !targetNodeId) return;
     if (!page.nodes.some((n) => n.id === targetNodeId)) {
       showToast('当前抽屉节点不属于激活工作区，已自动收起');
       closeInspector();
@@ -3863,18 +4906,61 @@ function contextHeader(inputs, handoff = '') {
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
     const imageKey=inp.dataset.images;
-    const images=pendingImages(imageKey);
+    const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
-    if (node.planId || (!text && !images.length) || !checkTarget(node)) return;
-    if (images.some(i=>!i.dataUrl)) return showToast('正在读取图片，请稍候');
+    if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
+    if (allAttachments.some(i=>!i.dataUrl)) return showToast('正在读取附件，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
     const project = byId('target-project');
     if (!project.hidden && !project.value) {
       project.focus();
       return showToast('请先选择目标机器的 Orca 项目');
     }
+    const images = allAttachments.filter(x => x.isImage);
+    const files = allAttachments.filter(x => !x.isImage);
     const key = inp.dataset.key;
 
+    const relay = node.orcaSessionId && ((node.launchedModel !== undefined && node.model && node.launchedModel !== node.model)
+      || (node.launchedAgent && node.launchedAgent !== node.agent)
+      || (node.sessionHost && node.sessionHost !== node.host)
+      || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
+    const isSessionBusy = Boolean(
+      node.orcaSessionId &&
+      !relay &&
+      (['working', 'waiting', 'blocked'].includes(node.liveState) || ui.busyNodes.has(targetNodeId))
+    );
+
+    if (isSessionBusy && !steer) {
+      for (const item of allAttachments) removeImage(imageKey, item);
+      storeDraft(key, null);
+      inp.value = '';
+      resizeComposer(inp);
+      updateSendAvailability();
+      try {
+        const qRes = await callHub('mindflow.queue', {
+          op: 'enqueue',
+          pageId: page.id,
+          nodeId: targetNodeId,
+          text,
+          images,
+          files
+        });
+        if (qRes?.snapshot && activePage()?.id === page.id) ui.snap = qRes.snapshot;
+        renderAll(true);
+        const refreshedNode = activePage()?.nodes?.find(n => n.id === targetNodeId);
+        if (refreshedNode) showTaskDetails(activePage(), refreshedNode);
+      } catch (err) {
+        inp.value = text;
+        storeDraft(key, text);
+        resizeComposer(inp);
+        if (allAttachments.length) addPreloadedAttachments(allAttachments);
+        updateSendAvailability();
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+
+    if (ui.busyNodes.has(targetNodeId) && !steer) return;
     ui.busyNodes.add(targetNodeId);
     showTaskDetails(page,node);
     renderWorkflowTrees(true);
@@ -3885,10 +4971,13 @@ function contextHeader(inputs, handoff = '') {
         pageId: page.id,
         nodeId: targetNodeId,
         ...(!project.hidden ? {targetWorkDir:project.value} : {}),
-        images,promptOverride: text
+        images,
+        files,
+        steer: Boolean(steer),
+        promptOverride: text
       });
       if (activePage()?.id === page.id) ui.snap = result;
-      for (const image of images) removeImage(imageKey,image);
+      for (const item of allAttachments) removeImage(imageKey,item);
       if ((readDraft(key) || '').trim() === text) {
         storeDraft(key,null);
         if (inp.dataset.key === key) { inp.value = ''; resizeComposer(inp); }
@@ -3905,9 +4994,33 @@ function contextHeader(inputs, handoff = '') {
   }
 
   document.getElementById('ins-input').addEventListener('keydown', (ev) => {
+    if (typeof atState !== 'undefined' && atState.open) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        const len = atState.items.length;
+        atState.activeIdx = (atState.activeIdx + (ev.key === 'ArrowDown' ? 1 : -1) + len) % len;
+        renderAtPopover();
+        return;
+      }
+      if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.isComposing) {
+        ev.preventDefault();
+        applyAtCandidate(atState.activeIdx);
+        return;
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeAtPopover();
+        return;
+      }
+    }
+    if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey) && !ev.isComposing) {
+      ev.preventDefault();
+      void sendInspectorPrompt({ steer: true });
+      return;
+    }
     if (ev.key === 'Enter' && !ev.shiftKey && !mobileMedia.matches && !ev.isComposing) {
       ev.preventDefault();
-      void sendInspectorPrompt();
+      void sendInspectorPrompt({ steer: false });
     }
   });
 
@@ -4766,6 +5879,7 @@ function contextHeader(inputs, handoff = '') {
   const modal=byId('modal-backdrop');
   function openModal(html) {
     closePopMenu();
+    if (typeof closeNotifPopover === 'function') closeNotifPopover();
     const panel=byId('modal-panel');
     panel.innerHTML=html;
     const heading=panel.querySelector('strong');
@@ -5022,6 +6136,19 @@ function contextHeader(inputs, handoff = '') {
     if (actionEl) {
       const act = actionEl.dataset.action;
       if (act === 'plan' || act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId,act==='plan');
+      if (act === 'toggle-notif-popover') return toggleNotifPopover();
+      if (act === 'jump-notif') {
+        ev.stopPropagation();
+        return void runUiTask(() => jumpToNotification(actionEl.dataset.notifKey));
+      }
+      if (act === 'dismiss-notif') {
+        ev.stopPropagation();
+        return dismissNotification(actionEl.dataset.notifKey);
+      }
+      if (act === 'clear-all-notifs') {
+        ev.stopPropagation();
+        return clearAllNotifications();
+      }
       if (act === 'find-task' && ui.snap) return browseTasks();
       if (act === 'preview-inputs') {
         const node=activePage().nodes.find(n=>n.id===actionEl.dataset.nodeId);
@@ -5043,6 +6170,7 @@ function contextHeader(inputs, handoff = '') {
         return;
       }
       if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
+      if (act === 'open-spawn-subagent') return openSpawnSubagentModal(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
       if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
@@ -5064,7 +6192,8 @@ function contextHeader(inputs, handoff = '') {
       if (act === 'zoom-reset') return resetViewport();
       if (act === 'close-inspector') return closeInspector();
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
-      if (act === 'send-inspector-prompt') return void sendInspectorPrompt();
+      if (act === 'send-inspector-prompt') return void sendInspectorPrompt({ steer: false });
+      if (act === 'steer-inspector-prompt') return void sendInspectorPrompt({ steer: true });
       if (act === 'close-modal') return closeModal();
 
       if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
@@ -5213,8 +6342,9 @@ function contextHeader(inputs, handoff = '') {
       const snapshot = await callHub('mindflow.getSnapshot', {});
       if (version !== navigationVersion) return;
       ui.snap = snapshot;
+      restoreInitialNavFromSnapshot();
       renderAll(forceTree);
-      if (ui.inspectorOpen && previous === ui.inspectorNodeId) await refreshInspectorChat(false);
+      if (ui.inspectorOpen && (previous === ui.inspectorNodeId || !previous)) await refreshInspectorChat(false);
     } catch (err) {
       byId('sync-note').hidden = false;
       byId('sync-note').textContent = '连接中断 · 草稿已保留，正在重连';
@@ -5237,10 +6367,12 @@ function contextHeader(inputs, handoff = '') {
   setupCanvasGestures();
   applyViewportTransform();
   await loadPersistedTheme();
+  await loadPersistedNotifs();
   await reloadSnapshot(true);
 
   window.addEventListener('resize', () => {
     closePopMenu();
+    closeNotifPopover();
     requestAnimationFrame(drawEdges);
   });
 

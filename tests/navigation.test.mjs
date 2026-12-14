@@ -101,3 +101,169 @@ test('desk indexes unopened workspaces without creating pages and tracks unread 
   assert.equal(badge.textContent,1)
   assert.equal(ui.snap.pages.length,0)
 })
+
+test('notifications track running -> finished transitions, jump-and-dismiss, manual dismiss and clear-all without historical flood', async () => {
+  const store = new Map()
+  const localStorage = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v))
+  }
+  const now = Date.now()
+  const project = { id: 'repo', hostId: 'mac', workDir: '/repo', title: 'ContextDock' }
+  const oldDone = { host: 'mac', workDir: '/repo', title: '昨日旧任务', orcaSessionId: 'old1', state: 'done', messageVersion: 'v0', updatedAt: now - 86400000 }
+  const liveRun = { host: 'mac', workDir: '/repo', title: 'Astra 子代理任务', orcaSessionId: 'run1', agent: 'codex', model: 'gpt-6.3-astra', state: 'working', messageVersion: 's1', updatedAt: now }
+  const page = {
+    id: 'p1',
+    title: 'ContextDock',
+    workDir: '/repo',
+    projectHost: 'mac',
+    nodes: [
+      { id: 'n_old', title: '昨日旧任务', host: 'mac', sessionHost: 'mac', orcaSessionId: 'old1', liveState: 'done', lastAssistantMessage: 'old' },
+      { id: 'n_run', parentId: 'n_old', subagent: true, title: 'Astra 子代理任务', agent: 'codex', model: 'gpt-6.3-astra', host: 'mac', sessionHost: 'mac', orcaSessionId: 'run1', liveState: 'working' }
+    ]
+  }
+  const elements = new Map([
+    ['desk-count', {}],
+    ['notif-btn', { classList: { toggle() {} }, setAttribute() {}, getBoundingClientRect: () => ({ right: 320, bottom: 38 }) }],
+    ['notif-popover', { style: {}, classList: { add() {}, remove() {}, contains: () => false } }]
+  ])
+  const jumped = []
+  const ui = {
+    snap: { catalog: { projects: [project], hosts: [{ id: 'mac', label: 'MacBook Pro', online: true }], models: [] }, pages: [page], activePageId: 'p1', orcaSessions: [oldDone, liveRun] },
+    busyNodes: new Set(),
+    notifOpen: false
+  }
+  const c = vm.createContext({
+    ui,
+    localStorage,
+    ICONS: { bell: '<svg></svg>', close: 'x' },
+    esc: s => String(s ?? ''),
+    stripLeadingEmoji: s => String(s ?? ''),
+    findHostMeta: () => ({ id: 'mac', label: 'MacBook Pro', online: true }),
+    findModelMeta: (a, m) => ({ cleanLabel: m || a }),
+    findNodePlan: () => null,
+    activity: n => n.liveState === 'working' ? '运行中' : '已就绪',
+    activePage: () => page,
+    closeModal: () => {},
+    closeInspector: () => {},
+    selectPage: () => {},
+    locateTask: id => jumped.push(id),
+    byId: id => elements.get(id),
+    window: { innerWidth: 1280, innerHeight: 800 },
+    document: { hidden: false, getElementById: id => elements.get(id) }
+  })
+  for (const name of ['projects', 'sessions', 'desk']) {
+    vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/' + name + '.js', import.meta.url), 'utf8'), c)
+  }
+
+  // 1. First boot seeds historical done task (old1), only surfaces active running task (run1)
+  c.trackChanges()
+  assert.equal(c.activeNotifications().length, 1)
+  assert.equal(c.activeNotifications()[0].kind, 'running')
+  assert.match(elements.get('notif-btn').innerHTML, /运行中 1/)
+
+  // 2. Manual dismiss on running task stays muted even when streaming chunks update messageVersion
+  const runKey = c.activeNotifications()[0].key
+  c.dismissNotification(runKey)
+  assert.equal(c.activeNotifications().length, 0)
+  liveRun.messageVersion = 's2'
+  c.trackChanges()
+  assert.equal(c.activeNotifications().length, 0)
+
+  // 3. Running task finishes -> immediately surfaces as finished notification!
+  liveRun.state = 'done'
+  liveRun.messageVersion = 'final1'
+  page.nodes[1].liveState = 'done'
+  page.nodes[1].lastAssistantMessage = '已完成全部修改'
+  c.trackChanges()
+  assert.equal(c.activeNotifications().length, 1)
+  assert.equal(c.activeNotifications()[0].kind, 'finished')
+  assert.match(elements.get('notif-btn').innerHTML, /已完成 1/)
+
+  // 4. Late-connecting worker with historical old session does NOT flood finished notifications
+  ui.snap.orcaSessions.push({
+    host: 'mac', workDir: '/repo', title: '三天前旧对话', orcaSessionId: 'ancient', state: 'done', messageVersion: 'a0', updatedAt: now - 3 * 86400000
+  })
+  c.trackChanges()
+  assert.equal(c.activeNotifications().length, 1)
+
+  // 5. Clicking notification jumps to task AND clears the finished notification
+  await c.jumpToNotification(runKey)
+  assert.deepEqual(jumped, ['n_run'])
+  assert.equal(c.activeNotifications().length, 0)
+  assert.doesNotMatch(elements.get('notif-btn').innerHTML, /已完成/)
+
+  // 6. Fast new completion (v1 -> v2) triggers finished notification and clearAllNotifications dismisses it
+  liveRun.messageVersion = 'final2'
+  c.trackChanges()
+  assert.equal(c.activeNotifications().length, 1)
+  c.clearAllNotifications()
+  assert.equal(c.activeNotifications().length, 0)
+})
+
+test('default view mode is mindmap and refresh restores persisted active page and selected node', () => {
+  const runtimeSrc = fs.readFileSync(new URL('../mindflow-ui/runtime.js', import.meta.url), 'utf8')
+  const store = new Map()
+  const localStorage = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v))
+  }
+  const inspectorEl = { closed: true, classList: { remove(cls) { if (cls === 'closed') inspectorEl.closed = false } } }
+  const calls = []
+  const makeCtx = (viewAttr = 'map') => {
+    const ctx = vm.createContext({
+      window: {},
+      localStorage,
+      AbortSignal,
+      fetch: async () => ({ ok: true, json: async () => ({ ok: true, output: {} }) }),
+      document: {
+        documentElement: {
+          getAttribute: attr => attr === 'data-view' ? viewAttr : 'dark',
+          setAttribute: () => {}
+        },
+        body: { classList: { toggle() {}, add() {}, remove() {} } },
+        getElementById: id => id === 'inspector' ? inspectorEl : { innerHTML: '', textContent: '', style: {} }
+      }
+    })
+    vm.runInContext(runtimeSrc.split('  mobileMedia.addEventListener')[0].replace('const mobileMedia = window.matchMedia(\'(max-width: 768px)\');', 'const mobileMedia = { matches: false };'), ctx)
+    ctx.callHub = async (name, input) => { calls.push([name, input]); return {} }
+    return vm.runInContext('({ ui, savePersistedViewMode, savePersistedNavState, restoreInitialNavFromSnapshot })', ctx)
+  }
+
+  // 1. Default view mode (when data-view is 'map' / unset) is Mindmap (listView === false)
+  const boot1 = makeCtx('map')
+  assert.equal(boot1.ui.listView, false)
+  boot1.ui.snap = {
+    activePageId: 'page_a',
+    selectedNodeId: 'n1',
+    pages: [
+      { id: 'page_a', workDir: '/proj/a', projectHost: 'mac', nodes: [{ id: 'n1' }] },
+      { id: 'page_b', workDir: '/proj/b', projectHost: 'mac', nodes: [{ id: 'b1' }, { id: 'b2' }] }
+    ]
+  }
+  // User switches to page_b, opens b2 in inspector, keeps mindmap mode
+  boot1.ui.viewPageId = 'page_b'
+  boot1.ui.inspectorNodeId = 'b2'
+  boot1.ui.inspectorOpen = true
+  boot1.savePersistedViewMode(false)
+  boot1.savePersistedNavState('page_b')
+  assert.equal(store.get('mindflow_view_mode'), 'map')
+
+  // 2. Simulate full browser refresh where server activePageId was left on page_a
+  const boot2 = makeCtx(store.get('mindflow_view_mode'))
+  assert.equal(boot2.ui.listView, false)
+  boot2.ui.persistedNav = JSON.parse(store.get('mindflow_client_nav_v1'))
+  boot2.ui.snap = {
+    activePageId: 'page_a',
+    selectedNodeId: 'n1',
+    pages: [
+      { id: 'page_a', workDir: '/proj/a', projectHost: 'mac', nodes: [{ id: 'n1' }] },
+      { id: 'page_b', workDir: '/proj/b', projectHost: 'mac', nodes: [{ id: 'b1' }, { id: 'b2' }] }
+    ]
+  }
+  boot2.restoreInitialNavFromSnapshot()
+  assert.equal(boot2.ui.viewPageId, 'page_b')
+  assert.equal(boot2.ui.inspectorOpen, true)
+  assert.equal(boot2.ui.inspectorNodeId, 'b2')
+  assert.equal(inspectorEl.closed, false)
+})

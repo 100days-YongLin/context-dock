@@ -47,13 +47,15 @@
       }
 
       const isUser = e.role === 'user';
-      const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[]};
+      const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const text=isUser?unpackPrompt(rawText):rawText;
       const images=[...(e.images || []),...unpacked.images].filter(i=>typeof i?.path==='string');
+      const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
       blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         <div class="msg-body">${isUser ? esc(text) : formatMessageBodyHtml(text)}</div>
         ${imageMarkup(images)}
-        ${text === unpacked.text || images.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
+        ${text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
           ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
@@ -93,6 +95,7 @@
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
+    if (typeof savePersistedNavState === 'function') savePersistedNavState();
     if (!ui.listView && !mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
       const card = byId('wf-node-'+nodeId)?.getBoundingClientRect();
@@ -110,6 +113,7 @@
     ui.inspectorNodeId = '';
     ui.chatReqSeq++;
     document.getElementById('inspector').classList.add('closed');
+    if (typeof savePersistedNavState === 'function') savePersistedNavState();
   }
 
   function mergeHistory(previous,chat,older) {
@@ -154,6 +158,10 @@
     }
     if (node.planId) return refreshPlanPanel(box,node,switching,forceScrollBottom);
     if (!node.orcaSessionId) {
+      if (node.planStepState === 'sending' || node.planStepState === 'running') {
+        paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],false);
+        return;
+      }
       const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
@@ -236,10 +244,84 @@
     }
   }
 
-  async function sendInspectorPrompt() {
+  function renderQueueTray(page, node) {
+    const tray = byId('compose-queue');
+    if (!tray) return;
+    const queue = Array.isArray(node?.messageQueue) ? node.messageQueue : [];
+    const sig = JSON.stringify(queue);
+    if (tray.dataset.sig === sig) return;
+    tray.dataset.sig = sig;
+    if (!queue.length) {
+      tray.hidden = true;
+      tray.innerHTML = '';
+      return;
+    }
+    tray.hidden = false;
+    tray.innerHTML = `<div class="queue-head"><span>待发队列 · ${queue.length} 条（当前轮完成后按序自动发送）</span></div>` +
+      queue.map((q, idx) => {
+        const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
+        const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
+        return `<div class="queue-card" data-qid="${esc(q.id)}">
+          <span class="queue-idx">#${idx + 1}</span>
+          <span class="queue-text" title="${esc(q.text || attNames)}">${esc(q.text || '［仅附件］')}${attCount ? ` <small class="queue-att-tag">附件×${attCount}</small>` : ''}</span>
+          <span class="queue-ops">
+            ${idx > 0 ? `<button type="button" class="mini-tool" data-queue-op="up" data-qid="${esc(q.id)}" title="上移">↑</button>` : ''}
+            ${idx < queue.length - 1 ? `<button type="button" class="mini-tool" data-queue-op="down" data-qid="${esc(q.id)}" title="下移">↓</button>` : ''}
+            <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回至输入框编辑">编辑</button>
+            <button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送 (--now)">插队</button>
+            <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除">×</button>
+          </span>
+        </div>`;
+      }).join('');
+  }
+
+  byId('compose-queue')?.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-queue-op]');
+    if (!btn) return;
+    const page = activePage();
+    const nodeId = ui.inspectorNodeId;
+    if (!page || !nodeId) return;
+    const op = btn.dataset.queueOp;
+    const itemId = btn.dataset.qid;
+    btn.disabled = true;
+    void runUiTask(async () => {
+      try {
+        const apiOp = op === 'up' || op === 'down' ? 'reorder' : op;
+        const res = await callHub('mindflow.queue', {
+          op: apiOp,
+          dir: op === 'up' ? 'up' : 'down',
+          pageId: page.id,
+          nodeId,
+          itemId
+        });
+        if (res?.snapshot && activePage()?.id === page.id) ui.snap = res.snapshot;
+        if (op === 'withdraw' && res?.withdrawn) {
+          const inp = byId('ins-input');
+          const cur = inp.value.trim();
+          inp.value = cur ? `${res.withdrawn.text}\n${cur}`.trim() : (res.withdrawn.text || '');
+          storeDraft(inp.dataset.key, inp.value);
+          resizeComposer(inp);
+          const restoredAtts = [
+            ...(res.withdrawn.images || []).map(x => ({ ...x, isImage: true })),
+            ...(res.withdrawn.files || []).map(x => ({ ...x, isImage: false }))
+          ];
+          if (restoredAtts.length) addPreloadedAttachments(restoredAtts);
+          updateSendAvailability();
+          inp.focus();
+        }
+        renderAll(true);
+        const updatedNode = activePage()?.nodes?.find(n => n.id === nodeId);
+        if (updatedNode) showTaskDetails(activePage(), updatedNode);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  async function sendInspectorPrompt({ steer = false } = {}) {
     const page = activePage();
     const targetNodeId = ui.inspectorNodeId;
-    if (!page || !targetNodeId || ui.busyNodes.has(targetNodeId)) return;
+    if (!page || !targetNodeId) return;
     if (!page.nodes.some((n) => n.id === targetNodeId)) {
       showToast('当前抽屉节点不属于激活工作区，已自动收起');
       closeInspector();
@@ -248,18 +330,61 @@
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
     const imageKey=inp.dataset.images;
-    const images=pendingImages(imageKey);
+    const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
-    if (node.planId || (!text && !images.length) || !checkTarget(node)) return;
-    if (images.some(i=>!i.dataUrl)) return showToast('正在读取图片，请稍候');
+    if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
+    if (allAttachments.some(i=>!i.dataUrl)) return showToast('正在读取附件，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
     const project = byId('target-project');
     if (!project.hidden && !project.value) {
       project.focus();
       return showToast('请先选择目标机器的 Orca 项目');
     }
+    const images = allAttachments.filter(x => x.isImage);
+    const files = allAttachments.filter(x => !x.isImage);
     const key = inp.dataset.key;
 
+    const relay = node.orcaSessionId && ((node.launchedModel !== undefined && node.model && node.launchedModel !== node.model)
+      || (node.launchedAgent && node.launchedAgent !== node.agent)
+      || (node.sessionHost && node.sessionHost !== node.host)
+      || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
+    const isSessionBusy = Boolean(
+      node.orcaSessionId &&
+      !relay &&
+      (['working', 'waiting', 'blocked'].includes(node.liveState) || ui.busyNodes.has(targetNodeId))
+    );
+
+    if (isSessionBusy && !steer) {
+      for (const item of allAttachments) removeImage(imageKey, item);
+      storeDraft(key, null);
+      inp.value = '';
+      resizeComposer(inp);
+      updateSendAvailability();
+      try {
+        const qRes = await callHub('mindflow.queue', {
+          op: 'enqueue',
+          pageId: page.id,
+          nodeId: targetNodeId,
+          text,
+          images,
+          files
+        });
+        if (qRes?.snapshot && activePage()?.id === page.id) ui.snap = qRes.snapshot;
+        renderAll(true);
+        const refreshedNode = activePage()?.nodes?.find(n => n.id === targetNodeId);
+        if (refreshedNode) showTaskDetails(activePage(), refreshedNode);
+      } catch (err) {
+        inp.value = text;
+        storeDraft(key, text);
+        resizeComposer(inp);
+        if (allAttachments.length) addPreloadedAttachments(allAttachments);
+        updateSendAvailability();
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+
+    if (ui.busyNodes.has(targetNodeId) && !steer) return;
     ui.busyNodes.add(targetNodeId);
     showTaskDetails(page,node);
     renderWorkflowTrees(true);
@@ -270,10 +395,13 @@
         pageId: page.id,
         nodeId: targetNodeId,
         ...(!project.hidden ? {targetWorkDir:project.value} : {}),
-        images,promptOverride: text
+        images,
+        files,
+        steer: Boolean(steer),
+        promptOverride: text
       });
       if (activePage()?.id === page.id) ui.snap = result;
-      for (const image of images) removeImage(imageKey,image);
+      for (const item of allAttachments) removeImage(imageKey,item);
       if ((readDraft(key) || '').trim() === text) {
         storeDraft(key,null);
         if (inp.dataset.key === key) { inp.value = ''; resizeComposer(inp); }
@@ -290,9 +418,33 @@
   }
 
   document.getElementById('ins-input').addEventListener('keydown', (ev) => {
+    if (typeof atState !== 'undefined' && atState.open) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        const len = atState.items.length;
+        atState.activeIdx = (atState.activeIdx + (ev.key === 'ArrowDown' ? 1 : -1) + len) % len;
+        renderAtPopover();
+        return;
+      }
+      if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.isComposing) {
+        ev.preventDefault();
+        applyAtCandidate(atState.activeIdx);
+        return;
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeAtPopover();
+        return;
+      }
+    }
+    if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey) && !ev.isComposing) {
+      ev.preventDefault();
+      void sendInspectorPrompt({ steer: true });
+      return;
+    }
     if (ev.key === 'Enter' && !ev.shiftKey && !mobileMedia.matches && !ev.isComposing) {
       ev.preventDefault();
-      void sendInspectorPrompt();
+      void sendInspectorPrompt({ steer: false });
     }
   });
 

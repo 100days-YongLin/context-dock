@@ -3,7 +3,7 @@ import { validateIncomingImages, validateIncomingFiles, formatPromptWithAttachme
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
-import { setDeskFlag, setTabLabel, renameTarget, renameOrca } from './labels.mjs'
+import { setDeskFlag, setTabLabel, setTabOrder, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
 import { execFile } from 'node:child_process'
@@ -601,6 +601,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     plans:summaries,
     desk: raw.desk || {},
     tabLabels: raw.tabLabels || {},
+    tabOrders: raw.tabOrders || {},
     activePageId: raw.activePageId || enrichedPages[0]?.id || '',
     selectedNodeId: raw.selectedNodeId || '',
     totalRunning,
@@ -1221,6 +1222,7 @@ export async function mutateMindflowGraph(
   }
   saveMindflowRaw(root, (st) => {
     if (op === 'setDeskFlag') return setDeskFlag(st,payload)
+    if (op === 'setTabOrder') return setTabOrder(st, payload)
     if (op === 'setTabLabel') return setTabLabel(st, payload)
     if (op === 'selectPage') {
       const p = st.pages.find((x) => x.id === payload.pageId)

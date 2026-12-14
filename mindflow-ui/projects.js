@@ -56,13 +56,20 @@
     void saveSelection({op:'selectPage',pageId},navigationVersion);
   }
 
+  function tabComparator(keys = []) {
+    const rank = new Map(keys.map((key,i)=>[key,i]));
+    return (a,b) => (rank.get(a.editKey) ?? keys.length) - (rank.get(b.editKey) ?? keys.length)
+      || a.order - b.order;
+  }
+
   // Match old workspaces by directory before falling back to their first node's host.
   function projectGroups(snapshot) {
+    const orders = snapshot.tabOrders || {};
     const labels = snapshot.tabLabels || {};
     const projects = snapshot.catalog?.projects || [];
     const groups = new Map();
     function add(key, title, order, item) {
-      if (!groups.has(key)) groups.set(key,{key,title,order,items:[]});
+      if (!groups.has(key)) groups.set(key,{key,editKey:'group:'+key,title,order,items:[]});
       groups.get(key).items.push(item);
     }
     const remaining = new Set(snapshot.pages);
@@ -85,15 +92,14 @@
     for (const page of remaining) {
       add('custom','其他工作区',1000,{page,editKey:'page:'+page.id,title:page.title,dir:page.workDir || '',order:999});
     }
-    const sorted = [...groups.values()].sort((a,b) => a.order-b.order);
+    const sorted = [...groups.values()].sort(tabComparator(orders.groups));
     for (const g of sorted) {
-      g.editKey = 'group:'+g.key;
       g.original = groupTitle(g.title);
       g.label = labels[g.editKey] || g.original;
       if (sorted.some(other => other !== g && (labels['group:'+other.key] || groupTitle(other.title)) === g.label)) {
         g.label += ' · ' + (g.items[0].project?.hostLabel || g.items[0].host || '自建');
       }
-      g.items.sort((a,b)=>a.order-b.order);
+      g.items.sort(tabComparator(orders['items:'+g.key]));
       for (const item of g.items) {
         item.original = item.title;
         item.title = labels[item.editKey] || item.title;
@@ -137,7 +143,7 @@
     return `<label><input type="checkbox" id="sync-orca" checked> 同步修改 ${esc(device.label || host)} 的 Orca ${noun}名称</label>`;
   }
 
-  function editTab(entry,kind) {
+  function editTab(entry,kind,scope) {
     const key = entry.editKey;
     const current = ui.snap.tabLabels?.[key];
     const project = ui.snap.catalog.projects.find(p => p.id && key === 'project:'+JSON.stringify([p.hostId || 'local',p.id]));
@@ -149,6 +155,7 @@
       ${project ? renameOption(project.hostId || 'local','子项目') : '<small>仅修改 MindFlow 显示名。Orca 暂不支持同步此项。</small>'}
       <small>原名为「${esc(source)}」。不会更改文件夹路径。</small>
       <div class="picker-head"><button class="icon-pill-btn" id="reset-tab" ${current?'':'disabled'}>恢复原名</button>
+      ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
       <button id="save-tab" class="icon-pill-btn primary">保存</button></div>`);
     const field = byId('tab-name'), save = byId('save-tab'), reset = byId('reset-tab');
     const submit = label => runUiTask(async()=>{
@@ -167,20 +174,127 @@
         renderChrome();
       } finally { save.textContent = "保存"; save.disabled = false; reset.disabled = !current; }
     });
+    const resetOrder = byId('reset-order');
+    if (resetOrder) resetOrder.onclick = () => {
+      closeModal();
+      void saveTabOrder(scope,[]);
+    };
     field.select();
     field.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
     save.onclick = () => field.value.trim() ? submit(field.value.trim()) : showToast('请填写名称');
     reset.onclick = () => submit('');
   }
 
-  function paintTabs(track,rows,activeIndex,select) {
+  // Keep only the latest pending order per row while its previous write is in flight.
+  const pendingOrders = new Map();
+  function applyTabOrder(scope,keys) {
+    const orders = ui.snap.tabOrders ??= {};
+    if (keys?.length) orders[scope] = keys;
+    else delete orders[scope];
+  }
+
+  async function saveTabOrder(scope,keys) {
+    const pending = pendingOrders.get(scope);
+    let saved = ui.snap.tabOrders?.[scope];
+    pendingOrders.set(scope,keys);
+    applyTabOrder(scope,keys);
+    renderChrome();
+    if (pending) return;
+    while (pendingOrders.has(scope)) {
+      const next = pendingOrders.get(scope);
+      try {
+        await callHub('mindflow.mutate',{op:'setTabOrder',scope,keys:next});
+        saved = next;
+      } catch (error) {
+        if (pendingOrders.get(scope) !== next) continue;
+        pendingOrders.delete(scope);
+        applyTabOrder(scope,saved);
+        renderChrome();
+        showToast('顺序保存失败 · '+error.message);
+        return;
+      }
+      if (pendingOrders.get(scope) === next) {
+        applyTabOrder(scope,next);
+        pendingOrders.delete(scope);
+      }
+    }
+  }
+
+  function moveTab(rows,scope,from,to) {
+    if (to === from || to < 0 || to >= rows.length) return;
+    const keys = rows.map(row=>row.editKey);
+    keys.splice(to,0,keys.splice(from,1)[0]);
+    void saveTabOrder(scope,keys);
+  }
+
+  function startTabDrag(e,track,rows,scope,from) {
+    if (e.button !== 0 || !e.isPrimary || rows.length < 2) return;
+    const button = e.currentTarget;
+    const tabs = [...track.children];
+    let dragging = false, x = e.clientX, target = from, frame, marker;
+
+    function indicate() {
+      marker?.classList.remove('drop-before','drop-after');
+      const slot = tabs.findIndex(tab=>{
+        const rect = tab.getBoundingClientRect();
+        return x < rect.left + rect.width/2;
+      });
+      const index = slot < 0 ? tabs.length : slot;
+      target = index > from ? index-1 : index;
+      marker = tabs[index] || tabs.at(-1);
+      if (target !== from) marker.classList.add(slot < 0 ? 'drop-after' : 'drop-before');
+    }
+    function scroll() {
+      // A catalog refresh can detach the captured button before pointerup.
+      if (!button.isConnected) return finish(e);
+      const {left,right} = track.getBoundingClientRect();
+      const speed = x < left+36 ? x-left-36 : x > right-36 ? x-right+36 : 0;
+      const before = track.scrollLeft;
+      track.scrollLeft += Math.max(-14,Math.min(14,speed/2));
+      if (track.scrollLeft !== before) indicate();
+      frame = requestAnimationFrame(scroll);
+    }
+    function move(event) {
+      if (event.pointerId !== e.pointerId) return;
+      x = event.clientX;
+      if (!dragging) {
+        const dx = Math.abs(x-e.clientX);
+        if (dx < 6 || dx <= Math.abs(event.clientY-e.clientY)) return;
+        dragging = true;
+        button.classList.add('dragging');
+        track.classList.add('reordering-tabs');
+        frame = requestAnimationFrame(scroll);
+      }
+      indicate();
+    }
+    function finish(event) {
+      if (event.pointerId !== e.pointerId) return;
+      button.onpointermove = button.onpointerup = button.onpointercancel = button.onlostpointercapture = null;
+      if (!dragging) return;
+      cancelAnimationFrame(frame);
+      button.classList.remove('dragging');
+      track.classList.remove('reordering-tabs');
+      marker?.classList.remove('drop-before','drop-after');
+      if (event.type !== 'pointerup') return;
+      // Pointer capture directs the synthetic click back to the original button.
+      const block = click => { click.preventDefault(); click.stopImmediatePropagation(); };
+      track.addEventListener('click',block,true);
+      setTimeout(()=>track.removeEventListener('click',block,true),0);
+      moveTab(rows,scope,from,target);
+    }
+    button.setPointerCapture(e.pointerId);
+    button.onpointermove = move;
+    button.onpointerup = button.onpointercancel = button.onlostpointercapture = finish;
+  }
+
+  function paintTabs(track,rows,activeIndex,select,scope) {
     const kind = track.id === 'group-tabs' ? '项目' : '子项目';
     const edit = track.previousElementSibling;
-    edit.onclick = () => editTab(rows[activeIndex],kind);
+    edit.onclick = () => editTab(rows[activeIndex],kind,scope);
     edit.title = '编辑'+kind+'名称';
     edit.setAttribute('aria-label',edit.title);
     if (!edit.querySelector('svg')) edit.insertAdjacentHTML('beforeend',ICONS.pencil);
-    const signature = JSON.stringify([activeIndex,rows]);
+    const signature = JSON.stringify([scope,activeIndex,rows]);
     if (track.dataset.signature === signature) return;
     track.dataset.signature = signature;
     const buttons = rows.map((row,i)=>{
@@ -191,8 +305,17 @@
       button.textContent = row.label;
       if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working"></span>');
       if (row.count) button.insertAdjacentHTML('beforeend',`<small>${row.count}</small>`);
-      button.oncontextmenu = e => { e.preventDefault(); editTab(row,kind); };
-      button.onkeydown = e => { if (e.key === 'F2') { e.preventDefault(); editTab(row,kind); } };
+      button.oncontextmenu = e => { e.preventDefault(); editTab(row,kind,scope); };
+      button.onpointerdown = e => startTabDrag(e,track,rows,scope,i);
+      button.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight F2');
+      button.onkeydown = e => {
+        if (e.key === 'F2') { e.preventDefault(); editTab(row,kind,scope); }
+        if (!e.altKey || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
+        e.preventDefault();
+        const to = i + (e.key === 'ArrowLeft' ? -1 : 1);
+        moveTab(rows,scope,i,to);
+        track.children[to]?.focus();
+      };
       button.onclick = () => runUiTask(()=>select(i));
       return button;
     });
@@ -211,6 +334,7 @@
   }
 
   function renderProjectTabs(page) {
+    for (const [scope,keys] of pendingOrders) applyTabOrder(scope,keys);
     const groups = projectGroups(ui.snap);
     const matches = i => pendingProject
       ? i.host === pendingProject.host && i.dir === pendingProject.dir : i.page === page;
@@ -222,9 +346,9 @@
     paintTabs(byId('group-tabs'),groups.map(g=>({
       editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g).page?.id || preferred(g).dir,
       key:g.key,busy:g.items.some(i=>i.page?.runningCount)
-    })),groups.indexOf(selected),i=>openProject(preferred(groups[i])));
+    })),groups.indexOf(selected),i=>openProject(preferred(groups[i])),'groups');
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       key:i.page?.id || i.host + i.dir,busy:i.page?.runningCount
-    })),selected.items.findIndex(matches),i=>openProject(selected.items[i]));
+    })),selected.items.findIndex(matches),i=>openProject(selected.items[i]),'items:'+selected.key);
   }

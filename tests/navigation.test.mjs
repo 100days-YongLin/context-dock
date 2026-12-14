@@ -267,3 +267,76 @@ test('default view mode is mindmap and refresh restores persisted active page an
   assert.equal(boot2.ui.inspectorNodeId, 'b2')
   assert.equal(inspectorEl.closed, false)
 })
+
+test('custom group and item ranks precede new entries in default order',()=>{
+  const {context:c}=panel()
+  const projects=['a','b','c','d','e','f','g'].map((id,i)=>({
+    id,title:id,hostId:'mac',workDir:'/'+id,groupId:i<4?'a':id,groupOrder:9-i,projectOrder:9-i
+  }))
+  const snapshot={pages:[],catalog:{projects}}
+  const group=id=>'group:["mac","'+id+'"]'
+  const item=id=>'project:["mac","'+id+'"]'
+  assert.deepEqual(Array.from(c.projectGroups(snapshot),g=>g.key),['g','f','e','a'].map(id=>group(id).slice(6)))
+  snapshot.tabOrders={groups:[group('a'),group('e')],'items:["mac","a"]':[item('a'),item('b')]}
+  const groups=c.projectGroups(snapshot)
+  assert.deepEqual(Array.from(groups,g=>g.editKey),['a','e','g','f'].map(group))
+  assert.deepEqual(Array.from(groups[0].items,i=>i.editKey),['a','b','d','c'].map(item))
+})
+
+test('rapid tab moves stay optimistic and roll back only the failed row',async()=>{
+  const {context:c,requests}=panel()
+  const rows=['a','b','c'].map(id=>({editKey:'group:'+id}))
+  c.moveTab(rows,'groups',0,0)
+  assert.equal(requests.length,0)
+  c.moveTab(rows,'groups',0,2)
+  const first=['group:b','group:c','group:a']
+  assert.deepEqual(c.ui.snap.tabOrders.groups,first)
+  c.saveTabOrder('groups',[])
+  assert.equal(c.ui.snap.tabOrders.groups,undefined)
+  assert.equal(requests.length,1)
+  requests[0].resolve({})
+  await tick()
+  assert.deepEqual(requests[1].input.keys,[])
+  c.ui.snap.tabOrders['items:custom']=['page:p']
+  requests[1].reject(Error('offline'))
+  await tick()
+  assert.deepEqual(c.ui.snap.tabOrders.groups,first)
+  assert.deepEqual(c.ui.snap.tabOrders['items:custom'],['page:p'])
+})
+
+test('tab drag distinguishes clicks, cancellation, refresh and an actual drop',()=>{
+  const {context:c,requests}=panel()
+  const rows=['a','b','c'].map(id=>({editKey:'group:'+id}))
+  const children=rows.map((_,i)=>({
+    classList:new Set(),isConnected:true,setPointerCapture(){},
+    getBoundingClientRect:()=>({left:100*i,width:100})
+  }))
+  const track={children,classList:new Set(),addEventListener(){},removeEventListener(){}}
+  for (const entry of [track,...children]) entry.classList.remove=entry.classList.delete
+  const button=children[0]
+  let frame
+  Object.assign(c,{requestAnimationFrame:fn=>{frame=fn},cancelAnimationFrame:()=>{frame=null},setTimeout})
+  const down={button:0,isPrimary:true,currentTarget:button,pointerId:1,clientX:50,clientY:5,type:'pointerdown'}
+  const start=x=>{
+    c.startTabDrag(down,track,rows,'groups',0)
+    button.onpointermove({...down,clientX:x})
+  }
+  start(55)
+  assert.equal(button.classList.size,0)
+  button.onpointerup({...down,type:'pointerup'})
+  start(160)
+  assert.ok(children[2].classList.has('drop-before'))
+  button.onpointercancel({...down,type:'pointercancel'})
+  assert.equal(track.classList.size,0)
+  start(170)
+  button.isConnected=false
+  frame()
+  assert.equal(frame,null)
+  assert.equal(requests.length,0)
+  button.isConnected=true
+  start(270)
+  assert.ok(children[2].classList.has('drop-after'))
+  button.onpointerup({...down,type:'pointerup',clientX:270})
+  assert.deepEqual(requests[0].input.keys,['group:b','group:c','group:a'])
+  assert.equal(track.classList.size,0)
+})

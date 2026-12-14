@@ -98,6 +98,16 @@
   .session-entry .row-summary { color:var(--muted); }
   .subprojects { display:flex; flex:none; gap:10px; align-items:center; padding:5px 12px; background:var(--chrome); border-bottom:1px solid var(--border); }
   .nav-label { color:var(--muted); font-size:11px; flex:none; padding:0 4px; }
+  .tabs-track { padding-inline:4px; }
+  .ws-tab { position:relative; user-select:none; touch-action:pan-y; }
+  .ws-tab.dragging { opacity:0.45; cursor:grabbing; }
+  .tabs-track.reordering-tabs,.tabs-track.reordering-tabs .ws-tab { cursor:grabbing; touch-action:none; }
+  .ws-tab.drop-before::before,.ws-tab.drop-after::after {
+    content:''; position:absolute; top:4px; bottom:4px; width:2px;
+    border-radius:2px; background:var(--accent); pointer-events:none;
+  }
+  .ws-tab.drop-before::before { left:-4px; }
+  .ws-tab.drop-after::after { right:-4px; }
   #group-tabs .ws-tab { padding:0 8px; gap:5px; }
   #group-tabs .ws-tab.active { background:var(--accent-soft); border-color:transparent; color:var(--accent-fg); box-shadow:none; }
   #group-tabs small { font-size:10px; font-variant-numeric:tabular-nums; opacity:.8; }

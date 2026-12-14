@@ -1,6 +1,24 @@
+const validTabKey = key => typeof key === 'string' && /^(group|project|page):/.test(key) && key.length <= 8192
+
+export function setTabOrder(state, {scope, keys}) {
+  if (typeof scope !== 'string' || scope.length > 512 ||
+      (scope !== 'groups' && !scope.startsWith('items:')) ||
+      ['__proto__','constructor','prototype'].includes(scope)) {
+    throw Error('无效的排序范围')
+  }
+  if (!Array.isArray(keys) || keys.length > 300 || !Array.from(keys).every(validTabKey)) {
+    throw Error('无效的项目标识')
+  }
+  state.tabOrders ??= {}
+  if (keys.length) state.tabOrders[scope] = [...new Set(keys)]
+  else delete state.tabOrders[scope]
+  if (!Object.keys(state.tabOrders).length) delete state.tabOrders
+  return state
+}
+
 // Display names are separate from the Orca catalog and workspace paths.
 export function setTabLabel(state, {key, label}) {
-  if (typeof key !== 'string' || !/^(group|project|page):/.test(key) || key.length > 8192) {
+  if (!validTabKey(key)) {
     throw Error('无效的项目标识')
   }
   if (typeof label !== 'string' || label.length > 100 || /[\r\n]/.test(label)) {

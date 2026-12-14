@@ -6,7 +6,7 @@ import { compactInputs } from './context.mjs'
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { setDeskFlag, setTabLabel, renameTarget } from './labels.mjs'
+import { setDeskFlag, setTabLabel, setTabOrder, renameTarget } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
 import crypto from 'node:crypto'
@@ -520,6 +520,7 @@ export function createStandaloneHub({
       plans:summaries,
       desk: raw.desk || {},
       tabLabels: raw.tabLabels || {},
+      tabOrders: raw.tabOrders || {},
       activePageId: raw.activePageId || pages[0]?.id || '',
       selectedNodeId: raw.selectedNodeId || '',
       totalRunning,
@@ -566,7 +567,7 @@ export function createStandaloneHub({
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
       'setDeskFlag',
-      'setTabLabel',
+      'setTabLabel', 'setTabOrder',
       'selectPage',
       'selectNode',
       'setParent',
@@ -586,6 +587,7 @@ export function createStandaloneHub({
 
     saveState((st) => {
       if (op === 'setDeskFlag') return setDeskFlag(st,payload)
+      if (op === 'setTabOrder') return setTabOrder(st, payload)
       if (op === 'setTabLabel') return setTabLabel(st, payload)
       if (op === 'selectPage') {
         const p = st.pages.find((x) => x.id === payload.pageId)

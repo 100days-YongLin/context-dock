@@ -725,3 +725,35 @@ test('Orca native coordinator/handoff lineage auto-links existing nodes, auto-sp
   })
   assert.equal(buildSnapshot().pages[0].nodes.some(n => n.orcaSessionId === cSid2), false)
 })
+
+for (const mode of ['local','hub']) {
+  test(mode+': tab orders persist, validate, deduplicate and reset by scope',async t=>{
+    const remote=mode==='hub'?await hub(t):null
+    const dir=remote?.dir || fixture(t)
+    const file=path.join(dir,remote?'hub-state.json':'mindflow.json')
+    const read=()=>JSON.parse(fs.readFileSync(file)).tabOrders
+    async function save(scope,keys) {
+      const op='setTabOrder'
+      if (!remote) return mutateMindflowGraph(dir,{op,payload:{scope,keys}})
+      const res=await remote.api('request',{name:'mindflow.mutate',input:{op,scope,keys}})
+      if (!res.ok) throw Error(res.error)
+      return res.output
+    }
+    const groups=['group:custom','group:["mac","g"]']
+    await save('groups',[...groups,groups[0]])
+    const items=['page:p','project:["mac","x"]']
+    const snap=await save('items:custom',items)
+    assert.deepEqual(snap.tabOrders,{groups,'items:custom':items})
+    assert.deepEqual(read(),snap.tabOrders)
+    for (const scope of [null,42,'other','__proto__','constructor','prototype','items:'+'x'.repeat(507)]) {
+      await assert.rejects(save(scope,[]),/无效的排序范围/)
+    }
+    for (const keys of [null,'group:g',[42],['bad'],['page:'+'x'.repeat(8188)],Array(301).fill('group:g')]) {
+      await assert.rejects(save('groups',keys),/无效的项目标识/)
+    }
+    assert.deepEqual(read(),snap.tabOrders)
+    assert.deepEqual((await save('groups',[])).tabOrders,{'items:custom':items})
+    assert.deepEqual((await save('items:custom',[])).tabOrders,{})
+    assert.equal(read(),undefined)
+  })
+}

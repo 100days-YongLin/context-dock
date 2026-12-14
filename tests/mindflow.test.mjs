@@ -960,3 +960,43 @@ test('GitHub resources normalize HTTPS and SSH, deduplicate per branch and injec
     if (!launching) assert.equal(unpackPrompt(block+'看一下仓库'),'看一下仓库')
   }
 })
+
+for (const mode of ['local','hub']) {
+  test(mode+': queue moves across multiple positions, clamps bounds and retains legacy direction',async t=>{
+    const remote=mode==='hub'?await hub(t):null
+    const dir=remote?.dir || fixture(t)
+    const file=path.join(dir,remote?'hub-state.json':'mindflow.json')
+    const {manageLocalMindflowQueue}=await import('../context-dock-plugin/src/mindflow-core.mjs')
+    const messageQueue=['a','b','c'].map(id=>({id,text:id,fileMeta:[{name:id+'.md'}]}))
+    // Hold automatic dispatch while checking the persisted order, even without a live Orca worker.
+    const node={id:'n',planId:'manual-hold',messageQueue,inputs:[],outputs:[]}
+    fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
+    async function move(itemId,change,expected) {
+      const input={op:'reorder',pageId:'p',nodeId:'n',itemId,...change}
+      const result=remote ? (await remote.api('request',{name:'mindflow.queue',input})).output
+        : await manageLocalMindflowQueue(dir,input)
+      const queue=result.snapshot.pages[0].nodes[0].messageQueue
+      assert.deepEqual(queue.map(q=>q.id),[...expected])
+      assert.deepEqual(queue.map(q=>q.fileMeta[0].name),[...expected].map(id=>id+'.md'))
+      assert.deepEqual(JSON.parse(fs.readFileSync(file)).pages[0].nodes[0].messageQueue,queue)
+    }
+    await move('c',{toIndex:0,dir:'down'},'cab')
+    await move('c',{toIndex:2},'abc')
+    await move('c',{toIndex:-50},'cab')
+    await move('c',{toIndex:100},'abc')
+    await move('b',{toIndex:1},'abc')
+    await move('gone',{toIndex:0},'abc')
+    await move('c',{dir:'up'},'acb')
+    await move('c',{dir:'down'},'abc')
+  })
+}
+
+test('both queue trays expose pointer and keyboard reorder without step buttons',()=>{
+  for (const file of ['mindflow-hub/public/index.html','context-dock-plugin/src/editor.html']) {
+    const html=fs.readFileSync(new URL('../'+file,import.meta.url),'utf8')
+    assert.doesNotMatch(html,/data-queue-op="(?:up|down)"/)
+    for (const key of ['withdraw','sendNow','remove']) assert.ok(html.includes('data-queue-op="'+key+'"'))
+    for (const text of ['.queue-card.drop-before::before','.queue-card.drop-after::after','reordering-queue',
+      'bindQueueReorder','Alt+ArrowUp Alt+ArrowDown','card.setPointerCapture(e.pointerId)']) assert.ok(html.includes(text),text)
+  }
+})

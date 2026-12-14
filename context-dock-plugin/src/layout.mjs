@@ -22,3 +22,15 @@ export function applyLayout(page, change) {
   if (node.freePosition && page.nodes.filter(n=>n.upstreamIds?.includes(node.id) || n.downstreamIds?.includes(node.id)).length===1) delete node.freePosition
   node.offset = {x:Math.round(x), y:Math.round(y)}
 }
+
+// The destination is the final zero-based index, including when moving down.
+export function reorderMessageQueue(queue, {itemId, toIndex, dir}) {
+  const from = queue.findIndex(item => item.id === itemId)
+  if (from < 0 || queue.length < 2) return
+  const to = Number.isInteger(toIndex)
+    ? Math.max(0, Math.min(queue.length - 1, toIndex))
+    : from + (dir === 'up' ? -1 : 1)
+  if (to < 0 || to >= queue.length || to === from) return
+  const [item] = queue.splice(from, 1)
+  queue.splice(to, 0, item)
+}

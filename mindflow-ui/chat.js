@@ -367,11 +367,139 @@
     }
   }
 
-  function renderQueueTray(page, node) {
-    const tray = byId('compose-queue');
+  const queueTray = byId('compose-queue');
+  const queueWrites = new Map();
+
+  // Replay pending moves over confirmed IDs, retaining only messages still in the live queue.
+  function projectQueueOrder(queue,write) {
+    const items = new Map(queue.map(item=>[item.id,item]));
+    const ids = [...new Set([...write.saved,...items.keys()])].filter(id=>items.has(id));
+    for (const {itemId,toIndex} of write.moves) {
+      const from = ids.indexOf(itemId);
+      if (from >= 0) ids.splice(toIndex,0,ids.splice(from,1)[0]);
+    }
+    return ids.map(id=>items.get(id));
+  }
+
+  async function moveQueueItem(page,node,itemId,toIndex) {
+    const queue = node.messageQueue;
+    const from = queue.findIndex(q=>q.id===itemId);
+    if (from<0 || toIndex<0 || toIndex>=queue.length || from===toIndex) return;
+    if (queue.some(q=>q.pending)) return showToast('消息正在入队，请稍后调整顺序');
+    const pageId = page.id, nodeId = node.id;
+    const key = JSON.stringify([pageId,nodeId]);
+    const pending = queueWrites.get(key);
+    const write = pending || {saved:queue.map(q=>q.id),moves:[]};
+    write.moves.push({op:'reorder',pageId,nodeId,itemId,toIndex});
+    queueWrites.set(key,write);
+    renderQueueTray(page,node);
+    if (pending) return;
+
+    // Serialize requests for this node so rapid keyboard moves cannot overtake each other.
+    while (write.moves.length) {
+      try {
+        const {snapshot} = await callHub('mindflow.queue',write.moves[0]);
+        const saved = snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
+        if (saved) write.saved = (saved.messageQueue || []).map(q=>q.id);
+      } catch (err) {
+        showToast('队列顺序保存失败 · '+err.message);
+      }
+      write.moves.shift();
+      if (!write.moves.length) queueWrites.delete(key);
+      const current = ui.snap.pages.find(p=>p.id===pageId);
+      const live = current?.nodes.find(n=>n.id===nodeId);
+      if (!live?.messageQueue) continue;
+      live.messageQueue = projectQueueOrder(live.messageQueue,write);
+      if (activePage()?.id===pageId && ui.inspectorNodeId===nodeId) renderQueueTray(current,live);
+    }
+  }
+
+  function bindQueueReorder(tray) {
+    tray.addEventListener('keydown',e=>{
+      if (!e.altKey || !['ArrowUp','ArrowDown'].includes(e.key) || !e.target.matches('.queue-card')) return;
+      e.preventDefault();
+      if (tray.classList.contains('reordering-queue')) return;
+      const page = activePage(), node = page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+      const id = e.target.dataset.qid;
+      const from = node?.messageQueue?.findIndex(q=>q.id===id);
+      if (from>=0) void moveQueueItem(page,node,id,from+(e.key==='ArrowUp'?-1:1));
+    });
+
+    tray.addEventListener('pointerdown',e=>{
+      const card = e.target.closest('.queue-card.movable');
+      if (!card || e.button!==0 || !e.isPrimary || e.target.closest('.queue-ops')) return;
+      const cards = [...tray.querySelectorAll('.queue-card')];
+      const from = cards.indexOf(card), key = tray.dataset.key;
+      let y = e.clientY, to = from, marker, frame, dragging = false;
+      function indicate() {
+        marker?.classList.remove('drop-before','drop-after');
+        const slot = cards.findIndex(row=>{
+          const rect = row.getBoundingClientRect();
+          return y < rect.top+rect.height/2;
+        });
+        const index = slot<0 ? cards.length : slot;
+        to = index>from ? index-1 : index;
+        marker = cards[index] || cards.at(-1);
+        if (to!==from) marker.classList.add(slot<0?'drop-after':'drop-before');
+      }
+      function scroll() {
+        if (!card.isConnected || key!==tray.dataset.key || !ui.inspectorOpen) return finish();
+        const {top,bottom} = tray.getBoundingClientRect();
+        const speed = y<top+24 ? y-top-24 : y>bottom-24 ? y-bottom+24 : 0;
+        const before = tray.scrollTop;
+        tray.scrollTop += Math.max(-10,Math.min(10,speed/3));
+        if (tray.scrollTop!==before) indicate();
+        frame = requestAnimationFrame(scroll);
+      }
+      function move(ev) {
+        if (ev.pointerId!==e.pointerId) return;
+        y = ev.clientY;
+        if (!dragging) {
+          if (Math.abs(y-e.clientY)<5) return;
+          dragging = true;
+          tray.classList.add('reordering-queue');
+          card.classList.add('dragging');
+          frame = requestAnimationFrame(scroll);
+        }
+        indicate();
+      }
+      function finish(ev) {
+        if (ev && ev.pointerId!==e.pointerId) return;
+        card.onpointermove = card.onpointerup = card.onpointercancel = card.onlostpointercapture = null;
+        if (!dragging) return;
+        cancelAnimationFrame(frame);
+        if (ev?.type==='pointerup') { y=ev.clientY; indicate(); }
+        marker?.classList.remove('drop-before','drop-after');
+        card.classList.remove('dragging');
+        tray.classList.remove('reordering-queue');
+        const page = activePage(), node = page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+        if (!node || JSON.stringify([page.id,node.id])!==key) return;
+        const unchanged = node.messageQueue?.length===cards.length &&
+          cards.every((row,i)=>row.dataset.qid===node.messageQueue[i].id);
+        if (ev?.type==='pointerup' && to!==from && unchanged) {
+          void moveQueueItem(page,node,card.dataset.qid,to);
+        } else {
+          renderQueueTray(page,node);
+          if (!unchanged && ev?.type==='pointerup') showToast('待发队列已更新，请重新拖动');
+        }
+      }
+      card.setPointerCapture(e.pointerId);
+      card.onpointermove = move;
+      card.onpointerup = card.onpointercancel = card.onlostpointercapture = finish;
+    });
+  }
+  if (queueTray) bindQueueReorder(queueTray);
+
+  function renderQueueTray(page,node) {
+    const tray = queueTray;
     if (!tray) return;
-    const queue = Array.isArray(node?.messageQueue) ? node.messageQueue : [];
-    const sig = JSON.stringify(queue);
+    const key = JSON.stringify([page.id,node.id]);
+    const pending = queueWrites.get(key);
+    if (pending && node.messageQueue) node.messageQueue = projectQueueOrder(node.messageQueue,pending);
+    if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
+    tray.dataset.key = key;
+    const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
+    const sig = JSON.stringify([key,queue]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -379,26 +507,33 @@
       tray.innerHTML = '';
       return;
     }
+    const focused = tray.contains(document.activeElement) && document.activeElement.closest('.queue-card')?.dataset.qid;
+    const movable = queue.length>1;
     tray.hidden = false;
     tray.innerHTML = `<div class="queue-head"><span>待发队列 · ${queue.length} 条（当前轮完成后按序自动发送）</span></div>` +
       queue.map((q, idx) => {
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
-        return `<div class="queue-card" data-qid="${esc(q.id)}">
+        return `<div class="queue-card${movable?' movable':''}" data-qid="${esc(q.id)}" tabindex="0"
+          ${movable?'aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="上下拖动调整发送顺序 · Alt+↑/↓"':''}>
+          ${movable?'<span class="queue-grip" aria-hidden="true">⠿</span>':''}
           <span class="queue-idx">#${idx + 1}</span>
           <span class="queue-text" title="${esc(q.text || attNames)}">${esc(q.text || '［仅附件］')}${attCount ? ` <small class="queue-att-tag">附件×${attCount}</small>` : ''}</span>
           <span class="queue-ops">
-            ${idx > 0 ? `<button type="button" class="mini-tool" data-queue-op="up" data-qid="${esc(q.id)}" title="上移">↑</button>` : ''}
-            ${idx < queue.length - 1 ? `<button type="button" class="mini-tool" data-queue-op="down" data-qid="${esc(q.id)}" title="下移">↓</button>` : ''}
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回至输入框编辑">编辑</button>
             <button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送 (--now)">插队</button>
             <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除">×</button>
           </span>
         </div>`;
       }).join('');
+    if (focused) {
+      const row = [...tray.querySelectorAll('.queue-card')].find(el=>el.dataset.qid===focused);
+      row?.focus({preventScroll:true});
+      row?.scrollIntoView({block:'nearest'});
+    }
   }
 
-  byId('compose-queue')?.addEventListener('click', (ev) => {
+  queueTray?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-queue-op]');
     if (!btn) return;
     const page = activePage();
@@ -409,14 +544,7 @@
     btn.disabled = true;
     void runUiTask(async () => {
       try {
-        const apiOp = op === 'up' || op === 'down' ? 'reorder' : op;
-        const res = await callHub('mindflow.queue', {
-          op: apiOp,
-          dir: op === 'up' ? 'up' : 'down',
-          pageId: page.id,
-          nodeId,
-          itemId
-        });
+        const res = await callHub('mindflow.queue',{op,pageId:page.id,nodeId,itemId});
         if (res?.snapshot && activePage()?.id === page.id) ui.snap = res.snapshot;
         if (op === 'withdraw' && res?.withdrawn) {
           const inp = byId('ins-input');

@@ -8,7 +8,7 @@ import { compactInputs } from './context.mjs'
  */
 import { resourceOps, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
-import { applyLayout } from './layout.mjs'
+import { applyLayout, reorderMessageQueue } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -1328,14 +1328,7 @@ export function createStandaloneHub({
                 withdrawnPayload = { ...removed, images: att.images, files: att.files }
               }
             } else if (op === 'reorder') {
-              const idx = node.messageQueue.findIndex((x) => x.id === itemId)
-              if (idx >= 0) {
-                const targetIdx = input.dir === 'up' ? idx - 1 : idx + 1
-                if (targetIdx >= 0 && targetIdx < node.messageQueue.length) {
-                  const [moved] = node.messageQueue.splice(idx, 1)
-                  node.messageQueue.splice(targetIdx, 0, moved)
-                }
-              }
+              reorderMessageQueue(node.messageQueue, input)
             } else if (op === 'sendNow') {
               const idx = node.messageQueue.findIndex((x) => x.id === itemId)
               if (idx < 0) throw new Error('该排队消息已发送或不存在')

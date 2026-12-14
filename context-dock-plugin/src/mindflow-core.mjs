@@ -5,7 +5,7 @@ import { contextHeader, nodeIdentityHint } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
-import { applyLayout } from './layout.mjs'
+import { applyLayout, reorderMessageQueue } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -785,14 +785,7 @@ export async function manageLocalMindflowQueue(
       localQueuedAttachments.delete(removed.id)
       if (op === 'withdraw') withdrawnPayload = { ...removed, images: att.images, files: att.files }
     } else if (op === 'reorder') {
-      const idx = node.messageQueue.findIndex((x) => x.id === itemId)
-      if (idx >= 0) {
-        const targetIdx = input.dir === 'up' ? idx - 1 : idx + 1
-        if (targetIdx >= 0 && targetIdx < node.messageQueue.length) {
-          const [moved] = node.messageQueue.splice(idx, 1)
-          node.messageQueue.splice(targetIdx, 0, moved)
-        }
-      }
+      reorderMessageQueue(node.messageQueue, input)
     } else if (op === 'sendNow') {
       const idx = node.messageQueue.findIndex((x) => x.id === itemId)
       if (idx < 0) throw new Error('该排队消息已发送或不存在')

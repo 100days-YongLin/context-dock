@@ -97,3 +97,31 @@ test('launch identity hints remain inside the generated envelope',async()=>{
   assert.equal(context.unpackPrompt(raw),task.prompt)
   assert.doesNotMatch(workerPrompt(task,true),/session\/structured-agent-session-abc/)
 })
+
+test('rapid queue moves stay optimistic through refresh and roll back only the failed change',async()=>{
+  const source=fs.readFileSync(new URL('../mindflow-ui/chat.js',import.meta.url),'utf8')
+  const node={id:'n',messageQueue:['a','b','c','d'].map(id=>({id}))}
+  const page={id:'p',nodes:[node]}, requests=[], errors=[]
+  const tray={dataset:{},classList:{contains:()=>false},contains:()=>false,addEventListener(){}}
+  const ui={snap:{pages:[page]},inspectorNodeId:'n'}
+  const ctx=vm.createContext({ui,activePage:()=>page,byId:()=>tray,document:{},esc:String,
+    showToast:msg=>errors.push(msg),
+    callHub:(_,input)=>new Promise((resolve,reject)=>requests.push({input,resolve,reject}))})
+  vm.runInContext(source.slice(source.indexOf('  const queueTray ='),source.indexOf("  queueTray?.addEventListener('click'")),ctx)
+  const ids=()=>page.nodes[0].messageQueue.map(q=>q.id).join('')
+  const saving=ctx.moveQueueItem(page,node,'c',0)
+  assert.equal(ids(),'cabd')
+  await ctx.moveQueueItem(page,node,'c',1)
+  assert.equal(ids(),'acbd')
+  assert.equal(requests.length,1)
+  page.nodes[0]={id:'n',messageQueue:['a','b','c','e'].map(id=>({id}))}
+  ctx.renderQueueTray(page,page.nodes[0])
+  assert.equal(ids(),'acbe')
+  requests[0].resolve({snapshot:{pages:[{id:'p',nodes:[{id:'n',messageQueue:['c','a','b','d'].map(id=>({id}))}]}]}})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(requests[1].input.toIndex,1)
+  requests[1].reject(Error('offline'))
+  await saving
+  assert.equal(ids(),'cabe')
+  assert.match(errors[0],/offline/)
+})

@@ -436,6 +436,7 @@
     byId('plan-count').textContent=count ? ' · '+count : '';
   }
 
+  let hiddenSnapDirty = false;
   async function reloadSnapshot(forceTree = false) {
     if (ui.reloadInFlight) return;
     ui.reloadInFlight = true;
@@ -443,7 +444,7 @@
       const previous = ui.inspectorNodeId;
       const version = navigationVersion;
       const snapshot = await callHub('mindflow.getSnapshot', {});
-      if (version !== navigationVersion) return;
+      if (version !== navigationVersion || hiddenSnapDirty) return;
       ui.snap = snapshot;
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
@@ -491,7 +492,6 @@
       es.onerror=()=>{ eventsLive=false; };
       es.addEventListener('mindflow.changed', (ev) => {
         try {
-          if (document.hidden) return;
           const next = JSON.parse(ev.data);
           // 保留本地桥接信息（若当前为本地桥接入口）
           if (ui.snap?.hubMode === 'remote-bridged') {
@@ -499,6 +499,7 @@
             next.hubConfig = ui.snap.hubConfig;
           }
           ui.snap = next;
+          if (document.hidden) { hiddenSnapDirty = true; return; }
           renderAll(false);
           if (ui.inspectorOpen) void refreshInspectorChat(false);
         } catch {}
@@ -510,14 +511,22 @@
   }
 
   // SSE keeps the catalog current. Poll the active stream independently.
-  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) void reloadSnapshot(); });
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden) return;
+    if (hiddenSnapDirty) {
+      hiddenSnapDirty = false;
+      renderAll(false);
+    }
+    void reloadSnapshot();
+  });
   async function serialPollLoop() {
     let last = Date.now();
     while (true) {
-      await new Promise(r=>setTimeout(r,3000));
-      if (document.hidden) continue;
-      const busy = ui.snap?.totalRunning || ui.busyNodes.size;
-      if (Date.now()-last >= (eventsLive ? 18000 : busy ? 3000 : 9000)) {
+      const busy = Boolean(ui.snap?.totalRunning || ui.busyNodes.size);
+      const interval = busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
+      await new Promise(r=>setTimeout(r,Math.min(3000,Math.max(0,interval-(Date.now()-last)))));
+      if (document.hidden) { last=Date.now(); continue; }
+      if (Date.now()-last >= interval) {
         last=Date.now();
         await reloadSnapshot();
       } else if (ui.inspectorOpen) await refreshInspectorChat();

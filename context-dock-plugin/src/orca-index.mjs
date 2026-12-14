@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import path from 'node:path'
 import os from 'node:os'
 import fs from 'node:fs'
+import { currentTool } from './history.mjs'
 
 const run = promisify(execFile)
 const query = `
@@ -16,23 +17,52 @@ SELECT domain, part_key, payload FROM profile_state_document_parts
 const lineageQuery = `
 SELECT r.session_id AS sid,
        json_extract(r.record_json, '$.options.model') AS model,
-       substr((SELECT json_extract(j.payload_json, '$.body.blocks[0].text')
-                 FROM journal_items j
-                WHERE j.session_id = r.session_id AND j.kind = 'message' AND j.message_role = 'user'
-                ORDER BY j.ordinal ASC LIMIT 1), 1, 380) AS first_msg
-  FROM agent_session_records r;`
+       json_extract(r.record_json,'$.createdAt') AS created_at,
+       s.session_id IS NOT NULL AS has_chat_state,
+       COALESCE(s.derived_turn_item_id,'') != '' AS active_turn,
+       COALESCE(s.last_activity_at,0) AS last_activity_at,
+       EXISTS (SELECT 1 FROM journal_queue_cards q WHERE q.session_id=r.session_id AND q.epoch=s.epoch
+               AND q.state NOT IN ('dispatched','withdrawn','cleared','cancelled','failed')) AS has_pending_queue,
+       EXISTS (SELECT 1 FROM journal_items j WHERE j.session_id=r.session_id AND j.epoch=s.epoch
+               AND j.root=1 AND j.hidden=0 AND j.kind='tool-call'
+               AND json_extract(j.payload_json,'$.body.state')='running' AND ${currentTool}) AS has_running_tool,
+       (SELECT jm.message_role FROM journal_items jm WHERE jm.session_id=r.session_id AND jm.epoch=s.epoch
+         AND jm.root=1 AND jm.hidden=0 AND jm.subagent_row=0 AND jm.kind='message'
+         AND jm.message_role IN ('user','assistant') ORDER BY jm.ordinal DESC LIMIT 1) AS last_role,
+       (SELECT json_group_array(body) FROM (
+          SELECT substr(json_extract(j.payload_json,'$.body.blocks[0].text'),1,3200) AS body
+          FROM journal_items j WHERE j.session_id=r.session_id AND j.epoch=s.epoch
+            AND j.root=1 AND j.hidden=0 AND j.subagent_row=0 AND j.kind='message' AND j.message_role='user'
+          ORDER BY j.ordinal LIMIT 3)) AS messages
+  FROM agent_session_records r LEFT JOIN journal_chat_state s ON s.session_id=r.session_id;`
 
 let cached, expires = 0
 let cachedLineage, lineageExpires = 0
+const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+const coordinator = new RegExp(String.raw`Your coordinator's Orca session ID is:\s*orca_session_id:(${uuid})`,'i')
+const delegated = new RegExp(String.raw`(?:【来自上级主控「[^」]*」|上级主控节点[：:]\s*「[^」]*」)\s*\(orca_session_id:(${uuid})\)`,'i')
+const mail = new RegExp(String.raw`^────\s*From:\s*ORCA_SESSION_ID:[0-9a-f-]+\s*\(orca_session_id:(${uuid})\)(?:\s*\(([^)\n]+)\))?\s*────(?:\r?\nSubject:\s*([^\r\n]*))?`,'im')
 
-export function extractParentOrcaSessionId(firstMsg, selfSid = '') {
-  const text = String(firstMsg || '')
-  if (!text) return ''
-  const coordMatch = text.match(/Your coordinator's Orca session ID is:\s*orca_session_id:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)
-  const fromMatch = !coordMatch && text.match(/^────\s*From:\s*ORCA_SESSION_ID:[0-9a-f-]+\s*\(orca_session_id:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/im)
-  const hit = (coordMatch?.[1] || fromMatch?.[1] || '').toLowerCase()
-  if (!hit || hit === String(selfSid || '').toLowerCase()) return ''
-  return hit
+function parentEvidence(raw,selfSid) {
+  const messages = Array.isArray(raw) ? raw : String(raw || '').split(/\r?\n<<<MF_MSG>>>\r?\n/)
+  let humanTask = false
+  for (const message of messages.slice(0,3)) {
+    const text = String(message || '').trim()
+    if (!text) continue
+    const header = text.match(mail)
+    if (header && (/^(status|reply|worker_done)$/i.test(header[2]) || /^re:/i.test(header[3]))) continue
+    const hard = text.match(coordinator)
+    const id = hard?.[1] || text.match(delegated)?.[1] || (!humanTask && header?.[1])
+    if (id && id.toLowerCase() !== selfSid.toLowerCase()) {
+      return {parentSessionId:id.toLowerCase(),coordinator:Boolean(hard)}
+    }
+    if (!header && (!/^【(?:本节点挂载的输入上下文|上游\/前序节点接力背景)】/.test(text) || text.includes('【当前节点任务：'))) humanTask = true
+  }
+  return {parentSessionId:''}
+}
+
+export function extractParentOrcaSessionId(rawMessages,selfSid='') {
+  return parentEvidence(rawMessages,selfSid).parentSessionId
 }
 
 async function sessionLineageMap() {
@@ -47,8 +77,9 @@ async function sessionLineageMap() {
     for (const row of JSON.parse(stdout || '[]')) {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
-      const parentSessionId = extractParentOrcaSessionId(row.first_msg, row.sid)
-      if (model || parentSessionId) map.set(row.sid, { model, parentSessionId })
+      map.set(row.sid,{model,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
+        hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
+        hasRunningTool:!!row.has_running_tool,lastRole:row.last_role,lastActivityAt:row.last_activity_at})
     }
     cachedLineage = map
     lineageExpires = Date.now() + 3000
@@ -119,16 +150,30 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
     tabs.delete(a.orcaSessionId)
     return {...tab,...a,title:tab.title || a.title}
   })
-  return {projects:catalog,agents:[...merged,...tabs.values()].map(a => {
+  const indexed = [...merged,...tabs.values()].map(a => {
     const folder = folders.get(a.worktreeId)
     const meta = lineage.get(a.orcaSessionId)
     const model = a.model || meta?.model || ''
     const parentSessionId = a.parentSessionId || meta?.parentSessionId || ''
+    const finished = ['working','waiting','blocked'].includes(a.state) && meta?.hasChatState &&
+      !meta.activeTurn && !meta.hasPendingQueue && !meta.hasRunningTool &&
+      (meta.lastRole === 'assistant' || Date.now()-Math.max(Number(a.updatedAt || 0),Number(meta.lastActivityAt || 0)) > 5000)
     return {
       ...a,
+      ...(finished ? {state:meta.lastRole ? 'done' : 'idle'} : {}),
       ...(folder ? {folderPath:folder.workDir} : {}),
       ...(model && !a.model ? {model} : {}),
       ...(parentSessionId && !a.parentSessionId ? {parentSessionId} : {})
     }
-  })}
+  })
+  const byId = new Map(indexed.map(a=>[a.orcaSessionId,a]))
+  for (const a of indexed) {
+    const b = byId.get(a.parentSessionId)
+    if (!b || b.parentSessionId !== a.orcaSessionId) continue
+    const left = lineage.get(a.orcaSessionId), right = lineage.get(b.orcaSessionId)
+    const dropA = !!left?.coordinator !== !!right?.coordinator ? !left?.coordinator :
+      Number(a.createdAt || left?.createdAt || 0) > Number(b.createdAt || right?.createdAt || 0)
+    delete (dropA ? a : b).parentSessionId
+  }
+  return {projects:catalog,agents:indexed}
 }

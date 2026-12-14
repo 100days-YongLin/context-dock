@@ -3546,7 +3546,7 @@ function contextHeader(inputs, handoff = '') {
     const host = findHostMeta(node.host);
     const model = findModelMeta(node.agent,node.model);
     const parent = page.nodes.find(n => n.id === node.parentId);
-    const relay = node.orcaSessionId && ((node.launchedModel !== undefined && node.model && node.launchedModel !== node.model)
+    const relay = node.orcaSessionId && (Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
@@ -4872,7 +4872,7 @@ function contextHeader(inputs, handoff = '') {
     const {text}=extractMessageImages(raw);
     const followUp = text.match(/^【当前节点团队拓扑】\n[\s\S]*?\n\n【(?:当前节点指令|用户指令)】\n([\s\S]*)$/);
     if (followUp) return followUp[1];
-    const match = text.match(/^(?:【(?:上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点团队拓扑)】\n[\s\S]*?\n)?【当前节点任务：[^\n]+】\n([\s\S]+)\n\n（注：(?:(?:若上下文较多)?可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。|若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。)）$/);
+    const match = text.match(/^(?:【(?:上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点团队拓扑)】\n[\s\S]*?\n)?【当前节点任务：[^\n]+】\n([\s\S]+)\n\n（注：(?:(?:若上下文较多)?可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。|若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。)(?:节点标识：[^\r\n）]+。)?）$/);
     return match ? extractMessageImages(match[1]).text : text;
   }
 
@@ -6074,7 +6074,7 @@ function contextHeader(inputs, handoff = '') {
     const rawFiles = allAttachments.filter(x => !x.isImage).map(x => ({ ...x }));
     const key = inp.dataset.key;
 
-    const relay = node.orcaSessionId && ((node.launchedModel !== undefined && node.model && node.launchedModel !== node.model)
+    const relay = node.orcaSessionId && (Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
@@ -7556,6 +7556,7 @@ function contextHeader(inputs, handoff = '') {
     byId('plan-count').textContent=count ? ' · '+count : '';
   }
 
+  let hiddenSnapDirty = false;
   async function reloadSnapshot(forceTree = false) {
     if (ui.reloadInFlight) return;
     ui.reloadInFlight = true;
@@ -7563,7 +7564,7 @@ function contextHeader(inputs, handoff = '') {
       const previous = ui.inspectorNodeId;
       const version = navigationVersion;
       const snapshot = await callHub('mindflow.getSnapshot', {});
-      if (version !== navigationVersion) return;
+      if (version !== navigationVersion || hiddenSnapDirty) return;
       ui.snap = snapshot;
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
@@ -7611,7 +7612,6 @@ function contextHeader(inputs, handoff = '') {
       es.onerror=()=>{ eventsLive=false; };
       es.addEventListener('mindflow.changed', (ev) => {
         try {
-          if (document.hidden) return;
           const next = JSON.parse(ev.data);
           // 保留本地桥接信息（若当前为本地桥接入口）
           if (ui.snap?.hubMode === 'remote-bridged') {
@@ -7619,6 +7619,7 @@ function contextHeader(inputs, handoff = '') {
             next.hubConfig = ui.snap.hubConfig;
           }
           ui.snap = next;
+          if (document.hidden) { hiddenSnapDirty = true; return; }
           renderAll(false);
           if (ui.inspectorOpen) void refreshInspectorChat(false);
         } catch {}
@@ -7630,14 +7631,22 @@ function contextHeader(inputs, handoff = '') {
   }
 
   // SSE keeps the catalog current. Poll the active stream independently.
-  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) void reloadSnapshot(); });
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden) return;
+    if (hiddenSnapDirty) {
+      hiddenSnapDirty = false;
+      renderAll(false);
+    }
+    void reloadSnapshot();
+  });
   async function serialPollLoop() {
     let last = Date.now();
     while (true) {
-      await new Promise(r=>setTimeout(r,3000));
-      if (document.hidden) continue;
-      const busy = ui.snap?.totalRunning || ui.busyNodes.size;
-      if (Date.now()-last >= (eventsLive ? 18000 : busy ? 3000 : 9000)) {
+      const busy = Boolean(ui.snap?.totalRunning || ui.busyNodes.size);
+      const interval = busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
+      await new Promise(r=>setTimeout(r,Math.min(3000,Math.max(0,interval-(Date.now()-last)))));
+      if (document.hidden) { last=Date.now(); continue; }
+      if (Date.now()-last >= interval) {
         last=Date.now();
         await reloadSnapshot();
       } else if (ui.inspectorOpen) await refreshInspectorChat();

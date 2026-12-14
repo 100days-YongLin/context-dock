@@ -340,3 +340,37 @@ test('tab drag distinguishes clicks, cancellation, refresh and an actual drop',(
   assert.deepEqual(requests[0].input.keys,['group:b','group:c','group:a'])
   assert.equal(track.classList.size,0)
 })
+
+test('hidden SSE keeps the latest snapshot and renders it before foreground reconciliation',async()=>{
+  const source=fs.readFileSync(new URL('../mindflow-ui/actions.js',import.meta.url),'utf8')
+  const events={},calls=[],timers=[]
+  let now=0,stream
+  const ui={snap:{hubMode:'remote-bridged',hubConfig:{enabled:true}},busyNodes:new Set()}
+  const document={hidden:true,addEventListener:(type,cb)=>{events[type]=cb}}
+  const ctx=vm.createContext({
+    ui,document,isOrcaFrame:false,hiddenSnapDirty:false,Date:{now:()=>now},
+    EventSource:class {
+      constructor(){stream=this}
+      addEventListener(type,cb){events[type]=cb}
+    },
+    setTimeout:(fn,ms)=>timers.push({fn,ms}),
+    renderAll:()=>calls.push(['render',ui.snap.totalRunning]),
+    reloadSnapshot:()=>calls.push(['reload',now])
+  })
+  vm.runInContext(source.slice(source.indexOf('  let eventsLive = false;')),ctx)
+  stream.onopen()
+  for(const totalRunning of [2,1]) events['mindflow.changed']({data:JSON.stringify({totalRunning})})
+  assert.equal(ui.snap.totalRunning,1)
+  assert.equal(ui.snap.hubConfig.enabled,true)
+  assert.deepEqual(calls,[])
+  document.hidden=false
+  events.visibilitychange()
+  assert.deepEqual(calls,[['render',1],['reload',0]])
+  for(let i=0;i<2;i++) {
+    const timer=timers.shift()
+    now+=timer.ms
+    timer.fn()
+    await tick()
+  }
+  assert.deepEqual(calls.at(-1),['reload',4500])
+})

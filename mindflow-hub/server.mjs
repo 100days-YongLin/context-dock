@@ -6,7 +6,7 @@ import { compactInputs } from './context.mjs'
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { resolveNodeTeam, teamPromptPrefix } from './team.mjs'
+import { resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, setTabLabel, setTabOrder, renameTarget } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
@@ -25,6 +25,11 @@ const DEFAULT_HTML_PATH = path.resolve(
 const BUNDLED_HTML_PATH = path.join(__dirname, 'public', 'index.html')
 const MAX_BODY_BYTES = 36 * 1024 * 1024
 const queuedAttachmentPayloads = new Map()
+
+function agentSignature(agents=[]) {
+  return JSON.stringify(agents.map(({orcaSessionId,state,lastAssistantMessage:msg})=>
+    [orcaSessionId,state,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+}
 
 function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`
@@ -690,11 +695,13 @@ export function createStandaloneHub({
             throw new Error('不能将上级任务连为自己的子任务')
           }
           node.parentId = parent.id
+          node.manualParent = true
           delete node.manualRoot
           delete node.offset
         } else {
           node.parentId = null
           node.manualRoot = true
+          delete node.manualParent
           delete node.subagent
           delete node.offset
         }
@@ -1039,9 +1046,7 @@ export function createStandaloneHub({
         if (!wid) throw new Error('Missing workerId')
         const prev = workers.get(wid)
         const wasOnline = isWorkerOnline(prev)
-        const prevStatesSig = JSON.stringify(
-          (prev?.agents || []).map((a) => `${a.orcaSessionId}:${a.state}:${(a.lastAssistantMessage || '').slice(0, 40)}`)
-        )
+        const prevStatesSig = agentSignature(prev?.agents)
         const entry = prev || { id: wid, queue: [], pollRes: null }
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
@@ -1054,9 +1059,7 @@ export function createStandaloneHub({
         entry.models = Array.isArray(body.models) ? body.models : entry.models || []
         entry.projects = Array.isArray(body.projects) ? body.projects : entry.projects || []
         workers.set(wid, entry)
-        const nextStatesSig = JSON.stringify(
-          (entry.agents || []).map((a) => `${a.orcaSessionId}:${a.state}:${(a.lastAssistantMessage || '').slice(0, 40)}`)
-        )
+        const nextStatesSig = agentSignature(entry.agents)
 
         const agentMsgBySid = new Map()
         const agentBySid = new Map()
@@ -1102,12 +1105,8 @@ export function createStandaloneHub({
             for (const n of p.nodes) {
               if (n.orcaSessionId) {
                 const liveA = agentBySid.get(n.orcaSessionId)
-                if (liveA?.model && !n.model) {
-                  n.model = liveA.model
-                  if (!n.launchedModel) n.launchedModel = liveA.model
-                  graphChanged = true
-                }
-                if (liveA?.parentSessionId && !n.parentId && !n.manualRoot) {
+                if (syncLiveModel(n,liveA?.model)) graphChanged = true
+                if (liveA?.parentSessionId && !n.parentId && !n.manualRoot && !n.manualParent) {
                   const parentNode = p.nodes.find((x) => x.orcaSessionId === liveA.parentSessionId)
                   if (parentNode && !wouldCreateCycle(p.nodes, n.id, parentNode.id)) {
                     n.parentId = parentNode.id
@@ -1120,7 +1119,10 @@ export function createStandaloneHub({
                   body.outputsBySession &&
                   Array.isArray(body.outputsBySession[n.orcaSessionId])
                 ) {
-                  n.outputs = body.outputsBySession[n.orcaSessionId]
+                  const before = n.outputs || [], after = body.outputsBySession[n.orcaSessionId]
+                  if (before.length !== after.length || before[0]?.id !== after[0]?.id ||
+                      before.at(-1)?.id !== after.at(-1)?.id) graphChanged = true
+                  n.outputs = after
                 }
                 // 持续同步最新回复摘要，确保切模型接力时始终能带上上一轮真实结论
                 if (agentMsgBySid.has(n.orcaSessionId)) {
@@ -1136,10 +1138,11 @@ export function createStandaloneHub({
               if (dismissed.has(a.orcaSessionId)) continue
               if (p.nodes.some((x) => x.orcaSessionId === a.orcaSessionId)) continue
               const parentNode = p.nodes.find((x) => x.orcaSessionId === a.parentSessionId)
-              if (!parentNode) continue
+              if (!parentNode || hasLaunchingChild(p,parentNode,runningNodeLocks)) continue
               p.nodes.push({
                 id: uid('node'),
                 parentId: parentNode.id,
+                autoDiscovered: true,
                 subagent: true,
                 subagentFromSid: parentNode.orcaSessionId,
                 workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || parentNode.workDir || p.workDir || '',
@@ -1431,6 +1434,7 @@ export function createStandaloneHub({
           saveState((st) => {
             let page =
               (input.pageId && st.pages.find((p) => p.id === input.pageId)) ||
+              (input.parentNodeId && st.pages.find(p=>p.nodes?.some(n=>n.id===input.parentNodeId))) ||
               (parentSid && st.pages.find((p) => p.nodes?.some((n) => n.orcaSessionId === parentSid))) ||
               (effectiveDir &&
                 st.pages.find(
@@ -1493,12 +1497,8 @@ export function createStandaloneHub({
               page.nodes.push(parentNode)
             }
 
-            if (!parentNode) {
-              parentNode =
-                page.nodes.find((n) => n.id === page.selectedNodeId) ||
-                page.nodes[0] ||
-                null
-            }
+            if (!parentNode && input.parentNodeId) throw Error('未找到指定主控节点')
+            if (!parentNode) parentNode = fallbackParent(page,liveMap)
 
             const desiredHost =
               (input.host && !['auto', 'local'].includes(input.host) ? input.host : '') ||
@@ -1615,7 +1615,7 @@ export function createStandaloneHub({
               const p = st.pages.find((x) => x.id === targetPageId)
               const n = p?.nodes?.find((x) => x.id === childId)
               if (n) {
-                if (newSid) n.orcaSessionId = newSid
+                bindLaunchedSession(st,p,n,newSid)
                 if (execRes?.execWorkDir) n.workDir = execRes.execWorkDir
                 delete n.planStepState
               }
@@ -1687,6 +1687,13 @@ export function createStandaloneHub({
                 { orcaSessionId: node.orcaSessionId, cursor:input.cursor },
                 12000
               )
+              if (!input.cursor && output?.state && (!output.orcaSessionId || output.orcaSessionId === node.orcaSessionId)) {
+                const agent = hostWorker.agents?.find(a=>a.orcaSessionId === node.orcaSessionId)
+                if (agent && agent.state !== output.state) {
+                  agent.state = output.state
+                  broadcastChanged()
+                }
+              }
             }
           }
         } else if (name === 'mindflow.focusNative') {
@@ -1799,7 +1806,7 @@ export function createStandaloneHub({
         ((node.launchedAgent && node.launchedAgent !== node.agent) ||
           (owner && owner !== 'auto' && owner !== 'local' &&
             targetHost !== 'auto' && owner !== targetHost) ||
-          (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
+          Boolean(node.launchedModel && node.model && node.launchedModel !== node.model))
 
       const target = targetHost === 'auto' ? pickAutoWorker() : workers.get(targetHost)
       if (hasImages && isWorkerOnline(target) && target.pasteImages !== true) {
@@ -1866,7 +1873,7 @@ export function createStandaloneHub({
         if (n) {
           n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')
           if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
-          if (execRes?.orcaSessionId) n.orcaSessionId = execRes.orcaSessionId
+          bindLaunchedSession(s,p,n,execRes?.orcaSessionId)
           if (execRes?.workerId) n.host = execRes.workerId
           if (launching && needsProject) {
             n.workDir = execRes?.execWorkDir || workDir

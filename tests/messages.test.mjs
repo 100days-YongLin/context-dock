@@ -87,3 +87,13 @@ test('team envelopes preserve user text and trailing image and file references',
   }
   assert.equal(context.unpackPrompt(teamRoster+prompt),teamRoster+prompt)
 })
+
+test('launch identity hints remain inside the generated envelope',async()=>{
+  const {workerPrompt}=await import('../mindflow-hub/context.mjs')
+  const task={id:'node1',title:'Design',orcaSessionId:'abc',prompt:'开始\n第二行'}
+  const raw=workerPrompt(task,false)
+  assert.match(raw,/parentNodeId=node1/)
+  assert.match(raw,/session\/structured-agent-session-abc/)
+  assert.equal(context.unpackPrompt(raw),task.prompt)
+  assert.doesNotMatch(workerPrompt(task,true),/session\/structured-agent-session-abc/)
+})

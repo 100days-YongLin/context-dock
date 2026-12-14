@@ -102,7 +102,7 @@ test('MCP over stdio and Hub: refresh roster, launch a remote role, enqueue, ste
   assert.equal(buildSnapshot().pages[0].nodes[0].prompt,'开始')
 
   const child=spawn(process.execPath,['context-dock-plugin/src/mcp-server.mjs'],{env:{
-    ...process.env,CONTEXT_DOCK_VAULT:dir,CONTEXT_DOCK_TAB_ID:'structured-agent-session-'+sid,
+    ...process.env,ORCA_AGENT_SESSION_ID:'',CONTEXT_DOCK_VAULT:dir,CONTEXT_DOCK_TAB_ID:'structured-agent-session-'+sid,
     CONTEXT_DOCK_DISABLE_ORCA_DB:'1',ORCA_CLI_COMMAND:'/nonexistent/orca'
   },stdio:['pipe','pipe','inherit']})
   t.after(()=>child.kill())
@@ -176,4 +176,33 @@ echo '{"ok":true,"result":{"orcaSessionId":"local-sid"}}'
     assert.match(sent,promptOverride==='启动'?/【当前节点任务：主控】\n启动/:/【当前节点指令】\n继续$/)
     assert.equal(JSON.parse(fs.readFileSync(file)).pages[0].nodes[0].prompt,promptOverride)
   }
+})
+
+test('role resolution ignores placeholders, walks selected descendants and merges only heartbeat cards',async()=>{
+  const {fallbackParent,bindLaunchedSession,syncLiveModel}=await import('../mindflow-hub/team.mjs')
+  const root={id:'root',orcaSessionId:'s'}
+  const blank={id:'blank'}
+  const role={id:'child',parentId:'root',model:'astra',launchedModel:''}
+  const page={id:'p',workDir:'/same',nodes:[blank,root,role],selectedNodeId:'child'}
+  const snapshot={pages:[page]}
+  const current=()=>resolveNodeTeam(snapshot,{workDir:'/same'})?.selfNode
+  assert.equal(current(),root)
+  assert.equal(fallbackParent(page,new Map()),root)
+  assert.equal(syncLiveModel(role,'other'),false)
+  assert.equal(syncLiveModel(role,'astra'),true)
+  assert.equal(role.launchedModel,'astra')
+  page.nodes.push({id:'temp',autoDiscovered:true,orcaSessionId:'new',outputs:[{id:'out'}],lastAssistantMessage:'ready'},
+    {id:'grandchild',parentId:'temp'})
+  bindLaunchedSession(snapshot,page,role,'new')
+  assert.equal(page.nodes.at(-1).parentId,role.id)
+  assert.equal(role.outputs[0].id,'out')
+  assert.equal(role.lastAssistantMessage,'ready')
+  assert.equal(page.nodes.filter(n=>n.orcaSessionId==='new').length,1)
+  page.nodes=[root,blank]
+  assert.equal(current(),root)
+  blank.orcaSessionId='another'
+  assert.equal(current(),undefined)
+  blank.liveState='working'
+  assert.equal(current(),blank)
+  assert.equal(fallbackParent(page,new Map()),blank)
 })

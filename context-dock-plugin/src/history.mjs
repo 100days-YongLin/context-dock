@@ -8,6 +8,14 @@ const exec = promisify(execFile)
 const pageSize = 100
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
+// Older shell tools can retain a running payload after their enclosing turn completed.
+// Use the latest visible turn marker so stale tools cannot reactivate a finished chat.
+export const currentTool = `COALESCE((
+  SELECT j.ordinal > t.ordinal AND COALESCE(json_extract(t.payload_json,'$.body.state'),'')
+    NOT IN ('completed','interrupted','failed','cancelled')
+  FROM journal_items t WHERE t.session_id=j.session_id AND t.epoch=j.epoch
+    AND t.root=1 AND t.hidden=0 AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1),1)`
+
 // Orca CLI exposes only the newest 100 entries. Read older visible rows from
 // the current local journal epoch. Never return raw tool input, output or reasoning.
 export async function journalPage(sid, cursor, db) {
@@ -17,9 +25,12 @@ export async function journalPage(sid, cursor, db) {
   }
   const query = `
     SELECT j.epoch, j.ordinal, j.kind, j.message_role AS role,
+      (s.derived_turn_item_id IS NOT NULL AND s.derived_turn_item_id != '') AS active_turn,
       CASE WHEN j.kind='message' THEN json_extract(j.payload_json,'$.body.blocks') END AS blocks,
       CASE WHEN j.kind='tool-call' THEN substr(json_extract(j.payload_json,'$.body.name'),1,160) END AS name,
-      CASE WHEN j.kind='tool-call' THEN substr(json_extract(j.payload_json,'$.body.state'),1,50) END AS state
+      CASE WHEN j.kind='tool-call' THEN CASE
+        WHEN json_extract(j.payload_json,'$.body.state')='running' AND NOT (${currentTool}) THEN 'ended'
+        ELSE substr(json_extract(j.payload_json,'$.body.state'),1,50) END END AS state
     FROM journal_items j JOIN journal_chat_state s USING(session_id,epoch)
     WHERE j.session_id='${sid}' AND j.root=1 AND j.hidden=0 AND j.subagent_row=0 AND j.signed_out=0
       AND (j.kind='tool-call' OR (j.kind='message' AND j.message_role IN ('user','assistant')))
@@ -39,7 +50,8 @@ export async function journalPage(sid, cursor, db) {
     const images=(parts || []).filter(b=>b.type==='image-ref' && typeof b.path==='string' && b.path).map(b=>({path:b.path}))
     return {ordinal,kind,role,text,...images.length?{images}:{}}
   })
-  return {epoch,entries,cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
+  const isWorking = Boolean(rows[0].active_turn) || (!cursor && entries.some(e=>e.kind==='tool' && e.state==='running'))
+  return {epoch,entries,state:isWorking ? 'working' : 'done',cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
 
 export async function readOrcaHistory(run,sid,cursor,environment='') {

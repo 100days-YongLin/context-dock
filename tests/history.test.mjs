@@ -14,11 +14,11 @@ test('Orca history respects epoch, visibility, tombstones and page boundaries',{
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
   const db=path.join(dir,'chat.db'), sid=randomUUID(), epoch=randomUUID()
   execFileSync('/usr/bin/sqlite3',[db,`
-    CREATE TABLE journal_chat_state(session_id,epoch);
+    CREATE TABLE journal_chat_state(session_id,epoch,derived_turn_item_id);
     CREATE TABLE journal_items(session_id,epoch,ordinal,item_id,turn_id,kind,message_role,root,hidden,subagent_row,signed_out,payload_json);
     CREATE TABLE journal_removed_turns(session_id,epoch,turn_id);
     CREATE TABLE journal_item_tombstones(session_id,epoch,item_id);
-    INSERT INTO journal_chat_state VALUES('${sid}','${epoch}');
+    INSERT INTO journal_chat_state VALUES('${sid}','${epoch}',NULL);
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<109)
     INSERT INTO journal_items SELECT '${sid}','${epoch}',i,i,i,'message','assistant',1,0,0,0,
       '{"body":{"blocks":[{"type":"text","text":"hello"}]}}' FROM n;
@@ -39,6 +39,15 @@ test('Orca history respects epoch, visibility, tombstones and page boundaries',{
   const read=orcaSessionId=>readChatImageDataUrl(file,{allowedDirs:[],dbPath:db,orcaSessionId})
   assert.equal((await read(sid)).mimeType,'image/gif')
   await assert.rejects(read(randomUUID()))
+  assert.equal(page.state,'done')
+  execFileSync('/usr/bin/sqlite3',[db,"UPDATE journal_chat_state SET derived_turn_item_id='active'"])
+  assert.equal((await journalPage(sid,null,db)).state,'working')
+  execFileSync('/usr/bin/sqlite3',[db,`UPDATE journal_chat_state SET derived_turn_item_id='';
+    UPDATE journal_items SET payload_json=json_set(payload_json,'$.body.state','running') WHERE ordinal=109`])
+  assert.equal((await journalPage(sid,null,db)).state,'working')
+  // A preview process from an already closed turn must not keep the chat running.
+  execFileSync('/usr/bin/sqlite3',[db,`INSERT INTO journal_items VALUES('${sid}','${epoch}',0,0,0,'turn',null,1,0,0,0,'{"body":{"state":"completed"}}')`])
+  assert.equal((await journalPage(sid,null,db)).state,'done')
   assert.equal(page.entries.length,100)
   assert.deepEqual(page.entries.at(-1),{ordinal:109,kind:'tool',name:'test',state:'done'})
   const older=await journalPage(sid,page.cursor,db)

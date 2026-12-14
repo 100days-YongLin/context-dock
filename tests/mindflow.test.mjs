@@ -517,6 +517,11 @@ test('resolveSubagentModel fuzzy-matches astra6.3 and Hub mindflow.spawnSubagent
   // Upstream plan summary is automatically inherited as context input
   assert.ok(job.payload.node.inputs.some(i => i.content.includes('第一阶段 Plan')))
 
+  await api('worker/heartbeat',{workerId:'macbook-pro',agents:[
+    {orcaSessionId:'parent_chat_1',state:'working'},
+    {orcaSessionId:'astra_child_sid',parentSessionId:'parent_chat_1',state:'working'}
+  ]})
+  assert.equal(buildSnapshot().pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId==='astra_child_sid').length,0)
   await api('worker/result', { jobId: job.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'astra_child_sid' } })
   const res = await pending
   assert.equal(res.ok, true)
@@ -531,6 +536,7 @@ test('resolveSubagentModel fuzzy-matches astra6.3 and Hub mindflow.spawnSubagent
   assert.equal(childNode.parentId, parentNode.id)
   assert.equal(childNode.subagent, true)
   assert.equal(childNode.orcaSessionId, 'astra_child_sid')
+  assert.equal(page.nodes.filter(n=>n.orcaSessionId==='astra_child_sid').length,1)
   // Optimistic working state prevents premature 'done' flicker before next heartbeat
   assert.equal(childNode.liveState, 'working')
 })
@@ -709,6 +715,7 @@ test('Orca native coordinator/handoff lineage auto-links existing nodes, auto-sp
   // 3. Manual link (setParent) connects n_other -> n_tob, and cycle prevention blocks connecting n_design under its own child!
   const relink = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_yokid', nodeId: 'n_tob', parentId: 'n_design' } })
   assert.equal(relink.ok, true)
+  assert.equal(relink.output.pages[0].nodes.find(n=>n.id==='n_tob').manualParent,true)
   assert.equal(relink.output.pages[0].nodes.find(n => n.id === 'n_tob').parentId, 'n_design')
   const cycleAttempt = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_yokid', nodeId: 'n_design', parentId: 'n_tob' } })
   assert.equal(cycleAttempt.ok, false)
@@ -757,3 +764,39 @@ for (const mode of ['local','hub']) {
     assert.equal(read(),undefined)
   })
 }
+
+test('Hub binds a launching card once, heals empty model and corrects stale state on latest chat only',async t=>{
+  const {api,dir,buildSnapshot}=await hub(t)
+  const pageId='p',nodeId='role',workerId='mac',model='gpt-6.3-astra'
+  const root={id:'parent',orcaSessionId:'s',host:workerId}
+  const role={id:nodeId,title:'Review',agent:'codex',host:workerId,parentId:root.id,model,inputs:[]}
+  const other={...role,id:'old',orcaSessionId:'bound',launchedModel:''}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({activePageId:pageId,pages:[
+    {id:pageId,nodes:[root,role,other],selectedNodeId:nodeId}
+  ]}))
+  const heartbeat=agents=>api('worker/heartbeat',{workerId,agents})
+  const call=(name,input={})=>api('request',{name,input:{pageId,nodeId,...input}})
+  const poll=async()=> (await api('worker/poll?workerId=mac')).jobs[0]
+  const finish=(job,orcaSessionId,state)=>api('worker/result',{jobId:job.jobId,result:{workerId,orcaSessionId,state,entries:[]}})
+  const nodes=()=>buildSnapshot().pages[0].nodes
+  await heartbeat([])
+  const send=call('mindflow.runNode',{nodeId:'old',promptOverride:'继续'})
+  const job=await poll()
+  assert.equal(job.payload.modelChanged,false)
+  await finish(job,'bound','working')
+  assert.equal((await send).ok,true)
+  const launching=call('mindflow.runNode',{promptOverride:'开始'})
+  const launchJob=await poll()
+  await heartbeat([{orcaSessionId:'child',parentSessionId:'s',state:'working'},{orcaSessionId:'bound',model}])
+  assert.equal(nodes().length,3)
+  assert.equal(nodes()[2].launchedModel,model)
+  await finish(launchJob,'child','working')
+  assert.equal((await launching).ok,true)
+  assert.deepEqual(nodes().filter(n=>n.orcaSessionId==='child').map(n=>n.id),[nodeId])
+  for (const cursor of [{before:2},undefined]) {
+    const read=call('mindflow.readChat',{cursor})
+    await finish(await poll(),'child','done')
+    assert.equal((await read).ok,true)
+    assert.equal(nodes()[1].liveState,cursor?'working':'done')
+  }
+})

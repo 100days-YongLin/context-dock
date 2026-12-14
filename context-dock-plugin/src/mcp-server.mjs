@@ -7,7 +7,7 @@ import {
   convertAllUnboundMdsToFeishu,
   syncFeishuContextsIfChanged
 } from './feishu-sync.mjs'
-import { teamTools, callTeamTool, providerSessionId, rosterMarkdown } from './team-tools.mjs'
+import { teamTools, callTeamTool, resolveCallerSessionId, rosterMarkdown } from './team-tools.mjs'
 import { dispatchHubAction } from './action-router.mjs'
 import {
   addFileContext,
@@ -299,6 +299,7 @@ const TOOLS = [
           type: 'string',
           description: 'Optional concise summary of the plan produced in the parent task to attach as upstream context'
         },
+        parentNodeId: {type:'string',description:'Explicit MindFlow parent card ID'},
         parentSessionId: {
           type: 'string',
           description: 'Optional parent orcaSessionId (auto-detected from active Orca conversation if omitted)'
@@ -371,13 +372,13 @@ async function handleToolCall(name, args = {}) {
   const fallbackNodeId = process.env.CONTEXT_DOCK_NODE_ID || ''
   const fallbackWsId = process.env.CONTEXT_DOCK_WORKSPACE_ID || ''
   const callerAgent = process.env.ORCA_SHARED_TOOL_PROCESS_PROVIDER || ''
-  const providerId = await providerSessionId()
-  const envTabId = providerId ? 'structured-agent-session-'+providerId : extractEnvSessionTabId()
+  const resolvedSid = await resolveCallerSessionId(name,args)
+  const envTabId = resolvedSid ? 'structured-agent-session-'+resolvedSid : extractEnvSessionTabId()
   const workDir = args.cwd || fallbackCwd
   const sessionFrom = id => String(id || '').match(/^(?:session\/)?structured-agent-session-(.+)$/)?.[1] || ''
 
   if (teamTools.some(tool=>tool.name === name)) {
-    const nodeId = args.nodeId || ''
+    const nodeId = sessionFrom(args.nodeId) ? '' : args.nodeId || ''
     let parentSessionId = args.parentSessionId || ''
     if (!nodeId && !parentSessionId) {
       parentSessionId = sessionFrom(envTabId) || sessionFrom(resolveActiveConversationNode(vaultDir,{
@@ -650,29 +651,16 @@ async function handleToolCall(name, args = {}) {
   }
 
   if (name === 'spawn_subagent_task') {
-    const baseCwd = args.cwd || fallbackCwd
-    let parentSessionId = String(args.parentSessionId || '').trim()
-    if (!parentSessionId && envTabId.startsWith('structured-agent-session-')) {
-      parentSessionId = envTabId.slice('structured-agent-session-'.length)
-    }
-    if (!parentSessionId) {
-      const activeNodeId = resolveActiveConversationNode(vaultDir, {
-        tabId: envTabId,
-        workspaceId: fallbackWsId,
-        cwd: baseCwd,
-        agent: callerAgent
-      })
-      if (activeNodeId && activeNodeId.startsWith('session/structured-agent-session-')) {
-        parentSessionId = activeNodeId.slice('session/structured-agent-session-'.length)
-      }
-    }
+    const parentSessionId = args.parentNodeId ? '' : sessionFrom(envTabId) ||
+      sessionFrom(resolveActiveConversationNode(vaultDir,{workspaceId:fallbackWsId,cwd:workDir,agent:callerAgent}))
     const res = await requestMindflow('mindflow.spawnSubagent', {
       modelQuery: args.model || 'astra6.3',
       title: args.title,
       prompt: args.prompt,
       planSummary: args.planSummary || '',
+      parentNodeId:args.parentNodeId || '',
       parentSessionId,
-      workDir: baseCwd,
+      workDir:args.cwd || process.env.CONTEXT_DOCK_WORKDIR || (parentSessionId || args.parentNodeId ? '' : fallbackCwd),
       host: args.host || ''
     })
     return {

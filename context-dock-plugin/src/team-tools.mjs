@@ -22,25 +22,77 @@ export const teamTools = [
 ]
 
 const sessionCache = new Map()
+const exec = promisify(execFile)
+function sessionDB(env) {
+  if (env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || env.ORCA_PLUGIN_CHECK) return ''
+  const root = env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
+  return path.join(root,'agent-session-domain.db')
+}
+
+async function querySessions(db,sql) {
+  const {stdout} = await exec('/usr/bin/sqlite3',['-readonly','-json',db,sql],{timeout:1000})
+  return JSON.parse(stdout || '[]')
+}
+
 export async function providerSessionId(env=process.env) {
-  if (!env.ANTIGRAVITY_SOURCE_METADATA || env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || env.ORCA_PLUGIN_CHECK) return ''
-  try {
-    const {conversationId} = JSON.parse(env.ANTIGRAVITY_SOURCE_METADATA)
-    if (typeof conversationId !== 'string' || !/^[a-zA-Z0-9_.:-]{1,256}$/.test(conversationId)) return ''
-    const root = env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
-    const db = path.join(root,'agent-session-domain.db')
-    const key = JSON.stringify([db,conversationId])
+  const db = sessionDB(env)
+  if (!db) return ''
+  let meta
+  try { meta = JSON.parse(env.ANTIGRAVITY_SOURCE_METADATA || '{}') } catch {}
+  const ids = [env.ANTIGRAVITY_CONVERSATION_ID,meta?.tool?.conversationId || meta?.conversationId,env.CODEX_THREAD_ID]
+  for (const id of new Set(ids)) {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,256}$/.test(id)) continue
+    const key = JSON.stringify([db,id])
     if (sessionCache.has(key)) return sessionCache.get(key)
-    // Limit the lookup to native provider IDs. Titles and message excerpts can quote other IDs.
-    const sql = `SELECT DISTINCT r.session_id FROM agent_session_records r,
-      json_each(r.record_json,'$.providerHandleChain') h
-      WHERE json_extract(h.value,'$.handle.nativeId')='${conversationId}' LIMIT 2`
-    const {stdout} = await promisify(execFile)('/usr/bin/sqlite3',['-readonly','-json',db,sql],{timeout:900})
-    const rows = JSON.parse(stdout || '[]')
-    if (rows.length !== 1) return ''
-    sessionCache.set(key,rows[0].session_id)
-    return rows[0].session_id
-  } catch { return '' }
+    const chain = `EXISTS (SELECT 1 FROM json_each(r.record_json,'$.providerHandleChain') h
+      WHERE '${id}' IN (json_extract(h.value,'$.handle.nativeId'),json_extract(h.value,'$.handle.sessionId'),
+        json_extract(h.value,'$.handle.threadId'),json_extract(h.value,'$.nativeId'),
+        json_extract(h.value,'$.sessionId'),json_extract(h.value,'$.threadId')))`
+    const lookup = where=>querySessions(db,`SELECT session_id FROM agent_session_records r WHERE ${where} LIMIT 2`)
+    try {
+      const rows = await lookup(`r.adopted_native_id='${id}' OR ${chain}`).catch(()=>lookup(chain))
+      if (rows.length !== 1) continue
+      sessionCache.set(key,rows[0].session_id)
+      return rows[0].session_id
+    } catch { /* Provider records may be unavailable in older installations. */ }
+  }
+  return ''
+}
+
+const uuid = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i
+const normalize = value=>String(value || '').normalize('NFC').replace(/\/+$/,'')
+export async function resolveCallerSessionId(toolName,args={},env=process.env) {
+  const explicit = String(args.parentSessionId || '').trim().replace(/^orca_session_id:/i,'') ||
+    String(args.nodeId || '').match(/^session\/structured-agent-session-([^/]+)$/)?.[1]
+  if (explicit) return explicit
+  for (const raw of [env.ORCA_AGENT_SESSION_ID,env.CONTEXT_DOCK_TAB_ID,env.ORCA_SESSION_ID]) {
+    const hit = String(raw || '').match(uuid)
+    if (hit) return hit[0].toLowerCase()
+  }
+  const db = sessionDB(env)
+  if (!db) return ''
+  const native = await providerSessionId(env)
+  if (native) return native
+
+  // Never cache tool/turn attribution: one shared process serves unrelated Codex sessions.
+  const cwd = normalize(args.cwd)
+  const inWorkspace = row=>normalize(row.workspace_id).includes(cwd)
+  const running = await querySessions(db,`
+    SELECT j.session_id,s.workspace_id,s.last_activity_at,json_extract(j.payload_json,'$.body.name') AS name
+    FROM journal_chat_state s JOIN journal_items j ON j.session_id=s.session_id AND j.epoch=s.epoch
+    WHERE j.root=1 AND j.kind='tool-call' AND json_extract(j.payload_json,'$.body.state')='running'
+    ORDER BY s.last_activity_at DESC`).catch(()=>[])
+  const calls = running.filter(({name})=>name===toolName || name?.endsWith('/'+toolName) || name?.endsWith('_'+toolName))
+  if (calls.length) return ((cwd && calls.find(inWorkspace)) || calls[0]).session_id
+
+  let turns = await querySessions(db,`
+    SELECT s.session_id,s.workspace_id,json_extract(r.record_json,'$.provider') AS provider
+    FROM journal_chat_state s JOIN agent_session_records r USING(session_id)
+    WHERE s.derived_turn_item_id IS NOT NULL AND s.derived_turn_item_id != ''`).catch(()=>[])
+  const codex = turns.filter(row=>row.provider==='codex')
+  if (codex.length) turns = codex
+  if (cwd) turns = turns.filter(inWorkspace)
+  return turns.length === 1 ? turns[0].session_id : ''
 }
 
 async function currentTeam(dispatch,selector) {

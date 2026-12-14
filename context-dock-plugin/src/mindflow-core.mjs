@@ -1,9 +1,9 @@
 import { workflows,planTree } from './workflows.mjs'
 import { validateIncomingImages, validateIncomingFiles, formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
-import { contextHeader } from './context.mjs'
+import { contextHeader, nodeIdentityHint } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
-import { resolveNodeTeam, teamPromptPrefix } from './team.mjs'
+import { resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, setTabLabel, setTabOrder, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
@@ -490,12 +490,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       for (const n of p.nodes || []) {
         if (!n.orcaSessionId) continue
         const liveA = liveAgentMap.get(n.orcaSessionId)
-        if (liveA?.model && !n.model) {
-          n.model = liveA.model
-          if (!n.launchedModel) n.launchedModel = liveA.model
-          autoLinked = true
-        }
-        if (liveA?.parentSessionId && !n.parentId && !n.manualRoot) {
+        if (syncLiveModel(n,liveA?.model)) autoLinked = true
+        if (liveA?.parentSessionId && !n.parentId && !n.manualRoot && !n.manualParent) {
           const parentNode = p.nodes.find((x) => x.orcaSessionId === liveA.parentSessionId)
           if (parentNode && !wouldCreateCycleLocal(p.nodes, n.id, parentNode.id)) {
             n.parentId = parentNode.id
@@ -510,10 +506,11 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
         if (!a?.orcaSessionId || !a?.parentSessionId || dismissed.has(a.orcaSessionId)) continue
         if (p.nodes.some((x) => x.orcaSessionId === a.orcaSessionId)) continue
         const parentNode = p.nodes.find((x) => x.orcaSessionId === a.parentSessionId)
-        if (!parentNode) continue
+        if (!parentNode || hasLaunchingChild(p,parentNode,localRunningLocks)) continue
         p.nodes.push({
           id: uid('node'),
           parentId: parentNode.id,
+          autoDiscovered: true,
           subagent: true,
           subagentFromSid: parentNode.orcaSessionId,
           workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || parentNode.workDir || p.workDir || '',
@@ -856,7 +853,7 @@ export async function runOrSteerMindflowNode(
     Boolean(node.orcaSessionId) &&
     ((node.launchedAgent && node.launchedAgent !== node.agent) ||
       (node.launchedHost && node.launchedHost !== node.host) ||
-      (node.launchedModel !== undefined && node.model && node.launchedModel !== node.model))
+      Boolean(node.launchedModel && node.model && node.launchedModel !== node.model))
 
   const launching = !node.orcaSessionId || modelChanged || forceNewLaunch
   const team = page.nodes.some(c=>c.parentId === nodeId)
@@ -895,7 +892,7 @@ export async function runOrSteerMindflowNode(
 
   const header = contextHeader(resolveInputs(root,node.inputs), prevNote)
   const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
-  const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）`,savedImages,savedFiles)
+  const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。${nodeIdentityHint(node,true)}）`,savedImages,savedFiles)
 
   let execWorkDir = taskDir && fs.existsSync(taskDir) ? taskDir : ''
   if (!envSelector && node.workDir && !execWorkDir) throw Error('原会话工作目录不可用，请检查工作树')
@@ -973,7 +970,7 @@ export async function runOrSteerMindflowNode(
     const n = p?.nodes.find((x) => x.id === nodeId)
     if (n) {
       n.prompt = text || (savedImages.length && !savedFiles.length ? '［附图］' : '［附件］')
-      if (newSessionId) n.orcaSessionId = newSessionId
+      bindLaunchedSession(st,p,n,newSessionId)
       n.launchedAgent = n.agent
       n.launchedModel = n.model
       n.launchedHost = n.host
@@ -1030,6 +1027,7 @@ export async function spawnLocalMindflowSubagent(
   saveMindflowRaw(root, (st) => {
     let page =
       (input.pageId && st.pages.find((p) => p.id === input.pageId)) ||
+      (input.parentNodeId && st.pages.find(p=>p.nodes?.some(n=>n.id===input.parentNodeId))) ||
       (parentSid && st.pages.find((p) => p.nodes?.some((n) => n.orcaSessionId === parentSid))) ||
       (effectiveDir && st.pages.find((p) => cleanDir(p.workDir) === effectiveDir)) ||
       null
@@ -1079,9 +1077,8 @@ export async function spawnLocalMindflowSubagent(
       page.nodes.push(parentNode)
     }
 
-    if (!parentNode) {
-      parentNode = page.nodes.find((n) => n.id === page.selectedNodeId) || page.nodes[0] || null
-    }
+    if (!parentNode && input.parentNodeId) throw Error('未找到指定主控节点')
+    if (!parentNode) parentNode = fallbackParent(page,liveAgentMap)
 
     const host = input.host || parentNode?.host || page.projectHost || 'local'
     const execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
@@ -1324,11 +1321,13 @@ export async function mutateMindflowGraph(
           throw new Error('不能将上级任务连为自己的子任务')
         }
         node.parentId = parent.id
+        node.manualParent = true
         delete node.manualRoot
         delete node.offset
       } else {
         node.parentId = null
         node.manualRoot = true
+        delete node.manualParent
         delete node.subagent
         delete node.offset
       }

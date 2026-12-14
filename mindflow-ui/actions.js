@@ -48,16 +48,13 @@
   });
 
   /* ================= 模态框：多算力机工作区选择 & Ubuntu Hub 总控 ================= */
-  function openAddWorkspaceModal() {
-    const hosts = ui.snap?.catalog?.hosts || [];
+  function openAddWorkspaceModal(preselectedGroup = '') {
     const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
     window._sortedModalProjects = sorted;
-    const currentLabel = sorted.find(item=>item.page?.id === activePage()?.id)?.label || activePage()?.title;
-
-    const hostOptionsHtml = hosts
-      .filter((h) => h.kind !== 'placeholder')
-      .map((h) => `<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))}${h.online === false ? ' (离线)' : ''}</option>`)
-      .join('');
+    const current = sorted.find(item=>item.page?.id === activePage()?.id);
+    const currentLabel = current?.label || activePage()?.title;
+    const hostOptionsHtml = workspaceHosts();
+    const selectedGroup = preselectedGroup || current?.currentGroupKey || 'custom';
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
@@ -77,13 +74,16 @@
       </div>
       ${ui.snap.pages.length > 1 ? `<button class="mini-tool danger" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(currentLabel)}」</button>` : ''}
       <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
-        <input id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
+        <strong>新建子项目工作区</strong>
+        ${groupFields('custom-ws-group','custom-ws-new-group',selectedGroup)}
+        <input maxlength="100" id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
         <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
         ${hostOptionsHtml ? `<select id="custom-ws-host" class="field-input" style="width:130px">${hostOptionsHtml}</select>` : ''}
         <button class="icon-pill-btn primary" style="height:34px" data-action="create-custom-page">新建</button>
       </div>
     `);
 
+    bindGroupFields('custom-ws-group','custom-ws-new-group');
     const query = byId('project-query');
     query.oninput = () => {
       const key = query.value.trim().toLowerCase();
@@ -92,11 +92,11 @@
         button.style.display = [item.group,item.label,item.dir,item.project?.fullName].join(' ').toLowerCase().includes(key) ? '' : 'none';
       });
     };
-    document.querySelectorAll('#custom-ws-title, #custom-ws-dir').forEach((el) => {
+    document.querySelectorAll('#custom-ws-title, #custom-ws-dir, #custom-ws-new-group').forEach((el) => {
       el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !ev.isComposing) {
           ev.preventDefault();
-          void createCustomPage();
+          void runUiTask(createCustomPage);
         }
       });
     });
@@ -106,9 +106,15 @@
     const title = document.getElementById('custom-ws-title')?.value.trim() || '新工作区';
     const workDir = document.getElementById('custom-ws-dir')?.value.trim() || '';
     const host = document.getElementById('custom-ws-host')?.value || '';
-    closeModal();
-    ui.snap = await callHub('mindflow.mutate', { op: 'addPage', title, workDir, host });
-    displayPage(ui.snap.activePageId);
+    const target = groupSelection('custom-ws-group','custom-ws-new-group');
+    const create = document.querySelector('[data-action="create-custom-page"]');
+    if (create.disabled) return;
+    create.disabled = true;
+    try {
+      ui.snap = await callHub('mindflow.mutate', { op: 'addPage', title, workDir, host, ...target });
+      if (create.isConnected) closeModal();
+      displayPage(ui.snap.activePageId);
+    } finally { create.disabled = false; }
   }
 
   async function openHubModal() {
@@ -298,7 +304,7 @@
       if (act === 'select-page') return void runUiTask(() => selectPage(actionEl.dataset.pageId));
       if (act === 'remove-page') {
         ev.stopPropagation();
-        if (!await askAction('移除当前工作区？','工作区中的 MindFlow 任务会被移除。Orca 项目和原有会话会保留。','移除工作区',true)) return;
+        if (!await askAction('移除此工作区？','工作区中的 MindFlow 任务会被移除。Orca 项目和原有会话会保留。','移除工作区',true)) return;
         closeModal();
         return void runUiTask(() => removePage(actionEl.dataset.pageId));
       }

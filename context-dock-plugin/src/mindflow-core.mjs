@@ -4,7 +4,7 @@ import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
-import { setDeskFlag, setTabLabel, setTabOrder, renameTarget, renameOrca } from './labels.mjs'
+import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
 import { execFile } from 'node:child_process'
@@ -359,6 +359,7 @@ export function readMindflowRaw(vaultDir = getMountedVaultDir()) {
   const file = mindflowFilePath(root)
   const existing = readJsonSafe(file, null)
   if (existing && Array.isArray(existing.pages) && existing.pages.length > 0) {
+    if (normalizePagePaths(existing)) writeJsonAtomic(file, existing)
     return existing
   }
   const snap = getFullSnapshot(root)
@@ -600,6 +601,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     desk: raw.desk || {},
     tabLabels: raw.tabLabels || {},
     tabOrders: raw.tabOrders || {},
+    customGroups: raw.customGroups || [],
+    tabGroups: raw.tabGroups || {},
     activePageId: raw.activePageId || enrichedPages[0]?.id || '',
     selectedNodeId: raw.selectedNodeId || '',
     totalRunning,
@@ -1226,8 +1229,7 @@ export async function mutateMindflowGraph(
   }
   saveMindflowRaw(root, (st) => {
     if (op === 'setDeskFlag') return setDeskFlag(st,payload)
-    if (op === 'setTabOrder') return setTabOrder(st, payload)
-    if (op === 'setTabLabel') return setTabLabel(st, payload)
+    if (Object.hasOwn(tabMutations, op)) return tabMutations[op](st, payload)
     if (op === 'selectPage') {
       const p = st.pages.find((x) => x.id === payload.pageId)
       if (!p) throw new Error(`未找到目标工作区标签: ${payload.pageId}`)
@@ -1240,50 +1242,14 @@ export async function mutateMindflowGraph(
     }
 
     if (op === 'addPage') {
-      if (payload.reuseProject && payload.workDir) {
-        const existing = st.pages.find(p => p.workDir === payload.workDir &&
-          (p.projectHost || p.nodes?.[0]?.host || 'local') === (payload.host || 'local'))
-        if (existing) {
-          st.activePageId = existing.id
-          st.selectedNodeId = existing.selectedNodeId || existing.nodes[0]?.id || ''
-          return st
-        }
-      }
-      const id = uid('page')
-      const rootNodeId = uid('node')
-      const title = shortTitle(payload.title || path.basename(payload.workDir || '') || '新工作区')
-      st.pages.push({
-        id,
-        title,
-        workDir: payload.workDir || '',
-        projectHost: payload.host || 'local',
-        selectedNodeId: rootNodeId,
-        nodes: [
-          {
-            id: rootNodeId,
-            parentId: null,
-            title: `${title} 主控事项`,
-            agent: 'antigravity',
-            model: 'gemini-4-neon',
-            host: payload.host || 'local',
-            prompt: '',
-            inputs: [],
-            outputs: [],
-            orcaSessionId: '',
-            launchedAgent: '',
-            launchedModel: '',
-            launchedHost: '',
-            createdAt: Date.now()
-          }
-        ]
-      })
-      st.activePageId = id
-      st.selectedNodeId = rootNodeId
-      return st
+      const host = payload.host || 'local'
+      const title = shortTitle(payload.title || path.basename(cleanWorkDirInput(payload.workDir)) || '新工作区')
+      return addWorkspacePage(st, payload, {uid, title, host})
     }
 
     if (op === 'removePage') {
       if (st.pages.length <= 1) return st
+      clearPageTabs(st, payload.pageId)
       localScheduler(root).cancelNodes(st.pages.find(p=>p.id===payload.pageId)?.nodes || [])
       st.pages = st.pages.filter((p) => p.id !== payload.pageId)
       if (st.activePageId === payload.pageId) {
@@ -1358,7 +1324,7 @@ export async function mutateMindflowGraph(
         title: payload.title || (parent ? '新建子分支任务' : '新建独立主事项'),
         agent: payload.agent || parent?.agent || 'antigravity',
         model: payload.model || parent?.model || 'gemini-4-neon',
-        host: payload.host || parent?.host || 'local',
+        host: payload.host || parent?.host || page.projectHost || 'local',
         prompt: payload.prompt || '',
         inputs: inheritedInputs,
         outputs: [],

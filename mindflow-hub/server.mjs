@@ -7,7 +7,7 @@ import { compactInputs } from './context.mjs'
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
 import { resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
-import { setDeskFlag, setTabLabel, setTabOrder, renameTarget } from './labels.mjs'
+import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
 import crypto from 'node:crypto'
@@ -146,7 +146,7 @@ export function createStandaloneHub({
   const stateFile = path.join(dataDir, 'hub-state.json')
 
   function normalizeLoadedState(st) {
-    let dirty = false
+    let dirty = normalizePagePaths(st)
     for (const p of st.pages || []) {
       for (const n of p.nodes || []) {
         if (n.orcaSessionId) {
@@ -541,6 +541,8 @@ export function createStandaloneHub({
       desk: raw.desk || {},
       tabLabels: raw.tabLabels || {},
       tabOrders: raw.tabOrders || {},
+      customGroups: raw.customGroups || [],
+      tabGroups: raw.tabGroups || {},
       activePageId: raw.activePageId || pages[0]?.id || '',
       selectedNodeId: raw.selectedNodeId || '',
       totalRunning,
@@ -587,7 +589,7 @@ export function createStandaloneHub({
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
       'setDeskFlag',
-      'setTabLabel', 'setTabOrder',
+      ...Object.keys(tabMutations),
       'selectPage',
       'selectNode',
       'setParent',
@@ -607,8 +609,7 @@ export function createStandaloneHub({
 
     saveState((st) => {
       if (op === 'setDeskFlag') return setDeskFlag(st,payload)
-      if (op === 'setTabOrder') return setTabOrder(st, payload)
-      if (op === 'setTabLabel') return setTabLabel(st, payload)
+      if (Object.hasOwn(tabMutations, op)) return tabMutations[op](st, payload)
       if (op === 'selectPage') {
         const p = st.pages.find((x) => x.id === payload.pageId)
         if (!p) throw new Error(`未找到目标工作区标签: ${payload.pageId}`)
@@ -621,55 +622,14 @@ export function createStandaloneHub({
       }
 
       if (op === 'addPage') {
-        if (payload.reuseProject && payload.workDir) {
-          const existing = st.pages.find(p => p.workDir === payload.workDir &&
-            (p.projectHost || p.nodes?.[0]?.host || 'local') === (payload.host || 'local'))
-          if (existing) {
-            st.activePageId = existing.id
-            st.selectedNodeId = existing.selectedNodeId || existing.nodes[0]?.id || ''
-            return st
-          }
-        }
-        const id = uid('page')
-        const rootId = uid('node')
+        const host = payload.host && payload.host !== 'local' ? payload.host : pickAutoWorker()?.id || 'auto'
         const title = shortTitle(payload.title || '新工作区')
-        const defaultHost =
-          payload.host && payload.host !== 'local'
-            ? payload.host
-            : pickAutoWorker()?.id || 'auto'
-        st.pages.push({
-          id,
-          title,
-          workDir: payload.workDir || '',
-          projectHost: defaultHost,
-          selectedNodeId: rootId,
-          nodes: [
-            {
-              id: rootId,
-              parentId: null,
-              title: `${title} 主控事项`,
-              agent: 'antigravity',
-              model: 'gemini-4-neon',
-              host: defaultHost,
-              prompt: '',
-              inputs: [],
-              outputs: [],
-              orcaSessionId: '',
-              launchedAgent: '',
-              launchedModel: '',
-              launchedHost: '',
-              lastAssistantMessage: '',
-              createdAt: Date.now()
-            }
-          ]
-        })
-        st.activePageId = id
-        st.selectedNodeId = rootId
-        return st
+        return addWorkspacePage(st, payload, {uid, title, host})
       }
 
       if (op === 'removePage') {
         if (st.pages.length <= 1) return st
+        clearPageTabs(st, payload.pageId)
         plans.cancelNodes(st.pages.find(p=>p.id===payload.pageId)?.nodes || [])
         st.pages = st.pages.filter((p) => p.id !== payload.pageId)
         if (st.activePageId === payload.pageId) {
@@ -744,7 +704,7 @@ export function createStandaloneHub({
           title: payload.title || (parent ? '子分支任务' : '新主事项'),
           agent: payload.agent || parent?.agent || 'antigravity',
           model: payload.model || parent?.model || 'gemini-4-neon',
-          host: payload.host || parent?.host || pickAutoWorker()?.id || 'auto',
+          host: payload.host || parent?.host || page.projectHost || pickAutoWorker()?.id || 'auto',
           prompt: payload.prompt || '',
           inputs: inherited,
           outputs: [],

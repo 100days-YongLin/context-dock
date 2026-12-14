@@ -1,5 +1,5 @@
   const groupHistory = new Map();
-  const directoryKey = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
+  const directoryKey = path => String(path || '').trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim().normalize('NFC').replace(/\/+$/, '');
   const groupTitle = text => text.split(' - ')[0].trim();
   let pendingProject = null;
   let navigationVersion = 0;
@@ -62,43 +62,48 @@
       || a.order - b.order;
   }
 
-  // Match old workspaces by directory before falling back to their first node's host.
-  function projectGroups(snapshot) {
-    const orders = snapshot.tabOrders || {};
-    const labels = snapshot.tabLabels || {};
+  function projectGroups(snapshot, includeEmpty = false) {
+    const orders = snapshot.tabOrders || {}, labels = snapshot.tabLabels || {};
+    const assignments = snapshot.tabGroups || {};
     const projects = snapshot.catalog?.projects || [];
-    const groups = new Map();
-    function add(key, title, order, item) {
-      if (!groups.has(key)) groups.set(key,{key,editKey:'group:'+key,title,order,items:[]});
-      groups.get(key).items.push(item);
+    const groups = new Map(), items = [];
+    function register(key,title,order,hostLabel,isCustomGroup=false) {
+      if (groups.has(key)) return;
+      const editKey = 'group:'+key, original = isCustomGroup ? title : groupTitle(title);
+      groups.set(key,{key,editKey,title,original,label:labels[editKey] || original,order,hostLabel,isCustomGroup,items:[]});
     }
+    (snapshot.customGroups || []).forEach((g,i)=>register('custom:'+g.id,g.title,950+i,'自建',true));
+    register('custom','其他工作区',1000,'自建');
     const remaining = new Set(snapshot.pages);
     for (const p of projects) {
-      const host = p.hostId || 'local';
-      const dir = directoryKey(p.workDir);
+      const host = p.hostId || 'local', dir = directoryKey(p.workDir);
+      const defaultGroupKey = JSON.stringify([host,p.groupId || p.groupName || '']);
+      register(defaultGroupKey,p.groupName || p.hostLabel || '未分组',p.groupOrder ?? 999,p.hostLabel || host);
       if (!dir) continue;
       const unique = projects.filter(other => directoryKey(other.workDir) === dir).length === 1;
-      const group = JSON.stringify([host,p.groupId || p.groupName || '']);
-      const title = p.groupName || p.hostLabel || '未分组';
-      const matches = [...remaining].filter(page => directoryKey(page.workDir) === dir &&
-        (page.projectHost ? page.projectHost === host : unique || page.nodes[0]?.host === host));
-      for (const page of matches.length ? matches : [null]) {
-        if (page) remaining.delete(page);
-        add(group,title,p.groupOrder ?? 999,{project:p,page,title:matches.length > 1 ? page.title : p.title,
-          editKey:matches.length > 1 ? "page:"+page.id : "project:"+JSON.stringify([host,p.id || dir]),
-          order:p.projectOrder ?? 999,host,dir});
-      }
+      // A catalog entry owns at most one page, even when several pages share its directory.
+      const matches = [...remaining].filter(page => !page.customPage && !assignments['page:'+page.id] &&
+        directoryKey(page.workDir) === dir && (page.projectHost ? page.projectHost === host : unique || page.nodes?.[0]?.host === host));
+      const page = matches.find(page=>page.title===p.title) || matches[0] || null;
+      if (page) remaining.delete(page);
+      items.push({project:p,page,title:p.title,editKey:'project:'+JSON.stringify([host,p.id || dir]),
+        order:p.projectOrder ?? 999,host,dir,defaultGroupKey});
     }
     for (const page of remaining) {
-      add('custom','其他工作区',1000,{page,editKey:'page:'+page.id,title:page.title,dir:page.workDir || '',order:999});
+      items.push({page,editKey:'page:'+page.id,title:page.title,dir:directoryKey(page.workDir),order:999,
+        host:page.projectHost || page.nodes?.[0]?.host || 'local',defaultGroupKey:'custom'});
     }
-    const sorted = [...groups.values()].sort(tabComparator(orders.groups));
+    for (const item of items) {
+      const assigned = assignments[item.editKey];
+      item.currentGroupKey = groups.has(assigned) ? assigned : item.defaultGroupKey;
+      item.hasGroupOverride = item.currentGroupKey !== item.defaultGroupKey;
+      groups.get(item.currentGroupKey).items.push(item);
+    }
+    const sorted = [...groups.values()].filter(g=>includeEmpty || g.isCustomGroup || g.items.length)
+      .sort(tabComparator(orders.groups));
+    const names = sorted.map(g=>g.label);
     for (const g of sorted) {
-      g.original = groupTitle(g.title);
-      g.label = labels[g.editKey] || g.original;
-      if (sorted.some(other => other !== g && (labels['group:'+other.key] || groupTitle(other.title)) === g.label)) {
-        g.label += ' · ' + (g.items[0].project?.hostLabel || g.items[0].host || '自建');
-      }
+      if (names.indexOf(g.label) !== names.lastIndexOf(g.label)) g.label += ' · '+g.hostLabel;
       g.items.sort(tabComparator(orders['items:'+g.key]));
       for (const item of g.items) {
         item.original = item.title;
@@ -143,46 +148,117 @@
     return `<label><input type="checkbox" id="sync-orca" checked> 同步修改 ${esc(device.label || host)} 的 Orca ${noun}名称</label>`;
   }
 
+  function groupFields(selectId,inputId,selected,allowDefault=false) {
+    const options = projectGroups(ui.snap,true).map(g=>
+      `<option value="${esc(g.key)}" ${selected===g.key?'selected':''}>${esc(g.label)}</option>`).join('');
+    return `<div class="group-fields"><label for="${selectId}">所属项目</label>
+      <select id="${selectId}" class="field-input">${options}
+        ${allowDefault?'<option value="">恢复默认归属</option>':''}
+        <option value="__new__">+ 新建一级项目分组…</option>
+      </select>
+      <input hidden id="${inputId}" class="finder" maxlength="100" placeholder="输入新的一级项目分组名称（如：AI 绘本教研）"></div>`;
+  }
+
+  function bindGroupFields(selectId,inputId) {
+    const select = byId(selectId), field = byId(inputId);
+    select.onchange = () => {
+      field.hidden = select.value !== '__new__';
+      if (!field.hidden) field.focus();
+    };
+  }
+
+  function groupSelection(selectId,inputId) {
+    const groupKey = byId(selectId).value;
+    if (groupKey !== '__new__') return {groupKey};
+    const field = byId(inputId);
+    if (!field.value.trim()) {
+      field.focus();
+      throw Error('请填写新分组名称');
+    }
+    return {newGroupTitle:field.value.trim()};
+  }
+
+  function workspaceHosts(selected) {
+    const hosts = (ui.snap.catalog.hosts || []).filter(h=>h.kind !== 'placeholder');
+    if (selected && !hosts.some(h=>h.id===selected)) hosts.push({id:selected});
+    return hosts.map(h=>`<option value="${esc(h.id)}" ${selected===h.id?'selected':''}>${esc(stripLeadingEmoji(h.label || h.id))}${h.online===false?' (离线)':''}</option>`).join('');
+  }
+
   function editTab(entry,kind,scope) {
-    const key = entry.editKey;
+    const key = entry.editKey, group = kind === '项目', page = entry.page;
     const current = ui.snap.tabLabels?.[key];
     const project = ui.snap.catalog.projects.find(p => p.id && key === 'project:'+JSON.stringify([p.hostId || 'local',p.id]));
     const source = project?.fullName || entry.original;
-    openModal(`<div class="picker-head"><strong>编辑${kind}名称</strong>
+    openModal(`<div class="picker-head"><strong>${group?'管理项目分组':'管理子项目与归属'}</strong>
       <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
       <label for="tab-name">显示名称</label>
       <input id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
-      ${project ? renameOption(project.hostId || 'local','子项目') : '<small>仅修改 MindFlow 显示名。Orca 暂不支持同步此项。</small>'}
-      <small>原名为「${esc(source)}」。不会更改文件夹路径。</small>
-      <div class="picker-head"><button class="icon-pill-btn" id="reset-tab" ${current?'':'disabled'}>恢复原名</button>
-      ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
-      <button id="save-tab" class="icon-pill-btn primary">保存</button></div>`);
-    const field = byId('tab-name'), save = byId('save-tab'), reset = byId('reset-tab');
-    const submit = label => runUiTask(async()=>{
-      if (save.disabled) return;
-      save.disabled = reset.disabled = true;
-      try {
-        const syncOrca = !!(label && label !== source && byId('sync-orca')?.checked);
-        if (syncOrca) save.textContent = '同步中…';
-        const result = await callHub('mindflow.mutate',{op:'setTabLabel',key,label,syncOrca});
-        if (syncOrca) {
-          ui.snap.catalog.projects = result.catalog.projects;
-          showToast('已同步到 Orca');
+      ${project ? renameOption(project.hostId || 'local','子项目') : ''}
+      ${group ? '' : groupFields('tab-parent-group','tab-new-group-name',entry.currentGroupKey,entry.hasGroupOverride)}
+      ${page ? `<label for="tab-workdir">工作目录路径</label>
+        <input id="tab-workdir" class="finder" value="${esc(page.workDir || '')}" placeholder="本地或远端设备工作目录路径（自动去除引号）">
+        <label for="tab-host">默认运行设备</label>
+        <select id="tab-host" class="field-input">${workspaceHosts(page.projectHost || entry.host)}</select>
+        <small>目录和设备用于新任务，已绑定的会话保持原样。</small>` : ''}
+      <div class="tab-controls">
+        ${current?`<button class="icon-pill-btn" id="reset-tab" title="${esc(source)}">恢复原名</button>`:''}
+        ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
+        ${page && ui.snap.pages.length>1 ? `<button class="mini-tool danger" data-action="remove-page" data-page-id="${esc(page.id)}">移除此子项目</button>`:''}
+        ${group && entry.key.startsWith('custom:') ? '<button class="mini-tool danger" id="delete-group">删除此项目分组</button>':''}
+        <button id="save-tab" class="icon-pill-btn primary">保存</button></div>
+      ${group?`<details class="new-tab-group"><summary>+ 新建一级项目分组</summary>
+        <div class="tab-controls"><input id="create-group-title" class="finder" maxlength="100" placeholder="输入分组名称">
+        <button id="create-group" class="icon-pill-btn">创建</button></div></details>`:''}`);
+    if (!group) bindGroupFields('tab-parent-group','tab-new-group-name');
+    const field = byId('tab-name'), save = byId('save-tab');
+    const mutate = async input => { ui.snap = await callHub('mindflow.mutate',input); };
+    function submit(action) {
+      return runUiTask(async()=>{
+        if (save.disabled) return;
+        save.disabled = true;
+        try {
+          await action();
+          if (save.isConnected) closeModal();
+        } finally {
+          save.disabled = false;
+          renderAll(true);
         }
-        ui.snap.tabLabels = result.tabLabels;
-        if (save.isConnected) closeModal();
-        renderChrome();
-      } finally { save.textContent = "保存"; save.disabled = false; reset.disabled = !current; }
+      });
+    }
+    save.onclick = () => submit(async()=>{
+      const label = field.value.trim();
+      if (!label) throw Error('请填写名称');
+      const target = !group && groupSelection('tab-parent-group','tab-new-group-name');
+      const changed = label !== (current || source);
+      if (page) {
+        const workDir = byId('tab-workdir').value, host = byId('tab-host').value;
+        if (changed || workDir !== (page.workDir || '') || host !== (page.projectHost || entry.host)) {
+          await mutate({op:'updatePageMeta',pageId:page.id,...(changed && {title:label}),workDir,host});
+        }
+      } else if (changed) {
+        const syncOrca = label !== source && !!byId('sync-orca')?.checked;
+        await mutate({op:'setTabLabel',key,label:label===source?'':label,syncOrca});
+        if (syncOrca) showToast('已同步到 Orca');
+      }
+      if (target && target.groupKey !== entry.currentGroupKey) await mutate({op:'setTabGroup',itemKey:key,...target});
     });
-    const resetOrder = byId('reset-order');
-    if (resetOrder) resetOrder.onclick = () => {
+    if (byId('reset-tab')) byId('reset-tab').onclick = () => submit(()=>mutate({op:'setTabLabel',key,label:''}));
+    if (byId('reset-order')) byId('reset-order').onclick = () => {
       closeModal();
       void saveTabOrder(scope,[]);
     };
+    if (byId('delete-group')) byId('delete-group').onclick = async()=>{
+      if (await askAction('删除此项目分组？','子项目会回到默认分组，工作区和会话都会保留。','删除分组',true)) {
+        await submit(()=>mutate({op:'deleteTabGroup',groupKey:entry.key}));
+      }
+    };
+    if (group) {
+      const title = byId('create-group-title');
+      byId('create-group').onclick = () => submit(()=>mutate({op:'createTabGroup',title:title.value.trim()}));
+      title.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) byId('create-group').click(); };
+    }
     field.select();
     field.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
-    save.onclick = () => field.value.trim() ? submit(field.value.trim()) : showToast('请填写名称');
-    reset.onclick = () => submit('');
   }
 
   // Keep only the latest pending order per row while its previous write is in flight.
@@ -227,14 +303,45 @@
     void saveTabOrder(scope,keys);
   }
 
+  const pendingGroups = new Map();
+  async function moveToGroup(row,{groupKey,groupLabel}) {
+    const itemKey = row.editKey;
+    if (pendingGroups.has(itemKey)) return;
+    const previous = ui.snap.tabGroups?.[itemKey];
+    pendingGroups.set(itemKey,groupKey);
+    (ui.snap.tabGroups ??= {})[itemKey] = groupKey;
+    renderChrome();
+    try {
+      const result = await callHub('mindflow.mutate',{op:'setTabGroup',itemKey,groupKey});
+      ui.snap.tabOrders = result.tabOrders;
+      showToast('已将「'+row.label+'」归入「'+groupLabel+'」');
+    } catch (error) {
+      if (previous) ui.snap.tabGroups[itemKey] = previous;
+      else delete ui.snap.tabGroups[itemKey];
+      showToast('归组失败 · '+error.message);
+    } finally {
+      pendingGroups.delete(itemKey);
+      renderChrome();
+    }
+  }
+
   function startTabDrag(e,track,rows,scope,from) {
-    if (e.button !== 0 || !e.isPrimary || rows.length < 2) return;
+    const child = track.id === 'ws-tabs';
+    if (e.button !== 0 || !e.isPrimary || (!child && rows.length < 2)) return;
     const button = e.currentTarget;
     const tabs = [...track.children];
-    let dragging = false, x = e.clientX, target = from, frame, marker;
+    let dragging = false, x = e.clientX, target = from, frame, marker, groupBtn, y = e.clientY;
 
     function indicate() {
       marker?.classList.remove('drop-before','drop-after');
+      groupBtn?.classList.remove('drop-group-target');
+      groupBtn = child && document.elementFromPoint(x,y)?.closest('#group-tabs .ws-tab') || null;
+      if (groupBtn && 'items:'+groupBtn.dataset.groupKey !== scope) {
+        groupBtn.classList.add('drop-group-target');
+        return;
+      }
+      groupBtn = null;
+      if (rows.length < 2) return;
       const slot = tabs.findIndex(tab=>{
         const rect = tab.getBoundingClientRect();
         return x < rect.left + rect.width/2;
@@ -247,19 +354,21 @@
     function scroll() {
       // A catalog refresh can detach the captured button before pointerup.
       if (!button.isConnected) return finish(e);
-      const {left,right} = track.getBoundingClientRect();
+      const rail = groupBtn?.parentElement || track;
+      const {left,right} = rail.getBoundingClientRect();
       const speed = x < left+36 ? x-left-36 : x > right-36 ? x-right+36 : 0;
-      const before = track.scrollLeft;
-      track.scrollLeft += Math.max(-14,Math.min(14,speed/2));
-      if (track.scrollLeft !== before) indicate();
+      const before = rail.scrollLeft;
+      rail.scrollLeft += Math.max(-14,Math.min(14,speed/2));
+      if (rail.scrollLeft !== before) indicate();
       frame = requestAnimationFrame(scroll);
     }
     function move(event) {
       if (event.pointerId !== e.pointerId) return;
-      x = event.clientX;
+      x = event.clientX; y = event.clientY;
       if (!dragging) {
         const dx = Math.abs(x-e.clientX);
-        if (dx < 6 || dx <= Math.abs(event.clientY-e.clientY)) return;
+        const dy = Math.abs(y-e.clientY);
+        if (child ? Math.hypot(dx,dy) < 6 : dx < 6 || dx <= dy) return;
         dragging = true;
         button.classList.add('dragging');
         track.classList.add('reordering-tabs');
@@ -275,12 +384,19 @@
       button.classList.remove('dragging');
       track.classList.remove('reordering-tabs');
       marker?.classList.remove('drop-before','drop-after');
+      if (child && event.type === 'pointerup') {
+        x = event.clientX; y = event.clientY;
+        indicate();
+      }
+      groupBtn?.classList.remove('drop-group-target');
+      marker?.classList.remove('drop-before','drop-after');
       if (event.type !== 'pointerup') return;
       // Pointer capture directs the synthetic click back to the original button.
       const block = click => { click.preventDefault(); click.stopImmediatePropagation(); };
       track.addEventListener('click',block,true);
       setTimeout(()=>track.removeEventListener('click',block,true),0);
-      moveTab(rows,scope,from,target);
+      if (groupBtn) void moveToGroup(rows[from],groupBtn.dataset);
+      else moveTab(rows,scope,from,target);
     }
     button.setPointerCapture(e.pointerId);
     button.onpointermove = move;
@@ -291,7 +407,7 @@
     const kind = track.id === 'group-tabs' ? '项目' : '子项目';
     const edit = track.previousElementSibling;
     edit.onclick = () => editTab(rows[activeIndex],kind,scope);
-    edit.title = '编辑'+kind+'名称';
+    edit.title = kind === '项目' ? '管理项目分组' : '管理子项目与归属';
     edit.setAttribute('aria-label',edit.title);
     if (!edit.querySelector('svg')) edit.insertAdjacentHTML('beforeend',ICONS.pencil);
     const signature = JSON.stringify([scope,activeIndex,rows]);
@@ -301,6 +417,10 @@
       const button = document.createElement('button');
       button.className = 'ws-tab' + (i === activeIndex ? ' active' : '');
       button.setAttribute('aria-pressed',String(i === activeIndex));
+      if (track.id === 'group-tabs') {
+        button.dataset.groupKey = row.key;
+        button.dataset.groupLabel = row.label;
+      }
       button.title = row.tooltip;
       button.textContent = row.label;
       if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working"></span>');
@@ -334,21 +454,24 @@
   }
 
   function renderProjectTabs(page) {
+    for (const [key,group] of pendingGroups) (ui.snap.tabGroups ??= {})[key] = group;
     for (const [scope,keys] of pendingOrders) applyTabOrder(scope,keys);
     const groups = projectGroups(ui.snap);
     const matches = i => pendingProject
-      ? i.host === pendingProject.host && i.dir === pendingProject.dir : i.page === page;
+      ? i.editKey === pendingProject.editKey : i.page === page;
     const selected = groups.find(g => g.items.some(matches));
     if (!selected) return;
     if (!pendingProject) groupHistory.set(selected.key,page.id);
     const preferred = group => group.items.find(i=>i.page?.id && i.page.id === groupHistory.get(group.key))
       || group.items.find(i=>i.page) || group.items[0];
     paintTabs(byId('group-tabs'),groups.map(g=>({
-      editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g).page?.id || preferred(g).dir,
+      editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g)?.page?.id || preferred(g)?.dir,
       key:g.key,busy:g.items.some(i=>i.page?.runningCount)
-    })),groups.indexOf(selected),i=>openProject(preferred(groups[i])),'groups');
+    })),groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
+      currentGroupKey:i.currentGroupKey,defaultGroupKey:i.defaultGroupKey,hasGroupOverride:i.hasGroupOverride,host:i.host,
+      page:i.project ? null : {id:i.page.id,workDir:i.page.workDir,projectHost:i.page.projectHost},
       key:i.page?.id || i.host + i.dir,busy:i.page?.runningCount
     })),selected.items.findIndex(matches),i=>openProject(selected.items[i]),'items:'+selected.key);
   }

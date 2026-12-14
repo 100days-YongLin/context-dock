@@ -137,3 +137,17 @@
   .notif-pill { display:inline-flex; align-items:center; gap:4px; height:19px; padding:0 6.5px; border-radius:999px; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
   .notif-pill.running { background:var(--amber-soft); color:var(--amber-fg); }
   .notif-pill.finished { background:var(--codex-soft); color:var(--codex-fg); }
+
+  #ws-tabs .ws-tab { touch-action:none; }
+  #group-tabs .ws-tab.drop-group-target {
+    outline:1px solid #479bff; outline-offset:-1px; background:rgba(55,144,255,.16);
+    box-shadow:0 0 9px rgba(55,144,255,.24);
+  }
+  .group-fields,.tab-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%; }
+  .group-fields select,.tab-controls input { flex:1; min-width:0; }
+  .group-fields input { flex-basis:100%; }
+  .group-fields input[hidden] { display:none; }
+  #save-tab { margin-left:auto; }
+  .new-tab-group { border-top:1px solid var(--border); padding-top:12px; }
+  .new-tab-group summary { color:var(--accent-fg); cursor:pointer; }
+  .new-tab-group[open] summary { margin-bottom:10px; }

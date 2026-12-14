@@ -2,7 +2,7 @@ import { saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, rea
 import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
-import { renameOrca } from './labels.mjs'
+import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS } from './subagent.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { execFile } from 'node:child_process'
@@ -256,7 +256,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
   }
 
   async function resolveExecutableWorkDir(requestedWorkDir) {
-    const expanded = expandHome(requestedWorkDir || '')
+    const expanded = expandHome(cleanWorkDirInput(requestedWorkDir))
     if (expanded && fs.existsSync(expanded)) {
       return { workDir: expanded, remapped: false }
     }
@@ -395,7 +395,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
       } else if (type === 'runNode') {
-        const { workDir, node, modelChanged, forceNewLaunch } = payload
+        const { node, modelChanged, forceNewLaunch } = payload
+        const workDir = cleanWorkDirInput(payload.workDir)
         if (payload.workflow && (!workDir || !fs.existsSync(workDir))) throw Error('计划项目目录不可用')
         const text = String(node?.prompt || '').trim()
         const savedImages = saveIncomingImages(payload.images,{vaultDir})
@@ -465,7 +466,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         const sid = String(payload.orcaSessionId || '').trim()
         result = await readOrcaHistory(runOrcaJson,sid,payload.cursor)
       } else if (type === 'focusNative') {
-        const expanded = expandHome(payload.workDir || '')
+        const expanded = expandHome(cleanWorkDirInput(payload.workDir))
         let activatedWorkDir = ''
         if (expanded && fs.existsSync(expanded)) {
           await runOrcaJson(['worktree', 'activate', '--worktree', `path:${expanded}`], {

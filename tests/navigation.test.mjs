@@ -374,3 +374,43 @@ test('hidden SSE keeps the latest snapshot and renders it before foreground reco
   }
   assert.deepEqual(calls.at(-1),['reload',4500])
 })
+
+test('same-directory native and custom tabs retain separate keys, including legacy quoted paths',()=>{
+  const {context:c}=panel()
+  const pages=[{id:'extra',title:'皮咔鹦AI绘本',workDir:"'/Pic Tale'",customPage:true},{id:'orig',title:'绘本与故事',workDir:'/Pic Tale'}]
+  const projects=[{id:'book',hostId:'mac',workDir:'/Pic Tale',title:'绘本与故事',groupName:'科研'}]
+  const snap={pages,catalog:{projects},customGroups:[{id:'x',title:'教研'}]}
+  assert.equal(c.projectGroups(snap).find(g=>g.key==='custom:x').items.length,0)
+  for (const flag of [true,false]) {
+    pages[0].customPage=flag
+    snap.tabGroups={}
+    const items=c.projectGroups(snap).flatMap(g=>g.items)
+    assert.equal(items.find(i=>i.editKey==='project:["mac","book"]').page.id,'orig')
+    assert.equal(items.find(i=>i.editKey==='page:extra').dir,'/Pic Tale')
+    snap.tabGroups={'page:extra':'custom:x'}
+    const groups=c.projectGroups(snap)
+    assert.equal(groups.length,2)
+    const moved=groups.find(g=>g.key==='custom:x').items[0]
+    assert.equal(moved.defaultGroupKey,'custom')
+    assert.equal(moved.hasGroupOverride,true)
+    assert.equal(moved.page.id,'extra')
+  }
+})
+
+test('a lone child tab can move vertically to another group and roll back on failure',async()=>{
+  const {context:c,requests}=panel()
+  const button={classList:new Set(),setPointerCapture(){}}
+  const track={id:'ws-tabs',children:[button],classList:new Set(),addEventListener(){},removeEventListener(){}}
+  const group={dataset:{groupKey:'custom:x',groupLabel:'X'},classList:new Set()}
+  for (const el of [button,track,group]) el.classList.remove=el.classList.delete
+  Object.assign(c,{document:{elementFromPoint:()=>({closest:()=>group})},setTimeout,requestAnimationFrame(){},cancelAnimationFrame(){}})
+  c.startTabDrag({button:0,isPrimary:true,currentTarget:button,clientX:10,clientY:60},track,[{editKey:'page:a'}],'items:custom',0)
+  button.onpointermove({clientX:10,clientY:20})
+  assert.ok(group.classList.has('drop-group-target'))
+  button.onpointerup({type:'pointerup',clientX:10,clientY:20})
+  assert.equal(c.ui.snap.tabGroups['page:a'],'custom:x')
+  assert.equal(requests[0].input.op,'setTabGroup')
+  requests[0].reject(Error('offline'))
+  await tick()
+  assert.equal(c.ui.snap.tabGroups['page:a'],undefined)
+})

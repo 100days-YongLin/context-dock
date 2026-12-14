@@ -817,3 +817,52 @@ test('Hub restores missing project groups only for a completely ungrouped heartb
   await beat([missing[0],{...missing[1],groupName:'新分区'}])
   assert.equal(buildSnapshot().catalog.projects.find(p=>p.hostId==='mac' && p.id==='a').groupName,'')
 })
+
+for (const mode of ['local','hub']) {
+  test(mode+': independent workspaces, path repair and non-destructive group changes',async t=>{
+    const remote=mode==='hub'?await hub(t):null
+    const dir=remote?.dir || fixture(t)
+    const file=path.join(dir,remote?'hub-state.json':'mindflow.json')
+    const page={id:'book',title:'绘本与故事',workDir:" '/Work/Pic Tale' ",projectHost:'mac',nodes:[{id:'root',orcaSessionId:'original',inputs:[],outputs:[]}]}
+    fs.writeFileSync(file,JSON.stringify({pages:[page],activePageId:'book',tabOrders:{groups:['group:custom'],'items:custom':['page:book']}}))
+    async function change(op,payload={}) {
+      if (!remote) return mutateMindflowGraph(dir,{op,payload})
+      const res=await remote.api('request',{name:'mindflow.mutate',input:{op,...payload}})
+      if (!res.ok) throw Error(res.error)
+      return res.output
+    }
+    const groupKey='custom:research'
+    let s=await change('createTabGroup',{groupId:'research',title:'教研'})
+    assert.equal(s.pages[0].workDir,'/Work/Pic Tale')
+    assert.equal(s.pages[0].nodes[0].orcaSessionId,'original')
+    assert.deepEqual(s.tabOrders.groups,['group:custom','group:'+groupKey])
+    await assert.rejects(change('createTabGroup',{title:'a\nb'}))
+    await assert.rejects(change('deleteTabGroup',{groupKey:'custom'}))
+    s=await change('addPage',{title:'绘本',workDir:'"/Work/Pic Tale"',host:'mac',groupKey})
+    const pageId=s.activePageId,itemKey='page:'+pageId
+    assert.equal(s.tabGroups[itemKey],groupKey)
+    assert.equal(s.pages[1].customPage,true)
+    assert.equal(s.pages[1].workDir,s.pages[0].workDir)
+    s=await change('addPage',{title:'绘本',reuseProject:true,workDir:s.pages[0].workDir,host:'mac'})
+    assert.equal(s.activePageId,'book')
+    await change('setTabLabel',{key:itemKey,label:'旧名'})
+    s=await change('updatePageMeta',{pageId,title:'新绘本',workDir:"'/Work/New Book'",host:'mini'})
+    assert.equal(s.pages[1].nodes[0].title,'新绘本 主控事项')
+    assert.equal(s.pages[1].workDir,'/Work/New Book')
+    assert.equal(s.pages[1].projectHost,'mini')
+    assert.equal(s.tabLabels[itemKey],undefined)
+    const project='project:["mac","a"]'
+    await change('setTabOrder',{scope:'items:'+groupKey,keys:[itemKey]})
+    s=await change('setTabGroup',{itemKey:project,groupKey})
+    assert.deepEqual(s.tabOrders['items:'+groupKey],[itemKey,project])
+    s=await change('setTabGroup',{itemKey:project})
+    assert.equal(s.tabGroups[project],undefined)
+    s=await change('deleteTabGroup',{groupKey})
+    assert.equal(s.pages.length,2)
+    assert.equal(s.tabGroups[itemKey],undefined)
+    assert.equal(s.tabOrders['items:'+groupKey],undefined)
+    s=await change('setTabGroup',{itemKey,newGroupTitle:'新组'})
+    assert.equal(s.tabGroups[itemKey],'custom:'+s.customGroups[0].id)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)).tabGroups,s.tabGroups)
+  })
+}

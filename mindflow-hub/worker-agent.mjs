@@ -7,7 +7,7 @@ import { saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, rea
 import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
-import { renameOrca } from './labels.mjs'
+import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS } from './subagent.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -43,7 +43,7 @@ function shortTitle(raw) {
 }
 
 function expandLocalHome(p) {
-  const s = String(p || '').trim()
+  const s = cleanWorkDirInput(p)
   if (!s) return ''
   if (s === '~') return os.homedir()
   if (s.startsWith('~/')) return path.join(os.homedir(), s.slice(2))
@@ -396,7 +396,8 @@ export function startMindflowWorkerConnector({
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
       } else if (type === 'runNode') {
-        const { workDir, node, modelChanged, forceNewLaunch } = payload
+        const { node, modelChanged, forceNewLaunch } = payload
+        const workDir = cleanWorkDirInput(payload.workDir)
         if (payload.workflow && (!workDir || !fs.existsSync(workDir))) throw Error('计划项目目录不可用')
         const text = String(node?.prompt || '').trim()
         const savedImages = saveIncomingImages(payload.images,{vaultDir})

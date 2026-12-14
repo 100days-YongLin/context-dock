@@ -206,6 +206,9 @@
     const page = activePage();
     if (!page) return;
     if (!page.nodes.some(n => n.id === nodeId)) return;
+    const finished = currentNotifItems.find(hit=>hit.kind==='finished' && !hit.muted &&
+      hit.row.page?.id===page.id && hit.row.node.id===nodeId);
+    if (finished) dismissNotification(finished.key);
     sessionIntent++;
     const isSwitchingNode = ui.inspectorNodeId !== nodeId || !ui.inspectorOpen;
     ui.inspectorNodeId = nodeId;
@@ -577,7 +580,7 @@
     const curPage = activePage();
     const curNode = curPage?.id === pageId ? curPage.nodes.find(n => n.id === targetNodeId) : null;
     if (curPage && curNode && ui.inspectorNodeId === targetNodeId) showTaskDetails(curPage, curNode);
-    renderWorkflowTrees(true);
+    renderAll(true);
     repaintOptimisticInPlace(targetNodeId, true);
 
     try {
@@ -608,7 +611,7 @@
         const nAfter = pAfter.nodes.find(n => n.id === targetNodeId) || curNode;
         if (nAfter) showTaskDetails(pAfter, nAfter);
       }
-      renderWorkflowTrees(true);
+      renderAll(true);
     }
   }
 

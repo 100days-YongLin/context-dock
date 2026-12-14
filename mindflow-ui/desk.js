@@ -140,22 +140,22 @@
 
       const isPlanRunning = Boolean(plan && ['running', 'sending'].includes(plan.state));
       const isStepRunning = n.planStepState === 'sending' || n.planStepState === 'running';
-      const isChatRunning = !plan && (busy || (online && ['working', 'waiting', 'blocked'].includes(n.liveState)));
-      const isRunning = isPlanRunning || isStepRunning || isChatRunning;
+      const isChatRunning = !plan && online && ['working', 'waiting', 'blocked'].includes(n.liveState);
+      const confirmed = isPlanRunning || isStepRunning || isChatRunning;
 
-      if (isRunning) {
-        let startedAt = store.runningKeys[row.key];
-        if (!startedAt) {
-          startedAt = Date.now();
+      if (confirmed || (!plan && busy)) {
+        // A failed optimistic send must not turn the previous answer into a new completion.
+        const startedAt = store.runningKeys[row.key] || Date.now();
+        if (confirmed && !store.runningKeys[row.key]) {
           store.runningKeys[row.key] = startedAt;
           dirty = true;
         }
-        if (store.finishedAt[row.key]) {
+        if (confirmed && store.finishedAt[row.key]) {
           delete store.finishedAt[row.key];
           dirty = true;
         }
         const att = plan?.attention ? ':att:' + plan.rev : '';
-        const token = 'run:' + startedAt + att;
+        const token = confirmed ? 'run:' + startedAt + att : 'sending:' + row.key;
         const muted = store.dismissed[row.key] === token;
         items.push({
           key: row.key,
@@ -268,6 +268,7 @@
     }
     saveNotifStore();
     syncNotificationUi();
+    if (typeof renderChrome === 'function') renderChrome();
   }
 
   function clearAllNotifications() {
@@ -290,6 +291,7 @@
       saveNotifStore();
     }
     syncNotificationUi();
+    if (typeof renderChrome === 'function') renderChrome();
   }
 
   async function jumpToNotification(key) {
@@ -513,6 +515,7 @@
               const result=await callHub('mindflow.mutate',{op:'setDeskFlag',key:r.key,flag,value:!r[flag]});
               ui.snap.desk=result.desk;
               trackChanges();
+              renderChrome();
               if (input.isConnected) draw();
             } finally { btn.disabled=false; }
           });

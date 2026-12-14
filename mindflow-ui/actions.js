@@ -451,9 +451,9 @@
     overlayPendingNodes();
     byId('sync-note').hidden = !ui.snap?.remoteUnavailable;
     byId('sync-note').textContent = 'Hub 暂时离线 · 本地只读预览 · 正在重连';
+    trackChanges();
     renderChrome();
     renderWorkflowTrees(forceTree);
-    trackChanges();
   }
 
   let hiddenSnapDirty = false;

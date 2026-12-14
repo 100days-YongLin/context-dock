@@ -162,6 +162,14 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   assert.equal(c.activeNotifications()[0].kind, 'running')
   assert.match(elements.get('notif-btn').innerHTML, /运行中 1/)
 
+  // An optimistic send lights the tab but a rejected send is not a completion.
+  ui.busyNodes.add('n_old')
+  c.trackChanges()
+  assert.equal(c.activeNotifications().length,2)
+  ui.busyNodes.clear()
+  c.trackChanges()
+  assert.equal(c.activeNotifications().length,1)
+
   // 2. Manual dismiss on running task stays muted even when streaming chunks update messageVersion
   const runKey = c.activeNotifications()[0].key
   c.dismissNotification(runKey)
@@ -519,4 +527,25 @@ test('built inspector aligns relationship chips, exposes effort and keeps global
   assert.match(second,/id="ws-tabs".*id="add-ws-tab-btn".*class="top-right".*id="notif-btn".*id="theme-toggle-btn"/s)
   assert.doesNotMatch(html.match(/<header class="topbar">(.*?)<\/header>/s)[1],/top-right/)
   for (const mark of ['ins-meta-grid','ins-state-badge','ins-edit-btn','pendingNodeCreates','open-effort-popover','grid-template-columns:62px minmax(0,1fr)']) assert.ok(html.includes(mark),mark)
+})
+
+test('tab activity follows stable project keys, muted running work and unread completions',()=>{
+  const {context:c}=panel()
+  const groups=[{items:[{editKey:'page:a',page:{runningCount:2}},{editKey:'project:b'}]},{items:[]}]
+  const hit=(editKey,kind,muted=false)=>({row:{item:{editKey}},kind,muted})
+  c.applyTabActivity(groups,[hit('page:a','running'),hit('project:b','running',true),
+    hit('project:b','finished'),hit('project:b','finished'),hit('page:a','finished',true)])
+  assert.deepEqual(groups.map(g=>[g.busy,g.done]),[[3,2],[0,0]])
+  assert.deepEqual(groups[0].items.map(i=>[i.busy,i.done]),[[2,0],[1,2]])
+  c.applyTabActivity(groups,[])
+  assert.deepEqual([groups[0].busy,groups[0].done],[2,0])
+})
+
+test('built tab indicators update after notification tracking and respect reduced motion',()=>{
+  const html=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
+  for(const selector of ['.ws-tab.is-running','.ws-tab.is-finished','.tab-fx','.tab-done-badge','mfTabSweep','mfTabGlow'])
+    assert.ok(html.includes(selector),selector)
+  const render=html.slice(html.indexOf('function renderAll('),html.indexOf('let hiddenSnapDirty'))
+  assert.match(render,/trackChanges\(\);\s*renderChrome\(\);/)
+  assert.match(html,/@media \(prefers-reduced-motion:reduce\)\s*\{\s*\.ws-tab \.tab-fx::before[^}]+animation:none/)
 })

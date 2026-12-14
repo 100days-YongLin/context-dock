@@ -191,6 +191,54 @@
     background:var(--accent-soft); color:var(--accent-fg); font-weight:600;
     border-color:color-mix(in srgb,var(--accent) 28%,transparent);
   }
+  /* Keep motion inside the tab. Its outer corners and drag indicators stay independent. */
+  #group-tabs .ws-tab.active + .ws-tab:is(.is-running,.is-finished) { margin-left:7px; }
+  #group-tabs .ws-tab:is(.is-running,.is-finished):has(+ .active) { margin-right:7px; }
+  .tab-fx { position:absolute; inset:0; border-radius:inherit; overflow:hidden; pointer-events:none; }
+  .ws-tab .run-orbit { width:12px; height:12px; flex:none; }
+  .ws-tab.is-running { --tab-light:232 207 106; }
+  .ws-tab.is-finished:not(.is-running) { --tab-light:56 206 132; --tab-line:light-dark(#159a62,#4ade80); }
+  :root[data-theme="light"] .ws-tab.is-running { --tab-light:205 143 16; }
+  #group-tabs .ws-tab:is(.is-running,.is-finished):not(.active):not(.drop-group-target),
+  #ws-tabs .ws-tab:is(.is-running,.is-finished):not(.active) {
+    background:linear-gradient(180deg,rgb(var(--tab-light) / 16%),rgb(var(--tab-light) / 5%));
+    border-color:rgb(var(--tab-light) / 36%); color:var(--fg);
+  }
+  #group-tabs .ws-tab.active:is(.is-running,.is-finished),
+  #ws-tabs .ws-tab.active:is(.is-running,.is-finished) {
+    background-image:radial-gradient(85% 95% at 50% 0%,rgb(var(--tab-light) / 16%),transparent 72%);
+    border-top-color:rgb(var(--tab-light) / 55%);
+  }
+  #group-tabs .ws-tab.is-running small { background:var(--amber-soft); color:var(--amber-fg); font-weight:650; }
+  #group-tabs .ws-tab.is-running .tab-fx::before {
+    content:''; position:absolute; top:0; left:-45%; width:45%; height:2px;
+    background:linear-gradient(90deg,transparent,var(--beam-mid),var(--beam-peak),transparent);
+    animation:mfTabSweep 2.6s cubic-bezier(.4,0,.2,1) infinite;
+  }
+  @keyframes mfTabSweep { to { transform:translateX(325%); } }
+  #ws-tabs .ws-tab.is-running { box-shadow:0 0 12px -3px rgb(218 186 68 / 38%); }
+  #ws-tabs .ws-tab.is-running .tab-fx::after {
+    content:''; position:absolute; inset:0; border-radius:inherit; padding:1.5px;
+    background:conic-gradient(from var(--mf-beam-angle),transparent 0deg 185deg,var(--beam-mid) 295deg,var(--beam-peak) 340deg,transparent);
+    mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude; animation:mfBeamSweep 2.6s linear infinite;
+  }
+  .tab-done-badge {
+    display:inline-flex; align-items:center; height:16px; padding:0 5px; border-radius:999px;
+    font-size:10px; font-weight:700; font-variant-numeric:tabular-nums;
+    background:rgb(46 194 126 / 20%); color:light-dark(#18794e,#5ce0a0); border:1px solid rgb(46 194 126 / 38%);
+  }
+  .ws-tab.is-finished:not(.is-running) .tab-fx::before {
+    content:''; position:absolute; inset:0 6% auto; height:1.5px;
+    background:linear-gradient(90deg,transparent,var(--tab-line),transparent);
+    box-shadow:0 1px 8px rgb(var(--tab-light) / 45%); animation:mfTabGlow 2.8s ease-in-out infinite;
+  }
+  @keyframes mfTabGlow { 0%,100% { opacity:.42; } 50% { opacity:1; } }
+  @media (prefers-reduced-motion:reduce) {
+    .ws-tab .tab-fx::before,.ws-tab .tab-fx::after,.ws-tab .run-orbit::before { animation:none !important; }
+    #group-tabs .ws-tab.is-running .tab-fx::before { left:27.5%; }
+  }
+
   #ws-tabs { flex:0 1 auto; min-width:0; overflow-x:auto; }
   .subprojects .top-right .icon-pill-btn { height:28px; }
   .subprojects .top-right .icon-pill-btn:hover { background:var(--pill-hover); }

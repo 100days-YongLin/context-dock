@@ -442,16 +442,22 @@
     const buttons = rows.map((row,i)=>{
       const button = document.createElement('button');
       button.className = 'ws-tab' + (i === activeIndex ? ' active' : '');
+      button.classList.toggle('is-running',row.busy>0);
+      button.classList.toggle('is-finished',row.done>0);
       button.setAttribute('aria-pressed',String(i === activeIndex));
       if (track.id === 'group-tabs') {
         button.dataset.groupKey = row.key;
         button.dataset.groupLabel = row.label;
       }
-      button.title = row.tooltip;
+      const status = [row.busy && '运行中 '+row.busy,row.done && '已完成待查看 '+row.done].filter(Boolean);
+      button.title = [row.tooltip,...status].join('\n');
+      button.setAttribute('aria-label',[row.label,...status].join('，'));
       button.textContent = row.label;
       if (track.id==='group-tabs') button.insertAdjacentHTML('beforeend','<span class="tab-drop-line" aria-hidden="true"></span>');
-      if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working"></span>');
+      if (row.busy || row.done) button.insertAdjacentHTML('afterbegin','<span class="tab-fx" aria-hidden="true"></span>');
+      if (row.busy) button.insertAdjacentHTML('afterbegin','<span class="dot working run-orbit" aria-hidden="true"></span>');
       if (row.count) button.insertAdjacentHTML('beforeend',`<small>${row.count}</small>`);
+      if (row.done) button.insertAdjacentHTML('beforeend',`<span class="tab-done-badge" aria-hidden="true">✓${row.done>1?row.done:''}</span>`);
       button.oncontextmenu = e => { e.preventDefault(); editTab(row,kind,scope); };
       button.onpointerdown = e => startTabDrag(e,track,rows,scope,i);
       button.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight F2');
@@ -481,10 +487,34 @@
     };
   }
 
+  // Notification rows and the tab strip are built independently. The edit key
+  // also identifies native projects that have no MindFlow page yet.
+  function applyTabActivity(groups,notifications) {
+    const counts = new Map();
+    for (const {kind,muted,row} of notifications) {
+      const key = row.item.editKey;
+      if (!counts.has(key)) counts.set(key,{busy:0,done:0});
+      const count = counts.get(key);
+      if (kind==='running') count.busy++;
+      else if (kind==='finished' && !muted) count.done++;
+    }
+    for (const group of groups) {
+      group.busy = group.done = 0;
+      for (const item of group.items) {
+        const count = counts.get(item.editKey);
+        item.busy = Math.max(item.page?.runningCount || 0,count?.busy || 0);
+        item.done = count?.done || 0;
+        group.busy += item.busy;
+        group.done += item.done;
+      }
+    }
+  }
+
   function renderProjectTabs(page) {
     for (const [key,group] of pendingGroups) (ui.snap.tabGroups ??= {})[key] = group;
     for (const [scope,keys] of pendingOrders) applyTabOrder(scope,keys);
     const groups = projectGroups(ui.snap);
+    applyTabActivity(groups,currentNotifItems);
     const matches = i => pendingProject
       ? i.editKey === pendingProject.editKey : i.page === page;
     const selected = groups.find(g => g.items.some(matches));
@@ -494,12 +524,12 @@
       || group.items.find(i=>i.page) || group.items[0];
     paintTabs(byId('group-tabs'),groups.map(g=>({
       editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g)?.page?.id || preferred(g)?.dir,
-      key:g.key,busy:g.items.some(i=>i.page?.runningCount)
+      key:g.key,busy:g.busy,done:g.done
     })),groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       currentGroupKey:i.currentGroupKey,defaultGroupKey:i.defaultGroupKey,hasGroupOverride:i.hasGroupOverride,host:i.host,
       page:i.project ? null : {id:i.page.id,workDir:i.page.workDir,projectHost:i.page.projectHost},
-      key:i.page?.id || i.host + i.dir,busy:i.page?.runningCount
+      key:i.page?.id || i.host + i.dir,busy:i.busy,done:i.done
     })),selected.items.findIndex(matches),i=>openProject(selected.items[i]),'items:'+selected.key);
   }

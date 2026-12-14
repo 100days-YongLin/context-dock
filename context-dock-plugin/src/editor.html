@@ -221,6 +221,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   /* Shared typography and surfaces for the web and embedded panels. */
   :root {
     color-scheme: dark;
+    --repo-glass:linear-gradient(135deg,rgb(26 29 38 / 74%),rgb(17 19 26 / 64%));
+    --repo-edge:rgb(255 255 255 / 14%);
+    --repo-mark:.085;
+    --doc-glass:linear-gradient(135deg,rgb(17 38 56 / 74%),rgb(15 24 38 / 64%));
+    --doc-edge:rgb(64 175 255 / 22%);
+    --doc-mark:.14;
+    --file-glass:linear-gradient(135deg,rgb(52 40 25 / 74%),rgb(31 25 19 / 64%));
     --font: "Google Sans Flex", "Google Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     --mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace;
     --bg: #070708;
@@ -282,6 +289,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
   :root[data-theme="light"] {
     color-scheme: light;
+    --repo-glass:linear-gradient(135deg,rgb(255 255 255 / 82%),rgb(241 245 250 / 74%));
+    --repo-edge:rgb(15 23 42 / 12%);
+    --repo-mark:.07;
+    --doc-glass:linear-gradient(135deg,rgb(242 250 255 / 84%),rgb(228 243 255 / 74%));
+    --doc-edge:rgb(22 119 255 / 18%);
+    --doc-mark:.11;
+    --file-glass:linear-gradient(135deg,rgb(255 252 243 / 86%),rgb(255 242 217 / 76%));
     --bg: #f7f7f8;
     --chrome: #fff;
     --chrome-strip-bg: #dfe3ec;
@@ -594,6 +608,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .icon-pill-btn.primary:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 90%,black); color:white; }
 
   .top-right {
+    margin-left:auto;
     display: flex;
     align-items: center;
     gap: 5px;
@@ -716,7 +731,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
   .link-port {
     position: absolute;
-    right: -9px;
+    right: -10px;
     top: 50%;
     transform: translateY(-50%);
     width: 18px;
@@ -757,7 +772,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
   .unlink-port {
     position: absolute;
-    left: -9px;
+    left: -10px;
     top: 50%;
     transform: translateY(-50%);
     width: 18px;
@@ -825,15 +840,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 
   /* ================= 4. 精品工作流节点卡片 ================= */
   .wf-node {
-    width: 344px;
-    border-radius: 16px;
+    flex: none;
+    width: 316px;
+    border-radius: 15px;
+    touch-action: none;
+    user-select: none;
     background: var(--card);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-card);
-    padding: 11px 13px 12px;
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    align-items: stretch;
+    gap: 9px;
     cursor: default;
     transition: box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
     position: relative;
@@ -1483,16 +1502,59 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .tabs-bar-group { min-width:0; }
   }
 
-  .tree-upstreams { display:flex; flex-direction:column; gap:24px; margin-right:-20px; }
-  .wf-node.resource-node { width:268px; padding:10px; gap:7px; border-radius:14px; }
+  .tree-upstreams { display:flex; flex-direction:column; gap:24px; margin-right:0; }
+  .wf-node.resource-node {
+    width:276px; padding:11px 13px 12px; gap:6px;
+    -webkit-backdrop-filter:blur(14px) saturate(140%);
+    backdrop-filter:blur(14px) saturate(140%);
+  }
+  .resource-node:not(.linking-source,.link-target,.moving) {
+    box-shadow:inset 0 1px 0 var(--glass-shine,rgb(255 255 255 / 8%)),var(--shadow-card);
+    border-color:var(--glass-edge);
+  }
+  .resource-node.kind-github {
+    background:var(--repo-glass); --glass-edge:var(--repo-edge);
+    --mark-opacity:var(--repo-mark); --mark-hover:.13;
+  }
+  .resource-node.kind-feishu {
+    background:var(--doc-glass); --glass-edge:var(--doc-edge); --glass-shine:rgb(120 215 255 / 10%);
+    --mark-opacity:var(--doc-mark); --mark-hover:.19;
+  }
+  .resource-node.kind-file {
+    background:var(--file-glass); --glass-edge:rgb(213 148 50 / 22%);
+    --mark-opacity:.07; --mark-hover:.12;
+  }
   .wf-node.free-resource { position:absolute; left:0; top:0; }
-  .resource-tools { display:grid; grid-template-columns:auto auto; align-items:center; }
-  .resource-tools a { grid-column:span 2; font-size:11px; }
-  .resource-badge { font-size:11px; font-weight:600; padding:2px 7px; color:light-dark(#865109,#ffcc82); background:#edaa331b; border-radius:6px; }
-  .resource-badge.cloud { background:#368cff1b; color:light-dark(#1d60bc,#90bfff); }
-  .resource-tools a,.resource-chip a { color:var(--accent-fg); text-decoration:none; }
-  .resource-chip { display:inline-flex; align-items:center; max-width:100%; background:var(--accent-soft); border-radius:16px; padding-left:8px; }
-  .resource-chip a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .res-backdrop { position:absolute; inset:0; border-radius:inherit; overflow:hidden; pointer-events:none; z-index:0; }
+  .res-backdrop .ico {
+    position:absolute; width:88px; height:88px; right:-12px; bottom:-15px;
+    transform:rotate(-10deg); opacity:var(--mark-opacity); transition:opacity .18s ease;
+  }
+  .kind-feishu .res-backdrop .ico { width:90px; height:90px; right:-10px; bottom:-14px; transform:rotate(-7deg); }
+  .kind-file .res-backdrop .ico { width:82px; height:82px; color:light-dark(#925310,#ffcd85); stroke-width:1.3; }
+  .resource-node:hover .res-backdrop .ico { opacity:var(--mark-hover); }
+  .res-head,.resource-node .task-row { position:relative; z-index:1; gap:6px; }
+  .res-head,.resource-badge,.resource-tools { display:flex; align-items:center; }
+  .resource-badge,.res-branch {
+    font-size:11px; font-weight:600; padding:3px 7px; line-height:15px; border-radius:7px;
+    background:var(--pill); color:var(--fg-2); white-space:nowrap;
+  }
+  .resource-badge { gap:5px; width:fit-content; flex:none; }
+  .resource-badge .ico { width:13px; height:13px; }
+  .kind-file .resource-badge { color:light-dark(#865109,#ffcc82); background:#edaa331b; }
+  .kind-feishu .resource-badge { background:#368cff1b; color:light-dark(#1d60bc,#90bfff); }
+  .res-branch { font-family:var(--mono); font-size:10px; overflow:hidden; text-overflow:ellipsis; }
+  .resource-tools { margin-left:auto; flex:none; gap:2px; opacity:.58; transition:opacity .14s; }
+  .resource-node:is(:hover,:focus-within) .resource-tools { opacity:1; }
+  .resource-tools :is(a,.mini-tool) {
+    display:inline-grid; place-items:center; padding:0; height:24px; width:24px;
+    border-radius:6px; color:var(--fg-2); text-decoration:none; font-size:16px;
+  }
+  .resource-tools :is(a,.mini-tool):hover { background:var(--pill-hover); color:var(--fg); }
+  .resource-tools .danger:hover { color:var(--danger); }
+  .res-title { font-size:14.5px; font-weight:650; }
+  .kind-github .res-title { font-size:15.5px; font-weight:680; }
+  .res-sub { font-size:11.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .res-preview { max-height:210px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
   .edge-curve.data-flow { stroke:#5895da; stroke-width:1.6; }
   .edge-curve.data-flow.downstream { stroke:#22afae; }
@@ -1508,41 +1570,79 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .work-tools,.work-hint { position:absolute; left:18px; top:18px; z-index:6; display:flex; align-items:center; gap:12px; }
   .work-hint { top:65px; font-size:12px; color:var(--muted); pointer-events:none; }
   .source-actions,.detail-actions { display:flex; gap:6px; align-items:center; }
-  .wf-node { position:relative; flex:none; flex-direction:row; align-items:center; gap:5px; padding:12px 10px; width:298px; touch-action:none; user-select:none; }
-  .task-row,.grip,.ins-title { text-align:left; background:none; border:none; color:var(--fg); min-width:0; padding:0; }
-  .task-row { flex:1; display:flex; flex-direction:column; gap:7px; }
+  .task-row,.ins-title { text-align:left; background:none; border:none; color:var(--fg); min-width:0; padding:0; }
+  .task-row { display:flex; flex-direction:column; width:100%; gap:9px; cursor:pointer; }
   .row-head { display:flex; align-items:center; gap:7px; width:100%; font-size:14px; }
-  .row-head b { font-weight:600; }
-  .subagent-badge { flex:none; font-size:10.5px; font-weight:650; padding:1px 6.5px; border-radius:999px; background:var(--accent-soft); color:var(--accent-fg); }
-  .subagent-badge.codex { background:var(--codex-soft); color:var(--codex-fg); }
-  .row-head b,.row-note,.row-summary,.parent-task { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .card-title,.res-title {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    line-height:1.42; white-space:normal; overflow-wrap:anywhere; overflow:hidden;
+  }
+  .row-head .card-title { font-size:14px; font-weight:650; }
+  .session-entry .row-head b,.row-note,.row-summary,.parent-task { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .row-note,.row-summary { color:var(--muted); font-size:12px; }
-  .row-summary { color:var(--fg-2); }
-  .grip { padding:8px 4px; font-size:18px; cursor:grab; color:var(--muted); touch-action:none; }
+  .card-telemetry { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
+  .tele-pill {
+    display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:999px;
+    font-size:11px; font-weight:550; line-height:15px; color:var(--fg-2); background:var(--pill);
+    max-width:100%; overflow-wrap:anywhere;
+  }
+  .tele-pill .run-orbit { width:12px; height:12px; }
+  .tele-pill.status.working { color:var(--amber-fg); background:var(--amber-soft); }
+  .tele-pill.status.done,.tele-pill.model.codex { color:var(--codex-fg); background:var(--codex-soft); }
+  .tele-pill.model.ag { background:var(--accent-soft); color:var(--accent-fg); }
+  .tele-pill.host { white-space:nowrap; }
+  .tele-pill.host .ico { width:11px; height:11px; }
   .wf-node.moving { cursor:grabbing; z-index:5; border-color:var(--accent); }
-  .wf-node.insert-above { box-shadow:0 -3px var(--accent); }
-  .wf-node.insert-below { box-shadow:0 3px var(--accent); }
-  .new-child,.row-edit,.row-copy-id { align-self:flex-start; padding:5px; flex:none; }
-  .row-edit:hover,.row-copy-id:hover,.tab-edit:hover { color:var(--accent-fg); background:var(--accent-soft); }
-  .row-edit .ico,.row-copy-id .ico,.tab-edit .ico { width:14px; height:14px; }
-  .row-copy-id { position:absolute; top:12px; right:62px; opacity:0; pointer-events:none; background:var(--card-hover); border:1px solid var(--border); box-shadow:0 2px 8px rgb(0 0 0 / 16%); z-index:3; transition:opacity 0.14s ease,background 0.14s ease,color 0.14s ease; }
-  .wf-node:hover .row-copy-id,.row-copy-id:focus-visible { opacity:1; pointer-events:auto; }
+  .card-hover-tools {
+    position:absolute; top:8px; right:8px; z-index:4; display:inline-flex; align-items:center; gap:2px;
+    padding:2px; border-radius:8px; background:color-mix(in srgb,var(--card-hover) 88%,transparent);
+    -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); border:1px solid var(--border);
+    box-shadow:0 4px 12px rgb(0 0 0 / 18%); opacity:0; pointer-events:none; transition:opacity .14s ease;
+  }
+  .wf-node:is(:hover,:focus-within) .card-hover-tools { opacity:1; pointer-events:auto; }
+  .card-hover-tools .mini-tool,.row-edit { padding:5px; flex:none; }
+  .card-hover-tools .mini-tool:hover,.row-edit:hover,.tab-edit:hover { color:var(--accent-fg); background:var(--accent-soft); }
+  .card-hover-tools .ico,.row-edit .ico,.tab-edit .ico { width:14px; height:14px; }
   .mini-tool.tab-edit { flex:none; padding:4px 6px; }
-  .row-edit + .new-child { margin-left:-4px; }
   .reset-layout { width:auto; padding:0 10px; }
   #map-area { position:absolute; inset:0; overflow:clip; }
   .ins-title { font-size:17px; font-weight:650; }
-  .ins-title-row { justify-content:flex-start; }
-  .ins-title-row > div { margin-left:auto; flex:none; }
-  .ins-header { gap:9px; }
+  .ins-title-row { justify-content:flex-start; gap:4px; }
+  .ins-edit-btn { display:grid; place-items:center; flex:none; width:24px; height:24px; padding:0; }
+  .ins-tools { display:flex; align-items:center; gap:4px; margin-left:auto; flex:none; }
+  .ins-tools .icon-pill-btn { height:26px; padding:0 8px; font-size:11.5px; }
+  #ins-close-btn { width:26px; padding:0; justify-content:center; }
+  .ins-header { gap:6px; padding:10px 14px; max-height:42%; overflow:auto; container-type:inline-size; }
   .detail-actions { flex-wrap:wrap; }
-  .child-roles { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-top:8px; color:var(--muted); font-size:11px; }
-  .child-roles .mini-tool { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:4px 9px; border-radius:999px; background:var(--pill); }
-  .child-roles .mini-tool:hover { background:var(--pill-hover); }
-  .child-roles button span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #task-details .detail-actions { gap:4px; }
+  #task-details .detail-actions .mini-tool { height:25px; padding:0 6px; border-radius:7px; font-size:11.5px; }
   .detail-actions .parent-task { max-width:42%; display:block; }
-  .detail-actions .danger { margin-left:auto; }
-  .result-label { color:var(--muted); font-size:12px; margin:5px 0; }
+  .detail-actions .danger { margin-left:auto; color:var(--muted); }
+  #task-details .detail-actions .danger:hover { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,transparent); }
+  .ins-state-badge { display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 8px; border-radius:99px; font-size:11.5px; font-weight:600; background:var(--pill); color:var(--muted); }
+  .ins-state-badge.working { background:var(--amber-soft); color:var(--amber-fg); }
+  .ins-state-badge.done { background:var(--codex-soft); color:var(--codex-fg); }
+  .ins-state-badge .run-orbit { width:12px; height:12px; }
+  .ins-meta-grid { display:grid; grid-template-columns:62px minmax(0,1fr); gap:6px 8px; align-items:baseline; margin-top:2px; padding-top:8px; border-top:1px solid var(--border); }
+  .ins-meta-key { font-size:11px; font-weight:550; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .ins-meta-vals { display:flex; flex-wrap:wrap; align-items:center; gap:5px; min-width:0; }
+  .ins-meta-grid :is(.child-roles button,.resource-chip,.out-pill,.rail-more-btn) {
+    display:inline-flex; align-items:center; gap:4px; max-width:min(100%,230px); height:22px; border-radius:6px; font-size:11.5px; padding:0 7px;
+  }
+  .child-roles .mini-tool { background:var(--pill); }
+  .child-roles .mini-tool:hover { background:var(--pill-hover); }
+  .child-roles button span:last-child,.resource-chip > :first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ins-meta-grid .resource-chip { background:var(--accent-soft); color:var(--accent-fg); padding-right:3px; }
+  .downstream .resource-chip { background:var(--codex-soft); color:var(--codex-fg); }
+  .resource-chip :is(a,button) { background:transparent; border:0; padding:0; color:inherit; font:inherit; text-decoration:none; cursor:pointer; }
+  .resource-chip > :first-child:hover { text-decoration:underline; }
+  .resource-chip .chip-disconnect { flex:none; width:16px; height:16px; border-radius:4px; opacity:.65; }
+  .resource-chip .chip-disconnect:hover { opacity:1; color:var(--danger); background:rgb(0 0 0 / 12%); }
+  @container (max-width:420px) {
+    .ins-title { font-size:14px; }
+    .ins-tools .icon-pill-btn span { display:none; }
+    .ins-tools .icon-pill-btn { padding:0 5px; }
+  }
   .ins-messages { min-height:0; }
   .ins-messages > * { flex:none; }
   .compose { border:1px solid var(--border-strong); margin:12px; border-radius:16px; background:var(--recessed); }
@@ -1581,12 +1681,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .inspector-drawer { height:100dvh; max-height:100%; border-radius:0; }
     .ins-header { max-height:39dvh; overflow:auto; }
     .compose { margin:6px 8px max(8px,env(safe-area-inset-bottom)); }
-    .grip { padding:10px 7px; }
     .stage:not(.panning) .canvas-plane { touch-action:none; }
   }
 
-  .grip { flex:none; display:flex; align-items:center; }
-  #task-details .out-rail { overflow:auto; max-height:12vh; }
+  #task-details .out-rail { overflow:auto; border-top:0; padding-top:0; max-height:96px; }
   .session-line { display:flex; align-items:flex-start; border-radius:8px; }
   .session-line .row-edit { margin:9px 6px 0 0; }
   .session-entry { display:flex; align-items:center; gap:11px; width:100%; min-width:0; padding:11px 12px; background:none; border:1px solid transparent; border-radius:8px; text-align:left; }
@@ -1661,6 +1759,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     background:var(--accent-soft); color:var(--accent-fg); font-weight:600;
     border-color:color-mix(in srgb,var(--accent) 28%,transparent);
   }
+  #ws-tabs { flex:0 1 auto; min-width:0; overflow-x:auto; }
+  .subprojects .top-right .icon-pill-btn { height:28px; }
+  .subprojects .top-right .icon-pill-btn:hover { background:var(--pill-hover); }
+  .subprojects .notif-btn.has-active { background:var(--accent-soft); }
   #add-ws-tab-btn { flex:none; padding:0 8px; }
   @media(max-width:1100px) { .top-right .hide-mobile-text { display:none; } }
   @media(max-width:768px) {
@@ -1865,6 +1967,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .opt-act { border:1px solid color-mix(in srgb,var(--danger) 38%,transparent); background:var(--card); color:var(--fg); border-radius:6px; padding:2px 8px; font-size:11px; font-weight:600; cursor:pointer; }
   .opt-act.retry { background:var(--danger); border-color:transparent; color:#fff; }
   .opt-act:hover { filter:brightness(1.06); }
+
+  .chat-bar .effort-pill { flex:none; color:var(--accent-fg); }
+  .chat-bar .effort-pill .ico:first-child { width:13.5px; height:13.5px; }
+  @container (max-width:470px) {
+    .chat-bar .ins-meta:has(.effort-pill) { gap:2px; }
+    .chat-bar .ins-meta:has(.effort-pill) .tactile-pill { padding-inline:2px; }
+    .chat-bar .ins-meta:has(.effort-pill) .tactile-pill:not(.effort-pill) { flex:1 1 0; }
+    .chat-bar .ins-meta:has(.effort-pill) .ico:last-child { display:none; }
+  }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -2181,7 +2292,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 </head>
 <body>
 <div class="app-shell">
-  <!-- 1. 顶部工作区标签栏（+ 按钮独立在滚动轨道右侧，窄屏永不丢失；390px 手机端保留 >210px 标签热区） -->
+  <!-- 1. 顶部工作区标签栏（+ 按钮独立在滚动轨道右侧，窄屏永不丢失） -->
   <header class="topbar">
     <div class="brand-mark" title="MindFlow 多线程上下文总控画布">
       <span class="brand-glyph" id="brand-icon"></span>
@@ -2193,18 +2304,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
       <div id="group-tabs" class="tabs-track"></div>
       <button id="add-group-tab-btn" class="chrome-new-tab-btn" type="button" title="新建一级项目分组" aria-label="新建一级项目分组"></button>
     </nav>
-
+  </header>
+  <nav class="subprojects" aria-label="子项目">
+    <button class="nav-label mini-tool tab-edit">子项目</button>
+    <div id="ws-tabs" class="tabs-track"></div>
+    <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
     <div class="top-right">
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
       <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="desk-label">工作台</span><b id="desk-count" hidden></b></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
-  </header>
-  <nav class="subprojects" aria-label="子项目">
-    <button class="nav-label mini-tool tab-edit">子项目</button>
-    <div id="ws-tabs" class="tabs-track"></div>
-    <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
   </nav>
 
   <div id="project-loading" role="status" hidden></div>
@@ -2237,11 +2347,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
       <div class="ins-header">
         <div class="ins-title-row">
           <button id="ins-title" class="ins-title" data-action="edit-task" title="编辑任务"></button>
-          <button class="mini-tool" data-action="edit-task">编辑</button>
-          <div style="display:flex;align-items:center;gap:4px">
-            <button id="ins-copy-sid-btn" class="icon-pill-btn" style="height:25px;padding:0 8px" data-action="copy-orca-id" title="复制 Orca 会话 ID（粘贴到其他对话即可让 AI 自动读取本对话内容）" hidden></button>
-            <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" style="height:25px;padding:0 8px" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
-            <button class="icon-pill-btn ghost" style="height:25px;width:26px;padding:0;justify-content:center" data-action="close-inspector" id="ins-close-btn"></button>
+          <button class="mini-tool ins-edit-btn" data-action="edit-task" title="编辑任务名称与备注" aria-label="编辑任务名称与备注"></button>
+          <div class="ins-tools">
+            <button id="ins-copy-sid-btn" class="icon-pill-btn" data-action="copy-orca-id" title="复制 Orca 会话 ID（粘贴到其他对话即可让 AI 自动读取本对话内容）" hidden></button>
+            <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
+            <button class="icon-pill-btn ghost" data-action="close-inspector" id="ins-close-btn"></button>
           </div>
         </div>
         <div id="task-details"></div>
@@ -2431,7 +2541,35 @@ function documentLink(value) {
 }
 
   /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
+  /*! GitHub mark from https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg
+MIT License
+
+Copyright (c) 2026 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+  */
   const ICONS = {
+    gauge:'<svg class="ico" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0H3Zm9-5 5-5M6 12h1m5-7v1m5 6h1"/><circle cx="12" cy="13" r="1"/></svg>',
+    github: '<svg xmlns="http://www.w3.org/2000/svg" class="ico" fill="currentColor" aria-hidden="true" viewBox="0 0 24 24"><path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"/></svg>',
+    feishu: '<svg class="ico" aria-hidden="true" viewBox="0 0 48 48"><path fill="#00d6b9" d="M10 7.5h19.4c3.1 2.8 5 6.7 6.4 11.5L26 26C23 19.8 17 13.1 10 7.5Z"/><path fill="#3370ff" d="M4 16.5c9.5 8.9 21.7 16.2 33.8 15.2C29 41 14.4 43.1 4 35.6Z"/><path fill="#1648a8" d="M20.2 28.4c8.1-5.2 12.2-14.8 26-10.5-4.5 3.8-4 9.7-8.4 13.8-5.8 1-12.1-.4-17.6-3.3Z"/></svg>',
+    laptop: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 18h20l-2 2H4z"/></svg>',
+    mini: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M2 13h20m-6 3.5h2"/></svg>',
     image:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-4 3 2 5-6 4 5"/></svg>',
     pencil: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l4 4M4 20l4.7-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20z"/></svg>',
     flow: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8"/></svg>',
@@ -2473,6 +2611,15 @@ function documentLink(value) {
   }
 
   async function callHub(name, input = {}) {
+    // A quick send or a model change must observe an earlier rename/creation.
+    if (input.nodeId && input.op!=='addNode') {
+      const pending=pendingNodeEdits.get(input.nodeId)?.tail || pendingNodeCreates.get(input.nodeId)?.promise;
+      if (pending) await pending;
+    }
+    return requestHub(name,input);
+  }
+
+  async function requestHub(name,input) {
     if (ui.snap?.remoteUnavailable && ['mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
@@ -2693,6 +2840,7 @@ function documentLink(value) {
     document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
     document.getElementById('ins-copy-sid-btn').innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
+    document.querySelector('.ins-edit-btn').innerHTML = ICONS.pencil;
     document.getElementById('ins-close-btn').innerHTML = ICONS.close;
     syncThemeButton();
 
@@ -3184,7 +3332,8 @@ function documentLink(value) {
     let left = rect.right - pw;
     if (left + pw > window.innerWidth - 10) left = window.innerWidth - pw - 10;
     if (left < 10) left = 10;
-    let top = rect.bottom + 6;
+    const row = btn.closest('.subprojects');
+    const top = (row || btn).getBoundingClientRect().bottom + 4;
     pop.style.maxHeight = Math.min(440, Math.max(200, window.innerHeight - top - 14)) + 'px';
     pop.style.left = Math.round(left) + 'px';
     pop.style.top = Math.round(top) + 'px';
@@ -3336,6 +3485,21 @@ function documentLink(value) {
     n.liveState === 'offline' && n.sessionHost && n.sessionHost !== n.host ? '可接力' :
     stateLabels[n.liveState] || (n.orcaSessionId ? '已就绪' : '待启动');
 
+  function cardStatus(node,host,plan) {
+    const sending = ui.busyNodes.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
+    const working = sending || node.planStepState==='running' || plan?.state==='running' ||
+      ['working','waiting','blocked'].includes(node.liveState);
+    const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
+    const offline = node.liveState==='offline' || host.online===false;
+    const state = offline ? 'offline' : working ? 'working' : done ? 'done' : 'idle';
+    let label = state==='done' ? '已完成' : stateLabels[state];
+    if (!offline && (node.liveState==='blocked' || plan?.attention)) label='需处理';
+    else if (!offline && sending) label='派发中';
+    else if (plan && !offline && !working && !done) label=planActivity(plan);
+    if (node.messageQueue?.length) label+=' · 队列'+node.messageQueue.length;
+    return {state,label};
+  }
+
   function locateTask(id, edit = false) {
     const card = byId('wf-node-' + id);
     if (!card) return;
@@ -3462,8 +3626,8 @@ function documentLink(value) {
     openModal(`<div class="picker-head"><strong>编辑任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
       <label for="task-name">任务名称</label><input class="finder" id="task-name" value="${esc(node.title)}">
       ${node.orcaSessionId ? renameOption(chat?.host,'会话') : ''}
-      <label for="task-note">列表备注 · 不发送给 AI</label>
-      <input id="task-note" class="finder" maxlength="500" placeholder="留空显示自动摘要" value="${esc(node.note || '')}">
+      <label for="task-note">任务备注 · 不发送给 AI</label>
+      <input id="task-note" class="finder" maxlength="500" placeholder="可选，显示在卡片标题下方" value="${esc(node.note || '')}">
       ${node.planId ? '' : session ? '<small>保存后将此对话关联到 MindFlow 任务，不会发送消息。</small>' : `
       <label for="task-text">${node.orcaSessionId ? '下一条指令草稿' : '启动指令'}</label>
       <textarea class="finder" rows="4" id="task-text">${esc(original)}</textarea>
@@ -3486,6 +3650,7 @@ function documentLink(value) {
       text.value = node.prompt;
       text.focus();
     };
+    name.focus();
     name.select();
     name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
     save.onclick = () => runUiTask(async () => {
@@ -3503,15 +3668,20 @@ function documentLink(value) {
           ? {op:'importSession',orcaSessionId:session.orcaSessionId,host:session.host,agent:session.agent,
             model:session.model || '',workDir:session.workDir,editLabel:true}
           : {op:'updateNode',nodeId:id,...(!node.orcaSessionId && prompt !== original ? {prompt} : {})};
-        const result = await callHub('mindflow.mutate',{pageId:page.id,...input,...changes});
-        if (activePage()?.id === page.id) ui.snap = result;
-        if (changes.syncOrca) showToast('已同步到 Orca');
+        if (!session && !changes.syncOrca) {
+          closeModal();
+          updateTaskOptimistically(ui.snap.pages.find(p=>p.id===page.id),id,{...changes,...('prompt' in input ? {prompt} : {})});
+        } else {
+          const result = await callHub('mindflow.mutate',{pageId:page.id,...input,...changes});
+          if (activePage()?.id === page.id) ui.snap = result;
+          if (changes.syncOrca) showToast('已同步到 Orca');
+          if (save.isConnected) closeModal();
+          renderAll(true);
+        }
         if (prompt !== original) {
           storeDraft(key,prompt);
           if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer);updateSendAvailability(); }
         }
-        if (save.isConnected) closeModal();
-        renderAll(true);
       } finally { save.textContent = '保存'; save.disabled = false; }
     });
   }
@@ -3602,7 +3772,7 @@ function documentLink(value) {
     const node = page.nodes.find(n => n.id === card.dataset.nodeId);
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (e.target.closest('.resource-tools,.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
+      if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
       let position, moved = false;
       const oldTransform = card.style.transform;
@@ -3648,7 +3818,7 @@ function documentLink(value) {
     const host = findHostMeta(node.host);
     const model = findModelMeta(node.agent,node.model);
     const parent = page.nodes.find(n => n.id === node.parentId);
-    const relay = node.orcaSessionId && (Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
+    const relay = node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
@@ -3682,7 +3852,7 @@ function documentLink(value) {
     const hiddenOutCount = outputs.length - shownOutputs.length;
 
     const outputsHtml = outputs.length > 0
-      ? `<div class="out-rail">
+      ? `<div class="ins-meta-vals out-rail">
           ${shownOutputs.map((out, oIdx) => `
             <span class="out-pill"
                   draggable="true"
@@ -3696,7 +3866,7 @@ function documentLink(value) {
               <span>${esc(out.title)}</span>
             </span>
           `).join('')}
-          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项产出</button>` : ''}
+          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项</button>` : ''}
           ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
         </div>`
       : '';
@@ -3714,8 +3884,8 @@ function documentLink(value) {
         : '';
     }
     const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === node.id);
-    const roles = children.length ? `<div class="child-roles">
-      <span>下属角色 · ${children.length}</span>
+    const roles = children.length ? `<span class="ins-meta-key">下属 · ${children.length}</span>
+      <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
         const state = ['working','waiting','blocked'].includes(c.liveState) ? 'working' : c.orcaSessionId ? 'done' : 'idle';
         const info = [c.agent,c.model || '默认',c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
@@ -3723,26 +3893,29 @@ function documentLink(value) {
           <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
+    const rows = roles + resourceChips(page,node) + (outputs.length ? `<span class="ins-meta-key">产出 · ${outputs.length}</span>${outputsHtml}` : '');
+    const status=cardStatus(node,findHostMeta(node.sessionHost || node.host),findNodePlan(node));
     const detail = `<div class="detail-actions">
-      <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
-      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}
+      <span class="ins-state-badge ${status.state}"><span class="dot ${status.state}${status.state==='working'?' run-orbit':''}"></span>${esc(status.label)}</span>
+      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
-    </div>${roles}${resourceChips(page,node)}${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
+    </div>${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
+      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`;
     const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const note = byId('relay-note');
     note.hidden = !relay && !missing;
     note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
-      : '将在 '+host.label+' 的 Orca 新建会话接力。';
+      : '将在 '+host.label+' 以新模型/强度新建会话接力。';
     const destination = byId('target-project');
     destination.hidden = !node.launchOptions?.needsProject;
     if (!destination.hidden) {
@@ -4480,25 +4653,44 @@ function documentLink(value) {
     return `<button class="${cls}" data-action="disconnect-resource" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${direction}" aria-label="断开连线" title="断开连线">×</button>`;
   }
 
+  function resourceCaption(r) {
+    if (r.resourceType==='github') {
+      const [owner,repo] = r.repoSlug.split('/');
+      const alias = r.manualTitle && r.title!==r.repoSlug && r.title!==r.repoSlug+' ('+r.branch+')';
+      return {badge:'GitHub',title:alias?r.title:repo,subtitle:alias?repo+' · '+owner:'@'+owner};
+    }
+    if (r.resourceType==='feishu') {
+      const type = new URL(r.url).pathname.split('/')[1];
+      const label = {wiki:'飞书 Wiki · 云文档',docx:'飞书 Docx · 云文档',sheets:'飞书表格',base:'飞书多维表格'}[type] || '飞书云文档';
+      return {badge:'飞书文档',title:r.title,subtitle:label+(r.content?' · 已同步正文':'')};
+    }
+    const folder = r.filePath.split('/').slice(0,-1).filter(Boolean).slice(-2).join('/');
+    return {badge:'本地文件',title:r.title,subtitle:[r.size && formatFileSize(r.size),folder || '/'].filter(Boolean).join(' · ')};
+  }
+
   function resourceCard(r,links,free) {
     const id = esc(r.id), placed = free && r.freePosition && r.offset;
     const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
-    const subtitle = r.repoSlug ? r.repoSlug+(r.branch?' · '+r.branch:'') : r.url ? new URL(r.url).hostname : r.filePath;
-    const badge = r.repoSlug?'GitHub 仓库':r.url?'飞书文档':'本地文件'+(r.size?' · '+formatFileSize(r.size):'');
-    return `<div class="wf-node resource-node ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
+    const {badge,title,subtitle} = resourceCaption(r);
+    const logo = ICONS[r.resourceType];
+    const open = r.repoSlug?'打开仓库':'打开文档';
+    return `<div class="wf-node resource-node kind-${esc(r.resourceType)} ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
+      <span class="res-backdrop" aria-hidden="true">${logo}</span>
       ${links.length===1?disconnectButton(links[0],'unlink-port'):''}
-      <button class="grip" aria-label="移动资料">⠿</button>
-      <button class="task-row" data-action="resource-details" data-node-id="${id}">
-        <span class="resource-badge ${r.url?'cloud':''}">${esc(badge)}</span>
-        <span class="row-head"><b>${esc(r.title)}</b></span>
-        <span class="row-note" title="${esc(r.url || r.filePath)}">${esc(subtitle)}</span>
-      </button>
-      <div class="resource-tools">
-        <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="编辑资料">${ICONS.pencil}</button>
-        <button class="mini-tool danger" data-action="remove-resource" data-node-id="${id}" aria-label="删除资料">×</button>
-        ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" >↗ 打开${r.repoSlug?'仓库':'文档'}</a>`:''}
+      <div class="res-head">
+        <span class="resource-badge">${logo}${badge}</span>
+        ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
+        <div class="resource-tools">
+          ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="${open}" aria-label="${open}">${ICONS.external}</a>`:''}
+          <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="编辑资料" title="编辑资料">${ICONS.pencil}</button>
+          <button class="mini-tool danger" data-action="remove-resource" data-node-id="${id}" aria-label="删除资料" title="删除资料">×</button>
+        </div>
       </div>
+      <button class="task-row" data-action="resource-details" data-node-id="${id}">
+        <span class="res-title" title="${esc(title)}">${esc(title)}</span>
+        <span class="res-sub" title="${esc(r.url || r.filePath)}">${esc(subtitle)}</span>
+      </button>
       <button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>
     </div>`;
   }
@@ -4507,9 +4699,11 @@ function documentLink(value) {
     return ['upstream','downstream'].map(direction=>{
       const refs = page.nodes.filter(r=>r.kind==='resource' && node[direction+'Ids']?.includes(r.id));
       if (!refs.length) return '';
-      return `<div class="child-roles"><span>${direction==='upstream'?'上游输入资料':refs.some(r=>r.repoSlug)?'下游输出目标':'下游飞书输出'} · ${refs.length}</span>
-        ${refs.map(r=>`<span class="resource-chip">${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(r.title)} ↗</a>`:
-          `<button class="mini-tool" data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}${disconnectButton({task:node,r,direction})}</span>`).join('')}</div>`;
+      return `<span class="ins-meta-key">${direction==='upstream'?'输入':'输出'} · ${refs.length}</span>
+        <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
+          ${r.url?`<a href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
+            `<button data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}
+          ${disconnectButton({task:node,r,direction},'chip-disconnect')}</span>`).join('')}</div>`;
     }).join('');
   }
 
@@ -4719,12 +4913,12 @@ function documentLink(value) {
     if (!page) return 'empty';
     const selNode = resolveSelectedNodeInPage(page);
     return JSON.stringify({
-      pageId: page.id,
+      pageId: page.id,projectHost:page.projectHost,
       sel: selNode?.id || '',
       busy: [...ui.busyNodes],
       expIn: [...ui.expandedInputs],
       expOut: [...ui.expandedOutputs],
-      hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
+      hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,bytes:n.size,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
@@ -4732,7 +4926,7 @@ function documentLink(value) {
         q:(n.messageQueue || []).length,
         p: n.parentId,
         t: n.title,
-        prompt:n.prompt,
+        synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
         note:n.note,
         a: n.agent,
         m: n.model,
@@ -4742,7 +4936,6 @@ function documentLink(value) {
         lh: n.launchedHost,
         s: n.liveState,
         sid: n.orcaSessionId,
-        msg: (n.lastAssistantMessage || '').slice(0, 120),
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: (n.outputs || []).map((o) => `${o.id || ''}:${o.title}`)
       }))
@@ -4787,7 +4980,7 @@ function documentLink(value) {
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions)).join('') + resources.free;
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page.projectHost)).join('') + resources.free;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
@@ -4795,40 +4988,24 @@ function documentLink(value) {
   function shortNodeModel(node) {
     const agent = node.launchedAgent || node.agent || 'antigravity';
     const model = node.launchedModel || node.model || '';
-    if (!model && !node.parentId && !node.subagent && !node.planStepId && !node.orcaSessionId) return '';
     const meta = findModelMeta(agent, model);
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, positions) {
+  function renderBranchHtml(node, byParent, selectedId, positions, projectHost) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
-    const isBusy = ui.busyNodes.has(node.id);
     const isSubagent = Boolean(node.subagent || node.planStepId);
-    const isStepRunning = node.planStepState === 'sending' || node.planStepState === 'running';
-    const plan=findNodePlan(node);
-    const isPlanRunning = Boolean(plan && ['running','sending'].includes(plan.state));
-    const isWorking = isBusy || isStepRunning || isPlanRunning || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
-    const isOffline = node.liveState === 'offline';
-    const dotClass = plan
-      ? (isPlanRunning||plan.attention?'working':plan.state==='done'?'done':'idle')
-      : isWorking ? 'working'
-      : (isOffline ? 'offline' : (node.orcaSessionId || node.planStepState === 'done' ? 'done' : 'idle'));
-
-    const hostMeta = findHostMeta(node.host);
-    const hostLabel = stripLeadingEmoji(hostMeta.label);
-    const modelShort = shortNodeModel(node);
-
-    const relation = (isSubagent ? '子代理' : node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
-    const showModelInMeta = modelShort && !node.parentId;
-    const meta = [
-      relation,
-      activity(node),
-      showModelInMeta ? modelShort : '',
-      hostLabel
-    ].filter(Boolean).join(' · ');
-    const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
+    const plan = findNodePlan(node);
+    const host = findHostMeta(node.sessionHost || (node.host && node.host!=='auto' ? node.host : projectHost));
+    const hostLabel = stripLeadingEmoji(host.label);
+    const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
+    const model = shortNodeModel(node);
+    const engine = (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
+    const {state,label} = cardStatus(node,host,plan);
+    const isWorking = state==='working';
+    const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
@@ -4836,20 +5013,25 @@ function documentLink(value) {
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
-        <button class="grip" title="拖动移动任务" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}${isWorking ? ' run-orbit' : ''}"></span><b>${esc(node.title)}</b></span>
-          <span class="row-note">${esc(meta)}</span>
-          <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
+          <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
+          ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
+          <span class="card-telemetry">
+            <span class="tele-pill status ${state}"><span class="dot ${state}${isWorking?' run-orbit':''}"></span>${esc(label)}</span>
+            <span class="tele-pill model ${engine}">${esc(model)}</span>
+            <span class="tele-pill host">${device}${esc(hostLabel)}</span>
+          </span>
         </button>
-        ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
-        <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
-        <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
+        <div class="card-hover-tools">
+          ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
+          <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
+          <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
+        </div>
         <button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, projectHost)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -4867,7 +5049,7 @@ function documentLink(value) {
     });
     drawEdges();
     // 异步持久化选中节点到后端，杜绝 3.5s 轮询将选区跳回旧节点
-    if (page) {
+    if (page && !pendingNodeCreates.has(nodeId)) {
       callHub('mindflow.mutate', { op: 'selectNode', pageId: page.id, nodeId }).catch(() => {});
     }
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
@@ -5203,7 +5385,7 @@ function documentLink(value) {
     }
     if (!ui.menuOpen) return;
     if (e.target.closest('#pop-menu')) return;
-    const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"]');
+    const pillTrigger = e.target.closest('[data-action="open-effort-popover"], [data-action="open-model-popover"], [data-action="open-host-popover"]');
     if (pillTrigger) return;
     closePopMenu();
   }, { capture: true });
@@ -5219,6 +5401,27 @@ function documentLink(value) {
       else if (ui.inspectorOpen) closeInspector();
     }
   });
+
+  const effortLabels={minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'XHigh',max:'Max'};
+  function effortRelay(node) {
+    return node.effort && node.effort!==(node.launchedEffort || findModelMeta(node.agent,node.model).defaultEffort || '');
+  }
+
+  function openEffortPopover(anchor,nodeId) {
+    const node=activePage()?.nodes.find(n=>n.id===nodeId);
+    if (!node) return;
+    const model=findModelMeta(node.agent,node.model);
+    const current=node.effort || model.defaultEffort || 'medium';
+    const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
+    const rows=(model.efforts || []).map(option=>{
+      const value=option.value || option;
+      if (!Object.hasOwn(effortLabels,value)) return '';
+      return `<button class="pop-item ${value===current?'active':''}" data-action="pick-node-effort" data-node-id="${esc(nodeId)}" data-effort="${value}">
+        <span>${effortLabels[value]} · ${tips[value]}${model.defaultEffort===value?' <small>默认</small>':''}</span>
+        ${value===current?ICONS.check:''}</button>`;
+    }).join('');
+    openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+rows);
+  }
 
   function openModelPopover(anchorEl, nodeId) {
     const page = activePage();
@@ -5308,17 +5511,94 @@ function documentLink(value) {
 
   const addRootTask = () => spawnChildBranch(null);
 
-  async function spawnChildBranch(parentId) {
-    const page = activePage();
-    if (!page) return;
-    const previous = new Set(page.nodes.map(n=>n.id));
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'addNode', pageId: page.id, parentId, title: parentId ? '新子任务' : '新任务'
-    });
+  // Keep unacknowledged nodes and field edits visible across polling and SSE snapshots.
+  const pendingNodeCreates = new Map();
+  const pendingNodeEdits = new Map();
+  function overlayPendingNodes() {
+    for (const page of ui.snap.pages || []) {
+      for (const [id,entry] of pendingNodeCreates) {
+        if (entry.pageId===page.id && !page.nodes.some(n=>n.id===id)) page.nodes.push(entry.node);
+      }
+      for (const entry of pendingNodeEdits.values()) {
+        if (entry.pageId!==page.id) continue;
+        const node=page.nodes.find(n=>n.id===entry.id);
+        if (node) for (const patch of entry.patches) Object.assign(node,patch);
+      }
+    }
+  }
+
+  function updateTaskOptimistically(page,id,patch) {
+    const node=page?.nodes.find(n=>n.id===id);
+    if (!node) return showToast('任务已移除');
+    const entry=pendingNodeEdits.get(id) || {id,pageId:page.id,base:{...node},patches:[],tail:pendingNodeCreates.get(id)?.promise};
+    const before=entry.tail;
+    entry.patches.push(patch);
+    pendingNodeEdits.set(id,entry);
+    Object.assign(node,patch);
     renderAll(true);
-    if (activePage()?.id !== page.id) return;
-    const created = activePage().nodes.find(n=>!previous.has(n.id) && n.parentId === parentId);
-    if (created) locateTask(created.id,true);
+    entry.tail=(async()=>{
+      try {
+        if (before) await before;
+        const result=await requestHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,...patch});
+        const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+        for (const key of Object.keys(patch)) entry.base[key]=saved ? saved[key] : patch[key];
+      } catch (err) {
+        showToast(err.message);
+        throw err;
+      } finally {
+        entry.patches.shift();
+        if (!entry.patches.length) pendingNodeEdits.delete(id);
+        const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+        if (current) for (const key of Object.keys(patch)) current[key]=entry.base[key];
+        renderAll(true);
+      }
+    })();
+    // The UI already reports this error. Dependent sends still await the rejecting promise.
+    entry.tail.catch(()=>{});
+  }
+
+  async function spawnChildBranch(parentId) {
+    const page=activePage();
+    if (!page) return;
+    const parent=page.nodes.find(n=>n.id===parentId);
+    const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+    const title=parentId?'新子任务':'新任务';
+    const previous=page.selectedNodeId;
+    const node={id:nodeId,parentId,title,agent:parent?.agent || 'antigravity',model:parent?.model || 'gemini-4-neon',
+      effort:parent?.effort || '',host:parent?.host || page.projectHost || 'auto',liveState:'idle',createdAt:Date.now(),
+      outputs:[],orcaSessionId:'',prompt:'',inputs:(parent?.outputs || []).map((o,i)=>({
+        id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
+      }))};
+    page.nodes.push(node);
+    page.selectedNodeId=ui.snap.selectedNodeId=nodeId;
+    const create=()=>callHub('mindflow.mutate',{op:'addNode',pageId:page.id,nodeId,parentId,title});
+    const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
+    const promise=Promise.resolve(dependency).then(create);
+    pendingNodeCreates.set(nodeId,{node,pageId:page.id,promise});
+    renderAll(true);
+    locateTask(nodeId,true);
+    const editor=byId('task-name');
+    try {
+      const result=await promise;
+      const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===nodeId);
+      if (!saved) throw Error('服务端未返回新任务，请刷新后重试');
+      const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===nodeId);
+      if (current) Object.assign(current,saved,{title:current.title,note:current.note,prompt:current.prompt});
+      else ui.snap.pages.find(p=>p.id===page.id)?.nodes.push(saved);
+    } catch (err) {
+      const current=ui.snap.pages.find(p=>p.id===page.id);
+      if (current) {
+        current.nodes=current.nodes.filter(n=>n.id!==nodeId);
+        if (current.selectedNodeId===nodeId) current.selectedNodeId=previous;
+      }
+      if (ui.snap.selectedNodeId===nodeId) ui.snap.selectedNodeId=previous;
+      if (editor?.isConnected && editor===byId('task-name')) closeModal();
+      if (ui.inspectorNodeId===nodeId) closeInspector();
+      showToast(err.message);
+    } finally {
+      pendingNodeCreates.delete(nodeId);
+      renderAll(true);
+    }
   }
 
   async function removeNode(nodeId) {
@@ -6724,7 +7004,7 @@ function documentLink(value) {
     const rawFiles = allAttachments.filter(x => !x.isImage).map(x => ({ ...x }));
     const key = inp.dataset.key;
 
-    const relay = node.orcaSessionId && (Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
+    const relay = node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
@@ -8135,6 +8415,12 @@ function documentLink(value) {
         ev.stopPropagation();
         return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId));
       }
+      if (act === 'open-effort-popover') return openEffortPopover(actionEl,actionEl.dataset.nodeId);
+      if (act === 'pick-node-effort') {
+        const {nodeId,effort}=actionEl.dataset;
+        closePopMenu();
+        return updateTaskOptimistically(activePage(),nodeId,{effort});
+      }
       if (act === 'open-model-popover') {
         ev.stopPropagation();
         return openModelPopover(actionEl, actionEl.dataset.nodeId);
@@ -8212,6 +8498,7 @@ function documentLink(value) {
 
   /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
   function renderAll(forceTree = false) {
+    overlayPendingNodes();
     byId('sync-note').hidden = !ui.snap?.remoteUnavailable;
     byId('sync-note').textContent = 'Hub 暂时离线 · 本地只读预览 · 正在重连';
     renderChrome();

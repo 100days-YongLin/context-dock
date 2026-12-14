@@ -33,25 +33,44 @@
     return `<button class="${cls}" data-action="disconnect-resource" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${direction}" aria-label="断开连线" title="断开连线">×</button>`;
   }
 
+  function resourceCaption(r) {
+    if (r.resourceType==='github') {
+      const [owner,repo] = r.repoSlug.split('/');
+      const alias = r.manualTitle && r.title!==r.repoSlug && r.title!==r.repoSlug+' ('+r.branch+')';
+      return {badge:'GitHub',title:alias?r.title:repo,subtitle:alias?repo+' · '+owner:'@'+owner};
+    }
+    if (r.resourceType==='feishu') {
+      const type = new URL(r.url).pathname.split('/')[1];
+      const label = {wiki:'飞书 Wiki · 云文档',docx:'飞书 Docx · 云文档',sheets:'飞书表格',base:'飞书多维表格'}[type] || '飞书云文档';
+      return {badge:'飞书文档',title:r.title,subtitle:label+(r.content?' · 已同步正文':'')};
+    }
+    const folder = r.filePath.split('/').slice(0,-1).filter(Boolean).slice(-2).join('/');
+    return {badge:'本地文件',title:r.title,subtitle:[r.size && formatFileSize(r.size),folder || '/'].filter(Boolean).join(' · ')};
+  }
+
   function resourceCard(r,links,free) {
     const id = esc(r.id), placed = free && r.freePosition && r.offset;
     const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
-    const subtitle = r.repoSlug ? r.repoSlug+(r.branch?' · '+r.branch:'') : r.url ? new URL(r.url).hostname : r.filePath;
-    const badge = r.repoSlug?'GitHub 仓库':r.url?'飞书文档':'本地文件'+(r.size?' · '+formatFileSize(r.size):'');
-    return `<div class="wf-node resource-node ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
+    const {badge,title,subtitle} = resourceCaption(r);
+    const logo = ICONS[r.resourceType];
+    const open = r.repoSlug?'打开仓库':'打开文档';
+    return `<div class="wf-node resource-node kind-${esc(r.resourceType)} ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
+      <span class="res-backdrop" aria-hidden="true">${logo}</span>
       ${links.length===1?disconnectButton(links[0],'unlink-port'):''}
-      <button class="grip" aria-label="移动资料">⠿</button>
-      <button class="task-row" data-action="resource-details" data-node-id="${id}">
-        <span class="resource-badge ${r.url?'cloud':''}">${esc(badge)}</span>
-        <span class="row-head"><b>${esc(r.title)}</b></span>
-        <span class="row-note" title="${esc(r.url || r.filePath)}">${esc(subtitle)}</span>
-      </button>
-      <div class="resource-tools">
-        <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="编辑资料">${ICONS.pencil}</button>
-        <button class="mini-tool danger" data-action="remove-resource" data-node-id="${id}" aria-label="删除资料">×</button>
-        ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" >↗ 打开${r.repoSlug?'仓库':'文档'}</a>`:''}
+      <div class="res-head">
+        <span class="resource-badge">${logo}${badge}</span>
+        ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
+        <div class="resource-tools">
+          ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="${open}" aria-label="${open}">${ICONS.external}</a>`:''}
+          <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="编辑资料" title="编辑资料">${ICONS.pencil}</button>
+          <button class="mini-tool danger" data-action="remove-resource" data-node-id="${id}" aria-label="删除资料" title="删除资料">×</button>
+        </div>
       </div>
+      <button class="task-row" data-action="resource-details" data-node-id="${id}">
+        <span class="res-title" title="${esc(title)}">${esc(title)}</span>
+        <span class="res-sub" title="${esc(r.url || r.filePath)}">${esc(subtitle)}</span>
+      </button>
       <button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>
     </div>`;
   }
@@ -60,9 +79,11 @@
     return ['upstream','downstream'].map(direction=>{
       const refs = page.nodes.filter(r=>r.kind==='resource' && node[direction+'Ids']?.includes(r.id));
       if (!refs.length) return '';
-      return `<div class="child-roles"><span>${direction==='upstream'?'上游输入资料':refs.some(r=>r.repoSlug)?'下游输出目标':'下游飞书输出'} · ${refs.length}</span>
-        ${refs.map(r=>`<span class="resource-chip">${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(r.title)} ↗</a>`:
-          `<button class="mini-tool" data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}${disconnectButton({task:node,r,direction})}</span>`).join('')}</div>`;
+      return `<span class="ins-meta-key">${direction==='upstream'?'输入':'输出'} · ${refs.length}</span>
+        <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
+          ${r.url?`<a href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
+            `<button data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}
+          ${disconnectButton({task:node,r,direction},'chip-disconnect')}</span>`).join('')}</div>`;
     }).join('');
   }
 

@@ -34,7 +34,7 @@
 </head>
 <body>
 <div class="app-shell">
-  <!-- 1. 顶部工作区标签栏（+ 按钮独立在滚动轨道右侧，窄屏永不丢失；390px 手机端保留 >210px 标签热区） -->
+  <!-- 1. 顶部工作区标签栏（+ 按钮独立在滚动轨道右侧，窄屏永不丢失） -->
   <header class="topbar">
     <div class="brand-mark" title="MindFlow 多线程上下文总控画布">
       <span class="brand-glyph" id="brand-icon"></span>
@@ -46,18 +46,17 @@
       <div id="group-tabs" class="tabs-track"></div>
       <button id="add-group-tab-btn" class="chrome-new-tab-btn" type="button" title="新建一级项目分组" aria-label="新建一级项目分组"></button>
     </nav>
-
+  </header>
+  <nav class="subprojects" aria-label="子项目">
+    <button class="nav-label mini-tool tab-edit">子项目</button>
+    <div id="ws-tabs" class="tabs-track"></div>
+    <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
     <div class="top-right">
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
       <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="desk-label">工作台</span><b id="desk-count" hidden></b></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
-  </header>
-  <nav class="subprojects" aria-label="子项目">
-    <button class="nav-label mini-tool tab-edit">子项目</button>
-    <div id="ws-tabs" class="tabs-track"></div>
-    <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
   </nav>
 
   <div id="project-loading" role="status" hidden></div>
@@ -90,11 +89,11 @@
       <div class="ins-header">
         <div class="ins-title-row">
           <button id="ins-title" class="ins-title" data-action="edit-task" title="编辑任务"></button>
-          <button class="mini-tool" data-action="edit-task">编辑</button>
-          <div style="display:flex;align-items:center;gap:4px">
-            <button id="ins-copy-sid-btn" class="icon-pill-btn" style="height:25px;padding:0 8px" data-action="copy-orca-id" title="复制 Orca 会话 ID（粘贴到其他对话即可让 AI 自动读取本对话内容）" hidden></button>
-            <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" style="height:25px;padding:0 8px" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
-            <button class="icon-pill-btn ghost" style="height:25px;width:26px;padding:0;justify-content:center" data-action="close-inspector" id="ins-close-btn"></button>
+          <button class="mini-tool ins-edit-btn" data-action="edit-task" title="编辑任务名称与备注" aria-label="编辑任务名称与备注"></button>
+          <div class="ins-tools">
+            <button id="ins-copy-sid-btn" class="icon-pill-btn" data-action="copy-orca-id" title="复制 Orca 会话 ID（粘贴到其他对话即可让 AI 自动读取本对话内容）" hidden></button>
+            <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
+            <button class="icon-pill-btn ghost" data-action="close-inspector" id="ins-close-btn"></button>
           </div>
         </div>
         <div id="task-details"></div>

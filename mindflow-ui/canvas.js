@@ -65,12 +65,12 @@
     if (!page) return 'empty';
     const selNode = resolveSelectedNodeInPage(page);
     return JSON.stringify({
-      pageId: page.id,
+      pageId: page.id,projectHost:page.projectHost,
       sel: selNode?.id || '',
       busy: [...ui.busyNodes],
       expIn: [...ui.expandedInputs],
       expOut: [...ui.expandedOutputs],
-      hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}`),
+      hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,bytes:n.size,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
@@ -78,7 +78,7 @@
         q:(n.messageQueue || []).length,
         p: n.parentId,
         t: n.title,
-        prompt:n.prompt,
+        synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
         note:n.note,
         a: n.agent,
         m: n.model,
@@ -88,7 +88,6 @@
         lh: n.launchedHost,
         s: n.liveState,
         sid: n.orcaSessionId,
-        msg: (n.lastAssistantMessage || '').slice(0, 120),
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: (n.outputs || []).map((o) => `${o.id || ''}:${o.title}`)
       }))
@@ -133,7 +132,7 @@
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions)).join('') + resources.free;
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page.projectHost)).join('') + resources.free;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
@@ -141,40 +140,24 @@
   function shortNodeModel(node) {
     const agent = node.launchedAgent || node.agent || 'antigravity';
     const model = node.launchedModel || node.model || '';
-    if (!model && !node.parentId && !node.subagent && !node.planStepId && !node.orcaSessionId) return '';
     const meta = findModelMeta(agent, model);
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, positions) {
+  function renderBranchHtml(node, byParent, selectedId, positions, projectHost) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
-    const isBusy = ui.busyNodes.has(node.id);
     const isSubagent = Boolean(node.subagent || node.planStepId);
-    const isStepRunning = node.planStepState === 'sending' || node.planStepState === 'running';
-    const plan=findNodePlan(node);
-    const isPlanRunning = Boolean(plan && ['running','sending'].includes(plan.state));
-    const isWorking = isBusy || isStepRunning || isPlanRunning || node.liveState === 'working' || node.liveState === 'blocked' || node.liveState === 'waiting';
-    const isOffline = node.liveState === 'offline';
-    const dotClass = plan
-      ? (isPlanRunning||plan.attention?'working':plan.state==='done'?'done':'idle')
-      : isWorking ? 'working'
-      : (isOffline ? 'offline' : (node.orcaSessionId || node.planStepState === 'done' ? 'done' : 'idle'));
-
-    const hostMeta = findHostMeta(node.host);
-    const hostLabel = stripLeadingEmoji(hostMeta.label);
-    const modelShort = shortNodeModel(node);
-
-    const relation = (isSubagent ? '子代理' : node.parentId ? '子任务' : '主任务') + (plan&&!activity(node).includes('派活')?' · 派活':'');
-    const showModelInMeta = modelShort && !node.parentId;
-    const meta = [
-      relation,
-      activity(node),
-      showModelInMeta ? modelShort : '',
-      hostLabel
-    ].filter(Boolean).join(' · ');
-    const summary = plan ? node.note || plan.summary || node.lastAssistantMessage || plan.goal || '打开查看派活进度' : node.note || node.prompt || node.lastAssistantMessage || (node.orcaSessionId ? '打开对话' : '填写指令后启动');
+    const plan = findNodePlan(node);
+    const host = findHostMeta(node.sessionHost || (node.host && node.host!=='auto' ? node.host : projectHost));
+    const hostLabel = stripLeadingEmoji(host.label);
+    const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
+    const model = shortNodeModel(node);
+    const engine = (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
+    const {state,label} = cardStatus(node,host,plan);
+    const isWorking = state==='working';
+    const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
@@ -182,20 +165,25 @@
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
-        <button class="grip" title="拖动移动任务" aria-label="拖动 ${esc(node.title)}"><svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/></svg></button>
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
-          <span class="row-head"><span class="dot ${dotClass}${isWorking ? ' run-orbit' : ''}"></span><b>${esc(node.title)}</b></span>
-          <span class="row-note">${esc(meta)}</span>
-          <span class="row-summary" title="${esc(node.note || '')}">${esc(summary)}</span>
+          <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
+          ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
+          <span class="card-telemetry">
+            <span class="tele-pill status ${state}"><span class="dot ${state}${isWorking?' run-orbit':''}"></span>${esc(label)}</span>
+            <span class="tele-pill model ${engine}">${esc(model)}</span>
+            <span class="tele-pill host">${device}${esc(hostLabel)}</span>
+          </span>
         </button>
-        ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
-        <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
-        <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
+        <div class="card-hover-tools">
+          ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
+          <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
+          <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
+        </div>
         <button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, projectHost)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -213,7 +201,7 @@
     });
     drawEdges();
     // 异步持久化选中节点到后端，杜绝 3.5s 轮询将选区跳回旧节点
-    if (page) {
+    if (page && !pendingNodeCreates.has(nodeId)) {
       callHub('mindflow.mutate', { op: 'selectNode', pageId: page.id, nodeId }).catch(() => {});
     }
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
@@ -549,7 +537,7 @@
     }
     if (!ui.menuOpen) return;
     if (e.target.closest('#pop-menu')) return;
-    const pillTrigger = e.target.closest('[data-action="open-model-popover"], [data-action="open-host-popover"]');
+    const pillTrigger = e.target.closest('[data-action="open-effort-popover"], [data-action="open-model-popover"], [data-action="open-host-popover"]');
     if (pillTrigger) return;
     closePopMenu();
   }, { capture: true });
@@ -565,6 +553,27 @@
       else if (ui.inspectorOpen) closeInspector();
     }
   });
+
+  const effortLabels={minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'XHigh',max:'Max'};
+  function effortRelay(node) {
+    return node.effort && node.effort!==(node.launchedEffort || findModelMeta(node.agent,node.model).defaultEffort || '');
+  }
+
+  function openEffortPopover(anchor,nodeId) {
+    const node=activePage()?.nodes.find(n=>n.id===nodeId);
+    if (!node) return;
+    const model=findModelMeta(node.agent,node.model);
+    const current=node.effort || model.defaultEffort || 'medium';
+    const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
+    const rows=(model.efforts || []).map(option=>{
+      const value=option.value || option;
+      if (!Object.hasOwn(effortLabels,value)) return '';
+      return `<button class="pop-item ${value===current?'active':''}" data-action="pick-node-effort" data-node-id="${esc(nodeId)}" data-effort="${value}">
+        <span>${effortLabels[value]} · ${tips[value]}${model.defaultEffort===value?' <small>默认</small>':''}</span>
+        ${value===current?ICONS.check:''}</button>`;
+    }).join('');
+    openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+rows);
+  }
 
   function openModelPopover(anchorEl, nodeId) {
     const page = activePage();
@@ -654,17 +663,94 @@
 
   const addRootTask = () => spawnChildBranch(null);
 
-  async function spawnChildBranch(parentId) {
-    const page = activePage();
-    if (!page) return;
-    const previous = new Set(page.nodes.map(n=>n.id));
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'addNode', pageId: page.id, parentId, title: parentId ? '新子任务' : '新任务'
-    });
+  // Keep unacknowledged nodes and field edits visible across polling and SSE snapshots.
+  const pendingNodeCreates = new Map();
+  const pendingNodeEdits = new Map();
+  function overlayPendingNodes() {
+    for (const page of ui.snap.pages || []) {
+      for (const [id,entry] of pendingNodeCreates) {
+        if (entry.pageId===page.id && !page.nodes.some(n=>n.id===id)) page.nodes.push(entry.node);
+      }
+      for (const entry of pendingNodeEdits.values()) {
+        if (entry.pageId!==page.id) continue;
+        const node=page.nodes.find(n=>n.id===entry.id);
+        if (node) for (const patch of entry.patches) Object.assign(node,patch);
+      }
+    }
+  }
+
+  function updateTaskOptimistically(page,id,patch) {
+    const node=page?.nodes.find(n=>n.id===id);
+    if (!node) return showToast('任务已移除');
+    const entry=pendingNodeEdits.get(id) || {id,pageId:page.id,base:{...node},patches:[],tail:pendingNodeCreates.get(id)?.promise};
+    const before=entry.tail;
+    entry.patches.push(patch);
+    pendingNodeEdits.set(id,entry);
+    Object.assign(node,patch);
     renderAll(true);
-    if (activePage()?.id !== page.id) return;
-    const created = activePage().nodes.find(n=>!previous.has(n.id) && n.parentId === parentId);
-    if (created) locateTask(created.id,true);
+    entry.tail=(async()=>{
+      try {
+        if (before) await before;
+        const result=await requestHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,...patch});
+        const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+        for (const key of Object.keys(patch)) entry.base[key]=saved ? saved[key] : patch[key];
+      } catch (err) {
+        showToast(err.message);
+        throw err;
+      } finally {
+        entry.patches.shift();
+        if (!entry.patches.length) pendingNodeEdits.delete(id);
+        const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+        if (current) for (const key of Object.keys(patch)) current[key]=entry.base[key];
+        renderAll(true);
+      }
+    })();
+    // The UI already reports this error. Dependent sends still await the rejecting promise.
+    entry.tail.catch(()=>{});
+  }
+
+  async function spawnChildBranch(parentId) {
+    const page=activePage();
+    if (!page) return;
+    const parent=page.nodes.find(n=>n.id===parentId);
+    const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+    const title=parentId?'新子任务':'新任务';
+    const previous=page.selectedNodeId;
+    const node={id:nodeId,parentId,title,agent:parent?.agent || 'antigravity',model:parent?.model || 'gemini-4-neon',
+      effort:parent?.effort || '',host:parent?.host || page.projectHost || 'auto',liveState:'idle',createdAt:Date.now(),
+      outputs:[],orcaSessionId:'',prompt:'',inputs:(parent?.outputs || []).map((o,i)=>({
+        id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
+      }))};
+    page.nodes.push(node);
+    page.selectedNodeId=ui.snap.selectedNodeId=nodeId;
+    const create=()=>callHub('mindflow.mutate',{op:'addNode',pageId:page.id,nodeId,parentId,title});
+    const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
+    const promise=Promise.resolve(dependency).then(create);
+    pendingNodeCreates.set(nodeId,{node,pageId:page.id,promise});
+    renderAll(true);
+    locateTask(nodeId,true);
+    const editor=byId('task-name');
+    try {
+      const result=await promise;
+      const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===nodeId);
+      if (!saved) throw Error('服务端未返回新任务，请刷新后重试');
+      const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===nodeId);
+      if (current) Object.assign(current,saved,{title:current.title,note:current.note,prompt:current.prompt});
+      else ui.snap.pages.find(p=>p.id===page.id)?.nodes.push(saved);
+    } catch (err) {
+      const current=ui.snap.pages.find(p=>p.id===page.id);
+      if (current) {
+        current.nodes=current.nodes.filter(n=>n.id!==nodeId);
+        if (current.selectedNodeId===nodeId) current.selectedNodeId=previous;
+      }
+      if (ui.snap.selectedNodeId===nodeId) ui.snap.selectedNodeId=previous;
+      if (editor?.isConnected && editor===byId('task-name')) closeModal();
+      if (ui.inspectorNodeId===nodeId) closeInspector();
+      showToast(err.message);
+    } finally {
+      pendingNodeCreates.delete(nodeId);
+      renderAll(true);
+    }
   }
 
   async function removeNode(nodeId) {

@@ -23,8 +23,8 @@
     openModal(`<div class="picker-head"><strong>编辑任务</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
       <label for="task-name">任务名称</label><input class="finder" id="task-name" value="${esc(node.title)}">
       ${node.orcaSessionId ? renameOption(chat?.host,'会话') : ''}
-      <label for="task-note">列表备注 · 不发送给 AI</label>
-      <input id="task-note" class="finder" maxlength="500" placeholder="留空显示自动摘要" value="${esc(node.note || '')}">
+      <label for="task-note">任务备注 · 不发送给 AI</label>
+      <input id="task-note" class="finder" maxlength="500" placeholder="可选，显示在卡片标题下方" value="${esc(node.note || '')}">
       ${node.planId ? '' : session ? '<small>保存后将此对话关联到 MindFlow 任务，不会发送消息。</small>' : `
       <label for="task-text">${node.orcaSessionId ? '下一条指令草稿' : '启动指令'}</label>
       <textarea class="finder" rows="4" id="task-text">${esc(original)}</textarea>
@@ -47,6 +47,7 @@
       text.value = node.prompt;
       text.focus();
     };
+    name.focus();
     name.select();
     name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
     save.onclick = () => runUiTask(async () => {
@@ -64,15 +65,20 @@
           ? {op:'importSession',orcaSessionId:session.orcaSessionId,host:session.host,agent:session.agent,
             model:session.model || '',workDir:session.workDir,editLabel:true}
           : {op:'updateNode',nodeId:id,...(!node.orcaSessionId && prompt !== original ? {prompt} : {})};
-        const result = await callHub('mindflow.mutate',{pageId:page.id,...input,...changes});
-        if (activePage()?.id === page.id) ui.snap = result;
-        if (changes.syncOrca) showToast('已同步到 Orca');
+        if (!session && !changes.syncOrca) {
+          closeModal();
+          updateTaskOptimistically(ui.snap.pages.find(p=>p.id===page.id),id,{...changes,...('prompt' in input ? {prompt} : {})});
+        } else {
+          const result = await callHub('mindflow.mutate',{pageId:page.id,...input,...changes});
+          if (activePage()?.id === page.id) ui.snap = result;
+          if (changes.syncOrca) showToast('已同步到 Orca');
+          if (save.isConnected) closeModal();
+          renderAll(true);
+        }
         if (prompt !== original) {
           storeDraft(key,prompt);
           if (composer.dataset.key === key) { composer.value = prompt; resizeComposer(composer);updateSendAvailability(); }
         }
-        if (save.isConnected) closeModal();
-        renderAll(true);
       } finally { save.textContent = '保存'; save.disabled = false; }
     });
   }
@@ -163,7 +169,7 @@
     const node = page.nodes.find(n => n.id === card.dataset.nodeId);
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (e.target.closest('.resource-tools,.new-child,.row-edit,.row-copy-id,.link-port,.unlink-port')) return;
+      if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
       let position, moved = false;
       const oldTransform = card.style.transform;
@@ -209,7 +215,7 @@
     const host = findHostMeta(node.host);
     const model = findModelMeta(node.agent,node.model);
     const parent = page.nodes.find(n => n.id === node.parentId);
-    const relay = node.orcaSessionId && (Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
+    const relay = node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
@@ -243,7 +249,7 @@
     const hiddenOutCount = outputs.length - shownOutputs.length;
 
     const outputsHtml = outputs.length > 0
-      ? `<div class="out-rail">
+      ? `<div class="ins-meta-vals out-rail">
           ${shownOutputs.map((out, oIdx) => `
             <span class="out-pill"
                   draggable="true"
@@ -257,7 +263,7 @@
               <span>${esc(out.title)}</span>
             </span>
           `).join('')}
-          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项产出</button>` : ''}
+          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项</button>` : ''}
           ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
         </div>`
       : '';
@@ -275,8 +281,8 @@
         : '';
     }
     const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === node.id);
-    const roles = children.length ? `<div class="child-roles">
-      <span>下属角色 · ${children.length}</span>
+    const roles = children.length ? `<span class="ins-meta-key">下属 · ${children.length}</span>
+      <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
         const state = ['working','waiting','blocked'].includes(c.liveState) ? 'working' : c.orcaSessionId ? 'done' : 'idle';
         const info = [c.agent,c.model || '默认',c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
@@ -284,26 +290,29 @@
           <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
+    const rows = roles + resourceChips(page,node) + (outputs.length ? `<span class="ins-meta-key">产出 · ${outputs.length}</span>${outputsHtml}` : '');
+    const status=cardStatus(node,findHostMeta(node.sessionHost || node.host),findNodePlan(node));
     const detail = `<div class="detail-actions">
-      <span class="task-state ${esc(node.liveState)}">${activity(node)}</span>
-      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">上级 · ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开连线</button>` : ''}
+      <span class="ins-state-badge ${status.state}"><span class="dot ${status.state}${status.state==='working'?' run-orbit':''}"></span>${esc(status.label)}</span>
+      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
-    </div>${roles}${resourceChips(page,node)}${outputs.length ? '<div class="result-label">产出 · '+outputs.length+'</div>'+outputsHtml : ''}`;
+    </div>${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
+      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`;
     const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const note = byId('relay-note');
     note.hidden = !relay && !missing;
     note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
-      : '将在 '+host.label+' 的 Orca 新建会话接力。';
+      : '将在 '+host.label+' 以新模型/强度新建会话接力。';
     const destination = byId('target-project');
     destination.hidden = !node.launchOptions?.needsProject;
     if (!destination.hidden) {

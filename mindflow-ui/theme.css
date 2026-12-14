@@ -1,6 +1,13 @@
   /* Shared typography and surfaces for the web and embedded panels. */
   :root {
     color-scheme: dark;
+    --repo-glass:linear-gradient(135deg,rgb(26 29 38 / 74%),rgb(17 19 26 / 64%));
+    --repo-edge:rgb(255 255 255 / 14%);
+    --repo-mark:.085;
+    --doc-glass:linear-gradient(135deg,rgb(17 38 56 / 74%),rgb(15 24 38 / 64%));
+    --doc-edge:rgb(64 175 255 / 22%);
+    --doc-mark:.14;
+    --file-glass:linear-gradient(135deg,rgb(52 40 25 / 74%),rgb(31 25 19 / 64%));
     --font: "Google Sans Flex", "Google Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     --mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace;
     --bg: #070708;
@@ -62,6 +69,13 @@
   }
   :root[data-theme="light"] {
     color-scheme: light;
+    --repo-glass:linear-gradient(135deg,rgb(255 255 255 / 82%),rgb(241 245 250 / 74%));
+    --repo-edge:rgb(15 23 42 / 12%);
+    --repo-mark:.07;
+    --doc-glass:linear-gradient(135deg,rgb(242 250 255 / 84%),rgb(228 243 255 / 74%));
+    --doc-edge:rgb(22 119 255 / 18%);
+    --doc-mark:.11;
+    --file-glass:linear-gradient(135deg,rgb(255 252 243 / 86%),rgb(255 242 217 / 76%));
     --bg: #f7f7f8;
     --chrome: #fff;
     --chrome-strip-bg: #dfe3ec;

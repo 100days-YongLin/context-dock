@@ -4,7 +4,7 @@ import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
-import { DEFAULT_MODELS } from './subagent.mjs'
+import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -220,6 +220,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
               value: `antigravity::${id}`,
               agent: 'antigravity',
               model: id,
+              ...effortOptions(m),
               label: formatModelLabel('antigravity', id, m.label || m.name || id)
             })
           }
@@ -231,6 +232,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
               value: `codex::${id}`,
               agent: 'codex',
               model: id,
+              ...effortOptions(m),
               label: formatModelLabel('codex', id, m.label || m.name || id)
             })
           }
@@ -372,14 +374,14 @@ function createEmbeddedConnector(cfg, vaultDir) {
       return args
     }
     try {
-      return await runOrcaJson(buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 })
+      return await launchWithEffort(runOrcaJson, buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 },node)
     } catch (err) {
       if (!node.planExecution && targetWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
         await runOrcaJson(['repo', 'add', '--path', targetWorkDir, '--kind', 'folder'], {
           cwd: targetWorkDir,
           timeoutMs: 6000
         }).catch(() => {})
-        return await runOrcaJson(buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 })
+        return await launchWithEffort(runOrcaJson, buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 },node)
       }
       throw err
     }
@@ -452,6 +454,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             orcaSessionId: sid,
             workerId: cfg.workerId,
             mode: 'launched',
+            launchedEffort: launchRes?.launchedEffort ?? '',
             execWorkDir: execDir,
             remappedWorkDir: remapped
           }

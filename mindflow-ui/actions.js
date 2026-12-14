@@ -365,6 +365,12 @@
         ev.stopPropagation();
         return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId));
       }
+      if (act === 'open-effort-popover') return openEffortPopover(actionEl,actionEl.dataset.nodeId);
+      if (act === 'pick-node-effort') {
+        const {nodeId,effort}=actionEl.dataset;
+        closePopMenu();
+        return updateTaskOptimistically(activePage(),nodeId,{effort});
+      }
       if (act === 'open-model-popover') {
         ev.stopPropagation();
         return openModelPopover(actionEl, actionEl.dataset.nodeId);
@@ -442,6 +448,7 @@
 
   /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
   function renderAll(forceTree = false) {
+    overlayPendingNodes();
     byId('sync-note').hidden = !ui.snap?.remoteUnavailable;
     byId('sync-note').textContent = 'Hub 暂时离线 · 本地只读预览 · 正在重连';
     renderChrome();

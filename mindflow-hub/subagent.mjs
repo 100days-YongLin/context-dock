@@ -10,7 +10,52 @@ export const DEFAULT_MODELS = [
   { value: 'codex::gpt-6.2-sol', agent: 'codex', model: 'gpt-6.2-sol', label: 'Codex · GPT-6.2-Sol' },
   { value: 'codex::gpt-6-sol', agent: 'codex', model: 'gpt-6-sol', label: 'Codex · GPT-6-Sol' },
   { value: 'codex::gpt-6-luna', agent: 'codex', model: 'gpt-6-luna', label: 'Codex · GPT-6-Luna' }
-]
+].map(m => {
+  const codex = m.agent === 'codex'
+  const levels = ['low','medium','high','xhigh','max'].slice(0,codex ? 5 : /neon|hydrogen/.test(m.model) ? 4 : 3)
+  return {...m, efforts:levels.map(value=>({value,label:value,description:''})),defaultEffort:codex?'medium':'high'}
+})
+
+const validEfforts = new Set(['minimal','low','medium','high','xhigh','max'])
+export function effortOptions(m) {
+  const efforts = (m.efforts || []).map(e=>typeof e==='string'?{value:e}:e).filter(e=>validEfforts.has(e?.value))
+  return {efforts,defaultEffort:m.defaultEffort || m.declaredDefaultEffort || ''}
+}
+
+function modelFor(node,models) {
+  const value = node.agent+'::'+node.model
+  return models?.find(m=>m.value===value && Array.isArray(m.efforts)) || DEFAULT_MODELS.find(m=>m.value===value)
+}
+
+export function updateEffort(node,payload,models) {
+  if (payload.effort===undefined && payload.model===undefined && payload.agent===undefined) return
+  const meta=modelFor(node,models)
+  const supports=value=>meta?.efforts.some(e=>(e.value || e)===value)
+  if (payload.effort!==undefined) {
+    if (payload.effort!=='' && (!validEfforts.has(payload.effort) || !supports(payload.effort))) throw Error('模型不支持该思考强度')
+    node.effort=payload.effort
+  } else if (node.effort && !supports(node.effort)) {
+    node.effort=supports(meta?.defaultEffort) ? meta.defaultEffort : ''
+  }
+}
+
+export function effortChanged(node,models) {
+  return Boolean(node.effort && node.effort !== (node.launchedEffort || modelFor(node,models)?.defaultEffort || ''))
+}
+
+export async function launchWithEffort(run,args,options,node) {
+  const index=args.indexOf('--model')
+  if (!node.model || index<0 || !validEfforts.has(node.effort)) return run(args,options)
+  const command=args.slice()
+  command.splice(index+2,0,'--effort',node.effort)
+  try {
+    return {...await run(command,options),launchedEffort:node.effort}
+  } catch (err) {
+    // Never repeat a launch after a timeout or an unrelated execution failure.
+    if (!/(unknown|unsupported|unrecognized|invalid|unexpected|not supported).*effort|effort.*(unknown|unsupported|invalid|not supported)/i.test(err.message)) throw err
+    return {...await run(args,options),launchedEffort:''}
+  }
+}
 
 export function shortModelDisplay(agent, model, label = '') {
   const raw = String(label || model || agent || '').trim()

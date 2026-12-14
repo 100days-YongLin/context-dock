@@ -1000,3 +1000,70 @@ test('both queue trays expose pointer and keyboard reorder without step buttons'
       'bindQueueReorder','Alt+ArrowUp Alt+ArrowDown','card.setPointerCapture(e.pointerId)']) assert.ok(html.includes(text),text)
   }
 })
+
+for (const mode of ['local','hub']) {
+  test(mode+': client node IDs are idempotent and effort follows model capability',async t=>{
+    const remote=mode==='hub'?await hub(t):null
+    const dir=remote?.dir || fixture(t)
+    const file=path.join(dir,remote?'hub-state.json':'mindflow.json')
+    const root={id:'parent',agent:'codex',model:'gpt-6.3-astra',effort:'high',inputs:[],outputs:[]}
+    fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',nodes:[root]}],activePageId:'p'}))
+    const nodeId='node_client_123'
+    async function change(op,fields) {
+      const payload={pageId:'p',nodeId,...fields}
+      if (!remote) return mutateMindflowGraph(dir,{op,payload})
+      const res=await remote.api('request',{name:'mindflow.mutate',input:{op,...payload}})
+      if (!res.ok) throw Error(res.error)
+      return res.output
+    }
+    await change('addNode',{parentId:'parent'})
+    const nodes=(await change('addNode',{parentId:'parent'})).pages[0].nodes
+    assert.equal(nodes.length,2)
+    assert.equal(nodes[1].id,nodeId)
+    assert.equal(nodes[1].effort,'high')
+    const edit=async fields=>(await change('updateNode',fields)).pages[0].nodes[1]
+    assert.equal((await edit({effort:'max'})).effort,'max')
+    assert.equal((await edit({agent:'antigravity',model:'gemini-4-carbon'})).effort,'high')
+    await assert.rejects(edit({effort:'max'}),/强度/)
+    assert.equal((await edit({model:'gemini-pro-orchestrator'})).effort,'')
+    assert.equal(JSON.parse(fs.readFileSync(file)).pages[0].nodes.length,2)
+  })
+}
+
+test('effort launch arguments, narrowly scoped CLI fallback and session reconciliation',async()=>{
+  const {launchWithEffort,effortChanged}=await import('../mindflow-hub/subagent.mjs')
+  const {syncLiveModel}=await import('../mindflow-hub/team.mjs')
+  const node={agent:'codex',model:'gpt-6.3-astra'}
+  syncLiveModel(node,node.model,'high')
+  assert.equal(node.effort,'high')
+  assert.equal(effortChanged(node),false)
+  node.effort='max'
+  syncLiveModel(node,node.model,'high')
+  assert.equal(effortChanged(node),true)
+  const args=['agent','launch','--model',node.model]
+  const calls=[]
+  const result=await launchWithEffort(async cmd=>{
+    calls.push(cmd)
+    if (cmd.includes('--effort')) throw Error('unknown option --effort')
+    return {sessionId:'s'}
+  },args,{},node)
+  assert.deepEqual(calls,[[...args,'--effort','max'],args])
+  assert.equal(result.launchedEffort,'')
+  await assert.rejects(launchWithEffort(async()=>{throw Error('timeout')},args,{},node),/timeout/)
+  assert.equal(effortChanged({...node,effort:''}),false)
+})
+
+test('Hub sends existing default effort in place and relays an explicit change',async t=>{
+  const {api}=await hub(t)
+  await api('worker/heartbeat',{workerId:'mac'})
+  const ids={pageId:'page_default',nodeId:'node_root_1'}
+  for (const [effort,changed] of [['',false],['high',false],['low',true]]) {
+    await api('request',{name:'mindflow.mutate',input:{op:'updateNode',...ids,effort}})
+    const pending=api('request',{name:'mindflow.runNode',input:{...ids,promptOverride:'test'}})
+    const {jobs:[job]}=await api('worker/poll?workerId=mac')
+    assert.equal(job.payload.modelChanged,changed)
+    assert.equal(job.payload.node.effort,effort)
+    await api('worker/result',{jobId:job.jobId,result:{workerId:'mac',orcaSessionId:changed?'s2':'s1'}})
+    assert.equal((await pending).output.pages[0].nodes[0].launchedEffort,changed?'low':'')
+  }
+})

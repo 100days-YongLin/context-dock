@@ -12,6 +12,21 @@
     n.liveState === 'offline' && n.sessionHost && n.sessionHost !== n.host ? '可接力' :
     stateLabels[n.liveState] || (n.orcaSessionId ? '已就绪' : '待启动');
 
+  function cardStatus(node,host,plan) {
+    const sending = ui.busyNodes.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
+    const working = sending || node.planStepState==='running' || plan?.state==='running' ||
+      ['working','waiting','blocked'].includes(node.liveState);
+    const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
+    const offline = node.liveState==='offline' || host.online===false;
+    const state = offline ? 'offline' : working ? 'working' : done ? 'done' : 'idle';
+    let label = state==='done' ? '已完成' : stateLabels[state];
+    if (!offline && (node.liveState==='blocked' || plan?.attention)) label='需处理';
+    else if (!offline && sending) label='派发中';
+    else if (plan && !offline && !working && !done) label=planActivity(plan);
+    if (node.messageQueue?.length) label+=' · 队列'+node.messageQueue.length;
+    return {state,label};
+  }
+
   function locateTask(id, edit = false) {
     const card = byId('wf-node-' + id);
     if (!card) return;

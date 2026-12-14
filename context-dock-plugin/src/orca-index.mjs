@@ -13,6 +13,7 @@ SELECT domain, part_key, payload FROM profile_state_document_parts
 const lineageQuery = `
 SELECT r.session_id AS sid,
        json_extract(r.record_json, '$.options.model') AS model,
+       json_extract(r.record_json, '$.options.effort') AS effort,
        json_extract(r.record_json,'$.createdAt') AS created_at,
        s.session_id IS NOT NULL AS has_chat_state,
        COALESCE(s.derived_turn_item_id,'') != '' AS active_turn,
@@ -83,7 +84,7 @@ async function sessionLineageMap() {
     for (const row of rows) {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
-      map.set(row.sid,{model,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
+      map.set(row.sid,{model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
         hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
         hasRunningTool:!!row.has_running_tool,lastRole:row.last_role,lastActivityAt:row.last_activity_at})
     }
@@ -158,6 +159,7 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
       ...a,
       ...(finished ? {state:meta.lastRole ? 'done' : 'idle'} : {}),
       ...(folder ? {folderPath:folder.workDir} : {}),
+      ...(meta?.effort ? {effort:meta.effort} : {}),
       ...(model && !a.model ? {model} : {}),
       ...(parentSessionId && !a.parentSessionId ? {parentSessionId} : {})
     }

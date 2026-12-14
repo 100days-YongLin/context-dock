@@ -9,7 +9,7 @@ import { compactInputs } from './context.mjs'
 import { resourceOps, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { applyLayout, reorderMessageQueue } from './layout.mjs'
-import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
+import { DEFAULT_MODELS, resolveSubagentModel, updateEffort, effortChanged } from './subagent.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -41,8 +41,8 @@ function preserveProjectGroups(projects,previous=[]) {
 }
 
 function agentSignature(agents=[]) {
-  return JSON.stringify(agents.map(({orcaSessionId,state,lastAssistantMessage:msg})=>
-    [orcaSessionId,state,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+  return JSON.stringify(agents.map(({orcaSessionId,state,model,effort,lastAssistantMessage:msg})=>
+    [orcaSessionId,state,model,effort,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
 }
 
 function uid(prefix) {
@@ -410,7 +410,7 @@ export function createStandaloneHub({
 
       if (live || knownMeta[wid]?.projects) {
         for (const m of live?.models || []) {
-          if (m?.value) modelMap.set(m.value, m)
+          if (m?.value) modelMap.set(m.value, {...modelMap.get(m.value),...m})
         }
         for (const p of live?.projects?.length ? live.projects : knownMeta[wid]?.projects || []) {
           const pk = `${wid}::${p.workDir}`
@@ -530,6 +530,7 @@ export function createStandaloneHub({
         title: a.title || a.workspace || '未命名会话',
         agent: a.agent || 'antigravity',
         model: a.model || '',
+        effort: a.effort || '',
         state: a.state || 'done',
         repo: a.repo || '',
         host: a._workerId,
@@ -686,12 +687,13 @@ export function createStandaloneHub({
       }
 
       if (op === 'addNode') {
+        const newId = typeof payload.nodeId==='string' && /^node_[a-z0-9_]{6,48}$/i.test(payload.nodeId) ? payload.nodeId : uid('node')
+        if (page.nodes.some(n=>n.id===newId)) return st
         let parent = null
         if (payload.parentId) {
           parent = page.nodes.find((n) => n.id === payload.parentId)
           if (!parent) throw new Error(`未找到父节点: ${payload.parentId}`)
         }
-        const newId = uid('node')
         const inherited = (parent?.outputs || []).map((o) => ({
           id: uid('in'),
           kind: 'output',
@@ -707,6 +709,7 @@ export function createStandaloneHub({
           title: payload.title || (parent ? '子分支任务' : '新主事项'),
           agent: payload.agent || parent?.agent || 'antigravity',
           model: payload.model || parent?.model || 'gemini-4-neon',
+          effort: parent?.effort || '',
           host: payload.host || parent?.host || page.projectHost || pickAutoWorker()?.id || 'auto',
           prompt: payload.prompt || '',
           inputs: inherited,
@@ -793,6 +796,7 @@ export function createStandaloneHub({
         for (const k of ['title', 'agent', 'model', 'host', 'prompt']) {
           if (typeof payload[k] === 'string') node[k] = payload[k]
         }
+        updateEffort(node,payload,workers.get(node.host)?.models || pickAutoWorker()?.models)
         return st
       }
 
@@ -1083,7 +1087,7 @@ export function createStandaloneHub({
             for (const n of p.nodes) {
               if (n.orcaSessionId) {
                 const liveA = agentBySid.get(n.orcaSessionId)
-                if (syncLiveModel(n,liveA?.model)) graphChanged = true
+                if (syncLiveModel(n,liveA?.model,liveA?.effort)) graphChanged = true
                 if (liveA?.parentSessionId && !n.parentId && !n.manualRoot && !n.manualParent) {
                   const parentNode = p.nodes.find((x) => x.orcaSessionId === liveA.parentSessionId)
                   if (parentNode && !wouldCreateCycle(p.nodes, n.id, parentNode.id)) {
@@ -1785,14 +1789,15 @@ export function createStandaloneHub({
       const targetHost = automatic
         ? (node.orcaSessionId && owner !== 'local' ? owner : 'auto')
         : node.host
+      const target = targetHost === 'auto' ? pickAutoWorker() : workers.get(targetHost)
       const modelChanged =
         Boolean(node.orcaSessionId) &&
         ((node.launchedAgent && node.launchedAgent !== node.agent) ||
           (owner && owner !== 'auto' && owner !== 'local' &&
             targetHost !== 'auto' && owner !== targetHost) ||
-          Boolean(node.launchedModel && node.model && node.launchedModel !== node.model))
+          Boolean(node.launchedModel && node.model && node.launchedModel !== node.model) ||
+          effortChanged(node,target?.models))
 
-      const target = targetHost === 'auto' ? pickAutoWorker() : workers.get(targetHost)
       if (hasImages && isWorkerOnline(target) && target.pasteImages !== true) {
         throw Error('「'+target.label+'」尚未升级图片接收能力，请先更新该设备 worker 或切换其他设备')
       }
@@ -1866,6 +1871,10 @@ export function createStandaloneHub({
           }
           n.launchedAgent = node.agent
           n.launchedModel = node.model
+          if (launching) {
+            n.launchedEffort = execRes?.launchedEffort ?? node.effort ?? ''
+            if (n.effort===node.effort) n.effort=n.launchedEffort
+          }
           n.launchedHost = n.host
         }
         if (p) p.selectedNodeId = node.id

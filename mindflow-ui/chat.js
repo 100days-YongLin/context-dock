@@ -638,7 +638,7 @@
     const rawFiles = allAttachments.filter(x => !x.isImage).map(x => ({ ...x }));
     const key = inp.dataset.key;
 
-    const relay = node.orcaSessionId && (Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
+    const relay = node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));

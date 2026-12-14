@@ -389,7 +389,8 @@
     let left = rect.right - pw;
     if (left + pw > window.innerWidth - 10) left = window.innerWidth - pw - 10;
     if (left < 10) left = 10;
-    let top = rect.bottom + 6;
+    const row = btn.closest('.subprojects');
+    const top = (row || btn).getBoundingClientRect().bottom + 4;
     pop.style.maxHeight = Math.min(440, Math.max(200, window.innerHeight - top - 14)) + 'px';
     pop.style.left = Math.round(left) + 'px';
     pop.style.top = Math.round(top) + 'px';

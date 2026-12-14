@@ -483,3 +483,40 @@ test('Chrome project tabs share the subproject surface and keep drop markers sep
     assert.match(html,/#group-tabs \.ws-tab:is\(\.drop-before,\.drop-after\) \.tab-drop-line/)
   }
 })
+
+test('canvas cards separate repository identity and show full task telemetry',()=>{
+  const section=(file,start,end)=>{
+    const code=fs.readFileSync(new URL('../mindflow-ui/'+file+'.js',import.meta.url),'utf8')
+    return code.slice(code.indexOf(start),code.indexOf(end))
+  }
+  const ui={busyNodes:new Set(),snap:{catalog:{hosts:[{id:'mac',label:'MacBook Pro',online:true},{id:'mini',label:'Mac Mini',online:true}],models:[{value:'codex::gpt-6.3-astra',label:'Codex · GPT-6.3-Astra'}]}}}
+  const {resourceCard,renderBranchHtml}=vm.runInNewContext([
+    section('runtime','  const ICONS =','  const isOrcaFrame'),
+    section('runtime','  function stripLeadingEmoji','  let toastTimer'),
+    section('navigation','  const byId','  function locateTask'),
+    section('resources','  function resourceLayout','  async function resourceMutation'),
+    section('canvas','  function findHostMeta','  function renderChrome'),
+    section('canvas','  function shortNodeModel','  function highlightSelectedNodeDomOnly'),
+    ';({resourceCard,renderBranchHtml})'
+  ].join('\n'),{ui,esc:String,URL})
+  const repo={id:'r',resourceType:'github',repoSlug:'100days-YongLin/context-dock',branch:'main'}
+  assert.match(resourceCard(repo,[],true),/kind-github.*res-backdrop.*<svg.*>context-dock<.*>@100days-YongLin</s)
+  assert.match(resourceCard({...repo,manualTitle:true,title:'核心'},[],true),/>核心<.*>context-dock · 100days-YongLin</s)
+  assert.match(resourceCard({id:'f',resourceType:'feishu',url:'https://example.feishu.cn/wiki/demo',content:'abc'},[],true),/kind-feishu.*res-backdrop.*<svg.*飞书 Wiki · 云文档 · 已同步正文/s)
+  const task={id:'t',title:'主控',agent:'codex',model:'gpt-6.3-astra',lastAssistantMessage:'残句'}
+  const child={...task,id:'c',parentId:'t',sessionHost:'mini',orcaSessionId:'s'}
+  const html=renderBranchHtml({...task,liveState:'working'},new Map([['t',[child]]]),'t',new Map(),'mac')
+  assert.match(html,/card-telemetry.*运行中.*GPT-6.3-Astra.*MacBook Pro.*已完成.*GPT-6.3-Astra.*Mac Mini/s)
+  assert.doesNotMatch(html,/残句|class="grip"/)
+  assert.match(renderBranchHtml(task,new Map(),'t',new Map(),'mac'),/待启动.*GPT-6.3-Astra/s)
+  const build=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
+  assert.match(build,/\.card-title,\.res-title\s*\{[^}]*-webkit-line-clamp:\s*2/)
+})
+
+test('built inspector aligns relationship chips, exposes effort and keeps global tools on row two',()=>{
+  const html=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
+  const second=html.match(/<nav class="subprojects"[^>]*>(.*?)<\/nav>/s)[1]
+  assert.match(second,/id="ws-tabs".*id="add-ws-tab-btn".*class="top-right".*id="notif-btn".*id="theme-toggle-btn"/s)
+  assert.doesNotMatch(html.match(/<header class="topbar">(.*?)<\/header>/s)[1],/top-right/)
+  for (const mark of ['ins-meta-grid','ins-state-badge','ins-edit-btn','pendingNodeCreates','open-effort-popover','grid-template-columns:62px minmax(0,1fr)']) assert.ok(html.includes(mark),mark)
+})

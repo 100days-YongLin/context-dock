@@ -155,3 +155,12 @@
   .opt-act { border:1px solid color-mix(in srgb,var(--danger) 38%,transparent); background:var(--card); color:var(--fg); border-radius:6px; padding:2px 8px; font-size:11px; font-weight:600; cursor:pointer; }
   .opt-act.retry { background:var(--danger); border-color:transparent; color:#fff; }
   .opt-act:hover { filter:brightness(1.06); }
+
+  .chat-bar .effort-pill { flex:none; color:var(--accent-fg); }
+  .chat-bar .effort-pill .ico:first-child { width:13.5px; height:13.5px; }
+  @container (max-width:470px) {
+    .chat-bar .ins-meta:has(.effort-pill) { gap:2px; }
+    .chat-bar .ins-meta:has(.effort-pill) .tactile-pill { padding-inline:2px; }
+    .chat-bar .ins-meta:has(.effort-pill) .tactile-pill:not(.effort-pill) { flex:1 1 0; }
+    .chat-bar .ins-meta:has(.effort-pill) .ico:last-child { display:none; }
+  }

@@ -98,11 +98,20 @@ export function teamPromptPrefix(team,launching) {
   return formatTeamRosterBlock(team) + (launching ? '' : '【当前节点指令】\n')
 }
 
-export function syncLiveModel(node,model) {
-  if (!model || (node.model && (node.launchedModel || node.model !== model))) return false
-  node.model ||= model
-  node.launchedModel ||= model
-  return true
+export function syncLiveModel(node,model,effort) {
+  let changed=false
+  if (model && (!node.model || (!node.launchedModel && node.model===model))) {
+    node.model ||= model
+    node.launchedModel ||= model
+    changed=true
+  }
+  if (effort && node.launchedEffort!==effort) {
+    const followsSession = !node.effort || node.effort===node.launchedEffort
+    if (followsSession && (!model || model===node.model)) node.effort=effort
+    node.launchedEffort=effort
+    changed=true
+  }
+  return changed
 }
 
 export function hasLaunchingChild(page,parent,locks) {

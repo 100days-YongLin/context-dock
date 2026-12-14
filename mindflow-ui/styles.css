@@ -261,6 +261,7 @@
   .icon-pill-btn.primary:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 90%,black); color:white; }
 
   .top-right {
+    margin-left:auto;
     display: flex;
     align-items: center;
     gap: 5px;
@@ -383,7 +384,7 @@
   }
   .link-port {
     position: absolute;
-    right: -9px;
+    right: -10px;
     top: 50%;
     transform: translateY(-50%);
     width: 18px;
@@ -424,7 +425,7 @@
   }
   .unlink-port {
     position: absolute;
-    left: -9px;
+    left: -10px;
     top: 50%;
     transform: translateY(-50%);
     width: 18px;
@@ -492,15 +493,19 @@
 
   /* ================= 4. 精品工作流节点卡片 ================= */
   .wf-node {
-    width: 344px;
-    border-radius: 16px;
+    flex: none;
+    width: 316px;
+    border-radius: 15px;
+    touch-action: none;
+    user-select: none;
     background: var(--card);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-card);
-    padding: 11px 13px 12px;
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    align-items: stretch;
+    gap: 9px;
     cursor: default;
     transition: box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
     position: relative;
@@ -1150,16 +1155,59 @@
     .tabs-bar-group { min-width:0; }
   }
 
-  .tree-upstreams { display:flex; flex-direction:column; gap:24px; margin-right:-20px; }
-  .wf-node.resource-node { width:268px; padding:10px; gap:7px; border-radius:14px; }
+  .tree-upstreams { display:flex; flex-direction:column; gap:24px; margin-right:0; }
+  .wf-node.resource-node {
+    width:276px; padding:11px 13px 12px; gap:6px;
+    -webkit-backdrop-filter:blur(14px) saturate(140%);
+    backdrop-filter:blur(14px) saturate(140%);
+  }
+  .resource-node:not(.linking-source,.link-target,.moving) {
+    box-shadow:inset 0 1px 0 var(--glass-shine,rgb(255 255 255 / 8%)),var(--shadow-card);
+    border-color:var(--glass-edge);
+  }
+  .resource-node.kind-github {
+    background:var(--repo-glass); --glass-edge:var(--repo-edge);
+    --mark-opacity:var(--repo-mark); --mark-hover:.13;
+  }
+  .resource-node.kind-feishu {
+    background:var(--doc-glass); --glass-edge:var(--doc-edge); --glass-shine:rgb(120 215 255 / 10%);
+    --mark-opacity:var(--doc-mark); --mark-hover:.19;
+  }
+  .resource-node.kind-file {
+    background:var(--file-glass); --glass-edge:rgb(213 148 50 / 22%);
+    --mark-opacity:.07; --mark-hover:.12;
+  }
   .wf-node.free-resource { position:absolute; left:0; top:0; }
-  .resource-tools { display:grid; grid-template-columns:auto auto; align-items:center; }
-  .resource-tools a { grid-column:span 2; font-size:11px; }
-  .resource-badge { font-size:11px; font-weight:600; padding:2px 7px; color:light-dark(#865109,#ffcc82); background:#edaa331b; border-radius:6px; }
-  .resource-badge.cloud { background:#368cff1b; color:light-dark(#1d60bc,#90bfff); }
-  .resource-tools a,.resource-chip a { color:var(--accent-fg); text-decoration:none; }
-  .resource-chip { display:inline-flex; align-items:center; max-width:100%; background:var(--accent-soft); border-radius:16px; padding-left:8px; }
-  .resource-chip a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .res-backdrop { position:absolute; inset:0; border-radius:inherit; overflow:hidden; pointer-events:none; z-index:0; }
+  .res-backdrop .ico {
+    position:absolute; width:88px; height:88px; right:-12px; bottom:-15px;
+    transform:rotate(-10deg); opacity:var(--mark-opacity); transition:opacity .18s ease;
+  }
+  .kind-feishu .res-backdrop .ico { width:90px; height:90px; right:-10px; bottom:-14px; transform:rotate(-7deg); }
+  .kind-file .res-backdrop .ico { width:82px; height:82px; color:light-dark(#925310,#ffcd85); stroke-width:1.3; }
+  .resource-node:hover .res-backdrop .ico { opacity:var(--mark-hover); }
+  .res-head,.resource-node .task-row { position:relative; z-index:1; gap:6px; }
+  .res-head,.resource-badge,.resource-tools { display:flex; align-items:center; }
+  .resource-badge,.res-branch {
+    font-size:11px; font-weight:600; padding:3px 7px; line-height:15px; border-radius:7px;
+    background:var(--pill); color:var(--fg-2); white-space:nowrap;
+  }
+  .resource-badge { gap:5px; width:fit-content; flex:none; }
+  .resource-badge .ico { width:13px; height:13px; }
+  .kind-file .resource-badge { color:light-dark(#865109,#ffcc82); background:#edaa331b; }
+  .kind-feishu .resource-badge { background:#368cff1b; color:light-dark(#1d60bc,#90bfff); }
+  .res-branch { font-family:var(--mono); font-size:10px; overflow:hidden; text-overflow:ellipsis; }
+  .resource-tools { margin-left:auto; flex:none; gap:2px; opacity:.58; transition:opacity .14s; }
+  .resource-node:is(:hover,:focus-within) .resource-tools { opacity:1; }
+  .resource-tools :is(a,.mini-tool) {
+    display:inline-grid; place-items:center; padding:0; height:24px; width:24px;
+    border-radius:6px; color:var(--fg-2); text-decoration:none; font-size:16px;
+  }
+  .resource-tools :is(a,.mini-tool):hover { background:var(--pill-hover); color:var(--fg); }
+  .resource-tools .danger:hover { color:var(--danger); }
+  .res-title { font-size:14.5px; font-weight:650; }
+  .kind-github .res-title { font-size:15.5px; font-weight:680; }
+  .res-sub { font-size:11.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .res-preview { max-height:210px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
   .edge-curve.data-flow { stroke:#5895da; stroke-width:1.6; }
   .edge-curve.data-flow.downstream { stroke:#22afae; }

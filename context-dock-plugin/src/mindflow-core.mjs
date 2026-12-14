@@ -6,7 +6,7 @@ import { indexOrca } from './orca-index.mjs'
 import { mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { applyLayout, reorderMessageQueue } from './layout.mjs'
-import { DEFAULT_MODELS, resolveSubagentModel } from './subagent.mjs'
+import { DEFAULT_MODELS, resolveSubagentModel, updateEffort, effortChanged, effortOptions, launchWithEffort } from './subagent.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -186,7 +186,7 @@ export async function discoverOrcaCatalog(force = false) {
         if (!id) continue
         const rawLabel = String(m.label || m.name || id).trim()
         const label = agent === 'codex' && !rawLabel.toLowerCase().startsWith('codex') ? `Codex · ${rawLabel}` : rawLabel
-        modelMap.set(`${agent}::${id}`, { value: `${agent}::${id}`, agent, model: id, label })
+        modelMap.set(`${agent}::${id}`, { value: `${agent}::${id}`, agent, model: id, label, ...effortOptions(m) })
       }
     }
     const models = [...modelMap.values()]
@@ -491,7 +491,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       for (const n of p.nodes || []) {
         if (!n.orcaSessionId) continue
         const liveA = liveAgentMap.get(n.orcaSessionId)
-        if (syncLiveModel(n,liveA?.model)) autoLinked = true
+        if (syncLiveModel(n,liveA?.model,liveA?.effort)) autoLinked = true
         if (liveA?.parentSessionId && !n.parentId && !n.manualRoot && !n.manualParent) {
           const parentNode = p.nodes.find((x) => x.orcaSessionId === liveA.parentSessionId)
           if (parentNode && !wouldCreateCycleLocal(p.nodes, n.id, parentNode.id)) {
@@ -587,6 +587,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       state: a.state || 'done',
       repo: a.repo || '',
       model: a.model || '',
+      effort: a.effort || '',
       workspace: a.workspace || '',
       worktreeId: a.worktreeId || '',
       updatedAt: a.updatedAt || 0,
@@ -850,7 +851,8 @@ export async function runOrSteerMindflowNode(
     Boolean(node.orcaSessionId) &&
     ((node.launchedAgent && node.launchedAgent !== node.agent) ||
       (node.launchedHost && node.launchedHost !== node.host) ||
-      Boolean(node.launchedModel && node.model && node.launchedModel !== node.model))
+      Boolean(node.launchedModel && node.model && node.launchedModel !== node.model) ||
+      effortChanged(node,cachedCatalog?.models))
 
   const launching = !node.orcaSessionId || modelChanged || forceNewLaunch
   const team = page.nodes.some(c=>c.parentId === nodeId)
@@ -915,20 +917,20 @@ export async function runOrSteerMindflowNode(
 
   let launchRes
   try {
-    launchRes = await runOrcaJson(launchArgs, {
+    launchRes = await launchWithEffort(runOrcaJson,launchArgs, {
       cwd: !envSelector && execWorkDir ? execWorkDir : os.homedir(),
       timeoutMs: 25000
-    })
+    },node)
   } catch (err) {
     if (!envSelector && execWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
       await runOrcaJson(['repo', 'add', '--path', execWorkDir, '--kind', 'folder'], {
         cwd: execWorkDir,
         timeoutMs: 6000
       }).catch(() => {})
-      launchRes = await runOrcaJson(launchArgs, {
+      launchRes = await launchWithEffort(runOrcaJson,launchArgs, {
         cwd: execWorkDir,
         timeoutMs: 25000
-      })
+      },node)
     } else {
       throw err
     }
@@ -970,7 +972,9 @@ export async function runOrSteerMindflowNode(
       n.prompt = text || (savedImages.length && !savedFiles.length ? '［附图］' : '［附件］')
       bindLaunchedSession(st,p,n,newSessionId)
       n.launchedAgent = n.agent
-      n.launchedModel = n.model
+      n.launchedModel = node.model
+      n.launchedEffort = launchRes?.launchedEffort ?? node.effort ?? ''
+      if (n.effort===node.effort) n.effort=n.launchedEffort
       n.launchedHost = n.host
     }
     if (p) p.selectedNodeId = nodeId
@@ -1300,12 +1304,13 @@ export async function mutateMindflowGraph(
     }
 
     if (op === 'addNode') {
+      const newId = typeof payload.nodeId==='string' && /^node_[a-z0-9_]{6,48}$/i.test(payload.nodeId) ? payload.nodeId : uid('node')
+      if (page.nodes.some(n=>n.id===newId)) return st
       let parent = null
       if (payload.parentId) {
         parent = page.nodes.find((n) => n.id === payload.parentId)
         if (!parent) throw new Error(`未找到父节点: ${payload.parentId}`)
       }
-      const newId = uid('node')
       const inheritedInputs =
         parent
           ? collectNodeOutputs(parent, getFullSnapshot(root)).map((o) => ({
@@ -1323,6 +1328,7 @@ export async function mutateMindflowGraph(
         title: payload.title || (parent ? '新建子分支任务' : '新建独立主事项'),
         agent: payload.agent || parent?.agent || 'antigravity',
         model: payload.model || parent?.model || 'gemini-4-neon',
+        effort: parent?.effort || '',
         host: payload.host || parent?.host || page.projectHost || 'local',
         prompt: payload.prompt || '',
         inputs: inheritedInputs,
@@ -1386,6 +1392,7 @@ export async function mutateMindflowGraph(
       if (typeof payload.model === 'string') node.model = payload.model
       if (typeof payload.host === 'string') node.host = payload.host
       if (typeof payload.prompt === 'string') node.prompt = payload.prompt
+      updateEffort(node,payload,cachedCatalog?.models)
       return st
     }
 

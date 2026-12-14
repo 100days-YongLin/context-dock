@@ -518,6 +518,13 @@
     box-shadow: var(--shadow-selected);
     border-color: transparent;
   }
+  .wf-node.waiting-children { border-color:var(--beam-track); }
+  .wf-node.waiting-children .tele-pill.status,.ins-state-badge.waiting-children {
+    background:var(--amber-soft); color:var(--amber-fg);
+  }
+  @media (prefers-reduced-motion:reduce) {
+    .waiting-children .dot.working { animation:none; }
+  }
   .wf-node.working {
     border-color: var(--beam-track);
     box-shadow: var(--shadow-working-ambient);

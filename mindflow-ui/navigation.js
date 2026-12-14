@@ -7,24 +7,60 @@
     return {running:status,sending:status,paused:'已暂停 · '+count,draft:'派活草稿 · '+p.count+'步',
       done:'已完成 · '+p.count+'步',cancelled:'已取消'}[p.state] || '派活';
   }
-  const activity = n => findNodePlan(n) ? planActivity(findNodePlan(n)) : ui.busyNodes.has(n.id) ? '派发中' :
-    findHostMeta(n.host).online === false ? '离线' :
-    n.liveState === 'offline' && n.sessionHost && n.sessionHost !== n.host ? '可接力' :
-    stateLabels[n.liveState] || (n.orcaSessionId ? '已就绪' : '待启动');
+  function taskHost(node,page) {
+    return findHostMeta(node.sessionHost || (node.host && node.host!=='auto' ? node.host : page?.projectHost));
+  }
 
-  function cardStatus(node,host,plan) {
-    const sending = ui.busyNodes.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
-    const working = sending || node.planStepState==='running' || plan?.state==='running' ||
-      ['working','waiting','blocked'].includes(node.liveState);
+  function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true) {
+    return node.kind!=='resource' && Boolean((includeBusy && ui.busyNodes?.has(node.id)) ||
+      ['running','sending'].includes(node.planStepState) || ['running','sending'].includes(plan?.state) ||
+      (host.online!==false && ['working','waiting','blocked'].includes(node.liveState)));
+  }
+
+  function runningDescendants(page,node,children) {
+    if (!children) {
+      children=new Map();
+      for (const child of page?.nodes || []) {
+        if (child.kind==='resource' || !child.parentId) continue;
+        if (!children.has(child.parentId)) children.set(child.parentId,[]);
+        children.get(child.parentId).push(child);
+      }
+    }
+    const visited=new Set([node.id]), running=[], stack=[node.id];
+    while (stack.length) {
+      for (const child of children.get(stack.pop()) || []) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        if (selfNodeRunning(child,taskHost(child,page))) running.push(child);
+        stack.push(child.id);
+      }
+    }
+    return running;
+  }
+
+  function activity(node,page=activePage()) {
+    const host=taskHost(node,page), plan=findNodePlan(node);
+    const status=cardStatus(node,host,plan,page);
+    if (status.state==='waiting-children') return status.label;
+    if (plan) return planActivity(plan);
+    if (node.liveState==='offline' && host.online!==false && node.sessionHost && node.sessionHost!==node.host) return '可接力';
+    return status.label;
+  }
+
+  function cardStatus(node,host,plan,page=activePage(),children) {
+    const sending = ui.busyNodes?.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
+    const working = selfNodeRunning(node,host,plan);
     const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
     const offline = node.liveState==='offline' || host.online===false;
-    const state = offline ? 'offline' : working ? 'working' : done ? 'done' : 'idle';
+    const waiting = !working && !offline && runningDescendants(page,node,children).length;
+    const state = working ? 'working' : offline ? 'offline' : waiting ? 'waiting-children' : done ? 'done' : 'idle';
     let label = state==='done' ? '已完成' : stateLabels[state];
-    if (!offline && (node.liveState==='blocked' || plan?.attention)) label='需处理';
-    else if (!offline && sending) label='派发中';
-    else if (plan && !offline && !working && !done) label=planActivity(plan);
+    if (waiting) label='等待子任务'+(waiting>1?' · '+waiting:'');
+    else if (state!=='offline' && (node.liveState==='blocked' || plan?.attention)) label='需处理';
+    else if (sending) label='派发中';
+    else if (plan && state==='idle') label=planActivity(plan);
     if (node.messageQueue?.length) label+=' · 队列'+node.messageQueue.length;
-    return {state,label};
+    return {state,label,dot:waiting?'working':state};
   }
 
   function locateTask(id, edit = false) {

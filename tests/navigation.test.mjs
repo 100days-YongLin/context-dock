@@ -80,13 +80,19 @@ test('project list joins by session ID, retaining manual tasks, branches and sam
   assert.ok(!c.projectEntries(page).some(r=>r.unlinked))
 })
 
+function loadTaskStatus(c) {
+  const nav=fs.readFileSync(new URL('../mindflow-ui/navigation.js',import.meta.url),'utf8')
+  vm.runInContext(nav.slice(nav.indexOf('  const stateLabels'),nav.indexOf('  function locateTask')),c)
+}
+
 test('desk indexes unopened workspaces without creating pages and tracks unread per device',()=>{
   const project={id:'repo',hostId:'mac',workDir:'/repo',title:'repository'}
   const session={host:'mac',workDir:'/repo',title:'chat',orcaSessionId:'s',messageVersion:'v1'}
   const ui={snap:{catalog:{projects:[project,{...project,hostId:'mini'}]},pages:[],
     orcaSessions:[session,{...session,host:'mini'}]}}
   const badge={}
-  const c=vm.createContext({ui,byId:()=>badge,document:{hidden:true}})
+  const c=vm.createContext({ui,byId:()=>badge,document:{hidden:true},findHostMeta:()=>({online:true})})
+  loadTaskStatus(c)
   for (const name of ['projects','sessions','desk']) {
     vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8'),c)
   }
@@ -152,6 +158,7 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
     window: { innerWidth: 1280, innerHeight: 800 },
     document: { hidden: false, getElementById: id => elements.get(id) }
   })
+  loadTaskStatus(c)
   for (const name of ['projects', 'sessions', 'desk']) {
     vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/' + name + '.js', import.meta.url), 'utf8'), c)
   }
@@ -165,9 +172,18 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   // An optimistic send lights the tab but a rejected send is not a completion.
   ui.busyNodes.add('n_old')
   c.trackChanges()
-  assert.equal(c.activeNotifications().length,2)
+  assert.equal(c.activeNotifications().length,1)
+  assert.equal(c.activeNotifications()[0].members.length,2)
   ui.busyNodes.clear()
   c.trackChanges()
+  assert.equal(c.activeNotifications().length,1)
+
+  const [group]=c.activeNotifications()
+  assert.equal(group.row.node.id,'n_old')
+  assert.equal(c.cardStatus(page.nodes[0],{online:true}).state,'waiting-children')
+  assert.match(c.renderNotifRowHtml(group),/notif-group.*等待子任务.*notif-sublist.*data-member-id="n_run"/s)
+  await c.jumpToNotification(group.key)
+  assert.deepEqual(jumped.splice(0),['n_old'])
   assert.equal(c.activeNotifications().length,1)
 
   // 2. Manual dismiss on running task stays muted even when streaming chunks update messageVersion
@@ -177,6 +193,11 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   liveRun.messageVersion = 's2'
   c.trackChanges()
   assert.equal(c.activeNotifications().length, 0)
+
+  page.nodes[1].liveState='blocked'
+  c.trackChanges()
+  assert.equal(c.activeNotifications()[0].attention,true)
+  assert.equal(c.activeNotifications()[0].key,runKey)
 
   // 3. Running task finishes -> immediately surfaces as finished notification!
   liveRun.state = 'done'
@@ -206,7 +227,8 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   assert.equal(c.activeNotifications().length, 1)
 
   // 5. Clicking notification jumps to task AND clears the finished notification
-  await c.jumpToNotification(runKey)
+  assert.equal(c.cardStatus(page.nodes[0],{online:true}).state,'done')
+  await c.jumpToNotification(runKey,'n_run')
   assert.deepEqual(jumped, ['n_run'])
   assert.equal(c.activeNotifications().length, 0)
   assert.doesNotMatch(elements.get('notif-btn').innerHTML, /已完成/)
@@ -513,10 +535,10 @@ test('canvas cards separate repository identity and show full task telemetry',()
   assert.match(resourceCard({id:'f',resourceType:'feishu',url:'https://example.feishu.cn/wiki/demo',content:'abc'},[],true),/kind-feishu.*res-backdrop.*<svg.*飞书 Wiki · 云文档 · 已同步正文/s)
   const task={id:'t',title:'主控',agent:'codex',model:'gpt-6.3-astra',lastAssistantMessage:'残句'}
   const child={...task,id:'c',parentId:'t',sessionHost:'mini',orcaSessionId:'s'}
-  const html=renderBranchHtml({...task,liveState:'working'},new Map([['t',[child]]]),'t',new Map(),'mac')
+  const html=renderBranchHtml({...task,liveState:'working'},new Map([['t',[child]]]),'t',new Map(),{projectHost:'mac'})
   assert.match(html,/card-telemetry.*运行中.*GPT-6.3-Astra.*MacBook Pro.*已完成.*GPT-6.3-Astra.*Mac Mini/s)
   assert.doesNotMatch(html,/残句|class="grip"/)
-  assert.match(renderBranchHtml(task,new Map(),'t',new Map(),'mac'),/待启动.*GPT-6.3-Astra/s)
+  assert.match(renderBranchHtml(task,new Map(),'t',new Map(),{projectHost:'mac'}),/待启动.*GPT-6.3-Astra/s)
   const build=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
   assert.match(build,/\.card-title,\.res-title\s*\{[^}]*-webkit-line-clamp:\s*2/)
 })
@@ -535,8 +557,8 @@ test('tab activity follows stable project keys, muted running work and unread co
   const hit=(editKey,kind,muted=false)=>({row:{item:{editKey}},kind,muted})
   c.applyTabActivity(groups,[hit('page:a','running'),hit('project:b','running',true),
     hit('project:b','finished'),hit('project:b','finished'),hit('page:a','finished',true)])
-  assert.deepEqual(groups.map(g=>[g.busy,g.done]),[[3,2],[0,0]])
-  assert.deepEqual(groups[0].items.map(i=>[i.busy,i.done]),[[2,0],[1,2]])
+  assert.deepEqual(groups.map(g=>[g.busy,g.done]),[[2,2],[0,0]])
+  assert.deepEqual(groups[0].items.map(i=>[i.busy,i.done]),[[1,0],[1,2]])
   c.applyTabActivity(groups,[])
   assert.deepEqual([groups[0].busy,groups[0].done],[2,0])
 })
@@ -548,4 +570,28 @@ test('built tab indicators update after notification tracking and respect reduce
   const render=html.slice(html.indexOf('function renderAll('),html.indexOf('let hiddenSnapDirty'))
   assert.match(render,/trackChanges\(\);\s*renderChrome\(\);/)
   assert.match(html,/@media \(prefers-reduced-motion:reduce\)\s*\{\s*\.ws-tab \.tab-fx::before[^}]+animation:none/)
+})
+
+test('nested activity excludes resources and offline sessions and groups native descendants without cycles',()=>{
+  const root={id:'root',host:'mac',orcaSessionId:'s',liveState:'done',messageQueue:[{}]}
+  const page={id:'p',nodes:[root,
+    {id:'middle',parentId:'root',orcaSessionId:'mid',liveState:'done'},
+    {id:'step',parentId:'middle',planStepState:'sending'},
+    {id:'busy',parentId:'middle'},
+    {id:'off',parentId:'root',host:'offline',liveState:'working'},
+    {id:'doc',parentId:'root',kind:'resource',liveState:'working'}]}
+  const c=vm.createContext({ui:{snap:{pages:[page]},busyNodes:new Set(['busy'])},activePage:()=>page,
+    findHostMeta:id=>({online:id!=='offline'})})
+  loadTaskStatus(c)
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/desk.js',import.meta.url),'utf8'),c)
+  assert.equal(c.activity(root),'等待子任务 · 2 · 队列1')
+  const item={editKey:'page:p'}
+  const rows=page.nodes.slice(0,4).map(node=>({page,item,node}))
+  rows.push({page,item,node:{orcaSessionId:'native',liveState:'working'},session:{parentSessionId:'mid'},unlinked:true})
+  const trees=Array.from(c.notificationTrees(rows))
+  assert.equal(trees.length,1)
+  assert.equal(trees[0].length,5)
+  root.parentId='middle'
+  assert.equal(c.runningDescendants(page,root).length,2)
+  assert.equal(Array.from(c.notificationTrees(rows)).length,1)
 })

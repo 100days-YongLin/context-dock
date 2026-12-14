@@ -8,7 +8,8 @@ import { compactInputs } from './context.mjs'
  */
 import { resourceOps, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
-import { applyLayout, reorderMessageQueue } from './layout.mjs'
+import { createMessageQueue } from './queue.mjs'
+import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel, updateEffort, effortChanged } from './subagent.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -24,7 +25,6 @@ const DEFAULT_HTML_PATH = path.resolve(
 )
 const BUNDLED_HTML_PATH = path.join(__dirname, 'public', 'index.html')
 const MAX_BODY_BYTES = 36 * 1024 * 1024
-const queuedAttachmentPayloads = new Map()
 
 function preserveProjectGroups(projects,previous=[]) {
   if (!projects.length || projects.some(p=>p.groupId || p.groupName)) return projects
@@ -264,6 +264,9 @@ export function createStandaloneHub({
   const workers = new Map()
   const pendingJobs = new Map()
   const runningNodeLocks = new Set()
+  const messageQueue=createMessageQueue({
+    dir:path.join(dataDir,'queue-payloads'),read:readState,save:saveState,send:executeNodeRun,changed:broadcastChanged
+  })
   const browserSseClients = new Set()
 
   const WORKER_ONLINE_TTL_MS = 15000
@@ -1294,71 +1297,9 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
-          const { op, pageId, nodeId, itemId } = input
-          let withdrawnPayload = null
-          let sendNowItem = null
-          saveState((st) => {
-            const page = st.pages.find((p) => p.id === pageId)
-            const node = page?.nodes?.find((n) => n.id === nodeId)
-            if (!page || !node || node.kind==='resource') throw new Error('未找到目标任务节点')
-            node.messageQueue = Array.isArray(node.messageQueue) ? node.messageQueue : []
-            if (op === 'enqueue') {
-              if (node.messageQueue.length >= 20) throw new Error('单节点待发队列最多 20 条消息')
-              const imgs = validateIncomingImages(input.images || [])
-              const fls = validateIncomingFiles(input.files || [])
-              const text = String(input.text || '').trim()
-              if (!text && !imgs.length && !fls.length) throw new Error('不能加入空消息')
-              const qid = uid('q')
-              if ((input.images && input.images.length) || (input.files && input.files.length)) {
-                queuedAttachmentPayloads.set(qid, {
-                  images: input.images || [],
-                  files: input.files || []
-                })
-              }
-              node.messageQueue.push({
-                id: qid,
-                text,
-                imageMeta: imgs.map((x) => ({ name: x.name })),
-                fileMeta: fls.map((x) => ({ name: x.name, size: x.size })),
-                createdAt: Date.now()
-              })
-            } else if (op === 'remove' || op === 'withdraw') {
-              const idx = node.messageQueue.findIndex((x) => x.id === itemId)
-              if (idx < 0) throw new Error('该排队消息已发送或不存在')
-              const [removed] = node.messageQueue.splice(idx, 1)
-              const att = queuedAttachmentPayloads.get(removed.id) || { images: [], files: [] }
-              queuedAttachmentPayloads.delete(removed.id)
-              if (op === 'withdraw') {
-                withdrawnPayload = { ...removed, images: att.images, files: att.files }
-              }
-            } else if (op === 'reorder') {
-              reorderMessageQueue(node.messageQueue, input)
-            } else if (op === 'sendNow') {
-              const idx = node.messageQueue.findIndex((x) => x.id === itemId)
-              if (idx < 0) throw new Error('该排队消息已发送或不存在')
-              const [removed] = node.messageQueue.splice(idx, 1)
-              const att = queuedAttachmentPayloads.get(removed.id) || { images: [], files: [] }
-              queuedAttachmentPayloads.delete(removed.id)
-              sendNowItem = { ...removed, images: att.images, files: att.files }
-            } else {
-              throw new Error(`未知队列操作: ${op}`)
-            }
-            return st
-          })
-          broadcastChanged()
-          if (sendNowItem) {
-            await executeNodeRun({
-              pageId,
-              nodeId,
-              promptOverride: sendNowItem.text,
-              images: sendNowItem.images,
-              files: sendNowItem.files,
-              steer: true
-            })
-          } else {
-            queueMicrotask(drainMessageQueues)
-          }
-          output = { snapshot: buildSnapshot(), withdrawn: withdrawnPayload }
+          const withdrawn=await messageQueue.mutate(input)
+          if (input.op!=='sendNow') queueMicrotask(drainMessageQueues)
+          output = { snapshot: buildSnapshot(), withdrawn }
         } else if (name==='mindflow.createCanvasFileNode' || name==='mindflow.inspectFeishuResource') {
           output = await canvasAction(name,input,{
             snapshot:buildSnapshot(), mutate:mutateGraph,
@@ -1911,30 +1852,10 @@ export function createStandaloneHub({
 
           const head = node.messageQueue[0]
           if (!head) continue
-          let popped = null
-          saveState((s) => {
-            const p = s.pages.find((x) => x.id === page.id)
-            const n = p?.nodes?.find((x) => x.id === node.id)
-            if (n && Array.isArray(n.messageQueue) && n.messageQueue[0]?.id === head.id) {
-              popped = n.messageQueue.shift()
-            }
-            return s
-          })
-          if (!popped) continue
-          const att = queuedAttachmentPayloads.get(popped.id) || { images: [], files: [] }
-          queuedAttachmentPayloads.delete(popped.id)
-          broadcastChanged()
           try {
-            await executeNodeRun({
-              pageId: page.id,
-              nodeId: node.id,
-              promptOverride: popped.text,
-              images: att.images,
-              files: att.files,
-              steer: false
-            })
+            await messageQueue.deliver({pageId:page.id,nodeId:node.id,itemId:head.id})
           } catch (err) {
-            console.warn('MindFlow queue auto-send failed:', err?.message || err)
+            console.warn('MindFlow queue auto-send failed:',err.message)
           }
         }
       }

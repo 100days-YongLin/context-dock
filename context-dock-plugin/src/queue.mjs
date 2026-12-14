@@ -1,0 +1,122 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { validateIncomingImages, validateIncomingFiles } from './images.mjs'
+import { reorderMessageQueue } from './layout.mjs'
+
+// Store binary payloads outside the graph, scoped to one Hub or vault.
+export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
+  const cache = new Map(), sending = new Set()
+  const payloadPath = id => {
+    if (!/^q_[a-z0-9_-]+$/i.test(id)) throw Error('无效的排队消息标识')
+    return path.join(dir,id+'.json')
+  }
+
+  function persist(id,data) {
+    fs.mkdirSync(dir,{recursive:true,mode:0o700})
+    const file=payloadPath(id), tmp=file+'.tmp'
+    try {
+      fs.writeFileSync(tmp,JSON.stringify(data),{flag:'wx',mode:0o600})
+      fs.renameSync(tmp,file)
+      cache.set(id,data)
+    } finally { fs.rmSync(tmp,{force:true}) }
+  }
+
+  function load(item) {
+    const images=item.imageMeta?.length || 0, files=item.fileMeta?.length || 0
+    if (!images && !files) return {images:[],files:[]}
+    try {
+      const data=cache.get(item.id) || JSON.parse(fs.readFileSync(payloadPath(item.id),'utf8'))
+      if (Array.isArray(data.images) && data.images.length===images && Array.isArray(data.files) && data.files.length===files) {
+        return {images:data.images,files:data.files}
+      }
+    } catch { /* Never silently send only the text if the sidecar is missing. */ }
+    throw Error('待发附件缺失或损坏，请移除此条并重新添加附件')
+  }
+
+  function cleanup(item) {
+    if (!item.imageMeta?.length && !item.fileMeta?.length) return
+    cache.delete(item.id)
+    try { fs.rmSync(payloadPath(item.id),{force:true}) }
+    catch (err) { console.warn('待发附件清理失败',err.message) }
+  }
+
+  function queue(state,{pageId,nodeId}) {
+    const node=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
+    if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
+    return node.messageQueue ??= []
+  }
+
+  function remove(input) {
+    let removed
+    save(state=>{
+      const items=queue(state,input)
+      const idx=items.findIndex(q=>q.id===input.itemId)
+      if (idx<0) throw Error('该排队消息已发送或不存在')
+      removed=items.splice(idx,1)[0]
+      return state
+    })
+    cleanup(removed)
+    changed()
+  }
+
+  async function deliver(input,steer=false) {
+    const {pageId,nodeId,itemId}=input
+    const items=queue(read(),input)
+    const item=items.find(q=>q.id===itemId)
+    if (!steer && (!item || item!==items[0] || item.sendError || sending.has(itemId))) return
+    if (!item || sending.has(itemId)) throw Error('消息正在发送或已移除')
+    sending.add(itemId)
+    try {
+      // Commit removal only after acknowledgement. A failed send remains available for manual retry.
+      await send({pageId,nodeId,promptOverride:item.text,...load(item),steer})
+      remove(input)
+    } catch (err) {
+      save(state=>{
+        const pending=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue?.find(q=>q.id===itemId)
+        if (pending) pending.sendError='发送失败，请检查附件或重试'
+        return state
+      })
+      changed()
+      throw err
+    } finally { sending.delete(itemId) }
+  }
+
+  async function mutate(input) {
+    const {op,itemId}=input
+    if (sending.has(itemId)) throw Error('该消息正在发送')
+    if (op==='sendNow') { await deliver(input,true); return null }
+    if (op==='remove' || op==='withdraw') {
+      const item=queue(read(),input).find(q=>q.id===itemId)
+      if (!item) throw Error('该排队消息已发送或不存在')
+      const withdrawn=op==='withdraw' ? {...item,...load(item)} : null
+      remove(input)
+      return withdrawn
+    }
+    let added
+    try {
+      save(state=>{
+        const items=queue(state,input)
+        if (op==='reorder') reorderMessageQueue(items,input)
+        else if (op==='enqueue') {
+          if (items.length>=20) throw Error('单节点待发队列最多 20 条消息')
+          const {images=[],files=[]}=input
+          const imgs=validateIncomingImages(images), fls=validateIncomingFiles(files)
+          const text=String(input.text || '').trim()
+          if (!text && !imgs.length && !fls.length) throw Error('不能加入空消息')
+          added={id:'q_'+randomUUID(),text,createdAt:Date.now(),
+            imageMeta:imgs.map(({name})=>({name})),fileMeta:fls.map(({name,size})=>({name,size}))}
+          if (imgs.length || fls.length) persist(added.id,{images,files})
+          items.push(added)
+        } else throw Error('未知队列操作: '+op)
+        return state
+      })
+    } catch (err) {
+      if (added) cleanup(added)
+      throw err
+    }
+    changed()
+    return null
+  }
+  return {mutate,deliver}
+}

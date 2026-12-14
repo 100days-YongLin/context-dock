@@ -43,8 +43,7 @@ test('local branch inherits the same archived outputs shown on its parent', asyn
   assert.equal(child.inputs[0].content,'handoff')
 })
 
-async function hub(t) {
-  const dir = fixture(t)
+async function hub(t,dir=fixture(t)) {
   const {server,buildSnapshot} = createStandaloneHub({dataDir:dir,authToken:'test'})
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
@@ -56,7 +55,7 @@ async function hub(t) {
     })
     return res.json()
   }
-  return {dir,buildSnapshot,api}
+  return {dir,buildSnapshot,api,server}
 }
 
 test('old shelf survives upgrade and an empty worker heartbeat', async t => {
@@ -1066,4 +1065,64 @@ test('Hub sends existing default effort in place and relays an explicit change',
     await api('worker/result',{jobId:job.jobId,result:{workerId:'mac',orcaSessionId:changed?'s2':'s1'}})
     assert.equal((await pending).output.pages[0].nodes[0].launchedEffort,changed?'low':'')
   }
+})
+
+test('restarted Hub delivers queued screenshot and file from disk and deletes only after acknowledgement',async t=>{
+  const first=await hub(t)
+  const ids={pageId:'page_default',nodeId:'node_root_1'}
+  const images=[{name:'screen.png',dataUrl:'data:image/png;base64,iVBORw0KGgo='}]
+  const files=[{name:'note.md',dataUrl:'data:text/markdown;base64,SGVsbG8='}]
+  const input={op:'enqueue',...ids,text:'带图',images,files}
+  const res=await first.api('request',{name:'mindflow.queue',input})
+  const [queued]=res.output.snapshot.pages[0].nodes[0].messageQueue
+  const file=path.join(first.dir,'queue-payloads',queued.id+'.json')
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)),{images,files})
+  assert.doesNotMatch(fs.readFileSync(path.join(first.dir,'hub-state.json'),'utf8'),/base64/)
+  await new Promise(resolve=>first.server.close(resolve))
+  const second=await hub(t,first.dir)
+  await second.api('worker/heartbeat',{workerId:'mac',capabilities:{pasteImages:true,pasteFiles:true}})
+  const {jobs:[job]}=await second.api('worker/poll?workerId=mac')
+  assert.deepEqual(job.payload.images,images)
+  assert.deepEqual(job.payload.files,files)
+  assert.ok(fs.existsSync(file))
+  await second.api('worker/result',{jobId:job.jobId,result:{workerId:'mac',orcaSessionId:'restored'}})
+  assert.equal(second.buildSnapshot().pages[0].nodes[0].messageQueue.length,0)
+  assert.ok(!fs.existsSync(file))
+})
+
+test('local vault recovers queued attachments after module restart and cleans up withdraw and remove',async t=>{
+  const dir=fixture(t)
+  const ids={pageId:'p',nodeId:'n'}
+  const node={id:'n',planId:'hold',inputs:[],outputs:[]}
+  fs.writeFileSync(path.join(dir,'mindflow.json'),JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
+  const {manageLocalMindflowQueue:enqueue}=await import('../context-dock-plugin/src/mindflow-core.mjs')
+  const images=[{name:'screen.png',dataUrl:'data:image/png;base64,iVBORw0KGgo='}]
+  const input={op:'enqueue',...ids,text:'test',images}
+  await enqueue(dir,input)
+  const {snapshot}=await enqueue(dir,input)
+  const [first,second]=snapshot.pages[0].nodes[0].messageQueue
+  const {manageLocalMindflowQueue:afterRestart}=await import('../context-dock-plugin/src/mindflow-core.mjs?restart')
+  const result=await afterRestart(dir,{...ids,op:'withdraw',itemId:first.id})
+  assert.deepEqual(result.withdrawn.images,images)
+  const directory=path.join(dir,'.queue-payloads')
+  assert.deepEqual(fs.readdirSync(directory),[second.id+'.json'])
+  await assert.rejects(afterRestart(dir,{...ids,op:'sendNow',itemId:second.id}),/派活/)
+  assert.ok(fs.existsSync(path.join(directory,second.id+'.json')))
+  await afterRestart(dir,{...ids,op:'remove',itemId:second.id})
+  assert.deepEqual(fs.readdirSync(directory),[])
+})
+
+test('missing queue payload never silently degrades to a text-only send',async t=>{
+  const dir=fixture(t)
+  const {createMessageQueue}=await import('../mindflow-hub/queue.mjs')
+  const node={id:'n',messageQueue:[{id:'q_missing',text:'read the screenshot',imageMeta:[{name:'x.png'}]}]}
+  const state={pages:[{id:'p',nodes:[node]}]}
+  let sent=false
+  const queue=createMessageQueue({dir,read:()=>state,save:fn=>fn(state),send:()=>{sent=true}})
+  const input={pageId:'p',nodeId:'n',itemId:'q_missing'}
+  await assert.rejects(queue.deliver(input),/附件缺失/)
+  assert.equal(sent,false)
+  assert.ok(node.messageQueue[0].sendError)
+  await queue.mutate({...input,op:'remove'})
+  assert.equal(node.messageQueue.length,0)
 })

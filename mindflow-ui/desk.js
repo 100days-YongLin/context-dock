@@ -113,6 +113,50 @@
     return node.launchedModel || node.model || node.agent || '';
   }
 
+  function notificationTrees(rows) {
+    const pages=new Map(), trees=new Map();
+    for (const row of rows) {
+      if (row.archived) continue;
+      if (!pages.has(row.item.editKey)) pages.set(row.item.editKey,{nodes:new Map(),sessions:new Map(),rows:[]});
+      const page=pages.get(row.item.editKey);
+      page.rows.push(row);
+      if (!row.unlinked) {
+        page.nodes.set(row.node.id,row);
+        if (row.node.orcaSessionId) page.sessions.set(row.node.orcaSessionId,row);
+      }
+    }
+    for (const {nodes,sessions,rows} of pages.values()) for (const row of rows) {
+      let root=row.unlinked ? sessions.get(row.session.parentSessionId) || row : row;
+      const visited=new Set();
+      while (nodes.has(root.node.parentId)) {
+        if (visited.has(root)) {
+          // Pick the same representative regardless of where a malformed loop was entered.
+          const path=[...visited];
+          const cycle=path.slice(path.indexOf(root));
+          root=cycle.sort((a,b)=>a.node.id.localeCompare(b.node.id))[0];
+          break;
+        }
+        visited.add(root);
+        root=nodes.get(root.node.parentId);
+      }
+      if (!trees.has(root)) trees.set(root,[root]);
+      const n=row.node;
+      if (root!==row && (n.orcaSessionId || n.planId || n.planStepState==='done' || selfNodeRunning(n,taskHost(n,row.page)))) {
+        trees.get(root).push(row);
+      }
+    }
+    return trees.values();
+  }
+
+  function memberCompletion({node:n,session,updated,plan}) {
+    if (plan) return plan.state==='done' || (plan.failed>0 && !['draft','cancelled'].includes(plan.state))
+      ? 'plan-done:'+plan.id+':'+plan.rev+':'+plan.state : '';
+    if (!n.orcaSessionId || ['offline','idle'].includes(n.liveState)) return '';
+    const msg=n.lastAssistantMessage || '';
+    const sig=session?.messageVersion || (msg ? msg.length+':'+msg.slice(-120) : updated || n.liveState);
+    return sig ? 'done:'+n.orcaSessionId+':'+sig : '';
+  }
+
   function computeNotifications() {
     if (!ui.snap) return [];
     const store = loadNotifStore();
@@ -124,120 +168,100 @@
       dirty = true;
     }
 
-    const rows = deskEntries();
-    const seenRowKeys = new Set();
     const items = [];
-
-    for (const row of rows) {
-      seenRowKeys.add(row.key);
-      if (row.archived || ui.snap.desk?.[row.key]?.archived) continue;
-      const n = row.node;
-      const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
-      const busy = Boolean(ui.busyNodes && ui.busyNodes.has(n.id));
-      const online = typeof findHostMeta === 'function'
-        ? findHostMeta(n.sessionHost || n.host).online !== false
-        : true;
-
-      const isPlanRunning = Boolean(plan && ['running', 'sending'].includes(plan.state));
-      const isStepRunning = n.planStepState === 'sending' || n.planStepState === 'running';
-      const isChatRunning = !plan && online && ['working', 'waiting', 'blocked'].includes(n.liveState);
-      const confirmed = isPlanRunning || isStepRunning || isChatRunning;
-
-      if (confirmed || (!plan && busy)) {
-        // A failed optimistic send must not turn the previous answer into a new completion.
-        const startedAt = store.runningKeys[row.key] || Date.now();
-        if (confirmed && !store.runningKeys[row.key]) {
-          store.runningKeys[row.key] = startedAt;
-          dirty = true;
-        }
-        if (confirmed && store.finishedAt[row.key]) {
-          delete store.finishedAt[row.key];
-          dirty = true;
-        }
-        const att = plan?.attention ? ':att:' + plan.rev : '';
-        const token = confirmed ? 'run:' + startedAt + att : 'sending:' + row.key;
-        const muted = store.dismissed[row.key] === token;
-        items.push({
-          key: row.key,
-          kind: 'running',
-          token,
-          muted,
-          row,
-          sortTime: startedAt,
-          attention: Boolean(plan?.attention || n.liveState === 'blocked')
-        });
-        continue;
-      }
-
-      let doneToken = '';
-      if (plan) {
-        if (plan.state === 'done' || (plan.failed > 0 && !['draft', 'cancelled'].includes(plan.state))) {
-          doneToken = 'plan-done:' + plan.id + ':' + plan.rev + ':' + plan.state;
-        }
-      } else if (n.orcaSessionId && n.liveState !== 'offline' && n.liveState !== 'idle') {
-        const msgSig = row.session?.messageVersion ||
-          (n.lastAssistantMessage ? n.lastAssistantMessage.slice(0, 120) : '') ||
-          (row.updated ? String(row.updated) : '');
-        if (msgSig) doneToken = 'done:' + n.orcaSessionId + ':' + msgSig;
-      }
-
-      if (!doneToken) {
-        if (store.runningKeys[row.key]) {
-          delete store.runningKeys[row.key];
-          dirty = true;
-        }
-        continue;
-      }
-
-      const wasRunning = Boolean(store.runningKeys[row.key]);
-      if (wasRunning) {
+    for (const members of notificationTrees(deskEntries())) {
+      const row=members[0];
+      const key=members.length>1 ? 'tree:'+row.page.id+':'+row.node.id : row.key;
+      // A newly launched child can join an already muted parent mid-turn.
+      if (key!==row.key && store.runningKeys[row.key] && !store.runningKeys[key]) {
+        store.runningKeys[key]=store.runningKeys[row.key];
+        if (store.dismissed[row.key]) store.dismissed[key]=store.dismissed[row.key];
         delete store.runningKeys[row.key];
-        store.finishedAt[row.key] = Date.now();
+        dirty=true;
+      }
+      const alerts=[];
+      for (const member of members) {
+        const n=member.node;
+        member.plan=findNodePlan(n);
+        member.confirmed=selfNodeRunning(n,taskHost(n,member.page),member.plan,false);
+        member.running=member.confirmed || Boolean(ui.busyNodes?.has(n.id));
+        if (member.plan?.attention || n.liveState==='blocked') alerts.push(member.key+':'+(member.plan?.rev || 'blocked'));
+      }
+      const updated=Math.max(...members.map(m=>m.updated));
+      if (members.some(m=>m.running)) {
+        const confirmed=members.some(m=>m.confirmed);
+        const startedAt=store.runningKeys[key] || Date.now();
+        if (confirmed && !store.runningKeys[key]) {
+          store.runningKeys[key]=startedAt;
+          delete store.finishedAt[key];
+          dirty=true;
+        }
+        const token=(store.runningKeys[key] ? 'run:'+startedAt : 'sending:'+key) +
+          (alerts.length ? ':att:'+JSON.stringify(alerts.sort()) : '');
+        items.push({key,kind:'running',token,muted:store.dismissed[key]===token,row,members,
+          sortTime:startedAt,attention:Boolean(alerts.length)});
+        continue;
+      }
+
+      const signatures=members.map(memberCompletion).filter(Boolean).sort();
+      const doneToken=signatures.length>1 ? JSON.stringify(signatures) : signatures[0];
+      if (!doneToken) {
+        if (store.runningKeys[key]) {
+          delete store.runningKeys[key];
+          dirty = true;
+        }
+        continue;
+      }
+
+      const wasRunning = Boolean(store.runningKeys[key]);
+      if (wasRunning) {
+        delete store.runningKeys[key];
+        store.finishedAt[key] = Date.now();
         dirty = true;
       }
 
       if (firstSeed) {
-        if (store.knownDone[row.key] !== doneToken) {
-          store.knownDone[row.key] = doneToken;
+        if (store.knownDone[key] !== doneToken) {
+          store.knownDone[key] = doneToken;
           dirty = true;
         }
         continue;
       }
 
-      if (!store.knownDone[row.key] && !wasRunning) {
-        const recentNode = row.page?.nodes?.some(x => x.id === n.id && Number(x.createdAt || 0) >= (store.seededAt || 0) - 30000);
-        const isHistorical = row.updated > 0 && store.seededAt > 0 && row.updated < store.seededAt - 30000 && !recentNode;
+      if (!store.knownDone[key] && !wasRunning) {
+        const recentNode = members.some(m=>Number(m.node.createdAt || 0) >= (store.seededAt || 0) - 30000);
+        const isHistorical = updated > 0 && store.seededAt > 0 && updated < store.seededAt - 30000 && !recentNode;
         if (isHistorical) {
-          store.knownDone[row.key] = doneToken;
+          store.knownDone[key] = doneToken;
           dirty = true;
           continue;
         }
       }
 
-      if (store.dismissed[row.key] === doneToken) {
-        if (store.knownDone[row.key] !== doneToken) {
-          store.knownDone[row.key] = doneToken;
+      if (store.dismissed[key] === doneToken) {
+        if (store.knownDone[key] !== doneToken) {
+          store.knownDone[key] = doneToken;
           dirty = true;
         }
         continue;
       }
 
-      if (store.knownDone[row.key] === doneToken && !wasRunning && !store.finishedAt[row.key]) {
+      if (store.knownDone[key] === doneToken && !wasRunning && !store.finishedAt[key]) {
         continue;
       }
 
-      if (!store.finishedAt[row.key]) {
-        store.finishedAt[row.key] = row.updated > 1e12 ? row.updated : Date.now();
+      if (!store.finishedAt[key]) {
+        store.finishedAt[key] = updated > 1e12 ? updated : Date.now();
         dirty = true;
       }
       items.push({
-        key: row.key,
+        key,members,
         kind: 'finished',
         token: doneToken,
         muted: false,
         row,
-        sortTime: store.finishedAt[row.key],
-        failed: Boolean(plan?.failed)
+        sortTime: store.finishedAt[key],
+        failed: members.some(m=>m.plan?.failed)
       });
     }
 
@@ -252,20 +276,23 @@
     return currentNotifItems.filter(x => !x.muted);
   }
 
+  function markNotificationSeen(store,hit) {
+    store.dismissed[hit.key]=hit.token;
+    if (hit.kind==='finished') {
+      store.knownDone[hit.key]=hit.token;
+      delete store.finishedAt[hit.key];
+    }
+    for (const {key,session} of hit.members) {
+      if (session && seenChats) seenChats[key]=session.messageVersion || String(session.updatedAt || 0);
+    }
+  }
+
   function dismissNotification(key) {
     const store = loadNotifStore();
     const hit = currentNotifItems.find(x => x.key === key);
     if (!hit) return;
-    store.dismissed[key] = hit.token;
-    if (hit.kind === 'finished') {
-      store.knownDone[key] = hit.token;
-      delete store.finishedAt[key];
-    }
-    if (hit.row.session && seenChats) {
-      const ver = hit.row.session.messageVersion || String(hit.row.session.updatedAt || 0);
-      seenChats[key] = ver;
-      try { if (typeof localStorage !== 'undefined') localStorage.setItem('mf-seen-v1', JSON.stringify(seenChats)); } catch {}
-    }
+    markNotificationSeen(store,hit);
+    try { localStorage.setItem('mf-seen-v1', JSON.stringify(seenChats)); } catch {}
     saveNotifStore();
     syncNotificationUi();
     if (typeof renderChrome === 'function') renderChrome();
@@ -276,14 +303,7 @@
     let changed = false;
     for (const hit of currentNotifItems) {
       if (hit.muted) continue;
-      store.dismissed[hit.key] = hit.token;
-      if (hit.kind === 'finished') {
-        store.knownDone[hit.key] = hit.token;
-        delete store.finishedAt[hit.key];
-      }
-      if (hit.row.session && seenChats) {
-        seenChats[hit.key] = hit.row.session.messageVersion || String(hit.row.session.updatedAt || 0);
-      }
+      markNotificationSeen(store,hit);
       changed = true;
     }
     if (changed) {
@@ -294,11 +314,12 @@
     if (typeof renderChrome === 'function') renderChrome();
   }
 
-  async function jumpToNotification(key) {
+  async function jumpToNotification(key,memberId) {
     const hit = currentNotifItems.find(x => x.key === key);
     if (!hit) return;
-    const row = hit.row;
-    dismissNotification(key);
+    const row = memberId ? hit.members.find(m=>(m.node.id || m.key)===memberId) : hit.row;
+    if (!row) return;
+    if (hit.kind==='finished') dismissNotification(key);
     closeNotifPopover();
     await openDeskRow(row);
   }
@@ -310,10 +331,13 @@
       ? stripLeadingEmoji(findHostMeta(n.sessionHost || n.host).label)
       : (n.host || '');
     const model = notifModelShort(n);
-    const statusText = hit.kind === 'running'
-      ? (typeof activity === 'function' ? activity(n) : '运行中')
+    const grouped=hit.members.length>1;
+    const statusText = hit.kind === 'running' && grouped
+      ? (hit.attention?'需处理':row.running?'协同运行中':'等待子任务')
+      : hit.kind === 'running'
+      ? (typeof activity === 'function' ? activity(n,row.page) : '运行中')
       : (hit.failed ? '需处理' : '已完成');
-    const meta = [row.item?.label || row.page?.title, model, host].filter(Boolean).join(' · ');
+    const meta = [row.item?.label || row.page?.title, grouped ? null : model, host,grouped ? `协同 ${hit.members.length} 节点` : null].filter(Boolean).join(' · ');
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
     const rawSum = plan
       ? (plan.summary || n.lastAssistantMessage || plan.goal || '')
@@ -321,16 +345,25 @@
     const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim().slice(0, 88);
     const dotCls = hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
     const tagCls = hit.kind === 'running' ? 'running' : (hit.failed ? 'warn' : 'done');
-    return `<div class="notif-item ${hit.kind}" data-notif-key="${esc(hit.key)}">
-      <button type="button" class="notif-main" data-action="jump-notif" data-notif-key="${esc(hit.key)}" title="点击跳转到该任务${hit.muted ? '' : '并消除通知'}">
+    const sublist=grouped ? `<div class="notif-sublist">${hit.members.slice(1).map(m=>{
+      const alert=m.node.liveState==='blocked' || m.plan?.attention;
+      const label=alert?'需处理':m.running?'运行中':hit.kind==='finished'?'✓':'已就绪';
+      return `<button class="notif-member" data-action="jump-notif" data-notif-key="${esc(hit.key)}" data-member-id="${esc(m.node.id || m.key)}">
+        <span class="dot ${m.running?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
+        <small>${esc(notifModelShort(m.node))}</small><span class="notif-state-tag ${alert?'warn':m.running?'running':'done'}">${label}</span>
+      </button>`;
+    }).join('')}</div>` : '';
+    return `<div class="notif-item ${hit.kind}${grouped?' notif-group':''}" data-notif-key="${esc(hit.key)}">
+      <button type="button" class="notif-main" data-action="jump-notif" data-notif-key="${esc(hit.key)}" title="点击跳转到该任务${hit.kind==='finished' ? '并消除通知' : ''}">
         <span class="notif-title-line">
           <span class="dot ${dotCls}"></span>
           <b>${esc(n.title)}</b>
           <span class="notif-state-tag ${tagCls}">${esc(statusText)}</span>
         </span>
         <span class="notif-meta-line">${esc(meta)}</span>
-        ${cleanSum ? `<span class="notif-sum-line">${esc(cleanSum)}</span>` : ''}
+        ${!grouped && cleanSum ? `<span class="notif-sum-line">${esc(cleanSum)}</span>` : ''}
       </button>
+      ${sublist}
       ${hit.muted ? '' : `<button type="button" class="mini-tool notif-dismiss" data-action="dismiss-notif" data-notif-key="${esc(hit.key)}" title="手动消除通知" aria-label="消除通知 ${esc(n.title)}">${ICONS.close}</button>`}
     </div>`;
   }
@@ -501,7 +534,7 @@
         const row=document.createElement('button');
         row.className='result-row';
         const when = r.updated > 1e12 ? new Date(r.updated).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
-        row.innerHTML=`<span><b>${r.unread?'● ':''}${esc(n.title)}</b><small>${esc(item.label)} · ${esc(host)}${when?' · '+esc(when):''}</small></span><span>${activity(n)}</span>`;
+        row.innerHTML=`<span><b>${r.unread?'● ':''}${esc(n.title)}</b><small>${esc(item.label)} · ${esc(host)}${when?' · '+esc(when):''}</small></span><span>${activity(n,r.page)}</span>`;
         row.onclick=()=>runUiTask(()=>openDeskRow(r));
         line.append(row);
         for (const [flag,label] of [['pinned',r.pinned?'取消置顶':'置顶'],['archived',r.archived?'恢复':'归档']]) {

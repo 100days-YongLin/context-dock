@@ -502,7 +502,7 @@
       group.busy = group.done = 0;
       for (const item of group.items) {
         const count = counts.get(item.editKey);
-        item.busy = Math.max(item.page?.runningCount || 0,count?.busy || 0);
+        item.busy = count?.busy ?? item.page?.runningCount ?? 0;
         item.done = count?.done || 0;
         group.busy += item.busy;
         group.done += item.done;

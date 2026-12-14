@@ -1,11 +1,12 @@
 import { workflows,planTree } from './workflows.mjs'
-import { validateIncomingImages, validateIncomingFiles, formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
+import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
-import { applyLayout, reorderMessageQueue } from './layout.mjs'
+import { createMessageQueue } from './queue.mjs'
+import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel, updateEffort, effortChanged, effortOptions, launchWithEffort } from './subagent.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -700,7 +701,14 @@ export async function readMindflowImage(vaultDir,input) {
   return readChatImageDataUrl(input.path || input.filePath,{vaultDir,orcaSessionId:sid})
 }
 
-const localQueuedAttachments = new Map()
+const localQueues = new Map()
+function localQueue(root) {
+  if (!localQueues.has(root)) localQueues.set(root,createMessageQueue({
+    dir:path.join(root,'.queue-payloads'),read:()=>readMindflowRaw(root),
+    save:fn=>saveMindflowRaw(root,fn),send:input=>runOrSteerMindflowNode(root,input)
+  }))
+  return localQueues.get(root)
+}
 let localQueueDraining = false
 
 async function drainLocalMessageQueues(root, liveAgentMap) {
@@ -718,28 +726,11 @@ async function drainLocalMessageQueues(root, liveAgentMap) {
         if (live && ['working', 'waiting', 'blocked'].includes(live.state)) continue
         const head = node.messageQueue[0]
         if (!head) continue
-        let popped = null
-        saveMindflowRaw(root, (st) => {
-          const p = st.pages.find((x) => x.id === page.id)
-          const n = p?.nodes?.find((x) => x.id === node.id)
-          if (n && Array.isArray(n.messageQueue) && n.messageQueue[0]?.id === head.id) {
-            popped = n.messageQueue.shift()
-          }
-          return st
-        })
-        if (!popped) continue
-        const att = localQueuedAttachments.get(popped.id) || { images: [], files: [] }
-        localQueuedAttachments.delete(popped.id)
         try {
-          await runOrSteerMindflowNode(root, {
-            pageId: page.id,
-            nodeId: node.id,
-            promptOverride: popped.text,
-            images: att.images,
-            files: att.files,
-            steer: false
-          })
-        } catch {}
+          await localQueue(root).deliver({pageId:page.id,nodeId:node.id,itemId:head.id})
+        } catch (err) {
+          console.warn('MindFlow queue auto-send failed:',err.message)
+        }
       }
     }
   } finally {
@@ -752,65 +743,8 @@ export async function manageLocalMindflowQueue(
   input = {}
 ) {
   const root = ensureVault(vaultDir)
-  const { op, pageId, nodeId, itemId } = input
-  let withdrawnPayload = null
-  let sendNowItem = null
-
-  saveMindflowRaw(root, (st) => {
-    const page = st.pages.find((p) => p.id === pageId)
-    const node = page?.nodes?.find((n) => n.id === nodeId)
-    if (!page || !node || node.kind==='resource') throw new Error('未找到目标任务节点')
-    node.messageQueue = Array.isArray(node.messageQueue) ? node.messageQueue : []
-    if (op === 'enqueue') {
-      if (node.messageQueue.length >= 20) throw new Error('单节点待发队列最多 20 条消息')
-      const imgs = validateIncomingImages(input.images || [])
-      const fls = validateIncomingFiles(input.files || [])
-      const text = String(input.text || '').trim()
-      if (!text && !imgs.length && !fls.length) throw new Error('不能加入空消息')
-      const qid = uid('q')
-      if ((input.images && input.images.length) || (input.files && input.files.length)) {
-        localQueuedAttachments.set(qid, { images: input.images || [], files: input.files || [] })
-      }
-      node.messageQueue.push({
-        id: qid,
-        text,
-        imageMeta: imgs.map((x) => ({ name: x.name })),
-        fileMeta: fls.map((x) => ({ name: x.name, size: x.size })),
-        createdAt: Date.now()
-      })
-    } else if (op === 'remove' || op === 'withdraw') {
-      const idx = node.messageQueue.findIndex((x) => x.id === itemId)
-      if (idx < 0) throw new Error('该排队消息已发送或不存在')
-      const [removed] = node.messageQueue.splice(idx, 1)
-      const att = localQueuedAttachments.get(removed.id) || { images: [], files: [] }
-      localQueuedAttachments.delete(removed.id)
-      if (op === 'withdraw') withdrawnPayload = { ...removed, images: att.images, files: att.files }
-    } else if (op === 'reorder') {
-      reorderMessageQueue(node.messageQueue, input)
-    } else if (op === 'sendNow') {
-      const idx = node.messageQueue.findIndex((x) => x.id === itemId)
-      if (idx < 0) throw new Error('该排队消息已发送或不存在')
-      const [removed] = node.messageQueue.splice(idx, 1)
-      const att = localQueuedAttachments.get(removed.id) || { images: [], files: [] }
-      localQueuedAttachments.delete(removed.id)
-      sendNowItem = { ...removed, images: att.images, files: att.files }
-    } else {
-      throw new Error(`未知队列操作: ${op}`)
-    }
-    return st
-  })
-
-  if (sendNowItem) {
-    await runOrSteerMindflowNode(root, {
-      pageId,
-      nodeId,
-      promptOverride: sendNowItem.text,
-      images: sendNowItem.images,
-      files: sendNowItem.files,
-      steer: true
-    })
-  }
-  return { snapshot: await getMindflowSnapshot(root), withdrawn: withdrawnPayload }
+  const withdrawn=await localQueue(root).mutate(input)
+  return { snapshot: await getMindflowSnapshot(root), withdrawn }
 }
 
 export async function runOrSteerMindflowNode(

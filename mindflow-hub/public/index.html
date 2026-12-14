@@ -865,6 +865,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     box-shadow: var(--shadow-selected);
     border-color: transparent;
   }
+  .wf-node.waiting-children { border-color:var(--beam-track); }
+  .wf-node.waiting-children .tele-pill.status,.ins-state-badge.waiting-children {
+    background:var(--amber-soft); color:var(--amber-fg);
+  }
+  @media (prefers-reduced-motion:reduce) {
+    .waiting-children .dot.working { animation:none; }
+  }
   .wf-node.working {
     border-color: var(--beam-track);
     box-shadow: var(--shadow-working-ambient);
@@ -2336,6 +2343,26 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .lb-nav.prev { left:8px; }
     .lb-nav.next { right:8px; }
   }
+
+  .notif-item.notif-group {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px;
+    border:1px solid var(--border); background:var(--pill);
+  }
+  .notif-group .notif-dismiss { grid-area:1/2; }
+  .notif-group .notif-title-line { width:100%; }
+  .notif-group .notif-meta-line { max-width:100%; }
+  .notif-sublist {
+    grid-column:1/-1; margin:0 3px 5px 10px; padding-left:6px;
+    border-left:1.5px solid color-mix(in srgb,var(--muted) 32%,transparent);
+  }
+  .notif-member {
+    width:100%; display:flex; align-items:center; gap:6px; padding:5px 4px; cursor:pointer;
+    color:var(--fg); border:0; border-radius:6px; background:transparent; text-align:left;
+  }
+  .notif-member:hover,.notif-group .notif-main:hover { background:var(--pill-hover); border-radius:6px; }
+  .notif-member b,.notif-member small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .notif-member b { flex:1; font-size:12px; font-weight:550; }
+  .notif-member small { max-width:40%; font-size:10.5px; color:var(--muted); }
 </style>
 </head>
 <body>
@@ -3104,6 +3131,50 @@ SOFTWARE.
     return node.launchedModel || node.model || node.agent || '';
   }
 
+  function notificationTrees(rows) {
+    const pages=new Map(), trees=new Map();
+    for (const row of rows) {
+      if (row.archived) continue;
+      if (!pages.has(row.item.editKey)) pages.set(row.item.editKey,{nodes:new Map(),sessions:new Map(),rows:[]});
+      const page=pages.get(row.item.editKey);
+      page.rows.push(row);
+      if (!row.unlinked) {
+        page.nodes.set(row.node.id,row);
+        if (row.node.orcaSessionId) page.sessions.set(row.node.orcaSessionId,row);
+      }
+    }
+    for (const {nodes,sessions,rows} of pages.values()) for (const row of rows) {
+      let root=row.unlinked ? sessions.get(row.session.parentSessionId) || row : row;
+      const visited=new Set();
+      while (nodes.has(root.node.parentId)) {
+        if (visited.has(root)) {
+          // Pick the same representative regardless of where a malformed loop was entered.
+          const path=[...visited];
+          const cycle=path.slice(path.indexOf(root));
+          root=cycle.sort((a,b)=>a.node.id.localeCompare(b.node.id))[0];
+          break;
+        }
+        visited.add(root);
+        root=nodes.get(root.node.parentId);
+      }
+      if (!trees.has(root)) trees.set(root,[root]);
+      const n=row.node;
+      if (root!==row && (n.orcaSessionId || n.planId || n.planStepState==='done' || selfNodeRunning(n,taskHost(n,row.page)))) {
+        trees.get(root).push(row);
+      }
+    }
+    return trees.values();
+  }
+
+  function memberCompletion({node:n,session,updated,plan}) {
+    if (plan) return plan.state==='done' || (plan.failed>0 && !['draft','cancelled'].includes(plan.state))
+      ? 'plan-done:'+plan.id+':'+plan.rev+':'+plan.state : '';
+    if (!n.orcaSessionId || ['offline','idle'].includes(n.liveState)) return '';
+    const msg=n.lastAssistantMessage || '';
+    const sig=session?.messageVersion || (msg ? msg.length+':'+msg.slice(-120) : updated || n.liveState);
+    return sig ? 'done:'+n.orcaSessionId+':'+sig : '';
+  }
+
   function computeNotifications() {
     if (!ui.snap) return [];
     const store = loadNotifStore();
@@ -3115,120 +3186,100 @@ SOFTWARE.
       dirty = true;
     }
 
-    const rows = deskEntries();
-    const seenRowKeys = new Set();
     const items = [];
-
-    for (const row of rows) {
-      seenRowKeys.add(row.key);
-      if (row.archived || ui.snap.desk?.[row.key]?.archived) continue;
-      const n = row.node;
-      const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
-      const busy = Boolean(ui.busyNodes && ui.busyNodes.has(n.id));
-      const online = typeof findHostMeta === 'function'
-        ? findHostMeta(n.sessionHost || n.host).online !== false
-        : true;
-
-      const isPlanRunning = Boolean(plan && ['running', 'sending'].includes(plan.state));
-      const isStepRunning = n.planStepState === 'sending' || n.planStepState === 'running';
-      const isChatRunning = !plan && online && ['working', 'waiting', 'blocked'].includes(n.liveState);
-      const confirmed = isPlanRunning || isStepRunning || isChatRunning;
-
-      if (confirmed || (!plan && busy)) {
-        // A failed optimistic send must not turn the previous answer into a new completion.
-        const startedAt = store.runningKeys[row.key] || Date.now();
-        if (confirmed && !store.runningKeys[row.key]) {
-          store.runningKeys[row.key] = startedAt;
-          dirty = true;
-        }
-        if (confirmed && store.finishedAt[row.key]) {
-          delete store.finishedAt[row.key];
-          dirty = true;
-        }
-        const att = plan?.attention ? ':att:' + plan.rev : '';
-        const token = confirmed ? 'run:' + startedAt + att : 'sending:' + row.key;
-        const muted = store.dismissed[row.key] === token;
-        items.push({
-          key: row.key,
-          kind: 'running',
-          token,
-          muted,
-          row,
-          sortTime: startedAt,
-          attention: Boolean(plan?.attention || n.liveState === 'blocked')
-        });
-        continue;
-      }
-
-      let doneToken = '';
-      if (plan) {
-        if (plan.state === 'done' || (plan.failed > 0 && !['draft', 'cancelled'].includes(plan.state))) {
-          doneToken = 'plan-done:' + plan.id + ':' + plan.rev + ':' + plan.state;
-        }
-      } else if (n.orcaSessionId && n.liveState !== 'offline' && n.liveState !== 'idle') {
-        const msgSig = row.session?.messageVersion ||
-          (n.lastAssistantMessage ? n.lastAssistantMessage.slice(0, 120) : '') ||
-          (row.updated ? String(row.updated) : '');
-        if (msgSig) doneToken = 'done:' + n.orcaSessionId + ':' + msgSig;
-      }
-
-      if (!doneToken) {
-        if (store.runningKeys[row.key]) {
-          delete store.runningKeys[row.key];
-          dirty = true;
-        }
-        continue;
-      }
-
-      const wasRunning = Boolean(store.runningKeys[row.key]);
-      if (wasRunning) {
+    for (const members of notificationTrees(deskEntries())) {
+      const row=members[0];
+      const key=members.length>1 ? 'tree:'+row.page.id+':'+row.node.id : row.key;
+      // A newly launched child can join an already muted parent mid-turn.
+      if (key!==row.key && store.runningKeys[row.key] && !store.runningKeys[key]) {
+        store.runningKeys[key]=store.runningKeys[row.key];
+        if (store.dismissed[row.key]) store.dismissed[key]=store.dismissed[row.key];
         delete store.runningKeys[row.key];
-        store.finishedAt[row.key] = Date.now();
+        dirty=true;
+      }
+      const alerts=[];
+      for (const member of members) {
+        const n=member.node;
+        member.plan=findNodePlan(n);
+        member.confirmed=selfNodeRunning(n,taskHost(n,member.page),member.plan,false);
+        member.running=member.confirmed || Boolean(ui.busyNodes?.has(n.id));
+        if (member.plan?.attention || n.liveState==='blocked') alerts.push(member.key+':'+(member.plan?.rev || 'blocked'));
+      }
+      const updated=Math.max(...members.map(m=>m.updated));
+      if (members.some(m=>m.running)) {
+        const confirmed=members.some(m=>m.confirmed);
+        const startedAt=store.runningKeys[key] || Date.now();
+        if (confirmed && !store.runningKeys[key]) {
+          store.runningKeys[key]=startedAt;
+          delete store.finishedAt[key];
+          dirty=true;
+        }
+        const token=(store.runningKeys[key] ? 'run:'+startedAt : 'sending:'+key) +
+          (alerts.length ? ':att:'+JSON.stringify(alerts.sort()) : '');
+        items.push({key,kind:'running',token,muted:store.dismissed[key]===token,row,members,
+          sortTime:startedAt,attention:Boolean(alerts.length)});
+        continue;
+      }
+
+      const signatures=members.map(memberCompletion).filter(Boolean).sort();
+      const doneToken=signatures.length>1 ? JSON.stringify(signatures) : signatures[0];
+      if (!doneToken) {
+        if (store.runningKeys[key]) {
+          delete store.runningKeys[key];
+          dirty = true;
+        }
+        continue;
+      }
+
+      const wasRunning = Boolean(store.runningKeys[key]);
+      if (wasRunning) {
+        delete store.runningKeys[key];
+        store.finishedAt[key] = Date.now();
         dirty = true;
       }
 
       if (firstSeed) {
-        if (store.knownDone[row.key] !== doneToken) {
-          store.knownDone[row.key] = doneToken;
+        if (store.knownDone[key] !== doneToken) {
+          store.knownDone[key] = doneToken;
           dirty = true;
         }
         continue;
       }
 
-      if (!store.knownDone[row.key] && !wasRunning) {
-        const recentNode = row.page?.nodes?.some(x => x.id === n.id && Number(x.createdAt || 0) >= (store.seededAt || 0) - 30000);
-        const isHistorical = row.updated > 0 && store.seededAt > 0 && row.updated < store.seededAt - 30000 && !recentNode;
+      if (!store.knownDone[key] && !wasRunning) {
+        const recentNode = members.some(m=>Number(m.node.createdAt || 0) >= (store.seededAt || 0) - 30000);
+        const isHistorical = updated > 0 && store.seededAt > 0 && updated < store.seededAt - 30000 && !recentNode;
         if (isHistorical) {
-          store.knownDone[row.key] = doneToken;
+          store.knownDone[key] = doneToken;
           dirty = true;
           continue;
         }
       }
 
-      if (store.dismissed[row.key] === doneToken) {
-        if (store.knownDone[row.key] !== doneToken) {
-          store.knownDone[row.key] = doneToken;
+      if (store.dismissed[key] === doneToken) {
+        if (store.knownDone[key] !== doneToken) {
+          store.knownDone[key] = doneToken;
           dirty = true;
         }
         continue;
       }
 
-      if (store.knownDone[row.key] === doneToken && !wasRunning && !store.finishedAt[row.key]) {
+      if (store.knownDone[key] === doneToken && !wasRunning && !store.finishedAt[key]) {
         continue;
       }
 
-      if (!store.finishedAt[row.key]) {
-        store.finishedAt[row.key] = row.updated > 1e12 ? row.updated : Date.now();
+      if (!store.finishedAt[key]) {
+        store.finishedAt[key] = updated > 1e12 ? updated : Date.now();
         dirty = true;
       }
       items.push({
-        key: row.key,
+        key,members,
         kind: 'finished',
         token: doneToken,
         muted: false,
         row,
-        sortTime: store.finishedAt[row.key],
-        failed: Boolean(plan?.failed)
+        sortTime: store.finishedAt[key],
+        failed: members.some(m=>m.plan?.failed)
       });
     }
 
@@ -3243,20 +3294,23 @@ SOFTWARE.
     return currentNotifItems.filter(x => !x.muted);
   }
 
+  function markNotificationSeen(store,hit) {
+    store.dismissed[hit.key]=hit.token;
+    if (hit.kind==='finished') {
+      store.knownDone[hit.key]=hit.token;
+      delete store.finishedAt[hit.key];
+    }
+    for (const {key,session} of hit.members) {
+      if (session && seenChats) seenChats[key]=session.messageVersion || String(session.updatedAt || 0);
+    }
+  }
+
   function dismissNotification(key) {
     const store = loadNotifStore();
     const hit = currentNotifItems.find(x => x.key === key);
     if (!hit) return;
-    store.dismissed[key] = hit.token;
-    if (hit.kind === 'finished') {
-      store.knownDone[key] = hit.token;
-      delete store.finishedAt[key];
-    }
-    if (hit.row.session && seenChats) {
-      const ver = hit.row.session.messageVersion || String(hit.row.session.updatedAt || 0);
-      seenChats[key] = ver;
-      try { if (typeof localStorage !== 'undefined') localStorage.setItem('mf-seen-v1', JSON.stringify(seenChats)); } catch {}
-    }
+    markNotificationSeen(store,hit);
+    try { localStorage.setItem('mf-seen-v1', JSON.stringify(seenChats)); } catch {}
     saveNotifStore();
     syncNotificationUi();
     if (typeof renderChrome === 'function') renderChrome();
@@ -3267,14 +3321,7 @@ SOFTWARE.
     let changed = false;
     for (const hit of currentNotifItems) {
       if (hit.muted) continue;
-      store.dismissed[hit.key] = hit.token;
-      if (hit.kind === 'finished') {
-        store.knownDone[hit.key] = hit.token;
-        delete store.finishedAt[hit.key];
-      }
-      if (hit.row.session && seenChats) {
-        seenChats[hit.key] = hit.row.session.messageVersion || String(hit.row.session.updatedAt || 0);
-      }
+      markNotificationSeen(store,hit);
       changed = true;
     }
     if (changed) {
@@ -3285,11 +3332,12 @@ SOFTWARE.
     if (typeof renderChrome === 'function') renderChrome();
   }
 
-  async function jumpToNotification(key) {
+  async function jumpToNotification(key,memberId) {
     const hit = currentNotifItems.find(x => x.key === key);
     if (!hit) return;
-    const row = hit.row;
-    dismissNotification(key);
+    const row = memberId ? hit.members.find(m=>(m.node.id || m.key)===memberId) : hit.row;
+    if (!row) return;
+    if (hit.kind==='finished') dismissNotification(key);
     closeNotifPopover();
     await openDeskRow(row);
   }
@@ -3301,10 +3349,13 @@ SOFTWARE.
       ? stripLeadingEmoji(findHostMeta(n.sessionHost || n.host).label)
       : (n.host || '');
     const model = notifModelShort(n);
-    const statusText = hit.kind === 'running'
-      ? (typeof activity === 'function' ? activity(n) : '运行中')
+    const grouped=hit.members.length>1;
+    const statusText = hit.kind === 'running' && grouped
+      ? (hit.attention?'需处理':row.running?'协同运行中':'等待子任务')
+      : hit.kind === 'running'
+      ? (typeof activity === 'function' ? activity(n,row.page) : '运行中')
       : (hit.failed ? '需处理' : '已完成');
-    const meta = [row.item?.label || row.page?.title, model, host].filter(Boolean).join(' · ');
+    const meta = [row.item?.label || row.page?.title, grouped ? null : model, host,grouped ? `协同 ${hit.members.length} 节点` : null].filter(Boolean).join(' · ');
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
     const rawSum = plan
       ? (plan.summary || n.lastAssistantMessage || plan.goal || '')
@@ -3312,16 +3363,25 @@ SOFTWARE.
     const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim().slice(0, 88);
     const dotCls = hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
     const tagCls = hit.kind === 'running' ? 'running' : (hit.failed ? 'warn' : 'done');
-    return `<div class="notif-item ${hit.kind}" data-notif-key="${esc(hit.key)}">
-      <button type="button" class="notif-main" data-action="jump-notif" data-notif-key="${esc(hit.key)}" title="点击跳转到该任务${hit.muted ? '' : '并消除通知'}">
+    const sublist=grouped ? `<div class="notif-sublist">${hit.members.slice(1).map(m=>{
+      const alert=m.node.liveState==='blocked' || m.plan?.attention;
+      const label=alert?'需处理':m.running?'运行中':hit.kind==='finished'?'✓':'已就绪';
+      return `<button class="notif-member" data-action="jump-notif" data-notif-key="${esc(hit.key)}" data-member-id="${esc(m.node.id || m.key)}">
+        <span class="dot ${m.running?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
+        <small>${esc(notifModelShort(m.node))}</small><span class="notif-state-tag ${alert?'warn':m.running?'running':'done'}">${label}</span>
+      </button>`;
+    }).join('')}</div>` : '';
+    return `<div class="notif-item ${hit.kind}${grouped?' notif-group':''}" data-notif-key="${esc(hit.key)}">
+      <button type="button" class="notif-main" data-action="jump-notif" data-notif-key="${esc(hit.key)}" title="点击跳转到该任务${hit.kind==='finished' ? '并消除通知' : ''}">
         <span class="notif-title-line">
           <span class="dot ${dotCls}"></span>
           <b>${esc(n.title)}</b>
           <span class="notif-state-tag ${tagCls}">${esc(statusText)}</span>
         </span>
         <span class="notif-meta-line">${esc(meta)}</span>
-        ${cleanSum ? `<span class="notif-sum-line">${esc(cleanSum)}</span>` : ''}
+        ${!grouped && cleanSum ? `<span class="notif-sum-line">${esc(cleanSum)}</span>` : ''}
       </button>
+      ${sublist}
       ${hit.muted ? '' : `<button type="button" class="mini-tool notif-dismiss" data-action="dismiss-notif" data-notif-key="${esc(hit.key)}" title="手动消除通知" aria-label="消除通知 ${esc(n.title)}">${ICONS.close}</button>`}
     </div>`;
   }
@@ -3492,7 +3552,7 @@ SOFTWARE.
         const row=document.createElement('button');
         row.className='result-row';
         const when = r.updated > 1e12 ? new Date(r.updated).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
-        row.innerHTML=`<span><b>${r.unread?'● ':''}${esc(n.title)}</b><small>${esc(item.label)} · ${esc(host)}${when?' · '+esc(when):''}</small></span><span>${activity(n)}</span>`;
+        row.innerHTML=`<span><b>${r.unread?'● ':''}${esc(n.title)}</b><small>${esc(item.label)} · ${esc(host)}${when?' · '+esc(when):''}</small></span><span>${activity(n,r.page)}</span>`;
         row.onclick=()=>runUiTask(()=>openDeskRow(r));
         line.append(row);
         for (const [flag,label] of [['pinned',r.pinned?'取消置顶':'置顶'],['archived',r.archived?'恢复':'归档']]) {
@@ -3531,24 +3591,60 @@ SOFTWARE.
     return {running:status,sending:status,paused:'已暂停 · '+count,draft:'派活草稿 · '+p.count+'步',
       done:'已完成 · '+p.count+'步',cancelled:'已取消'}[p.state] || '派活';
   }
-  const activity = n => findNodePlan(n) ? planActivity(findNodePlan(n)) : ui.busyNodes.has(n.id) ? '派发中' :
-    findHostMeta(n.host).online === false ? '离线' :
-    n.liveState === 'offline' && n.sessionHost && n.sessionHost !== n.host ? '可接力' :
-    stateLabels[n.liveState] || (n.orcaSessionId ? '已就绪' : '待启动');
+  function taskHost(node,page) {
+    return findHostMeta(node.sessionHost || (node.host && node.host!=='auto' ? node.host : page?.projectHost));
+  }
 
-  function cardStatus(node,host,plan) {
-    const sending = ui.busyNodes.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
-    const working = sending || node.planStepState==='running' || plan?.state==='running' ||
-      ['working','waiting','blocked'].includes(node.liveState);
+  function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true) {
+    return node.kind!=='resource' && Boolean((includeBusy && ui.busyNodes?.has(node.id)) ||
+      ['running','sending'].includes(node.planStepState) || ['running','sending'].includes(plan?.state) ||
+      (host.online!==false && ['working','waiting','blocked'].includes(node.liveState)));
+  }
+
+  function runningDescendants(page,node,children) {
+    if (!children) {
+      children=new Map();
+      for (const child of page?.nodes || []) {
+        if (child.kind==='resource' || !child.parentId) continue;
+        if (!children.has(child.parentId)) children.set(child.parentId,[]);
+        children.get(child.parentId).push(child);
+      }
+    }
+    const visited=new Set([node.id]), running=[], stack=[node.id];
+    while (stack.length) {
+      for (const child of children.get(stack.pop()) || []) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        if (selfNodeRunning(child,taskHost(child,page))) running.push(child);
+        stack.push(child.id);
+      }
+    }
+    return running;
+  }
+
+  function activity(node,page=activePage()) {
+    const host=taskHost(node,page), plan=findNodePlan(node);
+    const status=cardStatus(node,host,plan,page);
+    if (status.state==='waiting-children') return status.label;
+    if (plan) return planActivity(plan);
+    if (node.liveState==='offline' && host.online!==false && node.sessionHost && node.sessionHost!==node.host) return '可接力';
+    return status.label;
+  }
+
+  function cardStatus(node,host,plan,page=activePage(),children) {
+    const sending = ui.busyNodes?.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
+    const working = selfNodeRunning(node,host,plan);
     const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
     const offline = node.liveState==='offline' || host.online===false;
-    const state = offline ? 'offline' : working ? 'working' : done ? 'done' : 'idle';
+    const waiting = !working && !offline && runningDescendants(page,node,children).length;
+    const state = working ? 'working' : offline ? 'offline' : waiting ? 'waiting-children' : done ? 'done' : 'idle';
     let label = state==='done' ? '已完成' : stateLabels[state];
-    if (!offline && (node.liveState==='blocked' || plan?.attention)) label='需处理';
-    else if (!offline && sending) label='派发中';
-    else if (plan && !offline && !working && !done) label=planActivity(plan);
+    if (waiting) label='等待子任务'+(waiting>1?' · '+waiting:'');
+    else if (state!=='offline' && (node.liveState==='blocked' || plan?.attention)) label='需处理';
+    else if (sending) label='派发中';
+    else if (plan && state==='idle') label=planActivity(plan);
     if (node.messageQueue?.length) label+=' · 队列'+node.messageQueue.length;
-    return {state,label};
+    return {state,label,dot:waiting?'working':state};
   }
 
   function locateTask(id, edit = false) {
@@ -3938,16 +4034,16 @@ SOFTWARE.
     const roles = children.length ? `<span class="ins-meta-key">下属 · ${children.length}</span>
       <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
-        const state = ['working','waiting','blocked'].includes(c.liveState) ? 'working' : c.orcaSessionId ? 'done' : 'idle';
+        const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
         const info = [c.agent,c.model || '默认',c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
           <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
     const rows = roles + resourceChips(page,node) + (outputs.length ? `<span class="ins-meta-key">产出 · ${outputs.length}</span>${outputsHtml}` : '');
-    const status=cardStatus(node,findHostMeta(node.sessionHost || node.host),findNodePlan(node));
+    const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
     const detail = `<div class="detail-actions">
-      <span class="ins-state-badge ${status.state}"><span class="dot ${status.state}${status.state==='working'?' run-orbit':''}"></span>${esc(status.label)}</span>
+      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${status.state==='working'?' run-orbit':''}"></span>${esc(status.label)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
@@ -4667,7 +4763,7 @@ SOFTWARE.
       group.busy = group.done = 0;
       for (const item of group.items) {
         const count = counts.get(item.editKey);
-        item.busy = Math.max(item.page?.runningCount || 0,count?.busy || 0);
+        item.busy = count?.busy ?? item.page?.runningCount ?? 0;
         item.done = count?.done || 0;
         group.busy += item.busy;
         group.done += item.done;
@@ -5061,7 +5157,7 @@ SOFTWARE.
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page.projectHost)).join('') + resources.free;
+    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page)).join('') + resources.free;
     bindNodeCardEvents(container, page);
     requestAnimationFrame(drawEdges);
   }
@@ -5073,32 +5169,32 @@ SOFTWARE.
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, positions, projectHost) {
+  function renderBranchHtml(node, byParent, selectedId, positions, page) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
     const isSubagent = Boolean(node.subagent || node.planStepId);
     const plan = findNodePlan(node);
-    const host = findHostMeta(node.sessionHost || (node.host && node.host!=='auto' ? node.host : projectHost));
+    const host = taskHost(node,page);
     const hostLabel = stripLeadingEmoji(host.label);
     const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
     const model = shortNodeModel(node);
     const engine = (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
-    const {state,label} = cardStatus(node,host,plan);
+    const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = state==='working';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
-      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking || state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
           ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
           <span class="card-telemetry">
-            <span class="tele-pill status ${state}"><span class="dot ${state}${isWorking?' run-orbit':''}"></span>${esc(label)}</span>
+            <span class="tele-pill status ${state}"><span class="dot ${dot}${isWorking?' run-orbit':''}"></span>${esc(label)}</span>
             <span class="tele-pill model ${engine}">${esc(model)}</span>
             <span class="tele-pill host">${device}${esc(hostLabel)}</span>
           </span>
@@ -5112,7 +5208,7 @@ SOFTWARE.
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, projectHost)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -6654,7 +6750,7 @@ SOFTWARE.
     if (!page) return;
     if (!page.nodes.some(n => n.id === nodeId)) return;
     const finished = currentNotifItems.find(hit=>hit.kind==='finished' && !hit.muted &&
-      hit.row.page?.id===page.id && hit.row.node.id===nodeId);
+      hit.members.some(row=>row.page?.id===page.id && row.node.id===nodeId));
     if (finished) dismissNotification(finished.key);
     sessionIntent++;
     const isSwitchingNode = ui.inspectorNodeId !== nodeId || !ui.inspectorOpen;
@@ -6968,7 +7064,7 @@ SOFTWARE.
           ${movable?'aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="上下拖动调整发送顺序 · Alt+↑/↓"':''}>
           ${movable?'<span class="queue-grip" aria-hidden="true">⠿</span>':''}
           <span class="queue-idx">#${idx + 1}</span>
-          <span class="queue-text" title="${esc(q.text || attNames)}">${esc(q.text || '［仅附件］')}${attCount ? ` <small class="queue-att-tag">附件×${attCount}</small>` : ''}</span>
+          <span class="queue-text" title="${esc(q.sendError || q.text || attNames)}">${q.sendError?'⚠ 发送失败 · ':''}${esc(q.text || '［仅附件］')}${attCount ? ` <small class="queue-att-tag">附件×${attCount}</small>` : ''}</span>
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回至输入框编辑">编辑</button>
             <button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送 (--now)">插队</button>
@@ -8371,7 +8467,7 @@ SOFTWARE.
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
       if (act === 'jump-notif') {
         ev.stopPropagation();
-        return void runUiTask(() => jumpToNotification(actionEl.dataset.notifKey));
+        return void runUiTask(() => jumpToNotification(actionEl.dataset.notifKey,actionEl.dataset.memberId));
       }
       if (act === 'dismiss-notif') {
         ev.stopPropagation();

@@ -207,7 +207,7 @@
     if (!page) return;
     if (!page.nodes.some(n => n.id === nodeId)) return;
     const finished = currentNotifItems.find(hit=>hit.kind==='finished' && !hit.muted &&
-      hit.row.page?.id===page.id && hit.row.node.id===nodeId);
+      hit.members.some(row=>row.page?.id===page.id && row.node.id===nodeId));
     if (finished) dismissNotification(finished.key);
     sessionIntent++;
     const isSwitchingNode = ui.inspectorNodeId !== nodeId || !ui.inspectorOpen;
@@ -521,7 +521,7 @@
           ${movable?'aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="上下拖动调整发送顺序 · Alt+↑/↓"':''}>
           ${movable?'<span class="queue-grip" aria-hidden="true">⠿</span>':''}
           <span class="queue-idx">#${idx + 1}</span>
-          <span class="queue-text" title="${esc(q.text || attNames)}">${esc(q.text || '［仅附件］')}${attCount ? ` <small class="queue-att-tag">附件×${attCount}</small>` : ''}</span>
+          <span class="queue-text" title="${esc(q.sendError || q.text || attNames)}">${q.sendError?'⚠ 发送失败 · ':''}${esc(q.text || '［仅附件］')}${attCount ? ` <small class="queue-att-tag">附件×${attCount}</small>` : ''}</span>
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回至输入框编辑">编辑</button>
             <button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送 (--now)">插队</button>

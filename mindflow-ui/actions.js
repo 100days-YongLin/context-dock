@@ -237,7 +237,7 @@
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
       if (act === 'jump-notif') {
         ev.stopPropagation();
-        return void runUiTask(() => jumpToNotification(actionEl.dataset.notifKey));
+        return void runUiTask(() => jumpToNotification(actionEl.dataset.notifKey,actionEl.dataset.memberId));
       }
       if (act === 'dismiss-notif') {
         ev.stopPropagation();

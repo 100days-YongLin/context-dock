@@ -428,17 +428,20 @@
       const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       box.version=chatVersion(current);
       box.checkedAt=Date.now();
+      // Keep recovery out of cached HTML until this read has confirmed the session and turn.
+      const recovery=current.agent==='codex-native' && chat.state!=='offline'?desktopRecoveryHtml(box):'';
       const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
-        paintChat(box,cached.html,cached.messages,nearBottom);
+        paintChat(box,cached.html+recovery,cached.messages,nearBottom);
         return;
       }
       if (chat.state==='offline' && cached) {
         paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages,nearBottom);
         return;
       }
-      const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 Orca 记录 ↑</button>'
-        : chat.epoch ? '<div class="history-note">已到 Orca 当前会话开头</div>'
+      const runtime=current.agent==='codex-native'?'Codex CLI':'Orca';
+      const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 '+runtime+' 记录 ↑</button>'
+        : chat.epoch ? '<div class="history-note">已到 '+runtime+' 当前会话开头</div>'
         : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
       const html = nav + renderChatStreamHtml(
         chat.entries || [],
@@ -449,7 +452,7 @@
       );
       const messages = chat.entries || [];
       const offset=box.scrollHeight-box.scrollTop;
-      paintChat(box,html,messages,!older && nearBottom);
+      paintChat(box,html+recovery,messages,!older && nearBottom);
       if (older) box.scrollTop=box.scrollHeight-offset;
       recentChats.delete(stream);
       if (chat.state !== 'offline' && html.length < 500000) {
@@ -1036,7 +1039,7 @@
       if (!isOrcaFrame && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(txt);
         showToast(customToast);
-        return;
+        return true;
       }
     } catch {}
 
@@ -1044,7 +1047,7 @@
       if (isOrcaFrame || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') {
         await callHub('clipboard.copy', { text: txt });
         showToast(customToast);
-        return;
+        return true;
       }
     } catch {}
 
@@ -1060,11 +1063,64 @@
       document.body.removeChild(ta);
       if (ok) {
         showToast(customToast);
-        return;
+        return true;
       }
     } catch {}
 
     showToast('请长按或选中上方文本框内容复制');
+  }
+
+  function nativeDesktopRecovery(box) {
+    const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const chat=box.history;
+    if (!ui.inspectorOpen || node?.agent!=='codex-native' || !node.orcaSessionId || node.planId || box.stepSid ||
+        !chat || chat.orcaSessionId!==node.orcaSessionId || chat.agent && chat.agent!==node.agent ||
+        box.dataset.stream!==JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]) ||
+        !['done','failed','idle'].includes(chat.state) || node.liveState!==chat.state ||
+        (node.failureKey && node.failureKey!==chat.failureKey) || ui.busyNodes.has(node.id) ||
+        getNodeOptimisticSends(node.id).some(o=>!o.stopped && o.state!=='failed')) return;
+    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && s.host===(node.sessionHost || node.host));
+    if (session?.nativeTurn && chat.nativeTurn && session.nativeTurn!==chat.nativeTurn) return;
+    const index=chat.entries.findLastIndex(e=>e.role==='user');
+    const blocked=/browser[ _-]+access[ _-]+host[ _-]+(?:is[ _-]+)?unavailable|computer[ _-]+use[ _-]+was[ _-]+not[ _-]+approved/i;
+    const match=chat.entries.slice(index+1).some(e=>
+      (e.role==='assistant' || e.kind==='error' || e.kind==='tool') &&
+      [e.text,e.content,e.summary,e.detail].some(value=>typeof value==='string' && blocked.test(value)));
+    if (!match && !(chat.state==='failed' && blocked.test(chat.lastError || ''))) return;
+    const user=chat.entries[index];
+    const raw=String(user?.text || user?.content || '').trim().replace(/\r\n/g,'\n');
+    const text=unpackPrompt(raw).trim();
+    // Fail closed when a partial envelope, attachment placeholder or synthetic stop survives decoding.
+    const unsafe=/【(?:MindFlow|上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点|用户指令|附图|附件文件)|^\s*- \[(?:附件|附图) \d+:|^⏹ 已请求停止|^请查看(?:附图|附件|并处理所附文件)。?$|^<environment_context>|^# AGENTS\.md instructions/m.test(text);
+    return {pageId:page.id,nodeId:node.id,stream:box.dataset.stream,sessionId:node.orcaSessionId,turn:chat.nativeTurn,ordinal:user?.ordinal,
+      text:unsafe?'':text,local:canOpenDesktop(node)};
+  }
+
+  function desktopRecoveryHtml(box) {
+    const recovery=nativeDesktopRecovery(box);
+    if (!recovery) return '';
+    const hint=recovery.local
+      ? (recovery.text?'仅复制本轮指令文字，不含附件。请在桌面粘贴并手动发送。':'请在原桌面会话核对指令和附件后手动发送。')
+      : '请在所属 Mac 的本机面板打开原桌面会话。';
+    return `<section class="cli-recovery">
+      <strong>浏览器或电脑操作受限</strong>
+      <div>Codex CLI 与桌面端权限分开。请在桌面确认授权。${hint}</div>
+      ${recovery.local?`<button type="button" class="icon-pill-btn" data-cli-recover>${recovery.text?'复制指令并打开原桌面会话':'打开原桌面会话'} ↗</button>`:''}
+    </section>`;
+  }
+
+  async function recoverInDesktop(button) {
+    const box=byId('ins-messages');
+    const target=nativeDesktopRecovery(box);
+    if (!target?.local || !box.contains(button) || button.disabled) return;
+    button.disabled=true;
+    try {
+      if (target.text && !await copyText(target.text,'指令文字已复制，未发送')) return;
+      const current=nativeDesktopRecovery(box);
+      if (!current?.local || current.stream!==target.stream || current.turn!==target.turn || current.ordinal!==target.ordinal ||
+          current.text!==target.text || !box.contains(button)) return showToast('会话或指令已变化，未打开桌面');
+      await openDesktopNode(target.pageId,target.nodeId,target.sessionId);
+    } finally { button.disabled=false; }
   }
 
   async function recoverFailedTurn(op) {
@@ -1088,6 +1144,8 @@
   }
 
   byId('ins-messages').addEventListener('click',async ev=>{
+    const desktop=ev.target.closest('[data-cli-recover]');
+    if (desktop) return runUiTask(()=>recoverInDesktop(desktop));
     const recovery=ev.target.closest('[data-turn-op]');
     if (recovery) return recoverFailedTurn(recovery.dataset.turnOp);
     const optBtn = ev.target.closest('[data-opt-op]');
@@ -1131,7 +1189,7 @@
       button.textContent='正在读取…';
       return void refreshInspectorChat(false,true).finally(()=>{
         button.disabled=false;
-        button.textContent='加载更早的 Orca 记录 ↑';
+        button.textContent='加载更早的 '+runtime+' 记录 ↑';
       });
     }
     if (action === 'code') return void copyText(button.closest('.code-block').querySelector('code').textContent,'代码已复制');

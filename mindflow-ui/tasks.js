@@ -1,6 +1,17 @@
-  async function openDesktopNode(pageId,nodeId) {
-    if (ui.snap.hubMode==='standalone') return showToast('请在所属 Mac 的本机面板打开 Codex');
-    await requestHub('mindflow.openDesktop',{pageId,nodeId});
+  function canOpenDesktop(node) {
+    const {hubMode,hubConfig,remoteUnavailable}=ui.snap;
+    const local=hubConfig?.enabled?hubConfig.workerId:'local';
+    return node?.agent==='codex-native' && !!node.orcaSessionId && !remoteUnavailable &&
+      (isOrcaFrame || ['127.0.0.1','localhost','[::1]'].includes(location.hostname)) &&
+      (hubMode==='local' || (hubMode==='remote-bridged' && hubConfig?.enabled)) &&
+      !!local && (node.sessionHost || node.host)===local;
+  }
+
+  async function openDesktopNode(pageId,nodeId,expectedSessionId) {
+    const node=ui.snap.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
+    if (!canOpenDesktop(node)) return showToast('请在所属 Mac 的本机面板打开原桌面会话');
+    if (expectedSessionId && expectedSessionId!==node.orcaSessionId) return showToast('会话已切换，请刷新后再打开 Codex');
+    await requestHub('mindflow.openDesktop',{pageId,nodeId,expectedSessionId:node.orcaSessionId});
     showToast('已打开 Codex 窗口');
   }
 
@@ -72,11 +83,11 @@
           <label for="task-runtime">执行模式</label>
           <select id="task-runtime" ${task?.orcaSessionId || task?.planId?'disabled':''}>
             <option value="orca">Orca</option>
-            <option value="codex-native" ${task?.agent==='codex-native'?'selected':''} ${ui.snap.hubMode==='standalone' && !hosts.some(h=>h.codexExec)?'disabled':''}>Codex 原生（CLI）</option>
+            <option value="codex-native" ${task?.agent==='codex-native'?'selected':''} ${ui.snap.hubMode==='standalone' && !hosts.some(h=>h.codexExec)?'disabled':''}>Codex CLI</option>
           </select>
           <div id="desktop-options" hidden>
-            <small>直接发送至 Codex，模型和思考强度在原会话下次发送时生效。</small>
-            ${ui.snap.hubMode!=='standalone' && !editing && !parent && !resource?'<label for="desktop-session">导入已有会话</label><select id="desktop-session"><option value="">新建桌面会话</option></select>':''}
+            <small>通过 Codex CLI 执行，桌面端权限单独授权。模型和思考强度在下次发送时生效。</small>
+            ${ui.snap.hubMode!=='standalone' && !editing && !parent && !resource?'<label for="desktop-session">导入已有会话</label><select id="desktop-session"><option value="">新建 CLI 会话</option></select>':''}
           </div>
           <div id="orca-options"><strong>运行模型与算力</strong>
           <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>

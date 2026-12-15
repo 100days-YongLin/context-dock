@@ -151,7 +151,7 @@
       ${children.map(c=>{
         const duty = resolveNodeDuty(c);
         const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
-        const info = [c.agent,c.model || '默认',c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
+        const info = [c.agent==='codex-native'?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
           <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
@@ -175,7 +175,7 @@
     const desktop=node.agent==='codex-native';
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
-      ${desktop?`<button class="tactile-pill" data-action="open-desktop" data-page-id="${esc(page.id)}" data-node-id="${id}">打开 Codex 窗口 ↗</button>`:`<button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`}`;
+      ${desktop?(canOpenDesktop(node)?`<button class="tactile-pill" data-action="open-desktop" data-session-id="${esc(node.orcaSessionId)}" data-page-id="${esc(page.id)}" data-node-id="${id}"><span>原桌面会话 ↗</span></button>`:''):`<button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`}`;
     const missing = !desktop && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const note = byId('relay-note');
     note.hidden = !relay && !missing;
@@ -204,8 +204,11 @@
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
     if (desktop) {
-      note.hidden=!node.orcaSessionId || !(effortRelay(node) || node.launchedModel && node.model!==node.launchedModel);
-      note.textContent='同会话切换 · 下次发送生效';
+      const changed=node.orcaSessionId && (effortRelay(node) || node.launchedModel && node.model!==node.launchedModel);
+      note.hidden=false;
+      note.textContent='回车通过 Codex CLI 执行，桌面权限单独授权。'+
+        (node.orcaSessionId && !canOpenDesktop(node)?'请在所属 Mac 打开桌面会话。':'')+
+        (changed?'同会话切换 · 下次发送生效':'');
     }
     renderSendControls(node,host,relay,missing);
   }

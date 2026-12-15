@@ -21,7 +21,11 @@
   }
 
   function findModelMeta(agent, model) {
-    if (agent==='codex-native') agent='codex';
+    if (agent==='codex-native') {
+      if (!model || model==='desktop') return {agent,model,cleanLabel:'Codex CLI'};
+      const meta=findModelMeta('codex',model);
+      return {...meta,cleanLabel:'Codex CLI · '+meta.cleanLabel.replace(/^Codex\s*·\s*/i,'')};
+    }
     const models = ui.snap?.catalog?.models || [];
     const key = `${agent || 'antigravity'}::${model || ''}`;
     const hit = models.find((m) => m.value === key);
@@ -180,13 +184,13 @@
           ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
           <span class="card-telemetry">
             <span class="tele-pill status ${state}">${finished?'✓ ':`<span class="dot ${dot}${isWorking?' run-orbit':''}"></span>`}${esc(label)}</span>
-            <span class="tele-pill model ${engine}">${esc(model)}</span>
+            <span class="tele-pill model ${engine}" title="${esc(model)}">${esc(model)}</span>
             <span class="tele-pill host">${device}${esc(hostLabel)}</span>
           </span>
         </button>
         <div class="card-hover-tools">
           ${node.orcaSessionId && !desktop ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
-          ${desktop?`<button class="mini-tool" data-action="open-desktop" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" title="打开 Codex 窗口" aria-label="打开 Codex 窗口">↗</button>`:''}
+          ${desktop && canOpenDesktop(node)?`<button class="mini-tool" data-action="open-desktop" data-session-id="${esc(node.orcaSessionId)}" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" title="打开 Codex 桌面会话" aria-label="打开 Codex 桌面会话">↗</button>`:''}
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
         </div>

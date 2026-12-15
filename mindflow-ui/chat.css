@@ -264,3 +264,10 @@
   .relay-change { color:var(--accent-fg); }
   .ins-messages .relay-excerpt { color:var(--fg-2); margin-bottom:9px; }
   .relay-excerpt .msg-body { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+
+.cli-recovery {
+  padding:12px 14px; border:1px solid var(--border); border-radius:13px;
+  background:var(--accent-soft); color:var(--fg-2); font-size:12px; line-height:1.6;
+}
+.cli-recovery strong { display:block; margin-bottom:4px; color:var(--fg); font-size:13px; }
+.cli-recovery button { margin-top:9px; color:var(--accent-fg); font-size:12px; }

@@ -37,7 +37,7 @@
   }
 
   function agentLabel(agent) {
-    return agent === 'codex-native' ? 'Codex 桌面端' : agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
+    return agent === 'codex-native' ? 'Codex CLI' : agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
   }
 
   function sessionBranch(page,session) {
@@ -54,7 +54,7 @@
       ${ICONS.chat}<span class="task-row">
         <span class="row-head"><span class="dot ${state === 'working' ? 'working run-orbit' : 'done'}"></span><b>${esc(session.title)}</b></span>
         <span class="row-note">${esc(meta.join(' · '))}</span>
-        <span class="row-summary">继续 Orca 对话</span>
+        <span class="row-summary">${session.agent==='codex-native'?'继续 Codex CLI 对话':'继续 Orca 对话'}</span>
       </span>
     </button><button class="mini-tool row-edit" data-action="edit-session" data-session="${esc(session.orcaSessionId)}"
       data-host="${esc(session.host)}" title="编辑会话显示名" aria-label="编辑会话 ${esc(session.title)}">${ICONS.pencil}</button></div>`;

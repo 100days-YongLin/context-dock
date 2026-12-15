@@ -128,13 +128,21 @@
 
     const outputs = cleanNodeOutputs(node.outputs);
     byId('ins-title').textContent = node.title;
+    const app=node.agent==='codex-desktop';
     const compose=document.querySelector('.compose');
+    compose.classList.toggle('desktop-compose',app);
+    composer.readOnly=app && !localDesktopNode(node);
+    byId('desktop-tools').hidden=!app;
+    if (!app && byId('desktop-tools').dataset.key) {
+      byId('desktop-tools').replaceChildren();
+      delete byId('desktop-tools').dataset.key;
+    }
     compose.classList.toggle('plan-stop',Boolean(node.planId));
     compose.hidden=Boolean(node.planId && !isNodeStoppable(page,node));
-    byId('ins-orca-btn').hidden=Boolean(node.planId || node.agent==='codex-native');
+    byId('ins-orca-btn').hidden=Boolean(node.planId || app || node.agent==='codex-native');
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
-      copySidBtn.hidden = !node.orcaSessionId || node.agent==='codex-native';
+      copySidBtn.hidden = !node.orcaSessionId || app || node.agent==='codex-native';
       copySidBtn.dataset.nodeId = node.id;
       copySidBtn.dataset.orcaSid = node.orcaSessionId || '';
       copySidBtn.title = node.orcaSessionId
@@ -151,21 +159,19 @@
       ${children.map(c=>{
         const duty = resolveNodeDuty(c);
         const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
-        const info = [c.agent==='codex-native'?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
+        const info = [['codex-native','codex-desktop'].includes(c.agent)?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
           <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
-    syncComputerNote(page,node);
     const detail = `<div class="detail-actions">
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(status.label)}</span>
-      ${computerButton(page,node)}
       ${ui.client?.button(page,node) || ''}
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
-      <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
+      ${app?'':`<button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>`}
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${summary ? `<button class="mini-tool ins-meta-toggle" data-action="toggle-ins-meta" aria-expanded="${ui.insMetaOpen}" title="${summary}"><span>${summary}</span>${ui.insMetaOpen?'▾':'▸'}</button>` : ''}
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
@@ -174,6 +180,23 @@
       byId('task-details').innerHTML = detail;
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
+    }
+    if (app) {
+      const local=localDesktopNode(node);
+      const note=byId('relay-note');
+      note.hidden=false;
+      note.textContent=!local?'请在所属 Mac 的本机 Dashboard 打开。':
+        (node.orcaSessionId?'仅复制输入框文字，请在原会话粘贴并确认发送。':'请在桌面确认发送，再回画布绑定真实会话。')+
+        '操作已有 Chrome 窗口时，请在 Codex 桌面端明确选择目标并授权。';
+      composer.placeholder='仅文字 · 回车换行，草稿会保留，不会自动发送';
+      byId('target-project').hidden=true;
+      byId('task-inputs').replaceChildren();
+      delete byId('task-inputs').dataset.sig;
+      byId('compose-queue').hidden=true;
+      delete byId('compose-queue').dataset.sig;
+      desktopTools(page,node);
+      updateSendAvailability();
+      return;
     }
     const desktop=node.agent==='codex-native';
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>

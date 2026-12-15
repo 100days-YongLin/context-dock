@@ -36,7 +36,7 @@
     const question=chat?.pendingQuestion;
     const sid=node.orcaSessionId,host=node.sessionHost || node.host;
     const key=question && sid+':'+question.ordinal;
-    if (!question?.questions?.length || dismissedQuestions.has(key) || sendingQuestions.has(key) || chat.state==='offline') {
+    if (node.agent==='codex-desktop' || !question?.questions?.length || dismissedQuestions.has(key) || sendingQuestions.has(key) || chat.state==='offline') {
       card.hidden=true;
       card.replaceChildren();
       return;

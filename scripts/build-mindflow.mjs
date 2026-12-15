@@ -20,7 +20,7 @@ const styles = [
   ...['theme','styles','workspace','chat','plan','dispatch','dialogs','client'].map(name=>read(name+'.css'))
 ].join('\n')
 const context = fs.readFileSync(new URL('../mindflow-hub/context.mjs',import.meta.url),'utf8').split('export function workerPrompt')[0].replaceAll('export function ','function ')
-const parts = ['runtime', 'desk', 'navigation', 'workspace', 'tasks', 'sessions', 'projects', 'deploy', 'bots', 'file-references', 'resources', 'hzpj', 'endpoints', 'overview', 'edges', 'canvas', 'messages', 'chat-images', 'questions', 'computer', 'chat', 'plan-map','sequence','dispatch','plans','plan-inspector','dialogs','client','welcome','actions']
+const parts = ['runtime', 'desk', 'navigation', 'workspace', 'tasks', 'sessions', 'projects', 'deploy', 'bots', 'file-references', 'resources', 'hzpj', 'endpoints', 'overview', 'edges', 'canvas', 'messages', 'chat-images', 'questions', 'desktop', 'chat', 'plan-map','sequence','dispatch','plans','plan-inspector','dialogs','client','welcome','actions']
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => styles)

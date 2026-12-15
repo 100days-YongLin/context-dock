@@ -21,6 +21,7 @@
   }
 
   function findModelMeta(agent, model) {
+    if (agent==='codex-desktop') return {agent,model,cleanLabel:'Codex 桌面端'};
     if (agent==='codex-native') {
       if (!model || model==='desktop') return {agent,model,cleanLabel:'Codex CLI'};
       const meta=findModelMeta('codex',model);
@@ -163,7 +164,7 @@
     const host = taskHost(node,page);
     const hostLabel = stripLeadingEmoji(host.label);
     const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
-    const desktop=node.agent==='codex-native';
+    const desktop=node.agent==='codex-native' || node.agent==='codex-desktop';
     const model = desktop?findModelMeta(node.agent,node.model).cleanLabel:shortNodeModel(node);
     const engine = desktop || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
@@ -177,7 +178,7 @@
       <div class="wf-node ${finished ? 'is-finished' : ''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
-        ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
+        ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : node.agent==='codex-desktop'?'':'<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
@@ -368,6 +369,16 @@
         });
       },true);
       bindLinkPort(card, nodeId);
+      if (nodes.get(nodeId)?.agent==='codex-desktop') {
+        card.addEventListener('drop',ev=>{
+          ev.preventDefault();
+          ev.stopPropagation();
+          document.body.classList.remove('dragging-context');
+          byId('stage').classList.remove('dropping-resource');
+          showToast('Codex 桌面端不支持挂载资料');
+        });
+        return;
+      }
       if (card.classList.contains('resource-node')) return;
       card.addEventListener('dragover', (ev) => {
         ev.preventDefault();
@@ -502,7 +513,7 @@
 
   function openEffortPopover(anchor,nodeId) {
     const node=activePage()?.nodes.find(n=>n.id===nodeId);
-    if (!node) return;
+    if (!node || node.agent==='codex-desktop') return;
     const model=findModelMeta(node.agent,node.model);
     const current=node.effort || model.defaultEffort || 'medium';
     const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
@@ -519,7 +530,7 @@
   function openModelPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
-    if (!node) return;
+    if (!node || node.agent==='codex-desktop') return;
     const native=node.agent==='codex-native';
     const keys = native?null:findHostMeta(relayTargetHost(node)).modelKeys;
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
@@ -560,7 +571,7 @@
   function openHostPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
-    if (!node) return;
+    if (!node || node.agent==='codex-desktop') return;
     const hosts = ui.snap?.catalog?.hosts || [];
 
     const itemsHtml = hosts.map((h) => {
@@ -681,6 +692,7 @@
     const page = activePage();
     if (!item || !page) return;
     const targetNode = target;
+    if (targetNode?.agent==='codex-desktop') return showToast('Codex 桌面端不支持挂载资料');
     if (!targetNode) {
       showToast('当前页面暂无可挂载节点');
       return;

@@ -189,7 +189,7 @@
         statusHtml = `<div class="msg-delivery failed" role="alert">
           <span class="msg-delivery-err">${/已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+esc(opt.error || '网络异常')}</span>
           <span class="msg-delivery-ops">
-            ${opt.computerTarget?'':`<button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>`}
+            <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>
             <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">撤回修改</button>
           </span>
         </div>`;
@@ -323,6 +323,10 @@
     return state;
   }
 
+  function chatRuntime(node) {
+    return node?.agent==='codex-desktop'?'Codex 桌面端':node?.agent==='codex-native'?'Codex CLI':'Orca';
+  }
+
   function mergeHistory(previous,chat,older) {
     const entries=chat.entries || [];
     if (!chat.epoch || previous?.epoch!==chat.epoch) {
@@ -367,6 +371,12 @@
       box.stepSid='';box.panelPlan=null;
     }
     if (node.planId) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,forceScrollBottom); }
+    if (node.agent==='codex-desktop' && (!localDesktopNode(node) || !node.orcaSessionId)) {
+      box.isPlaceholder=true;
+      const message=!localDesktopNode(node)?'请在所属 Mac 的本机 Dashboard 查看。':'填写草稿并打开 Codex，或直接绑定已有会话。';
+      paintChat(box,`<div class="desktop-empty"><strong>Codex 桌面端</strong><br>${message}</div>`,[],false);
+      return;
+    }
     if (!node.orcaSessionId) {
       box.isPlaceholder = true;
       if (executing(node,taskHost(node,page),findNodePlan(node))) {
@@ -429,7 +439,7 @@
       box.version=chatVersion(current);
       box.checkedAt=Date.now();
       // Keep recovery out of cached HTML until this read has confirmed the session and turn.
-      const recovery=chat.state==='offline'?'':computerRecoveryHtml(box);
+      const recovery=current.agent==='codex-native' && chat.state!=='offline'?desktopRecoveryHtml(box):'';
       const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html+recovery,cached.messages,nearBottom);
@@ -439,17 +449,18 @@
         paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages,nearBottom);
         return;
       }
-      const runtime=current.agent==='codex-native'?'Codex CLI':'Orca';
+      const runtime=chatRuntime(current);
       const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 '+runtime+' 记录 ↑</button>'
         : chat.epoch ? '<div class="history-note">已到 '+runtime+' 当前会话开头</div>'
         : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
-      const html = nav + renderChatStreamHtml(
+      const html = nav + (current.agent==='codex-desktop' && !chat.entries?.length && !chatBusy(chat.state) && chat.state!=='failed'
+        ? '<div class="desktop-empty">已绑定桌面会话，暂无消息。</div>' : renderChatStreamHtml(
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
-        chat.offlineHostLabel,!box.stepSid,
+        chat.offlineHostLabel,!box.stepSid && current.agent!=='codex-desktop',
         {atStart:!chat.cursor,modelId:node.launchedModel,models:ui.snap.catalog?.models}
-      );
+      ));
       const messages = chat.entries || [];
       const offset=box.scrollHeight-box.scrollTop;
       paintChat(box,html+recovery,messages,!older && nearBottom);
@@ -742,6 +753,7 @@
     const curPage = activePage();
     const curNode = curPage?.id === pageId ? curPage.nodes.find(n => n.id === targetNodeId) : null;
     try {
+      if (curNode?.agent==='codex-desktop') throw Error('请在 Codex 桌面端确认发送');
       if (curPage && curNode && ui.inspectorNodeId === targetNodeId) showTaskDetails(curPage, curNode);
       renderAll(true);
       repaintOptimisticInPlace(targetNodeId, true);
@@ -751,7 +763,6 @@
         ...(optEntry.targetWorkDir ? { targetWorkDir: optEntry.targetWorkDir } : {}),
         images: optEntry.images,
         files: optEntry.files,
-        ...(optEntry.computerTarget?{computerTarget:optEntry.computerTarget}:{}),
         ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
         promptOverride: optEntry.text
@@ -831,12 +842,7 @@
     const imageKey=inp.dataset.images;
     const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
-    let computerTarget;
-    if (text.startsWith('【使用 Orca 电脑操控】')) {
-      computerTarget=checkComputerDraft(page,node,text);
-      if (!computerTarget) return;
-      steer=false;
-    }
+    if (node.agent==='codex-desktop') return;
     if (node.agent==='codex-native') steer=false;
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
@@ -858,10 +864,6 @@
 
     // 0ms 立即清空输入框与附件栏，给用户明确的回车即时反馈
     for (const item of allAttachments) removeImage(imageKey, item);
-    if (computerTarget) {
-      computerDrafts.delete(key);
-      byId('computer-note').hidden=true;
-    }
     storeDraft(key, null);
     inp.value = '';
     resizeComposer(inp);
@@ -887,7 +889,6 @@
       id: 'opt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       pageId: page.id,
       nodeId: targetNodeId,
-      ...(computerTarget?{computerTarget}:{}),
       targetWorkDir: !project.hidden ? project.value : '',
       launching: !node.orcaSessionId || Boolean(relay),
       text,
@@ -906,6 +907,7 @@
   }
 
   document.getElementById('ins-input').addEventListener('keydown', (ev) => {
+    if (desktopComposer()) return;
     if (typeof atState !== 'undefined' && atState.open) {
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
         ev.preventDefault();
@@ -949,6 +951,7 @@
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
     const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (node?.agent==='codex-desktop') return;
     if (node?.agent==='codex-native') return openDesktopNode(page.id,node.id,node.orcaSessionId);
     const res = await callHub('mindflow.focusNative', {
       sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
@@ -1086,39 +1089,25 @@
     showToast('请长按或选中上方文本框内容复制');
   }
 
-  function computerRecoveryHtml(box) {
-    const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
-    if (node?.agent==='codex-native') return desktopRecoveryHtml(box);
-    if (!computerLocal(node) || !currentComputerIssue(page,node,box)) return '';
-    return `<section class="cli-recovery"><strong>浏览器或电脑操作受限</strong>
-      <div>本轮由 Orca 托管。可先检查本机工具，再填写本次要求并手动发送。</div>
-      ${computerButton(page,node)}</section>`;
-  }
-
-  function currentComputerIssue(page,node,box) {
-    const chat=box.history;
-    if (!ui.inspectorOpen || !node.orcaSessionId || node.planId || box.stepSid ||
-        !chat || chat.orcaSessionId!==node.orcaSessionId || chat.agent && chat.agent!==(node.launchedAgent || node.agent) ||
-        box.dataset.stream!==JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]) ||
-        !['done','failed','idle'].includes(chat.state) || node.liveState!==chat.state ||
-        (node.failureKey && node.failureKey!==chat.failureKey) || ui.busyNodes.has(node.id) ||
-        getNodeOptimisticSends(node.id).some(o=>!o.stopped && o.state!=='failed')) return false;
-    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && s.host===(node.sessionHost || node.host));
-    if (session?.nativeTurn && chat.nativeTurn && session.nativeTurn!==chat.nativeTurn) return false;
-    return computerBlocked(chat);
-  }
-
   function nativeDesktopRecovery(box) {
     const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
     const chat=box.history;
-    if (node?.agent!=='codex-native' || !currentComputerIssue(page,node,box)) return;
+    if (!ui.inspectorOpen || node?.agent!=='codex-native' || !node.orcaSessionId || node.planId || box.stepSid ||
+        !chat || chat.orcaSessionId!==node.orcaSessionId || chat.agent && chat.agent!==node.agent ||
+        box.dataset.stream!==JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]) ||
+        !['done','failed','idle'].includes(chat.state) || node.liveState!==chat.state ||
+        (node.failureKey && node.failureKey!==chat.failureKey) || ui.busyNodes.has(node.id) ||
+        getNodeOptimisticSends(node.id).some(o=>!o.stopped && o.state!=='failed')) return;
+    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && s.host===(node.sessionHost || node.host));
+    if (session?.nativeTurn && chat.nativeTurn && session.nativeTurn!==chat.nativeTurn) return;
     const index=chat.entries.findLastIndex(e=>e.role==='user');
+    if (!computerBlocked(chat)) return;
     const user=chat.entries[index];
     const raw=String(user?.text || user?.content || '').trim().replace(/\r\n/g,'\n');
     const text=unpackPrompt(raw).trim();
     // Fail closed when a partial envelope, attachment placeholder or synthetic stop survives decoding.
     const unsafe=/【(?:MindFlow|上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点|用户指令|附图|附件文件)|^\s*- \[(?:附件|附图) \d+:|^⏹ 已请求停止|^请查看(?:附图|附件|并处理所附文件)。?$|^<environment_context>|^# AGENTS\.md instructions/m.test(text);
-    return {page,node,pageId:page.id,nodeId:node.id,stream:box.dataset.stream,sessionId:node.orcaSessionId,turn:chat.nativeTurn,ordinal:user?.ordinal,
+    return {pageId:page.id,nodeId:node.id,stream:box.dataset.stream,sessionId:node.orcaSessionId,turn:chat.nativeTurn,ordinal:user?.ordinal,
       text:unsafe?'':text,local:canOpenDesktop(node)};
   }
 
@@ -1130,7 +1119,6 @@
       : '请在所属 Mac 的本机面板打开原桌面会话。';
     return `<section class="cli-recovery">
       <strong>浏览器或电脑操作受限</strong>
-      ${computerButton(recovery.page,recovery.node)}
       <div>Codex CLI 与桌面端权限分开。请在桌面确认授权。${hint}</div>
       ${recovery.local?`<button type="button" class="icon-pill-btn" data-cli-recover>${recovery.text?'复制指令并打开原桌面会话':'打开原桌面会话'} ↗</button>`:''}
     </section>`;
@@ -1183,7 +1171,6 @@
       if (!opt) return;
       if (optBtn.dataset.optOp === 'retry') {
         const node=activePage()?.nodes.find(n=>n.id===nodeId);
-        if (opt.computerTarget) return showToast('请撤回到输入框，重新核对电脑操控目标后发送。');
         if (!opt.answerQuestion && node && sessionRelay(node)==='conversation') {
           if (queueNextMessage(node,'conversation')) return showToast('请撤回修改后加入待发队列');
           opt.steer=false;
@@ -1213,6 +1200,7 @@
     if (!button) return;
     const action = button.dataset.chat;
     if (action === 'older') {
+      const runtime=chatRuntime(activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId));
       button.disabled=true;
       button.textContent='正在读取…';
       return void refreshInspectorChat(false,true).finally(()=>{

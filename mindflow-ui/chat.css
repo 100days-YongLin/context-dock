@@ -271,13 +271,14 @@
 }
 .cli-recovery strong { display:block; margin-bottom:4px; color:var(--fg); font-size:13px; }
 .cli-recovery button { margin-top:9px; color:var(--accent-fg); font-size:12px; }
-#computer-note:not([hidden]) {
-  white-space:pre-line;
-  margin:5px 12px; padding:8px 10px; font-size:12px; line-height:1.55; overflow-wrap:anywhere;
-  color:var(--fg-2); background:var(--accent-soft); border-radius:10px; max-height:18dvh; overflow:auto;
-}
-#task-details .computer-choice,.cli-recovery .computer-choice {
-  width:auto; color:var(--accent-fg); background:var(--accent-soft); font-weight:550;
-}
-.cli-recovery .computer-choice { margin:4px 0 10px; padding:5px 10px; border:1px solid var(--border); border-radius:9px; }
-.computer-choice:disabled { opacity:.6; cursor:progress; }
+  .desktop-compose :is(.chat-bar,#at-file-popover,#compose-queue,#feishu-inline-form),
+  #desktop-tools[hidden],#desktop-tools:empty,#desktop-tools small:empty { display:none !important; }
+  .desktop-empty { margin:auto; text-align:center; color:var(--muted); padding:26px 18px; font-size:13px; line-height:1.9; }
+  .desktop-empty strong { color:var(--fg); font-size:15px; }
+  .desktop-compose #relay-note { line-height:1.6; color:var(--muted); }
+  #desktop-tools { display:flex; gap:7px; flex-wrap:wrap; align-items:center; padding:5px 12px 11px; }
+  #desktop-tools .icon-pill-btn { font-size:12px; border-radius:9px; height:30px; }
+  #desktop-tools [data-desktop-open] { color:var(--accent-fg); background:var(--accent-soft); }
+  #desktop-tools small { flex-basis:100%; color:var(--fg-2); font-size:12px; }
+  #app-options { display:flex; flex-direction:column; gap:8px; }
+  #app-options[hidden] { display:none; }

@@ -933,7 +933,7 @@
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
     const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
-    if (node?.agent==='codex-native') return openDesktopNode(page.id,node.id);
+    if (node?.agent==='codex-native') return openDesktopNode(page.id,node.id,node.orcaSessionId);
     const res = await callHub('mindflow.focusNative', {
       sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
       pageId: page.id,

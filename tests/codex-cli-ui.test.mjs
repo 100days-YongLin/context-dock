@@ -55,6 +55,22 @@ for (const message of [unavailable,'browser access host unavailable','Computer U
   })
 }
 
+test('done assistant reply with both CLI diagnostics offers one recovery and pins the original thread',async()=>{
+  const f=fixture('Chrome 无法连接。The browser access host is unavailable.\nComputer Use was not approved.')
+  assert.equal(f.history.state,'done')
+  assert.equal(f.history.entries.at(-1).role,'assistant')
+  assert.equal(f.ctx.desktopRecoveryHtml(f.box).match(/data-cli-recover/g)?.length,1)
+  const original=f.node.orcaSessionId
+  await f.ctx.openDesktopNode('p','n')
+  f.node.orcaSessionId='rebound'
+  await f.ctx.openDesktopNode('p','n',original)
+  await f.ctx.recoverInDesktop(f.button)
+  assert.deepEqual(f.calls,[])
+  f.node.orcaSessionId=original
+  await f.ctx.recoverInDesktop(f.button)
+  assert.deepEqual(f.calls,[['copy','打开浏览器'],['mindflow.openDesktop',{pageId:'p',nodeId:'n',expectedSessionId:original}]])
+})
+
 test('no recovery on unrelated replies, earlier turns, user quotations, non-native or changed sessions',async()=>{
   for(const mutate of [f=>f.history.entries.push({role:'user',text:unavailable}),
     f=>f.node.agent='codex',f=>f.node.orcaSessionId='new',f=>f.ui.inspectorNodeId='other',

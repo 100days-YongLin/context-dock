@@ -10,8 +10,8 @@
   async function openDesktopNode(pageId,nodeId,expectedSessionId) {
     const node=ui.snap.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
     if (!canOpenDesktop(node)) return showToast('请在所属 Mac 的本机面板打开原桌面会话');
-    if (expectedSessionId && expectedSessionId!==node.orcaSessionId) return showToast('会话已切换，请刷新后再打开 Codex');
-    await requestHub('mindflow.openDesktop',{pageId,nodeId,expectedSessionId:node.orcaSessionId});
+    if (expectedSessionId!==node.orcaSessionId) return showToast('会话已切换，请刷新后再打开 Codex');
+    await requestHub('mindflow.openDesktop',{pageId,nodeId,expectedSessionId});
     showToast('已打开 Codex 窗口');
   }
 

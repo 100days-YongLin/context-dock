@@ -19,10 +19,18 @@
     return Boolean(node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
+  // A live session supersedes the step flag saved when its launch began.
+  function executing(node,host,plan,includeBusy=true) {
+    if (node.kind==='resource') return false;
+    if (includeBusy && ui.busyNodes?.has(node.id)) return true;
+    if (!node.orcaSessionId && plan) return ['running','sending'].includes(plan.state);
+    if (host.online===false || node.liveState==='offline') return false;
+    return ['working','waiting','blocked'].includes(node.liveState) ||
+      (!node.orcaSessionId && !node.liveState && ['running','sending'].includes(node.planStepState));
+  }
+
   function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true,dismissed=dismissedQuestions) {
-    return node.kind!=='resource' && Boolean(needsAnswer(node,dismissed) || (includeBusy && ui.busyNodes?.has(node.id)) ||
-      ['running','sending'].includes(node.planStepState) || ['running','sending'].includes(plan?.state) ||
-      (host.online!==false && ['working','waiting','blocked'].includes(node.liveState)));
+    return node.kind!=='resource' && (needsAnswer(node,dismissed) || executing(node,host,plan,includeBusy));
   }
 
   function runningDescendants(page,node,children) {
@@ -57,7 +65,7 @@
 
   function cardStatus(node,host,plan,page=activePage(),children) {
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
-    const sending = ui.busyNodes?.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
+    const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));
     const working = selfNodeRunning(node,host,plan);
     const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
     const offline = node.liveState==='offline' || host.online===false;
@@ -66,7 +74,7 @@
     let label = state==='done' ? '已完成' : stateLabels[state];
     if (waiting) label='等待子任务'+(waiting>1?' · '+waiting:'');
     else if (state!=='offline' && (node.liveState==='blocked' || plan?.attention)) label='需处理';
-    else if (sending) label='派发中';
+    else if (working && sending) label='派发中';
     else if (plan && state==='idle') label=planActivity(plan);
     if (node.messageQueue?.length) label+=' · 队列'+node.messageQueue.length;
     return {state,label,dot:waiting?'working':state};

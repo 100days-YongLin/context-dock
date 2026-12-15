@@ -193,8 +193,8 @@
       }))};
     page.nodes.push(node);
     page.selectedNodeId=ui.snap.selectedNodeId=nodeId;
+    const finishDispatch=immediate && beginDispatch(nodeId);
     if (immediate) {
-      ui.busyNodes.add(nodeId);
       storeDraft(draftKey(nodeId,'chat'),'');
     }
     const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
@@ -249,7 +249,7 @@
     } finally {
       delete node.planStepState;
       pendingNodeCreates.delete(nodeId);
-      ui.busyNodes.delete(nodeId);
+      if (finishDispatch) finishDispatch();
       renderAll(true);
       if (ui.inspectorNodeId===nodeId) void refreshInspectorChat(true);
     }

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
+import { journalState } from './history.mjs'
 import { stopTarget, stopPlan } from './stop.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
-import { workflows,planTree } from './workflows.mjs'
+import { workflows,planTree,taskExecution } from './workflows.mjs'
 import { compactInputs, cleanNodeOutputs } from './context.mjs'
 /**
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
@@ -371,6 +372,7 @@ export function createStandaloneHub({
     if (node.orcaSessionId && liveSessionMap.has(node.orcaSessionId)) {
       return liveSessionMap.get(node.orcaSessionId)._workerId
     }
+    if (node.sessionHost && !['local','auto'].includes(node.sessionHost)) return node.sessionHost
     if (node.launchedHost && node.launchedHost !== 'auto' && node.launchedHost !== 'local') {
       return node.launchedHost
     }
@@ -471,21 +473,8 @@ export function createStandaloneHub({
         const ownerHostEntry = hosts.find((h) => h.id === ownerHost)
         const live = n.orcaSessionId ? liveSessionMap.get(n.orcaSessionId) : null
 
-        const state=planStates.get(n.planId)
-        const stepBusy = n.planStepState === 'sending' || n.planStepState === 'running'
-        let liveState = state==='running' || stepBusy ? 'working' : (state==='done' || n.planStepState==='done' ? 'done' : 'idle')
-        if (n.orcaSessionId) {
-          if (live?.state) {
-            liveState = live.state
-          } else if (ownerHostEntry && !ownerHostEntry.online) {
-            liveState = 'offline'
-          } else if (stepBusy) {
-            liveState = 'working'
-          } else {
-            liveState = 'done'
-          }
-        }
-
+        const execution=taskExecution(n,live,planStates,ownerHostEntry?.online,dispatchHosts.has(p.id+'::'+n.id))
+        const {liveState}=execution
         if (liveState === 'working' || liveState === 'blocked' || liveState === 'waiting') {
           pageRunning++
           totalRunning++
@@ -505,7 +494,7 @@ export function createStandaloneHub({
           launchOptions: launchOptions(p,n,ownerHost,workers.get(effectiveHost)),
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
-          liveState,
+          ...execution,
           pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
           lastAssistantMessage: live?.lastAssistantMessage || n.lastAssistantMessage || ''
         }
@@ -1049,7 +1038,7 @@ export function createStandaloneHub({
         const prev = workers.get(wid)
         const wasOnline = isWorkerOnline(prev)
         const prevStatesSig = agentSignature(prev?.agents)
-        const entry = prev || { id: wid, queue: [], pollRes: null }
+        const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
         entry.pasteImages = body.capabilities?.pasteImages === true
@@ -1057,7 +1046,16 @@ export function createStandaloneHub({
         entry.managedInputs = body.capabilities?.managedInputs === true
         entry.canRename = body.capabilities?.rename === true
         entry.hasFeishuSync = Boolean(body.capabilities?.feishuSync)
-        entry.agents = Array.isArray(body.agents) ? body.agents : entry.agents || []
+        if (Array.isArray(body.agents)) {
+          // A heartbeat sampled before launch may arrive after the launch response.
+          const agents=new Map(body.agents.filter(a=>a?.orcaSessionId).map(a=>[a.orcaSessionId,a]))
+          for (const old of entry.agents || []) {
+            if (!old.dispatchAt || Date.now()-old.dispatchAt>2500) continue
+            const next=agents.get(old.orcaSessionId)
+            if (!next || (next.state!=='working' && next.updatedAt && next.updatedAt<old.dispatchAt)) agents.set(old.orcaSessionId,old)
+          }
+          entry.agents=[...agents.values()]
+        }
         entry.models = Array.isArray(body.models) ? body.models : entry.models || []
         entry.projects = Array.isArray(body.projects) ? body.projects : entry.projects || []
         workers.set(wid, entry)
@@ -1227,7 +1225,7 @@ export function createStandaloneHub({
         res.end(JSON.stringify({ ok: true, unregistered: true, jobs: [] }))
         return
       }
-      entry.lastSeenAt = Date.now()
+      // Long polling proves transport reachability, not freshness of the session list.
       if (entry.queue.length > 0) {
         const jobs = entry.queue.splice(0, entry.queue.length)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -1557,7 +1555,7 @@ export function createStandaloneHub({
               chosenWorker.agents = Array.isArray(chosenWorker.agents) ? chosenWorker.agents : []
               if (!chosenWorker.agents.some((a) => a?.orcaSessionId === newSid)) {
                 chosenWorker.agents.unshift({
-                  orcaSessionId: newSid,
+                  orcaSessionId: newSid,dispatchAt:Date.now(),
                   agent: resolved.agent,
                   model: resolved.model,
                   title: childSnapshotNode?.title || '子代理任务',
@@ -1643,6 +1641,7 @@ export function createStandaloneHub({
                 entries: []
               }
             } else {
+              const prior=liveMap.get(node.orcaSessionId)
               output = await dispatchJobToWorker(
                 hostWorker.id,
                 'readChat',
@@ -1651,13 +1650,21 @@ export function createStandaloneHub({
               )
               if (!input.cursor && output?.state && (!output.orcaSessionId || output.orcaSessionId === node.orcaSessionId)) {
                 const agent = hostWorker.agents?.find(a=>a.orcaSessionId === node.orcaSessionId)
-                const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
-                if (agent && (agent.state !== output.state || (agent.pendingQuestionKey || '') !== key)) {
-                  agent.pendingQuestionTitle=output.pendingQuestion?.questions?.[0]?.title || ''
-                  agent.hasPendingQuestion=!!key
-                  agent.pendingQuestionKey=key
-                  agent.state = output.state
-                  broadcastChanged()
+                // Do not let a slow inspector read rewind a newer heartbeat or dispatch.
+                if (agent && (agent.updatedAt!==prior?.updatedAt || agent.state!==prior?.state ||
+                    agent.lastActivityAt!==prior?.lastActivityAt || agent.pendingQuestionKey!==prior?.pendingQuestionKey)) {
+                  output.state=agent.state
+                } else if (agent) {
+                  if (output.journal) output.state=journalState(agent,output.journal)
+                  else if (agent.lastActivityAt && agent.state) output.state=agent.state
+                  const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
+                  if (agent.state !== output.state || (agent.pendingQuestionKey || '') !== key) {
+                    agent.pendingQuestionTitle=output.pendingQuestion?.questions?.[0]?.title || ''
+                    agent.hasPendingQuestion=!!key
+                    agent.pendingQuestionKey=key
+                    agent.state = output.state
+                    broadcastChanged()
+                  }
                 }
               }
             }
@@ -1854,11 +1861,12 @@ export function createStandaloneHub({
         target.agents = Array.isArray(target.agents) ? target.agents : []
         const existingAgent = target.agents.find((a) => a?.orcaSessionId === activeSid)
         if (existingAgent) {
+          existingAgent.dispatchAt = Date.now()
           existingAgent.state = 'working'
           existingAgent.updatedAt = Date.now()
         } else {
           target.agents.unshift({
-            orcaSessionId: activeSid,
+            orcaSessionId: activeSid,dispatchAt:Date.now(),
             agent: node.agent,
             model: node.model,
             title: node.title,

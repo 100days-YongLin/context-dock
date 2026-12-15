@@ -115,6 +115,19 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
   })
 }
 
+// Bound sessions outrank persisted dispatch flags, which can outlive a crash.
+export function taskExecution(node,live,planStates,online,launching) {
+  const planState=planStates.get(node.planId)
+  const parentRunning=planStates.get(node.parentPlanId)==='running'
+  const pending=['sending','running'].includes(node.planStepState)
+  let liveState
+  if (node.orcaSessionId) liveState=live?.state || (online===false?'offline':'done')
+  else if (planState==='running' || (pending && (parentRunning || launching))) liveState='working'
+  else liveState=planState==='done' || node.planStepState==='done'?'done':'idle'
+  const stale=pending && !['working','waiting','blocked'].includes(liveState)
+  return {liveState,...(stale && {planStepState:liveState==='done'?'done':undefined})}
+}
+
 // Single writer. Persist dispatch intent before talking to a worker. Never replay an
 // ambiguous launch after a restart. A running step is resumed by reading its exact chat.
 export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSync}) {

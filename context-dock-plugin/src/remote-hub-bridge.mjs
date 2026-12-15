@@ -525,7 +525,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     try {
       const [cat, agentRes] = await Promise.all([
         collectCatalog(),
-        runOrcaJson(['agent', 'list'], { timeoutMs: 5000 }).catch(() => ({ agents: [] }))
+        runOrcaJson(['agent', 'list'], { timeoutMs: 5000 })
       ])
       const index = await indexOrca(cat.projects, agentRes.agents || [])
       const vaultTel = collectVaultTelemetry()

@@ -59,6 +59,41 @@ export const currentTool = `COALESCE((
   FROM journal_items t WHERE t.session_id=j.session_id AND t.epoch=j.epoch
     AND t.root=1 AND t.hidden=0 AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1),1)`
 
+const terminalTurns=['completed','interrupted','failed','cancelled']
+
+// Read one epoch consistently for the sidebar, worker heartbeat and transcript.
+// A pointer left on a closed turn or a queued command alone is not execution.
+export const journalFactsSql=`json_object(
+  'hasChatState',s.session_id IS NOT NULL,
+  'lastActivityAt',COALESCE(s.last_activity_at,0),
+  'activeTurn',COALESCE(s.derived_turn_item_id,'')!='',
+  'hasPendingQueue',EXISTS(SELECT 1 FROM journal_queue_cards q WHERE q.session_id=s.session_id AND q.epoch=s.epoch
+    AND q.state NOT IN ('dispatched','withdrawn','cleared','cancelled','failed')),
+  'lastTurnState',(SELECT json_extract(t.payload_json,'$.body.state') FROM journal_items t
+    WHERE t.session_id=s.session_id AND t.epoch=s.epoch AND t.root=1 AND t.hidden=0 AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1),
+  'newTurn',EXISTS(SELECT 1 FROM journal_items j WHERE j.session_id=s.session_id AND j.epoch=s.epoch
+    AND j.root=1 AND j.hidden=0 AND j.item_id=s.derived_turn_item_id AND j.ordinal>(
+      SELECT MAX(t.ordinal) FROM journal_items t WHERE t.session_id=s.session_id AND t.epoch=s.epoch AND t.kind='turn' AND t.root=1 AND t.hidden=0)),
+  'lastRole',(SELECT j.message_role FROM journal_items j WHERE j.session_id=s.session_id AND j.epoch=s.epoch
+    AND j.root=1 AND j.hidden=0 AND j.subagent_row=0 AND j.kind='message' AND j.message_role IN ('user','assistant') ORDER BY j.ordinal DESC LIMIT 1),
+  'hasRunningTool',EXISTS(SELECT 1 FROM journal_items j WHERE j.session_id=s.session_id AND j.epoch=s.epoch
+    AND j.root=1 AND j.hidden=0 AND j.kind='tool-call' AND json_extract(j.payload_json,'$.body.state')='running' AND ${currentTool}))`
+
+export function journalState(agent,meta) {
+  if (!meta?.hasChatState) return agent.state
+  const busy=['working','waiting','blocked'].includes(agent.state)
+  const cliAt=Number(agent.updatedAt || 0), journalAt=Number(meta.lastActivityAt || 0)
+  const quietMs=Date.now()-Math.max(cliAt,journalAt)
+  const fresh=meta.fetchedAt!=null ? cliAt<=meta.fetchedAt : cliAt<=journalAt+500 || quietMs>5000
+  if (!fresh) return agent.state
+  const ended=terminalTurns.includes(meta.lastTurnState)
+  if (meta.lastTurnState==='running' || meta.newTurn ||
+      (!ended && (meta.activeTurn || meta.hasRunningTool))) return busy ? agent.state : 'working'
+  if (!busy || quietMs<=2500) return agent.state
+  if (!ended && (meta.hasPendingQueue || !meta.lastRole || meta.lastRole==='user') && quietMs<=5000) return agent.state
+  return meta.lastRole || ended ? 'done' : 'idle'
+}
+
 // Keep the index and transcript on the same visibility and resolution rules.
 // Search beyond the history window, returning only the requested fields.
 const visible = alias => `${alias}.root=1 AND ${alias}.hidden=0 AND ${alias}.subagent_row=0 AND ${alias}.signed_out=0
@@ -101,7 +136,6 @@ export async function journalPage(sid, cursor, db) {
   }
   const query = `
     WITH recent AS (SELECT j.epoch, j.ordinal, j.kind, j.message_role AS role,
-      (s.derived_turn_item_id IS NOT NULL AND s.derived_turn_item_id != '') AS active_turn,
       CASE WHEN j.kind='message' THEN json_extract(j.payload_json,'$.body.blocks') END AS blocks,
       CASE WHEN j.kind='tool-call' THEN substr(json_extract(j.payload_json,'$.body.name'),1,160) END AS name,
       CASE WHEN j.kind='tool-call' THEN CASE
@@ -113,10 +147,22 @@ export async function journalPage(sid, cursor, db) {
       ${cursor ? 'AND j.ordinal<'+cursor.before : ''}
     ORDER BY j.ordinal DESC LIMIT ${pageSize+1})
     SELECT recent.*${cursor?'':`, CASE WHEN ordinal=(SELECT MAX(ordinal) FROM recent)
-      THEN ${pendingQuestionSql("'"+sid+"'","(SELECT epoch FROM recent LIMIT 1)")} END AS pending`}
+      THEN ${pendingQuestionSql("'"+sid+"'","(SELECT epoch FROM recent LIMIT 1)")} END AS pending,
+      CASE WHEN ordinal=(SELECT MAX(ordinal) FROM recent) THEN
+        (SELECT ${journalFactsSql} FROM journal_chat_state s WHERE s.session_id='${sid}' AND s.epoch=recent.epoch)
+      END AS facts`}
     FROM recent ORDER BY ordinal DESC`
+  const fetchedAt=Date.now()
   const rows = await querySqliteJson(db,query)
-  if (!rows.length) return cursor ? {epoch:cursor.epoch,entries:[],cursor:null} : null
+  if (!rows.length) {
+    if (cursor) return {epoch:cursor.epoch,entries:[],cursor:null}
+    // A turn can exist before its first message or tool is visible.
+    const [row]=await querySqliteJson(db,`SELECT s.epoch,${journalFactsSql} AS facts FROM journal_chat_state s WHERE s.session_id='${sid}'`)
+    if (!row || !uuid.test(row.epoch)) return null
+    const journal={...JSON.parse(row.facts),fetchedAt}
+    const state=journalState({state:'done'},journal)
+    return state==='working' ? {epoch:row.epoch,entries:[],cursor:null,journal,state,pendingQuestion:null} : null
+  }
   const epoch = rows[0].epoch
   if (!uuid.test(epoch) || (cursor && epoch!==cursor.epoch)) throw Error('会话历史已变更，请重新打开')
   const entries = rows.slice(0,pageSize).reverse().map(({ordinal,kind,role,blocks,name,state})=>{
@@ -126,8 +172,10 @@ export async function journalPage(sid, cursor, db) {
     const images=(parts || []).filter(b=>b.type==='image-ref' && typeof b.path==='string' && b.path).map(b=>({path:b.path}))
     return {ordinal,kind,role,text,...images.length?{images}:{}}
   })
-  const isWorking = Boolean(rows[0].active_turn) || (!cursor && entries.some(e=>e.kind==='tool' && e.state==='running'))
-  return {epoch,entries,...(!cursor && {pendingQuestion:normalizeQuestion(rows[0].pending,epoch)}),state:isWorking ? 'working' : 'done',cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
+  const journal=cursor?null:{...JSON.parse(rows[0].facts),fetchedAt}
+  return {epoch,entries,
+    ...(!cursor && {pendingQuestion:normalizeQuestion(rows[0].pending,epoch),journal,state:journalState({state:'done'},journal)}),
+    cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
 
 export async function readOrcaHistory(run,sid,cursor,environment='') {

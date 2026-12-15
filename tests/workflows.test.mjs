@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {workflows,planTree} from '../mindflow-hub/workflows.mjs'
+import {workflows,planTree,taskExecution} from '../mindflow-hub/workflows.mjs'
 import {definition,parseReceipt} from '../mindflow-hub/plan-graph.mjs'
 
 const wait=()=>new Promise(resolve=>setImmediate(resolve))
@@ -245,4 +245,17 @@ test('multi-step planTree materializes downstream sub-agent execution steps as c
   app.tick(); await wait()
   assert.equal(subNode.lastAssistantMessage, 'Astra 已完成代码实施与自测')
   assert.equal(subNode.planStepState, 'done')
+})
+
+test('Hub and local execution ignore stale step flags and retain genuine launches',()=>{
+  const plans=new Map([['plan','paused']])
+  for(const planStepState of ['running','sending']){
+    const step={planStepState,parentPlanId:'plan'}
+    assert.equal(taskExecution(step,null,plans,true,false).liveState,'idle')
+    assert.equal(taskExecution(step,null,plans,true,true).liveState,'working')
+    step.orcaSessionId='sid'
+    assert.equal(taskExecution(step,null,plans,false,false).liveState,'offline')
+    assert.deepEqual(taskExecution(step,{state:'done'},plans,true,false),{liveState:'done',planStepState:'done'})
+    assert.equal(taskExecution(step,{state:'working'},plans,true,false).liveState,'working')
+  }
 })

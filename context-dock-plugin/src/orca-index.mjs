@@ -1,7 +1,7 @@
 // Read tab metadata only. Empty structured chats can be absent from agent list.
 import path from 'node:path'
 import os from 'node:os'
-import { pendingQuestionSql, currentTool, profileDatabase, querySqliteJson } from './history.mjs'
+import { pendingQuestionSql, journalFactsSql, journalState, profileDatabase, querySqliteJson } from './history.mjs'
 
 const query = `
 SELECT domain, '' AS part_key, payload FROM profile_state_documents
@@ -16,20 +16,7 @@ SELECT r.session_id AS sid,
        json_extract(r.record_json, '$.options.effort') AS effort,
        json_extract(r.record_json,'$.createdAt') AS created_at,
        ${pendingQuestionSql('s.session_id','s.epoch')} AS pending_question,
-       s.session_id IS NOT NULL AS has_chat_state,
-       COALESCE(s.derived_turn_item_id,'') != '' AS active_turn,
-       COALESCE(s.last_activity_at,0) AS last_activity_at,
-       EXISTS (SELECT 1 FROM journal_queue_cards q WHERE q.session_id=r.session_id AND q.epoch=s.epoch
-               AND q.state NOT IN ('dispatched','withdrawn','cleared','cancelled','failed')) AS has_pending_queue,
-       EXISTS (SELECT 1 FROM journal_items j WHERE j.session_id=r.session_id AND j.epoch=s.epoch
-               AND j.root=1 AND j.hidden=0 AND j.kind='tool-call'
-               AND json_extract(j.payload_json,'$.body.state')='running' AND ${currentTool}) AS has_running_tool,
-       (SELECT json_extract(t.payload_json,'$.body.state') FROM journal_items t
-         WHERE t.session_id=r.session_id AND t.epoch=s.epoch AND t.root=1 AND t.hidden=0
-           AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1) AS last_turn_state,
-       (SELECT jm.message_role FROM journal_items jm WHERE jm.session_id=r.session_id AND jm.epoch=s.epoch
-         AND jm.root=1 AND jm.hidden=0 AND jm.subagent_row=0 AND jm.kind='message'
-         AND jm.message_role IN ('user','assistant') ORDER BY jm.ordinal DESC LIMIT 1) AS last_role,
+       ${journalFactsSql} AS facts,
        (SELECT json_group_array(body) FROM (
           SELECT substr(json_extract(j.payload_json,'$.body.blocks[0].text'),1,3200) AS body
           FROM journal_items j WHERE j.session_id=r.session_id AND j.epoch=s.epoch
@@ -82,7 +69,8 @@ async function sessionLineageMap() {
   if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || process.env.ORCA_PLUGIN_CHECK) return new Map()
   const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
   const file = path.join(root,'agent-session-domain.db')
-  return readIndex(file,new Map(),async()=>{
+  // Profile metadata is cacheable, current turn evidence is not.
+  try {
     const fetchedAt=Date.now() // Timestamp the read, never a cache hit.
     const rows = await querySqliteJson(file,lineageQuery,{timeout:1800,maxBuffer:16777216})
     const map = new Map()
@@ -90,37 +78,17 @@ async function sessionLineageMap() {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
       const pending=JSON.parse(row.pending_question || 'null'), question=pending?.questions?.[0]
-      map.set(row.sid,{fetchedAt,lastTurnState:row.last_turn_state,model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
-        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
-        hasRunningTool:!!row.has_running_tool,lastRole:row.last_role,lastActivityAt:row.last_activity_at})
+      map.set(row.sid,{fetchedAt,model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
+        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,...JSON.parse(row.facts)})
     }
     return map
-  })
+  } catch { return new Map() }
 }
 
 async function profileRows() {
   if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || process.env.ORCA_PLUGIN_CHECK) return []
   const file = profileDatabase()
   return readIndex(file,[],()=>querySqliteJson(file,query,{timeout:1800}))
-}
-
-function journalState(agent,meta) {
-  if (!meta?.hasChatState) return agent.state
-  const busy=['working','waiting','blocked'].includes(agent.state)
-  const running=meta.activeTurn || meta.hasRunningTool
-  if (!busy) {
-    const ended=['completed','interrupted','failed','cancelled'].includes(meta.lastTurnState)
-    return running && !ended ? 'working' : agent.state
-  }
-  if (running || meta.hasPendingQueue || meta.lastTurnState==='running') return agent.state
-  const cliAt=Number(agent.updatedAt || 0), journalAt=Number(meta.lastActivityAt || 0)
-  const quietMs=Date.now()-Math.max(cliAt,journalAt)
-  // Focusing or renaming a tab can advance CLI time long after the last message.
-  const fresh=meta.fetchedAt!=null ? cliAt<=meta.fetchedAt : cliAt<=journalAt+500 || quietMs>5000
-  if (fresh && quietMs>2500 && (meta.lastRole==='assistant' || meta.lastTurnState || quietMs>5000)) {
-    return meta.lastRole ? 'done' : 'idle'
-  }
-  return agent.state
 }
 
 export async function indexOrca(projects,agents,rows,lineageOverride) {

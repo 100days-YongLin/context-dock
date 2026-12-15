@@ -74,7 +74,7 @@
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,server:n.resourceType==='server'?[n.sshTarget,n.deployPath,n.deviceId,n.transport,serverStatus(ui.snap,n)]:null,bytes:n.size,
-        plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,free:n.freePosition,anchor:n.anchorTaskId,
+        plan:n.planId && [findNodePlan(n)?.rev,findNodePlan(n)?.state,findNodePlan(n)?.attention],planId:n.planId,offset:n.offset,free:n.freePosition,anchor:n.anchorTaskId,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         bot:n.botId?botById(n.botId):null,
         q:(n.messageQueue || []).length,
@@ -88,7 +88,7 @@
         la: n.launchedAgent,
         lm: n.launchedModel,
         lh: n.launchedHost,
-        s: n.liveState, question:n.pendingQuestionKey,
+        s: n.liveState, question:[n.pendingQuestionKey,needsAnswer(n)],
         sid: n.orcaSessionId,
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
@@ -116,7 +116,7 @@
     byId('first-task').hidden=ui.activeOverview || Boolean(page.nodes.length);
     if (ui.activeOverview) return renderOverview(container,force);
     const sig = computeTreeSignature(page);
-    if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
+    if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas())) {
       return;
     }
     ui.lastTreeSig = sig;
@@ -160,13 +160,13 @@
     const model = shortNodeModel(node);
     const engine = (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
-    const isWorking = state==='working';
+    const isWorking = executing(node,host,plan);
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
-      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking || state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}

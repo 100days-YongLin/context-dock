@@ -685,6 +685,9 @@ test('task panel filters by host, adapts effort and never spawns a duplicate car
   const c=vm.createContext({ui,effortLabels:{low:'Low',high:'High',max:'Max'},cleanNodeOutputs:()=>[],draftKey:noop,storeDraft:noop,renderAll:noop,locateTask:noop,pendingNodeEdits:new Map(),pendingNodeCreates:new Map(),
     callHub:async(name,input)=>{calls.push(input.op||name);return name==='mindflow.spawnSubagent'?{snapshot:ui.snap}:ui.snap},
     requestHub:async name=>{calls.push(name);return ui.snap}})
+  const runtime=fs.readFileSync(new URL('../mindflow-ui/runtime.js',import.meta.url),'utf8')
+  Object.assign(c,{setTimeout,clearTimeout})
+  vm.runInContext(runtime.slice(runtime.indexOf('  const dispatchTimers'),runtime.indexOf('  function showToast')),c)
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/tasks.js',import.meta.url),'utf8'),c)
   const models=[{value:'a'},{value:'b',efforts:['low','high'],defaultEffort:'high'}]
   const {selected}=c.taskModelOptions({modelKeys:['b']},models,'a')
@@ -769,6 +772,8 @@ test('canvas draws duties and resource captions but no fallback model labels',as
     activePage:()=>({id:'p0',nodes:[child]}),resolveSelectedNodeInPage:()=>null,resolveNodeDuty,esc:String,frozenLink:null,
     resourceLayout:()=>({edges:[{id:'doc',parentId:'p',task:{id:'p'},r:{id:'doc'},direction:'downstream',label:'输出 → 飞书文档'}]})})
   const resources=fs.readFileSync(new URL('../mindflow-ui/resources.js',import.meta.url),'utf8')
+  loadTaskStatus(c)
+  c.findHostMeta=()=>({online:true})
   vm.runInContext(resources.slice(resources.indexOf('  function disconnectAttrs'),resources.indexOf('  function relationLabel'))+source,c)
   c.drawEdges()
   assert.match(svg.innerHTML,/>代码<.*输出 → 飞书文档/s)
@@ -857,6 +862,8 @@ test('edge drag updates only adjacent paths from cached local rectangles',()=>{
     'canvas-plane':{getBoundingClientRect:()=>({left:0,top:0})},'trees-root':{querySelectorAll:()=>cards}}
   const c=vm.createContext({byId:id=>elements[id],ui:{busyNodes:new Set()},activePage:()=>({nodes}),resolveSelectedNodeInPage:()=>null,
     draggingTask:false,resourceLayout:()=>({edges:[]}),resolveNodeDuty:()=> '代码',esc:String,frozenLink:null})
+  loadTaskStatus(c)
+  c.findHostMeta=()=>({online:true})
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/edges.js',import.meta.url),'utf8'),c)
   c.drawEdges()
   for(let i=1;i<=30;i++) c.moveCardEdges(cards[0],i,0)
@@ -1084,6 +1091,8 @@ test('overview edge and shared resource menu unlink only the chosen direction on
       mutateResources(page,input.op,input)
       return ui.snap
     }})
+  loadTaskStatus(ctx)
+  ctx.findHostMeta=()=>({online:true})
   const actions=read('actions')
   vm.runInContext(read('resources').split('  async function inspectResource')[0]+read('edges')+
     actions.slice(actions.indexOf("  document.addEventListener('click', async (ev)"),actions.indexOf('  /* ================= 串行防重入')),ctx)
@@ -1138,4 +1147,69 @@ test('readChat done to working enables steering and queueing as soon as a draft 
   assert.equal(send['aria-label'],'加入待发队列')
   assert.equal(send.innerHTML,'queue')
   assert.equal(send.disabled,false)
+})
+
+test('only the owner session drives execution after binding and abandoned dispatches expire',()=>{
+  const node={id:'c',host:'old',sessionHost:'mini',orcaSessionId:'s',liveState:'done',planStepState:'running'}
+  const page={id:'p',nodes:[node]}
+  const ui={snap:{pages:[page]},busyNodes:new Set()}
+  const timers=[]
+  const c=vm.createContext({ui,activePage:()=>page,findHostMeta:id=>({online:id==='mini'}),
+    setTimeout:fn=>timers.push(fn),clearTimeout(){},renderAll(){}})
+  loadTaskStatus(c)
+  const runtime=fs.readFileSync(new URL('../mindflow-ui/runtime.js',import.meta.url),'utf8')
+  vm.runInContext(runtime.slice(runtime.indexOf('  const dispatchTimers'),runtime.indexOf('  function showToast')),c)
+  const status=()=>c.cardStatus(node,c.taskHost(node),null,page).state
+  assert.equal(status(),'done')
+  node.planStepState='sending'
+  assert.equal(status(),'done')
+  const late=c.beginDispatch(node.id)
+  c.beginDispatch(node.id)
+  late()
+  assert.equal(status(),'working')
+  timers.at(-1)()
+  assert.equal(status(),'done')
+  node.liveState='working'
+  assert.equal(status(),'working')
+  node.hasPendingQuestion=true
+  assert.equal(status(),'pending-question')
+  assert.equal(c.executing(node,c.taskHost(node)),true)
+  node.liveState='done'
+  assert.equal(c.executing(node,c.taskHost(node)),false)
+})
+
+test('canvas redraws for question, owner, plan and execution changes; only executing cards animate',()=>{
+  const node={id:'n',title:'PaperWriter',host:'offline',sessionHost:'mini',orcaSessionId:'sid',liveState:'done'}
+  const page={id:'p',nodes:[node]}, plan={id:'plan',rev:1,state:'paused'}
+  const ui={snap:{pages:[page],plans:[plan]},busyNodes:new Set(),expandedInputs:[],expandedOutputs:[]}
+  const ctx=vm.createContext({ui,activePage:()=>page,resolveSelectedNodeInPage:()=>node,cleanNodeOutputs:()=>[],
+    ICONS:{},esc:String,stripLeadingEmoji:String,shortNodeModel:()=>'',findHostMeta:id=>({id,label:id,online:id==='mini'})})
+  loadTaskStatus(ctx)
+  const src=fs.readFileSync(new URL('../mindflow-ui/canvas.js',import.meta.url),'utf8')
+  vm.runInContext(src.slice(src.indexOf('  function computeTreeSignature'),src.indexOf('  function isUserEditingInCanvas'))+
+    src.slice(src.indexOf('  function renderBranchHtml'),src.indexOf('  function highlightSelectedNodeDomOnly')),ctx)
+  let previous
+  function check(label,animated) {
+    const sig=ctx.computeTreeSignature(page)
+    assert.notEqual(sig,previous)
+    previous=sig
+    const html=ctx.renderBranchHtml(node,new Map(),'',new Map(),page)
+    assert.ok(html.includes(label))
+    for(const cls of ['beam-clip','run-orbit']) assert.equal(html.includes(cls),animated)
+  }
+  check('已完成',false)
+  node.liveState='working'
+  check('运行中',true)
+  node.hasPendingQuestion=true
+  check('待确认',true)
+  node.liveState='done'
+  check('待确认',false)
+  Object.assign(node,{hasPendingQuestion:false,sessionHost:'offline',liveState:'working'})
+  check('离线',false)
+  node.sessionHost='mini'
+  check('运行中',true)
+  Object.assign(node,{planId:'plan',orcaSessionId:'',liveState:'idle'})
+  check('已暂停',false)
+  plan.state='running'
+  check('运行中',true)
 })

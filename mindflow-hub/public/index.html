@@ -3189,6 +3189,28 @@ SOFTWARE.
   }
 
   let toastTimer = null;
+  // Limit optimistic activity to the lifetime of the request. A late finally
+  // from a stopped request must not clear the next dispatch on the same node.
+  const dispatchTimers=new Map();
+  function clearDispatch(id) {
+    clearTimeout(dispatchTimers.get(id));
+    dispatchTimers.delete(id);
+    ui.busyNodes.delete(id);
+  }
+  function beginDispatch(id) {
+    clearDispatch(id);
+    ui.busyNodes.add(id);
+    const timer=setTimeout(()=>{
+      finish();
+      renderAll(true);
+    },46000);
+    dispatchTimers.set(id,timer);
+    function finish() {
+      if (dispatchTimers.get(id)===timer) clearDispatch(id);
+    }
+    return finish;
+  }
+
   function showToast(msg) {
     if (byId('sync-note')?.open && !byId('modal-backdrop')?.open) return;
     const el = document.getElementById('toast');
@@ -4047,7 +4069,7 @@ SOFTWARE.
       '置顶': r=>r.pinned,
       '未读': r=>r.unread,
       '本项目': r=>r.page?.id === activePage()?.id,
-      '运行中': ({node:n})=>n.liveState==='working' || ui.busyNodes.has(n.id),
+      '运行中': ({node:n,page})=>selfNodeRunning(n,taskHost(n,page)),
       '待处理': ({node:n})=>['waiting','blocked','offline'].includes(n.liveState) || !findHostMeta(n.host).online,
       '有产出': ({node})=>node.outputs?.length,
       '已归档': r=>r.archived
@@ -4132,10 +4154,18 @@ SOFTWARE.
     return Boolean(node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
+  // A live session supersedes the step flag saved when its launch began.
+  function executing(node,host,plan,includeBusy=true) {
+    if (node.kind==='resource') return false;
+    if (includeBusy && ui.busyNodes?.has(node.id)) return true;
+    if (!node.orcaSessionId && plan) return ['running','sending'].includes(plan.state);
+    if (host.online===false || node.liveState==='offline') return false;
+    return ['working','waiting','blocked'].includes(node.liveState) ||
+      (!node.orcaSessionId && !node.liveState && ['running','sending'].includes(node.planStepState));
+  }
+
   function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true,dismissed=dismissedQuestions) {
-    return node.kind!=='resource' && Boolean(needsAnswer(node,dismissed) || (includeBusy && ui.busyNodes?.has(node.id)) ||
-      ['running','sending'].includes(node.planStepState) || ['running','sending'].includes(plan?.state) ||
-      (host.online!==false && ['working','waiting','blocked'].includes(node.liveState)));
+    return node.kind!=='resource' && (needsAnswer(node,dismissed) || executing(node,host,plan,includeBusy));
   }
 
   function runningDescendants(page,node,children) {
@@ -4170,7 +4200,7 @@ SOFTWARE.
 
   function cardStatus(node,host,plan,page=activePage(),children) {
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
-    const sending = ui.busyNodes?.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
+    const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));
     const working = selfNodeRunning(node,host,plan);
     const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
     const offline = node.liveState==='offline' || host.online===false;
@@ -4179,7 +4209,7 @@ SOFTWARE.
     let label = state==='done' ? '已完成' : stateLabels[state];
     if (waiting) label='等待子任务'+(waiting>1?' · '+waiting:'');
     else if (state!=='offline' && (node.liveState==='blocked' || plan?.attention)) label='需处理';
-    else if (sending) label='派发中';
+    else if (working && sending) label='派发中';
     else if (plan && state==='idle') label=planActivity(plan);
     if (node.messageQueue?.length) label+=' · 队列'+node.messageQueue.length;
     return {state,label,dot:waiting?'working':state};
@@ -4471,7 +4501,7 @@ SOFTWARE.
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
     const detail = `<div class="detail-actions">
-      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${status.state==='working'?' run-orbit':''}"></span>${esc(status.label)}</span>
+      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(status.label)}</span>
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
@@ -4800,8 +4830,8 @@ SOFTWARE.
       }))};
     page.nodes.push(node);
     page.selectedNodeId=ui.snap.selectedNodeId=nodeId;
+    const finishDispatch=immediate && beginDispatch(nodeId);
     if (immediate) {
-      ui.busyNodes.add(nodeId);
       storeDraft(draftKey(nodeId,'chat'),'');
     }
     const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
@@ -4856,7 +4886,7 @@ SOFTWARE.
     } finally {
       delete node.planStepState;
       pendingNodeCreates.delete(nodeId);
-      ui.busyNodes.delete(nodeId);
+      if (finishDispatch) finishDispatch();
       renderAll(true);
       if (ui.inspectorNodeId===nodeId) void refreshInspectorChat(true);
     }
@@ -6658,8 +6688,7 @@ SOFTWARE.
         const parent=cards.get(n.parentId),child=cards.get(n.id);
         if (!parent || !child) continue;
         const {d,x,y}=edgeGeometry(parent,child);
-        const working=!n.direction && (ui.busyNodes.has(n.id) || ['sending','running'].includes(n.planStepState) ||
-          ['working','waiting','blocked'].includes(n.liveState));
+        const working=!n.direction && executing(n,taskHost(n,page),findNodePlan(n));
         const selected=selId===n.id || selId===n.parentId;
         const style=n.direction?'data-flow '+n.direction:working?'working':selected?'selected':n.subagent || n.planStepId?'subagent':'';
         const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';
@@ -6806,7 +6835,7 @@ SOFTWARE.
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,server:n.resourceType==='server'?[n.sshTarget,n.deployPath,n.deviceId,n.transport,serverStatus(ui.snap,n)]:null,bytes:n.size,
-        plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,free:n.freePosition,anchor:n.anchorTaskId,
+        plan:n.planId && [findNodePlan(n)?.rev,findNodePlan(n)?.state,findNodePlan(n)?.attention],planId:n.planId,offset:n.offset,free:n.freePosition,anchor:n.anchorTaskId,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         bot:n.botId?botById(n.botId):null,
         q:(n.messageQueue || []).length,
@@ -6820,7 +6849,7 @@ SOFTWARE.
         la: n.launchedAgent,
         lm: n.launchedModel,
         lh: n.launchedHost,
-        s: n.liveState, question:n.pendingQuestionKey,
+        s: n.liveState, question:[n.pendingQuestionKey,needsAnswer(n)],
         sid: n.orcaSessionId,
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
@@ -6848,7 +6877,7 @@ SOFTWARE.
     byId('first-task').hidden=ui.activeOverview || Boolean(page.nodes.length);
     if (ui.activeOverview) return renderOverview(container,force);
     const sig = computeTreeSignature(page);
-    if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
+    if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas())) {
       return;
     }
     ui.lastTreeSig = sig;
@@ -6892,13 +6921,13 @@ SOFTWARE.
     const model = shortNodeModel(node);
     const engine = (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
-    const isWorking = state==='working';
+    const isWorking = executing(node,host,plan);
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
-      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking || state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
@@ -8526,15 +8555,15 @@ SOFTWARE.
   }
 
   const chatBusy=state=>['working','waiting','blocked'].includes(state);
-  const chatVersion=node=>JSON.stringify([node.liveState,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
+  const chatVersion=node=>JSON.stringify([node.liveState,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
 
   function syncChatState(page,node,state) {
-    if (!chatBusy(state) && state!=='done') return state || node.liveState;
-    if (state==='done' && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>
-      o.state==='sending' || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500)))) {
+    if (!chatBusy(state) && !['done','idle'].includes(state)) return state || node.liveState;
+    if (!chatBusy(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
+      ((o.state==='sending' && Date.now()-o.createdAt<46000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
       state=chatBusy(node.liveState) ? node.liveState : 'working';
     }
-    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId);
+    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && (!node.sessionHost || !s.host || s.host===node.sessionHost));
     if (session) session.state=state;
     if (state!==node.liveState) {
       const delta=Number(chatBusy(state))-Number(chatBusy(node.liveState));
@@ -8595,7 +8624,7 @@ SOFTWARE.
     if (node.planId) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,forceScrollBottom); }
     if (!node.orcaSessionId) {
       box.isPlaceholder = true;
-      if (node.planStepState === 'sending' || node.planStepState === 'running') {
+      if (executing(node,taskHost(node,page),findNodePlan(node))) {
         paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],false);
         return;
       }
@@ -8642,7 +8671,8 @@ SOFTWARE.
       if (!current || current.orcaSessionId!==node.orcaSessionId) return;
       const previousState=current.liveState;
       if (!older) {
-        chat.state=syncChatState(owner,current,next.state);
+        // Ignore a transcript sampled before a newer snapshot changed this session.
+        chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state);
         renderPendingQuestion(owner,current,chat);
       }
       if (chat.state!=='offline') box.history=chat;
@@ -8953,14 +8983,13 @@ SOFTWARE.
     const { pageId, nodeId: targetNodeId } = optEntry;
     optEntry.state = 'sending';
     optEntry.error = '';
-    ui.busyNodes.add(targetNodeId);
+    const finishDispatch=beginDispatch(targetNodeId);
     const curPage = activePage();
     const curNode = curPage?.id === pageId ? curPage.nodes.find(n => n.id === targetNodeId) : null;
-    if (curPage && curNode && ui.inspectorNodeId === targetNodeId) showTaskDetails(curPage, curNode);
-    renderAll(true);
-    repaintOptimisticInPlace(targetNodeId, true);
-
     try {
+      if (curPage && curNode && ui.inspectorNodeId === targetNodeId) showTaskDetails(curPage, curNode);
+      renderAll(true);
+      repaintOptimisticInPlace(targetNodeId, true);
       const result = await callHub('mindflow.runNode', {
         pageId,
         nodeId: targetNodeId,
@@ -8972,6 +9001,8 @@ SOFTWARE.
       });
       optEntry.state = 'sent';
       optEntry.sentAt = Date.now();
+      finishDispatch();
+      if (optEntry.stopped) return;
       acceptChatSnapshot(result);
       repaintOptimisticInPlace(targetNodeId, true);
       renderAll(true);
@@ -8982,7 +9013,7 @@ SOFTWARE.
       repaintOptimisticInPlace(targetNodeId, true);
       if (!/已取消派发/.test(optEntry.error)) showToast('发送失败：' + optEntry.error);
     } finally {
-      ui.busyNodes.delete(targetNodeId);
+      finishDispatch();
       const pAfter = activePage();
       if (ui.inspectorNodeId === targetNodeId && pAfter?.id === pageId) {
         const nAfter = pAfter.nodes.find(n => n.id === targetNodeId) || curNode;
@@ -9007,6 +9038,8 @@ SOFTWARE.
       const {snapshot,mode}=await requestHub('mindflow.stopNode',{
         pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId
       });
+      clearDispatch(node.id);
+      for (const opt of getNodeOptimisticSends(node.id)) opt.stopped=true;
       acceptChatSnapshot(snapshot);
       renderAll(true);
       showToast(({paused:'计划已暂停',already_done:'当前会话已结束',aborted:'已取消派发'})[mode] || '已请求停止当前对话');
@@ -10675,6 +10708,7 @@ SOFTWARE.
     try {
       const previous = ui.inspectorNodeId;
       const version = navigationVersion;
+      const before=ui.snap;
       let snapshot;
       try {
         snapshot=await callHub('mindflow.getSnapshot',{});
@@ -10690,7 +10724,7 @@ SOFTWARE.
         syncConnectionOverlay();
         return;
       }
-      if (version !== navigationVersion || hiddenSnapDirty) return;
+      if (version !== navigationVersion || hiddenSnapDirty || before!==ui.snap) return;
       ui.snap = snapshot;
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);

@@ -43,8 +43,7 @@
         const parent=cards.get(n.parentId),child=cards.get(n.id);
         if (!parent || !child) continue;
         const {d,x,y}=edgeGeometry(parent,child);
-        const working=!n.direction && (ui.busyNodes.has(n.id) || ['sending','running'].includes(n.planStepState) ||
-          ['working','waiting','blocked'].includes(n.liveState));
+        const working=!n.direction && executing(n,taskHost(n,page),findNodePlan(n));
         const selected=selId===n.id || selId===n.parentId;
         const style=n.direction?'data-flow '+n.direction:working?'working':selected?'selected':n.subagent || n.planStepId?'subagent':'';
         const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';

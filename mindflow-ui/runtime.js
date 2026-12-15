@@ -150,6 +150,28 @@ SOFTWARE.
   }
 
   let toastTimer = null;
+  // Limit optimistic activity to the lifetime of the request. A late finally
+  // from a stopped request must not clear the next dispatch on the same node.
+  const dispatchTimers=new Map();
+  function clearDispatch(id) {
+    clearTimeout(dispatchTimers.get(id));
+    dispatchTimers.delete(id);
+    ui.busyNodes.delete(id);
+  }
+  function beginDispatch(id) {
+    clearDispatch(id);
+    ui.busyNodes.add(id);
+    const timer=setTimeout(()=>{
+      finish();
+      renderAll(true);
+    },46000);
+    dispatchTimers.set(id,timer);
+    function finish() {
+      if (dispatchTimers.get(id)===timer) clearDispatch(id);
+    }
+    return finish;
+  }
+
   function showToast(msg) {
     if (byId('sync-note')?.open && !byId('modal-backdrop')?.open) return;
     const el = document.getElementById('toast');

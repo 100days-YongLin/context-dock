@@ -15,11 +15,12 @@ test('Orca history respects epoch, visibility, tombstones and page boundaries',{
   const db=path.join(dir,'agent-session-domain.db'), sid=randomUUID(), epoch=randomUUID()
   execFileSync('/usr/bin/sqlite3',[db,`
     PRAGMA journal_mode=WAL;
-    CREATE TABLE journal_chat_state(session_id,epoch,derived_turn_item_id);
+    CREATE TABLE journal_chat_state(session_id,epoch,derived_turn_item_id,last_activity_at);
+    CREATE TABLE journal_queue_cards(session_id,epoch,state);
     CREATE TABLE journal_items(session_id,epoch,ordinal,item_id,turn_id,kind,message_role,root,hidden,subagent_row,signed_out,payload_json);
     CREATE TABLE journal_removed_turns(session_id,epoch,turn_id);
     CREATE TABLE journal_item_tombstones(session_id,epoch,item_id);
-    INSERT INTO journal_chat_state VALUES('${sid}','${epoch}',NULL);
+    INSERT INTO journal_chat_state VALUES('${sid}','${epoch}',NULL,1);
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<109)
     INSERT INTO journal_items SELECT '${sid}','${epoch}',i,i,i,'message','assistant',1,0,0,0,
       '{"body":{"blocks":[{"type":"text","text":"hello"}]}}' FROM n;
@@ -52,6 +53,16 @@ test('Orca history respects epoch, visibility, tombstones and page boundaries',{
   // A preview process from an already closed turn must not keep the chat running.
   execFileSync('/usr/bin/sqlite3',[db,`INSERT INTO journal_items VALUES('${sid}','${epoch}',0,0,0,'turn',null,1,0,0,0,'{"body":{"state":"completed"}}')`])
   assert.equal((await journalPage(sid,null,db)).state,'done')
+  // Old pointers and queued commands must not revive a closed turn.
+  execFileSync('/usr/bin/sqlite3',[db,`UPDATE journal_chat_state SET derived_turn_item_id=0;
+    INSERT INTO journal_queue_cards VALUES('${sid}','${epoch}','pending')`])
+  assert.equal((await journalPage(sid,null,db)).state,'done')
+  execFileSync('/usr/bin/sqlite3',[db,`UPDATE journal_chat_state SET derived_turn_item_id='new';
+    INSERT INTO journal_items VALUES('${sid}','${epoch}',110,'new',2,'message','user',1,0,0,0,'{"body":{"blocks":[]}}')`])
+  assert.equal((await journalPage(sid,null,db)).state,'working')
+  execFileSync('/usr/bin/sqlite3',[db,`UPDATE journal_chat_state SET derived_turn_item_id=NULL;
+    INSERT INTO journal_items VALUES('${sid}','${epoch}',111,'marker',2,'turn',null,1,0,0,0,'{"body":{"state":"running"}}')`])
+  assert.equal((await journalPage(sid,null,db)).state,'working')
   assert.equal(page.entries.length,100)
   assert.deepEqual(page.entries.at(-1),{ordinal:109,kind:'tool',name:'test',state:'done'})
   const older=await journalPage(sid,page.cursor,db)

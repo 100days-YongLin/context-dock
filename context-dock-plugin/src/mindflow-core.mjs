@@ -1,5 +1,5 @@
 import { createBotService, publicBots } from './feishu-bot.mjs'
-import { workflows,planTree } from './workflows.mjs'
+import { workflows,planTree,taskExecution } from './workflows.mjs'
 import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
@@ -535,9 +535,9 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     const enrichedNodes = (page.nodes || []).map((node) => {
       if (node.kind==='resource') return node
       const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
-      const state=planStates.get(node.planId)
-      const stepBusy = node.planStepState === 'sending' || node.planStepState === 'running'
-      const liveState = live?.state || (state==='running' || stepBusy ? 'working' : node.orcaSessionId || state==='done' || node.planStepState==='done' ? 'done' : 'idle')
+      const owner=live?._hostKey || node.sessionHost || node.launchedHost || node.host
+      const execution=taskExecution(node,live,planStates,catalog.hosts.find(h=>h.id===owner)?.online,localRunningLocks.has(page.id+'::'+node.id))
+      const {liveState}=execution
       if (liveState === 'working' || liveState === 'blocked' || liveState === 'waiting') {
         pageRunning++
         totalRunning++
@@ -545,8 +545,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
 
       return {
         planId:'',...node,
-        sessionHost: live?._hostKey,
-        liveState,
+        sessionHost: node.orcaSessionId ? owner : node.host,
+        ...execution,
         pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
         lastAssistantMessage: live?.lastAssistantMessage || node.lastAssistantMessage || '',
         outputs: collectNodeOutputs(node, vaultSnap)

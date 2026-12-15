@@ -813,6 +813,14 @@ test('Hub binds a launching card once, heals empty model and corrects stale stat
     assert.equal((await read).ok,true)
     assert.equal(nodes()[1].liveState,cursor?'working':'done')
   }
+  for (const [fresh,stale] of [['working','done'],['done','working']]) {
+    const read=call('mindflow.readChat')
+    const pending=await poll()
+    await heartbeat([{orcaSessionId:'child',state:fresh,updatedAt:Date.now()}])
+    await finish(pending,'child',stale)
+    assert.equal((await read).output.state,fresh)
+    assert.equal(nodes()[1].liveState,fresh)
+  }
 })
 
 test('Hub restores missing project groups only for a completely ungrouped heartbeat from the same worker',async t=>{

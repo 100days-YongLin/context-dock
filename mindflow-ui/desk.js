@@ -566,7 +566,7 @@
       '置顶': r=>r.pinned,
       '未读': r=>r.unread,
       '本项目': r=>r.page?.id === activePage()?.id,
-      '运行中': ({node:n})=>n.liveState==='working' || ui.busyNodes.has(n.id),
+      '运行中': ({node:n,page})=>selfNodeRunning(n,taskHost(n,page)),
       '待处理': ({node:n})=>['waiting','blocked','offline'].includes(n.liveState) || !findHostMeta(n.host).online,
       '有产出': ({node})=>node.outputs?.length,
       '已归档': r=>r.archived

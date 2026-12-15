@@ -527,6 +527,7 @@
     try {
       const previous = ui.inspectorNodeId;
       const version = navigationVersion;
+      const before=ui.snap;
       let snapshot;
       try {
         snapshot=await callHub('mindflow.getSnapshot',{});
@@ -542,7 +543,7 @@
         syncConnectionOverlay();
         return;
       }
-      if (version !== navigationVersion || hiddenSnapDirty) return;
+      if (version !== navigationVersion || hiddenSnapDirty || before!==ui.snap) return;
       ui.snap = snapshot;
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);

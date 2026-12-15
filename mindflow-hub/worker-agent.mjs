@@ -515,7 +515,7 @@ export function startMindflowWorkerConnector({
     try {
       const [cat, agentRes, vaultTel] = await Promise.all([
         refreshLocalCatalogIfNeeded(),
-        runOrcaJson(['agent', 'list'], { timeoutMs: 5000 }).catch(() => ({ agents: [] })),
+        runOrcaJson(['agent', 'list'], { timeoutMs: 5000 }),
         collectVaultTelemetry()
       ])
 

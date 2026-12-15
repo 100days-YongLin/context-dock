@@ -36,7 +36,7 @@ test('fresh journal settles a refocused session but protects recent dispatches a
     assert.equal(await read(state,{fetchedAt:cliAt-1}),state)
     assert.equal(await read(state,{fetchedAt:Date.now()},Date.now()-100),state)
     assert.equal(await read(state,{lastTurnState:'running'}),state)
-    for (const flag of ['activeTurn','hasRunningTool','hasPendingQueue']) assert.equal(await read(state,{[flag]:true}),state)
+    for (const flag of ['activeTurn','hasRunningTool','hasPendingQueue']) assert.equal(await read(state,{[flag]:true}),'done')
   }
   for (const state of ['idle','done']) {
     assert.equal(await read(state,{activeTurn:true,lastTurnState:'running'}),'working')

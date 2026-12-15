@@ -252,15 +252,15 @@
   }
 
   const chatBusy=state=>['working','waiting','blocked'].includes(state);
-  const chatVersion=node=>JSON.stringify([node.liveState,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
+  const chatVersion=node=>JSON.stringify([node.liveState,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
 
   function syncChatState(page,node,state) {
-    if (!chatBusy(state) && state!=='done') return state || node.liveState;
-    if (state==='done' && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>
-      o.state==='sending' || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500)))) {
+    if (!chatBusy(state) && !['done','idle'].includes(state)) return state || node.liveState;
+    if (!chatBusy(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
+      ((o.state==='sending' && Date.now()-o.createdAt<46000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
       state=chatBusy(node.liveState) ? node.liveState : 'working';
     }
-    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId);
+    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && (!node.sessionHost || !s.host || s.host===node.sessionHost));
     if (session) session.state=state;
     if (state!==node.liveState) {
       const delta=Number(chatBusy(state))-Number(chatBusy(node.liveState));
@@ -321,7 +321,7 @@
     if (node.planId) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,forceScrollBottom); }
     if (!node.orcaSessionId) {
       box.isPlaceholder = true;
-      if (node.planStepState === 'sending' || node.planStepState === 'running') {
+      if (executing(node,taskHost(node,page),findNodePlan(node))) {
         paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],false);
         return;
       }
@@ -368,7 +368,8 @@
       if (!current || current.orcaSessionId!==node.orcaSessionId) return;
       const previousState=current.liveState;
       if (!older) {
-        chat.state=syncChatState(owner,current,next.state);
+        // Ignore a transcript sampled before a newer snapshot changed this session.
+        chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state);
         renderPendingQuestion(owner,current,chat);
       }
       if (chat.state!=='offline') box.history=chat;
@@ -679,14 +680,13 @@
     const { pageId, nodeId: targetNodeId } = optEntry;
     optEntry.state = 'sending';
     optEntry.error = '';
-    ui.busyNodes.add(targetNodeId);
+    const finishDispatch=beginDispatch(targetNodeId);
     const curPage = activePage();
     const curNode = curPage?.id === pageId ? curPage.nodes.find(n => n.id === targetNodeId) : null;
-    if (curPage && curNode && ui.inspectorNodeId === targetNodeId) showTaskDetails(curPage, curNode);
-    renderAll(true);
-    repaintOptimisticInPlace(targetNodeId, true);
-
     try {
+      if (curPage && curNode && ui.inspectorNodeId === targetNodeId) showTaskDetails(curPage, curNode);
+      renderAll(true);
+      repaintOptimisticInPlace(targetNodeId, true);
       const result = await callHub('mindflow.runNode', {
         pageId,
         nodeId: targetNodeId,
@@ -698,6 +698,8 @@
       });
       optEntry.state = 'sent';
       optEntry.sentAt = Date.now();
+      finishDispatch();
+      if (optEntry.stopped) return;
       acceptChatSnapshot(result);
       repaintOptimisticInPlace(targetNodeId, true);
       renderAll(true);
@@ -708,7 +710,7 @@
       repaintOptimisticInPlace(targetNodeId, true);
       if (!/已取消派发/.test(optEntry.error)) showToast('发送失败：' + optEntry.error);
     } finally {
-      ui.busyNodes.delete(targetNodeId);
+      finishDispatch();
       const pAfter = activePage();
       if (ui.inspectorNodeId === targetNodeId && pAfter?.id === pageId) {
         const nAfter = pAfter.nodes.find(n => n.id === targetNodeId) || curNode;
@@ -733,6 +735,8 @@
       const {snapshot,mode}=await requestHub('mindflow.stopNode',{
         pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId
       });
+      clearDispatch(node.id);
+      for (const opt of getNodeOptimisticSends(node.id)) opt.stopped=true;
       acceptChatSnapshot(snapshot);
       renderAll(true);
       showToast(({paused:'计划已暂停',already_done:'当前会话已结束',aborted:'已取消派发'})[mode] || '已请求停止当前对话');

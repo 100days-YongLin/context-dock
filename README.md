@@ -37,9 +37,11 @@ ContextDock 解决在多项目、多层级子任务、多 AI 客户端（Orca / 
 5. 返工默认最多三轮，沿用原实施会话，重新运行下游验收。达到上限、回执不明或超时会停等人工处理。检查原会话再重试，避免重复执行。暂停和取消只阻止后续派发，已经提交给 Orca 的轮次需在 Orca 内处理。
 6. **记录** 可查执行事件和复制旧草稿，**模板** 可复用步骤和目标。调用预算按派发次数计，包含手动重试、返工和补充指令，不代表实际费用或供应商余额。AI 验收结论取自该轮模型报告，重要交付可额外串联人工审批。
 
-Hub（或本地直连模式的 `ContextVault`）在数据目录的 `plans.json` 持久化计划、输入资料、结果、模板和最近 20 版草稿。它与原有 `hub-state.json` 一起备份。重启会读取正在执行步骤的原会话，派发状态不明时不自动重复启动。部署 Hub 时同时更新 `server.mjs`、`queue.mjs`、`workflows.mjs`、`plan-graph.mjs`、`images.mjs`、`history.mjs` 和 `public/index.html`，保留其他依赖模块。
+Hub（或本地直连模式的 `ContextVault`）在数据目录的 `plans.json` 持久化计划、输入资料、结果、模板和最近 20 版草稿。它与原有 `hub-state.json` 一起备份。重启会读取正在执行步骤的原会话，派发状态不明时不自动重复启动。部署 Hub 时同时更新 `server.mjs`、`queue.mjs`、`workflows.mjs`、`plan-graph.mjs`、`images.mjs`、`attachments-local.mjs`、`history.mjs` 和 `public/index.html`，保留其他依赖模块。
 
-待发消息的图片和文件保存在 Hub 数据目录的 `queue-payloads/` 或本地挂载库的 `.queue-payloads/`。容器重建和备份时请保留整个数据目录，限制附件目录的访问权限。发送成功、撤回或移除后会清理对应附件。队首发送失败会暂停自动出队，核对会话后可点击「插队」重试或撤回编辑。
+在 Mac 上拖入、粘贴或选择文件时，MindFlow 优先引用原路径。画布文件卡会标注「路径引用」。引用没有文件大小限制，原件需保留在执行设备上。聊天中的小图片仍沿用图片预览。找不到原路径时才上传副本，每个文件最多 15 MB，聊天文件上传合计最多 24 MB。
+
+待发消息的路径记录、图片和上传副本保存在 Hub 数据目录的 `queue-payloads/` 或本地挂载库的 `.queue-payloads/`。容器重建和备份时请保留整个数据目录，限制附件目录的访问权限。发送成功、撤回或移除后会只清理对应的排队记录，保留路径引用的原件。队首发送失败会暂停自动出队，核对会话后可点击「插队」重试或撤回编辑。
 
 ## 目录结构
 
@@ -111,7 +113,7 @@ bash mindflow-hub/deploy/install-mac-worker.sh \
 
 ### 修改画布与回归检查
 
-编辑 `mindflow-ui/` 下的页面模板、样式和脚本。Orca 和 Ubuntu 分别加载独立 HTML，两个入口均从同一套源码生成，无需安装打包依赖。构建时也会将共享模块（`layout.mjs`、`queue.mjs`、`feishu-bot.mjs`、`team.mjs`、`labels.mjs`、`context.mjs`、`history.mjs`、`images.mjs`、`workflows.mjs`、`plan-graph.mjs`）从 `mindflow-hub/` 同步到插件，独立部署 Hub 时请连同这些模块一起发布。
+编辑 `mindflow-ui/` 下的页面模板、样式和脚本。Orca 和 Ubuntu 分别加载独立 HTML，两个入口均从同一套源码生成，无需安装打包依赖。构建时也会将共享模块（`layout.mjs`、`queue.mjs`、`feishu-bot.mjs`、`team.mjs`、`labels.mjs`、`context.mjs`、`history.mjs`、`images.mjs`、`attachments-local.mjs`、`workflows.mjs`、`plan-graph.mjs`）从 `mindflow-hub/` 同步到插件，独立部署 Hub 时请连同这些模块一起发布。
 
 从任务右端拉线可绑定飞书机器人。Hub 将密钥单独保存在数据目录的 `bot-secrets.json`，本地插件使用 Vault 下的 `.mindflow-bot-secrets.json`。文件权限为 `0600`，迁移时应与普通画布数据分开保护。首次绑定不会补发历史消息。发送超时后请先核对群消息，系统不会自动重发。
 

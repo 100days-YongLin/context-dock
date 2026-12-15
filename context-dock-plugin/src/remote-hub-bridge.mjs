@@ -1,6 +1,6 @@
 import * as canvasFeishu from './feishu-sync.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
-import { readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
+import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
@@ -444,6 +444,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
         result = saveCanvasFile(payload.file,{vaultDir})
       } else if (type === 'inspectFeishuResource') {
         result = await inspectCanvasDoc(payload.url,canvasFeishu)
+      } else if (type === 'resolveDroppedFiles') {
+        result=await resolveDroppedFilesLocal(payload)
       } else if (type === 'readClipboardFiles') {
         result = await readClipboardFilesLocal({ hintText: payload.hintText || '' })
       } else if (type === 'listWorkspaceFiles') {

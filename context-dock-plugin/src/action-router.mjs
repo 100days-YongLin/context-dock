@@ -13,7 +13,7 @@ import {
   launchAiContextBootstrap,
   launchWithContext,
   openPathTarget,
-  pickMacPath,
+  pickMacPath, pickMacFiles,
   queryOrcaProjectsAndWorkspaces
 } from './macos-bridge.mjs'
 import {
@@ -28,7 +28,7 @@ import {
   runOrSteerMindflowNode,
   spawnLocalMindflowSubagent
 } from './mindflow-core.mjs'
-import { readClipboardFilesLocal, listWorkspaceFilesLocal, readTaskFile } from './attachments-local.mjs'
+import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readTaskFile } from './attachments-local.mjs'
 import {
   callRemoteHubIfEnabled as requestRemoteHub,
   getHubConfig,
@@ -458,8 +458,19 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       }
     }
 
+    case 'vault.pickFiles':
+      return pickMacFiles(payload)
+    case 'clipboard.resolveDroppedFiles':
     case 'clipboard.readFiles': {
-      return await readClipboardFilesLocal({ hintText: payload?.hintText || '' })
+      const config=getHubConfig(vaultDir)
+      const host=config.enabled?config.workerId:'local'
+      if (config.enabled && payload.host && !['local','auto',host].includes(payload.host)) {
+        const remote=await callRemoteHubIfEnabled(vaultDir,action,payload,{clientOnly:true})
+        if (!remote) throw Error('目标设备不可用')
+        return remote
+      }
+      const result=action==='clipboard.readFiles'?await readClipboardFilesLocal(payload):await resolveDroppedFilesLocal(payload)
+      return {...result,host}
     }
 
     case 'mindflow.createCanvasFileNode':

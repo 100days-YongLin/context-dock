@@ -241,6 +241,7 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
     } else if (type==='file') {
       const filePath = String(data.filePath ?? res?.filePath ?? '').trim().replace(/^(['"])(.*)\1$/, '$2').trim()
       if (!/^(?:~)?\/[^\r\n\0]+$/.test(filePath)) throw Error('请输入完整文件路径')
+      if (/^(?:\.mindflow-)?bot-secrets\.json$/i.test(filePath.split('/').pop())) throw Error('机器人凭据不能作为附件')
       source = {filePath}
     } else throw Error('未知资料类型')
     if (link && downstream && type==='file') throw Error('下游输出目标需为飞书文档、GitHub 仓库或服务器')
@@ -265,6 +266,7 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
         page.nodes.push(res)
       }
     }
+    if (adding && type==='file' && data.size>0) res.size=Number(data.size)
     if (editing || !res.title) {
       const changed = source.url!==res.url || source.filePath!==res.filePath
       const title = String(data.title || '').trim().replace(/[\r\n]/g,' ').slice(0,160)

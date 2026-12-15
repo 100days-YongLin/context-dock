@@ -52,7 +52,7 @@
       return {badge:'飞书文档',title:r.title,subtitle:label+(r.content?' · 已同步正文':'')};
     }
     const folder = r.filePath.split('/').slice(0,-1).filter(Boolean).slice(-2).join('/');
-    return {badge:'本地文件',title:r.title,subtitle:[r.size && formatFileSize(r.size),folder || '/'].filter(Boolean).join(' · ')};
+    return {badge:'本地文件',title:r.title,subtitle:[r.size && formatFileSize(r.size),!/(?:^|\/)(?:agent-session-attachments|attachments)\//.test(r.filePath) && '路径引用',folder || '/'].filter(Boolean).join(' · ')};
   }
 
   function resourceCard(r,links,free) {
@@ -231,9 +231,11 @@
 
   async function addCanvasFiles(page,files,params) {
     if (!files.length || files.length>5) throw Error('每次请选择 1 到 5 个文件');
-    if (files.some(f=>f.size>15*1024*1024)) throw Error('单个文件不能超过 15 MB');
-    for (const [i,file] of files.entries()) {
-      const dataUrl = await new Promise((resolve,reject)=>{
+    const target=attachmentTarget(page,page.nodes.find(n=>n.id===params.connectToTaskId));
+    const batch=await resolveFileBatch(files,target);
+    for (const [i,item] of batch.entries()) {
+      const file=item.upload;
+      const dataUrl = file && await new Promise((resolve,reject)=>{
         const reader = new FileReader();
         reader.onload = ()=>resolve(reader.result);
         reader.onerror = ()=>reject(reader.error);
@@ -241,7 +243,7 @@
       });
       const offset = params.offset && {...params.offset,y:params.offset.y+i*116};
       const result = await callHub('mindflow.createCanvasFileNode',{pageId:page.id,...params,offset,
-        file:{name:file.name,mimeType:file.type,size:file.size,dataUrl}});
+        ...(file?{file:{name:file.name,mimeType:file.type,size:file.size,dataUrl}}:item)});
       ui.snap = result.snapshot;
       renderAll(true);
     }
@@ -284,7 +286,7 @@
         </section>
         ${task?'':`<input type="file" id="res-files" multiple hidden>
           <button class="mf-dropzone" id="res-drop">${ICONS.paperclip}<span>拖拽本地文件到此处，或点击选择</span>
-            <small>最多 5 个文件 · 单文件 ≤ 15 MB</small></button><div class="mf-chips" id="res-selected"></div>`}
+            <small>本机文件自动建立零拷贝路径引用（无大小限制）· 跨设备上传 ≤ 15 MB</small></button><div class="mf-chips" id="res-selected"></div>`}
       </div>
       <footer class="mf-foot">${formCancel}<button id="res-create" class="icon-pill-btn primary">${task?'连接输出资料':'添加到画布'}</button></footer>`);
     const submit=byId('res-create'), input=byId('res-source'), title=byId('res-title');
@@ -322,7 +324,7 @@
       else editBot(null,{page,taskId:bindId,offset,hook});
       return true;
     };
-    input.onpaste=e=>{if (intercept(e.clipboardData.getData('text/plain'))) e.preventDefault();};
+    if (task) input.onpaste=e=>{if (intercept(e.clipboardData.getData('text/plain'))) e.preventDefault();};
     input.oninput=()=>{
       if (intercept(input.value)) return;
       byId('res-detect').innerHTML=describeSource(input.value,task);
@@ -335,22 +337,34 @@
         list.innerHTML=files.map((file,i)=>`<span class="mf-relation"><span>${esc(file.name)} · ${formatFileSize(file.size)}</span>
           <button class="mf-remove" data-index="${i}" aria-label="移除 ${esc(file.name)}">×</button></span>`).join('');
       }
+      const target=attachmentTarget(page,inputTask);
       function choose(batch) {
         if (input.value.trim()) return showToast('请先清空链接或路径，再添加本地文件');
-        if (batch.length+files.length>5 || batch.some(f=>f.size>15*1024*1024)) return showToast('最多 5 个文件，单文件不能超过 15 MB');
-        files.push(...batch);
-        paintFiles();
+        if (!batch.length || submit.disabled) return;
+        if (batch.length+files.length>5) return showToast('最多 5 个文件');
+        submit.disabled=drop.disabled=true;
+        void runUiTask(async()=>{
+          try {
+            files.push(...await resolveFileBatch(batch,target));
+            if (list.isConnected) paintFiles();
+          } finally { submit.disabled=drop.disabled=false; }
+        });
       }
       list.onclick=e=>{
         const remove=e.target.closest('[data-index]');
         if (remove) {files.splice(Number(remove.dataset.index),1);paintFiles();}
       };
-      drop.onclick=()=>picker.click();
+      drop.onclick=()=>runUiTask(async()=>choose(await pickReferenceFiles(target,picker)));
+      input.onpaste=e=>{
+        const batch=transferFiles(e.clipboardData);
+        if (batch.length) { e.preventDefault();choose(batch); }
+        else if (intercept(e.clipboardData.getData('text/plain'))) e.preventDefault();
+      };
       picker.onchange=()=>{choose([...picker.files]);picker.value='';};
       for (const type of ['dragover','dragleave','drop']) drop.addEventListener(type,e=>{
         e.preventDefault();e.stopPropagation();
         drop.classList.toggle('hover',type==='dragover');
-        if (type==='drop') choose([...e.dataTransfer.files]);
+        if (type==='drop') choose(transferFiles(e.dataTransfer));
       });
     }
     submit.onclick=()=>runUiTask(async()=>{
@@ -367,6 +381,22 @@
 
   function bindResourceDrop(stage) {
     const external = ev=>ev.target.closest('#map-area') && !ev.dataTransfer.types.includes('application/x-mindflow-ctx');
+    document.addEventListener('paste',ev=>{
+      if (ev.defaultPrevented || ui.activeOverview || ui.inspectorOpen || modal.open || ev.target.closest('input,textarea,[contenteditable]')) return;
+      const page=activePage(),files=transferFiles(ev.clipboardData);
+      if (!page) return;
+      if (files.length) {
+        ev.preventDefault();
+        return void runUiTask(()=>addCanvasFiles(page,files,{}));
+      }
+      const hintText=ev.clipboardData.getData('text/plain');
+      const target=attachmentTarget(page);
+      if (!target.native || !hintText || !hintText.split(/\r?\n/).every(s=>/^[^/]{1,200}\.\w{1,12}$/.test(s))) return;
+      void runUiTask(async()=>{
+        const {files:refs}=await callHub('clipboard.readFiles',{host:target.host,hintText,pathsOnly:true});
+        if (refs?.length && activePage()?.id===page.id) await addCanvasFiles(page,refs,{});
+      });
+    });
     stage.addEventListener('dragover',ev=>{
       if (!external(ev)) return;
       ev.preventDefault();
@@ -386,7 +416,7 @@
       const bounds = byId('trees-root').getBoundingClientRect();
       const params = task ? {connectToTaskId:task.dataset.nodeId} :
         {offset:{x:(ev.clientX-bounds.left)/ui.zoom-100,y:(ev.clientY-bounds.top)/ui.zoom-36}};
-      const files = [...dt.files], text = dt.getData('text/uri-list') || dt.getData('text/plain');
+      const files = transferFiles(dt), text = dt.getData('text/uri-list') || dt.getData('text/plain');
       void runUiTask(()=>files.length ? addCanvasFiles(page,files,params) : addCanvasSource(page,text,params));
     });
   }

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { referenceMetadata, validateReference } from './attachments-local.mjs'
 import os from 'node:os'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
@@ -65,16 +66,22 @@ export function validateIncomingFiles(files=[]) {
   if (files === undefined || files === null) return []
   if (!Array.isArray(files) || files.length > 8) throw Error('每条消息最多添加 8 个附件文件')
   let total = 0
+  const uploadLimit='未定位到本机路径，跨设备上传单文件上限 15 MB；本机大文件请直接粘贴路径或从 Finder 拖入'
   return files.map(item => {
+    if (item?.localPath!==undefined) {
+      const localPath=validateReference(item.localPath)
+      if (item.dataUrl) throw Error('路径引用不能同时上传内容')
+      return {localPath,name:path.basename(localPath),mimeType:'application/octet-stream',size:Number(item.size)||0}
+    }
     const url = typeof item === 'string' ? item : item?.dataUrl
     const header = typeof url === 'string' && /^data:([^;,]*);base64,/.exec(url)
     if (!header) throw Error('文件数据格式无效，请重新粘贴或选择文件')
     const mimeType = header[1] || item?.mimeType || 'application/octet-stream'
     const encoded = url.slice(header[0].length)
-    if (encoded.length > 4 * Math.ceil(15 * MB / 3)) throw Error('单个附件不能超过 15MB')
+    if (encoded.length > 4 * Math.ceil(15 * MB / 3)) throw Error(uploadLimit)
     const bytes = Buffer.from(encoded, 'base64')
     if (!bytes.length && encoded.length > 0) throw Error('文件编码无效')
-    if (bytes.length > 15 * MB) throw Error('单个附件不能超过 15MB')
+    if (bytes.length > 15 * MB) throw Error(uploadLimit)
     if ((total += bytes.length) > 24 * MB) throw Error('附件总大小不能超过 24MB')
     const rawName = path.basename(String(item?.name || 'attachment.bin').replaceAll('\\', '/'))
       .replace(/[\x00-\x1f\[\]\x7f]/g, '')
@@ -88,11 +95,18 @@ export function validateIncomingFiles(files=[]) {
 export function saveIncomingFiles(files, { attachmentDir, vaultDir } = {}) {
   const checked = validateIncomingFiles(files)
   if (!checked.length) return []
+  const references=checked.map(item=>{
+    if (!item.localPath) return null
+    const {filePath,name,size}=referenceMetadata(item.localPath)
+    return {name,size,mimeType:item.mimeType,path:filePath}
+  })
+  if (references.every(Boolean)) return references
   const isolated = process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1'
   const dir = path.resolve(attachmentDir || (!isolated && fs.existsSync(root()) ? nativeDir() : fallbackDir(vaultDir)))
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   if (fs.lstatSync(dir).isSymbolicLink()) throw Error('附件目录不可用')
-  return checked.map(({ bytes, name, safeDiskName, mimeType, size }) => {
+  return checked.map(({ bytes, name, safeDiskName, mimeType, size },index) => {
+    if (references[index]) return references[index]
     const file = path.join(dir, 'mindflow-file-' + Date.now() + '-' + randomUUID().slice(0, 8) + '-' + safeDiskName)
     const tmp = file + '.' + randomUUID()
     try {
@@ -155,6 +169,7 @@ export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath
 }
 
 export function saveCanvasFile(file,options) {
+  if (file?.localPath!==undefined) throw Error('请通过文件路径建立引用')
   const [saved] = saveIncomingFiles([file],options)
   const text = saved.size<=65536 && (/^text\//i.test(saved.mimeType) || /\.(md|txt|json|csv|html|js|ts|py)$/i.test(saved.name))
   return {filePath:saved.path,title:saved.name,size:saved.size,content:text?fs.readFileSync(saved.path,'utf8').slice(0,12000):''}
@@ -182,7 +197,15 @@ export async function canvasAction(name,input,{snapshot,mutate,job}) {
   if (connectToTaskId && !task) throw Error('未找到目标任务')
   const host = input.host || task?.sessionHost || task?.host || page.projectHost || 'local'
   let saved = {host,filePath:String(input.filePath || '').trim().replace(/^(['"])(.*)\1$/, '$2').trim()}
-  if (!saved.filePath) {
+  if (saved.filePath) {
+    validateReference(saved.filePath.replace(/^~\//,'/'))
+    saved.size=Number(input.size)||0
+    if (input.title) saved.title=input.title
+    if (snapshot.hubMode==='local' && ['auto','local'].includes(host)) {
+      const target=saved.filePath.replace(/^~\//,os.homedir()+'/')
+      if (fs.existsSync(target)) saved.size=referenceMetadata(target).size
+    }
+  } else {
     validateIncomingFiles([input.file])
     saved = {...await job('saveCanvasFile',{file:input.file},host)}
   }

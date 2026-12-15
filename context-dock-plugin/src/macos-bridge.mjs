@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
-import { resolveTaskPath } from './attachments-local.mjs'
+import { resolveTaskPath, referenceMetadata, chatPathAttachment } from './attachments-local.mjs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
@@ -40,6 +40,35 @@ function cleanOrcaEnv() {
 
 function runOrcaCli(args, timeout = 8000) {
   return execFileAsync(ORCA_BIN, args, { timeout, env: cleanOrcaEnv() })
+}
+
+export async function pickMacFiles({defaultDir='',chat=false}={}) {
+  const base=expandHome(defaultDir)
+  const dir=base && fs.existsSync(base) && fs.statSync(base).isDirectory()?base:''
+  const script=`on run argv
+    if (count of argv) > 0 then
+      set picked to choose file with prompt "选择要引用的文件" default location (POSIX file (item 1 of argv)) with multiple selections allowed
+    else
+      set picked to choose file with prompt "选择要引用的文件" with multiple selections allowed
+    end if
+    set paths to {}
+    repeat with f in picked
+      set end of paths to POSIX path of f
+    end repeat
+    set AppleScript's text item delimiters to ASCII character 0
+    return paths as text
+  end run`
+  let stdout
+  try {
+    const result=await execFileAsync('/usr/bin/osascript',['-e',script,'--',...(dir?[dir]:[])],{timeout:120000})
+    stdout=result.stdout
+  } catch (err) {
+    if (String(err.stderr).includes('-128')) return {cancelled:true,files:[]}
+    throw Error('无法打开本机文件选择器')
+  }
+  const paths=stdout.replace(/\n$/,'').split('\0').filter(Boolean)
+  if (paths.length>(chat?8:5)) throw Error('一次最多选择 '+(chat?8:5)+' 个文件')
+  return {cancelled:false,files:paths.map(chat?chatPathAttachment:referenceMetadata)}
 }
 
 export async function pickMacPath({

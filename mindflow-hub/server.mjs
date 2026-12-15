@@ -1348,18 +1348,14 @@ export function createStandaloneHub({
               workDir: input.workDir || ''
             }, 8000).catch(() => ({ files: [] }))
           }
-        } else if (name === 'clipboard.readFiles') {
-          const macbook = [...workers.values()].find((w) => isWorkerOnline(w) && /macbook/i.test(`${w.id} ${w.label}`))
-          const preferred =
-            macbook ||
-            (input.host && input.host !== 'auto' && input.host !== 'local' ? workers.get(input.host) : null) ||
-            pickAutoWorker()
-          if (!preferred || !isWorkerOnline(preferred)) {
-            output = { files: [] }
-          } else {
-            output = await dispatchJobToWorker(preferred.id, 'readClipboardFiles', {
-              hintText: input.hintText || ''
-            }, 6000).catch(() => ({ files: [] }))
+        } else if (name==='clipboard.readFiles' || name==='clipboard.resolveDroppedFiles') {
+          const worker=input.host && !['auto','local'].includes(input.host)?workers.get(input.host):pickAutoWorker()
+          const drop=name==='clipboard.resolveDroppedFiles'
+          output=drop?{matches:[]}:{files:[]}
+          if (worker && isWorkerOnline(worker)) {
+            const result=await dispatchJobToWorker(worker.id,drop?'resolveDroppedFiles':'readClipboardFiles',
+              drop?{items:input.items,workDir:input.workDir}:{hintText:input.hintText || ''},8000)
+            output={...result,host:worker.id}
           }
         } else if (name === 'mindflow.spawnSubagent') {
           const prompt = String(input.prompt || '').trim()
@@ -1777,6 +1773,9 @@ export function createStandaloneHub({
 
       if (hasImages && isWorkerOnline(target) && target.pasteImages !== true) {
         throw Error('「'+target.label+'」尚未升级图片接收能力，请先更新该设备 worker 或切换其他设备')
+      }
+      if (input.files?.some(f=>f.localPath && f.host && f.host!==target?.id)) {
+        throw Error('附件路径属于另一台设备，请切回原设备或重新添加附件')
       }
       if (hasFiles && isWorkerOnline(target) && target.pasteFiles !== true) {
         throw Error('「'+target.label+'」尚未升级文件附件接收能力，请先更新该设备 worker 或切换其他设备')

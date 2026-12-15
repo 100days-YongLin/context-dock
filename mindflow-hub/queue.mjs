@@ -14,10 +14,11 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   function persist(id,data) {
     fs.mkdirSync(dir,{recursive:true,mode:0o700})
-    const file=payloadPath(id), tmp=file+'.tmp'
+    const file=payloadPath(id), tmp=file+'.'+randomUUID()+'.tmp'
     try {
       fs.writeFileSync(tmp,JSON.stringify(data),{flag:'wx',mode:0o600})
-      fs.renameSync(tmp,file)
+      // Publish exclusively: never overwrite an existing file for a client-supplied ID.
+      fs.linkSync(tmp,file)
       cache.set(id,data)
     } finally { fs.rmSync(tmp,{force:true}) }
   }
@@ -36,6 +37,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   function cleanup(item) {
     if (!item.imageMeta?.length && !item.fileMeta?.length) return
+    // Only our ID-derived JSON sidecar is disposable. Never unlink any attachment path.
     cache.delete(item.id)
     try { fs.rmSync(payloadPath(item.id),{force:true}) }
     catch (err) { console.warn('待发附件清理失败',err.message) }
@@ -118,13 +120,16 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
           if (!text && !imgs.length && !fls.length) throw Error('不能加入空消息')
           added={id:clientId ? itemId : 'q_'+randomUUID(),text,createdAt:Date.now(),
             imageMeta:imgs.map(({name})=>({name})),fileMeta:fls.map(({name,size})=>({name,size}))}
-          if (imgs.length || fls.length) persist(added.id,{images,files})
+          if (imgs.length || fls.length) {
+            if (files.some(f=>f.localPath && path.resolve(f.localPath)===payloadPath(added.id))) throw Error('不能引用队列内部文件')
+            persist(added.id,{images,files})
+          }
           items.push(added)
         } else throw Error('未知队列操作: '+op)
         return state
       })
     } catch (err) {
-      if (added) cleanup(added)
+      if (added && cache.has(added.id)) cleanup(added)
       throw err
     }
     changed()

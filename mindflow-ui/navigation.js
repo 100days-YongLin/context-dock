@@ -144,7 +144,7 @@
     const send=byId('ins-send-btn');
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
-    const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl);
+    const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
     if (steer) steer.disabled=disabled;
   }

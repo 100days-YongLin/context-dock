@@ -689,7 +689,7 @@
     const node=page.nodes.find(n=>n.id===targetNodeId);
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
-    if (allAttachments.some(i=>!i.dataUrl)) return showToast('正在读取附件，请稍候');
+    if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
     const project = byId('target-project');
     if (!project.hidden && !project.value) {
@@ -733,7 +733,7 @@
     const box = byId('ins-messages');
     const curEntries = Array.isArray(box?.messages) ? box.messages : [];
     const baselineUserCount = curEntries.filter(m => m && m.role === 'user').length;
-    const totalBytes = [...rawImages, ...rawFiles].reduce((s, a) => s + (Number(a.size) || 0), 0);
+    const totalBytes = [...rawImages, ...rawFiles].filter(a=>!a.localPath).reduce((s, a) => s + (Number(a.size) || 0), 0);
     const optEntry = {
       id: 'opt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       pageId: page.id,

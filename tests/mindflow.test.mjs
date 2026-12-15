@@ -1355,3 +1355,23 @@ test('task previews resolve literal filenames first, limit text and block creden
   assert.equal((await dispatchHubAction('file.readText',{filePath:'a.md:120:5',workDir})).text,'设计规格')
   await assert.rejects(dispatchHubAction('file.open',{filePath:'alias',workDir}),/凭据/)
 })
+
+test('Hub resolves drops on the selected worker and adds the returned reference without an upload job',async t=>{
+  const {api,buildSnapshot}=await hub(t)
+  for (const workerId of ['macbook','mini']) await api('worker/heartbeat',{workerId,agents:[]})
+  const page=buildSnapshot().pages[0]
+  const size=200*1024*1024,filePath='/Users/demo/large.zip'
+  const items=[{name:'large.zip',size,lastModified:12345}]
+  const pending=api('request',{name:'clipboard.resolveDroppedFiles',input:{items,host:'mini',workDir:'/Users/demo'}})
+  const {jobs:[job]}=await api('worker/poll?workerId=mini')
+  assert.equal(job.type,'resolveDroppedFiles')
+  assert.deepEqual(job.payload.items,items)
+  await api('worker/result',{jobId:job.jobId,workerId:'mini',result:{matches:[{index:0,filePath,size,isDirectory:false}]}})
+  const {output:{host,matches}}=await pending
+  assert.equal(host,'mini')
+  const {output}=await api('request',{name:'mindflow.createCanvasFileNode',input:{pageId:page.id,host,...matches[0]}})
+  const node=output.snapshot.pages[0].nodes.find(n=>n.id===output.nodeId)
+  assert.equal(node.host,'mini')
+  assert.equal(node.size,size)
+  assert.equal(node.filePath,filePath)
+})

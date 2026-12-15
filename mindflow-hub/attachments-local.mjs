@@ -25,72 +25,110 @@ function expandHomeDir(p) {
   return s
 }
 
-export async function readClipboardFilesLocal({ hintText = '' } = {}) {
-  if (process.platform !== 'darwin') return { files: [] }
-  const jxa = [
-    'ObjC.import("AppKit");',
-    'const pb = $.NSPasteboard.generalPasteboard;',
-    'const classes = $.NSArray.arrayWithObject($.NSURL.class);',
-    'const urls = pb.readObjectsForClassesOptions(classes, $());',
-    'const out = [];',
-    'if (urls) {',
-    '  for (let i = 0; i < urls.count; i++) {',
-    '    const u = urls.objectAtIndex(i);',
-    '    if (u.isFileURL) out.push(ObjC.unwrap(u.path));',
-    '  }',
-    '}',
-    'JSON.stringify(out);'
-  ].join(' ')
+const privateFile = name => /^(?:\.mindflow-)?bot-secrets\.json$/i.test(name.normalize('NFC'))
 
-  let paths = []
+// Syntax-only check on the Hub. Only the owning Mac may stat a referenced path.
+export function validateReference(filePath) {
+  if (typeof filePath!=='string' || !/^\/(?!\/).+/.test(filePath) ||
+      /[\x00-\x1f\x7f\[\]\u2028\u2029]/.test(filePath) || filePath.split('/').includes('..'))
+    throw Error('文件引用必须为有效的绝对路径，不能包含控制字符或方括号')
+  if (privateFile(path.basename(filePath))) throw Error('机器人凭据不能作为附件')
+  return filePath
+}
+
+export function referenceMetadata(filePath) {
+  validateReference(filePath)
+  const stat=fs.lstatSync(filePath)
+  if (!stat.isFile() && !stat.isDirectory()) throw Error('请选择原文件或目录，不能引用符号链接')
+  const real=fs.realpathSync(filePath)
+  validateReference(real)
+  // macOS exposes /tmp, /var and /etc as system aliases.
+  const expected=process.platform==='darwin'?path.resolve(filePath).replace(/^\/(tmp|var|etc)(?=\/|$)/,'/private/$1'):path.resolve(filePath)
+  if (real.normalize('NFC')!==expected.normalize('NFC')) throw Error('请直接引用真实路径，不能通过符号链接访问')
+  return {filePath,name:path.basename(filePath),size:stat.size,isDirectory:stat.isDirectory(),mtimeMs:stat.mtimeMs}
+}
+
+async function pasteboardPaths(drag,run) {
+  const jxa=`ObjC.import("AppKit");
+    function paths(pb) {
+      const urls = pb.readObjectsForClassesOptions($.NSArray.arrayWithObject($.NSURL.class), $());
+      const paths = [];
+      if (urls) for (let i=0; i<urls.count; i++) {
+        const u = urls.objectAtIndex(i);
+        if (u.isFileURL) paths.push(ObjC.unwrap(u.path));
+      }
+      return paths;
+    }
+    JSON.stringify([${drag?'paths($.NSPasteboard.pasteboardWithName($.NSPasteboardNameDrag)),':''}paths($.NSPasteboard.generalPasteboard)])`
   try {
-    const { stdout } = await execFileAsync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', jxa], {
-      timeout: 3000
-    })
-    const parsed = JSON.parse(String(stdout || '').trim() || '[]')
-    if (Array.isArray(parsed)) paths = parsed.filter((x) => typeof x === 'string' && path.isAbsolute(x))
-  } catch {
-    return { files: [] }
-  }
+    const {stdout}=await run('/usr/bin/osascript',['-l','JavaScript','-e',jxa],{timeout:3000})
+    return JSON.parse(stdout).map(paths=>paths.filter(p=>typeof p==='string' && path.isAbsolute(p)))
+  } catch { return [] }
+}
 
-  if (!paths.length) return { files: [] }
-
-  const trimmedHint = String(hintText || '').trim()
-  if (trimmedHint) {
-    const hintLines = trimmedHint.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-    const basenames = new Set(paths.map((p) => path.basename(p)))
-    const matchesFinderCopy =
-      hintLines.every((line) => basenames.has(line) || paths.includes(line) || line.startsWith('file://'))
-    if (!matchesFinderCopy) {
-      return { files: [] }
+export async function resolveDroppedFilesLocal({items=[],workDir=''}={},run=execFileAsync) {
+  if (process.platform!=='darwin' || !Array.isArray(items) || !items.length) return {matches:[]}
+  const pools=await pasteboardPaths(true,run)
+  const roots=[expandHomeDir(workDir),...['Work','Desktop','Downloads'].map(d=>path.join(os.homedir(),d))].filter(Boolean)
+  const matches=await Promise.all(items.slice(0,8).map(async(item,index)=>{
+    const name=String(item?.name || '').normalize('NFC')
+    if (!name || name.length>255 || /[\/\x00-\x1f]/.test(name) || privateFile(name)) return null
+    const candidates=(paths,spotlight=false)=>{
+      const found=[]
+      for (const p of new Set(paths)) {
+        if (!p || path.basename(p).normalize('NFC')!==name) continue
+        try {
+          const {size,isDirectory,mtimeMs}=referenceMetadata(p)
+          if ((isDirectory && spotlight) || (!isDirectory && size!==Number(item.size))) continue
+          if (spotlight && item.lastModified && Math.abs(mtimeMs-Number(item.lastModified))>2500) continue
+          found.push({index,filePath:p,size,isDirectory})
+        } catch { /* stale, private or linked path */ }
+      }
+      return found
     }
-  }
-
-  const files = []
-  let totalBytes = 0
-  for (const absPath of paths.slice(0, 8)) {
+    for (const pool of pools) {
+      const hits=candidates(pool)
+      if (hits.length===1) return hits[0]
+      if (hits.length>1) return null
+    }
     try {
-      const st = fs.statSync(absPath)
-      if (!st.isFile() || st.size > 15 * MB) continue
-      if (totalBytes + st.size > 24 * MB) break
-      const bytes = fs.readFileSync(absPath)
-      totalBytes += bytes.length
-      const name = path.basename(absPath)
-      const imgMime = st.size <= 5 * MB ? detectImageMime(bytes) : ''
-      const isImage = Boolean(imgMime)
-      const mimeType = imgMime || 'application/octet-stream'
-      files.push({
-        name,
-        size: bytes.length,
-        mimeType,
-        isImage,
-        dataUrl: `data:${mimeType};base64,${bytes.toString('base64')}`
-      })
-    } catch {
-      // Ignore unreadable individual clipboard paths
-    }
+      const {stdout}=await run('/usr/bin/mdfind',['-0','kMDItemFSName == '+JSON.stringify(name)],{timeout:2000})
+      const hits=candidates(stdout.split('\0'),true)
+      for (const root of roots) {
+        const preferred=hits.filter(h=>h.filePath.startsWith(path.resolve(root)+path.sep))
+        if (preferred.length) return preferred.length===1?preferred[0]:null
+      }
+      return hits.length===1?hits[0]:null
+    } catch { return null }
+  }))
+  return {matches}
+}
+
+export function chatPathAttachment(filePath) {
+  const {name,size,isDirectory}=referenceMetadata(filePath)
+  if (!isDirectory && size<=5*MB && /\.(?:png|jpe?g|webp|gif)$/i.test(name)) {
+    const bytes=fs.readFileSync(filePath,{flag:fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW})
+    const mimeType=detectImageMime(bytes)
+    if (mimeType) return {name,size,mimeType,isImage:true,dataUrl:'data:'+mimeType+';base64,'+bytes.toString('base64')}
   }
-  return { files }
+  return {name,size,mimeType:'application/octet-stream',isImage:false,localPath:filePath}
+}
+
+export async function readClipboardFilesLocal({hintText='',pathsOnly=false}={}) {
+  if (process.platform!=='darwin') return {files:[]}
+  const [paths=[]]=await pasteboardPaths(false,execFileAsync)
+  const hints=String(hintText).split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+  if (!hints.every(line=>paths.some(p=>line===path.basename(p) || line===p || line===encodeURI('file://'+p)))) return {files:[]}
+  const files=[]
+  let bytes=0
+  for (const p of paths.slice(0,8)) {
+    try {
+      const item=pathsOnly?referenceMetadata(p):chatPathAttachment(p)
+      if (item.isImage && (bytes+=item.size)>8*MB) throw Error('图片总大小不能超过 8MB')
+      files.push(item)
+    } catch (e) { if (e.code!=='ENOENT') throw e }
+  }
+  return {files}
 }
 
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', '.cache', '__pycache__', '.venv', 'venv'])
@@ -139,7 +177,6 @@ export async function listWorkspaceFilesLocal({ workDir = '', limit = 250 } = {}
   return { files: out }
 }
 
-const privateFile = name => /^(?:\.mindflow-)?bot-secrets\.json$/i.test(name.normalize('NFC'))
 const previewLimit = 64 * 1024
 
 export function resolveTaskPath(filePath,workDir='') {

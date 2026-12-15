@@ -10,6 +10,7 @@
     const n = Number(bytes) || 0;
     if (n < 1024) return n + ' B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+    if (n>=1024**3) return (n/1024**3).toFixed(1)+' GB';
     return (n / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
@@ -328,7 +329,7 @@
         };
       } else {
         card.className='att-file-chip';
-        card.innerHTML=`${item.dataUrl ? ICONS.file : ICONS.spinner}<span class="att-file-name" title="${esc(item.name)}">${esc(item.name)}</span><small>${esc(formatFileSize(item.size))}</small><button type="button" class="att-file-rm" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
+        card.innerHTML=`${item.dataUrl || item.localPath ? ICONS.file : ICONS.spinner}<span class="att-file-name" title="${esc(item.localPath || item.name)}">${esc(item.name)}</span><small>${esc(formatFileSize(item.size))}</small><button type="button" class="att-file-rm" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
         card.querySelector('.att-file-rm').onclick=()=>{
           removeImage(key,item);
           composer.focus();
@@ -352,21 +353,52 @@
     if (nextImgs.length > 4) { showToast('每条消息最多添加 4 张图片'); return false; }
     if (nextFiles.length > 8) { showToast('每条消息最多添加 8 个文件'); return false; }
     if (incoming.some(f => f.isImage && f.size > 5 * 1024 * 1024)) { showToast('单张预览图片不能超过 5MB'); return false; }
-    if (incoming.some(f => !f.isImage && f.size > 15 * 1024 * 1024)) { showToast('单个附件文件不能超过 15MB'); return false; }
+    if (incoming.some(f => !f.isImage && !f.localPath && f.size > uploadFileLimit)) { showToast(uploadLimitHint); return false; }
     if (nextImgs.reduce((s, x) => s + (x.size || 0), 0) > 8 * 1024 * 1024) { showToast('图片总大小不能超过 8MB'); return false; }
-    if (nextFiles.reduce((s, x) => s + (x.size || 0), 0) > 24 * 1024 * 1024) { showToast('附件文件总大小不能超过 24MB'); return false; }
+    if (nextFiles.filter(x=>!x.localPath).reduce((s, x) => s + (x.size || 0), 0) > 24 * 1024 * 1024) { showToast('附件文件总大小不能超过 24MB'); return false; }
     return true;
   }
 
+  function chatAttachmentTarget() {
+    const page=activePage();
+    return attachmentTarget(page,page?.nodes.find(n=>n.id===ui.inspectorNodeId));
+  }
+
+  const resolvingAttachments=new Map();
   function addImages(files) {
     const key=composer.dataset.images;
+    if (!key || compose.hidden || !files.length) return;
+    if (files.length>12) return showToast('每条消息最多添加 4 张图片和 8 个文件');
+    resolvingAttachments.set(key,(resolvingAttachments.get(key)||0)+1);
+    void runUiTask(async()=>{
+      try { await stageChatFiles(files,chatAttachmentTarget()); }
+      finally {
+        const remaining=resolvingAttachments.get(key)-1;
+        if (remaining) resolvingAttachments.set(key,remaining);
+        else resolvingAttachments.delete(key);
+      }
+    });
+  }
+
+  async function stageChatFiles(files,target) {
+    const key=composer.dataset.images;
     if (!key || compose.hidden || !files?.length) return;
+    const isPreview=file=>!file.filePath && file.size<=5*1024*1024 && (imageTypes.includes(file.type) || (!file.type && /\.(png|jpe?g|webp|gif)$/i.test(file.name)));
+    const refs=files.filter(file=>!isPreview(file));
+    if (refs.length>8) throw Error('每条消息最多添加 8 个文件');
+    const batch=await resolveFileBatch(refs,target);
     const staged = files.map(file => {
-      const looksImg = imageTypes.includes(file.type) || (!file.type && /\.(png|jpe?g|webp|gif)$/i.test(file.name || '') && file.size <= 5 * 1024 * 1024);
+      const ref=batch[refs.indexOf(file)];
+      if (ref?.filePath) return {name:ref.name,size:ref.size,localPath:ref.filePath,host:ref.host,isImage:false,mimeType:'application/octet-stream'};
+      const looksImg=!ref;
       return { rawFile: file, name: file.name || 'attachment', size: file.size || 0, mimeType: file.type || 'application/octet-stream', isImage: looksImg };
     });
     if (!checkAttachmentLimits(pendingImages(key), staged)) return;
     for (const s of staged) {
+      if (s.localPath) {
+        imageDrafts.set(key,[...pendingImages(key),s]);
+        continue;
+      }
       const item={name:s.name,size:s.size,mimeType:s.mimeType,isImage:s.isImage};
       imageDrafts.set(key,[...pendingImages(key),item]);
       const reader=new FileReader();
@@ -390,7 +422,8 @@
         mimeType: x.mimeType || 'application/octet-stream',
         isImage: Boolean(x.isImage || imageTypes.includes(x.mimeType))
       };
-      entry.dataUrl = normalizeAttachmentDataUrl(entry, x.dataUrl);
+      if (x.localPath) Object.assign(entry,{isImage:false,localPath:x.localPath,host:x.host});
+      else entry.dataUrl = normalizeAttachmentDataUrl(entry, x.dataUrl);
       return entry;
     });
     if (!checkAttachmentLimits(pendingImages(key), normalized)) return;
@@ -399,7 +432,11 @@
   }
 
   byId('add-chat-image').innerHTML=ICONS.paperclip || ICONS.image;
-  byId('add-chat-image').onclick=()=>imagePicker.click();
+  byId('add-chat-image').onclick=()=>runUiTask(async()=>{
+    const key=composer.dataset.images;
+    const items=await pickReferenceFiles(chatAttachmentTarget(),imagePicker,true);
+    if (key===composer.dataset.images && items.length) addPreloadedAttachments(items);
+  });
   imagePicker.onchange=()=>{addImages([...imagePicker.files]);imagePicker.value='';};
 
   compose.addEventListener('paste',ev=>{
@@ -407,10 +444,11 @@
     if (!data) return;
     let files=[...data.items || []].filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
     if (!files.length) files=[...data.files || []];
+    files=transferFiles(data,files);
     const rawPlain=data.getData('text/plain');
     const text=rawPlain.trim();
     if (files.length) {
-      const onlyFilenames = !text || text.split(/\r?\n/).every(line =>
+      const onlyFilenames = !text || /^file:\/\/\//i.test(text) || text.split(/\r?\n/).every(line =>
         files.some(f => f.name === line.trim()) ||
         (/^[^\n\/\\]+\.[a-z0-9]{1,12}$/i.test(line.trim()) && files.length > 0)
       );
@@ -426,20 +464,21 @@
       (text.length > 0 && text.length <= 400 && text.split(/\r?\n/).every(line => /^[^\r\n\/\\]{1,200}\.[a-z0-9]{1,12}$/i.test(line.trim())));
     if (!looksLikeNativeFileCopy) return;
     ev.preventDefault();
-    const page = activePage();
-    const node = page?.nodes?.find(n => n.id === ui.inspectorNodeId);
+    const key=composer.dataset.images;
     void (async () => {
       try {
         const res = await callHub('clipboard.readFiles', {
           hintText: rawPlain,
-          host: node?.sessionHost || node?.host || page?.projectHost || ''
+          host: chatAttachmentTarget().host
         });
         if (res?.files?.length) {
-          addPreloadedAttachments(res.files);
+          if (key===composer.dataset.images) addPreloadedAttachments(res.files.map(f=>({...f,host:res.host})));
           return;
         }
-      } catch {}
-      if (rawPlain) {
+      } catch (error) {
+        if (!rawPlain) showToast(error.message || '无法读取剪贴板文件');
+      }
+      if (rawPlain && key===composer.dataset.images) {
         const start = composer.selectionStart ?? composer.value.length;
         const end = composer.selectionEnd ?? composer.value.length;
         composer.setRangeText(rawPlain, start, end, 'end');
@@ -461,7 +500,7 @@
     compose.classList.remove('drop-hover');
     if (!fileDrag(ev)) return;
     ev.preventDefault();
-    addImages([...ev.dataTransfer.files]);
+    addImages(transferFiles(ev.dataTransfer));
   });
 
   /* ================= @ 引用工作区文件与资料联想菜单 ================= */

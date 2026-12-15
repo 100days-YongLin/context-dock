@@ -3087,12 +3087,12 @@ SOFTWARE.
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
-      return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: 45000 });
+      return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: name==='vault.pickFiles'?125000:45000 });
     }
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
+      signal: AbortSignal.timeout(name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -4216,7 +4216,7 @@ SOFTWARE.
     const send=byId('ins-send-btn');
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
-    const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl);
+    const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
     if (steer) steer.disabled=disabled;
   }
@@ -5708,6 +5708,68 @@ SOFTWARE.
     });
   }
 
+  const uploadFileLimit=15*1024*1024;
+  const uploadLimitHint='未定位到本机路径，跨设备上传单文件上限 15 MB；本机大文件请直接粘贴路径或从 Finder 拖入';
+
+  function attachmentTarget(page,node) {
+    const host=[node?.host,node?.sessionHost,page?.projectHost].find(h=>h && h!=='auto') || 'auto';
+    const nativeHost=ui.snap.hubMode==='remote-bridged'?ui.snap.hubConfig?.workerId:'local';
+    const native=ui.snap.hubMode!=='standalone' && (isOrcaFrame || ['127.0.0.1','localhost','[::1]'].includes(location.hostname))
+      && (host==='auto' || host==='local' || host===nativeHost);
+    return {workDir:node?.workDir || page?.workDir || '',host:native?nativeHost:host,native};
+  }
+
+  // Capture DataTransfer synchronously: browser access expires when the listener returns.
+  function transferFiles(dt,files=[...dt.files]) {
+    const paths=[];
+    for (const type of ['text/uri-list','text/plain']) {
+      for (const line of dt.getData(type).split(/\r?\n/)) {
+        if (!/^file:\/\/\/(?!\/)/i.test(line)) continue;
+        try { paths.push(decodeURIComponent(line.slice(7).split(/[?#]/)[0]).replace(/\/$/,'')); } catch {}
+      }
+      if (paths.length) break;
+    }
+    if (!files.length) return paths.map(filePath=>({filePath,name:filePath.split('/').pop()}));
+    return files.map((file,i)=>{
+      const path=file.path || paths[i];
+      return path?.startsWith('/') && path.split('/').pop().normalize('NFC')===file.name.normalize('NFC')
+        ? {filePath:path,name:file.name,size:file.size} : file;
+    });
+  }
+
+  async function resolveFileBatch(files,target) {
+    const unresolved=files.filter(f=>!f.filePath && !f.path && !f.upload);
+    let result;
+    if (unresolved.length) {
+      const items=unresolved.map(({name,size,lastModified})=>({name,size,lastModified}));
+      try {
+        result=await callHub('clipboard.resolveDroppedFiles',{items,workDir:target.workDir,host:target.host});
+      } catch { /* Older workers can still receive uploads. */ }
+    }
+    return files.map(file=>{
+      if (file.upload) return file;
+      if (/^(?:\.mindflow-)?bot-secrets\.json$/i.test(file.name)) throw Error('机器人凭据不能作为附件');
+      const hit=result?.matches?.[unresolved.indexOf(file)];
+      const filePath=file.filePath || file.path || hit?.filePath;
+      if (filePath) return {filePath,name:file.name,size:hit?.size ?? file.size,
+        host:file.host || hit?.host || (hit && result.host) || target.host};
+      if (file.size>uploadFileLimit) throw Error(uploadLimitHint);
+      return {upload:file,name:file.name,size:file.size};
+    });
+  }
+
+  async function pickReferenceFiles(target,picker,chat=false) {
+    if (!target.native) { picker.click(); return []; }
+    try {
+      const result=await callHub('vault.pickFiles',{defaultDir:target.workDir,chat});
+      return result.cancelled?[]:result.files.map(f=>({...f,host:target.host}));
+    } catch (err) {
+      if (!/not supported|无法打开本机文件选择器/i.test(err.message)) throw err;
+      picker.click();
+      return [];
+    }
+  }
+
   function resourceLayout(page,render=true) {
     const positions = new Map(), edges = [], resources = new Map();
     for (const n of page.nodes) if (n.kind==='resource') resources.set(n.id,n);
@@ -5762,7 +5824,7 @@ SOFTWARE.
       return {badge:'飞书文档',title:r.title,subtitle:label+(r.content?' · 已同步正文':'')};
     }
     const folder = r.filePath.split('/').slice(0,-1).filter(Boolean).slice(-2).join('/');
-    return {badge:'本地文件',title:r.title,subtitle:[r.size && formatFileSize(r.size),folder || '/'].filter(Boolean).join(' · ')};
+    return {badge:'本地文件',title:r.title,subtitle:[r.size && formatFileSize(r.size),!/(?:^|\/)(?:agent-session-attachments|attachments)\//.test(r.filePath) && '路径引用',folder || '/'].filter(Boolean).join(' · ')};
   }
 
   function resourceCard(r,links,free) {
@@ -5941,9 +6003,11 @@ SOFTWARE.
 
   async function addCanvasFiles(page,files,params) {
     if (!files.length || files.length>5) throw Error('每次请选择 1 到 5 个文件');
-    if (files.some(f=>f.size>15*1024*1024)) throw Error('单个文件不能超过 15 MB');
-    for (const [i,file] of files.entries()) {
-      const dataUrl = await new Promise((resolve,reject)=>{
+    const target=attachmentTarget(page,page.nodes.find(n=>n.id===params.connectToTaskId));
+    const batch=await resolveFileBatch(files,target);
+    for (const [i,item] of batch.entries()) {
+      const file=item.upload;
+      const dataUrl = file && await new Promise((resolve,reject)=>{
         const reader = new FileReader();
         reader.onload = ()=>resolve(reader.result);
         reader.onerror = ()=>reject(reader.error);
@@ -5951,7 +6015,7 @@ SOFTWARE.
       });
       const offset = params.offset && {...params.offset,y:params.offset.y+i*116};
       const result = await callHub('mindflow.createCanvasFileNode',{pageId:page.id,...params,offset,
-        file:{name:file.name,mimeType:file.type,size:file.size,dataUrl}});
+        ...(file?{file:{name:file.name,mimeType:file.type,size:file.size,dataUrl}}:item)});
       ui.snap = result.snapshot;
       renderAll(true);
     }
@@ -5994,7 +6058,7 @@ SOFTWARE.
         </section>
         ${task?'':`<input type="file" id="res-files" multiple hidden>
           <button class="mf-dropzone" id="res-drop">${ICONS.paperclip}<span>拖拽本地文件到此处，或点击选择</span>
-            <small>最多 5 个文件 · 单文件 ≤ 15 MB</small></button><div class="mf-chips" id="res-selected"></div>`}
+            <small>本机文件自动建立零拷贝路径引用（无大小限制）· 跨设备上传 ≤ 15 MB</small></button><div class="mf-chips" id="res-selected"></div>`}
       </div>
       <footer class="mf-foot">${formCancel}<button id="res-create" class="icon-pill-btn primary">${task?'连接输出资料':'添加到画布'}</button></footer>`);
     const submit=byId('res-create'), input=byId('res-source'), title=byId('res-title');
@@ -6032,7 +6096,7 @@ SOFTWARE.
       else editBot(null,{page,taskId:bindId,offset,hook});
       return true;
     };
-    input.onpaste=e=>{if (intercept(e.clipboardData.getData('text/plain'))) e.preventDefault();};
+    if (task) input.onpaste=e=>{if (intercept(e.clipboardData.getData('text/plain'))) e.preventDefault();};
     input.oninput=()=>{
       if (intercept(input.value)) return;
       byId('res-detect').innerHTML=describeSource(input.value,task);
@@ -6045,22 +6109,34 @@ SOFTWARE.
         list.innerHTML=files.map((file,i)=>`<span class="mf-relation"><span>${esc(file.name)} · ${formatFileSize(file.size)}</span>
           <button class="mf-remove" data-index="${i}" aria-label="移除 ${esc(file.name)}">×</button></span>`).join('');
       }
+      const target=attachmentTarget(page,inputTask);
       function choose(batch) {
         if (input.value.trim()) return showToast('请先清空链接或路径，再添加本地文件');
-        if (batch.length+files.length>5 || batch.some(f=>f.size>15*1024*1024)) return showToast('最多 5 个文件，单文件不能超过 15 MB');
-        files.push(...batch);
-        paintFiles();
+        if (!batch.length || submit.disabled) return;
+        if (batch.length+files.length>5) return showToast('最多 5 个文件');
+        submit.disabled=drop.disabled=true;
+        void runUiTask(async()=>{
+          try {
+            files.push(...await resolveFileBatch(batch,target));
+            if (list.isConnected) paintFiles();
+          } finally { submit.disabled=drop.disabled=false; }
+        });
       }
       list.onclick=e=>{
         const remove=e.target.closest('[data-index]');
         if (remove) {files.splice(Number(remove.dataset.index),1);paintFiles();}
       };
-      drop.onclick=()=>picker.click();
+      drop.onclick=()=>runUiTask(async()=>choose(await pickReferenceFiles(target,picker)));
+      input.onpaste=e=>{
+        const batch=transferFiles(e.clipboardData);
+        if (batch.length) { e.preventDefault();choose(batch); }
+        else if (intercept(e.clipboardData.getData('text/plain'))) e.preventDefault();
+      };
       picker.onchange=()=>{choose([...picker.files]);picker.value='';};
       for (const type of ['dragover','dragleave','drop']) drop.addEventListener(type,e=>{
         e.preventDefault();e.stopPropagation();
         drop.classList.toggle('hover',type==='dragover');
-        if (type==='drop') choose([...e.dataTransfer.files]);
+        if (type==='drop') choose(transferFiles(e.dataTransfer));
       });
     }
     submit.onclick=()=>runUiTask(async()=>{
@@ -6077,6 +6153,22 @@ SOFTWARE.
 
   function bindResourceDrop(stage) {
     const external = ev=>ev.target.closest('#map-area') && !ev.dataTransfer.types.includes('application/x-mindflow-ctx');
+    document.addEventListener('paste',ev=>{
+      if (ev.defaultPrevented || ui.activeOverview || ui.inspectorOpen || modal.open || ev.target.closest('input,textarea,[contenteditable]')) return;
+      const page=activePage(),files=transferFiles(ev.clipboardData);
+      if (!page) return;
+      if (files.length) {
+        ev.preventDefault();
+        return void runUiTask(()=>addCanvasFiles(page,files,{}));
+      }
+      const hintText=ev.clipboardData.getData('text/plain');
+      const target=attachmentTarget(page);
+      if (!target.native || !hintText || !hintText.split(/\r?\n/).every(s=>/^[^/]{1,200}\.\w{1,12}$/.test(s))) return;
+      void runUiTask(async()=>{
+        const {files:refs}=await callHub('clipboard.readFiles',{host:target.host,hintText,pathsOnly:true});
+        if (refs?.length && activePage()?.id===page.id) await addCanvasFiles(page,refs,{});
+      });
+    });
     stage.addEventListener('dragover',ev=>{
       if (!external(ev)) return;
       ev.preventDefault();
@@ -6096,7 +6188,7 @@ SOFTWARE.
       const bounds = byId('trees-root').getBoundingClientRect();
       const params = task ? {connectToTaskId:task.dataset.nodeId} :
         {offset:{x:(ev.clientX-bounds.left)/ui.zoom-100,y:(ev.clientY-bounds.top)/ui.zoom-36}};
-      const files = [...dt.files], text = dt.getData('text/uri-list') || dt.getData('text/plain');
+      const files = transferFiles(dt), text = dt.getData('text/uri-list') || dt.getData('text/plain');
       void runUiTask(()=>files.length ? addCanvasFiles(page,files,params) : addCanvasSource(page,text,params));
     });
   }
@@ -7320,6 +7412,7 @@ SOFTWARE.
     const n = Number(bytes) || 0;
     if (n < 1024) return n + ' B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+    if (n>=1024**3) return (n/1024**3).toFixed(1)+' GB';
     return (n / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
@@ -7638,7 +7731,7 @@ SOFTWARE.
         };
       } else {
         card.className='att-file-chip';
-        card.innerHTML=`${item.dataUrl ? ICONS.file : ICONS.spinner}<span class="att-file-name" title="${esc(item.name)}">${esc(item.name)}</span><small>${esc(formatFileSize(item.size))}</small><button type="button" class="att-file-rm" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
+        card.innerHTML=`${item.dataUrl || item.localPath ? ICONS.file : ICONS.spinner}<span class="att-file-name" title="${esc(item.localPath || item.name)}">${esc(item.name)}</span><small>${esc(formatFileSize(item.size))}</small><button type="button" class="att-file-rm" aria-label="移除 ${esc(item.name)}">${ICONS.close}</button>`;
         card.querySelector('.att-file-rm').onclick=()=>{
           removeImage(key,item);
           composer.focus();
@@ -7662,21 +7755,52 @@ SOFTWARE.
     if (nextImgs.length > 4) { showToast('每条消息最多添加 4 张图片'); return false; }
     if (nextFiles.length > 8) { showToast('每条消息最多添加 8 个文件'); return false; }
     if (incoming.some(f => f.isImage && f.size > 5 * 1024 * 1024)) { showToast('单张预览图片不能超过 5MB'); return false; }
-    if (incoming.some(f => !f.isImage && f.size > 15 * 1024 * 1024)) { showToast('单个附件文件不能超过 15MB'); return false; }
+    if (incoming.some(f => !f.isImage && !f.localPath && f.size > uploadFileLimit)) { showToast(uploadLimitHint); return false; }
     if (nextImgs.reduce((s, x) => s + (x.size || 0), 0) > 8 * 1024 * 1024) { showToast('图片总大小不能超过 8MB'); return false; }
-    if (nextFiles.reduce((s, x) => s + (x.size || 0), 0) > 24 * 1024 * 1024) { showToast('附件文件总大小不能超过 24MB'); return false; }
+    if (nextFiles.filter(x=>!x.localPath).reduce((s, x) => s + (x.size || 0), 0) > 24 * 1024 * 1024) { showToast('附件文件总大小不能超过 24MB'); return false; }
     return true;
   }
 
+  function chatAttachmentTarget() {
+    const page=activePage();
+    return attachmentTarget(page,page?.nodes.find(n=>n.id===ui.inspectorNodeId));
+  }
+
+  const resolvingAttachments=new Map();
   function addImages(files) {
     const key=composer.dataset.images;
+    if (!key || compose.hidden || !files.length) return;
+    if (files.length>12) return showToast('每条消息最多添加 4 张图片和 8 个文件');
+    resolvingAttachments.set(key,(resolvingAttachments.get(key)||0)+1);
+    void runUiTask(async()=>{
+      try { await stageChatFiles(files,chatAttachmentTarget()); }
+      finally {
+        const remaining=resolvingAttachments.get(key)-1;
+        if (remaining) resolvingAttachments.set(key,remaining);
+        else resolvingAttachments.delete(key);
+      }
+    });
+  }
+
+  async function stageChatFiles(files,target) {
+    const key=composer.dataset.images;
     if (!key || compose.hidden || !files?.length) return;
+    const isPreview=file=>!file.filePath && file.size<=5*1024*1024 && (imageTypes.includes(file.type) || (!file.type && /\.(png|jpe?g|webp|gif)$/i.test(file.name)));
+    const refs=files.filter(file=>!isPreview(file));
+    if (refs.length>8) throw Error('每条消息最多添加 8 个文件');
+    const batch=await resolveFileBatch(refs,target);
     const staged = files.map(file => {
-      const looksImg = imageTypes.includes(file.type) || (!file.type && /\.(png|jpe?g|webp|gif)$/i.test(file.name || '') && file.size <= 5 * 1024 * 1024);
+      const ref=batch[refs.indexOf(file)];
+      if (ref?.filePath) return {name:ref.name,size:ref.size,localPath:ref.filePath,host:ref.host,isImage:false,mimeType:'application/octet-stream'};
+      const looksImg=!ref;
       return { rawFile: file, name: file.name || 'attachment', size: file.size || 0, mimeType: file.type || 'application/octet-stream', isImage: looksImg };
     });
     if (!checkAttachmentLimits(pendingImages(key), staged)) return;
     for (const s of staged) {
+      if (s.localPath) {
+        imageDrafts.set(key,[...pendingImages(key),s]);
+        continue;
+      }
       const item={name:s.name,size:s.size,mimeType:s.mimeType,isImage:s.isImage};
       imageDrafts.set(key,[...pendingImages(key),item]);
       const reader=new FileReader();
@@ -7700,7 +7824,8 @@ SOFTWARE.
         mimeType: x.mimeType || 'application/octet-stream',
         isImage: Boolean(x.isImage || imageTypes.includes(x.mimeType))
       };
-      entry.dataUrl = normalizeAttachmentDataUrl(entry, x.dataUrl);
+      if (x.localPath) Object.assign(entry,{isImage:false,localPath:x.localPath,host:x.host});
+      else entry.dataUrl = normalizeAttachmentDataUrl(entry, x.dataUrl);
       return entry;
     });
     if (!checkAttachmentLimits(pendingImages(key), normalized)) return;
@@ -7709,7 +7834,11 @@ SOFTWARE.
   }
 
   byId('add-chat-image').innerHTML=ICONS.paperclip || ICONS.image;
-  byId('add-chat-image').onclick=()=>imagePicker.click();
+  byId('add-chat-image').onclick=()=>runUiTask(async()=>{
+    const key=composer.dataset.images;
+    const items=await pickReferenceFiles(chatAttachmentTarget(),imagePicker,true);
+    if (key===composer.dataset.images && items.length) addPreloadedAttachments(items);
+  });
   imagePicker.onchange=()=>{addImages([...imagePicker.files]);imagePicker.value='';};
 
   compose.addEventListener('paste',ev=>{
@@ -7717,10 +7846,11 @@ SOFTWARE.
     if (!data) return;
     let files=[...data.items || []].filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
     if (!files.length) files=[...data.files || []];
+    files=transferFiles(data,files);
     const rawPlain=data.getData('text/plain');
     const text=rawPlain.trim();
     if (files.length) {
-      const onlyFilenames = !text || text.split(/\r?\n/).every(line =>
+      const onlyFilenames = !text || /^file:\/\/\//i.test(text) || text.split(/\r?\n/).every(line =>
         files.some(f => f.name === line.trim()) ||
         (/^[^\n\/\\]+\.[a-z0-9]{1,12}$/i.test(line.trim()) && files.length > 0)
       );
@@ -7736,20 +7866,21 @@ SOFTWARE.
       (text.length > 0 && text.length <= 400 && text.split(/\r?\n/).every(line => /^[^\r\n\/\\]{1,200}\.[a-z0-9]{1,12}$/i.test(line.trim())));
     if (!looksLikeNativeFileCopy) return;
     ev.preventDefault();
-    const page = activePage();
-    const node = page?.nodes?.find(n => n.id === ui.inspectorNodeId);
+    const key=composer.dataset.images;
     void (async () => {
       try {
         const res = await callHub('clipboard.readFiles', {
           hintText: rawPlain,
-          host: node?.sessionHost || node?.host || page?.projectHost || ''
+          host: chatAttachmentTarget().host
         });
         if (res?.files?.length) {
-          addPreloadedAttachments(res.files);
+          if (key===composer.dataset.images) addPreloadedAttachments(res.files.map(f=>({...f,host:res.host})));
           return;
         }
-      } catch {}
-      if (rawPlain) {
+      } catch (error) {
+        if (!rawPlain) showToast(error.message || '无法读取剪贴板文件');
+      }
+      if (rawPlain && key===composer.dataset.images) {
         const start = composer.selectionStart ?? composer.value.length;
         const end = composer.selectionEnd ?? composer.value.length;
         composer.setRangeText(rawPlain, start, end, 'end');
@@ -7771,7 +7902,7 @@ SOFTWARE.
     compose.classList.remove('drop-hover');
     if (!fileDrag(ev)) return;
     ev.preventDefault();
-    addImages([...ev.dataTransfer.files]);
+    addImages(transferFiles(ev.dataTransfer));
   });
 
   /* ================= @ 引用工作区文件与资料联想菜单 ================= */
@@ -8732,7 +8863,7 @@ SOFTWARE.
     const node=page.nodes.find(n=>n.id===targetNodeId);
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
-    if (allAttachments.some(i=>!i.dataUrl)) return showToast('正在读取附件，请稍候');
+    if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
     const project = byId('target-project');
     if (!project.hidden && !project.value) {
@@ -8776,7 +8907,7 @@ SOFTWARE.
     const box = byId('ins-messages');
     const curEntries = Array.isArray(box?.messages) ? box.messages : [];
     const baselineUserCount = curEntries.filter(m => m && m.role === 'user').length;
-    const totalBytes = [...rawImages, ...rawFiles].reduce((s, a) => s + (Number(a.size) || 0), 0);
+    const totalBytes = [...rawImages, ...rawFiles].filter(a=>!a.localPath).reduce((s, a) => s + (Number(a.size) || 0), 0);
     const optEntry = {
       id: 'opt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       pageId: page.id,

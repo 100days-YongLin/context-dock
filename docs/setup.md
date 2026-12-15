@@ -83,4 +83,4 @@ launchctl bootout "gui/$(id -u)/local.context-dock.dashboard"
 mv -i "$HOME/Library/LaunchAgents/local.context-dock.dashboard.plist" "$HOME/local.context-dock.dashboard.plist.backup"
 ```
 
-停用不会删除资料库、业务项目或 Orca 会话。可选的 Hub、Worker 和 Codex Hooks 独立管理。
+停用不会删除资料库、业务项目或 Orca 会话。可选的 Hub、Worker 和[后台浏览器](workflows.md#后台浏览器)独立管理。

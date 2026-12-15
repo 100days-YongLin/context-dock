@@ -311,15 +311,7 @@ export function syncDesktopThreads(page,agents,host) {
   let changed=false
   for (const a of agents) {
     if (a.agent!=='codex-native' || !/^codex-native:[a-f0-9-]{36}$/i.test(a.orcaSessionId)) continue
-    const claim=a.nativeClaim
-    let n=page.nodes.find(n=>n.orcaSessionId===a.orcaSessionId)
-    if (!n && claim?.pageId===page.id && claim.host===host && claim.expires>Date.now()) {
-      n=page.nodes.find(n=>n.id===claim.nodeId && n.agent==='codex-native' && n.host===host && !n.orcaSessionId)
-      if (!n) continue
-      Object.assign(n,{orcaSessionId:a.orcaSessionId,launchedHost:host,launchedAgent:a.agent,
-        launchedModel:a.model,model:a.model,workDir:a.folderPath})
-      changed=true
-    }
+    const n=page.nodes.find(n=>n.orcaSessionId===a.orcaSessionId)
     if (n?.agent!=='codex-native' || n.host!==host || a.state!=='done' || !a.nativeTurn || !a.lastAssistantMessage) continue
     const id='desktop-'+a.nativeTurn
     if (!(n.outputs || []).some(o=>o.id===id)) {

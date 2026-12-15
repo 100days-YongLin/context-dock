@@ -1,3 +1,4 @@
+import {runCodex} from './codex-exec.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import { workflows,planTree,taskExecution } from './workflows.mjs'
 import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
@@ -783,7 +784,8 @@ export async function runOrSteerMindflowNode(
   const node = (page.nodes || []).find((n) => n.id === nodeId)
   if (!node || node.kind==='resource') throw new Error('未找到对应任务节点')
 
-  if (node.agent==='codex-native' || node.orcaSessionId?.startsWith('codex-native:')) throw Error('请从所属 Mac 打开 Codex 桌面端发送')
+  const native=node.agent==='codex-native'
+  if (node.orcaSessionId && native!==node.orcaSessionId.startsWith('codex-native:')) throw Error('请新建节点切换执行模式')
   if (node.planId) throw Error('请在派活步骤中操作')
   if (images!==undefined && !Array.isArray(images)) throw Error('图片格式不正确')
   if (files!==undefined && !Array.isArray(files)) throw Error('文件格式不正确')
@@ -804,25 +806,40 @@ export async function runOrSteerMindflowNode(
 
   try {
 
-  const savedImages=saveIncomingImages(images,{vaultDir:root})
-  const savedFiles=saveIncomingFiles(files,{vaultDir:root})
-  const instruction=formatPromptWithAttachments(text,savedImages,savedFiles)
   const taskDir = node.workDir || page.workDir
   const envSelector = node.host?.startsWith('env:') ? node.host.slice(4) : ''
-  const modelChanged =
+  const modelChanged = !native &&
     Boolean(node.orcaSessionId) &&
     ((node.launchedAgent && node.launchedAgent !== node.agent) ||
       (node.launchedHost && node.launchedHost !== node.host) ||
       Boolean(node.launchedModel && node.model && node.launchedModel !== node.model) ||
       effortChanged(node,cachedCatalog?.models))
 
-  const launching = !node.orcaSessionId || modelChanged || forceNewLaunch
+  const launching = !node.orcaSessionId || modelChanged || (!native && forceNewLaunch)
   const team = page.nodes.some(c=>c.parentId === nodeId)
     ? resolveNodeTeam(await getMindflowSnapshot(root),{pageId,nodeId})
     : resolveNodeTeam({...raw,catalog:cachedCatalog},{pageId,nodeId})
   const inputs = taskInputs(page,node)
   const prefix = teamPromptPrefix(team,launching)
 
+  if (native) {
+    if (envSelector) throw Error('原生 Codex 需要在本机运行')
+    const result=await runCodex({workDir:taskDir,images,files,node:{...node,prompt:text,
+      inputs:resolveInputs(root,inputs),teamRoster:prefix}},{signal:dispatch.signal,vaultDir:root,workerId:'local',notify:()=>getMindflowSnapshot(root)})
+    saveMindflowRaw(root,st=>{
+      const p=st.pages.find(p=>p.id===pageId)
+      const n=p?.nodes.find(n=>n.id===nodeId)
+      if (!n) return st
+      bindLaunchedSession(st,p,n,result.orcaSessionId)
+      Object.assign(n,{prompt:text,launchedAgent:node.agent,launchedModel:node.model,launchedEffort:node.effort,launchedHost:node.host})
+      if (node.queuePaused) { delete n.queuePaused; delete n.queueFailure; n.queueRevision=(n.queueRevision || 0)+1 }
+      return st
+    })
+    return await getMindflowSnapshot(root)
+  }
+  const savedImages=saveIncomingImages(images,{vaultDir:root})
+  const savedFiles=saveIncomingFiles(files,{vaultDir:root})
+  const instruction=formatPromptWithAttachments(text,savedImages,savedFiles)
   // 情况 1：已有运行/就绪会话，且未切换模型或机器 -> 通过 orca agent send 排队或立即插队 (--now)
   if (!launching) {
     syncNodeInputsToVaultSession(
@@ -1328,7 +1345,7 @@ export async function mutateMindflowGraph(
       const agent = payload.agent || 'antigravity'
       const model = payload.model || ''
       const host = payload.host || 'local'
-      page.nodes.push({
+      const imported={
         id: newId,
         parentId: payload.parentId || null,
         workDir: payload.workDir || '',
@@ -1346,7 +1363,9 @@ export async function mutateMindflowGraph(
         launchedModel: model,
         launchedHost: host,
         createdAt: Date.now()
-      })
+      }
+      if (agent==='codex-native') updateEffort(imported,payload,cachedCatalog?.models)
+      page.nodes.push(imported)
       page.selectedNodeId = newId
       if (st.activePageId === page.id) st.selectedNodeId = newId
       return st

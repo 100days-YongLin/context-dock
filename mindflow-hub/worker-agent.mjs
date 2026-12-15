@@ -3,6 +3,7 @@
  * MindFlow Outbound Compute Worker Connector
  * Zero external npm dependencies (Node.js >= 18).
  */
+import {runCodex,codexBinary} from './codex-exec.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
@@ -121,6 +122,7 @@ export function startMindflowWorkerConnector({
   let modelsFetchedAt = 0
   let dynamicModels = DEFAULT_MODELS
   let selectionAck = []
+  let desktopIds=new Set()
   let seededPagesSent = false
   const helpersPromise = tryLoadColocatedVaultHelpers()
 
@@ -377,6 +379,12 @@ export function startMindflowWorkerConnector({
         // A heartbeat already on the wire may still contain pre-stop state.
         if (heartbeatInFlight) await heartbeatInFlight
         await sendHeartbeat()
+      } else if (type==='runNode' && payload.node?.agent==='codex-native') {
+        result=await runCodex(payload,{signal:dispatch.signal,vaultDir,workerId:finalWorkerId,notify:async()=>{
+          if (heartbeatInFlight) await heartbeatInFlight
+          await sendHeartbeat()
+        }})
+        desktopIds.add(result.orcaSessionId)
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
         const workDir = cleanWorkDirInput(payload.workDir)
@@ -528,10 +536,11 @@ export function startMindflowWorkerConnector({
           workerId: finalWorkerId,
           label: defaultLabel,
           selectionAck,
-          capabilities: { pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          capabilities: { codexExec:Boolean(codexBinary()), pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
-          agents: index?.agents || agentRes.agents || [],
+          agents: (index?.agents || [...(agentRes.agents || []),...await (await import('./codex-native.mjs')).nativeAgents()])
+            .filter(a=>a.agent!=='codex-native' || desktopIds.has(a.orcaSessionId)),
           models: cat.models,
           projects: index?.projects || cat.projects,
           shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
@@ -547,6 +556,7 @@ export function startMindflowWorkerConnector({
       seededPagesSent = true
       onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
       const data = await res.json()
+      desktopIds=new Set(data.desktopIds || [])
       selectionAck = []
       for (const change of data.selections || []) {
         try {

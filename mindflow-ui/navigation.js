@@ -151,7 +151,7 @@
   }
   const composer = byId('ins-input');
   function isNodeStoppable(page,node) {
-    if (!node || node.agent==='codex-native' || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
+    if (!node || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
     if (node.planId) return findNodePlan(node)?.state==='running';
     return Boolean(ui.busyNodes.has(node.id) || (node.orcaSessionId && ['working','waiting','blocked'].includes(node.liveState)));
   }

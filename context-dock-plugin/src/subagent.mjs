@@ -26,7 +26,7 @@ export function effortOptions(m) {
 }
 
 function modelFor(node,models) {
-  const value = node.agent+'::'+node.model
+  const value = (node.agent==='codex-native'?'codex':node.agent)+'::'+node.model
   return models?.find(m=>m.value===value && Array.isArray(m.efforts)) || DEFAULT_MODELS.find(m=>m.value===value)
 }
 

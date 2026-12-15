@@ -386,7 +386,7 @@ export function createStandaloneHub({
     const crossHost = source && !['auto','local',target.id].includes(source)
     const needsProject = !!(crossHost && (node.workDir || page.workDir))
     const models = target.models || []
-    const modelMissing = !!(node.model && models.length && !models.some(m=>m.value === node.agent+'::'+node.model))
+    const modelMissing = !!(node.agent!=='codex-native' && node.model && models.length && !models.some(m=>m.value === node.agent+'::'+node.model))
     return {needsProject,modelMissing}
   }
 
@@ -413,6 +413,7 @@ export function createStandaloneHub({
         id: wid,
         label,
         online,
+        codexExec: online && Boolean(live?.codexExec),
         managedInputs: online && Boolean(live?.managedInputs),
         canRename: online && Boolean(live?.canRename),
         modelKeys: (live?.models || []).map(m=>m?.value).filter(Boolean),
@@ -768,7 +769,7 @@ export function createStandaloneHub({
           pickAutoWorker()?.id ||
           'auto'
 
-        page.nodes.push({
+        const imported={
           id: newId,
           parentId: resolvedParentId,
           ...(isAutoSubagent ? { subagent: true } : {}),
@@ -788,7 +789,9 @@ export function createStandaloneHub({
           launchedHost: resolvedHost,
           lastAssistantMessage: liveHit?.lastAssistantMessage || '',
           createdAt: Date.now()
-        })
+        }
+        if (agent==='codex-native') updateEffort(imported,payload,workers.get(resolvedHost)?.models)
+        page.nodes.push(imported)
         page.selectedNodeId = newId
         if (st.activePageId === page.id) st.selectedNodeId = newId
         return st
@@ -1041,6 +1044,7 @@ export function createStandaloneHub({
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
+        entry.codexExec = body.capabilities?.codexExec === true
         entry.pasteImages = body.capabilities?.pasteImages === true
         entry.pasteFiles = body.capabilities?.pasteFiles === true
         entry.managedInputs = body.capabilities?.managedInputs === true
@@ -1782,7 +1786,8 @@ export function createStandaloneHub({
     const page = st.pages.find((p) => p.id === input.pageId)
     const node = page?.nodes?.find((n) => n.id === input.nodeId)
     if (!page || !node || node.kind==='resource') throw new Error('未找到目标节点')
-    if (node.agent==='codex-native' || node.orcaSessionId?.startsWith('codex-native:')) throw Error('请从所属 Mac 打开 Codex 桌面端发送')
+    const native=node.agent==='codex-native'
+    if (node.orcaSessionId && native!==node.orcaSessionId.startsWith('codex-native:')) throw Error('请新建节点切换执行模式')
     if (node.planId) throw Error('请在派活步骤中操作')
     const hasImages = validateIncomingImages(input.images).length > 0
     const hasFiles = validateIncomingFiles(input.files).length > 0
@@ -1809,7 +1814,7 @@ export function createStandaloneHub({
         ? (node.orcaSessionId && owner !== 'local' ? owner : 'auto')
         : node.host
       const target = targetHost === 'auto' ? pickAutoWorker() : workers.get(targetHost)
-      const modelChanged =
+      const modelChanged = !native &&
         Boolean(node.orcaSessionId) &&
         ((node.launchedAgent && node.launchedAgent !== node.agent) ||
           (owner && owner !== 'auto' && owner !== 'local' &&
@@ -1827,7 +1832,9 @@ export function createStandaloneHub({
         throw Error('「'+target.label+'」尚未升级文件附件接收能力，请先更新该设备 worker 或切换其他设备')
       }
       let workDir = node.workDir || page.workDir
-      const launching = !node.orcaSessionId || modelChanged || input.forceNewLaunch
+      if (native && !target?.codexExec) throw Error('该设备未接入 Codex CLI，请检查 Worker 和 Codex 安装')
+      if (native && node.orcaSessionId && target.id!==owner) throw Error('请在原设备续聊 Codex 会话')
+      const launching = !node.orcaSessionId || modelChanged || (!native && input.forceNewLaunch)
       const {needsProject,modelMissing} = launchOptions(page,node,owner,target)
       if (launching && modelMissing) {
         throw Error('「'+target.label+'」未列出模型 '+node.model+'，请重新选择模型')
@@ -1897,7 +1904,7 @@ export function createStandaloneHub({
           }
           n.launchedAgent = node.agent
           n.launchedModel = node.model
-          if (launching) {
+          if (launching || native) {
             n.launchedEffort = execRes?.launchedEffort ?? node.effort ?? ''
             if (n.effort===node.effort) n.effort=n.launchedEffort
           }

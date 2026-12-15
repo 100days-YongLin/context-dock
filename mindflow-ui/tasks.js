@@ -1,7 +1,7 @@
-  async function openDesktopNode(pageId,nodeId,prompt='') {
-    if (ui.snap.hubMode==='standalone') return showToast('请在所属 Mac 的 127.0.0.1:18960 打开 Codex');
-    const result=await requestHub('mindflow.openDesktop',{pageId,nodeId,prompt});
-    showToast(result.copied?'已复制任务与上下文，请在 Codex 粘贴并发送':'已打开 Codex 窗口');
+  async function openDesktopNode(pageId,nodeId) {
+    if (ui.snap.hubMode==='standalone') return showToast('请在所属 Mac 的本机面板打开 Codex');
+    await requestHub('mindflow.openDesktop',{pageId,nodeId});
+    showToast('已打开 Codex 窗口');
   }
 
   function spawnChildBranch(parentId) {
@@ -48,7 +48,7 @@
     const {models,hosts}=ui.snap.catalog;
     const preferredHost=task?.host || parent?.host || page.projectHost;
     const initialHost=hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
-    const modelKey=spawning?'codex::gpt-6.3-astra':source?.model?source.agent+'::'+source.model:'antigravity::gemini-4-neon';
+    const modelKey=spawning?'codex::gpt-6.3-astra':source?.model?(source.agent==='codex-native'?'codex':source.agent)+'::'+source.model:'antigravity::gemini-4-neon';
     let effort=spawning?'':source?.effort || '';
     openModal(`${formHead(heading,spawning?'bolt':'spark')}
       <div class="mf-body">
@@ -72,11 +72,11 @@
           <label for="task-runtime">执行模式</label>
           <select id="task-runtime" ${task?.orcaSessionId || task?.planId?'disabled':''}>
             <option value="orca">Orca</option>
-            <option value="codex-native" ${task?.agent==='codex-native'?'selected':''} ${ui.snap.hubMode==='standalone'?'disabled':''}>Codex 桌面端（原生浏览器）</option>
+            <option value="codex-native" ${task?.agent==='codex-native'?'selected':''} ${ui.snap.hubMode==='standalone' && !hosts.some(h=>h.codexExec)?'disabled':''}>Codex 原生（CLI）</option>
           </select>
           <div id="desktop-options" hidden>
-            <small>复制任务与上下文后，在本机 Codex 粘贴并发送。新会话首次发送后自动关联，模型和权限由桌面端管理。</small>
-            ${!editing && !parent && !resource?'<label for="desktop-session">导入已有会话</label><select id="desktop-session"><option value="">新建桌面会话</option></select>':''}
+            <small>直接发送至 Codex，模型和思考强度在原会话下次发送时生效。</small>
+            ${ui.snap.hubMode!=='standalone' && !editing && !parent && !resource?'<label for="desktop-session">导入已有会话</label><select id="desktop-session"><option value="">新建桌面会话</option></select>':''}
           </div>
           <div id="orca-options"><strong>运行模型与算力</strong>
           <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
@@ -107,31 +107,22 @@
     const desktop=()=>runtime.value==='codex-native';
     let availableThreads=[];
     function updateActions() {
-      byId('orca-options').hidden=desktop();
+
       byId('desktop-options').hidden=!desktop();
       if (run) {
         run.hidden=desktop() && !!sessions?.value;
-        run.textContent=desktop()?'复制并打开 Codex':spawning?'立即派生执行 ⌘↵':'创建并运行 ⌘↵';
+        run.textContent=spawning?'立即派生执行 ⌘↵':'创建并运行 ⌘↵';
         save.textContent=run.hidden?'导入会话':spawning?'仅创建待命':'仅创建';
-      }
-      if (desktop()) {
-        save.disabled=false;
-        if (run) {
-          run.disabled=run.hidden || !text.value.trim();
-          run.title='复制上下文，在 Codex 中粘贴发送';
-          save.classList.toggle('primary',run.disabled);
-        }
-        return;
       }
       const online=host().online;
       save.disabled=!model.value && !editing;
       if (run) {
-        run.disabled=!text.value.trim() || !online || !model.value;
+        run.disabled=run.hidden || !text.value.trim() || !online || !model.value;
         run.title=!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter';
         save.classList.toggle('primary',run.disabled);
       }
       const defaultLevel=models.find(m=>m.value===model.value)?.defaultEffort || '';
-      byId('task-relay').hidden=!task?.orcaSessionId || (device.value===origin &&
+      byId('task-relay').hidden=desktop() || !task?.orcaSessionId || (device.value===origin &&
         model.value===(task.launchedAgent || task.agent)+'::'+(task.launchedModel || task.model) &&
         effort===(task.launchedEffort || task.effort || defaultLevel));
     }
@@ -144,7 +135,7 @@
       updateActions();
     }
     function paintModels(preferred) {
-      const {available,selected}=taskModelOptions(host(),models,preferred);
+      const {available,selected}=taskModelOptions(desktop()?{}:host(),desktop()?models.filter(m=>m.value.startsWith('codex::')):models,preferred);
       model.replaceChildren();
       for (const [agent,label] of [['antigravity','Antigravity · Gemini & Claude'],['codex','Codex · OpenAI']]) {
         const group=document.createElement('optgroup');
@@ -155,11 +146,20 @@
       if (selected) model.value=selected.value;
       paintEfforts();
     }
-    paintModels(modelKey);
+    function paintRuntime() {
+      const standalone=ui.snap.hubMode==='standalone';
+      const local=ui.snap.hubConfig?.enabled?ui.snap.hubConfig.workerId:'local';
+      device.disabled=desktop() && (!!task?.orcaSessionId || !standalone);
+      for (const opt of device.options) opt.disabled=desktop() && standalone && !hosts.find(h=>h.id===opt.value)?.codexExec;
+      if (desktop()) device.value=task?.orcaSessionId?origin:standalone?hosts.find(h=>h.codexExec)?.id:local;
+      else device.value=initialHost?.id || 'auto';
+      paintModels(modelKey);
+    }
+    paintRuntime();
     let configDirty=false;
     runtime.onchange=async()=>{
       configDirty=true;
-      updateActions();
+      paintRuntime();
       if (!desktop() || !sessions || availableThreads.length) return;
       try {
         availableThreads=await callHub('mindflow.nativeSessions',{});
@@ -169,6 +169,7 @@
     if (sessions) sessions.onchange=()=>{
       const t=availableThreads.find(t=>t.orcaSessionId===sessions.value);
       name.value=t?.title || title;
+      if (t?.model) paintModels('codex::'+t.model);
       updateActions();
     };
     device.onchange=()=>{configDirty=true;paintModels(model.value);};
@@ -195,7 +196,7 @@
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
       const [agent,modelId]=model.value.split('::');
       const fields={title:name.value.trim(),duty:duty.value.trim().slice(0,32),note:byId('task-note').value.trim()};
-      const config=desktop()?{host:ui.snap.hubConfig?.enabled?ui.snap.hubConfig.workerId:'local',agent:'codex-native',model:'desktop',effort:''}:{host:device.value,agent,model:modelId,effort};
+      const config={host:device.value,agent:desktop()?'codex-native':agent,model:modelId,effort};
       const prompt=text?.value || '';
       save.disabled=true;
       if (desktop() && sessions?.value) return runUiTask(async()=>{
@@ -216,7 +217,7 @@
           const modeChanged=desktop()!==(task.agent==='codex-native');
           const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
             effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
-          const changed=configDirty && (modeChanged || (!desktop() && model.value && settingsChanged));
+          const changed=configDirty && (modeChanged || (model.value && settingsChanged));
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=sync?.checked && fields.title!==task.title;
           let id=task.id;
@@ -243,8 +244,6 @@
   }
 
   async function createTask(page,parent,resource,fields,immediate) {
-    const launchDesktop=immediate && fields.agent==='codex-native';
-    if (launchDesktop) immediate=false;
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
     const direction=resource?.resourceType==='feishu-bot'?'downstream':'upstream';
@@ -264,7 +263,7 @@
     let persisted=false;
     const pending={node,pageId,beforeLaunch:true};
     async function create() {
-      if (parent && immediate && !pending.cancelLaunch) {
+      if (parent && immediate && fields.agent!=='codex-native' && !pending.cancelLaunch) {
         pending.beforeLaunch=false;
         const result=await callHub('mindflow.spawnSubagent',{pageId,childNodeId:nodeId,parentNodeId:parentId,
           parentSessionId:parent.orcaSessionId || '',workDir:parent.workDir || page.workDir || '',
@@ -276,7 +275,7 @@
       if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
       pending.beforeLaunch=false;
-      if (launchDesktop) await openDesktopNode(pageId,nodeId,fields.prompt);
+
       if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
       return result;
     }

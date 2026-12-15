@@ -148,6 +148,6 @@ orca plugin dev load ./context-dock-plugin
 
 在已安装官方 Codex 桌面应用的 Mac 上运行 `node scripts/install-codex-hooks.mjs`，再运行 `./scripts/install-dashboard.sh`。安装器备份原有 hooks.json，只追加或更新自己的六项命令，不修改信任设置。若 Codex 提示审阅新 Hook，请在桌面端核对脚本。未启用 Hook 时仍可通过只读 SQLite 和 Worker 心跳对账。
 
-在本机 http://127.0.0.1:18960 新建任务，将执行模式从默认 Orca 切换为「Codex 桌面端（原生浏览器）」。可直接导入已有桌面会话，或选择「复制并打开 Codex」。新会话请在 10 分钟内将完整剪贴板内容作为第一条消息粘贴并发送，保留首行认领标记。未匹配的会话不会自动绑定。已绑定会话固定执行模式，续聊直接打开对应窗口，附件、模型、权限和停止操作在桌面端处理。
+在本机 http://127.0.0.1:18960 新建任务，选择「Codex 原生（CLI）」。执行设备需已安装并登录 Codex CLI。首次发送通过 `codex exec` 绑定线程，续聊通过 `codex exec resume` 沿用原线程，模型与思考强度在下一轮生效。运行时可排队或停止由此服务启动的进程。可导入本机已有桌面会话，也可用「打开 Codex 窗口」查看对应线程。CLI 沿用用户权限配置，共享会话不保证获得桌面专属浏览器授权。
 
 本机读取 Codex Desktop 的 state_5.sqlite 与 thread_history_1.sqlite，不读取推理内容或工具参数。已绑定会话的状态、最新回复摘要和按需读取的历史可通过配置的 Hub 访问。独立 Hub 网页可查看已绑定任务，不能控制本机剪贴板。真实浏览器能力取决于桌面端插件与用户授权。

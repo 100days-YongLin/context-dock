@@ -1,3 +1,4 @@
+import {runCodex,codexBinary} from './codex-exec.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
@@ -389,6 +390,12 @@ function createEmbeddedConnector(cfg, vaultDir) {
         // A heartbeat already on the wire may still contain pre-stop state.
         if (heartbeatInFlight) await heartbeatInFlight
         await sendHeartbeat()
+      } else if (type==='runNode' && payload.node?.agent==='codex-native') {
+        result=await runCodex(payload,{signal:dispatch.signal,vaultDir,workerId:cfg.workerId,notify:async()=>{
+          if (heartbeatInFlight) await heartbeatInFlight
+          await sendHeartbeat()
+        }})
+        desktopIds.add(result.orcaSessionId)
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
         const workDir = cleanWorkDirInput(payload.workDir)
@@ -525,11 +532,10 @@ function createEmbeddedConnector(cfg, vaultDir) {
             workerId: cfg.workerId,
             label: cfg.workerName,
             selectionAck,
-            capabilities: { pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
+            capabilities: { codexExec:Boolean(codexBinary()), pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true
             },
-            agents: index.agents.filter(a=>a.agent!=='codex-native' || desktopIds.has(a.orcaSessionId) ||
-              (a.nativeClaim?.host===cfg.workerId && a.nativeClaim.expires>Date.now())),
+            agents: index.agents.filter(a=>a.agent!=='codex-native' || desktopIds.has(a.orcaSessionId)),
             models: cat.models,
             projects: index.projects,
             shelf: vaultTel.shelf,

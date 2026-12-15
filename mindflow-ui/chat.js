@@ -345,9 +345,7 @@
         paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],false);
         return;
       }
-      const empty = node.agent==='codex-native'
-        ? '<div class="tool-group-pill" style="margin:auto">复制任务后，在新开的 Codex 会话粘贴并发送，首次发送后自动关联。</div>'
-        : `
+      const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
         </div>`;
@@ -666,7 +664,7 @@
           ${attCount?`<span class="queue-att-tag" title="${esc(attNames)}">${ICONS.paperclip}${attCount>1?attCount:''}</span>`:''}
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回修改" aria-label="撤回修改">${ICONS.pencil}</button>
-            <button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>
+            <button type="button" ${node.agent==='codex-native' && node.liveState==='working'?'hidden':''} class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>
             <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除" aria-label="移除">×</button>
           </span>
         </div>`;
@@ -789,11 +787,7 @@
     const imageKey=inp.dataset.images;
     const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
-    if (node.agent==='codex-native') {
-      if (allAttachments.length) return showToast('请在 Codex 桌面端添加附件');
-      if (text) return runUiTask(()=>openDesktopNode(page.id,node.id,text));
-      return;
-    }
+    if (node.agent==='codex-native') steer=false;
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
     if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
@@ -807,7 +801,7 @@
     const rawFiles = allAttachments.filter(x => !x.isImage).map(x => ({ ...x }));
     const key = inp.dataset.key;
 
-    const relay = node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
+    const relay = node.agent!=='codex-native' && node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
       || (node.launchedAgent && node.launchedAgent !== node.agent)
       || (node.sessionHost && node.sessionHost !== node.host)
       || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));

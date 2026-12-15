@@ -21,6 +21,7 @@
   }
 
   function findModelMeta(agent, model) {
+    if (agent==='codex-native') agent='codex';
     const models = ui.snap?.catalog?.models || [];
     const key = `${agent || 'antigravity'}::${model || ''}`;
     const hit = models.find((m) => m.value === key);
@@ -159,7 +160,7 @@
     const hostLabel = stripLeadingEmoji(host.label);
     const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
     const desktop=node.agent==='codex-native';
-    const model = desktop?'Codex 桌面端':shortNodeModel(node);
+    const model = desktop?findModelMeta(node.agent,node.model).cleanLabel:shortNodeModel(node);
     const engine = desktop || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = executing(node,host,plan);
@@ -512,14 +513,15 @@
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
-    const keys = findHostMeta(node.host).modelKeys;
+    const native=node.agent==='codex-native';
+    const keys = native?null:findHostMeta(node.host).modelKeys;
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
     });
-    const curVal = `${node.agent || 'antigravity'}::${node.model || ''}`;
+    const curVal = `${native?'codex':node.agent || 'antigravity'}::${node.model || ''}`;
 
-    const agModels = models.filter((m) => m.agent === 'antigravity');
+    const agModels = native?[]:models.filter((m) => m.agent === 'antigravity');
     const cxModels = models.filter((m) => m.agent === 'codex');
 
     const renderGroup = (title, list, icon) => list.length === 0 ? '' : `
@@ -530,7 +532,7 @@
           <button class="pop-item ${active ? 'active' : ''}"
                   data-action="pick-node-model"
                   data-node-id="${esc(nodeId)}"
-                  data-agent="${esc(m.agent)}"
+                  data-agent="${esc(native?'codex-native':m.agent)}"
                   data-model="${esc(m.model)}">
             <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}</span></span>
             ${active ? ICONS.check : ''}

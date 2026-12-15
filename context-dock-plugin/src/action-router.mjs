@@ -442,7 +442,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       if (payload.op==='importSession' && payload.agent==='codex-native') {
         const t=await authorizeImport(payload.orcaSessionId)
         const cfg=getHubConfig(vaultDir)
-        payload={...payload,workDir:t.cwd,model:t.model || 'desktop',host:cfg.enabled?cfg.workerId:'local'}
+        payload={...payload,workDir:t.cwd,model:payload.model || t.model || 'desktop',host:cfg.enabled?cfg.workerId:'local'}
       }
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.mutate', payload || {})
       if (remote) {

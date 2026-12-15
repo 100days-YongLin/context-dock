@@ -2234,6 +2234,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
   .canvas-question .question-option { min-height:34px; margin-top:2px; padding:5px 7px; }
   .canvas-question .question-submit { position:relative; z-index:1; }
+
+  .history-note:has(+ .relay-divider) { display:none; }
+  .relay-divider {
+    display:flex; align-items:center; gap:10px; width:100%; padding:3px 0 9px;
+    color:var(--muted); font-size:11.5px; line-height:1.5; text-align:center; overflow-wrap:anywhere;
+  }
+  .relay-divider::before,.relay-divider::after {
+    content:""; flex:1 0 18px; height:1px; background:var(--border);
+  }
+  .relay-change { color:var(--accent-fg); }
+  .ins-messages .relay-excerpt { color:var(--fg-2); margin-bottom:9px; }
+  .relay-excerpt .msg-body { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -4252,6 +4264,37 @@ SOFTWARE.
       (!node.orcaSessionId && !node.liveState && ['running','sending'].includes(node.planStepState));
   }
 
+  function sessionRelay(node) {
+    if (!node.orcaSessionId || node.agent==='codex-native') return '';
+    const owner=node.sessionHost || node.launchedHost;
+    const target=relayTargetHost(node);
+    if (owner && owner!==target && (owner.startsWith('env:') || target?.startsWith('env:') ||
+        !['local','auto'].includes(owner))) return 'device';
+    const changed=(node.launchedAgent && node.launchedAgent!==node.agent) ||
+      (node.launchedModel && node.model && node.launchedModel!==node.model) || effortRelay(node);
+    return changed ? 'conversation' : '';
+  }
+
+  // Hub aliases resolve to the owning worker. A local Orca env: is a distinct device.
+  function relayTargetHost(node) {
+    const owner=node.sessionHost || node.launchedHost;
+    if (node.orcaSessionId && owner && !owner.startsWith('env:') && !['auto','local'].includes(owner) &&
+        (!node.host || ['local','auto'].includes(node.host))) return owner;
+    return node.host;
+  }
+
+  function queueNextMessage(node,relay) {
+    if (!node.orcaSessionId || relay==='device') return false;
+    return ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id) ||
+      (relay==='conversation' && Boolean(node.messageQueue?.length || node.hasPendingQuestion));
+  }
+
+  function conversationRelayNote(node) {
+    const when=node.messageQueue?.length ? '下一条待发消息' :
+      queueNextMessage(node,'conversation') ? '本轮结束后，下次发送' : '下次发送';
+    return when+'将用新配置接续前文，长对话会截取。';
+  }
+
   function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true,dismissed=dismissedQuestions) {
     return node.kind!=='resource' && (needsAnswer(node,dismissed) || executing(node,host,plan,includeBusy));
   }
@@ -4423,7 +4466,7 @@ SOFTWARE.
   }
   function checkTarget(node) {
     if (!node) return false;
-    if (findHostMeta(node.host).online !== false) return true;
+    if (findHostMeta(relayTargetHost(node)).online !== false) return true;
     showToast('执行机器离线，请先选择在线机器。草稿已保留');
     return false;
   }
@@ -4528,13 +4571,10 @@ SOFTWARE.
 
   function showTaskDetails(page,node) {
     const id = esc(node.id);
-    const host = findHostMeta(node.host);
+    const host = findHostMeta(relayTargetHost(node));
     const model = findModelMeta(node.agent,node.model);
     const parent = page.nodes.find(n => n.id === node.parentId);
-    const relay = node.agent!=='codex-native' && node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
-      || (node.launchedAgent && node.launchedAgent !== node.agent)
-      || (node.sessionHost && node.sessionHost !== node.host)
-      || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
+    const relay=sessionRelay(node);
     const inputs = node.inputs || [];
     const inExpanded = ui.expandedInputs.has(node.id);
     const inherited = inputs.filter(i=>i.kind==='output');
@@ -4613,7 +4653,7 @@ SOFTWARE.
     const note = byId('relay-note');
     note.hidden = !relay && !missing;
     note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
-      : '将在 '+host.label+' 以新模型/强度新建会话接力。';
+      : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。';
     const destination = byId('target-project');
     destination.hidden = !node.launchOptions?.needsProject;
     if (!destination.hidden) {
@@ -4644,31 +4684,22 @@ SOFTWARE.
   }
 
   function renderSendControls(node,host,relay,missing) {
-    const isSessionActive = Boolean(
-      node.orcaSessionId &&
-      !relay &&
-      (['working', 'waiting', 'blocked'].includes(node.liveState) || ui.busyNodes.has(node.id))
-    );
+    const isSessionActive=queueNextMessage(node,relay);
+    const carry=relay==='conversation';
     const send = byId('ins-send-btn');
     const steerBtn = byId('ins-steer-btn');
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
-    steerBtn.dataset.available=String(isSessionActive && node.agent!=='codex-native');
+    steerBtn.dataset.available=String(isSessionActive && !carry && node.agent!=='codex-native');
     updateSendAvailability();
-    const label = launchBusyBlock
-      ? '启动中'
-      : relay
-        ? '新会话接力'
-        : isSessionActive
-          ? '加入待发队列'
-          : node.orcaSessionId
-            ? '发送'
-            : '启动任务';
-    send.title = isSessionActive && node.agent==='codex-native' ? '加入待发队列 · 当前轮结束后自动发送' : isSessionActive
+    const label=launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
+      carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : '启动任务';
+    send.title = isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :
+      isSessionActive && node.agent==='codex-native' ? '加入待发队列 · 当前轮结束后自动发送' : isSessionActive
       ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
       : label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label', label);
-    send.innerHTML = launchBusyBlock ? ICONS.spinner : relay ? ICONS.relay : isSessionActive ? ICONS.stack : ICONS.arrowUp;
+    send.innerHTML = launchBusyBlock ? ICONS.spinner : isSessionActive ? ICONS.stack : relay ? ICONS.relay : ICONS.arrowUp;
   }
 
   function bindInspectorResizer(handle,stage,drawer) {
@@ -4779,7 +4810,7 @@ SOFTWARE.
     const inherited=cleanNodeOutputs(parent?.outputs).length;
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {models,hosts}=ui.snap.catalog;
-    const preferredHost=task?.host || parent?.host || page.projectHost;
+    const preferredHost=(task && relayTargetHost(task)) || parent?.host || page.projectHost;
     const initialHost=hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
     const modelKey=spawning?'codex::gpt-6.3-astra':source?.model?(source.agent==='codex-native'?'codex':source.agent)+'::'+source.model:'antigravity::gemini-4-neon';
     let effort=spawning?'':source?.effort || '';
@@ -4854,10 +4885,12 @@ SOFTWARE.
         run.title=!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter';
         save.classList.toggle('primary',run.disabled);
       }
-      const defaultLevel=models.find(m=>m.value===model.value)?.defaultEffort || '';
-      byId('task-relay').hidden=desktop() || !task?.orcaSessionId || (device.value===origin &&
-        model.value===(task.launchedAgent || task.agent)+'::'+(task.launchedModel || task.model) &&
-        effort===(task.launchedEffort || task.effort || defaultLevel));
+      const note=byId('task-relay');
+      const [agent,modelId]=model.value.split('::');
+      const relay=!desktop() && task?.orcaSessionId && sessionRelay({...task,agent,model:modelId,
+        host:device.value,sessionHost:origin,effort});
+      note.hidden=!relay;
+      if (relay) note.textContent=relay==='conversation' ? conversationRelayNote(task) : '将在下次发送消息时切换设备。';
     }
     function paintEfforts() {
       const meta=models.find(m=>m.value===model.value);
@@ -7441,7 +7474,7 @@ SOFTWARE.
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
     const native=node.agent==='codex-native';
-    const keys = native?null:findHostMeta(node.host).modelKeys;
+    const keys = native?null:findHostMeta(relayTargetHost(node)).modelKeys;
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -7484,7 +7517,7 @@ SOFTWARE.
     const hosts = ui.snap?.catalog?.hosts || [];
 
     const itemsHtml = hosts.map((h) => {
-      const active = h.id === node.host;
+      const active = h.id === relayTargetHost(node);
       const online = h.online !== false && h.kind !== 'placeholder';
       return `
         <button class="pop-item ${active ? 'active' : ''}"
@@ -7555,6 +7588,10 @@ SOFTWARE.
         if (before) await before;
         const result=await requestHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,...patch});
         const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+        if (saved && 'model' in patch) {
+          const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+          if (current) current.launchOptions=saved.launchOptions;
+        }
         for (const key of Object.keys(patch)) entry.base[key]=saved ? saved[key] : patch[key];
       } catch (err) {
         showToast(err.message);
@@ -8482,6 +8519,7 @@ SOFTWARE.
             (current.sessionHost || current.host)!==(node.sessionHost || node.host)) return;
       } else if (ui.inspectorNodeId!==node.id) return;
       const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
+        answerQuestion:true,expectedSessionId:node.orcaSessionId,
         steer:card.dataset.steer==='true',images:[],files:[],totalBytes:0,createdAt:Date.now(),
         baselineUserCount:canvasCard ? canvasUsers : (byId('ins-messages').messages || []).filter(m=>m.role==='user').length};
       hideQuestion(card,question,key);
@@ -8569,7 +8607,7 @@ SOFTWARE.
     }
   }
 
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {atStart=true,modelId='',models=[]}={}) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -8583,6 +8621,7 @@ SOFTWARE.
     }
 
     const blocks = [];
+    const firstUser=atStart ? entries.findIndex(e=>e?.role==='user') : -1;
     let toolBatch = [];
 
     const flushTools = () => {
@@ -8637,6 +8676,9 @@ SOFTWARE.
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const text=isUser?unpackPrompt(rawText):rawText;
+      const relayEnvelope=isUser && unpacked.text.startsWith('【上游/前序节点接力背景】\n') &&
+        unpacked.text.includes('\n【MindFlow 对话接力】\n') && text!==unpacked.text;
+      if (relayEnvelope && index===firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
       const seenImgPaths=new Set();
       const images=[];
       for (const candidate of [...unpacked.images,...(e.images || [])]) {
@@ -8650,7 +8692,7 @@ SOFTWARE.
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
-        ${text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        ${relayEnvelope || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
           ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
@@ -8667,6 +8709,30 @@ SOFTWARE.
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
     </div>`);
     return blocks.join('');
+  }
+
+  // History is a read-only excerpt, never a journal entry or a source of chat actions.
+  function renderRelayHistory(envelope,currentModel,modelId,models) {
+    const header=envelope.split(/\n【(?:本节点挂载的输入上下文|当前节点团队拓扑|当前节点任务：[^\n]+)】\n/,1)[0];
+    const line=header.match(/\n【MindFlow 对话接力】\n([^\n]+)/)?.[1];
+    if (!line) return '';
+    let history;
+    try { history=JSON.parse(line); } catch { return ''; }
+    if (typeof history?.model!=='string' || typeof history.truncated!=='boolean' ||
+        !Array.isArray(history.entries) || !history.entries.every(e=>
+          (e?.role==='user' || e?.role==='assistant') && typeof e.text==='string')) return '';
+    const id=history.model.trim();
+    const matches=models.filter(m=>m.value===id || m.model===id || m.value?.split('::')[1]===id);
+    const previous=matches.length===1 && matches[0].label ? stripLeadingEmoji(matches[0].label) : id;
+    const title=previous && currentModel && previous!==currentModel && id!==modelId ?
+      esc(previous)+' → '+esc(currentModel) : '已用新配置接续对话';
+    return '<div class="relay-divider">此前对话 · 只读'+(history.truncated?' · 部分前文已省略':'')+'</div>'+
+      history.entries.map(({role,text})=>{
+        const body=role==='user' ? unpackPrompt(text) : text;
+        if (!body.trim()) return '';
+        return '<div class="msg-card relay-excerpt '+role+'" role="group" aria-label="前文 · '+
+          (role==='user'?'你':'助手')+'"><div class="msg-body">'+esc(body)+'</div></div>';
+      }).join('')+'<div class="relay-divider relay-change">'+title+'</div>';
   }
 
   // Keep recent conversations in this panel only. Always revalidate on return.
@@ -8690,7 +8756,7 @@ SOFTWARE.
         const raw = String(e.text || e.content || e.summary || '').trim();
         const unpackedText = unpackPrompt(raw).trim();
         const normalizedUnpacked = (unpackedText === '请查看附图。' || unpackedText === '请查看并处理所附文件。') ? '' : unpackedText;
-        if (normOpt && (unpackedText === normOpt || raw.includes(normOpt))) return true;
+        if (normOpt && (unpackedText === normOpt || (!raw.includes('【MindFlow 对话接力】') && raw.includes(normOpt)))) return true;
         if (!normOpt && !normalizedUnpacked) return true;
         return false;
       });
@@ -8893,7 +8959,7 @@ SOFTWARE.
     }
 
     restoreComposer(node.id);
-    const modelMeta = findModelMeta(node.agent,node.model);
+    const modelMeta = findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
     const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]);
@@ -8987,7 +9053,8 @@ SOFTWARE.
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
-        chat.offlineHostLabel,!box.stepSid
+        chat.offlineHostLabel,!box.stepSid,
+        {atStart:!chat.cursor,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
       const messages = chat.entries || [];
       const offset=box.scrollHeight-box.scrollTop;
@@ -9212,7 +9279,9 @@ SOFTWARE.
     if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
-    const sig = JSON.stringify([key,node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const carry=Boolean(node.orcaSessionId && sessionRelay(node)==='conversation');
+    const hideNow=carry || (node.agent==='codex-native' && node.liveState==='working');
+    const sig = JSON.stringify([key,hideNow,node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -9235,7 +9304,7 @@ SOFTWARE.
           ${attCount?`<span class="queue-att-tag" title="${esc(attNames)}">${ICONS.paperclip}${attCount>1?attCount:''}</span>`:''}
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回修改" aria-label="撤回修改">${ICONS.pencil}</button>
-            <button type="button" ${node.agent==='codex-native' && node.liveState==='working'?'hidden':''} class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>
+            ${hideNow?'':`<button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>`}
             <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除" aria-label="移除">×</button>
           </span>
         </div>`;
@@ -9257,6 +9326,7 @@ SOFTWARE.
     const itemId = btn.dataset.qid;
     const node = page.nodes.find(n=>n.id===nodeId);
     if (!node || queueTray.dataset.key!==queueKey(page.id,nodeId)) return;
+    if (op==='sendNow' && sessionRelay(node)==='conversation') return;
     const ledger = reconcileNodeQueue(page.id,node);
     const q = node.messageQueue.find(item=>item.id===itemId);
     if (!q) return;
@@ -9287,6 +9357,7 @@ SOFTWARE.
         ...(optEntry.targetWorkDir ? { targetWorkDir: optEntry.targetWorkDir } : {}),
         images: optEntry.images,
         files: optEntry.files,
+        ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
         steer: Boolean(optEntry.steer),
         promptOverride: optEntry.text
       });
@@ -9295,7 +9366,10 @@ SOFTWARE.
       finishDispatch();
       if (optEntry.stopped) return;
       acceptChatSnapshot(result);
-      repaintOptimisticInPlace(targetNodeId, true);
+      const bound=result?.pages?.find(p=>p.id===pageId)?.nodes.find(n=>n.id===targetNodeId);
+      if (optEntry.launching && bound?.orcaSessionId && bound.orcaSessionId!==curNode?.orcaSessionId) {
+        optEntry.baselineUserCount=0;
+      } else repaintOptimisticInPlace(targetNodeId, true);
       renderAll(true);
       if (ui.inspectorNodeId === targetNodeId) await refreshInspectorChat(true);
     } catch (err) {
@@ -9372,15 +9446,10 @@ SOFTWARE.
     const rawFiles = allAttachments.filter(x => !x.isImage).map(x => ({ ...x }));
     const key = inp.dataset.key;
 
-    const relay = node.agent!=='codex-native' && node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
-      || (node.launchedAgent && node.launchedAgent !== node.agent)
-      || (node.sessionHost && node.sessionHost !== node.host)
-      || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
-    const isSessionBusy = Boolean(
-      node.orcaSessionId &&
-      !relay &&
-      (['working', 'waiting', 'blocked'].includes(node.liveState) || ui.busyNodes.has(targetNodeId))
-    );
+    const relay=sessionRelay(node);
+    if (relay==='conversation') steer=false;
+    const enqueue=queueNextMessage(node,relay) && !steer;
+    if (!enqueue && ui.busyNodes.has(targetNodeId) && !steer) return;
 
     // 0ms 立即清空输入框与附件栏，给用户明确的回车即时反馈
     for (const item of allAttachments) removeImage(imageKey, item);
@@ -9390,7 +9459,7 @@ SOFTWARE.
     updateSendAvailability();
     if (!mobileMedia.matches) inp.focus();
 
-    if (isSessionBusy && !steer) {
+    if (enqueue) {
       const itemId = 'q_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
       const createdAt = Date.now();
       const ledger = reconcileNodeQueue(page.id,node);
@@ -9401,7 +9470,6 @@ SOFTWARE.
       return writeQueue(page,node,{op:'enqueue',itemId,text,images:rawImages,files:rawFiles},{key,imageKey});
     }
 
-    if (ui.busyNodes.has(targetNodeId) && !steer) return;
     const box = byId('ins-messages');
     const curEntries = Array.isArray(box?.messages) ? box.messages : [];
     const baselineUserCount = curEntries.filter(m => m && m.role === 'user').length;
@@ -9638,6 +9706,12 @@ SOFTWARE.
       const opt = list.find(x => x.id === optBtn.dataset.optId);
       if (!opt) return;
       if (optBtn.dataset.optOp === 'retry') {
+        const node=activePage()?.nodes.find(n=>n.id===nodeId);
+        if (!opt.answerQuestion && node && sessionRelay(node)==='conversation') {
+          if (queueNextMessage(node,'conversation')) return showToast('请撤回修改后加入待发队列');
+          opt.steer=false;
+          opt.launching=true;
+        }
         void dispatchOptimisticSend(opt);
         return;
       }
@@ -10920,11 +10994,12 @@ SOFTWARE.
         const { nodeId, agent, model } = actionEl.dataset;
         closePopMenu();
         const page = activePage();
-        if (!page) return;
-        return void runUiTask(async () => {
-          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, agent, model });
-          renderAll(true);
-        });
+        const node=page?.nodes.find(n=>n.id===nodeId);
+        if (!node) return;
+        // Serialize rapid model/effort edits with the next send, including queued sends.
+        const meta=findModelMeta(agent,model);
+        const effort=node.effort ? taskEffortOptions(meta,node.effort).selected : '';
+        return updateTaskOptimistically(page,nodeId,{agent,model,effort});
       }
       if (act === 'pick-node-host') {
         const { nodeId, hostId } = actionEl.dataset;

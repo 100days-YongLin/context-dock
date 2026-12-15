@@ -18,6 +18,7 @@ import {
   queryOrcaProjectsAndWorkspaces
 } from './macos-bridge.mjs'
 import {
+  localBots,
   focusNativeOrcaSession,
   getMindflowSnapshot,
   manageLocalMindflowQueue,
@@ -267,6 +268,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       if (!fs.existsSync(abs)) {
         throw new Error(`文件不存在: ${abs}`)
       }
+      if (['.mindflow-bot-secrets.json','bot-secrets.json'].includes(path.basename(fs.realpathSync(abs)))) throw Error('机器人凭据不可预览')
       const st = fs.statSync(abs)
       if (!st.isFile()) {
         throw new Error('目标是文件夹，无法按文本预览')
@@ -384,6 +386,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         if (remote) return remote
       } catch (err) {
         const localFallback = await getMindflowSnapshot(vaultDir, {
+          notifyBots:false,
           forceCatalog: Boolean(payload?.forceCatalog)
         })
         return {
@@ -412,6 +415,10 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     case 'mindflow.readImage': {
       const remote=await callRemoteHubIfEnabled(vaultDir,'mindflow.readImage',payload || {})
       return remote || readMindflowImage(vaultDir,payload || {})
+    }
+    case 'mindflow.testBotTarget': {
+      const remote=await callRemoteHubIfEnabled(vaultDir,action,payload)
+      return remote || localBots(vaultDir).test(payload)
     }
     case 'mindflow.mutate': {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.mutate', payload || {})

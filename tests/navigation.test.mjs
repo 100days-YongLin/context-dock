@@ -292,7 +292,8 @@ test('default view mode is mindmap and refresh restores persisted active page an
   boot1.savePersistedNavState('page_b')
   const html=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
   assert.doesNotMatch(html,/class="mode-tabs"|data-action="(?:list-view|map-view|plan)"|id="plan-count"/)
-  assert.match(html,/data-action="add-resource"/)
+  assert.match(html,/data-drop-choice="input"/)
+  assert.doesNotMatch(html,/id="server-dock"|class="work-tools"|class="work-hint"/)
 
   // 2. Simulate full browser refresh where server activePageId was left on page_a
   const boot2 = makeCtx(store.get('mindflow_view_mode'))
@@ -859,7 +860,7 @@ test('edge drag updates only adjacent paths from cached local rectangles',()=>{
   assert.equal(layer.children[2].d,undefined)
 })
 
-test('deployment dock combines device overrides, Ubuntu and SSH without inventing connectivity',async()=>{
+test('endpoint menu combines device overrides, Ubuntu and SSH without inventing connectivity',async()=>{
   const {serverStatus}=await import('../mindflow-hub/context.mjs')
   const read=file=>fs.readFileSync(new URL('../mindflow-ui/'+file,import.meta.url),'utf8')
   const snap={catalog:{hosts:[{id:'auto'},{id:'mac',label:'MacBook Pro',online:true},{id:'mini',label:'Mac Mini',online:false}]},
@@ -867,14 +868,25 @@ test('deployment dock combines device overrides, Ubuntu and SSH without inventin
       {id:'t',transport:'device',name:'Mac Mini',deviceId:'mini',deployPath:'/app'},
       {id:'external',name:'测试机',transport:'ssh',sshTarget:'user@host'}]}
   const c=vm.createContext({URL,serverStatus,stripLeadingEmoji:String,ui:{snap},esc:String,ICONS:{serverBadge:'badge',serverMark:'mark'}})
-  vm.runInContext(read('deploy.js').split('  let dockWidth')[0]+read('resources.js').split('  async function resourceMutation')[0],c)
+  vm.runInContext(read('deploy.js')+read('resources.js').split('  async function resourceMutation')[0],c)
   const targets=c.resolveDeployTargets(snap)
   assert.deepEqual(Array.from(targets,t=>t.name+' '+t.status),['MacBook Pro 在线','Mac Mini 离线','Ubuntu 在线','测试机 已配置'])
   const server={...targets[1],kind:'resource',resourceType:'server',title:'Mac Mini'}
   const layout=c.resourceLayout({nodes:[server,{id:'task',downstreamIds:['t']}]})
   assert.equal(layout.edges[0].label,'部署 → Mac Mini')
   assert.match(layout.positions.get('task').downstream[0],/kind-server.*mark.*离线.*\/app/s)
-  assert.match(read('shell.html'),/class="work-tools">[^]*?data-action="add-resource"[^]*?id="server-dock"/)
+  vm.runInContext(read('bots.js'),c)
+  snap.botTargets=[{id:'b',name:'研发群',mode:'webhook',maskedToken:'••••abcd',status:'ready',notifyOnDone:true,hookToken:'mock_private_abcd'}]
+  const bot={kind:'resource',resourceType:'feishu-bot',id:'r',botId:'b',title:'研发群'}
+  const notifications=c.resourceLayout({nodes:[bot,{id:'task',downstreamIds:['r']}]})
+  assert.equal(notifications.edges[0].label,'通知 → 研发群')
+  const card=notifications.positions.get('task').downstream[0]
+  assert.match(card,/kind-feishu-bot.*已就绪.*完成自动推送.*••••abcd/s)
+  assert.doesNotMatch(card+c.botChoices(),/mock_private|class="link-port"/)
+  assert.doesNotMatch(read('shell.html'),/work-tools|server-dock|work-hint/)
+  assert.match(read('shell.html'),/class="zoom-hud">\s*<button[^>]+data-action="add-root-task"/)
+  assert.match(read('canvas.js'),/class="in-port"/)
+  assert.match(read('endpoints.js'),/新建下游 Agent[^]*绑定部署服务器[^]*绑定飞书机器人通知/)
   snap.hubConfig={hubUrl:'https://host:18960'}
   assert.equal(c.resolveDeployTargets(snap).length,3)
 })

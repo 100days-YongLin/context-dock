@@ -133,3 +133,16 @@
   --server-ok:light-dark(#087951,#58daa3);
 }
 :root[data-theme="light"] { --server-mark:.09 }
+
+:root {
+  --bot-glass:
+    linear-gradient(128deg,light-dark(#ffffffb0,#9effdf12),transparent 48%),
+    linear-gradient(145deg,light-dark(#edfff6,#12352d),light-dark(#d8f4e8,#10231f));
+  --bot-edge:light-dark(#08795242,#60e6b653);
+  --bot-ink:light-dark(#086345,#89efc5);
+  --bot-badge:light-dark(#00845717,#58e8b319);
+  --bot-sub:light-dark(#405f54,#aecdc1);
+  --bot-error:light-dark(#a72c31,#ffaaa5);
+  --bot-mark:.105;
+}
+:root[data-theme="light"] { --bot-mark:.085 }

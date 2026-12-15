@@ -24,7 +24,7 @@
     return {levels,selected:[previous,model?.defaultEffort,...levels].find(v=>levels.includes(v)) || ''};
   }
 
-  function openTaskModal(mode,source) {
+  function openTaskModal(mode,source,offset) {
     const page=activePage();
     if (!page) return;
     const importing=mode==='import-session', editing=mode==='edit' || importing;
@@ -150,7 +150,7 @@
       save.disabled=true;
       if (!editing) {
         closeModal();
-        return createTask(page,parent,resource?source:null,{...fields,...config,prompt},immediate);
+        return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate);
       }
       return runUiTask(async()=>{
         try {

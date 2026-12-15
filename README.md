@@ -111,7 +111,9 @@ bash mindflow-hub/deploy/install-mac-worker.sh \
 
 ### 修改画布与回归检查
 
-编辑 `mindflow-ui/` 下的页面模板、样式和脚本。Orca 和 Ubuntu 分别加载独立 HTML，两个入口均从同一套源码生成，无需安装打包依赖。构建时也会将共享模块（`layout.mjs`、`queue.mjs`、`team.mjs`、`labels.mjs`、`context.mjs`、`history.mjs`、`images.mjs`、`workflows.mjs`、`plan-graph.mjs`）从 `mindflow-hub/` 同步到插件，独立部署 Hub 时请连同这些模块一起发布。
+编辑 `mindflow-ui/` 下的页面模板、样式和脚本。Orca 和 Ubuntu 分别加载独立 HTML，两个入口均从同一套源码生成，无需安装打包依赖。构建时也会将共享模块（`layout.mjs`、`queue.mjs`、`feishu-bot.mjs`、`team.mjs`、`labels.mjs`、`context.mjs`、`history.mjs`、`images.mjs`、`workflows.mjs`、`plan-graph.mjs`）从 `mindflow-hub/` 同步到插件，独立部署 Hub 时请连同这些模块一起发布。
+
+从任务右端拉线可绑定飞书机器人。Hub 将密钥单独保存在数据目录的 `bot-secrets.json`，本地插件使用 Vault 下的 `.mindflow-bot-secrets.json`。文件权限为 `0600`，迁移时应与普通画布数据分开保护。首次绑定不会补发历史消息。发送超时后请先核对群消息，系统不会自动重发。
 
 ```bash
 node scripts/build-mindflow.mjs

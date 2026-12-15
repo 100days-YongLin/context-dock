@@ -19,7 +19,7 @@ const styles = [
   ...['theme','styles','workspace','chat','plan','dispatch','dialogs'].map(name=>read(name+'.css'))
 ].join('\n')
 const context = fs.readFileSync(new URL('../mindflow-hub/context.mjs',import.meta.url),'utf8').split('export function workerPrompt')[0].replaceAll('export function ','function ')
-const parts = ['runtime', 'desk', 'navigation', 'workspace', 'tasks', 'sessions', 'projects', 'deploy', 'resources', 'overview', 'edges', 'canvas', 'messages', 'chat-images', 'questions', 'chat', 'plan-map','sequence','dispatch','plans','plan-inspector','dialogs','actions']
+const parts = ['runtime', 'desk', 'navigation', 'workspace', 'tasks', 'sessions', 'projects', 'deploy', 'bots', 'resources', 'endpoints', 'overview', 'edges', 'canvas', 'messages', 'chat-images', 'questions', 'chat', 'plan-map','sequence','dispatch','plans','plan-inspector','dialogs','actions']
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => styles)
@@ -38,7 +38,7 @@ if (process.argv.includes('--check')) {
   if (fs.readFileSync(decoderFile,'utf8') !== decoder) throw Error('Rebuild prompt-decoder.mjs')
 } else fs.writeFileSync(decoderFile,decoder)
 
-for (const file of ['layout.mjs','queue.mjs','team.mjs','labels.mjs','context.mjs','history.mjs','images.mjs','workflows.mjs','plan-graph.mjs','subagent.mjs','attachments-local.mjs']) {
+for (const file of ['feishu-bot.mjs','layout.mjs','queue.mjs','team.mjs','labels.mjs','context.mjs','history.mjs','images.mjs','workflows.mjs','plan-graph.mjs','subagent.mjs','attachments-local.mjs']) {
   const source = fs.readFileSync(new URL('../mindflow-hub/'+file, import.meta.url), 'utf8')
   const dest = new URL('context-dock-plugin/src/'+file, root)
   if (process.argv.includes('--check')) {

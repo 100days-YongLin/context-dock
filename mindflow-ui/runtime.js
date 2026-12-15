@@ -35,6 +35,8 @@ SOFTWARE.
     bolt: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
     serverBadge: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <path d="M4.5 3h15A2.5 2.5 0 0 1 22 5.5v2A2.5 2.5 0 0 1 19.5 10h-15A2.5 2.5 0 0 1 2 7.5v-2A2.5 2.5 0 0 1 4.5 3Z M4.5 14h15a2.5 2.5 0 0 1 2.5 2.5v2a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 18.5v-2A2.5 2.5 0 0 1 4.5 14Z"/>  <path d="M13 6.5h5M13 17.5h5"/>  <path d="M6.2 6.5h.1M6.2 17.5h.1" stroke-width="2.5"/></svg>',
     serverMark: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">  <path d="M4 2.75h16a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2Z M4 13.75h16a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2Z"/>  <path d="M5 10.25v3.5M19 10.25v3.5M5 21.25v1M19 21.25v1"/>  <path stroke-width=".85" d="M12.5 5.25v2.5M14.75 5.25v2.5M17 5.25v2.5M19.25 5.25v2.5M12.5 16.25v2.5M14.75 16.25v2.5M17 16.25v2.5M19.25 16.25v2.5"/>  <path stroke-width="1.65" d="M5.2 6.5h.02M8.1 6.5h.02M5.2 17.5h.02M8.1 17.5h.02"/></svg>',
+    botBadge: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <path d="M12 6V3.5M7 6h10a4 4 0 0 1 4 4v4.5a4 4 0 0 1-4 4h-5L7 22v-3.5a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4Z"/>  <circle cx="12" cy="2.6" r="1.6" fill="currentColor" stroke="none"/>  <path d="M8.6 11v2.6M15.4 11v2.6" stroke-width="2.65"/></svg>',
+    botMark: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <path d="M12 6V3.8M7.2 6h9.6A4.2 4.2 0 0 1 21 10.2v4.1a4.2 4.2 0 0 1-4.2 4.2H12L7 22v-3.5a4.2 4.2 0 0 1-4-4.2v-4.1A4.2 4.2 0 0 1 7.2 6Z"/>  <circle cx="12" cy="2.65" r="1.2"/>  <path stroke-width=".75" d="M8.7 9h6.6a3.2 3.2 0 0 1 0 6.4H8.7a3.2 3.2 0 0 1 0-6.4ZM3 10.6H2a1 1 0 0 0-1 1v1.8a1 1 0 0 0 1 1h1m18-3.8h1a1 1 0 0 1 1 1v1.8a1 1 0 0 1-1 1h-1M9 1.3a3 3 0 0 0 0 2.8M15 1.3a3 3 0 0 1 0 2.8"/>  <path d="M9 11.35v1.7m6-1.7v1.7" stroke-width="1.65"/></svg>',
     server: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/></svg>',
     wiki: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
     globe: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3.6" y1="9" x2="20.4" y2="9"/><line x1="3.6" y1="15" x2="20.4" y2="15"/><path d="M12 3a14.5 14.5 0 0 0 0 18 14.5 14.5 0 0 0 0-18z"/></svg>',
@@ -80,7 +82,7 @@ SOFTWARE.
   }
 
   async function requestHub(name,input) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
@@ -89,7 +91,7 @@ SOFTWARE.
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(['mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
+      signal: AbortSignal.timeout(['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -395,7 +397,7 @@ SOFTWARE.
     stage.addEventListener('pointerdown', (e) => {
       if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools, .partition-jump')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, #first-task, .partition-jump')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;

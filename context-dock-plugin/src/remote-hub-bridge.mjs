@@ -725,7 +725,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
 
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
-  const timeoutMs = ['mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
+  const timeoutMs = ['mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
 
   const res = await fetchWithTimeout(
     `${cfg.hubUrl}/api/request`,

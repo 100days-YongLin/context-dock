@@ -153,11 +153,11 @@
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">设备与部署</strong>
+        <strong style="font-size:15px">设备、部署与机器人</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
 
-      ${deployManager()}
+      ${deployManager()}${botManager()}
       <div style="display:flex;flex-direction:column;gap:6px">
         <span class="field-label">已接入的设备</span>
         ${hostsListHtml}
@@ -214,7 +214,7 @@
   document.addEventListener('click', async (ev) => {
     if (ev.target.closest('[data-action="retry-hub-connect"]')) return void reloadSnapshot(true);
     if (ui.linkingFromId) {
-      if (ev.target.closest('.link-port')) return;
+      if (ev.target.closest('.link-port,.in-port')) return;
       const targetCard = ev.target.closest('.wf-node');
       if (targetCard && targetCard.dataset.nodeId && targetCard.dataset.nodeId !== ui.linkingFromId) {
         ev.preventDefault();
@@ -222,15 +222,18 @@
         return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId, targetCard.closest('.overview-partition')?.dataset.pageId));
       }
       const src = activePage()?.nodes.find(n=>n.id===ui.linkingFromId);
+      const input=ui.linkingInput;
       cancelLinkMode();
-      if (!targetCard) return openDownstreamAt(src,ev.target,ev);
+      if (!targetCard) return openDownstreamAt(src,ev.target,ev,input);
     }
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
-      if (['add-target','edit-target','pick-target','more-targets','bind-target','place-target'].includes(act)) return void runUiTask(()=>deployAction(actionEl));
+      if (act==='add-target') return editDeployTarget();
+      if (act==='edit-target') return editDeployTarget(resolveDeployTargets(ui.snap).find(t=>t.id===actionEl.dataset.targetId));
+      if (act==='add-bot') return editBot();
+      if (act==='edit-bot') return editBot(botById(actionEl.dataset.botId));
       if (act==='enter-partition-page') return selectPage(actionEl.dataset.pageId);
-      if (act==='add-resource') return openResourceModal();
       if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);
       if (act==='disconnect-resource' || act==='remove-resource') return void runUiTask(async()=>{
         const {nodeId,taskId,resourceId,direction} = actionEl.dataset;

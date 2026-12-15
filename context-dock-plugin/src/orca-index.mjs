@@ -15,7 +15,7 @@ SELECT r.session_id AS sid,
        json_extract(r.record_json, '$.options.model') AS model,
        json_extract(r.record_json, '$.options.effort') AS effort,
        json_extract(r.record_json,'$.createdAt') AS created_at,
-       ${pendingQuestionSql('s.session_id','s.epoch',true)} AS question_ordinal,
+       ${pendingQuestionSql('s.session_id','s.epoch')} AS pending_question,
        s.session_id IS NOT NULL AS has_chat_state,
        COALESCE(s.derived_turn_item_id,'') != '' AS active_turn,
        COALESCE(s.last_activity_at,0) AS last_activity_at,
@@ -85,8 +85,9 @@ async function sessionLineageMap() {
     for (const row of rows) {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
+      const pending=JSON.parse(row.pending_question || 'null'), question=pending?.questions?.[0]
       map.set(row.sid,{model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
-        questionOrdinal:row.question_ordinal,hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
+        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
         hasRunningTool:!!row.has_running_tool,lastRole:row.last_role,lastActivityAt:row.last_activity_at})
     }
     return map
@@ -159,7 +160,7 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
     return {
       ...a,
       ...(meta?.lastActivityAt ? {lastActivityAt:meta.lastActivityAt} : {}),
-      ...(meta?.questionOrdinal ? {hasPendingQuestion:true,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
+      ...(meta?.questionOrdinal ? {hasPendingQuestion:true,pendingQuestionTitle:meta.questionTitle,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
       ...(finished ? {state:meta.lastRole ? 'done' : 'idle'} : {}),
       ...(folder ? {folderPath:folder.workDir} : {}),
       ...(meta?.effort ? {effort:meta.effort} : {}),

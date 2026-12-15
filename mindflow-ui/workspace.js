@@ -3,9 +3,6 @@
   function syncWorkspace(page) {
     if (!page) return;
     byId('ins-close-btn').setAttribute('aria-label','返回任务');
-    if (!ui.linkingFromId) {
-      byId('stage').querySelector('.work-hint').textContent = ui.activeOverview?'跨项目活跃总览 · 运行中与最近 1 小时活跃的完整任务树':'拖动卡片调整位置，拖入文件、飞书或 GitHub 链接作输入，右端圆点拉线连接子任务或下游目标';
-    }
     if (ui.inspectorOpen && !page.nodes.some(n => n.id === ui.inspectorNodeId)) closeInspector();
     const current = page.nodes.find(n => n.id === ui.inspectorNodeId);
     if (ui.inspectorOpen && current) showTaskDetails(page,current);
@@ -25,7 +22,7 @@
     const node = page.nodes.find(n => n.id === card.dataset.nodeId);
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.unlink-port')) return;
+      if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.in-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
       let position, frame, moved = false;
       const paint=()=>{

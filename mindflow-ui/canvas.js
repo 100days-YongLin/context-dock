@@ -42,7 +42,7 @@
     const curPage = activePage();
 
     renderProjectTabs(curPage);
-    paintServerDock();
+
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
     const hubBtn = document.getElementById('hub-status-btn');
@@ -76,6 +76,7 @@
         id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,server:n.resourceType==='server'?[n.sshTarget,n.deployPath,n.deviceId,n.transport,serverStatus(ui.snap,n)]:null,bytes:n.size,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
+        bot:n.botId?botById(n.botId):null,
         q:(n.messageQueue || []).length,
         p: n.parentId,
         t: n.title,
@@ -112,6 +113,7 @@
       return;
     }
 
+    byId('first-task').hidden=ui.activeOverview || Boolean(page.nodes.length);
     if (ui.activeOverview) return renderOverview(container,force);
     const sig = computeTreeSignature(page);
     if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
@@ -167,7 +169,7 @@
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking || state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
-        ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
+        ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
           ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
@@ -214,8 +216,9 @@
   function cancelLinkMode() {
     if (!ui.linkingFromId && !ui.linkPreview) return;
     ui.linkingFromId = '';
+    ui.linkingInput=false;
     ui.linkPreview = null;
-    document.body.classList.remove('linking-mode');
+    document.body.classList.remove('linking-mode','link-targeting');
     document.querySelectorAll('.wf-node.linking-source,.wf-node.link-target').forEach((el) => {
       el.classList.remove('linking-source', 'link-target');
     });
@@ -224,13 +227,17 @@
     queueLinkPreview();
   }
 
-  async function finishManualLink(parentId, childId, targetPageId) {
+  async function finishManualLink(parentId, childId, targetPageId,input=ui.linkingInput) {
     const page = activePage();
     cancelLinkMode();
     if (!page || !parentId || !childId || parentId === childId) return;
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
     if (!child || !parent || (targetPageId && targetPageId!==page.id)) return showToast('请连接同一子项目内的节点');
+    if (input) {
+      if (child.kind!=='resource') return showToast('请从输入端点连接资料卡');
+      return changeResourceLink(parent,child,'upstream');
+    }
     if (parent.kind==='resource') return changeResourceLink(child,parent,'upstream');
     if (child.kind==='resource') return changeResourceLink(parent,child,'downstream');
     const disconnecting = child.parentId === parentId;
@@ -258,57 +265,12 @@
     showToast(`已断开「${child.title}」与上级的连线`);
   }
 
-  const dropCreate=byId('drop-create-popover');
-  let frozenLink=null;
-  function closeDropCreate() {
-    if (!frozenLink) return;
-    frozenLink=null;
-    dropCreate.hidden=true;
-    queueLinkPreview();
-  }
-  function openDownstreamAt(src,target,{clientX,clientY}) {
-    if (!src || !target?.closest('#map-area') || target.closest('.work-tools,.zoom-hud,.wf-node')) return;
-    if (src.kind==='resource') return openTaskModal('create-from-resource',src);
-    frozenLink={fromId:src.id,clientX,clientY};
-    dropCreate.innerHTML=`<small>从「${esc(src.title)}」继续</small>
-      <button role="menuitem" data-drop-choice="agent"><span class="mf-symbol">${ICONS.spark}</span>
-        <span>创建下游 Agent<small>选模型与强度 · 待命子任务或立即执行</small></span></button>
-      <button role="menuitem" data-drop-choice="resource"><span class="mf-symbol feishu">${ICONS.feishu}</span>
-        <span>连接下游资料<small>绑定飞书文档、GitHub 仓库或部署服务器</small></span></button>`;
-    dropCreate.hidden=false;
-    const right=Math.min(innerWidth,byId('map-area').getBoundingClientRect().right);
-    const w=dropCreate.offsetWidth,h=dropCreate.offsetHeight;
-    const x=clientX+w+16<=right?clientX+8:clientX-w-8;
-    const y=clientY+h+16<=innerHeight?clientY+8:clientY-h-8;
-    dropCreate.style.left=Math.max(8,Math.min(x,right-w-8))+'px';
-    dropCreate.style.top=Math.max(8,y)+'px';
-    const choices=[...dropCreate.querySelectorAll('button')];
-    choices[0].focus({preventScroll:true});
-    dropCreate.onkeydown=e=>{
-      if (e.key==='Enter' && !e.isComposing) {e.preventDefault();e.target.click();return;}
-      if (['ArrowDown','ArrowUp'].includes(e.key)) {
-        e.preventDefault();
-        choices[e.target===choices[0]?1:0].focus();
-      }
-      if (e.key==='Tab') closeDropCreate();
-    };
-    dropCreate.onclick=e=>{
-      const choice=e.target.closest('button')?.dataset.dropChoice;
-      if (!choice) return;
-      closeDropCreate();
-      const current=activePage()?.nodes.find(n=>n.id===src.id);
-      if (current) choice==='agent'?openTaskModal('create-child',current):openResourceModal(current);
-    };
-    queueLinkPreview();
-  }
-  document.addEventListener('pointerdown',e=>{
-    if (frozenLink && !dropCreate.contains(e.target)) closeDropCreate();
-  },true);
-  window.addEventListener('resize',closeDropCreate);
-
   function bindLinkPort(card, nodeId) {
-    const port = card.querySelector('.link-port');
-    if (!port) return;
+    for (const port of card.querySelectorAll('.link-port,.in-port')) bindPort(card,nodeId,port);
+  }
+
+  function bindPort(card,nodeId,port) {
+    const input=port.classList.contains('in-port');
     port.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.stopPropagation();
@@ -322,7 +284,8 @@
       const startX = e.clientX;
       const startY = e.clientY;
       let dragged = false;
-      startLinkPreview(card);
+      startLinkPreview(card,input);
+      ui.linkingInput=input;
       ui.linkingFromId = nodeId;
       ui.linkPreview = { fromId: nodeId, clientX: startX, clientY: startY, dragging: true };
       card.classList.add('linking-source');
@@ -355,21 +318,16 @@
           const targetId = hit?.dataset?.nodeId || '';
           cancelLinkMode();
           if (targetId && targetId !== nodeId) {
-            void runUiTask(() => finishManualLink(nodeId, targetId, hit.closest('.overview-partition')?.dataset.pageId));
+            void runUiTask(() => finishManualLink(nodeId, targetId, hit.closest('.overview-partition')?.dataset.pageId,input));
           } else if (!targetId) {
             const src = activePage()?.nodes.find(n=>n.id===nodeId);
-            openDownstreamAt(src,document.elementFromPoint(up.clientX,up.clientY),up);
+            openDownstreamAt(src,document.elementFromPoint(up.clientX,up.clientY),up,input);
           }
           return;
         }
         // 单击锚点：进入点击目标卡片连线模式
+        document.body.classList.add('link-targeting');
         ui.linkPreview = { fromId: nodeId, clientX: up.clientX, clientY: up.clientY, dragging: false };
-        const hint = document.querySelector('.work-hint');
-        const srcNode = activePage()?.nodes?.find((n) => n.id === nodeId);
-        if (hint && srcNode) {
-          hint.textContent = srcNode.kind==='resource' ? '点击任务卡片添加输入资料，或点空白画布新建 Agent（Esc 取消）' :
-            '点击目标卡片连接，或点空白画布直接新建 Agent / 资料（Esc 取消）';
-        }
         queueLinkPreview();
       };
 
@@ -513,7 +471,7 @@
     if (document.querySelector('dialog[open]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
-      if (frozenLink) closeDropCreate();
+      if (!dropCreate.hidden) closeDropCreate();
       else if (ui.linkingFromId) cancelLinkMode();
       else if (ui.notifOpen) closeNotifPopover();
       else if (ui.menuOpen) closePopMenu();
@@ -613,7 +571,7 @@
        ${itemsHtml}
        <div class="pop-divider"></div>
        <button class="pop-item" data-action="open-hub-modal">
-         <span class="pop-item-left">${ICONS.server}<span>设备与部署…</span></span>
+         <span class="pop-item-left">${ICONS.server}<span>设备、部署与机器人…</span></span>
        </button>`
     );
   }

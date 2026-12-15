@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createBotService, publicBots } from './feishu-bot.mjs'
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { workflows,planTree } from './workflows.mjs'
 import { compactInputs, cleanNodeOutputs } from './context.mjs'
@@ -140,6 +141,7 @@ function rebuildMergedShelf(st) {
 export function createStandaloneHub({
   dataDir = process.env.MINDFLOW_DATA_DIR || path.join(__dirname, 'data'),
   authToken = process.env.MINDFLOW_TOKEN || '',
+  botFetch = globalThis.fetch,
   htmlPath = fs.existsSync(BUNDLED_HTML_PATH) ? BUNDLED_HTML_PATH : DEFAULT_HTML_PATH
 } = {}) {
   fs.mkdirSync(dataDir, { recursive: true })
@@ -259,6 +261,9 @@ export function createStandaloneHub({
     writeJsonAtomic(stateFile, next)
     return next
   }
+
+  const botFile=path.join(dataDir,'bot-secrets.json')
+  const bots=createBotService({file:botFile,read:readState,save:saveState,changed:broadcastChanged,fetcher:botFetch})
 
   // Live worker registry: workerId -> { id, label, lastSeenAt, hasFeishuSync, agents, models, projects, queue, pollRes }
   const workers = new Map()
@@ -500,7 +505,7 @@ export function createStandaloneHub({
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
           liveState,
-          hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
+          pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
           lastAssistantMessage: live?.lastAssistantMessage || n.lastAssistantMessage || ''
         }
       })
@@ -548,6 +553,7 @@ export function createStandaloneHub({
       desk: raw.desk || {},
       tabLabels: raw.tabLabels || {},
       tabOrders: raw.tabOrders || {},
+      botTargets: publicBots(raw),
       deployTargets: raw.deployTargets || [],
       customGroups: raw.customGroups || [],
       tabGroups: raw.tabGroups || {},
@@ -567,9 +573,11 @@ export function createStandaloneHub({
     }
   }
 
-  function broadcastChanged() {
-    if (browserSseClients.size === 0) return
+  function broadcastChanged(onlyBots = false) {
+    if (!browserSseClients.size && !fs.existsSync(botFile)) return
     const snap = buildSnapshot()
+    if (snap.botTargets.length) void bots.evaluateBotNotifications(snap).catch(()=>console.warn('机器人投递账本不可用'))
+    if (onlyBots === true || !browserSseClients.size) return
     const frame = `event: mindflow.changed\ndata: ${JSON.stringify(snap)}\n\n`
     for (const res of browserSseClients) {
       try {
@@ -597,7 +605,7 @@ export function createStandaloneHub({
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
       'setDeskFlag',
-      ...Object.keys(tabMutations), ...resourceOps, ...deployOps,
+      ...Object.keys(tabMutations), ...resourceOps, ...deployOps, 'upsertBotTarget', 'removeBotTarget',
       'selectPage',
       'selectNode',
       'setParent',
@@ -617,6 +625,7 @@ export function createStandaloneHub({
 
     saveState((st) => {
       if (op === 'setDeskFlag') return setDeskFlag(st,payload)
+      if (op==='upsertBotTarget' || op==='removeBotTarget') return bots.mutate(st,op,payload)
       if (deployOps.includes(op)) return mutateDeployTargets(st,op,payload,uid)
       if (Object.hasOwn(tabMutations, op)) return tabMutations[op](st, payload)
       if (op === 'selectPage') {
@@ -652,7 +661,7 @@ export function createStandaloneHub({
       const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
       if (!page) throw new Error('未找到目标工作区页面')
 
-      if (mutateResources(page,op,payload,uid,queueSelection,st.deployTargets)) return st
+      if (mutateResources(page,op,payload,uid,queueSelection,st.deployTargets,st.botTargets)) return st
 
       if (op === 'layout') {
         applyLayout(page, payload)
@@ -1067,7 +1076,7 @@ export function createStandaloneHub({
         const selections = []
         let shelfChanged = false
         let graphChanged = false
-        saveState((st) => {
+        const updatedState = saveState((st) => {
           if (entry.managedInputs) {
             const ack = new Set(Array.isArray(body.selectionAck) ? body.selectionAck : [])
             for (const [key,change] of Object.entries(st.contextUpdates || {})) {
@@ -1195,6 +1204,7 @@ export function createStandaloneHub({
         })
 
         if (!wasOnline || prevStatesSig !== nextStatesSig || shelfChanged || graphChanged) broadcastChanged()
+        else if (updatedState.botTargets?.length) broadcastChanged(true)
         queueMicrotask(drainMessageQueues)
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)
@@ -1284,6 +1294,8 @@ export function createStandaloneHub({
           output = buildSnapshot()
         } else if (name === 'mindflow.plan') {
           output = await plans.action(input)
+        } else if (name === 'mindflow.testBotTarget') {
+          output=await bots.test(input)
         } else if (name === 'mindflow.mutate') {
           const payload = input.payload || input
           if (payload.syncOrca === true) {
@@ -1632,6 +1644,7 @@ export function createStandaloneHub({
                 const agent = hostWorker.agents?.find(a=>a.orcaSessionId === node.orcaSessionId)
                 const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
                 if (agent && (agent.state !== output.state || (agent.pendingQuestionKey || '') !== key)) {
+                  agent.pendingQuestionTitle=output.pendingQuestion?.questions?.[0]?.title || ''
                   agent.hasPendingQuestion=!!key
                   agent.pendingQuestionKey=key
                   agent.state = output.state

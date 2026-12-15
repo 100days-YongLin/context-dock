@@ -1,3 +1,4 @@
+import { createBotService, publicBots } from './feishu-bot.mjs'
 import { workflows,planTree } from './workflows.mjs'
 import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
@@ -446,7 +447,15 @@ function collectNodeOutputs(node, vaultSnap) {
   return collectRunOutputs(sNode?.outputs || [],node.outputs || [])
 }
 
-export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false } = {}) {
+const botServices=new Map()
+export function localBots(root) {
+  if (!botServices.has(root)) botServices.set(root,createBotService({
+    file:path.join(root,'.mindflow-bot-secrets.json'),read:()=>readMindflowRaw(root),save:fn=>saveMindflowRaw(root,fn)
+  }))
+  return botServices.get(root)
+}
+
+export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false,notifyBots=true } = {}) {
   const root = ensureVault(vaultDir)
   const [vaultSnap, catalog] = await Promise.all([
     Promise.resolve(getFullSnapshot(root)),
@@ -530,7 +539,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
         planId:'',...node,
         sessionHost: live?._hostKey,
         liveState,
-        hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
+        pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
         lastAssistantMessage: live?.lastAssistantMessage || node.lastAssistantMessage || '',
         outputs: collectNodeOutputs(node, vaultSnap)
       }
@@ -574,7 +583,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
 
   queueMicrotask(() => { void drainLocalMessageQueues(root, liveAgentMap) })
 
-  return {
+  const snapshot={
+    botTargets:publicBots(raw),
     hubMode: 'local',
     plans:summaries,
     desk: raw.desk || {},
@@ -593,6 +603,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     unboundLiveSessions: orcaSessions.filter(a => !boundSessionIds.has(a.orcaSessionId)).slice(0,20),
     pages: enrichedPages
   }
+  if (notifyBots && snapshot.botTargets.length) void localBots(root).evaluateBotNotifications(snapshot).catch(()=>console.warn('本地机器人投递账本不可用'))
+  return snapshot
 }
 
 function resolveInputs(root,inputs=[]) {
@@ -1141,6 +1153,7 @@ export async function mutateMindflowGraph(
   }
   saveMindflowRaw(root, (st) => {
     if (op === 'setDeskFlag') return setDeskFlag(st,payload)
+    if (op==='upsertBotTarget' || op==='removeBotTarget') return localBots(root).mutate(st,op,payload)
     if (deployOps.includes(op)) return mutateDeployTargets(st,op,payload,uid)
     if (Object.hasOwn(tabMutations, op)) return tabMutations[op](st, payload)
     if (op === 'selectPage') {
@@ -1178,7 +1191,7 @@ export async function mutateMindflowGraph(
 
     if (mutateResources(page,op,payload,uid,(n,previous)=>{
       syncNodeInputsToVaultSession(root,n.orcaSessionId,n.title,n.workDir || page.workDir,taskInputs(page,n),previous)
-    },st.deployTargets)) return st
+    },st.deployTargets,st.botTargets)) return st
 
     if (op === 'layout') {
       applyLayout(page, payload)

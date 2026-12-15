@@ -76,9 +76,9 @@
     }
   }
 
-  function startLinkPreview(card) {
+  function startLinkPreview(card,input=false) {
     const rect=card.getBoundingClientRect(), plane=byId('canvas-plane').getBoundingClientRect();
-    previewOrigin={x:(rect.right-plane.left)/ui.zoom,y:(rect.top+rect.height/2-plane.top)/ui.zoom,
+    previewOrigin={x:((input?rect.left:rect.right)-plane.left)/ui.zoom,y:(rect.top+rect.height/2-plane.top)/ui.zoom,
       left:plane.left-ui.panX,top:plane.top-ui.panY,partition:card.closest('.overview-partition')};
   }
 

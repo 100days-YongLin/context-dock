@@ -9,3 +9,7 @@ mindflow-hub/data/
 .orca/
 context-dock-plugin/.orca/
 node_modules/
+
+# Private notification credentials (also protect custom data directories).
+bot-secrets.json*
+.mindflow-bot-secrets.json*

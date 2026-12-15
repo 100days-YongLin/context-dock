@@ -309,7 +309,7 @@
     top: 0;
     left: 0;
     transform-origin: 0 0;
-    padding: 112px 140px 140px 64px;
+    padding: 48px 140px 140px 64px;
     min-width: 100%;
     min-height: 100%;
   }
@@ -378,7 +378,7 @@
     box-shadow: 0 0 0 2px var(--codex), 0 8px 24px rgb(0 0 0 / 24%);
     border-color: var(--codex);
   }
-  .link-port {
+  :is(.link-port,.in-port) {
     position: absolute;
     right: -10px;
     top: 50%;
@@ -396,27 +396,27 @@
     transition: opacity 0.14s ease, transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
     z-index: 4;
   }
-  .link-port::after {
+  :is(.link-port,.in-port)::after {
     content: "";
     width: 6px;
     height: 6px;
     border-radius: 50%;
     background: var(--accent-fg);
   }
-  .wf-node:hover .link-port,
-  .wf-node.selected .link-port,
-  .wf-node.linking-source .link-port {
+  .wf-node:hover :is(.link-port,.in-port),
+  .wf-node.selected :is(.link-port,.in-port),
+  .wf-node.linking-source :is(.link-port,.in-port) {
     opacity: 1;
     border-color: var(--accent);
   }
-  .link-port:hover,
-  .wf-node.linking-source .link-port {
+  :is(.link-port,.in-port):hover,
+  .wf-node.linking-source :is(.link-port,.in-port) {
     transform: translateY(-50%) scale(1.18);
     background: var(--accent);
     border-color: var(--accent);
   }
-  .link-port:hover::after,
-  .wf-node.linking-source .link-port::after {
+  :is(.link-port,.in-port):hover::after,
+  .wf-node.linking-source :is(.link-port,.in-port)::after {
     background: #fff;
   }
   .unlink-port {
@@ -1205,3 +1205,20 @@
   font:11.5px/17px var(--mono);color:var(--server-sub);
   display:block;max-width:100%;min-width:0
 }
+
+.resource-node.kind-feishu-bot {
+  background:var(--bot-glass);
+  --glass-edge:var(--bot-edge);
+  --glass-shine:light-dark(#ffffffed,#d3ffef26);
+  --mark-opacity:var(--bot-mark);
+  --mark-hover:.145;
+}
+.kind-feishu-bot .resource-badge {color:var(--bot-ink);background:var(--bot-badge)}
+.kind-feishu-bot .resource-badge .ico {width:14px;height:14px}
+.kind-feishu-bot .res-backdrop .ico {
+  width:88px;height:88px;right:-9px;bottom:-14px;
+  color:var(--bot-ink);transform:rotate(-8deg)
+}
+.kind-feishu-bot .res-head {gap:4px}
+.kind-feishu-bot .res-sub {color:var(--bot-sub);font:11.5px/17px var(--mono);max-width:100%}
+.kind-feishu-bot .bot-status[data-state="failed"] {color:var(--bot-error)}

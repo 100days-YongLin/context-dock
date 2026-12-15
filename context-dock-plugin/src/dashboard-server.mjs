@@ -1,3 +1,4 @@
+import { readRemoteHubConfig } from './remote-hub-bridge.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -184,6 +185,21 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
   })
 
   const port = await listenWithFallback(server, preferredPort)
+  // The local dashboard service outlives its browser tabs. A remote Hub owns its own ledger.
+  let pending=false
+  const botPoll=setInterval(async()=>{
+    if (pending) return
+    pending=true
+    try {
+      const dir=getMountedVaultDir()
+      const file=path.join(dir,'.mindflow-bot-secrets.json')
+      if (fs.statSync(file,{throwIfNoEntry:false})?.size>2 && !readRemoteHubConfig(dir).enabled) {
+        await dispatchHubAction('mindflow.getSnapshot')
+      }
+    } catch {} finally { pending=false }
+  },4500)
+  botPoll.unref()
+  server.once('close',()=>clearInterval(botPoll))
   activeServer = server
   activePort = port
   try {

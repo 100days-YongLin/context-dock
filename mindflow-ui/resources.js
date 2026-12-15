@@ -9,7 +9,7 @@
         if (!r) continue;
         const input = direction==='upstream';
         const edge = {task,r,direction,id:input?task.id:id,parentId:input?id:task.id,
-          label:r.resourceType==='server'?(input?'服务器 · ':'部署 → ')+r.title.slice(0,14):r.repoSlug?(input?'GitHub 仓库':'输出 → GitHub 仓库'):input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
+          label:r.resourceType==='feishu-bot'?'通知 → '+r.title.slice(0,14):r.resourceType==='server'?(input?'服务器 · ':'部署 → ')+r.title.slice(0,14):r.repoSlug?(input?'GitHub 仓库':'输出 → GitHub 仓库'):input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
         edges.push(edge);
         if (!links.has(id)) links.set(id,[]);
         links.get(id).push(edge);
@@ -34,6 +34,11 @@
   }
 
   function resourceCaption(r) {
+    if (r.resourceType==='feishu-bot') {
+      const b=botById(r.botId);
+      return {badge:'飞书机器人',title:b?.name || r.title,
+        subtitle:b?[b.mode==='app'?'应用机器人':'Webhook',b.maskedToken,b.notifyOnQuestion?'含待确认提醒':''].filter(Boolean).join(' · '):'请重新配置机器人'};
+    }
     if (r.resourceType==='server') return {badge:'服务器',title:r.title,
       subtitle:[r.sshTarget || r.deviceId,r.deployPath || '未指定目录'].join(' · ')};
     if (r.resourceType==='github') {
@@ -56,14 +61,17 @@
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
     const {badge,title,subtitle} = resourceCaption(r);
     const server=r.resourceType==='server';
-    const logo=server?ICONS.serverBadge:ICONS[r.resourceType];
+    const bot=r.resourceType==='feishu-bot', config=bot && botById(r.botId);
+    const logo=bot?ICONS.botBadge:server?ICONS.serverBadge:ICONS[r.resourceType];
     const status=server?serverStatus(ui.snap,r):'';
     const open = r.repoSlug?'打开仓库':'打开文档';
     return `<div class="wf-node resource-node kind-${esc(r.resourceType)} ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
-      <span class="res-backdrop" aria-hidden="true">${server?ICONS.serverMark:logo}</span>
+      <span class="res-backdrop" aria-hidden="true">${bot?ICONS.botMark:server?ICONS.serverMark:logo}</span>
       ${links.length===1?disconnectButton(links[0],'unlink-port'):''}
       <div class="res-head">
         <span class="resource-badge">${logo}${badge}</span>
+        ${bot?`<span class="bot-status" data-state="${esc(config?.status || '')}">${botLabel(config)}</span>
+          <small class="bot-policy">${!links.length?'未连接':config?.notifyOnDone?'完成自动推送':config?.notifyOnQuestion?'待确认提醒':''}</small>`:''}
         ${server?`<span class="deploy-status">${deployDot(status)}${status} · ${r.sshTarget?'SSH':r.transport==='hub'?'Hub':r.deviceId==='local'?'本机':'设备'}</span>`:''}
         ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
         <div class="resource-tools">
@@ -76,7 +84,7 @@
         <span class="res-title" title="${esc(title)}">${esc(title)}</span>
         <span class="res-sub" title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
       </button>
-      <button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>
+      ${bot?'':`<button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>`}
     </div>`;
   }
 
@@ -136,6 +144,7 @@
   function resourceDetails(id) {
     const page=activePage(), r=page.nodes.find(n=>n.id===id);
     if (!r) return;
+    if (r.resourceType==='feishu-bot') return botById(r.botId)?editBot(botById(r.botId),{nodeId:id}):showToast('机器人配置已移除');
     if (r.resourceType==='server') return editDeployTarget(r,true);
     const repo=r.resourceType==='github', doc=r.resourceType==='feishu';
     const sourceUrl=repo?githubRepoLink(r.url || r.remoteUrl).url:doc?documentLink(r.url).url:'';
@@ -194,13 +203,15 @@
   }
 
   async function addCanvasSource(page,text,params) {
+    const hook=webhookSource(text);
+    if (hook) return editBot(null,{page,taskId:params.connectToTaskId,offset:params.offset,hook});
     const link = text.match(/(?:https?:\/\/|ssh:\/\/git@github\.com\/|git@github\.com:)[^\s<>"']+/i)?.[0].replace(/[，。；、）】),.]+$/,'');
     if (/^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)/i.test(link)) {
       githubRepoLink(link);
       return resourceMutation(page.id,'addResourceNode',{resourceType:'github',url:link,...params});
     }
     const server=parseServerSource(text);
-    if (server) return resourceMutation(page.id,'addResourceNode',{...params,...server,resourceType:'server',connectDirection:'downstream'});
+    if (server) return resourceMutation(page.id,'addResourceNode',{...params,...server,resourceType:'server',connectDirection:params.connectDirection || 'downstream'});
     if (!link) {
       const filePath = text.trim().replace(/^(['"])(.*)\1$/,'$2');
       if (params.connectDirection==='downstream' || !/^~?\//.test(filePath)) throw Error('请粘贴飞书链接、GitHub 仓库、SSH 地址或完整文件路径');
@@ -250,13 +261,18 @@
     return '请检查链接或路径格式';
   }
 
-  function openResourceModal(task=null) {
+  function openResourceModal(task=null,upstream=false,offset) {
+    const inputTask=upstream?task:null;
+    const bindId=task?.id;
+    if (upstream) task=null;
     const page=activePage();
     const targets=resolveDeployTargets(ui.snap);
-    openModal(`${formHead(task?'连接下游资料':'添加资料 / 链接',task?'feishu':'paperclip')}
+    openModal(`${formHead(upstream?'添加上游输入资料':task?'连接下游资料':'添加资料 / 链接',task?'feishu':'paperclip')}
       <div class="mf-body">
         ${task?`<div class="mf-origin">${ICONS.branch}<span>接收输出自 · ${esc(task.title)}</span><button class="mini-tool" id="res-child">改建下游 Agent</button></div>`:''}
-        ${targets.length?`<section class="mf-section"><b>一键选择服务器 / 部署节点</b><div class="mf-chips" id="deploy-choices">${targets.map(t=>deployChip(t,'quick-server')).join('')}</div></section>`:''}
+        ${inputTask?`<div class="mf-origin">输入到 · ${esc(inputTask.title)}</div>`:''}
+        ${targets.length?`<section class="mf-section"><b>选择服务器</b><div class="mf-chips" id="deploy-choices">${targets.map(t=>deployChip(t,'quick-server')).join('')}</div></section>`:''}
+        ${upstream?'':botChoices()}
         <section class="mf-section">
           <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
           <input data-autofocus id="res-source" placeholder="ssh://user@host/dir、飞书 Wiki 或 GitHub 仓库">
@@ -271,6 +287,17 @@
     const submit=byId('res-create'), input=byId('res-source'), title=byId('res-title');
     const picker=byId('res-files'), drop=byId('res-drop'), list=byId('res-selected');
     const files=[];
+    byId('modal-panel').querySelector('.bot-choices')?.addEventListener('click',e=>{
+      const btn=e.target.closest('button');
+      if (!btn || submit.disabled) return;
+      if (files.length || input.value.trim() || title.value.trim()) return showToast('请先清空已填资料');
+      if (!btn.dataset.botId) return editBot(null,{page,taskId:bindId,offset});
+      submit.disabled=true;
+      void runUiTask(async()=>{
+        try { await placeBot(page,btn.dataset.botId,bindId,offset); if (submit.isConnected) closeModal(); }
+        finally {submit.disabled=false;}
+      });
+    });
     byId('deploy-choices')?.addEventListener('click',ev=>{
       const chip=ev.target.closest('[data-target-id]');
       if (!chip || submit.disabled) return;
@@ -278,13 +305,23 @@
       submit.disabled=true;
       void runUiTask(async()=>{
         try {
-          await placeServer(page,targets.find(t=>t.id===chip.dataset.targetId),task?.id);
+          await placeServer(page,targets.find(t=>t.id===chip.dataset.targetId),bindId,offset,upstream?'upstream':'downstream');
           if (submit.isConnected) closeModal();
         } finally {submit.disabled=false;}
       });
     });
     const initialLabel=submit.textContent;
+    const intercept=value=>{
+      const hook=webhookSource(value);
+      if (!hook) return false;
+      input.value='';
+      if (upstream) showToast('机器人只支持下游通知，请从任务右端连接');
+      else editBot(null,{page,taskId:bindId,offset,hook});
+      return true;
+    };
+    input.onpaste=e=>{if (intercept(e.clipboardData.getData('text/plain'))) e.preventDefault();};
     input.oninput=()=>{
+      if (intercept(input.value)) return;
       byId('res-detect').innerHTML=describeSource(input.value,task);
       submit.textContent=parseServerSource(input.value)?(task?'绑定部署目标':'添加服务器'):initialLabel;
     };
@@ -317,8 +354,8 @@
       if (submit.disabled) return;
       submit.disabled=true;
       try {
-        if (files.length) await addCanvasFiles(page,files.slice(),{});
-        else await addCanvasSource(page,input.value,{title:title.value.trim(),connectToTaskId:task?.id,connectDirection:task?'downstream':'upstream'});
+        if (files.length) await addCanvasFiles(page,files.slice(),{connectToTaskId:bindId,offset});
+        else await addCanvasSource(page,input.value,{title:title.value.trim(),connectToTaskId:bindId,offset,connectDirection:task?'downstream':'upstream'});
         if (submit.isConnected) closeModal();
       } finally {submit.disabled=false;}
     });

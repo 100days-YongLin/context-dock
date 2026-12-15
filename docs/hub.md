@@ -6,7 +6,7 @@
 
 ## 部署前先检查访问范围
 
-当前 [Hub 安装脚本](../mindflow-hub/deploy/install-ubuntu-hub.sh) 需要 sudo，写入 systemd 服务并监听 `0.0.0.0`。它会将令牌写入服务配置并打印到终端。[Worker 脚本](../mindflow-hub/deploy/install-mac-worker.sh) 将连接信息写进 LaunchAgent 并传给进程。仅在受信任且访问受控的设备上使用，事先限制端口访问。不要把令牌、终端记录或服务配置发到聊天、Issue 或代码仓库。
+不要直接运行未设置 `MINDFLOW_TOKEN` 的独立 Hub。当前 [Hub 安装脚本](../mindflow-hub/deploy/install-ubuntu-hub.sh) 需要 sudo，写入 systemd 服务并监听 `0.0.0.0`。它会将令牌写入服务配置并打印到终端。[Worker 脚本](../mindflow-hub/deploy/install-mac-worker.sh) 将连接信息写进 LaunchAgent 并传给进程。仅在受信任且访问受控的设备上使用，事先限制端口访问。不要把令牌、终端记录或服务配置发到聊天、Issue 或代码仓库。
 
 ## 连接顺序
 

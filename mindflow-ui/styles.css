@@ -535,6 +535,24 @@
     box-shadow: var(--shadow-selected);
     border-color: transparent;
   }
+  .wf-node.is-finished {
+    --finish-edge:light-dark(#16965e,#38ce84);
+    border-color:var(--finish-edge);
+    box-shadow:0 0 0 2px color-mix(in srgb,var(--finish-edge) 16%,transparent),
+      0 3px 18px color-mix(in srgb,var(--finish-edge) 15%,transparent),var(--shadow-card);
+  }
+  .finished-check {
+    position:absolute; top:-9px; right:-7px; z-index:3;
+    display:grid; place-items:center; width:22px; height:22px;
+    background:light-dark(#078852,#119d64); color:white; border-radius:50%;
+    box-shadow:0 0 0 2px var(--card);
+  }
+  .finished-check .ico { width:15px; height:15px; stroke-width:3; }
+  .wf-node.is-finished .card-hover-tools { right:16px; }
+  .wf-node.is-finished .tele-pill.status {
+    background:color-mix(in srgb,var(--finish-edge) 16%,transparent);
+    color:light-dark(#006941,#69edab); font-weight:650;
+  }
   .wf-node.waiting-children { border-color:var(--beam-track); }
   .wf-node.waiting-children .tele-pill.status,.ins-state-badge.waiting-children {
     background:var(--amber-soft); color:var(--amber-fg);

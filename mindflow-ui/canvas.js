@@ -66,7 +66,7 @@
     if (!page) return 'empty';
     const selNode = resolveSelectedNodeInPage(page);
     return JSON.stringify({
-      pageId: page.id,projectHost:page.projectHost,
+      pageId: page.id,projectHost:page.projectHost,unreadRoots:[...unreadRootIds(page.id)],
       sel: selNode?.id || '',
       busy: [...ui.busyNodes],
       expIn: [...ui.expandedInputs],
@@ -138,7 +138,8 @@
     }
 
     const roots = byParent.get('__root__') || [];
-    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page)).join('') + resources.free;
+    const unread=unreadRootIds(page.id);
+    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id))).join('') + resources.free;
   }
 
   function shortNodeModel(node) {
@@ -148,7 +149,7 @@
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, positions, page) {
+  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
@@ -162,20 +163,22 @@
     const engine = desktop || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = executing(node,host,plan);
+    const finished = unreadRoot && !isWorking && state==='done';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
-      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${finished ? 'is-finished' : ''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
+          ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
           ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
           <span class="card-telemetry">
-            <span class="tele-pill status ${state}"><span class="dot ${dot}${isWorking?' run-orbit':''}"></span>${esc(label)}</span>
+            <span class="tele-pill status ${state}">${finished?'✓ ':`<span class="dot ${dot}${isWorking?' run-orbit':''}"></span>`}${esc(label)}</span>
             <span class="tele-pill model ${engine}">${esc(model)}</span>
             <span class="tele-pill host">${device}${esc(hostLabel)}</span>
           </span>

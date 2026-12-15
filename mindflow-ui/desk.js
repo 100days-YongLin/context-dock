@@ -286,6 +286,13 @@
     return currentNotifItems.filter(x => !x.muted);
   }
 
+  // Both single-task and grouped notifications carry the root row, even in overview clones.
+  function unreadRootIds(pageId) {
+    return new Set(currentNotifItems.filter(hit=>hit.kind==='finished' && !hit.muted && !hit.failed &&
+      !hit.row.unlinked && hit.row.page?.id===pageId &&
+      !hit.members.some(m=>m.node.liveState==='interrupted')).map(hit=>hit.row.node.id));
+  }
+
   function markNotificationSeen(store,hit) {
     store.dismissed[hit.key]=hit.token;
     if (hit.kind==='finished') {
@@ -311,6 +318,7 @@
     saveNotifStore();
     syncNotificationUi();
     if (typeof renderChrome === 'function') renderChrome();
+    if (typeof renderWorkflowTrees === 'function') renderWorkflowTrees(false);
   }
 
   function clearAllNotifications() {
@@ -327,6 +335,7 @@
     }
     syncNotificationUi();
     if (typeof renderChrome === 'function') renderChrome();
+    if (typeof renderWorkflowTrees === 'function') renderWorkflowTrees(false);
   }
 
   async function jumpToNotification(key,memberId) {

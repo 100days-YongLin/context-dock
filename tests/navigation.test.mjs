@@ -161,11 +161,20 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
     vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/' + name + '.js', import.meta.url), 'utf8'), c)
   }
 
+  const canvas=fs.readFileSync(new URL('../mindflow-ui/canvas.js',import.meta.url),'utf8')
+  let redraws=0
+  Object.assign(ui,{expandedInputs:[],expandedOutputs:[]})
+  Object.assign(c,{resourceLayout:()=>({positions:new Map(),free:''}),resolveSelectedNodeInPage:()=>null,
+    cleanNodeOutputs:()=>[],renderWorkflowTrees(force){assert.equal(force,false);redraws++}})
+  vm.runInContext(canvas.slice(canvas.indexOf('  function computeTreeSignature'),canvas.indexOf('  function isUserEditingInCanvas'))+
+    canvas.slice(canvas.indexOf('  function taskTreeHtml'),canvas.indexOf('  function highlightSelectedNodeDomOnly')),c)
+  const cards=(p=page)=>c.taskTreeHtml(p,'')
   // 1. First boot seeds historical done task (old1), only surfaces active running task (run1)
   c.trackChanges()
   assert.equal(c.activeNotifications().length, 1)
   assert.equal(c.activeNotifications()[0].kind, 'running')
   assert.match(elements.get('notif-btn').innerHTML, /运行中 1/)
+  assert.doesNotMatch(cards(),/is-finished/)
 
   // An optimistic send lights the tab but a rejected send is not a completion.
   ui.busyNodes.add('n_old')
@@ -215,6 +224,11 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   assert.equal(c.activeNotifications()[0].kind, 'finished')
   assert.match(elements.get('notif-btn').innerHTML, /已完成 1/)
 
+  const unreadSig=c.computeTreeSignature(page)
+  assert.match(cards(),/wf-node is-finished[^>]+id="wf-node-n_old"[^]*finished-check[^]*✓ 已完成/)
+  assert.equal(cards().split('finished-check').length,2)
+  assert.doesNotMatch(cards({...page,id:'other'}),/is-finished/)
+  assert.match(cards(structuredClone(page)),/is-finished/)
   page.nodes.push({id:'busy',title:'后台',liveState:'working',host:'mac'},
     {id:'res',kind:'resource',title:'资料',liveState:'working'})
   const notifications=c.computeNotifications()
@@ -234,7 +248,11 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
 
   // 5. Clicking notification jumps to task AND clears the finished notification
   assert.equal(c.cardStatus(page.nodes[0],{online:true}).state,'done')
+  const before=redraws
   await c.jumpToNotification(runKey,'n_run')
+  assert.equal(redraws,before+1)
+  assert.notEqual(c.computeTreeSignature(page),unreadSig)
+  assert.doesNotMatch(cards(),/is-finished|finished-check/)
   assert.deepEqual(jumped, ['n_run'])
   assert.equal(c.activeNotifications().length, 0)
   assert.doesNotMatch(elements.get('notif-btn').innerHTML, /已完成/)
@@ -242,9 +260,30 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   // 6. Fast new completion (v1 -> v2) triggers finished notification and clearAllNotifications dismisses it
   liveRun.messageVersion = 'final2'
   c.trackChanges()
+  assert.match(cards(),/is-finished/)
   assert.equal(c.activeNotifications().length, 1)
   c.clearAllNotifications()
+  assert.doesNotMatch(cards(),/is-finished/)
   assert.equal(c.activeNotifications().length, 0)
+  // A single orphaned task is a root. A real card click acknowledges its session key.
+  const single={id:'solo',parentId:'missing',host:'mac',title:'独立任务',orcaSessionId:'solo',liveState:'working'}
+  page.nodes.push(single)
+  c.trackChanges()
+  single.liveState='done'
+  single.lastAssistantMessage='新结果'
+  c.trackChanges()
+  assert.match(cards(),/wf-node is-finished[^>]+id="wf-node-solo"/)
+  assert.equal(c.activeNotifications()[0].key,c.activeNotifications()[0].row.key)
+  const chat=fs.readFileSync(new URL('../mindflow-ui/chat.js',import.meta.url),'utf8')
+  Object.assign(c,{sessionIntent:0,highlightSelectedNodeDomOnly(){},refreshInspectorChat(){}})
+  elements.set('inspector',{classList:{remove(){}}})
+  vm.runInContext(chat.slice(chat.indexOf('  async function openNodeChat'),chat.indexOf('  function closeInspector')),c)
+  await c.openNodeChat('solo')
+  assert.doesNotMatch(cards(),/finished-check/)
+  vm.runInContext('notifStore=null',c)
+  c.trackChanges()
+  assert.doesNotMatch(cards(),/finished-check/)
+  page.nodes.pop()
   Object.assign(page.nodes[1],{hasPendingQuestion:true,pendingQuestionKey:'sid:34'})
   const [question]=c.computeNotifications()
   assert.equal(question.kind,'running')
@@ -1190,7 +1229,7 @@ test('canvas redraws for question, owner, plan and execution changes; only execu
   const node={id:'n',title:'PaperWriter',host:'offline',sessionHost:'mini',orcaSessionId:'sid',liveState:'done'}
   const page={id:'p',nodes:[node]}, plan={id:'plan',rev:1,state:'paused'}
   const ui={snap:{pages:[page],plans:[plan]},busyNodes:new Set(),expandedInputs:[],expandedOutputs:[]}
-  const ctx=vm.createContext({ui,activePage:()=>page,resolveSelectedNodeInPage:()=>node,cleanNodeOutputs:()=>[],
+  const ctx=vm.createContext({ui,unreadRootIds:()=>new Set(),activePage:()=>page,resolveSelectedNodeInPage:()=>node,cleanNodeOutputs:()=>[],
     ICONS:{},esc:String,stripLeadingEmoji:String,shortNodeModel:()=>'',findHostMeta:id=>({id,label:id,online:id==='mini'})})
   loadTaskStatus(ctx)
   const src=fs.readFileSync(new URL('../mindflow-ui/canvas.js',import.meta.url),'utf8')

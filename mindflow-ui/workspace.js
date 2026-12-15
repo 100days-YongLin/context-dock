@@ -24,13 +24,14 @@
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
       if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.in-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
+      const moving=card.closest('.question-stack') || card;
       let position, frame, moved = false;
       const paint=()=>{
         frame=0;
-        card.style.transform=`translate3d(${position.x}px,${position.y}px,0)`;
+        moving.style.transform=`translate3d(${position.x}px,${position.y}px,0)`;
         moveCardEdges(card,position.x-start.x,position.y-start.y);
       };
-      const oldTransform = card.style.transform;
+      const oldTransform = moving.style.transform;
       const move = ev => {
         if (ev.pointerId !== e.pointerId) return;
         const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
@@ -56,7 +57,7 @@
         function stopClick(event) { event.preventDefault(); event.stopImmediatePropagation(); }
         setTimeout(() => card.removeEventListener('click',stopClick,true),0);
         if (ev.type === 'pointercancel') {
-          card.style.transform = oldTransform;
+          moving.style.transform = oldTransform;
           drawEdges();
           return;
         }

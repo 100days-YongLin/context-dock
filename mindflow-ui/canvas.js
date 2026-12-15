@@ -100,7 +100,7 @@
   function isUserEditingInCanvas() {
     const act = document.activeElement;
     if (!act) return false;
-    return Boolean(act.closest && act.closest('#trees-root') && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA'));
+    return Boolean(act.closest && act.closest('#trees-root') && !act.closest('.canvas-question') && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA'));
   }
 
   function renderWorkflowTrees(force = false) {
@@ -122,8 +122,8 @@
     }
     ui.lastTreeSig = sig;
 
-    container.innerHTML=taskTreeHtml(page,resolveSelectedNodeInPage(page)?.id || '');
-    bindNodeCardEvents(container,page);
+    const restore=replaceQuestionTrees(container,taskTreeHtml(page,resolveSelectedNodeInPage(page)?.id || ''));
+    bindNodeCardEvents(container,page,restore);
     requestAnimationFrame(drawEdges);
   }
 
@@ -351,9 +351,11 @@
     queueLinkPreview();
   });
 
-  function bindNodeCardEvents(container, page) {
+  function bindNodeCardEvents(container, page, restore) {
+    const nodes=new Map(page.nodes.map(n=>[n.id,n]));
     container.querySelectorAll('.wf-node').forEach((card) => {
       const nodeId = card.dataset.nodeId;
+      restore(card,page,nodes.get(nodeId));
       if (!ui.activeOverview) bindMove(card, page);
       else card.addEventListener('click',ev=>{
         if (!ui.linkingFromId && !ev.target.closest('a,.unlink-port,[data-action=remove-resource]')) useOverviewOwner(page.id,{

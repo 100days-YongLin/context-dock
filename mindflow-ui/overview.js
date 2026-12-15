@@ -157,9 +157,9 @@
     if (!force && ui.lastTreeSig===sig) return;
     ui.lastTreeSig=sig;
     ui.overviewPages=pages;
-    container.innerHTML=parts.map((part,i)=>partitionHtml(part,taskTreeHtml(pages[i],
-      activePage()?.id===part.page.id?ui.inspectorNodeId:''))).join('');
+    const restore=replaceQuestionTrees(container,parts.map((part,i)=>partitionHtml(part,taskTreeHtml(pages[i],
+      activePage()?.id===part.page.id?ui.inspectorNodeId:''))).join(''));
     byId('overview-empty').hidden=Boolean(parts.length);
-    for (const [i,section] of [...container.children].entries()) bindNodeCardEvents(section,parts[i].page);
+    for (const [i,section] of [...container.children].entries()) bindNodeCardEvents(section,parts[i].page,restore);
     requestAnimationFrame(drawEdges);
   }

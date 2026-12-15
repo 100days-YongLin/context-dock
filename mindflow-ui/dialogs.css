@@ -386,3 +386,5 @@
 .hzpj-row>small { max-width:28%; }
 .hzpj-row .ico,.hzpj-entry .ico { width:16px; height:16px; flex:none; }
 .hzpj-row:hover,.hzpj-row:focus-visible { background:var(--accent-soft); color:var(--accent-fg); }
+.mf-relation .hzpj-relation { white-space:normal; overflow-wrap:anywhere; }
+.hzpj-relation small { display:block; margin-top:3px; }

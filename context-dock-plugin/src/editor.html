@@ -2773,6 +2773,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .hzpj-row>small { max-width:28%; }
 .hzpj-row .ico,.hzpj-entry .ico { width:16px; height:16px; flex:none; }
 .hzpj-row:hover,.hzpj-row:focus-visible { background:var(--accent-soft); color:var(--accent-fg); }
+.mf-relation .hzpj-relation { white-space:normal; overflow-wrap:anywhere; }
+.hzpj-relation small { display:block; margin-top:3px; }
 </style>
 </head>
 <body>
@@ -2994,7 +2996,14 @@ function compactInputs(inputs) {
 
 function hzpjLine({title,projectId},output=false) {
   const scope = projectId ? JSON.stringify({projectId,title}) : '全部我的任务'
-  if (output) return '- 关联 HZPJ 项目，只有用户明确要求才可写入，建立连线不触发写入。范围 '+scope
+  if (output) return [
+    '- 关联 HZPJ 项目，只有用户明确要求才可写入，建立连线不触发写入。范围 '+scope+'。',
+    '仅使用本机 hzpj_personal MCP。先调用 hzpj_whoami，核对是用户本人且 actor.accountType 为 human。身份不符、工具缺失或权限不足时停止并明确说明原因，禁止改用其他身份。',
+    (projectId ? '限定在关联的 projectId 内' : '从 hzpj_list_my_work_items 中确定本人任务所属的具体项目')+
+      '，按编号或 ID 定位唯一事项，用 hzpj_get_work_item 核对项目和事项。不得跨项目操作，目标不明确时先询问用户。',
+    '用户明确要求完成并交付后，先用 hzpj_get_work_item_delivery 查看验收条件和流程。按需用 hzpj_publish_artifact 发布实际交付物，用 hzpj_update_acceptance_item 在对应验收项记录真实证据。',
+    '按验收流程用 hzpj_transition_work_item 提交交付摘要并更新状态。不得自动审批或跳过必经节点。用 hzpj_get_work_item 和 hzpj_get_work_item_delivery 读回结果，报告实际状态、交付物和待验收环节，未核实不得宣称完成。'
+  ].join('\n  ')
   return '- HZPJ '+scope+'。仅使用本机 hzpj_personal 只读查询，先用 hzpj_whoami 确认 human，再用 hzpj_list_my_work_items 读取我的任务'+
     (projectId?'，按 projectId 筛选':'')+'。不可写入或自动同步，工具不可用时停止查询。'
 }
@@ -4856,7 +4865,7 @@ SOFTWARE.
     let effort=spawning?'':source?.effort || '';
     openModal(`${formHead(heading,spawning?'bolt':'spark')}
       <div class="mf-body">
-        ${parent || resource?`<div class="mf-origin">${ICONS[notify?'botBadge':resource?source.resourceType:'branch']}<span>${notify?'下游通知':resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
+        ${parent || resource?`<div class="mf-origin">${ICONS[notify?'botBadge':resource?source.resourceType:'branch']}<span>${notify?'下游通知':resource && source.resourceType==='hzpj'?'上游只读输入':resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
           ${parent && !spawning?'<button class="mini-tool" id="switch-resource">改连下游资料</button>':''}</div>`:''}
         <section class="mf-section">
           <label for="task-name">任务名称</label>
@@ -6139,7 +6148,7 @@ SOFTWARE.
   }
 
   function resourceEdgeLabel(r,input) {
-    if (r.resourceType==='hzpj') return input?'HZPJ 输入':'关联 HZPJ';
+    if (r.resourceType==='hzpj') return input?'HZPJ 只读':'HZPJ 按指令更新';
     if (r.resourceType==='feishu-bot') return '通知 → '+r.title.slice(0,14);
     if (r.resourceType==='server') return (input?'服务器 · ':'部署 → ')+r.title.slice(0,14);
     if (r.repoSlug) return input?'GitHub 仓库':'输出 → GitHub 仓库';
@@ -6155,7 +6164,7 @@ SOFTWARE.
   }
 
   function relationLabel(edge) {
-    if (edge.r.resourceType==='hzpj' && edge.direction==='downstream') return '关联自 ← '+edge.task.title;
+    if (edge.r.resourceType==='hzpj') return (edge.direction==='downstream'?'下游 · 按指令更新 ← ':'上游 · 只读 → ')+edge.task.title;
     return (edge.direction==='upstream'?'输入到 → ':'接收输出自 ← ')+edge.task.title;
   }
 
@@ -6170,7 +6179,7 @@ SOFTWARE.
   }
 
   function resourceCaption(r) {
-    if (r.resourceType==='hzpj') return {badge:'HZPJ · 只读',title:r.projectId?r.title:'我的全部任务',subtitle:hzpjCaption(r.projectId)};
+    if (r.resourceType==='hzpj') return {badge:'HZPJ 项目',title:r.projectId?r.title:'我的全部任务',subtitle:hzpjCaption(r.projectId)};
     if (r.resourceType==='feishu-bot') {
       const b=botById(r.botId);
       return {badge:'飞书机器人',title:b?.name || r.title,
@@ -6235,7 +6244,7 @@ SOFTWARE.
       return `<span class="ins-meta-key">${direction==='upstream'?'输入':'输出'} · ${refs.length}</span>
         <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
           ${r.url?`<a href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
-            `<button data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}
+            `<button data-action="resource-details" data-node-id="${esc(r.id)}">${r.resourceType==='hzpj'?esc(resourceEdgeLabel(r,direction==='upstream')+' · '+resourceCaption(r).title):esc(r.title)}</button>`}
           ${disconnectButton({task:node,r,direction},'chip-disconnect',page.id)}</span>`).join('')}</div>`;
     }).join('');
   }
@@ -6275,7 +6284,9 @@ SOFTWARE.
     if (botId && subtitle) subtitle.textContent=botImpact(botId);
     box.hidden=!links.length;
     box.innerHTML=`<strong>流向关系 · ${links.length}</strong><div class="mf-chips">${links.map(edge=>
-      `<span class="mf-relation ${edge.direction}"><span>${esc(relationLabel(edge))}</span>${disconnectButton(edge,'mf-remove',activePage().id)}</span>`
+      `<span class="mf-relation ${edge.direction}">${edge.r.resourceType==='hzpj'?
+        `<span class="hzpj-relation">${edge.direction==='downstream'?'下游关联 ← ':'上游输入 → '}${esc(edge.task.title)}<small>${hzpjUsage(edge.direction)}</small></span>`:
+        `<span>${esc(relationLabel(edge))}</span>`}${disconnectButton(edge,'mf-remove',activePage().id)}</span>`
     ).join('')}</div>`;
   }
 
@@ -6418,7 +6429,7 @@ SOFTWARE.
         ${task?`<div class="mf-origin">${ICONS.branch}<span>接收输出自 · ${esc(task.title)}</span><button class="mini-tool" id="res-child">改建下游 Agent</button></div>`:''}
         ${inputTask?`<div class="mf-origin">输入到 · ${esc(inputTask.title)}</div>`:''}
         ${targets.length?`<section class="mf-section"><b>选择服务器</b><div class="mf-chips" id="deploy-choices">${targets.map(t=>deployChip(t,'quick-server')).join('')}</div></section>`:''}
-        <button type="button" class="hzpj-entry" id="res-hzpj">${ICONS.hzpj} HZPJ 项目 <small>只读 · 我的待办</small>${ICONS.chevRight}</button>
+        <button type="button" class="hzpj-entry" id="res-hzpj">${ICONS.hzpj} HZPJ 项目 <small>${hzpjUsage(task?'downstream':inputTask?'upstream':null)}</small>${ICONS.chevRight}</button>
         ${upstream?'':botChoices()}
         <section class="mf-section">
           <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
@@ -6624,12 +6635,20 @@ SOFTWARE.
     return `<a class="hzpj-row" href="https://hzpj.sealoshzh.site/wi/${esc(code)}" target="_blank" rel="noopener noreferrer">${content}${ICONS.external}</a>`;
   }
 
+  function hzpjUsage(direction) {
+    if (direction==='downstream') return '可按指令更新事项、提交交付物';
+    if (direction==='upstream') return '只读输入 · 查看项目工作项';
+    return '我的全部任务或指定项目';
+  }
+
   function openHzpj(page,{resource,taskId,offset,direction='upstream'}={}) {
     const local=localHzpj(), adding=!resource && local;
     const task=page.nodes.find(n=>n.id===taskId);
     const heading=resource?resourceCaption(resource).title:task?'连接 HZPJ 项目':'添加 HZPJ 项目';
-    const origin=task?(direction==='downstream'?'下游关联':'上游输入')+' · '+task.title:'HZPJ';
-    openModal(`${formHead(heading,'hzpj',origin+' · 只读，不会自动写入')}
+    const origin=task?(direction==='downstream'?'下游关联':'上游输入')+' · '+task.title:'HZPJ 项目';
+    const usage=task?hzpjUsage(direction):resource?'权限按各条连线区分':hzpjUsage();
+    const subtitle=origin+' · '+usage+(task && direction==='upstream'?'':'。连线不会自动写入');
+    openModal(`${formHead(heading,'hzpj',subtitle)}
       <div class="mf-body">
         ${adding?'<section class="mf-section"><label for="hzpj-project">项目范围</label><select id="hzpj-project" disabled></select><small>画布仅保存项目引用，待办明细仅在本机显示。</small></section>':''}
         <section class="mf-section">
@@ -6763,7 +6782,7 @@ SOFTWARE.
   function endpointRows(src,input,offset,snap) {
     const inputs='飞书云文档 · GitHub 仓库 · 本地文件';
     const downstream=src && !input;
-    const hzpj={title:downstream?'连接 HZPJ 项目':'添加 HZPJ 项目',detail:'我的全部任务或指定项目 · 只读',
+    const hzpj={title:downstream?'连接 HZPJ 项目':'添加 HZPJ 项目',detail:hzpjUsage(downstream?'downstream':input?'upstream':null),
       variant:'hzpj',icon:'hzpj',attrs:'data-drop-choice="hzpj"',
       select:page=>openHzpj(page,{taskId:src?.id,offset,direction:downstream?'downstream':'upstream'})};
     if (!src) return [

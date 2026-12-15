@@ -63,7 +63,7 @@
   function endpointRows(src,input,offset,snap) {
     const inputs='飞书云文档 · GitHub 仓库 · 本地文件';
     const downstream=src && !input;
-    const hzpj={title:downstream?'连接 HZPJ 项目':'添加 HZPJ 项目',detail:'我的全部任务或指定项目 · 只读',
+    const hzpj={title:downstream?'连接 HZPJ 项目':'添加 HZPJ 项目',detail:hzpjUsage(downstream?'downstream':input?'upstream':null),
       variant:'hzpj',icon:'hzpj',attrs:'data-drop-choice="hzpj"',
       select:page=>openHzpj(page,{taskId:src?.id,offset,direction:downstream?'downstream':'upstream'})};
     if (!src) return [

@@ -30,7 +30,7 @@
   }
 
   function resourceEdgeLabel(r,input) {
-    if (r.resourceType==='hzpj') return input?'HZPJ 输入':'关联 HZPJ';
+    if (r.resourceType==='hzpj') return input?'HZPJ 只读':'HZPJ 按指令更新';
     if (r.resourceType==='feishu-bot') return '通知 → '+r.title.slice(0,14);
     if (r.resourceType==='server') return (input?'服务器 · ':'部署 → ')+r.title.slice(0,14);
     if (r.repoSlug) return input?'GitHub 仓库':'输出 → GitHub 仓库';
@@ -46,7 +46,7 @@
   }
 
   function relationLabel(edge) {
-    if (edge.r.resourceType==='hzpj' && edge.direction==='downstream') return '关联自 ← '+edge.task.title;
+    if (edge.r.resourceType==='hzpj') return (edge.direction==='downstream'?'下游 · 按指令更新 ← ':'上游 · 只读 → ')+edge.task.title;
     return (edge.direction==='upstream'?'输入到 → ':'接收输出自 ← ')+edge.task.title;
   }
 
@@ -61,7 +61,7 @@
   }
 
   function resourceCaption(r) {
-    if (r.resourceType==='hzpj') return {badge:'HZPJ · 只读',title:r.projectId?r.title:'我的全部任务',subtitle:hzpjCaption(r.projectId)};
+    if (r.resourceType==='hzpj') return {badge:'HZPJ 项目',title:r.projectId?r.title:'我的全部任务',subtitle:hzpjCaption(r.projectId)};
     if (r.resourceType==='feishu-bot') {
       const b=botById(r.botId);
       return {badge:'飞书机器人',title:b?.name || r.title,
@@ -126,7 +126,7 @@
       return `<span class="ins-meta-key">${direction==='upstream'?'输入':'输出'} · ${refs.length}</span>
         <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
           ${r.url?`<a href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
-            `<button data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}
+            `<button data-action="resource-details" data-node-id="${esc(r.id)}">${r.resourceType==='hzpj'?esc(resourceEdgeLabel(r,direction==='upstream')+' · '+resourceCaption(r).title):esc(r.title)}</button>`}
           ${disconnectButton({task:node,r,direction},'chip-disconnect',page.id)}</span>`).join('')}</div>`;
     }).join('');
   }
@@ -166,7 +166,9 @@
     if (botId && subtitle) subtitle.textContent=botImpact(botId);
     box.hidden=!links.length;
     box.innerHTML=`<strong>流向关系 · ${links.length}</strong><div class="mf-chips">${links.map(edge=>
-      `<span class="mf-relation ${edge.direction}"><span>${esc(relationLabel(edge))}</span>${disconnectButton(edge,'mf-remove',activePage().id)}</span>`
+      `<span class="mf-relation ${edge.direction}">${edge.r.resourceType==='hzpj'?
+        `<span class="hzpj-relation">${edge.direction==='downstream'?'下游关联 ← ':'上游输入 → '}${esc(edge.task.title)}<small>${hzpjUsage(edge.direction)}</small></span>`:
+        `<span>${esc(relationLabel(edge))}</span>`}${disconnectButton(edge,'mf-remove',activePage().id)}</span>`
     ).join('')}</div>`;
   }
 
@@ -309,7 +311,7 @@
         ${task?`<div class="mf-origin">${ICONS.branch}<span>接收输出自 · ${esc(task.title)}</span><button class="mini-tool" id="res-child">改建下游 Agent</button></div>`:''}
         ${inputTask?`<div class="mf-origin">输入到 · ${esc(inputTask.title)}</div>`:''}
         ${targets.length?`<section class="mf-section"><b>选择服务器</b><div class="mf-chips" id="deploy-choices">${targets.map(t=>deployChip(t,'quick-server')).join('')}</div></section>`:''}
-        <button type="button" class="hzpj-entry" id="res-hzpj">${ICONS.hzpj} HZPJ 项目 <small>只读 · 我的待办</small>${ICONS.chevRight}</button>
+        <button type="button" class="hzpj-entry" id="res-hzpj">${ICONS.hzpj} HZPJ 项目 <small>${hzpjUsage(task?'downstream':inputTask?'upstream':null)}</small>${ICONS.chevRight}</button>
         ${upstream?'':botChoices()}
         <section class="mf-section">
           <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>

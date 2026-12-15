@@ -52,7 +52,7 @@
     let effort=spawning?'':source?.effort || '';
     openModal(`${formHead(heading,spawning?'bolt':'spark')}
       <div class="mf-body">
-        ${parent || resource?`<div class="mf-origin">${ICONS[notify?'botBadge':resource?source.resourceType:'branch']}<span>${notify?'下游通知':resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
+        ${parent || resource?`<div class="mf-origin">${ICONS[notify?'botBadge':resource?source.resourceType:'branch']}<span>${notify?'下游通知':resource && source.resourceType==='hzpj'?'上游只读输入':resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
           ${parent && !spawning?'<button class="mini-tool" id="switch-resource">改连下游资料</button>':''}</div>`:''}
         <section class="mf-section">
           <label for="task-name">任务名称</label>

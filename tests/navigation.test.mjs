@@ -996,6 +996,9 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
     placeServer:record('server'),editDeployTarget:record('editServer'),editBot:record('editBot'),
     byId:()=>({addEventListener(){}}),document:{addEventListener(){}},window:{addEventListener(){}}
   })
+  // Keep the real picker and its Dashboard dependencies out of the menu harness.
+  const hzpj=fs.readFileSync(new URL('../mindflow-ui/hzpj.js',import.meta.url),'utf8')
+  env.hzpjUsage=vm.runInNewContext(hzpj+'\nhzpjUsage')
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/endpoints.js',import.meta.url),'utf8'),env)
   const snap={targets:[],botTargets:[]}
   const menu=(src,input=false)=>env.endpointRows(src,input,offset,snap)
@@ -1035,6 +1038,9 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
   assert.equal(events[4][2].taskId,'task')
   assert.deepEqual(events[5],['bot',page,'b','task',null])
   const up=menu(task,true),blank=menu(null)
+  assert.equal(empty[3].detail,'可按指令更新事项、提交交付物')
+  assert.match(up[2].detail,/只读/)
+  assert.doesNotMatch(blank[3].detail,/只读|更新/)
   verify(up,['添加上游输入资料','上游环境参考服务器','添加 HZPJ 项目'])
   verify(blank,['新建 AI 根任务','添加输入资料','放置飞书机器人','添加 HZPJ 项目'])
   up[1].items[0].select(page)

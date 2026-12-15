@@ -53,12 +53,20 @@
     return `<a class="hzpj-row" href="https://hzpj.sealoshzh.site/wi/${esc(code)}" target="_blank" rel="noopener noreferrer">${content}${ICONS.external}</a>`;
   }
 
+  function hzpjUsage(direction) {
+    if (direction==='downstream') return '可按指令更新事项、提交交付物';
+    if (direction==='upstream') return '只读输入 · 查看项目工作项';
+    return '我的全部任务或指定项目';
+  }
+
   function openHzpj(page,{resource,taskId,offset,direction='upstream'}={}) {
     const local=localHzpj(), adding=!resource && local;
     const task=page.nodes.find(n=>n.id===taskId);
     const heading=resource?resourceCaption(resource).title:task?'连接 HZPJ 项目':'添加 HZPJ 项目';
-    const origin=task?(direction==='downstream'?'下游关联':'上游输入')+' · '+task.title:'HZPJ';
-    openModal(`${formHead(heading,'hzpj',origin+' · 只读，不会自动写入')}
+    const origin=task?(direction==='downstream'?'下游关联':'上游输入')+' · '+task.title:'HZPJ 项目';
+    const usage=task?hzpjUsage(direction):resource?'权限按各条连线区分':hzpjUsage();
+    const subtitle=origin+' · '+usage+(task && direction==='upstream'?'':'。连线不会自动写入');
+    openModal(`${formHead(heading,'hzpj',subtitle)}
       <div class="mf-body">
         ${adding?'<section class="mf-section"><label for="hzpj-project">项目范围</label><select id="hzpj-project" disabled></select><small>画布仅保存项目引用，待办明细仅在本机显示。</small></section>':''}
         <section class="mf-section">

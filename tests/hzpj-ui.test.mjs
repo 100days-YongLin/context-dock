@@ -14,7 +14,7 @@ function setup() {
     location:{hostname:'127.0.0.1',protocol:'http:'},isOrcaFrame:false,
     ui:{snap:{hubMode:'remote-bridged',pages:[page]}},activePage:()=>page,
     document:{querySelectorAll:()=>[]},modal:{open:true},Event:class {},
-    byId:id=>fields[id],formHead:()=>'',formCancel:'',closeModal(){},runUiTask:fn=>fn(),
+    byId:id=>fields[id],formHead:(_,icon,subtitle)=>{fields.subtitle=subtitle;return ''},formCancel:'',closeModal(){},runUiTask:fn=>fn(),
     openModal(){
       for(const k of ['total','add','refresh','list','project']) fields['hzpj-'+k]={}
       Object.assign(fields['hzpj-list'],{addEventListener(_,fn){this.paint=fn},dispatchEvent(){this.paint()}})
@@ -28,7 +28,9 @@ function setup() {
     resourceMutation:async(...args)=>calls.push(args)
   })
   vm.runInContext(source('hzpj'),env)
-  vm.runInContext(source('resources').split('  async function resourceMutation')[0],env)
+  const resources=source('resources')
+  vm.runInContext(resources.split('  async function resourceMutation')[0]+
+    resources.slice(resources.indexOf('  function refreshResourceLinks'),resources.indexOf('  function resourcePreview')),env)
   return {env,calls,page,fields}
 }
 
@@ -87,7 +89,7 @@ test('picker merges accessible and pending projects by ID and connects zero-item
   }]])
 })
 
-test('read-only details encode item numbers, escape labels and never render personal rows on cards',async()=>{
+test('project details encode item numbers, escape labels and never render personal rows on cards',async()=>{
   const {env,page}=setup()
   await env.refreshHzpj()
   assert.match(env.hzpjRow(items[0]),/https:\/\/hzpj\.sealoshzh\.site\/wi\/WI%2F0%20%3F%23" target="_blank" rel="noopener noreferrer"/)
@@ -124,4 +126,43 @@ test('picker writes only project reference, direction and drop position after co
     }])
     assert.doesNotMatch(JSON.stringify(env.ui.snap),/私有|WI\/|待处理/)
   }
+})
+
+test('HZPJ picker limits read-only wording to the upstream port',async()=>{
+  for (const direction of ['downstream','upstream',null]) {
+    const {env,page,fields}=setup()
+    env.openHzpj(page,direction?{taskId:'agent',direction}:{})
+    await env.refreshHzpj()
+    if (direction==='downstream') {
+      assert.match(fields.subtitle,/可按指令更新事项、提交交付物。连线不会自动写入/)
+      assert.doesNotMatch(fields.subtitle,/只读/)
+    } else if (direction==='upstream') {
+      assert.match(fields.subtitle,/只读/)
+      assert.doesNotMatch(fields.subtitle,/提交交付物/)
+    } else assert.doesNotMatch(fields.subtitle,/只读|提交交付物/)
+  }
+})
+
+test('one HZPJ card keeps each Agent’s direction distinct in details, edges and drawer',async()=>{
+  const {env,page,fields}=setup()
+  const resource={id:'r',kind:'resource',resourceType:'hzpj',projectId:'a',title:'项目a'}
+  const reader={id:'reader',title:'分析',upstreamIds:['r']}
+  const writer={id:'writer',title:'交付',downstreamIds:['r']}
+  page.nodes=[resource,reader,writer]
+  const box=fields['res-links']={dataset:{id:'r'}}
+  env.openHzpj(page,{resource})
+  await env.refreshHzpj()
+  assert.equal(env.resourceCaption(resource).badge,'HZPJ 项目')
+  assert.doesNotMatch(fields.subtitle,/只读|提交交付物/)
+  assert.match(box.innerHTML,/上游输入 → 分析<small>只读/)
+  assert.match(box.innerHTML,/下游关联 ← 交付<small>可按指令更新事项、提交交付物/)
+  const [up,down]=env.resourceLayout(page,false).edges
+  assert.match(up.label,/只读/)
+  assert.match(down.label,/按指令更新/)
+  assert.match(env.resourceChips(page,reader),/只读/)
+  assert.doesNotMatch(env.resourceChips(page,writer),/只读/)
+  reader.upstreamIds=[]
+  env.refreshResourceLinks('r')
+  assert.doesNotMatch(box.innerHTML,/只读/)
+  assert.match(box.innerHTML,/按指令更新/)
 })

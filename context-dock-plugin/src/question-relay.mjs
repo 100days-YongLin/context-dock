@@ -1,3 +1,4 @@
+import { isCodexThread } from './codex-native.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -5,8 +6,8 @@ import { answerDelivery } from './handoff.mjs'
 import { taskInputs } from './team.mjs'
 
 const hash = parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex')
-const session = n=>n?.kind!=='resource' && n?.agent!=='codex-native' && !n?.planId &&
-  n?.orcaSessionId && !n.orcaSessionId.startsWith('codex-native:') ? n.orcaSessionId : ''
+const session = n=>n?.kind!=='resource' && !isCodexThread(n) && !n?.planId &&
+  n?.orcaSessionId ? n.orcaSessionId : ''
 const owner = a=>a?._workerId || a?._hostKey
 const active = state=>['working','blocked','waiting'].includes(state)
 

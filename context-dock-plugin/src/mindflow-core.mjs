@@ -1,13 +1,13 @@
-import { launchPolicy, questionReply, sendQuestionAnswer, buildHandoff, computerPin, checkComputerTarget, checkComputerReceipt } from './handoff.mjs'
+import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
+import { launchPolicy, questionReply, sendQuestionAnswer, buildHandoff } from './handoff.mjs'
 import {createQuestionRelay} from './question-relay.mjs'
-import {runCodex} from './codex-exec.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import { workflows,planTree,taskExecution } from './workflows.mjs'
 import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
-import { wouldCreateCycle,desktopMutation,desktopBindings,isDesktop,isCodexThread,syncDesktopThreads, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { wouldCreateCycle,guardMutation, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
@@ -272,7 +272,7 @@ async function fetchLiveAgentsByHost(hosts) {
   const results = await Promise.all(queries)
   for (const { hostKey, agents } of results) {
     for (const a of agents) {
-      if (a && a.orcaSessionId) {
+      if (a && a.orcaSessionId && !isCodexThread(a)) {
         map.set(a.orcaSessionId, { ...a, _hostKey: hostKey })
       }
     }
@@ -346,7 +346,7 @@ function localQuestions(root) {
 
 export async function pollLocalQuestions(root,reply) {
   const pages=readJsonSafe(mindflowFilePath(root),null)?.pages || []
-  const bound=pages.flatMap(page=>page.nodes.filter(n=>n.orcaSessionId && !n.orcaSessionId.startsWith('codex-native:')))
+  const bound=pages.flatMap(page=>page.nodes.filter(n=>n.orcaSessionId && !isCodexThread(n)))
   if (!reply && !bound.some(n=>n.parentId)) return
   const catalog=await discoverOrcaCatalog(false)
   const agents=await fetchLiveAgentsByHost(catalog.hosts)
@@ -373,9 +373,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   let autoLinked = false
   saveMindflowRaw(root, (st) => {
     for (const p of st.pages || []) {
-      if (syncDesktopThreads(p,index.agents,'local')) autoLinked=true
       for (const n of p.nodes || []) {
-        if (!n.orcaSessionId) continue
+        if (!n.orcaSessionId || isCodexThread(n)) continue
         const liveA = liveAgentMap.get(n.orcaSessionId)
         if (syncLiveModel(n,liveA?.model,liveA?.effort)) autoLinked = true
         if (liveA?.parentSessionId && !n.parentId && !n.manualRoot && !n.manualParent) {
@@ -463,7 +462,6 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       if (n.orcaSessionId) boundSessionIds.add(n.orcaSessionId)
     }
   }
-  const desktopIds=desktopBindings(enrichedPages)
   const orcaSessions = [...liveAgentMap.values()]
     .filter(a => a.orcaSessionId && (!a.repoHidden || boundSessionIds.has(a.orcaSessionId)))
     .map((a) => ({
@@ -472,11 +470,11 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       orcaSessionId: a.orcaSessionId,
       title: a.title || a.workspace || '未命名对话',
       lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
-      agent: desktopIds.has(a.orcaSessionId)?'codex-desktop':a.agent || 'antigravity',
+      agent: a.agent || 'antigravity',
       state: a.state || 'done', lastError:a.lastError, failureKey:a.failureKey,
       hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
       repo: a.repo || '',
-      model: desktopIds.has(a.orcaSessionId)?'desktop':a.model || '',
+      model: a.model || '',
       effort: a.effort || '',
       workspace: a.workspace || '',
       worktreeId: a.worktreeId || '',
@@ -551,6 +549,8 @@ async function dispatchLocalPlan(host,type,payload) {
   if (host!=='local') throw Error('请在本机项目执行派活')
   if (type==='readChat') return readOrcaHistory(runOrcaJson,payload.orcaSessionId,payload.cursor)
   const {node,workDir}=payload
+  requireManaged(node)
+  requireCurrentPrompt(node.prompt)
   if (!fs.existsSync(workDir)) throw Error('计划项目目录不可用')
   const dispatch=localDispatches.begin(node)
   try { return await runPlanStep(node,workDir,dispatch.signal) }
@@ -637,7 +637,7 @@ async function drainLocalMessageQueues(root, liveAgentMap) {
     const raw = readMindflowRaw(root)
     for (const page of raw.pages || []) {
       for (const node of page.nodes || []) {
-        if (isDesktop(node) || node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
+        if (isCodexThread(node) || node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
         if (node.planId) continue
         const lockKey = `${page.id}::${node.id}`
         if (localRunningLocks.has(lockKey)) continue
@@ -678,21 +678,19 @@ export async function runOrSteerMindflowNode(
   const node = (page.nodes || []).find((n) => n.id === nodeId)
   if (!node || node.kind==='resource') throw new Error('未找到对应任务节点')
 
-  if (isDesktop(node)) throw Error('请在 Codex Desktop 中手动发送，画布不会代发')
-  const native=node.agent==='codex-native'
-  if (node.orcaSessionId && native!==node.orcaSessionId.startsWith('codex-native:')) throw Error('请新建节点切换执行模式')
+  requireManaged(node)
+  requireManaged({computerTarget})
   if (node.planId) throw Error('请在派活步骤中操作')
   if (images!==undefined && !Array.isArray(images)) throw Error('图片格式不正确')
   if (files!==undefined && !Array.isArray(files)) throw Error('文件格式不正确')
   const hasAttachment = Boolean(images?.length || files?.length)
   if (hasAttachment && node.host && !['auto','local'].includes(node.host)) throw Error('该环境不支持传附件，请选择本机或使用 Hub worker')
   const text = String(promptOverride || (hasAttachment ? '' : node.prompt) || '').trim()
+  requireCurrentPrompt(text)
   if (!text && !hasAttachment) {
     throw new Error('请先在节点内填写任务需求或调整指令')
   }
 
-  const pin=computerPin({computerTarget,answerQuestion,forceNewLaunch,steer},text)
-  checkComputerTarget(pin,node,'local')
   const lockKey = `${pageId}::${nodeId}`
   if (localRunningLocks.has(lockKey)) {
     throw new Error('该节点正在派发执行中，请勿重复点击')
@@ -716,38 +714,14 @@ export async function runOrSteerMindflowNode(
   const envSelector=environmentOf(node.host)
   const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,forceNewLaunch,
     crossHost:environmentOf(owner)!==envSelector,models:cachedCatalog?.models})
-  checkComputerTarget(pin,node,'local',{launching})
   const history=chatHandoff ? await buildHandoff(node,runOrcaJson,envSelector) : ''
   localBots(root).beginTurn({pageId,nodeId},raw)
   const team = page.nodes.some(c=>c.parentId === nodeId)
     ? resolveNodeTeam(await getMindflowSnapshot(root),{pageId,nodeId})
     : resolveNodeTeam({...raw,catalog:cachedCatalog},{pageId,nodeId})
-  const recheck=(completed=false)=>{
-    if (!pin) return
-    const latest=readMindflowRaw(root).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
-    checkComputerTarget(pin,latest,'local',{completed})
-  }
-  recheck()
   const inputs = taskInputs(page,node)
   const prefix = teamPromptPrefix(team,launching)
 
-  if (native) {
-    if (envSelector) throw Error('原生 Codex 需要在本机运行')
-    const result=await runCodex({workDir:taskDir,images,files,node:{...node,prompt:text,
-      inputs:resolveInputs(root,inputs),teamRoster:prefix}},{signal:dispatch.signal,vaultDir:root,workerId:'local',notify:()=>getMindflowSnapshot(root)})
-    checkComputerReceipt(pin,result)
-    recheck(true)
-    saveMindflowRaw(root,st=>{
-      const p=st.pages.find(p=>p.id===pageId)
-      const n=p?.nodes.find(n=>n.id===nodeId)
-      if (!n) return st
-      bindLaunchedSession(st,p,n,result.orcaSessionId)
-      Object.assign(n,{prompt:text,launchedAgent:node.agent,launchedModel:node.model,launchedEffort:node.effort,launchedHost:node.host})
-      if (node.queuePaused) { delete n.queuePaused; delete n.queueFailure; n.queueRevision=(n.queueRevision || 0)+1 }
-      return st
-    })
-    return await getMindflowSnapshot(root)
-  }
   const savedImages=saveIncomingImages(images,{vaultDir:root})
   const savedFiles=saveIncomingFiles(files,{vaultDir:root})
   const instruction=formatPromptWithAttachments(text,savedImages,savedFiles)
@@ -762,9 +736,8 @@ export async function runOrSteerMindflowNode(
     )
     const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
     if (steer) sendArgs.push('--now')
-    if (envSelector || pin) sendArgs.push('--environment', envSelector || 'local')
+    if (envSelector) sendArgs.push('--environment', envSelector)
     await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: taskDir, timeoutMs: 15000 })
-    recheck(true)
     if (node.queuePaused) localQueue(root).setPaused({pageId,nodeId},false)
 
     saveMindflowRaw(root, (st) => {
@@ -800,7 +773,6 @@ export async function runOrSteerMindflowNode(
 
   const launchArgs = ['agent', 'launch', '--agent', node.agent || 'antigravity']
   if (node.model) launchArgs.push('--model', node.model)
-  if (pin) launchArgs.push('--environment','local')
   if (envSelector) {
     launchArgs.push('--environment', envSelector)
   } else if (execWorkDir) {
@@ -810,7 +782,6 @@ export async function runOrSteerMindflowNode(
 
   let launchRes
   try {
-    recheck()
     launchRes = await launchWithEffort(runOrcaJson,launchArgs, { signal:dispatch.signal,
       cwd: !envSelector && execWorkDir ? execWorkDir : os.homedir(),
       timeoutMs: 25000
@@ -821,7 +792,6 @@ export async function runOrSteerMindflowNode(
         cwd: execWorkDir,
         timeoutMs: 6000
       }).catch(() => {})
-      recheck()
       launchRes = await launchWithEffort(runOrcaJson,launchArgs, { signal:dispatch.signal,
         cwd: execWorkDir,
         timeoutMs: 25000
@@ -844,8 +814,6 @@ export async function runOrSteerMindflowNode(
   }
 
   if (chatHandoff && (!newSessionId || newSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
-  checkComputerReceipt(pin,{workerId:'local',orcaSessionId:newSessionId})
-  recheck(true)
   if (!newSessionId) {
     const listArgs = ['agent', 'list']
     if (envSelector) listArgs.push('--environment', envSelector)
@@ -896,6 +864,7 @@ export async function spawnLocalMindflowSubagent(
 ) {
   const root = ensureVault(vaultDir)
   const prompt = String(input.prompt || '').trim()
+  requireCurrentPrompt(prompt)
   if (!prompt) throw new Error('请填写子代理执行指令')
 
   const cleanDir = (d) => String(d || '').normalize('NFC').replace(/\/+$/, '')
@@ -922,6 +891,7 @@ export async function spawnLocalMindflowSubagent(
   const query =
     input.modelQuery ||
     (input.agent && input.model ? `${input.agent}::${input.model}` : input.model || 'astra6.3')
+  requireManaged(input)
   const resolved = resolveSubagentModel(query, catalog.models || [])
 
   let targetPageId = ''
@@ -981,7 +951,7 @@ export async function spawnLocalMindflowSubagent(
       page.nodes.push(parentNode)
     }
 
-    if (isDesktop(parentNode)) throw Error('Codex Desktop 不支持自动派发子任务')
+    requireManaged(parentNode)
     if (parentNode?.kind==='resource' || (!parentNode && input.parentNodeId)) throw Error('未找到指定主控节点')
     if (!parentNode) parentNode = fallbackParent(page,liveAgentMap)
 
@@ -1081,12 +1051,13 @@ export async function readMindflowNodeChat(
     }
   }
 
-  if (isDesktop(node) && (!localDashboard || node.host!=='local')) throw Error('请从所属本机 Dashboard 查看桌面会话')
+  if (isCodexThread(node) && !node.orcaSessionId.startsWith('codex-native:')) throw Error('无效的历史绑定')
+  if (isCodexThread(node) && (!localDashboard || node.host!=='local')) throw Error('独立 Codex 历史仅限所属本机 Dashboard 只读查看')
   const ownerHost = node.launchedHost || node.host || 'local'
   const envSelector = ownerHost.startsWith('env:') ? ownerHost.slice(4) : ''
   if (expectedSessionId && expectedSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新')
   const chat=await readOrcaHistory(runOrcaJson,node.orcaSessionId,cursor,envSelector)
-  return isDesktop(node)?{...chat,agent:node.agent}:chat
+  return isCodexThread(node)?{...chat,agent:node.agent}:chat
 }
 
 export async function focusNativeOrcaSession(
@@ -1099,7 +1070,7 @@ export async function focusNativeOrcaSession(
   const node = page?.nodes?.find((n) => n.id === nodeId)
   if (!page) throw new Error('未找到工作区')
 
-  if (isDesktop(node)) throw Error('请使用 Codex Desktop 打开桌面会话')
+  requireManaged(node)
   const taskDir = node?.workDir || page.workDir
   if (taskDir && fs.existsSync(taskDir)) {
     await runOrcaJson(['worktree', 'activate', '--worktree', `path:${taskDir}`], {
@@ -1111,10 +1082,11 @@ export async function focusNativeOrcaSession(
 
 export async function mutateMindflowGraph(
   vaultDir = getMountedVaultDir(),
-  { op, payload = {}, desktopHost }
+  { op, payload = {} }
 ) {
   const root = ensureVault(vaultDir)
 
+  requireManaged(payload)
   if (payload.syncOrca === true) {
     const target = renameTarget(await getMindflowSnapshot(root),op,payload)
     await renameOrca(runOrcaJson,target)
@@ -1143,6 +1115,7 @@ export async function mutateMindflowGraph(
     }
 
     if (op === 'removePage') {
+      st.pages.find(p=>p.id===payload.pageId)?.nodes.forEach(requireManaged)
       if (st.pages.length <= 1) return st
       clearPageTabs(st, payload.pageId)
       localScheduler(root).cancelNodes(st.pages.find(p=>p.id===payload.pageId)?.nodes || [])
@@ -1158,7 +1131,7 @@ export async function mutateMindflowGraph(
     const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
     if (!page) throw new Error('未找到目标工作区页面')
 
-    if (desktopMutation(st,page,op,payload,desktopHost,uid)) return st
+    guardMutation(page,op,payload)
     if (mutateResources(page,op,payload,uid,(n,previous)=>{
       if (isCodexThread(n)) return
       syncNodeInputsToVaultSession(root,n.orcaSessionId,n.title,n.workDir || page.workDir,taskInputs(page,n),previous)
@@ -1276,7 +1249,6 @@ export async function mutateMindflowGraph(
         launchedHost: host,
         createdAt: Date.now()
       }
-      if (agent==='codex-native') updateEffort(imported,payload,cachedCatalog?.models)
       page.nodes.push(imported)
       page.selectedNodeId = newId
       if (st.activePageId === page.id) st.selectedNodeId = newId

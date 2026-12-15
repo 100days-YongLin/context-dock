@@ -1,3 +1,4 @@
+import { requireManaged } from './codex-native.mjs'
 export function normalizeDuty(value) {
   return typeof value === 'string' ? value.trim().slice(0,32) : ''
 }
@@ -50,6 +51,7 @@ export function renameTarget(snapshot, op, input) {
     if (!page) throw Error('工作区已变更，请刷新')
     if (op === 'updateNode') {
       const node = page.nodes.find(n => n.id === input.nodeId)
+      requireManaged(node)
       id = node?.orcaSessionId
       host = node?.sessionHost
     } else if (op === 'importSession' && input.editLabel) {
@@ -57,7 +59,7 @@ export function renameTarget(snapshot, op, input) {
       host = input.host
       if (page.nodes.some(n => n.orcaSessionId === id)) throw Error('会话已关联，请刷新')
     }
-    if (String(id).startsWith('codex-native:')) throw Error('Codex 线程不支持同步 Orca 改名')
+    requireManaged({orcaSessionId:id})
     if (!id || id !== input.expectedSessionId || host !== input.expectedHost ||
         !snapshot.orcaSessions.some(s => s.orcaSessionId === id && s.host === host && s.kind === 'chat')) {
       throw Error('Orca 会话已变化或不支持改名，请刷新后重试')
@@ -79,6 +81,7 @@ function validName(label) {
 }
 
 export async function renameOrca(run, {kind,id,label}) {
+  if (kind==='chat') requireManaged({orcaSessionId:id})
   label = validName(label)
   if (typeof id !== 'string' || !id.trim() || id.startsWith('-')) throw Error('Orca 标识无效')
   const local = args => run([...args,'--environment','local'],{timeoutMs:4500})

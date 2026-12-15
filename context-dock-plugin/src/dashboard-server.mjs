@@ -1,11 +1,9 @@
 import {pollLocalQuestions} from './mindflow-core.mjs'
-import {nativeDir} from './codex-native.mjs'
-import { readRemoteHubConfig, triggerEmbeddedHeartbeat, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
+import { readRemoteHubConfig, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { computerAction, computerStatus } from './computer-status.mjs'
 import { clientAction, clientDashboard } from './client-dashboard.mjs'
 import { hzpjOverview, overviewAction } from './hzpj-overview.mjs'
 import { dispatchHubAction } from './action-router.mjs'
@@ -18,8 +16,7 @@ const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
 export const READ_ONLY_ACTIONS = new Set([
-  overviewAction, clientAction, computerAction,
-  'mindflow.nativeSessions',
+  overviewAction, clientAction,
   'vault.getSnapshot',
   'mindflow.getSnapshot',
   'mindflow.readChat',
@@ -167,10 +164,9 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
       try {
         const body = await readJsonBodyBounded(req)
         const actionName = String(body.name || '')
-        if ([overviewAction,clientAction,computerAction].includes(actionName)) res.setHeader('Cache-Control','no-store')
+        if ([overviewAction,clientAction].includes(actionName)) res.setHeader('Cache-Control','no-store')
         let output
-        if (actionName===computerAction) output=await computerStatus(req)
-        else if (actionName===clientAction) {
+        if (actionName===clientAction) {
           output=await clientDashboard(req,body.input || {},()=>{
             const vault=getMountedVaultDir()
             const cfg=readRemoteHubConfig(vault)
@@ -294,13 +290,6 @@ function listenWithFallback(server, startPort) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   ensureDashboardServer({ preferredPort: process.env.PORT==='0' ? 0 : Number(process.env.PORT) || 18960 }).then(({ url }) => {
     void syncEmbeddedRemoteWorker().catch(console.error)
-    fs.mkdirSync(nativeDir,{recursive:true,mode:0o700})
-    let timer
-    fs.watch(nativeDir,(_,name)=>{
-      if (!/\.(event|bound)$/.test(name)) return
-      clearTimeout(timer)
-      timer=setTimeout(()=>void triggerEmbeddedHeartbeat().catch(()=>{}).then(()=>broadcastVaultSnapshot()),100)
-    })
     console.log(`ContextDock Full-Width Dashboard running at ${url}`)
   })
 }

@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {once} from 'node:events'
 
-test('Codex Desktop stays manual on the local Dashboard and its authenticated worker bridge',
+test('retired Codex bindings are read-only on Dashboard, Hub and embedded worker',
   {skip:!fs.existsSync('/usr/bin/sqlite3')},async t=>{
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'desktop-routing-')))
   const env={...process.env},vault=home+'/vault',dir=home+'/.codex',hub=home+'/hub'
@@ -31,9 +31,16 @@ echo '{}'
     CREATE TABLE thread_items(thread_id,rollout_ordinal,item_type,item_json,turn_id);
     INSERT INTO thread_turns VALUES('${id}','r','completed',1,2,1000,null,1);
     INSERT INTO thread_items VALUES('${id}',1,'agentMessage','{"text":"result"}','r');`)
-  const graph=JSON.stringify({activePageId:'p',pages:[{id:'p',title:'Test',nodes:[]},{id:'other',title:'Other',nodes:[]}]})
-  fs.writeFileSync(vault+'/mindflow.json',graph)
-  fs.writeFileSync(hub+'/hub-state.json',graph)
+  fs.mkdirSync(dir+'/mindflow')
+  for(const key of [id,second]) fs.writeFileSync(dir+'/mindflow/'+key+'.bound','{}')
+  const nodes=['codex-desktop','codex-native'].map((agent,i)=>({
+    id:agent,agent,model:'desktop',orcaSessionId:i?'codex-native:'+second:sid,prompt:'draft',
+    messageQueue:[{id:'q_saved'+i,text:'preserve'}],outputs:[{summary:'retained'}],inputs:[],title:'Test'
+  }))
+  for(const [file,host] of [[vault+'/mindflow.json','local'],[hub+'/hub-state.json','mac']]) {
+    fs.writeFileSync(file,JSON.stringify({activePageId:'p',pages:[{id:'p',title:'Test',
+      nodes:nodes.map(n=>({...n,host}))},{id:'other',title:'Other',nodes:[]}]}))
+  }
   const {ensureDashboardServer,stopDashboardServer}=await import('../context-dock-plugin/src/dashboard-server.mjs')
   const {createStandaloneHub}=await import('../mindflow-hub/server.mjs')
   const {syncEmbeddedRemoteWorker,stopEmbeddedRemoteWorker,triggerEmbeddedHeartbeat}=await import('../context-dock-plugin/src/remote-hub-bridge.mjs')
@@ -50,73 +57,53 @@ echo '{}'
     if(!data.ok) throw Error(data.error)
     return data.output
   }
-  const ids={pageId:'p',nodeId:'node_desktop'}
-  const add={...ids,op:'addNode',agent:'codex-desktop',title:'Draft',prompt:'keep draft',offset:{x:12,y:15}}
-  const node=s=>s.pages[0].nodes.find(n=>n.id===ids.nodeId)
-  await assert.rejects(call('mutate',add,url,''),/Dashboard/)
-  await assert.rejects(call('nativeSessions',{},url,''),/Dashboard/)
-  await assert.rejects(call('openDesktop',ids,url,''),/Dashboard/)
-  assert.equal((await call('nativeSessions')).length,2)
+  for(const name of ['nativeSessions','openDesktop','computerStatus']) await assert.rejects(call(name))
   for(const host of ['local','mac']) {
     const remote=host==='mac'
-    if (remote) {
+    if(remote) {
       fs.writeFileSync(vault+'/remote-hub.json',JSON.stringify({enabled:true,workerId:host,hubUrl,token:'test'}))
       await syncEmbeddedRemoteWorker(vault)
-      await assert.rejects(call('mutate',{...add,host},hubUrl),/Dashboard/)
-      await assert.rejects(call('desktopMutate',{...add,host},hubUrl),/Dashboard/)
+      await triggerEmbeddedHeartbeat(vault)
     }
-    const fresh=node(await call('mutate',{...add,host,model:'ignored'}))
-    assert.equal(fresh.model,'desktop')
-    assert.equal(fresh.liveState,'idle')
-    assert.equal(fresh.orcaSessionId,'')
-    assert.equal(fresh.host,host)
-    await call('mutate',{...ids,op:'updateNode',title:'Edited'})
-    if(remote) await assert.rejects(call('mutate',{...ids,op:'updateNode',title:'Forbidden'},hubUrl),/Dashboard/)
-    await assert.rejects(call('mutate',{op:'importSession',payload:{...add,host,orcaSessionId:sid}}),/Dashboard/)
-    const bind={...ids,op:'importSession',agent:'codex-desktop',host,orcaSessionId:sid}
-    await assert.rejects(call('mutate',{...bind,host:'foreign'}),/设备/)
-    await assert.rejects(call('mutate',{...bind,orcaSessionId:'codex-native:'+randomUUID()}),/找不到/)
-    await assert.rejects(call('runNode',{...ids,promptOverride:'no'}),/Desktop/)
-    await assert.rejects(call('plan',{...ids,op:'save'}),/Desktop/)
-    await call('mutate',bind)
-    if(remote) await triggerEmbeddedHeartbeat(vault)
     const snap=await call('getSnapshot')
-    const n=node(snap)
-    assert.equal(n.agent,'codex-desktop')
-    assert.equal(n.title,'Edited')
-    assert.equal((await call('nativeSessions')).find(t=>t.orcaSessionId===sid).agent,'codex-desktop')
-    assert.equal(n.orcaSessionId,sid)
-    assert.equal(n.prompt,'keep draft')
-    assert.deepEqual(n.offset,add.offset)
-    assert.equal(n.workDir,'/sample')
-    assert.equal(n.liveState,'done')
-    assert.equal(n.outputs[0].summary,'result')
-    assert.equal(snap.orcaSessions.find(a=>a.orcaSessionId===sid).agent,'codex-desktop')
-    const chat=await call('readChat',{...ids,expectedSessionId:sid})
-    assert.equal(chat.agent,'codex-desktop')
-    assert.equal(chat.entries[0].text,'result')
-    if(remote) await assert.rejects(call('readChat',ids,hubUrl),/Dashboard/)
-    await assert.rejects(call('mutate',{...bind,orcaSessionId:'codex-native:'+second}),/尚未关联/)
-    await assert.rejects(call('mutate',{...bind,nodeId:undefined,pageId:'other',agent:'codex-native'}),/已绑定/)
-    await assert.rejects(call('mutate',{...ids,op:'updateNode',agent:'codex-native'}),/Desktop/)
-    await assert.rejects(call('mutate',{...ids,op:'updateNode',host:'mini'}),/Desktop/)
-    await assert.rejects(call('mutate',{...ids,op:'attachInput',item:{title:'File'}}),/Desktop/)
-    await assert.rejects(call('mutate',{...ids,op:'addResourceNode',connectToTaskId:ids.nodeId,resourceType:'file',filePath:'/sample'}),/Desktop/)
-    await assert.rejects(call('runNode',{...ids,promptOverride:'no',steer:true,images:[{}]}),/Desktop/)
-    await assert.rejects(call('queue',{...ids,op:'enqueue',text:'no'}),/Desktop/)
-    await assert.rejects(call('queue',{...ids,op:'sendNow',itemId:'q_fake'}),/Desktop/)
-    await assert.rejects(call('stopNode',{...ids,expectedSessionId:sid}),/Desktop/)
-    await assert.rejects(call('focusNative',ids),/Desktop|桌面/)
-    const asCli={...bind,nodeId:undefined,agent:'codex-native',orcaSessionId:'codex-native:'+second}
-    const cliNode=(await call('mutate',asCli)).pages[0].nodes.find(n=>n.orcaSessionId===asCli.orcaSessionId)
-    await assert.rejects(call('mutate',{...asCli,agent:'codex-desktop',pageId:'other'}),/已绑定/)
-    await call('mutate',{op:'deleteNode',pageId:'p',nodeId:cliNode.id})
-    const imported=await call('mutate',{...bind,nodeId:undefined,orcaSessionId:'codex-native:'+second})
-    assert.equal(imported.pages[0].nodes.filter(n=>n.agent==='codex-desktop').length,2)
+    for(const agent of ['codex-native','codex-desktop']) {
+      await assert.rejects(call('mutate',{op:'addNode',agent,pageId:'p'}),/只读/)
+      await assert.rejects(call('spawnSubagent',{agent,prompt:'no',pageId:'p'}),/只读/)
+    }
+    for(const n of nodes) {
+      const ids={pageId:'p',nodeId:n.id}
+      const visible=snap.pages[0].nodes.find(x=>x.id===n.id)
+      assert.equal(visible.readOnly,true)
+      assert.equal(visible.liveState,'offline')
+      const chat=await call('readChat',{...ids,expectedSessionId:n.orcaSessionId})
+      assert.equal(chat.agent,n.agent)
+      if(n.orcaSessionId===sid) assert.equal(chat.entries[0].text,'result')
+      for(const base of remote?[url,hubUrl]:[url]) {
+        const denied=(name,input)=>assert.rejects(call(name,{...ids,...input},base),/只读/)
+        await denied('mutate',{op:'addNode',agent:n.agent})
+        await denied('mutate',{op:'importSession',agent:'codex',orcaSessionId:n.orcaSessionId,nodeId:undefined})
+        await denied('mutate',{op:'updateNode',agent:'codex'})
+        await assert.rejects(call('mutate',{...ids,op:'deleteNode',expectedSessionId:'changed'},base),/切换/)
+        await denied('mutate',{op:'removePage'})
+        await denied('runNode',{promptOverride:'no',steer:true,forceNewLaunch:true})
+        await denied('queue',{op:'enqueue',text:'no'})
+        await denied('queue',{op:'sendNow',itemId:n.messageQueue[0].id})
+        await denied('stopNode',{})
+        await denied('focusNative',{})
+        await denied('plan',{op:'save'})
+      }
+    }
     const raw=JSON.parse(fs.readFileSync(remote?hub+'/hub-state.json':vault+'/mindflow.json'))
-    assert.equal(node(raw).orcaSessionId,sid)
-    assert.equal(node(raw).messageQueue,undefined)
-    assert(!JSON.stringify(raw).includes('x-mindflow-desktop'))
+    for(const n of nodes) {
+      const stored=raw.pages[0].nodes.find(x=>x.id===n.id)
+      for(const [key,value] of Object.entries({...n,host})) assert.deepEqual(stored[key],value)
+    }
+    for(const n of nodes) {
+      const after=await call('mutate',{op:'deleteNode',nodeId:n.id,pageId:'p'})
+      assert(!after.pages[0].nodes.some(x=>x.id===n.id))
+      assert.equal(fs.readFileSync(dir+'/mindflow/'+n.orcaSessionId.slice('codex-native:'.length)+'.bound','utf8'),'{}')
+    }
+    assert.equal(db('state_5','select count(*) from threads').toString().trim(),'2')
   }
   assert.doesNotMatch(fs.readFileSync(cli+'.calls','utf8'),/agent (send|launch|interrupt)|worktree activate/)
 })

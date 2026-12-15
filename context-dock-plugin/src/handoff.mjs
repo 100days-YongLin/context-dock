@@ -1,3 +1,4 @@
+import { isCodexThread, requireManaged } from './codex-native.mjs'
 import { unpackPrompt } from './prompt-decoder.mjs'
 import { effortChanged } from './subagent.mjs'
 import { readOrcaHistory } from './history.mjs'
@@ -11,7 +12,7 @@ const unreadable = '无法读取原会话的完整对话记录，已保留原会
 export const handoffBusy = '原会话仍在运行或等待答复，请先完成当前回合或加入待发队列'
 
 export function resolveSessionOwnerHost(node, liveSessionMap) {
-  if (node.agent==='codex-desktop') return node.host
+  if (isCodexThread(node)) return node.host
   if (node.orcaSessionId && liveSessionMap.has(node.orcaSessionId)) {
     return liveSessionMap.get(node.orcaSessionId)._workerId
   }
@@ -22,46 +23,12 @@ export function resolveSessionOwnerHost(node, liveSessionMap) {
   return node.host || 'auto'
 }
 
-// A computer-use draft is scoped to the machine that was checked and the
-// exact session at that instant. An empty ID means the task was unbound.
-export function computerPin(input,text=input.promptOverride) {
-  const pin=input.computerTarget
-  if (pin===undefined && !String(text || '').trimStart().startsWith('【使用 Orca 电脑操控】')) return
-  if (!pin || typeof pin.sessionId!=='string' || typeof pin.host!=='string' || !pin.host.trim() ||
-      pin.host==='auto' || input.answerQuestion || input.forceNewLaunch || input.steer) {
-    throw Error('电脑操控需要重新核对本机目标和会话，请刷新后重选')
-  }
-  return {host:pin.host,sessionId:pin.sessionId}
-}
-
-export function checkComputerTarget(pin,node,host,{owner,launching,live,hub=false,completed=false}={}) {
-  if (!pin) return
-  const explicit=node?.host && !['auto','local'].includes(node.host)
-  if (!node || (node.orcaSessionId || '')!==pin.sessionId || pin.host!==host ||
-      (explicit && node.host!==host) || (hub && (host==='local' || !explicit && !pin.sessionId)) ||
-      (pin.sessionId && (launching || (hub && owner!==host))) ||
-      [node.sessionHost,node.launchedHost,live?._workerId].some(h=>h && !['local','auto',host].includes(h))) {
-    throw Error('电脑操控目标设备或会话已变化，请刷新后重新核对')
-  }
-  if (completed) return
-  if (node.messageQueue?.length || live?.hasPendingQuestion || ['working','waiting','blocked'].includes(live?.state)) {
-    throw Error('电脑操控不排队，请等待当前任务结束后重试')
-  }
-}
-
-export function checkComputerReceipt(pin,result) {
-  if (pin && (result?.workerId!==pin.host || typeof result.orcaSessionId!=='string' || !result.orcaSessionId.trim() ||
-      (pin.sessionId && pin.sessionId!==result.orcaSessionId))) {
-    throw Error('电脑操控回执与目标不符，原绑定已保留，请核实后再操作')
-  }
-}
-
 export function questionReply(node,input) {
   if (!input.answerQuestion) return false
   if (!input.expectedSessionId || input.expectedSessionId !== node.orcaSessionId) {
     throw Error('提问所属会话已切换，请刷新后再答复')
   }
-  if (node.agent==='codex-native' || node.orcaSessionId.startsWith('codex-native:')) {
+  if (isCodexThread(node)) {
     throw Error('该会话不支持直接答复，请在原会话中回复')
   }
   return true
@@ -101,17 +68,18 @@ export async function sendQuestionAnswer(run,node,expectedSessionId,text,{enviro
 
 // Only launches need a matching model and project. Existing sessions stay on their owner.
 export function launchOptions(page,node,owner,target,isWorkerOnline) {
-  if (node.agent==='codex-desktop' || !isWorkerOnline(target)) return {}
+  if (isCodexThread(node) || !isWorkerOnline(target)) return {}
   const source = node.orcaSessionId ? owner : node.workDirHost || page.projectHost
   const crossHost = source && !['auto','local',target.id].includes(source)
   const needsProject = !!(crossHost && (node.workDir || page.workDir))
   const models = target.models || []
-  const modelMissing = !!(node.agent!=='codex-native' && node.model && models.length && !models.some(m=>m.value === node.agent+'::'+node.model))
+  const modelMissing = !!(node.model && models.length && !models.some(m=>m.value === node.agent+'::'+node.model))
   return {needsProject,modelMissing}
 }
 
 export function launchPolicy(node,{answer,crossHost,models,live,forceNewLaunch}) {
-  const orca = node.orcaSessionId && node.agent !== 'codex-native' && !answer
+  requireManaged(node)
+  const orca = node.orcaSessionId && !answer
   const modelChanged = Boolean(orca && (crossHost ||
     (node.launchedAgent && node.launchedAgent !== node.agent) ||
     (node.launchedModel && node.model && node.launchedModel !== node.model) ||
@@ -191,6 +159,7 @@ function decodePage(rows) {
 
 // Only the owning device reads the journal, at dispatch (including queue drain).
 export async function buildHandoff(node,run,environment='',read=readOrcaHistory) {
+  requireManaged(node)
   const sid=node.orcaSessionId
   const model=String(node.launchedModel || node.launchedAgent || '默认').slice(0,256)
   const started=Date.now()

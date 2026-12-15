@@ -1,13 +1,13 @@
 #!/usr/bin/env node
+import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 /**
  * MindFlow Outbound Compute Worker Connector
  * Zero external npm dependencies (Node.js >= 18).
  */
-import {runCodex,codexBinary} from './codex-exec.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
-import { buildHandoff, sendQuestionAnswer, checkComputerTarget, computerPin } from './handoff.mjs'
+import { buildHandoff, sendQuestionAnswer } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -123,7 +123,6 @@ export function startMindflowWorkerConnector({
   let modelsFetchedAt = 0
   let dynamicModels = DEFAULT_MODELS
   let selectionAck = []
-  let desktopIds=new Set()
   let seededPagesSent = false
   const helpersPromise = tryLoadColocatedVaultHelpers()
 
@@ -345,7 +344,6 @@ export function startMindflowWorkerConnector({
   async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir, signal) {
     const buildArgs = () => {
       const args = ['agent', 'launch', '--agent', node.agent || 'antigravity']
-      if (node.computerExecution) args.push('--environment','local')
       if (node.model) args.push('--model', node.model)
       if (targetWorkDir) args.push('--worktree', `path:${targetWorkDir}`)
       args.push('--surface', 'chat', '--prompt', fullPrompt)
@@ -373,9 +371,10 @@ export function startMindflowWorkerConnector({
     const dispatch=type==='runNode' && dispatches.begin(payload.node)
 
     try {
-      if (type==='runNode' && payload.node?.agent==='codex-desktop') throw Error('请在 Codex Desktop 中手动发送')
-      if (type==='runNode' && payload.computerTarget!==undefined) {
-        checkComputerTarget(computerPin(payload),payload.node,finalWorkerId,{launching:payload.modelChanged || payload.chatHandoff})
+      if (type==='runNode') {
+        requireManaged(payload)
+        requireManaged(payload.node)
+        requireCurrentPrompt(payload.node.prompt)
       }
       if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
@@ -388,12 +387,6 @@ export function startMindflowWorkerConnector({
       } else if (type==='runNode' && payload.answerQuestion) {
         result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal})
         result.workerId=finalWorkerId
-      } else if (type==='runNode' && payload.node?.agent==='codex-native') {
-        result=await runCodex(payload,{signal:dispatch.signal,vaultDir,workerId:finalWorkerId,notify:async()=>{
-          if (heartbeatInFlight) await heartbeatInFlight
-          await sendHeartbeat()
-        }})
-        desktopIds.add(result.orcaSessionId)
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
         const history=payload.chatHandoff ? await buildHandoff(node,runOrcaJson) : ''
@@ -411,7 +404,6 @@ export function startMindflowWorkerConnector({
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
           if (!payload.questionRelay) await syncInputsIntoLocalVaultIfAvailable(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
-          if (payload.computerTarget) sendArgs.push('--environment','local')
           if (payload.steer || payload.workflow) sendArgs.push('--now')
           await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: execDir, timeoutMs: 18000 })
           result = {
@@ -424,7 +416,7 @@ export function startMindflowWorkerConnector({
         } else {
           const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
           const fullPrompt = payload.workflow ? instruction : formatPromptWithAttachments(workerPrompt({...node,prompt:text || defaultTaskPrompt}, modelChanged,history),savedImages,savedFiles)
-          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow,computerExecution:!!payload.computerTarget}, fullPrompt, execDir, dispatch.signal)
+          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir, dispatch.signal)
 
           let sid =
             launchRes?.orcaSessionId ||
@@ -438,7 +430,6 @@ export function startMindflowWorkerConnector({
             sid = sid.slice('orca_session_id:'.length)
           }
           if (history && (!sid || sid===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
-          if (!sid && payload.computerTarget) throw Error('未确认电脑操控会话，请核实后再操作')
           if (!sid && !payload.workflow) {
             const listRes = await runOrcaJson(['agent', 'list'], { timeoutMs: 6000 }).catch(() => ({
               agents: []
@@ -479,6 +470,7 @@ export function startMindflowWorkerConnector({
         const sid = String(payload.orcaSessionId || '').trim()
         result = await readOrcaHistory(runOrcaJson,sid,payload.cursor)
       } else if (type === 'focusNative') {
+        requireManaged(payload)
         const expanded = expandLocalHome(payload.workDir)
         let activatedWorkDir = ''
         if (expanded && fs.existsSync(expanded)) {
@@ -550,12 +542,12 @@ export function startMindflowWorkerConnector({
           workerId: finalWorkerId,
           label: defaultLabel,
           selectionAck,
-          capabilities: { codexExec:Boolean(codexBinary()), chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          capabilities: { chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
-          agents: (index?.agents || [...(agentRes.agents || []),...await (await import('./codex-native.mjs')).nativeAgents()])
+          agents: (index?.agents || agentRes.agents || [])
             .filter(a=>!JSON.stringify(a).includes('/.mindflow-custom-'))
-            .filter(a=>a.agent!=='codex-native' || desktopIds.has(a.orcaSessionId)),
+            .filter(a=>!isCodexThread(a)),
           models: cat.models,
           projects: index?.projects || cat.projects,
           shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
@@ -571,7 +563,6 @@ export function startMindflowWorkerConnector({
       seededPagesSent = true
       onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
       const data = await res.json()
-      desktopIds=new Set(data.desktopIds || [])
       selectionAck = []
       for (const change of data.selections || []) {
         try {

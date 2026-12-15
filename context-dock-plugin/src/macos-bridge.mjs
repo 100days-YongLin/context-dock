@@ -1,4 +1,5 @@
-import { execFile, spawn } from 'node:child_process'
+import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import { resolveTaskPath, referenceMetadata, chatPathAttachment } from './attachments-local.mjs'
 import path from 'node:path'
@@ -213,6 +214,8 @@ export async function launchWithContext({
   prompt = '',
   focus = true
 }) {
+  requireManaged({agent:target})
+  requireCurrentPrompt(prompt)
   const snap = getFullSnapshot(vaultDir)
   const targetNode =
     snap.nodes.find((n) => n.id === (nodeId || snap.focusedNodeId)) ||
@@ -237,7 +240,7 @@ export async function launchWithContext({
     workspaceNodeMap: nextMap
   })
 
-  // Compile & persist a clean brief snapshot under the node's outputs/_latest_brief.md for audit & Codex App fallback
+  // Compile & persist a clean brief snapshot under the node's outputs/_latest_brief.md for audit
   const compiled = compileActiveContext(vaultDir, {
     nodeId: targetNode.id,
     cwd: workDir,
@@ -250,31 +253,6 @@ export async function launchWithContext({
   fs.writeFileSync(latestBriefPath, compiled.compiledMarkdown + '\n', 'utf8')
 
   const cleanUserTask = String(prompt || '').trim()
-
-  if (target === 'codex-app') {
-    const conciseDirective = cleanUserTask
-      ? `${cleanUserTask}\n（请先阅读上下文简报 ${latestBriefPath} 及其中挂载文件，完成后将总结与产出归档至 ${outputsDir}）`
-      : `请先阅读上下文简报 ${latestBriefPath} 及其中挂载的参考文件，准备开始工作。`
-
-    // Copy concise directive to clipboard so Cmd+V works immediately in Codex Desktop App
-    await copyToMacClipboard(conciseDirective)
-
-    const codexCmd = fs.existsSync(CODEX_BIN) ? CODEX_BIN : 'codex'
-    const child = spawn(codexCmd, ['app', workDir], {
-      detached: true,
-      stdio: 'ignore'
-    })
-    child.unref()
-
-    return {
-      ok: true,
-      target,
-      workDir,
-      nodeId: targetNode.id,
-      briefPath: latestBriefPath,
-      message: `已唤醒 Codex App 打开 ${path.basename(workDir)}，精简启动指引已复制至剪贴板（Cmd+V 即可发送）。`
-    }
-  }
 
   // Orca native launch (orca-antigravity | orca-codex | orca-codex-bg)
   const agentId = target.includes('codex') ? 'codex' : 'antigravity'
@@ -362,6 +340,7 @@ export async function launchAiContextBootstrap({
   agent = 'antigravity',
   focus = false
 }) {
+  requireManaged({agent})
   const snap = getFullSnapshot(vaultDir)
   const targetNode =
     snap.nodes.find((n) => n.id === (nodeId || snap.focusedNodeId)) ||
@@ -469,13 +448,4 @@ export async function launchAiContextBootstrap({
         ? `✨ 已派发 ${agentId === 'codex' ? 'Codex' : 'Antigravity'} 后台批量扫描「${targetNode.title}」组内 ${childProjects.length} 个项目，上下文卡片将陆续自动弹出！`
         : `✨ 已派发 ${agentId === 'codex' ? 'Codex' : 'Antigravity'} 后台扫描提炼「${targetNode.title}」，上下文卡片将自动写入面板！`
   }
-}
-
-function copyToMacClipboard(text) {
-  return new Promise((resolve) => {
-    const proc = spawn('/usr/bin/pbcopy')
-    proc.on('error', () => resolve(false))
-    proc.on('close', () => resolve(true))
-    proc.stdin.end(String(text), 'utf8')
-  })
 }

@@ -1,3 +1,4 @@
+import { isCodexThread, requireManaged } from './codex-native.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
@@ -16,9 +17,11 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
   return (p,{creating=false,quick=false}={})=>saveGraph(st=>{
     const page=st.pages.find(x=>x.id===p.pageId)
     let node=page?.nodes.find(n=>n.id===p.nodeId && n.planId===p.id)
+    if (isCodexThread(node)) return st
     if (creating) {
       assert(page,'找不到所属项目')
       const source=page.nodes.find(n=>n.id===p.source)
+      requireManaged(source)
       assert(!p.source || source,'任务已移除，请重新打开派活')
       assert(!source || !locks.has(page.id+'::'+source.id),'任务正在派发，请稍后再试')
       if (source && !source.orcaSessionId && !source.planId) {
@@ -117,15 +120,12 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
 
 // Bound sessions outrank persisted dispatch flags, which can outlive a crash.
 export function taskExecution(node,live,planStates,online,launching) {
-  if (node.agent==='codex-desktop') {
-    const liveState=!node.orcaSessionId?'idle':online===false?'offline':live?.state || 'offline'
-    return {liveState,...(liveState==='failed' && {lastError:live.lastError || '执行失败',failureKey:live.failureKey})}
-  }
+  if (isCodexThread(node)) return {readOnly:true,liveState:node.orcaSessionId?'offline':'idle'}
   const planState=planStates.get(node.planId)
   const parentRunning=planStates.get(node.parentPlanId)==='running'
   const pending=['sending','running'].includes(node.planStepState)
   let liveState
-  if (node.orcaSessionId) liveState=live?.state || (online===false || node.agent==='codex-native'?'offline':'done')
+  if (node.orcaSessionId) liveState=live?.state || (online===false?'offline':'done')
   else if (planState==='running' || (pending && (parentRunning || launching))) liveState='working'
   else liveState=planState==='done' || node.planStepState==='done'?'done':'idle'
   const stale=pending && !['working','waiting','blocked'].includes(liveState)
@@ -167,6 +167,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     stamp(p)
   }
   function validateTarget(s) {
+    requireManaged({model:s.model,orcaSessionId:s.sid})
     const w=worker(s.host)
     assert(w,'设备离线，请恢复连接后重试')
     assert(s.dir && w.projects.some(x=>x.workDir===s.dir),'该设备上找不到指定项目目录')
@@ -313,7 +314,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     if(op==='save' || op==='generate') {
       const page=pages().find(x=>x.id===input.pageId)
       assert(page,'找不到所属项目')
-      assert(!page.nodes?.some(n=>n.id===(input.nodeId || input.source) && n.agent==='codex-desktop'),'Codex Desktop 不支持派活')
+      requireManaged(page.nodes?.find(n=>n.id===(input.nodeId || input.source)))
       const def=definition(input.plan)
       if(id) {
         assert(p && p.pageId===page.id && p.state==='draft' && p.rev===input.rev,'草稿已变化，请重新打开')

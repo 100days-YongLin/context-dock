@@ -1,4 +1,4 @@
-import {stopCodex} from './codex-exec.mjs'
+import { requireManaged } from './codex-native.mjs'
 import { readOrcaHistory } from './history.mjs'
 
 const instruction='【MindFlow停止指令】用户已点击停止：请立即中止当前回合所有后续工具调用、文件修改与子任务，不要再执行任何操作，仅简短回复“已停止。”并等待下一条指令。'
@@ -36,11 +36,8 @@ export function createDispatchRegistry() {
 }
 
 export async function interruptSession(run,registry,{nodeId,orcaSessionId:sid,environment=''}) {
-  const stopped=stopCodex({nodeId,orcaSessionId:sid})
-  if (stopped) return stopped
+  requireManaged({orcaSessionId:sid})
   const aborted=registry.abort(nodeId,sid)
-  if (!aborted && sid?.startsWith('codex-native:')) throw Error('未找到本服务启动的进程，请在 Codex 窗口检查')
-  if (aborted && sid?.startsWith('codex-native:')) return {ok:true,mode:'aborted',orcaSessionId:sid}
   const result=mode=>({ok:true,mode,orcaSessionId:sid})
   if (!sid) return result(aborted?'aborted':'already_done')
   const cli=args=>run([...args,...(environment?['--environment',environment]:[]),'--json'],{timeoutMs:8000})
@@ -75,7 +72,7 @@ export async function interruptSession(run,registry,{nodeId,orcaSessionId:sid,en
 export function stopTarget(state,{pageId,nodeId,expectedSessionId}) {
   const node=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
   if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
-  if (node.agent==='codex-desktop') throw Error('请在 Codex Desktop 中手动停止')
+  requireManaged(node)
   if (expectedSessionId && node.orcaSessionId!==expectedSessionId) throw Error('会话已切换，请刷新')
   return node
 }

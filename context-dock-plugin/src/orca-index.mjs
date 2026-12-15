@@ -1,4 +1,3 @@
-import {nativeAgents} from './codex-native.mjs'
 // Read tab metadata only. Empty structured chats can be absent from agent list.
 import path from 'node:path'
 import os from 'node:os'
@@ -174,7 +173,6 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
       Number(a.createdAt || left?.createdAt || 0) > Number(b.createdAt || right?.createdAt || 0)
     delete (dropA ? a : b).parentSessionId
   }
-  if (!explicitRows && !lineageOverride) indexed.push(...await nativeAgents().catch(()=>[]))
   // A private Git worktree may also appear as an Orca folder with an opaque ID.
   const shared=row=>!JSON.stringify(row).includes('/.mindflow-custom-')
   const hidden=new Set(catalog.filter(p=>!shared(p)).map(p=>p.id))

@@ -1,9 +1,9 @@
-import {runCodex,codexBinary} from './codex-exec.mjs'
+import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory, journalState, querySqliteJson } from './history.mjs'
-import { buildHandoff, sendQuestionAnswer, checkComputerTarget, computerPin } from './handoff.mjs'
+import { buildHandoff, sendQuestionAnswer } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -196,7 +196,6 @@ function createEmbeddedConnector(cfg, vaultDir) {
   let selectionAck = []
   let seededPagesSent = false
   const desktopKey=crypto.randomUUID()
-  let desktopIds=new Set()
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
   let modelsFetchedAt = 0
   let dynamicModels = DEFAULT_MODELS
@@ -357,7 +356,6 @@ function createEmbeddedConnector(cfg, vaultDir) {
   async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir, signal) {
     const buildArgs = () => {
       const args = ['agent', 'launch', '--agent', node.agent || 'antigravity']
-      if (node.computerExecution) args.push('--environment','local')
       if (node.model) args.push('--model', node.model)
       if (targetWorkDir) args.push('--worktree', `path:${targetWorkDir}`)
       args.push('--surface', 'chat', '--prompt', fullPrompt)
@@ -385,9 +383,10 @@ function createEmbeddedConnector(cfg, vaultDir) {
     const dispatch=type==='runNode' && dispatches.begin(payload.node)
 
     try {
-      if (type==='runNode' && payload.node?.agent==='codex-desktop') throw Error('请在 Codex Desktop 中手动发送')
-      if (type==='runNode' && payload.computerTarget!==undefined) {
-        checkComputerTarget(computerPin(payload),payload.node,cfg.workerId,{launching:payload.modelChanged || payload.chatHandoff})
+      if (type==='runNode') {
+        requireManaged(payload)
+        requireManaged(payload.node)
+        requireCurrentPrompt(payload.node.prompt)
       }
       if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
@@ -400,12 +399,6 @@ function createEmbeddedConnector(cfg, vaultDir) {
       } else if (type==='runNode' && payload.answerQuestion) {
         result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal})
         result.workerId=cfg.workerId
-      } else if (type==='runNode' && payload.node?.agent==='codex-native') {
-        result=await runCodex(payload,{signal:dispatch.signal,vaultDir,workerId:cfg.workerId,notify:async()=>{
-          if (heartbeatInFlight) await heartbeatInFlight
-          await sendHeartbeat()
-        }})
-        desktopIds.add(result.orcaSessionId)
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
         const history=payload.chatHandoff ? await buildHandoff(node,runOrcaJson) : ''
@@ -426,7 +419,6 @@ function createEmbeddedConnector(cfg, vaultDir) {
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
           if (!payload.questionRelay) syncInputsToVault(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
-          if (payload.computerTarget) sendArgs.push('--environment','local')
           if (payload.steer || payload.workflow) sendArgs.push('--now')
           await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: execDir, timeoutMs: 18000 })
           result = {
@@ -439,7 +431,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         } else {
           const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
           const fullPrompt = payload.workflow ? instruction : formatPromptWithAttachments(workerPrompt({...node,prompt:text || defaultTaskPrompt}, modelChanged,history),savedImages,savedFiles)
-          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow,computerExecution:!!payload.computerTarget}, fullPrompt, execDir, dispatch.signal)
+          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir, dispatch.signal)
           let sid =
             launchRes?.orcaSessionId ||
             launchRes?.sessionId ||
@@ -452,7 +444,6 @@ function createEmbeddedConnector(cfg, vaultDir) {
             sid = sid.slice('orca_session_id:'.length)
           }
           if (history && (!sid || sid===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
-          if (!sid && payload.computerTarget) throw Error('未确认电脑操控会话，请核实后再操作')
           if (!sid && !payload.workflow) {
             const listRes = await runOrcaJson(['agent', 'list'], { timeoutMs: 6000 }).catch(() => ({
               agents: []
@@ -547,10 +538,10 @@ function createEmbeddedConnector(cfg, vaultDir) {
             workerId: cfg.workerId,
             label: cfg.workerName,
             selectionAck,
-            capabilities: { codexExec:Boolean(codexBinary()), chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
+            capabilities: { chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true
             },
-            agents: index.agents.filter(a=>a.agent!=='codex-native' || desktopIds.has(a.orcaSessionId)),
+            agents: index.agents.filter(a=>!isCodexThread(a)),
             models: cat.models,
             projects: index.projects,
             shelf: vaultTel.shelf,
@@ -565,7 +556,6 @@ function createEmbeddedConnector(cfg, vaultDir) {
       seededPagesSent = true
       liveBridgeStatus = { connected: true, error: '' }
       const data = await res.json()
-      desktopIds=new Set(data.desktopIds || [])
       selectionAck = []
       for (const change of data.selections || []) {
         try {
@@ -744,7 +734,7 @@ async function runSessionJob(type,payload,vaultDir) {
   const {orcaSessionId:sid,cursor}=payload
   const history=id=>readOrcaHistory(runOrcaJson,id,cursor)
   if (type==='readChat') return history(sid)
-  if (type==='focusNative' && String(sid).startsWith('codex-native:')) throw Error('请在所属 Mac 上打开 Codex')
+  if (type==='focusNative') requireManaged(payload)
   if (type==='readImage') return readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:sid})
   if (type==='readTaskFile') return readWorkerTaskFile(payload,history)
   const expanded=expandHome(cleanWorkDirInput(payload.workDir))
@@ -774,14 +764,13 @@ async function tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard) {
   const known=routes?.scope===scope ? routes : null
   const route=known?.nodes.get(JSON.stringify([input.pageId,input.nodeId]))
   const sid=input.expectedSessionId || input.orcaSessionId || route?.sid
-  if (route?.agent==='codex-desktop') {
-    if (type!=='readChat' || !localDashboard || route.host!==cfg.workerId) throw Error('仅限所属本机 Dashboard 查看桌面会话')
+  if (isCodexThread({agent:route?.agent,orcaSessionId:route?.sid})) {
+    if (type!=='readChat' || !localDashboard || route.host!==cfg.workerId) throw Error('独立 Codex 历史仅限所属本机 Dashboard 只读查看')
     if (sid!==route.sid) throw Error('会话已切换，请刷新')
     if (!sid) return {orcaSessionId:'',entries:[],state:'idle'}
+    if (!sid.startsWith('codex-native:')) throw Error('无效的历史绑定')
     return {...await readOrcaHistory(runOrcaJson,sid,input.cursor),agent:route.agent}
   }
-  if (type==='readChat' && String(sid).startsWith('codex-native:') && route?.sid===sid &&
-      (route?.host || input.sessionHost)===cfg.workerId) return readOrcaHistory(runOrcaJson,sid,input.cursor)
   if (typeof sid!=='string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sid)) return null
   // Plan step membership is checked by the Hub. Never guess after a relay or host change.
   if (route && (route.plan || route.sid!==sid)) return null
@@ -819,11 +808,9 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
 
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
-  if (localDashboard && type==='desktopMutate') await activeConnector?.initialPromise
-  if (localDashboard && (['desktopMutate','readChat'].includes(type) || type==='mutate' && input.op==='updateNode') &&
+  if (localDashboard && type==='readChat' &&
       activeConnector?.key===`${cfg.hubUrl}|${cfg.token}|${cfg.workerId}|${cfg.workerName}`) {
     headers['x-mindflow-desktop']=activeConnector.desktopKey
-    headers['x-mindflow-owner']=cfg.workerId
   }
   const timeoutMs = ['mindflow.replyChildQuestion','mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
 

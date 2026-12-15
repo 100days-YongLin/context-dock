@@ -1,3 +1,4 @@
+import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy } from './handoff.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -47,7 +48,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
   function target(state,{pageId,nodeId}) {
     const node=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
     if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
-    if (node.agent==='codex-desktop') throw Error('Codex Desktop 不支持消息排队，请在桌面手动发送')
+    requireManaged(node)
     return node
   }
 
@@ -113,6 +114,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     if (!item || sending.has(itemId)) throw Error('消息正在发送或已移除')
     sending.add(itemId)
     try {
+      requireCurrentPrompt(item.text)
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
       if (target(state,input).queueResumeKey) save(s=>{delete target(s,input).queueResumeKey;return s})
       if (steer) setPaused(input,false)
@@ -136,6 +138,8 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
   }
 
   async function mutate(input) {
+    requireManaged(input)
+    if (input.op==='enqueue') requireCurrentPrompt(input.text)
     const {op,itemId}=input
     if (op==='enqueue' && (input.answerQuestion || input.questionId!=null)) throw Error('问题答复不能排队，请直接回复原会话')
     const clientId=op==='enqueue' && typeof itemId==='string' && /^q_[a-z0-9_]{6,48}$/i.test(itemId)

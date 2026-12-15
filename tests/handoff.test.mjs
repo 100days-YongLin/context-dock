@@ -43,13 +43,13 @@ test('UTF-8 budget includes JSON escapes and retains first request and latest co
   assert.equal(parse(again).truncated,true)
 })
 
-test('same-host switch guards running and pending turns, leaves native and cross-host paths alone',async()=>{
+test('same-host switch guards running and pending turns, rejects retired threads and permits cross-host launches',async()=>{
   for (const live of [{state:'working'},{state:'waiting'},{state:'blocked'},{hasPendingQuestion:true}]) {
     assert.throws(()=>launchPolicy(node,{live}),/队列/)
   }
   assert.equal(launchPolicy(node,{}).chatHandoff,true)
   assert.equal(launchPolicy(node,{crossHost:true}).chatHandoff,false)
-  assert.equal(launchPolicy({...node,agent:'codex-native'},{}).launching,false)
+  assert.throws(()=>launchPolicy({...node,agent:'codex-native'},{}),/只读/)
   let calls=0
   await assert.rejects(buildHandoff(node,null,'',async (_,sid,cursor)=>({
     orcaSessionId:sid,epoch:'a',entries:[user('answer')],state:++calls===3?'working':'done',

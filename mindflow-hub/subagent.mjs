@@ -1,3 +1,4 @@
+import { requireManaged } from './codex-native.mjs'
 import path from 'node:path'
 import { normalizeDuty } from './labels.mjs'
 
@@ -26,7 +27,7 @@ export function effortOptions(m) {
 }
 
 function modelFor(node,models) {
-  const value = (node.agent==='codex-native'?'codex':node.agent)+'::'+node.model
+  const value = node.agent+'::'+node.model
   return models?.find(m=>m.value===value && Array.isArray(m.efforts)) || DEFAULT_MODELS.find(m=>m.value===value)
 }
 
@@ -103,6 +104,7 @@ function tokenizeModelQuery(raw) {
 }
 
 export function resolveSubagentModel(query, availableModels = []) {
+  requireManaged({modelQuery:query})
   const raw = String(query || '').trim()
   const availSet = new Set()
   const pool = []
@@ -208,6 +210,7 @@ export function resolveSubagentModel(query, availableModels = []) {
 
 // Validate creation options against the selected worker, including inherited effort.
 export function configureNewTask(node,input,models) {
+  requireManaged(node)
   node.duty = normalizeDuty(input.duty)
   node.note = typeof input.note==='string' ? input.note.trim().slice(0,500) : ''
   const point=input.offset

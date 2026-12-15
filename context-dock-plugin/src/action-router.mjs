@@ -1,6 +1,4 @@
-import {desktopBindings} from './team.mjs'
-import { computerPin } from './handoff.mjs'
-import {nativeSessions,authorizeImport,openDesktop} from './codex-native.mjs'
+import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
 import { execFile } from 'node:child_process'
@@ -20,7 +18,7 @@ import {
   queryOrcaProjectsAndWorkspaces
 } from './macos-bridge.mjs'
 import {
-  readMindflowRaw, localBots, previewLocalBotCard,
+  localBots, previewLocalBotCard,
   focusNativeOrcaSession,
   getMindflowSnapshot,
   manageLocalMindflowQueue,
@@ -300,6 +298,8 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'agent.launch': {
+      requireManaged({agent:payload?.target})
+      requireCurrentPrompt(payload?.prompt)
       await syncFeishuContextsIfChanged(vaultDir, { onlySelected: true }).catch(() => {})
       return await launchWithContext({
         vaultDir,
@@ -436,40 +436,11 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       const remote=await callRemoteHubIfEnabled(vaultDir,action,payload)
       return remote || localBots(vaultDir).test(payload)
     }
-    case 'mindflow.nativeSessions': {
-      if (!extra.localDashboard) throw Error('请从所属本机 Dashboard 选择 Codex 会话')
-      const snapshot=await callRemoteHubIfEnabled(vaultDir,'mindflow.getSnapshot',{},extra) || readMindflowRaw(vaultDir)
-      const desktop=desktopBindings(snapshot.pages)
-      return (await nativeSessions()).map(t=>desktop.has(t.orcaSessionId)?{...t,agent:'codex-desktop',model:'desktop'}:t)
-    }
-    case 'mindflow.openDesktop':
-      if (!extra.localDashboard) throw Error('请从所属本机 Dashboard 打开 Codex')
-      return openDesktop(await dispatchHubAction('mindflow.getSnapshot',{},extra),payload)
     case 'mindflow.mutate': {
-      const desktop=payload.agent==='codex-desktop' && ['addNode','importSession'].includes(payload.op)
-      const importing=payload.op==='importSession' && (desktop || payload.agent==='codex-native')
-      if (payload.payload?.agent==='codex-desktop' || desktop && (!extra.localDashboard || payload.payload)) throw Error('仅限本机 Dashboard 操作 Codex Desktop')
-      let desktopHost
-      if (desktop || importing) {
-        const cfg=getHubConfig(vaultDir)
-        const host=cfg.enabled?cfg.workerId:'local'
-        if (desktop && payload.host && payload.host!==host) throw Error('桌面节点所属设备已变化')
-        if (desktop && (payload.files?.length || payload.images?.length)) throw Error('Codex Desktop 不支持附件')
-        if (desktop) desktopHost=host
-        const t=importing ? await authorizeImport(payload.orcaSessionId,{desktopOnly:desktop}) : null
-        payload={...payload,host,workDir:t?.cwd || '',model:desktop?'desktop':payload.model || t.model || 'desktop'}
-      }
-      const remote = await callRemoteHubIfEnabled(vaultDir,desktop?'mindflow.desktopMutate':'mindflow.mutate',payload || {},extra)
-      if (remote) {
-        if (importing) {
-          await triggerEmbeddedHeartbeat(vaultDir).catch(()=>{})
-          void triggerEmbeddedHeartbeat(vaultDir).catch(()=>{})
-        }
-        return remote
-      }
-      if (desktopHost && desktopHost!=='local') throw Error('桌面节点所属设备已变化')
+      requireManaged(payload.payload || payload)
+      const remote=await callRemoteHubIfEnabled(vaultDir,'mindflow.mutate',payload || {},extra)
+      if (remote) return remote
       const localSnap = await mutateMindflowGraph(vaultDir, {
-        desktopHost:desktopHost || (extra.localDashboard && payload.op==='updateNode'?'local':undefined),
         op: String(payload?.op || ''),
         payload: (payload?.payload && typeof payload.payload === 'object'
           ? payload.payload
@@ -479,7 +450,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.spawnSubagent': {
-      if (payload.agent==='codex-desktop' || String(payload.modelQuery).startsWith('codex-desktop::')) throw Error('Codex Desktop 不支持自动派发子任务')
+      requireManaged(payload)
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.spawnSubagent', payload || {}, extra)
       if (remote) {
         saveVaultState(vaultDir, {})
@@ -540,17 +511,10 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return remote || pollLocalQuestions(vaultDir,payload)
     }
     case 'mindflow.runNode': {
-      const pin=computerPin(payload || {})
-      if (pin) {
-        const cfg=getHubConfig(vaultDir)
-        const worker=cfg.mode==='remote-bridged' ? cfg.workerId : 'local'
-        if (pin.host!==worker) throw Error('电脑操控本机设备已变化，请重新核对')
-      }
+      requireManaged(payload)
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.runNode', payload || {}, extra)
       if (remote) return remote
-      if (pin && pin.host!=='local') throw Error('无法确认电脑操控派发结果，请核对原设备')
       const localSnap = await runOrSteerMindflowNode(vaultDir, {
-        computerTarget:pin,
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || ''),
         promptOverride: payload?.promptOverride ? String(payload.promptOverride) : '',

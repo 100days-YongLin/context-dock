@@ -153,8 +153,9 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
     const repo=repos.get(String(a.worktreeId || '').split('::')[0])
     return {
       ...a,
+      ...(meta?.createdAt ? {sessionCreatedAt:meta.createdAt} : {}),
       ...(meta?.lastActivityAt ? {lastActivityAt:meta.lastActivityAt} : {}),
-      ...(state!=='failed' && meta?.questionOrdinal ? {hasPendingQuestion:true,pendingQuestionTitle:meta.questionTitle,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
+      ...(state!=='failed' && meta?.questionOrdinal ? {hasPendingQuestion:true,questionEpoch:meta.epoch,pendingQuestionTitle:meta.questionTitle,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
       state,
       ...(state==='failed' && {lastError:meta?.lastError || '执行失败',failureKey:meta?.epoch+':'+meta?.failureKey}),
       ...(repo?.hiddenAt ? {repoHidden:true} : {}),

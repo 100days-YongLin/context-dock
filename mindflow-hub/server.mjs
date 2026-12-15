@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { hubQuestionRelay } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
 import { journalState } from './history.mjs'
 import { stopTarget, stopPlan } from './stop.mjs'
@@ -270,6 +271,7 @@ export function createStandaloneHub({
 
   // Live worker registry: workerId -> { id, label, lastSeenAt, hasFeishuSync, agents, models, projects, queue, pollRes }
   const workers = new Map()
+  const questions=hubQuestionRelay(dataDir,readState,dispatchJobToWorker)
   const pendingJobs = new Map()
   const runningNodeLocks = new Set()
   const messageQueue=createMessageQueue({
@@ -1218,6 +1220,7 @@ export function createStandaloneHub({
 
         if (!wasOnline || prevStatesSig !== nextStatesSig || shelfChanged || graphChanged) broadcastChanged()
         else if (updatedState.botTargets?.length) broadcastChanged(true)
+        void questions.observe(updatedState.pages,collectLiveSessionMap())
         queueMicrotask(drainMessageQueues)
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)
@@ -1335,6 +1338,8 @@ export function createStandaloneHub({
           output = mutateGraph(input.op, payload)
         } else if (name === 'mindflow.stopNode') {
           output = await executeNodeStop(input)
+        } else if (name==='mindflow.replyChildQuestion') {
+          output=await questions.reply(input,collectLiveSessionMap())
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
@@ -1568,6 +1573,7 @@ export function createStandaloneHub({
             })
             const newSid = execRes?.orcaSessionId || ''
             if (newSid) {
+              questions.arm(newSid)
               chosenWorker.agents = Array.isArray(chosenWorker.agents) ? chosenWorker.agents : []
               if (!chosenWorker.agents.some((a) => a?.orcaSessionId === newSid)) {
                 chosenWorker.agents.unshift({
@@ -1593,6 +1599,7 @@ export function createStandaloneHub({
               }
               return st
             })
+            if (newSid) void questions.observe(readState().pages,collectLiveSessionMap())
             broadcastChanged()
             output = {
               ok: true,
@@ -1877,6 +1884,7 @@ export function createStandaloneHub({
       })
 
       const activeSid = execRes?.orcaSessionId || node.orcaSessionId
+      if (launching && !native && node.parentId) questions.arm(activeSid)
       if (activeSid && target) {
         target.agents = Array.isArray(target.agents) ? target.agents : []
         const existingAgent = target.agents.find((a) => a?.orcaSessionId === activeSid)
@@ -1924,6 +1932,7 @@ export function createStandaloneHub({
         }
         return s
       })
+      if (launching && node.parentId) void questions.observe(readState().pages,collectLiveSessionMap())
       broadcastChanged()
       return buildSnapshot()
     } finally {

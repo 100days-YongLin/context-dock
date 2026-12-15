@@ -1,3 +1,4 @@
+import {questionRef} from './question-relay.mjs'
 import { querySqliteJson } from './history.mjs'
 import os from 'node:os'
 import path from 'node:path'
@@ -17,7 +18,7 @@ export const teamTools = [
       highlights:{type:'array',items:{type:'string'},maxItems:3},botId:{type:'string'},botName:{type:'string'}},['conclusion'])},
   {name:'list_child_agents',description:'查看当前主控的直属角色、模型、设备、队列、进展和产出。',inputSchema:schema({})},
   {name:'dispatch_to_child_agent',description:'按角色委派给已有子卡片。未启动时首次拉起，忙时默认排队。',
-    inputSchema:schema({role,prompt:{type:'string',minLength:1},steer:{type:'boolean',default:false,description:'立即插队'},
+    inputSchema:schema({role,questionId:{type:'string',description:'回复直属子代理问题时传通知或 read_child_agent 中的 questionId。prompt 填明确答复，多题传 JSON 字符串数组。已授权且依据明确的常规工程问题可直接答，否则先询问用户，禁止盲目代选。'},prompt:{type:'string',minLength:1},steer:{type:'boolean',default:false,description:'立即插队'},
       targetWorkDir:{type:'string',description:'跨机首次启动时指定目标设备上已有的 Orca 项目目录'}},['role','prompt'])},
   {name:'read_child_agent',description:'按角色读取直属子节点近期对话、运行状态及产出。',
     inputSchema:schema({role,limit:{type:'integer',minimum:1,maximum:100,default:8}},['role'])}
@@ -133,10 +134,16 @@ export async function callTeamTool(dispatch,name,args,selector) {
     const entries = (chat.entries || []).filter(e=>e.kind==='error' || ['user','assistant'].includes(e.role) && (!e.kind || e.kind==='message'))
       .slice(-limit).map(({role,text='',kind,durationMs,detail})=>kind==='error'
         ? {kind,text,durationMs,detail} : {role,text:role==='user' ? unpackPrompt(text) : text})
-    return {...child,state:chat.state || child.state,lastError:(chat.state || child.state)==='failed' ? chat.lastError || child.lastError : undefined,entries}
+    const questionId=questionRef(orcaSessionId,chat)
+    return {...child,...(questionId && {questionId,pendingQuestion:chat.pendingQuestion}),state:chat.state || child.state,lastError:(chat.state || child.state)==='failed' ? chat.lastError || child.lastError : undefined,entries}
   }
   if (name !== 'dispatch_to_child_agent' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw Error('请填写委派任务')
   const parent = team.selfNode
+  if (args.questionId!==undefined) {
+    if (!args.questionId || !orcaSessionId || !parent.orcaSessionId) throw Error('请核对子代理待确认问题')
+    return dispatch('mindflow.replyChildQuestion',{pageId,nodeId,parentSessionId:parent.orcaSessionId,
+      expectedSessionId:orcaSessionId,questionId:args.questionId,prompt:args.prompt})
+  }
   const sid = parent.orcaSessionId ? ' (orca_session_id:'+parent.orcaSessionId+')' : ''
   const text = '【来自上级主控「'+parent.title+'」'+sid+' · 按角色「'+roleName+'」委派】\n'+args.prompt
   if (orcaSessionId && ['working','waiting','blocked'].includes(child.state) && !args.steer) {

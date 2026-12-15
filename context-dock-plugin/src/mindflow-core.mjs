@@ -1,3 +1,4 @@
+import {createQuestionRelay} from './question-relay.mjs'
 import {runCodex} from './codex-exec.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import { workflows,planTree,taskExecution } from './workflows.mjs'
@@ -464,6 +465,30 @@ export function localBots(root) {
   return botServices.get(root)
 }
 
+const questionServices=new Map()
+function localQuestions(root) {
+  const environment=host=>host?.startsWith('env:')?host.slice(4):''
+  if (!questionServices.has(root)) questionServices.set(root,createQuestionRelay({
+    dir:path.join(root,'.mindflow-questions'),read:()=>readMindflowRaw(root),
+    history:(host,sid)=>readOrcaHistory(runOrcaJson,sid,undefined,environment(host)),
+    send:(host,page,node,text,steer)=>runOrcaJson(['agent','send','orca_session_id:'+node.orcaSessionId,text,
+      ...(steer?['--now']:[]),...(environment(host)?['--environment',environment(host)]:[])],{timeoutMs:18000})
+  }))
+  return questionServices.get(root)
+}
+
+export async function pollLocalQuestions(root,reply) {
+  const pages=readJsonSafe(mindflowFilePath(root),null)?.pages || []
+  const bound=pages.flatMap(page=>page.nodes.filter(n=>n.orcaSessionId && !n.orcaSessionId.startsWith('codex-native:')))
+  if (!reply && !bound.some(n=>n.parentId)) return
+  const catalog=await discoverOrcaCatalog(false)
+  const agents=await fetchLiveAgentsByHost(catalog.hosts)
+  const index=await indexOrca(catalog.projects || [],[...agents.values()].filter(a=>a._hostKey==='local'))
+  for (const a of index.agents) agents.set(a.orcaSessionId,{...a,_hostKey:'local'})
+  const relay=localQuestions(root)
+  return reply ? relay.reply(reply,agents) : relay.observe(pages,agents)
+}
+
 export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false,notifyBots=true } = {}) {
   const root = ensureVault(vaultDir)
   const [vaultSnap, catalog] = await Promise.all([
@@ -528,6 +553,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     return st
   })
   if (autoLinked) raw = readMindflowRaw(root)
+  if (notifyBots) void localQuestions(root).observe(raw.pages,liveAgentMap)
   const summaries=localPlans.list()
   const planStates=new Map(summaries.map(p=>[p.id,p.state]))
   let totalRunning = 0
@@ -942,6 +968,7 @@ export async function runOrSteerMindflowNode(
   }
 
   if (newSessionId) {
+    if (node.parentId) localQuestions(root).arm(newSessionId)
     syncNodeInputsToVaultSession(root, newSessionId, node.title, taskDir, inputs)
   }
 

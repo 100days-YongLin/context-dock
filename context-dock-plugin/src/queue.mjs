@@ -53,7 +53,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
   // before dispatch so a stale heartbeat cannot drain a second queued command.
   function guardFailure(input,node,live) {
     // During reconnect a missing journal is not evidence of successful completion.
-    if (node.orcaSessionId && !live?.state) return true
+    if (live?.hasPendingQuestion || (node.orcaSessionId && !live?.state)) return true
     if (live?.state!=='failed') return false
     const key=node.orcaSessionId+':'+(live.failureKey || live.lastError || 'failed')
     if (node.queueResumeKey===key) return false

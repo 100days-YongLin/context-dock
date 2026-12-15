@@ -399,7 +399,7 @@ export function startMindflowWorkerConnector({
 
         if (payload.workflow && remapped) throw Error('计划目录发生变化，请核对设备与项目')
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
-          await syncInputsIntoLocalVaultIfAvailable(node.orcaSessionId, node, execDir)
+          if (!payload.questionRelay) await syncInputsIntoLocalVaultIfAvailable(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
           if (payload.steer || payload.workflow) sendArgs.push('--now')
           await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: execDir, timeoutMs: 18000 })

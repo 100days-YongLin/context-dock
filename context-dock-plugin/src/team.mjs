@@ -9,6 +9,7 @@ function describeChild(c,page) {
     duty:resolveNodeDuty(c), note:String(c.note || '').trim(), agent:c.agent || 'antigravity', model:c.model || '',
     host:c.sessionHost || c.host || page.projectHost || 'local',
     orcaSessionId:c.orcaSessionId || '', state:c.liveState || (c.orcaSessionId ? 'done' : 'idle'),
+    ...(c.hasPendingQuestion && {hasPendingQuestion:true,pendingQuestionTitle:c.pendingQuestionTitle}),
     ...(c.liveState==='failed' && {lastError:c.lastError || '执行失败'}),
     queuedCount:Array.isArray(c.messageQueue) ? c.messageQueue.length : 0,
     latestSummary:String(c.lastAssistantMessage || '').slice(0,320),

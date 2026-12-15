@@ -27,7 +27,7 @@ import {
   readMindflowImage,
   runLocalMindflowPlan,
   stopMindflowNode,
-  runOrSteerMindflowNode,
+  pollLocalQuestions, runOrSteerMindflowNode,
   spawnLocalMindflowSubagent
 } from './mindflow-core.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readTaskFile } from './attachments-local.mjs'
@@ -517,6 +517,10 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       }
     }
 
+    case 'mindflow.replyChildQuestion': {
+      const remote=await callRemoteHubIfEnabled(vaultDir,'mindflow.replyChildQuestion',payload,extra)
+      return remote || pollLocalQuestions(vaultDir,payload)
+    }
     case 'mindflow.runNode': {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.runNode', payload || {}, extra)
       if (remote) return remote

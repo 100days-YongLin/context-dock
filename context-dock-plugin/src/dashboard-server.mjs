@@ -1,3 +1,4 @@
+import {pollLocalQuestions} from './mindflow-core.mjs'
 import {nativeDir} from './codex-native.mjs'
 import { readRemoteHubConfig, triggerEmbeddedHeartbeat, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
 import fs from 'node:fs'
@@ -200,9 +201,10 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     try {
       const dir=getMountedVaultDir()
       const file=path.join(dir,'.mindflow-bot-secrets.json')
-      if (fs.statSync(file,{throwIfNoEntry:false})?.size>2 && !readRemoteHubConfig(dir).enabled) {
+      if (readRemoteHubConfig(dir).enabled) return
+      if (fs.statSync(file,{throwIfNoEntry:false})?.size>2) {
         await dispatchHubAction('mindflow.getSnapshot')
-      }
+      } else await pollLocalQuestions(dir)
     } catch {} finally { pending=false }
   },4500)
   botPoll.unref()

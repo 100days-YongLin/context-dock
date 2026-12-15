@@ -413,7 +413,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
 
         if (payload.workflow && remapped) throw Error('计划目录发生变化，请核对设备与项目')
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
-          syncInputsToVault(node.orcaSessionId, node, execDir)
+          if (!payload.questionRelay) syncInputsToVault(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
           if (payload.steer || payload.workflow) sendArgs.push('--now')
           await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: execDir, timeoutMs: 18000 })
@@ -798,7 +798,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
 
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
-  const timeoutMs = ['mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
+  const timeoutMs = ['mindflow.replyChildQuestion','mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
 
   const res = await fetchWithTimeout(
     `${cfg.hubUrl}/api/request`,

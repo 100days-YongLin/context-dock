@@ -1,0 +1,122 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { createQuestionRelay, questionRef } from '../mindflow-hub/question-relay.mjs'
+import { createStandaloneHub } from '../mindflow-hub/server.mjs'
+import { callTeamTool } from '../context-dock-plugin/src/team-tools.mjs'
+
+const chat={epoch:'epoch',orcaSessionId:'cs',state:'working',pendingQuestion:{ordinal:5,id:'question',questions:[
+  {title:'选哪个？',options:[{label:'甲'},{label:'乙'}]},
+  {title:'检查项',multiSelect:true,options:[{label:'UI'},{label:'CLI'}]}
+]}}
+const parent={id:'parent',title:'主控',orcaSessionId:'ps',host:'mac',agent:'codex',inputs:[],outputs:[]}
+const child={id:'child',parentId:'parent',title:'开发',orcaSessionId:'cs',host:'mini',agent:'codex',inputs:[],outputs:[]}
+const agent=(sid,ordinal)=>({orcaSessionId:sid,state:'working',_hostKey:'local',hasPendingQuestion:!!ordinal,
+  pendingQuestionKey:ordinal?sid+':'+ordinal:'',questionEpoch:ordinal?'epoch':''})
+const temp=t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-question-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  return dir
+}
+
+test('relay ignores history, roots, cycles and duplicate observations, defers if parent needs input',async t=>{
+  const dir=temp(t),sent=[]
+  const page={id:'p',nodes:[{...parent},{...child}]}
+  const pages=[page]
+  const observe=(relay,n,p)=>relay.observe(pages,new Map([['cs',agent('cs',n)],['ps',agent('ps',p)]]))
+  const service=()=>createQuestionRelay({dir,read:()=>({pages}),history:async()=>chat,send:async(...args)=>sent.push(args)})
+  const relay=service()
+  await observe(relay,4)
+  await observe(relay,0,7)
+  await observe(relay,5,7)
+  assert.equal(sent.length,0)
+  await Promise.all([observe(relay,5),observe(relay,5)])
+  assert.equal(sent.length,1)
+  assert.equal(sent[0][2].id,'parent')
+  const restarted=service()
+  await observe(restarted,5)
+  await observe(restarted,0)
+  await observe(restarted,5)
+  assert.equal(sent.length,1)
+  page.nodes[0].parentId='child'
+  await observe(relay,6,8)
+  assert.equal(sent.length,1)
+  assert.ok(fs.readdirSync(dir).every(f=>fs.statSync(path.join(dir,f)).size===0))
+})
+
+test('local relay rechecks the link while loading and does not retry ambiguous sends',async t=>{
+  const dir=temp(t),pages=[{id:'p',nodes:[{...parent},{...child}]}]
+  let sends=0,change=true
+  const relay=createQuestionRelay({dir,read:()=>({pages}),history:async()=>{
+    if (change) pages[0].nodes[1].parentId=null
+    return chat
+  },send:async()=>{sends++;throw Error('timeout')}})
+  const live=new Map([['ps',agent('ps')],['cs',agent('cs',5)]])
+  relay.arm('cs')
+  await relay.observe(pages,live)
+  assert.equal(sends,0)
+  change=false
+  pages[0].nodes[1].parentId='parent'
+  await relay.observe(pages,live)
+  await relay.observe(pages,live)
+  assert.equal(sends,1)
+  await assert.rejects(relay.reply({pageId:'p',nodeId:'child',parentSessionId:'ps',expectedSessionId:'cs',
+    questionId:'old',prompt:'甲'}),/已变更/)
+  assert.equal(sends,1)
+})
+
+test('Hub forwards first heartbeat of a newly spawned child to its direct parent and accepts a scoped MCP answer', {timeout:12000},async t=>{
+  const dataDir=temp(t)
+  const page={id:'p',title:'项目',nodes:[{...parent,parentId:'grand'},{...parent,id:'grand',orcaSessionId:'gs'}]}
+  fs.writeFileSync(path.join(dataDir,'hub-state.json'),JSON.stringify({activePageId:'p',pages:[page]}))
+  const {server}=createStandaloneHub({dataDir,authToken:'',botFetch:()=>assert.fail('no external requests')})
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  async function api(route,body) {
+    const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{
+      method:body?'POST':'GET',body:JSON.stringify(body),headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(3000)})
+    const data=await res.json()
+    if(!data.ok) throw Error(data.error || 'request failed')
+    return data
+  }
+  const dispatch=async(name,input)=>(await api('request',{name,input})).output
+  const beat=(workerId,agents)=>api('worker/heartbeat',{workerId,agents,
+    models:[{agent:'codex',model:'gpt-6.3-astra',value:'codex::gpt-6.3-astra',label:'Codex · GPT-6.3-Astra'}],projects:[{id:'repo',workDir:'/demo'}]})
+  const poll=async workerId=>(await api('worker/poll?workerId='+workerId)).jobs[0]
+  const finish=(job,result)=>api('worker/result',{jobId:job.jobId,ok:true,result})
+  await beat('mac',[agent('ps'),agent('gs')])
+  await beat('mini',[])
+  const launch=dispatch('mindflow.spawnSubagent',{pageId:'p',parentNodeId:'parent',parentSessionId:'ps',
+    childNodeId:'node_child01',host:'mini',title:'开发',modelQuery:'astra6.3',workDir:'/demo',targetWorkDir:'/demo',prompt:'检查'})
+  const job=await poll('mini')
+  assert.equal(job.type,'runNode')
+  await finish(job,{workerId:'mini',orcaSessionId:'cs'})
+  await launch
+  const pending=await beat('mini',[agent('cs',5)])
+  const read=pending.jobs[0] || await poll('mini')
+  assert.equal(read.type,'readChat')
+  assert.equal(read.payload.orcaSessionId,'cs')
+  await finish(read,chat)
+  const notice=await poll('mac')
+  assert.equal(notice.type,'runNode')
+  assert.equal(notice.payload.node.orcaSessionId,'ps')
+  assert.equal(notice.payload.steer,true)
+  const text=notice.payload.node.prompt
+  for(const literal of ['选哪个？','甲','乙','检查项','多选','UI','CLI','开发','node_child01','dispatch_to_child_agent',
+    'request_user_input_async','已获授权','不可逆','不得','盲猜',questionRef('cs',chat)]) assert.ok(text.includes(literal),literal)
+  await finish(notice,{workerId:'mac',orcaSessionId:'ps'})
+  assert.deepEqual((await beat('mini',[agent('cs',5)])).jobs,[])
+  const args={role:'node_child01',questionId:questionRef('cs',chat),prompt:'["乙","UI、CLI"]'}
+  const reply=callTeamTool(dispatch,'dispatch_to_child_agent',args,{parentSessionId:'ps'})
+  const verify=await poll('mini')
+  assert.equal(verify.type,'readChat')
+  await finish(verify,chat)
+  const answer=await poll('mini')
+  assert.equal(answer.payload.node.orcaSessionId,'cs')
+  assert.equal(answer.payload.steer,true)
+  assert.equal(answer.payload.node.prompt,'> 选哪个？\n\n乙\n\n> 检查项\n\nUI、CLI')
+  await finish(answer,{workerId:'mini',orcaSessionId:'cs'})
+  assert.equal((await reply).orcaSessionId,'cs')
+})

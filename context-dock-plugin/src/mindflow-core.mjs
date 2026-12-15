@@ -1,4 +1,4 @@
-import { launchPolicy, questionReply, sendQuestionAnswer, buildHandoff } from './handoff.mjs'
+import { launchPolicy, questionReply, sendQuestionAnswer, buildHandoff, computerPin, checkComputerTarget, checkComputerReceipt } from './handoff.mjs'
 import {createQuestionRelay} from './question-relay.mjs'
 import {runCodex} from './codex-exec.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
@@ -668,7 +668,7 @@ export async function manageLocalMindflowQueue(
 
 export async function runOrSteerMindflowNode(
   vaultDir = getMountedVaultDir(),
-  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId }
+  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId, computerTarget }
 ) {
   const root = ensureVault(vaultDir)
   const raw = readMindflowRaw(root)
@@ -689,6 +689,8 @@ export async function runOrSteerMindflowNode(
     throw new Error('请先在节点内填写任务需求或调整指令')
   }
 
+  const pin=computerPin({computerTarget,answerQuestion,forceNewLaunch,steer},text)
+  checkComputerTarget(pin,node,'local')
   const lockKey = `${pageId}::${nodeId}`
   if (localRunningLocks.has(lockKey)) {
     throw new Error('该节点正在派发执行中，请勿重复点击')
@@ -712,11 +714,18 @@ export async function runOrSteerMindflowNode(
   const envSelector=environmentOf(node.host)
   const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,forceNewLaunch,
     crossHost:environmentOf(owner)!==envSelector,models:cachedCatalog?.models})
+  checkComputerTarget(pin,node,'local',{launching})
   const history=chatHandoff ? await buildHandoff(node,runOrcaJson,envSelector) : ''
   localBots(root).beginTurn({pageId,nodeId},raw)
   const team = page.nodes.some(c=>c.parentId === nodeId)
     ? resolveNodeTeam(await getMindflowSnapshot(root),{pageId,nodeId})
     : resolveNodeTeam({...raw,catalog:cachedCatalog},{pageId,nodeId})
+  const recheck=(completed=false)=>{
+    if (!pin) return
+    const latest=readMindflowRaw(root).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
+    checkComputerTarget(pin,latest,'local',{completed})
+  }
+  recheck()
   const inputs = taskInputs(page,node)
   const prefix = teamPromptPrefix(team,launching)
 
@@ -724,6 +733,8 @@ export async function runOrSteerMindflowNode(
     if (envSelector) throw Error('原生 Codex 需要在本机运行')
     const result=await runCodex({workDir:taskDir,images,files,node:{...node,prompt:text,
       inputs:resolveInputs(root,inputs),teamRoster:prefix}},{signal:dispatch.signal,vaultDir:root,workerId:'local',notify:()=>getMindflowSnapshot(root)})
+    checkComputerReceipt(pin,result)
+    recheck(true)
     saveMindflowRaw(root,st=>{
       const p=st.pages.find(p=>p.id===pageId)
       const n=p?.nodes.find(n=>n.id===nodeId)
@@ -749,8 +760,9 @@ export async function runOrSteerMindflowNode(
     )
     const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
     if (steer) sendArgs.push('--now')
-    if (envSelector) sendArgs.push('--environment', envSelector)
+    if (envSelector || pin) sendArgs.push('--environment', envSelector || 'local')
     await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: taskDir, timeoutMs: 15000 })
+    recheck(true)
     if (node.queuePaused) localQueue(root).setPaused({pageId,nodeId},false)
 
     saveMindflowRaw(root, (st) => {
@@ -786,6 +798,7 @@ export async function runOrSteerMindflowNode(
 
   const launchArgs = ['agent', 'launch', '--agent', node.agent || 'antigravity']
   if (node.model) launchArgs.push('--model', node.model)
+  if (pin) launchArgs.push('--environment','local')
   if (envSelector) {
     launchArgs.push('--environment', envSelector)
   } else if (execWorkDir) {
@@ -795,6 +808,7 @@ export async function runOrSteerMindflowNode(
 
   let launchRes
   try {
+    recheck()
     launchRes = await launchWithEffort(runOrcaJson,launchArgs, { signal:dispatch.signal,
       cwd: !envSelector && execWorkDir ? execWorkDir : os.homedir(),
       timeoutMs: 25000
@@ -805,6 +819,7 @@ export async function runOrSteerMindflowNode(
         cwd: execWorkDir,
         timeoutMs: 6000
       }).catch(() => {})
+      recheck()
       launchRes = await launchWithEffort(runOrcaJson,launchArgs, { signal:dispatch.signal,
         cwd: execWorkDir,
         timeoutMs: 25000
@@ -827,6 +842,8 @@ export async function runOrSteerMindflowNode(
   }
 
   if (chatHandoff && (!newSessionId || newSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
+  checkComputerReceipt(pin,{workerId:'local',orcaSessionId:newSessionId})
+  recheck(true)
   if (!newSessionId) {
     const listArgs = ['agent', 'list']
     if (envSelector) listArgs.push('--environment', envSelector)

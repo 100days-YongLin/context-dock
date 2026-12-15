@@ -10,6 +10,51 @@ const bytes = value => Buffer.byteLength(encode(value))
 const unreadable = '无法读取原会话的完整对话记录，已保留原会话，请检查执行设备后重试'
 export const handoffBusy = '原会话仍在运行或等待答复，请先完成当前回合或加入待发队列'
 
+export function resolveSessionOwnerHost(node, liveSessionMap) {
+  if (node.orcaSessionId && liveSessionMap.has(node.orcaSessionId)) {
+    return liveSessionMap.get(node.orcaSessionId)._workerId
+  }
+  if (node.sessionHost && !['local','auto'].includes(node.sessionHost)) return node.sessionHost
+  if (node.launchedHost && node.launchedHost !== 'auto' && node.launchedHost !== 'local') {
+    return node.launchedHost
+  }
+  return node.host || 'auto'
+}
+
+// A computer-use draft is scoped to the machine that was checked and the
+// exact session at that instant. An empty ID means the task was unbound.
+export function computerPin(input,text=input.promptOverride) {
+  const pin=input.computerTarget
+  if (pin===undefined && !String(text || '').trimStart().startsWith('【使用 Orca 电脑操控】')) return
+  if (!pin || typeof pin.sessionId!=='string' || typeof pin.host!=='string' || !pin.host.trim() ||
+      pin.host==='auto' || input.answerQuestion || input.forceNewLaunch || input.steer) {
+    throw Error('电脑操控需要重新核对本机目标和会话，请刷新后重选')
+  }
+  return {host:pin.host,sessionId:pin.sessionId}
+}
+
+export function checkComputerTarget(pin,node,host,{owner,launching,live,hub=false,completed=false}={}) {
+  if (!pin) return
+  const explicit=node?.host && !['auto','local'].includes(node.host)
+  if (!node || (node.orcaSessionId || '')!==pin.sessionId || pin.host!==host ||
+      (explicit && node.host!==host) || (hub && (host==='local' || !explicit && !pin.sessionId)) ||
+      (pin.sessionId && (launching || (hub && owner!==host))) ||
+      [node.sessionHost,node.launchedHost,live?._workerId].some(h=>h && !['local','auto',host].includes(h))) {
+    throw Error('电脑操控目标设备或会话已变化，请刷新后重新核对')
+  }
+  if (completed) return
+  if (node.messageQueue?.length || live?.hasPendingQuestion || ['working','waiting','blocked'].includes(live?.state)) {
+    throw Error('电脑操控不排队，请等待当前任务结束后重试')
+  }
+}
+
+export function checkComputerReceipt(pin,result) {
+  if (pin && (result?.workerId!==pin.host || typeof result.orcaSessionId!=='string' || !result.orcaSessionId.trim() ||
+      (pin.sessionId && pin.sessionId!==result.orcaSessionId))) {
+    throw Error('电脑操控回执与目标不符，原绑定已保留，请核实后再操作')
+  }
+}
+
 export function questionReply(node,input) {
   if (!input.answerQuestion) return false
   if (!input.expectedSessionId || input.expectedSessionId !== node.orcaSessionId) {

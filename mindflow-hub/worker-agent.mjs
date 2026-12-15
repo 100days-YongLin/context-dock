@@ -7,7 +7,7 @@ import {runCodex,codexBinary} from './codex-exec.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
-import { buildHandoff, sendQuestionAnswer } from './handoff.mjs'
+import { buildHandoff, sendQuestionAnswer, checkComputerTarget, computerPin } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -345,6 +345,7 @@ export function startMindflowWorkerConnector({
   async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir, signal) {
     const buildArgs = () => {
       const args = ['agent', 'launch', '--agent', node.agent || 'antigravity']
+      if (node.computerExecution) args.push('--environment','local')
       if (node.model) args.push('--model', node.model)
       if (targetWorkDir) args.push('--worktree', `path:${targetWorkDir}`)
       args.push('--surface', 'chat', '--prompt', fullPrompt)
@@ -372,6 +373,9 @@ export function startMindflowWorkerConnector({
     const dispatch=type==='runNode' && dispatches.begin(payload.node)
 
     try {
+      if (type==='runNode' && payload.computerTarget!==undefined) {
+        checkComputerTarget(computerPin(payload),payload.node,finalWorkerId,{launching:payload.modelChanged || payload.chatHandoff})
+      }
       if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
@@ -406,6 +410,7 @@ export function startMindflowWorkerConnector({
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
           if (!payload.questionRelay) await syncInputsIntoLocalVaultIfAvailable(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
+          if (payload.computerTarget) sendArgs.push('--environment','local')
           if (payload.steer || payload.workflow) sendArgs.push('--now')
           await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: execDir, timeoutMs: 18000 })
           result = {
@@ -418,7 +423,7 @@ export function startMindflowWorkerConnector({
         } else {
           const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
           const fullPrompt = payload.workflow ? instruction : formatPromptWithAttachments(workerPrompt({...node,prompt:text || defaultTaskPrompt}, modelChanged,history),savedImages,savedFiles)
-          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir, dispatch.signal)
+          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow,computerExecution:!!payload.computerTarget}, fullPrompt, execDir, dispatch.signal)
 
           let sid =
             launchRes?.orcaSessionId ||
@@ -432,6 +437,7 @@ export function startMindflowWorkerConnector({
             sid = sid.slice('orca_session_id:'.length)
           }
           if (history && (!sid || sid===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
+          if (!sid && payload.computerTarget) throw Error('未确认电脑操控会话，请核实后再操作')
           if (!sid && !payload.workflow) {
             const listRes = await runOrcaJson(['agent', 'list'], { timeoutMs: 6000 }).catch(() => ({
               agents: []

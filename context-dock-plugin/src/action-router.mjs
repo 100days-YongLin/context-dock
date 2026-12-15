@@ -1,3 +1,4 @@
+import { computerPin } from './handoff.mjs'
 import {nativeSessions,authorizeImport,openDesktop} from './codex-native.mjs'
 import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
@@ -522,9 +523,17 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return remote || pollLocalQuestions(vaultDir,payload)
     }
     case 'mindflow.runNode': {
+      const pin=computerPin(payload || {})
+      if (pin) {
+        const cfg=getHubConfig(vaultDir)
+        const worker=cfg.mode==='remote-bridged' ? cfg.workerId : 'local'
+        if (pin.host!==worker) throw Error('电脑操控本机设备已变化，请重新核对')
+      }
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.runNode', payload || {}, extra)
       if (remote) return remote
+      if (pin && pin.host!=='local') throw Error('无法确认电脑操控派发结果，请核对原设备')
       const localSnap = await runOrSteerMindflowNode(vaultDir, {
+        computerTarget:pin,
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || ''),
         promptOverride: payload?.promptOverride ? String(payload.promptOverride) : '',

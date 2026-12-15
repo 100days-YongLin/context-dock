@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { launchPolicy, questionReply } from './handoff.mjs'
+import { launchPolicy, questionReply, resolveSessionOwnerHost, computerPin, checkComputerTarget, checkComputerReceipt } from './handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
 import { journalState } from './history.mjs'
@@ -362,17 +362,6 @@ export function createStandaloneHub({
       }
     }
     return liveSessionMap
-  }
-
-  function resolveSessionOwnerHost(node, liveSessionMap) {
-    if (node.orcaSessionId && liveSessionMap.has(node.orcaSessionId)) {
-      return liveSessionMap.get(node.orcaSessionId)._workerId
-    }
-    if (node.sessionHost && !['local','auto'].includes(node.sessionHost)) return node.sessionHost
-    if (node.launchedHost && node.launchedHost !== 'auto' && node.launchedHost !== 'local') {
-      return node.launchedHost
-    }
-    return node.host || 'auto'
   }
 
   // Only launches need a matching model and project. Existing sessions stay on their owner.
@@ -1818,6 +1807,7 @@ export function createStandaloneHub({
         ''
 
       const owner = resolveSessionOwnerHost(node, liveMap)
+      const pin=computerPin(input,instruction)
       const answer=questionReply(node,input)
       if (answer) {
         if (attached) throw Error('问题答复仅支持文本')
@@ -1833,6 +1823,9 @@ export function createStandaloneHub({
       const crossHost=Boolean(owner && !['local','auto',targetHost].includes(owner))
       const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,crossHost,models:target?.models,
         live:liveMap.get(node.orcaSessionId),forceNewLaunch:input.forceNewLaunch})
+      checkComputerTarget(pin,node,target?.id,{hub:true,owner,launching,live:liveMap.get(node.orcaSessionId)})
+      if (pin?.sessionId && [...workers.values()].some(w=>w.id!==pin.host && isWorkerOnline(w) &&
+          w.agents?.some(a=>a.orcaSessionId===pin.sessionId))) throw Error('电脑操控会话归属不唯一，请核对执行设备')
       if (chatHandoff && isWorkerOnline(target) && !target.chatHandoff) {
         throw Error('「'+target.label+'」不支持对话接力，请更新该设备 Worker 后重试，原会话已保留')
       }
@@ -1866,6 +1859,7 @@ export function createStandaloneHub({
       const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
         workDir,
         pageTitle: page.title,
+        ...(pin && {computerTarget:pin}),
         images: input.images,
         files: input.files,
         steer: Boolean(input.steer),
@@ -1881,6 +1875,7 @@ export function createStandaloneHub({
         forceNewLaunch: Boolean(!answer && input.forceNewLaunch)
       })
 
+      checkComputerReceipt(pin,execRes)
       if (chatHandoff && (!execRes?.orcaSessionId || execRes.orcaSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
       const activeSid = execRes?.orcaSessionId || node.orcaSessionId
       if (launching && !native && node.parentId) questions.arm(activeSid)
@@ -1907,6 +1902,7 @@ export function createStandaloneHub({
       saveState((s) => {
         const p = s.pages.find((x) => x.id === input.pageId)
         const n = p?.nodes?.find((x) => x.id === input.nodeId)
+        checkComputerTarget(pin,n,target?.id,{hub:true,owner,completed:true})
         if (n) {
           n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')
           if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg

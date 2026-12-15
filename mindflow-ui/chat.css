@@ -272,3 +272,17 @@
 .chat-bar .ins-meta [data-action="background-browser"] {
   flex:none; white-space:nowrap; color:var(--accent-fg); background:var(--accent-soft); padding-inline:7px;
 }
+.compose #browser-tools:not([hidden]) {
+  display:grid; gap:5px; margin:8px 10px 0; padding:9px 11px;
+  color:var(--fg-2); border:1px solid var(--border); border-radius:12px;
+  background:var(--card); font-size:12px; line-height:1.55; overflow-wrap:anywhere;
+}
+#browser-tools strong { display:inline-flex; gap:5px; align-items:center; margin-right:8px; color:var(--fg); }
+#browser-tools strong svg { width:12px; height:12px; }
+#browser-tools small { font-size:11.5px; color:var(--muted); }
+.browser-actions { display:flex; gap:4px; flex-wrap:wrap; align-items:center; }
+.browser-actions label { display:inline-flex; align-items:center; gap:5px; margin-right:auto; cursor:pointer; }
+.browser-actions input { margin:0; accent-color:var(--accent); }
+.browser-actions button { border:0; cursor:pointer; font:inherit; font-weight:550; padding:3px 7px; border-radius:8px; color:var(--accent-fg); background:var(--accent-soft); }
+.browser-actions [data-browser="cancel"] { color:var(--muted); background:transparent; }
+.browser-actions button:hover { background:var(--pill-hover); color:var(--fg); }

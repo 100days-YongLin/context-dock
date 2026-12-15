@@ -199,9 +199,9 @@
     const send=byId('ins-send-btn');
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
-    const disabled=emptyBrowserDraft(composer.value) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
-    send.disabled=disabled;
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const disabled=!!browserDraftIssue(page,node,composer.value) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
+    send.disabled=disabled;
     const stop=byId('ins-stop-btn'), visible=isNodeStoppable(page,node);
     const stopping=visible && ui.stoppingNodes.has(node.id);
     stop.hidden=!visible;
@@ -220,6 +220,7 @@
     }
   }
   composer.oninput = () => {
+    browserInputChanged();
     updateSendAvailability();
     storeDraft(composer.dataset.key, composer.value);
     resizeComposer(composer);

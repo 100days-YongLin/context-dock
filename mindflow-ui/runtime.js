@@ -81,7 +81,7 @@ SOFTWARE.
       const pending=pendingNodeEdits.get(targetId)?.tail || pendingNodeCreates.get(targetId)?.promise;
       if (pending) await pending;
     }
-    if (name==='mindflow.runNode' && input.promptOverride?.includes(browserMarker)) {
+    if (name==='mindflow.runNode' && hasBrowserRule(input.promptOverride)) {
       const page=ui.snap.pages.find(p=>p.id===input.pageId);
       const issue=browserDraftIssue(page,page?.nodes.find(n=>n.id===targetId),input.promptOverride);
       if (issue) throw Error(issue);
@@ -90,7 +90,12 @@ SOFTWARE.
   }
 
   async function requestHub(name,input) {
-    const client=name==='mindflow.client';
+    const client=name==='mindflow.client', browser=name==='mindflow.browser';
+    if (browser) {
+      if (!clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
+      if (!['ensure','status','login'].includes(input?.op) || Object.keys(input).length!==1) throw Error('无效的浏览器操作');
+      input={op:input.op};
+    }
     if (client && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
     if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
@@ -99,7 +104,7 @@ SOFTWARE.
       return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: name==='vault.pickFiles'?125000:45000 });
     }
     const resp = await fetch('/api/request', {
-      redirect: client || name==='mindflow.hzpjOverview'?'error':'follow',
+      redirect: browser || client || name==='mindflow.hzpjOverview'?'error':'follow',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(client?clientTimeout(input.op):name==='mindflow.getSnapshot' && !ui.snap?45000:name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),

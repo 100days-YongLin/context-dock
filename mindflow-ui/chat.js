@@ -827,7 +827,7 @@
   }
 
   async function sendInspectorPrompt({ steer = false } = {}) {
-    const page = activePage();
+    let page = activePage();
     const targetNodeId = ui.inspectorNodeId;
     if (!page || !targetNodeId) return;
     if (!page.nodes.some((n) => n.id === targetNodeId)) {
@@ -838,11 +838,16 @@
     const inp = document.getElementById('ins-input');
     const text = inp.value.trim();
     const imageKey=inp.dataset.images;
-    const allAttachments=pendingImages(imageKey);
-    const node=page.nodes.find(n=>n.id===targetNodeId);
+    let node=page.nodes.find(n=>n.id===targetNodeId);
     if (isLegacyCodex(node)) return;
     const issue=browserDraftIssue(page,node,text);
     if (issue) return showToast(issue);
+    if (text.includes(browserMarker)) {
+      if (!await confirmBrowserDraft(page,node,inp)) return;
+      page=activePage();
+      node=page.nodes.find(n=>n.id===targetNodeId);
+    }
+    const allAttachments=pendingImages(imageKey);
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
     if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
@@ -867,6 +872,7 @@
     for (const item of allAttachments) removeImage(imageKey, item);
     storeDraft(key, null);
     inp.value = '';
+    if (ui.inspectorOpen) syncBrowserDraft(page,node,true);
     resizeComposer(inp);
     updateSendAvailability();
     if (!mobileMedia.matches) inp.focus();

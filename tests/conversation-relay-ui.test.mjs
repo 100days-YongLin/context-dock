@@ -144,22 +144,30 @@ function browserFixture(bridged=false,patch={}) {
   Object.assign(c.ui.snap,{hubMode:bridged?'remote-bridged':'local',hubConfig:{enabled:bridged,workerId:host},
     catalog:{hosts:[{id:host,online:true}]}})
   c.ui.inspectorOpen=true
-  Object.assign(c,{isOrcaFrame:false,location:{protocol:'http:',hostname:'localhost'},composer:inp,
-    esc:String,draftKey:()=> 'draft',showToast(){},findHostMeta:()=>({id:host})})
+  const ops=[],prefs=new Map()
+  Object.assign(c,{clearTimeout,setTimeout,localStorage:{getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v),removeItem:k=>prefs.delete(k)},
+    requestHub:async(name,input)=>{assert.equal(name,'mindflow.browser');ops.push(input.op);return {state:'ready'}},
+    isOrcaFrame:false,location:{protocol:'http:',hostname:'localhost'},composer:inp,
+    esc:ctx.esc,draftKey:()=> 'draft',showToast(){},findHostMeta:()=>({id:host})})
   vm.runInContext(part('client','  function clientLocal','  function clientTimeout'),c)
   inp.setRangeText=(s,a,b)=>{inp.value=inp.value.slice(0,a)+s+inp.value.slice(b)}
-  inp.oninput=()=>{}
+  const panel={dataset:{}}, original=c.byId
+  c.byId=id=>id==='browser-tools'?panel:original(id)
+  inp.oninput=()=>c.browserInputChanged()
   const button={dataset:{target:c.browserTarget(page,f.node)}}
-  return {...f,insert:()=>c.insertBrowserDraft(button),button:()=>c.browserDraftButton(page,f.node)}
+  return {...f,ops,prefs,page,panel,
+    remember:checked=>panel.onchange({target:{checked}}),
+    click:browser=>panel.onclick({target:{closest:()=>({dataset:{browser}})}}),
+    insert:()=>c.insertBrowserDraft(button),button:()=>c.browserDraftButton(page,f.node)}
 }
 
 test('background browser is local, explicit, idempotent and limited to one draft',async()=>{
   for(const bridged of [false,true]){
     const f=browserFixture(bridged)
     assert.match(f.button(),/后台浏览器/)
-    f.insert()
+    await f.insert()
     const draft=f.inp.value
-    f.insert()
+    await f.insert()
     assert.equal(f.inp.value,draft)
     assert.match(draft,/mindflow_browser Playwright MCP.*独立无头浏览器.*不接管.*不可用时停止.*禁止回退.*未登录.*browser_close.*\n继续$/)
     assert.equal(f.calls.length,0)
@@ -187,7 +195,7 @@ test('browser draft stays unsent when empty, changing machines, remote, offline 
   ]){
     const f=browserFixture(true)
     f.inp.value=''
-    f.insert()
+    await f.insert()
     assert.ok(f.c.emptyBrowserDraft(f.inp.value))
     await f.c.sendInspectorPrompt()
     assert.equal(f.calls.length,0)
@@ -227,4 +235,106 @@ test('built pages have no standalone modes or computer-control actions',()=>{
     assert.match(html,/data-action="background-browser"/)
     assert.match(html,/browser_close/)
   }
+})
+
+test('remembered browser instructions respect manual removal and cancel, then return on the next draft',async()=>{
+  const f=browserFixture()
+  assert.match(f.button(),/按需下载 Chromium 并注册 MCP/)
+  await f.insert()
+  assert.equal(f.prefs.size,0)
+  f.remember(true)
+  assert.deepEqual([...f.prefs.values()],['1'])
+  f.inp.value='普通消息'
+  f.inp.oninput()
+  f.c.syncBrowserDraft(f.page,f.node)
+  assert.equal(f.inp.value,'普通消息')
+  await f.c.sendInspectorPrompt()
+  assert.equal(f.calls[0].promptOverride,'普通消息')
+  assert.ok(f.c.emptyBrowserDraft(f.inp.value))
+  f.inp.value+='再写一条'
+  f.click('cancel')
+  f.c.syncBrowserDraft(f.page,f.node)
+  await f.c.sendInspectorPrompt()
+  assert.equal(f.calls[1].promptOverride,'再写一条')
+  assert.ok(f.c.emptyBrowserDraft(f.inp.value))
+  f.remember(false)
+  f.inp.value+='检查页面'
+  await f.c.sendInspectorPrompt()
+  assert.match(f.calls[2].promptOverride,/browser_close.*\n检查页面/)
+  assert.equal(f.inp.value,'')
+  assert.equal(f.prefs.size,0)
+})
+
+test('preparing, error and login block browser sends, polling detects close without opening or sending automatically',async()=>{
+  const f=browserFixture()
+  let timer
+  f.c.setTimeout=fn=>(timer=fn,1)
+  f.c.clearTimeout=()=>{timer=null}
+  const states=['preparing','error','ready','opening','login','ready','ready']
+  f.c.requestHub=async(name,input)=>{
+    assert.equal(name,'mindflow.browser')
+    assert.deepEqual(Object.keys(input),['op'])
+    f.ops.push(input.op)
+    return {state:states.shift(),message:'<冲突>',registeredNow:f.ops.length===3}
+  }
+  await Promise.all([f.insert(),f.insert()])
+  assert.deepEqual(f.ops,['ensure'])
+  assert.match(f.panel.innerHTML,/正在准备/)
+  const poll=async()=>{timer();await new Promise(resolve=>setImmediate(resolve))}
+  await poll()
+  assert.match(f.panel.innerHTML,/重试准备/)
+  assert.doesNotMatch(f.panel.innerHTML,/<冲突>/)
+  await f.c.sendInspectorPrompt()
+  f.click('ensure')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.match(f.panel.innerHTML,/首次注册.*新开/)
+  assert.match(f.panel.innerHTML,/打开登录窗口/)
+  f.click('login')
+  await new Promise(resolve=>setImmediate(resolve))
+  await poll()
+  assert.match(f.panel.innerHTML,/等待关窗/)
+  await f.c.sendInspectorPrompt()
+  await poll()
+  assert.match(f.panel.innerHTML,/已就绪/)
+  assert.equal(f.calls.length,0)
+  assert.equal(f.attachments.length,2)
+  await f.c.sendInspectorPrompt()
+  assert.equal(f.calls.length,1)
+  assert.deepEqual(f.ops,['ensure','status','ensure','login','status','status','status'])
+})
+
+test('status check never consumes a changed draft, changed attachments, or a switched host',async()=>{
+  for(const change of [f=>{f.inp.value+='补充'},f=>{f.attachments.pop()},f=>{f.node.host='remote'},
+    f=>{f.node.orcaSessionId='changed'},f=>{f.c.ui.inspectorOpen=false}]){
+    const f=browserFixture()
+    await f.insert()
+    let finish
+    f.c.requestHub=()=>new Promise(resolve=>{finish=resolve})
+    const send=f.c.sendInspectorPrompt()
+    change(f)
+    const before=f.inp.value,count=f.attachments.length
+    finish({state:'ready'})
+    await send
+    assert.equal(f.calls.length,0)
+    assert.equal(f.inp.value,before)
+    assert.equal(f.attachments.length,count)
+  }
+})
+
+test('Orca frame has a local link only, browser endpoint rejects remote and extra arguments before fetch',async()=>{
+  const f=browserFixture()
+  f.c.isOrcaFrame=true
+  assert.match(f.button(),/127\.0\.0\.1:18960/)
+  await f.insert()
+  assert.deepEqual(f.ops,[])
+  const service=source('runtime')
+  vm.runInContext(service.slice(service.indexOf('  async function requestHub'),service.indexOf('  /* ================= 全局状态')),f.c)
+  const request=input=>f.c.requestHub('mindflow.browser',input)
+  await assert.rejects(request({op:'login'}),/本机 Dashboard/)
+  f.c.isOrcaFrame=false
+  for(const input of [{op:'login',url:'https://example.invalid'},{op:'command'},{op:'status',token:'test'}]){
+    await assert.rejects(request(input),/无效/)
+  }
+  f.c.location.hostname='remote.invalid'
+  await assert.rejects(request({op:'ensure'}),/本机 Dashboard/)
 })

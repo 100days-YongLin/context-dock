@@ -59,7 +59,7 @@
       const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
       const visibleText = isUser && images.length && text.trim() === '请查看附图。' ? '' : text;
       blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
-        ${visibleText.trim() ? `<div class="msg-body">${isUser ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
+        ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
         ${text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
@@ -816,6 +816,59 @@
       window.open(url, '_blank', 'noopener');
     }
   }
+
+  async function openChatFile(link,anchor) {
+    const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!node) throw Error('请重新打开任务对话');
+    const box=byId('ins-messages');
+    const step=box.stepSid && box.panelPlan?.steps?.find(s=>s.sid===box.stepSid);
+    const host=step?.host || node.sessionHost || (node.host!=='auto' && node.host) || page.projectHost || 'local';
+    const workDir=node.workDir || page.workDir || '';
+    const local=ui.snap.hubMode!=='standalone' && (isOrcaFrame || ['127.0.0.1','localhost','[::1]'].includes(location.hostname))
+      && (host==='local' || host===ui.snap.hubConfig?.workerId || ui.snap.hubMode==='local' && host==='auto');
+    const nativeOpen=async()=>{
+      await callHub('file.open',{filePath:link.path,workDir,fromChat:true});
+      showToast('已打开：'+link.filePath);
+    };
+    if (local) {
+      try { return await nativeOpen(); } catch { /* Fall through to a read-only preview. */ }
+    }
+    const index=anchor.closest('#ins-messages article')?.dataset.index;
+    const ordinal=box.messages?.[index]?.ordinal;
+    const cursor=box.history?.epoch && Number.isSafeInteger(ordinal) ? {epoch:box.history.epoch,before:ordinal+1} : undefined;
+    const result=await callHub(local?'file.readText':'mindflow.readTaskFile',{
+      filePath:link.path,workDir,host,cursor,pageId:page.id,nodeId:node.id,expectedSessionId:box.stepSid || node.orcaSessionId
+    });
+    if (page.id!==activePage()?.id || node.id!==ui.inspectorNodeId || !ui.inspectorOpen) return;
+    const {filePath,text,directory,truncated}=result;
+    const body=!directory && /\.(?:md|markdown|mdown|mdx)$/i.test(filePath)
+      ? '<div class="msg-body file-preview">'+formatMessageBodyHtml(text)+'</div>'
+      : '<pre class="res-preview file-preview">'+esc(text || (directory?'空目录':'空文件'))+'</pre>';
+    openModal(formHead(directory?'目录速览':'文件速览','paperclip',filePath)+
+      '<div class="mf-body mf-section">'+body+(truncated?'<small>仅显示前 64 KB</small>':'')+'</div>'+
+      '<footer class="mf-foot"><button class="icon-pill-btn" id="copy-chat-path">复制路径</button>'+
+      '<button class="icon-pill-btn" id="copy-chat-content">复制内容</button>'+
+      (local?'<button class="icon-pill-btn primary" id="open-chat-local">在本地打开</button>':'')+'</footer>');
+    byId('copy-chat-path').onclick=()=>copyText(filePath,'路径已复制');
+    byId('copy-chat-content').onclick=()=>copyText(text,'内容已复制');
+    if (local) byId('open-chat-local').onclick=()=>runUiTask(nativeOpen);
+    byId('modal-panel').querySelectorAll('[data-chat="code"]').forEach(btn=>{
+      btn.onclick=()=>copyText(btn.closest('.code-block').querySelector('code').textContent,'代码已复制');
+    });
+  }
+
+  document.addEventListener('click',ev=>{
+    const anchor=ev.target.closest('a.md-link');
+    if (!anchor) return;
+    if (anchor.classList.contains('md-file-link')) {
+      ev.preventDefault();
+      const link=classifyChatLink(anchor.dataset.rawTarget);
+      if (link?.kind==='file') void runUiTask(()=>openChatFile(link,anchor));
+    } else if (isOrcaFrame) {
+      ev.preventDefault();
+      if (classifyChatLink(anchor.href)?.kind==='external') openExternalUrl(anchor.href);
+    }
+  });
 
   function openInputTarget(url, filePath) {
     if (url) {

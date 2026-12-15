@@ -1604,7 +1604,7 @@ export function createStandaloneHub({
             broadcastChanged()
             throw err
           }
-        } else if (name === 'mindflow.readImage') {
+        } else if (name === 'mindflow.readImage' || name === 'mindflow.readTaskFile') {
           const page=readState().pages.find(p=>p.id===input.pageId)
           const node=page?.nodes.find(n=>n.id===input.nodeId)
           if (!node) throw Error('找不到任务')
@@ -1616,7 +1616,11 @@ export function createStandaloneHub({
             host=step?.host
           }
           if (!sid || (input.expectedSessionId && input.expectedSessionId!==sid)) throw Error('会话已切换')
-          output=await dispatchJobToWorker(host,'readImage',{orcaSessionId:sid,path:input.path || input.filePath})
+          if (name==='mindflow.readTaskFile') {
+            output=await dispatchJobToWorker(host,'readTaskFile',{
+              orcaSessionId:sid,filePath:input.filePath,cursor:input.cursor,workDir:node.workDir || page.workDir || ''
+            })
+          } else output=await dispatchJobToWorker(host,'readImage',{orcaSessionId:sid,path:input.path || input.filePath})
         } else if (name === 'mindflow.readChat') {
           const st = readState()
           const page = st.pages.find((p) => p.id === input.pageId)

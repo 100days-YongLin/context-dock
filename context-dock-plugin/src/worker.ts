@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { resolveTaskPath } from './attachments-local.mjs'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { dispatchHubAction } from './action-router.mjs'
 import { broadcastVaultSnapshot, ensureDashboardServer, READ_ONLY_ACTIONS, stopDashboardServer } from './dashboard-server.mjs'
@@ -423,7 +424,7 @@ export default function activate(orca: OrcaWorkerApi) {
     // Prefer native Orca host editor.open when opening a file inside the focused workspace
     const requestedFilePath = String(input?.filePath || input?.path || '').trim()
     if (name === 'file.open' && (!input?.mode || input?.mode === 'orca') && requestedFilePath) {
-      const filePath = requestedFilePath
+      const filePath = resolveTaskPath(requestedFilePath,input?.workDir || '')
       for (const ws of workspaceCache.values()) {
         if (
           (!ws.hostId || ws.hostId === 'local') &&

@@ -744,7 +744,7 @@ test('question card submits a choice directly, bypassing queue and hiding before
     querySelector:sel=>sel==='.question-submit'?submit:close}
   const sent=[]
   const c=vm.createContext({ui:{inspectorNodeId:'n'},activePage:()=>page,byId:()=>card,
-    dismissedQuestions:new Set(),esc:String,renderAll(){},optimisticSends:new Map(),
+    dismissedQuestions:new Set(),esc:String,markdown:{renderInline:String},renderAll(){},optimisticSends:new Map(),
     getNodeOptimisticSends:()=>[],dispatchOptimisticSend:entry=>sent.push([entry.text,entry.steer,card.hidden])})
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/questions.js',import.meta.url),'utf8'),c)
   const questions=[{title:'选一个',options:[{label:'甲'},{label:'乙'}]}]

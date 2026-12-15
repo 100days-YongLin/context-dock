@@ -7,7 +7,16 @@
   .user .msg-actions { left:auto; right:0; white-space:nowrap; }
   .msg-actions .mini-tool { min-height:0; padding:3px 5px; color:var(--muted); font-size:11px; }
   .msg-actions .ico { width:13px; height:13px; }
-  .msg-body a { color:var(--accent-fg); text-underline-offset:3px; }
+  .msg-body a, #pending-question-card a {
+    color:light-dark(#0969da,#58a6ff); text-decoration:underline; text-decoration-thickness:1px;
+    text-underline-offset:3px; text-decoration-color:color-mix(in srgb,currentColor 72%,transparent);
+    cursor:pointer; overflow-wrap:anywhere;
+  }
+  .msg-body a:is(:hover,:focus-visible), #pending-question-card a:is(:hover,:focus-visible) {
+    text-decoration-color:currentColor; filter:brightness(1.08);
+  }
+  .mf-form .file-preview { max-height:56dvh; overflow:auto; overflow-wrap:anywhere; user-select:text; }
+  .file-preview pre { white-space:pre-wrap; }
   .code-block { overflow:hidden; border:1px solid var(--border); border-radius:10px; background:var(--recessed); }
   .code-block > div { display:flex; justify-content:space-between; align-items:center; padding:5px 12px; color:var(--muted); font-size:12px; border-bottom:1px solid var(--border); }
   .code-block pre { overflow:auto; padding:12px; margin:0; }

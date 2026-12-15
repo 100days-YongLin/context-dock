@@ -1,6 +1,6 @@
 import * as canvasFeishu from './feishu-sync.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
-import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
+import { readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
@@ -449,6 +449,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
       } else if (type === 'listWorkspaceFiles') {
         const { workDir: execDir } = await resolveExecutableWorkDir(payload.workDir || '')
         result = await listWorkspaceFilesLocal({ workDir: execDir })
+      } else if (type === 'readTaskFile') {
+        result = await readWorkerTaskFile(payload,sid=>readOrcaHistory(runOrcaJson,sid,payload.cursor))
       } else if (type === 'readImage') {
         result = await readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:payload.orcaSessionId})
       } else if (type === 'readChat') {

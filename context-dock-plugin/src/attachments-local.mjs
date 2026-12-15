@@ -138,3 +138,76 @@ export async function listWorkspaceFilesLocal({ workDir = '', limit = 250 } = {}
   walk(dir, '', 0)
   return { files: out }
 }
+
+const privateFile = name => /^(?:\.mindflow-)?bot-secrets\.json$/i.test(name.normalize('NFC'))
+const previewLimit = 64 * 1024
+
+export function resolveTaskPath(filePath,workDir='') {
+  const target=expandHomeDir(filePath)
+  if (!target || /[\0\r\n]/.test(target)) throw Error('文件路径无效')
+  let abs=path.resolve(expandHomeDir(workDir),target)
+  // A colon or #L suffix can also be part of a real POSIX filename.
+  if (!fs.existsSync(abs)) abs=abs.replace(/(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)$/i,'')
+  if (privateFile(path.basename(abs))) throw Error('机器人凭据不可打开或预览')
+  if (!fs.existsSync(abs)) throw Error('路径不存在：'+abs)
+  const real=fs.realpathSync(abs)
+  if (privateFile(path.basename(real))) throw Error('机器人凭据不可打开或预览')
+  return real
+}
+
+export function readTaskFile({filePath,workDir}) {
+  const abs=resolveTaskPath(filePath,workDir)
+  const stat=fs.statSync(abs)
+  if (stat.isDirectory()) {
+    const entries=[]
+    let size=0,truncated=false
+    const dir=fs.opendirSync(abs)
+    try {
+      for (let entry; (entry=dir.readSync());) {
+        if (privateFile(entry.name)) continue
+        const name=entry.name+(entry.isDirectory()?'/':'')
+        size+=Buffer.byteLength(name)+1
+        if (size>previewLimit) { truncated=true; break }
+        entries.push(name)
+      }
+    } finally { dir.closeSync() }
+    return {filePath:abs,directory:true,text:entries.sort().join('\n'),truncated}
+  }
+  if (!stat.isFile()) throw Error('仅支持普通文件与目录')
+  const buf=Buffer.alloc(Math.min(stat.size,previewLimit))
+  const fd=fs.openSync(abs,fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  let bytes
+  try { bytes=buf.subarray(0,fs.readSync(fd,buf,0,buf.length,0)) }
+  finally { fs.closeSync(fd) }
+  if (bytes.includes(0)) throw Error('暂不支持二进制文件预览')
+  const truncated=stat.size>previewLimit
+  return {filePath:abs,truncated,text:new TextDecoder().decode(bytes,{stream:truncated})}
+}
+
+// A remote request outside the workspace needs a matching link in the owning
+// session. Never accept a caller-supplied message as proof of a reference.
+export async function readWorkerTaskFile(payload,history) {
+  const {filePath,workDir,orcaSessionId}=payload
+  let base=expandHomeDir(workDir)
+  if (base && !fs.existsSync(base)) {
+    const relative=base.match(/^\/(?:Users|home)\/[^/]+\/(.+)$/)?.[1]
+    if (relative && fs.existsSync(path.join(os.homedir(),relative))) base=path.join(os.homedir(),relative)
+  }
+  const raw=expandHomeDir(filePath)
+  if (!path.isAbsolute(raw) && !path.isAbsolute(base)) throw Error('任务缺少工作目录')
+  const abs=resolveTaskPath(filePath,base)
+  const root=base && fs.existsSync(base) && fs.realpathSync(base)
+  if (!root || root==='/' || !(abs===root || abs.startsWith(root+path.sep))) {
+    if (!orcaSessionId) throw Error('无法核对会话链接')
+    const chat=await history(orcaSessionId)
+    const texts=[...chat.entries.map(e=>e.text || e.content),...(chat.pendingQuestion?.questions || []).map(q=>q.title)]
+    const linked=texts.some(text=>Array.from(String(text || '').matchAll(/\]\(<?([^)>\s]+)/g),m=>m[1]).some(href=>{
+      try {
+        const decoded=decodeURIComponent(/^file:\/\/\//i.test(href)?href.slice(7).split(/[?#]/)[0]:href)
+        return decoded===filePath
+      } catch { return false }
+    }))
+    if (!linked) throw Error('仅可预览工作区或当前会话明确链接的文件')
+  }
+  return readTaskFile({filePath:abs})
+}

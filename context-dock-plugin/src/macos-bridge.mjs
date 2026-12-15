@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
+import { resolveTaskPath } from './attachments-local.mjs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
@@ -73,13 +74,13 @@ export async function pickMacPath({
 export async function openPathTarget({
   filePath,
   mode = 'orca',
+  fromChat = false,
   workDir = ''
 }) {
-  const abs = path.resolve(expandHome(filePath))
-  if (!fs.existsSync(abs)) {
-    throw new Error(`路径不存在: ${abs}`)
-  }
+  const abs = resolveTaskPath(filePath,workDir)
 
+  // A Markdown label can disguise an app or script. Never execute it via Launch Services.
+  if (fromChat && (fs.statSync(abs).mode & 0o111 || /\.(?:app|command|workflow|webloc|url|pkg|dmg|scpt)$/i.test(abs))) mode='finder'
   if (mode === 'finder') {
     await execFileAsync('/usr/bin/open', ['-R', abs])
     return { ok: true, mode: 'finder' }

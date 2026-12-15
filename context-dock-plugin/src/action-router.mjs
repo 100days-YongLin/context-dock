@@ -1,7 +1,6 @@
 import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
 import { execFile } from 'node:child_process'
-import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
@@ -29,7 +28,7 @@ import {
   runOrSteerMindflowNode,
   spawnLocalMindflowSubagent
 } from './mindflow-core.mjs'
-import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
+import { readClipboardFilesLocal, listWorkspaceFilesLocal, readTaskFile } from './attachments-local.mjs'
 import {
   callRemoteHubIfEnabled as requestRemoteHub,
   getHubConfig,
@@ -47,7 +46,6 @@ import {
   deleteContextItem,
   deleteNode,
   ensureSessionNode,
-  expandHome,
   getFullSnapshot,
   getMountedVaultDir,
   listDirectoryEntries,
@@ -264,6 +262,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       }
       return await openPathTarget({
         filePath: targetPath,
+        fromChat:payload.fromChat===true,
         mode: payload?.mode || 'orca',
         workDir: payload?.workDir || ''
       })
@@ -281,27 +280,15 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return { ok: true }
     }
 
-    case 'file.readText': {
-      const abs = path.resolve(expandHome(payload?.filePath || ''))
-      if (!fs.existsSync(abs)) {
-        throw new Error(`文件不存在: ${abs}`)
-      }
-      if (['.mindflow-bot-secrets.json','bot-secrets.json'].includes(path.basename(fs.realpathSync(abs)))) throw Error('机器人凭据不可预览')
-      const st = fs.statSync(abs)
-      if (!st.isFile()) {
-        throw new Error('目标是文件夹，无法按文本预览')
-      }
-      const maxBytes = 64 * 1024
-      const buf = Buffer.alloc(Math.min(st.size, maxBytes))
-      const fd = fs.openSync(abs, 'r')
-      fs.readSync(fd, buf, 0, buf.length, 0)
-      fs.closeSync(fd)
-      return {
-        filePath: abs,
-        truncated: st.size > maxBytes,
-        text: buf.toString('utf8')
-      }
+    case 'mindflow.readTaskFile': {
+      const remote=await callRemoteHubIfEnabled(vaultDir,action,payload,{clientOnly:true})
+      if (remote) return remote
+      if (getHubConfig(vaultDir).enabled) throw Error('远端未返回文件内容')
+      if (payload.host && !['auto','local',getHubConfig(vaultDir).workerId].includes(payload.host)) throw Error('目标设备未接入 Hub，无法读取文件')
+      return readTaskFile(payload)
     }
+    case 'file.readText':
+      return readTaskFile(payload)
 
     case 'output.record': {
       const res = recordTaskOutput(vaultDir, payload)

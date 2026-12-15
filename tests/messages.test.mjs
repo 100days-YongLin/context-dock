@@ -158,3 +158,20 @@ test('queue tray uses icon actions, compact numbering and only a multi-item head
     assert.doesNotMatch(html,/q_opt_|class="queue-grip"|class="queue-idx">#|（当前轮完成后按序自动发送）/)
   }
 })
+
+test('chat file links are inert until clicked and keep decoded paths and source locations',()=>{
+  for (const [href,path] of Object.entries({
+    '/tmp/mf-feishu-bot-ui.md':'/tmp/mf-feishu-bot-ui.md','file:///Users/demo/a.js#L10-L20':'/Users/demo/a.js',
+    'file:///Users/demo/a%20b.js':'/Users/demo/a b.js','reports/20261215-cutout/gpu/qps/':'reports/20261215-cutout/gpu/qps/',
+    '~/.n8n-cli/config.json':'~/.n8n-cli/config.json','./README.md':'./README.md','../测试.md':'../测试.md',
+    'src/server.mjs:120:5':'src/server.mjs','server.mjs:120':'server.mjs'
+  })) {
+    const html=context.formatMessageBodyHtml('[查看完整设计规格]('+href+') ![文件]('+href+')')
+    assert.equal(html.split('class="md-link md-file-link" data-file-link="'+path+'"').length,3,html)
+    assert.doesNotMatch(html,/<img|href="(?!#open-file)/)
+  }
+  for (const bad of ['javascript:alert(1)','data:text/html,hi','vbscript:x','blob:test','mailto:x@y.com','//evil.com/x','file://evil.com/a','unknown:abc','/%2Fevil.com/a','./%00x']) {
+    const html=context.formatMessageBodyHtml('[x]('+bad+')')
+    assert.doesNotMatch(html,/href=|<img/,html)
+  }
+})

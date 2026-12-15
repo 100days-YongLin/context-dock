@@ -394,6 +394,13 @@ test('Hub rejects legacy workers, delivers images without putting base64 in stat
   assert.equal(read.payload.orcaSessionId,'sid')
   await api('worker/result',{jobId:read.jobId,result:images[0]})
   assert.deepEqual((await preview).output,images[0])
+  const file=api('request',{name:'mindflow.readTaskFile',input:{...ids,host:'other',workDir:'/invalid',filePath:'./README.md'}})
+  const {jobs:[fileJob]}=await api('worker/poll?workerId=a')
+  assert.equal(fileJob.type,'readTaskFile')
+  assert.equal(fileJob.payload.orcaSessionId,'sid')
+  assert.notEqual(fileJob.payload.workDir,'/invalid')
+  await api('worker/result',{jobId:fileJob.jobId,result:{text:'文件内容'}})
+  assert.equal((await file).output.text,'文件内容')
 })
 
 test('Hub binds blank nodes, preserves sessions and titles, inherits results and cancels nested dispatches',async t=>{
@@ -1314,4 +1321,37 @@ for (const mode of ['local','hub']) test(mode+': server bindings persist, reuse 
   assert.deepEqual(removed.deployTargets,[])
   assert.equal(removed.pages[0].nodes[2].deployPath,'/srv/app')
   assert.deepEqual(removed.pages[0].nodes[0].downstreamIds,[r.id])
+})
+
+test('task previews resolve literal filenames first, limit text and block credential aliases',async t=>{
+  const {readTaskFile,readWorkerTaskFile}=await import('../mindflow-hub/attachments-local.mjs')
+  const workDir=fixture(t)
+  const read=filePath=>readTaskFile({workDir,filePath})
+  fs.writeFileSync(path.join(workDir,'a.md'),'设计规格')
+  fs.writeFileSync(path.join(workDir,'a.md:42'),'literal')
+  assert.equal(read('a.md:42').text,'literal')
+  assert.equal(read('./a.md:120:5').text,'设计规格')
+  assert.equal(read('a.md#L10-L20').text,'设计规格')
+  for (const name of ['bot-secrets.json','.mindflow-bot-secrets.json']) {
+    fs.writeFileSync(path.join(workDir,name),'sensitive')
+    assert.throws(()=>read(name+':2'),/凭据/)
+  }
+  fs.symlinkSync('bot-secrets.json',path.join(workDir,'alias'))
+  assert.throws(()=>read('alias'),/凭据/)
+  assert.doesNotMatch(read('.').text,/bot-secrets/)
+  assert.match(read('.').text,/a\.md/)
+  fs.writeFileSync(path.join(workDir,'big.txt'),'x'.repeat(70000))
+  assert.equal(read('big.txt').text.length,65536)
+  assert.equal(read('big.txt').truncated,true)
+  const filePath=path.join(fixture(t),'external.md')
+  fs.writeFileSync(filePath,'external')
+  const payload={workDir,filePath,orcaSessionId:'sid'}
+  await assert.rejects(readWorkerTaskFile(payload,async()=>({entries:[]})),/会话/)
+  assert.equal((await readWorkerTaskFile(payload,async()=>({entries:[{text:'[链接]('+filePath+')'}]}))).text,'external')
+  assert.equal((await readWorkerTaskFile({...payload,filePath:filePath+'#L2'},async()=>({
+    entries:[{text:'[早期链接]('+filePath+'#L2)'}]
+  }))).text,'external')
+  const {dispatchHubAction}=await import('../context-dock-plugin/src/action-router.mjs')
+  assert.equal((await dispatchHubAction('file.readText',{filePath:'a.md:120:5',workDir})).text,'设计规格')
+  await assert.rejects(dispatchHubAction('file.open',{filePath:'alias',workDir}),/凭据/)
 })

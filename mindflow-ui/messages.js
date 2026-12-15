@@ -31,10 +31,36 @@
 
   const markdown = globalThis.markdownit({html:false, breaks:true, linkify:true});
   // Untrusted chat replies cannot start resource requests or invoke local protocols.
-  markdown.validateLink = url => /^https?:\/\//i.test(url);
+  function classifyChatLink(rawTarget) {
+    if (!rawTarget || /[\x00-\x1f\\]/.test(rawTarget)) return null;
+    if (/^https?:\/\/\S+$/i.test(rawTarget)) return {kind:'external',url:rawTarget};
+    // file: URLs must have a local absolute path, never a network authority.
+    const fileUrl=/^file:\/\/\/(?!\/)/i.test(rawTarget);
+    let path;
+    try {
+      path=decodeURIComponent(fileUrl?rawTarget.slice(7).split(/[?#]/)[0]:rawTarget);
+    } catch { return null; }
+    if (/[\x00-\x1f\\]|^\/\/|:\/\//.test(path)) return null;
+    const filePath=path.replace(/(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)$/i,'');
+    if (!/^(?:\/(?!\/).+|~\/.+|\.\.?\/.+|[\w\u4e00-\u9fa5][\w.\u4e00-\u9fa5-]*\/.*|[\w.\u4e00-\u9fa5-]+\.[a-z0-9]{1,10})$/i.test(filePath)) return null;
+    return {kind:'file',filePath,rawTarget,path};
+  }
+
+  function chatLinkOpen(href) {
+    const link=classifyChatLink(href);
+    if (!link) return '<a>';
+    if (link.kind==='external') return '<a class="md-link" target="_blank" rel="noopener noreferrer" href="'+esc(link.url)+'">';
+    return '<a href="#open-file" class="md-link md-file-link" data-file-link="'+esc(link.filePath)+
+      '" data-raw-target="'+esc(link.rawTarget)+'" title="点击打开：'+esc(link.rawTarget)+'">';
+  }
+
+  markdown.validateLink = url => classifyChatLink(url)!==null;
   const rules = markdown.renderer.rules;
-  rules.link_open = (tokens,i) => '<a target="_blank" rel="noopener noreferrer" href="'+esc(tokens[i].attrGet('href'))+'">';
-  rules.image = (tokens,i) => '<a target="_blank" rel="noopener noreferrer" href="'+esc(tokens[i].attrGet('src'))+'">'+esc(tokens[i].content || '查看图片')+'</a>';
+  rules.link_open = (tokens,i) => chatLinkOpen(tokens[i].attrGet('href'));
+  rules.image = (tokens,i) => {
+    const src=tokens[i].attrGet('src');
+    return chatLinkOpen(src)+esc(tokens[i].content || (classifyChatLink(src)?.kind==='file'?'查看文件':'查看图片'))+'</a>';
+  };
   rules.table_open = () => '<div class="md-table"><table>';
   rules.table_close = () => '</table></div>';
   rules.fence = rules.code_block = (tokens,i) => {

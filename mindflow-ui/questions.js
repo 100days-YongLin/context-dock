@@ -27,7 +27,7 @@
     card.dataset.key=key;
     card.innerHTML=`<button class="question-close" aria-label="忽略本次提问" title="忽略本次提问">×</button>
       ${question.questions.map(q=>`<section>
-        <h3><i>?</i><span>${esc(q.title).replace(/\x60([^\x60]+)\x60/g,'<code>$1</code>')}</span></h3>
+        <h3><i>?</i><span>${markdown.renderInline(String(q.title || ''))}</span></h3>
         ${q.options.map((o,i)=>`<button class="question-option" aria-pressed="false"><i>${i+1}</i>${esc(o.label)}</button>`).join('')}
         <label class="question-option"><i>${q.options.length+1}</i><input aria-label="自定义回复" placeholder="自定义回复或直接提要求…"></label>
       </section>`).join('')}

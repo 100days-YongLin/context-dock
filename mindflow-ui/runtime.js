@@ -85,6 +85,8 @@ SOFTWARE.
   }
 
   async function requestHub(name,input) {
+    const client=name==='mindflow.client';
+    if (client && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
     if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
@@ -92,10 +94,10 @@ SOFTWARE.
       return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: name==='vault.pickFiles'?125000:45000 });
     }
     const resp = await fetch('/api/request', {
-      redirect: name==='mindflow.hzpjOverview'?'error':'follow',
+      redirect: client || name==='mindflow.hzpjOverview'?'error':'follow',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(name==='mindflow.getSnapshot' && !ui.snap?45000:name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
+      signal: AbortSignal.timeout(client?clientTimeout(input.op):name==='mindflow.getSnapshot' && !ui.snap?45000:name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -424,7 +426,7 @@ SOFTWARE.
     stage.addEventListener('pointerdown', (e) => {
       if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .edge-above-label, .zoom-hud, #first-task, .partition-jump')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .edge-above-label, .zoom-hud, #mf-tip, #first-task, .partition-jump')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;

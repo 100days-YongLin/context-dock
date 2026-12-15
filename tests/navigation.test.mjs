@@ -990,7 +990,7 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
   const events=[],page={id:'p'},task={id:'task'},offset={x:43,y:65}
   const record=action=>(...args)=>events.push([action,...args])
   const env=vm.createContext({
-    ICONS:{hzpj:'hzpj',spark:'spark',serverBadge:'server',botBadge:'bot',feishu:'doc',paperclip:'file',plus:'plus',chevRight:'right'},
+    clientLocal:s=>s.local,clientUI:{bind:record('client')},ICONS:{flow:'flow',hzpj:'hzpj',spark:'spark',serverBadge:'server',botBadge:'bot',feishu:'doc',paperclip:'file',plus:'plus',chevRight:'right'},
     esc:s=>String(s).replaceAll('<','&lt;'),resolveDeployTargets:s=>s.targets,botLabel:()=> '已就绪',
     openHzpj:record('hzpj'),openTaskModal:record('task'),openResourceModal:record('resource'),placeBot:record('bot'),
     placeServer:record('server'),editDeployTarget:record('editServer'),editBot:record('editBot'),
@@ -1011,6 +1011,13 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
       assert.doesNotMatch(html,/section|bot-chip|server-chip|undefined|mock_private|<script>/)
     }
   }
+  snap.local=true
+  const local=menu(task)
+  assert.equal(local[4].title,'连接 MindFlow 客户端')
+  local[4].select(page)
+  assert.deepEqual(events.pop(),['client',page,task,offset])
+  assert.ok(!menu(task,true).some(r=>r.title.includes('客户端')))
+  snap.local=false
   const empty=menu(task)
   verify(empty,['新建下游 Agent','绑定部署服务器','绑定飞书机器人通知','连接 HZPJ 项目','连接飞书文档 / GitHub 仓库'])
   assert.ok(empty.every(row=>!row.items))

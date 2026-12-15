@@ -39,7 +39,7 @@
         box.el=el;
       }
       const selId=page.id===activePage()?.id?resolveSelectedNodeInPage(activePage())?.id:'';
-      for (const n of [...page.nodes,...resourceLayout(page,false).edges]) {
+      for (const n of [...page.nodes,...resourceLayout(page,false).edges,...(ui.client?.edges(page) || [])]) {
         const parent=cards.get(n.parentId),child=cards.get(n.id);
         if (!parent || !child) continue;
         const {d,x,y}=edgeGeometry(parent,child);
@@ -50,7 +50,7 @@
         const label=n.direction?n.label:resolveNodeDuty(n);
         markup.push(`<path data-edge-parent="${esc(n.parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
         if (label) {
-          const unlink=n.direction?disconnectButton(n,'edge-unlink',page.id,label):n.planStepId?'':
+          const unlink=n.client?'':n.direction?disconnectButton(n,'edge-unlink',page.id,label):n.planStepId?'':
             `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" title="断开与上级任务的连线" aria-label="断开连线：${esc(label)}">×</button>`;
           markup.push(`<foreignObject data-label-parent="${esc(n.parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${y}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
         }

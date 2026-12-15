@@ -71,7 +71,7 @@
     if (!page) return 'empty';
     const selNode = resolveSelectedNodeInPage(page);
     return JSON.stringify({
-      pageId: page.id,projectHost:page.projectHost,unreadRoots:[...unreadRootIds(page.id)],
+      pageId: page.id,client:ui.client?.signature(page),projectHost:page.projectHost,unreadRoots:[...unreadRootIds(page.id)],
       sel: selNode?.id || '',
       busy: [...ui.busyNodes],
       expIn: [...ui.expandedInputs],
@@ -144,7 +144,7 @@
 
     const roots = byParent.get('__root__') || [];
     const unread=unreadRootIds(page.id);
-    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id))).join('') + resources.free;
+    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id))).join('') + resources.free + (ui.client?.cards(page) || '');
   }
 
   function shortNodeModel(node) {
@@ -358,6 +358,7 @@
   function bindNodeCardEvents(container, page, restore) {
     const nodes=new Map(page.nodes.map(n=>[n.id,n]));
     container.querySelectorAll('.wf-node').forEach((card) => {
+      if (card.dataset.clientCard!==undefined) return;
       const nodeId = card.dataset.nodeId;
       restore(card,page,nodes.get(nodeId));
       if (!ui.activeOverview) bindMove(card, page);

@@ -80,7 +80,9 @@
     return [
       {title:'新建下游 Agent',detail:'选模型与强度 · 待命或立即执行',icon:'spark',attrs:'data-drop-choice="agent"',
         select:()=>openTaskModal('create-child',src)},
-      server,botDropRow(src,null,snap.botTargets || []),hzpj,docs
+      server,botDropRow(src,null,snap.botTargets || []),hzpj,
+      ...(clientLocal(snap)?[{title:'连接 MindFlow 客户端',detail:'在本机定制界面与功能',icon:'flow',variant:'client',
+        attrs:'data-drop-choice="client"',select:page=>clientUI.bind(page,src,offset)}]:[]),docs
     ];
   }
 

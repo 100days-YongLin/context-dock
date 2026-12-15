@@ -52,6 +52,7 @@
     <div id="ws-tabs" class="tabs-track"></div>
     <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
     <div class="top-right">
+      <button type="button" id="mf-guide" class="icon-pill-btn" title="入门、示例画布与客户端" aria-label="入门、示例画布与客户端">?<span class="hide-mobile-text">入门</span></button>
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="设备、部署与机器人"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
@@ -63,6 +64,7 @@
     <div id="map-area">
     <button class="icon-pill-btn primary" id="first-task" data-action="add-root-task" hidden>＋ 创建首个 AI 任务</button>
     <div id="overview-empty" hidden>过去 1 小时暂无运行或活跃的任务树</div>
+    <aside id="mf-tip" hidden></aside>
     <div id="canvas-plane" class="canvas-plane">
       <svg id="edges-svg" role="group" aria-label="画布连线">
         <defs>

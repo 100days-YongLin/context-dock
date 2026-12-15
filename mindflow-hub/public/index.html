@@ -8681,16 +8681,25 @@ SOFTWARE.
     return questions.map((q,i)=>'> '+q.title+'\n\n'+answers[i].join('、')).join('\n\n');
   }
 
+  // Both surfaces submit the same question. Only confirmed answers and explicit
+  // dismissals may survive a reload. Failed drafts stay in memory, not in chat drafts.
+  const sendingQuestions=new Set(), failedQuestionDrafts=new Map();
+
   function persistDismissedQuestions() {
     try {
       localStorage.setItem('mf-dismissed-questions-v1',JSON.stringify([...dismissedQuestions].slice(-500)));
     } catch {}
   }
 
-  function hideQuestion(card,question,key) {
+  function dismissQuestion(question,key) {
+    failedQuestionDrafts.delete(key);
     dismissedQuestions.add(question.id);
     dismissedQuestions.add(key);
     persistDismissedQuestions();
+  }
+
+  function hideQuestion(card,question,key) {
+    if (!sendingQuestions.has(key)) dismissQuestion(question,key);
     const drawer=globalThis.document?.getElementById('pending-question-card');
     if (drawer && drawer!==card && drawer.dataset.key===key) {
       drawer.hidden=true;
@@ -8704,13 +8713,13 @@ SOFTWARE.
   function renderPendingQuestion(page,node,chat,canvasCard) {
     const card=canvasCard || byId('pending-question-card');
     const question=chat?.pendingQuestion;
-    const key=question && node.orcaSessionId+':'+question.ordinal;
-    if (!question?.questions?.length || dismissedQuestions.has(key) || chat.state==='offline') {
+    const sid=node.orcaSessionId,host=node.sessionHost || node.host;
+    const key=question && sid+':'+question.ordinal;
+    if (!question?.questions?.length || dismissedQuestions.has(key) || sendingQuestions.has(key) || chat.state==='offline') {
       card.hidden=true;
       card.replaceChildren();
       return;
     }
-    card.dataset.steer=String(chat.state==='working');
     if (!card.hidden && card.dataset.key===key) return;
     card.dataset.key=key;
     card.innerHTML=`<button class="question-close" aria-label="忽略本次提问" title="忽略本次提问">×</button>
@@ -8724,10 +8733,14 @@ SOFTWARE.
     const submit=card.querySelector('.question-submit');
     const canvasUsers=canvasCard && (chat.entries || []).filter(m=>m.role==='user').length;
     const answers=question.questions.map(()=>[]);
+    const draft=failedQuestionDrafts.get(key);
+    const restore=draft && draft.id===question.id && draft.host===host && draft.pageId===page.id && draft.nodeId===node.id;
+    const fields=[];
     card.querySelectorAll('section').forEach((section,i)=>{
       const q=question.questions[i], field=section.querySelector('input');
       const rows=[...section.querySelectorAll('.question-option')];
       const selected=new Set();
+      fields.push({field,selected});
       function select(index,custom=false) {
         if (!q.multiSelect) selected.clear();
         if (custom && !field.value.trim() || !custom && selected.has(index)) selected.delete(index);
@@ -8742,6 +8755,10 @@ SOFTWARE.
         submit.disabled=!answers.every(a=>a.length);
       }
       rows.slice(0,-1).forEach((row,j)=>row.onclick=()=>select(j));
+      if (restore && draft.fields[i]) {
+        field.value=draft.fields[i].value;
+        for (const index of draft.fields[i].indexes) select(index,index===q.options.length);
+      }
       field.oninput=field.onfocus=()=>select(q.options.length,true);
       field.onkeydown=e=>{
         if (e.key==='Enter' && !e.isComposing) { e.preventDefault(); submit.click(); }
@@ -8749,37 +8766,61 @@ SOFTWARE.
     });
     card.querySelector('.question-close').onclick=()=>hideQuestion(card,question,key);
     submit.onclick=async ()=>{
-      if (card.hidden || submit.disabled || dismissedQuestions.has(key)) return;
+      if (card.hidden || card.dataset.key!==key || submit.disabled || dismissedQuestions.has(key) || sendingQuestions.has(key)) return;
       const owner=canvasCard ? ui.snap.pages.find(p=>p.id===page.id) : activePage();
       const current=owner?.nodes.find(n=>n.id===node.id);
-      if (!current || owner.id!==page.id || current.orcaSessionId!==node.orcaSessionId) return;
+      if (!current || owner.id!==page.id || current.orcaSessionId!==sid ||
+          (current.sessionHost || current.host)!==host || (current.pendingQuestionKey && current.pendingQuestionKey!==key)) return;
       if (canvasCard) {
-        if (!card.isConnected || canvasQuestionKey(current)!==key ||
-            (current.sessionHost || current.host)!==(node.sessionHost || node.host)) return;
+        if (!card.isConnected || canvasQuestionKey(current)!==key) return;
       } else if (ui.inspectorNodeId!==node.id) return;
       const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
-        answerQuestion:true,expectedSessionId:node.orcaSessionId,
-        steer:card.dataset.steer==='true',images:[],files:[],totalBytes:0,createdAt:Date.now(),
+        answerQuestion:true,expectedSessionId:sid,steer:true,images:[],files:[],totalBytes:0,createdAt:Date.now(),
         baselineUserCount:canvasCard ? canvasUsers : (byId('ins-messages').messages || []).filter(m=>m.role==='user').length};
+      sendingQuestions.add(key);
       hideQuestion(card,question,key);
       // The ordinary composer (including its attachments) is a separate draft.
       const prior=getNodeOptimisticSends(node.id).filter(item=>item.id!==entry.id);
       optimisticSends.set(node.id,[...prior,entry]);
-      await dispatchOptimisticSend(entry);
-      if (entry.state==='failed') {
-        // A transport failure must not permanently dismiss an unanswered prompt.
-        dismissedQuestions.delete(question.id);
-        dismissedQuestions.delete(key);
-        persistDismissedQuestions();
+      try {
+        await dispatchOptimisticSend(entry);
+      } catch (error) {
+        entry.state='failed';
+        showToast('答复未送达：'+error.message);
+      } finally {
+        sendingQuestions.delete(key);
+        if (entry.state!=='failed') dismissQuestion(question,key);
+        else restoreFailedAnswer(page,node,chat,entry,key,host,fields);
         renderAll(true);
       }
     };
   }
 
+  function restoreFailedAnswer(page,node,chat,entry,key,host,fields) {
+    // Restore only this form. A generic "撤回修改" would turn the answer
+    // into a regular queued message and mix it with the composer's draft.
+    failedQuestionDrafts.set(key,{id:chat.pendingQuestion.id,pageId:page.id,nodeId:node.id,host,fields:fields.map(({field,selected})=>({
+      value:field.value,indexes:[...selected]
+    }))});
+    if (failedQuestionDrafts.size>32) failedQuestionDrafts.delete(failedQuestionDrafts.keys().next().value);
+    const rest=getNodeOptimisticSends(node.id).filter(item=>item!==entry);
+    if (rest.length) optimisticSends.set(node.id,rest);
+    else optimisticSends.delete(node.id);
+    const drawer=globalThis.document?.getElementById('pending-question-card');
+    const active=activePage();
+    const latest=active?.id===page.id && active.nodes.find(n=>n.id===node.id);
+    if (drawer?.dataset.key===key && ui.inspectorNodeId===node.id && latest?.orcaSessionId===entry.expectedSessionId &&
+        (latest.sessionHost || latest.host)===host &&
+        (!latest.pendingQuestionKey || latest.pendingQuestionKey===key)) {
+      renderPendingQuestion(page,latest,chat);
+      repaintOptimisticInPlace(node.id);
+    }
+  }
+
   // Use the original owner, not the overview projection (which can promote a child).
   function canvasQuestionKey(node) {
     if (!node?.orcaSessionId || node.kind==='resource' || node.parentId ||
-        node.liveState==='offline' || !needsAnswer(node)) return '';
+        node.liveState==='offline' || sendingQuestions.has(node.pendingQuestionKey) || !needsAnswer(node)) return '';
     return node.pendingQuestionKey || '';
   }
 
@@ -8799,9 +8840,6 @@ SOFTWARE.
       card.replaceWith(stack);
       let bubble=previous.get(owner);
       if (bubble) {
-        const form=bubble.firstElementChild;
-        if (form.dataset.liveState!==node.liveState) form.dataset.steer=String(node.liveState==='working');
-        form.dataset.liveState=node.liveState;
         stack.append(bubble,card);
         if (bubble.contains(focus)) focus.focus({preventScroll:true});
         return;
@@ -8816,7 +8854,6 @@ SOFTWARE.
       stack.append(bubble,card);
       const form=document.createElement('div');
       form.className='canvas-question';
-      form.dataset.liveState=node.liveState;
       bubble.append(form);
       void loadCanvasQuestion(form,page,node,key);
     };
@@ -9600,7 +9637,7 @@ SOFTWARE.
         images: optEntry.images,
         files: optEntry.files,
         ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
-        steer: Boolean(optEntry.steer),
+        steer: Boolean(optEntry.answerQuestion || optEntry.steer),
         promptOverride: optEntry.text
       });
       optEntry.state = 'sent';
@@ -9615,6 +9652,10 @@ SOFTWARE.
       renderAll(true);
       if (ui.inspectorNodeId === targetNodeId) await refreshInspectorChat(true);
     } catch (err) {
+      if (optEntry.answerQuestion && optEntry.state==='sent') {
+        showToast('回答已送达，暂时无法刷新会话');
+        return;
+      }
       optEntry.state = 'failed';
       optEntry.error = err instanceof Error ? err.message : String(err);
       repaintOptimisticInPlace(targetNodeId, true);

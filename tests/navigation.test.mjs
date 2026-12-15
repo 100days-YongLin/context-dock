@@ -806,7 +806,7 @@ test('question card submits a choice directly, bypassing queue and hiding before
   field.value='自己的回答'
   field.oninput()
   submit.onclick()
-  assert.deepEqual(sent,[['> 选一个\n\n乙',true,true],['> 选一个\n\n自己的回答',false,true]])
+  assert.deepEqual(sent,[['> 选一个\n\n乙',true,true],['> 选一个\n\n自己的回答',true,true]])
 })
 
 test('canvas draws duties and resource captions but no fallback model labels',async()=>{

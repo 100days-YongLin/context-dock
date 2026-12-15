@@ -84,8 +84,10 @@ test('an unsuccessful direct send restores eligibility for the question',async()
   assert.equal(c.canvasQuestionKey(node),'session:42')
 })
 
-for (const surface of ['drawer','canvas']) test(surface+' answers target the original session even with a pending model switch',async()=>{
+for (const state of ['working','waiting','blocked','done']) for (const surface of ['drawer','canvas'])
+test(surface+' '+state+' answers steer the original session even with a pending model switch',async()=>{
   const {c,node,page,form,rows,chat,submit,load}=fixture()
+  node.liveState=chat.state=state
   Object.assign(node,{model:'new',launchedModel:'old',effort:'high',launchedEffort:'low'})
   const calls=[]
   Object.assign(c,{activePage:()=>page,document:{getElementById:id=>id==='pending-question-card'?form:{messages:[]}},
@@ -106,6 +108,56 @@ for (const surface of ['drawer','canvas']) test(surface+' answers target the ori
   const [request]=calls
   assert.deepEqual([request.name,request.answerQuestion,request.expectedSessionId,request.nodeId,request.promptOverride],
     ['mindflow.runNode',true,'session','parent','> 选项\n\n甲'])
+  assert.equal(request.steer,true)
+  assert.equal('questionId' in request,false)
   assert.equal(node.model,'new')
   assert.equal(node.effort,'high')
+})
+
+for (const surface of ['drawer','canvas']) test(surface+' preserves choices and free text on failure and retries once without queueing',async()=>{
+  const {c,node,page,form,rows,field,chat,submit,load}=fixture()
+  node.liveState=chat.state='waiting'
+  const calls=[],saved=[]
+  const composer={value:'下一轮草稿',images:['附件']}
+  const drawer=surface==='drawer'?form:{dataset:{}}
+  Object.assign(c,{activePage:()=>page,document:{getElementById:id=>id==='pending-question-card'?drawer:
+    id==='ins-input'?composer:{messages:[]}},localStorage:{setItem:(k,v)=>saved.push(v)},
+    beginDispatch:()=>()=>{},showTaskDetails(){},repaintOptimisticInPlace(){},acceptChatSnapshot(){},showToast(){},
+    refreshInspectorChat(){},callHub:async(name,args)=>{
+      calls.push({name,...args})
+      if(calls.length===1) throw Error('offline')
+      return c.ui.snap
+    }})
+  const js=source('chat')
+  vm.runInContext(js.slice(js.indexOf('  async function dispatchOptimisticSend'),js.indexOf('  async function stopInspectorPrompt')),c)
+  node.pendingQuestion=chat.pendingQuestion
+  if(surface==='drawer'){
+    c.ui.inspectorNodeId=node.id
+    c.renderPendingQuestion(page,node,chat)
+  }else await load()
+  rows[0].onclick()
+  field.value='保留自定义输入'
+  field.oninput()
+  const attempt=submit.onclick()
+  await submit.onclick()
+  await attempt
+  assert.equal(calls.length,1)
+  assert.equal(saved.length,0)
+  assert.equal(c.getNodeOptimisticSends(node.id).length,0)
+  if(surface==='canvas') {
+    field.value=''
+    await load()
+  }
+  assert.equal(form.hidden,false)
+  assert.equal(field.value,'保留自定义输入')
+  assert.equal(submit.disabled,false)
+  await submit.onclick()
+  assert.equal(calls.length,2)
+  for(const call of calls) assert.deepEqual(
+    [call.name,call.steer,call.answerQuestion,call.expectedSessionId,call.promptOverride,call.files.length,call.images.length],
+    ['mindflow.runNode',true,true,'session','> 选项\n\n甲、保留自定义输入',0,0])
+  assert.equal(form.hidden,true)
+  assert.equal(saved.length,1)
+  assert.doesNotMatch(saved[0],/保留自定义输入/)
+  assert.deepEqual(composer,{value:'下一轮草稿',images:['附件']})
 })

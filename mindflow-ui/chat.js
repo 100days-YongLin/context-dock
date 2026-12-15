@@ -752,7 +752,7 @@
         images: optEntry.images,
         files: optEntry.files,
         ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
-        steer: Boolean(optEntry.steer),
+        steer: Boolean(optEntry.answerQuestion || optEntry.steer),
         promptOverride: optEntry.text
       });
       optEntry.state = 'sent';
@@ -767,6 +767,10 @@
       renderAll(true);
       if (ui.inspectorNodeId === targetNodeId) await refreshInspectorChat(true);
     } catch (err) {
+      if (optEntry.answerQuestion && optEntry.state==='sent') {
+        showToast('回答已送达，暂时无法刷新会话');
+        return;
+      }
       optEntry.state = 'failed';
       optEntry.error = err instanceof Error ? err.message : String(err);
       repaintOptimisticInPlace(targetNodeId, true);

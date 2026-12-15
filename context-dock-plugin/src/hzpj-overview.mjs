@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 const origin = 'https://hzpj.sealoshzh.site'
-const tools = ['hzpj_whoami','hzpj_list_my_work_items']
+const tools = ['hzpj_whoami','hzpj_list_projects','hzpj_list_my_work_items']
 export const overviewAction = 'mindflow.hzpjOverview'
 
 // Only the local Dashboard may trigger this read. Never forward it to the Hub.
@@ -24,26 +24,23 @@ export async function hzpjOverview(req, {read = readFile, request = fetch} = {})
   if (!token) throw Error('请检查本机 HZPJ个人助手配置，需唯一匹配指定服务且令牌非空')
 
   const signal = AbortSignal.timeout(15000)
-  let failure = 'HZPJ 服务连接失败，请检查网络'
+  const invalid = 'HZPJ 返回的数据格式异常'
+  class OverviewError extends Error {}
   async function call(name) {
     const id = tools.indexOf(name)+1
     if (!id) throw Error()
-    failure = 'HZPJ 服务连接失败，请检查网络'
     const response = await request(origin+'/api/v1/mcp',{
       method:'POST',redirect:'error',signal,
       headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
       body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:{}}})
-    })
+    }).catch(()=>{ throw new OverviewError('HZPJ 服务连接失败，请检查网络') })
     if (!response.ok) {
-      failure = [401,403].includes(response.status) ? 'HZPJ 授权失败，请检查个人助手权限' : 'HZPJ 服务暂不可用'
-      throw Error()
+      throw new OverviewError([401,403].includes(response.status) ? 'HZPJ 授权失败，请检查个人助手权限' : 'HZPJ 服务暂不可用')
     }
-    failure = 'HZPJ 返回的数据格式异常'
     const reply = await response.json()
     if (reply.jsonrpc!=='2.0' || reply.id!==id) throw Error()
     if (reply.error || reply.result?.isError) {
-      failure = 'HZPJ 读取失败，请检查个人助手权限'
-      throw Error()
+      throw new OverviewError('HZPJ 读取失败，请检查个人助手权限')
     }
     const content = reply.result.content
     if (content.length!==1 || content[0].type!=='text') throw Error()
@@ -56,17 +53,21 @@ export async function hzpjOverview(req, {read = readFile, request = fetch} = {})
   try {
     const {actor} = await call(tools[0])
     if (actor?.accountType!=='human') {
-      failure = 'HZPJ 个人助手必须绑定人类账号'
-      throw Error()
+      throw new OverviewError('HZPJ 个人助手必须绑定人类账号')
     }
     const name = field(actor.name)
-    const work = await call(tools[1])
+    const [accessible,work] = await Promise.all([
+      call(tools[1]).then(rows=>rows.map(({id,name})=>({id:field(id),name:field(name)}))).catch(()=>null),
+      call(tools[2])
+    ])
     const items = work.map(({project,wiNumber,title,status})=>({
       projectId:field(project.id),projectName:field(project.name),
       wiNumber:field(wiNumber),title:field(title),status:field(status)
     }))
-    return {name,items}
-  } catch {
-    throw Error(signal.aborted ? 'HZPJ 读取超时，请稍后重试' : failure)
+    const projects = accessible ?? [...new Map(items.map(({projectId:id,projectName:name})=>[id,{id,name}])).values()]
+    return {name,projects,items}
+  } catch (error) {
+    if (signal.aborted) throw Error('HZPJ 读取超时，请稍后重试')
+    throw Error(error instanceof OverviewError ? error.message : invalid)
   }
 }

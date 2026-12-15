@@ -12,7 +12,9 @@ const bot={botName:'HZPJ个人助手',apiUrl:'https://hzpj.sealoshzh.site',token
 const actor={accountType:'human',name:'测试',extra:bot.token}
 const item={project:{id:'p1',name:'项目一'},wiNumber:'P-1',title:'任务',status:'进行中',extra:bot.token}
 
-function mock(bots=[bot],data=[{actor},[item]]) {
+const projects=[item.project,{id:'p2',name:'无待办项目'}]
+
+function mock(bots=[bot],data=[{actor},projects.map(p=>({...p,extra:bot.token})),[item]]) {
   const calls=[]
   const read=async path=>{
     calls.push(path)
@@ -26,23 +28,55 @@ function mock(bots=[bot],data=[{actor},[item]]) {
   return {calls,read,request}
 }
 
-test('local overview reads only the two personal tools and projects allowed fields',async()=>{
+test('local overview lists accessible projects and personal work with allowlisted fields',async()=>{
   assert.ok(READ_ONLY_ACTIONS.has(overviewAction))
   const m=mock([{...bot,botName:'其他',token:'other'},bot])
-  assert.deepEqual(await hzpjOverview(req,m),{name:'测试',items:[
+  assert.deepEqual(await hzpjOverview(req,m),{name:'测试',projects,items:[
     {projectId:'p1',projectName:'项目一',wiNumber:'P-1',title:'任务',status:'进行中'}
   ]})
   assert.equal(m.calls.shift(),join(homedir(),'.config','hzpj','orca-bridges.json'))
-  assert.equal(m.calls.length,2)
+  assert.equal(m.calls.length,3)
   for (const [index,{url,options}] of m.calls.entries()) {
     assert.equal(url,bot.apiUrl+'/api/v1/mcp')
     assert.equal(options.redirect,'error')
     assert.equal(options.method,'POST')
     assert.equal(options.headers.Authorization,'Bearer '+bot.token)
     assert.deepEqual(JSON.parse(options.body),{jsonrpc:'2.0',id:index+1,method:'tools/call',
-      params:{name:['hzpj_whoami','hzpj_list_my_work_items'][index],arguments:{}}})
+      params:{name:['hzpj_whoami','hzpj_list_projects','hzpj_list_my_work_items'][index],arguments:{}}})
   }
-  assert.deepEqual(await hzpjOverview(req,mock([bot],[{actor},[]])),{name:'测试',items:[]})
+  assert.deepEqual(await hzpjOverview(req,mock([bot],[{actor},projects,[]])),{name:'测试',projects,items:[]})
+})
+
+test('project and work reads start together after identity verification',async()=>{
+  const m=mock()
+  const started=[]
+  const request=async (url,options)=>{
+    const {id}=JSON.parse(options.body)
+    started.push(id)
+    await new Promise(resolve=>setImmediate(resolve))
+    if (id===1) assert.deepEqual(started,[1])
+    else assert.deepEqual(started,[1,2,3])
+    return m.request(url,options)
+  }
+  const result=await hzpjOverview(req,{...m,request})
+  assert.deepEqual(result.projects,projects)
+  assert.equal(result.items.length,1)
+})
+
+test('project failures fall back to distinct personal projects without leaking errors',async()=>{
+  const work=[item,{...item,wiNumber:'P-2'}]
+  for (const failure of [async()=>{throw Error(bot.token)},async()=>Response.json({error:bot.token},{status:403}),
+    async()=>Response.json({jsonrpc:'2.0',id:2,result:{isError:true,content:bot.token}})]) {
+    const m=mock([bot],[{actor},projects,work])
+    const request=(url,options)=>JSON.parse(options.body).id===2 ? failure() : m.request(url,options)
+    const result=await hzpjOverview(req,{...m,request})
+    assert.deepEqual(result.projects,[item.project])
+    assert.equal(result.items.length,2)
+    assert.ok(!JSON.stringify(result).includes(bot.token))
+  }
+  const unsafe=mock([bot],[{actor},[{id:'x',name:bot.token}],work])
+  assert.deepEqual((await hzpjOverview(req,unsafe)).projects,[item.project])
+  assert.deepEqual((await hzpjOverview(req,mock([bot],[{actor},[],work]))).projects,[])
 })
 
 test('reject non-local, proxied and cross-origin access before reading anything',async()=>{
@@ -71,7 +105,7 @@ test('never relay upstream errors, malformed config or echoed tokens',async()=>{
   for (const m of [{...mock(),read:fail},{...mock(),request:fail},
     {...mock(),request:async()=>Response.json({error:bot.token},{status:401})},
     {...mock(),request:async()=>Response.json({jsonrpc:'2.0',id:1,result:{isError:true,content:bot.token}})},
-    mock([bot],[{actor},[{...item,title:bot.token}]])]) {
+    mock([bot],[{actor},projects,[{...item,title:bot.token}]])]) {
     await assert.rejects(hzpjOverview(req,m),e=>e.message.includes('HZPJ') && !e.message.includes(bot.token))
   }
 })

@@ -712,12 +712,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .edge-above-label.codex {
-    color: var(--codex-fg);
-  }
-  .edge-above-label.ag {
-    color: var(--accent-fg);
-  }
   .edge-above-label.working {
     color: var(--amber-fg);
   }
@@ -2486,6 +2480,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .reconnect-card h2 {outline:none; font-size:16px; margin:16px 0 8px}
   .reconnect-card p,.reconnect-card small {font-size:12px; color:var(--muted); margin:0 0 6px; overflow-wrap:anywhere}
   .reconnect-card footer {display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:18px}
+
+  .mf-form label[for="task-duty"] small { margin-left:5px; font-weight:400; color:var(--muted); }
+  .mf-form .duty-options { display:flex; flex-wrap:wrap; gap:5px; }
+  .mf-form .duty-options button {
+    font:inherit; font-size:11.5px; font-weight:500; line-height:1.5; padding:3px 9px; border-radius:99px;
+    border:1px solid var(--dlg-line); background:var(--dlg-section); color:var(--fg-2); cursor:pointer;
+  }
+  .mf-form .duty-options button:hover { background:var(--pill-hover); color:var(--fg); }
+  .mf-form .duty-options [aria-pressed="true"] {
+    background:var(--accent-soft); color:var(--accent-fg); border-color:color-mix(in srgb,var(--accent) 50%,transparent);
+  }
 </style>
 </head>
 <body>
@@ -2782,6 +2787,20 @@ function cleanNodeOutputs(rawOutputs) {
     seen.add(key)
   }
   return result
+}
+
+// Bundled into the canvas as well as imported by the team roster.
+function resolveNodeDuty(node) {
+  const duty=String(node.duty || '').trim()
+  if (duty || !(node.parentId || node.subagent)) return duty
+  const text=[node.title,node.note].join(' ')
+  if (/绘图|插图|美工/.test(text)) return '绘图'
+  if (/\bui\b|\bux\b|界面设计|视觉设计/i.test(text)) return 'UI设计'
+  if (/coding|代码|编码|程序员|开发实装/i.test(text)) return '代码'
+  if (/测试|qa|验收|评审|review|审校/i.test(text)) return '测试审校'
+  if (/文献|检索|调研|搜索|research/i.test(text)) return '调研检索'
+  if (/写作|撰写|统稿|文案/.test(text)) return '写作'
+  return ''
 }
 
   /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
@@ -4148,10 +4167,11 @@ SOFTWARE.
     const roles = ui.insMetaOpen && children.length ? `<span class="ins-meta-key">下属 · ${children.length}</span>
       <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
+        const duty = resolveNodeDuty(c);
         const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
         const info = [c.agent,c.model || '默认',c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
-          <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
+          <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
@@ -4338,6 +4358,11 @@ SOFTWARE.
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
           ${task?.orcaSessionId?renameOption(origin,'会话'):''}
+          <label for="task-duty">节点职责 <small>显示在连线上，供上级按职责派活</small></label>
+          <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="例如：代码、绘图、UI设计、调研检索、测试验收">
+          <div class="duty-options" role="group" aria-label="快捷填写职责">
+            ${['代码','绘图','UI设计','调研检索','测试审校'].map(d=>`<button type="button" data-duty="${d}">${d}</button>`).join('')}
+          </div>
           ${task?.planId?'':`<label for="task-text">${task?.orcaSessionId?'下一条指令草稿':'启动指令'}${task?.orcaSessionId && task.prompt?' <button id="reuse-prompt" class="mini-tool">填入上次指令</button>':''}</label>
           <textarea rows="3" id="task-text" placeholder="${editing?'保存后不会自动发送':'可留空，稍后在对话中启动'}">${esc(prompt)}</textarea>`}
           <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅画布显示，不发送给 AI</small></summary>
@@ -4357,6 +4382,15 @@ SOFTWARE.
     const name=byId('task-name'), text=byId('task-text'), save=byId('save-task'), run=byId('run-task');
     const device=byId('task-host'), model=byId('task-model'), levels=byId('task-effort'), sync=byId('sync-orca');
     const form=byId('modal-panel');
+    const duty=byId('task-duty'), presets=form.querySelectorAll('[data-duty]');
+    duty.oninput=()=>{
+      for (const option of presets) option.setAttribute('aria-pressed',String(option.dataset.duty===duty.value.trim()));
+    };
+    for (const option of presets) option.onclick=()=>{
+      duty.value=option.dataset.duty;
+      duty.oninput();
+    };
+    duty.oninput();
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
     function updateActions() {
@@ -4417,7 +4451,7 @@ SOFTWARE.
       if (save.disabled || activePage()?.id!==page.id) return;
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
       const [agent,modelId]=model.value.split('::');
-      const fields={title:name.value.trim(),note:byId('task-note').value.trim()};
+      const fields={title:name.value.trim(),duty:duty.value.trim().slice(0,32),note:byId('task-note').value.trim()};
       const config={host:device.value,agent,model:modelId,effort};
       const prompt=text?.value || '';
       save.disabled=true;
@@ -5551,7 +5585,7 @@ SOFTWARE.
         p: n.parentId,
         t: n.title,
         synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
-        note:n.note,
+        note:n.note, duty:n.duty || '',
         a: n.agent,
         m: n.model,
         h: n.host,
@@ -5975,12 +6009,11 @@ SOFTWARE.
 
       const marker = n.direction ? ` marker-end="url(#mf-arrow-${n.direction})"` : '';
       paths.push(`<path class="${cls}"${marker} d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
-      const wireModel = n.direction ? n.label : shortNodeModel(n);
-      if (wireModel) {
+      const wireLabel = n.direction ? n.label : resolveNodeDuty(n);
+      if (wireLabel) {
         const mx = Math.round((x1 + x2) / 2);
         const my = Math.round((y1 + y2) / 2);
-        const agentCls = n.direction || ((n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag');
-        paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${agentCls}">${esc(wireModel)}</div></foreignObject>`);
+        paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${n.direction || 'duty'}">${esc(wireLabel)}</div></foreignObject>`);
       }
     }
     const preview=frozenLink || ui.linkPreview;

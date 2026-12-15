@@ -4,7 +4,7 @@ import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
-import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
+import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort, effortChanged, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -1262,6 +1262,7 @@ export async function mutateMindflowGraph(
       const existing = page.nodes.find(n => n.orcaSessionId === payload.orcaSessionId)
       if (existing) {
         if (payload.editLabel) throw Error('会话已关联，请在任务列表中编辑')
+        if (typeof payload.duty === 'string') existing.duty = normalizeDuty(payload.duty)
         page.selectedNodeId = existing.id
         if (st.activePageId === page.id) st.selectedNodeId = existing.id
         return st
@@ -1274,6 +1275,7 @@ export async function mutateMindflowGraph(
         id: newId,
         parentId: payload.parentId || null,
         workDir: payload.workDir || '',
+        duty: normalizeDuty(payload.duty),
         note: typeof payload.note === 'string' ? payload.note.trim().slice(0,500) : '',
         title: payload.editLabel && payload.title?.trim() || shortTitle(payload.title || '导入对话'),
         agent,
@@ -1296,6 +1298,7 @@ export async function mutateMindflowGraph(
     if (op === 'updateNode') {
       const node = page.nodes.find((n) => n.id === payload.nodeId)
       if (!node) return st
+      if (typeof payload.duty === 'string') node.duty = normalizeDuty(payload.duty)
       if (typeof payload.note === 'string') node.note = payload.note.trim().slice(0,500)
       if (typeof payload.title === 'string' && payload.title!==node.title) {
         node.title=payload.title

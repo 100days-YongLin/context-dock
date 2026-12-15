@@ -89,23 +89,12 @@ function formatModelLabel(agent, modelId, displayName) {
 
 // Shared DEFAULT_MODELS imported from ./subagent.mjs
 
-async function tryLoadColocatedVaultHelpers() {
-  const vaultCorePath = path.resolve(__dirname, '../context-dock-plugin/src/vault-core.mjs')
-  const feishuSyncPath = path.resolve(__dirname, '../context-dock-plugin/src/feishu-sync.mjs')
-  const helpers = { vault: null, feishu: null, indexOrca: null }
-  const indexPath = path.join(path.dirname(vaultCorePath),'orca-index.mjs')
-  try {
-    if (fs.existsSync(vaultCorePath)) {
-      helpers.vault = await import(pathToFileURL(vaultCorePath).href)
-    }
-    if (fs.existsSync(indexPath)) {
-      helpers.indexOrca = (await import(pathToFileURL(indexPath).href)).indexOrca
-    }
-    if (fs.existsSync(feishuSyncPath)) {
-      helpers.feishu = await import(pathToFileURL(feishuSyncPath).href)
-    }
-  } catch {}
-  return helpers
+export async function tryLoadColocatedVaultHelpers(dir=path.resolve(__dirname,'../context-dock-plugin/src')) {
+  const optional = name => import(pathToFileURL(path.join(dir,name)).href).catch(()=>null)
+  const [vault,index,feishu] = await Promise.all([
+    optional('vault-core.mjs'), optional('orca-index.mjs'), optional('feishu-sync.mjs')
+  ])
+  return { vault, indexOrca:index?.indexOrca || null, feishu }
 }
 
 export function startMindflowWorkerConnector({

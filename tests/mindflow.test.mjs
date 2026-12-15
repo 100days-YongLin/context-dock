@@ -502,7 +502,7 @@ test('resolveSubagentModel fuzzy-matches astra6.3 and Hub mindflow.spawnSubagent
   const pending = api('request', {
     name: 'mindflow.spawnSubagent',
     input: {
-      parentSessionId: 'parent_chat_1',childNodeId:'node_client_spawn',host:'macbook-pro',effort:'xhigh',note:'  测试备注  ',
+      parentSessionId: 'parent_chat_1',childNodeId:'node_client_spawn',host:'macbook-pro',effort:'xhigh',duty:' 代码 ',note:'  测试备注  ',
       workDir: '/work/cd',
       modelQuery: 'astra6.3',
       title: '按规划实现顶栏通知与子代理连线',
@@ -538,6 +538,8 @@ test('resolveSubagentModel fuzzy-matches astra6.3 and Hub mindflow.spawnSubagent
   assert.equal(job.payload.node.effort,'xhigh')
   assert.equal(childNode.id,'node_client_spawn')
   assert.equal(childNode.note,'测试备注')
+  assert.equal(childNode.duty,'代码')
+  assert.equal(job.payload.node.duty,'代码')
   assert.equal(childNode.launchedEffort,'xhigh')
   assert.equal(childNode.subagent, true)
   assert.equal(childNode.orcaSessionId, 'astra_child_sid')
@@ -1032,11 +1034,19 @@ for (const mode of ['local','hub']) {
     await assert.rejects(edit({effort:'max'}),/强度/)
     assert.equal((await edit({model:'gemini-pro-orchestrator'})).effort,'')
     assert.equal(JSON.parse(fs.readFileSync(file)).pages[0].nodes.length,2)
-    const settings={nodeId:'node_custom_001',parentId:'parent',agent:'codex',model:'gpt-6.3-astra',host:'mini',effort:'max',title:'test',note:'  备注  ',prompt:'执行',offset:{x:8,y:20}}
+    const settings={nodeId:'node_custom_001',duty:'UI设计',parentId:'parent',agent:'codex',model:'gpt-6.3-astra',host:'mini',effort:'max',title:'test',note:'  备注  ',prompt:'执行',offset:{x:8,y:20}}
     const created=(await change('addNode',settings)).pages[0].nodes.at(-1)
     for (const [key,value] of Object.entries(settings)) assert.deepEqual(created[key==='nodeId'?'id':key],key==='note'?'备注':value,key)
     const child=(await change('addNode',{nodeId:'node_custom_002',parentId:created.id,agent:'antigravity',model:'gemini-4-carbon'})).pages[0].nodes.at(-1)
     assert.equal(child.effort,'high')
+    assert.equal(child.duty,'')
+    assert.equal((await edit({duty:'  '+ '动'.repeat(40)})).duty,'动'.repeat(32))
+    assert.equal((await edit({note:'测试'})).duty.length,32)
+    assert.equal((await edit({duty:''})).duty,'')
+    const imported=await change('importSession',{orcaSessionId:'duty-sid',title:'导入',duty:' 研究 '})
+    assert.equal(imported.pages[0].nodes.at(-1).duty,'研究')
+    await change('importSession',{orcaSessionId:'duty-sid',duty:'审校'})
+    assert.equal(JSON.parse(fs.readFileSync(file)).pages[0].nodes.at(-1).duty,'审校')
   })
 }
 
@@ -1241,9 +1251,10 @@ fi`,{mode:0o755})
   process.env.ORCA_CLI_COMMAND=bin
   try {
     const {spawnLocalMindflowSubagent}=await import('../context-dock-plugin/src/mindflow-core.mjs?spawn-options')
-    const res=await spawnLocalMindflowSubagent(dir,{pageId:'p',parentNodeId:'parent',workDir:dir,host:'local',modelQuery:'codex::gpt-6.3-astra',title:'检查',prompt:'执行',effort:'max',note:'  备注 '})
+    const res=await spawnLocalMindflowSubagent(dir,{pageId:'p',parentNodeId:'parent',workDir:dir,host:'local',modelQuery:'codex::gpt-6.3-astra',title:'检查',prompt:'执行',effort:'max',duty:' 绘图 ',note:'  备注 '})
     const node=res.snapshot.pages[0].nodes.find(n=>n.id===res.childNodeId)
     assert.equal(node.note,'备注')
+    assert.equal(node.duty,'绘图')
     assert.equal(node.launchedEffort,'max')
     const args=fs.readFileSync(path.join(dir,'launch-args'),'utf8')
     assert.match(args,/--model gpt-6.3-astra/)

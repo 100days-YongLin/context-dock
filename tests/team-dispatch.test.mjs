@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { spawn,execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createStandaloneHub } from '../mindflow-hub/server.mjs'
-import { resolveNodeTeam, matchChildByRole, formatTeamRosterBlock } from '../mindflow-hub/team.mjs'
+import { resolveNodeDuty, resolveNodeTeam, matchChildByRole, formatTeamRosterBlock } from '../mindflow-hub/team.mjs'
 import { workerPrompt } from '../mindflow-hub/context.mjs'
 import { providerSessionId } from '../context-dock-plugin/src/team-tools.mjs'
 
@@ -46,7 +46,7 @@ test('team selection stays within one page, one root and one generation',()=>{
   assert.equal(formatTeamRosterBlock({children:[]}), '')
   const more=[...team.children,{roleName:'Review设计',nodeId:'c'}]
   assert.equal(matchChildByRole(more,'设计'),b)
-  for (const q of ['','Review','未知']) assert.throws(()=>matchChildByRole(more,q),/Review工程师、设计、Review设计/)
+  for (const q of ['','Review','未知']) assert.throws(()=>matchChildByRole(more,q),/Review工程师（测试审校）、设计、Review设计/)
   snapshot.pages.push({...page,id:'other'})
   assert.equal(resolveNodeTeam(snapshot,{workDir:'/repo'}),null)
   assert.equal(resolveNodeTeam(snapshot,{nodeId:'a',pageId:'p'}).selfNode.id,'a')
@@ -118,7 +118,7 @@ test('MCP over stdio and Hub: refresh roster, launch a remote role, enqueue, ste
   }
   assert.match(await call('get_active_context',{cwd:dir}),/## MindFlow 当前节点团队拓扑[\s\S]*Review工程师/)
   assert.equal((await call('list_child_agents')).children[0].state,'idle')
-  const role='Review'
+  const role='测试审校'
   assert.match((await call('read_child_agent',{role})).message,/未启动/)
   const delegate=(prompt,steer=false)=>call('dispatch_to_child_agent',{role,prompt,steer,targetWorkDir:'/mini/repo'})
   const initial=delegate('检查')
@@ -230,4 +230,31 @@ test('canvas references are visible on launch and follow-up but never appear as 
     assert.ok(raw.includes('/tmp/sample.md') && raw.includes('wiki/y') && raw.includes('token(y)') && raw.includes('docx/x'))
     assert.equal(unpackPrompt(raw),prompt)
   }
+})
+
+test('duties are inferred only for children and ambiguous duties require an explicit role',()=>{
+  for (const [title,duty] of [['CodingAgent2','代码'],['绘图师、UI工程师','绘图'],['UI工程师','UI设计'],['Research','调研检索'],['文案','写作'],['助手','']]) {
+    assert.equal(resolveNodeDuty({title,parentId:'p'}),duty)
+    assert.equal(resolveNodeDuty({title}),'')
+  }
+  const page={id:'p',nodes:[{id:'main'},...['CodingAgent','CodingAgent2','绘图师'].map((title,i)=>({title,parentId:'main',id:'c'+i}))]}
+  const team=resolveNodeTeam({pages:[page]},{nodeId:'main'})
+  assert.equal(matchChildByRole(team.children,'绘图').nodeId,'c2')
+  assert.throws(()=>matchChildByRole(team.children,'代码'),/CodingAgent（代码）.*CodingAgent2（代码）/)
+  assert.equal(matchChildByRole(team.children,'CodingAgent2').nodeId,'c1')
+  assert.match(formatTeamRosterBlock(team),/角色: CodingAgent\] 职责\(代码\)[\s\S]*【职责分工与强制委派原则】[\s\S]*必须调用 context_dock MCP 的 dispatch_to_child_agent.*严禁自行消化/)
+  page.nodes[1].duty='  复核  '
+  assert.equal(resolveNodeDuty(page.nodes[1]),'复核')
+})
+
+test('worker still loads the session index when optional vault import throws',async t=>{
+  const dir=fixture(t)
+  fs.writeFileSync(path.join(dir,'vault-core.mjs'),"throw Error('vault unavailable')")
+  fs.writeFileSync(path.join(dir,'orca-index.mjs'),"export const indexOrca=()=>42")
+  fs.writeFileSync(path.join(dir,'feishu-sync.mjs'),"export const loaded=true")
+  const {tryLoadColocatedVaultHelpers}=await import('../mindflow-hub/worker-agent.mjs')
+  const helpers=await tryLoadColocatedVaultHelpers(dir)
+  assert.equal(helpers.vault,null)
+  assert.equal(helpers.indexOrca(),42)
+  assert.equal(helpers.feishu.loaded,true)
 })

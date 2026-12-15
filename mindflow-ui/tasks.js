@@ -51,6 +51,11 @@
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
           ${task?.orcaSessionId?renameOption(origin,'会话'):''}
+          <label for="task-duty">节点职责 <small>显示在连线上，供上级按职责派活</small></label>
+          <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="例如：代码、绘图、UI设计、调研检索、测试验收">
+          <div class="duty-options" role="group" aria-label="快捷填写职责">
+            ${['代码','绘图','UI设计','调研检索','测试审校'].map(d=>`<button type="button" data-duty="${d}">${d}</button>`).join('')}
+          </div>
           ${task?.planId?'':`<label for="task-text">${task?.orcaSessionId?'下一条指令草稿':'启动指令'}${task?.orcaSessionId && task.prompt?' <button id="reuse-prompt" class="mini-tool">填入上次指令</button>':''}</label>
           <textarea rows="3" id="task-text" placeholder="${editing?'保存后不会自动发送':'可留空，稍后在对话中启动'}">${esc(prompt)}</textarea>`}
           <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅画布显示，不发送给 AI</small></summary>
@@ -70,6 +75,15 @@
     const name=byId('task-name'), text=byId('task-text'), save=byId('save-task'), run=byId('run-task');
     const device=byId('task-host'), model=byId('task-model'), levels=byId('task-effort'), sync=byId('sync-orca');
     const form=byId('modal-panel');
+    const duty=byId('task-duty'), presets=form.querySelectorAll('[data-duty]');
+    duty.oninput=()=>{
+      for (const option of presets) option.setAttribute('aria-pressed',String(option.dataset.duty===duty.value.trim()));
+    };
+    for (const option of presets) option.onclick=()=>{
+      duty.value=option.dataset.duty;
+      duty.oninput();
+    };
+    duty.oninput();
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
     function updateActions() {
@@ -130,7 +144,7 @@
       if (save.disabled || activePage()?.id!==page.id) return;
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
       const [agent,modelId]=model.value.split('::');
-      const fields={title:name.value.trim(),note:byId('task-note').value.trim()};
+      const fields={title:name.value.trim(),duty:duty.value.trim().slice(0,32),note:byId('task-note').value.trim()};
       const config={host:device.value,agent,model:modelId,effort};
       const prompt=text?.value || '';
       save.disabled=true;

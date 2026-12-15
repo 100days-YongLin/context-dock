@@ -755,3 +755,24 @@ test('question card submits a choice directly, bypassing queue and hiding before
   submit.onclick()
   assert.deepEqual(sent,[['> 选一个\n\n乙',true,true],['> 选一个\n\n自己的回答',false,true]])
 })
+
+test('canvas draws duties and resource captions but no fallback model labels',async()=>{
+  const {resolveNodeDuty}=await import('../mindflow-hub/team.mjs')
+  const source=fs.readFileSync(new URL('../mindflow-ui/canvas.js',import.meta.url),'utf8')
+  const svg={},box={getBoundingClientRect:()=>({left:0,top:0,width:100,height:50})}
+  const child={id:'c',parentId:'p',title:'CodingAgent',model:'GPT-6.3-Astra'}
+  const c=vm.createContext({ui:{busyNodes:new Set()},document:{getElementById:id=>id==='edges-svg'?svg:box},
+    activePage:()=>({nodes:[child]}),resolveSelectedNodeInPage:()=>null,resolveNodeDuty,esc:String,frozenLink:null,
+    resourceLayout:()=>({edges:[{id:'doc',parentId:'p',direction:'downstream',label:'输出 → 飞书文档'}]})})
+  vm.runInContext(source.slice(source.indexOf('  function drawEdges()'),source.indexOf('  let menuAnchor')),c)
+  c.drawEdges()
+  assert.match(svg.innerHTML,/>代码<.*输出 → 飞书文档/s)
+  child.duty='绘图'
+  c.drawEdges()
+  assert.match(svg.innerHTML,/>绘图</)
+  child.title='助手'
+  child.duty=''
+  c.drawEdges()
+  assert.doesNotMatch(svg.innerHTML,/GPT|Astra|class="edge-above-label .*duty"/)
+  assert.match(svg.innerHTML,/输出 → 飞书文档/)
+})

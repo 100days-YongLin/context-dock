@@ -9,7 +9,7 @@ const selector = {
   nodeId:{type:'string',description:'主控在 MindFlow 画布上的节点 ID'},
   cwd:{type:'string',description:'主控工作目录，仅无会话标识时按唯一根节点定位'}
 }
-const role = {type:'string',description:'直属子节点的角色名、节点 ID 或 Orca 会话 ID'}
+const role = {type:'string',description:'直属子节点的角色名、唯一职责、节点 ID 或 Orca 会话 ID'}
 const schema = (properties,required=[])=>({type:'object',properties:{...selector,...properties},required})
 export const teamTools = [
   {name:'list_child_agents',description:'查看当前主控的直属角色、模型、设备、队列、进展和产出。',inputSchema:schema({})},

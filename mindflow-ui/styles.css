@@ -365,12 +365,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .edge-above-label.codex {
-    color: var(--codex-fg);
-  }
-  .edge-above-label.ag {
-    color: var(--accent-fg);
-  }
   .edge-above-label.working {
     color: var(--amber-fg);
   }

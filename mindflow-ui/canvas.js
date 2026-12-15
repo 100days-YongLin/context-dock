@@ -79,7 +79,7 @@
         p: n.parentId,
         t: n.title,
         synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
-        note:n.note,
+        note:n.note, duty:n.duty || '',
         a: n.agent,
         m: n.model,
         h: n.host,
@@ -503,12 +503,11 @@
 
       const marker = n.direction ? ` marker-end="url(#mf-arrow-${n.direction})"` : '';
       paths.push(`<path class="${cls}"${marker} d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
-      const wireModel = n.direction ? n.label : shortNodeModel(n);
-      if (wireModel) {
+      const wireLabel = n.direction ? n.label : resolveNodeDuty(n);
+      if (wireLabel) {
         const mx = Math.round((x1 + x2) / 2);
         const my = Math.round((y1 + y2) / 2);
-        const agentCls = n.direction || ((n.launchedAgent || n.agent) === 'codex' ? 'codex' : 'ag');
-        paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${agentCls}">${esc(wireModel)}</div></foreignObject>`);
+        paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${n.direction || 'duty'}">${esc(wireLabel)}</div></foreignObject>`);
       }
     }
     const preview=frozenLink || ui.linkPreview;

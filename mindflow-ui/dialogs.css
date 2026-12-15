@@ -322,3 +322,14 @@
   .reconnect-card h2 {outline:none; font-size:16px; margin:16px 0 8px}
   .reconnect-card p,.reconnect-card small {font-size:12px; color:var(--muted); margin:0 0 6px; overflow-wrap:anywhere}
   .reconnect-card footer {display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:18px}
+
+  .mf-form label[for="task-duty"] small { margin-left:5px; font-weight:400; color:var(--muted); }
+  .mf-form .duty-options { display:flex; flex-wrap:wrap; gap:5px; }
+  .mf-form .duty-options button {
+    font:inherit; font-size:11.5px; font-weight:500; line-height:1.5; padding:3px 9px; border-radius:99px;
+    border:1px solid var(--dlg-line); background:var(--dlg-section); color:var(--fg-2); cursor:pointer;
+  }
+  .mf-form .duty-options button:hover { background:var(--pill-hover); color:var(--fg); }
+  .mf-form .duty-options [aria-pressed="true"] {
+    background:var(--accent-soft); color:var(--accent-fg); border-color:color-mix(in srgb,var(--accent) 50%,transparent);
+  }

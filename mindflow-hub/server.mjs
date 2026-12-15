@@ -7,7 +7,7 @@ import { compactInputs, cleanNodeOutputs } from './context.mjs'
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
 import { resourceOps, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
-import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
+import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort, effortChanged } from './subagent.mjs'
@@ -737,6 +737,7 @@ export function createStandaloneHub({
         const existing = page.nodes.find(n => n.orcaSessionId === payload.orcaSessionId)
         if (existing) {
           if (payload.editLabel) throw Error('会话已关联，请在任务列表中编辑')
+          if (typeof payload.duty === 'string') existing.duty = normalizeDuty(payload.duty)
           page.selectedNodeId = existing.id
           if (st.activePageId === page.id) st.selectedNodeId = existing.id
           return st
@@ -771,6 +772,7 @@ export function createStandaloneHub({
           parentId: resolvedParentId,
           ...(isAutoSubagent ? { subagent: true } : {}),
           workDir: String(liveHit?.worktreeId || '').split('::')[1] || liveHit?.folderPath || '',
+          duty: normalizeDuty(payload.duty),
           note: typeof payload.note === 'string' ? payload.note.trim().slice(0,500) : '',
           title: payload.editLabel && payload.title?.trim() || shortTitle(payload.title || '导入会话'),
           agent,
@@ -794,6 +796,7 @@ export function createStandaloneHub({
       if (op === 'updateNode') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
         if (!node) throw new Error('未找到目标节点')
+        if (typeof payload.duty === 'string') node.duty = normalizeDuty(payload.duty)
         if (typeof payload.note === 'string') node.note = payload.note.trim().slice(0,500)
         if (typeof payload.title==='string' && payload.title!==node.title) {
           if (!node.orcaSessionId) node.titleEdited=true

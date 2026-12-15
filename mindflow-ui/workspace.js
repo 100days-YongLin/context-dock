@@ -146,10 +146,11 @@
     const roles = ui.insMetaOpen && children.length ? `<span class="ins-meta-key">下属 · ${children.length}</span>
       <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
+        const duty = resolveNodeDuty(c);
         const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
         const info = [c.agent,c.model || '默认',c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
-          <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
+          <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);

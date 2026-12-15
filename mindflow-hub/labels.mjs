@@ -1,3 +1,7 @@
+export function normalizeDuty(value) {
+  return typeof value === 'string' ? value.trim().slice(0,32) : ''
+}
+
 const validTabKey = key => typeof key === 'string' && /^(group|project|page):/.test(key) && key.length <= 8192
 
 export function setTabOrder(state, {scope, keys}) {

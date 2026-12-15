@@ -108,6 +108,20 @@ export function cleanNodeOutputs(rawOutputs) {
   return result
 }
 
+// Bundled into the canvas as well as imported by the team roster.
+export function resolveNodeDuty(node) {
+  const duty=String(node.duty || '').trim()
+  if (duty || !(node.parentId || node.subagent)) return duty
+  const text=[node.title,node.note].join(' ')
+  if (/绘图|插图|美工/.test(text)) return '绘图'
+  if (/\bui\b|\bux\b|界面设计|视觉设计/i.test(text)) return 'UI设计'
+  if (/coding|代码|编码|程序员|开发实装/i.test(text)) return '代码'
+  if (/测试|qa|验收|评审|review|审校/i.test(text)) return '测试审校'
+  if (/文献|检索|调研|搜索|research/i.test(text)) return '调研检索'
+  if (/写作|撰写|统稿|文案/.test(text)) return '写作'
+  return ''
+}
+
 export function workerPrompt(node, changed) {
   const previous = node.orcaSessionId && changed
     ? '前序阶段 ['+(node.launchedAgent || node.agent)+'/'+(node.launchedModel || '默认')+'] 的结论：'+

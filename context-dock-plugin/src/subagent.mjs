@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { normalizeDuty } from './labels.mjs'
 
 // Shared model catalog defaults & fuzzy sub-agent model resolver (e.g. "astra6.3" -> codex::gpt-6.3-astra).
 export const DEFAULT_MODELS = [
@@ -207,6 +208,7 @@ export function resolveSubagentModel(query, availableModels = []) {
 
 // Validate creation options against the selected worker, including inherited effort.
 export function configureNewTask(node,input,models) {
+  node.duty = normalizeDuty(input.duty)
   node.note = typeof input.note==='string' ? input.note.trim().slice(0,500) : ''
   const point=input.offset
   if (point && [point.x,point.y].every(v=>Number.isFinite(v) && Math.abs(v)<=100000)) {

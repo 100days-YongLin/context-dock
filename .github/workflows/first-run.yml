@@ -1,0 +1,39 @@
+name: First-run checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check generated files and run all tests without Orca
+        shell: bash
+        run: |
+          set -euo pipefail
+          sandbox="$(mktemp -d /tmp/mindflow.XXXXXXXX)"
+          trap 'rm -rf "$sandbox"' EXIT
+          mkdir "$sandbox/home" "$sandbox/tmp"
+          isolated_run() {
+            env -i \
+              HOME="$sandbox/home" TMPDIR="$sandbox/tmp" \
+              PATH="$(dirname "$(command -v node)"):/usr/bin:/bin:/usr/sbin:/sbin" \
+              ORCA_USER_DATA_PATH="$sandbox/home/orca" ORCA_CLI_COMMAND="$sandbox/home/no-orca" \
+              CODEX_HOME="$sandbox/home/.codex" CONTEXT_DOCK_VAULT="$sandbox/home/ContextVault" \
+              "$@"
+          }
+          isolated_run node scripts/build-mindflow.mjs --check
+          isolated_run node --test tests/*.test.mjs

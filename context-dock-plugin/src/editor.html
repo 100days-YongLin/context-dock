@@ -221,13 +221,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   /* Shared typography and surfaces for the web and embedded panels. */
   :root {
     color-scheme: dark;
-    --repo-glass:linear-gradient(135deg,rgb(26 29 38 / 74%),rgb(17 19 26 / 64%));
+    --repo-glass:linear-gradient(135deg,rgb(26 29 38 / 94%),rgb(17 19 26 / 92%));
     --repo-edge:rgb(255 255 255 / 14%);
     --repo-mark:.085;
-    --doc-glass:linear-gradient(135deg,rgb(17 38 56 / 74%),rgb(15 24 38 / 64%));
+    --doc-glass:linear-gradient(135deg,rgb(17 38 56 / 94%),rgb(15 24 38 / 92%));
     --doc-edge:rgb(64 175 255 / 22%);
     --doc-mark:.14;
-    --file-glass:linear-gradient(135deg,rgb(52 40 25 / 74%),rgb(31 25 19 / 64%));
+    --file-glass:linear-gradient(135deg,rgb(52 40 25 / 94%),rgb(31 25 19 / 92%));
     --font: "Google Sans Flex", "Google Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     --mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace;
     --bg: #070708;
@@ -282,20 +282,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     --bubble-user: var(--recessed);
     --bubble-ai: transparent;
   }
-  @property --mf-beam-angle {
-    syntax: "<angle>";
-    initial-value: 0deg;
-    inherits: false;
-  }
   :root[data-theme="light"] {
     color-scheme: light;
-    --repo-glass:linear-gradient(135deg,rgb(255 255 255 / 82%),rgb(241 245 250 / 74%));
+    --repo-glass:linear-gradient(135deg,rgb(255 255 255 / 96%),rgb(241 245 250 / 94%));
     --repo-edge:rgb(15 23 42 / 12%);
     --repo-mark:.07;
-    --doc-glass:linear-gradient(135deg,rgb(242 250 255 / 84%),rgb(228 243 255 / 74%));
+    --doc-glass:linear-gradient(135deg,rgb(242 250 255 / 96%),rgb(228 243 255 / 94%));
     --doc-edge:rgb(22 119 255 / 18%);
     --doc-mark:.11;
-    --file-glass:linear-gradient(135deg,rgb(255 252 243 / 86%),rgb(255 242 217 / 76%));
+    --file-glass:linear-gradient(135deg,rgb(255 252 243 / 96%),rgb(255 242 217 / 94%));
     --bg: #f7f7f8;
     --chrome: #fff;
     --chrome-strip-bg: #dfe3ec;
@@ -649,7 +644,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
   .stage.panning { cursor: grabbing; }
 
+  .stage.panning .canvas-plane { pointer-events:none; }
   .canvas-plane {
+    will-change:transform; backface-visibility:hidden;
     position: absolute;
     top: 0;
     left: 0;
@@ -807,8 +804,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   @keyframes flowStroke {
     to { stroke-dashoffset: -28; }
   }
-  @keyframes mfBeamSweep {
-    to { --mf-beam-angle: 360deg; }
+  @keyframes mfBeamSpin {
+    to { transform:translate(-50%,-50%) rotate(1turn); }
   }
 
   .trees-stack {
@@ -874,58 +871,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     background: color-mix(in srgb, var(--accent) 5.5%, var(--card));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 52%, transparent), var(--shadow-working-ambient);
   }
-  .wf-node.working::before {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    border-radius: inherit;
-    padding: 1.6px;
-    background: conic-gradient(
-      from var(--mf-beam-angle),
-      transparent 0deg 96deg,
-      var(--beam-counter-tail) 136deg,
-      var(--beam-counter-peak) 172deg,
-      transparent 182deg 246deg,
-      var(--beam-tail) 284deg,
-      var(--beam-mid) 330deg,
-      var(--beam-peak) 354deg,
-      transparent 360deg
-    );
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    pointer-events: none;
-    z-index: 2;
-    animation: mfBeamSweep 3.2s linear infinite;
+  .beam-clip {
+    position:absolute; inset:-1px; border-radius:inherit; overflow:hidden;
+    pointer-events:none; z-index:2; padding:1.6px;
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;
+    mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude;
   }
-  .wf-node.working::after {
-    content: "";
-    position: absolute;
-    inset: -3px;
-    border-radius: 18px;
-    padding: 3.5px;
-    background: conic-gradient(
-      from var(--mf-beam-angle),
-      transparent 0deg 275deg,
-      var(--beam-tail) 315deg,
-      var(--beam-mid) 346deg,
-      var(--beam-peak) 356deg,
-      transparent 360deg
-    );
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    filter: blur(5px);
-    opacity: 0.5;
-    pointer-events: none;
-    z-index: 1;
-    animation: mfBeamSweep 3.2s linear infinite;
+  .beam-clip::before {
+    content:""; position:absolute; left:50%; top:50%; width:125%; aspect-ratio:1;
+    background:conic-gradient(transparent 0deg 96deg,var(--beam-counter-tail) 136deg,
+      var(--beam-counter-peak) 172deg,transparent 182deg 246deg,var(--beam-tail) 284deg,
+      var(--beam-mid) 330deg,var(--beam-peak) 354deg,transparent 360deg);
+    transform:translate(-50%,-50%) rotate(0turn); will-change:transform;
+    animation:mfBeamSpin 3.2s linear infinite;
   }
   @media (prefers-reduced-motion: reduce) {
-    .wf-node.working::before,
-    .wf-node.working::after,
+    .beam-clip::before,
     .dot.run-orbit::before {
       animation: none;
     }
@@ -1505,8 +1468,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .tree-upstreams { display:flex; flex-direction:column; gap:24px; margin-right:0; }
   .wf-node.resource-node {
     width:276px; padding:11px 13px 12px; gap:6px;
-    -webkit-backdrop-filter:blur(14px) saturate(140%);
-    backdrop-filter:blur(14px) saturate(140%);
   }
   .resource-node:not(.linking-source,.link-target,.moving) {
     box-shadow:inset 0 1px 0 var(--glass-shine,rgb(255 255 255 / 8%)),var(--shadow-card);
@@ -1595,11 +1556,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .tele-pill.model.ag { background:var(--accent-soft); color:var(--accent-fg); }
   .tele-pill.host { white-space:nowrap; }
   .tele-pill.host .ico { width:11px; height:11px; }
-  .wf-node.moving { cursor:grabbing; z-index:5; border-color:var(--accent); }
+  .wf-node.moving { transition:none!important; will-change:transform; cursor:grabbing; z-index:5; border-color:var(--accent); }
   .card-hover-tools {
     position:absolute; top:8px; right:8px; z-index:4; display:inline-flex; align-items:center; gap:2px;
     padding:2px; border-radius:8px; background:color-mix(in srgb,var(--card-hover) 88%,transparent);
-    -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); border:1px solid var(--border);
+    border:1px solid var(--border);
     box-shadow:0 4px 12px rgb(0 0 0 / 18%); opacity:0; pointer-events:none; transition:opacity .14s ease;
   }
   .wf-node:is(:hover,:focus-within) .card-hover-tools { opacity:1; pointer-events:auto; }
@@ -1837,6 +1798,39 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .detail-actions .ins-meta-toggle { min-width:0; max-width:100%; gap:4px; font-size:11px; background:var(--pill); font-variant-numeric:tabular-nums; }
 .ins-meta-toggle span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .detail-actions .ins-meta-toggle[aria-expanded="true"] { color:var(--accent-fg); background:var(--accent-soft); }
+
+  #group-tabs .ws-tab[data-overview-tab] { position:sticky; left:0; z-index:5; }
+  #group-tabs .ws-tab[data-overview-tab]:not(.active) { background-color:var(--chrome-strip-bg); }
+  #group-tabs .ws-tab[data-overview-tab]:not(.active):hover { background:linear-gradient(var(--chrome-tab-hover),var(--chrome-tab-hover)),var(--chrome-strip-bg); }
+  .active-overview :is(.tab-edit,#add-ws-tab-btn,.work-tools,.reset-layout) { display:none!important; }
+  .active-overview .work-hint { top:20px; }
+  .active-overview .canvas-plane { padding:62px 48px 120px 32px; }
+  .active-overview .trees-stack { z-index:auto; align-items:flex-start; gap:36px; }
+  .active-overview .wf-node { z-index:2; cursor:pointer; }
+  .overview-partition { width:max-content; }
+  .partition-head-row { display:flex; margin-bottom:7px; }
+  .partition-frame,.partition-badge {
+    border:1px solid light-dark(#c2c7d0,rgb(255 255 255 / 11%));
+    background:light-dark(#f4f5f7,rgb(255 255 255 / 2.8%));
+  }
+  .partition-badge {
+    width:fit-content; display:inline-flex; align-items:center; gap:8px;
+    font-size:12px; font-weight:600; color:var(--fg-2); padding:4px 10px; border-radius:6px;
+  }
+  .partition-badge .dot.run-orbit { width:11px; height:11px; }
+  .partition-jump {
+    color:var(--muted); font-size:11px; padding:1px 0 1px 9px;
+    border:0; border-left:1px solid var(--border); background:none; cursor:pointer;
+  }
+  .partition-jump:hover { color:var(--accent-fg); }
+  .partition-frame { display:flex; flex-direction:column; gap:36px; padding:24px 28px; border-radius:9px; }
+  .partition-frame > .resource-node { align-self:flex-start; }
+  #overview-empty {
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); padding:22px;
+    font-size:13px; text-align:center; color:var(--muted); pointer-events:none;
+    background:color-mix(in srgb,var(--card) 82%,transparent); backdrop-filter:blur(14px);
+    border:1px solid var(--border); border-radius:14px;
+  }
   .inspector-drawer { container-type:inline-size; }
   .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
   .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
@@ -2527,8 +2521,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
       <button class="icon-pill-btn" data-action="add-resource">＋ 资料 / 链接</button>
     </div>
     <div class="work-hint"></div>
+    <div id="overview-empty" hidden>过去 1 小时暂无运行或活跃的任务树</div>
     <div id="canvas-plane" class="canvas-plane">
-      <svg id="edges-svg"></svg>
+      <svg id="edges-svg" aria-hidden="true">
+        <defs>
+          <marker id="mf-arrow-upstream" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/></marker>
+          <marker id="mf-arrow-downstream" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/></marker>
+        </defs>
+        <g id="edges-static-layer"></g>
+        <g id="edges-preview-layer" style="display:none"><path class="edge-curve preview"/><circle r="4" fill="var(--accent)"/></g>
+      </svg>
       <div id="trees-root" class="trees-stack" aria-label="任务和会话"></div>
     </div>
 
@@ -2905,6 +2907,7 @@ SOFTWARE.
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
+    activeOverview:false,
     listView: false,
     panX: 0,
     panY: 0,
@@ -3028,6 +3031,7 @@ SOFTWARE.
     const page = ui.snap.pages.find((p) => p.id === pid) || ui.snap.pages[0];
     if (!page) return;
     const payload = {
+      activeOverview:Boolean(ui.activeOverview),
       pageId: page.id,
       workDir: page.workDir || '',
       projectHost: page.projectHost || '',
@@ -3065,6 +3069,7 @@ SOFTWARE.
       ui.snap.pages[0];
 
     if (!hitPage) return;
+    ui.activeOverview=nav.activeOverview===true;
     ui.viewPageId = hitPage.id;
     if (nav.selectedNodeId && hitPage.nodes?.some((n) => n.id === nav.selectedNodeId)) {
       hitPage.selectedNodeId = nav.selectedNodeId;
@@ -3123,10 +3128,24 @@ SOFTWARE.
   }
 
   /* ================= 画布平移与以鼠标为中心的滚轮缩放 ================= */
+  let planeEl,zoomReadoutEl,lastZoomPct,viewportFrame;
   function applyViewportTransform() {
-    const plane = document.getElementById('canvas-plane');
-    plane.style.transform = `translate(${Math.round(ui.panX)}px, ${Math.round(ui.panY)}px) scale(${ui.zoom.toFixed(3)})`;
-    document.getElementById('zoom-readout').textContent = `${Math.round(ui.zoom * 100)}%`;
+    planeEl ??= document.getElementById('canvas-plane');
+    planeEl.style.transform = `translate3d(${ui.panX.toFixed(2)}px,${ui.panY.toFixed(2)}px,0) scale(${ui.zoom.toFixed(3)})`;
+    const pct=Math.round(ui.zoom*100);
+    if (lastZoomPct!==pct) {
+      zoomReadoutEl ??= document.getElementById('zoom-readout');
+      zoomReadoutEl.textContent=pct+'%';
+      lastZoomPct=pct;
+    }
+    if (ui.linkPreview) queueLinkPreview();
+  }
+
+  function queueViewportTransform() {
+    if (!viewportFrame) viewportFrame=requestAnimationFrame(()=>{
+      viewportFrame=0;
+      applyViewportTransform();
+    });
   }
 
   function stepZoom(delta, centerClientX, centerClientY) {
@@ -3145,8 +3164,7 @@ SOFTWARE.
     ui.panX = cx - worldX * nextZoom;
     ui.panY = cy - worldY * nextZoom;
 
-    applyViewportTransform();
-    requestAnimationFrame(drawEdges);
+    queueViewportTransform();
   }
 
   function resetViewport() {
@@ -3154,7 +3172,6 @@ SOFTWARE.
     ui.panY = 0;
     ui.zoom = 1;
     applyViewportTransform();
-    requestAnimationFrame(drawEdges);
   }
 
   function setupCanvasGestures() {
@@ -3176,14 +3193,14 @@ SOFTWARE.
       } else {
         ui.panX -= e.deltaX;
         ui.panY -= e.deltaY;
-        applyViewportTransform();
+        queueViewportTransform();
       }
     }, { passive: false });
 
     stage.addEventListener('pointerdown', (e) => {
       if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools, .partition-jump')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;
@@ -3198,7 +3215,7 @@ SOFTWARE.
       if (!isPanning) return;
       ui.panX = originPanX + (e.clientX - startX);
       ui.panY = originPanY + (e.clientY - startY);
-      applyViewportTransform();
+      queueViewportTransform();
     });
 
     const endPan = () => {
@@ -3210,7 +3227,13 @@ SOFTWARE.
 
     // 监听节点尺寸任何动态变化（如展开更多产出胶囊、窗口缩放）自动零误差重绘连线
     if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(() => requestAnimationFrame(drawEdges));
+      let width,height;
+      const ro = new ResizeObserver(([{contentRect:r}])=>{
+        if (width===r.width && height===r.height) return;
+        width=r.width;
+        height=r.height;
+        requestAnimationFrame(drawEdges);
+      });
       ro.observe(document.getElementById('trees-root'));
     }
   }
@@ -3282,7 +3305,7 @@ SOFTWARE.
 
   function saveNotifStore() {
     if (!notifStore) return;
-    for (const field of ['dismissed', 'knownDone', 'finishedAt']) {
+    for (const field of ['dismissed', 'knownDone', 'finishedAt', 'recentlySeenAt']) {
       const keys = Object.keys(notifStore[field] || {});
       if (keys.length > 400) {
         for (const k of keys.slice(0, keys.length - 300)) delete notifStore[field][k];
@@ -3310,7 +3333,7 @@ SOFTWARE.
               dismissed: parsed.dismissed || {},
               knownDone: parsed.knownDone || {},
               runningKeys: parsed.runningKeys || {},
-              finishedAt: parsed.finishedAt || {}
+              finishedAt: parsed.finishedAt || {}, recentlySeenAt: parsed.recentlySeenAt || {}
             };
           }
         }
@@ -3501,6 +3524,11 @@ SOFTWARE.
     store.dismissed[hit.key]=hit.token;
     if (hit.kind==='finished') {
       store.knownDone[hit.key]=hit.token;
+      // Reading a result clears its badge, but the tree stays in the one-hour overview.
+      (store.recentlySeenAt ??= {})[hit.key]=store.finishedAt[hit.key];
+      for (const [key,at] of Object.entries(store.recentlySeenAt)) {
+        if (Date.now()-at>3600000) delete store.recentlySeenAt[key];
+      }
       delete store.finishedAt[hit.key];
     }
     for (const {key,session} of hit.members) {
@@ -3861,12 +3889,12 @@ SOFTWARE.
   try {
     for (const key of JSON.parse(localStorage.getItem('mf-dismissed-questions-v1') || '[]')) dismissedQuestions.add(key);
   } catch {}
-  function needsAnswer(node) {
-    return Boolean(node.hasPendingQuestion && !dismissedQuestions.has(node.pendingQuestionKey));
+  function needsAnswer(node,dismissed=dismissedQuestions) {
+    return Boolean(node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
-  function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true) {
-    return node.kind!=='resource' && Boolean(needsAnswer(node) || (includeBusy && ui.busyNodes?.has(node.id)) ||
+  function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true,dismissed=dismissedQuestions) {
+    return node.kind!=='resource' && Boolean(needsAnswer(node,dismissed) || (includeBusy && ui.busyNodes?.has(node.id)) ||
       ['running','sending'].includes(node.planStepState) || ['running','sending'].includes(plan?.state) ||
       (host.online!==false && ['working','waiting','blocked'].includes(node.liveState)));
   }
@@ -4025,7 +4053,7 @@ SOFTWARE.
     if (!page) return;
     byId('ins-close-btn').setAttribute('aria-label','返回任务');
     if (!ui.linkingFromId) {
-      byId('stage').querySelector('.work-hint').textContent = '拖动卡片调整位置，拖入文件、飞书或 GitHub 链接作输入，右端圆点拉线连接子任务或下游目标';
+      byId('stage').querySelector('.work-hint').textContent = ui.activeOverview?'跨项目活跃总览 · 运行中与最近 1 小时活跃的完整任务树':'拖动卡片调整位置，拖入文件、飞书或 GitHub 链接作输入，右端圆点拉线连接子任务或下游目标';
     }
     if (ui.inspectorOpen && !page.nodes.some(n => n.id === ui.inspectorNodeId)) closeInspector();
     const current = page.nodes.find(n => n.id === ui.inspectorNodeId);
@@ -4048,7 +4076,12 @@ SOFTWARE.
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
       if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
-      let position, moved = false;
+      let position, frame, moved = false;
+      const paint=()=>{
+        frame=0;
+        card.style.transform=`translate3d(${position.x}px,${position.y}px,0)`;
+        moveCardEdges(card,position.x-start.x,position.y-start.y);
+      };
       const oldTransform = card.style.transform;
       const move = ev => {
         if (ev.pointerId !== e.pointerId) return;
@@ -4060,8 +4093,7 @@ SOFTWARE.
           card.classList.add('moving');
         }
         position = {x:Math.round(start.x+dx/ui.zoom),y:Math.round(start.y+dy/ui.zoom)};
-        card.style.transform = `translate(${position.x}px,${position.y}px)`;
-        drawEdges();
+        if (!frame) frame=requestAnimationFrame(paint);
       };
       const finish = ev => {
         if (ev.pointerId !== e.pointerId) return;
@@ -4069,6 +4101,7 @@ SOFTWARE.
         window.removeEventListener('pointerup',finish);
         window.removeEventListener('pointercancel',finish);
         if (!moved) return;
+        if (frame) { cancelAnimationFrame(frame); paint(); }
         draggingTask = false;
         card.classList.remove('moving');
         card.addEventListener('click',stopClick,true);
@@ -4079,6 +4112,7 @@ SOFTWARE.
           drawEdges();
           return;
         }
+        requestAnimationFrame(drawEdges);
         void runUiTask(() => moveTask(page.id,{nodeId:node.id,...position}));
       };
       window.addEventListener('pointermove',move);
@@ -4250,9 +4284,9 @@ SOFTWARE.
   }
 
   function bindInspectorResizer(handle,stage,drawer) {
-    let pointer = null, width;
+    let pointer = null, width, bounds, frame, desiredWidth;
     function update(value) {
-      const max = Math.max(320,Math.floor(stage.getBoundingClientRect().width-260));
+      const max = Math.max(320,Math.floor((bounds || stage.getBoundingClientRect()).width-260));
       const next = Math.max(320,Math.min(max,Math.round(value ?? drawer.getBoundingClientRect().width)));
       handle.setAttribute('aria-valuemin','320');
       handle.setAttribute('aria-valuemax',String(max));
@@ -4275,14 +4309,18 @@ SOFTWARE.
       handle.setPointerCapture(e.pointerId);
       pointer=e.pointerId;
       width=null;
+      bounds=stage.getBoundingClientRect();
       stage.classList.add('resizing-chat');
     };
     handle.onpointermove = e=>{
-      if (pointer===e.pointerId) update(stage.getBoundingClientRect().right-e.clientX);
+      if (pointer!==e.pointerId) return;
+      desiredWidth=bounds.right-e.clientX;
+      if (!frame) frame=requestAnimationFrame(()=>{ frame=0; update(desiredWidth); });
     };
     handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = e=>{
       if (pointer!==e.pointerId) return;
-      pointer=null;
+      if (frame) { cancelAnimationFrame(frame); frame=0; update(desiredWidth); }
+      pointer=bounds=null;
       stage.classList.remove('resizing-chat');
       if (width!=null) commit(width);
     };
@@ -4298,7 +4336,7 @@ SOFTWARE.
     };
     update();
     if (typeof ResizeObserver!=='undefined') {
-      const observer = new ResizeObserver(()=>update());
+      const observer = new ResizeObserver(()=>{ if (!bounds) update(); });
       observer.observe(stage);
       observer.observe(drawer);
     }
@@ -4655,6 +4693,12 @@ SOFTWARE.
 
   // The displayed tab belongs to this panel. Background snapshots are shared by all devices.
   function displayPage(pageId) {
+    if (ui.activeOverview) {
+      cancelLinkMode();
+      closeDropCreate();
+      ui.activeOverview=false;
+      ui.overviewPages=[];
+    }
     navigationVersion++;
     pendingProject = null;
     byId('stage').inert = false;
@@ -4770,7 +4814,7 @@ SOFTWARE.
   function openProject(item,session) {
     if (!item) return;
     if (item.page) {
-      if (pendingProject || item.page.id !== activePage()?.id) selectPage(item.page.id);
+      if (ui.activeOverview || pendingProject || item.page.id !== activePage()?.id) selectPage(item.page.id);
       return;
     }
     const p = item.project;
@@ -5002,13 +5046,13 @@ SOFTWARE.
     const child = track.id === 'ws-tabs';
     if (e.button !== 0 || !e.isPrimary || (!child && rows.length < 2)) return;
     const button = e.currentTarget;
-    const tabs = [...track.children];
+    const tabs = [...track.children].filter(t=>!t.dataset?.overviewTab);
     let dragging = false, x = e.clientX, target = from, frame, marker, groupBtn, y = e.clientY;
 
     function indicate() {
       marker?.classList.remove('drop-before','drop-after');
       groupBtn?.classList.remove('drop-group-target');
-      groupBtn = child && document.elementFromPoint(x,y)?.closest('#group-tabs .ws-tab') || null;
+      groupBtn = child && document.elementFromPoint(x,y)?.closest('#group-tabs .ws-tab[data-group-key]') || null;
       if (groupBtn && 'items:'+groupBtn.dataset.groupKey !== scope) {
         groupBtn.classList.add('drop-group-target');
         return;
@@ -5083,7 +5127,11 @@ SOFTWARE.
     edit.title = kind === '项目' ? '管理项目分组' : '管理子项目与归属';
     edit.setAttribute('aria-label',edit.title);
     if (!edit.querySelector('svg')) edit.insertAdjacentHTML('beforeend',ICONS.pencil);
-    const signature = JSON.stringify([scope,activeIndex,rows]);
+    const overview=scope==='groups' && {
+      count:ui.overviewParts.reduce((count,p)=>count+p.roots.length,0),
+      busy:ui.overviewParts.some(p=>p.hasLive)
+    };
+    const signature = JSON.stringify([scope,activeIndex,rows,overview]);
     if (track.dataset.signature === signature) return;
     track.dataset.signature = signature;
     const buttons = rows.map((row,i)=>{
@@ -5113,16 +5161,27 @@ SOFTWARE.
         e.preventDefault();
         const to = i + (e.key === 'ArrowLeft' ? -1 : 1);
         moveTab(rows,scope,i,to);
-        track.children[to]?.focus();
+        buttons[to]?.focus();
       };
       button.onclick = () => runUiTask(()=>select(i));
       return button;
     });
     track.replaceChildren(...buttons);
+    if (overview) {
+      const tab=document.createElement('button');
+      tab.dataset.overviewTab='true';
+      tab.className='ws-tab'+(ui.activeOverview?' active':'')+(overview.busy?' is-running':'');
+      tab.setAttribute('aria-pressed',String(ui.activeOverview));
+      tab.innerHTML=(overview.busy?'<span class="tab-running-dot"></span>':'')+'活跃总览'+
+        (overview.count?'<small>'+overview.count+'</small>':'');
+      tab.onclick=openActiveOverview;
+      track.prepend(tab);
+      if (ui.activeOverview) track.scrollLeft=0;
+    }
     const focus = buttons[activeIndex];
     if (focus) {
       const bounds = track.getBoundingClientRect(), tab = focus.getBoundingClientRect();
-      const inset = track.id==='group-tabs' ? 12 : 0;
+      const inset = overview ? track.firstElementChild.offsetWidth+16 : 0;
       if (tab.left < bounds.left+inset) track.scrollLeft += tab.left - bounds.left - inset;
       else if (tab.right > bounds.right-inset) track.scrollLeft += tab.right - bounds.right + inset;
     }
@@ -5161,17 +5220,23 @@ SOFTWARE.
     for (const [scope,keys] of pendingOrders) applyTabOrder(scope,keys);
     const groups = projectGroups(ui.snap);
     applyTabActivity(groups,currentNotifItems);
+    ui.overviewParts=collectActiveOverviewPartitions(ui.snap,Date.now(),{
+      groups,busy:ui.busyNodes,dismissed:dismissedQuestions,finishedAt:{...notifStore?.recentlySeenAt,...notifStore?.finishedAt}
+    });
+    document.body.classList.toggle('active-overview',ui.activeOverview);
+    byId('overview-empty').hidden=!ui.activeOverview || Boolean(ui.overviewParts.length);
     const matches = i => pendingProject
       ? i.editKey === pendingProject.editKey : i.page === page;
     const selected = groups.find(g => g.items.some(matches));
     if (!selected) return;
-    if (!pendingProject) groupHistory.set(selected.key,page.id);
+    if (!pendingProject && !ui.activeOverview) groupHistory.set(selected.key,page.id);
     const preferred = group => group.items.find(i=>i.page?.id && i.page.id === groupHistory.get(group.key))
       || group.items.find(i=>i.page) || group.items[0];
     paintTabs(byId('group-tabs'),groups.map(g=>({
       editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g)?.page?.id || preferred(g)?.dir,
       key:g.key,busy:g.busy,done:g.done
-    })),groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
+    })),ui.activeOverview?-1:groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
+    if (ui.activeOverview) return paintPartitionTabs(byId('ws-tabs'),ui.overviewParts);
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       currentGroupKey:i.currentGroupKey,defaultGroupKey:i.defaultGroupKey,hasGroupOverride:i.hasGroupOverride,host:i.host,
@@ -5493,8 +5558,10 @@ SOFTWARE.
       stage.classList.remove('dropping-resource');
       if (!external(ev)) return;
       ev.preventDefault();
-      const page = activePage(), dt = ev.dataTransfer;
       const task = ev.target.closest('.wf-node:not(.resource-node)');
+      if (ui.activeOverview && !task) return showToast('请将资料拖到目标任务卡片上');
+      if (ui.activeOverview) useOverviewOwner(task.closest('.overview-partition').dataset.pageId);
+      const page = activePage(), dt = ev.dataTransfer;
       const bounds = byId('trees-root').getBoundingClientRect();
       const params = task ? {connectToTaskId:task.dataset.nodeId} :
         {offset:{x:(ev.clientX-bounds.left)/ui.zoom-100,y:(ev.clientY-bounds.top)/ui.zoom-36}};
@@ -5503,6 +5570,271 @@ SOFTWARE.
     });
   }
   bindResourceDrop(byId('stage'));
+
+  const ACTIVE_WINDOW_MS=60*60*1000;
+
+  function collectActiveOverviewPartitions(snapshot,now=Date.now(),{
+    groups=projectGroups(snapshot),busy=new Set(),dismissed=new Set(),finishedAt={}
+  }={}) {
+    const sessions=new Map(), plans=new Map((snapshot.plans || []).map(p=>[p.id,p]));
+    const hosts=snapshot.catalog?.hosts || [];
+    const stamp=v=>Number(v) || Date.parse(v || '') || 0;
+    const firstLive=(a,b)=>Number(b.hasLive)-Number(a.hasLive) || b.latestAt-a.latestAt;
+    for (const s of snapshot.orcaSessions || []) {
+      const sid=s.orcaSessionId;
+      if (!sessions.has(sid)) sessions.set(sid,[]);
+      sessions.get(sid).push(s);
+    }
+    const parts=[];
+    for (const group of groups) for (const item of group.items) {
+      const page=item.page;
+      if (!page) continue;
+      const nodes=page.nodes.filter(n=>n.kind!=='resource');
+      const ids=new Set(nodes.map(n=>n.id)), children=new Map(), visited=new Set(), trees=[];
+      const resources=new Set(), activeNodesSet=new Set();
+      for (const n of nodes) {
+        if (!children.has(n.parentId)) children.set(n.parentId,[]);
+        children.get(n.parentId).push(n);
+      }
+      // Start with true roots. Any remaining component has a cycle, so break
+      // one edge in the overview copy only, never in the workspace graph.
+      function collect(root) {
+        if (visited.has(root.id)) return;
+        const stack=[root], members=[];
+        let latestAt=stamp(finishedAt['tree:'+page.id+':'+root.id]), hasLive=false;
+        while (stack.length) {
+          const n=stack.pop();
+          if (visited.has(n.id)) continue;
+          visited.add(n.id);
+          members.push(n);
+          stack.push(...(children.get(n.id) || []));
+          const hostId=n.sessionHost || (n.host && n.host!=='auto'?n.host:page.projectHost);
+          const host=hosts.find(h=>h.id===hostId) || {};
+          const plan=plans.get(n.planId) || null;
+          const candidates=sessions.get(n.orcaSessionId) || [];
+          const session=candidates.find(s=>s.host===hostId) || (candidates.length===1?candidates[0]:null);
+          hasLive ||= Boolean(n.messageQueue?.length || busy.has(n.id) ||
+            selfNodeRunning(n,host,plan,false,dismissed));
+          latestAt=Math.max(latestAt,stamp(session?.updatedAt),stamp(session?.lastActivityAt),
+            stamp(plan?.updated),stamp(n.updatedAt),stamp(n.createdAt),stamp(finishedAt[deskKey(n)]));
+        }
+        if (!hasLive && (!latestAt || now-latestAt>ACTIVE_WINDOW_MS)) return;
+        for (const n of members) {
+          activeNodesSet.add(n.id);
+          for (const id of [...n.upstreamIds || [],...n.downstreamIds || []]) resources.add(id);
+        }
+        trees.push({root,hasLive,latestAt});
+      }
+      for (const n of nodes) if (!ids.has(n.parentId)) collect(n);
+      for (const n of nodes) collect(n);
+      if (!trees.length) continue;
+      trees.sort(firstLive);
+      parts.push({page,groupLabel:group.label,itemLabel:item.label,activeNodesSet,
+        roots:trees.map(t=>t.root),hasLive:trees[0].hasLive,latestAt:Math.max(...trees.map(t=>t.latestAt)),
+        attachedResources:page.nodes.filter(n=>n.kind==='resource' && resources.has(n.id))});
+    }
+    return parts.sort(firstLive);
+  }
+
+  function overviewPage(part) {
+    const roots=new Set(part.roots.map(n=>n.id));
+    const nodes=part.page.nodes.filter(n=>part.activeNodesSet.has(n.id) && !roots.has(n.id));
+    return {...part.page,nodes:[...part.roots,...nodes,...part.attachedResources].map(n=>({
+      ...n,offset:null,freePosition:false,parentId:roots.has(n.id)?null:n.parentId
+    }))};
+  }
+
+  function findNodeOwnerPage(nodeId) {
+    return ui.snap?.pages.find(p=>p.nodes.some(n=>n.id===nodeId));
+  }
+
+  function useOverviewOwner(pageId) {
+    if (!ui.activeOverview || !pageId || pageId===activePage()?.id) return;
+    if (ui.inspectorOpen) closeInspector();
+    ui.viewPageId=pageId;
+    savePersistedNavState();
+  }
+
+  function openActiveOverview() {
+    if (ui.activeOverview) return focusPartition();
+    navigationVersion++;
+    pendingProject=null;
+    byId('stage').inert=false;
+    byId('project-loading').hidden=true;
+    closeInspector();
+    closePopMenu();
+    closeNotifPopover();
+    cancelLinkMode();
+    closeDropCreate();
+    ui.activeOverview=true;
+    savePersistedNavState();
+    resetViewport();
+    renderAll(true);
+  }
+
+  function focusPartition(pageId) {
+    const plane=byId('canvas-plane');
+    const target=[...byId('trees-root').children].find(el=>el.dataset.pageId===pageId);
+    if (!target || !pageId) return resetViewport();
+    const map=byId('map-area').getBoundingClientRect(), box=target.getBoundingClientRect();
+    ui.panX+=map.left+30-box.left;
+    ui.panY+=map.top+56-box.top;
+    const from=plane.style.transform;
+    applyViewportTransform();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      plane.animate([{transform:from},{transform:plane.style.transform}],{duration:280,easing:'ease-out'});
+    }
+  }
+
+  function paintPartitionTabs(track,parts) {
+    const signature=JSON.stringify(parts.map(p=>[p.page.id,p.groupLabel,p.itemLabel,p.hasLive]));
+    if (track.dataset.signature===signature) return;
+    track.dataset.signature=signature;
+    track.replaceChildren(...[null,...parts].map(part=>{
+      const button=document.createElement('button');
+      button.className='ws-tab'+(part?.hasLive?' is-running':'');
+      button.textContent=part?part.itemLabel:'全部活跃分区 ('+parts.length+')';
+      button.onclick=()=>focusPartition(part?.page.id);
+      if (part) {
+        button.dataset.pageId=part.page.id;
+        button.title=part.groupLabel+' · '+part.itemLabel+' · 双击进入画布';
+        button.ondblclick=()=>selectPage(part.page.id);
+      }
+      return button;
+    }));
+  }
+
+  function partitionHtml(part,body) {
+    const title=[part.groupLabel,part.itemLabel].filter(Boolean).join(' · ');
+    return `<section class="overview-partition ${part.hasLive?'has-live':''}" data-page-id="${esc(part.page.id)}">
+      <div class="partition-head-row"><div class="partition-badge">
+        ${part.hasLive?'<span class="dot working run-orbit"></span>':''}<span>${esc(title)}</span>
+        <button type="button" class="partition-jump" data-action="enter-partition-page" data-page-id="${esc(part.page.id)}">进入画布 ↗</button>
+      </div></div>
+      <div class="partition-frame">${body}</div></section>`;
+  }
+
+  function renderOverview(container,force) {
+    const parts=ui.overviewParts;
+    const pages=parts.map(overviewPage);
+    const sig=JSON.stringify([activePage()?.id,ui.inspectorNodeId])+JSON.stringify(parts.map((part,i)=>[part.groupLabel,part.itemLabel,part.hasLive,computeTreeSignature(pages[i])]));
+    if (!force && ui.lastTreeSig===sig) return;
+    ui.lastTreeSig=sig;
+    ui.overviewPages=pages;
+    container.innerHTML=parts.map((part,i)=>partitionHtml(part,taskTreeHtml(pages[i],
+      activePage()?.id===part.page.id?ui.inspectorNodeId:''))).join('');
+    byId('overview-empty').hidden=Boolean(parts.length);
+    for (const [i,section] of [...container.children].entries()) bindNodeCardEvents(section,parts[i].page);
+    requestAnimationFrame(drawEdges);
+  }
+
+  // Paths and cards share one local coordinate space. Panning or zooming the
+  // plane never changes their relative positions.
+  function edgeGeometry(pr,cr) {
+    const vertical=Math.abs(cr.left-pr.left)<pr.width && Math.abs(cr.top-pr.top)>pr.height;
+    const dir=vertical?Math.sign(cr.top-pr.top):(cr.left>=pr.left?1:-1);
+    const dx=vertical?0:dir, dy=vertical?dir:0;
+    const x1=pr.left+pr.width*(1+dx)/2, y1=pr.top+pr.height*(1+dy)/2;
+    const x2=cr.left+cr.width*(1-dx)/2, y2=cr.top+cr.height*(1-dy)/2;
+    const bend=Math.max(28,Math.abs(vertical?y2-y1:x2-x1)*0.48);
+    return {x:(x1+x2)/2-84,y:(y1+y2)/2-23,
+      d:`M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}`};
+  }
+
+  const cardEdges=new WeakMap();
+  let lastEdgeMarkup='', previewOrigin, previewFrame, hoverTarget;
+  function drawEdges() {
+    if (draggingTask || ui.linkPreview?.dragging) return;
+    const layer=byId('edges-static-layer');
+    const origin=byId('canvas-plane').getBoundingClientRect();
+    const scale=ui.zoom || 1;
+    const panels=byId('trees-root').children;
+    const pages=ui.activeOverview?ui.overviewPages:[activePage()];
+    const records=[], markup=[];
+    for (const [index,page] of pages.entries()) {
+      if (!page) continue;
+      const scope=ui.activeOverview?panels[index]:byId('trees-root');
+      if (!scope) continue;
+      const cards=new Map();
+      for (const el of scope.querySelectorAll('.wf-node')) {
+        const rect=el.getBoundingClientRect();
+        const box={left:(rect.left-origin.left)/scale,top:(rect.top-origin.top)/scale,width:rect.width/scale,height:rect.height/scale};
+        cards.set(el.dataset.nodeId,box);
+        cardEdges.set(el,{box,edges:[]});
+        box.el=el;
+      }
+      const selId=page.id===activePage()?.id?resolveSelectedNodeInPage(page)?.id:'';
+      for (const n of [...page.nodes,...resourceLayout(page,false).edges]) {
+        const parent=cards.get(n.parentId),child=cards.get(n.id);
+        if (!parent || !child) continue;
+        const {d,x,y}=edgeGeometry(parent,child);
+        const working=!n.direction && (ui.busyNodes.has(n.id) || ['sending','running'].includes(n.planStepState) ||
+          ['working','waiting','blocked'].includes(n.liveState));
+        const selected=selId===n.id || selId===n.parentId;
+        const style=n.direction?'data-flow '+n.direction:working?'working':selected?'selected':n.subagent || n.planStepId?'subagent':'';
+        const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';
+        const label=n.direction?n.label:resolveNodeDuty(n);
+        markup.push(`<path data-edge-parent="${esc(n.parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
+        if (label) markup.push(`<foreignObject data-label-parent="${esc(n.parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${y}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${working?'working':''} ${n.direction || 'duty'}">${esc(label)}</div></foreignObject>`);
+        records.push({parent,child,label});
+      }
+    }
+    const html=markup.join('');
+    if (html!==lastEdgeMarkup) layer.innerHTML=html;
+    lastEdgeMarkup=html;
+    let i=0;
+    for (const edge of records) {
+      edge.path=layer.children[i++];
+      if (edge.label) edge.caption=layer.children[i++];
+      cardEdges.get(edge.parent.el).edges.push(edge);
+      cardEdges.get(edge.child.el).edges.push(edge);
+    }
+    if (ui.linkPreview || frozenLink) queueLinkPreview();
+  }
+
+  function moveCardEdges(card,dx,dy) {
+    const cached=cardEdges.get(card);
+    if (!cached) return;
+    lastEdgeMarkup=null;
+    const {box,edges}=cached;
+    const moved={...box,left:box.left+dx,top:box.top+dy};
+    for (const edge of edges) {
+      const {d,x,y}=edgeGeometry(edge.parent===box?moved:edge.parent,edge.child===box?moved:edge.child);
+      edge.path.setAttribute('d',d);
+      edge.caption?.setAttribute('x',x);
+      edge.caption?.setAttribute('y',y);
+    }
+  }
+
+  function startLinkPreview(card) {
+    const rect=card.getBoundingClientRect(), plane=byId('canvas-plane').getBoundingClientRect();
+    previewOrigin={x:(rect.right-plane.left)/ui.zoom,y:(rect.top+rect.height/2-plane.top)/ui.zoom,
+      left:plane.left-ui.panX,top:plane.top-ui.panY,partition:card.closest('.overview-partition')};
+  }
+
+  function queueLinkPreview() {
+    if (previewFrame) return;
+    previewFrame=requestAnimationFrame(()=>{
+      previewFrame=0;
+      const preview=frozenLink || ui.linkPreview;
+      const layer=byId('edges-preview-layer');
+      const hit=ui.linkPreview && document.elementFromPoint(preview.clientX,preview.clientY)?.closest('.wf-node');
+      const target=hit && hit.dataset.nodeId!==preview.fromId && hit.closest('.overview-partition')===previewOrigin?.partition ? hit:null;
+      if (hoverTarget!==target) {
+        hoverTarget?.classList.remove('link-target');
+        target?.classList.add('link-target');
+        hoverTarget=target;
+      }
+      layer.style.display=preview && previewOrigin?'':'none';
+      if (!preview || !previewOrigin) return;
+      const {x,y,left,top}=previewOrigin;
+      const tx=(preview.clientX-left-ui.panX)/ui.zoom,ty=(preview.clientY-top-ui.panY)/ui.zoom;
+      const bend=Math.max(28,Math.abs(tx-x)*.45)*(tx>=x?1:-1);
+      layer.firstElementChild.setAttribute('d',`M ${x} ${y} C ${x+bend} ${y}, ${tx-bend} ${ty}, ${tx} ${ty}`);
+      layer.lastElementChild.setAttribute('cx',tx);
+      layer.lastElementChild.setAttribute('cy',ty);
+    });
+  }
 
   function activePage() {
     if (!ui.snap || !Array.isArray(ui.snap.pages)) return null;
@@ -5608,7 +5940,7 @@ SOFTWARE.
 
   function renderWorkflowTrees(force = false) {
     const page = activePage();
-    if (draggingTask) return;
+    if (draggingTask || ui.linkPreview?.dragging) return;
     const container = document.getElementById('trees-root');
     if (pendingProject) return;
     syncWorkspace(page);
@@ -5617,16 +5949,19 @@ SOFTWARE.
       return;
     }
 
+    if (ui.activeOverview) return renderOverview(container,force);
     const sig = computeTreeSignature(page);
     if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
-      requestAnimationFrame(drawEdges);
       return;
     }
     ui.lastTreeSig = sig;
 
-    const selectedNode = resolveSelectedNodeInPage(page);
-    const selectedId = selectedNode?.id || '';
+    container.innerHTML=taskTreeHtml(page,resolveSelectedNodeInPage(page)?.id || '');
+    bindNodeCardEvents(container,page);
+    requestAnimationFrame(drawEdges);
+  }
 
+  function taskTreeHtml(page,selectedId) {
     const nodes = page.nodes.filter(n=>n.kind!=='resource');
     const resources = resourceLayout(page);
     const byParent = new Map();
@@ -5638,9 +5973,7 @@ SOFTWARE.
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page)).join('') + resources.free;
-    bindNodeCardEvents(container, page);
-    requestAnimationFrame(drawEdges);
+    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page)).join('') + resources.free;
   }
 
   function shortNodeModel(node) {
@@ -5670,6 +6003,7 @@ SOFTWARE.
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking || state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
+        ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
@@ -5703,7 +6037,8 @@ SOFTWARE.
     const page = activePage();
     if (page) page.selectedNodeId = nodeId;
     document.querySelectorAll('.wf-node').forEach((el) => {
-      el.classList.toggle('selected', el.dataset.nodeId === nodeId);
+      el.classList.toggle('selected', el.dataset.nodeId === nodeId &&
+        (!ui.activeOverview || el.closest('.overview-partition')?.dataset.pageId===page?.id));
     });
     drawEdges();
     // 异步持久化选中节点到后端，杜绝 3.5s 轮询将选区跳回旧节点
@@ -5723,16 +6058,16 @@ SOFTWARE.
     });
     const page = activePage();
     if (page && typeof syncWorkspace === 'function') syncWorkspace(page);
-    requestAnimationFrame(drawEdges);
+    queueLinkPreview();
   }
 
-  async function finishManualLink(parentId, childId) {
+  async function finishManualLink(parentId, childId, targetPageId) {
     const page = activePage();
     cancelLinkMode();
     if (!page || !parentId || !childId || parentId === childId) return;
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
-    if (!child || !parent) return;
+    if (!child || !parent || (targetPageId && targetPageId!==page.id)) return showToast('请连接同一子项目内的节点');
     if (parent.kind==='resource') return changeResourceLink(child,parent,'upstream');
     if (child.kind==='resource') return changeResourceLink(parent,child,'downstream');
     const disconnecting = child.parentId === parentId;
@@ -5766,7 +6101,7 @@ SOFTWARE.
     if (!frozenLink) return;
     frozenLink=null;
     dropCreate.hidden=true;
-    requestAnimationFrame(drawEdges);
+    queueLinkPreview();
   }
   function openDownstreamAt(src,target,{clientX,clientY}) {
     if (!src || !target?.closest('#map-area') || target.closest('.work-tools,.zoom-hud,.wf-node')) return;
@@ -5801,7 +6136,7 @@ SOFTWARE.
       const current=activePage()?.nodes.find(n=>n.id===src.id);
       if (current) choice==='agent'?openTaskModal('create-child',current):openResourceModal(current);
     };
-    drawEdges();
+    queueLinkPreview();
   }
   document.addEventListener('pointerdown',e=>{
     if (frozenLink && !dropCreate.contains(e.target)) closeDropCreate();
@@ -5820,21 +6155,15 @@ SOFTWARE.
         return;
       }
       cancelLinkMode();
+      if (ui.activeOverview) useOverviewOwner(card.closest(".overview-partition").dataset.pageId);
       const startX = e.clientX;
       const startY = e.clientY;
       let dragged = false;
-      let hoveredCard = null;
+      startLinkPreview(card);
       ui.linkingFromId = nodeId;
       ui.linkPreview = { fromId: nodeId, clientX: startX, clientY: startY, dragging: true };
       card.classList.add('linking-source');
       document.body.classList.add('linking-mode');
-
-      const clearHover = () => {
-        if (hoveredCard) {
-          hoveredCard.classList.remove('link-target');
-          hoveredCard = null;
-        }
-      };
 
       const onMove = (mv) => {
         if (mv.pointerId !== e.pointerId) return;
@@ -5842,13 +6171,7 @@ SOFTWARE.
           dragged = true;
         }
         ui.linkPreview = { fromId: nodeId, clientX: mv.clientX, clientY: mv.clientY, dragging: true };
-        clearHover();
-        const hit = document.elementFromPoint(mv.clientX, mv.clientY)?.closest('.wf-node');
-        if (hit && hit.dataset.nodeId !== nodeId) {
-          hoveredCard = hit;
-          hoveredCard.classList.add('link-target');
-        }
-        drawEdges();
+        queueLinkPreview();
       };
 
       const onUp = (up) => {
@@ -5856,7 +6179,6 @@ SOFTWARE.
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
-        clearHover();
         if (ui.linkingFromId!==nodeId) return;
         if (up.type === 'pointercancel') {
           cancelLinkMode();
@@ -5870,7 +6192,7 @@ SOFTWARE.
           const targetId = hit?.dataset?.nodeId || '';
           cancelLinkMode();
           if (targetId && targetId !== nodeId) {
-            void runUiTask(() => finishManualLink(nodeId, targetId));
+            void runUiTask(() => finishManualLink(nodeId, targetId, hit.closest('.overview-partition')?.dataset.pageId));
           } else if (!targetId) {
             const src = activePage()?.nodes.find(n=>n.id===nodeId);
             openDownstreamAt(src,document.elementFromPoint(up.clientX,up.clientY),up);
@@ -5885,7 +6207,7 @@ SOFTWARE.
           hint.textContent = srcNode.kind==='resource' ? '点击任务卡片添加输入资料，或点空白画布新建 Agent（Esc 取消）' :
             '点击目标卡片连接，或点空白画布直接新建 Agent / 资料（Esc 取消）';
         }
-        drawEdges();
+        queueLinkPreview();
       };
 
       window.addEventListener('pointermove', onMove);
@@ -5897,18 +6219,16 @@ SOFTWARE.
   document.addEventListener('pointermove', (mv) => {
     if (!ui.linkingFromId || ui.linkPreview?.dragging) return;
     ui.linkPreview = { fromId: ui.linkingFromId, clientX: mv.clientX, clientY: mv.clientY, dragging: false };
-    document.querySelectorAll('.wf-node.link-target').forEach((el) => el.classList.remove('link-target'));
-    const hit = mv.target?.closest?.('.wf-node');
-    if (hit && hit.dataset.nodeId !== ui.linkingFromId) {
-      hit.classList.add('link-target');
-    }
-    requestAnimationFrame(drawEdges);
+    queueLinkPreview();
   });
 
   function bindNodeCardEvents(container, page) {
     container.querySelectorAll('.wf-node').forEach((card) => {
       const nodeId = card.dataset.nodeId;
-      bindMove(card, page);
+      if (!ui.activeOverview) bindMove(card, page);
+      else card.addEventListener('click',ev=>{
+        if (!ui.linkingFromId && !ev.target.closest('a')) useOverviewOwner(page.id);
+      },true);
       bindLinkPort(card, nodeId);
       if (card.classList.contains('resource-node')) return;
       card.addEventListener('dragover', (ev) => {
@@ -5958,80 +6278,6 @@ SOFTWARE.
         document.body.classList.remove('dragging-context');
       });
     });
-  }
-
-  /* ================= 丝滑三次贝塞尔连线绘制 ================= */
-  function drawEdges() {
-    const svg = document.getElementById('edges-svg');
-    const plane = document.getElementById('canvas-plane');
-    const planeRect = plane.getBoundingClientRect();
-    const scale = ui.zoom || 1;
-    const page = activePage();
-    if (!page) {
-      svg.innerHTML = '';
-      return;
-    }
-
-    const selId = resolveSelectedNodeInPage(page)?.id || '';
-    const paths = [`<defs>${['upstream','downstream'].map(direction=>`
-      <marker id="mf-arrow-${direction}" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto">
-        <path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/>
-      </marker>`).join('')}</defs>`];
-    const {edges} = resourceLayout(page,false);
-    for (const n of [...page.nodes,...edges]) {
-      if (!n.parentId) continue;
-      const parentEl = document.getElementById(`wf-node-${n.parentId}`);
-      const childEl = document.getElementById(`wf-node-${n.id}`);
-      if (!parentEl || !childEl) continue;
-
-      const pr = parentEl.getBoundingClientRect();
-      const cr = childEl.getBoundingClientRect();
-
-      const vertical = Math.abs(cr.left-pr.left) < pr.width && Math.abs(cr.top-pr.top) > pr.height;
-      const dir = vertical ? Math.sign(cr.top-pr.top) : (cr.left >= pr.left ? 1 : -1);
-      const dx = vertical ? 0 : dir, dy = vertical ? dir : 0;
-      const x1 = (pr.left + pr.width*(1+dx)/2 - planeRect.left)/scale;
-      const y1 = (pr.top + pr.height*(1+dy)/2 - planeRect.top)/scale;
-      const x2 = (cr.left + cr.width*(1-dx)/2 - planeRect.left)/scale;
-      const y2 = (cr.top + cr.height*(1-dy)/2 - planeRect.top)/scale;
-      const bend = Math.max(28,Math.abs(vertical ? y2-y1 : x2-x1)*0.48);
-
-      const isSub = Boolean(n.subagent || n.planStepId);
-      const isStepWorking = n.planStepState === 'sending' || n.planStepState === 'running';
-      const isWorking = !n.direction && (
-        ui.busyNodes.has(n.id) ||
-        isStepWorking ||
-        n.liveState === 'working' ||
-        n.liveState === 'blocked' ||
-        n.liveState === 'waiting');
-      const isSel = selId === n.id || selId === n.parentId;
-      const cls = n.direction ? 'edge-curve data-flow '+n.direction : isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
-
-      const marker = n.direction ? ` marker-end="url(#mf-arrow-${n.direction})"` : '';
-      paths.push(`<path class="${cls}"${marker} d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
-      const wireLabel = n.direction ? n.label : resolveNodeDuty(n);
-      if (wireLabel) {
-        const mx = Math.round((x1 + x2) / 2);
-        const my = Math.round((y1 + y2) / 2);
-        paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${n.direction || 'duty'}">${esc(wireLabel)}</div></foreignObject>`);
-      }
-    }
-    const preview=frozenLink || ui.linkPreview;
-    if (preview) {
-      const srcEl = document.getElementById(`wf-node-${preview.fromId}`);
-      if (srcEl) {
-        const sr = srcEl.getBoundingClientRect();
-        const px1 = (sr.right - planeRect.left) / scale;
-        const py1 = (sr.top + sr.height / 2 - planeRect.top) / scale;
-        const px2 = (preview.clientX - planeRect.left) / scale;
-        const py2 = (preview.clientY - planeRect.top) / scale;
-        if (frozenLink) paths.push(`<circle cx="${px2}" cy="${py2}" r="4" fill="var(--accent)"/>`);
-        const dir = px2 >= px1 ? 1 : -1;
-        const pbend = Math.max(28, Math.abs(px2 - px1) * 0.45);
-        paths.push(`<path class="edge-curve preview" d="M ${px1} ${py1} C ${px1 + dir * pbend} ${py1}, ${px2 - dir * pbend} ${py2}, ${px2} ${py2}" />`);
-      }
-    }
-    svg.innerHTML = paths.join('');
   }
 
   /* ================= 无边框胶囊浮层菜单（支持二次点击 Toggle 关闭 + 捕获阶段全局关闭） ================= */
@@ -7308,6 +7554,7 @@ SOFTWARE.
   }
 
   async function openNodeChat(nodeId) {
+    if (ui.activeOverview && !activePage()?.nodes.some(n=>n.id===nodeId)) useOverviewOwner(findNodeOwnerPage(nodeId)?.id);
     const page = activePage();
     if (!page) return;
     if (!page.nodes.some(n => n.id === nodeId)) return;
@@ -7323,7 +7570,8 @@ SOFTWARE.
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
     if (!mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
-      const card = byId('wf-node-'+nodeId)?.getBoundingClientRect();
+      const scope=ui.activeOverview ? [...byId('trees-root').children].find(el=>el.dataset.pageId===page.id) : document;
+      const card = scope?.querySelector('#'+CSS.escape('wf-node-'+nodeId))?.getBoundingClientRect();
       if (card && card.right > bounds.right - 16) {
         ui.panX += Math.max(bounds.left + 12 - card.left,bounds.right - 16 - card.right);
         applyViewportTransform();
@@ -9060,7 +9308,7 @@ SOFTWARE.
       if (targetCard && targetCard.dataset.nodeId && targetCard.dataset.nodeId !== ui.linkingFromId) {
         ev.preventDefault();
         ev.stopPropagation();
-        return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId));
+        return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId, targetCard.closest('.overview-partition')?.dataset.pageId));
       }
       const src = activePage()?.nodes.find(n=>n.id===ui.linkingFromId);
       cancelLinkMode();
@@ -9069,6 +9317,7 @@ SOFTWARE.
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (act==='enter-partition-page') return selectPage(actionEl.dataset.pageId);
       if (act==='add-resource') return openResourceModal();
       if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);
       if (act==='disconnect-resource' || act==='remove-resource') return void runUiTask(async()=>{

@@ -100,6 +100,7 @@ SOFTWARE.
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
+    activeOverview:false,
     listView: false,
     panX: 0,
     panY: 0,
@@ -223,6 +224,7 @@ SOFTWARE.
     const page = ui.snap.pages.find((p) => p.id === pid) || ui.snap.pages[0];
     if (!page) return;
     const payload = {
+      activeOverview:Boolean(ui.activeOverview),
       pageId: page.id,
       workDir: page.workDir || '',
       projectHost: page.projectHost || '',
@@ -260,6 +262,7 @@ SOFTWARE.
       ui.snap.pages[0];
 
     if (!hitPage) return;
+    ui.activeOverview=nav.activeOverview===true;
     ui.viewPageId = hitPage.id;
     if (nav.selectedNodeId && hitPage.nodes?.some((n) => n.id === nav.selectedNodeId)) {
       hitPage.selectedNodeId = nav.selectedNodeId;
@@ -318,10 +321,24 @@ SOFTWARE.
   }
 
   /* ================= 画布平移与以鼠标为中心的滚轮缩放 ================= */
+  let planeEl,zoomReadoutEl,lastZoomPct,viewportFrame;
   function applyViewportTransform() {
-    const plane = document.getElementById('canvas-plane');
-    plane.style.transform = `translate(${Math.round(ui.panX)}px, ${Math.round(ui.panY)}px) scale(${ui.zoom.toFixed(3)})`;
-    document.getElementById('zoom-readout').textContent = `${Math.round(ui.zoom * 100)}%`;
+    planeEl ??= document.getElementById('canvas-plane');
+    planeEl.style.transform = `translate3d(${ui.panX.toFixed(2)}px,${ui.panY.toFixed(2)}px,0) scale(${ui.zoom.toFixed(3)})`;
+    const pct=Math.round(ui.zoom*100);
+    if (lastZoomPct!==pct) {
+      zoomReadoutEl ??= document.getElementById('zoom-readout');
+      zoomReadoutEl.textContent=pct+'%';
+      lastZoomPct=pct;
+    }
+    if (ui.linkPreview) queueLinkPreview();
+  }
+
+  function queueViewportTransform() {
+    if (!viewportFrame) viewportFrame=requestAnimationFrame(()=>{
+      viewportFrame=0;
+      applyViewportTransform();
+    });
   }
 
   function stepZoom(delta, centerClientX, centerClientY) {
@@ -340,8 +357,7 @@ SOFTWARE.
     ui.panX = cx - worldX * nextZoom;
     ui.panY = cy - worldY * nextZoom;
 
-    applyViewportTransform();
-    requestAnimationFrame(drawEdges);
+    queueViewportTransform();
   }
 
   function resetViewport() {
@@ -349,7 +365,6 @@ SOFTWARE.
     ui.panY = 0;
     ui.zoom = 1;
     applyViewportTransform();
-    requestAnimationFrame(drawEdges);
   }
 
   function setupCanvasGestures() {
@@ -371,14 +386,14 @@ SOFTWARE.
       } else {
         ui.panX -= e.deltaX;
         ui.panY -= e.deltaY;
-        applyViewportTransform();
+        queueViewportTransform();
       }
     }, { passive: false });
 
     stage.addEventListener('pointerdown', (e) => {
       if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, .work-tools, .partition-jump')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;
@@ -393,7 +408,7 @@ SOFTWARE.
       if (!isPanning) return;
       ui.panX = originPanX + (e.clientX - startX);
       ui.panY = originPanY + (e.clientY - startY);
-      applyViewportTransform();
+      queueViewportTransform();
     });
 
     const endPan = () => {
@@ -405,7 +420,13 @@ SOFTWARE.
 
     // 监听节点尺寸任何动态变化（如展开更多产出胶囊、窗口缩放）自动零误差重绘连线
     if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(() => requestAnimationFrame(drawEdges));
+      let width,height;
+      const ro = new ResizeObserver(([{contentRect:r}])=>{
+        if (width===r.width && height===r.height) return;
+        width=r.width;
+        height=r.height;
+        requestAnimationFrame(drawEdges);
+      });
       ro.observe(document.getElementById('trees-root'));
     }
   }

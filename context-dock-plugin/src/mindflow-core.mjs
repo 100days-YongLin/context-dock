@@ -567,7 +567,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       effort: a.effort || '',
       workspace: a.workspace || '',
       worktreeId: a.worktreeId || '',
-      updatedAt: a.updatedAt || 0,
+      updatedAt: a.updatedAt || 0, lastActivityAt:a.lastActivityAt || 0,
       workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
       host: a._hostKey || 'local'
     }))

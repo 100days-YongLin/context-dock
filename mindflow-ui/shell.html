@@ -66,8 +66,16 @@
       <button class="icon-pill-btn" data-action="add-resource">＋ 资料 / 链接</button>
     </div>
     <div class="work-hint"></div>
+    <div id="overview-empty" hidden>过去 1 小时暂无运行或活跃的任务树</div>
     <div id="canvas-plane" class="canvas-plane">
-      <svg id="edges-svg"></svg>
+      <svg id="edges-svg" aria-hidden="true">
+        <defs>
+          <marker id="mf-arrow-upstream" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/></marker>
+          <marker id="mf-arrow-downstream" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/></marker>
+        </defs>
+        <g id="edges-static-layer"></g>
+        <g id="edges-preview-layer" style="display:none"><path class="edge-curve preview"/><circle r="4" fill="var(--accent)"/></g>
+      </svg>
       <div id="trees-root" class="trees-stack" aria-label="任务和会话"></div>
     </div>
 

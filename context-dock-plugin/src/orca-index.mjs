@@ -158,6 +158,7 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
       (meta.lastRole === 'assistant' || Date.now()-Math.max(Number(a.updatedAt || 0),Number(meta.lastActivityAt || 0)) > 5000)
     return {
       ...a,
+      ...(meta?.lastActivityAt ? {lastActivityAt:meta.lastActivityAt} : {}),
       ...(meta?.questionOrdinal ? {hasPendingQuestion:true,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
       ...(finished ? {state:meta.lastRole ? 'done' : 'idle'} : {}),
       ...(folder ? {folderPath:folder.workDir} : {}),

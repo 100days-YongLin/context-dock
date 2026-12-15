@@ -15,12 +15,12 @@
   try {
     for (const key of JSON.parse(localStorage.getItem('mf-dismissed-questions-v1') || '[]')) dismissedQuestions.add(key);
   } catch {}
-  function needsAnswer(node) {
-    return Boolean(node.hasPendingQuestion && !dismissedQuestions.has(node.pendingQuestionKey));
+  function needsAnswer(node,dismissed=dismissedQuestions) {
+    return Boolean(node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
-  function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true) {
-    return node.kind!=='resource' && Boolean(needsAnswer(node) || (includeBusy && ui.busyNodes?.has(node.id)) ||
+  function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true,dismissed=dismissedQuestions) {
+    return node.kind!=='resource' && Boolean(needsAnswer(node,dismissed) || (includeBusy && ui.busyNodes?.has(node.id)) ||
       ['running','sending'].includes(node.planStepState) || ['running','sending'].includes(plan?.state) ||
       (host.online!==false && ['working','waiting','blocked'].includes(node.liveState)));
   }

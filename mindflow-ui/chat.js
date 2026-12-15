@@ -203,6 +203,7 @@
   }
 
   async function openNodeChat(nodeId) {
+    if (ui.activeOverview && !activePage()?.nodes.some(n=>n.id===nodeId)) useOverviewOwner(findNodeOwnerPage(nodeId)?.id);
     const page = activePage();
     if (!page) return;
     if (!page.nodes.some(n => n.id === nodeId)) return;
@@ -218,7 +219,8 @@
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
     if (!mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
-      const card = byId('wf-node-'+nodeId)?.getBoundingClientRect();
+      const scope=ui.activeOverview ? [...byId('trees-root').children].find(el=>el.dataset.pageId===page.id) : document;
+      const card = scope?.querySelector('#'+CSS.escape('wf-node-'+nodeId))?.getBoundingClientRect();
       if (card && card.right > bounds.right - 16) {
         ui.panX += Math.max(bounds.left + 12 - card.left,bounds.right - 16 - card.right);
         applyViewportTransform();

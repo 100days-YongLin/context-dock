@@ -63,7 +63,7 @@
 
   function saveNotifStore() {
     if (!notifStore) return;
-    for (const field of ['dismissed', 'knownDone', 'finishedAt']) {
+    for (const field of ['dismissed', 'knownDone', 'finishedAt', 'recentlySeenAt']) {
       const keys = Object.keys(notifStore[field] || {});
       if (keys.length > 400) {
         for (const k of keys.slice(0, keys.length - 300)) delete notifStore[field][k];
@@ -91,7 +91,7 @@
               dismissed: parsed.dismissed || {},
               knownDone: parsed.knownDone || {},
               runningKeys: parsed.runningKeys || {},
-              finishedAt: parsed.finishedAt || {}
+              finishedAt: parsed.finishedAt || {}, recentlySeenAt: parsed.recentlySeenAt || {}
             };
           }
         }
@@ -282,6 +282,11 @@
     store.dismissed[hit.key]=hit.token;
     if (hit.kind==='finished') {
       store.knownDone[hit.key]=hit.token;
+      // Reading a result clears its badge, but the tree stays in the one-hour overview.
+      (store.recentlySeenAt ??= {})[hit.key]=store.finishedAt[hit.key];
+      for (const [key,at] of Object.entries(store.recentlySeenAt)) {
+        if (Date.now()-at>3600000) delete store.recentlySeenAt[key];
+      }
       delete store.finishedAt[hit.key];
     }
     for (const {key,session} of hit.members) {

@@ -102,7 +102,7 @@
 
   function renderWorkflowTrees(force = false) {
     const page = activePage();
-    if (draggingTask) return;
+    if (draggingTask || ui.linkPreview?.dragging) return;
     const container = document.getElementById('trees-root');
     if (pendingProject) return;
     syncWorkspace(page);
@@ -111,16 +111,19 @@
       return;
     }
 
+    if (ui.activeOverview) return renderOverview(container,force);
     const sig = computeTreeSignature(page);
     if (!force && (sig === ui.lastTreeSig || isUserEditingInCanvas() || ui.menuOpen)) {
-      requestAnimationFrame(drawEdges);
       return;
     }
     ui.lastTreeSig = sig;
 
-    const selectedNode = resolveSelectedNodeInPage(page);
-    const selectedId = selectedNode?.id || '';
+    container.innerHTML=taskTreeHtml(page,resolveSelectedNodeInPage(page)?.id || '');
+    bindNodeCardEvents(container,page);
+    requestAnimationFrame(drawEdges);
+  }
 
+  function taskTreeHtml(page,selectedId) {
     const nodes = page.nodes.filter(n=>n.kind!=='resource');
     const resources = resourceLayout(page);
     const byParent = new Map();
@@ -132,9 +135,7 @@
     }
 
     const roots = byParent.get('__root__') || [];
-    container.innerHTML = roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page)).join('') + resources.free;
-    bindNodeCardEvents(container, page);
-    requestAnimationFrame(drawEdges);
+    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page)).join('') + resources.free;
   }
 
   function shortNodeModel(node) {
@@ -164,6 +165,7 @@
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
       <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking || state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
+        ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : ''}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
@@ -197,7 +199,8 @@
     const page = activePage();
     if (page) page.selectedNodeId = nodeId;
     document.querySelectorAll('.wf-node').forEach((el) => {
-      el.classList.toggle('selected', el.dataset.nodeId === nodeId);
+      el.classList.toggle('selected', el.dataset.nodeId === nodeId &&
+        (!ui.activeOverview || el.closest('.overview-partition')?.dataset.pageId===page?.id));
     });
     drawEdges();
     // 异步持久化选中节点到后端，杜绝 3.5s 轮询将选区跳回旧节点
@@ -217,16 +220,16 @@
     });
     const page = activePage();
     if (page && typeof syncWorkspace === 'function') syncWorkspace(page);
-    requestAnimationFrame(drawEdges);
+    queueLinkPreview();
   }
 
-  async function finishManualLink(parentId, childId) {
+  async function finishManualLink(parentId, childId, targetPageId) {
     const page = activePage();
     cancelLinkMode();
     if (!page || !parentId || !childId || parentId === childId) return;
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
-    if (!child || !parent) return;
+    if (!child || !parent || (targetPageId && targetPageId!==page.id)) return showToast('请连接同一子项目内的节点');
     if (parent.kind==='resource') return changeResourceLink(child,parent,'upstream');
     if (child.kind==='resource') return changeResourceLink(parent,child,'downstream');
     const disconnecting = child.parentId === parentId;
@@ -260,7 +263,7 @@
     if (!frozenLink) return;
     frozenLink=null;
     dropCreate.hidden=true;
-    requestAnimationFrame(drawEdges);
+    queueLinkPreview();
   }
   function openDownstreamAt(src,target,{clientX,clientY}) {
     if (!src || !target?.closest('#map-area') || target.closest('.work-tools,.zoom-hud,.wf-node')) return;
@@ -295,7 +298,7 @@
       const current=activePage()?.nodes.find(n=>n.id===src.id);
       if (current) choice==='agent'?openTaskModal('create-child',current):openResourceModal(current);
     };
-    drawEdges();
+    queueLinkPreview();
   }
   document.addEventListener('pointerdown',e=>{
     if (frozenLink && !dropCreate.contains(e.target)) closeDropCreate();
@@ -314,21 +317,15 @@
         return;
       }
       cancelLinkMode();
+      if (ui.activeOverview) useOverviewOwner(card.closest(".overview-partition").dataset.pageId);
       const startX = e.clientX;
       const startY = e.clientY;
       let dragged = false;
-      let hoveredCard = null;
+      startLinkPreview(card);
       ui.linkingFromId = nodeId;
       ui.linkPreview = { fromId: nodeId, clientX: startX, clientY: startY, dragging: true };
       card.classList.add('linking-source');
       document.body.classList.add('linking-mode');
-
-      const clearHover = () => {
-        if (hoveredCard) {
-          hoveredCard.classList.remove('link-target');
-          hoveredCard = null;
-        }
-      };
 
       const onMove = (mv) => {
         if (mv.pointerId !== e.pointerId) return;
@@ -336,13 +333,7 @@
           dragged = true;
         }
         ui.linkPreview = { fromId: nodeId, clientX: mv.clientX, clientY: mv.clientY, dragging: true };
-        clearHover();
-        const hit = document.elementFromPoint(mv.clientX, mv.clientY)?.closest('.wf-node');
-        if (hit && hit.dataset.nodeId !== nodeId) {
-          hoveredCard = hit;
-          hoveredCard.classList.add('link-target');
-        }
-        drawEdges();
+        queueLinkPreview();
       };
 
       const onUp = (up) => {
@@ -350,7 +341,6 @@
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
-        clearHover();
         if (ui.linkingFromId!==nodeId) return;
         if (up.type === 'pointercancel') {
           cancelLinkMode();
@@ -364,7 +354,7 @@
           const targetId = hit?.dataset?.nodeId || '';
           cancelLinkMode();
           if (targetId && targetId !== nodeId) {
-            void runUiTask(() => finishManualLink(nodeId, targetId));
+            void runUiTask(() => finishManualLink(nodeId, targetId, hit.closest('.overview-partition')?.dataset.pageId));
           } else if (!targetId) {
             const src = activePage()?.nodes.find(n=>n.id===nodeId);
             openDownstreamAt(src,document.elementFromPoint(up.clientX,up.clientY),up);
@@ -379,7 +369,7 @@
           hint.textContent = srcNode.kind==='resource' ? '点击任务卡片添加输入资料，或点空白画布新建 Agent（Esc 取消）' :
             '点击目标卡片连接，或点空白画布直接新建 Agent / 资料（Esc 取消）';
         }
-        drawEdges();
+        queueLinkPreview();
       };
 
       window.addEventListener('pointermove', onMove);
@@ -391,18 +381,16 @@
   document.addEventListener('pointermove', (mv) => {
     if (!ui.linkingFromId || ui.linkPreview?.dragging) return;
     ui.linkPreview = { fromId: ui.linkingFromId, clientX: mv.clientX, clientY: mv.clientY, dragging: false };
-    document.querySelectorAll('.wf-node.link-target').forEach((el) => el.classList.remove('link-target'));
-    const hit = mv.target?.closest?.('.wf-node');
-    if (hit && hit.dataset.nodeId !== ui.linkingFromId) {
-      hit.classList.add('link-target');
-    }
-    requestAnimationFrame(drawEdges);
+    queueLinkPreview();
   });
 
   function bindNodeCardEvents(container, page) {
     container.querySelectorAll('.wf-node').forEach((card) => {
       const nodeId = card.dataset.nodeId;
-      bindMove(card, page);
+      if (!ui.activeOverview) bindMove(card, page);
+      else card.addEventListener('click',ev=>{
+        if (!ui.linkingFromId && !ev.target.closest('a')) useOverviewOwner(page.id);
+      },true);
       bindLinkPort(card, nodeId);
       if (card.classList.contains('resource-node')) return;
       card.addEventListener('dragover', (ev) => {
@@ -452,80 +440,6 @@
         document.body.classList.remove('dragging-context');
       });
     });
-  }
-
-  /* ================= 丝滑三次贝塞尔连线绘制 ================= */
-  function drawEdges() {
-    const svg = document.getElementById('edges-svg');
-    const plane = document.getElementById('canvas-plane');
-    const planeRect = plane.getBoundingClientRect();
-    const scale = ui.zoom || 1;
-    const page = activePage();
-    if (!page) {
-      svg.innerHTML = '';
-      return;
-    }
-
-    const selId = resolveSelectedNodeInPage(page)?.id || '';
-    const paths = [`<defs>${['upstream','downstream'].map(direction=>`
-      <marker id="mf-arrow-${direction}" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto">
-        <path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/>
-      </marker>`).join('')}</defs>`];
-    const {edges} = resourceLayout(page,false);
-    for (const n of [...page.nodes,...edges]) {
-      if (!n.parentId) continue;
-      const parentEl = document.getElementById(`wf-node-${n.parentId}`);
-      const childEl = document.getElementById(`wf-node-${n.id}`);
-      if (!parentEl || !childEl) continue;
-
-      const pr = parentEl.getBoundingClientRect();
-      const cr = childEl.getBoundingClientRect();
-
-      const vertical = Math.abs(cr.left-pr.left) < pr.width && Math.abs(cr.top-pr.top) > pr.height;
-      const dir = vertical ? Math.sign(cr.top-pr.top) : (cr.left >= pr.left ? 1 : -1);
-      const dx = vertical ? 0 : dir, dy = vertical ? dir : 0;
-      const x1 = (pr.left + pr.width*(1+dx)/2 - planeRect.left)/scale;
-      const y1 = (pr.top + pr.height*(1+dy)/2 - planeRect.top)/scale;
-      const x2 = (cr.left + cr.width*(1-dx)/2 - planeRect.left)/scale;
-      const y2 = (cr.top + cr.height*(1-dy)/2 - planeRect.top)/scale;
-      const bend = Math.max(28,Math.abs(vertical ? y2-y1 : x2-x1)*0.48);
-
-      const isSub = Boolean(n.subagent || n.planStepId);
-      const isStepWorking = n.planStepState === 'sending' || n.planStepState === 'running';
-      const isWorking = !n.direction && (
-        ui.busyNodes.has(n.id) ||
-        isStepWorking ||
-        n.liveState === 'working' ||
-        n.liveState === 'blocked' ||
-        n.liveState === 'waiting');
-      const isSel = selId === n.id || selId === n.parentId;
-      const cls = n.direction ? 'edge-curve data-flow '+n.direction : isWorking ? 'edge-curve working' : (isSel ? 'edge-curve selected' : (isSub ? 'edge-curve subagent' : 'edge-curve'));
-
-      const marker = n.direction ? ` marker-end="url(#mf-arrow-${n.direction})"` : '';
-      paths.push(`<path class="${cls}"${marker} d="M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}" />`);
-      const wireLabel = n.direction ? n.label : resolveNodeDuty(n);
-      if (wireLabel) {
-        const mx = Math.round((x1 + x2) / 2);
-        const my = Math.round((y1 + y2) / 2);
-        paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${n.direction || 'duty'}">${esc(wireLabel)}</div></foreignObject>`);
-      }
-    }
-    const preview=frozenLink || ui.linkPreview;
-    if (preview) {
-      const srcEl = document.getElementById(`wf-node-${preview.fromId}`);
-      if (srcEl) {
-        const sr = srcEl.getBoundingClientRect();
-        const px1 = (sr.right - planeRect.left) / scale;
-        const py1 = (sr.top + sr.height / 2 - planeRect.top) / scale;
-        const px2 = (preview.clientX - planeRect.left) / scale;
-        const py2 = (preview.clientY - planeRect.top) / scale;
-        if (frozenLink) paths.push(`<circle cx="${px2}" cy="${py2}" r="4" fill="var(--accent)"/>`);
-        const dir = px2 >= px1 ? 1 : -1;
-        const pbend = Math.max(28, Math.abs(px2 - px1) * 0.45);
-        paths.push(`<path class="edge-curve preview" d="M ${px1} ${py1} C ${px1 + dir * pbend} ${py1}, ${px2 - dir * pbend} ${py2}, ${px2} ${py2}" />`);
-      }
-    }
-    svg.innerHTML = paths.join('');
   }
 
   /* ================= 无边框胶囊浮层菜单（支持二次点击 Toggle 关闭 + 捕获阶段全局关闭） ================= */

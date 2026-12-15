@@ -311,8 +311,10 @@
       stage.classList.remove('dropping-resource');
       if (!external(ev)) return;
       ev.preventDefault();
-      const page = activePage(), dt = ev.dataTransfer;
       const task = ev.target.closest('.wf-node:not(.resource-node)');
+      if (ui.activeOverview && !task) return showToast('请将资料拖到目标任务卡片上');
+      if (ui.activeOverview) useOverviewOwner(task.closest('.overview-partition').dataset.pageId);
+      const page = activePage(), dt = ev.dataTransfer;
       const bounds = byId('trees-root').getBoundingClientRect();
       const params = task ? {connectToTaskId:task.dataset.nodeId} :
         {offset:{x:(ev.clientX-bounds.left)/ui.zoom-100,y:(ev.clientY-bounds.top)/ui.zoom-36}};

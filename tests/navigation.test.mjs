@@ -469,7 +469,7 @@ test('drawer width clamps, persists across both stores and supports keyboard and
   classes.remove=classes.delete
   const handle={setPointerCapture(){},setAttribute(k,v){values[k]=v}}
   const stage={classList:classes,getBoundingClientRect:()=>({right:1100,width:1000})}
-  let px
+  let px,flush
   const drawer={getBoundingClientRect:()=>({width:parseInt(px)||540})}
   const style={setProperty(k,v){px=v},removeProperty(){px=null}}
   const runtime=read('mindflow-ui/runtime.js'), workspace=read('mindflow-ui/workspace.js')
@@ -477,11 +477,13 @@ test('drawer width clamps, persists across both stores and supports keyboard and
   vm.runInNewContext(runtime.slice(runtime.indexOf('  const chatWidthKey'),runtime.indexOf('  async function loadPersistedTheme'))+
     workspace.slice(workspace.indexOf('  function bindInspectorResizer')),{
       byId:id=>({'inspector-resizer':handle,stage,inspector:drawer})[id],document:{documentElement:{style}},
-      localStorage:store,window:{orca:{storage:{set:store.setItem}}},mobileMedia:{matches:false},requestAnimationFrame(){},drawEdges(){}
+      localStorage:store,window:{orca:{storage:{set:store.setItem}}},mobileMedia:{matches:false},requestAnimationFrame(fn){flush=fn;return 1},cancelAnimationFrame(){flush=null},drawEdges(){}
     })
   const ev={button:0,pointerId:1,preventDefault(){},stopPropagation(){}}
   handle.onpointerdown(ev)
   handle.onpointermove({...ev,clientX:0})
+  assert.equal(px,undefined)
+  flush()
   assert.equal(px,'740px')
   handle.onpointermove({...ev,clientX:1099})
   handle.onpointerup(ev)
@@ -758,13 +760,14 @@ test('question card submits a choice directly, bypassing queue and hiding before
 
 test('canvas draws duties and resource captions but no fallback model labels',async()=>{
   const {resolveNodeDuty}=await import('../mindflow-hub/team.mjs')
-  const source=fs.readFileSync(new URL('../mindflow-ui/canvas.js',import.meta.url),'utf8')
-  const svg={},box={getBoundingClientRect:()=>({left:0,top:0,width:100,height:50})}
+  const source=fs.readFileSync(new URL('../mindflow-ui/edges.js',import.meta.url),'utf8')
+  const svg={children:[]},box={getBoundingClientRect:()=>({left:0,top:0,width:100,height:50})}
+  box.querySelectorAll=()=>['p','c','doc'].map(nodeId=>({...box,dataset:{nodeId}}))
   const child={id:'c',parentId:'p',title:'CodingAgent',model:'GPT-6.3-Astra'}
-  const c=vm.createContext({ui:{busyNodes:new Set()},document:{getElementById:id=>id==='edges-svg'?svg:box},
+  const c=vm.createContext({ui:{busyNodes:new Set()},draggingTask:false,byId:id=>id==='edges-static-layer'?svg:box,
     activePage:()=>({nodes:[child]}),resolveSelectedNodeInPage:()=>null,resolveNodeDuty,esc:String,frozenLink:null,
     resourceLayout:()=>({edges:[{id:'doc',parentId:'p',direction:'downstream',label:'输出 → 飞书文档'}]})})
-  vm.runInContext(source.slice(source.indexOf('  function drawEdges()'),source.indexOf('  let menuAnchor')),c)
+  vm.runInContext(source,c)
   c.drawEdges()
   assert.match(svg.innerHTML,/>代码<.*输出 → 飞书文档/s)
   child.duty='绘图'
@@ -775,4 +778,71 @@ test('canvas draws duties and resource captions but no fallback model labels',as
   c.drawEdges()
   assert.doesNotMatch(svg.innerHTML,/GPT|Astra|class="edge-above-label .*duty"/)
   assert.match(svg.innerHTML,/输出 → 飞书文档/)
+})
+
+test('overview includes whole active trees, drops stale siblings and isolates workspace offsets',()=>{
+  const now=1700000000000,old=now-10800000
+  const page=(id,nodes)=>({id,title:id,nodes:nodes.map(n=>({createdAt:old,...n}))})
+  const a=page('A',[{id:'root',offset:{x:600,y:400}},{id:'child',parentId:'root'},
+    {id:'live',parentId:'child',liveState:'working',upstreamIds:['doc']},
+    {id:'idle',parentId:'root',downstreamIds:['doc']},{id:'stale'},
+    {id:'doc',kind:'resource',freePosition:true,offset:{x:-80,y:0}},{id:'extra',kind:'resource'}])
+  const b=page('B',[{id:'recent',orcaSessionId:'s'}])
+  const stale=page('C',[{id:'old',liveState:'done'}])
+  const snapshot={pages:[stale,b,a],orcaSessions:[{orcaSessionId:'s',lastActivityAt:now-1200000}]}
+  const {context:c}=panel()
+  loadTaskStatus(c)
+  c.esc=String
+  for (const name of ['desk','overview']) vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8'),c)
+  const parts=c.collectActiveOverviewPartitions(snapshot,now)
+  assert.deepEqual(Array.from(parts,p=>p.page.id),['A','B'])
+  assert.deepEqual([...parts[0].activeNodesSet].sort(),['child','idle','live','root'])
+  assert.deepEqual(parts[0].attachedResources.map(n=>n.id),['doc'])
+  assert.ok(c.overviewPage(parts[0]).nodes.every(n=>!n.offset && !n.freePosition))
+  assert.equal(a.nodes[0].offset.x,600)
+  assert.match(c.partitionHtml(parts[0],'tree'),/overview-partition.*data-page-id="A"[\s\S]*partition-badge[\s\S]*进入画布[\s\S]*partition-frame">tree/)
+  assert.equal(c.collectActiveOverviewPartitions(snapshot,now+2400001).length,1)
+  stale.nodes[0].messageQueue=[{}]
+  assert.ok(c.collectActiveOverviewPartitions(snapshot,now).slice(0,2).some(p=>p.page.id==='C'))
+  stale.nodes[0].messageQueue=[]
+  stale.nodes[0].hasPendingQuestion=true
+  stale.nodes[0].pendingQuestionKey='q'
+  assert.equal(c.collectActiveOverviewPartitions(snapshot,now).length,3)
+  assert.equal(c.collectActiveOverviewPartitions(snapshot,now,{dismissed:new Set(['q'])}).length,2)
+})
+
+test('overview aligns chat ownership without exiting until a normal project is selected',async()=>{
+  const {context:c}=panel()
+  const ui=c.ui
+  Object.assign(ui,{activeOverview:true,viewPageId:'a',inspectorOpen:false})
+  for (const p of ui.snap.pages) p.nodes=[{id:'node-'+p.id}]
+  Object.assign(c,{cancelLinkMode(){},closeDropCreate(){},savePersistedNavState(){},sessionIntent:0,currentNotifItems:[],
+    document:{getElementById:()=>({classList:{remove(){}}})},mobileMedia:{matches:true},highlightSelectedNodeDomOnly(){},refreshInspectorChat(){}})
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/overview.js',import.meta.url),'utf8'),c)
+  const chat=fs.readFileSync(new URL('../mindflow-ui/chat.js',import.meta.url),'utf8')
+  vm.runInContext(chat.slice(chat.indexOf('  async function openNodeChat'),chat.indexOf('  function closeInspector')),c)
+  await c.openNodeChat('node-b')
+  assert.equal(c.activePage().id,'b')
+  assert.equal(ui.activeOverview,true)
+  c.openProject({page:c.activePage()})
+  assert.equal(ui.activeOverview,false)
+  assert.equal(c.activePage().id,'b')
+})
+
+test('edge drag updates only adjacent paths from cached local rectangles',()=>{
+  const attributes=()=>({setAttribute(k,v){this[k]=v}})
+  const nodes=['a','b','c'].map((id,i)=>({id,parentId:i?['a','b'][i-1]:null}))
+  let reads=0
+  const cards=nodes.map(({id},i)=>({dataset:{nodeId:id},getBoundingClientRect(){reads++;return {left:i*200,top:0,width:100,height:50}}}))
+  const layer={children:Array.from({length:4},attributes)},elements={'edges-static-layer':layer,
+    'canvas-plane':{getBoundingClientRect:()=>({left:0,top:0})},'trees-root':{querySelectorAll:()=>cards}}
+  const c=vm.createContext({byId:id=>elements[id],ui:{busyNodes:new Set()},activePage:()=>({nodes}),resolveSelectedNodeInPage:()=>null,
+    draggingTask:false,resourceLayout:()=>({edges:[]}),resolveNodeDuty:()=> '代码',esc:String,frozenLink:null})
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/edges.js',import.meta.url),'utf8'),c)
+  c.drawEdges()
+  for(let i=1;i<=30;i++) c.moveCardEdges(cards[0],i,0)
+  assert.equal(reads,3)
+  assert.match(layer.children[0].d,/^M 130 25 .*200 25$/)
+  assert.equal(layer.children[1].x,81)
+  assert.equal(layer.children[2].d,undefined)
 })

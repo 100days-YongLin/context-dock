@@ -8,6 +8,12 @@
 
   // The displayed tab belongs to this panel. Background snapshots are shared by all devices.
   function displayPage(pageId) {
+    if (ui.activeOverview) {
+      cancelLinkMode();
+      closeDropCreate();
+      ui.activeOverview=false;
+      ui.overviewPages=[];
+    }
     navigationVersion++;
     pendingProject = null;
     byId('stage').inert = false;
@@ -123,7 +129,7 @@
   function openProject(item,session) {
     if (!item) return;
     if (item.page) {
-      if (pendingProject || item.page.id !== activePage()?.id) selectPage(item.page.id);
+      if (ui.activeOverview || pendingProject || item.page.id !== activePage()?.id) selectPage(item.page.id);
       return;
     }
     const p = item.project;
@@ -355,13 +361,13 @@
     const child = track.id === 'ws-tabs';
     if (e.button !== 0 || !e.isPrimary || (!child && rows.length < 2)) return;
     const button = e.currentTarget;
-    const tabs = [...track.children];
+    const tabs = [...track.children].filter(t=>!t.dataset?.overviewTab);
     let dragging = false, x = e.clientX, target = from, frame, marker, groupBtn, y = e.clientY;
 
     function indicate() {
       marker?.classList.remove('drop-before','drop-after');
       groupBtn?.classList.remove('drop-group-target');
-      groupBtn = child && document.elementFromPoint(x,y)?.closest('#group-tabs .ws-tab') || null;
+      groupBtn = child && document.elementFromPoint(x,y)?.closest('#group-tabs .ws-tab[data-group-key]') || null;
       if (groupBtn && 'items:'+groupBtn.dataset.groupKey !== scope) {
         groupBtn.classList.add('drop-group-target');
         return;
@@ -436,7 +442,11 @@
     edit.title = kind === '项目' ? '管理项目分组' : '管理子项目与归属';
     edit.setAttribute('aria-label',edit.title);
     if (!edit.querySelector('svg')) edit.insertAdjacentHTML('beforeend',ICONS.pencil);
-    const signature = JSON.stringify([scope,activeIndex,rows]);
+    const overview=scope==='groups' && {
+      count:ui.overviewParts.reduce((count,p)=>count+p.roots.length,0),
+      busy:ui.overviewParts.some(p=>p.hasLive)
+    };
+    const signature = JSON.stringify([scope,activeIndex,rows,overview]);
     if (track.dataset.signature === signature) return;
     track.dataset.signature = signature;
     const buttons = rows.map((row,i)=>{
@@ -466,16 +476,27 @@
         e.preventDefault();
         const to = i + (e.key === 'ArrowLeft' ? -1 : 1);
         moveTab(rows,scope,i,to);
-        track.children[to]?.focus();
+        buttons[to]?.focus();
       };
       button.onclick = () => runUiTask(()=>select(i));
       return button;
     });
     track.replaceChildren(...buttons);
+    if (overview) {
+      const tab=document.createElement('button');
+      tab.dataset.overviewTab='true';
+      tab.className='ws-tab'+(ui.activeOverview?' active':'')+(overview.busy?' is-running':'');
+      tab.setAttribute('aria-pressed',String(ui.activeOverview));
+      tab.innerHTML=(overview.busy?'<span class="tab-running-dot"></span>':'')+'活跃总览'+
+        (overview.count?'<small>'+overview.count+'</small>':'');
+      tab.onclick=openActiveOverview;
+      track.prepend(tab);
+      if (ui.activeOverview) track.scrollLeft=0;
+    }
     const focus = buttons[activeIndex];
     if (focus) {
       const bounds = track.getBoundingClientRect(), tab = focus.getBoundingClientRect();
-      const inset = track.id==='group-tabs' ? 12 : 0;
+      const inset = overview ? track.firstElementChild.offsetWidth+16 : 0;
       if (tab.left < bounds.left+inset) track.scrollLeft += tab.left - bounds.left - inset;
       else if (tab.right > bounds.right-inset) track.scrollLeft += tab.right - bounds.right + inset;
     }
@@ -514,17 +535,23 @@
     for (const [scope,keys] of pendingOrders) applyTabOrder(scope,keys);
     const groups = projectGroups(ui.snap);
     applyTabActivity(groups,currentNotifItems);
+    ui.overviewParts=collectActiveOverviewPartitions(ui.snap,Date.now(),{
+      groups,busy:ui.busyNodes,dismissed:dismissedQuestions,finishedAt:{...notifStore?.recentlySeenAt,...notifStore?.finishedAt}
+    });
+    document.body.classList.toggle('active-overview',ui.activeOverview);
+    byId('overview-empty').hidden=!ui.activeOverview || Boolean(ui.overviewParts.length);
     const matches = i => pendingProject
       ? i.editKey === pendingProject.editKey : i.page === page;
     const selected = groups.find(g => g.items.some(matches));
     if (!selected) return;
-    if (!pendingProject) groupHistory.set(selected.key,page.id);
+    if (!pendingProject && !ui.activeOverview) groupHistory.set(selected.key,page.id);
     const preferred = group => group.items.find(i=>i.page?.id && i.page.id === groupHistory.get(group.key))
       || group.items.find(i=>i.page) || group.items[0];
     paintTabs(byId('group-tabs'),groups.map(g=>({
       editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g)?.page?.id || preferred(g)?.dir,
       key:g.key,busy:g.busy,done:g.done
-    })),groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
+    })),ui.activeOverview?-1:groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
+    if (ui.activeOverview) return paintPartitionTabs(byId('ws-tabs'),ui.overviewParts);
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       currentGroupKey:i.currentGroupKey,defaultGroupKey:i.defaultGroupKey,hasGroupOverride:i.hasGroupOverride,host:i.host,

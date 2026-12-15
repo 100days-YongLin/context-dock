@@ -529,7 +529,7 @@ export function createStandaloneHub({
         worktreeId: a.worktreeId || '',
         workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
         workspace: a.workspace || '',
-        updatedAt: a.updatedAt || 0,
+        updatedAt: a.updatedAt || 0, lastActivityAt:a.lastActivityAt || 0,
         orcaSessionId: a.orcaSessionId,
         title: a.title || a.workspace || '未命名会话',
         agent: a.agent || 'antigravity',

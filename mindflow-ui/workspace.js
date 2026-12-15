@@ -4,7 +4,7 @@
     if (!page) return;
     byId('ins-close-btn').setAttribute('aria-label','返回任务');
     if (!ui.linkingFromId) {
-      byId('stage').querySelector('.work-hint').textContent = '拖动卡片调整位置，拖入文件、飞书或 GitHub 链接作输入，右端圆点拉线连接子任务或下游目标';
+      byId('stage').querySelector('.work-hint').textContent = ui.activeOverview?'跨项目活跃总览 · 运行中与最近 1 小时活跃的完整任务树':'拖动卡片调整位置，拖入文件、飞书或 GitHub 链接作输入，右端圆点拉线连接子任务或下游目标';
     }
     if (ui.inspectorOpen && !page.nodes.some(n => n.id === ui.inspectorNodeId)) closeInspector();
     const current = page.nodes.find(n => n.id === ui.inspectorNodeId);
@@ -27,7 +27,12 @@
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
       if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
-      let position, moved = false;
+      let position, frame, moved = false;
+      const paint=()=>{
+        frame=0;
+        card.style.transform=`translate3d(${position.x}px,${position.y}px,0)`;
+        moveCardEdges(card,position.x-start.x,position.y-start.y);
+      };
       const oldTransform = card.style.transform;
       const move = ev => {
         if (ev.pointerId !== e.pointerId) return;
@@ -39,8 +44,7 @@
           card.classList.add('moving');
         }
         position = {x:Math.round(start.x+dx/ui.zoom),y:Math.round(start.y+dy/ui.zoom)};
-        card.style.transform = `translate(${position.x}px,${position.y}px)`;
-        drawEdges();
+        if (!frame) frame=requestAnimationFrame(paint);
       };
       const finish = ev => {
         if (ev.pointerId !== e.pointerId) return;
@@ -48,6 +52,7 @@
         window.removeEventListener('pointerup',finish);
         window.removeEventListener('pointercancel',finish);
         if (!moved) return;
+        if (frame) { cancelAnimationFrame(frame); paint(); }
         draggingTask = false;
         card.classList.remove('moving');
         card.addEventListener('click',stopClick,true);
@@ -58,6 +63,7 @@
           drawEdges();
           return;
         }
+        requestAnimationFrame(drawEdges);
         void runUiTask(() => moveTask(page.id,{nodeId:node.id,...position}));
       };
       window.addEventListener('pointermove',move);
@@ -229,9 +235,9 @@
   }
 
   function bindInspectorResizer(handle,stage,drawer) {
-    let pointer = null, width;
+    let pointer = null, width, bounds, frame, desiredWidth;
     function update(value) {
-      const max = Math.max(320,Math.floor(stage.getBoundingClientRect().width-260));
+      const max = Math.max(320,Math.floor((bounds || stage.getBoundingClientRect()).width-260));
       const next = Math.max(320,Math.min(max,Math.round(value ?? drawer.getBoundingClientRect().width)));
       handle.setAttribute('aria-valuemin','320');
       handle.setAttribute('aria-valuemax',String(max));
@@ -254,14 +260,18 @@
       handle.setPointerCapture(e.pointerId);
       pointer=e.pointerId;
       width=null;
+      bounds=stage.getBoundingClientRect();
       stage.classList.add('resizing-chat');
     };
     handle.onpointermove = e=>{
-      if (pointer===e.pointerId) update(stage.getBoundingClientRect().right-e.clientX);
+      if (pointer!==e.pointerId) return;
+      desiredWidth=bounds.right-e.clientX;
+      if (!frame) frame=requestAnimationFrame(()=>{ frame=0; update(desiredWidth); });
     };
     handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = e=>{
       if (pointer!==e.pointerId) return;
-      pointer=null;
+      if (frame) { cancelAnimationFrame(frame); frame=0; update(desiredWidth); }
+      pointer=bounds=null;
       stage.classList.remove('resizing-chat');
       if (width!=null) commit(width);
     };
@@ -277,7 +287,7 @@
     };
     update();
     if (typeof ResizeObserver!=='undefined') {
-      const observer = new ResizeObserver(()=>update());
+      const observer = new ResizeObserver(()=>{ if (!bounds) update(); });
       observer.observe(stage);
       observer.observe(drawer);
     }

@@ -218,7 +218,7 @@
       if (targetCard && targetCard.dataset.nodeId && targetCard.dataset.nodeId !== ui.linkingFromId) {
         ev.preventDefault();
         ev.stopPropagation();
-        return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId));
+        return void runUiTask(() => finishManualLink(ui.linkingFromId, targetCard.dataset.nodeId, targetCard.closest('.overview-partition')?.dataset.pageId));
       }
       const src = activePage()?.nodes.find(n=>n.id===ui.linkingFromId);
       cancelLinkMode();
@@ -227,6 +227,7 @@
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (act==='enter-partition-page') return selectPage(actionEl.dataset.pageId);
       if (act==='add-resource') return openResourceModal();
       if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);
       if (act==='disconnect-resource' || act==='remove-resource') return void runUiTask(async()=>{

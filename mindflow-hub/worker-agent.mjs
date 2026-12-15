@@ -6,7 +6,7 @@
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
-import { workerPrompt } from './context.mjs'
+import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
 import { execFile } from 'node:child_process'
@@ -291,26 +291,7 @@ export function startMindflowWorkerConnector({
       for (const n of snap.nodes || []) {
         if (n.id.startsWith('session/structured-agent-session-')) {
           const sid = n.id.slice('session/structured-agent-session-'.length)
-          const outs = []
-          for (const run of n.outputs || []) {
-            if (run.files && run.files.length > 0) {
-              for (const f of run.files) {
-                outs.push({
-                  id: f.key,
-                  title: f.name,
-                  filePath: f.filePath,
-                  summary: run.summary || run.title
-                })
-              }
-            } else {
-              outs.push({
-                id: run.id,
-                title: run.title,
-                filePath: run.resultMdPath || '',
-                summary: run.summary || ''
-              })
-            }
-          }
+          const outs = collectRunOutputs(n.outputs || [])
           if (outs.length > 0) outputsBySession[sid] = outs
         }
 

@@ -642,3 +642,31 @@ test('notification previews keep the parent summary and prioritize at most two a
   assert.match(c.renderNotifRowHtml(hit),/data-member-id="n1".*需处理.*另有 3 个已完成子代理/s)
   assert.equal(c.notifMicroModel({model:'Antigravity · Claude Sonnet 4.6'}),'Sonnet 4.6')
 })
+
+test('legacy drawer counts and draggable indexes use the same cleaned outputs',async()=>{
+  const {cleanNodeOutputs}=await import('../mindflow-hub/context.mjs')
+  const page={nodes:[{id:'p',outputs:[
+    {title:'draft.xml',filePath:'/a/draft.xml'},
+    {title:'result.md',filePath:'/outputs/new/result.md'},
+    {title:'draft.xml',filePath:'/a//draft.xml'},
+    {title:'文稿',filePath:'/b/doc.md'},
+    {title:'result.md',filePath:'/outputs/old/result.md'}
+  ]}]}
+  const node=page.nodes[0], listeners={}
+  const pill={dataset:{nodeId:'p',outIdx:'1'},addEventListener:(event,fn)=>listeners[event]=fn}
+  const ctx=vm.createContext({cleanNodeOutputs,node,page,ui:{expandedOutputs:new Set()},esc:String,ICONS:{},
+    byId:()=>({querySelectorAll:()=>[pill]}),document:{body:{classList:{add(){}}}}})
+  const read=name=>fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8')
+  const src=read('workspace'), canvas=read('canvas')
+  vm.runInContext(src.slice(src.indexOf('  function renderOutputRail'),src.indexOf('  function showTaskDetails')),ctx)
+  const html=ctx.renderOutputRail(node,cleanNodeOutputs(node.outputs))
+  assert.match(html,/产出 · 2/)
+  assert.equal(html.match(/class="out-pill"/g).length,2)
+  assert.doesNotMatch(html,/result\.md/)
+  const start=canvas.indexOf('  function bindOutputs(')
+  vm.runInContext(canvas.slice(start,canvas.indexOf('\n  }',start)+4),ctx)
+  ctx.bindOutputs(page)
+  let payload
+  listeners.dragstart({dataTransfer:{setData:(_,json)=>payload=JSON.parse(json)}})
+  assert.equal(payload.filePath,'/b/doc.md')
+})

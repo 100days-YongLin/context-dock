@@ -1,7 +1,7 @@
 import { workflows,planTree } from './workflows.mjs'
 import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
-import { contextHeader, nodeIdentityHint } from './context.mjs'
+import { contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
@@ -443,33 +443,7 @@ function collectNodeOutputs(node, vaultSnap) {
     ? vaultSnap.nodes.find((vn) => vn.id === sessionVaultId)
     : null
 
-  const mergedOutputs = [...(node.outputs || [])]
-  const seenOut = new Set(mergedOutputs.map((o) => o.filePath || o.title))
-  if (sNode && Array.isArray(sNode.outputs)) {
-    for (const run of sNode.outputs) {
-      if (run.files && run.files.length > 0) {
-        for (const f of run.files) {
-          if (seenOut.has(f.filePath)) continue
-          seenOut.add(f.filePath)
-          mergedOutputs.push({
-            id: f.key,
-            title: f.name,
-            filePath: f.filePath,
-            summary: run.summary || run.title
-          })
-        }
-      } else if (!seenOut.has(run.title)) {
-        seenOut.add(run.title)
-        mergedOutputs.push({
-          id: run.id,
-          title: run.title,
-          filePath: run.resultMdPath || '',
-          summary: run.summary || ''
-        })
-      }
-    }
-  }
-  return mergedOutputs
+  return collectRunOutputs(sNode?.outputs || [],node.outputs || [])
 }
 
 export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false } = {}) {

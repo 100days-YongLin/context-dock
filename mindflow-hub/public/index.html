@@ -2608,6 +2608,42 @@ function documentLink(value) {
   return {url:url.origin+url.pathname.replace(/\/$/,''),docToken:token}
 }
 
+// Compare portable paths without changing the path used to open a file on its worker.
+function outputPathKey(value) {
+  const path = String(value || '').trim().replaceAll('\\','/').normalize('NFC')
+  const parts = []
+  for (const part of path.split('/')) {
+    if (!part || part==='.') continue
+    if (part==='..' && parts.length && parts.at(-1)!=='..') parts.pop()
+    else parts.push(part)
+  }
+  return (path.startsWith('/')?'/':'')+parts.join('/')
+}
+
+function archivedResult(path) {
+  return /(?:^|\/)outputs\/[^/]+\/result\.md$/.test(path)
+}
+
+// Older workers flattened the archive wrapper into the same list as deliverables.
+function cleanNodeOutputs(rawOutputs) {
+  const outputs = Array.isArray(rawOutputs) ? rawOutputs : []
+  const hasDeliverables = outputs.some(o=>o.filePath && !archivedResult(outputPathKey(o.filePath)))
+  const seen = new Set(), summaries = new Set(), result = []
+  for (const out of outputs) {
+    const path = outputPathKey(out.filePath)
+    const key = path || outputPathKey(out.title)
+    if (seen.has(key)) continue
+    if (out.title==='result.md' && archivedResult(path)) {
+      const summary = String(out.summary || '').replace(/\s+/g,' ').trim()
+      if (hasDeliverables || summaries.has(summary || path)) continue
+      summaries.add(summary || path)
+      result.push({...out,title:summary.slice(0,48) || '任务总结'})
+    } else result.push(out)
+    seen.add(key)
+  }
+  return result
+}
+
   /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
   /*! GitHub mark from https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg
 MIT License
@@ -4024,6 +4060,32 @@ SOFTWARE.
     });
   }
 
+  function renderOutputRail(node,outputs) {
+    const outExpanded = ui.expandedOutputs.has(node.id);
+    const shownOutputs = outExpanded ? outputs : outputs.slice(0, 4);
+    const hiddenOutCount = outputs.length - shownOutputs.length;
+
+    return outputs.length > 0
+      ? `<span class="ins-meta-key">产出 · ${outputs.length}</span><div class="ins-meta-vals out-rail">
+          ${shownOutputs.map((out, oIdx) => `
+            <span class="out-pill"
+                  draggable="true"
+                  data-action="open-input-target"
+                  data-url=""
+                  data-file-path="${esc(out.filePath || '')}"
+                  data-node-id="${esc(node.id)}"
+                  data-out-idx="${oIdx}"
+                  title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
+              ${ICONS.file}
+              <span>${esc(out.title)}</span>
+            </span>
+          `).join('')}
+          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项</button>` : ''}
+          ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
+        </div>`
+      : '';
+  }
+
   function showTaskDetails(page,node) {
     const id = esc(node.id);
     const host = findHostMeta(node.host);
@@ -4057,31 +4119,7 @@ SOFTWARE.
         </div>`
       : '';
 
-    const outputs = node.outputs || [];
-    const outExpanded = ui.expandedOutputs.has(node.id);
-    const shownOutputs = outExpanded ? outputs : outputs.slice(0, 4);
-    const hiddenOutCount = outputs.length - shownOutputs.length;
-
-    const outputsHtml = outputs.length > 0
-      ? `<div class="ins-meta-vals out-rail">
-          ${shownOutputs.map((out, oIdx) => `
-            <span class="out-pill"
-                  draggable="true"
-                  data-action="open-input-target"
-                  data-url=""
-                  data-file-path="${esc(out.filePath || '')}"
-                  data-node-id="${esc(node.id)}"
-                  data-out-idx="${oIdx}"
-                  title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
-              ${ICONS.file}
-              <span>${esc(out.title)}</span>
-            </span>
-          `).join('')}
-          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项</button>` : ''}
-          ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
-        </div>`
-      : '';
-
+    const outputs = cleanNodeOutputs(node.outputs);
     byId('ins-title').textContent = node.title;
     document.querySelector('.compose').hidden=Boolean(node.planId);
     byId('ins-orca-btn').hidden=Boolean(node.planId);
@@ -4108,7 +4146,7 @@ SOFTWARE.
           <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
-    const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + (outputs.length ? `<span class="ins-meta-key">产出 · ${outputs.length}</span>${outputsHtml}` : '');
+    const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
     const detail = `<div class="detail-actions">
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${status.state==='working'?' run-orbit':''}"></span>${esc(status.label)}</span>
@@ -5182,7 +5220,7 @@ SOFTWARE.
         s: n.liveState,
         sid: n.orcaSessionId,
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
-        out: (n.outputs || []).map((o) => `${o.id || ''}:${o.title}`)
+        out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
       }))
     });
   }
@@ -5486,7 +5524,7 @@ SOFTWARE.
     byId('task-details').querySelectorAll('.out-pill').forEach((pill) => {
       pill.addEventListener('dragstart', (ev) => {
         const node = page.nodes.find((n) => n.id === pill.dataset.nodeId);
-        const out = node?.outputs?.[Number(pill.dataset.outIdx)];
+        const out = cleanNodeOutputs(node?.outputs)[Number(pill.dataset.outIdx)];
         if (!out) return;
         document.body.classList.add('dragging-context');
         ev.dataTransfer.setData('application/x-mindflow-ctx', JSON.stringify({
@@ -5815,7 +5853,7 @@ SOFTWARE.
     const previous=page.selectedNodeId;
     const node={id:nodeId,parentId,title,agent:parent?.agent || 'antigravity',model:parent?.model || 'gemini-4-neon',
       effort:parent?.effort || '',host:parent?.host || page.projectHost || 'auto',liveState:'idle',createdAt:Date.now(),
-      outputs:[],orcaSessionId:'',prompt:'',inputs:(parent?.outputs || []).map((o,i)=>({
+      outputs:[],orcaSessionId:'',prompt:'',inputs:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
         id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
       }))};
     page.nodes.push(node);

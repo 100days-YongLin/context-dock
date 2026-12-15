@@ -210,6 +210,32 @@
     });
   }
 
+  function renderOutputRail(node,outputs) {
+    const outExpanded = ui.expandedOutputs.has(node.id);
+    const shownOutputs = outExpanded ? outputs : outputs.slice(0, 4);
+    const hiddenOutCount = outputs.length - shownOutputs.length;
+
+    return outputs.length > 0
+      ? `<span class="ins-meta-key">产出 · ${outputs.length}</span><div class="ins-meta-vals out-rail">
+          ${shownOutputs.map((out, oIdx) => `
+            <span class="out-pill"
+                  draggable="true"
+                  data-action="open-input-target"
+                  data-url=""
+                  data-file-path="${esc(out.filePath || '')}"
+                  data-node-id="${esc(node.id)}"
+                  data-out-idx="${oIdx}"
+                  title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
+              ${ICONS.file}
+              <span>${esc(out.title)}</span>
+            </span>
+          `).join('')}
+          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项</button>` : ''}
+          ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
+        </div>`
+      : '';
+  }
+
   function showTaskDetails(page,node) {
     const id = esc(node.id);
     const host = findHostMeta(node.host);
@@ -243,31 +269,7 @@
         </div>`
       : '';
 
-    const outputs = node.outputs || [];
-    const outExpanded = ui.expandedOutputs.has(node.id);
-    const shownOutputs = outExpanded ? outputs : outputs.slice(0, 4);
-    const hiddenOutCount = outputs.length - shownOutputs.length;
-
-    const outputsHtml = outputs.length > 0
-      ? `<div class="ins-meta-vals out-rail">
-          ${shownOutputs.map((out, oIdx) => `
-            <span class="out-pill"
-                  draggable="true"
-                  data-action="open-input-target"
-                  data-url=""
-                  data-file-path="${esc(out.filePath || '')}"
-                  data-node-id="${esc(node.id)}"
-                  data-out-idx="${oIdx}"
-                  title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
-              ${ICONS.file}
-              <span>${esc(out.title)}</span>
-            </span>
-          `).join('')}
-          ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项</button>` : ''}
-          ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
-        </div>`
-      : '';
-
+    const outputs = cleanNodeOutputs(node.outputs);
     byId('ins-title').textContent = node.title;
     document.querySelector('.compose').hidden=Boolean(node.planId);
     byId('ins-orca-btn').hidden=Boolean(node.planId);
@@ -294,7 +296,7 @@
           <span class="dot ${state}"></span><span>${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
-    const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + (outputs.length ? `<span class="ins-meta-key">产出 · ${outputs.length}</span>${outputsHtml}` : '');
+    const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
     const detail = `<div class="detail-actions">
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${status.state==='working'?' run-orbit':''}"></span>${esc(status.label)}</span>

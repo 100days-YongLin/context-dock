@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { workflows,planTree } from './workflows.mjs'
-import { compactInputs } from './context.mjs'
+import { compactInputs, cleanNodeOutputs } from './context.mjs'
 /**
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
@@ -382,7 +382,7 @@ export function createStandaloneHub({
     return {needsProject,modelMissing}
   }
 
-  const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks),dataDir,write:writeJsonAtomic,dispatch:dispatchJobToWorker,
+  const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchJobToWorker,
     worker:id=>isWorkerOnline(workers.get(id)) ? workers.get(id) : null,
     pages:()=>readState().pages,changed:()=>queueMicrotask(broadcastChanged)})
   function buildSnapshot() {
@@ -495,7 +495,7 @@ export function createStandaloneHub({
         }
 
         return {
-          planId:'',...n,
+          planId:'',...n, outputs:cleanNodeOutputs(n.outputs),
           launchOptions: launchOptions(p,n,ownerHost,workers.get(effectiveHost)),
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
@@ -697,7 +697,7 @@ export function createStandaloneHub({
           parent = page.nodes.find((n) => n.id === payload.parentId)
           if (!parent) throw new Error(`未找到父节点: ${payload.parentId}`)
         }
-        const inherited = (parent?.outputs || []).map((o) => ({
+        const inherited = cleanNodeOutputs(parent?.outputs).map((o) => ({
           id: uid('in'),
           kind: 'output',
           title: o.title,
@@ -1453,7 +1453,7 @@ export function createStandaloneHub({
             resolved = resolveSubagentModel(query, chosenWorker.models || [])
             execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
 
-            inheritedInputs = (parentNode?.outputs || []).map((o) => ({
+            inheritedInputs = cleanNodeOutputs(parentNode?.outputs).map((o) => ({
               id: uid('in'),
               kind: 'output',
               title: o.title,

@@ -89,7 +89,7 @@
         s: n.liveState,
         sid: n.orcaSessionId,
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
-        out: (n.outputs || []).map((o) => `${o.id || ''}:${o.title}`)
+        out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
       }))
     });
   }
@@ -393,7 +393,7 @@
     byId('task-details').querySelectorAll('.out-pill').forEach((pill) => {
       pill.addEventListener('dragstart', (ev) => {
         const node = page.nodes.find((n) => n.id === pill.dataset.nodeId);
-        const out = node?.outputs?.[Number(pill.dataset.outIdx)];
+        const out = cleanNodeOutputs(node?.outputs)[Number(pill.dataset.outIdx)];
         if (!out) return;
         document.body.classList.add('dragging-context');
         ev.dataTransfer.setData('application/x-mindflow-ctx', JSON.stringify({
@@ -722,7 +722,7 @@
     const previous=page.selectedNodeId;
     const node={id:nodeId,parentId,title,agent:parent?.agent || 'antigravity',model:parent?.model || 'gemini-4-neon',
       effort:parent?.effort || '',host:parent?.host || page.projectHost || 'auto',liveState:'idle',createdAt:Date.now(),
-      outputs:[],orcaSessionId:'',prompt:'',inputs:(parent?.outputs || []).map((o,i)=>({
+      outputs:[],orcaSessionId:'',prompt:'',inputs:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
         id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
       }))};
     page.nodes.push(node);

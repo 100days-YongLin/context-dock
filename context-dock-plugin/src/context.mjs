@@ -72,6 +72,42 @@ export function documentLink(value) {
   return {url:url.origin+url.pathname.replace(/\/$/,''),docToken:token}
 }
 
+// Compare portable paths without changing the path used to open a file on its worker.
+function outputPathKey(value) {
+  const path = String(value || '').trim().replaceAll('\\','/').normalize('NFC')
+  const parts = []
+  for (const part of path.split('/')) {
+    if (!part || part==='.') continue
+    if (part==='..' && parts.length && parts.at(-1)!=='..') parts.pop()
+    else parts.push(part)
+  }
+  return (path.startsWith('/')?'/':'')+parts.join('/')
+}
+
+function archivedResult(path) {
+  return /(?:^|\/)outputs\/[^/]+\/result\.md$/.test(path)
+}
+
+// Older workers flattened the archive wrapper into the same list as deliverables.
+export function cleanNodeOutputs(rawOutputs) {
+  const outputs = Array.isArray(rawOutputs) ? rawOutputs : []
+  const hasDeliverables = outputs.some(o=>o.filePath && !archivedResult(outputPathKey(o.filePath)))
+  const seen = new Set(), summaries = new Set(), result = []
+  for (const out of outputs) {
+    const path = outputPathKey(out.filePath)
+    const key = path || outputPathKey(out.title)
+    if (seen.has(key)) continue
+    if (out.title==='result.md' && archivedResult(path)) {
+      const summary = String(out.summary || '').replace(/\s+/g,' ').trim()
+      if (hasDeliverables || summaries.has(summary || path)) continue
+      summaries.add(summary || path)
+      result.push({...out,title:summary.slice(0,48) || '任务总结'})
+    } else result.push(out)
+    seen.add(key)
+  }
+  return result
+}
+
 export function workerPrompt(node, changed) {
   const previous = node.orcaSessionId && changed
     ? '前序阶段 ['+(node.launchedAgent || node.agent)+'/'+(node.launchedModel || '默认')+'] 的结论：'+
@@ -85,4 +121,27 @@ export function nodeIdentityHint(node,changed=false) {
   if (node.id) hints.push('派生时可传 parentNodeId='+node.id)
   if (!changed && node.orcaSessionId) hints.push('归档时可传 nodeId=session/structured-agent-session-'+node.orcaSessionId)
   return hints.length ? '节点标识：'+hints.join('，')+'。' : ''
+}
+
+// Vault folder names can sort out of order when two runs finish in the same second.
+export function collectRunOutputs(runs=[], existing=[]) {
+  const outputs=[], titles=new Set()
+  for (const run of [...runs].sort((a,b)=>(b.createdAt || 0)-(a.createdAt || 0))) {
+    const archive = outputPathKey(run.resultMdPath)
+    const files = (run.files || []).filter(f=>{
+      const path = outputPathKey(f.filePath)
+      return !(archive && path===archive) && !(f.name==='result.md' && archivedResult(path))
+    })
+    if (files.length) {
+      for (const f of files) outputs.push({
+        id:f.key,title:f.name,filePath:f.filePath,summary:run.summary || run.title
+      })
+    } else {
+      const title = run.title?.trim() || '任务总结'
+      if (titles.has(title)) continue
+      titles.add(title)
+      outputs.push({id:run.id,title,filePath:run.resultMdPath || '',summary:run.summary || ''})
+    }
+  }
+  return cleanNodeOutputs([...outputs,...existing])
 }

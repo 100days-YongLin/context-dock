@@ -41,6 +41,8 @@ test('local branch inherits the same archived outputs shown on its parent', asyn
   assert.equal(child.inputs.length,1)
   assert.equal(child.inputs[0].filePath,parent.outputs[0].filePath)
   assert.equal(child.inputs[0].content,'handoff')
+  assert.equal(parent.outputs[0].title,'sample')
+  assert.equal(child.inputs[0].title,'sample')
 })
 
 async function hub(t,dir=fixture(t)) {
@@ -1182,4 +1184,36 @@ for (const mode of ['local','hub']) test(mode+': retrying a client queue ID pres
   assert.equal(saved.queueRevision,1)
   assert.deepEqual((await change({op:'withdraw'})).withdrawn.images,images)
   assert.notEqual((await change({itemId:'../invalid'})).snapshot.pages[0].nodes[0].messageQueue[0].id,'../invalid')
+})
+
+test('repeated Vault deliveries keep the newest file and never inherit its archive wrapper',async t=>{
+  const dir=fixture(t), nodeId='session/structured-agent-session-a'
+  const file=path.join(dir,'exemplars.md'), draft=path.join(dir,'draft.xml')
+  for (const name of [file,draft]) fs.writeFileSync(name,'test')
+  vault.recordTaskOutput(dir,{nodeId,title:'初稿',summary:'旧版',files:[file]})
+  const {snapshot}=vault.recordTaskOutput(dir,{nodeId,title:'定稿',summary:'新版',files:[file,draft]})
+  const runs=snapshot.nodes.find(n=>n.id===nodeId).outputs
+  assert.equal(runs.length,2)
+  assert.ok(runs.every(run=>run.files.some(f=>f.filePath===run.resultMdPath)))
+  const {collectRunOutputs}=await import('../mindflow-hub/context.mjs')
+  const outputs=collectRunOutputs(runs)
+  assert.deepEqual(outputs.map(o=>[o.filePath,o.summary]),[[file,'新版'],[draft,'新版']])
+  const page={id:'p',nodes:[{id:'parent',orcaSessionId:'a',inputs:[],outputs:[{title:'old',filePath:file}]}]}
+  fs.writeFileSync(path.join(dir,'mindflow.json'),JSON.stringify({pages:[page],activePageId:'p'}))
+  const snap=await mutateMindflowGraph(dir,{op:'addNode',payload:{pageId:'p',parentId:'parent'}})
+  const [parent,child]=snap.pages[0].nodes
+  assert.deepEqual(parent.outputs,outputs)
+  assert.deepEqual(child.inputs.map(o=>o.filePath),[file,draft])
+})
+
+test('legacy outputs normalize paths, keep external result.md and label summary-only runs',async()=>{
+  const {collectRunOutputs,cleanNodeOutputs}=await import('../mindflow-hub/context.mjs')
+  const result=(id,summary)=>({title:'result.md',filePath:'/vault/outputs/'+id+'/result.md',summary})
+  const a=result('a','阶段总结'), b=result('b','阶段总结')
+  const external={title:'result.md',filePath:'/docs/result.md'}
+  assert.deepEqual(cleanNodeOutputs([a,b,external,{...external,filePath:'/docs/./result.md'}]),[external])
+  assert.deepEqual(cleanNodeOutputs([a,b]).map(o=>o.title),['阶段总结'])
+  const runs=[a,b].map((r,i)=>({title:'技术结论',createdAt:i+1,resultMdPath:r.filePath,files:[{name:'result.md',filePath:r.filePath}]}))
+  assert.deepEqual(collectRunOutputs(runs).map(o=>[o.title,o.filePath]),[['技术结论',b.filePath]])
+  assert.equal(collectRunOutputs([{title:'归档',files:[{name:'result.md',filePath:'C:\\outputs\\a\\result.md'}]}])[0].title,'归档')
 })

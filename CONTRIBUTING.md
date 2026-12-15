@@ -21,12 +21,11 @@ HOME="$(mktemp -d)" node --test tests/*.test.mjs
 git diff --check
 ```
 
-使用临时 HOME 隔离用户配置。测试数据请使用虚构的工作区和账号。插件安装完成后，在已信任的本机仓库中可以额外运行以下检查。
+使用临时 HOME 隔离用户配置。测试数据请使用虚构的工作区和账号。此仓库的回归测试是 Node.js 的 `.test.mjs` 文件。Orca 的 `plugin test` 只查找 `.test.ts(x)`，不适用于这套测试。安装完成后，在已信任的本机仓库中可以额外运行以下检查。
 
 ```bash
 orca plugin validate ./context-dock-plugin
 orca plugin check ./context-dock-plugin
-orca plugin test ./context-dock-plugin
 node scripts/setup.mjs --doctor
 ```
 

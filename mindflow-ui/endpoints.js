@@ -156,7 +156,7 @@
   },true);
   window.addEventListener('resize',closeDropCreate);
   byId('stage').addEventListener('dblclick',e=>{
-    if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.zoom-hud,.inspector-drawer,button')) return;
+    if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.edge-above-label,.zoom-hud,.inspector-drawer,button')) return;
     const rect=byId('trees-root').getBoundingClientRect();
     const offset={x:(e.clientX-rect.left)/ui.zoom-138,y:(e.clientY-rect.top)/ui.zoom-48};
     showEndpointMenu(e,null,false,offset);

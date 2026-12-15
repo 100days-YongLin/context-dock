@@ -766,11 +766,17 @@ test('canvas draws duties and resource captions but no fallback model labels',as
   box.querySelectorAll=()=>['p','c','doc'].map(nodeId=>({...box,dataset:{nodeId}}))
   const child={id:'c',parentId:'p',title:'CodingAgent',model:'GPT-6.3-Astra'}
   const c=vm.createContext({ui:{busyNodes:new Set()},draggingTask:false,byId:id=>id==='edges-static-layer'?svg:box,
-    activePage:()=>({nodes:[child]}),resolveSelectedNodeInPage:()=>null,resolveNodeDuty,esc:String,frozenLink:null,
-    resourceLayout:()=>({edges:[{id:'doc',parentId:'p',direction:'downstream',label:'输出 → 飞书文档'}]})})
-  vm.runInContext(source,c)
+    activePage:()=>({id:'p0',nodes:[child]}),resolveSelectedNodeInPage:()=>null,resolveNodeDuty,esc:String,frozenLink:null,
+    resourceLayout:()=>({edges:[{id:'doc',parentId:'p',task:{id:'p'},r:{id:'doc'},direction:'downstream',label:'输出 → 飞书文档'}]})})
+  const resources=fs.readFileSync(new URL('../mindflow-ui/resources.js',import.meta.url),'utf8')
+  vm.runInContext(resources.slice(resources.indexOf('  function disconnectAttrs'),resources.indexOf('  function relationLabel'))+source,c)
   c.drawEdges()
   assert.match(svg.innerHTML,/>代码<.*输出 → 飞书文档/s)
+  assert.match(svg.innerHTML,/data-action="unlink-parent" data-page-id="p0" data-node-id="c"/)
+  child.planStepId='step'
+  c.drawEdges()
+  assert.doesNotMatch(svg.innerHTML,/unlink-parent/)
+  delete child.planStepId
   child.duty='绘图'
   c.drawEdges()
   assert.match(svg.innerHTML,/>绘图</)
@@ -856,7 +862,7 @@ test('edge drag updates only adjacent paths from cached local rectangles',()=>{
   for(let i=1;i<=30;i++) c.moveCardEdges(cards[0],i,0)
   assert.equal(reads,3)
   assert.match(layer.children[0].d,/^M 130 25 .*200 25$/)
-  assert.equal(layer.children[1].x,81)
+  assert.equal(layer.children[1].x,67)
   assert.equal(layer.children[2].d,undefined)
 })
 
@@ -915,7 +921,7 @@ test('bot input and task output toggle only downstream, shared cards retain thei
   const shared=context.resourceLayout(page)
   assert.equal(shared.edges.length,2)
   assert.equal(shared.free,'')
-  assert.doesNotMatch(shared.positions.get('b').downstream[0],/class="unlink-port"/)
+  assert.match(shared.positions.get('b').downstream[0],/class="unlink-port" data-action="open-resource-unlink-menu"/)
   assert.equal(context.botImpact('bot'),'共享配置 · 影响 2 个任务')
   await context.finishManualLink('r','a','p',true)
   assert.equal(context.botImpact('bot'),'共享配置 · 影响 1 个任务')
@@ -1054,4 +1060,82 @@ test('readChat updates the owner, counters, stop control and canvas in one pass,
   assert.equal(ui.snap.hubMode,'remote-bridged')
   assert.ok(ui.snap.hubConfig.enabled && ui.activeOverview)
   assert.equal(ui.viewPageId,'other')
+})
+
+test('overview edge and shared resource menu unlink only the chosen direction on its owner page',async()=>{
+  const {mutateResources}=await import('../mindflow-hub/team.mjs')
+  const read=name=>fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8')
+  const r={kind:'resource',resourceType:'feishu',id:'doc',title:'中文写作模范',url:'https://example.invalid/wiki/demo'}
+  const a={id:'a',title:'开题报告撰写总控',upstreamIds:['doc']}
+  const b={id:'b',title:'联网中文文献搜索',downstreamIds:['doc']}
+  const page={id:'research',nodes:[r,a,b]},other={id:'other',nodes:[]}
+  const ui={activeOverview:true,overviewPages:[page],snap:{pages:[other,page]},busyNodes:new Set()}
+  const box={getBoundingClientRect:()=>({left:0,top:0,width:316,height:100})}
+  const panel={querySelectorAll:()=>page.nodes.map(n=>({...box,dataset:{nodeId:n.id}}))}
+  const layer={children:[]},els={'edges-static-layer':layer,'canvas-plane':box,'trees-root':{children:[panel]}}
+  let click,menu,mutation
+  const ctx=vm.createContext({ui,ICONS:{},esc:String,URL,byId:id=>els[id],activePage:()=>other,
+    resolveNodeDuty:()=>'',draggingTask:false,frozenLink:null,renderAll(){},runUiTask:fn=>mutation=fn(),
+    document:{addEventListener:(_,fn)=>click=fn},openPopMenuAt:(_,key,html)=>menu={key,html},
+    async callHub(name,input){
+      assert.equal(name,'mindflow.mutate')
+      assert.equal(input.pageId,page.id)
+      assert.equal(input.op,'unlinkResource')
+      mutateResources(page,input.op,input)
+      return ui.snap
+    }})
+  const actions=read('actions')
+  vm.runInContext(read('resources').split('  async function inspectResource')[0]+read('edges')+
+    actions.slice(actions.indexOf("  document.addEventListener('click', async (ev)"),actions.indexOf('  /* ================= 串行防重入')),ctx)
+  const card=ctx.resourceLayout(page).positions.get('a').upstream[0]
+  assert.match(card,/class="unlink-port" data-action="open-resource-unlink-menu" data-page-id="research" data-resource-id="doc"/)
+  const press=async tag=>{
+    const dataset=Object.fromEntries([...tag.matchAll(/data-([a-z-]+)="([^"]+)"/g)].map(([,k,v])=>[k.replace(/-(.)/g,(_,c)=>c.toUpperCase()),v]))
+    const target={dataset,closest:q=>q==='[data-action]'?target:null}
+    await click({target})
+    await mutation
+  }
+  await press(card.match(/<button[^>]+unlink-port[^>]+>/)[0])
+  assert.equal(menu.key,'unlink-res:research:doc')
+  assert.match(menu.html,/输入到 → 开题报告撰写总控.*接收输出自 ← 联网中文文献搜索/s)
+  ctx.drawEdges()
+  const buttons=layer.innerHTML.match(/<button[^>]+edge-unlink[^>]+>/g)
+  assert.equal(buttons.length,2)
+  for(const [i,direction] of ['upstream','downstream'].entries()){
+    const attrs='data-page-id="research" data-task-id="'+[a,b][i].id+'" data-resource-id="doc" data-direction="'+direction+'"'
+    assert.ok(buttons[i].includes(attrs) && menu.html.includes(attrs))
+  }
+  await press(buttons[1])
+  assert.deepEqual(a.upstreamIds,['doc'])
+  assert.deepEqual(b.downstreamIds,[])
+  assert.ok(page.nodes.includes(r))
+  assert.match(ctx.resourceLayout(page).positions.get('a').upstream[0],/class="unlink-port" data-action="disconnect-resource"/)
+})
+
+test('readChat done to working enables steering and queueing as soon as a draft is typed',()=>{
+  const read=name=>fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8')
+  const node={id:'n',host:'mac',orcaSessionId:'sid',liveState:'done'}
+  const page={id:'p',nodes:[node]},host={online:true}
+  const ui={snap:{pages:[page]},inspectorNodeId:'n',busyNodes:new Set(),stoppingNodes:new Set()}
+  const composer={dataset:{},value:''}, steer={dataset:{}}, send={dataset:{},setAttribute(k,v){this[k]=v}}
+  const els={'ins-stop-btn':{dataset:{}},'ins-send-btn':send,'ins-steer-btn':steer,'ins-messages':{querySelector:()=>null}}
+  const ctx=vm.createContext({ui,composer,activePage:()=>page,byId:id=>els[id],findHostMeta:()=>host,
+    ICONS:{stack:'queue'},pendingImages:()=>[],renderChrome(){},renderWorkflowTrees(){},trackChanges(){},
+    showTaskDetails:(_,n)=>ctx.renderSendControls(n,host,false,false)})
+  loadTaskStatus(ctx)
+  for(const [name,start,end] of [['navigation','function isNodeStoppable','composer.oninput'],
+    ['workspace','function renderSendControls','function bindInspectorResizer'],
+    ['chat','const chatBusy=','function mergeHistory']]){
+    const src=read(name)
+    vm.runInContext(src.slice(src.indexOf(start),src.indexOf(end)),ctx)
+  }
+  ctx.syncChatState(page,node,'working')
+  assert.equal(steer.hidden,true)
+  composer.value='继续'
+  ctx.updateSendAvailability()
+  assert.equal(steer.hidden,false)
+  assert.equal(steer.disabled,false)
+  assert.equal(send['aria-label'],'加入待发队列')
+  assert.equal(send.innerHTML,'queue')
+  assert.equal(send.disabled,false)
 })

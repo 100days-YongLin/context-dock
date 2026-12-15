@@ -253,8 +253,8 @@
     showToast(disconnecting ? `已断开「${child.title}」连线` : `已连线：${parent.title} → ${child.title}`);
   }
 
-  async function unlinkNodeParent(nodeId) {
-    const page = activePage();
+  async function unlinkNodeParent(nodeId,pageId) {
+    const page = ui.snap.pages.find(p=>p.id===pageId);
     const child = page?.nodes?.find((n) => n.id === nodeId);
     if (!page || !child || !child.parentId) return;
     ui.snap = await callHub('mindflow.mutate', {
@@ -350,8 +350,8 @@
       const nodeId = card.dataset.nodeId;
       if (!ui.activeOverview) bindMove(card, page);
       else card.addEventListener('click',ev=>{
-        if (!ui.linkingFromId && !ev.target.closest('a')) useOverviewOwner(page.id,{
-          keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port,.unlink-port')
+        if (!ui.linkingFromId && !ev.target.closest('a,.unlink-port,[data-action=remove-resource]')) useOverviewOwner(page.id,{
+          keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port')
         });
       },true);
       bindLinkPort(card, nodeId);
@@ -464,7 +464,7 @@
     }
     if (!ui.menuOpen) return;
     if (e.target.closest('#pop-menu')) return;
-    const pillTrigger = e.target.closest('[data-action="open-effort-popover"], [data-action="open-model-popover"], [data-action="open-host-popover"]');
+    const pillTrigger = e.target.closest('[data-action="open-resource-unlink-menu"], [data-action="open-effort-popover"], [data-action="open-model-popover"], [data-action="open-host-popover"]');
     if (pillTrigger) return;
     closePopMenu();
   }, { capture: true });

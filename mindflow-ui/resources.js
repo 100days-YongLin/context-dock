@@ -19,18 +19,36 @@
     const free = [];
     for (const r of resources.values()) {
       const attached = links.get(r.id) || [];
-      if (!attached.length || (r.freePosition && r.offset)) free.push(resourceCard(r,attached,true));
+      if (!attached.length || (r.freePosition && r.offset)) free.push(resourceCard(r,attached,true,page.id));
       else {
         const {task,direction} = attached.find(edge=>edge.task.id===r.anchorTaskId) || attached[0];
         if (!positions.has(task.id)) positions.set(task.id,{upstream:[],downstream:[]});
-        positions.get(task.id)[direction].push(resourceCard(r,attached,false));
+        positions.get(task.id)[direction].push(resourceCard(r,attached,false,page.id));
       }
     }
     return {edges,positions,free:free.join('')};
   }
 
-  function disconnectButton({task,r,direction},cls='mini-tool') {
-    return `<button class="${cls}" data-action="disconnect-resource" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${direction}" aria-label="断开连线" title="断开连线">×</button>`;
+  function disconnectAttrs({task,r,direction},pageId) {
+    return `data-action="disconnect-resource" data-page-id="${esc(pageId)}" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${esc(direction)}"`;
+  }
+
+  function disconnectButton(edge,cls,pageId,label='') {
+    return `<button type="button" class="${cls}" ${disconnectAttrs(edge,pageId)} aria-label="解除关联${label?'：'+esc(label):''}" title="解除关联">×</button>`;
+  }
+
+  function relationLabel(edge) {
+    return (edge.direction==='upstream'?'输入到 → ':'接收输出自 ← ')+edge.task.title;
+  }
+
+  function openResourceUnlinkMenu(anchor,pageId,resourceId) {
+    const page=ui.snap.pages.find(p=>p.id===pageId);
+    if (!page) return;
+    const links=resourceLayout(page,false).edges.filter(e=>e.r.id===resourceId);
+    if (!links.length) return;
+    openPopMenuAt(anchor,'unlink-res:'+pageId+':'+resourceId,
+      '<div class="pop-group-label">选择要解除的关联</div>'+links.map(edge=>
+        `<button type="button" class="pop-item" ${disconnectAttrs(edge,pageId)}>${esc(relationLabel(edge))}</button>`).join(''));
   }
 
   function resourceCaption(r) {
@@ -55,7 +73,7 @@
     return {badge:'本地文件',title:r.title,subtitle:[r.size && formatFileSize(r.size),!/(?:^|\/)(?:agent-session-attachments|attachments)\//.test(r.filePath) && '路径引用',folder || '/'].filter(Boolean).join(' · ')};
   }
 
-  function resourceCard(r,links,free) {
+  function resourceCard(r,links,free,pageId) {
     const id = esc(r.id), placed = free && r.freePosition && r.offset;
     const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
@@ -67,7 +85,8 @@
     const open = r.repoSlug?'打开仓库':'打开文档';
     return `<div class="wf-node resource-node kind-${esc(r.resourceType)} ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
       <span class="res-backdrop" aria-hidden="true">${bot?ICONS.botMark:server?ICONS.serverMark:logo}</span>
-      ${links.length===1?disconnectButton(links[0],'unlink-port'):''}
+      ${links.length===1?disconnectButton(links[0],'unlink-port',pageId):links.length>1?
+        `<button type="button" class="unlink-port" data-action="open-resource-unlink-menu" data-page-id="${esc(pageId)}" data-resource-id="${id}" title="解除关联（当前连接 ${links.length} 项）" aria-label="选择要解除的关联">×</button>`:''}
       <div class="res-head">
         <span class="resource-badge">${logo}${badge}</span>
         ${bot?`<span class="bot-status" data-state="${esc(config?.status || '')}">${botLabel(config)}</span>
@@ -96,7 +115,7 @@
         <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
           ${r.url?`<a href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
             `<button data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}
-          ${disconnectButton({task:node,r,direction},'chip-disconnect')}</span>`).join('')}</div>`;
+          ${disconnectButton({task:node,r,direction},'chip-disconnect',page.id)}</span>`).join('')}</div>`;
     }).join('');
   }
 
@@ -135,7 +154,7 @@
     if (botId && subtitle) subtitle.textContent=botImpact(botId);
     box.hidden=!links.length;
     box.innerHTML=`<strong>流向关系 · ${links.length}</strong><div class="mf-chips">${links.map(edge=>
-      `<span class="mf-relation ${edge.direction}"><span>${edge.direction==='upstream'?'输入到 →':'接收输出自 ←'} ${esc(edge.task.title)}</span>${disconnectButton(edge,'mf-remove')}</span>`
+      `<span class="mf-relation ${edge.direction}"><span>${esc(relationLabel(edge))}</span>${disconnectButton(edge,'mf-remove',activePage().id)}</span>`
     ).join('')}</div>`;
   }
 

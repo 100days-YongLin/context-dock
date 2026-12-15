@@ -719,11 +719,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
   .edge-above-label {
     width: max-content;
-    max-width: 164px;
+    display:flex;
+    align-items:center;
+    max-width: 104px;
     margin: 0 auto;
     height: 18px;
     line-height: 18px;
-    padding: 0 5px;
+    padding: 0 3px;
     border-radius: 5px;
     background: color-mix(in srgb, var(--bg) 82%, transparent);
     color: var(--fg-2);
@@ -735,6 +737,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .edge-above-label > span { overflow:hidden; text-overflow:ellipsis; }
+  .edge-above-label.unlinkable { pointer-events:auto; }
+  .linking-mode .edge-above-label, .stage.panning .edge-above-label,
+  .canvas-plane:has(.wf-node.moving) .edge-above-label { pointer-events:none; }
+  .edge-unlink {
+    flex:none; width:0; height:18px; padding:0; border:0; border-radius:5px;
+    overflow:hidden; opacity:0; color:inherit; background:transparent;
+    font:600 14px/18px system-ui; cursor:pointer; transition:opacity .12s;
+  }
+  .edge-above-label:is(:hover,:focus-within,.selected) .edge-unlink { width:18px; opacity:1; }
+  .edge-unlink:is(:hover,:focus-visible) {
+    color:var(--danger); background:color-mix(in srgb,var(--danger) 14%,transparent);
+  }
+  .unlink-port:focus-visible { opacity:1; }
+  @media (hover:none) {
+    .edge-unlink { width:18px; opacity:1; }
+    .wf-node .unlink-port { opacity:.92; }
+  }
+  #pop-menu [data-action="disconnect-resource"] { flex:none; overflow-wrap:anywhere; white-space:normal; }
   .edge-above-label.working {
     color: var(--amber-fg);
   }
@@ -836,7 +857,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 
   .trees-stack {
     position: relative;
-    z-index: 2;
     display: flex;
     flex-direction: column;
     gap: 42px;
@@ -857,6 +877,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 
   /* ================= 4. 精品工作流节点卡片 ================= */
   .wf-node {
+    z-index:2;
     flex: none;
     width: 316px;
     border-radius: 15px;
@@ -2675,7 +2696,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     <button class="icon-pill-btn primary" id="first-task" data-action="add-root-task" hidden>＋ 创建首个 AI 任务</button>
     <div id="overview-empty" hidden>过去 1 小时暂无运行或活跃的任务树</div>
     <div id="canvas-plane" class="canvas-plane">
-      <svg id="edges-svg" aria-hidden="true">
+      <svg id="edges-svg" role="group" aria-label="画布连线">
         <defs>
           <marker id="mf-arrow-upstream" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/></marker>
           <marker id="mf-arrow-downstream" markerWidth="7" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 L1.8 3.5 Z"/></marker>
@@ -3418,7 +3439,7 @@ SOFTWARE.
     stage.addEventListener('pointerdown', (e) => {
       if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .zoom-hud, #first-task, .partition-jump')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .edge-above-label, .zoom-hud, #first-task, .partition-jump')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;
@@ -4493,6 +4514,10 @@ SOFTWARE.
     composer.placeholder = node.orcaSessionId
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
+    renderSendControls(node,host,relay,missing);
+  }
+
+  function renderSendControls(node,host,relay,missing) {
     const isSessionActive = Boolean(
       node.orcaSessionId &&
       !relay &&
@@ -5837,18 +5862,36 @@ SOFTWARE.
     const free = [];
     for (const r of resources.values()) {
       const attached = links.get(r.id) || [];
-      if (!attached.length || (r.freePosition && r.offset)) free.push(resourceCard(r,attached,true));
+      if (!attached.length || (r.freePosition && r.offset)) free.push(resourceCard(r,attached,true,page.id));
       else {
         const {task,direction} = attached.find(edge=>edge.task.id===r.anchorTaskId) || attached[0];
         if (!positions.has(task.id)) positions.set(task.id,{upstream:[],downstream:[]});
-        positions.get(task.id)[direction].push(resourceCard(r,attached,false));
+        positions.get(task.id)[direction].push(resourceCard(r,attached,false,page.id));
       }
     }
     return {edges,positions,free:free.join('')};
   }
 
-  function disconnectButton({task,r,direction},cls='mini-tool') {
-    return `<button class="${cls}" data-action="disconnect-resource" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${direction}" aria-label="断开连线" title="断开连线">×</button>`;
+  function disconnectAttrs({task,r,direction},pageId) {
+    return `data-action="disconnect-resource" data-page-id="${esc(pageId)}" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${esc(direction)}"`;
+  }
+
+  function disconnectButton(edge,cls,pageId,label='') {
+    return `<button type="button" class="${cls}" ${disconnectAttrs(edge,pageId)} aria-label="解除关联${label?'：'+esc(label):''}" title="解除关联">×</button>`;
+  }
+
+  function relationLabel(edge) {
+    return (edge.direction==='upstream'?'输入到 → ':'接收输出自 ← ')+edge.task.title;
+  }
+
+  function openResourceUnlinkMenu(anchor,pageId,resourceId) {
+    const page=ui.snap.pages.find(p=>p.id===pageId);
+    if (!page) return;
+    const links=resourceLayout(page,false).edges.filter(e=>e.r.id===resourceId);
+    if (!links.length) return;
+    openPopMenuAt(anchor,'unlink-res:'+pageId+':'+resourceId,
+      '<div class="pop-group-label">选择要解除的关联</div>'+links.map(edge=>
+        `<button type="button" class="pop-item" ${disconnectAttrs(edge,pageId)}>${esc(relationLabel(edge))}</button>`).join(''));
   }
 
   function resourceCaption(r) {
@@ -5873,7 +5916,7 @@ SOFTWARE.
     return {badge:'本地文件',title:r.title,subtitle:[r.size && formatFileSize(r.size),!/(?:^|\/)(?:agent-session-attachments|attachments)\//.test(r.filePath) && '路径引用',folder || '/'].filter(Boolean).join(' · ')};
   }
 
-  function resourceCard(r,links,free) {
+  function resourceCard(r,links,free,pageId) {
     const id = esc(r.id), placed = free && r.freePosition && r.offset;
     const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
@@ -5885,7 +5928,8 @@ SOFTWARE.
     const open = r.repoSlug?'打开仓库':'打开文档';
     return `<div class="wf-node resource-node kind-${esc(r.resourceType)} ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
       <span class="res-backdrop" aria-hidden="true">${bot?ICONS.botMark:server?ICONS.serverMark:logo}</span>
-      ${links.length===1?disconnectButton(links[0],'unlink-port'):''}
+      ${links.length===1?disconnectButton(links[0],'unlink-port',pageId):links.length>1?
+        `<button type="button" class="unlink-port" data-action="open-resource-unlink-menu" data-page-id="${esc(pageId)}" data-resource-id="${id}" title="解除关联（当前连接 ${links.length} 项）" aria-label="选择要解除的关联">×</button>`:''}
       <div class="res-head">
         <span class="resource-badge">${logo}${badge}</span>
         ${bot?`<span class="bot-status" data-state="${esc(config?.status || '')}">${botLabel(config)}</span>
@@ -5914,7 +5958,7 @@ SOFTWARE.
         <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
           ${r.url?`<a href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
             `<button data-action="resource-details" data-node-id="${esc(r.id)}">${esc(r.title)}</button>`}
-          ${disconnectButton({task:node,r,direction},'chip-disconnect')}</span>`).join('')}</div>`;
+          ${disconnectButton({task:node,r,direction},'chip-disconnect',page.id)}</span>`).join('')}</div>`;
     }).join('');
   }
 
@@ -5953,7 +5997,7 @@ SOFTWARE.
     if (botId && subtitle) subtitle.textContent=botImpact(botId);
     box.hidden=!links.length;
     box.innerHTML=`<strong>流向关系 · ${links.length}</strong><div class="mf-chips">${links.map(edge=>
-      `<span class="mf-relation ${edge.direction}"><span>${edge.direction==='upstream'?'输入到 →':'接收输出自 ←'} ${esc(edge.task.title)}</span>${disconnectButton(edge,'mf-remove')}</span>`
+      `<span class="mf-relation ${edge.direction}"><span>${esc(relationLabel(edge))}</span>${disconnectButton(edge,'mf-remove',activePage().id)}</span>`
     ).join('')}</div>`;
   }
 
@@ -6398,7 +6442,7 @@ SOFTWARE.
   },true);
   window.addEventListener('resize',closeDropCreate);
   byId('stage').addEventListener('dblclick',e=>{
-    if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.zoom-hud,.inspector-drawer,button')) return;
+    if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.edge-above-label,.zoom-hud,.inspector-drawer,button')) return;
     const rect=byId('trees-root').getBoundingClientRect();
     const offset={x:(e.clientX-rect.left)/ui.zoom-138,y:(e.clientY-rect.top)/ui.zoom-48};
     showEndpointMenu(e,null,false,offset);
@@ -6578,7 +6622,12 @@ SOFTWARE.
     const x1=pr.left+pr.width*(1+dx)/2, y1=pr.top+pr.height*(1+dy)/2;
     const x2=cr.left+cr.width*(1-dx)/2, y2=cr.top+cr.height*(1-dy)/2;
     const bend=Math.max(28,Math.abs(vertical?y2-y1:x2-x1)*0.48);
-    return {x:(x1+x2)/2-84,y:(y1+y2)/2-23,
+    // Long horizontal links may cross a whole card. Keep the control in the
+    // first branch gap, below the wire so it clears the adjacent duty label.
+    const longLink=!vertical && Math.abs(x2-x1)>216;
+    const cx=longLink?x1+dx*54:(x1+x2)/2;
+    const y=longLink?y1+6:(y1+y2)/2-23;
+    return {x:cx-98,y,
       d:`M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}`};
   }
 
@@ -6604,7 +6653,7 @@ SOFTWARE.
         cardEdges.set(el,{box,edges:[]});
         box.el=el;
       }
-      const selId=page.id===activePage()?.id?resolveSelectedNodeInPage(page)?.id:'';
+      const selId=page.id===activePage()?.id?resolveSelectedNodeInPage(activePage())?.id:'';
       for (const n of [...page.nodes,...resourceLayout(page,false).edges]) {
         const parent=cards.get(n.parentId),child=cards.get(n.id);
         if (!parent || !child) continue;
@@ -6616,7 +6665,11 @@ SOFTWARE.
         const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';
         const label=n.direction?n.label:resolveNodeDuty(n);
         markup.push(`<path data-edge-parent="${esc(n.parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
-        if (label) markup.push(`<foreignObject data-label-parent="${esc(n.parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${y}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${working?'working':''} ${n.direction || 'duty'}">${esc(label)}</div></foreignObject>`);
+        if (label) {
+          const unlink=n.direction?disconnectButton(n,'edge-unlink',page.id,label):n.planStepId?'':
+            `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" title="断开与上级任务的连线" aria-label="断开连线：${esc(label)}">×</button>`;
+          markup.push(`<foreignObject data-label-parent="${esc(n.parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${y}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
+        }
         records.push({parent,child,label});
       }
     }
@@ -6932,8 +6985,8 @@ SOFTWARE.
     showToast(disconnecting ? `已断开「${child.title}」连线` : `已连线：${parent.title} → ${child.title}`);
   }
 
-  async function unlinkNodeParent(nodeId) {
-    const page = activePage();
+  async function unlinkNodeParent(nodeId,pageId) {
+    const page = ui.snap.pages.find(p=>p.id===pageId);
     const child = page?.nodes?.find((n) => n.id === nodeId);
     if (!page || !child || !child.parentId) return;
     ui.snap = await callHub('mindflow.mutate', {
@@ -7029,8 +7082,8 @@ SOFTWARE.
       const nodeId = card.dataset.nodeId;
       if (!ui.activeOverview) bindMove(card, page);
       else card.addEventListener('click',ev=>{
-        if (!ui.linkingFromId && !ev.target.closest('a')) useOverviewOwner(page.id,{
-          keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port,.unlink-port')
+        if (!ui.linkingFromId && !ev.target.closest('a,.unlink-port,[data-action=remove-resource]')) useOverviewOwner(page.id,{
+          keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port')
         });
       },true);
       bindLinkPort(card, nodeId);
@@ -7143,7 +7196,7 @@ SOFTWARE.
     }
     if (!ui.menuOpen) return;
     if (e.target.closest('#pop-menu')) return;
-    const pillTrigger = e.target.closest('[data-action="open-effort-popover"], [data-action="open-model-popover"], [data-action="open-host-popover"]');
+    const pillTrigger = e.target.closest('[data-action="open-resource-unlink-menu"], [data-action="open-effort-popover"], [data-action="open-model-popover"], [data-action="open-host-popover"]');
     if (pillTrigger) return;
     closePopMenu();
   }, { capture: true });
@@ -10329,12 +10382,17 @@ SOFTWARE.
       if (act==='add-bot') return editBot();
       if (act==='edit-bot') return editBot(botById(actionEl.dataset.botId));
       if (act==='enter-partition-page') return selectPage(actionEl.dataset.pageId);
-      if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);
+      const targetPageId=actionEl.dataset.pageId || actionEl.closest('.overview-partition')?.dataset.pageId || activePage()?.id;
+      if (act==='resource-details') {
+        if (ui.activeOverview && targetPageId!==activePage()?.id) useOverviewOwner(targetPageId,{keepInspector:true});
+        return resourceDetails(actionEl.dataset.nodeId);
+      }
+      if (act==='open-resource-unlink-menu') return openResourceUnlinkMenu(actionEl,targetPageId,actionEl.dataset.resourceId);
       if (act==='disconnect-resource' || act==='remove-resource') return void runUiTask(async()=>{
         const {nodeId,taskId,resourceId,direction} = actionEl.dataset;
-        const pageId = activePage().id;
+        if (actionEl.closest('#pop-menu')) closePopMenu();
         if (act==='remove-resource' && !await askAction('移除资料节点？','仅移除卡片和连线，保留原文件、文档和所有任务。','移除',true)) return;
-        await resourceMutation(pageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
+        await resourceMutation(targetPageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
         if (act==='disconnect-resource' && byId('res-links')) refreshResourceLinks(resourceId);
         else if (act==='remove-resource' && byId('res-links')) closeModal();
       });
@@ -10491,7 +10549,7 @@ SOFTWARE.
       }
       if (act === 'unlink-parent') {
         ev.stopPropagation();
-        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId));
+        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId,targetPageId));
       }
       if (act === 'open-effort-popover') return openEffortPopover(actionEl,actionEl.dataset.nodeId);
       if (act === 'pick-node-effort') {

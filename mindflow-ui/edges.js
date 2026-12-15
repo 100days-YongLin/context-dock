@@ -7,7 +7,12 @@
     const x1=pr.left+pr.width*(1+dx)/2, y1=pr.top+pr.height*(1+dy)/2;
     const x2=cr.left+cr.width*(1-dx)/2, y2=cr.top+cr.height*(1-dy)/2;
     const bend=Math.max(28,Math.abs(vertical?y2-y1:x2-x1)*0.48);
-    return {x:(x1+x2)/2-84,y:(y1+y2)/2-23,
+    // Long horizontal links may cross a whole card. Keep the control in the
+    // first branch gap, below the wire so it clears the adjacent duty label.
+    const longLink=!vertical && Math.abs(x2-x1)>216;
+    const cx=longLink?x1+dx*54:(x1+x2)/2;
+    const y=longLink?y1+6:(y1+y2)/2-23;
+    return {x:cx-98,y,
       d:`M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}`};
   }
 
@@ -33,7 +38,7 @@
         cardEdges.set(el,{box,edges:[]});
         box.el=el;
       }
-      const selId=page.id===activePage()?.id?resolveSelectedNodeInPage(page)?.id:'';
+      const selId=page.id===activePage()?.id?resolveSelectedNodeInPage(activePage())?.id:'';
       for (const n of [...page.nodes,...resourceLayout(page,false).edges]) {
         const parent=cards.get(n.parentId),child=cards.get(n.id);
         if (!parent || !child) continue;
@@ -45,7 +50,11 @@
         const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';
         const label=n.direction?n.label:resolveNodeDuty(n);
         markup.push(`<path data-edge-parent="${esc(n.parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
-        if (label) markup.push(`<foreignObject data-label-parent="${esc(n.parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${y}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${working?'working':''} ${n.direction || 'duty'}">${esc(label)}</div></foreignObject>`);
+        if (label) {
+          const unlink=n.direction?disconnectButton(n,'edge-unlink',page.id,label):n.planStepId?'':
+            `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" title="断开与上级任务的连线" aria-label="断开连线：${esc(label)}">×</button>`;
+          markup.push(`<foreignObject data-label-parent="${esc(n.parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${y}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
+        }
         records.push({parent,child,label});
       }
     }

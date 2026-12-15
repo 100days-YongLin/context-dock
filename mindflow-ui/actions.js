@@ -234,12 +234,17 @@
       if (act==='add-bot') return editBot();
       if (act==='edit-bot') return editBot(botById(actionEl.dataset.botId));
       if (act==='enter-partition-page') return selectPage(actionEl.dataset.pageId);
-      if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);
+      const targetPageId=actionEl.dataset.pageId || actionEl.closest('.overview-partition')?.dataset.pageId || activePage()?.id;
+      if (act==='resource-details') {
+        if (ui.activeOverview && targetPageId!==activePage()?.id) useOverviewOwner(targetPageId,{keepInspector:true});
+        return resourceDetails(actionEl.dataset.nodeId);
+      }
+      if (act==='open-resource-unlink-menu') return openResourceUnlinkMenu(actionEl,targetPageId,actionEl.dataset.resourceId);
       if (act==='disconnect-resource' || act==='remove-resource') return void runUiTask(async()=>{
         const {nodeId,taskId,resourceId,direction} = actionEl.dataset;
-        const pageId = activePage().id;
+        if (actionEl.closest('#pop-menu')) closePopMenu();
         if (act==='remove-resource' && !await askAction('移除资料节点？','仅移除卡片和连线，保留原文件、文档和所有任务。','移除',true)) return;
-        await resourceMutation(pageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
+        await resourceMutation(targetPageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
         if (act==='disconnect-resource' && byId('res-links')) refreshResourceLinks(resourceId);
         else if (act==='remove-resource' && byId('res-links')) closeModal();
       });
@@ -396,7 +401,7 @@
       }
       if (act === 'unlink-parent') {
         ev.stopPropagation();
-        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId));
+        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId,targetPageId));
       }
       if (act === 'open-effort-popover') return openEffortPopover(actionEl,actionEl.dataset.nodeId);
       if (act === 'pick-node-effort') {

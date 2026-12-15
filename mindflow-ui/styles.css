@@ -351,11 +351,13 @@
   }
   .edge-above-label {
     width: max-content;
-    max-width: 164px;
+    display:flex;
+    align-items:center;
+    max-width: 104px;
     margin: 0 auto;
     height: 18px;
     line-height: 18px;
-    padding: 0 5px;
+    padding: 0 3px;
     border-radius: 5px;
     background: color-mix(in srgb, var(--bg) 82%, transparent);
     color: var(--fg-2);
@@ -367,6 +369,25 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .edge-above-label > span { overflow:hidden; text-overflow:ellipsis; }
+  .edge-above-label.unlinkable { pointer-events:auto; }
+  .linking-mode .edge-above-label, .stage.panning .edge-above-label,
+  .canvas-plane:has(.wf-node.moving) .edge-above-label { pointer-events:none; }
+  .edge-unlink {
+    flex:none; width:0; height:18px; padding:0; border:0; border-radius:5px;
+    overflow:hidden; opacity:0; color:inherit; background:transparent;
+    font:600 14px/18px system-ui; cursor:pointer; transition:opacity .12s;
+  }
+  .edge-above-label:is(:hover,:focus-within,.selected) .edge-unlink { width:18px; opacity:1; }
+  .edge-unlink:is(:hover,:focus-visible) {
+    color:var(--danger); background:color-mix(in srgb,var(--danger) 14%,transparent);
+  }
+  .unlink-port:focus-visible { opacity:1; }
+  @media (hover:none) {
+    .edge-unlink { width:18px; opacity:1; }
+    .wf-node .unlink-port { opacity:.92; }
+  }
+  #pop-menu [data-action="disconnect-resource"] { flex:none; overflow-wrap:anywhere; white-space:normal; }
   .edge-above-label.working {
     color: var(--amber-fg);
   }
@@ -468,7 +489,6 @@
 
   .trees-stack {
     position: relative;
-    z-index: 2;
     display: flex;
     flex-direction: column;
     gap: 42px;
@@ -489,6 +509,7 @@
 
   /* ================= 4. 精品工作流节点卡片 ================= */
   .wf-node {
+    z-index:2;
     flex: none;
     width: 316px;
     border-radius: 15px;

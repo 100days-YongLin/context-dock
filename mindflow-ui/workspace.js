@@ -204,6 +204,10 @@
     composer.placeholder = node.orcaSessionId
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
+    renderSendControls(node,host,relay,missing);
+  }
+
+  function renderSendControls(node,host,relay,missing) {
     const isSessionActive = Boolean(
       node.orcaSessionId &&
       !relay &&

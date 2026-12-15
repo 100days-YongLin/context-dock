@@ -1,5 +1,7 @@
 # ContextDock · MindFlow
 
+**macOS 内测版**　[内测路线](docs/beta.md) · [定制自己的客户端](docs/client.md) · [提交内测反馈](https://github.com/100days-YongLin/context-dock/issues/new?template=beta-feedback.md)
+
 把 Orca 里的项目、资料和 Agent 放在同一张画布上。**ContextDock** 让 Agent 读取你选中的资料、归档结果，**MindFlow** 让你看见谁在做什么、哪一步需要你决定，以及下一步可以复用哪些产出。
 
 ## 发给 Orca Agent 安装
@@ -13,6 +15,12 @@
 [Agent 安装说明](INSTALL.md) · [手动安装与排障](docs/setup.md) · [画布与派活](docs/workflows.md) · [多机部署](docs/hub.md) · [开发指南](CONTRIBUTING.md)
 
 ![MindFlow 画布示例，展示城市漫游项目的资料、任务分工和交付目标](docs/images/mindflow.png)
+
+## 先试用，再开始自己的项目
+
+打开「入门」，可以先看一张带有示例资料、分工和交付物的交互画布。示例不调用模型。准备好后选择自己的 Orca 工作区，核对本机可用的 Agent 和登录状态。
+
+**想改 MindFlow 本身？** 在本机从任务右侧拉线，选择「连接 MindFlow 客户端」。试着让 Agent「把左下角的『＋ 新建』改成『＋ 新建任务』」。查看改动、运行验证，确认后再应用。个人版本留在本机，支持检查官方更新和撤销最近一次应用或升级。[了解源码定制](docs/client.md)
 
 ## 跑通第一条任务
 
@@ -38,7 +46,7 @@
 ## 本机安装会改变什么
 
 - 默认面向 **macOS + Orca ≥ 1.4.291**。准备 Git、Node.js 22 或更高版本、Python 3 和可用的 Orca CLI。前端已构建，无需运行 `npm install`。
-- 安装器将本机插件目录加载到 Orca，注册 `context_dock` MCP，并用用户级 LaunchAgent 启动只监听本机的画布服务。**安装后请保留仓库目录。**
+- 从官方仓库完整克隆并首次安装时，安装器会在干净的 `main` 上创建本机 `personal` 分支。安装器将本机插件目录加载到 Orca，注册 `context_dock` MCP，并用用户级 LaunchAgent 启动只监听本机的画布服务。**安装后请保留仓库目录。**
 - 默认资料库在仓库内的 `ContextVault/`，已被 Git 忽略。删除仓库或执行 `git clean -fdx` 前务必备份。已挂载外部资料库的用户应备份实际目录和挂载配置。
 - 本地存储不等于离线推理。发给 Agent 的内容会交给选定的模型处理。飞书、HZPJ、Codex 桌面接续和远程 Hub 均为可选项。
 

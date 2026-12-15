@@ -21,6 +21,8 @@ node scripts/setup.mjs --check
 node scripts/setup.mjs
 ```
 
+全新安装会在干净、与官方 `origin/main` 一致且尚无 `personal` 的仓库中创建本地 `personal` 分支。它用于保留个人定制。已安装的开发目录会保留原分支。请不要用 ZIP 替代 Git 克隆。
+
 安装器根据当前 Node 和项目路径生成 `context-dock-plugin/orca-plugin.json`。Orca 将这个目录作为开发插件加载。本地清单由 Git 忽略。用户级服务名为 `local.context-dock.dashboard`，登录后由 launchd 启动。
 
 若提示授权，在 Orca → Settings → Plugins 查看 ContextDock，核对它使用本机 Node 运行此仓库的 `context-dock-plugin/src/mcp-server.mjs`。若没有对应条目，在插件设置中添加该开发目录并核对权限。批准后再运行同一条安装命令。完成后验收并打开画布。
@@ -49,6 +51,10 @@ node scripts/setup.mjs --doctor
 ## 更新
 
 等正在执行的任务结束。先备份实际资料库与 `.contextdock-mount.json`（如有），再核对当前目录、分支和本地更改。默认资料库是 `ContextVault/`。设置过 `CONTEXT_DOCK_VAULT` 时它优先于挂载配置。资料库可能包含文件副本、消息和机器人密钥，备份请保持私密。
+
+**当前在 `personal` 上**　从本机画布进入「入门」里的客户端管理，先检查更新，核对目标版本后再更新。不要直接将个人分支重置为 `main`。如有冲突，先保留你的个人版本，按[客户端定制指南](client.md)检查。
+
+**当前在开发分支上**　保留自己的分支和改动。先在开发流程中合并官方更新。不要让 Agent 擅自切换工作区或强制覆盖。
 
 以下命令适用于干净的官方 `main` 分支。旧版若有未提交的 `orca-plugin.json`，先在仓库外私密备份并核对差异。定制内容需单独迁移，避免强制覆盖。
 

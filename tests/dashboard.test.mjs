@@ -46,7 +46,7 @@ test('dashboard reload drops keep-alive and unfinished requests and immediately 
 })
 
 test('Orca contributes only ContextDock MCP, dashboard is an independent service',()=>{
-  const manifest=JSON.parse(fs.readFileSync(new URL('../context-dock-plugin/orca-plugin.json',import.meta.url)))
+  const manifest=JSON.parse(fs.readFileSync(new URL('../scripts/orca-plugin.template.json',import.meta.url)))
   assert.equal(manifest.execution,'declarative')
   assert.equal(manifest.main,undefined)
   assert.deepEqual(Object.keys(manifest.contributes),['mcpServers'])

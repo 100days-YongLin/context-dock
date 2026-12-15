@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import {fileURLToPath} from 'node:url'
+import {spawnSync} from 'node:child_process'
+import {configure,currentManifest,plugin,root,script,template} from './configure-mcp-path.mjs'
+
+const usage='node scripts/setup.mjs [--check | --doctor]'
+const url='http://127.0.0.1:18960'
+const label='local.context-dock.dashboard'
+const dashboard=path.join(plugin,'src/dashboard-server.mjs')
+const approval='请在 Orca → Settings → Plugins 核对本目录的 ContextDock 和 context_dock MCP，手动批准或启用后重跑 node scripts/setup.mjs。未自动授权。'
+function fail(message,exitCode=1) {
+  throw Object.assign(Error(message),{exitCode})
+}
+function parse(text) {
+  try {return JSON.parse(text)} catch {return null}
+}
+function versionNumber(value) {
+  const v=String(value).match(/(\d+)\.(\d+)\.(\d+)/)
+  return v ? Number(v[1])*1e6+Number(v[2])*1e3+Number(v[3]) : 0
+}
+
+export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.homedir()}={}) {
+  if (args.length===1 && args[0]==='--help') {
+    console.log(usage+'\n默认安装或复跑；--check 只读预检；--doctor 只读验收。退出码 0 成功，1 环境或冲突，2 参数错误，3 待授权。')
+    return
+  }
+  if (args.length>1 || (args.length && !['--check','--doctor'].includes(args[0]))) fail(usage,2)
+  const install=!args.length, check=args[0]==='--check'
+  if (platform!=='darwin') fail('仅支持 macOS，请在 Mac 本机运行。')
+  if (versionNumber(process.versions.node)<22000000) fail('请使用 Node.js 22 或更新版本。')
+  const orca=process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca'
+  const domain='gui/'+process.getuid(),job=domain+'/'+label
+  const plist=path.join(home,'Library/LaunchAgents',label+'.plist')
+  const env={...process.env,PATH:path.dirname(process.execPath)+':'+process.env.PATH}
+  for (const k of ['ORCA_PAIRING_CODE','ORCA_ENVIRONMENT','ORCA_SHARED_TOOL_PROCESS_PROVIDER','ORCA_STRUCTURED_SESSION','ORCA_PROVIDER_TREE']) delete env[k]
+  function run(cmd,argv,options={}) {
+    const r=spawn(cmd,argv,{cwd:root,env,encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024,...options})
+    if (r.error || r.status==null) fail(cmd+' 无法运行，请检查安装、执行权限或超时。')
+    return r
+  }
+  function cli(...argv) {
+    const r=run(orca,['plugin',...argv,'--json'])
+    const out=parse(r.stdout) || parse(r.stderr)
+    const code=out?.error?.code
+    if (r.status===3 || ['approval_required','approval_stale'].includes(code)) fail(approval,3)
+    if (r.status || !out?.ok || !out.result || out.result.valid===false || out.result.errors?.length) {
+      fail('Orca plugin '+argv.slice(0,1).join(' ')+' 检查失败 '+(code || '')+'。请打开本机 Orca，确认插件功能已开启后重试。')
+    }
+    return out.result
+  }
+  function pluginState(manifest) {
+    const {plugins}=cli('list','--environment','local')
+    if (!Array.isArray(plugins)) fail('无法确认本机插件列表，未尝试加载。')
+    const matches=plugins.filter(p=>p.pluginKey==='local.context-dock' ||
+      p.pluginKey?.endsWith('.context-dock') || p.mcpServers?.some(m=>m.name==='context_dock'))
+    if (!matches.length) return 'missing'
+    const p=matches[0]
+    const mcp=p.mcpServers?.find(m=>m.name==='context_dock')
+    const detail=mcp?.detail || ''
+    const location=detail.match(/node (\/[^\n]*\/src\/mcp-server\.mjs)$/)?.[1]
+    const conflict='已有其他目录或来源的 ContextDock'+(location?'（'+location+'）':'')+'。请回原目录运行，或先在 Orca 设置中核对开发目录和 Vault 归属，未自动替换。'
+    if (matches.length!==1 || p.pluginKey!=='local.context-dock' || !p.isDev) fail(conflict)
+    if (!detail.endsWith(' '+script)) fail(conflict)
+    const command=manifest?.contributes.mcpServers[0].command || process.execPath
+    if (detail!==command+' '+script) {
+      fail('Orca 已加载的 Node 命令与本机清单或当前 Node 不符，请切回原 Node，或核对后手动重新加载此开发目录。')
+    }
+    if (p.needsReconsent || ['pending','disabled'].includes(p.status)) return 'pending'
+    if (!['running','idle'].includes(p.status)) fail('ContextDock 状态异常，请在 Orca 设置中检查开发目录后重试。')
+    return 'ready'
+  }
+  function serviceState() {
+    const loaded=run('launchctl',['print',job])
+    const active=loaded.status===0
+    const present=fs.lstatSync(plist,{throwIfNoEntry:false})
+    const conflict='已有其他目录或无法识别的 Dashboard，请核对 '+plist+'，不会停止或覆盖原服务。'
+    if (present) {
+      if (!present.isFile()) fail(conflict)
+      const arg=run('plutil',['-extract','ProgramArguments.1','raw','-o','-',plist])
+      if (arg.status || arg.stdout.trim()!==dashboard) fail(conflict)
+    }
+    if (!active && present) {
+      const config=run('plutil',['-convert','json','-o','-',plist])
+      const jobConfig=parse(config.stdout)
+      const args=jobConfig?.ProgramArguments
+      if (config.status || jobConfig?.Label!==label || jobConfig.Program || !Array.isArray(args) ||
+          args.length!==2 || args[1]!==dashboard || !path.isAbsolute(args[0]) || path.basename(args[0])!=='node') fail(conflict)
+    }
+    if (active && !loaded.stdout.split('\n').some(line=>line.trim()===dashboard)) fail(conflict)
+    const pid=active && loaded.stdout.match(/^\s*pid = (\d+)\s*$/m)?.[1]
+    const listeners=run('lsof',['-nP','-a','-iTCP:18960','-sTCP:LISTEN','-t'])
+    if (listeners.status>1 || (listeners.status===1 && listeners.stderr?.trim())) fail('无法检查 18960 端口归属。')
+    const ids=listeners.stdout.trim().split(/\s+/).filter(Boolean)
+    if (ids.some(id=>id!==pid)) fail('18960 端口已被其他进程占用。请核对 lsof -nP -iTCP:18960 后重试，未终止任何进程。')
+    if (!active) return present?'unloaded':'missing'
+    if (!present || !pid || !ids.length) fail('已有 Dashboard 未就绪，请稍后重试或检查 ~/Library/Logs/'+label+'.log，未停止原进程。')
+    const health=run('curl',['-q','--noproxy','*','--max-time','3','-fsS',url+'/api/health'])
+    const data=parse(health.stdout)
+    if (health.status || !data?.ok || data.service!=='context-dock-local') fail('18960 服务健康检查失败，未重启现有服务。')
+    return 'ready'
+  }
+  function handshake(manifest) {
+    const m=manifest.contributes.mcpServers[0]
+    const input=['initialize','tools/list'].map((method,i)=>JSON.stringify({jsonrpc:'2.0',id:i+1,method,
+      params:i?{}:{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'setup',version:'1'}}})).join('\n')+'\n'
+    const r=run(m.command,[script],{input})
+    const replies=r.stdout.trim().split('\n').map(parse)
+    if (r.status || replies.find(x=>x?.id===1)?.result?.serverInfo?.name!=='context_dock' ||
+        !replies.find(x=>x?.id===2)?.result?.tools?.some(x=>x.name==='get_active_context')) fail('MCP 握手失败，请检查 Node 和 src/mcp-server.mjs。')
+  }
+
+  const version=run(orca,['--version'])
+  if (version.status || versionNumber(version.stdout)<versionNumber(template.engines.orca)) fail('请安装并打开 Orca '+template.engines.orca+'。')
+  if (run(process.execPath,['scripts/build-mindflow.mjs','--check']).status) fail('构建产物不一致，请先运行 node scripts/build-mindflow.mjs。')
+  if (process.getuid()===0 && process.platform==='darwin') fail('请以登录 macOS 桌面的普通用户运行，不要用 sudo。')
+  let manifest=currentManifest()
+  let service=serviceState()
+  if (service==='missing' && run('python3',['-c','import plistlib']).status) fail('请安装 Python 3 以生成 LaunchAgent。')
+  let state=pluginState(manifest)
+  console.log('Orca '+version.stdout.trim()+' · Node '+process.versions.node+' · '+plugin)
+  console.log('本机清单 '+(manifest?'已存在':'待生成')+' · 插件 '+state+' · Dashboard '+service)
+  console.log('本机 MCP context_dock · '+(manifest?.contributes.mcpServers[0].command || process.execPath)+' '+script)
+  if (manifest) cli('validate',plugin)
+  if (state==='pending') {
+    if (install && !manifest) configure()
+    fail(approval,3)
+  }
+  if (check) return console.log('只读预检通过。安装或续装请运行 node scripts/setup.mjs')
+  if (install) {
+    manifest=configure()
+    cli('check',plugin)
+    if (state==='missing') cli('dev','load',plugin,'--environment','local')
+    state=pluginState(manifest)
+  }
+  if (state==='pending') fail(approval,3)
+  if (!manifest || state!=='ready') fail('插件尚未就绪，请运行 node scripts/setup.mjs。')
+  handshake(manifest)
+  if (install && service!=='ready') {
+    service=serviceState()
+    if (service==='missing') {
+      const r=run('/bin/bash',['scripts/install-dashboard.sh','--if-absent'],{timeout:35000})
+      if (r.status) fail('Dashboard 启动失败，请检查 '+plist+' 和日志后重新运行 node scripts/setup.mjs。')
+    } else if (service==='unloaded') {
+      if (run('launchctl',['bootstrap',domain,plist]).status) fail('原 LaunchAgent 恢复失败，请检查 '+plist+'。')
+      for (let i=0;i<40;i++) {
+        const listener=run('lsof',['-nP','-a','-iTCP:18960','-sTCP:LISTEN','-t'])
+        if (listener.stdout.trim()) break
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,250)
+      }
+    }
+    service=serviceState()
+  }
+  if (service!=='ready') fail('Dashboard 尚未启动，请运行 node scripts/setup.mjs。')
+  console.log('ContextDock MCP 握手及工具列表正常，Dashboard 已就绪 '+url)
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url)) {
+  try {setup(process.argv.slice(2))} catch (e) {console.error(e.message);process.exitCode=e.exitCode || 1}
+}

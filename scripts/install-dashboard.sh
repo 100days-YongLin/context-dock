@@ -5,23 +5,37 @@ cd "$(dirname "$0")/.."
 label=local.context-dock.dashboard
 domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
+# setup.mjs uses create-only mode. Never boot out a job that appeared during setup.
+if [[ "${1:-}" == --if-absent ]] && launchctl print "$domain/$label" >/dev/null 2>&1; then
+  echo "Dashboard already registered. Re-run node scripts/setup.mjs --doctor" >&2
+  exit 1
+fi
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-python3 - "$label" "$plist" "$(command -v node)" <<'PY'
-import os, pathlib, plistlib, sys
-label, plist, node = sys.argv[1:]
+python3 - "$label" "$plist" "$(command -v node)" "${1:-}" <<'PY'
+import os, pathlib, plistlib, sys, tempfile
+label, plist, node, mode = sys.argv[1:]
 root = pathlib.Path.cwd()
 log = str(pathlib.Path.home() / 'Library/Logs' / (label + '.log'))
-with open(plist+'.new','wb') as out:
+env=dict(PATH='/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',MINDFLOW_FIXED_PORT='1')
+if os.environ.get('ORCA_CLI_COMMAND'):
+    env['ORCA_CLI_COMMAND']=os.environ['ORCA_CLI_COMMAND']
+with tempfile.NamedTemporaryFile(dir=os.path.dirname(plist),delete=False) as out:
     plistlib.dump(dict(Label=label, RunAtLoad=True, KeepAlive=True, ThrottleInterval=10,
         WorkingDirectory=str(root), StandardErrorPath=log, StandardOutPath=log,
-        EnvironmentVariables=dict(PATH='/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',MINDFLOW_FIXED_PORT='1'),
+        EnvironmentVariables=env,
         ProgramArguments=[node,str(root/'context-dock-plugin/src/dashboard-server.mjs')]),out)
-os.replace(plist+'.new',plist)
+if mode == '--if-absent':
+    try:
+        os.link(out.name,plist)
+    finally:
+        os.unlink(out.name)
+else:
+    os.replace(out.name,plist)
 PY
-if launchctl print "$domain/$label" >/dev/null 2>&1; then launchctl bootout "$domain/$label"; fi
+if [[ "${1:-}" != --if-absent ]] && launchctl print "$domain/$label" >/dev/null 2>&1; then launchctl bootout "$domain/$label"; fi
 launchctl bootstrap "$domain" "$plist"
 for i in {1..60}; do
-  if curl -fs http://127.0.0.1:18960/api/health | grep -q context-dock-local; then exit 0; fi
+  if curl -q --noproxy '*' --max-time 2 -fs http://127.0.0.1:18960/api/health | grep -q context-dock-local; then exit 0; fi
   sleep .25
 done
 echo "MindFlow failed to start. See ~/Library/Logs/$label.log" >&2

@@ -18,9 +18,9 @@
     "mcpServers": [
       {
         "name": "context_dock",
-        "command": "/usr/local/bin/node",
+        "command": "node",
         "args": [
-          "/Users/chenyonglin/Work/261208AI上下文管理/context-dock-plugin/src/mcp-server.mjs"
+          "src/mcp-server.mjs"
         ]
       }
     ]

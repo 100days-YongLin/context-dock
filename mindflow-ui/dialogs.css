@@ -367,3 +367,22 @@
 #desktop-options:not([hidden]), #orca-options:not([hidden]) { display:grid; gap:8px; min-width:0; }
 #desktop-options small { line-height:1.6; color:var(--muted); }
 #desktop-session { width:100%; min-width:0; text-overflow:ellipsis; }
+
+.mf-form .hzpj-entry,.hzpj-bar,.hzpj-row {
+  display:flex; align-items:center; gap:10px; font-size:13px;
+}
+.mf-form .hzpj-entry {
+  padding:12px 14px; border:0; border-radius:12px; cursor:pointer; font-weight:600;
+}
+.hzpj-entry small,.hzpj-bar button { margin-left:auto; }
+.hzpj-entry:hover { box-shadow:inset 0 0 0 1px currentColor; }
+#hzpj-list { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.hzpj-row,.hzpj-row:visited {
+  color:var(--fg); text-decoration:none; padding:11px 6px; border-top:1px solid var(--dlg-line);
+}
+.hzpj-row>span { flex:1; min-width:0; }
+.hzpj-row small { display:block; font-size:11px; color:var(--muted); }
+.hzpj-row span small { margin-top:4px; }
+.hzpj-row>small { max-width:28%; }
+.hzpj-row .ico,.hzpj-entry .ico { width:16px; height:16px; flex:none; }
+.hzpj-row:hover,.hzpj-row:focus-visible { background:var(--accent-soft); color:var(--accent-fg); }

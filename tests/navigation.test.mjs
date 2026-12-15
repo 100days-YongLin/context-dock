@@ -990,9 +990,9 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
   const events=[],page={id:'p'},task={id:'task'},offset={x:43,y:65}
   const record=action=>(...args)=>events.push([action,...args])
   const env=vm.createContext({
-    ICONS:{spark:'spark',serverBadge:'server',botBadge:'bot',feishu:'doc',paperclip:'file',plus:'plus',chevRight:'right'},
+    ICONS:{hzpj:'hzpj',spark:'spark',serverBadge:'server',botBadge:'bot',feishu:'doc',paperclip:'file',plus:'plus',chevRight:'right'},
     esc:s=>String(s).replaceAll('<','&lt;'),resolveDeployTargets:s=>s.targets,botLabel:()=> '已就绪',
-    openTaskModal:record('task'),openResourceModal:record('resource'),placeBot:record('bot'),
+    openHzpj:record('hzpj'),openTaskModal:record('task'),openResourceModal:record('resource'),placeBot:record('bot'),
     placeServer:record('server'),editDeployTarget:record('editServer'),editBot:record('editBot'),
     byId:()=>({addEventListener(){}}),document:{addEventListener(){}},window:{addEventListener(){}}
   })
@@ -1009,7 +1009,7 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
     }
   }
   const empty=menu(task)
-  verify(empty,['新建下游 Agent','绑定部署服务器','绑定飞书机器人通知','连接飞书文档 / GitHub 仓库'])
+  verify(empty,['新建下游 Agent','绑定部署服务器','绑定飞书机器人通知','连接 HZPJ 项目','连接飞书文档 / GitHub 仓库'])
   assert.ok(empty.every(row=>!row.items))
   empty[1].select(page)
   empty[2].select(page)
@@ -1035,12 +1035,19 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
   assert.equal(events[4][2].taskId,'task')
   assert.deepEqual(events[5],['bot',page,'b','task',null])
   const up=menu(task,true),blank=menu(null)
-  verify(up,['添加上游输入资料','上游环境参考服务器'])
-  verify(blank,['新建 AI 根任务','添加输入资料','放置飞书机器人'])
+  verify(up,['添加上游输入资料','上游环境参考服务器','添加 HZPJ 项目'])
+  verify(blank,['新建 AI 根任务','添加输入资料','放置飞书机器人','添加 HZPJ 项目'])
   up[1].items[0].select(page)
   blank[2].items[0].select(page)
   assert.deepEqual(events[6],['server',page,target,'task',null,'upstream'])
   assert.deepEqual(events[7],['bot',page,'b',null,offset])
+  for (const [row,direction,id] of [[empty[3],'downstream','task'],[up[2],'upstream','task'],[blank[3],'upstream',undefined]]) {
+    row.select(page)
+    const [action,owner,params]=events.at(-1)
+    assert.equal(action,'hzpj')
+    assert.equal(owner,page)
+    assert.deepEqual({...params},{direction,taskId:id,offset})
+  }
   snap.botTargets.push({...bot,id:'c',name:'<script>'})
   assert.equal(menu(task)[2].detail,'飞鸡 等 2 个已配机器人')
   verify(menu(task)[2].items,['飞鸡','<script>','新增飞书机器人'])

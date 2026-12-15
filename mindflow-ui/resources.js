@@ -9,7 +9,7 @@
         if (!r) continue;
         const input = direction==='upstream';
         const edge = {task,r,direction,id:input?task.id:id,parentId:input?id:task.id,
-          label:r.resourceType==='feishu-bot'?'通知 → '+r.title.slice(0,14):r.resourceType==='server'?(input?'服务器 · ':'部署 → ')+r.title.slice(0,14):r.repoSlug?(input?'GitHub 仓库':'输出 → GitHub 仓库'):input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
+          label:resourceEdgeLabel(r,input)};
         edges.push(edge);
         if (!links.has(id)) links.set(id,[]);
         links.get(id).push(edge);
@@ -29,6 +29,14 @@
     return {edges,positions,free:free.join('')};
   }
 
+  function resourceEdgeLabel(r,input) {
+    if (r.resourceType==='hzpj') return input?'HZPJ 输入':'关联 HZPJ';
+    if (r.resourceType==='feishu-bot') return '通知 → '+r.title.slice(0,14);
+    if (r.resourceType==='server') return (input?'服务器 · ':'部署 → ')+r.title.slice(0,14);
+    if (r.repoSlug) return input?'GitHub 仓库':'输出 → GitHub 仓库';
+    return input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档';
+  }
+
   function disconnectAttrs({task,r,direction},pageId) {
     return `data-action="disconnect-resource" data-page-id="${esc(pageId)}" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${esc(direction)}"`;
   }
@@ -38,6 +46,7 @@
   }
 
   function relationLabel(edge) {
+    if (edge.r.resourceType==='hzpj' && edge.direction==='downstream') return '关联自 ← '+edge.task.title;
     return (edge.direction==='upstream'?'输入到 → ':'接收输出自 ← ')+edge.task.title;
   }
 
@@ -52,6 +61,7 @@
   }
 
   function resourceCaption(r) {
+    if (r.resourceType==='hzpj') return {badge:'HZPJ · 只读',title:r.projectId?r.title:'我的全部任务',subtitle:hzpjCaption(r.projectId)};
     if (r.resourceType==='feishu-bot') {
       const b=botById(r.botId);
       return {badge:'飞书机器人',title:b?.name || r.title,
@@ -78,6 +88,8 @@
     const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
     const {badge,title,subtitle} = resourceCaption(r);
+    const hzpj=r.resourceType==='hzpj';
+    const actionTitle=hzpj?'查看工作项':'编辑资料';
     const server=r.resourceType==='server';
     const bot=r.resourceType==='feishu-bot', config=bot && botById(r.botId);
     const logo=bot?ICONS.botBadge:server?ICONS.serverBadge:ICONS[r.resourceType];
@@ -95,13 +107,13 @@
         ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
         <div class="resource-tools">
           ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="${open}" aria-label="${open}">${ICONS.external}</a>`:''}
-          <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="编辑资料" title="编辑资料">${ICONS.pencil}</button>
+          <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="${actionTitle}" title="${actionTitle}">${hzpj?ICONS.chevRight:ICONS.pencil}</button>
           <button class="mini-tool danger" data-action="remove-resource" data-node-id="${id}" aria-label="删除资料" title="删除资料">×</button>
         </div>
       </div>
       <button class="task-row" data-action="resource-details" data-node-id="${id}">
         <span class="res-title" title="${esc(title)}">${esc(title)}</span>
-        <span class="res-sub" title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
+        <span class="res-sub"${hzpj?` data-hzpj-scope="${esc(r.projectId || '')}"`:''} title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
       </button>
       ${bot?`<button type="button" class="in-port" data-node-id="${id}" title="拖向任务卡片以绑定通知" aria-label="连接通知来源任务"></button>`:`<button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>`}
     </div>`;
@@ -166,6 +178,7 @@
   function resourceDetails(id) {
     const page=activePage(), r=page.nodes.find(n=>n.id===id);
     if (!r) return;
+    if (r.resourceType==='hzpj') return openHzpj(page,{resource:r});
     if (r.resourceType==='feishu-bot') return botById(r.botId)?editBot(botById(r.botId),{nodeId:id}):showToast('机器人配置已移除');
     if (r.resourceType==='server') return editDeployTarget(r,true);
     const repo=r.resourceType==='github', doc=r.resourceType==='feishu';
@@ -296,6 +309,7 @@
         ${task?`<div class="mf-origin">${ICONS.branch}<span>接收输出自 · ${esc(task.title)}</span><button class="mini-tool" id="res-child">改建下游 Agent</button></div>`:''}
         ${inputTask?`<div class="mf-origin">输入到 · ${esc(inputTask.title)}</div>`:''}
         ${targets.length?`<section class="mf-section"><b>选择服务器</b><div class="mf-chips" id="deploy-choices">${targets.map(t=>deployChip(t,'quick-server')).join('')}</div></section>`:''}
+        <button type="button" class="hzpj-entry" id="res-hzpj">${ICONS.hzpj} HZPJ 项目 <small>只读 · 我的待办</small>${ICONS.chevRight}</button>
         ${upstream?'':botChoices()}
         <section class="mf-section">
           <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
@@ -311,6 +325,11 @@
     const submit=byId('res-create'), input=byId('res-source'), title=byId('res-title');
     const picker=byId('res-files'), drop=byId('res-drop'), list=byId('res-selected');
     const files=[];
+    byId('res-hzpj').onclick=()=>{
+      if (submit.disabled) return;
+      if (files.length || input.value.trim() || title.value.trim()) return showToast('请先清空已填资料');
+      openHzpj(page,{taskId:bindId,offset,direction:task?'downstream':'upstream'});
+    };
     byId('modal-panel').querySelector('.bot-choices')?.addEventListener('click',e=>{
       const btn=e.target.closest('button');
       if (!btn || submit.disabled) return;

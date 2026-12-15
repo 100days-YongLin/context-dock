@@ -517,6 +517,7 @@
     trackChanges();
     renderChrome();
     renderWorkflowTrees(forceTree);
+    if (!document.hidden && document.querySelector('[data-hzpj-scope]')) void refreshHzpj();
   }
 
   let hiddenSnapDirty = false;

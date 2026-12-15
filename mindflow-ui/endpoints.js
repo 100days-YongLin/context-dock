@@ -62,21 +62,25 @@
 
   function endpointRows(src,input,offset,snap) {
     const inputs='飞书云文档 · GitHub 仓库 · 本地文件';
+    const downstream=src && !input;
+    const hzpj={title:downstream?'连接 HZPJ 项目':'添加 HZPJ 项目',detail:'我的全部任务或指定项目 · 只读',
+      variant:'hzpj',icon:'hzpj',attrs:'data-drop-choice="hzpj"',
+      select:page=>openHzpj(page,{taskId:src?.id,offset,direction:downstream?'downstream':'upstream'})};
     if (!src) return [
       {title:'新建 AI 根任务',detail:'选设备、模型与思考强度',icon:'spark',attrs:'data-drop-choice="root"',
         select:()=>openTaskModal('create-root',null,offset)},
       {title:'添加输入资料',detail:inputs,variant:'feishu',icon:'paperclip',attrs:'data-drop-choice="input"',
         select:()=>openResourceModal(null,false,offset)},
-      botDropRow(null,offset,snap.botTargets || [])
+      botDropRow(null,offset,snap.botTargets || []),hzpj
     ];
     const server=serverDropRow(src,input,resolveDeployTargets(snap));
     const docs={title:input?'添加上游输入资料':'连接飞书文档 / GitHub 仓库',detail:input?inputs:'设为下游输出目标',
       variant:'feishu',icon:'feishu',attrs:'data-drop-choice="resource"',select:()=>openResourceModal(src,input)};
-    if (input) return [docs,server];
+    if (input) return [docs,server,hzpj];
     return [
       {title:'新建下游 Agent',detail:'选模型与强度 · 待命或立即执行',icon:'spark',attrs:'data-drop-choice="agent"',
         select:()=>openTaskModal('create-child',src)},
-      server,botDropRow(src,null,snap.botTargets || []),docs
+      server,botDropRow(src,null,snap.botTargets || []),hzpj,docs
     ];
   }
 
@@ -147,7 +151,7 @@
     if (!src || !target?.closest('#map-area') || target.closest('.zoom-hud,.wf-node,button')) return;
     if (src.kind==='resource') return openTaskModal('create-from-resource',src);
     frozenLink={fromId:src.id,clientX:point.clientX,clientY:point.clientY};
-    showEndpointMenu(point,src,input);
+    showEndpointMenu(point,src,input,endpointOffset(point));
     queueLinkPreview();
   }
 
@@ -155,9 +159,12 @@
     if (!dropCreate.contains(e.target)) closeDropCreate();
   },true);
   window.addEventListener('resize',closeDropCreate);
+  function endpointOffset({clientX,clientY}) {
+    const rect=byId('trees-root').getBoundingClientRect();
+    return {x:(clientX-rect.left)/ui.zoom-138,y:(clientY-rect.top)/ui.zoom-48};
+  }
+
   byId('stage').addEventListener('dblclick',e=>{
     if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.edge-above-label,.zoom-hud,.inspector-drawer,button')) return;
-    const rect=byId('trees-root').getBoundingClientRect();
-    const offset={x:(e.clientX-rect.left)/ui.zoom-138,y:(e.clientY-rect.top)/ui.zoom-48};
-    showEndpointMenu(e,null,false,offset);
+    showEndpointMenu(e,null,false,endpointOffset(e));
   });

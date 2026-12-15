@@ -1271,3 +1271,14 @@
 #group-tabs .ws-tab.is-failed,#ws-tabs .ws-tab.is-failed{
   color:var(--turn-red);background-color:var(--turn-tint);box-shadow:inset 0 0 0 1px var(--turn-line)
 }
+
+.resource-node.kind-hzpj {
+  background:linear-gradient(125deg,light-dark(#fff8f9,#32252e),light-dark(#ffedf2,#241e28));
+  --glass-edge:light-dark(#e7bfcd,#694052);
+  --glass-shine:light-dark(#fff,#ffdee914);
+  --mark-opacity:.09; --mark-hover:.15;
+}
+.kind-hzpj .res-backdrop .ico { color:light-dark(#983358,#ff96b8); stroke-width:1.3; }
+.kind-hzpj .resource-badge,.mf-symbol.hzpj,.mf-form .hzpj-entry {
+  color:light-dark(#922c54,#ffadcb); background:light-dark(#fbe1eb,#502e40);
+}

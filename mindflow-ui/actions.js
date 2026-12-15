@@ -235,6 +235,10 @@
       });
       if (act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId);
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
+      if (act === 'toggle-notif-group') {
+        ev.stopPropagation();
+        return toggleNotifGroup(actionEl.dataset.notifKey);
+      }
       if (act === 'jump-notif') {
         ev.stopPropagation();
         return void runUiTask(() => jumpToNotification(actionEl.dataset.notifKey,actionEl.dataset.memberId));
@@ -247,7 +251,6 @@
         ev.stopPropagation();
         return clearAllNotifications();
       }
-      if (act === 'find-task' && ui.snap) return browseTasks();
       if (act === 'preview-inputs') {
         const node=activePage().nodes.find(n=>n.id===actionEl.dataset.nodeId);
         const text=contextHeader(node.inputs);

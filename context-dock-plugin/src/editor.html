@@ -1811,8 +1811,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .desk-line { display:flex; align-items:center; gap:4px; }
   .desk-line .result-row { flex:1; min-width:0; }
   .desk-line .mini-tool { white-space:nowrap; font-size:11px; }
-  #desk-count { font-size:11px; border-radius:10px; background:var(--accent-fg); color:var(--card); padding:1px 5px; }
-  [data-action=find-task] { white-space:nowrap; }
   .notif-btn.has-active { background:var(--pill); border-color:var(--border); padding:0 7px; gap:5px; }
   .notif-pill { display:inline-flex; align-items:center; gap:4px; height:19px; padding:0 6.5px; border-radius:999px; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
   .notif-pill.running { background:var(--amber-soft); color:var(--amber-fg); }
@@ -1822,7 +1820,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   @media(max-width:620px) {
     .topbar { gap:3px; padding-inline:4px; }
     .top-right .icon-pill-btn { gap:3px; padding-inline:5px; }
-    .top-right .desk-label,#desk-count { display:none; }
     .top-right .notif-pill { padding:0; background:none; gap:0; }
     .notif-pill > span:last-child { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
     .tabs-bar-group { gap:0; }
@@ -2348,6 +2345,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .notif-member b,.notif-member small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .notif-member b { flex:1; font-size:12px; font-weight:550; }
   .notif-member small { max-width:40%; font-size:10.5px; color:var(--muted); }
+  .notif-list > * { flex:none; }
+  .notif-sum-line { max-width:100%; }
+  .notif-sublist.expanded { max-height:210px; overflow-y:auto; }
+  .notif-toggle {
+    grid-column:1/-1; min-width:0; margin:0 4px 4px; padding:5px 7px;
+    border:0; border-radius:6px; color:var(--muted); background:var(--pill);
+    cursor:pointer; text-align:left; font-size:11.5px; font-weight:550;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums;
+  }
+  .notif-toggle:hover,.notif-toggle:focus-visible,.notif-toggle[aria-expanded="true"] {
+    background:var(--accent-soft); color:var(--accent-fg);
+  }
 </style>
 </head>
 <body>
@@ -2371,7 +2380,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
     <div class="top-right">
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
-      <button class="icon-pill-btn" data-action="find-task" title="查找任务和会话 ⌘K" aria-label="工作台 · 查找任务和会话"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span class="desk-label">工作台</span><b id="desk-count" hidden></b></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
@@ -2713,6 +2721,7 @@ SOFTWARE.
     menuOpen: false,
     menuKey: '',
     notifOpen: false,
+    expandedNotifGroups: new Set(),
     linkingFromId: '',
     linkPreview: null,
     initialNavRestored: false,
@@ -3199,7 +3208,7 @@ SOFTWARE.
         member.plan=findNodePlan(n);
         member.confirmed=selfNodeRunning(n,taskHost(n,member.page),member.plan,false);
         member.running=member.confirmed || Boolean(ui.busyNodes?.has(n.id));
-        if (member.plan?.attention || n.liveState==='blocked') alerts.push(member.key+':'+(member.plan?.rev || 'blocked'));
+        if (notifAttention(member)) alerts.push(member.key+':'+(member.plan?.rev || 'blocked'));
       }
       const updated=Math.max(...members.map(m=>m.updated));
       if (members.some(m=>m.running)) {
@@ -3275,7 +3284,7 @@ SOFTWARE.
         muted: false,
         row,
         sortTime: store.finishedAt[key],
-        failed: members.some(m=>m.plan?.failed)
+        failed: members.some(notifAttention)
       });
     }
 
@@ -3338,35 +3347,86 @@ SOFTWARE.
     await openDeskRow(row);
   }
 
+  function notifMicroModel(node) {
+    const name = notifModelShort(node).replace(/^(?:Codex|Antigravity)\s*·\s*/i,'');
+    const astra = name.match(/^gpt[- ]([\d.]+)[- ]astra/i);
+    if (astra) return 'Astra '+astra[1];
+    const claude = name.match(/^(?:claude[- ])?(opus|sonnet)[- ](\d+)(?:[.-](\d+))?/i);
+    if (claude) return (claude[1].toLowerCase()==='opus'?'Opus ':'Sonnet ')+claude[2]+(claude[3]?'.'+claude[3]:'');
+    return name.replace(/^gemini[- ]\d+(?:\.\d+)?[- ]/i,'').replace(/^./,c=>c.toUpperCase()).slice(0,12);
+  }
+
+  function notifAttention(member) {
+    return member.node.liveState==='blocked' || member.plan?.attention || member.plan?.failed;
+  }
+
+  function notifChildren(hit) {
+    const urgent=[], running=[], done=[];
+    for (const member of hit.members.slice(1)) {
+      if (notifAttention(member)) urgent.push(member);
+      else if (member.running) running.push(member);
+      else done.push(member);
+    }
+    const children = [...urgent,...running,...done];
+    const preview = hit.kind==='running' ? Math.min(2,urgent.length+running.length)
+      : hit.failed ? Math.min(2,urgent.length) : 0;
+    const expanded = ui.expandedNotifGroups.has(hit.key);
+    const key = esc(hit.key);
+    let toggle = '';
+    if (preview<children.length) {
+      const hiddenUrgent = Math.max(0,urgent.length-preview);
+      const hiddenRunning = Math.max(0,running.length-Math.max(0,preview-urgent.length));
+      const counts = [[hiddenUrgent,'需处理'],[hiddenRunning,'运行中'],[done.length,'已完成']]
+        .filter(([count])=>count).map(([count,label])=>count+' 个'+label);
+      const summary = expanded ? '▾ 收起子代理明细（共 '+children.length+' 个）'
+        : hiddenUrgent || hiddenRunning ? '▸ 展开其余 '+counts.join(' · ')
+        : hit.kind==='finished' && !preview ? '▸ 已完成 '+done.length+' 个子代理'
+        : '▸ '+(preview?'另有 ':'')+done.length+' 个已完成子代理';
+      toggle = `<button type="button" class="notif-toggle" data-action="toggle-notif-group" data-notif-key="${key}" aria-expanded="${expanded}" title="${summary}">${summary}</button>`;
+    }
+    const rows = children.slice(0,expanded ? children.length : preview).map(m=>{
+      const alert = notifAttention(m);
+      const label = alert?'需处理':m.running?'运行中':'';
+      const full = m.node.launchedModel || m.node.model || notifModelShort(m.node);
+      return `<button type="button" class="notif-member" data-action="jump-notif" data-notif-key="${key}" data-member-id="${esc(m.node.id || m.key)}">
+        <span class="dot ${label?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
+        <small title="${esc(full)}">${esc(notifMicroModel(m.node))}</small>
+        ${label?`<span class="notif-state-tag ${alert?'warn':'running'}">${label}</span>`:''}
+      </button>`;
+    }).join('');
+    const list = rows ? `<div class="notif-sublist${expanded?' expanded':''}">${rows}</div>` : '';
+    return expanded ? toggle+list : list+toggle;
+  }
+
+  function toggleNotifGroup(key) {
+    const set = ui.expandedNotifGroups;
+    if (set.has(key)) set.delete(key);
+    else set.add(key);
+    syncNotificationUi();
+  }
+
   function renderNotifRowHtml(hit) {
     const { row } = hit;
     const n = row.node;
     const host = typeof findHostMeta === 'function'
       ? stripLeadingEmoji(findHostMeta(n.sessionHost || n.host).label)
       : (n.host || '');
-    const model = notifModelShort(n);
+    const model = notifMicroModel(n);
     const grouped=hit.members.length>1;
     const statusText = hit.kind === 'running' && grouped
       ? (hit.attention?'需处理':row.running?'协同运行中':'等待子任务')
       : hit.kind === 'running'
       ? (typeof activity === 'function' ? activity(n,row.page) : '运行中')
       : (hit.failed ? '需处理' : '已完成');
-    const meta = [row.item?.label || row.page?.title, grouped ? null : model, host,grouped ? `协同 ${hit.members.length} 节点` : null].filter(Boolean).join(' · ');
+    const meta = [row.item?.label || row.page?.title, model, host].filter(Boolean).join(' · ');
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
     const rawSum = plan
       ? (plan.summary || n.lastAssistantMessage || plan.goal || '')
       : (n.lastAssistantMessage || row.session?.lastPreview || n.note || n.prompt || '');
-    const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim().slice(0, 88);
+    const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim();
     const dotCls = hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
     const tagCls = hit.kind === 'running' ? 'running' : (hit.failed ? 'warn' : 'done');
-    const sublist=grouped ? `<div class="notif-sublist">${hit.members.slice(1).map(m=>{
-      const alert=m.node.liveState==='blocked' || m.plan?.attention;
-      const label=alert?'需处理':m.running?'运行中':hit.kind==='finished'?'✓':'已就绪';
-      return `<button class="notif-member" data-action="jump-notif" data-notif-key="${esc(hit.key)}" data-member-id="${esc(m.node.id || m.key)}">
-        <span class="dot ${m.running?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
-        <small>${esc(notifModelShort(m.node))}</small><span class="notif-state-tag ${alert?'warn':m.running?'running':'done'}">${label}</span>
-      </button>`;
-    }).join('')}</div>` : '';
+    const sublist = grouped ? notifChildren(hit) : '';
     return `<div class="notif-item ${hit.kind}${grouped?' notif-group':''}" data-notif-key="${esc(hit.key)}">
       <button type="button" class="notif-main" data-action="jump-notif" data-notif-key="${esc(hit.key)}" title="点击跳转到该任务${hit.kind==='finished' ? '并消除通知' : ''}">
         <span class="notif-title-line">
@@ -3375,7 +3435,7 @@ SOFTWARE.
           <span class="notif-state-tag ${tagCls}">${esc(statusText)}</span>
         </span>
         <span class="notif-meta-line">${esc(meta)}</span>
-        ${!grouped && cleanSum ? `<span class="notif-sum-line">${esc(cleanSum)}</span>` : ''}
+        ${cleanSum && cleanSum !== n.title ? `<span class="notif-sum-line">${esc(cleanSum.slice(0,88))}</span>` : ''}
       </button>
       ${sublist}
       ${hit.muted ? '' : `<button type="button" class="mini-tool notif-dismiss" data-action="dismiss-notif" data-notif-key="${esc(hit.key)}" title="手动消除通知" aria-label="消除通知 ${esc(n.title)}">${ICONS.close}</button>`}
@@ -3425,11 +3485,24 @@ SOFTWARE.
     if (mutedRunning.length > 0) {
       body += `<div class="notif-sec-label muted">后台仍在运行（已消除通知 · ${mutedRunning.length}）</div>` + mutedRunning.map(renderNotifRowHtml).join('');
     }
-    pop.innerHTML = `<div class="notif-head">
+    const html = `<div class="notif-head">
       <strong>任务动态通知</strong>
       ${totalActive > 0 ? `<button type="button" class="mini-tool" data-action="clear-all-notifs">全部消除</button>` : ''}
     </div>
     <div class="notif-list">${body}</div>`;
+    // Background refreshes should not reset the list or interrupt keyboard navigation.
+    if (pop.lastNotifHtml===html) return;
+    const scroll = pop.querySelector?.('.notif-list')?.scrollTop || 0;
+    const focused = document.activeElement;
+    const restore = focused && pop.contains(focused) ? focused.dataset : null;
+    pop.innerHTML = html;
+    pop.lastNotifHtml = html;
+    if (scroll) pop.querySelector('.notif-list').scrollTop = scroll;
+    if (restore) {
+      const target = [...pop.querySelectorAll('[data-action]')].find(({dataset:d})=>
+        d.action===restore.action && d.notifKey===restore.notifKey && d.memberId===restore.memberId);
+      target?.focus({preventScroll:true});
+    }
   }
 
   function positionNotifPopover(btn, pop) {
@@ -3488,11 +3561,6 @@ SOFTWARE.
     }
     if (changed) try { if (typeof localStorage !== 'undefined') localStorage.setItem('mf-seen-v1',JSON.stringify(seenChats)); } catch {}
     syncNotificationUi();
-    const badge = byId('desk-count');
-    if (badge) {
-      badge.textContent = unreadKeys.size || '';
-      badge.hidden = !unreadKeys.size;
-    }
   }
 
   async function openDeskRow(row) {
@@ -3519,9 +3587,9 @@ SOFTWARE.
       '有产出': ({node})=>node.outputs?.length,
       '已归档': r=>r.archived
     };
-    openModal(`<div class="picker-head"><strong>工作台 · 最近任务与会话</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
+    openModal(`<div class="picker-head"><strong>快速查找任务与对话</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
       <input class="finder" id="task-query" placeholder="搜索全部项目、任务、会话、机器或模型" aria-label="查找任务">
-      <div class="filters"></div><div class="results"></div><small>置顶与归档仅整理工作台，保留项目中的原始会话。</small>`);
+      <div class="filters"></div><div class="results"></div><small>置顶与归档不影响原始会话。</small>`);
     const panel = byId('modal-panel'), input = byId('task-query');
     let filter = '全部';
     function draw() {
@@ -8496,6 +8564,10 @@ SOFTWARE.
       });
       if (act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId);
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
+      if (act === 'toggle-notif-group') {
+        ev.stopPropagation();
+        return toggleNotifGroup(actionEl.dataset.notifKey);
+      }
       if (act === 'jump-notif') {
         ev.stopPropagation();
         return void runUiTask(() => jumpToNotification(actionEl.dataset.notifKey,actionEl.dataset.memberId));
@@ -8508,7 +8580,6 @@ SOFTWARE.
         ev.stopPropagation();
         return clearAllNotifications();
       }
-      if (act === 'find-task' && ui.snap) return browseTasks();
       if (act === 'preview-inputs') {
         const node=activePage().nodes.find(n=>n.id===actionEl.dataset.nodeId);
         const text=contextHeader(node.inputs);

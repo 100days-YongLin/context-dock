@@ -111,6 +111,7 @@ SOFTWARE.
     menuOpen: false,
     menuKey: '',
     notifOpen: false,
+    expandedNotifGroups: new Set(),
     linkingFromId: '',
     linkPreview: null,
     initialNavRestored: false,

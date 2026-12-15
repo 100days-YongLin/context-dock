@@ -233,8 +233,6 @@
   .desk-line { display:flex; align-items:center; gap:4px; }
   .desk-line .result-row { flex:1; min-width:0; }
   .desk-line .mini-tool { white-space:nowrap; font-size:11px; }
-  #desk-count { font-size:11px; border-radius:10px; background:var(--accent-fg); color:var(--card); padding:1px 5px; }
-  [data-action=find-task] { white-space:nowrap; }
   .notif-btn.has-active { background:var(--pill); border-color:var(--border); padding:0 7px; gap:5px; }
   .notif-pill { display:inline-flex; align-items:center; gap:4px; height:19px; padding:0 6.5px; border-radius:999px; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
   .notif-pill.running { background:var(--amber-soft); color:var(--amber-fg); }
@@ -244,7 +242,6 @@
   @media(max-width:620px) {
     .topbar { gap:3px; padding-inline:4px; }
     .top-right .icon-pill-btn { gap:3px; padding-inline:5px; }
-    .top-right .desk-label,#desk-count { display:none; }
     .top-right .notif-pill { padding:0; background:none; gap:0; }
     .notif-pill > span:last-child { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
     .tabs-bar-group { gap:0; }

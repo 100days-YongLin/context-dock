@@ -90,21 +90,19 @@ test('desk indexes unopened workspaces without creating pages and tracks unread 
   const session={host:'mac',workDir:'/repo',title:'chat',orcaSessionId:'s',messageVersion:'v1'}
   const ui={snap:{catalog:{projects:[project,{...project,hostId:'mini'}]},pages:[],
     orcaSessions:[session,{...session,host:'mini'}]}}
-  const badge={}
-  const c=vm.createContext({ui,byId:()=>badge,document:{hidden:true},findHostMeta:()=>({online:true})})
+  const c=vm.createContext({ui,byId:()=>null,document:{hidden:true},findHostMeta:()=>({online:true})})
   loadTaskStatus(c)
   for (const name of ['projects','sessions','desk']) {
     vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8'),c)
   }
   c.trackChanges()
   assert.equal(c.deskEntries().length,2)
-  assert(badge.hidden)
+  assert.equal(c.deskEntries().filter(r=>r.unread).length,0)
   session.messageVersion='v2'
   c.trackChanges()
   const unread=c.deskEntries().filter(r=>r.unread)
   assert.equal(unread.length,1)
   assert.equal(unread[0].item.host,'mac')
-  assert.equal(badge.textContent,1)
   assert.equal(ui.snap.pages.length,0)
 })
 
@@ -129,7 +127,6 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
     ]
   }
   const elements = new Map([
-    ['desk-count', {}],
     ['notif-btn', { classList: { toggle() {} }, setAttribute() {}, getBoundingClientRect: () => ({ right: 320, bottom: 38 }) }],
     ['notif-popover', { style: {}, classList: { add() {}, remove() {}, contains: () => false } }]
   ])
@@ -137,6 +134,7 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   const ui = {
     snap: { catalog: { projects: [project], hosts: [{ id: 'mac', label: 'MacBook Pro', online: true }], models: [] }, pages: [page], activePageId: 'p1', orcaSessions: [oldDone, liveRun] },
     busyNodes: new Set(),
+    expandedNotifGroups: new Set(),
     notifOpen: false
   }
   const c = vm.createContext({
@@ -546,6 +544,8 @@ test('canvas cards separate repository identity and show full task telemetry',()
 test('built inspector aligns relationship chips, exposes effort and keeps global tools on row two',()=>{
   const html=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
   const second=html.match(/<nav class="subprojects"[^>]*>(.*?)<\/nav>/s)[1]
+  assert.doesNotMatch(second,/find-task|工作台|desk-count/)
+  assert.match(html,/快速查找任务与对话/)
   assert.match(second,/id="ws-tabs".*id="add-ws-tab-btn".*class="top-right".*id="notif-btn".*id="theme-toggle-btn"/s)
   assert.doesNotMatch(html.match(/<header class="topbar">(.*?)<\/header>/s)[1],/top-right/)
   for (const mark of ['ins-meta-grid','ins-state-badge','ins-edit-btn','pendingNodeCreates','open-effort-popover','grid-template-columns:62px minmax(0,1fr)']) assert.ok(html.includes(mark),mark)
@@ -606,4 +606,39 @@ test('inspector summary toggles the optional relations grid and persists across 
       'aria-expanded="${ui.insMetaOpen}"','const rows = !ui.insMetaOpen','saveInsMetaOpen(!ui.insMetaOpen)',
       'storage.set(insMetaKey','localStorage.setItem(insMetaKey','class="ins-meta-grid"']) assert.ok(html.includes(token),token)
   }
+})
+
+test('notification previews keep the parent summary and prioritize at most two actionable children',()=>{
+  const ui={expandedNotifGroups:new Set()}
+  const c=vm.createContext({ui,esc:String,ICONS:{close:'×'}})
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/desk.js',import.meta.url),'utf8'),c)
+  c.syncNotificationUi=()=>{}
+  const row={node:{title:'开题报告撰写总控',lastAssistantMessage:'已完成\n终审',model:'GPT-6.3-Astra'}}
+  const children=Array.from({length:7},(_,i)=>({node:{id:'n'+i,title:'子代理'+i,model:'Gemini 4 Carbon'}}))
+  const hit={row,key:'tree:p:n',members:[row,...children],kind:'finished'}
+  const html=c.renderNotifRowHtml(hit)
+  assert.match(html,/Astra 6.3.*已完成 终审.*toggle-notif-group.*已完成 7 个子代理/s)
+  assert.doesNotMatch(html,/notif-member|协同 8 节点/)
+  c.toggleNotifGroup(hit.key)
+  const expanded=c.renderNotifRowHtml(hit)
+  assert.equal(expanded.match(/class="notif-member"/g).length,7)
+  assert.equal(expanded.match(/title="Gemini 4 Carbon">Carbon/g).length,7)
+  assert.doesNotMatch(expanded,/✓|已就绪/)
+  assert.match(expanded,/收起子代理明细（共 7 个）/)
+  c.toggleNotifGroup(hit.key)
+  hit.kind='running'
+  hit.members=hit.members.slice(0,5)
+  children[3].node.id='n_run'
+  children[3].running=true
+  const running=c.renderNotifRowHtml(hit)
+  assert.match(running,/data-member-id="n_run".*另有 3 个已完成子代理/s)
+  assert.equal(running.match(/class="notif-member"/g).length,1)
+  children[0].running=true
+  children[1].plan={failed:1}
+  assert.match(c.renderNotifRowHtml(hit),/data-member-id="n1".*需处理.*data-member-id="n0".*展开其余 1 个运行中 · 1 个已完成/s)
+  hit.kind='finished'
+  hit.failed=true
+  children[0].running=children[3].running=false
+  assert.match(c.renderNotifRowHtml(hit),/data-member-id="n1".*需处理.*另有 3 个已完成子代理/s)
+  assert.equal(c.notifMicroModel({model:'Antigravity · Claude Sonnet 4.6'}),'Sonnet 4.6')
 })

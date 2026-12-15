@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildHandoff, handoffBudget, launchPolicy } from '../mindflow-hub/handoff.mjs'
+import { buildHandoff, handoffBudget, launchPolicy, sendQuestionAnswer } from '../mindflow-hub/handoff.mjs'
 import { workerPrompt } from '../mindflow-hub/context.mjs'
 import { createMessageQueue } from '../mindflow-hub/queue.mjs'
 
@@ -99,7 +99,14 @@ esac`,{mode:0o755})
   await assert.rejects(run(),/无法读取原会话/)
   assert.equal(saved().orcaSessionId,'old')
   await assert.rejects(run({answerQuestion:true,expectedSessionId:'other'}),/已切换/)
-  await run({answerQuestion:true,expectedSessionId:'old',steer:true})
+  const paused={queuePaused:true,queueRevision:7,queueFailure:'prior',messageQueue:[{id:'q_a'},{id:'q_b'}]}
+  const state=JSON.parse(fs.readFileSync(file))
+  Object.assign(state.pages[0].nodes[0],paused,{liveState:'waiting',prompt:'原任务'})
+  fs.writeFileSync(file,JSON.stringify(state))
+  await run({answerQuestion:true,expectedSessionId:'old',steer:false})
+  for (const [k,v] of Object.entries(paused)) assert.deepEqual(saved()[k],v)
+  assert.equal(saved().prompt,'原任务')
+  fs.writeFileSync(file,JSON.stringify({...state,pages:[{...state.pages[0],nodes:[{...node,host:'local',launchedHost:'local',inputs:[]}]}]}))
   assert.match(fs.readFileSync(path.join(dir,'send'),'utf8'),/orca_session_id:old.*--now/s)
   assert.equal(saved().launchedModel,'neon')
   assert.equal(fs.existsSync(path.join(dir,'launch')),false)
@@ -107,4 +114,19 @@ esac`,{mode:0o755})
   await run()
   assert.equal(saved().orcaSessionId,'new')
   assert.deepEqual(parse(fs.readFileSync(path.join(dir,'launch'),'utf8')).entries,[user('之前'),assistant('最新')])
+})
+
+test('answers steer once, distinguish admission from delivery and reject queue receipts',async()=>{
+  const calls=[]
+  const send=result=>sendQuestionAnswer(async args=>{calls.push(args);return result},node,'old','> 继续？\n\n可以')
+  const accepted={status:'accepted',receipt:{orcaSessionId:'old',delivery:'admitted_queued'}}
+  assert.equal((await send(accepted)).answerDelivery,'requested')
+  assert.equal((await send({...accepted,receipt:{...accepted.receipt,deliveryMode:'steer'}})).answerDelivery,'confirmed')
+  await assert.rejects(send({...accepted,receipt:{...accepted.receipt,deliveryMode:'queue'}}),/排队/)
+  await assert.rejects(send({...accepted,deliveryMode:'queue'}),/排队/)
+  await assert.rejects(send({receipt:{orcaSessionId:'other'}}),/不匹配/)
+  assert.equal(calls.length,5)
+  for (const args of calls) assert.deepEqual(args,['agent','send','orca_session_id:old','> 继续？\n\n可以','--now','--environment','local'])
+  const queue=createMessageQueue({})
+  await assert.rejects(queue.mutate({op:'enqueue',answerQuestion:true}),/不能排队/)
 })

@@ -1,4 +1,4 @@
-import { launchPolicy, questionReply, buildHandoff } from './handoff.mjs'
+import { launchPolicy, questionReply, sendQuestionAnswer, buildHandoff } from './handoff.mjs'
 import {createQuestionRelay} from './question-relay.mjs'
 import {runCodex} from './codex-exec.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
@@ -336,7 +336,9 @@ function localQuestions(root) {
   if (!questionServices.has(root)) questionServices.set(root,createQuestionRelay({
     dir:path.join(root,'.mindflow-questions'),read:()=>readMindflowRaw(root),
     history:(host,sid)=>readOrcaHistory(runOrcaJson,sid,undefined,environment(host)),
-    send:(host,page,node,text,steer)=>runOrcaJson(['agent','send','orca_session_id:'+node.orcaSessionId,text,
+    send:(host,page,node,text,steer,questionId)=>questionId
+      ? sendQuestionAnswer(runOrcaJson,node,node.orcaSessionId,text,{environment:environment(host) || 'local'})
+      : runOrcaJson(['agent','send','orca_session_id:'+node.orcaSessionId,text,
       ...(steer?['--now']:[]),...(environment(host)?['--environment',environment(host)]:[])],{timeoutMs:18000})
   }))
   return questionServices.get(root)
@@ -640,7 +642,7 @@ async function drainLocalMessageQueues(root, liveAgentMap) {
         if (localRunningLocks.has(lockKey)) continue
         const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
         if (localQueue(root).guardFailure({pageId:page.id,nodeId:node.id},node,live)) continue
-        if (live && ['working', 'waiting', 'blocked'].includes(live.state)) continue
+        if (live?.hasPendingQuestion || (live && ['working', 'waiting', 'blocked'].includes(live.state))) continue
         const head = node.messageQueue[0]
         if (!head) continue
         try {
@@ -700,7 +702,14 @@ export async function runOrSteerMindflowNode(
   const answer=questionReply(node,{answerQuestion,expectedSessionId})
   const owner=node.sessionHost || node.launchedHost || node.host
   const environmentOf=host=>host?.startsWith('env:') ? host.slice(4) : ''
-  const envSelector=environmentOf(answer ? owner : node.host)
+  if (answer) {
+    if (hasAttachment) throw Error('问题答复仅支持文本')
+    if (owner && !['local','auto'].includes(owner) && !environmentOf(owner)) throw Error('无法确认提问所属设备，请刷新')
+    const receipt=await sendQuestionAnswer(runOrcaJson,node,expectedSessionId,promptOverride,
+      {environment:environmentOf(owner) || 'local',signal:dispatch.signal})
+    return {...await getMindflowSnapshot(root,{notifyBots:false}),answerDelivery:receipt.answerDelivery}
+  }
+  const envSelector=environmentOf(node.host)
   const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,forceNewLaunch,
     crossHost:environmentOf(owner)!==envSelector,models:cachedCatalog?.models})
   const history=chatHandoff ? await buildHandoff(node,runOrcaJson,envSelector) : ''

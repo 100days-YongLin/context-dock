@@ -136,6 +136,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   async function mutate(input) {
     const {op,itemId}=input
+    if (op==='enqueue' && (input.answerQuestion || input.questionId!=null)) throw Error('问题答复不能排队，请直接回复原会话')
     const clientId=op==='enqueue' && typeof itemId==='string' && /^q_[a-z0-9_]{6,48}$/i.test(itemId)
     if (clientId) {
       const state=read()

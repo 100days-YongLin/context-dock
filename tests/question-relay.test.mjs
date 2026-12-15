@@ -112,11 +112,29 @@ test('Hub forwards first heartbeat of a newly spawned child to its direct parent
   const reply=callTeamTool(dispatch,'dispatch_to_child_agent',args,{parentSessionId:'ps'})
   const verify=await poll('mini')
   assert.equal(verify.type,'readChat')
-  await finish(verify,chat)
+  await finish(verify,{...chat,state:'done'})
   const answer=await poll('mini')
   assert.equal(answer.payload.node.orcaSessionId,'cs')
   assert.equal(answer.payload.steer,true)
+  assert.equal(answer.payload.questionId,args.questionId)
   assert.equal(answer.payload.node.prompt,'> 选哪个？\n\n乙\n\n> 检查项\n\nUI、CLI')
   await finish(answer,{workerId:'mini',orcaSessionId:'cs'})
   assert.equal((await reply).orcaSessionId,'cs')
+})
+
+test('retry only definite non-delivery; an ambiguous answer remains claimed',async t=>{
+  const pages=[{id:'p',nodes:[parent,child]}],agents=new Map([['cs',agent('cs',5)]])
+  const input={pageId:'p',nodeId:'child',parentSessionId:'ps',expectedSessionId:'cs',
+    questionId:questionRef('cs',chat),prompt:'["甲","UI"]'}
+  let sends=0
+  const relay=createQuestionRelay({dir:temp(t),read:()=>({pages}),history:async()=>({...chat,state:'waiting'}),
+    send:async(host,page,node,text,steer)=>{
+      assert.equal(steer,true)
+      if (++sends===1) throw Object.assign(Error('refused'),{notSent:true})
+      throw Error('timeout')
+    }})
+  await assert.rejects(relay.reply(input,agents),/refused/)
+  await assert.rejects(relay.reply(input,agents),/timeout/)
+  await assert.rejects(relay.reply(input,agents),/已提交/)
+  assert.equal(sends,2)
 })

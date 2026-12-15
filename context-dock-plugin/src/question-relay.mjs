@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { answerDelivery } from './handoff.mjs'
 import { taskInputs } from './team.mjs'
 
 const hash = parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -125,11 +126,33 @@ export function createQuestionRelay({dir,read,history,send}) {
     if (!questionId || questionRef(r.sid,chat)!==questionId || (chat.orcaSessionId && chat.orcaSessionId!==r.sid) ||
         !current(r)) throw Error('问题已回答或已变更，请刷新')
     const text=quotedReply(chat.pendingQuestion,prompt)
-    if (!claim(marker('reply',questionId))) throw Error('该问题已提交过答复，请先核对会话')
-    await send(host,page,r.node,text,active(chat.state))
-    return {nodeId,orcaSessionId:r.sid,questionId,message:'已提交子代理答复'}
+    const file=marker('reply',questionId)
+    if (!claim(file)) throw Error('该问题已提交过答复，请先核对会话')
+    try {
+      const result=await send(host,page,r.node,text,true,questionId)
+      const confirmed=result?.answerDelivery==='confirmed'
+      return {nodeId,orcaSessionId:r.sid,questionId,answerDelivery:confirmed?'confirmed':'requested',
+        message:confirmed?'已直达子代理原会话':'已请求直接答复，设备未确认投递方式，请核对原会话'}
+    } catch (error) {
+      if (error.notSent===true) fs.rmSync(file,{force:true})
+      throw error
+    }
   }
   return {observe,reply,arm:sid=>{if (sid) launched.add(sid)}}
+}
+
+export async function dispatchQuestionAnswer(dispatch,host,page,node,prompt,questionId) {
+  if (!host || host==='auto') throw Error('无法确认提问所属设备，请刷新')
+  const {id,title,agent,orcaSessionId}=node
+  const result=await dispatch(host,'runNode',{
+    answerQuestion:true,expectedSessionId:orcaSessionId,questionRelay:true,questionId,
+    steer:true,forceNewLaunch:false,modelChanged:false,chatHandoff:false,
+    workDir:node.workDir || page.workDir,node:{id,title,agent,orcaSessionId,prompt}
+  })
+  const delivery=answerDelivery(result,orcaSessionId)
+  if (result?.orcaSessionId!==orcaSessionId || (result.workerId && result.workerId!==host) ||
+      (result.mode && result.mode!=='steered')) throw Error('未确认答复直达原会话，请先核对会话')
+  return {answerDelivery:result.answerDelivery==='confirmed' ? 'confirmed' : delivery}
 }
 
 export function hubQuestionRelay(dataDir,read,dispatch) {
@@ -137,7 +160,9 @@ export function hubQuestionRelay(dataDir,read,dispatch) {
     dir:path.join(dataDir,'question-relay'),read,
     history:(host,orcaSessionId)=>dispatch(host,'readChat',{orcaSessionId},12000),
     // Resume the exact bound session even if a different model is staged on the card.
-    send:(host,page,n,prompt,steer)=>dispatch(host,'runNode',{steer,questionRelay:true,
+    send:(host,page,n,prompt,steer,questionId)=>questionId
+      ? dispatchQuestionAnswer(dispatch,host,page,n,prompt,questionId)
+      : dispatch(host,'runNode',{steer,questionRelay:true,
       workDir:n.workDir || page.workDir,node:{id:n.id,title:n.title,agent:n.agent,
         orcaSessionId:n.orcaSessionId,inputs:taskInputs(page,n),prompt}})
   })

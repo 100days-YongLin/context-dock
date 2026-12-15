@@ -3,7 +3,7 @@ import * as canvasFeishu from './feishu-sync.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory, journalState, querySqliteJson } from './history.mjs'
-import { buildHandoff } from './handoff.mjs'
+import { buildHandoff, sendQuestionAnswer } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -391,6 +391,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
         // A heartbeat already on the wire may still contain pre-stop state.
         if (heartbeatInFlight) await heartbeatInFlight
         await sendHeartbeat()
+      } else if (type==='runNode' && payload.answerQuestion) {
+        result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal})
+        result.workerId=cfg.workerId
       } else if (type==='runNode' && payload.node?.agent==='codex-native') {
         result=await runCodex(payload,{signal:dispatch.signal,vaultDir,workerId:cfg.workerId,notify:async()=>{
           if (heartbeatInFlight) await heartbeatInFlight
@@ -495,6 +498,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     } catch (err) {
       ok = false
       error = err instanceof Error ? err.message : String(err)
+      if (payload.answerQuestion && err.notSent===true) result={notSent:true}
     } finally { if (dispatch) dispatch.release() }
 
     await fetchWithTimeout(
@@ -817,6 +821,10 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     throw new Error(parsed?.error || `Ubuntu Hub 请求失败 (HTTP ${res.status})`)
   }
   const out = parsed.output
+  if ((actionName==='mindflow.replyChildQuestion' && (!out || out.questionId!==input.questionId || out.orcaSessionId!==input.expectedSessionId)) ||
+      (actionName==='mindflow.runNode' && input.answerQuestion && !Array.isArray(out?.pages))) {
+    throw Error('远端答复结果未知，请核对原会话，避免重复发送')
+  }
   const snapshot=out?.snapshot || out
   if (Array.isArray(snapshot?.pages)) rememberRoutes(scope,snapshot)
   if (actionName==='mindflow.sendBotNotification' && out?.status!=='sent') {

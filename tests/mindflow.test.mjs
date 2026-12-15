@@ -1546,7 +1546,8 @@ test('Hub pauses the queue on a failed heartbeat and requires explicit recovery'
 
 test('Hub refuses blind handoffs and directs pinned answers to the original worker without applying staged changes',async t=>{
   const {api,dir,buildSnapshot}=await hub(t)
-  const task={id:'n',title:'source',host:'mac',agent:'codex',model:'astra',orcaSessionId:'old',
+  const paused={queuePaused:true,queueFailure:'previous',queueRevision:12,messageQueue:[{id:'q_a'},{id:'q_b'}]}
+  const task={...paused,id:'n',title:'source',host:'mac',agent:'codex',model:'astra',orcaSessionId:'old',
     launchedAgent:'antigravity',launchedModel:'neon',launchedHost:'mac'}
   fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({activePageId:'p',pages:[{id:'p',nodes:[task]}]}))
   const ids={pageId:'p',nodeId:'n'}
@@ -1568,15 +1569,25 @@ test('Hub refuses blind handoffs and directs pinned answers to the original work
   await api('request',{name:'mindflow.mutate',input:{...ids,op:'updateNode',host:'mini'}})
   await beat('working',true)
   assert.match((await run({answerQuestion:true,expectedSessionId:'stale'})).error,/已切换/)
-  const reply=run({answerQuestion:true,expectedSessionId:'old',steer:true,forceNewLaunch:true})
+  await beat('waiting',true)
+  const reply=run({answerQuestion:true,expectedSessionId:'old',steer:false,forceNewLaunch:true})
   const {jobs:[answer]}=await api('worker/poll?workerId=mac')
   assert.equal(answer.payload.modelChanged,false)
   assert.equal(answer.payload.chatHandoff,false)
   assert.equal(answer.payload.forceNewLaunch,false)
   assert.equal(answer.payload.steer,true)
-  await api('worker/result',{jobId:answer.jobId,result:{orcaSessionId:'old',workerId:'mac'}})
-  assert.equal((await reply).ok,true)
+  assert.equal(answer.payload.expectedSessionId,'old')
+  assert.equal(answer.payload.questionRelay,true)
+  await api('worker/result',{jobId:answer.jobId,result:{orcaSessionId:'old',workerId:'mac',mode:'steered'}})
+  assert.equal((await reply).output.answerDelivery,'requested')
+  await beat('done',true)
+  const failure=run({answerQuestion:true,expectedSessionId:'old'})
+  const {jobs:[retry]}=await api('worker/poll?workerId=mac')
+  assert.equal(retry.payload.steer,true)
+  await api('worker/result',{jobId:retry.jobId,ok:false,error:'拒绝发送'})
+  assert.match((await failure).error,/拒绝发送/)
   const stored=JSON.parse(fs.readFileSync(path.join(dir,'hub-state.json'))).pages[0].nodes[0]
+  for (const [key,value] of Object.entries(paused)) assert.deepEqual(stored[key],value)
   assert.equal(stored.host,'mini')
   assert.equal(stored.launchedModel,'neon')
   assert.equal(stored.launchedHost,'mac')

@@ -15,7 +15,42 @@ export function questionReply(node,input) {
   if (!input.expectedSessionId || input.expectedSessionId !== node.orcaSessionId) {
     throw Error('提问所属会话已切换，请刷新后再答复')
   }
+  if (node.agent==='codex-native' || node.orcaSessionId.startsWith('codex-native:')) {
+    throw Error('该会话不支持直接答复，请在原会话中回复')
+  }
   return true
+}
+
+// Older workers echo the requested mode. Only the Orca receipt confirms the delivery mode.
+export function answerDelivery(result,sid) {
+  const records=[result,result?.receipt,result?.outcome,result?.outcome?.receipt].filter(Boolean)
+  if (records.some(r=>r.orcaSessionId && r.orcaSessionId!==sid)) throw Error('答复回执的会话不匹配，请核对原会话')
+  if (records.some(r=>r.queued===true || [r.deliveryMode,r.mode,r.delivery,r.status].some(v=>/^queue(d|_or_sent)?$/i.test(v)))) {
+    throw Error('Orca 回执显示答复已排队，请核对原会话，勿重复提交')
+  }
+  if (records.some(r=>r.accepted===false || r.status==='refused' || r.status==='rejected')) {
+    throw Object.assign(Error('Orca 拒绝答复，未发送'),{notSent:true})
+  }
+  if (records.some(r=>['steer','steered','direct','immediate'].includes(r.deliveryMode))) return 'confirmed'
+  return 'requested'
+}
+
+// A question answer is pinned to one chat. Never launch, interrupt or retry as ordinary input.
+export async function sendQuestionAnswer(run,node,expectedSessionId,text,{environment='local',signal}={}) {
+  questionReply(node,{answerQuestion:true,expectedSessionId})
+  if (typeof text!=='string' || !text.trim()) throw Error('请提供明确答复')
+  let result
+  try {
+    result=await run(['agent','send','orca_session_id:'+expectedSessionId,text.trim(),'--now','--environment',environment],
+      {signal,timeoutMs:18000})
+  } catch (error) {
+    if (/Nothing was sent\.\s*$|^未找到 Orca CLI:/.test(error.message) || ['ENOENT','EACCES'].includes(error.code)) {
+      throw Object.assign(Error('Orca 未发送答复，请核对原会话后重试'),{notSent:true})
+    }
+    throw Error('答复投递结果未知，请先核对原会话，勿重复提交')
+  }
+  const delivery=answerDelivery(result,expectedSessionId)
+  return {orcaSessionId:expectedSessionId,mode:'steered',answerDelivery:delivery}
 }
 
 export function launchPolicy(node,{answer,crossHost,models,live,forceNewLaunch}) {

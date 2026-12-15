@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { launchPolicy, questionReply } from './handoff.mjs'
-import { hubQuestionRelay } from './question-relay.mjs'
+import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
 import { journalState } from './history.mjs'
 import { stopTarget, stopPlan } from './stop.mjs'
@@ -298,9 +298,7 @@ export function createStandaloneHub({
     if (!target || !isWorkerOnline(target)) {
       const knownLabel = readState().knownWorkers?.[workerId]?.label || target?.label || workerId
       return Promise.reject(
-        new Error(
-          `目标算力机器「${knownLabel}」当前离线，请确认该机器已开机或切换至其他在线机器`
-        )
+        Object.assign(Error(`目标算力机器「${knownLabel}」当前离线，请确认该机器已开机或切换至其他在线机器`),{notSent:true})
       )
     }
 
@@ -317,7 +315,7 @@ export function createStandaloneHub({
           reject(new Error(`「${target.label}」已领取任务，结果尚未确认。请先检查会话，避免重复派发。`))
           return
         }
-        reject(new Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`))
+        reject(Object.assign(Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`),{notSent:true}))
       }, timeoutMs)
 
       pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type })
@@ -1282,7 +1280,7 @@ export function createStandaloneHub({
             // Older workers return Node's execFile error, including the complete prompt.
             const unsafe = /command failed|--prompt|orca agent|orca_session_id:|【当前节点任务/i.test(err)
             const message = unsafe ? 'Orca 命令失败，请核对目标设备的模型和项目目录，检查会话后再重试' : err.slice(0,220)
-            pending.reject(new Error('「'+pending.label+'」'+message))
+            pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true}))
           }
           else pending.resolve(body.result)
         }
@@ -1821,7 +1819,15 @@ export function createStandaloneHub({
 
       const owner = resolveSessionOwnerHost(node, liveMap)
       const answer=questionReply(node,input)
-      const automatic=answer || !node.host || ['local','auto'].includes(node.host)
+      if (answer) {
+        if (attached) throw Error('问题答复仅支持文本')
+        if (!input.promptOverride?.trim()) throw Error('请提供明确答复')
+        if (owner==='local' && !liveMap.has(node.orcaSessionId)) throw Error('无法确认提问所属设备，请刷新')
+        dispatchHosts.set(lockKey,owner)
+        const receipt=await dispatchQuestionAnswer(dispatchJobToWorker,owner,page,node,input.promptOverride)
+        return {...buildSnapshot(),...receipt}
+      }
+      const automatic=!node.host || ['local','auto'].includes(node.host)
       const targetHost=automatic ? (node.orcaSessionId && owner!=='local' ? owner : 'auto') : node.host
       const target=targetHost==='auto' ? pickAutoWorker() : workers.get(targetHost)
       const crossHost=Boolean(owner && !['local','auto',targetHost].includes(owner))
@@ -1949,7 +1955,7 @@ export function createStandaloneHub({
           if (runningNodeLocks.has(lockKey)) continue
           const live = node.orcaSessionId ? liveMap.get(node.orcaSessionId) : null
           if (messageQueue.guardFailure({pageId:page.id,nodeId:node.id},node,live)) continue
-          if (live && ['working', 'waiting', 'blocked'].includes(live.state)) continue
+          if (live?.hasPendingQuestion || (live && ['working', 'waiting', 'blocked'].includes(live.state))) continue
           const owner = resolveSessionOwnerHost(node, liveMap)
           const target = owner && owner !== 'auto' && owner !== 'local' ? workers.get(owner) : pickAutoWorker()
           if (!target || !isWorkerOnline(target)) continue

@@ -7,7 +7,7 @@ import {runCodex,codexBinary} from './codex-exec.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
-import { buildHandoff } from './handoff.mjs'
+import { buildHandoff, sendQuestionAnswer } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -380,6 +380,9 @@ export function startMindflowWorkerConnector({
         // A heartbeat already on the wire may still contain pre-stop state.
         if (heartbeatInFlight) await heartbeatInFlight
         await sendHeartbeat()
+      } else if (type==='runNode' && payload.answerQuestion) {
+        result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal})
+        result.workerId=finalWorkerId
       } else if (type==='runNode' && payload.node?.agent==='codex-native') {
         result=await runCodex(payload,{signal:dispatch.signal,vaultDir,workerId:finalWorkerId,notify:async()=>{
           if (heartbeatInFlight) await heartbeatInFlight
@@ -504,6 +507,7 @@ export function startMindflowWorkerConnector({
     } catch (err) {
       ok = false
       error = err instanceof Error ? err.message : String(err)
+      if (payload.answerQuestion && err.notSent===true) result={notSent:true}
     } finally { if (dispatch) dispatch.release() }
 
     await fetch(`${cleanHub}/api/worker/result`, {

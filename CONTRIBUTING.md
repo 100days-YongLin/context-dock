@@ -17,7 +17,7 @@
 ```bash
 node scripts/build-mindflow.mjs
 node scripts/build-mindflow.mjs --check
-HOME="$(mktemp -d)" node --test tests/*.test.mjs
+HOME="$(mktemp -d)" node --test --test-concurrency=3 tests/*.test.mjs
 git diff --check
 ```
 

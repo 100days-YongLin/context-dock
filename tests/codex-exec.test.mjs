@@ -47,40 +47,23 @@ console.log(JSON.stringify({type:'turn.completed'}))
   return {home,bin,id,sid,send}
 }
 
-test('explicit computer selection supplies local skill discovery only for the current native turn',async t=>{
-  const {send,bin,sid,id}=fixture(t)
-  const first=await send(request,{inputs:[{title:'fixture',content:'reference'}],teamRoster:roster})
-  const resume=await send(roster+'【当前节点指令】\n'+request,{orcaSessionId:sid,teamRoster:''})
-  assert.equal(first.args[0],'exec')
-  assert.deepEqual(resume.args.slice(0,3),['exec','resume',id])
-  for (const {text,env} of [first,resume]) {
-    assert.equal(env.PATH.split(':')[0],bin)
-    assert.match(text,/【本轮工具选择说明】/)
-    assert.match(text,/orca skills get computer-use/)
-    assert.match(text,/orca computer capabilities --environment local --json/)
-    assert.match(text,/立即停止.*禁止换通道/)
-    assert.doesNotMatch(text,/上游\/前序节点接力背景|computer permissions/)
-    assert.equal(unpackPrompt(text),request)
+test('retired computer choice never launches native Codex, including wrapped resumes',async t=>{
+  const {send,sid,home}=fixture(t)
+  for (const prompt of [choice,draft,request,'  '+request,roster+'【当前节点指令】\n'+request]) {
+    await assert.rejects(send(prompt),/改用 Codex 桌面端节点/)
+    await assert.rejects(send(prompt,{orcaSessionId:sid,teamRoster:''}),/改用 Codex 桌面端节点/)
   }
-  const ordinary=await send('请打开浏览器',{orcaSessionId:sid})
-  assert.match(ordinary.text,/本轮未选择/)
-  assert.equal(unpackPrompt(ordinary.text),'请打开浏览器')
-  assert.ok(!ordinary.env.PATH.includes(bin))
+  assert.ok(!fs.existsSync(path.join(home,'observed')))
 })
 
-test('history, quotes and references cannot opt in and incomplete templates never launch',async t=>{
-  const {send,sid,bin,home}=fixture(t)
-  for (const prompt of [choice,draft,draft+'> 仅引用上一轮\n> 打开浏览器',draft+'【旧消息】\n操作',draft+'【旧消息】\n> 操作',draft+'引用：打开 Chrome',draft+'“打开 Chrome”',draft+draft.slice(choice.length)+'＞ 打开 Chrome',draft+'\x60\x60\x60demo']) {
-    await assert.rejects(send(prompt),/具体操作/)
+test('ordinary browser requests and historical quotes have no Orca tool guidance or PATH changes',async t=>{
+  const {send,sid,bin}=fixture(t)
+  for (const prompt of ['请打开浏览器','> '+request,'解释以下原文\n'+request,'请整理资料']) {
+    for (const orcaSessionId of ['',sid]) {
+      const {text,env}=await send(prompt,{orcaSessionId,inputs:[{title:'历史',content:request}],lastAssistantMessage:request})
+      assert.ok(!env.PATH.includes(bin))
+      assert.doesNotMatch(text,/本轮工具选择说明|skills get computer-use|本轮未选择/)
+      assert.equal(unpackPrompt(text),prompt)
+    }
   }
-  await assert.rejects(send(roster+'【当前节点指令】\n'+draft+'> 引用',{orcaSessionId:sid,teamRoster:''}),/具体操作/)
-  assert.ok(!fs.existsSync(path.join(home,'observed')))
-  for (const prompt of ['> '+request,'解释以下原文\n'+request,'请整理资料']) {
-    const {text,env}=await send(prompt,{orcaSessionId:sid,inputs:[{title:'历史',content:request}],title:choice,lastAssistantMessage:request})
-    assert.ok(!env.PATH.includes(bin))
-    assert.doesNotMatch(text,/本轮工具选择说明|skills get computer-use/)
-    assert.equal(unpackPrompt(text),prompt)
-  }
-  fs.unlinkSync(path.join(bin,'orca'))
-  await assert.rejects(send(request),/未找到可用的 Orca CLI/)
 })

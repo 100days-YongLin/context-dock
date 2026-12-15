@@ -25,10 +25,10 @@ export async function nativeSessions() {
   return (await state(`SELECT ${columns} FROM threads WHERE ${desktop} ORDER BY updated_at_ms DESC LIMIT 500`))
     .filter(t=>uuid.test(t.id)).map(t=>({...t,orcaSessionId:prefix+t.id,agent:'codex-native',workDir:t.cwd}))
 }
-async function thread(sid) {
+async function thread(sid,{desktopOnly=false}={}) {
   const id=String(sid).slice(prefix.length)
-  if (!sid.startsWith(prefix) || !uuid.test(id)) throw Error('无效的 Codex 会话')
-  const run=read(id+'.bound')?.run
+  if (typeof sid!=='string' || !sid.startsWith(prefix) || !uuid.test(id)) throw Error('无效的 Codex 会话')
+  const run=!desktopOnly && read(id+'.bound')?.run
   const [row]=await state(`SELECT ${columns} FROM threads WHERE id='${id}' AND archived=0 AND (${desktop}${run?" OR source='exec'":''})`)
   if (!row && run && Date.now()-run.started<60000) return {id,cwd:run.cwd,title:run.title,model:run.model}
   if (!row) throw Error('找不到本机 Codex 桌面会话')
@@ -43,10 +43,11 @@ export async function recordHook(event) {
   const {id}=await thread(prefix+event.session_id)
   if ((read(id+'.event')?.at || 0)<=at) write(id+'.event',{status,at})
 }
-export async function authorizeImport(sid) {
-  const t=await thread(sid)
+export async function authorizeImport(sid,{desktopOnly=false}={}) {
+  const t=await thread(sid,{desktopOnly})
   if (!read(t.id+'.bound')) write(t.id+'.bound',{id:t.id})
-  return t
+  const {id,cwd,title,model}=t
+  return {id,cwd,title,model}
 }
 export function saveRun(id,run) {
   if (!uuid.test(id)) throw Error('无效的线程 ID')
@@ -154,12 +155,44 @@ export async function openDesktop(snapshot,input,run=launch) {
   const page=snapshot.pages.find(p=>p.id===input.pageId), node=page?.nodes.find(n=>n.id===input.nodeId)
   const local=snapshot.hubConfig?.enabled?snapshot.hubConfig.workerId:'local'
   if (snapshot.remoteUnavailable) throw Error('请等待 Hub 恢复连接')
-  if (node?.agent!=='codex-native' || (node.sessionHost || node.host)!==local) throw Error('请从所属 Mac 的本机面板打开 Codex')
-  if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId || '')) {
+  const desktopOnly=node?.agent==='codex-desktop'
+  const owner=node?.sessionHost || node?.host
+  if ((!desktopOnly && node?.agent!=='codex-native') || !local || local==='auto' || owner!==local ||
+      (desktopOnly && (node.planId || [node.host,node.launchedHost].some(h=>h && ![local,'auto','local'].includes(h)))) ||
+      (snapshot.hubMode && !['local','remote-bridged'].includes(snapshot.hubMode)) ||
+      (snapshot.hubMode==='remote-bridged' && !snapshot.hubConfig?.enabled)) {
+    throw Error('请从所属 Mac 的本机面板打开 Codex')
+  }
+  const sid=node.orcaSessionId || ''
+  if ((desktopOnly || input.expectedSessionId!==undefined) && input.expectedSessionId!==sid) {
     throw Error('会话已切换，请刷新后再打开 Codex')
   }
-  if (node.orcaSessionId && (!uuid.test(node.orcaSessionId.slice(prefix.length)) || !read(node.orcaSessionId.slice(prefix.length)+'.bound'))) throw Error('请先导入本机 Codex 会话')
-  const id=node.orcaSessionId?(await thread(node.orcaSessionId)).id:'new'
-  await run('/usr/bin/open',['-b','com.openai.codex','codex://threads/'+id])
-  return {opened:true}
+  if (Object.keys(input).some(k=>!['pageId','nodeId','expectedSessionId','prompt'].includes(k)) ||
+      (input.prompt!==undefined && (typeof input.prompt!=='string' || /\0/.test(input.prompt)))) {
+    throw Error('仅支持纯文本草稿')
+  }
+  const prompt=input.prompt || ''
+  if (prompt && (!desktopOnly || sid)) throw Error('仅未绑定的桌面节点支持预填，请手动粘贴到已有会话')
+  let url='codex://threads/new'
+  if (sid) {
+    const id=sid.slice(prefix.length)
+    if (!uuid.test(id) || read(id+'.bound')?.id!==id) throw Error('请先导入本机 Codex 会话')
+    if (snapshot.pages.some(p=>p.nodes.some(n=>n!==node && n.orcaSessionId?.toLowerCase()===sid.toLowerCase() && n.agent!==node.agent))) {
+      throw Error('该线程已绑定到另一种执行方式，请先解除重复绑定')
+    }
+    await thread(sid,{desktopOnly})
+    url='codex://threads/'+id
+  } else if (desktopOnly) {
+    const dir=node.workDir || page.workDir
+    const params=[]
+    if (prompt.trim()) params.push('prompt='+encodeURIComponent(prompt))
+    if (typeof dir==='string' && path.isAbsolute(dir) && !dir.includes('\0') && fs.statSync(dir,{throwIfNoEntry:false})?.isDirectory()) {
+      params.push('path='+encodeURIComponent(dir))
+    }
+    if (params.length) url+='?'+params.join('&')
+  }
+  // Launch Services acknowledges the link, never delivery of a message.
+  try {await run('/usr/bin/open',['-b','com.openai.codex',url])}
+  catch {throw Error('无法打开 Codex 桌面端，请检查本机安装及草稿长度')}
+  return {opened:true,prefilled:Boolean(prompt.trim())}
 }

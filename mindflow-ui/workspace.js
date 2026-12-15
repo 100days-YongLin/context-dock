@@ -158,8 +158,10 @@
     </div>` : '';
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
+    syncComputerNote(page,node);
     const detail = `<div class="detail-actions">
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(status.label)}</span>
+      ${computerButton(page,node)}
       ${ui.client?.button(page,node) || ''}
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}

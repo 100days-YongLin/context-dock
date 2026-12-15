@@ -2264,6 +2264,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 }
 .cli-recovery strong { display:block; margin-bottom:4px; color:var(--fg); font-size:13px; }
 .cli-recovery button { margin-top:9px; color:var(--accent-fg); font-size:12px; }
+#computer-note:not([hidden]) {
+  margin:5px 12px; padding:8px 10px; font-size:12px; line-height:1.55; overflow-wrap:anywhere;
+  color:var(--fg-2); background:var(--accent-soft); border-radius:10px; max-height:18dvh; overflow:auto;
+}
+#task-details .computer-choice,.cli-recovery .computer-choice {
+  width:auto; color:var(--accent-fg); background:var(--accent-soft); font-weight:550;
+}
+.cli-recovery .computer-choice { margin:4px 0 10px; padding:5px 10px; border:1px solid var(--border); border-radius:9px; }
+.computer-choice:disabled { opacity:.6; cursor:progress; }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -2925,6 +2934,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
         <button id="feishu-submit-btn" class="icon-pill-btn primary" style="height:26px;padding:0 9px" data-action="submit-feishu-url">接入</button>
         <button class="icon-pill-btn ghost" style="height:26px;padding:0 7px" data-action="close-feishu-form">取消</button>
       </div>
+      <div id="computer-note" role="status" hidden></div>
       <div id="compose-images" hidden></div>
       <div id="at-file-popover" class="at-file-popover" hidden></div>
       <div class="ins-footer">
@@ -3314,6 +3324,8 @@ SOFTWARE.
   }
 
   async function requestHub(name,input) {
+    const computer=name==='mindflow.computerStatus';
+    if (computer && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 检查电脑操控');
     const client=name==='mindflow.client';
     if (client && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
     if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
@@ -3323,7 +3335,7 @@ SOFTWARE.
       return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: name==='vault.pickFiles'?125000:45000 });
     }
     const resp = await fetch('/api/request', {
-      redirect: client || name==='mindflow.hzpjOverview'?'error':'follow',
+      redirect: client || computer || name==='mindflow.hzpjOverview'?'error':'follow',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(client?clientTimeout(input.op):name==='mindflow.getSnapshot' && !ui.snap?45000:name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
@@ -4744,8 +4756,10 @@ SOFTWARE.
     </div>` : '';
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
+    syncComputerNote(page,node);
     const detail = `<div class="detail-actions">
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(status.label)}</span>
+      ${computerButton(page,node)}
       ${ui.client?.button(page,node) || ''}
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
@@ -8944,6 +8958,152 @@ SOFTWARE.
     }
   }
 
+  // This action prepares a visible draft only. It never changes the executor.
+  const computerPrefix='【使用 Orca 电脑操控】';
+  const computerInstruction='请使用 orca-computer-use 技能和 orca computer 处理本轮明确的界面操作，遇拒绝停止。';
+  const computerDrafts=new Map();
+  let computerProbe=0;
+
+  function computerLocal(node) {
+    const snap=ui.snap;
+    if (!node || node.kind==='resource' || node.planId || ui.hubDisconnected || snap?.remoteUnavailable ||
+        isOrcaFrame || location.protocol!=='http:' || !['127.0.0.1','localhost'].includes(location.hostname)) return false;
+    const local=snap?.hubMode==='local'?'local':snap?.hubMode==='remote-bridged' && snap.hubConfig?.enabled && snap.hubConfig.workerId;
+    if (!local || node.liveState==='offline' || snap.catalog?.hosts?.find(h=>h.id===local)?.online===false) return false;
+    if ([node.sessionHost,node.launchedHost].some(h=>h && !['auto','local',local].includes(h))) return false;
+    const owner=node.sessionHost || node.launchedHost;
+    const target=relayTargetHost(node);
+    // An unbound, auto-routed Hub task may be picked up by a different worker.
+    if (snap.hubMode==='remote-bridged') return target===local && (!node.orcaSessionId || owner===local);
+    return !target || ['auto','local'].includes(target);
+  }
+
+  function computerKey(page,node) {
+    return JSON.stringify([draftKey(node.id,'chat'),page.id,node.id,node.orcaSessionId,node.agent,
+      node.sessionHost,node.launchedHost,relayTargetHost(node),ui.snap.hubMode,ui.snap.hubConfig?.workerId]);
+  }
+
+  function computerButton(page,node) {
+    if (!computerLocal(node)) return '';
+    return '<button type="button" class="mini-tool computer-choice" data-action="use-computer" data-computer-key="'+
+      esc(computerKey(page,node))+'" title="先检查本机 Orca 服务和权限，仅在输入框加入说明，不会发送">用 Orca 电脑操控</button>';
+  }
+
+  function syncComputerNote(page,node) {
+    const note=byId('computer-note');
+    const key=computerLocal(node)?computerKey(page,node):'';
+    if (note.dataset.key!==key) {
+      computerProbe++;
+      note.hidden=true;
+      note.textContent='';
+      note.dataset.key=key;
+    }
+  }
+
+  function computerPermissions(status) {
+    const label=value=>({unknown:'未知',granted:'已授权',denied:'已拒绝',restricted:'受限',unsupported:'不支持'})[value] || value || '未知';
+    return [status.ready===true?'工具可选':'工具不可用',status.reason,
+      '辅助功能 '+label(status.accessibility),'截屏 '+label(status.screenshots)].filter(Boolean).join(' · ');
+  }
+
+  async function prepareComputerDraft(button) {
+    const note=byId('computer-note'),key=button.dataset.computerKey;
+    if (button.disabled) return;
+    const probe=++computerProbe;
+    const current=()=>{
+      const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+      return probe===computerProbe && ui.inspectorOpen && button.isConnected && computerLocal(node) && computerKey(page,node)===key &&
+        composer.dataset.key===draftKey(node.id,'chat') && note.dataset.key===key && node;
+    };
+    const source=current();
+    if (!source) return;
+    const target={sessionId:source.orcaSessionId || '',
+      host:ui.snap.hubMode==='remote-bridged'?ui.snap.hubConfig.workerId:'local'};
+    const original=composer.value;
+    const previous=computerDrafts.get(composer.dataset.key);
+    if (original.trimStart().startsWith(computerPrefix) && previous && previous.key!==key) {
+      return showToast('此草稿属于之前的会话。请移除旧前缀，核对要求后重新选择。');
+    }
+    computerDrafts.delete(composer.dataset.key);
+    button.disabled=true;
+    note.hidden=false;
+    note.textContent='正在检查本机 Orca 服务和权限…';
+    try {
+      const status=await callHub('mindflow.computerStatus',{});
+      const node=current();
+      if (!node) return;
+      if (composer.value!==original) {
+        note.textContent='检查期间草稿已变化，未插入说明。请核对后重新选择。';
+        return;
+      }
+      note.textContent=computerPermissions(status);
+      if (status.ready!==true) return;
+      const mode=node.agent==='codex-native'?'仍由 Codex CLI 执行，能否调用本机工具取决于当前权限。':'当前为 Orca 托管。';
+      note.textContent+='。'+mode+'请填写本次要求，核对后手动发送。';
+      if (original.trimStart().startsWith(computerPrefix)) {
+        const at=original.indexOf(computerPrefix)+computerPrefix.length;
+        if (!original.slice(at).trimStart().startsWith(computerInstruction)) {
+          composer.setRangeText('\n'+computerInstruction+'\n',at,at,'preserve');
+        }
+      } else {
+        composer.setRangeText(computerPrefix+'\n'+computerInstruction+'\n',0,0,'preserve');
+      }
+      computerDrafts.set(composer.dataset.key,{key,target});
+      composer.oninput();
+      composer.focus();
+      composer.setSelectionRange(composer.value.length,composer.value.length);
+    } catch (error) {
+      if (current()) note.textContent='本机 Orca 检查失败，未发送。'+(error.message || '请稍后重试');
+    } finally {
+      button.disabled=false;
+    }
+  }
+
+  function withoutComputerQuotes(value) {
+    return value.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g,'')
+      .replace(/^\s*[>＞].*$|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/gm,'');
+  }
+
+  function checkComputerDraft(page,node,text) {
+    if (!computerLocal(node) || computerDrafts.get(composer.dataset.key)?.key!==computerKey(page,node)) {
+      showToast('本机目标或会话已变化，请重新点「用 Orca 电脑操控」核对。');
+      return false;
+    }
+    if (sessionRelay(node) || ['working','waiting','blocked'].includes(node.liveState) || node.messageQueue?.length || node.hasPendingQuestion ||
+        ui.busyNodes.has(node.id) || pendingNodeEdits.has(node.id) || pendingNodeCreates.has(node.id)) {
+      showToast('电脑操控不排队或切换会话，请等待当前任务结束并核对执行配置。');
+      return false;
+    }
+    const request=withoutComputerQuotes(text.slice(computerPrefix.length).replaceAll(computerInstruction,''))
+      .replace(/^\s*(?:【|引用[：:]).*$|`[^`\n]*`/gm,'');
+    if (!/[\p{L}\p{N}]/u.test(request)) {
+      showToast('请先填写本次要执行的界面操作。');
+      return false;
+    }
+    return computerDrafts.get(composer.dataset.key).target;
+  }
+
+  function computerBlocked(chat) {
+    const entries=chat.entries || [];
+    const index=entries.findLastIndex(e=>e.role==='user');
+    if (index<0 && chat.state!=='failed') return false;
+    const diagnostic=/browser[ _-]+access[ _-]+host[ _-]+(?:is[ _-]+)?unavailable|computer[ _-]+use[ _-]+was[ _-]+not[ _-]+approved/i;
+    const browser='(?:Chrome|Safari|浏览器|电脑操控|电脑操作|Computer Use)';
+    const denied='(?:(?:未|没(?:有)?)(?:能|被)?(?:获得?|得到)?(?:授权|批准|允许|许可|权限|连接)|拒绝(?:访问|授权)|'+
+      '无权(?:访问|控制)|不允许(?:控制|访问)|权限(?:不足|被拒绝)|不可用|无法(?:访问|连接|控制|操控|操作)|连接失败)';
+    const blocked=new RegExp(browser+'.{0,22}?'+denied+'|(?:无法|不能|没法|未获授权|没有权限|无权|未被授权|未能).{0,12}?(?:控制|操控|操作|连接|访问|打开).{0,8}?'+browser,'i');
+    const recovered=/(?:已(?:经)?|现已|现在|目前|成功)\s*(?:恢复|可(?:以)?(?:正常)?(?:用|连接|控制|操作|访问|打开)|获(?:得)?授权|连接成功|成功(?:连接|控制|打开)|正常(?:访问|操作|连接))|(?:问题|故障|限制)已解决|(?:access|connection) (?:is )?(?:restored|available)/i;
+    function matches(value) {
+      if (typeof value!=='string') return false;
+      // Inline code frequently contains the actual diagnostic. Ignore quoted examples and fenced transcripts.
+      const plain=withoutComputerQuotes(value).replaceAll('`','');
+      const sentences=plain.split(/[。！？\n；]/).filter(s=>!/(?:引用|示例|例如|原文|假如|如果|此前|之前|上次|上一轮|曾经|历史报错|你提到|你说的|假设)/.test(s));
+      return sentences.some(s=>diagnostic.test(s) || blocked.test(s)) && !sentences.some(s=>recovered.test(s));
+    }
+    const last=entries.slice(index+1).findLast(e=>e.role==='assistant' || e.kind==='error' || e.kind==='tool' && (e.detail || e.summary || e.text));
+    return [last?.text,last?.content,last?.summary,last?.detail,chat.state==='failed' && chat.lastError].some(matches);
+  }
+
   function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {atStart=true,modelId='',models=[]}={}) {
     if (chatState === 'offline') {
       return `
@@ -9135,7 +9295,7 @@ SOFTWARE.
         statusHtml = `<div class="msg-delivery failed" role="alert">
           <span class="msg-delivery-err">${/已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+esc(opt.error || '网络异常')}</span>
           <span class="msg-delivery-ops">
-            <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>
+            ${opt.computerTarget?'':`<button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>`}
             <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">撤回修改</button>
           </span>
         </div>`;
@@ -9375,7 +9535,7 @@ SOFTWARE.
       box.version=chatVersion(current);
       box.checkedAt=Date.now();
       // Keep recovery out of cached HTML until this read has confirmed the session and turn.
-      const recovery=current.agent==='codex-native' && chat.state!=='offline'?desktopRecoveryHtml(box):'';
+      const recovery=chat.state==='offline'?'':computerRecoveryHtml(box);
       const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html+recovery,cached.messages,nearBottom);
@@ -9697,6 +9857,7 @@ SOFTWARE.
         ...(optEntry.targetWorkDir ? { targetWorkDir: optEntry.targetWorkDir } : {}),
         images: optEntry.images,
         files: optEntry.files,
+        ...(optEntry.computerTarget?{computerTarget:optEntry.computerTarget}:{}),
         ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
         promptOverride: optEntry.text
@@ -9776,6 +9937,12 @@ SOFTWARE.
     const imageKey=inp.dataset.images;
     const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
+    let computerTarget;
+    if (text.startsWith('【使用 Orca 电脑操控】')) {
+      computerTarget=checkComputerDraft(page,node,text);
+      if (!computerTarget) return;
+      steer=false;
+    }
     if (node.agent==='codex-native') steer=false;
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
@@ -9797,6 +9964,10 @@ SOFTWARE.
 
     // 0ms 立即清空输入框与附件栏，给用户明确的回车即时反馈
     for (const item of allAttachments) removeImage(imageKey, item);
+    if (computerTarget) {
+      computerDrafts.delete(key);
+      byId('computer-note').hidden=true;
+    }
     storeDraft(key, null);
     inp.value = '';
     resizeComposer(inp);
@@ -9822,6 +9993,7 @@ SOFTWARE.
       id: 'opt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       pageId: page.id,
       nodeId: targetNodeId,
+      ...(computerTarget?{computerTarget}:{}),
       targetWorkDir: !project.hidden ? project.value : '',
       launching: !node.orcaSessionId || Boolean(relay),
       text,
@@ -10020,29 +10192,39 @@ SOFTWARE.
     showToast('请长按或选中上方文本框内容复制');
   }
 
-  function nativeDesktopRecovery(box) {
+  function computerRecoveryHtml(box) {
     const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (node?.agent==='codex-native') return desktopRecoveryHtml(box);
+    if (!computerLocal(node) || !currentComputerIssue(page,node,box)) return '';
+    return `<section class="cli-recovery"><strong>浏览器或电脑操作受限</strong>
+      <div>本轮由 Orca 托管。可先检查本机工具，再填写本次要求并手动发送。</div>
+      ${computerButton(page,node)}</section>`;
+  }
+
+  function currentComputerIssue(page,node,box) {
     const chat=box.history;
-    if (!ui.inspectorOpen || node?.agent!=='codex-native' || !node.orcaSessionId || node.planId || box.stepSid ||
-        !chat || chat.orcaSessionId!==node.orcaSessionId || chat.agent && chat.agent!==node.agent ||
+    if (!ui.inspectorOpen || !node.orcaSessionId || node.planId || box.stepSid ||
+        !chat || chat.orcaSessionId!==node.orcaSessionId || chat.agent && chat.agent!==(node.launchedAgent || node.agent) ||
         box.dataset.stream!==JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]) ||
         !['done','failed','idle'].includes(chat.state) || node.liveState!==chat.state ||
         (node.failureKey && node.failureKey!==chat.failureKey) || ui.busyNodes.has(node.id) ||
-        getNodeOptimisticSends(node.id).some(o=>!o.stopped && o.state!=='failed')) return;
+        getNodeOptimisticSends(node.id).some(o=>!o.stopped && o.state!=='failed')) return false;
     const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && s.host===(node.sessionHost || node.host));
-    if (session?.nativeTurn && chat.nativeTurn && session.nativeTurn!==chat.nativeTurn) return;
+    if (session?.nativeTurn && chat.nativeTurn && session.nativeTurn!==chat.nativeTurn) return false;
+    return computerBlocked(chat);
+  }
+
+  function nativeDesktopRecovery(box) {
+    const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const chat=box.history;
+    if (node?.agent!=='codex-native' || !currentComputerIssue(page,node,box)) return;
     const index=chat.entries.findLastIndex(e=>e.role==='user');
-    const blocked=/browser[ _-]+access[ _-]+host[ _-]+(?:is[ _-]+)?unavailable|computer[ _-]+use[ _-]+was[ _-]+not[ _-]+approved/i;
-    const match=chat.entries.slice(index+1).some(e=>
-      (e.role==='assistant' || e.kind==='error' || e.kind==='tool') &&
-      [e.text,e.content,e.summary,e.detail].some(value=>typeof value==='string' && blocked.test(value)));
-    if (!match && !(chat.state==='failed' && blocked.test(chat.lastError || ''))) return;
     const user=chat.entries[index];
     const raw=String(user?.text || user?.content || '').trim().replace(/\r\n/g,'\n');
     const text=unpackPrompt(raw).trim();
     // Fail closed when a partial envelope, attachment placeholder or synthetic stop survives decoding.
     const unsafe=/【(?:MindFlow|上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点|用户指令|附图|附件文件)|^\s*- \[(?:附件|附图) \d+:|^⏹ 已请求停止|^请查看(?:附图|附件|并处理所附文件)。?$|^<environment_context>|^# AGENTS\.md instructions/m.test(text);
-    return {pageId:page.id,nodeId:node.id,stream:box.dataset.stream,sessionId:node.orcaSessionId,turn:chat.nativeTurn,ordinal:user?.ordinal,
+    return {page,node,pageId:page.id,nodeId:node.id,stream:box.dataset.stream,sessionId:node.orcaSessionId,turn:chat.nativeTurn,ordinal:user?.ordinal,
       text:unsafe?'':text,local:canOpenDesktop(node)};
   }
 
@@ -10054,6 +10236,7 @@ SOFTWARE.
       : '请在所属 Mac 的本机面板打开原桌面会话。';
     return `<section class="cli-recovery">
       <strong>浏览器或电脑操作受限</strong>
+      ${computerButton(recovery.page,recovery.node)}
       <div>Codex CLI 与桌面端权限分开。请在桌面确认授权。${hint}</div>
       ${recovery.local?`<button type="button" class="icon-pill-btn" data-cli-recover>${recovery.text?'复制指令并打开原桌面会话':'打开原桌面会话'} ↗</button>`:''}
     </section>`;
@@ -10106,6 +10289,7 @@ SOFTWARE.
       if (!opt) return;
       if (optBtn.dataset.optOp === 'retry') {
         const node=activePage()?.nodes.find(n=>n.id===nodeId);
+        if (opt.computerTarget) return showToast('请撤回到输入框，重新核对电脑操控目标后发送。');
         if (!opt.answerQuestion && node && sessionRelay(node)==='conversation') {
           if (queueNextMessage(node,'conversation')) return showToast('请撤回修改后加入待发队列');
           opt.steer=false;
@@ -11610,6 +11794,7 @@ SOFTWARE.
         if (hit) editTask(null,hit);
         return;
       }
+      if (act==='use-computer') return void prepareComputerDraft(actionEl);
       if (act==='open-desktop') return runUiTask(()=>openDesktopNode(actionEl.dataset.pageId,actionEl.dataset.nodeId,actionEl.dataset.sessionId));
       if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'open-spawn-subagent') return openSpawnSubagentModal(actionEl.dataset.nodeId || ui.inspectorNodeId);

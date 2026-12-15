@@ -286,6 +286,7 @@
         if (hit) editTask(null,hit);
         return;
       }
+      if (act==='use-computer') return void prepareComputerDraft(actionEl);
       if (act==='open-desktop') return runUiTask(()=>openDesktopNode(actionEl.dataset.pageId,actionEl.dataset.nodeId,actionEl.dataset.sessionId));
       if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'open-spawn-subagent') return openSpawnSubagentModal(actionEl.dataset.nodeId || ui.inspectorNodeId);

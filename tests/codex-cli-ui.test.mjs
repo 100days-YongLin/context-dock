@@ -13,7 +13,9 @@ const source=[
   section('tasks','  function canOpenDesktop','  function spawnChildBranch'),
   section('canvas','  function findModelMeta','  function renderChrome'),
   section('messages','  function extractMessageFiles','  const markdown'),
-  section('chat','  function nativeDesktopRecovery','  async function recoverFailedTurn')
+  readFileSync(new URL('../mindflow-ui/computer.js',import.meta.url),'utf8'),
+  section('navigation','  function relayTargetHost','  function queueNextMessage'),
+  section('chat','  function computerRecoveryHtml','  async function recoverFailedTurn')
 ].join('\n')
 const unavailable='The browser access host is unavailable'
 function fixture(message=unavailable) {
@@ -28,7 +30,7 @@ function fixture(message=unavailable) {
   const ui={inspectorOpen:true,inspectorNodeId:'n',busyNodes:new Set(),snap:{pages:[page],hubMode:'local',
     catalog:{models:[{value:'codex::real',label:'Codex · GPT-Real',efforts:['high']}]}}}
   const ctx=vm.createContext({activePage:()=>page,ui,byId:()=>box,stripLeadingEmoji:String,
-    location:{hostname:'localhost'},isOrcaFrame:false,showToast(){},getNodeOptimisticSends:()=>[],
+    location:{hostname:'localhost',protocol:'http:'},esc:String,draftKey:id=>id,isOrcaFrame:false,showToast(){},getNodeOptimisticSends:()=>[],
     requestHub:async(name,p)=>calls.push([name,{...p}]),copyText:async text=>{calls.push(['copy',text]);return true}})
   vm.runInContext(source,ctx)
   return {ctx,node,ui,history,box,button,calls}
@@ -114,5 +116,155 @@ test('error detail on a local bridged worker never copies attachment-only or inc
     assert.match(f.ctx.desktopRecoveryHtml(f.box),/打开原桌面会话/)
     await f.ctx.recoverInDesktop(f.button)
     assert.deepEqual(f.calls,[['mindflow.openDesktop',{pageId:'p',nodeId:'n',expectedSessionId:'sid'}]])
+  }
+})
+
+const prefix='【使用 Orca 电脑操控】'
+const instruction='请使用 orca-computer-use 技能和 orca computer 处理本轮明确的界面操作，遇拒绝停止。'
+function computerFixture() {
+  const f=fixture('本机 Chrome 和 Safari 均未获授权。')
+  const {ctx,calls,node}=f, page=ctx.activePage()
+  const note={dataset:{}}
+  const input={value:'保留我的草稿',dataset:{key:node.id,images:'attachments'},focus(){},setSelectionRange(){},
+    setRangeText(t,start,end){this.value=this.value.slice(0,start)+t+this.value.slice(end)},oninput(){this.saved=this.value}}
+  Object.assign(ctx,{composer:input,byId:id=>id==='computer-note'?note:f.box,
+    pendingNodeEdits:new Map(),pendingNodeCreates:new Map(),sessionRelay:()=>'',queueNextMessage:n=>n.liveState==='working',
+    callHub:async(name,p)=>{calls.push([name,{...p}]);return {ready:true,accessibility:'unknown',screenshots:'unknown',reason:'权限需在运行时确认'}}})
+  const prepare=()=>{
+    ctx.syncComputerNote(page,node)
+    return ctx.prepareComputerDraft({dataset:{computerKey:ctx.computerKey(page,node)},isConnected:true})
+  }
+  return {...f,note,input,page,prepare,valid:()=>ctx.checkComputerDraft(page,node,input.value.trim())}
+}
+
+test('current browser denial in Chinese and Markdown diagnostics survives a done reply, quotes and resolved incidents do not',()=>{
+  const f=computerFixture()
+  for(const message of ['Chrome 和 Safari 未获授权','浏览器连接目前不可用。','无法控制 Safari','Chrome 没有获得授权',
+    '浏览器访问主机不可用','电脑操作未获批准','错误为 `The browser access host is unavailable`。','`Computer Use was not approved`']){
+    f.history.entries.at(-1).text=message
+    assert.match(f.ctx.computerRecoveryHtml(f.box),/用 Orca 电脑操控/,message)
+  }
+  for(const message of ['> Chrome 未获授权','「浏览器连接不可用」','示例：`The browser access host is unavailable`',
+    'Chrome 未获授权。现在已恢复连接。','浏览器连接不可用，但现在可以正常操作。','之前 Safari 未获授权，现在正常。',
+    'Chrome 已连接','```text\n浏览器连接不可用\n```']){
+    f.history.entries.at(-1).text=message
+    assert.equal(f.ctx.computerRecoveryHtml(f.box),'',message)
+  }
+  f.history.entries.push({role:'user',text:'Chrome 未获授权'},{role:'assistant',text:'已经完成。'})
+  assert.equal(f.ctx.computerRecoveryHtml(f.box),'')
+})
+
+test('both runtimes prepare one visible prefix without importing chat or changing attachments, unknown permissions stay unknown',async()=>{
+  for(const agent of ['codex','codex-native']){
+    const f=computerFixture()
+    f.node.agent=agent
+    assert.match(f.ctx.computerRecoveryHtml(f.box),/用 Orca 电脑操控/)
+    f.node.orcaSessionId=''
+    assert.match(f.ctx.computerButton(f.page,f.node),/用 Orca 电脑操控/)
+    await f.prepare();await f.prepare()
+    assert.deepEqual(f.calls,Array(2).fill(['mindflow.computerStatus',{}]))
+    assert.equal(f.input.value,prefix+'\n'+instruction+'\n保留我的草稿')
+    assert.equal(f.input.saved,f.input.value)
+    assert.equal(f.input.dataset.images,'attachments')
+    assert.match(f.note.textContent,/权限需在运行时确认.*辅助功能 未知.*截屏 未知/)
+    assert.match(f.note.textContent,agent==='codex'?/Orca 托管/:/Codex CLI/)
+    assert.doesNotMatch(f.note.textContent,/已授权/)
+    assert.ok(f.valid())
+  }
+})
+
+test('only local Dashboard execution targets, including a pinned bridged worker, can request a check',async()=>{
+  for(const change of [f=>f.ctx.location.hostname='outside.invalid',f=>f.ctx.isOrcaFrame=true,f=>f.ui.snap.hubMode='standalone',
+    f=>f.node.sessionHost='other',f=>Object.assign(f.node,{sessionHost:'local',launchedHost:'other'}),f=>f.node.host='other',f=>f.ui.hubDisconnected=true,f=>f.ui.snap.remoteUnavailable=true,
+    f=>f.node.planId='plan',f=>f.node.liveState='offline']){
+    const f=computerFixture()
+    change(f)
+    await f.prepare()
+    assert.equal(f.calls.length,0)
+    assert.equal(f.ctx.computerButton(f.page,f.node),'')
+  }
+  const f=computerFixture()
+  Object.assign(f.ui.snap,{hubMode:'remote-bridged',hubConfig:{enabled:true,workerId:'mini'}})
+  f.node.host='auto'
+  assert.equal(f.ctx.computerLocal(f.node),false)
+  f.node.sessionHost='mini'
+  await f.prepare()
+  assert.ok(f.valid())
+  f.node.host='another'
+  assert.equal(f.valid(),false)
+  f.node.host='auto';f.node.orcaSessionId=''
+  assert.equal(f.ctx.computerLocal(f.node),false)
+})
+
+test('status failure, rebinding and intervening edits never replace the draft',async()=>{
+  for(const change of [f=>f.node.orcaSessionId='different',f=>f.ui.inspectorNodeId='elsewhere',f=>f.input.value='新草稿',
+    f=>f.ui.hubDisconnected=true,f=>f.input.dataset.key='other']){
+    const f=computerFixture()
+    const pending=f.prepare()
+    change(f)
+    await pending
+    assert.doesNotMatch(f.input.value,/电脑操控/)
+  }
+  const f=computerFixture()
+  f.ctx.callHub=async()=>({ready:false,accessibility:'denied',screenshots:'unknown',reason:'未就绪'})
+  await f.prepare()
+  assert.equal(f.input.value,'保留我的草稿')
+  assert.match(f.note.textContent,/未就绪.*已拒绝/)
+  f.ctx.callHub=async()=>{throw Error('检查超时')}
+  await f.prepare()
+  assert.match(f.note.textContent,/检查超时/)
+  assert.equal(f.input.value,'保留我的草稿')
+})
+
+test('empty instructions, quotes, old bindings, offline, busy or queued drafts cannot be dispatched',async()=>{
+  const f=computerFixture()
+  await f.prepare()
+  for(const extra of ['','> 请打开浏览器','> 老要求\n\n> 旧选项','“点击”','```\n打开页面\n```','【旧要求】打开浏览器']){
+    f.input.value=prefix+'\n'+instruction+'\n'+extra
+    assert.equal(f.valid(),false,extra)
+  }
+  f.input.value+='\n仅查看窗口标题'
+  assert.ok(f.valid())
+  for(const change of [g=>g.node.liveState='working',g=>g.node.messageQueue=[{}],g=>g.node.orcaSessionId='new',
+    g=>g.ui.hubDisconnected=true,g=>g.ctx.pendingNodeEdits.set('n',{}),g=>g.ctx.sessionRelay=()=>'conversation']){
+    const g=computerFixture()
+    await g.prepare()
+    change(g)
+    assert.equal(g.valid(),false)
+  }
+})
+
+test('only manual send carries the original local or bridged computerTarget, never steer or queue',async()=>{
+  for(const bridged of [true,false]){
+    const f=computerFixture(), {ctx,node,input,calls,ui}=f
+    if(bridged) {
+      Object.assign(ui.snap,{hubMode:'remote-bridged',hubConfig:{workerId:'mini',enabled:true}})
+      Object.assign(node,{host:'auto',sessionHost:'mini',agent:'codex'})
+    } else node.orcaSessionId=''
+    const els={'ins-input':input,'ins-messages':f.box,'ins-send-btn':{},'target-project':{hidden:true},'computer-note':f.note}
+    Object.assign(ctx,{byId:id=>els[id],document:{getElementById:id=>els[id]},pendingImages:()=>[],
+      checkTarget:()=>true,checkAttachmentLimits:()=>true,resolvingAttachments:new Set(),storeDraft(){},resizeComposer(){},
+      updateSendAvailability(){},mobileMedia:{matches:false},optimisticSends:new Map(),beginDispatch:()=>()=>{},
+      showTaskDetails(){},renderAll(){},repaintOptimisticInPlace(){},acceptChatSnapshot(){},refreshInspectorChat(){}})
+    vm.runInContext(section('chat','  async function dispatchOptimisticSend','  async function stopInspectorPrompt')+
+      section('chat','  async function sendInspectorPrompt',"  document.getElementById('ins-input').addEventListener"),ctx)
+    await f.prepare()
+    assert.equal(calls.length,1)
+    const saved=input.value
+    const sid=node.orcaSessionId
+    node.orcaSessionId='rebound'
+    await ctx.sendInspectorPrompt()
+    assert.equal(calls.length,1)
+    assert.equal(input.value,saved)
+    node.orcaSessionId=sid
+    await ctx.sendInspectorPrompt({steer:true})
+    assert.equal(calls[1][0],'mindflow.runNode')
+    assert.deepEqual({...calls[1][1].computerTarget},{sessionId:sid,host:bridged?'mini':'local'})
+    assert.equal(calls[1][1].steer,false)
+    assert.equal(calls[1][1].promptOverride,saved)
+    input.value='普通聊天'
+    await ctx.sendInspectorPrompt()
+    assert.equal(calls[2][0],'mindflow.runNode')
+    assert.equal(Object.hasOwn(calls[2][1],'computerTarget'),false)
   }
 })

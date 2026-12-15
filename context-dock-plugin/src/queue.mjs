@@ -53,6 +53,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
   // before dispatch so a stale heartbeat cannot drain a second queued command.
   function guardFailure(input,node,live) {
     // During reconnect a missing journal is not evidence of successful completion.
+    if (node.agent==='codex-native') return true
     if (node.orcaSessionId && !live?.state) return true
     if (live?.state!=='failed') return false
     const key=node.orcaSessionId+':'+(live.failureKey || live.lastError || 'failed')
@@ -132,6 +133,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   async function mutate(input) {
     const {op,itemId}=input
+    if (op==='enqueue' && target(read(),input).agent==='codex-native') throw Error('请在 Codex 桌面端发送')
     const clientId=op==='enqueue' && typeof itemId==='string' && /^q_[a-z0-9_]{6,48}$/i.test(itemId)
     if (clientId) {
       const state=read()

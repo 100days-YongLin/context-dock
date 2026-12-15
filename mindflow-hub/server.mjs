@@ -9,7 +9,7 @@ import { compactInputs, cleanNodeOutputs } from './context.mjs'
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { syncDesktopThreads, resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
@@ -772,7 +772,7 @@ export function createStandaloneHub({
           id: newId,
           parentId: resolvedParentId,
           ...(isAutoSubagent ? { subagent: true } : {}),
-          workDir: String(liveHit?.worktreeId || '').split('::')[1] || liveHit?.folderPath || '',
+          workDir: String(liveHit?.worktreeId || '').split('::')[1] || liveHit?.folderPath || (agent==='codex-native'?payload.workDir:'') || '',
           duty: normalizeDuty(payload.duty),
           note: typeof payload.note === 'string' ? payload.note.trim().slice(0,500) : '',
           title: payload.editLabel && payload.title?.trim() || shortTitle(payload.title || '导入会话'),
@@ -856,7 +856,7 @@ export function createStandaloneHub({
       }
 
       function queueSelection(node,previous) {
-        if (!node.orcaSessionId) return
+        if (node.agent==='codex-native' || !node.orcaSessionId) return
         const host = resolveSessionOwnerHost(node,collectLiveSessionMap())
         const updates = st.contextUpdates ??= {}
         const key = JSON.stringify([host,node.orcaSessionId])
@@ -1103,6 +1103,7 @@ export function createStandaloneHub({
           }
 
           for (const p of st.pages) {
+            if (syncDesktopThreads(p,entry.agents,wid)) graphChanged=true
             for (const n of p.nodes) {
               if (n.orcaSessionId) {
                 const liveA = agentBySid.get(n.orcaSessionId)
@@ -1208,7 +1209,9 @@ export function createStandaloneHub({
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true, selections, jobs: immediateJobs }))
+        const desktopIds=updatedState.pages.flatMap(p=>p.nodes.filter(n=>n.agent==='codex-native' &&
+          n.host===wid && n.orcaSessionId).map(n=>n.orcaSessionId))
+        res.end(JSON.stringify({ ok: true, selections, jobs: immediateJobs,desktopIds }))
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -1779,6 +1782,7 @@ export function createStandaloneHub({
     const page = st.pages.find((p) => p.id === input.pageId)
     const node = page?.nodes?.find((n) => n.id === input.nodeId)
     if (!page || !node || node.kind==='resource') throw new Error('未找到目标节点')
+    if (node.agent==='codex-native' || node.orcaSessionId?.startsWith('codex-native:')) throw Error('请从所属 Mac 打开 Codex 桌面端发送')
     if (node.planId) throw Error('请在派活步骤中操作')
     const hasImages = validateIncomingImages(input.images).length > 0
     const hasFiles = validateIncomingFiles(input.files).length > 0

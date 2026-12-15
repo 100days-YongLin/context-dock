@@ -193,6 +193,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
   let pollAbort = null
   let selectionAck = []
   let seededPagesSent = false
+  let desktopIds=new Set()
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
   let modelsFetchedAt = 0
   let dynamicModels = DEFAULT_MODELS
@@ -527,7 +528,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
             capabilities: { pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true
             },
-            agents: index.agents,
+            agents: index.agents.filter(a=>a.agent!=='codex-native' || desktopIds.has(a.orcaSessionId) ||
+              (a.nativeClaim?.host===cfg.workerId && a.nativeClaim.expires>Date.now())),
             models: cat.models,
             projects: index.projects,
             shelf: vaultTel.shelf,
@@ -542,6 +544,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       seededPagesSent = true
       liveBridgeStatus = { connected: true, error: '' }
       const data = await res.json()
+      desktopIds=new Set(data.desktopIds || [])
       selectionAck = []
       for (const change of data.selections || []) {
         try {
@@ -720,6 +723,7 @@ async function runSessionJob(type,payload,vaultDir) {
   const {orcaSessionId:sid,cursor}=payload
   const history=id=>readOrcaHistory(runOrcaJson,id,cursor)
   if (type==='readChat') return history(sid)
+  if (type==='focusNative' && String(sid).startsWith('codex-native:')) throw Error('请在所属 Mac 上打开 Codex')
   if (type==='readImage') return readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:sid})
   if (type==='readTaskFile') return readWorkerTaskFile(payload,history)
   const expanded=expandHome(cleanWorkDirInput(payload.workDir))
@@ -749,6 +753,8 @@ async function tryLocalSession(type,input,cfg,vaultDir,scope) {
   const known=routes?.scope===scope ? routes : null
   const route=known?.nodes.get(JSON.stringify([input.pageId,input.nodeId]))
   const sid=input.expectedSessionId || input.orcaSessionId || route?.sid
+  if (type==='readChat' && String(sid).startsWith('codex-native:') && (!route || route.sid===sid) &&
+      (route?.host || input.sessionHost)===cfg.workerId) return readOrcaHistory(runOrcaJson,sid,input.cursor)
   if (typeof sid!=='string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sid)) return null
   // Plan step membership is checked by the Hub. Never guess after a relay or host change.
   if (route && (route.plan || route.sid!==sid)) return null

@@ -35,6 +35,7 @@ export function createDispatchRegistry() {
 }
 
 export async function interruptSession(run,registry,{nodeId,orcaSessionId:sid,environment=''}) {
+  if (sid?.startsWith('codex-native:')) throw Error('请在 Codex 桌面端停止')
   const aborted=registry.abort(nodeId,sid)
   const result=mode=>({ok:true,mode,orcaSessionId:sid})
   if (!sid) return result(aborted?'aborted':'already_done')

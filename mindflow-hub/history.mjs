@@ -229,6 +229,7 @@ export async function journalPage(sid, cursor, db) {
 }
 
 export async function readOrcaHistory(run,sid,cursor,environment='') {
+  if (String(sid).startsWith('codex-native:')) return (await import('./codex-native.mjs')).nativeHistory(sid,cursor)
   if (!sid) return {orcaSessionId:'',state:'idle',entries:[]}
   const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
   let page

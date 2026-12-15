@@ -38,7 +38,7 @@ if (process.argv.includes('--check')) {
   if (fs.readFileSync(decoderFile,'utf8') !== decoder) throw Error('Rebuild prompt-decoder.mjs')
 } else fs.writeFileSync(decoderFile,decoder)
 
-for (const file of ['stop.mjs','feishu-bot.mjs','layout.mjs','queue.mjs','team.mjs','labels.mjs','context.mjs','history.mjs','images.mjs','workflows.mjs','plan-graph.mjs','subagent.mjs','attachments-local.mjs']) {
+for (const file of ['codex-native.mjs','stop.mjs','feishu-bot.mjs','layout.mjs','queue.mjs','team.mjs','labels.mjs','context.mjs','history.mjs','images.mjs','workflows.mjs','plan-graph.mjs','subagent.mjs','attachments-local.mjs']) {
   const source = fs.readFileSync(new URL('../mindflow-hub/'+file, import.meta.url), 'utf8')
   const dest = new URL('context-dock-plugin/src/'+file, root)
   if (process.argv.includes('--check')) {

@@ -1,3 +1,4 @@
+import {nativeSessions,authorizeImport,openDesktop} from './codex-native.mjs'
 import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
 import { execFile } from 'node:child_process'
@@ -433,9 +434,24 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       const remote=await callRemoteHubIfEnabled(vaultDir,action,payload)
       return remote || localBots(vaultDir).test(payload)
     }
+    case 'mindflow.nativeSessions':
+      return nativeSessions()
+    case 'mindflow.openDesktop':
+      return openDesktop(await dispatchHubAction('mindflow.getSnapshot',{},extra),payload)
     case 'mindflow.mutate': {
+      if (payload.op==='importSession' && payload.agent==='codex-native') {
+        const t=await authorizeImport(payload.orcaSessionId)
+        const cfg=getHubConfig(vaultDir)
+        payload={...payload,workDir:t.cwd,model:t.model || 'desktop',host:cfg.enabled?cfg.workerId:'local'}
+      }
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.mutate', payload || {})
-      if (remote) return remote
+      if (remote) {
+        if (payload.op==='importSession' && payload.agent==='codex-native') {
+          await triggerEmbeddedHeartbeat(vaultDir).catch(()=>{})
+          void triggerEmbeddedHeartbeat(vaultDir).catch(()=>{})
+        }
+        return remote
+      }
       const localSnap = await mutateMindflowGraph(vaultDir, {
         op: String(payload?.op || ''),
         payload: (payload?.payload && typeof payload.payload === 'object'

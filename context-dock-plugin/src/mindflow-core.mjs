@@ -4,7 +4,7 @@ import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, rea
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
-import { deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { syncDesktopThreads, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
@@ -480,6 +480,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   let autoLinked = false
   saveMindflowRaw(root, (st) => {
     for (const p of st.pages || []) {
+      if (syncDesktopThreads(p,index.agents,'local')) autoLinked=true
       for (const n of p.nodes || []) {
         if (!n.orcaSessionId) continue
         const liveA = liveAgentMap.get(n.orcaSessionId)
@@ -549,7 +550,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
         ...execution,
         pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
         lastAssistantMessage: live?.lastAssistantMessage || node.lastAssistantMessage || '',
-        outputs: collectNodeOutputs(node, vaultSnap)
+        outputs: node.agent==='codex-native'?node.outputs:collectNodeOutputs(node, vaultSnap)
       }
     })
 
@@ -782,6 +783,7 @@ export async function runOrSteerMindflowNode(
   const node = (page.nodes || []).find((n) => n.id === nodeId)
   if (!node || node.kind==='resource') throw new Error('未找到对应任务节点')
 
+  if (node.agent==='codex-native' || node.orcaSessionId?.startsWith('codex-native:')) throw Error('请从所属 Mac 打开 Codex 桌面端发送')
   if (node.planId) throw Error('请在派活步骤中操作')
   if (images!==undefined && !Array.isArray(images)) throw Error('图片格式不正确')
   if (files!==undefined && !Array.isArray(files)) throw Error('文件格式不正确')

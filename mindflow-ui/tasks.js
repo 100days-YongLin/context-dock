@@ -1,3 +1,9 @@
+  async function openDesktopNode(pageId,nodeId,prompt='') {
+    if (ui.snap.hubMode==='standalone') return showToast('请在所属 Mac 的 127.0.0.1:18960 打开 Codex');
+    const result=await requestHub('mindflow.openDesktop',{pageId,nodeId,prompt});
+    showToast(result.copied?'已复制任务与上下文，请在 Codex 粘贴并发送':'已打开 Codex 窗口');
+  }
+
   function spawnChildBranch(parentId) {
     const parent=activePage()?.nodes.find(n=>n.id===parentId);
     if (parentId && !parent) return showToast('上级任务已移除');
@@ -51,7 +57,7 @@
         <section class="mf-section">
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
-          ${task?.orcaSessionId?renameOption(origin,'会话'):''}
+          ${task?.orcaSessionId && task.agent!=='codex-native'?renameOption(origin,'会话'):''}
           <label for="task-duty">节点职责 <small>显示在连线上，供上级按职责派活</small></label>
           <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="例如：代码、绘图、UI设计、调研检索、测试验收">
           <div class="duty-options" role="group" aria-label="快捷填写职责">
@@ -62,11 +68,21 @@
           <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅画布显示，不发送给 AI</small></summary>
             <textarea rows="2" id="task-note" aria-label="任务备注" maxlength="500">${esc(task?.note || '')}</textarea></details>
         </section>
-        <section class="mf-section"><strong>运行模型与算力</strong>
+        <section class="mf-section">
+          <label for="task-runtime">执行模式</label>
+          <select id="task-runtime" ${task?.orcaSessionId || task?.planId?'disabled':''}>
+            <option value="orca">Orca</option>
+            <option value="codex-native" ${task?.agent==='codex-native'?'selected':''} ${ui.snap.hubMode==='standalone'?'disabled':''}>Codex 桌面端（原生浏览器）</option>
+          </select>
+          <div id="desktop-options" hidden>
+            <small>复制任务与上下文后，在本机 Codex 粘贴并发送。新会话首次发送后自动关联，模型和权限由桌面端管理。</small>
+            ${!editing && !parent && !resource?'<label for="desktop-session">导入已有会话</label><select id="desktop-session"><option value="">新建桌面会话</option></select>':''}
+          </div>
+          <div id="orca-options"><strong>运行模型与算力</strong>
           <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <label>AI 模型<select id="task-model"></select></label></div>
           <div id="task-effort" role="radiogroup" aria-label="思考强度"></div>
-          <small id="task-relay" hidden>将在下次发送消息时以新配置接力。</small>
+          <small id="task-relay" hidden>将在下次发送消息时以新配置接力。</small></div>
         </section>
       </div>
       <footer class="mf-foot">${formCancel}
@@ -87,7 +103,26 @@
     duty.oninput();
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
+    const runtime=byId('task-runtime'),sessions=byId('desktop-session');
+    const desktop=()=>runtime.value==='codex-native';
+    let availableThreads=[];
     function updateActions() {
+      byId('orca-options').hidden=desktop();
+      byId('desktop-options').hidden=!desktop();
+      if (run) {
+        run.hidden=desktop() && !!sessions?.value;
+        run.textContent=desktop()?'复制并打开 Codex':spawning?'立即派生执行 ⌘↵':'创建并运行 ⌘↵';
+        save.textContent=run.hidden?'导入会话':spawning?'仅创建待命':'仅创建';
+      }
+      if (desktop()) {
+        save.disabled=false;
+        if (run) {
+          run.disabled=run.hidden || !text.value.trim();
+          run.title='复制上下文，在 Codex 中粘贴发送';
+          save.classList.toggle('primary',run.disabled);
+        }
+        return;
+      }
       const online=host().online;
       save.disabled=!model.value && !editing;
       if (run) {
@@ -122,6 +157,20 @@
     }
     paintModels(modelKey);
     let configDirty=false;
+    runtime.onchange=async()=>{
+      configDirty=true;
+      updateActions();
+      if (!desktop() || !sessions || availableThreads.length) return;
+      try {
+        availableThreads=await callHub('mindflow.nativeSessions',{});
+        for (const t of availableThreads) sessions.append(new Option((t.title || '未命名')+' · '+t.cwd,t.orcaSessionId));
+      } catch(e) {showToast(e.message);}
+    };
+    if (sessions) sessions.onchange=()=>{
+      const t=availableThreads.find(t=>t.orcaSessionId===sessions.value);
+      name.value=t?.title || title;
+      updateActions();
+    };
     device.onchange=()=>{configDirty=true;paintModels(model.value);};
     model.onchange=()=>{configDirty=true;paintEfforts();};
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
@@ -146,16 +195,28 @@
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
       const [agent,modelId]=model.value.split('::');
       const fields={title:name.value.trim(),duty:duty.value.trim().slice(0,32),note:byId('task-note').value.trim()};
-      const config={host:device.value,agent,model:modelId,effort};
+      const config=desktop()?{host:ui.snap.hubConfig?.enabled?ui.snap.hubConfig.workerId:'local',agent:'codex-native',model:'desktop',effort:''}:{host:device.value,agent,model:modelId,effort};
       const prompt=text?.value || '';
       save.disabled=true;
+      if (desktop() && sessions?.value) return runUiTask(async()=>{
+        const sid=sessions.value;
+        try {
+          ui.snap=await callHub('mindflow.mutate',{op:'importSession',pageId:page.id,orcaSessionId:sid,editLabel:true,...fields,...config});
+          closeModal(); renderAll(true);
+          const n=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.orcaSessionId===sid);
+          if (n) locateTask(n.id);
+        } finally {save.disabled=false;}
+      });
       if (!editing) {
         closeModal();
         return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate);
       }
       return runUiTask(async()=>{
         try {
-          const changed=configDirty && model.value && (model.value!==modelKey || device.value!==initialHost?.id || effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || ''));
+          const modeChanged=desktop()!==(task.agent==='codex-native');
+          const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
+            effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
+          const changed=configDirty && (modeChanged || (!desktop() && model.value && settingsChanged));
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=sync?.checked && fields.title!==task.title;
           let id=task.id;
@@ -182,6 +243,8 @@
   }
 
   async function createTask(page,parent,resource,fields,immediate) {
+    const launchDesktop=immediate && fields.agent==='codex-native';
+    if (launchDesktop) immediate=false;
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
     const direction=resource?.resourceType==='feishu-bot'?'downstream':'upstream';
@@ -213,6 +276,7 @@
       if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
       pending.beforeLaunch=false;
+      if (launchDesktop) await openDesktopNode(pageId,nodeId,fields.prompt);
       if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
       return result;
     }

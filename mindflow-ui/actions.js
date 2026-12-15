@@ -284,6 +284,7 @@
         if (hit) editTask(null,hit);
         return;
       }
+      if (act==='open-desktop') return openDesktopNode(actionEl.dataset.pageId,actionEl.dataset.nodeId);
       if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'open-spawn-subagent') return openSpawnSubagentModal(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));

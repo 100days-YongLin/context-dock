@@ -1,4 +1,5 @@
-import { readRemoteHubConfig, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
+import {nativeDir} from './codex-native.mjs'
+import { readRemoteHubConfig, triggerEmbeddedHeartbeat, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -13,6 +14,7 @@ const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
 export const READ_ONLY_ACTIONS = new Set([
+  'mindflow.nativeSessions',
   'vault.getSnapshot',
   'mindflow.getSnapshot',
   'mindflow.readChat',
@@ -269,6 +271,13 @@ function listenWithFallback(server, startPort) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   ensureDashboardServer({ preferredPort: Number(process.env.PORT) || 18960 }).then(({ url }) => {
     void syncEmbeddedRemoteWorker().catch(console.error)
+    fs.mkdirSync(nativeDir,{recursive:true,mode:0o700})
+    let timer
+    fs.watch(nativeDir,(_,name)=>{
+      if (!/\.(event|bound)$/.test(name)) return
+      clearTimeout(timer)
+      timer=setTimeout(()=>void triggerEmbeddedHeartbeat().catch(()=>{}).then(()=>broadcastVaultSnapshot()),100)
+    })
     console.log(`ContextDock Full-Width Dashboard running at ${url}`)
   })
 }

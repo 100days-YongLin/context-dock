@@ -1,3 +1,4 @@
+import {nativeAgents} from './codex-native.mjs'
 // Read tab metadata only. Empty structured chats can be absent from agent list.
 import path from 'node:path'
 import os from 'node:os'
@@ -172,5 +173,6 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
       Number(a.createdAt || left?.createdAt || 0) > Number(b.createdAt || right?.createdAt || 0)
     delete (dropA ? a : b).parentSessionId
   }
+  if (!explicitRows && !lineageOverride) indexed.push(...await nativeAgents().catch(()=>[]))
   return {projects:catalog,agents:indexed}
 }

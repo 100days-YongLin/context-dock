@@ -272,7 +272,7 @@
   const chatVersion=node=>JSON.stringify([node.liveState,node.failureKey,node.lastError,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
 
   function syncChatState(page,node,state,chat={}) {
-    if (!chatBusy(state) && !['done','idle','failed'].includes(state)) return state || node.liveState;
+    if (!chatBusy(state) && !['done','idle','failed','interrupted'].includes(state)) return state || node.liveState;
     if (!chatBusy(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
       ((o.state==='sending' && Date.now()-o.createdAt<46000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
       state=chatBusy(node.liveState) ? node.liveState : 'working';
@@ -345,7 +345,9 @@
         paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],false);
         return;
       }
-      const empty = `
+      const empty = node.agent==='codex-native'
+        ? '<div class="tool-group-pill" style="margin:auto">复制任务后，在新开的 Codex 会话粘贴并发送，首次发送后自动关联。</div>'
+        : `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
         </div>`;
@@ -787,6 +789,11 @@
     const imageKey=inp.dataset.images;
     const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
+    if (node.agent==='codex-native') {
+      if (allAttachments.length) return showToast('请在 Codex 桌面端添加附件');
+      if (text) return runUiTask(()=>openDesktopNode(page.id,node.id,text));
+      return;
+    }
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
     if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
@@ -899,6 +906,7 @@
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
     const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (node?.agent==='codex-native') return openDesktopNode(page.id,node.id);
     const res = await callHub('mindflow.focusNative', {
       sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
       pageId: page.id,

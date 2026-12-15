@@ -157,8 +157,9 @@
     const host = taskHost(node,page);
     const hostLabel = stripLeadingEmoji(host.label);
     const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
-    const model = shortNodeModel(node);
-    const engine = (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
+    const desktop=node.agent==='codex-native';
+    const model = desktop?'Codex 桌面端':shortNodeModel(node);
+    const engine = desktop || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = executing(node,host,plan);
     const summary = node.note?.trim() || plan?.summary?.trim();
@@ -180,7 +181,8 @@
           </span>
         </button>
         <div class="card-hover-tools">
-          ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
+          ${node.orcaSessionId && !desktop ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
+          ${desktop?`<button class="mini-tool" data-action="open-desktop" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" title="打开 Codex 窗口" aria-label="打开 Codex 窗口">↗</button>`:''}
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
         </div>

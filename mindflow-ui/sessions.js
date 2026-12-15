@@ -37,7 +37,7 @@
   }
 
   function agentLabel(agent) {
-    return agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
+    return agent === 'codex-native' ? 'Codex 桌面端' : agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
   }
 
   function sessionBranch(page,session) {

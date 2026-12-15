@@ -121,7 +121,7 @@ export function taskExecution(node,live,planStates,online,launching) {
   const parentRunning=planStates.get(node.parentPlanId)==='running'
   const pending=['sending','running'].includes(node.planStepState)
   let liveState
-  if (node.orcaSessionId) liveState=live?.state || (online===false?'offline':'done')
+  if (node.orcaSessionId) liveState=live?.state || (online===false || node.agent==='codex-native'?'offline':'done')
   else if (planState==='running' || (pending && (parentRunning || launching))) liveState='working'
   else liveState=planState==='done' || node.planStepState==='done'?'done':'idle'
   const stale=pending && !['working','waiting','blocked'].includes(liveState)

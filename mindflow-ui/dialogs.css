@@ -363,3 +363,7 @@
 #bot-card-preview article div { white-space:pre-wrap; padding:12px 14px; }
 #bot-card-preview article footer { padding:0 14px 12px; font-size:11.5px; color:var(--muted); }
 #bot-card-preview small { display:block; color:var(--bot-ink); margin-top:6px; }
+
+#desktop-options:not([hidden]), #orca-options:not([hidden]) { display:grid; gap:8px; min-width:0; }
+#desktop-options small { line-height:1.6; color:var(--muted); }
+#desktop-session { width:100%; min-width:0; text-overflow:ellipsis; }

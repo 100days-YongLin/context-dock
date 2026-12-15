@@ -229,7 +229,7 @@ function observations(snapshot) {
         missing ||= n.liveState==='offline' || Boolean(snapshot.orcaSessions && n.orcaSessionId && !session)
         active ||= ['working','waiting','blocked'].includes(n.liveState) || ['sending','running'].includes(n.planStepState)
         blocked ||= Boolean(n.messageQueue?.length || n.hasPendingQuestion)
-        failed ||= [n.liveState,n.planStepState].some(v=>['error','failed','cancelled','aborted','stopped'].includes(v))
+        failed ||= [n.liveState,n.planStepState].some(v=>['error','failed','cancelled','aborted','stopped','interrupted'].includes(v))
         if (n.orcaSessionId || n.lastAssistantMessage || n.planStepState==='done') {
           versions.push([n.id,n.orcaSessionId,session?.messageVersion || n.lastAssistantMessage || '',n.planStepState==='done'])
         }

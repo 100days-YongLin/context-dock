@@ -64,6 +64,7 @@
   }
 
   function cardStatus(node,host,plan,page=activePage(),children) {
+    if (node.liveState==='interrupted') return {state:'interrupted',label:'已中断',dot:'idle'};
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
     const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));
@@ -150,7 +151,7 @@
   }
   const composer = byId('ins-input');
   function isNodeStoppable(page,node) {
-    if (!node || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
+    if (!node || node.agent==='codex-native' || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
     if (node.planId) return findNodePlan(node)?.state==='running';
     return Boolean(ui.busyNodes.has(node.id) || (node.orcaSessionId && ['working','waiting','blocked'].includes(node.liveState)));
   }

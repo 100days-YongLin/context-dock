@@ -151,7 +151,7 @@
   function memberCompletion({node:n,session,updated,plan}) {
     if (plan) return plan.state==='done' || (plan.failed>0 && !['draft','cancelled'].includes(plan.state))
       ? 'plan-done:'+plan.id+':'+plan.rev+':'+plan.state : '';
-    if (!n.orcaSessionId || ['offline','idle'].includes(n.liveState)) return '';
+    if (!n.orcaSessionId || ['offline','idle','interrupted'].includes(n.liveState)) return '';
     const msg=n.lastAssistantMessage || '';
     const sig=session?.messageVersion || (msg ? msg.length+':'+msg.slice(-120) : updated || n.liveState);
     return sig ? 'done:'+n.orcaSessionId+':'+sig : '';

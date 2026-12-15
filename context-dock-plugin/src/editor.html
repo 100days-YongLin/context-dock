@@ -2684,6 +2684,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 #bot-card-preview article div { white-space:pre-wrap; padding:12px 14px; }
 #bot-card-preview article footer { padding:0 14px 12px; font-size:11.5px; color:var(--muted); }
 #bot-card-preview small { display:block; color:var(--bot-ink); margin-top:6px; }
+
+#desktop-options:not([hidden]), #orca-options:not([hidden]) { display:grid; gap:8px; min-width:0; }
+#desktop-options small { line-height:1.6; color:var(--muted); }
+#desktop-session { width:100%; min-width:0; text-overflow:ellipsis; }
 </style>
 </head>
 <body>
@@ -3676,7 +3680,7 @@ SOFTWARE.
   function memberCompletion({node:n,session,updated,plan}) {
     if (plan) return plan.state==='done' || (plan.failed>0 && !['draft','cancelled'].includes(plan.state))
       ? 'plan-done:'+plan.id+':'+plan.rev+':'+plan.state : '';
-    if (!n.orcaSessionId || ['offline','idle'].includes(n.liveState)) return '';
+    if (!n.orcaSessionId || ['offline','idle','interrupted'].includes(n.liveState)) return '';
     const msg=n.lastAssistantMessage || '';
     const sig=session?.messageVersion || (msg ? msg.length+':'+msg.slice(-120) : updated || n.liveState);
     return sig ? 'done:'+n.orcaSessionId+':'+sig : '';
@@ -4231,6 +4235,7 @@ SOFTWARE.
   }
 
   function cardStatus(node,host,plan,page=activePage(),children) {
+    if (node.liveState==='interrupted') return {state:'interrupted',label:'已中断',dot:'idle'};
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
     const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));
@@ -4317,7 +4322,7 @@ SOFTWARE.
   }
   const composer = byId('ins-input');
   function isNodeStoppable(page,node) {
-    if (!node || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
+    if (!node || node.agent==='codex-native' || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
     if (node.planId) return findNodePlan(node)?.state==='running';
     return Boolean(ui.busyNodes.has(node.id) || (node.orcaSessionId && ['working','waiting','blocked'].includes(node.liveState)));
   }
@@ -4506,10 +4511,10 @@ SOFTWARE.
     const compose=document.querySelector('.compose');
     compose.classList.toggle('plan-stop',Boolean(node.planId));
     compose.hidden=Boolean(node.planId && !isNodeStoppable(page,node));
-    byId('ins-orca-btn').hidden=Boolean(node.planId);
+    byId('ins-orca-btn').hidden=Boolean(node.planId || node.agent==='codex-native');
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
-      copySidBtn.hidden = !node.orcaSessionId;
+      copySidBtn.hidden = !node.orcaSessionId || node.agent==='codex-native';
       copySidBtn.dataset.nodeId = node.id;
       copySidBtn.dataset.orcaSid = node.orcaSessionId || '';
       copySidBtn.title = node.orcaSessionId
@@ -4547,7 +4552,8 @@ SOFTWARE.
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
-    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
+    const desktop=node.agent==='codex-native';
+    const controls = desktop?`<button class="tactile-pill" data-action="open-desktop" data-page-id="${esc(page.id)}" data-node-id="${id}">打开 Codex 窗口 ↗</button>`:`<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`;
     const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
@@ -4577,7 +4583,14 @@ SOFTWARE.
     composer.placeholder = node.orcaSessionId
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
-    renderSendControls(node,host,relay,missing);
+    if (desktop) {
+      composer.placeholder='输入任务指令，在 Codex 中粘贴并发送…';
+      destination.hidden=true;
+      note.hidden=false;
+      note.textContent='发送时复制上下文，请在 Codex 桌面端粘贴并确认。';
+      renderSendControls({...node,orcaSessionId:''},host,false,false);
+      byId('ins-send-btn').title='复制并打开 Codex';
+    } else renderSendControls(node,host,relay,missing);
   }
 
   function renderSendControls(node,host,relay,missing) {
@@ -4668,6 +4681,12 @@ SOFTWARE.
   }
   bindInspectorResizer(byId('inspector-resizer'),byId('stage'),byId('inspector'));
 
+  async function openDesktopNode(pageId,nodeId,prompt='') {
+    if (ui.snap.hubMode==='standalone') return showToast('请在所属 Mac 的 127.0.0.1:18960 打开 Codex');
+    const result=await requestHub('mindflow.openDesktop',{pageId,nodeId,prompt});
+    showToast(result.copied?'已复制任务与上下文，请在 Codex 粘贴并发送':'已打开 Codex 窗口');
+  }
+
   function spawnChildBranch(parentId) {
     const parent=activePage()?.nodes.find(n=>n.id===parentId);
     if (parentId && !parent) return showToast('上级任务已移除');
@@ -4721,7 +4740,7 @@ SOFTWARE.
         <section class="mf-section">
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
-          ${task?.orcaSessionId?renameOption(origin,'会话'):''}
+          ${task?.orcaSessionId && task.agent!=='codex-native'?renameOption(origin,'会话'):''}
           <label for="task-duty">节点职责 <small>显示在连线上，供上级按职责派活</small></label>
           <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="例如：代码、绘图、UI设计、调研检索、测试验收">
           <div class="duty-options" role="group" aria-label="快捷填写职责">
@@ -4732,11 +4751,21 @@ SOFTWARE.
           <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅画布显示，不发送给 AI</small></summary>
             <textarea rows="2" id="task-note" aria-label="任务备注" maxlength="500">${esc(task?.note || '')}</textarea></details>
         </section>
-        <section class="mf-section"><strong>运行模型与算力</strong>
+        <section class="mf-section">
+          <label for="task-runtime">执行模式</label>
+          <select id="task-runtime" ${task?.orcaSessionId || task?.planId?'disabled':''}>
+            <option value="orca">Orca</option>
+            <option value="codex-native" ${task?.agent==='codex-native'?'selected':''} ${ui.snap.hubMode==='standalone'?'disabled':''}>Codex 桌面端（原生浏览器）</option>
+          </select>
+          <div id="desktop-options" hidden>
+            <small>复制任务与上下文后，在本机 Codex 粘贴并发送。新会话首次发送后自动关联，模型和权限由桌面端管理。</small>
+            ${!editing && !parent && !resource?'<label for="desktop-session">导入已有会话</label><select id="desktop-session"><option value="">新建桌面会话</option></select>':''}
+          </div>
+          <div id="orca-options"><strong>运行模型与算力</strong>
           <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <label>AI 模型<select id="task-model"></select></label></div>
           <div id="task-effort" role="radiogroup" aria-label="思考强度"></div>
-          <small id="task-relay" hidden>将在下次发送消息时以新配置接力。</small>
+          <small id="task-relay" hidden>将在下次发送消息时以新配置接力。</small></div>
         </section>
       </div>
       <footer class="mf-foot">${formCancel}
@@ -4757,7 +4786,26 @@ SOFTWARE.
     duty.oninput();
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
+    const runtime=byId('task-runtime'),sessions=byId('desktop-session');
+    const desktop=()=>runtime.value==='codex-native';
+    let availableThreads=[];
     function updateActions() {
+      byId('orca-options').hidden=desktop();
+      byId('desktop-options').hidden=!desktop();
+      if (run) {
+        run.hidden=desktop() && !!sessions?.value;
+        run.textContent=desktop()?'复制并打开 Codex':spawning?'立即派生执行 ⌘↵':'创建并运行 ⌘↵';
+        save.textContent=run.hidden?'导入会话':spawning?'仅创建待命':'仅创建';
+      }
+      if (desktop()) {
+        save.disabled=false;
+        if (run) {
+          run.disabled=run.hidden || !text.value.trim();
+          run.title='复制上下文，在 Codex 中粘贴发送';
+          save.classList.toggle('primary',run.disabled);
+        }
+        return;
+      }
       const online=host().online;
       save.disabled=!model.value && !editing;
       if (run) {
@@ -4792,6 +4840,20 @@ SOFTWARE.
     }
     paintModels(modelKey);
     let configDirty=false;
+    runtime.onchange=async()=>{
+      configDirty=true;
+      updateActions();
+      if (!desktop() || !sessions || availableThreads.length) return;
+      try {
+        availableThreads=await callHub('mindflow.nativeSessions',{});
+        for (const t of availableThreads) sessions.append(new Option((t.title || '未命名')+' · '+t.cwd,t.orcaSessionId));
+      } catch(e) {showToast(e.message);}
+    };
+    if (sessions) sessions.onchange=()=>{
+      const t=availableThreads.find(t=>t.orcaSessionId===sessions.value);
+      name.value=t?.title || title;
+      updateActions();
+    };
     device.onchange=()=>{configDirty=true;paintModels(model.value);};
     model.onchange=()=>{configDirty=true;paintEfforts();};
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
@@ -4816,16 +4878,28 @@ SOFTWARE.
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
       const [agent,modelId]=model.value.split('::');
       const fields={title:name.value.trim(),duty:duty.value.trim().slice(0,32),note:byId('task-note').value.trim()};
-      const config={host:device.value,agent,model:modelId,effort};
+      const config=desktop()?{host:ui.snap.hubConfig?.enabled?ui.snap.hubConfig.workerId:'local',agent:'codex-native',model:'desktop',effort:''}:{host:device.value,agent,model:modelId,effort};
       const prompt=text?.value || '';
       save.disabled=true;
+      if (desktop() && sessions?.value) return runUiTask(async()=>{
+        const sid=sessions.value;
+        try {
+          ui.snap=await callHub('mindflow.mutate',{op:'importSession',pageId:page.id,orcaSessionId:sid,editLabel:true,...fields,...config});
+          closeModal(); renderAll(true);
+          const n=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.orcaSessionId===sid);
+          if (n) locateTask(n.id);
+        } finally {save.disabled=false;}
+      });
       if (!editing) {
         closeModal();
         return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate);
       }
       return runUiTask(async()=>{
         try {
-          const changed=configDirty && model.value && (model.value!==modelKey || device.value!==initialHost?.id || effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || ''));
+          const modeChanged=desktop()!==(task.agent==='codex-native');
+          const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
+            effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
+          const changed=configDirty && (modeChanged || (!desktop() && model.value && settingsChanged));
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=sync?.checked && fields.title!==task.title;
           let id=task.id;
@@ -4852,6 +4926,8 @@ SOFTWARE.
   }
 
   async function createTask(page,parent,resource,fields,immediate) {
+    const launchDesktop=immediate && fields.agent==='codex-native';
+    if (launchDesktop) immediate=false;
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
     const direction=resource?.resourceType==='feishu-bot'?'downstream':'upstream';
@@ -4883,6 +4959,7 @@ SOFTWARE.
       if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
       pending.beforeLaunch=false;
+      if (launchDesktop) await openDesktopNode(pageId,nodeId,fields.prompt);
       if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
       return result;
     }
@@ -4964,7 +5041,7 @@ SOFTWARE.
   }
 
   function agentLabel(agent) {
-    return agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
+    return agent === 'codex-native' ? 'Codex 桌面端' : agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
   }
 
   function sessionBranch(page,session) {
@@ -6956,8 +7033,9 @@ SOFTWARE.
     const host = taskHost(node,page);
     const hostLabel = stripLeadingEmoji(host.label);
     const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
-    const model = shortNodeModel(node);
-    const engine = (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
+    const desktop=node.agent==='codex-native';
+    const model = desktop?'Codex 桌面端':shortNodeModel(node);
+    const engine = desktop || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = executing(node,host,plan);
     const summary = node.note?.trim() || plan?.summary?.trim();
@@ -6979,7 +7057,8 @@ SOFTWARE.
           </span>
         </button>
         <div class="card-hover-tools">
-          ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
+          ${node.orcaSessionId && !desktop ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
+          ${desktop?`<button class="mini-tool" data-action="open-desktop" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" title="打开 Codex 窗口" aria-label="打开 Codex 窗口">↗</button>`:''}
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
         </div>
@@ -8614,7 +8693,7 @@ SOFTWARE.
   const chatVersion=node=>JSON.stringify([node.liveState,node.failureKey,node.lastError,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
 
   function syncChatState(page,node,state,chat={}) {
-    if (!chatBusy(state) && !['done','idle','failed'].includes(state)) return state || node.liveState;
+    if (!chatBusy(state) && !['done','idle','failed','interrupted'].includes(state)) return state || node.liveState;
     if (!chatBusy(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
       ((o.state==='sending' && Date.now()-o.createdAt<46000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
       state=chatBusy(node.liveState) ? node.liveState : 'working';
@@ -8687,7 +8766,9 @@ SOFTWARE.
         paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],false);
         return;
       }
-      const empty = `
+      const empty = node.agent==='codex-native'
+        ? '<div class="tool-group-pill" style="margin:auto">复制任务后，在新开的 Codex 会话粘贴并发送，首次发送后自动关联。</div>'
+        : `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
         </div>`;
@@ -9129,6 +9210,11 @@ SOFTWARE.
     const imageKey=inp.dataset.images;
     const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
+    if (node.agent==='codex-native') {
+      if (allAttachments.length) return showToast('请在 Codex 桌面端添加附件');
+      if (text) return runUiTask(()=>openDesktopNode(page.id,node.id,text));
+      return;
+    }
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
     if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
@@ -9241,6 +9327,7 @@ SOFTWARE.
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
     const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (node?.agent==='codex-native') return openDesktopNode(page.id,node.id);
     const res = await callHub('mindflow.focusNative', {
       sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
       pageId: page.id,
@@ -10551,6 +10638,7 @@ SOFTWARE.
         if (hit) editTask(null,hit);
         return;
       }
+      if (act==='open-desktop') return openDesktopNode(actionEl.dataset.pageId,actionEl.dataset.nodeId);
       if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'open-spawn-subagent') return openSpawnSubagentModal(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));

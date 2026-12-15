@@ -133,10 +133,10 @@
     const compose=document.querySelector('.compose');
     compose.classList.toggle('plan-stop',Boolean(node.planId));
     compose.hidden=Boolean(node.planId && !isNodeStoppable(page,node));
-    byId('ins-orca-btn').hidden=Boolean(node.planId);
+    byId('ins-orca-btn').hidden=Boolean(node.planId || node.agent==='codex-native');
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
-      copySidBtn.hidden = !node.orcaSessionId;
+      copySidBtn.hidden = !node.orcaSessionId || node.agent==='codex-native';
       copySidBtn.dataset.nodeId = node.id;
       copySidBtn.dataset.orcaSid = node.orcaSessionId || '';
       copySidBtn.title = node.orcaSessionId
@@ -174,7 +174,8 @@
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
-    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
+    const desktop=node.agent==='codex-native';
+    const controls = desktop?`<button class="tactile-pill" data-action="open-desktop" data-page-id="${esc(page.id)}" data-node-id="${id}">打开 Codex 窗口 ↗</button>`:`<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`;
     const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
@@ -204,7 +205,14 @@
     composer.placeholder = node.orcaSessionId
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
-    renderSendControls(node,host,relay,missing);
+    if (desktop) {
+      composer.placeholder='输入任务指令，在 Codex 中粘贴并发送…';
+      destination.hidden=true;
+      note.hidden=false;
+      note.textContent='发送时复制上下文，请在 Codex 桌面端粘贴并确认。';
+      renderSendControls({...node,orcaSessionId:''},host,false,false);
+      byId('ins-send-btn').title='复制并打开 Codex';
+    } else renderSendControls(node,host,relay,missing);
   }
 
   function renderSendControls(node,host,relay,missing) {

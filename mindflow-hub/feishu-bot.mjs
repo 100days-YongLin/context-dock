@@ -1,8 +1,9 @@
 import fs from 'node:fs'
-import { webhookSource } from './context.mjs'
-import { mutateResources } from './team.mjs'
+import { webhookSource, botPreset } from './context.mjs'
+import { mutateResources, resolveNodeTeam } from './team.mjs'
 import crypto from 'node:crypto'
 
+export const DEFAULT_BOT_PRESET=botPreset()
 const hash = value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const trim = value=>typeof value==='string'?value.trim():''
 const mask = value=>'••••'+(value.length>=8?value.slice(-4):'')
@@ -22,8 +23,8 @@ export function botSignature(timestamp,secret) {
 }
 
 export function publicBots(state) {
-  return (state.botTargets || []).map(({id,name,mode,maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError})=>
-    ({id,name,mode,maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError}))
+  return (state.botTargets || []).map(({id,name,mode,presetPrompt,maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError})=>
+    ({id,name,mode,presetPrompt:botPreset(presetPrompt),maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError}))
 }
 
 function load(file) {
@@ -45,12 +46,13 @@ function store(file,data) {
   }
 }
 
-function configure(data,old,prior={}) {
+const privateValues=secret=>[secret.webhookUrl,secret.webhookUrl?.split('/').pop(),secret.signSecret,secret.appSecret].filter(Boolean)
+function configure(data,old,prior={},otherSecrets=[]) {
   const name=trim(data.name ?? old?.name)
   const mode=data.mode || old?.mode || 'webhook'
   if (!name || name.length>40 || /[\r\n]|https?:\/\//i.test(name)) throw Error('请填写 1 至 40 字的群名称，不要填写链接')
   const id=old?.id || (/^bot_[0-9a-f]{32}$/.test(data.createId)?data.createId:'bot_'+crypto.randomUUID())
-  const bot={id,name,mode,notifyOnDone:(data.notifyOnDone ?? old?.notifyOnDone)!==false,
+  const bot={id,name,mode,presetPrompt:botPreset(data.presetPrompt ?? old?.presetPrompt),notifyOnDone:(data.notifyOnDone ?? old?.notifyOnDone)!==false,
     notifyOnQuestion:(data.notifyOnQuestion ?? old?.notifyOnQuestion)!==false,
     status:'untested',lastError:'',lastSentAt:0,hasSignSecret:false,appId:'',chatId:''}
   let secret
@@ -66,33 +68,98 @@ function configure(data,old,prior={}) {
     secret={appSecret:trim(data.appSecret)||prior.appSecret}
     if (!secret.appSecret || ![bot.appId,bot.chatId].every(v=>/^[\w.-]{1,150}$/.test(v))) throw Error('请填写应用 ID、应用密钥和接收会话 ID')
   } else throw Error('请选择机器人类型')
-  const sensitive=[secret.webhookUrl?.split('/').pop(),secret.signSecret,secret.appSecret].filter(Boolean)
-  if ([name,bot.appId,bot.chatId].some(v=>sensitive.some(s=>v===s || (s.length>=6 && v.includes(s))))) throw Error('公开字段不能包含机器人凭据')
+  const sensitive=[...privateValues(secret),...otherSecrets]
+  if (/open-apis\/bot\/v2\/hook\//i.test(bot.presetPrompt) || /\b(?:signSecret|appSecret|hookToken)\b/i.test(bot.presetPrompt)) throw Error('群汇报规范不能包含机器人地址或凭据')
+  if ([name,bot.appId,bot.chatId,bot.presetPrompt].some(v=>sensitive.some(s=>v===s || (s.length>=6 && v.includes(s))))) throw Error('公开字段不能包含机器人凭据')
   if (old && old.appId===bot.appId && old.chatId===bot.chatId && hash(prior)===hash(secret)) {
     Object.assign(bot,{status:old.status,lastSentAt:old.lastSentAt,lastError:old.lastError})
   }
   return {bot,secret}
 }
 
-function redact(value,secret) {
+function redact(value,secret={}) {
   let text=String(value || '')
-  for (const v of [secret.webhookUrl,secret.webhookUrl?.split('/').pop(),secret.signSecret,secret.appSecret]) if (v) text=text.replaceAll(v,'[已隐藏]')
-  return text.replace(/https?:\/\/\S+\/hook\/\S+|(?:bearer|token|secret|password|api[_ -]?key|密钥|密码)\s*[:=：]?\s*\S+|\b[\w-]{32,}\b/gi,'[已隐藏]')
-    .replace(/(?:~?\/)(?:Users|home|var|tmp)\/\S+/g,'[路径]').replace(/\s+/g,' ').trim()
+  for (const v of secret.values || privateValues(secret)) {
+    if (v) text=text.replaceAll(v,'[已隐藏]')
+  }
+  text=text.replace(/https?:\/\/\S+\/hook\/\S+|(?:bearer|token|secret|password|api[_ -]?key|密钥|密码)\s*[:=：]?\s*\S+|\b[\w-]{32,}\b/gi,'[已隐藏]')
+    .replace(/(?:~?\/)(?:Users|home|var|tmp)\/\S+/g,'[路径]')
+    .replace(/<[^>]*>/g,'').replace(/!?\[([^\]]*)\]\([^)]*\)/g,'$1')
+    .replace(/(?:汇报|报告)?(?:\*\*)?老板(?:\*\*)?[，,：:！!。 \t]*/g,'').replace(/[ \t]+/g,' ').trim()
+  for (const label of secret.metadata || []) {
+    if (!label || label==='auto' || label==='local') continue
+    const escaped=label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+    text=text.replace(new RegExp('(?<![\\w-])'+escaped+'(?![\\w-])','gi'),'')
+  }
+  return text.replace(/^[ ·•]+$/gm,'').trim()
+}
+
+function reportLines(raw,secret) {
+  const text=redact(raw,secret).replace(/```[\s\S]*?(?:```|$)/g,'\n')
+  const lines=[]
+  for (const line of text.split(/\r?\n/)) {
+    if (line.includes('|')) continue
+    const content=line.replace(/^(?:\s*(?:>|#{1,6}|[-*•](?=\s)|\d+[.)、]))+\s*/,'')
+      .replace(/\*\*([^*]+)\*\*/g,(_,part)=>'**'+part.trim()+'**')
+      .replace(/^(?:(?:好的|收到|明白|您好|你好)[，,：:！!。\s]*)+/,'')
+      .replace(/^(?:\*\*)?(?:已(?:经)?(?:发送|推送|同步|发)(?:至|到|给)?[^。！？!；]*?(?:飞书|机器人|群)[^。！？!；*]*|已(?:发送|推送)(?:至|到)?$|发送成功)(?:\*\*)?[。！？!；\s>]*/,'')
+      .trim()
+    if (content && !/^[*，,。！!\s]+$/.test(content)) lines.push(content)
+  }
+  return lines
+}
+
+export function cleanConclusionForTeam(raw,secret={}) {
+  const lines=reportLines(raw,secret)
+  const result=[]
+  let sentences=0
+  for (const line of lines) {
+    if (result.length===2 || sentences===3) break
+    const parts=line.match(/[^。！？；!?]+(?:[。！？；!?]+(?:\*\*)?|$)/g) || []
+    let paragraph=''
+    for (const part of parts) {
+      if (sentences===3 || result.join('\n').length+paragraph.length+part.length>219) break
+      paragraph+=part
+      sentences++
+    }
+    if (paragraph) {
+      if ((paragraph.match(/\*\*/g) || []).length%2) paragraph+='**'
+      result.push(paragraph.trim())
+    }
+    if (paragraph.length<line.length && result.length) return result.join('\n')+'…'
+  }
+  return result.join('\n')
 }
 
 function cardFor(event,bot,secret) {
   const {page,node,type}=event
-  const question=type==='question', test=type==='test'
-  const title=test?'MindFlow 测试 · 机器人「'+bot.name+'」连接验证成功':
-    (question?'⏳ 待你确认':'✅ 任务完成')+' · '+page.title+' / '+node.title
-  const rows=test?['这是一条 MindFlow 连接测试消息。']:[
-    [node.launchedModel || node.model,node.sessionHost || node.host].filter(Boolean).join(' · '),
-    redact(question?node.pendingQuestionTitle:node.lastAssistantMessage,secret).slice(0,320),
-    question?'请返回 MindFlow 选择答案。':event.files?.length?'新产出 · '+event.files.slice(0,5).join('、'):''
-  ]
-  return {header:{template:test?'blue':question?'orange':'green',title:{tag:'plain_text',content:redact(title,secret).slice(0,180)}},
-    elements:rows.filter(Boolean).map(row=>({tag:'div',text:{tag:'plain_text',content:redact(row,secret).slice(0,500)}}))}
+  const question=type==='question',test=type==='test'
+  secret={...secret,metadata:[node?.model,node?.launchedModel,node?.sessionHost,node?.host]}
+  const plain=value=>redact(value,secret).replace(/[|`*#>\r\n]/g,' ').trim()
+  const name=plain(node?.title) || '任务'
+  const title=test?'连接验证 · '+plain(bot.name):question?name+' · 待确认事项':
+    plain(event.headline) || name+' · 结论汇报'
+  const conclusion=test?'这是一条 MindFlow 连接测试消息。':question?
+    cleanConclusionForTeam(node.pendingQuestionTitle,secret) || '有新的问题等待确认。':
+    cleanConclusionForTeam(event.conclusion ?? node.lastAssistantMessage,secret)
+  if (!conclusion) return null
+  const points=question?['请返回 MindFlow 选择答案。']:Array.isArray(event.highlights)?
+    event.highlights.map(item=>cleanConclusionForTeam(item,secret)).filter(Boolean).slice(0,3):[]
+  const content=[conclusion,...points.map(s=>'• '+s)].join('\n')
+  const files=[...new Set((event.files || []).map(plain).filter(Boolean))]
+  const note=test?'MindFlow · 连接测试':[plain(page.title),name,files.length?'产出 '+files.slice(0,3).join('、'):''].filter(Boolean).join(' · ')
+  return {
+    config:{wide_screen_mode:true},
+    header:{template:test?'wathet':question?'orange':'turquoise',title:{tag:'plain_text',content:title.slice(0,180)}},
+    elements:[{tag:'div',text:{tag:'lark_md',content}},{tag:'note',elements:[{tag:'plain_text',content:note.slice(0,500)}]}]
+  }
+}
+
+const outputKey=o=>hash([o.id,o.filePath,o.title,o.summary])
+const outputName=o=>String(o.filePath || o.title || '').split(/[\\/]/).pop()
+function completionEvent(page,node,outputs,secret) {
+  const output=outputs.find(o=>trim(o.summary) && cleanConclusionForTeam(o.summary,secret))
+  return {type:'done',page,node,headline:output?.title,conclusion:output?.summary,files:outputs.map(outputName)}
 }
 
 class Rejected extends Error {}
@@ -108,7 +175,7 @@ async function post(fetcher,url,payload,token) {
 async function deliver(fetcher,bot,secret,event) {
   try {
     if (!secret) throw new Rejected('配置失效，请重新保存机器人')
-    const card=cardFor(event,bot,secret)
+    const card=event.card || cardFor(event,bot,secret)
     if (bot.mode==='webhook') {
       const data={msg_type:'interactive',card}
       if (secret.signSecret) {
@@ -132,7 +199,7 @@ async function deliver(fetcher,bot,secret,event) {
 // A missing worker session is not a completion, even when the UI falls back to done.
 function observations(snapshot) {
   const sessions=new Map(snapshot.orcaSessions?.map(s=>[s.orcaSessionId,s]))
-  const bots=new Map(snapshot.botTargets.map(b=>[b.id,b]))
+  const bots=new Map((snapshot.botTargets || []).map(b=>[b.id,b]))
   const result=[]
   for (const page of snapshot.pages) {
     const children=new Map(),bindings=new Map()
@@ -163,8 +230,9 @@ function observations(snapshot) {
           versions.push([n.id,n.orcaSessionId,session?.messageVersion || n.lastAssistantMessage || '',n.planStepState==='done'])
         }
       }
-      const files=(node.outputs || []).map(o=>String(o.filePath || o.title || '').split(/[\\/]/).pop()).filter(Boolean)
-      for (const bot of targets) result.push({page,node,bot,active,blocked,failed,missing,files,
+      const files=(node.outputs || []).map(outputName).filter(Boolean)
+      const outputKeys=(node.outputs || []).map(outputKey)
+      for (const bot of targets) result.push({page,node,bot,active,blocked,failed,missing,files,outputKeys,
         key:JSON.stringify([page.id,node.id,bot.id]),version:hash(versions.sort(([a],[b])=>a.localeCompare(b))),
         question:node.hasPendingQuestion?node.pendingQuestionKey || '':''})
     }
@@ -172,14 +240,17 @@ function observations(snapshot) {
   return result
 }
 
-export function createBotService({file,read,save,changed=()=>{},fetcher=globalThis.fetch}) {
+export function createBotService({file,read,save,changed=()=>{},fetcher=globalThis.fetch,settleMs=0,now=Date.now}) {
   const tested=new Map()
   const fingerprint=({bot,secret})=>hash([bot.mode,bot.appId,bot.chatId,secret])
+  // Never forward another configured destination's credentials in a report.
+  const redactions=secrets=>Object.values(secrets).flatMap(privateValues).sort((a,b)=>b.length-a.length)
   function prepare(data,state=read()) {
     const id=data.botId || data.id
     const old=id && state.botTargets?.find(b=>b.id===id)
     if (id && !old) throw Error('机器人已移除')
-    return configure(data,old,old?load(file)[old.id]:undefined)
+    const secrets=load(file)
+    return configure(data,old,old?secrets[old.id]:undefined,redactions(secrets))
   }
   function mutate(state,op,data,uid) {
     const targets=state.botTargets ??= []
@@ -240,35 +311,25 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
     return status
   }
 
-  async function evaluateBotNotifications(snapshot) {
-    const state=read(), previous=state.botDeliveryLedger || {}, next={}, jobs=[]
-    for (const observation of observations(snapshot)) {
-      const {key,node,bot,active,version,blocked,failed,question,missing,files}=observation
-      const old=previous[key]
-      if (missing) { if (old) next[key]=old; continue }
-      const cursor=next[key]={...old,version,question,files,active:active || Boolean(old?.active && blocked)}
-      if (!old) continue
-      let type
-      if (question && question!==old.lastQuestion && question!==old.question && bot.notifyOnQuestion) type='question'
-      if (question) cursor.lastQuestion=question
-      if (failed) cursor.active=false
-      if (active || blocked) cursor.version=old.version
-      if (!active && !blocked && !failed && node.liveState==='done' && (old.active || old.version!==version) && bot.notifyOnDone) type='done'
-      if (active || blocked) cursor.files=old.files
-      if (!type) continue
-      const deliveryId=hash([key,type,type==='question'?question:version,(old.sequence || 0)+1])
-      Object.assign(cursor,{deliveryId,sequence:(old.sequence||0)+1,status:'sending'})
-      jobs.push({...observation,type,deliveryId,files:files.filter(f=>!old.files.includes(f))})
-    }
-    if (JSON.stringify(previous)===JSON.stringify(next)) return
-    // Claim before starting I/O. Never retry an uncertain or interrupted request on heartbeat.
-    save(s=>{s.botDeliveryLedger=next;return s})
-    await Promise.all(jobs.map(async job=>{
-      const secrets=load(file),secret=secrets[job.bot.id]
-      const result=await deliver(fetcher,job.bot,secret,job)
-      const state=read()
-      if (state.botDeliveryLedger?.[job.key]?.deliveryId!==job.deliveryId ||
-          hash(load(file)[job.bot.id] || null)!==hash(secret || null)) return
+  function preview({pageId,taskId,nodeId,botId},snapshot=read()) {
+    const id=taskId || nodeId
+    const pages=snapshot.pages.filter(p=>!pageId || p.id===pageId)
+    if (!id && botId && pageId) pages.push(...snapshot.pages.filter(p=>p.id!==pageId))
+    const source=pages.flatMap(page=>page.nodes.filter(n=>n.kind!=='resource' && (id?n.id===id:
+      botId && page.nodes.some(r=>r.botId===botId && n.downstreamIds?.includes(r.id)))).map(node=>({page,node})))[0]
+    const secret={values:redactions(load(file))}
+    const event=source && completionEvent(source.page,source.node,source.node.outputs || [],secret)
+    const example={type:'done',page:{title:'示例项目'},node:{title:'服务压测'},
+      conclusion:'老板，压测完成。 **建议生产环境限流 5 QPS，极限吞吐约 6 QPS。 **\n| 请求速率 | 成功率 |\n|---|---|'}
+    const card=event && cardFor(event,null,secret)
+    return {card:card || cardFor(example,null,secret),sample:!card}
+  }
+
+  async function deliverClaim(job,secret) {
+    const result=await deliver(fetcher,job.bot,secret,job)
+    const state=read()
+    if (state.botDeliveryLedger?.[job.key]?.deliveryId===job.deliveryId &&
+        hash(load(file)[job.bot.id] || null)===hash(secret || null)) {
       save(s=>{
         s.botDeliveryLedger[job.key].status=result.lastError===unknown?'unconfirmed':result.status
         const bot=s.botTargets.find(b=>b.id===job.bot.id)
@@ -277,7 +338,112 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       })
       tested.delete(fingerprint({bot:job.bot,secret}))
       changed()
-    }))
+    }
+    return result
   }
-  return {mutate,test,evaluateBotNotifications}
+
+  async function sendManual(data,snapshot=read()) {
+    const {pageId,nodeId,parentSessionId,headline,highlights,conclusion}=data
+    const workDir=data.workDir || data.cwd
+    if (!nodeId && !parentSessionId && workDir) {
+      const roots=snapshot.pages.filter(p=>p.workDir===workDir).flatMap(p=>p.nodes.filter(n=>!n.parentId && n.kind!=='resource'))
+      if (roots.length!==1) throw Error('无法唯一定位任务，请提供 nodeId 或 parentSessionId')
+    }
+    const team=resolveNodeTeam(snapshot,{pageId,nodeId,parentSessionId,workDir})
+    if (!team || (nodeId && team.selfNode.id!==nodeId) ||
+        (parentSessionId && team.selfNode.orcaSessionId!==trim(parentSessionId).replace(/^orca_session_id:/i,''))) {
+      throw Error('任务或会话不匹配，请核对当前任务')
+    }
+    const bindings=observations(snapshot).filter(o=>o.page.id===team.page.id && o.node.id===team.selfNode.id)
+    if (!bindings.length) throw Error('请先在画布连接下游飞书机器人')
+    const id=trim(data.botId),name=trim(data.botName)
+    if ((data.botId!=null && !id) || (data.botName!=null && !name)) throw Error('请指定有效的机器人名称或 ID')
+    const matches=bindings.filter(({bot})=>(!id || bot.id===id) && (!name || bot.name===name))
+    if (matches.length!==1) throw Error('请指定唯一的已连接机器人名称或 ID，可选：'+bindings.map(o=>o.bot.name).join('、'))
+    const selected=matches[0],{key,bot}=selected
+    const secrets=load(file),secret=secrets[bot.id]
+    if (!secret) throw Error('机器人配置失效')
+    const card=cardFor({...selected,type:'manual',headline,conclusion:trim(conclusion),highlights,files:[]},bot,{values:redactions(secrets)})
+    if (!card) throw Error('请填写有效的群汇报结论')
+    const at=now(),deliveryId=crypto.randomUUID(),manualHash=hash(card)
+    save(s=>{
+      const ledger=s.botDeliveryLedger ??= {}
+      if (ledger[key]?.manualTurnSuppression && ledger[key].manualHash===manualHash) throw Error('本轮已提交相同汇报，请勿重复发送')
+      // An explicit destination supersedes automatic completion on every sibling bot.
+      for (const binding of bindings) {
+        const cursor=ledger[binding.key] ??= {}
+        // Local MCP may only have the raw graph. Keep the last observed live version
+        // so a stale, idle heartbeat cannot consume this turn's suppression.
+        const version=binding.node.liveState?binding.version:cursor.version ?? binding.version
+        Object.assign(cursor,{version,files:binding.files,outputKeys:binding.outputKeys,
+          active:binding.active || Boolean(cursor.active),manualTurnSuppression:true,lastManualAt:at})
+        delete cursor.candidateVersion
+        delete cursor.candidateAt
+      }
+      Object.assign(ledger[key],{deliveryId,manualHash,status:'sending'})
+      return s
+    })
+    const result=await deliverClaim({bot,key,deliveryId,card},secret)
+    if (result.lastError) throw Error(result.lastError)
+    return {botId:bot.id,botName:bot.name,status:'sent'}
+  }
+
+  async function evaluateBotNotifications(snapshot) {
+    const previous=read().botDeliveryLedger || {},next={},jobs=[]
+    const at=now()
+    let secrets,protectedFields
+    for (const observation of observations(snapshot)) {
+      const {key,node,bot,active,version,blocked,failed,question,missing,files,outputKeys}=observation
+      const old=previous[key]
+      if (missing) {
+        if (old) {
+          next[key]={...old}
+          delete next[key].candidateAt
+          delete next[key].candidateVersion
+        }
+        continue
+      }
+      const cursor=next[key]={...old,version,question,files,outputKeys,active:active || Boolean(old?.active && blocked)}
+      if (!old) continue
+      delete cursor.candidateAt
+      delete cursor.candidateVersion
+      let type
+      if (question && question!==old.lastQuestion && question!==old.question && bot.notifyOnQuestion!==false) type='question'
+      if (question) cursor.lastQuestion=question
+      const done=!active && !blocked && !failed && node.liveState==='done'
+      const candidate=done && (old.active || old.version!==version)
+      if (done && old.manualTurnSuppression && !candidate) continue
+      const pending=candidate && (bot.notifyOnDone!==false || old.manualTurnSuppression)
+      if (pending && settleMs>0) {
+        const candidateAt=old.candidateVersion===version?old.candidateAt:at
+        if (at-candidateAt<settleMs) Object.assign(cursor,{candidateVersion:version,candidateAt})
+      }
+      if (active || blocked || cursor.candidateVersion) {
+        Object.assign(cursor,{version:old.version,files:old.files,outputKeys:old.outputKeys})
+        if (cursor.candidateVersion) cursor.active=old.active
+      }
+      if (failed || (done && !cursor.candidateVersion)) {
+        cursor.active=false
+        delete cursor.manualTurnSuppression
+        delete cursor.manualHash
+        if (pending && !old.manualTurnSuppression) type='done'
+      }
+      if (!type) continue
+      secrets ??= load(file)
+      protectedFields ??= {values:redactions(secrets)}
+      const secret=secrets[bot.id]
+      const fresh=(node.outputs || []).filter(o=>old.outputKeys?!old.outputKeys.includes(outputKey(o)):!old.files?.includes(outputName(o)))
+      const event=type==='done'?completionEvent(observation.page,node,fresh,protectedFields):{...observation,type,files:[]}
+      const card=cardFor(event,bot,protectedFields)
+      if (!card) continue
+      const deliveryId=hash([key,type,type==='question'?question:version,(old.sequence || 0)+1])
+      Object.assign(cursor,{deliveryId,sequence:(old.sequence||0)+1,status:'sending'})
+      jobs.push({key,bot,card,deliveryId,secret})
+    }
+    if (JSON.stringify(previous)===JSON.stringify(next)) return
+    // Claim before starting I/O. Never retry an uncertain or interrupted request on heartbeat.
+    save(s=>{s.botDeliveryLedger=next;return s})
+    await Promise.all(jobs.map(job=>deliverClaim(job,job.secret)))
+  }
+  return {mutate,test,preview,sendManual,evaluateBotNotifications}
 }

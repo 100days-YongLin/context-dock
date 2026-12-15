@@ -41,6 +41,15 @@
     return '共享配置 · 影响 '+count+' 个任务';
   }
 
+  function renderBotPreview(box,{card,sample}) {
+    const body=esc(card.elements[0].text.content).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>');
+    box.innerHTML=`<article><header>${esc(card.header.title.content)}</header><div>${body}</div>
+      <footer>${esc(card.elements[1].elements[0].content)}</footer></article>
+      <small>${sample?'示例内容 · ':''}本地沙箱预览 · 未向飞书群发送任何消息</small>`;
+    box.hidden=false;
+    box.scrollIntoView({block:'nearest'});
+  }
+
   function editBot(bot=null,{page=activePage(),taskId,offset,hook='',nodeId}={}) {
     const id=bot?.id;
     const password=(key,label)=>`<label for="${key}">${label}</label><input id="${key}" type="password" autocomplete="new-password" spellcheck="false" placeholder="${id?'已保存的凭据留空沿用':'仅保存在当前服务端'}">`;
@@ -58,15 +67,19 @@
             ${password('bot-secret','App Secret')}<label for="bot-chat">接收群 chat_id</label><input id="bot-chat" value="${esc(bot?.chatId || '')}"></div>
         </section>
         <section class="mf-section">
+          <label for="bot-preset">群汇报预制规范</label>
+          <textarea id="bot-preset" class="mf-textarea" rows="2" maxlength="400" placeholder="留空使用默认规范">${esc(botPreset(bot?.presetPrompt))}</textarea>
           <label><input type="checkbox" id="bot-done" ${bot?.notifyOnDone===false?'':'checked'}> 任务完成时自动推送摘要</label>
           <label><input type="checkbox" id="bot-question" ${bot?.notifyOnQuestion===false?'':'checked'}> 待确认时提醒我</label>
-          <small>测试会向目标群发送一条测试卡片。保存不会补发历史消息。</small>
+          <div class="bot-preview-actions"><button type="button" class="mf-action-pill" id="bot-preview">${ICONS.botBadge} 预览卡片（不发群）</button>
+            <small>仅预览排版与内容清洗，规范在下一轮对话生效。</small></div>
+          <div id="bot-card-preview" hidden></div>
           <small id="bot-feedback" aria-live="polite"></small>
         </section>
         ${nodeId?`<section class="mf-section" id="res-links" data-id="${esc(nodeId)}"></section>`:''}
       </div>
       <footer class="mf-foot">${id?'<button class="mf-danger-btn" id="bot-delete">删除机器人</button>':formCancel}
-        <button class="icon-pill-btn" id="bot-test">发送测试消息</button>
+        <button class="icon-pill-btn" id="bot-test">发测试到真实群</button>
         <button class="icon-pill-btn primary" id="bot-save">${taskId?'保存并绑定':offset?'保存并放置':'保存'}</button></footer>`);
     if (nodeId) refreshResourceLinks(nodeId);
     const panel=byId('modal-panel'),mode=byId('bot-mode'),feedback=byId('bot-feedback');
@@ -77,12 +90,23 @@
     hook='';
     const secrets=[...panel.querySelectorAll('input[type="password"]')];
     modal.addEventListener('close',()=>secrets.forEach(el=>el.value=''),{once:true});
-    let revision=0,busy=false;
+    const preview=byId('bot-preview'),box=byId('bot-card-preview');
+    let revision=0,busy=false,verified=bot?.status==='ready';
+    preview.onclick=()=>runUiTask(async()=>{
+      if (busy) return;
+      busy=true;
+      refresh();
+      try {
+        const result=await callHub('mindflow.previewBotCard',{pageId:page.id,taskId,botId:id});
+        if (box.isConnected) renderBotPreview(box,result);
+      } finally {busy=false;if (save.isConnected) refresh();}
+    });
     function refresh() {
       const app=mode.value==='app';
       byId('bot-hook-fields').hidden=app;
       byId('bot-app-fields').hidden=!app;
       const valid=val('name') && (app?val('app') && val('chat') && (id || val('secret')):id || val('hook'));
+      preview.disabled=busy;
       test.disabled=save.disabled=busy || !valid;
       if (remove) remove.disabled=busy;
     }
@@ -95,8 +119,10 @@
     refresh();
     async function submit(testing) {
       if (busy) return;
+      if (testing && verified && !await askAction('向真实飞书群发送测试？','该机器人已就绪，测试消息会发给群内所有成员。仅看样式请点「预览卡片（不发群）」。','仍要发送',true)) return;
+      if (!save.isConnected) return;
       const current=revision;
-      const data={botId:id,name:val('name'),mode:mode.value,notifyOnDone:byId('bot-done').checked,notifyOnQuestion:byId('bot-question').checked,
+      const data={botId:id,name:val('name'),presetPrompt:val('preset'),mode:mode.value,notifyOnDone:byId('bot-done').checked,notifyOnQuestion:byId('bot-question').checked,
         ...(mode.value==='app'?{appId:val('app'),appSecret:val('secret'),chatId:val('chat')}:
           {webhookUrl:val('hook'),signSecret:val('sign'),clearSignSecret:byId('bot-clear')?.checked})};
       busy=true;
@@ -105,6 +131,7 @@
       try {
         if (testing) {
           await callHub('mindflow.testBotTarget',data);
+          verified=true;
           if (revision===current) feedback.textContent='测试成功，请在目标群查收';
         } else {
           const botId=id || newTargetId('bot');

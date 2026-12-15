@@ -12,6 +12,9 @@ const selector = {
 const role = {type:'string',description:'直属子节点的角色名、唯一职责、节点 ID 或 Orca 会话 ID'}
 const schema = (properties,required=[])=>({type:'object',properties:{...selector,...properties},required})
 export const teamTools = [
+  {name:'send_feishu_bot_notification',description:'仅在用户明确要求向飞书群发送结论时使用。只发送到当前任务连线的机器人，多目标时须指定名称或 ID。遵守群汇报规范，禁止私聊称呼和过程话术。',
+    inputSchema:schema({headline:{type:'string'},conclusion:{type:'string',minLength:1},
+      highlights:{type:'array',items:{type:'string'},maxItems:3},botId:{type:'string'},botName:{type:'string'}},['conclusion'])},
   {name:'list_child_agents',description:'查看当前主控的直属角色、模型、设备、队列、进展和产出。',inputSchema:schema({})},
   {name:'dispatch_to_child_agent',description:'按角色委派给已有子卡片。未启动时首次拉起，忙时默认排队。',
     inputSchema:schema({role,prompt:{type:'string',minLength:1},steer:{type:'boolean',default:false,description:'立即插队'},
@@ -78,6 +81,11 @@ export async function resolveCallerSessionId(toolName,args={},env=process.env) {
     WHERE j.root=1 AND j.kind='tool-call' AND json_extract(j.payload_json,'$.body.state')='running'
     ORDER BY s.last_activity_at DESC`).catch(()=>[])
   const calls = running.filter(({name})=>name===toolName || name?.endsWith('/'+toolName) || name?.endsWith('_'+toolName))
+  if (toolName==='send_feishu_bot_notification') {
+    const matches=cwd?calls.filter(inWorkspace):calls
+    const unique=new Set(matches.map(c=>c.session_id))
+    return unique.size===1?[...unique][0]:''
+  }
   if (calls.length) return ((cwd && calls.find(inWorkspace)) || calls[0]).session_id
 
   let turns = await querySessions(db,`
@@ -110,6 +118,10 @@ export async function rosterMarkdown(dispatch,selector) {
 }
 
 export async function callTeamTool(dispatch,name,args,selector) {
+  if (name==='send_feishu_bot_notification') {
+    const {headline,conclusion,highlights,botId,botName}=args
+    return dispatch('mindflow.sendBotNotification',{...selector,headline,conclusion,highlights,botId,botName})
+  }
   const team = await currentTeam(dispatch,selector)
   if (name === 'list_child_agents') return {nodeId:team.selfNode.id,children:team.children}
   const child = matchChildByRole(team.children,args.role)

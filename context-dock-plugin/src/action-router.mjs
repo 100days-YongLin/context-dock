@@ -18,7 +18,7 @@ import {
   queryOrcaProjectsAndWorkspaces
 } from './macos-bridge.mjs'
 import {
-  localBots,
+  localBots, previewLocalBotCard,
   focusNativeOrcaSession,
   getMindflowSnapshot,
   manageLocalMindflowQueue,
@@ -433,6 +433,13 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     case 'mindflow.readImage': {
       const remote=await callRemoteHubIfEnabled(vaultDir,'mindflow.readImage',payload || {})
       return remote || readMindflowImage(vaultDir,payload || {})
+    }
+    case 'mindflow.previewBotCard':
+    case 'mindflow.sendBotNotification': {
+      const remote=await callRemoteHubIfEnabled(vaultDir,action,payload,{clientOnly:true})
+      if (remote) return remote
+      if (action==='mindflow.previewBotCard') return previewLocalBotCard(vaultDir,payload)
+      return localBots(vaultDir).sendManual(payload)
     }
     case 'mindflow.testBotTarget': {
       const remote=await callRemoteHubIfEnabled(vaultDir,action,payload)

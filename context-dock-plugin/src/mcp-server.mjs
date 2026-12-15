@@ -381,9 +381,13 @@ async function handleToolCall(name, args = {}) {
     const nodeId = sessionFrom(args.nodeId) ? '' : args.nodeId || ''
     let parentSessionId = args.parentSessionId || ''
     if (!nodeId && !parentSessionId) {
-      parentSessionId = sessionFrom(envTabId) || sessionFrom(resolveActiveConversationNode(vaultDir,{
+      if (name==='send_feishu_bot_notification') parentSessionId=resolvedSid
+      else parentSessionId = sessionFrom(envTabId) || sessionFrom(resolveActiveConversationNode(vaultDir,{
         workspaceId:fallbackWsId,cwd:workDir,agent:callerAgent
       }))
+    }
+    if (name==='send_feishu_bot_notification' && !parentSessionId && !nodeId && !args.cwd) {
+      throw Error('无法确认当前会话，请提供当前画布 nodeId 或 parentSessionId')
     }
     const result = await callTeamTool(requestMindflow,name,args,{nodeId,parentSessionId,workDir})
     return {content:[{type:'text',text:JSON.stringify(result,null,2)}]}

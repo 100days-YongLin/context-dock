@@ -154,9 +154,12 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
     const meta = lineage.get(a.orcaSessionId)
     const model = a.model || meta?.model || ''
     const parentSessionId = a.parentSessionId || meta?.parentSessionId || ''
-    const finished = ['working','waiting','blocked'].includes(a.state) && meta?.hasChatState &&
+    const cliAt=Number(a.updatedAt || 0), journalAt=Number(meta?.lastActivityAt || 0)
+    const quietMs=Date.now()-Math.max(cliAt,journalAt)
+    // A cached journal entry may belong to the preceding turn.
+    const finished = cliAt<=journalAt+500 && quietMs>2500 && ['working','waiting','blocked'].includes(a.state) && meta?.hasChatState &&
       !meta.activeTurn && !meta.hasPendingQueue && !meta.hasRunningTool &&
-      (meta.lastRole === 'assistant' || Date.now()-Math.max(Number(a.updatedAt || 0),Number(meta.lastActivityAt || 0)) > 5000)
+      (meta.lastRole === 'assistant' || quietMs > 5000)
     return {
       ...a,
       ...(meta?.lastActivityAt ? {lastActivityAt:meta.lastActivityAt} : {}),

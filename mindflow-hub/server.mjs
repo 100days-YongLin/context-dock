@@ -141,7 +141,7 @@ function rebuildMergedShelf(st) {
 export function createStandaloneHub({
   dataDir = process.env.MINDFLOW_DATA_DIR || path.join(__dirname, 'data'),
   authToken = process.env.MINDFLOW_TOKEN || '',
-  botFetch = globalThis.fetch,
+  botFetch = globalThis.fetch, botSettleMs = 3500,
   htmlPath = fs.existsSync(BUNDLED_HTML_PATH) ? BUNDLED_HTML_PATH : DEFAULT_HTML_PATH
 } = {}) {
   fs.mkdirSync(dataDir, { recursive: true })
@@ -263,7 +263,7 @@ export function createStandaloneHub({
   }
 
   const botFile=path.join(dataDir,'bot-secrets.json')
-  const bots=createBotService({file:botFile,read:readState,save:saveState,changed:broadcastChanged,fetcher:botFetch})
+  const bots=createBotService({file:botFile,read:readState,save:saveState,changed:broadcastChanged,fetcher:botFetch,settleMs:botSettleMs})
 
   // Live worker registry: workerId -> { id, label, lastSeenAt, hasFeishuSync, agents, models, projects, queue, pollRes }
   const workers = new Map()
@@ -1294,6 +1294,10 @@ export function createStandaloneHub({
           output = buildSnapshot()
         } else if (name === 'mindflow.plan') {
           output = await plans.action(input)
+        } else if (name === 'mindflow.previewBotCard') {
+          output=bots.preview(input,buildSnapshot())
+        } else if (name === 'mindflow.sendBotNotification') {
+          output=await bots.sendManual(input,buildSnapshot())
         } else if (name === 'mindflow.testBotTarget') {
           output=await bots.test(input)
         } else if (name === 'mindflow.mutate') {

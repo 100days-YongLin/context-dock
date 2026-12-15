@@ -1,4 +1,4 @@
-import { serverFields, serverLine, serverStatus, documentLink, githubRepoLink, resolveNodeDuty } from './context.mjs'
+import { botPreset, serverFields, serverLine, serverStatus, documentLink, githubRepoLink, resolveNodeDuty } from './context.mjs'
 export { resolveNodeDuty }
 const cleanSid = value => String(value || '').trim().replace(/^orca_session_id:/i,'')
 const directory = value => String(value || '').normalize('NFC').replace(/\/+$/,'') || (value === '/' ? '/' : '')
@@ -40,9 +40,14 @@ export function resolveNodeTeam(snapshot,{parentSessionId='',nodeId='',pageId=''
   const {page,selfNode} = matches[0]
   const parent = page.nodes.find(n=>n.id === selfNode.parentId) || null
   const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === selfNode.id).map(c=>describeChild(c,page))
-  const resources = ids=>page.nodes.filter(n=>n.kind==='resource' && n.resourceType!=='feishu-bot' && ids?.includes(n.id))
-    .map(n=>n.resourceType==='server'?{...n,status:serverStatus(snapshot,n)}:n)
-  return {page,selfNode,parent,children,upstreams:resources(selfNode.upstreamIds),downstreams:resources(selfNode.downstreamIds)}
+  const resources = (ids,output=false)=>page.nodes.filter(n=>n.kind==='resource' && ids?.includes(n.id) &&
+    (output || n.resourceType!=='feishu-bot')).map(n=>{
+      if (n.resourceType==='server') return {...n,status:serverStatus(snapshot,n)}
+      if (n.resourceType!=='feishu-bot') return n
+      const bot=snapshot.botTargets?.find(b=>b.id===n.botId)
+      return {id:n.id,title:bot?.name || n.title,resourceType:'feishu-bot',botId:n.botId,presetPrompt:botPreset(bot?.presetPrompt)}
+    })
+  return {page,selfNode,parent,children,upstreams:resources(selfNode.upstreamIds),downstreams:resources(selfNode.downstreamIds,true)}
 }
 
 export function matchChildByRole(children=[],query='') {
@@ -96,6 +101,12 @@ export function formatTeamRosterBlock({selfNode,parent,children=[],upstreams=[],
     lines.push('关联下游输出目标：')
     if (downstreams.some(r=>r.resourceType==='feishu')) lines.push('仅当用户要求写出、更新或同步到下游飞书文档时，使用 lark-doc 技能或 lark-cli docs 写入下游文档。')
     if (downstreams.some(r=>r.resourceType==='server')) lines.push('仅当用户明确要求部署、同步、发布或重启到下游服务器或设备时，才按关联目标执行并做健康检查。仅建立连线本身绝不自动触发部署。多个目标未指明时先确认。')
+    const bots=downstreams.filter(r=>r.resourceType==='feishu-bot')
+    if (bots.length) {
+      lines.push('仅当用户明确要求将结果、摘要或结论发送到飞书机器人/飞书群时，调用 context_dock MCP 的 send_feishu_bot_notification 工具定向推送至关联的下游飞书机器人。严禁自行搜索项目配置或用 shell curl 调用其他 Webhook。若有多个机器人且用户未指定，请先询问。当前 nodeId='+selfNode.id+'。',
+        '推送内容必须严格遵守下方【群汇报预制规范】。面向多人协作群，严禁包含「老板」等个人称呼或「已发送至飞书机器人」等过程话术，只汇报精炼结论。')
+      for (const b of bots) lines.push(line('- [下游飞书机器人: '+b.title+'] botId('+b.botId+') 群汇报预制规范('+b.presetPrompt+')'))
+    }
     for (const r of downstreams) if (r.resourceType!=='feishu-bot') lines.push(r.resourceType==='server'?serverLine(r,true):r.resourceType==='github'?repoLine(r,true):line('- [下游飞书文档: '+r.title+'] 链接('+r.url+') token('+r.docToken+')'))
   }
   return lines.join('\n')+'\n\n'

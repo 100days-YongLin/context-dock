@@ -350,3 +350,16 @@
 .bot-chip .ico { width:16px; height:16px; flex:none; }
 .bot-chip:hover { border-color:var(--bot-ink); }
 #bot-feedback { color:var(--muted); min-height:18px; }
+
+.bot-preview-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.bot-preview-actions small { flex:1 1 160px; color:var(--muted); }
+#bot-preview { color:var(--bot-ink); background:var(--bot-badge); border-color:var(--bot-edge); }
+#bot-preset { line-height:1.55; min-height:84px; }
+#bot-card-preview article {
+  background:var(--dlg-field); border:1px solid var(--dlg-line); border-radius:11px;
+  overflow:hidden; overflow-wrap:anywhere; line-height:1.65; font-size:13px;
+}
+#bot-card-preview header { padding:10px 14px; background:light-dark(#dcf6f1,#153738); color:light-dark(#096764,#79e5d6); font-size:14px; font-weight:650; }
+#bot-card-preview article div { white-space:pre-wrap; padding:12px 14px; }
+#bot-card-preview article footer { padding:0 14px 12px; font-size:11.5px; color:var(--muted); }
+#bot-card-preview small { display:block; color:var(--bot-ink); margin-top:6px; }

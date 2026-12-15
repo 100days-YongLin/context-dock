@@ -448,9 +448,14 @@ function collectNodeOutputs(node, vaultSnap) {
 }
 
 const botServices=new Map()
+const previewPages=new Map()
+export function previewLocalBotCard(root,input) {
+  const pages=previewPages.get(root)
+  return localBots(root).preview(input,pages?{pages}:readMindflowRaw(root))
+}
 export function localBots(root) {
   if (!botServices.has(root)) botServices.set(root,createBotService({
-    file:path.join(root,'.mindflow-bot-secrets.json'),read:()=>readMindflowRaw(root),save:fn=>saveMindflowRaw(root,fn)
+    settleMs:3500,file:path.join(root,'.mindflow-bot-secrets.json'),read:()=>readMindflowRaw(root),save:fn=>saveMindflowRaw(root,fn)
   }))
   return botServices.get(root)
 }
@@ -603,6 +608,11 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     unboundLiveSessions: orcaSessions.filter(a => !boundSessionIds.has(a.orcaSessionId)).slice(0,20),
     pages: enrichedPages
   }
+  // A preview must not refresh the catalog, run the scheduler or drain message queues.
+  previewPages.set(root,enrichedPages.map(({id,title,nodes})=>({id,title,nodes:nodes.map(n=>({
+    id:n.id,kind:n.kind,botId:n.botId,downstreamIds:n.downstreamIds,title:n.title,
+    outputs:n.outputs,lastAssistantMessage:n.lastAssistantMessage
+  }))})))
   if (notifyBots && snapshot.botTargets.length) void localBots(root).evaluateBotNotifications(snapshot).catch(()=>console.warn('本地机器人投递账本不可用'))
   return snapshot
 }

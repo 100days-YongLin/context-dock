@@ -12,7 +12,11 @@ const a=randomUUID(), b=randomUUID()
 test('stale agent list needs positive journal evidence, with grace for newly sent messages',async()=>{
   const idle={hasChatState:true,activeTurn:false,lastRole:'assistant'}
   const state=async(meta,updatedAt=Date.now())=>(await indexOrca([],[{orcaSessionId:a,state:'working',updatedAt}],[],new Map([[a,meta]]))).agents[0].state
-  assert.equal(await state(idle),'done')
+  const then=Date.now()-6000
+  assert.equal(await state(idle),'working')
+  assert.equal(await state({...idle,lastActivityAt:then},then+501),'working')
+  assert.equal(await state({...idle,lastActivityAt:Date.now()},Date.now()),'working')
+  assert.equal(await state({...idle,lastActivityAt:then},then+500),'done')
   for (const field of ['activeTurn','hasPendingQueue','hasRunningTool']) assert.equal(await state({...idle,[field]:true}),'working')
   assert.equal(await state({lastRole:'assistant'}),'working')
   assert.equal(await state({...idle,lastRole:'user'}),'working')

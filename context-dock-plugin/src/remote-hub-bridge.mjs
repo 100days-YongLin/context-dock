@@ -725,7 +725,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
 
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
-  const timeoutMs = ['mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
+  const timeoutMs = ['mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
 
   const res = await fetchWithTimeout(
     `${cfg.hubUrl}/api/request`,
@@ -741,6 +741,9 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     throw new Error(parsed?.error || `Ubuntu Hub 请求失败 (HTTP ${res.status})`)
   }
   const out = parsed.output
+  if (actionName==='mindflow.sendBotNotification' && out?.status!=='sent') {
+    throw Error('远端发送结果未知，请先查看群消息，避免重复发送')
+  }
   if (out?.snapshot?.pages) Object.assign(out.snapshot,{hubMode:'remote-bridged',hubConfig:getHubConfig(vaultDir)})
   // 任何返回快照结构的动作 (getSnapshot / mutate / runNode / feishu.addUrl) 统一保留 remote-bridged 标记与 hubConfig
   if (out && typeof out === 'object' && Array.isArray(out.pages)) {

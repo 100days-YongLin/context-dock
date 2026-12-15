@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import {once} from 'node:events'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
-import {createBotService,parseWebhook} from '../mindflow-hub/feishu-bot.mjs'
+import {callTeamTool,teamTools} from '../context-dock-plugin/src/team-tools.mjs'
+import {createBotService,parseWebhook,DEFAULT_BOT_PRESET,cleanConclusionForTeam} from '../mindflow-hub/feishu-bot.mjs'
 import {resolveNodeTeam,formatTeamRosterBlock,taskInputs} from '../mindflow-hub/team.mjs'
 
 const token='mock_private_hook_ab12',signSecret='mock_private_sign',appSecret='mock_private_app'
@@ -40,7 +41,7 @@ test('webhook signing, business rejection and app token exchange use injected tr
   const {body,redirect}=calls[0]
   assert.equal(redirect,'error')
   assert.equal(body.sign,crypto.createHmac('sha256',body.timestamp+'\n'+signSecret).update('').digest('base64'))
-  assert.match(body.card.header.title.content,/MindFlow 测试/)
+  assert.match(body.card.header.title.content,/连接验证/)
   safe(body)
   fail=true
   await assert.rejects(service.test(draft),err=>{safe(err.message);return /签名/.test(err.message)})
@@ -62,7 +63,7 @@ test('standalone heartbeat without browser: durable claims, subtree completion, 
   let release,timeout=false,api,snapshot
   const state=()=>JSON.parse(fs.readFileSync(stateFile))
   async function start() {
-    const {server,buildSnapshot}=createStandaloneHub({dataDir:dir,botFetch:async(url,{body})=>{
+    const {server,buildSnapshot}=createStandaloneHub({dataDir:dir,botSettleMs:0,botFetch:async(url,{body})=>{
       sent.push({body:JSON.parse(body),claimed:Object.values(state().botDeliveryLedger).some(v=>v.status==='sending')})
       if (timeout) throw Error(token)
       if (sent.length===1) await new Promise(r=>{release=r})
@@ -113,7 +114,12 @@ test('standalone heartbeat without browser: durable claims, subtree completion, 
   const team=resolveNodeTeam(snap,{nodeId:'a'})
   assert.deepEqual(taskInputs(team.page,team.selfNode),[])
   safe([state(),snap,formatTeamRosterBlock(team)])
-  assert.doesNotMatch(formatTeamRosterBlock(team),/研发群|飞书文档/)
+  assert.match(formatTeamRosterBlock(team),/send_feishu_bot_notification.*严禁自行搜索/)
+  assert.match(formatTeamRosterBlock(team),/下游飞书机器人: 研发群.*群汇报预制规范\(面向多人协作群/)
+  assert.doesNotMatch(formatTeamRosterBlock(team),/飞书文档/)
+  const preview=await api('request',{name:'mindflow.previewBotCard',input:{pageId:'p',botId}})
+  assert.equal(preview.card.elements[0].text.content,'old')
+  assert.equal(sent.length,0)
   await pulse()
   assert.equal(sent.length,0)
   await pulse('working','working')
@@ -123,7 +129,7 @@ test('standalone heartbeat without browser: durable claims, subtree completion, 
   await pulse('done','done','完成第一轮')
   assert.equal(sent.length,1)
   assert.ok(sent[0].claimed)
-  assert.match(sent[0].body.card.header.title.content,/任务完成/)
+  assert.match(sent[0].body.card.header.title.content,/结论汇报/)
   release()
   await new Promise(r=>setImmediate(r))
   stop()
@@ -136,7 +142,7 @@ test('standalone heartbeat without browser: durable claims, subtree completion, 
   await pulse('done','done','等确认','s1:10')
   await pulse('done','done','等确认','s1:10')
   assert.equal(sent.length,3)
-  assert.match(sent.at(-1).body.card.header.title.content,/待你确认/)
+  assert.match(sent.at(-1).body.card.header.title.content,/待确认事项/)
   assert.match(JSON.stringify(sent.at(-1)),/请选择路径/)
   timeout=true
   await pulse('done','done','等确认','s1:12')
@@ -148,6 +154,33 @@ test('standalone heartbeat without browser: durable claims, subtree completion, 
   await pulse('done','done','新版本')
   assert.equal(sent.length,4)
   safe([snapshot(),state(),sent])
+  timeout=false
+  await change('upsertBotTarget',{botId,notifyOnDone:true,presetPrompt:'仅汇报延迟与吞吐。'})
+  const other=await change('upsertBotTarget',{name:'另一群',hookToken:'mock_private_other',connectToTaskId:'a'})
+  assert.equal(other.botTargets[0].presetPrompt,'仅汇报延迟与吞吐。')
+  assert.match(formatTeamRosterBlock(resolveNodeTeam(other,{nodeId:'a'})),/群汇报预制规范\(仅汇报延迟与吞吐。\)/)
+  const tool='send_feishu_bot_notification'
+  assert.deepEqual(teamTools.find(t=>t.name===tool).inputSchema.required,['conclusion'])
+  const invoke=(args,nodeId='a')=>callTeamTool((name,input)=>api('request',{name,input}),tool,
+    {conclusion:'老板，皮咔抠图建议限流 5 QPS',...args},{nodeId,pageId:'p'})
+  await pulse('working','done','处理中')
+  await assert.rejects(invoke({},'b'),/请先在画布连接/)
+  await assert.rejects(invoke({}),/研发群、另一群/)
+  await assert.rejects(invoke({botId:'unknown'}),/指定唯一/)
+  assert.equal(sent.length,4)
+  const response=await invoke({botName:'研发群'})
+  assert.equal(response.botId,botId)
+  assert.equal(sent.length,5)
+  assert.equal(sent.at(-1).body.card.elements[0].text.content,'皮咔抠图建议限流 5 QPS')
+  await assert.rejects(invoke({botId}),/重复发送/)
+  await pulse('done','done','老板，已发送至飞书机器人，发送成功。\n> 建议限流 5 QPS')
+  await pulse('done','done','老板，已发送至飞书机器人，发送成功。\n> 建议限流 5 QPS')
+  assert.equal(sent.length,5)
+  await change('removeBotTarget',{botId:other.botTargets[1].id})
+  await pulse('working')
+  await pulse('done','done','新一轮实质结论')
+  assert.equal(sent.length,6)
+  safe([state(),snapshot(),response,sent])
   await change('removeBotTarget',{botId})
   assert.equal(snapshot().pages[0].nodes.length,2)
   assert.deepEqual(snapshot().pages[0].nodes[0].downstreamIds,[])
@@ -218,4 +251,101 @@ test('outdated Hub only falls back for an explicit draft and never retries ambig
   await assert.rejects(check({webhookUrl:token}),/timeout/)
   assert.equal(sent,3)
   assert.equal(fs.existsSync(path.join(dir,'.mindflow-bot-secrets.json')),false)
+})
+
+const incident='老板，压测完成。 **当前抠图服务建议生产环境限流 5 QPS，极限吞吐约 6 QPS。 **\n\n| 请求速率 | 成功率 |\n|---|---:|\n| 5 QPS | 100% |'
+
+function botFixture(t,settleMs=0) {
+  const node={id:'t',title:'老板，抠图压测',liveState:'done',lastAssistantMessage:'历史消息',
+    model:'gpt-6.3-astra',host:'macbook-pro',outputs:[]}
+  const state={pages:[{id:'p',title:'测试环境',nodes:[node]}],activePageId:'p'}
+  const sent=[]
+  let clock=0
+  const service=createBotService({file:path.join(fixture(t),'private'),read:()=>state,save:fn=>fn(state),
+    settleMs,now:()=>clock,fetcher:async(_,init)=>{sent.push(JSON.parse(init.body).card);return ok()}})
+  const upsert=fields=>service.mutate(state,'upsertBotTarget',fields,()=> 'r')
+  upsert({name:'模拟群',hookToken:token,signSecret,connectToTaskId:'t'})
+  const pulse=(time,message,liveState='done')=>{
+    clock=time
+    Object.assign(node,{lastAssistantMessage:message,liveState})
+    return service.evaluateBotNotifications(state)
+  }
+  return {state,node,sent,service,pulse,upsert,botId:state.botTargets[0].id}
+}
+
+test('report preview never delivers, preserves emphasis and excludes private address, tables, code and metadata',async t=>{
+  const {node,sent,service,upsert,botId,state}=botFixture(t)
+  node.lastAssistantMessage=incident
+  const {card,sample}=service.preview({botId})
+  assert.equal(sample,false)
+  assert.equal(card.config.wide_screen_mode,true)
+  assert.equal(card.header.template,'turquoise')
+  assert.equal(card.elements[0].text.tag,'lark_md')
+  assert.equal(card.elements[0].text.content,'压测完成。 **当前抠图服务建议生产环境限流 5 QPS，极限吞吐约 6 QPS。**')
+  assert.equal(card.elements[1].tag,'note')
+  assert.doesNotMatch(JSON.stringify(card),/老板|\||gpt-6.3-astra|macbook-pro/)
+  assert.equal(service.preview({}).sample,true)
+  assert.equal(sent.length,0)
+  assert.equal(cleanConclusionForTeam('好的，老板，已发送至飞书机器人，发送成功。'),'')
+  assert.equal(cleanConclusionForTeam('明白，老板，建议 5 QPS。\n```sh\n内部脚本\n```'),'建议 5 QPS。')
+  assert.equal(cleanConclusionForTeam('第一句。'+'长句'.repeat(150)+' 12345。'),'第一句。…')
+  assert.doesNotMatch(cleanConclusionForTeam('路径 /Users/user/file ，password: pass123。'),/Users|pass123/)
+  assert.throws(()=>upsert({botId,presetPrompt:signSecret}),/凭据/)
+  upsert({botId,presetPrompt:'测'.repeat(450)})
+  assert.equal(state.botTargets[0].presetPrompt.length,400)
+  upsert({botId,presetPrompt:'   '})
+  assert.equal(state.botTargets[0].presetPrompt,DEFAULT_BOT_PRESET)
+  await service.sendManual({nodeId:node.id,conclusion:incident,highlights:['老板，生产 5 QPS','上限 6 QPS','继续观测','第四条']})
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].elements[0].text.content,card.elements[0].text.content+'\n• 生产 5 QPS\n• 上限 6 QPS\n• 继续观测')
+})
+
+test('a changing stream resets the durable 3500 ms candidate, confirmation-only turns never send',async t=>{
+  const {pulse,sent,state}=botFixture(t,3500)
+  await pulse(0,'初始')
+  await pulse(10,'处理中','working')
+  await pulse(100,'老板，已发送至')
+  const full='老板，已发送至飞书机器人，发送成功。\n> 皮咔抠图服务建议生产限流 5 QPS。'
+  await pulse(1600,full)
+  assert.equal(Object.values(state.botDeliveryLedger)[0].candidateAt,1600)
+  await pulse(5099,full)
+  assert.equal(sent.length,0)
+  await Promise.all([pulse(5100,full),pulse(5100,full)])
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].elements[0].text.content,'皮咔抠图服务建议生产限流 5 QPS。')
+  await pulse(7200,'新轮','working')
+  await pulse(7300,'老板，已推送至飞书群，发送成功。')
+  await pulse(11000,'老板，已推送至飞书群，发送成功。')
+  assert.equal(sent.length,1)
+})
+
+test('new archived summaries win over chat, note lists each filename once, old outputs stay in their own turn',async t=>{
+  const {node,pulse,sent}=botFixture(t)
+  await pulse(0,'历史')
+  node.outputs=[{id:'1',title:'吞吐量',summary:'老板，建议限流 5 QPS。',filePath:'/tmp/out.csv'},
+    {id:'2',title:'旧版',summary:'过期',filePath:'/other/out.csv'}]
+  await pulse(1,'工作中','working')
+  await pulse(2,'已发送至飞书群。')
+  assert.equal(sent[0].header.title.content,'吞吐量')
+  assert.equal(sent[0].elements[0].text.content,'建议限流 5 QPS。')
+  assert.equal(sent[0].elements[1].elements[0].content,'测试环境 · 抠图压测 · 产出 out.csv')
+  await pulse(3,'第二轮结论。')
+  assert.equal(sent[1].elements[0].text.content,'第二轮结论。')
+})
+
+test('a stale idle heartbeat cannot consume a manual report before the new turn arrives',async t=>{
+  const {pulse,sent,service}=botFixture(t,3500)
+  await pulse(0,'历史消息')
+  await service.sendManual({nodeId:'t',conclusion:'gpt-6.3-astra · macbook-pro\n已发现瓶颈。'})
+  assert.equal(sent[0].elements[0].text.content,'已发现瓶颈。')
+  await pulse(100,'历史消息')
+  await pulse(4100,'历史消息')
+  await pulse(4500,'新一轮','working')
+  await pulse(4700,'结论已送达。')
+  await pulse(8200,'结论已送达。')
+  assert.equal(sent.length,1)
+  await pulse(8500,'后续任务','working')
+  await pulse(9000,'已发布新版本。')
+  await pulse(12600,'已发布新版本。')
+  assert.equal(sent.length,2)
 })

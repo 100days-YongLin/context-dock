@@ -16,6 +16,7 @@ export const READ_ONLY_ACTIONS = new Set([
   'vault.getSnapshot',
   'mindflow.getSnapshot',
   'mindflow.readChat',
+  'mindflow.previewBotCard',
   'mindflow.readImage',
   'mindflow.getHubConfig',
   'mindflow.focusNative',

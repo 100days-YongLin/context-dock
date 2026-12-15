@@ -168,6 +168,10 @@ export function resolveNodeDuty(node) {
   return ''
 }
 
+export function botPreset(value) {
+  return String(value || '').trim().slice(0,400) || '面向多人协作群汇报：仅用 1–3 句客观精炼的结论直报核心结果与关键数据；严禁出现「老板」等个人私聊称呼、寒暄套话、模型设备名或原始 Markdown 表格。'
+}
+
 // Shared by the paste handler and server. Do not accept a partial token from a longer URL.
 export function webhookSource(text) {
   const match=String(text || '').match(/(?:^|[\s:：<"'“(（])https:\/\/open\.(feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/([a-z0-9._~-]{1,512})\/?(?=$|[\s>"'”，。；、）),;])/i)

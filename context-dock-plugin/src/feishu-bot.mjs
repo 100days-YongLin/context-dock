@@ -157,9 +157,13 @@ function cardFor(event,bot,secret) {
 
 const outputKey=o=>hash([o.id,o.filePath,o.title,o.summary])
 const outputName=o=>String(o.filePath || o.title || '').split(/[\\/]/).pop()
-function completionEvent(page,node,outputs,secret) {
-  const output=outputs.find(o=>trim(o.summary) && cleanConclusionForTeam(o.summary,secret))
-  return {type:'done',page,node,headline:output?.title,conclusion:output?.summary,files:outputs.map(outputName)}
+function completionEvent(page,node,outputs,secret,{preview=false}={}) {
+  if (preview && cleanConclusionForTeam(node.lastAssistantMessage,secret)) return {type:'done',page,node,files:[]}
+  const output=outputs.findLast(o=>trim(o.summary) && cleanConclusionForTeam(o.summary,secret))
+  const title=trim(output?.title)
+  const headline=/\.[a-z0-9]{1,10}$|[\\/]/i.test(title)?'':title
+  const files=preview?(output?[outputName(output)]:[]):outputs.map(outputName)
+  return {type:'done',page,node,headline,conclusion:output?.summary,files}
 }
 
 class Rejected extends Error {}
@@ -318,7 +322,7 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
     const source=pages.flatMap(page=>page.nodes.filter(n=>n.kind!=='resource' && (id?n.id===id:
       botId && page.nodes.some(r=>r.botId===botId && n.downstreamIds?.includes(r.id)))).map(node=>({page,node})))[0]
     const secret={values:redactions(load(file))}
-    const event=source && completionEvent(source.page,source.node,source.node.outputs || [],secret)
+    const event=source && completionEvent(source.page,source.node,source.node.outputs || [],secret,{preview:true})
     const example={type:'done',page:{title:'示例项目'},node:{title:'服务压测'},
       conclusion:'老板，压测完成。 **建议生产环境限流 5 QPS，极限吞吐约 6 QPS。 **\n| 请求速率 | 成功率 |\n|---|---|'}
     const card=event && cardFor(event,null,secret)

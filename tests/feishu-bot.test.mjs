@@ -322,8 +322,8 @@ test('a changing stream resets the durable 3500 ms candidate, confirmation-only 
 test('new archived summaries win over chat, note lists each filename once, old outputs stay in their own turn',async t=>{
   const {node,pulse,sent}=botFixture(t)
   await pulse(0,'历史')
-  node.outputs=[{id:'1',title:'吞吐量',summary:'老板，建议限流 5 QPS。',filePath:'/tmp/out.csv'},
-    {id:'2',title:'旧版',summary:'过期',filePath:'/other/out.csv'}]
+  node.outputs=[{id:'1',title:'旧版',summary:'过期',filePath:'/other/out.csv'},
+    {id:'2',title:'吞吐量',summary:'老板，建议限流 5 QPS。',filePath:'/tmp/out.csv'}]
   await pulse(1,'工作中','working')
   await pulse(2,'已发送至飞书群。')
   assert.equal(sent[0].header.title.content,'吞吐量')
@@ -348,4 +348,26 @@ test('a stale idle heartbeat cannot consume a manual report before the new turn 
   await pulse(9000,'已发布新版本。')
   await pulse(12600,'已发布新版本。')
   assert.equal(sent.length,2)
+})
+
+test('preview prefers the latest reply without historical files and filenames never headline reports',async t=>{
+  const {node,pulse,sent,service,botId}=botFixture(t)
+  node.title='抠图方案查询'
+  await pulse(0,'历史')
+  node.outputs=[{title:'safe.json',summary:'过期数据'},{title:'load_test.py',summary:'最新归档。'}]
+  const reply='老板，已发送至飞书机器人，发送成功。\n> 皮咔抠图服务建议生产限流 5 QPS。极限吞吐约 6 QPS。'
+  node.lastAssistantMessage=reply
+  const {card}=service.preview({botId})
+  assert.equal(card.header.title.content,'抠图方案查询 · 结论汇报')
+  assert.equal(card.elements[0].text.content,'皮咔抠图服务建议生产限流 5 QPS。极限吞吐约 6 QPS。')
+  assert.equal(card.elements[1].elements[0].content,'测试环境 · 抠图方案查询')
+  node.lastAssistantMessage='老板，发送成功。'
+  const fallback=service.preview({botId}).card
+  assert.equal(fallback.header.title.content,card.header.title.content)
+  assert.equal(fallback.elements[0].text.content,'最新归档。')
+  assert.doesNotMatch(JSON.stringify(fallback),/safe\.json/)
+  assert.equal(sent.length,0)
+  await pulse(1,reply)
+  assert.equal(sent[0].header.title.content,card.header.title.content)
+  assert.equal(sent[0].elements[0].text.content,'最新归档。')
 })

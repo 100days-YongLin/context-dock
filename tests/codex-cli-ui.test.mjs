@@ -268,3 +268,28 @@ test('only manual send carries the original local or bridged computerTarget, nev
     assert.equal(Object.hasOwn(calls[2][1],'computerTarget'),false)
   }
 })
+
+test('only native preflight shows the manual local Orca path on success, refusal and errors',async()=>{
+  for (const agent of ['codex-native','codex']) {
+    for (const outcome of ['ready','denied','error']) {
+      const f=computerFixture()
+      f.node.agent=agent
+      const original=f.input.value
+      f.ctx.callHub=async(name,args)=>{
+        f.calls.push([name,{...args}])
+        if (outcome==='error') throw Error('超时')
+        return {ready:outcome==='ready',reason:'检查结果',accessibility:'unknown',screenshots:'unknown'}
+      }
+      await f.prepare()
+      assert.deepEqual(f.calls,[['mindflow.computerStatus',{}]])
+      assert.equal(f.node.agent,agent)
+      assert.equal(f.node.orcaSessionId,'sid')
+      assert.equal(f.input.value,outcome==='ready'?prefix+'\n'+instruction+'\n'+original:original)
+      assert.doesNotMatch(f.input.value,/只读沙箱/)
+      if (agent==='codex-native') {
+        assert.match(f.note.textContent,/Codex CLI 可能受只读沙箱限制。需要操控窗口时，建议新建本机 Orca 托管的 Codex 节点。/)
+        assert.match(f.note.textContent,/＋ 新建.*执行模式.*Orca.*运行设备.*本机.*AI 模型.*Codex · OpenAI.*仅创建/)
+      } else assert.doesNotMatch(f.note.textContent,/只读沙箱|＋ 新建/)
+    }
+  }
+})

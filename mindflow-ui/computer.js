@@ -67,19 +67,23 @@
     computerDrafts.delete(composer.dataset.key);
     button.disabled=true;
     note.hidden=false;
-    note.textContent='正在检查本机 Orca 服务和权限…';
+    const native=source.agent==='codex-native';
+    const hint=native?'\nCodex CLI 可能受只读沙箱限制。需要操控窗口时，建议新建本机 Orca 托管的 Codex 节点。'+
+      '点画布左下角「＋ 新建」，「执行模式」选 Orca，「运行设备」选本机，「AI 模型」选「Codex · OpenAI」组下的模型，再点「仅创建」。':'';
+    const showStatus=message=>{note.textContent=message+hint;};
+    showStatus('正在检查本机 Orca 服务和权限…');
     try {
       const status=await callHub('mindflow.computerStatus',{});
       const node=current();
       if (!node) return;
       if (composer.value!==original) {
-        note.textContent='检查期间草稿已变化，未插入说明。请核对后重新选择。';
+        showStatus('检查期间草稿已变化，未插入说明。请核对后重新选择。');
         return;
       }
-      note.textContent=computerPermissions(status);
-      if (status.ready!==true) return;
-      const mode=node.agent==='codex-native'?'仍由 Codex CLI 执行，能否调用本机工具取决于当前权限。':'当前为 Orca 托管。';
-      note.textContent+='。'+mode+'请填写本次要求，核对后手动发送。';
+      const permissions=computerPermissions(status);
+      if (status.ready!==true) return showStatus(permissions);
+      const mode=native?'当前仍由 Codex CLI 执行。':'当前为 Orca 托管。';
+      showStatus(permissions+'。'+mode+'请填写本次要求，核对后手动发送。');
       if (original.trimStart().startsWith(computerPrefix)) {
         const at=original.indexOf(computerPrefix)+computerPrefix.length;
         if (!original.slice(at).trimStart().startsWith(computerInstruction)) {
@@ -93,7 +97,7 @@
       composer.focus();
       composer.setSelectionRange(composer.value.length,composer.value.length);
     } catch (error) {
-      if (current()) note.textContent='本机 Orca 检查失败，未发送。'+(error.message || '请稍后重试');
+      if (current()) showStatus('本机 Orca 检查失败，未发送。'+(error.message || '请稍后重试'));
     } finally {
       button.disabled=false;
     }

@@ -45,7 +45,7 @@
 
 ## 本机安装会改变什么
 
-- 默认面向 **macOS + Orca ≥ 1.4.291**。准备 Git、Node.js 22 或更高版本、Python 3 和可用的 Orca CLI。前端已构建，无需运行 `npm install`。
+- 默认面向 **macOS + Orca ≥ 1.4.291**。准备 Git 2.38 或更高版本、Node.js 22 或更高版本、Python 3 和可用的 Orca CLI。前端已构建，无需运行 `npm install`。
 - 从官方仓库完整克隆并首次安装时，安装器会在干净的 `main` 上创建本机 `personal` 分支。安装器将本机插件目录加载到 Orca，注册 `context_dock` MCP，并用用户级 LaunchAgent 启动只监听本机的画布服务。**安装后请保留仓库目录。**
 - 默认资料库在仓库内的 `ContextVault/`，已被 Git 忽略。删除仓库或执行 `git clean -fdx` 前务必备份。已挂载外部资料库的用户应备份实际目录和挂载配置。
 - 本地存储不等于离线推理。发给 Agent 的内容会交给选定的模型处理。飞书、HZPJ、Codex 桌面接续和远程 Hub 均为可选项。

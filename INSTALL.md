@@ -4,7 +4,7 @@
 
 ## 1. 找到稳定的安装目录
 
-确认当前终端运行在目标 Mac 的登录用户下。要求 Orca ≥ 1.4.291 和 Node.js ≥ 22。检查 `git --version`、`node --version`、`python3 --version`，确认 Orca 桌面端已启动，插件功能可用。没有本机执行权限时，报告缺少的能力。
+确认当前终端运行在目标 Mac 的登录用户下。要求 Orca ≥ 1.4.291 和 Node.js ≥ 22。客户端升级合并需要 Git ≥ 2.38。检查 `git --version`、`node --version`、`python3 --version`，确认 Orca 桌面端已启动，插件功能可用。没有本机执行权限时，报告缺少的能力。
 
 源码定制需要完整的 Git 历史。不要下载 ZIP 或浅克隆。优先复用已有的官方仓库，核对 `git remote get-url origin` 和 `git status --short --branch`。不要覆盖别人的目录、重置本地改动或在临时目录安装。首次安装且目标目录不存在时执行以下命令。
 

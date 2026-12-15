@@ -3,6 +3,7 @@ import * as canvasFeishu from './feishu-sync.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory, journalState, querySqliteJson } from './history.mjs'
+import { buildHandoff } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -178,7 +179,7 @@ async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
       }
     }
     throw new Error(
-      `Orca 命令执行失败 (${args.slice(0, 2).join(' ')}): ${err?.stderr?.trim() || err?.message || err}`
+      `Orca 命令执行失败 (${args.slice(0, 2).join(' ')}): ${err?.stderr?.trim() || (args.includes('--prompt') ? '启动失败，请检查 Orca 会话' : err?.message || err)}`
     )
   }
   const parsed = JSON.parse(stdout)
@@ -398,6 +399,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         desktopIds.add(result.orcaSessionId)
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
+        const history=payload.chatHandoff ? await buildHandoff(node,runOrcaJson) : ''
         const workDir = cleanWorkDirInput(payload.workDir)
         if (payload.workflow && (!workDir || !fs.existsSync(workDir))) throw Error('计划项目目录不可用')
         const text = String(node?.prompt || '').trim()
@@ -426,7 +428,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
           }
         } else {
           const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
-          const fullPrompt = payload.workflow ? instruction : formatPromptWithAttachments(workerPrompt({...node,prompt:text || defaultTaskPrompt}, modelChanged),savedImages,savedFiles)
+          const fullPrompt = payload.workflow ? instruction : formatPromptWithAttachments(workerPrompt({...node,prompt:text || defaultTaskPrompt}, modelChanged,history),savedImages,savedFiles)
           const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir, dispatch.signal)
           let sid =
             launchRes?.orcaSessionId ||
@@ -439,6 +441,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
           if (typeof sid === 'string' && sid.startsWith('orca_session_id:')) {
             sid = sid.slice('orca_session_id:'.length)
           }
+          if (history && (!sid || sid===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
           if (!sid && !payload.workflow) {
             const listRes = await runOrcaJson(['agent', 'list'], { timeoutMs: 6000 }).catch(() => ({
               agents: []
@@ -532,7 +535,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             workerId: cfg.workerId,
             label: cfg.workerName,
             selectionAck,
-            capabilities: { codexExec:Boolean(codexBinary()), pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
+            capabilities: { codexExec:Boolean(codexBinary()), chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true
             },
             agents: index.agents.filter(a=>a.agent!=='codex-native' || desktopIds.has(a.orcaSessionId)),

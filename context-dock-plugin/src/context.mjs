@@ -179,11 +179,11 @@ export function webhookSource(text) {
   return 'https://open.'+match[1].toLowerCase()+'/open-apis/bot/v2/hook/'+match[2]
 }
 
-export function workerPrompt(node, changed) {
+export function workerPrompt(node, changed, history='') {
   const previous = node.orcaSessionId && changed
     ? '前序阶段 ['+(node.launchedAgent || node.agent)+'/'+(node.launchedModel || '默认')+'] 的结论：'+
       (node.lastAssistantMessage || '请结合当前工作区最新状态继续推进') : ''
-  return contextHeader(node.inputs,previous)+(node.teamRoster || '')+'【当前节点任务：'+node.title+'】\n'+node.prompt+
+  return contextHeader(node.inputs,history || previous)+(node.teamRoster || '')+'【当前节点任务：'+node.title+'】\n'+node.prompt+
     '\n\n（注：若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。'+nodeIdentityHint(node,changed)+'）'
 }
 

@@ -1,3 +1,4 @@
+import { handoffBusy } from './handoff.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -117,11 +118,14 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
       await send({pageId,nodeId,promptOverride:item.text,...load(item),steer})
       remove(input)
     } catch (err) {
+      // A fresh journal can still be busy after a stale idle heartbeat. Nothing was launched.
+      if (!steer && err.message?.endsWith(handoffBusy)) return
       save(state=>{
         const pending=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue?.find(q=>q.id===itemId)
         if (pending && !target(state,input).queuePaused) {
           queue(state,input,true)
-          pending.sendError='发送失败，请检查附件或重试'
+          pending.sendError=/无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
+            ? err.message.slice(0,220) : '发送失败，请检查附件或重试'
         }
         return state
       })

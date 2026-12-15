@@ -531,6 +531,8 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         images: payload?.images,
         files: payload?.files,
         steer: Boolean(payload?.steer),
+        answerQuestion: payload?.answerQuestion===true,
+        expectedSessionId: payload?.expectedSessionId,
         forceNewLaunch: Boolean(payload?.forceNewLaunch)
       })
       return { ...localSnap, hubConfig: getHubConfig(vaultDir) }

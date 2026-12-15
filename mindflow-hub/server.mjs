@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { launchPolicy, questionReply } from './handoff.mjs'
 import { hubQuestionRelay } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
 import { journalState } from './history.mjs'
@@ -15,7 +16,7 @@ import { syncDesktopThreads, resourceOps, deployOps, mutateDeployTargets, mutate
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
-import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort, effortChanged } from './subagent.mjs'
+import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort } from './subagent.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -1056,6 +1057,7 @@ export function createStandaloneHub({
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
         entry.codexExec = body.capabilities?.codexExec === true
+        entry.chatHandoff = body.capabilities?.chatHandoff === true
         entry.pasteImages = body.capabilities?.pasteImages === true
         entry.pasteFiles = body.capabilities?.pasteFiles === true
         entry.managedInputs = body.capabilities?.managedInputs === true
@@ -1824,19 +1826,16 @@ export function createStandaloneHub({
         ''
 
       const owner = resolveSessionOwnerHost(node, liveMap)
-      const automatic = !node.host || ['local', 'auto'].includes(node.host)
-      const targetHost = automatic
-        ? (node.orcaSessionId && owner !== 'local' ? owner : 'auto')
-        : node.host
-      const target = targetHost === 'auto' ? pickAutoWorker() : workers.get(targetHost)
-      const modelChanged = !native &&
-        Boolean(node.orcaSessionId) &&
-        ((node.launchedAgent && node.launchedAgent !== node.agent) ||
-          (owner && owner !== 'auto' && owner !== 'local' &&
-            targetHost !== 'auto' && owner !== targetHost) ||
-          Boolean(node.launchedModel && node.model && node.launchedModel !== node.model) ||
-          effortChanged(node,target?.models))
-
+      const answer=questionReply(node,input)
+      const automatic=answer || !node.host || ['local','auto'].includes(node.host)
+      const targetHost=automatic ? (node.orcaSessionId && owner!=='local' ? owner : 'auto') : node.host
+      const target=targetHost==='auto' ? pickAutoWorker() : workers.get(targetHost)
+      const crossHost=Boolean(owner && !['local','auto',targetHost].includes(owner))
+      const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,crossHost,models:target?.models,
+        live:liveMap.get(node.orcaSessionId),forceNewLaunch:input.forceNewLaunch})
+      if (chatHandoff && isWorkerOnline(target) && !target.chatHandoff) {
+        throw Error('「'+target.label+'」不支持对话接力，请更新该设备 Worker 后重试，原会话已保留')
+      }
       if (hasImages && isWorkerOnline(target) && target.pasteImages !== true) {
         throw Error('「'+target.label+'」尚未升级图片接收能力，请先更新该设备 worker 或切换其他设备')
       }
@@ -1849,7 +1848,6 @@ export function createStandaloneHub({
       let workDir = node.workDir || page.workDir
       if (native && !target?.codexExec) throw Error('该设备未接入 Codex CLI，请检查 Worker 和 Codex 安装')
       if (native && node.orcaSessionId && target.id!==owner) throw Error('请在原设备续聊 Codex 会话')
-      const launching = !node.orcaSessionId || modelChanged || (!native && input.forceNewLaunch)
       const {needsProject,modelMissing} = launchOptions(page,node,owner,target)
       if (launching && modelMissing) {
         throw Error('「'+target.label+'」未列出模型 '+node.model+'，请重新选择模型')
@@ -1879,10 +1877,11 @@ export function createStandaloneHub({
           prompt: launching || !prefix ? instruction : prefix + body,
           lastAssistantMessage: latestLiveMsg
         },
-        modelChanged,
-        forceNewLaunch: Boolean(input.forceNewLaunch)
+        modelChanged, chatHandoff,
+        forceNewLaunch: Boolean(!answer && input.forceNewLaunch)
       })
 
+      if (chatHandoff && (!execRes?.orcaSessionId || execRes.orcaSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
       const activeSid = execRes?.orcaSessionId || node.orcaSessionId
       if (launching && !native && node.parentId) questions.arm(activeSid)
       if (activeSid && target) {
@@ -1913,18 +1912,18 @@ export function createStandaloneHub({
           if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
           if (node.queuePaused) { delete n.queuePaused; delete n.queueFailure; n.queueRevision=(n.queueRevision || 0)+1 }
           bindLaunchedSession(s,p,n,execRes?.orcaSessionId)
-          if (execRes?.workerId) n.host = execRes.workerId
+          if (!answer && execRes?.workerId) n.host = execRes.workerId
           if (launching && needsProject) {
             n.workDir = execRes?.execWorkDir || workDir
             n.workDirHost = target.id
           }
-          n.launchedAgent = node.agent
-          n.launchedModel = node.model
           if (launching || native) {
+            n.launchedAgent = node.agent
+            n.launchedModel = node.model
+            n.launchedHost = n.host
             n.launchedEffort = execRes?.launchedEffort ?? node.effort ?? ''
             if (n.effort===node.effort) n.effort=n.launchedEffort
           }
-          n.launchedHost = n.host
         }
         if (p) p.selectedNodeId = node.id
         if (s.activePageId === input.pageId) {

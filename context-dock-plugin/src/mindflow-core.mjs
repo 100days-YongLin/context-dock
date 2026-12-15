@@ -1,3 +1,4 @@
+import { launchPolicy, questionReply, buildHandoff } from './handoff.mjs'
 import {createQuestionRelay} from './question-relay.mjs'
 import {runCodex} from './codex-exec.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
@@ -10,7 +11,7 @@ import { syncDesktopThreads, deployOps, mutateDeployTargets, mutateResources, ta
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
-import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort, effortChanged, effortOptions, launchWithEffort } from './subagent.mjs'
+import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort, effortOptions, launchWithEffort } from './subagent.mjs'
 import { createDispatchRegistry, interruptSession, stopTarget, stopPlan } from './stop.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -74,7 +75,7 @@ async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
       }
     }
     throw new Error(
-      `Orca 命令执行失败 (${args.slice(0, 2).join(' ')}): ${err?.stderr?.trim() || err?.message || err}`
+      `Orca 命令执行失败 (${args.slice(0, 2).join(' ')}): ${err?.stderr?.trim() || (args.includes('--prompt') ? '启动失败，请检查 Orca 会话' : err?.message || err)}`
     )
   }
   const parsed = JSON.parse(stdout)
@@ -801,7 +802,7 @@ export async function manageLocalMindflowQueue(
 
 export async function runOrSteerMindflowNode(
   vaultDir = getMountedVaultDir(),
-  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false }
+  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId }
 ) {
   const root = ensureVault(vaultDir)
   const raw = readMindflowRaw(root)
@@ -826,22 +827,20 @@ export async function runOrSteerMindflowNode(
   if (localRunningLocks.has(lockKey)) {
     throw new Error('该节点正在派发执行中，请勿重复点击')
   }
-  localBots(root).beginTurn({pageId,nodeId},raw)
   localRunningLocks.add(lockKey)
   const dispatch=localDispatches.begin(node)
 
   try {
 
   const taskDir = node.workDir || page.workDir
-  const envSelector = node.host?.startsWith('env:') ? node.host.slice(4) : ''
-  const modelChanged = !native &&
-    Boolean(node.orcaSessionId) &&
-    ((node.launchedAgent && node.launchedAgent !== node.agent) ||
-      (node.launchedHost && node.launchedHost !== node.host) ||
-      Boolean(node.launchedModel && node.model && node.launchedModel !== node.model) ||
-      effortChanged(node,cachedCatalog?.models))
-
-  const launching = !node.orcaSessionId || modelChanged || (!native && forceNewLaunch)
+  const answer=questionReply(node,{answerQuestion,expectedSessionId})
+  const owner=node.sessionHost || node.launchedHost || node.host
+  const environmentOf=host=>host?.startsWith('env:') ? host.slice(4) : ''
+  const envSelector=environmentOf(answer ? owner : node.host)
+  const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,forceNewLaunch,
+    crossHost:environmentOf(owner)!==envSelector,models:cachedCatalog?.models})
+  const history=chatHandoff ? await buildHandoff(node,runOrcaJson,envSelector) : ''
+  localBots(root).beginTurn({pageId,nodeId},raw)
   const team = page.nodes.some(c=>c.parentId === nodeId)
     ? resolveNodeTeam(await getMindflowSnapshot(root),{pageId,nodeId})
     : resolveNodeTeam({...raw,catalog:cachedCatalog},{pageId,nodeId})
@@ -891,8 +890,8 @@ export async function runOrSteerMindflowNode(
   }
 
   // 情况 2：首次启动，或在节点里切换了新模型/新机器接力！
-  let prevNote = ''
-  if (node.orcaSessionId && modelChanged) {
+  let prevNote = history
+  if (node.orcaSessionId && modelChanged && !history) {
     prevNote = `本节点前序阶段在 [${node.launchedAgent}/${node.launchedModel || '默认'}] 上的阶段结论：${node.lastAssistantMessage || '请结合当前工作区最新状态继续推进'}`
   }
 
@@ -947,12 +946,14 @@ export async function runOrSteerMindflowNode(
     launchRes?.orcaSessionId ||
     launchRes?.sessionId ||
     launchRes?.agent?.orcaSessionId ||
+    launchRes?.outcome?.orcaSessionId || launchRes?.outcome?.sessionId ||
     launchRes?.receipt?.orcaSessionId ||
     ''
   if (typeof newSessionId === 'string' && newSessionId.startsWith('orca_session_id:')) {
     newSessionId = newSessionId.slice('orca_session_id:'.length)
   }
 
+  if (chatHandoff && (!newSessionId || newSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
   if (!newSessionId) {
     const listArgs = ['agent', 'list']
     if (envSelector) listArgs.push('--environment', envSelector)

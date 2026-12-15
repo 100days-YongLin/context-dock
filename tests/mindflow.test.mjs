@@ -1090,13 +1090,16 @@ test('effort launch arguments, narrowly scoped CLI fallback and session reconcil
 
 test('Hub sends existing default effort in place and relays an explicit change',async t=>{
   const {api}=await hub(t)
-  await api('worker/heartbeat',{workerId:'mac'})
+  const beat=()=>api('worker/heartbeat',{workerId:'mac',capabilities:{chatHandoff:true},agents:[{orcaSessionId:'s1',state:'done',updatedAt:Date.now()}]})
+  await beat()
   const ids={pageId:'page_default',nodeId:'node_root_1'}
   for (const [effort,changed] of [['',false],['high',false],['low',true]]) {
+    if (effort) await beat()
     await api('request',{name:'mindflow.mutate',input:{op:'updateNode',...ids,effort}})
     const pending=api('request',{name:'mindflow.runNode',input:{...ids,promptOverride:'test'}})
     const {jobs:[job]}=await api('worker/poll?workerId=mac')
     assert.equal(job.payload.modelChanged,changed)
+    assert.equal(job.payload.chatHandoff,changed)
     assert.equal(job.payload.node.effort,effort)
     await api('worker/result',{jobId:job.jobId,result:{workerId:'mac',orcaSessionId:changed?'s2':'s1'}})
     assert.equal((await pending).output.pages[0].nodes[0].launchedEffort,changed?'low':'')
@@ -1539,4 +1542,70 @@ test('Hub pauses the queue on a failed heartbeat and requires explicit recovery'
   const {jobs:[next]}=await api('worker/poll?workerId=mac')
   assert.match(next.payload.node.prompt,/后续任务/)
   await api('worker/result',{jobId:next.jobId,result:{workerId:'mac',orcaSessionId:'sid'}})
+})
+
+test('Hub refuses blind handoffs and directs pinned answers to the original worker without applying staged changes',async t=>{
+  const {api,dir,buildSnapshot}=await hub(t)
+  const task={id:'n',title:'source',host:'mac',agent:'codex',model:'astra',orcaSessionId:'old',
+    launchedAgent:'antigravity',launchedModel:'neon',launchedHost:'mac'}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({activePageId:'p',pages:[{id:'p',nodes:[task]}]}))
+  const ids={pageId:'p',nodeId:'n'}
+  const run=extra=>api('request',{name:'mindflow.runNode',input:{...ids,promptOverride:'继续',...extra}})
+  const beat=(state,chatHandoff)=>api('worker/heartbeat',{workerId:'mac',capabilities:{chatHandoff},agents:[{orcaSessionId:'old',state}]})
+  await beat('done',false)
+  assert.match((await run()).error,/更新.*Worker/)
+  await beat('working',true)
+  assert.match((await run()).error,/队列/)
+  await beat('done',true)
+  const pending=run()
+  const {jobs:[job]}=await api('worker/poll?workerId=mac')
+  assert.equal(job.payload.chatHandoff,true)
+  assert.equal(job.payload.node.orcaSessionId,'old')
+  await api('worker/result',{jobId:job.jobId,ok:false,error:'无法读取原会话'})
+  assert.match((await pending).error,/无法读取原会话/)
+  assert.equal(buildSnapshot().pages[0].nodes[0].orcaSessionId,'old')
+  await api('worker/heartbeat',{workerId:'mini'})
+  await api('request',{name:'mindflow.mutate',input:{...ids,op:'updateNode',host:'mini'}})
+  await beat('working',true)
+  assert.match((await run({answerQuestion:true,expectedSessionId:'stale'})).error,/已切换/)
+  const reply=run({answerQuestion:true,expectedSessionId:'old',steer:true,forceNewLaunch:true})
+  const {jobs:[answer]}=await api('worker/poll?workerId=mac')
+  assert.equal(answer.payload.modelChanged,false)
+  assert.equal(answer.payload.chatHandoff,false)
+  assert.equal(answer.payload.forceNewLaunch,false)
+  assert.equal(answer.payload.steer,true)
+  await api('worker/result',{jobId:answer.jobId,result:{orcaSessionId:'old',workerId:'mac'}})
+  assert.equal((await reply).ok,true)
+  const stored=JSON.parse(fs.readFileSync(path.join(dir,'hub-state.json'))).pages[0].nodes[0]
+  assert.equal(stored.host,'mini')
+  assert.equal(stored.launchedModel,'neon')
+  assert.equal(stored.launchedHost,'mac')
+})
+
+test('loopback Worker reads previous session at launch, without putting full history in Hub state',async t=>{
+  const dir=fixture(t), bin=path.join(dir,'mock-orca')
+  fs.writeFileSync(bin,`#!/bin/sh
+case "$1 $2" in
+  "agent list") echo '{"agents":[{"orcaSessionId":"old","state":"done"}]}' ;;
+  "agent read") echo '{"entries":[{"role":"user","text":"only-on-worker"},{"role":"assistant","text":"just finished"}]}' ;;
+  "agent launch") echo "$@" > '${dir}/launch'; echo '{"orcaSessionId":"fresh"}' ;;
+  *) echo '{}' ;;
+esac`,{mode:0o755})
+  const node={id:'n',title:'Example',host:'mock',agent:'codex',model:'gpt-6.3-astra',launchedHost:'mock',
+    launchedAgent:'antigravity',launchedModel:'gemini-4-neon',orcaSessionId:'old',inputs:[]}
+  const stateFile=path.join(dir,'hub-state.json')
+  fs.writeFileSync(stateFile,JSON.stringify({activePageId:'p',pages:[{id:'p',workDir:dir,nodes:[node]}]}))
+  const {api,server}=await hub(t,dir)
+  const {startMindflowWorkerConnector}=await import('../mindflow-hub/worker-agent.mjs')
+  const worker=startMindflowWorkerConnector({hubUrl:'http://127.0.0.1:'+server.address().port,
+    token:'test',workerId:'mock',orcaBin:bin,vaultDir:path.join(dir,'no-vault')})
+  try {
+    await worker.triggerHeartbeat()
+    const res=await api('request',{name:'mindflow.runNode',input:{pageId:'p',nodeId:'n',promptOverride:'继续'}})
+    assert.ok(res.ok,res.error)
+    const cmd=fs.readFileSync(path.join(dir,'launch'),'utf8')
+    assert.match(cmd,/【MindFlow 对话接力】\n.*only-on-worker.*just finished.*【当前节点任务：Example】\n继续/s)
+    assert.doesNotMatch(fs.readFileSync(stateFile,'utf8'),/only-on-worker/)
+    assert.equal(res.output.pages[0].nodes.find(n=>n.id==='n').orcaSessionId,'fresh')
+  } finally {worker.stop()}
 })

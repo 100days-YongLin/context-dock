@@ -72,3 +72,55 @@ test('refresh keeps earlier pages without duplicating new messages or mixing ses
   assert.equal(merge(next,page(4,'b'),false).entries.length,2)
   assert.throws(()=>merge(next,page(1,'b'),true))
 })
+
+test('journal and session index share pending questions across tool pages and clear after answers',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-questions-'))
+  const db=path.join(dir,'agent-session-domain.db'),sid=randomUUID(),epoch=randomUUID()
+  const env={...process.env}
+  t.after(()=>{
+    fs.rmSync(dir,{recursive:true,force:true})
+    for (const key of ['ORCA_USER_DATA_PATH','CONTEXT_DOCK_DISABLE_ORCA_DB','ORCA_PLUGIN_CHECK']) {
+      if (key in env) process.env[key]=env[key]
+      else delete process.env[key]
+    }
+  })
+  process.env.ORCA_USER_DATA_PATH=dir
+  delete process.env.CONTEXT_DOCK_DISABLE_ORCA_DB
+  delete process.env.ORCA_PLUGIN_CHECK
+  const sql=query=>execFileSync('/usr/bin/sqlite3',[db,query])
+  sql(`CREATE TABLE journal_chat_state(session_id,epoch,derived_turn_item_id,last_activity_at);
+    CREATE TABLE journal_items(session_id,epoch,ordinal,item_id,turn_id,kind,message_role,root,hidden,subagent_row,signed_out,payload_json);
+    CREATE TABLE journal_removed_turns(session_id,epoch,turn_id);
+    CREATE TABLE journal_item_tombstones(session_id,epoch,item_id);
+    CREATE TABLE journal_queue_cards(session_id,epoch,state);
+    CREATE TABLE agent_session_records(session_id,record_json);
+    INSERT INTO agent_session_records VALUES('${sid}','{}');
+    INSERT INTO journal_chat_state VALUES('${sid}','${epoch}',NULL,1);`)
+  const add=(i,kind,body,role='assistant')=>sql(`INSERT INTO journal_items VALUES('${sid}','${epoch}',${i},${i},1,'${kind}','${role}',1,0,0,0,'${JSON.stringify({body})}')`)
+  async function check(ordinal){
+    const q=(await journalPage(sid,null,db)).pendingQuestion
+    assert.equal(q?.ordinal,ordinal)
+    const {indexOrca}=await import('../context-dock-plugin/src/orca-index.mjs?'+randomUUID())
+    const {agents:[a]}=await indexOrca([],[{orcaSessionId:sid,state:'done'}])
+    assert.equal(Boolean(a.hasPendingQuestion),!!ordinal)
+    assert.equal(a.pendingQuestionKey,ordinal?sid+':'+ordinal:undefined)
+    return q
+  }
+  const tool={type:'tool-call',callId:'call_test',name:'request_user_input_async',input:{questions:[{title:'请选择',options:['A','B']}]}}
+  add(34,'message',{blocks:[tool]})
+  sql(`WITH RECURSIVE nums(i) AS (VALUES(35) UNION ALL SELECT i+1 FROM nums WHERE i<140)
+    INSERT INTO journal_items SELECT '${sid}','${epoch}',i,i,1,'tool-call',NULL,1,0,0,0,'{"body":{"name":"other","state":"done"}}' FROM nums`)
+  const q=await check(34)
+  assert.equal(q.id,'call_test')
+  assert.deepEqual(q.questions[0].options[1],{id:'opt_1',label:'B'})
+  add(141,'message',{blocks:[{type:'text',text:'request_user_input'}]},'user')
+  await check()
+  add(142,'question',{questions:[{question:'复选',multiSelect:true,options:[{id:'a',label:'甲'}]}]})
+  assert.equal((await check(142)).questions[0].multiSelect,true)
+  sql("UPDATE journal_items SET payload_json=json_set(payload_json,'$.body.resolution.state','resolved') WHERE ordinal=142")
+  await check()
+  add(143,'tool-call',{...tool,name:'ask_question'})
+  await check(143)
+  add(144,'message',{blocks:[]},'user')
+  await check()
+})

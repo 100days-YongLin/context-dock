@@ -166,3 +166,26 @@
     .chat-bar .ins-meta:has(.effort-pill) .tactile-pill:not(.effort-pill) { flex:1 1 0; }
     .chat-bar .ins-meta:has(.effort-pill) .ico:last-child { display:none; }
   }
+
+  .tele-pill.status.pending-question, .ins-state-badge.pending-question {
+    color:var(--amber-fg); background:var(--amber-soft); box-shadow:inset 0 0 0 1px #eea14c66;
+  }
+  #pending-question-card {
+    position:relative; max-height:min(40dvh,370px); overflow:auto; overscroll-behavior:contain;
+    background:light-dark(#ffffffeb,#20232be8); border:1px solid color-mix(in srgb,var(--amber-fg) 34%,var(--border));
+    border-radius:14px; padding:12px; margin-bottom:8px; backdrop-filter:blur(14px); font-size:13px;
+  }
+  #pending-question-card h3 {display:flex; gap:8px; margin:0 24px 9px 0; font-size:13px; line-height:1.55; overflow-wrap:anywhere}
+  #pending-question-card code {background:var(--pill); color:var(--accent-fg); padding:1px 4px; border-radius:4px}
+  #pending-question-card section+section {border-top:1px solid var(--border); margin-top:12px; padding-top:12px}
+  #pending-question-card i {display:grid; place-items:center; border-radius:50%; flex:none; width:19px; height:19px; font:600 11px system-ui; background:var(--pill)}
+  #pending-question-card h3 i {background:var(--amber-soft); color:var(--amber-fg)}
+  .question-close {position:absolute; right:7px; top:6px; width:28px; height:28px; color:var(--muted); background:none; border:none; font-size:18px; cursor:pointer}
+  .question-option {display:flex; gap:9px; align-items:center; width:100%; margin-top:4px; padding:7px; text-align:left; font:inherit; overflow-wrap:anywhere;
+    background:transparent; border-radius:9px; border:1px solid transparent; color:var(--fg); cursor:pointer}
+  .question-option:hover {background:var(--pill)}
+  .question-option.chosen,.question-option:focus-within {background:var(--accent-soft); border-color:var(--accent)}
+  .question-option.chosen i {background:var(--accent); color:white}
+  .question-option input {flex:1; min-width:0; font:inherit; color:inherit; background:none; border:0; outline:none}
+  .question-submit {display:flex; margin:9px 0 0 auto}
+  .question-submit:disabled {opacity:.45; cursor:default}

@@ -1,17 +1,38 @@
   const modal=byId('modal-backdrop');
-  function openModal(html) {
+  function formHead(title,icon='spark',subtitle='') {
+    return `<header class="mf-head"><span class="mf-symbol ${icon}">${ICONS[icon] || ICONS.spark}</span>
+      <div><h2 id="modal-title" tabindex="-1">${esc(title)}</h2>${subtitle?`<small>${esc(subtitle)}</small>`:''}</div>
+      <button type="button" class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></header>`;
+  }
+  const formCancel = '<button type="button" class="icon-pill-btn" data-action="close-modal">取消</button>';
+  function openModal(html,{compact=false,icon='spark'}={}) {
     closePopMenu();
-    if (typeof closeNotifPopover === 'function') closeNotifPopover();
+    closeDropCreate();
+    closeNotifPopover();
     const panel=byId('modal-panel');
+    panel.className='modal-panel mf-form'+(compact?' compact':'');
+    panel.onkeydown=null;
     panel.innerHTML=html;
-    const heading=panel.querySelector('strong');
-    if(heading)heading.id='modal-title';
-    const dismiss=panel.querySelector('[data-action="close-modal"]');
-    dismiss?.setAttribute('aria-label','关闭');
-    const first=panel.querySelector('input:not([type="checkbox"]):not([disabled]),textarea');
-    if(first)first.autofocus=true;
-    if(!modal.open)modal.showModal();
-    else (first||dismiss)?.focus();
+    // Search and management panels share the form chrome while keeping their result containers.
+    if (!panel.querySelector('.mf-head')) {
+      const head=panel.firstElementChild;
+      const title=head.querySelector('strong').textContent;
+      head.outerHTML=formHead(title,icon);
+    }
+    if (!panel.querySelector('.mf-body')) {
+      const body=document.createElement('div');
+      body.className='mf-body mf-section';
+      body.append(...[...panel.children].slice(1).filter(el=>!el.matches('.mf-foot')));
+      panel.firstElementChild.after(body);
+    }
+    for (const field of panel.querySelectorAll('input:not([type=checkbox],[type=file],[type=radio]),textarea,select')) {
+      field.classList.add(field.matches('select')?'mf-select':field.matches('textarea')?'mf-textarea':'mf-input');
+    }
+    panel.querySelectorAll('details').forEach(el=>el.classList.add('mf-disclosure'));
+    const focus=panel.querySelector('[data-autofocus]') || byId('modal-title');
+    focus.setAttribute('autofocus','');
+    if (!modal.open) modal.showModal();
+    focus.focus({preventScroll:true});
     panel.scrollTop=0;
   }
   function closeModal() { modal.close(); }

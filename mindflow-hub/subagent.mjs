@@ -204,3 +204,14 @@ export function resolveSubagentModel(query, availableModels = []) {
     shortLabel: shortModelDisplay(inferredAgent, raw, raw)
   }
 }
+
+// Validate creation options against the selected worker, including inherited effort.
+export function configureNewTask(node,input,models) {
+  node.note = typeof input.note==='string' ? input.note.trim().slice(0,500) : ''
+  const point=input.offset
+  if (point && [point.x,point.y].every(v=>Number.isFinite(v) && Math.abs(v)<=100000)) {
+    node.offset={x:point.x,y:point.y}
+  }
+  updateEffort(node,{model:node.model,effort:input.effort},models)
+  return node
+}

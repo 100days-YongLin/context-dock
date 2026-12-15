@@ -7,7 +7,7 @@ import { mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiv
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
-import { DEFAULT_MODELS, resolveSubagentModel, updateEffort, effortChanged, effortOptions, launchWithEffort } from './subagent.mjs'
+import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort, effortChanged, effortOptions, launchWithEffort } from './subagent.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -530,6 +530,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
         planId:'',...node,
         sessionHost: live?._hostKey,
         liveState,
+        hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
         lastAssistantMessage: live?.lastAssistantMessage || node.lastAssistantMessage || '',
         outputs: collectNodeOutputs(node, vaultSnap)
       }
@@ -560,6 +561,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
       agent: a.agent || 'antigravity',
       state: a.state || 'done',
+      hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
       repo: a.repo || '',
       model: a.model || '',
       effort: a.effort || '',
@@ -1017,13 +1019,14 @@ export async function spawnLocalMindflowSubagent(
       })
     }
 
-    childId = uid('node')
+    childId = typeof input.childNodeId==='string' && /^node_[a-z0-9_]{6,48}$/i.test(input.childNodeId) ? input.childNodeId : uid('node')
+    if (page.nodes.some(n=>n.id===childId)) throw Error('子任务已存在')
     parentId = parentNode?.id || null
     const childTitle =
       String(input.title || '').trim().slice(0, 100) ||
       `执行 · ${(parentNode?.title || '子代理任务').slice(0, 36)}`
 
-    page.nodes.push({
+    const newNode = {
       id: childId,
       parentId,
       subagent: true,
@@ -1041,7 +1044,8 @@ export async function spawnLocalMindflowSubagent(
       launchedModel: '',
       launchedHost: '',
       createdAt: Date.now()
-    })
+    }
+    page.nodes.push(configureNewTask(newNode,input,catalog.models))
     page.selectedNodeId = childId
     if (st.activePageId === page.id) st.selectedNodeId = childId
     return st
@@ -1229,7 +1233,7 @@ export async function mutateMindflowGraph(
               content: o.summary || ''
             }))
           : []
-      page.nodes.push({
+      const newNode = {
         id: newId,
         parentId: parent ? parent.id : null,
         workDir: parent?.workDir || '',
@@ -1246,8 +1250,10 @@ export async function mutateMindflowGraph(
         launchedModel: '',
         launchedHost: '',
         createdAt: Date.now()
-      })
-      st.selectedNodeId = newId
+      }
+      page.nodes.push(configureNewTask(newNode,payload,cachedCatalog?.models))
+      page.selectedNodeId = newId
+      if (st.activePageId===page.id) st.selectedNodeId = newId
       return st
     }
 

@@ -10,7 +10,7 @@ import { resourceOps, mutateResources, taskInputs, resolveNodeTeam, teamPromptPr
 import { setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
-import { DEFAULT_MODELS, resolveSubagentModel, updateEffort, effortChanged } from './subagent.mjs'
+import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort, effortChanged } from './subagent.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -41,8 +41,8 @@ function preserveProjectGroups(projects,previous=[]) {
 }
 
 function agentSignature(agents=[]) {
-  return JSON.stringify(agents.map(({orcaSessionId,state,model,effort,lastAssistantMessage:msg})=>
-    [orcaSessionId,state,model,effort,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+  return JSON.stringify(agents.map(({orcaSessionId,state,model,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
+    [orcaSessionId,state,model,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
 }
 
 function uid(prefix) {
@@ -500,6 +500,7 @@ export function createStandaloneHub({
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
           liveState,
+          hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
           lastAssistantMessage: live?.lastAssistantMessage || n.lastAssistantMessage || ''
         }
       })
@@ -535,6 +536,7 @@ export function createStandaloneHub({
         model: a.model || '',
         effort: a.effort || '',
         state: a.state || 'done',
+        hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
         repo: a.repo || '',
         host: a._workerId,
         hostLabel: a._workerLabel
@@ -704,7 +706,7 @@ export function createStandaloneHub({
           filePath: o.filePath || '',
           content: o.summary || ''
         }))
-        page.nodes.push({
+        const newNode = {
           id: newId,
           parentId: parent ? parent.id : null,
           workDir: parent?.workDir || '',
@@ -723,7 +725,8 @@ export function createStandaloneHub({
           launchedHost: '',
           lastAssistantMessage: '',
           createdAt: Date.now()
-        })
+        }
+        page.nodes.push(configureNewTask(newNode,payload,workers.get(newNode.host)?.models || pickAutoWorker()?.models))
         page.selectedNodeId = newId
         if (st.activePageId === page.id) st.selectedNodeId = newId
         return st
@@ -1475,13 +1478,14 @@ export function createStandaloneHub({
               })
             }
 
-            childId = uid('node')
+            childId = typeof input.childNodeId==='string' && /^node_[a-z0-9_]{6,48}$/i.test(input.childNodeId) ? input.childNodeId : uid('node')
+            if (page.nodes.some(n=>n.id===childId)) throw Error('子任务已存在')
             parentId = parentNode?.id || null
             const childTitle =
               String(input.title || '').trim().slice(0, 100) ||
               `执行 · ${(parentNode?.title || '子代理任务').slice(0, 36)}`
 
-            page.nodes.push({
+            const newNode = {
               id: childId,
               parentId,
               subagent: true,
@@ -1502,7 +1506,8 @@ export function createStandaloneHub({
               launchedHost: chosenWorker.id,
               lastAssistantMessage: '',
               createdAt: Date.now()
-            })
+            }
+            page.nodes.push(configureNewTask(newNode,input,chosenWorker.models))
             page.selectedNodeId = childId
             if (st.activePageId === page.id) st.selectedNodeId = childId
             return st
@@ -1545,6 +1550,8 @@ export function createStandaloneHub({
               const n = p?.nodes?.find((x) => x.id === childId)
               if (n) {
                 bindLaunchedSession(st,p,n,newSid)
+                n.launchedEffort = execRes?.launchedEffort ?? childSnapshotNode.effort ?? ''
+                if (n.effort===childSnapshotNode.effort) n.effort=n.launchedEffort
                 if (execRes?.execWorkDir) n.workDir = execRes.execWorkDir
                 delete n.planStepState
               }
@@ -1569,7 +1576,7 @@ export function createStandaloneHub({
               const n = p?.nodes?.find((x) => x.id === childId)
               if (n) {
                 delete n.planStepState
-                n.note = `派发失败：${String(err.message || err).slice(0, 120)}`
+                n.note ||= `派发失败：${String(err.message || err).slice(0, 120)}`
               }
               return st
             })
@@ -1618,7 +1625,10 @@ export function createStandaloneHub({
               )
               if (!input.cursor && output?.state && (!output.orcaSessionId || output.orcaSessionId === node.orcaSessionId)) {
                 const agent = hostWorker.agents?.find(a=>a.orcaSessionId === node.orcaSessionId)
-                if (agent && agent.state !== output.state) {
+                const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
+                if (agent && (agent.state !== output.state || (agent.pendingQuestionKey || '') !== key)) {
+                  agent.hasPendingQuestion=!!key
+                  agent.pendingQuestionKey=key
                   agent.state = output.state
                   broadcastChanged()
                 }

@@ -107,33 +107,83 @@
       if (result?.snapshot) {
         await reloadSnapshot();
         if (manual) showToast('飞书正文已同步');
-        return;
+        return result.snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
       }
     } catch {}
     if (manual) showToast('正文暂不可用，请检查飞书登录和访问权限');
   }
 
+  function refreshResourceLinks(id) {
+    const box=byId('res-links');
+    if (!box || box.dataset.id!==id) return;
+    const links=resourceLayout(activePage(),false).edges.filter(e=>e.r.id===id);
+    box.hidden=!links.length;
+    box.innerHTML=`<strong>流向关系 · ${links.length}</strong><div class="mf-chips">${links.map(edge=>
+      `<span class="mf-relation ${edge.direction}"><span>${edge.direction==='upstream'?'输入到 →':'接收输出自 ←'} ${esc(edge.task.title)}</span>${disconnectButton(edge,'mf-remove')}</span>`
+    ).join('')}</div>`;
+  }
+
+  function resourcePreview(content) {
+    return content?`<details class="mf-disclosure"><summary>正文预览<small>已同步 · ${content.length.toLocaleString()} 字</small></summary>
+      <pre class="res-preview">${esc(content)}</pre></details>`:'';
+  }
+
   function resourceDetails(id) {
-    const page = activePage(), r = page.nodes.find(n=>n.id===id);
+    const page=activePage(), r=page.nodes.find(n=>n.id===id);
     if (!r) return;
-    const links = resourceLayout(page,false).edges.filter(e=>e.r===r);
-    openModal(`<div class="picker-head"><strong>资料节点详情</strong><button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div>
-      <label for="res-title">显示标题</label><input class="finder" id="res-title" maxlength="160" value="${esc(r.title)}">
-      <label for="res-source">${r.repoSlug?'GitHub 仓库地址':r.url?'飞书文档链接':'文件路径 · '+esc(r.host)}</label><input class="finder" id="res-source" value="${esc(r.url || r.filePath)}">
-      ${r.url?`<div class="tab-controls"><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">↗ 打开${r.repoSlug?'仓库':'文档'}</a>
-        ${r.repoSlug?'':'<button class="mini-tool" id="res-sync">重新同步飞书正文</button>'}</div>`:''}
-      ${r.content?`<details><summary>正文预览</summary><pre class="res-preview">${esc(r.content)}</pre></details>`:''}
-      ${links.map(edge=>`<div class="picker-head"><span>${edge.direction==='upstream'?'输入到':'接收输出自'} · ${esc(edge.task.title)}</span>${disconnectButton(edge)}</div>`).join('')}
-      <div class="tab-controls"><button class="mini-tool danger" data-action="remove-resource" data-node-id="${esc(id)}">删除资料节点</button>
-      <button id="res-save" class="icon-pill-btn primary">保存</button></div>`);
-    if (r.resourceType==='feishu') byId('res-sync').onclick = ()=>inspectResource(page.id,r,true);
-    byId('res-save').onclick = ()=>runUiTask(async()=>{
-      const source = byId('res-source').value.trim(), title = byId('res-title').value.trim();
-      const change = r.repoSlug ? {url:source} : r.url ? {url:documentLink(source).url} : {filePath:source};
-      if (title!==r.title) change.title=title;
-      const next = await resourceMutation(page.id,'updateResourceNode',{nodeId:id,...change});
-      closeModal();
-      if (r.resourceType==='feishu' && change.url!==r.url) void inspectResource(page.id,next.nodes.find(n=>n.id===id));
+    const repo=r.resourceType==='github', doc=r.resourceType==='feishu';
+    const sourceUrl=repo?githubRepoLink(r.url || r.remoteUrl).url:doc?documentLink(r.url).url:'';
+    openModal(`${formHead('资料节点详情',r.resourceType,resourceCaption(r).badge)}
+      <div class="mf-body">
+        <section class="mf-section">
+          <label for="res-title">显示标题</label><input id="res-title" maxlength="160" value="${esc(r.title)}">
+          <label for="res-source">${repo?'GitHub 仓库地址':doc?'飞书文档链接':'文件路径 · '+esc(r.host)}</label>
+          <input id="res-source" value="${esc(sourceUrl || r.filePath)}">
+          <div class="mf-chips">
+            ${sourceUrl?`<a class="mf-action-pill" href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">${ICONS.external} 打开${repo?'仓库':'文档'}</a>`:
+              `<button class="mf-action-pill" id="res-copy">${ICONS.copy} 复制路径</button>`}
+            ${doc?'<button class="mf-action-pill" id="res-sync">⟳ 重新同步飞书正文</button>':''}
+          </div>
+          <div id="res-body">${resourcePreview(r.content)}</div>
+        </section>
+        <section class="mf-section" id="res-links" data-id="${esc(id)}"></section>
+      </div>
+      <footer class="mf-foot"><button class="mf-danger-btn" data-action="remove-resource" data-node-id="${esc(id)}">删除资料节点</button>
+        ${formCancel}<button id="res-save" class="icon-pill-btn primary">保存</button></footer>`);
+    refreshResourceLinks(id);
+    const field=byId('res-source'), title=byId('res-title'), save=byId('res-save'), sync=byId('res-sync');
+    let syncedTitle=r.title;
+    if (sourceUrl) {
+      const anchor=byId('modal-panel').querySelector('a.mf-action-pill');
+      field.oninput=()=>{
+        try { anchor.href=(repo?githubRepoLink:documentLink)(field.value.trim()).url; }
+        catch { anchor.removeAttribute('href'); }
+        if (sync) sync.disabled=field.value.trim()!==sourceUrl;
+      };
+    } else byId('res-copy').onclick=()=>copyText(field.value,'路径已复制');
+    if (sync) sync.onclick=async()=>{
+      const label=sync.innerHTML;
+      sync.disabled=true;
+      sync.innerHTML=ICONS.spinner+' 同步中…';
+      try {
+        const updated=await inspectResource(page.id,r,true);
+        if (updated && sync.isConnected) {
+          byId('res-body').innerHTML=resourcePreview(updated.content);
+          if (title.value===syncedTitle) title.value=updated.title;
+          syncedTitle=updated.title;
+        }
+      } finally {sync.innerHTML=label;sync.disabled=field.value.trim()!==sourceUrl;}
+    };
+    save.onclick=()=>runUiTask(async()=>{
+      const source=field.value.trim();
+      const change=repo?{url:source}:doc?{url:documentLink(source).url}:{filePath:source};
+      if (title.value.trim()!==syncedTitle) change.title=title.value.trim();
+      save.disabled=true;
+      try {
+        const next=await resourceMutation(page.id,'updateResourceNode',{nodeId:id,...change});
+        if (save.isConnected) closeModal();
+        if (doc && change.url!==r.url) void inspectResource(page.id,next.nodes.find(n=>n.id===id));
+      } finally {save.disabled=false;}
     });
   }
 
@@ -175,30 +225,76 @@
     }
   }
 
+  function describeSource(value,downstream) {
+    const raw=value.trim();
+    if (!raw) return '';
+    try {
+      const {repoSlug}=githubRepoLink(raw);
+      return ICONS.github+' 已识别 GitHub 仓库 '+esc(repoSlug);
+    } catch {}
+    try {
+      const type=new URL(documentLink(raw).url).pathname.split('/')[1];
+      return ICONS.feishu+' 已识别飞书 '+({wiki:'Wiki 云文档',docx:'Docx 云文档',docs:'云文档',base:'多维表格',sheets:'电子表格'})[type];
+    } catch {}
+    if (!downstream && /^['"]?~?\//.test(raw)) return ICONS.file+' 已识别本地文件路径';
+    return '请检查链接或路径格式';
+  }
+
   function openResourceModal(task=null) {
-    const page = activePage();
-    openModal(`<div class="picker-head"><strong>${task?'为「'+esc(task.title)+'」连接下游节点':'添加资料 / 链接'}</strong>
-      <button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div>
-      <label for="res-source">${task?'下游飞书文档链接或 GitHub 仓库（输出目标）':'飞书云文档链接、GitHub 仓库地址或本地文件'}</label>
-      <input class="finder" id="res-source" placeholder="飞书 / Wiki、https://github.com/owner/repo 或 git@github.com:owner/repo.git">
-      <label for="res-title">显示标题</label><input class="finder" id="res-title" maxlength="160" placeholder="留空自动读取标题">
-      <button id="res-create" class="icon-pill-btn primary">${task?'连接下游飞书文档或仓库':'添加到画布'}</button>
-      ${task?'<button class="mini-tool" id="res-child">或直接新建下游 AI 子任务 →</button>':
-        '<label for="res-files">或选择本地文件（最多 5 个，每个 15 MB）</label><input type="file" id="res-files" multiple>'}`);
-    const submit=byId('res-create'), input=byId('res-source');
-    input.focus();
+    const page=activePage();
+    openModal(`${formHead(task?'连接下游资料':'添加资料 / 链接',task?'feishu':'paperclip')}
+      <div class="mf-body">
+        ${task?`<div class="mf-origin">${ICONS.branch}<span>接收输出自 · ${esc(task.title)}</span><button class="mini-tool" id="res-child">改建下游 Agent</button></div>`:''}
+        <section class="mf-section">
+          <label for="res-source">飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
+          <input data-autofocus id="res-source" placeholder="飞书 Wiki / Docx、https://github.com/… 或 git@github.com:…">
+          <small id="res-detect" aria-live="polite"></small>
+          <label for="res-title">显示标题</label><input id="res-title" maxlength="160" placeholder="留空自动读取标题">
+        </section>
+        ${task?'':`<input type="file" id="res-files" multiple hidden>
+          <button class="mf-dropzone" id="res-drop">${ICONS.paperclip}<span>拖拽本地文件到此处，或点击选择</span>
+            <small>最多 5 个文件 · 单文件 ≤ 15 MB</small></button><div class="mf-chips" id="res-selected"></div>`}
+      </div>
+      <footer class="mf-foot">${formCancel}<button id="res-create" class="icon-pill-btn primary">${task?'连接输出资料':'添加到画布'}</button></footer>`);
+    const submit=byId('res-create'), input=byId('res-source'), title=byId('res-title');
+    const picker=byId('res-files'), drop=byId('res-drop'), list=byId('res-selected');
+    const files=[];
+    input.oninput=()=>{byId('res-detect').innerHTML=describeSource(input.value,task);};
+    if (task) byId('res-child').onclick=()=>spawnChildBranch(task.id);
+    else {
+      function paintFiles() {
+        input.disabled=title.disabled=Boolean(files.length);
+        list.innerHTML=files.map((file,i)=>`<span class="mf-relation"><span>${esc(file.name)} · ${formatFileSize(file.size)}</span>
+          <button class="mf-remove" data-index="${i}" aria-label="移除 ${esc(file.name)}">×</button></span>`).join('');
+      }
+      function choose(batch) {
+        if (input.value.trim()) return showToast('请先清空链接或路径，再添加本地文件');
+        if (batch.length+files.length>5 || batch.some(f=>f.size>15*1024*1024)) return showToast('最多 5 个文件，单文件不能超过 15 MB');
+        files.push(...batch);
+        paintFiles();
+      }
+      list.onclick=e=>{
+        const remove=e.target.closest('[data-index]');
+        if (remove) {files.splice(Number(remove.dataset.index),1);paintFiles();}
+      };
+      drop.onclick=()=>picker.click();
+      picker.onchange=()=>{choose([...picker.files]);picker.value='';};
+      for (const type of ['dragover','dragleave','drop']) drop.addEventListener(type,e=>{
+        e.preventDefault();e.stopPropagation();
+        drop.classList.toggle('hover',type==='dragover');
+        if (type==='drop') choose([...e.dataTransfer.files]);
+      });
+    }
     submit.onclick=()=>runUiTask(async()=>{
       if (submit.disabled) return;
       submit.disabled=true;
       try {
-        const files = byId('res-files')?.files;
-        if (files?.length) await addCanvasFiles(page,[...files],{});
-        else await addCanvasSource(page,input.value,{title:byId('res-title').value.trim(),connectToTaskId:task?.id,connectDirection:task?'downstream':'upstream'});
+        if (files.length) await addCanvasFiles(page,files.slice(),{});
+        else await addCanvasSource(page,input.value,{title:title.value.trim(),connectToTaskId:task?.id,connectDirection:task?'downstream':'upstream'});
         if (submit.isConnected) closeModal();
-      } finally { submit.disabled=false; }
+      } finally {submit.disabled=false;}
     });
-    for (const el of [input,byId('res-title')]) el.onkeydown=e=>{if (e.key==='Enter' && !e.isComposing) submit.click();};
-    if (task) byId('res-child').onclick=()=>{closeModal();void runUiTask(()=>spawnChildBranch(task.id));};
+    for (const el of [input,title]) el.onkeydown=e=>{if (e.key==='Enter' && !e.isComposing) submit.click();};
   }
 
   function bindResourceDrop(stage) {

@@ -187,8 +187,8 @@
   function openQuickGroup() {
     openModal(`<div class="picker-head"><strong>新建项目分组</strong>
       <button class="mini-tool" data-action="close-modal">${ICONS.close}</button></div>
-      <input id="quick-group-title" class="finder" aria-label="项目分组名称" maxlength="100" placeholder="输入一级项目分组名称">
-      <button id="quick-group-create" class="icon-pill-btn primary">创建</button>`);
+      <input data-autofocus id="quick-group-title" class="finder" aria-label="项目分组名称" maxlength="100" placeholder="输入一级项目分组名称">
+      <footer class="mf-foot">${formCancel}<button id="quick-group-create" class="icon-pill-btn primary">创建</button></footer>`,{compact:true,icon:'plus'});
     const field = byId('quick-group-title'), create = byId('quick-group-create');
     field.focus();
     field.onkeydown = e=>{ if (e.key==='Enter' && !e.isComposing) create.click(); };
@@ -218,7 +218,7 @@
     openModal(`<div class="picker-head"><strong>${group?'管理项目分组':'管理子项目与归属'}</strong>
       <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
       <label for="tab-name">显示名称</label>
-      <input id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
+      <input data-autofocus id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
       ${project ? renameOption(project.hostId || 'local','子项目') : ''}
       ${group ? '' : groupFields('tab-parent-group','tab-new-group-name',entry.currentGroupKey,entry.hasGroupOverride)}
       ${page ? `<label for="tab-workdir">工作目录路径</label>
@@ -226,12 +226,12 @@
         <label for="tab-host">默认运行设备</label>
         <select id="tab-host" class="field-input">${workspaceHosts(page.projectHost || entry.host)}</select>
         <small>目录和设备用于新任务，已绑定的会话保持原样。</small>` : ''}
-      <div class="tab-controls">
+      <footer class="mf-foot">
         ${current?`<button class="icon-pill-btn" id="reset-tab" title="${esc(source)}">恢复原名</button>`:''}
         ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
-        ${page && ui.snap.pages.length>1 ? `<button class="mini-tool danger" data-action="remove-page" data-page-id="${esc(page.id)}">移除此子项目</button>`:''}
-        ${group && entry.key.startsWith('custom:') ? '<button class="mini-tool danger" id="delete-group">删除此项目分组</button>':''}
-        <button id="save-tab" class="icon-pill-btn primary">保存</button></div>
+        ${page && ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(page.id)}">移除此子项目</button>`:''}
+        ${group && entry.key.startsWith('custom:') ? '<button class="mf-danger-btn" id="delete-group">删除此项目分组</button>':''}
+        ${formCancel}<button id="save-tab" class="icon-pill-btn primary">保存</button></footer>
       ${group?`<details class="new-tab-group"><summary>+ 新建一级项目分组</summary>
         <div class="tab-controls"><input id="create-group-title" class="finder" maxlength="100" placeholder="输入分组名称">
         <button id="create-group" class="icon-pill-btn">创建</button></div></details>`:''}`);

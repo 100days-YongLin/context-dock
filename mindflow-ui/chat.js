@@ -269,6 +269,7 @@
     const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]);
     const switching = box.dataset.stream !== stream;
     if (switching) {
+      renderPendingQuestion(page,node,null);
       ui.chatReqSeq++;
       box.dataset.stream = stream;
       box.lastHtml = null;
@@ -296,7 +297,7 @@
 
     if (older && (switching || !box.history?.cursor)) return;
     if (!older && !switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
-    const version = JSON.stringify([node.liveState,node.lastAssistantMessage,node.agent,node.model]);
+    const version = JSON.stringify([node.liveState,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
     const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.state !== 'failed');
     const busy = ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id) || hasActiveOpt;
     if (!older && !forceScrollBottom && !switching && box.version===version &&
@@ -323,6 +324,7 @@
       if (older && next.state==='offline') throw Error('设备离线，暂时不能加载更早记录');
       const chat=mergeHistory(box.history,next,older);
       chat.state ||= node.liveState;
+      if (!older) renderPendingQuestion(page,node,chat);
       if (chat.state!=='offline') box.history=chat;
       const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       box.version=version;

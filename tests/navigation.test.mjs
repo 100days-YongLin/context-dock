@@ -237,6 +237,11 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   assert.equal(c.activeNotifications().length, 1)
   c.clearAllNotifications()
   assert.equal(c.activeNotifications().length, 0)
+  Object.assign(page.nodes[1],{hasPendingQuestion:true,pendingQuestionKey:'sid:34'})
+  const [question]=c.computeNotifications()
+  assert.equal(question.kind,'running')
+  assert.ok(question.attention && question.question)
+  assert.match(c.renderNotifRowHtml(question),/待确认/)
 })
 
 test('default view mode is mindmap and refresh restores persisted active page and selected node', () => {
@@ -388,7 +393,7 @@ test('hidden SSE keeps the latest snapshot and renders it before foreground reco
   const ui={snap:{hubMode:'remote-bridged',hubConfig:{enabled:true}},busyNodes:new Set()}
   const document={hidden:true,addEventListener:(type,cb)=>{events[type]=cb}}
   const ctx=vm.createContext({
-    ui,document,isOrcaFrame:false,hiddenSnapDirty:false,Date:{now:()=>now},
+    ui,document,window:document,isOrcaFrame:false,hiddenSnapDirty:false,Date:{now:()=>now},
     EventSource:class {
       constructor(){stream=this}
       addEventListener(type,cb){events[type]=cb}
@@ -669,4 +674,84 @@ test('legacy drawer counts and draggable indexes use the same cleaned outputs',a
   let payload
   listeners.dragstart({dataTransfer:{setData:(_,json)=>payload=JSON.parse(json)}})
   assert.equal(payload.filePath,'/b/doc.md')
+})
+
+test('task panel filters by host, adapts effort and never spawns a duplicate card',async()=>{
+  const page={id:'p',nodes:[]},calls=[],noop=()=>{}
+  const ui={snap:{pages:[page]},busyNodes:new Set()}
+  const c=vm.createContext({ui,effortLabels:{low:'Low',high:'High',max:'Max'},cleanNodeOutputs:()=>[],draftKey:noop,storeDraft:noop,renderAll:noop,locateTask:noop,pendingNodeEdits:new Map(),pendingNodeCreates:new Map(),
+    callHub:async(name,input)=>{calls.push(input.op||name);return name==='mindflow.spawnSubagent'?{snapshot:ui.snap}:ui.snap},
+    requestHub:async name=>{calls.push(name);return ui.snap}})
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/tasks.js',import.meta.url),'utf8'),c)
+  const models=[{value:'a'},{value:'b',efforts:['low','high'],defaultEffort:'high'}]
+  const {selected}=c.taskModelOptions({modelKeys:['b']},models,'a')
+  assert.equal(selected,models[1])
+  assert.equal(c.taskEffortOptions(selected,'max').selected,'high')
+  assert.equal(c.taskEffortOptions(selected,'low').selected,'low')
+  const fields={agent:'codex',model:'a',prompt:'执行'}
+  const pending=c.createTask(page,{id:'parent'},null,fields,true)
+  assert.equal(page.nodes.length,1)
+  await pending
+  await c.createTask(page,null,{id:'doc'},fields,true)
+  assert.deepEqual(calls,['mindflow.spawnSubagent','addNode','linkResource','mindflow.runNode'])
+  const html=fs.readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
+  for (const anchor of ['openDownstreamAt','data-drop-choice="agent"','data-drop-choice="resource"','create-from-resource','task-host','task-model','task-effort','mf-form','mf-danger-btn','mf-foot','mf-dropzone','mf-action-pill']) assert.ok(html.includes(anchor),anchor)
+})
+
+test('Hub connection modal blocks offline workspaces, allows local fallback and closes on recovery',()=>{
+  const source=fs.readFileSync(new URL('../mindflow-ui/actions.js',import.meta.url),'utf8')
+  const settings={},overlay={querySelector:()=>settings,showModal(){this.open=true},close(){this.open=false}}
+  const ui={snap:{remoteUnavailable:true,hubMode:'remote-bridged'}}
+  const c=vm.createContext({ui,closeDropCreate(){},isOrcaFrame:false,byId:id=>id==='sync-note'?overlay:{}})
+  vm.runInContext(source.slice(source.indexOf('  function syncConnectionOverlay'),source.indexOf('  function renderAll')),c)
+  c.syncConnectionOverlay()
+  assert.equal(overlay.hidden,false)
+  assert.equal(settings.hidden,false)
+  ui.snap={};ui.hubDisconnected=true
+  c.syncConnectionOverlay()
+  assert.equal(settings.hidden,true)
+  ui.hubDisconnected=false
+  c.syncConnectionOverlay()
+  assert.ok(overlay.hidden && !overlay.open)
+  assert.match(source,/retry-hub-connect.*reloadSnapshot\(true\)/)
+  assert.match(source,/offline \? 1800/)
+})
+
+test('pending questions take precedence over done and ignore restores normal state',()=>{
+  const source=fs.readFileSync(new URL('../mindflow-ui/navigation.js',import.meta.url),'utf8')
+  const node={id:'n',orcaSessionId:'s',liveState:'done',hasPendingQuestion:true,pendingQuestionKey:'s:34'}
+  const page={id:'p',nodes:[node]},ui={busyNodes:new Set()}
+  const c=vm.createContext({ui,activePage:()=>page,renderAll(){},findHostMeta:()=>({online:true})})
+  vm.runInContext(source.slice(0,source.indexOf('  function locateTask')),c)
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/questions.js',import.meta.url),'utf8'),c)
+  assert.equal(c.activity(node),'待确认')
+  assert.equal(c.quotedAnswers([{title:'选择'},{title:'补充'}],[['甲','乙'],['自定义']]),'> 选择\n\n甲、乙\n\n> 补充\n\n自定义')
+  const card={replaceChildren(){}}
+  c.hideQuestion(card,{id:'call_test'},node.pendingQuestionKey)
+  assert.ok(card.hidden)
+  assert.equal(c.activity(node),'已完成')
+})
+
+test('question card submits a choice directly, bypassing queue and hiding before acknowledgement',()=>{
+  const node={id:'n',orcaSessionId:'s'},page={id:'p',nodes:[node]}
+  const option=()=>({classList:{toggle(){}},firstElementChild:{},setAttribute(){}})
+  const field={},rows=[option(),option(),option()],close={},submit={}
+  const section={querySelector:()=>field,querySelectorAll:()=>rows}
+  const card={hidden:true,dataset:{},replaceChildren(){},querySelectorAll:()=>[section],
+    querySelector:sel=>sel==='.question-submit'?submit:close}
+  const sent=[]
+  const c=vm.createContext({ui:{inspectorNodeId:'n'},activePage:()=>page,byId:()=>card,
+    dismissedQuestions:new Set(),esc:String,renderAll(){},optimisticSends:new Map(),
+    getNodeOptimisticSends:()=>[],dispatchOptimisticSend:entry=>sent.push([entry.text,entry.steer,card.hidden])})
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/questions.js',import.meta.url),'utf8'),c)
+  const questions=[{title:'选一个',options:[{label:'甲'},{label:'乙'}]}]
+  c.renderPendingQuestion(page,node,{state:'working',pendingQuestion:{id:'a',ordinal:34,questions}})
+  assert.match(card.innerHTML,/1<\/i>甲.*2<\/i>乙[\s\S]*自定义回复/)
+  rows[1].onclick()
+  submit.onclick()
+  c.renderPendingQuestion(page,node,{state:'done',pendingQuestion:{id:'b',ordinal:55,questions}})
+  field.value='自己的回答'
+  field.oninput()
+  submit.onclick()
+  assert.deepEqual(sent,[['> 选一个\n\n乙',true,true],['> 选一个\n\n自己的回答',false,true]])
 })

@@ -59,6 +59,39 @@ export const currentTool = `COALESCE((
   FROM journal_items t WHERE t.session_id=j.session_id AND t.epoch=j.epoch
     AND t.root=1 AND t.hidden=0 AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1),1)`
 
+// Keep the index and transcript on the same visibility and resolution rules.
+// Search beyond the history window, returning only the requested fields.
+const visible = alias => `${alias}.root=1 AND ${alias}.hidden=0 AND ${alias}.subagent_row=0 AND ${alias}.signed_out=0
+  AND NOT EXISTS (SELECT 1 FROM journal_removed_turns r WHERE r.session_id=${alias}.session_id AND r.epoch=${alias}.epoch AND r.turn_id=${alias}.turn_id)
+  AND NOT EXISTS (SELECT 1 FROM journal_item_tombstones t WHERE t.session_id=${alias}.session_id AND t.epoch=${alias}.epoch AND t.item_id=${alias}.item_id)`
+
+export function pendingQuestionSql(session, epoch, ordinalOnly=false) {
+  const questions="CASE WHEN q.kind='question' THEN json_extract(b.value,'$.questions') ELSE json_extract(b.value,'$.input.questions') END"
+  return `(SELECT ${ordinalOnly ? 'q.ordinal' : `json_object('ordinal',q.ordinal,'id',coalesce(json_extract(b.value,'$.callId'),q.item_id),'questions',json(${questions}))`}
+    FROM journal_items q CROSS JOIN json_each(CASE WHEN q.kind='message' THEN json_extract(q.payload_json,'$.body.blocks')
+      ELSE json_array(json_extract(q.payload_json,'$.body')) END) b
+    WHERE q.session_id=${session} AND q.epoch=${epoch}
+      AND q.ordinal>coalesce((SELECT u.ordinal FROM journal_items u WHERE u.session_id=${session} AND u.epoch=${epoch}
+        AND u.kind='message' AND u.message_role='user' AND ${visible('u')} ORDER BY u.ordinal DESC LIMIT 1),0)
+      AND (q.kind IN ('question','tool-call') OR (q.kind='message' AND q.message_role='assistant'))
+      AND ${visible('q')} AND b.type='object'
+      AND ((q.kind='question' AND coalesce(json_extract(b.value,'$.resolution.state'),'')!='resolved')
+        OR (q.kind!='question' AND (q.kind='tool-call' OR json_extract(b.value,'$.type')='tool-call')
+          AND json_extract(b.value,'$.name') IN ('request_user_input_async','request_user_input','ask_question')))
+      AND json_array_length(${questions})>0
+    ORDER BY q.ordinal DESC,b.key DESC LIMIT 1)`
+}
+
+function normalizeQuestion(raw,epoch) {
+  if (!raw) return null
+  const {ordinal,id,questions}=JSON.parse(raw)
+  return {ordinal,id:String(id || `q_${epoch}_${ordinal}`),questions:questions.map((q,i)=>({
+    id:q.id || 'q_'+i,title:String(q.title || q.question || q.header || ''),
+    multiSelect:Boolean(q.multiSelect || q.is_multi_select),
+    options:(Array.isArray(q.options)?q.options:[]).map((o,j)=>({id:o?.id || 'opt_'+j,label:String(o?.label ?? o)}))
+  }))}
+}
+
 // Orca CLI exposes only the newest 100 entries. Read older visible rows from
 // the current local journal epoch. Never return raw tool input, output or reasoning.
 export async function journalPage(sid, cursor, db) {
@@ -67,7 +100,7 @@ export async function journalPage(sid, cursor, db) {
     throw Error('历史记录位置无效，请重新打开会话')
   }
   const query = `
-    SELECT j.epoch, j.ordinal, j.kind, j.message_role AS role,
+    WITH recent AS (SELECT j.epoch, j.ordinal, j.kind, j.message_role AS role,
       (s.derived_turn_item_id IS NOT NULL AND s.derived_turn_item_id != '') AS active_turn,
       CASE WHEN j.kind='message' THEN json_extract(j.payload_json,'$.body.blocks') END AS blocks,
       CASE WHEN j.kind='tool-call' THEN substr(json_extract(j.payload_json,'$.body.name'),1,160) END AS name,
@@ -75,12 +108,13 @@ export async function journalPage(sid, cursor, db) {
         WHEN json_extract(j.payload_json,'$.body.state')='running' AND NOT (${currentTool}) THEN 'ended'
         ELSE substr(json_extract(j.payload_json,'$.body.state'),1,50) END END AS state
     FROM journal_items j JOIN journal_chat_state s USING(session_id,epoch)
-    WHERE j.session_id='${sid}' AND j.root=1 AND j.hidden=0 AND j.subagent_row=0 AND j.signed_out=0
-      AND (j.kind='tool-call' OR (j.kind='message' AND j.message_role IN ('user','assistant')))
-      AND NOT EXISTS (SELECT 1 FROM journal_removed_turns r WHERE r.session_id=j.session_id AND r.epoch=j.epoch AND r.turn_id=j.turn_id)
-      AND NOT EXISTS (SELECT 1 FROM journal_item_tombstones t WHERE t.session_id=j.session_id AND t.epoch=j.epoch AND t.item_id=j.item_id)
+    WHERE j.session_id='${sid}' AND ${visible('j')}
+      AND (j.kind IN ('tool-call','question') OR (j.kind='message' AND j.message_role IN ('user','assistant')))
       ${cursor ? 'AND j.ordinal<'+cursor.before : ''}
-    ORDER BY j.ordinal DESC LIMIT ${pageSize+1}`
+    ORDER BY j.ordinal DESC LIMIT ${pageSize+1})
+    SELECT recent.*${cursor?'':`, CASE WHEN ordinal=(SELECT MAX(ordinal) FROM recent)
+      THEN ${pendingQuestionSql("'"+sid+"'","(SELECT epoch FROM recent LIMIT 1)")} END AS pending`}
+    FROM recent ORDER BY ordinal DESC`
   const rows = await querySqliteJson(db,query)
   if (!rows.length) return cursor ? {epoch:cursor.epoch,entries:[],cursor:null} : null
   const epoch = rows[0].epoch
@@ -93,7 +127,7 @@ export async function journalPage(sid, cursor, db) {
     return {ordinal,kind,role,text,...images.length?{images}:{}}
   })
   const isWorking = Boolean(rows[0].active_turn) || (!cursor && entries.some(e=>e.kind==='tool' && e.state==='running'))
-  return {epoch,entries,state:isWorking ? 'working' : 'done',cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
+  return {epoch,entries,...(!cursor && {pendingQuestion:normalizeQuestion(rows[0].pending,epoch)}),state:isWorking ? 'working' : 'done',cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
 
 export async function readOrcaHistory(run,sid,cursor,environment='') {
@@ -109,5 +143,5 @@ export async function readOrcaHistory(run,sid,cursor,environment='') {
   const args=['agent','read','orca_session_id:'+sid,'--limit','100']
   if (environment) args.push('--environment',environment)
   const data=await run(args,{timeoutMs:8000})
-  return {orcaSessionId:sid,agent:data.agent,state:data.state || 'done',entries:data.entries || []}
+  return {orcaSessionId:sid,agent:data.agent,pendingQuestion:null,state:data.state || 'done',entries:data.entries || []}
 }

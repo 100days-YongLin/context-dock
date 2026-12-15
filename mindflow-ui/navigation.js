@@ -11,8 +11,16 @@
     return findHostMeta(node.sessionHost || (node.host && node.host!=='auto' ? node.host : page?.projectHost));
   }
 
+  const dismissedQuestions=new Set();
+  try {
+    for (const key of JSON.parse(localStorage.getItem('mf-dismissed-questions-v1') || '[]')) dismissedQuestions.add(key);
+  } catch {}
+  function needsAnswer(node) {
+    return Boolean(node.hasPendingQuestion && !dismissedQuestions.has(node.pendingQuestionKey));
+  }
+
   function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true) {
-    return node.kind!=='resource' && Boolean((includeBusy && ui.busyNodes?.has(node.id)) ||
+    return node.kind!=='resource' && Boolean(needsAnswer(node) || (includeBusy && ui.busyNodes?.has(node.id)) ||
       ['running','sending'].includes(node.planStepState) || ['running','sending'].includes(plan?.state) ||
       (host.online!==false && ['working','waiting','blocked'].includes(node.liveState)));
   }
@@ -41,13 +49,14 @@
   function activity(node,page=activePage()) {
     const host=taskHost(node,page), plan=findNodePlan(node);
     const status=cardStatus(node,host,plan,page);
-    if (status.state==='waiting-children') return status.label;
+    if (status.state==='waiting-children' || status.state==='pending-question') return status.label;
     if (plan) return planActivity(plan);
     if (node.liveState==='offline' && host.online!==false && node.sessionHost && node.sessionHost!==node.host) return '可接力';
     return status.label;
   }
 
   function cardStatus(node,host,plan,page=activePage(),children) {
+    if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
     const sending = ui.busyNodes?.has(node.id) || node.planStepState==='sending' || plan?.state==='sending';
     const working = selfNodeRunning(node,host,plan);
     const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
@@ -83,7 +92,7 @@
     openModal(`<div class="picker-head"><strong>添加到「${esc(target.title)}」</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
       <div class="source-actions"><button class="icon-pill-btn" data-action="open-feishu-root">飞书知识库</button><button class="icon-pill-btn" data-action="add-link">＋ 飞书链接</button></div>
       <small>全局规则由执行机器的 MCP 提供。这里选择的资料只挂载到当前任务。</small>
-      <input class="finder" id="source-query" placeholder="搜索上下文或工作区" aria-label="搜索上下文">
+      <input class="finder" data-autofocus id="source-query" placeholder="搜索上下文或工作区" aria-label="搜索上下文">
       <div class="results"></div>`);
     const input = byId('source-query');
     const results = byId('modal-panel').querySelector('.results');

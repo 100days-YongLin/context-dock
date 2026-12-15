@@ -502,7 +502,7 @@ test('resolveSubagentModel fuzzy-matches astra6.3 and Hub mindflow.spawnSubagent
   const pending = api('request', {
     name: 'mindflow.spawnSubagent',
     input: {
-      parentSessionId: 'parent_chat_1',
+      parentSessionId: 'parent_chat_1',childNodeId:'node_client_spawn',host:'macbook-pro',effort:'xhigh',note:'  测试备注  ',
       workDir: '/work/cd',
       modelQuery: 'astra6.3',
       title: '按规划实现顶栏通知与子代理连线',
@@ -535,6 +535,10 @@ test('resolveSubagentModel fuzzy-matches astra6.3 and Hub mindflow.spawnSubagent
   const childNode = page.nodes.find(n => n.id === res.output.childNodeId)
   assert.equal(parentNode.orcaSessionId, 'parent_chat_1')
   assert.equal(childNode.parentId, parentNode.id)
+  assert.equal(job.payload.node.effort,'xhigh')
+  assert.equal(childNode.id,'node_client_spawn')
+  assert.equal(childNode.note,'测试备注')
+  assert.equal(childNode.launchedEffort,'xhigh')
   assert.equal(childNode.subagent, true)
   assert.equal(childNode.orcaSessionId, 'astra_child_sid')
   assert.equal(page.nodes.filter(n=>n.orcaSessionId==='astra_child_sid').length,1)
@@ -1028,6 +1032,11 @@ for (const mode of ['local','hub']) {
     await assert.rejects(edit({effort:'max'}),/强度/)
     assert.equal((await edit({model:'gemini-pro-orchestrator'})).effort,'')
     assert.equal(JSON.parse(fs.readFileSync(file)).pages[0].nodes.length,2)
+    const settings={nodeId:'node_custom_001',parentId:'parent',agent:'codex',model:'gpt-6.3-astra',host:'mini',effort:'max',title:'test',note:'  备注  ',prompt:'执行',offset:{x:8,y:20}}
+    const created=(await change('addNode',settings)).pages[0].nodes.at(-1)
+    for (const [key,value] of Object.entries(settings)) assert.deepEqual(created[key==='nodeId'?'id':key],key==='note'?'备注':value,key)
+    const child=(await change('addNode',{nodeId:'node_custom_002',parentId:created.id,agent:'antigravity',model:'gemini-4-carbon'})).pages[0].nodes.at(-1)
+    assert.equal(child.effort,'high')
   })
 }
 
@@ -1216,4 +1225,28 @@ test('legacy outputs normalize paths, keep external result.md and label summary-
   const runs=[a,b].map((r,i)=>({title:'技术结论',createdAt:i+1,resultMdPath:r.filePath,files:[{name:'result.md',filePath:r.filePath}]}))
   assert.deepEqual(collectRunOutputs(runs).map(o=>[o.title,o.filePath]),[['技术结论',b.filePath]])
   assert.equal(collectRunOutputs([{title:'归档',files:[{name:'result.md',filePath:'C:\\outputs\\a\\result.md'}]}])[0].title,'归档')
+})
+
+test('local subagent persists the chosen launch settings and forwards effort to CLI',async t=>{
+  const dir=fixture(t), bin=path.join(dir,'fake-orca')
+  fs.writeFileSync(bin,`#!/bin/sh
+if [ "$1 $2" = "agent launch" ]; then
+  echo "$@" > '${dir}/launch-args'
+  echo '{"orcaSessionId":"local-child"}'
+else
+  echo '{}'
+fi`,{mode:0o755})
+  fs.writeFileSync(path.join(dir,'mindflow.json'),JSON.stringify({activePageId:'p',pages:[{id:'p',workDir:dir,projectHost:'local',nodes:[{id:'parent',host:'local',inputs:[],outputs:[]}]}]}))
+  const original=process.env.ORCA_CLI_COMMAND
+  process.env.ORCA_CLI_COMMAND=bin
+  try {
+    const {spawnLocalMindflowSubagent}=await import('../context-dock-plugin/src/mindflow-core.mjs?spawn-options')
+    const res=await spawnLocalMindflowSubagent(dir,{pageId:'p',parentNodeId:'parent',workDir:dir,host:'local',modelQuery:'codex::gpt-6.3-astra',title:'检查',prompt:'执行',effort:'max',note:'  备注 '})
+    const node=res.snapshot.pages[0].nodes.find(n=>n.id===res.childNodeId)
+    assert.equal(node.note,'备注')
+    assert.equal(node.launchedEffort,'max')
+    const args=fs.readFileSync(path.join(dir,'launch-args'),'utf8')
+    assert.match(args,/--model gpt-6.3-astra/)
+    assert.match(args,/--effort max/)
+  } finally { process.env.ORCA_CLI_COMMAND=original }
 })

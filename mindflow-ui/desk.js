@@ -182,10 +182,11 @@
       const alerts=[];
       for (const member of members) {
         const n=member.node;
+        member.question=needsAnswer(n);
         member.plan=findNodePlan(n);
         member.confirmed=selfNodeRunning(n,taskHost(n,member.page),member.plan,false);
         member.running=member.confirmed || Boolean(ui.busyNodes?.has(n.id));
-        if (notifAttention(member)) alerts.push(member.key+':'+(member.plan?.rev || 'blocked'));
+        if (notifAttention(member)) alerts.push(member.key+':'+(n.pendingQuestionKey || member.plan?.rev || 'blocked'));
       }
       const updated=Math.max(...members.map(m=>m.updated));
       if (members.some(m=>m.running)) {
@@ -199,7 +200,7 @@
         const token=(store.runningKeys[key] ? 'run:'+startedAt : 'sending:'+key) +
           (alerts.length ? ':att:'+JSON.stringify(alerts.sort()) : '');
         items.push({key,kind:'running',token,muted:store.dismissed[key]===token,row,members,
-          sortTime:startedAt,attention:Boolean(alerts.length)});
+          sortTime:startedAt,question:members.some(m=>m.question),attention:Boolean(alerts.length)});
         continue;
       }
 
@@ -267,6 +268,7 @@
 
     if (dirty) saveNotifStore();
     items.sort((a,b) => Number(b.kind==='running') - Number(a.kind==='running')
+      || Number(!!b.question) - Number(!!a.question)
       || Number(!!b.attention) - Number(!!a.attention) || b.sortTime - a.sortTime);
     currentNotifItems = items;
     return items;
@@ -334,7 +336,7 @@
   }
 
   function notifAttention(member) {
-    return member.node.liveState==='blocked' || member.plan?.attention || member.plan?.failed;
+    return member.question || member.node.liveState==='blocked' || member.plan?.attention || member.plan?.failed;
   }
 
   function notifChildren(hit) {
@@ -363,7 +365,7 @@
     }
     const rows = children.slice(0,expanded ? children.length : preview).map(m=>{
       const alert = notifAttention(m);
-      const label = alert?'需处理':m.running?'运行中':'';
+      const label = m.question?'待确认':alert?'需处理':m.running?'运行中':'';
       const full = m.node.launchedModel || m.node.model || notifModelShort(m.node);
       return `<button type="button" class="notif-member" data-action="jump-notif" data-notif-key="${key}" data-member-id="${esc(m.node.id || m.key)}">
         <span class="dot ${label?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
@@ -390,7 +392,7 @@
       : (n.host || '');
     const model = notifMicroModel(n);
     const grouped=hit.members.length>1;
-    const statusText = hit.kind === 'running' && grouped
+    const statusText = hit.members.some(m=>m.question) ? '待确认' : hit.kind === 'running' && grouped
       ? (hit.attention?'需处理':row.running?'协同运行中':'等待子任务')
       : hit.kind === 'running'
       ? (typeof activity === 'function' ? activity(n,row.page) : '运行中')
@@ -565,7 +567,7 @@
       '已归档': r=>r.archived
     };
     openModal(`<div class="picker-head"><strong>快速查找任务与对话</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <input class="finder" id="task-query" placeholder="搜索全部项目、任务、会话、机器或模型" aria-label="查找任务">
+      <input class="finder" data-autofocus id="task-query" placeholder="搜索全部项目、任务、会话、机器或模型" aria-label="查找任务">
       <div class="filters"></div><div class="results"></div><small>置顶与归档不影响原始会话。</small>`);
     const panel = byId('modal-panel'), input = byId('task-query');
     let filter = '全部';

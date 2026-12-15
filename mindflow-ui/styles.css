@@ -1128,9 +1128,8 @@
   .picker-head, .result-row, .filters { display:flex; align-items:center; justify-content:space-between; gap:6px; }
   .task-state { font-size:11px; color:var(--muted); letter-spacing:.04em; }
   .task-state.working { color:var(--accent-fg); }
-  .switch-host, #sync-note, .task-state.offline, .task-state.blocked, .task-state.waiting { color:light-dark(#994600,#ffbe75); }
-  .switch-host, #sync-note { background:color-mix(in srgb, #eb912b 11%,var(--card)); border:1px solid #eb912b40; padding:8px; font-size:12px; border-radius:9px; }
-  #sync-note {position:fixed; z-index:90; left:50%; bottom:18px; transform:translateX(-50%); width:max-content; max-width:94vw;}
+  .switch-host, .task-state.offline, .task-state.blocked, .task-state.waiting { color:light-dark(#994600,#ffbe75); }
+  .switch-host { background:color-mix(in srgb, #eb912b 11%,var(--card)); border:1px solid #eb912b40; padding:8px; font-size:12px; border-radius:9px; }
   textarea.ins-input { font:inherit; color:var(--fg); resize:none; min-width:0; font-size:13px; line-height:20px; max-height:144px; min-height:24px; padding:2px 0; }
   textarea.ins-input { padding:7px 10px; min-height:36px; }
   .pop-item:disabled, .result-row:disabled { opacity:.46; cursor:default; }

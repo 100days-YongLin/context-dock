@@ -61,7 +61,7 @@
         <strong style="font-size:15px">打开工作区</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
-      <input id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
+      <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
       <div class="proj-grid">
         ${sorted.map((item,idx) => `
           <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
@@ -72,15 +72,18 @@
             <span style="white-space:nowrap;color:var(--accent-fg)">${item.page ? '切换' : '打开'}</span>
           </button>`).join('')}
       </div>
-      ${ui.snap.pages.length > 1 ? `<button class="mini-tool danger" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(currentLabel)}」</button>` : ''}
+
       <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
         <strong>新建子项目工作区</strong>
         ${groupFields('custom-ws-group','custom-ws-new-group',selectedGroup)}
         <input maxlength="100" id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
         <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
         ${hostOptionsHtml ? `<select id="custom-ws-host" class="field-input" style="width:130px">${hostOptionsHtml}</select>` : ''}
-        <button class="icon-pill-btn primary" style="height:34px" data-action="create-custom-page">新建</button>
       </div>
+      <footer class="mf-foot">
+      ${ui.snap.pages.length > 1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(currentLabel)}」</button>` : ''}
+        ${formCancel}<button class="icon-pill-btn primary" data-action="create-custom-page">新建</button>
+      </footer>
     `);
 
     bindGroupFields('custom-ws-group','custom-ws-new-group');
@@ -177,11 +180,10 @@
             </div>
           </div>
           ${cfg.lastError ? `<div style="font-size:11.5px;color:var(--amber-fg)">上次连接提示：${esc(cfg.lastError)}</div>` : ''}
-          <div style="display:flex;justify-content:flex-end;gap:8px">
-            ${cfg.enabled ? `<button class="icon-pill-btn" data-action="disconnect-remote-hub">切回本地直连</button>` : ''}
-            <button class="icon-pill-btn primary" data-action="save-remote-hub">保存并接入 Ubuntu Hub</button>
-          </div>
-        </div>
+          </div><footer class="mf-foot">
+            ${cfg.enabled ? `<button class="mf-danger-btn" data-action="disconnect-remote-hub">切回本地直连</button>` : ''}
+            ${formCancel}<button class="icon-pill-btn primary" data-action="save-remote-hub">保存并接入 Ubuntu Hub</button>
+          </footer>
       ` : `
         <div style="font-size:12px;color:var(--success);padding:8px 11px;border-radius:9px;background:var(--codex-soft)">
           当前页面直接运行于独立后端 Hub (${esc(cfg.hostname || safeOrigin)}) · 支持手机浏览器全天候访问
@@ -204,11 +206,12 @@
         </div>
         <div class="code-box">${esc(macMiniCmd)}</div>
       </div></details>
-    `);
+    `,{icon:'tool'});
   }
 
   /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
   document.addEventListener('click', async (ev) => {
+    if (ev.target.closest('[data-action="retry-hub-connect"]')) return void reloadSnapshot(true);
     if (ui.linkingFromId) {
       if (ev.target.closest('.link-port')) return;
       const targetCard = ev.target.closest('.wf-node');
@@ -219,7 +222,7 @@
       }
       const src = activePage()?.nodes.find(n=>n.id===ui.linkingFromId);
       cancelLinkMode();
-      if (!targetCard) return openDownstreamAt(src,ev.target);
+      if (!targetCard) return openDownstreamAt(src,ev.target,ev);
     }
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
@@ -231,7 +234,8 @@
         const pageId = activePage().id;
         if (act==='remove-resource' && !await askAction('移除资料节点？','仅移除卡片和连线，保留原文件、文档和所有任务。','移除',true)) return;
         await resourceMutation(pageId,act==='remove-resource'?'deleteNode':'unlinkResource',{nodeId,taskId,resourceId,direction});
-        if (byId('modal-backdrop').open) closeModal();
+        if (act==='disconnect-resource' && byId('res-links')) refreshResourceLinks(resourceId);
+        else if (act==='remove-resource' && byId('res-links')) closeModal();
       });
       if (act === 'edit-plan') return void openPlans(actionEl.dataset.nodeId);
       if (act === 'toggle-notif-popover') return toggleNotifPopover();
@@ -259,7 +263,7 @@
         return openModal(`<div class="picker-head"><strong>任务资料 · 约 ${tokens.toLocaleString()} tokens</strong>
           <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
           <small>仅估算本任务挂载的摘要和引用，不含对话历史、全局规则及文件正文。跨设备不会自动复制文件。</small>
-          <pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65">${esc(text)}</pre>`);
+          <pre class="res-preview">${esc(text)}</pre>`);
       }
       if (act === 'browse-inputs') return browseInputs(actionEl.dataset.nodeId);
       if (act === 'toggle-theme') return toggleTheme();
@@ -274,7 +278,13 @@
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
       if (act === 'add-link') { closeModal(); return toggleFeishuForm(true); }
       if (act === 'open-add-workspace') return openAddWorkspaceModal();
-      if (act === 'open-hub-modal') return void runUiTask(openHubModal);
+      if (act === 'open-hub-modal') {
+        if (byId('sync-note').open && modal.open) {
+          modal.close();
+          if (byId('hub-url-inp')) return modal.showModal();
+        }
+        return void runUiTask(openHubModal);
+      }
       if (act === 'open-feishu-root') {
         const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';
         return openExternalUrl(url);
@@ -458,13 +468,33 @@
   });
 
   /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
+  function syncConnectionOverlay() {
+    const overlay=byId('sync-note');
+    const offline=Boolean(ui.snap?.remoteUnavailable || ui.hubDisconnected);
+    overlay.hidden=!offline;
+    if (!offline) {
+      if (overlay.open) overlay.close();
+      return;
+    }
+    const cfg=ui.snap?.hubConfig;
+    byId('hub-reconnect-url').textContent=cfg?.hubUrl || '';
+    overlay.querySelector('[data-action="open-hub-modal"]').hidden=!(isOrcaFrame || ui.snap?.hubMode==='remote-bridged' || cfg?.enabled);
+    if (!overlay.open) {
+      if (ui.linkingFromId) cancelLinkMode();
+      closeDropCreate();
+      byId('toast').hidePopover?.();
+      overlay.oncancel=e=>e.preventDefault();
+      overlay.showModal();
+      ui.wakePoll?.();
+    }
+  }
+
   function renderAll(forceTree = false) {
     overlayPendingNodes();
     for (const page of ui.snap?.pages || []) for (const node of page.nodes) {
       if (node.queueRevision || clientQueueLedger.has(queueKey(page.id,node.id))) reconcileNodeQueue(page.id,node);
     }
-    byId('sync-note').hidden = !ui.snap?.remoteUnavailable;
-    byId('sync-note').textContent = 'Hub 暂时离线 · 本地只读预览 · 正在重连';
+    syncConnectionOverlay();
     trackChanges();
     renderChrome();
     renderWorkflowTrees(forceTree);
@@ -472,23 +502,42 @@
 
   let hiddenSnapDirty = false;
   async function reloadSnapshot(forceTree = false) {
-    if (ui.reloadInFlight) return;
+    if (ui.reloadInFlight) {
+      if (forceTree && (ui.hubDisconnected || ui.snap?.remoteUnavailable)) ui.retryAfterReload=true;
+      return;
+    }
     ui.reloadInFlight = true;
     try {
       const previous = ui.inspectorNodeId;
       const version = navigationVersion;
-      const snapshot = await callHub('mindflow.getSnapshot', {});
+      let snapshot;
+      try {
+        snapshot=await callHub('mindflow.getSnapshot',{});
+      } catch {
+        ui.hubDisconnected=true;
+        syncConnectionOverlay();
+        return;
+      }
+      ui.hubDisconnected=false;
+      if (snapshot.remoteUnavailable) {
+        // Never replace the user's active workspace with the read-only fallback.
+        ui.snap=ui.snap ? {...ui.snap,remoteUnavailable:true,hubConfig:snapshot.hubConfig || ui.snap.hubConfig} : snapshot;
+        syncConnectionOverlay();
+        return;
+      }
       if (version !== navigationVersion || hiddenSnapDirty) return;
       ui.snap = snapshot;
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
       if (ui.inspectorOpen && (previous === ui.inspectorNodeId || !previous)) await refreshInspectorChat(false);
     } catch (err) {
-      byId('sync-note').hidden = false;
-      byId('sync-note').textContent = '连接中断 · 草稿已保留，正在重连';
       console.warn('Snapshot refresh warning:', err);
     } finally {
       ui.reloadInFlight = false;
+      if (ui.retryAfterReload) {
+        ui.retryAfterReload=false;
+        if (ui.hubDisconnected || ui.snap?.remoteUnavailable) void reloadSnapshot(true);
+      }
     }
   }
 
@@ -532,6 +581,7 @@
             next.hubMode = 'remote-bridged';
             next.hubConfig = ui.snap.hubConfig;
           }
+          ui.hubDisconnected=false;
           ui.snap = next;
           if (document.hidden) { hiddenSnapDirty = true; return; }
           renderAll(false);
@@ -553,17 +603,25 @@
     }
     void reloadSnapshot();
   });
+  window.addEventListener('online',()=>void reloadSnapshot(true));
   async function serialPollLoop() {
     let last = Date.now();
     while (true) {
       const busy = Boolean(ui.snap?.totalRunning || ui.busyNodes.size);
-      const interval = busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
-      await new Promise(r=>setTimeout(r,Math.min(3000,Math.max(0,interval-(Date.now()-last)))));
+      const offline=ui.snap?.remoteUnavailable || ui.hubDisconnected;
+      const interval = offline ? 1800 : busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
+      // Interrupt an idle sleep when a manual refresh detects an outage.
+      const interrupted=await new Promise(resolve=>{
+        const timer=setTimeout(()=>resolve(false),Math.min(3000,Math.max(0,interval-(Date.now()-last))));
+        ui.wakePoll=()=>{ clearTimeout(timer); resolve(true); };
+      });
+      ui.wakePoll=null;
+      if (interrupted) { last=Date.now(); continue; }
       if (document.hidden) { last=Date.now(); continue; }
       if (Date.now()-last >= interval) {
         last=Date.now();
         await reloadSnapshot();
-      } else if (ui.inspectorOpen) await refreshInspectorChat();
+      } else if (!offline && ui.inspectorOpen) await refreshInspectorChat();
     }
   }
   void serialPollLoop();

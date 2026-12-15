@@ -143,6 +143,7 @@ SOFTWARE.
 
   let toastTimer = null;
   function showToast(msg) {
+    if (byId('sync-note')?.open && !byId('modal-backdrop')?.open) return;
     const el = document.getElementById('toast');
     el.textContent = String(msg || '');
     el.style.display = 'block';

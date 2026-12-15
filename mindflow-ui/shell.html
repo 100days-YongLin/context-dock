@@ -100,6 +100,7 @@
       <div id="ins-messages" class="ins-messages"></div>
       <section class="compose">
       <div id="compose-queue" class="compose-queue" hidden></div>
+      <section id="pending-question-card" aria-label="待确认" hidden></section>
       <div id="task-inputs"></div>
       <div id="relay-note" hidden>切换模型或设备后，将新建会话接力。</div>
       <select id="target-project" aria-label="目标设备上的 Orca 项目" hidden></select>
@@ -133,6 +134,7 @@
 </div>
 
 <!-- 悬浮无框胶囊菜单 Portal -->
+<div id="drop-create-popover" role="menu" aria-label="创建下游节点" hidden></div>
 <div id="pop-menu" popover="manual" class="pop-menu"></div>
 <div id="notif-popover" popover="manual" class="notif-popover" role="region" aria-label="运行中与已完成任务通知"></div>
 
@@ -166,7 +168,16 @@
   <footer id="lb-strip" class="lb-strip" hidden></footer>
 </dialog>
 
-<div id="sync-note" role="status" hidden></div>
+<dialog id="sync-note" aria-labelledby="hub-reconnect-title" hidden>
+  <div class="reconnect-card">
+    <span class="dot working run-orbit" aria-hidden="true"></span>
+    <h2 id="hub-reconnect-title" autofocus tabindex="-1">正在连接 MindFlow Hub…</h2>
+    <p>草稿已安全保留，网络恢复后自动进入</p>
+    <small id="hub-reconnect-url"></small>
+    <footer><button class="icon-pill-btn primary" data-action="retry-hub-connect">立即重试</button>
+      <button class="icon-pill-btn" data-action="open-hub-modal" hidden>切回本地 / Hub 设置</button></footer>
+  </div>
+</dialog>
 <div role="status" id="toast" popover="manual" class="toast-pill"></div>
 
 <script type="module">

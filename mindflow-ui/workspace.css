@@ -256,7 +256,6 @@
   .group-fields select,.tab-controls input { flex:1; min-width:0; }
   .group-fields input { flex-basis:100%; }
   .group-fields input[hidden] { display:none; }
-  #save-tab { margin-left:auto; }
   .new-tab-group { border-top:1px solid var(--border); padding-top:12px; }
   .new-tab-group summary { color:var(--accent-fg); cursor:pointer; }
   .new-tab-group[open] summary { margin-bottom:10px; }

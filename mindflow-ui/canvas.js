@@ -86,7 +86,7 @@
         la: n.launchedAgent,
         lm: n.launchedModel,
         lh: n.launchedHost,
-        s: n.liveState,
+        s: n.liveState, question:n.pendingQuestionKey,
         sid: n.orcaSessionId,
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
@@ -254,11 +254,53 @@
     showToast(`已断开「${child.title}」与上级的连线`);
   }
 
-  function openDownstreamAt(src,target) {
-    if (src && src.kind!=='resource' && target?.closest('#map-area') && !target.closest('.work-tools,.zoom-hud,.wf-node')) {
-      openResourceModal(src);
-    }
+  const dropCreate=byId('drop-create-popover');
+  let frozenLink=null;
+  function closeDropCreate() {
+    if (!frozenLink) return;
+    frozenLink=null;
+    dropCreate.hidden=true;
+    requestAnimationFrame(drawEdges);
   }
+  function openDownstreamAt(src,target,{clientX,clientY}) {
+    if (!src || !target?.closest('#map-area') || target.closest('.work-tools,.zoom-hud,.wf-node')) return;
+    if (src.kind==='resource') return openTaskModal('create-from-resource',src);
+    frozenLink={fromId:src.id,clientX,clientY};
+    dropCreate.innerHTML=`<small>从「${esc(src.title)}」继续</small>
+      <button role="menuitem" data-drop-choice="agent"><span class="mf-symbol">${ICONS.spark}</span>
+        <span>创建下游 Agent<small>选模型与强度 · 待命子任务或立即执行</small></span></button>
+      <button role="menuitem" data-drop-choice="resource"><span class="mf-symbol feishu">${ICONS.feishu}</span>
+        <span>连接下游资料<small>绑定飞书云文档或 GitHub 仓库输出</small></span></button>`;
+    dropCreate.hidden=false;
+    const right=Math.min(innerWidth,byId('map-area').getBoundingClientRect().right);
+    const w=dropCreate.offsetWidth,h=dropCreate.offsetHeight;
+    const x=clientX+w+16<=right?clientX+8:clientX-w-8;
+    const y=clientY+h+16<=innerHeight?clientY+8:clientY-h-8;
+    dropCreate.style.left=Math.max(8,Math.min(x,right-w-8))+'px';
+    dropCreate.style.top=Math.max(8,y)+'px';
+    const choices=[...dropCreate.querySelectorAll('button')];
+    choices[0].focus({preventScroll:true});
+    dropCreate.onkeydown=e=>{
+      if (e.key==='Enter' && !e.isComposing) {e.preventDefault();e.target.click();return;}
+      if (['ArrowDown','ArrowUp'].includes(e.key)) {
+        e.preventDefault();
+        choices[e.target===choices[0]?1:0].focus();
+      }
+      if (e.key==='Tab') closeDropCreate();
+    };
+    dropCreate.onclick=e=>{
+      const choice=e.target.closest('button')?.dataset.dropChoice;
+      if (!choice) return;
+      closeDropCreate();
+      const current=activePage()?.nodes.find(n=>n.id===src.id);
+      if (current) choice==='agent'?openTaskModal('create-child',current):openResourceModal(current);
+    };
+    drawEdges();
+  }
+  document.addEventListener('pointerdown',e=>{
+    if (frozenLink && !dropCreate.contains(e.target)) closeDropCreate();
+  },true);
+  window.addEventListener('resize',closeDropCreate);
 
   function bindLinkPort(card, nodeId) {
     const port = card.querySelector('.link-port');
@@ -315,6 +357,9 @@
           return;
         }
         if (dragged) {
+          const swallow=ev=>{ev.preventDefault();ev.stopImmediatePropagation();};
+          document.addEventListener('click',swallow,{capture:true,once:true});
+          setTimeout(()=>document.removeEventListener('click',swallow,true),0);
           const hit = document.elementFromPoint(up.clientX, up.clientY)?.closest('.wf-node');
           const targetId = hit?.dataset?.nodeId || '';
           cancelLinkMode();
@@ -322,7 +367,7 @@
             void runUiTask(() => finishManualLink(nodeId, targetId));
           } else if (!targetId) {
             const src = activePage()?.nodes.find(n=>n.id===nodeId);
-            openDownstreamAt(src,document.elementFromPoint(up.clientX,up.clientY));
+            openDownstreamAt(src,document.elementFromPoint(up.clientX,up.clientY),up);
           }
           return;
         }
@@ -331,8 +376,8 @@
         const hint = document.querySelector('.work-hint');
         const srcNode = activePage()?.nodes?.find((n) => n.id === nodeId);
         if (hint && srcNode) {
-          hint.textContent = srcNode.kind==='resource' ? '点击任务卡片添加输入资料，按 Esc 取消' :
-            '点击目标卡片连接，或点画布空白处绑定下游飞书文档或仓库，按 Esc 取消';
+          hint.textContent = srcNode.kind==='resource' ? '点击任务卡片添加输入资料，或点空白画布新建 Agent（Esc 取消）' :
+            '点击目标卡片连接，或点空白画布直接新建 Agent / 资料（Esc 取消）';
         }
         drawEdges();
       };
@@ -466,14 +511,16 @@
         paths.push(`<foreignObject x="${mx - 84}" y="${my - 23}" width="168" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${isWorking ? 'working' : ''} ${agentCls}">${esc(wireModel)}</div></foreignObject>`);
       }
     }
-    if (ui.linkingFromId && ui.linkPreview) {
-      const srcEl = document.getElementById(`wf-node-${ui.linkingFromId}`);
+    const preview=frozenLink || ui.linkPreview;
+    if (preview) {
+      const srcEl = document.getElementById(`wf-node-${preview.fromId}`);
       if (srcEl) {
         const sr = srcEl.getBoundingClientRect();
         const px1 = (sr.right - planeRect.left) / scale;
         const py1 = (sr.top + sr.height / 2 - planeRect.top) / scale;
-        const px2 = (ui.linkPreview.clientX - planeRect.left) / scale;
-        const py2 = (ui.linkPreview.clientY - planeRect.top) / scale;
+        const px2 = (preview.clientX - planeRect.left) / scale;
+        const py2 = (preview.clientY - planeRect.top) / scale;
+        if (frozenLink) paths.push(`<circle cx="${px2}" cy="${py2}" r="4" fill="var(--accent)"/>`);
         const dir = px2 >= px1 ? 1 : -1;
         const pbend = Math.max(28, Math.abs(px2 - px1) * 0.45);
         paths.push(`<path class="edge-curve preview" d="M ${px1} ${py1} C ${px1 + dir * pbend} ${py1}, ${px2 - dir * pbend} ${py2}, ${px2} ${py2}" />`);
@@ -550,7 +597,8 @@
     if (document.querySelector('dialog[open]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
-      if (ui.linkingFromId) cancelLinkMode();
+      if (frozenLink) closeDropCreate();
+      else if (ui.linkingFromId) cancelLinkMode();
       else if (ui.notifOpen) closeNotifPopover();
       else if (ui.menuOpen) closePopMenu();
       else if (document.getElementById('feishu-inline-form').classList.contains('open')) toggleFeishuForm(false);
@@ -711,50 +759,6 @@
     })();
     // The UI already reports this error. Dependent sends still await the rejecting promise.
     entry.tail.catch(()=>{});
-  }
-
-  async function spawnChildBranch(parentId) {
-    const page=activePage();
-    if (!page) return;
-    const parent=page.nodes.find(n=>n.id===parentId);
-    const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
-    const title=parentId?'新子任务':'新任务';
-    const previous=page.selectedNodeId;
-    const node={id:nodeId,parentId,title,agent:parent?.agent || 'antigravity',model:parent?.model || 'gemini-4-neon',
-      effort:parent?.effort || '',host:parent?.host || page.projectHost || 'auto',liveState:'idle',createdAt:Date.now(),
-      outputs:[],orcaSessionId:'',prompt:'',inputs:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
-        id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
-      }))};
-    page.nodes.push(node);
-    page.selectedNodeId=ui.snap.selectedNodeId=nodeId;
-    const create=()=>callHub('mindflow.mutate',{op:'addNode',pageId:page.id,nodeId,parentId,title});
-    const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
-    const promise=Promise.resolve(dependency).then(create);
-    pendingNodeCreates.set(nodeId,{node,pageId:page.id,promise});
-    renderAll(true);
-    locateTask(nodeId,true);
-    const editor=byId('task-name');
-    try {
-      const result=await promise;
-      const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===nodeId);
-      if (!saved) throw Error('服务端未返回新任务，请刷新后重试');
-      const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===nodeId);
-      if (current) Object.assign(current,saved,{title:current.title,note:current.note,prompt:current.prompt});
-      else ui.snap.pages.find(p=>p.id===page.id)?.nodes.push(saved);
-    } catch (err) {
-      const current=ui.snap.pages.find(p=>p.id===page.id);
-      if (current) {
-        current.nodes=current.nodes.filter(n=>n.id!==nodeId);
-        if (current.selectedNodeId===nodeId) current.selectedNodeId=previous;
-      }
-      if (ui.snap.selectedNodeId===nodeId) ui.snap.selectedNodeId=previous;
-      if (editor?.isConnected && editor===byId('task-name')) closeModal();
-      if (ui.inspectorNodeId===nodeId) closeInspector();
-      showToast(err.message);
-    } finally {
-      pendingNodeCreates.delete(nodeId);
-      renderAll(true);
-    }
   }
 
   async function removeNode(nodeId) {

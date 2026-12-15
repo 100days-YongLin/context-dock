@@ -1,7 +1,7 @@
 // Read tab metadata only. Empty structured chats can be absent from agent list.
 import path from 'node:path'
 import os from 'node:os'
-import { currentTool, profileDatabase, querySqliteJson } from './history.mjs'
+import { pendingQuestionSql, currentTool, profileDatabase, querySqliteJson } from './history.mjs'
 
 const query = `
 SELECT domain, '' AS part_key, payload FROM profile_state_documents
@@ -15,6 +15,7 @@ SELECT r.session_id AS sid,
        json_extract(r.record_json, '$.options.model') AS model,
        json_extract(r.record_json, '$.options.effort') AS effort,
        json_extract(r.record_json,'$.createdAt') AS created_at,
+       ${pendingQuestionSql('s.session_id','s.epoch',true)} AS question_ordinal,
        s.session_id IS NOT NULL AS has_chat_state,
        COALESCE(s.derived_turn_item_id,'') != '' AS active_turn,
        COALESCE(s.last_activity_at,0) AS last_activity_at,
@@ -85,7 +86,7 @@ async function sessionLineageMap() {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
       map.set(row.sid,{model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
-        hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
+        questionOrdinal:row.question_ordinal,hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
         hasRunningTool:!!row.has_running_tool,lastRole:row.last_role,lastActivityAt:row.last_activity_at})
     }
     return map
@@ -157,6 +158,7 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
       (meta.lastRole === 'assistant' || Date.now()-Math.max(Number(a.updatedAt || 0),Number(meta.lastActivityAt || 0)) > 5000)
     return {
       ...a,
+      ...(meta?.questionOrdinal ? {hasPendingQuestion:true,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
       ...(finished ? {state:meta.lastRole ? 'done' : 'idle'} : {}),
       ...(folder ? {folderPath:folder.workDir} : {}),
       ...(meta?.effort ? {effort:meta.effort} : {}),

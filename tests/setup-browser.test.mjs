@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import {spawnSync} from 'node:child_process'
+import {spawn,spawnSync} from 'node:child_process'
+import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
 import {allowed,browserEnv,privateDir,version} from '../scripts/browser-mcp.mjs'
 
@@ -24,10 +25,46 @@ test('dedicated browser rejects code execution, inherited endpoints and file acc
   assert.deepEqual(Object.keys(browserEnv('/base','/base/session')).sort(),['HOME','LANG','PATH','PLAYWRIGHT_BROWSERS_PATH','TMPDIR'])
 })
 
+// Written into the isolated fake npm project. Never import a real browser.
+function fakePlaywright() {
+  const fs=require('node:fs')
+  const exe=()=>process.env.PLAYWRIGHT_BROWSERS_PATH+'/chromium-1/fake'
+  exports.chromium={executablePath:exe,async launchPersistentContext(profile,options){
+    if (!profile.endsWith('/session/profile') || options.headless!==false || !options.chromiumSandbox ||
+        process.env.PLAYWRIGHT_MCP_CDP_ENDPOINT || options.args.some(a=>a.includes('://'))) throw Error('unsafe')
+    fs.appendFileSync('login-events','open\n')
+    return {pages:()=>[{isClosed:()=>false,url:()=>fs.existsSync('unexpected')?'unexpected':'about:blank'}],
+      async close(){fs.appendFileSync('login-events','cleanup\n')},
+      async waitForEvent(event,{timeout}) {
+        if(event!=='close'||timeout!==0) throw Error('wrong event')
+        while (!fs.existsSync('closed')) await new Promise(r=>setTimeout(r,25))
+        fs.appendFileSync('login-events','closed\n')
+      }}
+  }}
+}
+
+function fakeInstall() {
+  const fs=require('node:fs')
+  fs.appendFileSync('installs','browser\n')
+  fs.mkdirSync('browsers/chromium-1',{recursive:true})
+  fs.writeFileSync('browsers/chromium-1/INSTALLATION_COMPLETE','')
+  fs.writeFileSync('browsers/chromium-1/fake','fixture',{mode:0o700})
+}
+
 function fixture(t) {
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'browser test ')))
   t.after(()=>fs.rmSync(home,{force:true,recursive:true}))
   const base=path.join(home,'.local/share/mindflow-browser/v'+version)
+  const entry=path.join(home,'setup-browser.mjs')
+  fs.copyFileSync(script,entry)
+  fs.copyFileSync(path.join(path.dirname(script),'browser-mcp.mjs'),path.join(home,'browser-mcp.mjs'))
+  fs.writeFileSync(path.join(home,'browser-doctor.mjs'),`
+    import fs from 'node:fs'
+    export async function doctor(launcher,{quiet}) {
+      fs.appendFileSync('diagnostics','doctor\\n')
+      if (fs.existsSync('fail')) throw Error('mock failure')
+      if (!quiet) console.log('manual')
+    }`)
   const executable=(name,body)=>fs.writeFileSync(path.join(home,name),'#!'+process.execPath+'\nconst fs=require("node:fs")\n'+body,{mode:0o700})
   executable('codex',`
     const [kind,op,name,sep,command,...args]=process.argv.slice(2)
@@ -47,10 +84,18 @@ function fixture(t) {
     fs.mkdirSync('node_modules/@playwright/mcp',{recursive:true})
     fs.writeFileSync('node_modules/@playwright/mcp/package.json','{"version":"${version}"}')
     fs.mkdirSync('node_modules/playwright',{recursive:true})
-    fs.writeFileSync('node_modules/playwright/cli.js',"const fs=require('node:fs');fs.mkdirSync('browsers/chromium-1',{recursive:true});fs.writeFileSync('browsers/chromium-1/INSTALLATION_COMPLETE','')")
+    fs.appendFileSync(process.env.HOME+'/installs','npm\\n')
+    fs.writeFileSync('node_modules/@playwright/mcp/cli.js','')
+    fs.mkdirSync('node_modules/playwright-core/lib',{recursive:true})
+    fs.writeFileSync('node_modules/playwright-core/lib/coreBundle.js','')
+    fs.writeFileSync('node_modules/playwright-core/browsers.json','{}')
+    fs.writeFileSync('node_modules/playwright/index.js',${JSON.stringify('('+fakePlaywright.toString()+')()')})
+    fs.writeFileSync('node_modules/playwright/cli.js',${JSON.stringify('('+fakeInstall.toString()+')()')})
   `)
-  const run=(...args)=>spawnSync(process.execPath,[script,...args],{cwd:home,encoding:'utf8',env:{HOME:home,PATH:home}})
-  return {home,base,run}
+  const opts={cwd:home,encoding:'utf8',timeout:15000,env:{HOME:home,PATH:home,PLAYWRIGHT_MCP_CDP_ENDPOINT:'forbidden'}}
+  const run=(...args)=>spawnSync(process.execPath,[entry,...args],opts)
+  const start=mode=>spawn(process.execPath,[entry,mode],opts)
+  return {home,base,run,start}
 }
 
 test('private prefix protects ancestor npm project, registration is repeatable and removable',t=>{
@@ -87,4 +132,86 @@ test('refuse conflicting registrations and shared or symlinked browser directori
   assert.throws(()=>privateDir(path.join(home,'alias')),/0700/)
   fs.chmodSync(dir,0o755)
   assert.throws(()=>privateDir(dir),/0700/)
+})
+
+test('ensure caches success only, repairs missing components independently and never adopts a parent',t=>{
+  const {home,base,run}=fixture(t)
+  const read=file=>fs.readFileSync(path.join(base,file),'utf8')
+  const ensure=registered=>{
+    const r=run('--ensure')
+    assert.equal(r.status,0,r.stderr)
+    assert.equal(r.stdout,JSON.stringify({ready:true,registeredNow:registered})+'\n')
+  }
+  fs.writeFileSync(path.join(home,'fail'),'')
+  assert.equal(run('--ensure').status,1)
+  assert.ok(!fs.existsSync(path.join(base,'verified.sha256')))
+  assert.ok(!fs.existsSync(path.join(home,'registration')))
+  fs.unlinkSync(path.join(home,'fail'))
+  ensure(true)
+  ensure(false)
+  const counts=()=>fs.readFileSync(path.join(home,'diagnostics'),'utf8').trim().split('\n').length
+  assert.equal(counts(),2)
+  fs.appendFileSync(path.join(home,'browser-mcp.mjs'),'\n// new launcher')
+  ensure(false)
+  assert.equal(counts(),3)
+  assert.equal(read('installer/installs'),'npm\n')
+  assert.equal(read('installs'),'browser\n')
+  fs.unlinkSync(path.join(base,'browsers/chromium-1/fake'))
+  ensure(false)
+  assert.equal(read('installs'),'browser\nbrowser\n')
+  fs.unlinkSync(path.join(base,'node_modules/@playwright/mcp/cli.js'))
+  ensure(false)
+  assert.equal(read('installer/installs'),'npm\nnpm\n')
+  assert.equal(read('installs'),'browser\nbrowser\n')
+  fs.unlinkSync(path.join(home,'registration'))
+  ensure(true)
+  assert.equal(run('--doctor').stdout,'manual\n')
+  assert.equal(counts(),6)
+})
+
+test('dashboard login confirms only its own blank page, waits for close and excludes concurrent calls',async t=>{
+  const {base,run,start}=fixture(t)
+  assert.equal(run('--ensure').status,0)
+  assert.equal(run('--dashboard-login','https://example.invalid').status,1)
+  const child=start('--dashboard-login')
+  const closed=once(child,'close')
+  t.after(()=>{if(child.exitCode===null) child.kill()})
+  const [data]=await Promise.race([once(child.stdout,'data'),closed.then(()=>{throw Error('early exit')})])
+  assert.equal(String(data),'LOGIN_READY\n')
+  assert.equal(child.exitCode,null)
+  assert.match(run('--dashboard-login').stderr,/正在准备或登录/)
+  fs.writeFileSync(path.join(base,'closed'),'')
+  assert.equal((await closed)[0],0)
+  assert.equal(fs.readFileSync(path.join(base,'login-events'),'utf8'),'open\nclosed\n')
+  const lock=path.join(base,'session/profile/SingletonLock')
+  fs.symlinkSync('host-'+process.pid,lock)
+  const r=run('--dashboard-login')
+  assert.equal(r.status,1)
+  assert.equal(r.stdout,'')
+  assert.match(r.stderr,/占用/)
+  fs.unlinkSync(lock)
+  fs.writeFileSync(path.join(base,'unexpected'),'')
+  const unexpected=run('--dashboard-login')
+  assert.equal(unexpected.status,1)
+  assert.equal(unexpected.stdout,'')
+  assert.match(fs.readFileSync(path.join(base,'login-events'),'utf8'),/cleanup/)
+})
+
+test('Dashboard PATH prefers listed user Codex and stale setup lock recovers without replacing other versions',t=>{
+  const {home,base}=fixture(t)
+  const userBin=path.join(home,'.npm-global/bin')
+  fs.mkdirSync(userBin,{recursive:true})
+  fs.renameSync(path.join(home,'codex'),path.join(userBin,'codex'))
+  fs.writeFileSync(path.join(home,'codex'),'#!/bin/sh\nexit 9\n',{mode:0o700})
+  const run=()=>spawnSync(process.execPath,[path.join(home,'setup-browser.mjs'),'--ensure'],
+    {cwd:home,encoding:'utf8',timeout:15000,env:{HOME:home,PATH:[home,userBin].join(path.delimiter)}})
+  privateDir(path.dirname(base))
+  fs.symlinkSync('2147483647',path.join(path.dirname(base),'setup.lock'))
+  const first=run()
+  assert.equal(first.status,0,first.stderr)
+  const pkg=path.join(base,'node_modules/@playwright/mcp/package.json')
+  const other='{"version":"custom"}'
+  fs.writeFileSync(pkg,other)
+  assert.match(run().stderr,/其他版本/)
+  assert.equal(fs.readFileSync(pkg,'utf8'),other)
 })

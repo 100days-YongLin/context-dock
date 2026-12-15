@@ -61,7 +61,7 @@ async function client(launcher,fn) {
     try {await closed} finally {clearTimeout(timer)}
   }
 }
-export async function doctor(launcher) {
+export async function doctor(launcher,{quiet=false}={}) {
   const server=fixture()
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
@@ -95,6 +95,6 @@ export async function doctor(launcher) {
       await call('browser_navigate',{url})
       assert.ok((await call('browser_snapshot')).includes('saved-'+token),'重启后未读到自检数据')
     })
-    console.log('通过：无头隔离、配置互斥、回环网页打开、填写、点击、回读、关闭与进程重启持久化')
+    if (!quiet) console.log('通过：无头隔离、配置互斥、回环网页打开、填写、点击、回读、关闭与进程重启持久化')
   } finally {server.close()}
 }

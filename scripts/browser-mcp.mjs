@@ -33,23 +33,35 @@ async function main() {
   process.umask(0o077)
   const base=privateDir(path.dirname(here))
   const mode=process.argv[2]
-  if (!['--serve','--login','--probe'].includes(mode) || process.argv.length!==3) throw Error('无效启动方式')
+  if (!['--serve','--login','--dashboard-login','--probe'].includes(mode) || process.argv.length!==3) throw Error('无效启动方式')
   const dir=privateDir(path.join(base,mode==='--probe'?'probe':'session'))
   for (const name of ['home','tmp','output','profile']) privateDir(path.join(dir,name))
   const env=browserEnv(base,dir)
   const profile=path.join(dir,'profile')
   // MCP removes the exact default switch from persistent Chromium launches.
   const args=['--disable-extensions=true','--disable-sync','--disable-background-networking']
-  if (mode==='--login') {
-    if (!process.stdin.isTTY) throw Error('仅可在本机终端主动登录')
+  if (mode==='--login' || mode==='--dashboard-login') {
+    if (mode==='--login' && !process.stdin.isTTY) throw Error('仅可在本机终端主动登录')
     if (fs.lstatSync(path.join(profile,'SingletonLock'),{throwIfNoEntry:false})) {
       throw Error('专用配置已被占用，请先在原会话调用 browser_close')
     }
     process.env=env
     const {chromium}=createRequire(import.meta.url)('playwright')
     const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:false,chromiumSandbox:true,args})
-    console.log('仅在新建的专用浏览器中手动登录，完成后关闭专用窗口。')
-    await context.waitForEvent('close',{timeout:0})
+    // Only acknowledge a live, blank page in this newly launched persistent context.
+    // No navigation, automation of login, or access to the user's regular Chrome.
+    try {
+      const pages=context.pages()
+      if (pages.length!==1 || pages[0].isClosed() || pages[0].url()!=='about:blank') {
+        throw Error('未能确认专用空白窗口')
+      }
+      const closed=context.waitForEvent('close',{timeout:0})
+      console.log(mode==='--dashboard-login'?'LOGIN_READY':'仅在新建的专用浏览器中手动登录，完成后关闭专用窗口。')
+      await closed
+    } catch (error) {
+      await context.close().catch(()=>{})
+      throw error
+    }
     return
   }
   const config=path.join(dir,'launch.json')

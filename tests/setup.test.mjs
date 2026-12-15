@@ -11,7 +11,7 @@ async function sandbox(t) {
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
   const home=path.join(dir,'home'),plugin=path.join(dir,'context-dock-plugin')
   for (const d of [home,path.join(dir,'scripts'),path.join(plugin,'src')]) fs.mkdirSync(d,{recursive:true})
-  for (const f of ['.gitignore','scripts/setup.mjs','scripts/configure-mcp-path.mjs','scripts/orca-plugin.template.json','scripts/install-dashboard.sh']) {
+  for (const f of ['.gitignore','context-dock-plugin/src/client-git.mjs','scripts/setup.mjs','scripts/configure-mcp-path.mjs','scripts/orca-plugin.template.json','scripts/install-dashboard.sh']) {
     fs.copyFileSync(new URL('../'+f,import.meta.url),path.join(dir,f))
   }
   const script=path.join(plugin,'src/mcp-server.mjs')

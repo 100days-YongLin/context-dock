@@ -6,6 +6,8 @@ import {fileURLToPath} from 'node:url'
 import {spawnSync} from 'node:child_process'
 import {configure,currentManifest,plugin,root,script,template} from './configure-mcp-path.mjs'
 
+import {initializePersonal} from '../context-dock-plugin/src/client-git.mjs'
+
 const usage='node scripts/setup.mjs [--check | --doctor]'
 const url='http://127.0.0.1:18960'
 const label='local.context-dock.dashboard'
@@ -130,6 +132,9 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
   }
   if (check) return console.log('只读预检通过。安装或续装请运行 node scripts/setup.mjs')
   if (install) {
+    if (!manifest && state==='missing' && service==='missing') {
+      console.log(initializePersonal()?'已创建本机 personal 分支。':'保留当前版本。仅干净的官方 main 首装自动建立 personal 分支。')
+    }
     manifest=configure()
     cli('check',plugin)
     if (state==='missing') cli('dev','load',plugin,'--environment','local')

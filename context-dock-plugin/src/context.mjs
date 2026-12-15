@@ -23,12 +23,19 @@ export function compactInputs(inputs) {
   })
 }
 
+export function hzpjLine({title,projectId}) {
+  const scope = projectId ? JSON.stringify({projectId,title}) : '全部我的任务'
+  return '- HZPJ '+scope+'。仅使用本机 hzpj_personal 只读查询，先用 hzpj_whoami 确认 human，再用 hzpj_list_my_work_items 读取我的任务'+
+    (projectId?'，按 projectId 筛选':'')+'。不可写入或自动同步，工具不可用时停止查询。'
+}
+
 export function contextHeader(inputs, handoff = '') {
   const lines = []
   if (handoff) lines.push('【上游/前序节点接力背景】',handoff,'')
   if (inputs?.length) {
     lines.push('【本节点挂载的输入上下文】')
     for (const i of compactInputs(inputs)) {
+      if (i.kind==='hzpj') { lines.push(hzpjLine(i)); continue }
       if (i.kind==='server') { lines.push(serverLine(i)); continue }
       if (i.kind==='github') {
         lines.push('- GitHub 仓库 '+i.repoSlug+(i.branch?' 分支 '+i.branch:'')+' 链接 '+i.url+' 远端 '+i.remoteUrl)

@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hzpjOverview, overviewAction } from './hzpj-overview.mjs'
 import { dispatchHubAction } from './action-router.mjs'
 import { getFullSnapshot, getMountedVaultDir, readVaultState, saveVaultState } from './vault-core.mjs'
 
@@ -15,6 +16,7 @@ const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
 export const READ_ONLY_ACTIONS = new Set([
+  overviewAction,
   'mindflow.nativeSessions',
   'vault.getSnapshot',
   'mindflow.getSnapshot',
@@ -163,7 +165,10 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
       try {
         const body = await readJsonBodyBounded(req)
         const actionName = String(body.name || '')
-        const output = await dispatchHubAction(actionName, body.input || {})
+        if (actionName===overviewAction) res.setHeader('Cache-Control','no-store')
+        const output = actionName===overviewAction
+          ? await hzpjOverview(req)
+          : await dispatchHubAction(actionName, body.input || {})
         if (actionName === 'vault.switchMount') {
           if (onMountChange) onMountChange()
           else attachVaultWatch(onVaultChange)

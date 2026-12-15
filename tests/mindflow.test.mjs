@@ -1375,3 +1375,87 @@ test('Hub resolves drops on the selected worker and adds the returned reference 
   assert.equal(node.size,size)
   assert.equal(node.filePath,filePath)
 })
+
+test('Hub stop uses the session owner, pauses queued work and explicit run resumes it',async t=>{
+  const dir=fixture(t)
+  const node={id:'n',host:'mini',launchedHost:'mac',orcaSessionId:'sid',inputs:[],messageQueue:[{id:'q_test123',text:'待发'}]}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
+  const {api,buildSnapshot}=await hub(t,dir)
+  const beat=state=>api('worker/heartbeat',{workerId:'mac',agents:[{orcaSessionId:'sid',state}]})
+  await beat('working')
+  const input={pageId:'p',nodeId:'n'}
+  const stop=api('request',{name:'mindflow.stopNode',input})
+  const {jobs:[job]}=await api('worker/poll?workerId=mac')
+  assert.equal(job.type,'stopNode')
+  assert.equal(job.payload.orcaSessionId,'sid')
+  await api('worker/result',{jobId:job.jobId,result:{mode:'requested'}})
+  const stopped=(await stop).output.snapshot.pages[0].nodes[0]
+  assert.equal(stopped.queuePaused,true)
+  assert.equal(stopped.messageQueue[0].text,'待发')
+  await beat('done')
+  await api('request',{name:'mindflow.mutate',input:{...input,op:'updateNode',host:'mac'}})
+  const run=api('request',{name:'mindflow.runNode',input:{...input,promptOverride:'主动发送'}})
+  const {jobs:[next]}=await api('worker/poll?workerId=mac')
+  assert.equal(next.type,'runNode')
+  assert.match(next.payload.node.prompt,/主动发送/)
+  await api('worker/result',{jobId:next.jobId,result:{workerId:'mac',orcaSessionId:'sid'}})
+  assert.equal((await run).ok,true)
+  assert.equal(buildSnapshot().pages[0].nodes[0].queuePaused,undefined)
+})
+
+test('local stop cancels the in-flight CLI and does not wake the completed session or drain attachments',async t=>{
+  const dir=fixture(t), bin=path.join(dir,'fake-orca')
+  const original=process.env.ORCA_CLI_COMMAND
+  process.env.ORCA_CLI_COMMAND=bin
+  t.after(()=>{process.env.ORCA_CLI_COMMAND=original})
+  fs.writeFileSync(bin,`#!/bin/sh
+if [ "$1 $2" = "agent send" ]; then
+  echo "$@" >> '${dir}/calls'
+  exec /bin/sleep 8
+elif [ "$1 $2" = "agent show" ]; then
+  echo '{"kind":"chat","places":[{"state":"done"}]}'
+else
+  echo '{}'
+fi`,{mode:0o755})
+  const node={id:'n',host:'local',orcaSessionId:'sid',inputs:[],messageQueue:[{id:'q_pending',text:'保留',fileMeta:[{name:'file.txt'}]}]}
+  fs.writeFileSync(path.join(dir,'mindflow.json'),JSON.stringify({activePageId:'p',pages:[{id:'p',workDir:dir,nodes:[node]}]}))
+  const {runOrSteerMindflowNode,stopMindflowNode}=await import('../context-dock-plugin/src/mindflow-core.mjs?offline-stop')
+  const ids={pageId:'p',nodeId:'n'}
+  const cancelled=assert.rejects(runOrSteerMindflowNode(dir,{...ids,promptOverride:'正在派发'}),/已取消派发/)
+  for (let i=0;i<300 && !fs.existsSync(dir+'/calls');i++) await new Promise(r=>setTimeout(r,20))
+  assert.ok(fs.existsSync(dir+'/calls'))
+  const result=await stopMindflowNode(dir,ids)
+  await cancelled
+  assert.equal(result.mode,'already_done')
+  assert.equal(result.snapshot.pages[0].nodes[0].queuePaused,true)
+  assert.deepEqual(result.snapshot.pages[0].nodes[0].messageQueue,node.messageQueue)
+  assert.doesNotMatch(fs.readFileSync(dir+'/calls','utf8'),/停止指令|保留/)
+})
+
+test('offline loopback worker refreshes session status before returning the stop result',async t=>{
+  const dir=fixture(t), bin=path.join(dir,'mock-cli')
+  fs.writeFileSync(bin,`#!/bin/sh
+case "$1 $2" in
+ "agent list")
+   state=working
+   if [ -f '${dir}/stop-request' ]; then state=done; fi
+   printf '{"agents":[{"orcaSessionId":"sid","state":"%s"}]}' "$state";;
+ "agent show") echo '{"kind":"chat","places":[{"state":"working"}]}';;
+ "agent send") echo "$@" > '${dir}/stop-request'; echo '{}';;
+ *) echo '{}';;
+esac`,{mode:0o755})
+  const node={id:'n',host:'mock',orcaSessionId:'sid',inputs:[]}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
+  const {api,server}=await hub(t,dir)
+  const {startMindflowWorkerConnector}=await import('../mindflow-hub/worker-agent.mjs')
+  const worker=startMindflowWorkerConnector({hubUrl:'http://127.0.0.1:'+server.address().port,
+    token:'test',workerId:'mock',orcaBin:bin,vaultDir:path.join(dir,'no-vault')})
+  try {
+    await worker.triggerHeartbeat()
+    const result=await api('request',{name:'mindflow.stopNode',input:{pageId:'p',nodeId:'n'}})
+    assert.ok(result.ok,result.error)
+    assert.equal(result.output.mode,'requested')
+    assert.equal(result.output.snapshot.pages[0].nodes[0].liveState,'done')
+    assert.match(fs.readFileSync(dir+'/stop-request','utf8'),/agent send orca_session_id:sid 【MindFlow停止指令】.*--now --json/)
+  } finally {worker.stop()}
+})

@@ -130,7 +130,9 @@
 
     const outputs = cleanNodeOutputs(node.outputs);
     byId('ins-title').textContent = node.title;
-    document.querySelector('.compose').hidden=Boolean(node.planId);
+    const compose=document.querySelector('.compose');
+    compose.classList.toggle('plan-stop',Boolean(node.planId));
+    compose.hidden=Boolean(node.planId && !isNodeStoppable(page,node));
     byId('ins-orca-btn').hidden=Boolean(node.planId);
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
@@ -211,9 +213,7 @@
     const steerBtn = byId('ins-steer-btn');
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
-    if (steerBtn) {
-      steerBtn.hidden = !isSessionActive;
-    }
+    steerBtn.dataset.available=String(isSessionActive);
     updateSendAvailability();
     const label = launchBusyBlock
       ? '启动中'

@@ -9,6 +9,7 @@ import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTa
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort, effortChanged, effortOptions, launchWithEffort } from './subagent.mjs'
+import { createDispatchRegistry, interruptSession, stopTarget, stopPlan } from './stop.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -41,7 +42,8 @@ function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`
 }
 
-async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
+async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
+  if (signal?.aborted) throw Error('已取消派发')
   if (!fs.existsSync(ORCA_BIN)) {
     throw new Error(`未找到 Orca CLI: ${ORCA_BIN}`)
   }
@@ -50,12 +52,13 @@ async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
   try {
     const res = await execFileAsync(ORCA_BIN, finalArgs, {
       cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
-      timeout: timeoutMs,
+      signal, timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       env: cleanOrcaEnv()
     })
     stdout = res.stdout
   } catch (err) {
+    if (signal?.aborted) throw Error('已取消派发')
     if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
       try {
         const errJson = JSON.parse(err.stdout)
@@ -631,6 +634,21 @@ function syncNodeInputsToVaultSession(root,sid,title,dir,inputs,previous) {
 }
 
 const localRunningLocks = new Set()
+const localDispatches=createDispatchRegistry()
+
+export async function stopMindflowNode(vaultDir,input) {
+  const root=ensureVault(vaultDir)
+  const node=stopTarget(readMindflowRaw(root),input)
+  localQueue(root).setPaused(input,true)
+  localBots(root).suppressTurn(input)
+  const interrupt=(host,payload)=>interruptSession(runOrcaJson,localDispatches,{
+    ...payload,environment:host?.startsWith('env:') ? host.slice(4) : ''
+  })
+  const result=node.planId ? await stopPlan(localScheduler(root),node.planId,interrupt)
+    : await interrupt(node.launchedHost || node.host,{nodeId:node.id,orcaSessionId:node.orcaSessionId})
+  return {mode:result.mode,snapshot:await getMindflowSnapshot(root)}
+}
+
 const schedulers=new Map()
 
 async function dispatchLocalPlan(host,type,payload) {
@@ -638,7 +656,13 @@ async function dispatchLocalPlan(host,type,payload) {
   if (type==='readChat') return readOrcaHistory(runOrcaJson,payload.orcaSessionId,payload.cursor)
   const {node,workDir}=payload
   if (!fs.existsSync(workDir)) throw Error('计划项目目录不可用')
-  const options={cwd:workDir,timeoutMs:25000}
+  const dispatch=localDispatches.begin(node)
+  try { return await runPlanStep(node,workDir,dispatch.signal) }
+  finally { dispatch.release() }
+}
+
+async function runPlanStep(node,workDir,signal) {
+  const options={cwd:workDir,timeoutMs:25000,signal}
   if (node.orcaSessionId) {
     await runOrcaJson(['agent','send','orca_session_id:'+node.orcaSessionId,node.prompt,'--now'],options)
     return {orcaSessionId:node.orcaSessionId,execWorkDir:workDir}
@@ -717,7 +741,7 @@ async function drainLocalMessageQueues(root, liveAgentMap) {
     const raw = readMindflowRaw(root)
     for (const page of raw.pages || []) {
       for (const node of page.nodes || []) {
-        if (!Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
+        if (node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
         if (node.planId) continue
         const lockKey = `${page.id}::${node.id}`
         if (localRunningLocks.has(lockKey)) continue
@@ -771,7 +795,10 @@ export async function runOrSteerMindflowNode(
   if (localRunningLocks.has(lockKey)) {
     throw new Error('该节点正在派发执行中，请勿重复点击')
   }
+  localBots(root).beginTurn({pageId,nodeId},raw)
+  if (node.queuePaused) localQueue(root).setPaused({pageId,nodeId},false)
   localRunningLocks.add(lockKey)
+  const dispatch=localDispatches.begin(node)
 
   try {
 
@@ -806,7 +833,7 @@ export async function runOrSteerMindflowNode(
     const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
     if (steer) sendArgs.push('--now')
     if (envSelector) sendArgs.push('--environment', envSelector)
-    await runOrcaJson(sendArgs, { cwd: taskDir, timeoutMs: 15000 })
+    await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: taskDir, timeoutMs: 15000 })
 
     saveMindflowRaw(root, (st) => {
       const p = st.pages.find((x) => x.id === pageId)
@@ -850,7 +877,7 @@ export async function runOrSteerMindflowNode(
 
   let launchRes
   try {
-    launchRes = await launchWithEffort(runOrcaJson,launchArgs, {
+    launchRes = await launchWithEffort(runOrcaJson,launchArgs, { signal:dispatch.signal,
       cwd: !envSelector && execWorkDir ? execWorkDir : os.homedir(),
       timeoutMs: 25000
     },node)
@@ -860,7 +887,7 @@ export async function runOrSteerMindflowNode(
         cwd: execWorkDir,
         timeoutMs: 6000
       }).catch(() => {})
-      launchRes = await launchWithEffort(runOrcaJson,launchArgs, {
+      launchRes = await launchWithEffort(runOrcaJson,launchArgs, { signal:dispatch.signal,
         cwd: execWorkDir,
         timeoutMs: 25000
       },node)
@@ -917,6 +944,7 @@ export async function runOrSteerMindflowNode(
 
   return await getMindflowSnapshot(root)
   } finally {
+    dispatch.release()
     localRunningLocks.delete(lockKey)
   }
 }

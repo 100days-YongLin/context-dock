@@ -371,3 +371,31 @@ test('preview prefers the latest reply without historical files and filenames ne
   assert.equal(sent[0].header.title.content,card.header.title.content)
   assert.equal(sent[0].elements[0].text.content,'最新归档。')
 })
+
+test('stopping suppresses the settled completion despite paused messages, then releases the next turn',async t=>{
+  const {service,pulse,node,state,sent}=botFixture(t,3500)
+  await pulse(0,'开始','working')
+  await pulse(1,'候选结论')
+  node.queuePaused=true
+  node.messageQueue=[{id:'q'}]
+  service.suppressTurn({pageId:'p',nodeId:'t'},state)
+  await pulse(4000,'已停止。')
+  node.messageQueue=[]
+  await pulse(9000,'已停止。')
+  assert.equal(sent.length,0)
+  await pulse(10000,'再来一轮','working')
+  await pulse(11000,'有效新结论')
+  await pulse(15000,'有效新结论')
+  assert.equal(sent.length,1)
+})
+
+test('explicit follow-up after stop may complete between heartbeats',async t=>{
+  const {service,pulse,state,sent}=botFixture(t)
+  const ids={pageId:'p',nodeId:'t'}
+  await pulse(0,'开始','working')
+  service.suppressTurn(ids,state)
+  await pulse(1,'已停止。')
+  service.beginTurn(ids)
+  await pulse(2,'新一轮的有效结果')
+  assert.equal(sent.length,1)
+})

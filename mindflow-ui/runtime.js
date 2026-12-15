@@ -45,6 +45,7 @@ SOFTWARE.
     play: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 5.5v13l11-6.5-11-6.5z"/></svg>',
     arrowUp: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>',
     relay: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+    stop: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.4"/></svg>',
     spinner: '<svg class="ico spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
     plus: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
     close: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
@@ -83,7 +84,7 @@ SOFTWARE.
   }
 
   async function requestHub(name,input) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
@@ -92,7 +93,7 @@ SOFTWARE.
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
+      signal: AbortSignal.timeout(name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -122,6 +123,7 @@ SOFTWARE.
     linkPreview: null,
     initialNavRestored: false,
     persistedNav: null,
+    stoppingNodes: new Set(),
     busyNodes: new Set(),
     feishuBusy: false,
     reloadInFlight: false,

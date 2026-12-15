@@ -25,6 +25,7 @@ import {
   readMindflowNodeChat,
   readMindflowImage,
   runLocalMindflowPlan,
+  stopMindflowNode,
   runOrSteerMindflowNode,
   spawnLocalMindflowSubagent
 } from './mindflow-core.mjs'
@@ -489,10 +490,11 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return await listWorkspaceFilesLocal({ workDir: payload?.workDir || '' })
     }
 
+    case 'mindflow.stopNode':
     case 'mindflow.queue': {
-      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.queue', payload || {}, extra)
+      const remote = await callRemoteHubIfEnabled(vaultDir, action, payload || {}, extra)
       if (remote) return remote
-      const localOut = await manageLocalMindflowQueue(vaultDir, payload || {})
+      const localOut = await (action==='mindflow.stopNode' ? stopMindflowNode : manageLocalMindflowQueue)(vaultDir, payload || {})
       return {
         ...localOut,
         snapshot: { ...localOut.snapshot, hubConfig: getHubConfig(vaultDir) }

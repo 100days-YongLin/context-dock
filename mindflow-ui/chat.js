@@ -1,4 +1,4 @@
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -6,7 +6,8 @@
         </div>`;
     }
 
-    if (!Array.isArray(entries) || entries.length === 0) {
+    const progress=['working','waiting'].includes(chatState);
+    if (!Array.isArray(entries) || (!entries.length && !progress)) {
       return `<div style="margin:auto;color:var(--muted);font-size:12px">暂无消息，可在下方输入指令。</div>`;
     }
 
@@ -74,7 +75,9 @@
     if (blocks.length === 0) {
       return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
     }
-    if (chatState === 'working') blocks.push(`<div class="chat-progress">${ICONS.spinner} 正在处理…</div>`);
+    if (progress) blocks.push(`<div class="chat-progress">${ICONS.spinner} 正在处理…
+      ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
+    </div>`);
     return blocks.join('');
   }
 
@@ -139,7 +142,7 @@
         statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已送达 · 等待模型响应…</span></div>`;
       } else if (opt.state === 'failed') {
         statusHtml = `<div class="msg-delivery failed" role="alert">
-          <span class="msg-delivery-err">发送失败：${esc(opt.error || '网络异常')}</span>
+          <span class="msg-delivery-err">${/已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+esc(opt.error || '网络异常')}</span>
           <span class="msg-delivery-ops">
             <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>
             <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">撤回修改</button>
@@ -188,6 +191,7 @@
       const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
       box.innerHTML = fullHtml;
       box.lastHtml = fullHtml;
+      updateSendAvailability();
       void loadPreviews(box);
       bindOptimisticPreviews(box, nodeId);
       for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
@@ -349,7 +353,7 @@
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
-        chat.offlineHostLabel
+        chat.offlineHostLabel,!box.stepSid
       );
       const messages = chat.entries || [];
       const offset=box.scrollHeight-box.scrollTop;
@@ -405,7 +409,9 @@
       for (const q of next) ledger.enqueuing.delete(q.id);
       ledger.base = next;
       ledger.revision = revision;
+      ledger.paused=Boolean(node.queuePaused);
     }
+    node.queuePaused=ledger.paused;
     const items = ledger.base.slice();
     for (const {input} of ledger.writes) applyQueueOp(items,input,ledger.enqueuing.get(input.itemId));
     for (const [id,until] of ledger.suppressed) if (until<=Date.now()) ledger.suppressed.delete(id);
@@ -442,7 +448,7 @@
     while (ledger.writes.length) {
       const {input,draft:origin}=ledger.writes[0];
       const {op,itemId}=input;
-      const removing = op!=='enqueue' && op!=='reorder';
+      const removing = ['sendNow','remove','withdraw'].includes(op);
       try {
         const {snapshot,withdrawn} = await callHub('mindflow.queue',input);
         const saved = snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
@@ -572,7 +578,7 @@
     if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
-    const sig = JSON.stringify([key,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const sig = JSON.stringify([key,node.queuePaused,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -583,8 +589,8 @@
     const focused = tray.contains(document.activeElement) && document.activeElement.closest('.queue-card')?.dataset.qid;
     const movable = queue.length>1;
     tray.hidden = false;
-    tray.title = '当前轮完成后按序自动发送';
-    tray.innerHTML = (movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
+    tray.title = node.queuePaused?'已暂停自动发送':'当前轮完成后按序自动发送';
+    tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">已暂停自动发送 · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
       queue.map((q, idx) => {
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
@@ -661,7 +667,7 @@
       optEntry.state = 'failed';
       optEntry.error = err instanceof Error ? err.message : String(err);
       repaintOptimisticInPlace(targetNodeId, true);
-      showToast('发送失败：' + optEntry.error);
+      if (!/已取消派发/.test(optEntry.error)) showToast('发送失败：' + optEntry.error);
     } finally {
       ui.busyNodes.delete(targetNodeId);
       const pAfter = activePage();
@@ -670,6 +676,34 @@
         if (nAfter) showTaskDetails(pAfter, nAfter);
       }
       renderAll(true);
+    }
+  }
+
+  async function stopInspectorPrompt() {
+    const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!isNodeStoppable(page,node) || ui.stoppingNodes.has(node.id)) return;
+    ui.stoppingNodes.add(node.id);
+    updateSendAvailability();
+    try {
+      const pending=pendingNodeCreates.get(node.id);
+      if (pending?.beforeLaunch) {
+        pending.cancelLaunch=true;
+        await pending.promise;
+        return showToast('已取消派发');
+      }
+      const {snapshot,mode}=await requestHub('mindflow.stopNode',{
+        pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId
+      });
+      if (activePage()?.id===page.id) ui.snap=snapshot;
+      renderAll(true);
+      showToast(({paused:'计划已暂停',already_done:'当前会话已结束',aborted:'已取消派发'})[mode] || '已请求停止当前对话');
+      if (ui.inspectorNodeId===node.id) void refreshInspectorChat();
+    } catch (error) {
+      showToast('停止未确认 · '+error.message);
+      void reloadSnapshot(true);
+    } finally {
+      ui.stoppingNodes.delete(node.id);
+      updateSendAvailability();
     }
   }
 
@@ -771,8 +805,17 @@
       }
       if (ev.key === 'Escape') {
         ev.preventDefault();
+        ev.stopPropagation();
         closeAtPopover();
         return;
+      }
+    }
+    if (ev.key==='Escape' && !ev.isComposing && !composer.value.trim() && !pendingImages(composer.dataset.images).length) {
+      const page=activePage();
+      if (isNodeStoppable(page,page?.nodes.find(n=>n.id===ui.inspectorNodeId))) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return void stopInspectorPrompt();
       }
     }
     if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey) && !ev.isComposing) {

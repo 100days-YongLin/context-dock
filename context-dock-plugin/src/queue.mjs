@@ -43,9 +43,25 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     catch (err) { console.warn('待发附件清理失败',err.message) }
   }
 
-  function queue(state,{pageId,nodeId},writing=false) {
+  function target(state,{pageId,nodeId}) {
     const node=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
     if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
+    return node
+  }
+
+  function setPaused(input,paused) {
+    const node=target(read(),input)
+    if (Boolean(node.queuePaused)===paused || (paused && !node.messageQueue?.length)) return
+    save(state=>{
+      queue(state,input,true)
+      if (paused) target(state,input).queuePaused=true
+      else delete target(state,input).queuePaused
+      return state
+    })
+  }
+
+  function queue(state,input,writing=false) {
+    const node=target(state,input)
     if (writing) node.queueRevision=(node.queueRevision || 0)+1
     return node.messageQueue ??= []
   }
@@ -65,19 +81,22 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   async function deliver(input,steer=false) {
     const {pageId,nodeId,itemId}=input
-    const items=queue(read(),input)
+    const state=read()
+    if (!steer && target(state,input).queuePaused) return
+    const items=queue(state,input)
     const item=items.find(q=>q.id===itemId)
     if (!steer && (!item || item!==items[0] || item.sendError || sending.has(itemId))) return
     if (!item || sending.has(itemId)) throw Error('消息正在发送或已移除')
     sending.add(itemId)
     try {
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
+      if (steer) setPaused(input,false)
       await send({pageId,nodeId,promptOverride:item.text,...load(item),steer})
       remove(input)
     } catch (err) {
       save(state=>{
         const pending=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue?.find(q=>q.id===itemId)
-        if (pending) {
+        if (pending && !target(state,input).queuePaused) {
           queue(state,input,true)
           pending.sendError='发送失败，请检查附件或重试'
         }
@@ -111,6 +130,8 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     try {
       save(state=>{
         const items=queue(state,input,true)
+        if (op==='resume' || op==='enqueue') delete target(state,input).queuePaused
+        if (op==='resume') return state
         if (op==='reorder') reorderMessageQueue(items,input)
         else if (op==='enqueue') {
           if (items.length>=20) throw Error('单节点待发队列最多 20 条消息')
@@ -135,5 +156,5 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     changed()
     return null
   }
-  return {mutate,deliver}
+  return {mutate,deliver,setPaused}
 }

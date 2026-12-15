@@ -140,13 +140,35 @@
     requestAnimationFrame(drawEdges);
   }
   const composer = byId('ins-input');
+  function isNodeStoppable(page,node) {
+    if (!node || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
+    if (node.planId) return findNodePlan(node)?.state==='running';
+    return Boolean(ui.busyNodes.has(node.id) || (node.orcaSessionId && ['working','waiting','blocked'].includes(node.liveState)));
+  }
+
   function updateSendAvailability() {
     const send=byId('ins-send-btn');
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
     const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
-    if (steer) steer.disabled=disabled;
+    const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const stop=byId('ins-stop-btn'), visible=isNodeStoppable(page,node);
+    const stopping=visible && ui.stoppingNodes.has(node.id);
+    stop.hidden=!visible;
+    stop.disabled=stopping;
+    stop.title=stopping?'正在停止…':'停止当前运行 (Esc)';
+    const icon=stopping?'spinner':'stop';
+    if (stop.dataset.icon!==icon) { stop.innerHTML=ICONS[icon]; stop.dataset.icon=icon; }
+    send.hidden=visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
+    steer.disabled=disabled;
+    steer.hidden=!visible || send.hidden || steer.dataset.available!=='true';
+    const inline=byId('ins-messages').querySelector('.chat-stop-inline');
+    if (inline) {
+      inline.hidden=!visible;
+      inline.disabled=stopping;
+      inline.querySelector('span').textContent=stopping?'停止中…':'停止';
+    }
   }
   composer.oninput = () => {
     updateSendAvailability();

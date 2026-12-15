@@ -985,3 +985,39 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
   assert.equal(menu(task)[2].detail,'飞鸡 等 2 个已配机器人')
   verify(menu(task)[2].items,['飞鸡','<script>','新增飞书机器人'])
 })
+
+test('stop controls follow the running owner, pending attachments, relay and plan state',()=>{
+  const node={id:'n',orcaSessionId:'s',sessionHost:'online',host:'offline',liveState:'working'}
+  const page={nodes:[node]}, ui={snap:{plans:[{id:'p',state:'running'}]},inspectorNodeId:'n',busyNodes:new Set(),stoppingNodes:new Set()}
+  const stop={dataset:{}}, send={dataset:{}}, steer={dataset:{available:'true'}}
+  const elements={'ins-stop-btn':stop,'ins-send-btn':send,'ins-steer-btn':steer,'ins-messages':{querySelector:()=>null}}
+  const composer={value:'',dataset:{}}, images=[]
+  const ctx=vm.createContext({ui,composer,pendingImages:()=>images,activePage:()=>page,byId:id=>elements[id],
+    findHostMeta:id=>({online:id==='online'}),ICONS:{spinner:'waiting',stop:'square'}})
+  loadTaskStatus(ctx)
+  const source=fs.readFileSync(new URL('../mindflow-ui/navigation.js',import.meta.url),'utf8')
+  vm.runInContext(source.slice(source.indexOf('  function isNodeStoppable'),source.indexOf('  composer.oninput')),ctx)
+  const check=(...visible)=>{
+    ctx.updateSendAvailability()
+    assert.deepEqual([stop,steer,send].map(el=>!el.hidden),visible)
+  }
+  check(true,false,false)
+  images.push({localPath:'/file'})
+  check(true,true,true)
+  steer.dataset.available='false'
+  ui.stoppingNodes.add(node.id)
+  check(true,false,true)
+  assert.equal(stop.disabled,true)
+  assert.equal(stop.innerHTML,'waiting')
+  assert.equal(images.length,1)
+  ui.stoppingNodes.clear()
+  node.liveState='done'
+  check(false,false,true)
+  node.planId='p'
+  check(true,false,false)
+  ui.snap.plans[0].state='paused'
+  check(false,false,true)
+  ui.snap.remoteUnavailable=true
+  ui.snap.plans[0].state='running'
+  check(false,false,true)
+})

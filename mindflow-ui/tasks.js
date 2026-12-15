@@ -199,8 +199,10 @@
     }
     const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
     let persisted=false;
+    const pending={node,pageId,beforeLaunch:true};
     async function create() {
-      if (parent && immediate) {
+      if (parent && immediate && !pending.cancelLaunch) {
+        pending.beforeLaunch=false;
         const result=await callHub('mindflow.spawnSubagent',{pageId,childNodeId:nodeId,parentNodeId:parentId,
           parentSessionId:parent.orcaSessionId || '',workDir:parent.workDir || page.workDir || '',
           ...fields,modelQuery:fields.agent+'::'+fields.model});
@@ -210,11 +212,13 @@
       persisted=true;
       if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
-      if (immediate) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
+      pending.beforeLaunch=false;
+      if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
       return result;
     }
     const promise=Promise.resolve(dependency).then(create);
-    pendingNodeCreates.set(nodeId,{node,pageId,promise});
+    pending.promise=promise;
+    pendingNodeCreates.set(nodeId,pending);
     renderAll(true);
     locateTask(nodeId);
     if (!immediate) composer.focus();

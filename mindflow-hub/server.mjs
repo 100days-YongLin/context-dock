@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { stopTarget, stopPlan } from './stop.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { workflows,planTree } from './workflows.mjs'
@@ -1318,6 +1319,8 @@ export function createStandaloneHub({
             }
           }
           output = mutateGraph(input.op, payload)
+        } else if (name === 'mindflow.stopNode') {
+          output = await executeNodeStop(input)
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
@@ -1532,6 +1535,8 @@ export function createStandaloneHub({
 
           broadcastChanged()
 
+          const childKey=targetPageId+'::'+childId
+          dispatchHosts.set(childKey,chosenWorker.id)
           try {
             const team = resolveNodeTeam(buildSnapshot(),{pageId:targetPageId,nodeId:childId})
             const childSnapshotNode = team.selfNode
@@ -1599,7 +1604,7 @@ export function createStandaloneHub({
             })
             broadcastChanged()
             throw err
-          }
+          } finally { dispatchHosts.delete(childKey) }
         } else if (name === 'mindflow.readImage' || name === 'mindflow.readTaskFile') {
           const page=readState().pages.find(p=>p.id===input.pageId)
           const node=page?.nodes.find(n=>n.id===input.nodeId)
@@ -1732,6 +1737,34 @@ export function createStandaloneHub({
     res.end('Not found')
   })
 
+  const dispatchHosts=new Map()
+  async function executeNodeStop(input) {
+    const node=stopTarget(readState(),input)
+    messageQueue.setPaused(input,true)
+    bots.suppressTurn(input,buildSnapshot())
+    broadcastChanged()
+    const interrupt=(host,payload)=>dispatchJobToWorker(host,'stopNode',payload)
+    let result
+    if (node.planId) result=await stopPlan(plans,node.planId,interrupt)
+    else {
+      const nodeId=node.id, orcaSessionId=node.orcaSessionId
+      const target=dispatchHosts.get(input.pageId+'::'+nodeId)
+      const owner=orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
+      const queue=workers.get(target)?.queue
+      const index=queue?.findIndex(job=>job.type==='runNode' && job.payload.node.id===nodeId)
+      if (index>=0) {
+        const [job]=queue.splice(index,1)
+        const pending=pendingJobs.get(job.jobId)
+        clearTimeout(pending.timer)
+        pendingJobs.delete(job.jobId)
+        pending.reject(Error('已取消派发'))
+        result={mode:'aborted'}
+      } else if (target && target!==owner) result=await interrupt(target,{nodeId})
+      if (owner) result=await interrupt(owner,{nodeId,orcaSessionId})
+    }
+    return {mode:result?.mode || 'already_done',snapshot:buildSnapshot()}
+  }
+
   async function executeNodeRun(input) {
     const st = readState()
     const page = st.pages.find((p) => p.id === input.pageId)
@@ -1795,6 +1828,9 @@ export function createStandaloneHub({
       const inputs = taskInputs(page,node)
       const prefix = teamPromptPrefix(team,launching)
       const body = instruction || (hasImages && !hasFiles ? '请查看附图。' : '请查看并处理所附文件。')
+      bots.beginTurn(input,st)
+      if (node.queuePaused) messageQueue.setPaused(input,false)
+      dispatchHosts.set(lockKey,target?.id || targetHost)
       const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
         workDir,
         pageTitle: page.title,
@@ -1862,6 +1898,7 @@ export function createStandaloneHub({
       broadcastChanged()
       return buildSnapshot()
     } finally {
+      dispatchHosts.delete(lockKey)
       runningNodeLocks.delete(lockKey)
     }
   }
@@ -1875,7 +1912,7 @@ export function createStandaloneHub({
       const liveMap = collectLiveSessionMap()
       for (const page of st.pages || []) {
         for (const node of page.nodes || []) {
-          if (!Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
+          if (node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
           if (node.planId) continue
           const lockKey = `${page.id}::${node.id}`
           if (runningNodeLocks.has(lockKey)) continue

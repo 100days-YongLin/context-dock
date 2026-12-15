@@ -9,6 +9,7 @@ import { readOrcaHistory } from './history.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
+import { createDispatchRegistry, interruptSession } from './stop.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -129,18 +130,20 @@ export function startMindflowWorkerConnector({
     return h
   }
 
-  async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
+  async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
+    if (signal?.aborted) throw Error('已取消派发')
     const finalArgs = args.includes('--json') ? args : [...args, '--json']
     let stdout = ''
     try {
       const res = await execFileAsync(orcaBin, finalArgs, {
         cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
-        timeout: timeoutMs,
+        signal, timeout: timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
         env: cleanOrcaEnv()
       })
       stdout = res.stdout
     } catch (err) {
+      if (signal?.aborted) throw Error('已取消派发')
       if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
         try {
           const errJson = JSON.parse(err.stdout)
@@ -335,7 +338,8 @@ export function startMindflowWorkerConnector({
     return true
   }
 
-  async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir) {
+  const dispatches=createDispatchRegistry()
+  async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir, signal) {
     const buildArgs = () => {
       const args = ['agent', 'launch', '--agent', node.agent || 'antigravity']
       if (node.model) args.push('--model', node.model)
@@ -344,14 +348,14 @@ export function startMindflowWorkerConnector({
       return args
     }
     try {
-      return await launchWithEffort(runOrcaJson, buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 },node)
+      return await launchWithEffort(runOrcaJson, buildArgs(), { signal, cwd: targetWorkDir, timeoutMs: 25000 },node)
     } catch (err) {
       if (!node.planExecution && targetWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
         await runOrcaJson(['repo', 'add', '--path', targetWorkDir, '--kind', 'folder'], {
           cwd: targetWorkDir,
           timeoutMs: 6000
         }).catch(() => {})
-        return await launchWithEffort(runOrcaJson, buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 },node)
+        return await launchWithEffort(runOrcaJson, buildArgs(), { signal, cwd: targetWorkDir, timeoutMs: 25000 },node)
       }
       throw err
     }
@@ -362,11 +366,17 @@ export function startMindflowWorkerConnector({
     let result = null
     let ok = true
     let error = ''
+    const dispatch=type==='runNode' && dispatches.begin(payload.node)
 
     try {
       if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
+      } else if (type==='stopNode') {
+        result=await interruptSession(runOrcaJson,dispatches,payload)
+        // A heartbeat already on the wire may still contain pre-stop state.
+        if (heartbeatInFlight) await heartbeatInFlight
+        await sendHeartbeat()
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
         const workDir = cleanWorkDirInput(payload.workDir)
@@ -384,7 +394,7 @@ export function startMindflowWorkerConnector({
           await syncInputsIntoLocalVaultIfAvailable(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
           if (payload.steer || payload.workflow) sendArgs.push('--now')
-          await runOrcaJson(sendArgs, { cwd: execDir, timeoutMs: 18000 })
+          await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: execDir, timeoutMs: 18000 })
           result = {
             orcaSessionId: node.orcaSessionId,
             workerId: finalWorkerId,
@@ -395,7 +405,7 @@ export function startMindflowWorkerConnector({
         } else {
           const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
           const fullPrompt = payload.workflow ? instruction : formatPromptWithAttachments(workerPrompt({...node,prompt:text || defaultTaskPrompt}, modelChanged),savedImages,savedFiles)
-          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir)
+          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir, dispatch.signal)
 
           let sid =
             launchRes?.orcaSessionId ||
@@ -483,7 +493,7 @@ export function startMindflowWorkerConnector({
     } catch (err) {
       ok = false
       error = err instanceof Error ? err.message : String(err)
-    }
+    } finally { if (dispatch) dispatch.release() }
 
     await fetch(`${cleanHub}/api/worker/result`, {
       method: 'POST',
@@ -491,7 +501,7 @@ export function startMindflowWorkerConnector({
       body: JSON.stringify({ jobId, workerId: finalWorkerId, ok, result, error })
     }).catch(() => {})
 
-    void sendHeartbeat()
+    if (type!=='stopNode') void sendHeartbeat()
   }
 
   let heartbeatInFlight

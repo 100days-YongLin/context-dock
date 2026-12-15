@@ -198,3 +198,20 @@
   .question-option input {flex:1; min-width:0; font:inherit; color:inherit; background:none; border:0; outline:none}
   .question-submit {display:flex; margin:9px 0 0 auto}
   .question-submit:disabled {opacity:.45; cursor:default}
+
+  .compose.plan-stop > :not(.chat-bar), .plan-stop .chat-bar > :not(#ins-stop-btn),
+  #ins-stop-btn[hidden], #ins-send-btn[hidden], #ins-steer-btn[hidden], .chat-stop-inline[hidden] { display:none !important; }
+  .plan-stop .chat-bar { justify-content:flex-end; }
+  .chat-progress { display:flex; align-items:center; gap:6px; }
+  #ins-stop-btn,.chat-stop-inline {
+    display:inline-flex; align-items:center; justify-content:center; flex:none;
+    color:light-dark(#dc2626,#ff6b6b);
+    background:light-dark(rgb(220 38 38 / 11%),rgb(239 68 68 / 18%));
+    border:1px solid light-dark(rgb(220 38 38 / 30%),rgb(248 113 113 / 42%));
+  }
+  #ins-stop-btn { width:32px; height:32px; padding:0; border-radius:50%; }
+  #ins-stop-btn .ico { width:22px; height:22px; }
+  .chat-stop-inline { height:23px; border-radius:12px; padding:0 8px 0 4px; gap:2px; font-size:11px; }
+  #ins-stop-btn:hover:not(:disabled),.chat-stop-inline:hover:not(:disabled) {
+    color:white; background:light-dark(#dc2626,#ef4444); border-color:transparent;
+  }

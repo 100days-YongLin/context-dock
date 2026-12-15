@@ -325,6 +325,12 @@
         return;
       }
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
+      if (act === 'stop-inspector-prompt') return void stopInspectorPrompt();
+      if (act === 'resume-message-queue') {
+        const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+        if (node?.queuePaused) void writeQueue(page,node,{op:'resume'});
+        return;
+      }
       if (act === 'send-inspector-prompt') return void sendInspectorPrompt({ steer: false });
       if (act === 'steer-inspector-prompt') return void sendInspectorPrompt({ steer: true });
       if (act === 'close-modal') return closeModal();

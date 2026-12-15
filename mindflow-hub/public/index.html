@@ -2131,6 +2131,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .question-option input {flex:1; min-width:0; font:inherit; color:inherit; background:none; border:0; outline:none}
   .question-submit {display:flex; margin:9px 0 0 auto}
   .question-submit:disabled {opacity:.45; cursor:default}
+
+  .compose.plan-stop > :not(.chat-bar), .plan-stop .chat-bar > :not(#ins-stop-btn),
+  #ins-stop-btn[hidden], #ins-send-btn[hidden], #ins-steer-btn[hidden], .chat-stop-inline[hidden] { display:none !important; }
+  .plan-stop .chat-bar { justify-content:flex-end; }
+  .chat-progress { display:flex; align-items:center; gap:6px; }
+  #ins-stop-btn,.chat-stop-inline {
+    display:inline-flex; align-items:center; justify-content:center; flex:none;
+    color:light-dark(#dc2626,#ff6b6b);
+    background:light-dark(rgb(220 38 38 / 11%),rgb(239 68 68 / 18%));
+    border:1px solid light-dark(rgb(220 38 38 / 30%),rgb(248 113 113 / 42%));
+  }
+  #ins-stop-btn { width:32px; height:32px; padding:0; border-radius:50%; }
+  #ins-stop-btn .ico { width:22px; height:22px; }
+  .chat-stop-inline { height:23px; border-radius:12px; padding:0 8px 0 4px; gap:2px; font-size:11px; }
+  #ins-stop-btn:hover:not(:disabled),.chat-stop-inline:hover:not(:disabled) {
+    color:white; background:light-dark(#dc2626,#ef4444); border-color:transparent;
+  }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -2725,6 +2742,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
         <input id="chat-image-input" type="file" multiple hidden>
         <div id="ins-meta"  class="ins-meta"></div>
         <button id="ins-steer-btn" class="mini-tool steer-btn" data-action="steer-inspector-prompt" title="立即插队到当前运行轮次 (--now · ⌘Enter)" hidden>插队</button>
+        <button type="button" id="ins-stop-btn" class="icon-pill-btn stop-btn" data-action="stop-inspector-prompt" title="停止当前运行 (Esc)" aria-label="停止当前对话" hidden></button>
         <button id="ins-send-btn" class="icon-pill-btn primary" data-action="send-inspector-prompt">发送</button>
       </div>
       </section>
@@ -3045,6 +3063,7 @@ SOFTWARE.
     play: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 5.5v13l11-6.5-11-6.5z"/></svg>',
     arrowUp: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>',
     relay: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+    stop: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.4"/></svg>',
     spinner: '<svg class="ico spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
     plus: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
     close: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
@@ -3083,7 +3102,7 @@ SOFTWARE.
   }
 
   async function requestHub(name,input) {
-    if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     if (isOrcaFrame) {
@@ -3092,7 +3111,7 @@ SOFTWARE.
     const resp = await fetch('/api/request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
+      signal: AbortSignal.timeout(name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
       body: JSON.stringify({ name, input })
     });
     const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
@@ -3122,6 +3141,7 @@ SOFTWARE.
     linkPreview: null,
     initialNavRestored: false,
     persistedNav: null,
+    stoppingNodes: new Set(),
     busyNodes: new Set(),
     feishuBusy: false,
     reloadInFlight: false,
@@ -4212,13 +4232,35 @@ SOFTWARE.
     requestAnimationFrame(drawEdges);
   }
   const composer = byId('ins-input');
+  function isNodeStoppable(page,node) {
+    if (!node || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
+    if (node.planId) return findNodePlan(node)?.state==='running';
+    return Boolean(ui.busyNodes.has(node.id) || (node.orcaSessionId && ['working','waiting','blocked'].includes(node.liveState)));
+  }
+
   function updateSendAvailability() {
     const send=byId('ins-send-btn');
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
     const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
-    if (steer) steer.disabled=disabled;
+    const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const stop=byId('ins-stop-btn'), visible=isNodeStoppable(page,node);
+    const stopping=visible && ui.stoppingNodes.has(node.id);
+    stop.hidden=!visible;
+    stop.disabled=stopping;
+    stop.title=stopping?'正在停止…':'停止当前运行 (Esc)';
+    const icon=stopping?'spinner':'stop';
+    if (stop.dataset.icon!==icon) { stop.innerHTML=ICONS[icon]; stop.dataset.icon=icon; }
+    send.hidden=visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
+    steer.disabled=disabled;
+    steer.hidden=!visible || send.hidden || steer.dataset.available!=='true';
+    const inline=byId('ins-messages').querySelector('.chat-stop-inline');
+    if (inline) {
+      inline.hidden=!visible;
+      inline.disabled=stopping;
+      inline.querySelector('span').textContent=stopping?'停止中…':'停止';
+    }
   }
   composer.oninput = () => {
     updateSendAvailability();
@@ -4377,7 +4419,9 @@ SOFTWARE.
 
     const outputs = cleanNodeOutputs(node.outputs);
     byId('ins-title').textContent = node.title;
-    document.querySelector('.compose').hidden=Boolean(node.planId);
+    const compose=document.querySelector('.compose');
+    compose.classList.toggle('plan-stop',Boolean(node.planId));
+    compose.hidden=Boolean(node.planId && !isNodeStoppable(page,node));
     byId('ins-orca-btn').hidden=Boolean(node.planId);
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
@@ -4458,9 +4502,7 @@ SOFTWARE.
     const steerBtn = byId('ins-steer-btn');
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
-    if (steerBtn) {
-      steerBtn.hidden = !isSessionActive;
-    }
+    steerBtn.dataset.available=String(isSessionActive);
     updateSendAvailability();
     const label = launchBusyBlock
       ? '启动中'
@@ -4739,8 +4781,10 @@ SOFTWARE.
     }
     const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
     let persisted=false;
+    const pending={node,pageId,beforeLaunch:true};
     async function create() {
-      if (parent && immediate) {
+      if (parent && immediate && !pending.cancelLaunch) {
+        pending.beforeLaunch=false;
         const result=await callHub('mindflow.spawnSubagent',{pageId,childNodeId:nodeId,parentNodeId:parentId,
           parentSessionId:parent.orcaSessionId || '',workDir:parent.workDir || page.workDir || '',
           ...fields,modelQuery:fields.agent+'::'+fields.model});
@@ -4750,11 +4794,13 @@ SOFTWARE.
       persisted=true;
       if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
-      if (immediate) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
+      pending.beforeLaunch=false;
+      if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
       return result;
     }
     const promise=Promise.resolve(dependency).then(create);
-    pendingNodeCreates.set(nodeId,{node,pageId,promise});
+    pending.promise=promise;
+    pendingNodeCreates.set(nodeId,pending);
     renderAll(true);
     locateTask(nodeId);
     if (!immediate) composer.focus();
@@ -7343,6 +7389,7 @@ SOFTWARE.
   function unpackPrompt(raw) {
     const {text}=extractMessageImages(raw);
     const followUp = text.match(/^【当前节点团队拓扑】\n[\s\S]*?\n\n【(?:当前节点指令|用户指令)】\n([\s\S]*)$/);
+    if ((followUp?.[1] ?? text).startsWith('【MindFlow停止指令】')) return '⏹ 已请求停止当前对话';
     if (followUp) return followUp[1];
     const match = text.match(/^(?:【(?:上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点团队拓扑)】\n[\s\S]*?\n)?【当前节点任务：[^\n]+】\n([\s\S]+)\n\n（注：(?:(?:若上下文较多)?可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。|若本地挂载了 context_dock MCP 可调用 get_active_context；完成后可调用 record_task_output 归档结论与产出文件。)(?:节点标识：[^\r\n）]+。)?）$/);
     return match ? extractMessageImages(match[1]).text : text;
@@ -8172,7 +8219,7 @@ SOFTWARE.
     };
   }
 
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -8180,7 +8227,8 @@ SOFTWARE.
         </div>`;
     }
 
-    if (!Array.isArray(entries) || entries.length === 0) {
+    const progress=['working','waiting'].includes(chatState);
+    if (!Array.isArray(entries) || (!entries.length && !progress)) {
       return `<div style="margin:auto;color:var(--muted);font-size:12px">暂无消息，可在下方输入指令。</div>`;
     }
 
@@ -8248,7 +8296,9 @@ SOFTWARE.
     if (blocks.length === 0) {
       return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
     }
-    if (chatState === 'working') blocks.push(`<div class="chat-progress">${ICONS.spinner} 正在处理…</div>`);
+    if (progress) blocks.push(`<div class="chat-progress">${ICONS.spinner} 正在处理…
+      ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
+    </div>`);
     return blocks.join('');
   }
 
@@ -8313,7 +8363,7 @@ SOFTWARE.
         statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已送达 · 等待模型响应…</span></div>`;
       } else if (opt.state === 'failed') {
         statusHtml = `<div class="msg-delivery failed" role="alert">
-          <span class="msg-delivery-err">发送失败：${esc(opt.error || '网络异常')}</span>
+          <span class="msg-delivery-err">${/已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+esc(opt.error || '网络异常')}</span>
           <span class="msg-delivery-ops">
             <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>
             <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">撤回修改</button>
@@ -8362,6 +8412,7 @@ SOFTWARE.
       const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
       box.innerHTML = fullHtml;
       box.lastHtml = fullHtml;
+      updateSendAvailability();
       void loadPreviews(box);
       bindOptimisticPreviews(box, nodeId);
       for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
@@ -8523,7 +8574,7 @@ SOFTWARE.
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
-        chat.offlineHostLabel
+        chat.offlineHostLabel,!box.stepSid
       );
       const messages = chat.entries || [];
       const offset=box.scrollHeight-box.scrollTop;
@@ -8579,7 +8630,9 @@ SOFTWARE.
       for (const q of next) ledger.enqueuing.delete(q.id);
       ledger.base = next;
       ledger.revision = revision;
+      ledger.paused=Boolean(node.queuePaused);
     }
+    node.queuePaused=ledger.paused;
     const items = ledger.base.slice();
     for (const {input} of ledger.writes) applyQueueOp(items,input,ledger.enqueuing.get(input.itemId));
     for (const [id,until] of ledger.suppressed) if (until<=Date.now()) ledger.suppressed.delete(id);
@@ -8616,7 +8669,7 @@ SOFTWARE.
     while (ledger.writes.length) {
       const {input,draft:origin}=ledger.writes[0];
       const {op,itemId}=input;
-      const removing = op!=='enqueue' && op!=='reorder';
+      const removing = ['sendNow','remove','withdraw'].includes(op);
       try {
         const {snapshot,withdrawn} = await callHub('mindflow.queue',input);
         const saved = snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
@@ -8746,7 +8799,7 @@ SOFTWARE.
     if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
-    const sig = JSON.stringify([key,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const sig = JSON.stringify([key,node.queuePaused,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -8757,8 +8810,8 @@ SOFTWARE.
     const focused = tray.contains(document.activeElement) && document.activeElement.closest('.queue-card')?.dataset.qid;
     const movable = queue.length>1;
     tray.hidden = false;
-    tray.title = '当前轮完成后按序自动发送';
-    tray.innerHTML = (movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
+    tray.title = node.queuePaused?'已暂停自动发送':'当前轮完成后按序自动发送';
+    tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">已暂停自动发送 · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
       queue.map((q, idx) => {
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
@@ -8835,7 +8888,7 @@ SOFTWARE.
       optEntry.state = 'failed';
       optEntry.error = err instanceof Error ? err.message : String(err);
       repaintOptimisticInPlace(targetNodeId, true);
-      showToast('发送失败：' + optEntry.error);
+      if (!/已取消派发/.test(optEntry.error)) showToast('发送失败：' + optEntry.error);
     } finally {
       ui.busyNodes.delete(targetNodeId);
       const pAfter = activePage();
@@ -8844,6 +8897,34 @@ SOFTWARE.
         if (nAfter) showTaskDetails(pAfter, nAfter);
       }
       renderAll(true);
+    }
+  }
+
+  async function stopInspectorPrompt() {
+    const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!isNodeStoppable(page,node) || ui.stoppingNodes.has(node.id)) return;
+    ui.stoppingNodes.add(node.id);
+    updateSendAvailability();
+    try {
+      const pending=pendingNodeCreates.get(node.id);
+      if (pending?.beforeLaunch) {
+        pending.cancelLaunch=true;
+        await pending.promise;
+        return showToast('已取消派发');
+      }
+      const {snapshot,mode}=await requestHub('mindflow.stopNode',{
+        pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId
+      });
+      if (activePage()?.id===page.id) ui.snap=snapshot;
+      renderAll(true);
+      showToast(({paused:'计划已暂停',already_done:'当前会话已结束',aborted:'已取消派发'})[mode] || '已请求停止当前对话');
+      if (ui.inspectorNodeId===node.id) void refreshInspectorChat();
+    } catch (error) {
+      showToast('停止未确认 · '+error.message);
+      void reloadSnapshot(true);
+    } finally {
+      ui.stoppingNodes.delete(node.id);
+      updateSendAvailability();
     }
   }
 
@@ -8945,8 +9026,17 @@ SOFTWARE.
       }
       if (ev.key === 'Escape') {
         ev.preventDefault();
+        ev.stopPropagation();
         closeAtPopover();
         return;
+      }
+    }
+    if (ev.key==='Escape' && !ev.isComposing && !composer.value.trim() && !pendingImages(composer.dataset.images).length) {
+      const page=activePage();
+      if (isNodeStoppable(page,page?.nodes.find(n=>n.id===ui.inspectorNodeId))) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return void stopInspectorPrompt();
       }
     }
     if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey) && !ev.isComposing) {
@@ -10291,6 +10381,12 @@ SOFTWARE.
         return;
       }
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
+      if (act === 'stop-inspector-prompt') return void stopInspectorPrompt();
+      if (act === 'resume-message-queue') {
+        const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+        if (node?.queuePaused) void writeQueue(page,node,{op:'resume'});
+        return;
+      }
       if (act === 'send-inspector-prompt') return void sendInspectorPrompt({ steer: false });
       if (act === 'steer-inspector-prompt') return void sendInspectorPrompt({ steer: true });
       if (act === 'close-modal') return closeModal();

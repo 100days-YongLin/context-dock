@@ -6,6 +6,7 @@ import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
 import { indexOrca } from './orca-index.mjs'
+import { createDispatchRegistry, interruptSession } from './stop.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -146,7 +147,8 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
   }
 }
 
-async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
+async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
+  if (signal?.aborted) throw Error('已取消派发')
   if (!fs.existsSync(ORCA_BIN)) {
     throw new Error(`未找到 Orca CLI: ${ORCA_BIN}`)
   }
@@ -155,12 +157,13 @@ async function runOrcaJson(args, { cwd, timeoutMs = 15000 } = {}) {
   try {
     const res = await execFileAsync(ORCA_BIN, finalArgs, {
       cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
-      timeout: timeoutMs,
+      signal, timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       env: cleanOrcaEnv()
     })
     stdout = res.stdout
   } catch (err) {
+    if (signal?.aborted) throw Error('已取消派发')
     if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
       try {
         const errJson = JSON.parse(err.stdout)
@@ -346,7 +349,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
     syncSessionInputs(vaultDir,sid,node.title,dir,node.inputs,node.previousInputs)
   }
 
-  async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir) {
+  const dispatches=createDispatchRegistry()
+  async function launchAgentInWorkDir(node, fullPrompt, targetWorkDir, signal) {
     const buildArgs = () => {
       const args = ['agent', 'launch', '--agent', node.agent || 'antigravity']
       if (node.model) args.push('--model', node.model)
@@ -355,14 +359,14 @@ function createEmbeddedConnector(cfg, vaultDir) {
       return args
     }
     try {
-      return await launchWithEffort(runOrcaJson, buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 },node)
+      return await launchWithEffort(runOrcaJson, buildArgs(), { signal, cwd: targetWorkDir, timeoutMs: 25000 },node)
     } catch (err) {
       if (!node.planExecution && targetWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
         await runOrcaJson(['repo', 'add', '--path', targetWorkDir, '--kind', 'folder'], {
           cwd: targetWorkDir,
           timeoutMs: 6000
         }).catch(() => {})
-        return await launchWithEffort(runOrcaJson, buildArgs(), { cwd: targetWorkDir, timeoutMs: 25000 },node)
+        return await launchWithEffort(runOrcaJson, buildArgs(), { signal, cwd: targetWorkDir, timeoutMs: 25000 },node)
       }
       throw err
     }
@@ -373,11 +377,17 @@ function createEmbeddedConnector(cfg, vaultDir) {
     let result = null
     let ok = true
     let error = ''
+    const dispatch=type==='runNode' && dispatches.begin(payload.node)
 
     try {
       if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
+      } else if (type==='stopNode') {
+        result=await interruptSession(runOrcaJson,dispatches,payload)
+        // A heartbeat already on the wire may still contain pre-stop state.
+        if (heartbeatInFlight) await heartbeatInFlight
+        await sendHeartbeat()
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
         const workDir = cleanWorkDirInput(payload.workDir)
@@ -398,7 +408,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
           syncInputsToVault(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
           if (payload.steer || payload.workflow) sendArgs.push('--now')
-          await runOrcaJson(sendArgs, { cwd: execDir, timeoutMs: 18000 })
+          await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: execDir, timeoutMs: 18000 })
           result = {
             orcaSessionId: node.orcaSessionId,
             workerId: cfg.workerId,
@@ -409,7 +419,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         } else {
           const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
           const fullPrompt = payload.workflow ? instruction : formatPromptWithAttachments(workerPrompt({...node,prompt:text || defaultTaskPrompt}, modelChanged),savedImages,savedFiles)
-          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir)
+          const launchRes = await launchAgentInWorkDir({...node,planExecution:payload.workflow}, fullPrompt, execDir, dispatch.signal)
           let sid =
             launchRes?.orcaSessionId ||
             launchRes?.sessionId ||
@@ -489,7 +499,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     } catch (err) {
       ok = false
       error = err instanceof Error ? err.message : String(err)
-    }
+    } finally { if (dispatch) dispatch.release() }
 
     await fetchWithTimeout(
       `${cfg.hubUrl}/api/worker/result`,
@@ -501,7 +511,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       8000
     ).catch(() => {})
 
-    void sendHeartbeat()
+    if (type!=='stopNode') void sendHeartbeat()
   }
 
   let heartbeatInFlight
@@ -729,7 +739,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
 
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
-  const timeoutMs = ['mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
+  const timeoutMs = ['mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
 
   const res = await fetchWithTimeout(
     `${cfg.hubUrl}/api/request`,

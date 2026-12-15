@@ -346,6 +346,44 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
     return result
   }
 
+  function markSuppressed(ledger,bindings,at,stopped=false) {
+    for (const binding of bindings) {
+      const cursor=ledger[binding.key] ??= {}
+      // Local MCP may only have the raw graph. Keep the last observed live version
+      // so a stale, idle heartbeat cannot consume this turn's suppression.
+      const version=binding.node.liveState?binding.version:cursor.version ?? binding.version
+      Object.assign(cursor,{version,files:binding.files,outputKeys:binding.outputKeys,
+        active:stopped || binding.active || Boolean(cursor.active),manualTurnSuppression:true,lastManualAt:at})
+      if (stopped) cursor.stoppedTurn=true
+      delete cursor.candidateVersion
+      delete cursor.candidateAt
+    }
+  }
+
+  function suppressTurn({pageId,nodeId},snapshot=read()) {
+    const bindings=observations(snapshot).filter(o=>o.page.id===pageId && o.node.id===nodeId)
+    if (bindings.length) save(state=>{
+      markSuppressed(state.botDeliveryLedger ??= {},bindings,now(),true)
+      return state
+    })
+  }
+
+  // A fast follow-up can complete between heartbeats, without an observed working state.
+  function beginTurn({pageId,nodeId},state=read()) {
+    const keys=(state.botTargets || []).map(bot=>JSON.stringify([pageId,nodeId,bot.id]))
+      .filter(key=>state.botDeliveryLedger?.[key]?.stoppedTurn)
+    if (keys.length) save(s=>{
+      for (const key of keys) {
+        const cursor=s.botDeliveryLedger[key]
+        delete cursor.stoppedTurn
+        delete cursor.manualTurnSuppression
+        delete cursor.manualHash
+        cursor.active=false
+      }
+      return s
+    })
+  }
+
   async function sendManual(data,snapshot=read()) {
     const {pageId,nodeId,parentSessionId,headline,highlights,conclusion}=data
     const workDir=data.workDir || data.cwd
@@ -374,16 +412,7 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       const ledger=s.botDeliveryLedger ??= {}
       if (ledger[key]?.manualTurnSuppression && ledger[key].manualHash===manualHash) throw Error('本轮已提交相同汇报，请勿重复发送')
       // An explicit destination supersedes automatic completion on every sibling bot.
-      for (const binding of bindings) {
-        const cursor=ledger[binding.key] ??= {}
-        // Local MCP may only have the raw graph. Keep the last observed live version
-        // so a stale, idle heartbeat cannot consume this turn's suppression.
-        const version=binding.node.liveState?binding.version:cursor.version ?? binding.version
-        Object.assign(cursor,{version,files:binding.files,outputKeys:binding.outputKeys,
-          active:binding.active || Boolean(cursor.active),manualTurnSuppression:true,lastManualAt:at})
-        delete cursor.candidateVersion
-        delete cursor.candidateAt
-      }
+      markSuppressed(ledger,bindings,at)
       Object.assign(ledger[key],{deliveryId,manualHash,status:'sending'})
       return s
     })
@@ -411,6 +440,19 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       if (!old) continue
       delete cursor.candidateAt
       delete cursor.candidateVersion
+      // Absorb stopped replies even if a paused queue still holds messages.
+      // Keep absorbing trailing text until a new active turn is observed.
+      if (old.stoppedTurn) {
+        if (!active && (failed || ['done','idle'].includes(node.liveState))) {
+          cursor.active=false
+          cursor.stoppedTurn='settled'
+          delete cursor.manualTurnSuppression
+          delete cursor.manualHash
+          continue
+        }
+        if (active && old.stoppedTurn==='settled') delete cursor.stoppedTurn
+        else continue
+      }
       let type
       if (question && question!==old.lastQuestion && question!==old.question && bot.notifyOnQuestion!==false) type='question'
       if (question) cursor.lastQuestion=question
@@ -449,5 +491,5 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
     save(s=>{s.botDeliveryLedger=next;return s})
     await Promise.all(jobs.map(job=>deliverClaim(job,job.secret)))
   }
-  return {mutate,test,preview,sendManual,evaluateBotNotifications}
+  return {mutate,test,preview,sendManual,suppressTurn,beginTurn,evaluateBotNotifications}
 }

@@ -1,0 +1,80 @@
+# macOS 安装、更新与排障
+
+[首页](../README.md) · [交给 Agent 安装](../INSTALL.md) · [第一条任务](../README.md#跑通第一条任务)
+
+## 安装
+
+准备一台已经登录桌面的 Mac，启动 Orca ≥ 1.4.291，并确认在其中能使用一个 Agent。本机需要 Git、Node.js ≥ 22、Python 3，以及 Orca 自带的 CLI。无需 sudo、npm 依赖、云服务器或第三方 API 密钥。
+
+首次安装时，选择一个长期保留的目录。下例使用用户自己的 Applications 文件夹。已有安装请跳到[更新](#更新)。
+
+```bash
+mkdir -p "$HOME/Applications"
+git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HOME/Applications/context-dock"
+cd "$HOME/Applications/context-dock"
+node scripts/setup.mjs --check
+```
+
+预检通过后，在同一目录运行安装命令。
+
+```bash
+node scripts/setup.mjs
+```
+
+安装器根据当前 Node 和项目路径生成 `context-dock-plugin/orca-plugin.json`。Orca 将这个目录作为开发插件加载。本地清单由 Git 忽略。用户级服务名为 `local.context-dock.dashboard`，登录后由 launchd 启动。
+
+若提示授权，在 Orca → Settings → Plugins 查看 ContextDock，核对它使用本机 Node 运行此仓库的 `context-dock-plugin/src/mcp-server.mjs`。若没有对应条目，在插件设置中添加该开发目录并核对权限。批准后再运行同一条安装命令。完成后验收并打开画布。
+
+```bash
+node scripts/setup.mjs --doctor
+./open-console.sh
+```
+
+验收检查 Orca 记录的插件来源、本机 MCP 握手和工具清单、服务所属进程和健康接口。再开一个 Orca 会话，发送「请用 context_dock 的 get_active_context 检查当前资料是否为空，只汇报成败」。空资料库也可以正常返回。
+
+## 常见问题
+
+| 现象 | 下一步 |
+| --- | --- |
+| 退出码 1 | 根据报错检查版本、桌面登录、开发目录和端口归属。 |
+| 退出码 2 | 运行 `node scripts/setup.mjs --help` 查看参数。 |
+| 退出码 3 | Orca 等待你核对权限。完成授权后再次运行安装命令。 |
+| 发现另一份安装 | 在 Orca 插件设置中找到原开发目录，回到对应仓库运行自检。先备份原资料库，再考虑迁移。 |
+| 18960 被占用 | 运行 `lsof -nP -iTCP:18960 -sTCP:LISTEN` 查看使用者，避免误停其他服务。 |
+| 画布打不开 | 运行 `curl -fsS http://127.0.0.1:18960/api/health`，应看到 `context-dock-local`。查看 `~/Library/Logs/local.context-dock.dashboard.log`，分享前先脱敏。 |
+| 画布能打开，Agent 看不到工具 | 核对插件启用状态，重开 Agent 会话。在仓库中运行 `--doctor`，区分 MCP 与网页故障。 |
+| 移动了目录或更换了 Node | 已有清单引用的是绝对路径。先备份原目录、清单、资料库和挂载配置，卸载旧引用后在新目录安装。 |
+| 查不到工作区 | 先在 Orca 打开项目目录，再用画布顶部「＋」查找或新建工作区。 |
+
+## 更新
+
+等正在执行的任务结束。先备份实际资料库与 `.contextdock-mount.json`（如有），再核对当前目录、分支和本地更改。默认资料库是 `ContextVault/`。设置过 `CONTEXT_DOCK_VAULT` 时它优先于挂载配置。资料库可能包含文件副本、消息和机器人密钥，备份请保持私密。
+
+以下命令适用于干净的官方 `main` 分支。旧版若有未提交的 `orca-plugin.json`，先在仓库外私密备份并核对差异。定制内容需单独迁移，避免强制覆盖。
+
+```bash
+git status --short --branch
+git remote get-url origin
+git pull --ff-only origin main
+node scripts/setup.mjs
+```
+
+安装器复跑会保留健康的后台进程。更新包含后台代码时，在确认是本目录的服务且没有活跃任务后，运行以下命令让服务重新载入代码。
+
+```bash
+launchctl kickstart -k "gui/$(id -u)/local.context-dock.dashboard"
+node scripts/setup.mjs --doctor
+```
+
+服务启动需要几秒。若 Orca 未刷新开发插件，在设置中重新加载此目录，再新开会话。
+
+## 停用并保留资料
+
+确认本目录是正在使用的安装，先备份，再从 Orca → Settings → Plugins 移除 ContextDock 的开发目录。要同时停止本机画布并取消登录启动，可在终端执行以下命令。第二条将服务配置移出自动加载目录并保留副本。
+
+```bash
+launchctl bootout "gui/$(id -u)/local.context-dock.dashboard"
+mv -i "$HOME/Library/LaunchAgents/local.context-dock.dashboard.plist" "$HOME/local.context-dock.dashboard.plist.backup"
+```
+
+停用不会删除资料库、业务项目或 Orca 会话。可选的 Hub、Worker 和 Codex Hooks 独立管理。

@@ -135,10 +135,24 @@ for (const base of ['context-dock-plugin/src','mindflow-hub']) {
     const team=resolveNodeTeam({pages:[page]},{nodeId:'a'})
     for (const text of [contextHeader(inputs),formatTeamRosterBlock(team),sections[0].content]) {
       assert.match(text,/p1.*hzpj_personal.*只读/)
-      assert.doesNotMatch(text,/飞书|mock-secret|P-1|本地文件/)
+      assert.match(text,/不可写入或自动同步/)
+      assert.doesNotMatch(text,/飞书|mock-secret|P-1|本地文件|hzpj_publish_artifact|hzpj_transition_work_item|hzpj_update_acceptance_item/)
     }
     change('unlinkResource',link)
     assert.deepEqual(taskInputs(page,task),[])
+  })
+
+  test(base+' HZPJ delivery requires verified identity, a single target and explicit authorization',async()=>{
+    const {hzpjLine}=await import('../'+base+'/context.mjs')
+    for (const projectId of ['p1','']) {
+      const prompt=hzpjLine({projectId,title:'项目一'},true)
+      assert.match(prompt,/hzpj_personal MCP.*hzpj_whoami.*本人.*human.*工具缺失.*明确说明.*禁止改用其他身份/)
+      assert.match(prompt,projectId ? /限定在关联的 projectId 内/ : /hzpj_list_my_work_items.*具体项目/)
+      assert.match(prompt,/唯一事项.*hzpj_get_work_item.*不得跨项目.*先询问用户/)
+      assert.match(prompt,/用户明确要求完成并交付后.*hzpj_get_work_item_delivery.*hzpj_publish_artifact.*hzpj_update_acceptance_item.*真实证据/)
+      assert.match(prompt,/验收流程.*hzpj_transition_work_item.*不得自动审批.*hzpj_get_work_item.*读回结果.*未核实不得宣称完成/)
+      assert.doesNotMatch(prompt,/hzpj_submit_gate_approval|hzpj_report_handoff/)
+    }
   })
 
   test(base+' HZPJ downstream drop, reuse, reverse and unlink preserve unrelated edges',async()=>{

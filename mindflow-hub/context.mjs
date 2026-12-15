@@ -25,7 +25,14 @@ export function compactInputs(inputs) {
 
 export function hzpjLine({title,projectId},output=false) {
   const scope = projectId ? JSON.stringify({projectId,title}) : '全部我的任务'
-  if (output) return '- 关联 HZPJ 项目，只有用户明确要求才可写入，建立连线不触发写入。范围 '+scope
+  if (output) return [
+    '- 关联 HZPJ 项目，只有用户明确要求才可写入，建立连线不触发写入。范围 '+scope+'。',
+    '仅使用本机 hzpj_personal MCP。先调用 hzpj_whoami，核对是用户本人且 actor.accountType 为 human。身份不符、工具缺失或权限不足时停止并明确说明原因，禁止改用其他身份。',
+    (projectId ? '限定在关联的 projectId 内' : '从 hzpj_list_my_work_items 中确定本人任务所属的具体项目')+
+      '，按编号或 ID 定位唯一事项，用 hzpj_get_work_item 核对项目和事项。不得跨项目操作，目标不明确时先询问用户。',
+    '用户明确要求完成并交付后，先用 hzpj_get_work_item_delivery 查看验收条件和流程。按需用 hzpj_publish_artifact 发布实际交付物，用 hzpj_update_acceptance_item 在对应验收项记录真实证据。',
+    '按验收流程用 hzpj_transition_work_item 提交交付摘要并更新状态。不得自动审批或跳过必经节点。用 hzpj_get_work_item 和 hzpj_get_work_item_delivery 读回结果，报告实际状态、交付物和待验收环节，未核实不得宣称完成。'
+  ].join('\n  ')
   return '- HZPJ '+scope+'。仅使用本机 hzpj_personal 只读查询，先用 hzpj_whoami 确认 human，再用 hzpj_list_my_work_items 读取我的任务'+
     (projectId?'，按 projectId 筛选':'')+'。不可写入或自动同步，工具不可用时停止查询。'
 }

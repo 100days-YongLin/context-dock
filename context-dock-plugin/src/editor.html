@@ -1989,12 +1989,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .user .msg-actions { left:auto; right:0; white-space:nowrap; }
   .msg-actions .mini-tool { min-height:0; padding:3px 5px; color:var(--muted); font-size:11px; }
   .msg-actions .ico { width:13px; height:13px; }
-  .msg-body a, #pending-question-card a {
+  .msg-body a, :is(#pending-question-card,.canvas-question) a {
     color:light-dark(#0969da,#58a6ff); text-decoration:underline; text-decoration-thickness:1px;
     text-underline-offset:3px; text-decoration-color:color-mix(in srgb,currentColor 72%,transparent);
     cursor:pointer; overflow-wrap:anywhere;
   }
-  .msg-body a:is(:hover,:focus-visible), #pending-question-card a:is(:hover,:focus-visible) {
+  .msg-body a:is(:hover,:focus-visible), :is(#pending-question-card,.canvas-question) a:is(:hover,:focus-visible) {
     text-decoration-color:currentColor; filter:brightness(1.08);
   }
   .mf-form .file-preview { max-height:56dvh; overflow:auto; overflow-wrap:anywhere; user-select:text; }
@@ -2166,11 +2166,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     background:light-dark(#ffffffeb,#20232be8); border:1px solid color-mix(in srgb,var(--amber-fg) 34%,var(--border));
     border-radius:14px; padding:12px; margin-bottom:8px; backdrop-filter:blur(14px); font-size:13px;
   }
-  #pending-question-card h3 {display:flex; gap:8px; margin:0 24px 9px 0; font-size:13px; line-height:1.55; overflow-wrap:anywhere}
-  #pending-question-card code {background:var(--pill); color:var(--accent-fg); padding:1px 4px; border-radius:4px}
-  #pending-question-card section+section {border-top:1px solid var(--border); margin-top:12px; padding-top:12px}
-  #pending-question-card i {display:grid; place-items:center; border-radius:50%; flex:none; width:19px; height:19px; font:600 11px system-ui; background:var(--pill)}
-  #pending-question-card h3 i {background:var(--amber-soft); color:var(--amber-fg)}
+  :is(#pending-question-card,.canvas-question) h3 {display:flex; gap:8px; margin:0 24px 9px 0; font-size:13px; line-height:1.55; overflow-wrap:anywhere}
+  :is(#pending-question-card,.canvas-question) code {background:var(--pill); color:var(--accent-fg); padding:1px 4px; border-radius:4px}
+  :is(#pending-question-card,.canvas-question) section+section {border-top:1px solid var(--border); margin-top:12px; padding-top:12px}
+  :is(#pending-question-card,.canvas-question) i {display:grid; place-items:center; border-radius:50%; flex:none; width:19px; height:19px; font:600 11px system-ui; background:var(--pill)}
+  :is(#pending-question-card,.canvas-question) h3 i {background:var(--amber-soft); color:var(--amber-fg)}
   .question-close {position:absolute; right:7px; top:6px; width:28px; height:28px; color:var(--muted); background:none; border:none; font-size:18px; cursor:pointer}
   .question-option {display:flex; gap:9px; align-items:center; width:100%; margin-top:4px; padding:7px; text-align:left; font:inherit; overflow-wrap:anywhere;
     background:transparent; border-radius:9px; border:1px solid transparent; color:var(--fg); cursor:pointer}
@@ -2209,6 +2209,31 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .turn-error footer{margin-top:12px}
 .turn-error button{background:transparent;color:var(--fg);border:1px solid var(--turn-line);border-radius:9px;padding:6px 10px;font-size:12px;cursor:pointer}
 .turn-error button:first-child,.turn-error button:hover{background:var(--turn-red);color:var(--turn-tint)}
+
+  /* Reserve vertical room in both trees. Only the task participates in edge geometry. */
+  .question-stack {
+    display:flex; flex:none; flex-direction:column; align-items:center; gap:15px;
+    width:clamp(316px,90vw,424px); position:relative; z-index:2;
+  }
+  .question-bubble {
+    --question-bg:light-dark(#fff,#20232b);
+    --question-line:color-mix(in srgb,var(--amber-fg) 46%,var(--border));
+    position:relative; width:100%;
+    background:var(--question-bg); border:1px solid var(--question-line);
+    border-radius:15px; box-shadow:var(--shadow-card); color:var(--fg);
+  }
+  .question-bubble::after {
+    content:""; position:absolute; left:50%; bottom:-8px; width:14px; height:14px;
+    background:var(--question-bg); border:solid var(--question-line); border-width:0 1px 1px 0;
+    transform:translateX(-50%) rotate(45deg); pointer-events:none;
+  }
+  .canvas-question {
+    position:relative; overflow:auto; max-height:clamp(148px,42dvh,336px);
+    overscroll-behavior:contain; touch-action:pan-y; user-select:text;
+    padding:12px; font-size:13px; line-height:1.45; border-radius:inherit;
+  }
+  .canvas-question .question-option { min-height:34px; margin-top:2px; padding:5px 7px; }
+  .canvas-question .question-submit { position:relative; z-index:1; }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -4429,13 +4454,14 @@ SOFTWARE.
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
       if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.in-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
+      const moving=card.closest('.question-stack') || card;
       let position, frame, moved = false;
       const paint=()=>{
         frame=0;
-        card.style.transform=`translate3d(${position.x}px,${position.y}px,0)`;
+        moving.style.transform=`translate3d(${position.x}px,${position.y}px,0)`;
         moveCardEdges(card,position.x-start.x,position.y-start.y);
       };
-      const oldTransform = card.style.transform;
+      const oldTransform = moving.style.transform;
       const move = ev => {
         if (ev.pointerId !== e.pointerId) return;
         const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
@@ -4461,7 +4487,7 @@ SOFTWARE.
         function stopClick(event) { event.preventDefault(); event.stopImmediatePropagation(); }
         setTimeout(() => card.removeEventListener('click',stopClick,true),0);
         if (ev.type === 'pointercancel') {
-          card.style.transform = oldTransform;
+          moving.style.transform = oldTransform;
           drawEdges();
           return;
         }
@@ -6774,10 +6800,10 @@ SOFTWARE.
     if (!force && ui.lastTreeSig===sig) return;
     ui.lastTreeSig=sig;
     ui.overviewPages=pages;
-    container.innerHTML=parts.map((part,i)=>partitionHtml(part,taskTreeHtml(pages[i],
-      activePage()?.id===part.page.id?ui.inspectorNodeId:''))).join('');
+    const restore=replaceQuestionTrees(container,parts.map((part,i)=>partitionHtml(part,taskTreeHtml(pages[i],
+      activePage()?.id===part.page.id?ui.inspectorNodeId:''))).join(''));
     byId('overview-empty').hidden=Boolean(parts.length);
-    for (const [i,section] of [...container.children].entries()) bindNodeCardEvents(section,parts[i].page);
+    for (const [i,section] of [...container.children].entries()) bindNodeCardEvents(section,parts[i].page,restore);
     requestAnimationFrame(drawEdges);
   }
 
@@ -6999,7 +7025,7 @@ SOFTWARE.
   function isUserEditingInCanvas() {
     const act = document.activeElement;
     if (!act) return false;
-    return Boolean(act.closest && act.closest('#trees-root') && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA'));
+    return Boolean(act.closest && act.closest('#trees-root') && !act.closest('.canvas-question') && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA'));
   }
 
   function renderWorkflowTrees(force = false) {
@@ -7021,8 +7047,8 @@ SOFTWARE.
     }
     ui.lastTreeSig = sig;
 
-    container.innerHTML=taskTreeHtml(page,resolveSelectedNodeInPage(page)?.id || '');
-    bindNodeCardEvents(container,page);
+    const restore=replaceQuestionTrees(container,taskTreeHtml(page,resolveSelectedNodeInPage(page)?.id || ''));
+    bindNodeCardEvents(container,page,restore);
     requestAnimationFrame(drawEdges);
   }
 
@@ -7250,9 +7276,11 @@ SOFTWARE.
     queueLinkPreview();
   });
 
-  function bindNodeCardEvents(container, page) {
+  function bindNodeCardEvents(container, page, restore) {
+    const nodes=new Map(page.nodes.map(n=>[n.id,n]));
     container.querySelectorAll('.wf-node').forEach((card) => {
       const nodeId = card.dataset.nodeId;
+      restore(card,page,nodes.get(nodeId));
       if (!ui.activeOverview) bindMove(card, page);
       else card.addEventListener('click',ev=>{
         if (!ui.linkingFromId && !ev.target.closest('a,.unlink-port,[data-action=remove-resource]')) useOverviewOwner(page.id,{
@@ -8377,19 +8405,28 @@ SOFTWARE.
     return questions.map((q,i)=>'> '+q.title+'\n\n'+answers[i].join('、')).join('\n\n');
   }
 
-  function hideQuestion(card,question,key) {
-    dismissedQuestions.add(question.id);
-    dismissedQuestions.add(key);
+  function persistDismissedQuestions() {
     try {
       localStorage.setItem('mf-dismissed-questions-v1',JSON.stringify([...dismissedQuestions].slice(-500)));
     } catch {}
+  }
+
+  function hideQuestion(card,question,key) {
+    dismissedQuestions.add(question.id);
+    dismissedQuestions.add(key);
+    persistDismissedQuestions();
+    const drawer=globalThis.document?.getElementById('pending-question-card');
+    if (drawer && drawer!==card && drawer.dataset.key===key) {
+      drawer.hidden=true;
+      drawer.replaceChildren();
+    }
     card.hidden=true;
     card.replaceChildren();
     renderAll(true);
   }
 
-  function renderPendingQuestion(page,node,chat) {
-    const card=byId('pending-question-card');
+  function renderPendingQuestion(page,node,chat,canvasCard) {
+    const card=canvasCard || byId('pending-question-card');
     const question=chat?.pendingQuestion;
     const key=question && node.orcaSessionId+':'+question.ordinal;
     if (!question?.questions?.length || dismissedQuestions.has(key) || chat.state==='offline') {
@@ -8409,6 +8446,7 @@ SOFTWARE.
       <button class="icon-pill-btn primary question-submit" disabled>提交 ↵</button>`;
     card.hidden=false;
     const submit=card.querySelector('.question-submit');
+    const canvasUsers=canvasCard && (chat.entries || []).filter(m=>m.role==='user').length;
     const answers=question.questions.map(()=>[]);
     card.querySelectorAll('section').forEach((section,i)=>{
       const q=question.questions[i], field=section.querySelector('input');
@@ -8434,17 +8472,101 @@ SOFTWARE.
       };
     });
     card.querySelector('.question-close').onclick=()=>hideQuestion(card,question,key);
-    submit.onclick=()=>{
-      if (card.hidden || submit.disabled || activePage()?.id!==page.id || ui.inspectorNodeId!==node.id ||
-          activePage().nodes.find(n=>n.id===node.id)?.orcaSessionId!==node.orcaSessionId) return;
+    submit.onclick=async ()=>{
+      if (card.hidden || submit.disabled || dismissedQuestions.has(key)) return;
+      const owner=canvasCard ? ui.snap.pages.find(p=>p.id===page.id) : activePage();
+      const current=owner?.nodes.find(n=>n.id===node.id);
+      if (!current || owner.id!==page.id || current.orcaSessionId!==node.orcaSessionId) return;
+      if (canvasCard) {
+        if (!card.isConnected || canvasQuestionKey(current)!==key ||
+            (current.sessionHost || current.host)!==(node.sessionHost || node.host)) return;
+      } else if (ui.inspectorNodeId!==node.id) return;
       const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
         steer:card.dataset.steer==='true',images:[],files:[],totalBytes:0,createdAt:Date.now(),
-        baselineUserCount:(byId('ins-messages').messages || []).filter(m=>m.role==='user').length};
+        baselineUserCount:canvasCard ? canvasUsers : (byId('ins-messages').messages || []).filter(m=>m.role==='user').length};
       hideQuestion(card,question,key);
       // The ordinary composer (including its attachments) is a separate draft.
-      optimisticSends.set(node.id,[...getNodeOptimisticSends(node.id),entry]);
-      void dispatchOptimisticSend(entry);
+      const prior=getNodeOptimisticSends(node.id).filter(item=>item.id!==entry.id);
+      optimisticSends.set(node.id,[...prior,entry]);
+      await dispatchOptimisticSend(entry);
+      if (entry.state==='failed') {
+        // A transport failure must not permanently dismiss an unanswered prompt.
+        dismissedQuestions.delete(question.id);
+        dismissedQuestions.delete(key);
+        persistDismissedQuestions();
+        renderAll(true);
+      }
     };
+  }
+
+  // Use the original owner, not the overview projection (which can promote a child).
+  function canvasQuestionKey(node) {
+    if (!node?.orcaSessionId || node.kind==='resource' || node.parentId ||
+        node.liveState==='offline' || !needsAnswer(node)) return '';
+    return node.pendingQuestionKey || '';
+  }
+
+  // Keep the actual controls, including multi-choice state and caret, across heartbeats.
+  function replaceQuestionTrees(container,html) {
+    const focus=document.activeElement;
+    const previous=new Map([...container.querySelectorAll('.question-bubble')].map(el=>[el.dataset.owner,el]));
+    container.innerHTML=html;
+    return (card,page,node)=>{
+      const key=canvasQuestionKey(node);
+      if (!key) return;
+      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key]);
+      const stack=document.createElement('div');
+      stack.className='question-stack';
+      stack.style.transform=card.style.transform;
+      card.style.transform='';
+      card.replaceWith(stack);
+      let bubble=previous.get(owner);
+      if (bubble) {
+        const form=bubble.firstElementChild;
+        if (form.dataset.liveState!==node.liveState) form.dataset.steer=String(node.liveState==='working');
+        form.dataset.liveState=node.liveState;
+        stack.append(bubble,card);
+        if (bubble.contains(focus)) focus.focus({preventScroll:true});
+        return;
+      }
+      bubble=document.createElement('aside');
+      bubble.className='question-bubble';
+      bubble.dataset.owner=owner;
+      bubble.setAttribute('aria-label',node.title+' · 待确认');
+      for (const type of ['pointerdown','click','dblclick','wheel']) {
+        bubble.addEventListener(type,e=>e.stopPropagation());
+      }
+      stack.append(bubble,card);
+      const form=document.createElement('div');
+      form.className='canvas-question';
+      form.dataset.liveState=node.liveState;
+      bubble.append(form);
+      void loadCanvasQuestion(form,page,node,key);
+    };
+  }
+
+  async function loadCanvasQuestion(form,page,node,key) {
+    form.textContent='正在加载提问…';
+    const sid=node.orcaSessionId;
+    try {
+      const chat=node.pendingQuestion?.questions?.length
+        ? {pendingQuestion:node.pendingQuestion,state:node.liveState,orcaSessionId:sid}
+        : await callHub('mindflow.readChat',{pageId:page.id,nodeId:node.id,
+            sessionHost:node.sessionHost || node.host,expectedSessionId:sid});
+      if (!form.isConnected) return;
+      const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===node.id);
+      if (canvasQuestionKey(current)!==key || current.orcaSessionId!==sid) return;
+      const q=chat.pendingQuestion;
+      if (chat.state==='offline' || (chat.orcaSessionId && chat.orcaSessionId!==sid) ||
+          !q?.questions?.length || sid+':'+q.ordinal!==key) throw Error('提问已变化');
+      renderPendingQuestion(page,node,chat,form);
+    } catch {
+      if (!form.isConnected) return;
+      form.innerHTML='暂时无法读取提问 <button class="mini-tool">重试</button>';
+      form.querySelector('button').onclick=()=>loadCanvasQuestion(form,page,node,key);
+    } finally {
+      if (form.isConnected) requestAnimationFrame(drawEdges);
+    }
   }
 
   function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false) {

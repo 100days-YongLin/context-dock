@@ -111,7 +111,7 @@ export async function verifyTree(base,tree,upgrade=false) {
     await git(root,['add','-u','--','.'],index)
     const built=await git(root,['write-tree'],index)
     await checkTree(base,built,upgrade)
-    const result=await run(['--test',...tests],'回归测试')
+    const result=await run(['--test','--test-concurrency=3',...tests],'回归测试')
     const count=result.match(/^# pass (\d+)/m)?.[1]
     return {built,summary:'构建及一致性检查通过，'+tests.length+' 个测试文件通过'+(count?'（'+count+' 项）':'')}
   })

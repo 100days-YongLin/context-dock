@@ -36,4 +36,4 @@ jobs:
               "$@"
           }
           isolated_run node scripts/build-mindflow.mjs --check
-          isolated_run node --test tests/*.test.mjs
+          isolated_run node --test --test-concurrency=3 tests/*.test.mjs

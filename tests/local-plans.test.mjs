@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
 import path from 'node:path'
 import os from 'node:os'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -28,6 +29,8 @@ if(group==='agent' && op==='list' && fs.existsSync(file)){
 console.log(JSON.stringify(result))`,{mode:0o700})
   fs.writeFileSync(path.join(dir,'mindflow.json'),JSON.stringify({activePageId:'p',pages:[
     {id:'p',title:'项目',workDir:dir,nodes:[{id:'node',host:'local',title:'新子任务'},{id:'image',host:'local',title:'截图',prompt:'旧指令'}]}]}))
+  // Keep macOS first execution of the new stub outside the runtime CLI deadlines.
+  execFileSync(process.env.ORCA_CLI_COMMAND,['--version'],{timeout:30000})
   const {dispatchHubAction}=await import('../context-dock-plugin/src/action-router.mjs')
   const plan=input=>dispatchHubAction('mindflow.plan',input)
   const draft=await plan({op:'save',pageId:'p',nodeId:'node',plan:{title:'交付',goal:'任务',mode:'auto',

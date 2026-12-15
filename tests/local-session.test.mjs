@@ -20,6 +20,8 @@ test('bridged session routing uses only verified local journals and trusted file
   delete process.env.CONTEXT_DOCK_DISABLE_ORCA_DB
   fs.mkdirSync(work)
   fs.writeFileSync(cli,'#!/bin/sh\necho "$@" > "$0.args"\necho "{}"\n',{mode:0o700})
+  // Keep macOS first execution of the new stub outside the runtime CLI deadlines.
+  execFileSync(cli,['--version'],{timeout:30000})
   const {dispatchHubAction}=await import('../context-dock-plugin/src/action-router.mjs')
   const sid=randomUUID(), epoch=randomUUID(), host='macbook-pro'
   fs.writeFileSync(path.join(dir,'remote-hub.json'),JSON.stringify({

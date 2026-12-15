@@ -1639,6 +1639,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 #group-tabs .ws-tab.is-failed,#ws-tabs .ws-tab.is-failed{
   color:var(--turn-red);background-color:var(--turn-tint);box-shadow:inset 0 0 0 1px var(--turn-line)
 }
+
+.resource-node.kind-hzpj {
+  background:linear-gradient(125deg,light-dark(#fff8f9,#32252e),light-dark(#ffedf2,#241e28));
+  --glass-edge:light-dark(#e7bfcd,#694052);
+  --glass-shine:light-dark(#fff,#ffdee914);
+  --mark-opacity:.09; --mark-hover:.15;
+}
+.kind-hzpj .res-backdrop .ico { color:light-dark(#983358,#ff96b8); stroke-width:1.3; }
+.kind-hzpj .resource-badge,.mf-symbol.hzpj,.mf-form .hzpj-entry {
+  color:light-dark(#922c54,#ffadcb); background:light-dark(#fbe1eb,#502e40);
+}
   .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
   .source-actions,.detail-actions { display:flex; gap:6px; align-items:center; }
   .task-row,.ins-title { text-align:left; background:none; border:none; color:var(--fg); min-width:0; padding:0; }
@@ -2743,6 +2754,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 #desktop-options:not([hidden]), #orca-options:not([hidden]) { display:grid; gap:8px; min-width:0; }
 #desktop-options small { line-height:1.6; color:var(--muted); }
 #desktop-session { width:100%; min-width:0; text-overflow:ellipsis; }
+
+.mf-form .hzpj-entry,.hzpj-bar,.hzpj-row {
+  display:flex; align-items:center; gap:10px; font-size:13px;
+}
+.mf-form .hzpj-entry {
+  padding:12px 14px; border:0; border-radius:12px; cursor:pointer; font-weight:600;
+}
+.hzpj-entry small,.hzpj-bar button { margin-left:auto; }
+.hzpj-entry:hover { box-shadow:inset 0 0 0 1px currentColor; }
+#hzpj-list { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.hzpj-row,.hzpj-row:visited {
+  color:var(--fg); text-decoration:none; padding:11px 6px; border-top:1px solid var(--dlg-line);
+}
+.hzpj-row>span { flex:1; min-width:0; }
+.hzpj-row small { display:block; font-size:11px; color:var(--muted); }
+.hzpj-row span small { margin-top:4px; }
+.hzpj-row>small { max-width:28%; }
+.hzpj-row .ico,.hzpj-entry .ico { width:16px; height:16px; flex:none; }
+.hzpj-row:hover,.hzpj-row:focus-visible { background:var(--accent-soft); color:var(--accent-fg); }
 </style>
 </head>
 <body>
@@ -2962,12 +2992,20 @@ function compactInputs(inputs) {
   })
 }
 
+function hzpjLine({title,projectId},output=false) {
+  const scope = projectId ? JSON.stringify({projectId,title}) : '全部我的任务'
+  if (output) return '- 关联 HZPJ 项目，只有用户明确要求才可写入，建立连线不触发写入。范围 '+scope
+  return '- HZPJ '+scope+'。仅使用本机 hzpj_personal 只读查询，先用 hzpj_whoami 确认 human，再用 hzpj_list_my_work_items 读取我的任务'+
+    (projectId?'，按 projectId 筛选':'')+'。不可写入或自动同步，工具不可用时停止查询。'
+}
+
 function contextHeader(inputs, handoff = '') {
   const lines = []
   if (handoff) lines.push('【上游/前序节点接力背景】',handoff,'')
   if (inputs?.length) {
     lines.push('【本节点挂载的输入上下文】')
     for (const i of compactInputs(inputs)) {
+      if (i.kind==='hzpj') { lines.push(hzpjLine(i)); continue }
       if (i.kind==='server') { lines.push(serverLine(i)); continue }
       if (i.kind==='github') {
         lines.push('- GitHub 仓库 '+i.repoSlug+(i.branch?' 分支 '+i.branch:'')+' 链接 '+i.url+' 远端 '+i.remoteUrl)
@@ -3153,6 +3191,7 @@ SOFTWARE.
     flow: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8"/></svg>',
     spark: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/></svg>',
     bolt: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+    hzpj: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m6.5 9 1.4 1.4L10.5 7.5M13.5 9H17M6.5 15l1.4 1.4 2.6-2.9M13.5 15H17"/></svg>',
     serverBadge: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <path d="M4.5 3h15A2.5 2.5 0 0 1 22 5.5v2A2.5 2.5 0 0 1 19.5 10h-15A2.5 2.5 0 0 1 2 7.5v-2A2.5 2.5 0 0 1 4.5 3Z M4.5 14h15a2.5 2.5 0 0 1 2.5 2.5v2a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 18.5v-2A2.5 2.5 0 0 1 4.5 14Z"/>  <path d="M13 6.5h5M13 17.5h5"/>  <path d="M6.2 6.5h.1M6.2 17.5h.1" stroke-width="2.5"/></svg>',
     serverMark: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">  <path d="M4 2.75h16a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2Z M4 13.75h16a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2Z"/>  <path d="M5 10.25v3.5M19 10.25v3.5M5 21.25v1M19 21.25v1"/>  <path stroke-width=".85" d="M12.5 5.25v2.5M14.75 5.25v2.5M17 5.25v2.5M19.25 5.25v2.5M12.5 16.25v2.5M14.75 16.25v2.5M17 16.25v2.5M19.25 16.25v2.5"/>  <path stroke-width="1.65" d="M5.2 6.5h.02M8.1 6.5h.02M5.2 17.5h.02M8.1 17.5h.02"/></svg>',
     botBadge: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <path d="M12 6V3.5M7 6h10a4 4 0 0 1 4 4v4.5a4 4 0 0 1-4 4h-5L7 22v-3.5a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4Z"/>  <circle cx="12" cy="2.6" r="1.6" fill="currentColor" stroke="none"/>  <path d="M8.6 11v2.6M15.4 11v2.6" stroke-width="2.65"/></svg>',
@@ -3211,6 +3250,7 @@ SOFTWARE.
       return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: name==='vault.pickFiles'?125000:45000 });
     }
     const resp = await fetch('/api/request', {
+      redirect: name==='mindflow.hzpjOverview'?'error':'follow',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(name==='mindflow.getSnapshot' && !ui.snap?45000:name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
@@ -6078,7 +6118,7 @@ SOFTWARE.
         if (!r) continue;
         const input = direction==='upstream';
         const edge = {task,r,direction,id:input?task.id:id,parentId:input?id:task.id,
-          label:r.resourceType==='feishu-bot'?'通知 → '+r.title.slice(0,14):r.resourceType==='server'?(input?'服务器 · ':'部署 → ')+r.title.slice(0,14):r.repoSlug?(input?'GitHub 仓库':'输出 → GitHub 仓库'):input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
+          label:resourceEdgeLabel(r,input)};
         edges.push(edge);
         if (!links.has(id)) links.set(id,[]);
         links.get(id).push(edge);
@@ -6098,6 +6138,14 @@ SOFTWARE.
     return {edges,positions,free:free.join('')};
   }
 
+  function resourceEdgeLabel(r,input) {
+    if (r.resourceType==='hzpj') return input?'HZPJ 输入':'关联 HZPJ';
+    if (r.resourceType==='feishu-bot') return '通知 → '+r.title.slice(0,14);
+    if (r.resourceType==='server') return (input?'服务器 · ':'部署 → ')+r.title.slice(0,14);
+    if (r.repoSlug) return input?'GitHub 仓库':'输出 → GitHub 仓库';
+    return input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档';
+  }
+
   function disconnectAttrs({task,r,direction},pageId) {
     return `data-action="disconnect-resource" data-page-id="${esc(pageId)}" data-task-id="${esc(task.id)}" data-resource-id="${esc(r.id)}" data-direction="${esc(direction)}"`;
   }
@@ -6107,6 +6155,7 @@ SOFTWARE.
   }
 
   function relationLabel(edge) {
+    if (edge.r.resourceType==='hzpj' && edge.direction==='downstream') return '关联自 ← '+edge.task.title;
     return (edge.direction==='upstream'?'输入到 → ':'接收输出自 ← ')+edge.task.title;
   }
 
@@ -6121,6 +6170,7 @@ SOFTWARE.
   }
 
   function resourceCaption(r) {
+    if (r.resourceType==='hzpj') return {badge:'HZPJ · 只读',title:r.projectId?r.title:'我的全部任务',subtitle:hzpjCaption(r.projectId)};
     if (r.resourceType==='feishu-bot') {
       const b=botById(r.botId);
       return {badge:'飞书机器人',title:b?.name || r.title,
@@ -6147,6 +6197,8 @@ SOFTWARE.
     const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
     const {badge,title,subtitle} = resourceCaption(r);
+    const hzpj=r.resourceType==='hzpj';
+    const actionTitle=hzpj?'查看工作项':'编辑资料';
     const server=r.resourceType==='server';
     const bot=r.resourceType==='feishu-bot', config=bot && botById(r.botId);
     const logo=bot?ICONS.botBadge:server?ICONS.serverBadge:ICONS[r.resourceType];
@@ -6164,13 +6216,13 @@ SOFTWARE.
         ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
         <div class="resource-tools">
           ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="${open}" aria-label="${open}">${ICONS.external}</a>`:''}
-          <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="编辑资料" title="编辑资料">${ICONS.pencil}</button>
+          <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="${actionTitle}" title="${actionTitle}">${hzpj?ICONS.chevRight:ICONS.pencil}</button>
           <button class="mini-tool danger" data-action="remove-resource" data-node-id="${id}" aria-label="删除资料" title="删除资料">×</button>
         </div>
       </div>
       <button class="task-row" data-action="resource-details" data-node-id="${id}">
         <span class="res-title" title="${esc(title)}">${esc(title)}</span>
-        <span class="res-sub" title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
+        <span class="res-sub"${hzpj?` data-hzpj-scope="${esc(r.projectId || '')}"`:''} title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
       </button>
       ${bot?`<button type="button" class="in-port" data-node-id="${id}" title="拖向任务卡片以绑定通知" aria-label="连接通知来源任务"></button>`:`<button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>`}
     </div>`;
@@ -6235,6 +6287,7 @@ SOFTWARE.
   function resourceDetails(id) {
     const page=activePage(), r=page.nodes.find(n=>n.id===id);
     if (!r) return;
+    if (r.resourceType==='hzpj') return openHzpj(page,{resource:r});
     if (r.resourceType==='feishu-bot') return botById(r.botId)?editBot(botById(r.botId),{nodeId:id}):showToast('机器人配置已移除');
     if (r.resourceType==='server') return editDeployTarget(r,true);
     const repo=r.resourceType==='github', doc=r.resourceType==='feishu';
@@ -6365,6 +6418,7 @@ SOFTWARE.
         ${task?`<div class="mf-origin">${ICONS.branch}<span>接收输出自 · ${esc(task.title)}</span><button class="mini-tool" id="res-child">改建下游 Agent</button></div>`:''}
         ${inputTask?`<div class="mf-origin">输入到 · ${esc(inputTask.title)}</div>`:''}
         ${targets.length?`<section class="mf-section"><b>选择服务器</b><div class="mf-chips" id="deploy-choices">${targets.map(t=>deployChip(t,'quick-server')).join('')}</div></section>`:''}
+        <button type="button" class="hzpj-entry" id="res-hzpj">${ICONS.hzpj} HZPJ 项目 <small>只读 · 我的待办</small>${ICONS.chevRight}</button>
         ${upstream?'':botChoices()}
         <section class="mf-section">
           <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
@@ -6380,6 +6434,11 @@ SOFTWARE.
     const submit=byId('res-create'), input=byId('res-source'), title=byId('res-title');
     const picker=byId('res-files'), drop=byId('res-drop'), list=byId('res-selected');
     const files=[];
+    byId('res-hzpj').onclick=()=>{
+      if (submit.disabled) return;
+      if (files.length || input.value.trim() || title.value.trim()) return showToast('请先清空已填资料');
+      openHzpj(page,{taskId:bindId,offset,direction:task?'downstream':'upstream'});
+    };
     byId('modal-panel').querySelector('.bot-choices')?.addEventListener('click',e=>{
       const btn=e.target.closest('button');
       if (!btn || submit.disabled) return;
@@ -6510,6 +6569,132 @@ SOFTWARE.
   }
   bindResourceDrop(byId('stage'));
 
+  // Personal rows live only in this page. Never decorate the shared graph with them.
+  let hzpjScopes=null, hzpjPending=null, hzpjCheckedAt=0;
+  function localHzpj() {
+    return !isOrcaFrame && location.protocol==='http:' && ['127.0.0.1','localhost'].includes(location.hostname)
+      && ['local','remote-bridged'].includes(ui.snap?.hubMode);
+  }
+
+  function hzpjGroups(items) {
+    const scopes=new Map([['',{title:'我的全部任务',items}]]);
+    for (const item of items) {
+      const {projectId,projectName}=item;
+      if (!projectId || !projectName) continue;
+      if (!scopes.has(projectId)) scopes.set(projectId,{title:projectName,items:[]});
+      scopes.get(projectId).items.push(item);
+    }
+    return scopes;
+  }
+
+  function hzpjCaption(projectId) {
+    if (!localHzpj()) return '请在本机打开';
+    if (!hzpjScopes) return hzpjCheckedAt?'未连接 · 点击重试':'正在读取待办…';
+    return (hzpjScopes.get(projectId || '')?.items.length || 0)+' 项待办 · 查看工作项';
+  }
+
+  function refreshHzpj(force=false) {
+    if (!localHzpj()) {
+      hzpjScopes=null;
+      hzpjCheckedAt=0;
+      return;
+    }
+    if (hzpjPending) return hzpjPending;
+    if (!force && Date.now()-hzpjCheckedAt<30000) return;
+    hzpjPending=callHub('mindflow.hzpjOverview').then(({items})=>{
+      hzpjScopes=localHzpj() && Array.isArray(items)?hzpjGroups(items):null;
+    }).catch(()=>{hzpjScopes=null;}).finally(()=>{
+      hzpjPending=null;
+      hzpjCheckedAt=Date.now();
+      for (const el of document.querySelectorAll('[data-hzpj-scope]')) {
+        el.title=el.textContent=hzpjCaption(el.dataset.hzpjScope);
+      }
+      if (modal.open) byId('hzpj-list')?.dispatchEvent(new Event('hzpj-refresh'));
+    });
+    return hzpjPending;
+  }
+
+  function hzpjRow({wiNumber,title,status,projectName}) {
+    const code=encodeURIComponent(wiNumber);
+    const content=`<span><strong>${esc(title)}</strong><small>${esc(projectName)} · ${esc(wiNumber)}</small></span><small>${esc(status)}</small>`;
+    if (!code || code==='.' || code==='..') return `<div class="hzpj-row">${content}</div>`;
+    return `<a class="hzpj-row" href="https://hzpj.sealoshzh.site/wi/${esc(code)}" target="_blank" rel="noopener noreferrer">${content}${ICONS.external}</a>`;
+  }
+
+  function openHzpj(page,{resource,taskId,offset,direction='upstream'}={}) {
+    const local=localHzpj(), adding=!resource && local;
+    const task=page.nodes.find(n=>n.id===taskId);
+    const heading=resource?resourceCaption(resource).title:task?'连接 HZPJ 项目':'添加 HZPJ 项目';
+    const origin=task?(direction==='downstream'?'下游关联':'上游输入')+' · '+task.title:'HZPJ';
+    openModal(`${formHead(heading,'hzpj',origin+' · 只读，不会自动写入')}
+      <div class="mf-body">
+        ${adding?'<section class="mf-section"><label for="hzpj-project">项目范围</label><select id="hzpj-project" disabled></select><small>画布仅保存项目引用，待办明细仅在本机显示。</small></section>':''}
+        <section class="mf-section">
+          <div class="hzpj-bar"><strong id="hzpj-total" aria-live="polite">正在读取待办…</strong>
+            ${local?'<button class="mf-action-pill" id="hzpj-refresh">刷新</button>':''}</div>
+          <div id="hzpj-list"></div>
+        </section>
+        ${resource?`<section class="mf-section" id="res-links" data-id="${esc(resource.id)}" hidden></section>`:''}
+      </div>
+      <footer class="mf-foot">${adding?formCancel+`<button class="icon-pill-btn primary" id="hzpj-add" disabled>${task?'确认连接':'添加到画布'}</button>`:'<button class="icon-pill-btn" data-action="close-modal">关闭</button>'}</footer>`);
+    if (resource) refreshResourceLinks(resource.id);
+    const list=byId('hzpj-list'), total=byId('hzpj-total'), select=byId('hzpj-project');
+    const submit=byId('hzpj-add'), refresh=byId('hzpj-refresh');
+    let saving=false, selectedId=resource?.projectId || '';
+    function paint() {
+      const scopes=localHzpj()?hzpjScopes:null;
+      const id=selectedId;
+      if (select) {
+        select.replaceChildren();
+        if (scopes) for (const [key,scope] of scopes) select.add(new Option(scope.title+' · '+scope.items.length,key));
+        select.value=id;
+        select.disabled=!scopes || saving;
+        submit.disabled=saving || !scopes?.has(select.value) || select.selectedIndex<0;
+      }
+      if (!scopes) {
+        total.textContent=localHzpj()?'HZPJ 未连接':'请在本机打开';
+        list.textContent=localHzpj()?'请检查本机 HZPJ 个人助手配置和网络连接后刷新。':'请使用本机 Dashboard 查看个人待办。';
+        return;
+      }
+      if (select && !scopes.has(id)) {
+        total.textContent='该项目暂无待办';
+        list.textContent='请重新选择项目范围。';
+        return;
+      }
+      const items=scopes.get(id)?.items || [];
+      total.textContent=items.length+' 项待办';
+      list.innerHTML=items.length?items.map(hzpjRow).join(''):'当前范围暂无待办';
+    }
+    if (!local) return paint();
+    list.addEventListener('hzpj-refresh',paint);
+    refresh.onclick=async()=>{
+      refresh.disabled=true;
+      refresh.textContent='刷新中…';
+      if (submit) submit.disabled=true;
+      if (select) select.disabled=true;
+      await refreshHzpj(true);
+      refresh.disabled=false;
+      refresh.textContent='刷新';
+    };
+    if (select) {
+      select.onchange=()=>{selectedId=select.value; paint();};
+      submit.onclick=()=>runUiTask(async()=>{
+        const projectId=select.value, scope=hzpjScopes?.get(projectId);
+        if (!scope || submit.disabled || !localHzpj() || activePage()?.id!==page.id) return;
+        saving=submit.disabled=select.disabled=refresh.disabled=true;
+        try {
+          await resourceMutation(page.id,'addResourceNode',{resourceType:'hzpj',projectId,title:scope.title,
+            connectToTaskId:taskId,connectDirection:direction,offset});
+          if (submit.isConnected) closeModal();
+        } finally {
+          saving=refresh.disabled=false;
+          if (submit.isConnected) paint();
+        }
+      });
+    }
+    void refresh.onclick();
+  }
+
   const dropCreate=byId('drop-create-popover');
   let frozenLink=null;
   dropCreate.addEventListener('pointermove',()=>dropCreate.classList.remove('keyboard-nav'));
@@ -6574,21 +6759,25 @@ SOFTWARE.
 
   function endpointRows(src,input,offset,snap) {
     const inputs='飞书云文档 · GitHub 仓库 · 本地文件';
+    const downstream=src && !input;
+    const hzpj={title:downstream?'连接 HZPJ 项目':'添加 HZPJ 项目',detail:'我的全部任务或指定项目 · 只读',
+      variant:'hzpj',icon:'hzpj',attrs:'data-drop-choice="hzpj"',
+      select:page=>openHzpj(page,{taskId:src?.id,offset,direction:downstream?'downstream':'upstream'})};
     if (!src) return [
       {title:'新建 AI 根任务',detail:'选设备、模型与思考强度',icon:'spark',attrs:'data-drop-choice="root"',
         select:()=>openTaskModal('create-root',null,offset)},
       {title:'添加输入资料',detail:inputs,variant:'feishu',icon:'paperclip',attrs:'data-drop-choice="input"',
         select:()=>openResourceModal(null,false,offset)},
-      botDropRow(null,offset,snap.botTargets || [])
+      botDropRow(null,offset,snap.botTargets || []),hzpj
     ];
     const server=serverDropRow(src,input,resolveDeployTargets(snap));
     const docs={title:input?'添加上游输入资料':'连接飞书文档 / GitHub 仓库',detail:input?inputs:'设为下游输出目标',
       variant:'feishu',icon:'feishu',attrs:'data-drop-choice="resource"',select:()=>openResourceModal(src,input)};
-    if (input) return [docs,server];
+    if (input) return [docs,server,hzpj];
     return [
       {title:'新建下游 Agent',detail:'选模型与强度 · 待命或立即执行',icon:'spark',attrs:'data-drop-choice="agent"',
         select:()=>openTaskModal('create-child',src)},
-      server,botDropRow(src,null,snap.botTargets || []),docs
+      server,botDropRow(src,null,snap.botTargets || []),hzpj,docs
     ];
   }
 
@@ -6659,7 +6848,7 @@ SOFTWARE.
     if (!src || !target?.closest('#map-area') || target.closest('.zoom-hud,.wf-node,button')) return;
     if (src.kind==='resource') return openTaskModal('create-from-resource',src);
     frozenLink={fromId:src.id,clientX:point.clientX,clientY:point.clientY};
-    showEndpointMenu(point,src,input);
+    showEndpointMenu(point,src,input,endpointOffset(point));
     queueLinkPreview();
   }
 
@@ -6667,11 +6856,14 @@ SOFTWARE.
     if (!dropCreate.contains(e.target)) closeDropCreate();
   },true);
   window.addEventListener('resize',closeDropCreate);
+  function endpointOffset({clientX,clientY}) {
+    const rect=byId('trees-root').getBoundingClientRect();
+    return {x:(clientX-rect.left)/ui.zoom-138,y:(clientY-rect.top)/ui.zoom-48};
+  }
+
   byId('stage').addEventListener('dblclick',e=>{
     if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.edge-above-label,.zoom-hud,.inspector-drawer,button')) return;
-    const rect=byId('trees-root').getBoundingClientRect();
-    const offset={x:(e.clientX-rect.left)/ui.zoom-138,y:(e.clientY-rect.top)/ui.zoom-48};
-    showEndpointMenu(e,null,false,offset);
+    showEndpointMenu(e,null,false,endpointOffset(e));
   });
 
   const ACTIVE_WINDOW_MS=60*60*1000;
@@ -11089,6 +11281,7 @@ SOFTWARE.
     trackChanges();
     renderChrome();
     renderWorkflowTrees(forceTree);
+    if (!document.hidden && document.querySelector('[data-hzpj-scope]')) void refreshHzpj();
   }
 
   let hiddenSnapDirty = false;

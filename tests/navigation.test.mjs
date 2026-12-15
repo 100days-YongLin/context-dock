@@ -886,7 +886,6 @@ test('endpoint menu combines device overrides, Ubuntu and SSH without inventing 
   assert.doesNotMatch(read('shell.html'),/work-tools|server-dock|work-hint/)
   assert.match(read('shell.html'),/class="zoom-hud">\s*<button[^>]+data-action="add-root-task"/)
   assert.match(read('canvas.js'),/class="in-port"/)
-  assert.match(read('endpoints.js'),/新建下游 Agent[^]*绑定部署服务器[^]*绑定飞书机器人通知/)
   snap.hubConfig={hubUrl:'https://host:18960'}
   assert.equal(c.resolveDeployTargets(snap).length,3)
 })
@@ -925,4 +924,64 @@ test('bot input and task output toggle only downstream, shared cards retain thei
   await context.finishManualLink('b','r','p',false)
   assert.deepEqual(calls,[['linkResource','b','r','downstream'],['linkResource','a','r','downstream'],
     ['unlinkResource','a','r','downstream'],['unlinkResource','b','r','downstream']])
+})
+
+test('endpoint menus align two-line actions and route saved, empty and upstream choices',()=>{
+  const events=[],page={id:'p'},task={id:'task'},offset={x:43,y:65}
+  const record=action=>(...args)=>events.push([action,...args])
+  const env=vm.createContext({
+    ICONS:{spark:'spark',serverBadge:'server',botBadge:'bot',feishu:'doc',paperclip:'file',plus:'plus',chevRight:'right'},
+    esc:s=>String(s).replaceAll('<','&lt;'),resolveDeployTargets:s=>s.targets,botLabel:()=> '已就绪',
+    openTaskModal:record('task'),openResourceModal:record('resource'),placeBot:record('bot'),
+    placeServer:record('server'),editDeployTarget:record('editServer'),editBot:record('editBot'),
+    byId:()=>({addEventListener(){}}),document:{addEventListener(){}},window:{addEventListener(){}}
+  })
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/endpoints.js',import.meta.url),'utf8'),env)
+  const snap={targets:[],botTargets:[]}
+  const menu=(src,input=false)=>env.endpointRows(src,input,offset,snap)
+  function verify(rows,titles) {
+    assert.deepEqual(Array.from(rows,r=>r.title),titles)
+    for(const row of rows) {
+      const html=env.dropRow(row)
+      assert.match(html,/<button type="button".*<span class="mf-symbol[^"]*">[^<]+<\/span>.*class="drop-copy"[^>]*>[^<]+<small>[^<]+<\/small>/s)
+      assert.equal(html.includes('class="drop-chev"'),!!row.items)
+      assert.doesNotMatch(html,/section|bot-chip|server-chip|undefined|mock_private|<script>/)
+    }
+  }
+  const empty=menu(task)
+  verify(empty,['新建下游 Agent','绑定部署服务器','绑定飞书机器人通知','连接飞书文档 / GitHub 仓库'])
+  assert.ok(empty.every(row=>!row.items))
+  empty[1].select(page)
+  empty[2].select(page)
+  menu(null)[2].select(page)
+  assert.equal(events[0][3].direction,'downstream')
+  assert.equal(events[1][2].taskId,task.id)
+  assert.equal(events[2][2].offset,offset)
+  const target={id:'mini',name:'Mac Mini',status:'在线',sshTarget:'user@mac',deployPath:'/opt/apps'}
+  const bot={id:'b',name:'飞鸡',mode:'webhook',notifyOnDone:true,maskedToken:'••••abcd',hookToken:'mock_private'}
+  snap.targets.push(target)
+  snap.botTargets.push(bot)
+  const [,servers,bots]=menu(task)
+  assert.equal(servers.detail,'Mac Mini')
+  assert.equal(bots.detail,'飞鸡 · 完成自动推送')
+  verify(servers.items,['Mac Mini','新增 SSH 服务器'])
+  verify(bots.items,['飞鸡','新增飞书机器人'])
+  assert.match(servers.items[0].detail,/在线 · user@mac · \/opt\/apps/)
+  assert.match(bots.items[0].detail,/已就绪 · Webhook ••••abcd/)
+  servers.items[0].edit(page)
+  bots.items[0].edit(page)
+  bots.items[0].select(page)
+  assert.deepEqual(events[3],['editServer',target])
+  assert.equal(events[4][2].taskId,'task')
+  assert.deepEqual(events[5],['bot',page,'b','task',null])
+  const up=menu(task,true),blank=menu(null)
+  verify(up,['添加上游输入资料','上游环境参考服务器'])
+  verify(blank,['新建 AI 根任务','添加输入资料','放置飞书机器人'])
+  up[1].items[0].select(page)
+  blank[2].items[0].select(page)
+  assert.deepEqual(events[6],['server',page,target,'task',null,'upstream'])
+  assert.deepEqual(events[7],['bot',page,'b',null,offset])
+  snap.botTargets.push({...bot,id:'c',name:'<script>'})
+  assert.equal(menu(task)[2].detail,'飞鸡 等 2 个已配机器人')
+  verify(menu(task)[2].items,['飞鸡','<script>','新增飞书机器人'])
 })

@@ -1,68 +1,153 @@
   const dropCreate=byId('drop-create-popover');
   let frozenLink=null;
+  dropCreate.addEventListener('pointermove',()=>dropCreate.classList.remove('keyboard-nav'));
   function closeDropCreate() {
     if (dropCreate.hidden) return;
     frozenLink=null;
     dropCreate.hidden=true;
-    dropCreate.onclick=dropCreate.oncontextmenu=null;
+    dropCreate.onclick=dropCreate.oncontextmenu=dropCreate.onkeydown=null;
     queueLinkPreview();
   }
 
-  function showEndpointMenu(html,{clientX,clientY},choose) {
-    dropCreate.innerHTML=html;
-    dropCreate.hidden=false;
-    const right=Math.min(innerWidth,byId('map-area').getBoundingClientRect().right);
-    const w=dropCreate.offsetWidth,h=dropCreate.offsetHeight;
-    const x=clientX+w+16<=right?clientX+8:clientX-w-8;
-    const y=clientY+h+16<=innerHeight?clientY+8:clientY-h-8;
-    dropCreate.style.left=Math.max(8,Math.min(x,right-w-8))+'px';
-    dropCreate.style.top=Math.max(8,Math.min(y,innerHeight-h-8))+'px';
-    const choices=[...dropCreate.querySelectorAll('button')];
-    choices[0].focus({preventScroll:true});
-    dropCreate.onkeydown=e=>{
-      if (e.key==='Tab') closeDropCreate();
-      if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
-      e.preventDefault();
-      choices[(choices.indexOf(e.target)+(e.key==='ArrowDown'?1:-1)+choices.length)%choices.length].focus();
+  function dropRow({title,detail,icon,variant='',attrs,items}) {
+    return `<button type="button" role="menuitem" ${attrs}${items?' aria-haspopup="menu"':''}>
+      <span class="mf-symbol${variant?' '+variant:''}">${ICONS[icon]}</span>
+      <span class="drop-copy" title="${esc(title+' · '+detail)}">${esc(title)}<small>${esc(detail)}</small></span>
+      ${items?`<span class="drop-chev" aria-hidden="true">${ICONS.chevRight}</span>`:''}
+    </button>`;
+  }
+
+  function serverDropRow(src,input,targets) {
+    const direction=input?'upstream':'downstream';
+    const add=()=>editDeployTarget({},false,{id:src.id,direction});
+    const row={
+      title:input?'上游环境参考服务器':'绑定部署服务器',variant:'server',icon:'serverBadge',
+      detail:targets.length?targets.map(t=>t.name).join(' · '):'绑定算力设备或新增 SSH 服务器',
+      attrs:'data-drop-choice="server"',select:add
     };
-    dropCreate.onclick=dropCreate.oncontextmenu=e=>{
-      const button=e.target.closest('button');
-      if (!button) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const edit=e.type==='contextmenu';
-      if (edit && !button.dataset.targetId && !button.dataset.botId) return;
-      closeDropCreate();
-      void runUiTask(()=>choose(button.dataset,edit));
+    if (targets.length) {
+      row.items=targets.map(t=>({
+        title:t.name,variant:'server',icon:'serverBadge',attrs:`data-target-id="${esc(t.id)}"`,
+        detail:[t.status,t.sshTarget || t.deviceId,t.deployPath].filter(Boolean).join(' · ')+'（右键编辑）',
+        select:page=>placeServer(page,t,src.id,null,direction),edit:()=>editDeployTarget(t)
+      }));
+      row.items.push({title:'新增 SSH 服务器',detail:'填写主机地址与部署目录并连接',
+        variant:'server',icon:'plus',attrs:'data-add-server',select:add});
+    }
+    return row;
+  }
+
+  function botDropRow(src,offset,bots) {
+    const add=page=>editBot(null,{page,taskId:src?.id,offset});
+    const row={
+      title:src?'绑定飞书机器人通知':'放置飞书机器人',variant:'bot',icon:'botBadge',
+      detail:src?'完成自动推送摘要 · 待确认提醒':'配置群机器人，连接任务后自动通知',
+      attrs:'data-drop-choice="bot"',select:add
     };
+    if (bots.length) {
+      const first=bots[0];
+      const policy=first.notifyOnDone?'完成自动推送':first.notifyOnQuestion?'待确认提醒':'已暂停';
+      row.detail=bots.length===1?first.name+' · '+policy:first.name+' 等 '+bots.length+' 个已配机器人';
+      row.items=bots.map(b=>({
+        title:b.name,variant:'bot',icon:'botBadge',attrs:`data-bot-id="${esc(b.id)}"`,
+        detail:`${botLabel(b)} · ${b.mode==='app'?'应用':'Webhook'} ${b.maskedToken}（右键编辑）`,
+        select:page=>placeBot(page,b.id,src?.id || null,offset),
+        edit:page=>editBot(b,{page,taskId:src?.id,offset})
+      }));
+      row.items.push({title:'新增飞书机器人',detail:'配置群 Webhook 或应用机器人',
+        variant:'bot',icon:'plus',attrs:'data-add-bot',select:add});
+    }
+    return row;
+  }
+
+  function endpointRows(src,input,offset,snap) {
+    const inputs='飞书云文档 · GitHub 仓库 · 本地文件';
+    if (!src) return [
+      {title:'新建 AI 根任务',detail:'选设备、模型与思考强度',icon:'spark',attrs:'data-drop-choice="root"',
+        select:()=>openTaskModal('create-root',null,offset)},
+      {title:'添加输入资料',detail:inputs,variant:'feishu',icon:'paperclip',attrs:'data-drop-choice="input"',
+        select:()=>openResourceModal(null,false,offset)},
+      botDropRow(null,offset,snap.botTargets || [])
+    ];
+    const server=serverDropRow(src,input,resolveDeployTargets(snap));
+    const docs={title:input?'添加上游输入资料':'连接飞书文档 / GitHub 仓库',detail:input?inputs:'设为下游输出目标',
+      variant:'feishu',icon:'feishu',attrs:'data-drop-choice="resource"',select:()=>openResourceModal(src,input)};
+    if (input) return [docs,server];
+    return [
+      {title:'新建下游 Agent',detail:'选模型与强度 · 待命或立即执行',icon:'spark',attrs:'data-drop-choice="agent"',
+        select:()=>openTaskModal('create-child',src)},
+      server,botDropRow(src,null,snap.botTargets || []),docs
+    ];
+  }
+
+  function showEndpointMenu({clientX,clientY},src=null,input=false,offset) {
+    const pageId=activePage()?.id;
+    if (!pageId) return;
+    const rows=endpointRows(src,input,offset,ui.snap);
+    const origin=src?(input?'输入到':'从')+'「'+src.title+'」'+(input?'':'继续'):'';
+    let anchor;
+    dropCreate.classList.remove('keyboard-nav');
+    // Keep the same panel and wire while browsing. Only a terminal action closes it.
+    function paint(parent=null,focusIndex=0) {
+      const current=parent?parent.items:rows;
+      const header=parent?`<button type="button" role="menuitem" class="drop-back" data-drop-back>${ICONS.chevLeft}<span>返回 · ${esc(parent.title)}</span></button>`
+        :origin?`<small>${esc(origin)}</small>`:'';
+      dropCreate.setAttribute('aria-label',parent?.title || origin || '在画布上新建');
+      dropCreate.innerHTML=header+current.map(dropRow).join('');
+      dropCreate.hidden=false;
+      dropCreate.scrollTop=0;
+      const right=Math.min(innerWidth,byId('map-area').getBoundingClientRect().right);
+      const w=dropCreate.offsetWidth,h=dropCreate.offsetHeight;
+      anchor ??= {
+        x:clientX+w+16<=right?clientX+8:clientX-w-8,
+        y:clientY+h+16<=innerHeight?clientY+8:clientY-h-8
+      };
+      dropCreate.style.left=Math.max(8,Math.min(anchor.x,right-w-8))+'px';
+      dropCreate.style.top=Math.max(8,Math.min(anchor.y,innerHeight-h-8))+'px';
+      const buttons=[...dropCreate.querySelectorAll('button')];
+      const rowFor=button=>current[buttons.indexOf(button)-(parent?1:0)];
+      const back=()=>paint(null,rows.indexOf(parent));
+      buttons[focusIndex].focus({preventScroll:true});
+      dropCreate.onkeydown=e=>{
+        if (e.key==='Tab') return closeDropCreate();
+        dropCreate.classList.add('keyboard-nav');
+        if (parent && ['ArrowLeft','Backspace'].includes(e.key)) {
+          e.preventDefault();
+          return back();
+        }
+        const row=rowFor(e.target);
+        if (e.key==='ArrowRight' && row?.items) {
+          e.preventDefault();
+          return paint(row);
+        }
+        if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
+        e.preventDefault();
+        buttons[(buttons.indexOf(e.target)+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
+      };
+      dropCreate.onclick=dropCreate.oncontextmenu=e=>{
+        const button=e.target.closest('button');
+        if (!button) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.detail) dropCreate.classList.remove('keyboard-nav');
+        const edit=e.type==='contextmenu';
+        const row=rowFor(button);
+        if (edit && !row?.edit) return;
+        if (button.hasAttribute('data-drop-back')) return back();
+        if (!edit && row.items) return paint(row);
+        const page=activePage();
+        closeDropCreate();
+        if (page?.id===pageId) void runUiTask(()=>edit?row.edit(page):row.select(page));
+      };
+    }
+    paint();
   }
 
   function openDownstreamAt(src,target,point,input=false) {
     if (!src || !target?.closest('#map-area') || target.closest('.zoom-hud,.wf-node,button')) return;
-    if (src.kind==='resource') {
-      openTaskModal('create-from-resource',src);
-      return;
-    }
-    const page=activePage(),targets=resolveDeployTargets(ui.snap);
-    const direction=input?'upstream':'downstream';
+    if (src.kind==='resource') return openTaskModal('create-from-resource',src);
     frozenLink={fromId:src.id,clientX:point.clientX,clientY:point.clientY};
-    const docs=`<button data-drop-choice="resource"><span class="mf-symbol feishu">${ICONS.feishu}</span>
-      <span>${input?'添加上游输入资料':'连接飞书文档 / GitHub 仓库'}<small>${input?'飞书云文档 · GitHub 仓库 · 本地文件':'设为下游输出目标'}</small></span></button>`;
-    showEndpointMenu(`<small>${input?'输入到':'从'}「${esc(src.title)}」${input?'':'继续'}</small>
-      ${input?docs:`<button data-drop-choice="agent"><span class="mf-symbol">${ICONS.spark}</span>
-        <span>新建下游 Agent<small>选模型与强度 · 待命或立即执行</small></span></button>`}
-      <section><b>${input?'上游环境参考服务器':'绑定部署服务器'}</b>
-        <div class="mf-chips">${targets.map(t=>deployChip(t)).join('')}<button class="server-chip" data-add-server title="新增服务器并连接">＋</button></div></section>
-      ${input?'':`<section><b>绑定飞书机器人通知</b>${botChoices()}</section>`+docs}`,point,(data,edit)=>{
-        if (page.id!==activePage()?.id) return;
-        if (data.dropChoice==='agent') return openTaskModal('create-child',src);
-        if (data.dropChoice==='resource') return openResourceModal(src,input);
-        if (data.addServer!==undefined) return editDeployTarget({},false,{id:src.id,direction});
-        if (data.addBot!==undefined) return editBot(null,{page,taskId:src.id});
-        if (data.botId) return edit?editBot(botById(data.botId),{page,taskId:src.id}):placeBot(page,data.botId,src.id);
-        const t=targets.find(t=>t.id===data.targetId);
-        if (t) return edit?editDeployTarget(t):placeServer(page,t,src.id,null,direction);
-      });
+    showEndpointMenu(point,src,input);
     queueLinkPreview();
   }
 
@@ -72,16 +157,7 @@
   window.addEventListener('resize',closeDropCreate);
   byId('stage').addEventListener('dblclick',e=>{
     if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.zoom-hud,.inspector-drawer,button')) return;
-    const page=activePage();
-    if (!page) return;
     const rect=byId('trees-root').getBoundingClientRect();
     const offset={x:(e.clientX-rect.left)/ui.zoom-138,y:(e.clientY-rect.top)/ui.zoom-48};
-    showEndpointMenu(`<button data-drop-choice="root">${ICONS.spark} 新建 AI 根任务</button>
-      <button data-drop-choice="input">${ICONS.paperclip} 添加输入资料 · 飞书、GitHub、文件</button>
-      <section><b>放置飞书机器人</b>${botChoices()}</section>`,e,(data,edit)=>{
-        if (activePage()?.id!==page.id) return;
-        if (data.addBot!==undefined) return editBot(null,{page,offset});
-        if (data.botId) return edit?editBot(botById(data.botId),{page,offset}):placeBot(page,data.botId,null,offset);
-        return data.dropChoice==='root'?openTaskModal('create-root',null,offset):openResourceModal(null,false,offset);
-      });
+    showEndpointMenu(e,null,false,offset);
   });

@@ -11000,7 +11000,8 @@ SOFTWARE.
     const safeOrigin =
       window.location.origin && window.location.origin !== 'null'
         ? window.location.origin
-        : (cfg.hubUrl || 'http://<你的Ubuntu地址:18960>');
+        : (cfg.hubUrl || '');
+    const workerHub=isStandaloneServer?safeOrigin:cfg.hubUrl;
 
     const hostsListHtml = hosts.map((h) => {
       const online = h.online !== false && h.kind !== 'placeholder';
@@ -11016,7 +11017,7 @@ SOFTWARE.
     }).join('');
 
     const ubuntuCmd = `git clone https://github.com/100days-YongLin/context-dock.git && cd context-dock\nbash mindflow-hub/deploy/install-ubuntu-hub.sh --port 18960`;
-    const macMiniCmd = `bash mindflow-hub/deploy/install-mac-worker.sh \\\n  --hub ${isStandaloneServer ? safeOrigin : (cfg.hubUrl || 'http://10.88.88.10:18960')} \\\n  --token ${cfg.token || '<MINDFLOW_TOKEN>'} \\\n  --id mac-mini --name "Mac Mini"`;
+    const macMiniCmd = !workerHub ? '' : `bash mindflow-hub/deploy/install-mac-worker.sh \\\n  --hub ${workerHub} \\\n  --token ${cfg.token || '<MINDFLOW_TOKEN>'} \\\n  --id mac-mini --name "Mac Mini"`;
     window._copyUbuntuCmd = ubuntuCmd;
     window._copyMacMiniCmd = macMiniCmd;
 
@@ -11037,7 +11038,7 @@ SOFTWARE.
           <div style="font-weight:600;font-size:12.5px">将本机 Orca 接入你的 24/7 Ubuntu Hub</div>
           <div>
             <label class="field-label">Ubuntu Hub 访问地址（留空则保持纯本地直连模式）</label>
-            <input id="hub-url-inp" class="field-input" placeholder="例如 http://10.88.88.10:18960" value="${esc(cfg.hubUrl || '')}" />
+            <input id="hub-url-inp" class="field-input" placeholder="例如 http://hub.example.org:18960" value="${esc(cfg.hubUrl || '')}" />
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <div style="flex:1;min-width:160px">
@@ -11072,9 +11073,9 @@ SOFTWARE.
       <div style="display:flex;flex-direction:column;gap:6px">
         <div style="display:flex;align-items:center;justify-content:space-between">
           <span class="field-label" style="margin:0">2. Mac Mini 24h 常驻算力接入 (launchd)</span>
-          <button class="mini-tool" data-action="copy-macmini-cmd">${ICONS.copy}<span>复制</span></button>
+          <button class="mini-tool" data-action="copy-macmini-cmd" ${macMiniCmd?'':'disabled'}>${ICONS.copy}<span>复制</span></button>
         </div>
-        <div class="code-box">${esc(macMiniCmd)}</div>
+        <div class="code-box">${macMiniCmd?esc(macMiniCmd):'请先配置并保存 Ubuntu Hub 访问地址，再复制接入命令。'}</div>
       </div></details>
     `,{icon:'tool'});
   }
@@ -11167,7 +11168,8 @@ SOFTWARE.
         return void runUiTask(openHubModal);
       }
       if (act === 'open-feishu-root') {
-        const url = ui.snap?.feishuRootFolder?.url || 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh';
+        const url = ui.snap?.feishuRootFolder?.url?.trim();
+        if (!url) return showToast('尚未配置飞书知识库，可点击「＋ 飞书链接」添加资料');
         return openExternalUrl(url);
       }
       if (act === 'open-external-url') {

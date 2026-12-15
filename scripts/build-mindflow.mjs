@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { Script } from 'node:vm'
 import { fileURLToPath } from 'node:url'
 
 const root = new URL('../', import.meta.url)
@@ -24,6 +25,15 @@ const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => styles)
   .replace('/* modules */', () => markdown + context + parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
+// Parse the final inline bundles before writing either target, including on --check.
+// Script rejects top-level return, while strict mode catches invalid module bindings.
+const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+if (!scripts.some(m=>m[1].includes('startMindFlow()'))) throw Error('Missing MindFlow entry script')
+for (const match of scripts) {
+  new Script('"use strict";\n'+match[1], {
+    filename:'mindflow.html', lineOffset:html.slice(0,match.index).split('\n').length-2
+  })
+}
 for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/index.html']) {
   const file = fileURLToPath(new URL(name, root))
   if (process.argv.includes('--check')) {

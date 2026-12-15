@@ -488,7 +488,7 @@
   /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
   function syncConnectionOverlay() {
     const overlay=byId('sync-note');
-    const offline=Boolean(ui.snap?.remoteUnavailable || ui.hubDisconnected);
+    const offline=Boolean(ui.connecting || ui.snap?.remoteUnavailable || ui.hubDisconnected);
     overlay.hidden=!offline;
     if (!offline) {
       if (overlay.open) overlay.close();
@@ -545,6 +545,7 @@
         return;
       }
       if (version !== navigationVersion || hiddenSnapDirty || before!==ui.snap) return;
+      ui.connecting=false;
       ui.snap = snapshot;
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
@@ -572,9 +573,24 @@
   initStaticIcons();
   setupCanvasGestures();
   applyViewportTransform();
-  await loadPersistedTheme();
-  await loadPersistedNotifs();
-  await reloadSnapshot(true);
+  async function startMindFlow() {
+    const loading=setTimeout(()=>{
+      if (ui.snap) return;
+      ui.connecting=true;
+      syncConnectionOverlay();
+    },350);
+    try {
+      await loadPersistedTheme();
+      await loadPersistedNotifs();
+      await reloadSnapshot(true);
+    } finally {
+      clearTimeout(loading);
+      ui.connecting=false;
+      syncConnectionOverlay();
+      startLiveUpdates();
+    }
+  }
+  void startMindFlow();
 
   window.addEventListener('resize', () => {
     closePopMenu();
@@ -582,65 +598,67 @@
     requestAnimationFrame(drawEdges);
   });
 
-  let eventsLive = false;
-  if (isOrcaFrame && window.orca?.plugin?.on) {
-    try {
-      window.orca.plugin.on('vault.changed', () => scheduleDebouncedReload());
-    } catch {}
-  } else if (!isOrcaFrame && typeof EventSource !== 'undefined') {
-    try {
-      const es = new EventSource('/api/events');
-      es.onopen=()=>{ eventsLive=true; };
-      es.onerror=()=>{ eventsLive=false; };
-      es.addEventListener('mindflow.changed', (ev) => {
-        try {
-          const next = JSON.parse(ev.data);
-          // 保留本地桥接信息（若当前为本地桥接入口）
-          if (ui.snap?.hubMode === 'remote-bridged') {
-            next.hubMode = 'remote-bridged';
-            next.hubConfig = ui.snap.hubConfig;
-          }
-          ui.hubDisconnected=false;
-          ui.snap = next;
-          if (document.hidden) { hiddenSnapDirty = true; return; }
-          renderAll(false);
-          if (ui.inspectorOpen) void refreshInspectorChat(false);
-        } catch {}
-      });
-      es.addEventListener('vault.changed', () => {
-        scheduleDebouncedReload();
-      });
-    } catch {}
-  }
+  function startLiveUpdates() {
+    let eventsLive = false;
+    if (isOrcaFrame && window.orca?.plugin?.on) {
+      try {
+        window.orca.plugin.on('vault.changed', () => scheduleDebouncedReload());
+      } catch {}
+    } else if (!isOrcaFrame && typeof EventSource !== 'undefined') {
+      try {
+        const es = new EventSource('/api/events');
+        es.onopen=()=>{ eventsLive=true; };
+        es.onerror=()=>{ eventsLive=false; };
+        es.addEventListener('mindflow.changed', (ev) => {
+          try {
+            const next = JSON.parse(ev.data);
+            // 保留本地桥接信息（若当前为本地桥接入口）
+            if (ui.snap?.hubMode === 'remote-bridged') {
+              next.hubMode = 'remote-bridged';
+              next.hubConfig = ui.snap.hubConfig;
+            }
+            ui.hubDisconnected=false;
+            ui.snap = next;
+            if (document.hidden) { hiddenSnapDirty = true; return; }
+            renderAll(false);
+            if (ui.inspectorOpen) void refreshInspectorChat(false);
+          } catch {}
+        });
+        es.addEventListener('vault.changed', () => {
+          scheduleDebouncedReload();
+        });
+      } catch {}
+    }
 
-  // SSE keeps the catalog current. Poll the active stream independently.
-  document.addEventListener('visibilitychange',()=>{
-    if (document.hidden) return;
-    if (hiddenSnapDirty) {
-      hiddenSnapDirty = false;
-      renderAll(false);
+    // SSE keeps the catalog current. Poll the active stream independently.
+    document.addEventListener('visibilitychange',()=>{
+      if (document.hidden) return;
+      if (hiddenSnapDirty) {
+        hiddenSnapDirty = false;
+        renderAll(false);
+      }
+      void reloadSnapshot();
+    });
+    window.addEventListener('online',()=>void reloadSnapshot(true));
+    async function serialPollLoop() {
+      let last = Date.now();
+      while (true) {
+        const busy = Boolean(ui.snap?.totalRunning || ui.busyNodes.size);
+        const offline=ui.snap?.remoteUnavailable || ui.hubDisconnected;
+        const interval = offline ? 1800 : busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
+        // Interrupt an idle sleep when a manual refresh detects an outage.
+        const interrupted=await new Promise(resolve=>{
+          const timer=setTimeout(()=>resolve(false),Math.min(3000,Math.max(0,interval-(Date.now()-last))));
+          ui.wakePoll=()=>{ clearTimeout(timer); resolve(true); };
+        });
+        ui.wakePoll=null;
+        if (interrupted) { last=Date.now(); continue; }
+        if (document.hidden) { last=Date.now(); continue; }
+        if (Date.now()-last >= interval) {
+          last=Date.now();
+          await reloadSnapshot();
+        } else if (!offline && ui.inspectorOpen) await refreshInspectorChat();
+      }
     }
-    void reloadSnapshot();
-  });
-  window.addEventListener('online',()=>void reloadSnapshot(true));
-  async function serialPollLoop() {
-    let last = Date.now();
-    while (true) {
-      const busy = Boolean(ui.snap?.totalRunning || ui.busyNodes.size);
-      const offline=ui.snap?.remoteUnavailable || ui.hubDisconnected;
-      const interval = offline ? 1800 : busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
-      // Interrupt an idle sleep when a manual refresh detects an outage.
-      const interrupted=await new Promise(resolve=>{
-        const timer=setTimeout(()=>resolve(false),Math.min(3000,Math.max(0,interval-(Date.now()-last))));
-        ui.wakePoll=()=>{ clearTimeout(timer); resolve(true); };
-      });
-      ui.wakePoll=null;
-      if (interrupted) { last=Date.now(); continue; }
-      if (document.hidden) { last=Date.now(); continue; }
-      if (Date.now()-last >= interval) {
-        last=Date.now();
-        await reloadSnapshot();
-      } else if (!offline && ui.inspectorOpen) await refreshInspectorChat();
-    }
+    void serialPollLoop();
   }
-  void serialPollLoop();

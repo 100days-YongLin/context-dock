@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { gzipSync } from 'node:zlib'
 import { journalState } from './history.mjs'
 import { stopTarget, stopPlan } from './stop.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
@@ -564,6 +565,15 @@ export function createStandaloneHub({
     }
   }
 
+  function sendPageOrResult(req,res,type,text) {
+    const headers={'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',Vary:'Accept-Encoding'}
+    const compress=text.length>4096 && (req.headers['accept-encoding'] || '').split(',').some(v=>v.trim().toLowerCase()==='gzip')
+    if (compress) headers['Content-Encoding']='gzip'
+    const bytes=compress?gzipSync(text,{level:3}):Buffer.from(text)
+    res.writeHead(200,{...headers,'Content-Length':bytes.length})
+    res.end(bytes)
+  }
+
   function broadcastChanged(onlyBots = false) {
     if (!browserSseClients.size && !fs.existsSync(botFile)) return
     const snap = buildSnapshot()
@@ -1015,8 +1025,7 @@ export function createStandaloneHub({
         )
       }
       const html = fs.readFileSync(htmlPath, 'utf8')
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-      res.end(html)
+      sendPageOrResult(req,res,'text/html',html)
       return
     }
 
@@ -1734,8 +1743,7 @@ export function createStandaloneHub({
           throw new Error(`Hub action not supported: ${name}`)
         }
 
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true, output }))
+        sendPageOrResult(req,res,'application/json',JSON.stringify({ok:true,output}))
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })

@@ -450,7 +450,7 @@ test('hidden SSE keeps the latest snapshot and renders it before foreground reco
     renderAll:()=>calls.push(['render',ui.snap.totalRunning]),
     reloadSnapshot:()=>calls.push(['reload',now])
   })
-  vm.runInContext(source.slice(source.indexOf('  let eventsLive = false;')),ctx)
+  vm.runInContext(source.slice(source.indexOf('  function startLiveUpdates()'))+'\nstartLiveUpdates()',ctx)
   stream.onopen()
   for(const totalRunning of [2,1]) events['mindflow.changed']({data:JSON.stringify({totalRunning})})
   assert.equal(ui.snap.totalRunning,1)
@@ -1261,4 +1261,13 @@ test('canvas redraws for question, owner, plan and execution changes; only execu
   check('已暂停',false)
   plan.state='running'
   check('运行中',true)
+})
+
+test('both shipped pages have parseable inline scripts and an explicit async entry point',()=>{
+  for (const file of ['context-dock-plugin/src/editor.html','mindflow-hub/public/index.html']) {
+    const html=fs.readFileSync(new URL('../'+file,import.meta.url),'utf8')
+    const scripts=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+    assert.ok(scripts.some(([,code])=>code.includes('async function startMindFlow()')))
+    for (const [,code] of scripts) assert.doesNotThrow(()=>new Function(code),file)
+  }
 })

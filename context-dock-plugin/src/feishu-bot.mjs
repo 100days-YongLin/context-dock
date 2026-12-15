@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import { webhookSource } from './context.mjs'
+import { mutateResources } from './team.mjs'
 import crypto from 'node:crypto'
 
 const hash = value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -9,10 +11,10 @@ const unknown='发送结果未知，请先查看群消息，避免重复发送'
 
 export function parseWebhook(value) {
   const raw=trim(value)
-  const full=/^https:\/\/open\.(feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/([a-zA-Z0-9._~-]+)$/.exec(raw)
-  const token=full?.[2] || raw
+  const full=webhookSource(raw)
+  const token=full ? full.split('/').pop() : raw
   if (!/^[a-zA-Z0-9._~-]{1,512}$/.test(token) || /^\.{1,2}$/.test(token)) throw Error('请填写有效的飞书或 Lark Webhook 或裸 Token')
-  return {webhookUrl:full?raw:prefix+token,maskedToken:mask(token)}
+  return {webhookUrl:full || prefix+token,maskedToken:mask(token)}
 }
 
 export function botSignature(timestamp,secret) {
@@ -179,7 +181,7 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
     if (id && !old) throw Error('机器人已移除')
     return configure(data,old,old?load(file)[old.id]:undefined)
   }
-  function mutate(state,op,data) {
+  function mutate(state,op,data,uid) {
     const targets=state.botTargets ??= []
     const secrets=load(file)
     if (op==='removeBotTarget') {
@@ -204,6 +206,16 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       if (index>=0 && !data.botId && !data.id) throw Error('机器人已存在')
       if (index===-1) targets.push(bot)
       else targets[index]=bot
+      // Validate the graph before committing the private credential file. Notification
+      // sinks never modify task inputs or require an Orca selection update.
+      if (data.connectToTaskId || data.placeOnCanvas===true || data.offset) {
+        const page=state.pages.find(p=>p.id===(data.pageId || state.activePageId))
+        if (!page) throw Error('目标工作区不存在，请重新选择')
+        mutateResources(page,'addResourceNode',{
+          resourceType:'feishu-bot',botId:bot.id,offset:data.offset,
+          connectToTaskId:data.connectToTaskId,connectDirection:'downstream'
+        },uid,null,state.deployTargets,targets)
+      }
       secrets[bot.id]=secret
       for (const p of state.pages) for (const n of p.nodes) if (n.resourceType==='feishu-bot' && n.botId===bot.id) n.title=bot.name
     }

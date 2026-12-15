@@ -74,8 +74,9 @@ SOFTWARE.
 
   async function callHub(name, input = {}) {
     // A quick send or a model change must observe an earlier rename/creation.
-    if (input.nodeId && input.op!=='addNode') {
-      const pending=pendingNodeEdits.get(input.nodeId)?.tail || pendingNodeCreates.get(input.nodeId)?.promise;
+    const targetId=input.nodeId || input.connectToTaskId;
+    if (targetId && input.op!=='addNode') {
+      const pending=pendingNodeEdits.get(targetId)?.tail || pendingNodeCreates.get(targetId)?.promise;
       if (pending) await pending;
     }
     return requestHub(name,input);

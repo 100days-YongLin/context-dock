@@ -31,7 +31,7 @@ import {
 } from './mindflow-core.mjs'
 import { readClipboardFilesLocal, listWorkspaceFilesLocal } from './attachments-local.mjs'
 import {
-  callRemoteHubIfEnabled,
+  callRemoteHubIfEnabled as requestRemoteHub,
   getHubConfig,
   setHubConfig,
   triggerEmbeddedHeartbeat
@@ -62,6 +62,24 @@ import {
   updateNodeWorkDir,
   upsertMarkdownContext
 } from './vault-core.mjs'
+
+export async function callRemoteHubIfEnabled(vaultDir,action,input={},options) {
+  try {
+    return await requestRemoteHub(vaultDir,action,input,options)
+  } catch (err) {
+    if (!String(err?.message).includes('Hub action not supported: '+action)) throw err
+    // Only an explicit unsupported-action reply is safe to retry. Never resolve a
+    // remote bot ID against local storage or forward a masked credential.
+    if (action==='mindflow.testBotTarget') {
+      const supplied=input.mode==='app'?input.appSecret:input.webhookUrl || input.hookToken
+      if (typeof supplied==='string' && supplied.trim() && !/[•*]/.test(supplied)) {
+        const {botId,id,...draft}=input
+        return localBots(vaultDir).test(draft)
+      }
+    }
+    throw Error('远端 Ubuntu Hub 服务版本较旧，请重启/更新远端 Hub 后重试（'+action+'）')
+  }
+}
 
 export async function dispatchHubAction(action, payload = {}, extra = {}) {
   let vaultDir = getMountedVaultDir()

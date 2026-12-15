@@ -19,9 +19,9 @@
     const free = [];
     for (const r of resources.values()) {
       const attached = links.get(r.id) || [];
-      if (attached.length!==1) free.push(resourceCard(r,attached,true));
+      if (!attached.length || (r.freePosition && r.offset)) free.push(resourceCard(r,attached,true));
       else {
-        const {task,direction} = attached[0];
+        const {task,direction} = attached.find(edge=>edge.task.id===r.anchorTaskId) || attached[0];
         if (!positions.has(task.id)) positions.set(task.id,{upstream:[],downstream:[]});
         positions.get(task.id)[direction].push(resourceCard(r,attached,false));
       }
@@ -84,7 +84,7 @@
         <span class="res-title" title="${esc(title)}">${esc(title)}</span>
         <span class="res-sub" title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
       </button>
-      ${bot?'':`<button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>`}
+      ${bot?`<button type="button" class="in-port" data-node-id="${id}" title="拖向任务卡片以绑定通知" aria-label="连接通知来源任务"></button>`:`<button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>`}
     </div>`;
   }
 
@@ -130,6 +130,9 @@
     const box=byId('res-links');
     if (!box || box.dataset.id!==id) return;
     const links=resourceLayout(activePage(),false).edges.filter(e=>e.r.id===id);
+    const botId=activePage().nodes.find(n=>n.id===id)?.botId;
+    const subtitle=byId('modal-panel')?.querySelector('.mf-head small');
+    if (botId && subtitle) subtitle.textContent=botImpact(botId);
     box.hidden=!links.length;
     box.innerHTML=`<strong>流向关系 · ${links.length}</strong><div class="mf-chips">${links.map(edge=>
       `<span class="mf-relation ${edge.direction}"><span>${edge.direction==='upstream'?'输入到 →':'接收输出自 ←'} ${esc(edge.task.title)}</span>${disconnectButton(edge,'mf-remove')}</span>`

@@ -40,7 +40,7 @@
   function openDownstreamAt(src,target,point,input=false) {
     if (!src || !target?.closest('#map-area') || target.closest('.zoom-hud,.wf-node,button')) return;
     if (src.kind==='resource') {
-      if (src.resourceType!=='feishu-bot') openTaskModal('create-from-resource',src);
+      openTaskModal('create-from-resource',src);
       return;
     }
     const page=activePage(),targets=resolveDeployTargets(ui.snap);
@@ -59,7 +59,7 @@
         if (data.dropChoice==='resource') return openResourceModal(src,input);
         if (data.addServer!==undefined) return editDeployTarget({},false,{id:src.id,direction});
         if (data.addBot!==undefined) return editBot(null,{page,taskId:src.id});
-        if (data.botId) return edit?editBot(botById(data.botId)):placeBot(page,data.botId,src.id);
+        if (data.botId) return edit?editBot(botById(data.botId),{page,taskId:src.id}):placeBot(page,data.botId,src.id);
         const t=targets.find(t=>t.id===data.targetId);
         if (t) return edit?editDeployTarget(t):placeServer(page,t,src.id,null,direction);
       });
@@ -72,9 +72,16 @@
   window.addEventListener('resize',closeDropCreate);
   byId('stage').addEventListener('dblclick',e=>{
     if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.zoom-hud,.inspector-drawer,button')) return;
+    const page=activePage();
+    if (!page) return;
     const rect=byId('trees-root').getBoundingClientRect();
     const offset={x:(e.clientX-rect.left)/ui.zoom-138,y:(e.clientY-rect.top)/ui.zoom-48};
     showEndpointMenu(`<button data-drop-choice="root">${ICONS.spark} 新建 AI 根任务</button>
-      <button data-drop-choice="input">${ICONS.paperclip} 添加输入资料 · 飞书、GitHub、文件</button>`,e,
-      data=>data.dropChoice==='root'?openTaskModal('create-root',null,offset):openResourceModal(null,false,offset));
+      <button data-drop-choice="input">${ICONS.paperclip} 添加输入资料 · 飞书、GitHub、文件</button>
+      <section><b>放置飞书机器人</b>${botChoices()}</section>`,e,(data,edit)=>{
+        if (activePage()?.id!==page.id) return;
+        if (data.addBot!==undefined) return editBot(null,{page,offset});
+        if (data.botId) return edit?editBot(botById(data.botId),{page,offset}):placeBot(page,data.botId,null,offset);
+        return data.dropChoice==='root'?openTaskModal('create-root',null,offset):openResourceModal(null,false,offset);
+      });
   });

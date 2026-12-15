@@ -33,18 +33,18 @@
     showToast(taskId?'已绑定飞书通知 · '+bot.name:'已添加机器人，连接任务后生效');
   }
 
-  function webhookSource(text) {
-    return String(text).match(/https:\/\/open\.(?:feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/[^\s<>"']+/i)?.[0];
+  function botImpact(id) {
+    const count=ui.snap.pages.reduce((sum,p)=>{
+      const ids=p.nodes.filter(r=>r.botId===id).map(r=>r.id);
+      return sum+p.nodes.filter(n=>n.downstreamIds?.some(r=>ids.includes(r))).length;
+    },0);
+    return '共享配置 · 影响 '+count+' 个任务';
   }
 
   function editBot(bot=null,{page=activePage(),taskId,offset,hook='',nodeId}={}) {
     const id=bot?.id;
-    const count=ui.snap.pages.reduce((sum,p)=>{
-      const ids=p.nodes.filter(r=>r.botId && r.botId===id).map(r=>r.id);
-      return sum+p.nodes.filter(n=>n.downstreamIds?.some(r=>ids.includes(r))).length;
-    },0);
     const password=(key,label)=>`<label for="${key}">${label}</label><input id="${key}" type="password" autocomplete="new-password" spellcheck="false" placeholder="${id?'已保存的凭据留空沿用':'仅保存在当前服务端'}">`;
-    openModal(`${formHead(id?'编辑飞书机器人':'配置飞书机器人','botBadge',id?'共享配置 · 影响 '+count+' 个任务':taskId?'保存后自动连接当前任务':'连接任务后自动通知')}
+    openModal(`${formHead(id?'编辑飞书机器人':'配置飞书机器人','botBadge',id?botImpact(id):taskId?'保存后自动连接当前任务':'连接任务后自动通知')}
       <div class="mf-body">
         <section class="mf-section">
           <label for="bot-name">群或机器人名称</label><input id="bot-name" data-autofocus maxlength="40" value="${esc(bot?.name || '')}" placeholder="研发进度群">
@@ -67,7 +67,7 @@
       </div>
       <footer class="mf-foot">${id?'<button class="mf-danger-btn" id="bot-delete">删除机器人</button>':formCancel}
         <button class="icon-pill-btn" id="bot-test">发送测试消息</button>
-        <button class="icon-pill-btn primary" id="bot-save">保存</button></footer>`);
+        <button class="icon-pill-btn primary" id="bot-save">${taskId?'保存并绑定':offset?'保存并放置':'保存'}</button></footer>`);
     if (nodeId) refreshResourceLinks(nodeId);
     const panel=byId('modal-panel'),mode=byId('bot-mode'),feedback=byId('bot-feedback');
     const save=byId('bot-save'),test=byId('bot-test'),remove=byId('bot-delete');
@@ -108,9 +108,18 @@
           if (revision===current) feedback.textContent='测试成功，请在目标群查收';
         } else {
           const botId=id || newTargetId('bot');
-          await resourceMutation(page.id,'upsertBotTarget',{...data,createId:botId});
+          const placeOnCanvas=Boolean(taskId || offset);
+          const updated=await resourceMutation(page.id,'upsertBotTarget',{
+            ...data,createId:botId,connectToTaskId:taskId,offset,placeOnCanvas
+          });
+          if (placeOnCanvas) {
+            const sink=updated?.nodes.find(n=>n.botId===botId);
+            if (!sink || (taskId && !updated.nodes.find(n=>n.id===taskId)?.downstreamIds?.includes(sink.id))) {
+              throw Error('机器人已保存，但未连接。请更新远端 Hub 后从任务端点选择已保存的机器人。');
+            }
+          }
           if (save.isConnected) closeModal();
-          if (!id && (taskId || offset)) await placeBot(page,botId,taskId,offset);
+          showToast((taskId?'已绑定飞书通知 · ':offset?'已放置飞书机器人 · ':'已保存飞书机器人 · ')+data.name);
         }
       } catch (err) {
         if (!save.isConnected) throw err;
@@ -120,7 +129,7 @@
     save.onclick=()=>runUiTask(()=>submit(false));
     test.onclick=()=>runUiTask(()=>submit(true));
     if (remove) remove.onclick=()=>runUiTask(async()=>{
-      if (!await askAction('删除共享机器人？','将移除所有画布上的对应机器人和 '+count+' 个任务的通知连接。','删除',true)) return;
+      if (!await askAction('删除共享机器人？',botImpact(id)+'，将移除所有画布上的对应机器人和通知连接。','删除',true)) return;
       await resourceMutation(page.id,'removeBotTarget',{botId:id});
       closeModal();
     });

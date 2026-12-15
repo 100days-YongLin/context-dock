@@ -168,6 +168,13 @@ export function resolveNodeDuty(node) {
   return ''
 }
 
+// Shared by the paste handler and server. Do not accept a partial token from a longer URL.
+export function webhookSource(text) {
+  const match=String(text || '').match(/(?:^|[\s:：<"'“(（])https:\/\/open\.(feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/([a-z0-9._~-]{1,512})\/?(?=$|[\s>"'”，。；、）),;])/i)
+  if (!match || /^\.{1,2}$/.test(match[2])) return ''
+  return 'https://open.'+match[1].toLowerCase()+'/open-apis/bot/v2/hook/'+match[2]
+}
+
 export function workerPrompt(node, changed) {
   const previous = node.orcaSessionId && changed
     ? '前序阶段 ['+(node.launchedAgent || node.agent)+'/'+(node.launchedModel || '默认')+'] 的结论：'+

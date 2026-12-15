@@ -29,13 +29,14 @@
     if (!page) return;
     const importing=mode==='import-session', editing=mode==='edit' || importing;
     const spawning=mode==='spawn-subagent', resource=mode==='create-from-resource';
+    const notify=resource && source.resourceType==='feishu-bot';
     const parent=spawning || mode==='create-child' ? source : null;
     const task=editing ? source : null;
     const origin=task?.sessionHost || task?.host;
     const key=editing && !importing ? draftKey(task.id,'chat') : '';
     const draft=key ? readDraft(key) ?? (task.orcaSessionId?'':task.prompt || '') : '';
-    const title=editing?task.title:resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
-    const heading=editing?'编辑任务':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
+    const title=editing?task.title:notify?'新任务':resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
+    const heading=editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
     const inherited=cleanNodeOutputs(parent?.outputs).length;
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {models,hosts}=ui.snap.catalog;
@@ -45,7 +46,7 @@
     let effort=spawning?'':source?.effort || '';
     openModal(`${formHead(heading,spawning?'bolt':'spark')}
       <div class="mf-body">
-        ${parent || resource?`<div class="mf-origin">${ICONS[resource?source.resourceType:'branch']}<span>${resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
+        ${parent || resource?`<div class="mf-origin">${ICONS[notify?'botBadge':resource?source.resourceType:'branch']}<span>${notify?'下游通知':resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
           ${parent && !spawning?'<button class="mini-tool" id="switch-resource">改连下游资料</button>':''}</div>`:''}
         <section class="mf-section">
           <label for="task-name">任务名称</label>
@@ -183,9 +184,10 @@
   async function createTask(page,parent,resource,fields,immediate) {
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+    const direction=resource?.resourceType==='feishu-bot'?'downstream':'upstream';
     const previous=page.selectedNodeId;
     const node={id:nodeId,parentId,...fields,liveState:'idle',createdAt:Date.now(),outputs:[],orcaSessionId:'',
-      ...(immediate?{planStepState:'sending'}:{}),...(resource?{upstreamIds:[resource.id]}:{}),
+      ...(immediate?{planStepState:'sending'}:{}),...(resource?{[direction+'Ids']:[resource.id]}:{}),
       inputs:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
         id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
       }))};
@@ -206,7 +208,7 @@
       }
       let result=await callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
       persisted=true;
-      if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction:'upstream'});
+      if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
       if (immediate) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
       return result;

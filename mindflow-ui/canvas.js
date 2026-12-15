@@ -74,7 +74,7 @@
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,server:n.resourceType==='server'?[n.sshTarget,n.deployPath,n.deviceId,n.transport,serverStatus(ui.snap,n)]:null,bytes:n.size,
-        plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
+        plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,free:n.freePosition,anchor:n.anchorTaskId,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         bot:n.botId?botById(n.botId):null,
         q:(n.messageQueue || []).length,
@@ -234,6 +234,8 @@
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
     if (!child || !parent || (targetPageId && targetPageId!==page.id)) return showToast('请连接同一子项目内的节点');
+    if (parent.resourceType==='feishu-bot' && child.kind!=='resource') return changeResourceLink(child,parent,'downstream');
+    if (child.resourceType==='feishu-bot' && parent.kind!=='resource') return changeResourceLink(parent,child,'downstream');
     if (input) {
       if (child.kind!=='resource') return showToast('请从输入端点连接资料卡');
       return changeResourceLink(parent,child,'upstream');

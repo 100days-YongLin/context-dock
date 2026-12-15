@@ -890,3 +890,39 @@ test('endpoint menu combines device overrides, Ubuntu and SSH without inventing 
   snap.hubConfig={hubUrl:'https://host:18960'}
   assert.equal(c.resolveDeployTargets(snap).length,3)
 })
+
+test('bot input and task output toggle only downstream, shared cards retain their first owner or free coordinates',async()=>{
+  const {mutateResources}=await import('../mindflow-hub/team.mjs')
+  const read=name=>fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8')
+  const bot={id:'bot',name:'进度群'}
+  const sink={id:'r',kind:'resource',resourceType:'feishu-bot',botId:bot.id,title:bot.name}
+  const page={id:'p',nodes:[{id:'a'},{id:'b'},sink]}
+  const calls=[]
+  const context=vm.createContext({ui:{snap:{botTargets:[bot],pages:[page]}},activePage:()=>page,
+    cancelLinkMode(){},esc:String,ICONS:{},showToast(){},renderAll(){},
+    async callHub(name,data){
+      calls.push([data.op,data.taskId,data.resourceId,data.direction])
+      mutateResources(page,data.op,data,null,null,[],[bot])
+      return context.ui.snap
+    }})
+  const canvas=read('canvas')
+  vm.runInContext(read('bots')+read('resources').split('  async function inspectResource')[0]+
+    canvas.slice(canvas.indexOf('  async function finishManualLink'),canvas.indexOf('  async function unlinkNodeParent')),context)
+  await context.finishManualLink('r','b','p',true)
+  const before=context.resourceLayout(page).positions.get('b').downstream[0]
+  assert.match(before,/class="in-port"/)
+  assert.match(before,/class="unlink-port"/)
+  await context.finishManualLink('a','r','p',false)
+  const shared=context.resourceLayout(page)
+  assert.equal(shared.edges.length,2)
+  assert.equal(shared.free,'')
+  assert.doesNotMatch(shared.positions.get('b').downstream[0],/class="unlink-port"/)
+  assert.equal(context.botImpact('bot'),'共享配置 · 影响 2 个任务')
+  await context.finishManualLink('r','a','p',true)
+  assert.equal(context.botImpact('bot'),'共享配置 · 影响 1 个任务')
+  Object.assign(sink,{freePosition:true,offset:{x:12,y:24}})
+  assert.match(context.resourceLayout(page).free,/free-resource.*translate\(12px,24px\)/s)
+  await context.finishManualLink('b','r','p',false)
+  assert.deepEqual(calls,[['linkResource','b','r','downstream'],['linkResource','a','r','downstream'],
+    ['unlinkResource','a','r','downstream'],['unlinkResource','b','r','downstream']])
+})

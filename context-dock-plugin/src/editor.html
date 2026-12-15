@@ -1927,6 +1927,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     pointer-events:none; padding:6px 12px; border:1px solid var(--border); border-radius:10px;
     font-size:12px; color:var(--fg); background:var(--card); width:max-content; max-width:95%;
   }
+  .kind-feishu-bot .unlink-port { top:16px; }
+  .kind-feishu-bot .in-port { opacity:.8; border-color:var(--bot-edge); }
+  .kind-feishu-bot .in-port::after { background:var(--bot-ink); }
+  body.linking-mode .wf-node .in-port { opacity:1; }
   .inspector-drawer { container-type:inline-size; }
   .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
   .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
@@ -2956,6 +2960,13 @@ function resolveNodeDuty(node) {
   return ''
 }
 
+// Shared by the paste handler and server. Do not accept a partial token from a longer URL.
+function webhookSource(text) {
+  const match=String(text || '').match(/(?:^|[\s:：<"'“(（])https:\/\/open\.(feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/([a-z0-9._~-]{1,512})\/?(?=$|[\s>"'”，。；、）),;])/i)
+  if (!match || /^\.{1,2}$/.test(match[2])) return ''
+  return 'https://open.'+match[1].toLowerCase()+'/open-apis/bot/v2/hook/'+match[2]
+}
+
   /* ================= 极简几何矢量图标库 (零卡通 Emoji) ================= */
   /*! GitHub mark from https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg
 MIT License
@@ -3032,8 +3043,9 @@ SOFTWARE.
 
   async function callHub(name, input = {}) {
     // A quick send or a model change must observe an earlier rename/creation.
-    if (input.nodeId && input.op!=='addNode') {
-      const pending=pendingNodeEdits.get(input.nodeId)?.tail || pendingNodeCreates.get(input.nodeId)?.promise;
+    const targetId=input.nodeId || input.connectToTaskId;
+    if (targetId && input.op!=='addNode') {
+      const pending=pendingNodeEdits.get(targetId)?.tail || pendingNodeCreates.get(targetId)?.promise;
       if (pending) await pending;
     }
     return requestHub(name,input);
@@ -4526,13 +4538,14 @@ SOFTWARE.
     if (!page) return;
     const importing=mode==='import-session', editing=mode==='edit' || importing;
     const spawning=mode==='spawn-subagent', resource=mode==='create-from-resource';
+    const notify=resource && source.resourceType==='feishu-bot';
     const parent=spawning || mode==='create-child' ? source : null;
     const task=editing ? source : null;
     const origin=task?.sessionHost || task?.host;
     const key=editing && !importing ? draftKey(task.id,'chat') : '';
     const draft=key ? readDraft(key) ?? (task.orcaSessionId?'':task.prompt || '') : '';
-    const title=editing?task.title:resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
-    const heading=editing?'编辑任务':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
+    const title=editing?task.title:notify?'新任务':resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
+    const heading=editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
     const inherited=cleanNodeOutputs(parent?.outputs).length;
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {models,hosts}=ui.snap.catalog;
@@ -4542,7 +4555,7 @@ SOFTWARE.
     let effort=spawning?'':source?.effort || '';
     openModal(`${formHead(heading,spawning?'bolt':'spark')}
       <div class="mf-body">
-        ${parent || resource?`<div class="mf-origin">${ICONS[resource?source.resourceType:'branch']}<span>${resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
+        ${parent || resource?`<div class="mf-origin">${ICONS[notify?'botBadge':resource?source.resourceType:'branch']}<span>${notify?'下游通知':resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
           ${parent && !spawning?'<button class="mini-tool" id="switch-resource">改连下游资料</button>':''}</div>`:''}
         <section class="mf-section">
           <label for="task-name">任务名称</label>
@@ -4680,9 +4693,10 @@ SOFTWARE.
   async function createTask(page,parent,resource,fields,immediate) {
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+    const direction=resource?.resourceType==='feishu-bot'?'downstream':'upstream';
     const previous=page.selectedNodeId;
     const node={id:nodeId,parentId,...fields,liveState:'idle',createdAt:Date.now(),outputs:[],orcaSessionId:'',
-      ...(immediate?{planStepState:'sending'}:{}),...(resource?{upstreamIds:[resource.id]}:{}),
+      ...(immediate?{planStepState:'sending'}:{}),...(resource?{[direction+'Ids']:[resource.id]}:{}),
       inputs:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
         id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
       }))};
@@ -4703,7 +4717,7 @@ SOFTWARE.
       }
       let result=await callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
       persisted=true;
-      if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction:'upstream'});
+      if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
       if (immediate) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
       return result;
@@ -5534,18 +5548,18 @@ SOFTWARE.
     showToast(taskId?'已绑定飞书通知 · '+bot.name:'已添加机器人，连接任务后生效');
   }
 
-  function webhookSource(text) {
-    return String(text).match(/https:\/\/open\.(?:feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/[^\s<>"']+/i)?.[0];
+  function botImpact(id) {
+    const count=ui.snap.pages.reduce((sum,p)=>{
+      const ids=p.nodes.filter(r=>r.botId===id).map(r=>r.id);
+      return sum+p.nodes.filter(n=>n.downstreamIds?.some(r=>ids.includes(r))).length;
+    },0);
+    return '共享配置 · 影响 '+count+' 个任务';
   }
 
   function editBot(bot=null,{page=activePage(),taskId,offset,hook='',nodeId}={}) {
     const id=bot?.id;
-    const count=ui.snap.pages.reduce((sum,p)=>{
-      const ids=p.nodes.filter(r=>r.botId && r.botId===id).map(r=>r.id);
-      return sum+p.nodes.filter(n=>n.downstreamIds?.some(r=>ids.includes(r))).length;
-    },0);
     const password=(key,label)=>`<label for="${key}">${label}</label><input id="${key}" type="password" autocomplete="new-password" spellcheck="false" placeholder="${id?'已保存的凭据留空沿用':'仅保存在当前服务端'}">`;
-    openModal(`${formHead(id?'编辑飞书机器人':'配置飞书机器人','botBadge',id?'共享配置 · 影响 '+count+' 个任务':taskId?'保存后自动连接当前任务':'连接任务后自动通知')}
+    openModal(`${formHead(id?'编辑飞书机器人':'配置飞书机器人','botBadge',id?botImpact(id):taskId?'保存后自动连接当前任务':'连接任务后自动通知')}
       <div class="mf-body">
         <section class="mf-section">
           <label for="bot-name">群或机器人名称</label><input id="bot-name" data-autofocus maxlength="40" value="${esc(bot?.name || '')}" placeholder="研发进度群">
@@ -5568,7 +5582,7 @@ SOFTWARE.
       </div>
       <footer class="mf-foot">${id?'<button class="mf-danger-btn" id="bot-delete">删除机器人</button>':formCancel}
         <button class="icon-pill-btn" id="bot-test">发送测试消息</button>
-        <button class="icon-pill-btn primary" id="bot-save">保存</button></footer>`);
+        <button class="icon-pill-btn primary" id="bot-save">${taskId?'保存并绑定':offset?'保存并放置':'保存'}</button></footer>`);
     if (nodeId) refreshResourceLinks(nodeId);
     const panel=byId('modal-panel'),mode=byId('bot-mode'),feedback=byId('bot-feedback');
     const save=byId('bot-save'),test=byId('bot-test'),remove=byId('bot-delete');
@@ -5609,9 +5623,18 @@ SOFTWARE.
           if (revision===current) feedback.textContent='测试成功，请在目标群查收';
         } else {
           const botId=id || newTargetId('bot');
-          await resourceMutation(page.id,'upsertBotTarget',{...data,createId:botId});
+          const placeOnCanvas=Boolean(taskId || offset);
+          const updated=await resourceMutation(page.id,'upsertBotTarget',{
+            ...data,createId:botId,connectToTaskId:taskId,offset,placeOnCanvas
+          });
+          if (placeOnCanvas) {
+            const sink=updated?.nodes.find(n=>n.botId===botId);
+            if (!sink || (taskId && !updated.nodes.find(n=>n.id===taskId)?.downstreamIds?.includes(sink.id))) {
+              throw Error('机器人已保存，但未连接。请更新远端 Hub 后从任务端点选择已保存的机器人。');
+            }
+          }
           if (save.isConnected) closeModal();
-          if (!id && (taskId || offset)) await placeBot(page,botId,taskId,offset);
+          showToast((taskId?'已绑定飞书通知 · ':offset?'已放置飞书机器人 · ':'已保存飞书机器人 · ')+data.name);
         }
       } catch (err) {
         if (!save.isConnected) throw err;
@@ -5621,7 +5644,7 @@ SOFTWARE.
     save.onclick=()=>runUiTask(()=>submit(false));
     test.onclick=()=>runUiTask(()=>submit(true));
     if (remove) remove.onclick=()=>runUiTask(async()=>{
-      if (!await askAction('删除共享机器人？','将移除所有画布上的对应机器人和 '+count+' 个任务的通知连接。','删除',true)) return;
+      if (!await askAction('删除共享机器人？',botImpact(id)+'，将移除所有画布上的对应机器人和通知连接。','删除',true)) return;
       await resourceMutation(page.id,'removeBotTarget',{botId:id});
       closeModal();
     });
@@ -5648,9 +5671,9 @@ SOFTWARE.
     const free = [];
     for (const r of resources.values()) {
       const attached = links.get(r.id) || [];
-      if (attached.length!==1) free.push(resourceCard(r,attached,true));
+      if (!attached.length || (r.freePosition && r.offset)) free.push(resourceCard(r,attached,true));
       else {
-        const {task,direction} = attached[0];
+        const {task,direction} = attached.find(edge=>edge.task.id===r.anchorTaskId) || attached[0];
         if (!positions.has(task.id)) positions.set(task.id,{upstream:[],downstream:[]});
         positions.get(task.id)[direction].push(resourceCard(r,attached,false));
       }
@@ -5713,7 +5736,7 @@ SOFTWARE.
         <span class="res-title" title="${esc(title)}">${esc(title)}</span>
         <span class="res-sub" title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
       </button>
-      ${bot?'':`<button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>`}
+      ${bot?`<button type="button" class="in-port" data-node-id="${id}" title="拖向任务卡片以绑定通知" aria-label="连接通知来源任务"></button>`:`<button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>`}
     </div>`;
   }
 
@@ -5759,6 +5782,9 @@ SOFTWARE.
     const box=byId('res-links');
     if (!box || box.dataset.id!==id) return;
     const links=resourceLayout(activePage(),false).edges.filter(e=>e.r.id===id);
+    const botId=activePage().nodes.find(n=>n.id===id)?.botId;
+    const subtitle=byId('modal-panel')?.querySelector('.mf-head small');
+    if (botId && subtitle) subtitle.textContent=botImpact(botId);
     box.hidden=!links.length;
     box.innerHTML=`<strong>流向关系 · ${links.length}</strong><div class="mf-chips">${links.map(edge=>
       `<span class="mf-relation ${edge.direction}"><span>${edge.direction==='upstream'?'输入到 →':'接收输出自 ←'} ${esc(edge.task.title)}</span>${disconnectButton(edge,'mf-remove')}</span>`
@@ -6060,7 +6086,7 @@ SOFTWARE.
   function openDownstreamAt(src,target,point,input=false) {
     if (!src || !target?.closest('#map-area') || target.closest('.zoom-hud,.wf-node,button')) return;
     if (src.kind==='resource') {
-      if (src.resourceType!=='feishu-bot') openTaskModal('create-from-resource',src);
+      openTaskModal('create-from-resource',src);
       return;
     }
     const page=activePage(),targets=resolveDeployTargets(ui.snap);
@@ -6079,7 +6105,7 @@ SOFTWARE.
         if (data.dropChoice==='resource') return openResourceModal(src,input);
         if (data.addServer!==undefined) return editDeployTarget({},false,{id:src.id,direction});
         if (data.addBot!==undefined) return editBot(null,{page,taskId:src.id});
-        if (data.botId) return edit?editBot(botById(data.botId)):placeBot(page,data.botId,src.id);
+        if (data.botId) return edit?editBot(botById(data.botId),{page,taskId:src.id}):placeBot(page,data.botId,src.id);
         const t=targets.find(t=>t.id===data.targetId);
         if (t) return edit?editDeployTarget(t):placeServer(page,t,src.id,null,direction);
       });
@@ -6092,11 +6118,18 @@ SOFTWARE.
   window.addEventListener('resize',closeDropCreate);
   byId('stage').addEventListener('dblclick',e=>{
     if (ui.activeOverview || ui.linkingFromId || e.target.closest('.wf-node,.zoom-hud,.inspector-drawer,button')) return;
+    const page=activePage();
+    if (!page) return;
     const rect=byId('trees-root').getBoundingClientRect();
     const offset={x:(e.clientX-rect.left)/ui.zoom-138,y:(e.clientY-rect.top)/ui.zoom-48};
     showEndpointMenu(`<button data-drop-choice="root">${ICONS.spark} 新建 AI 根任务</button>
-      <button data-drop-choice="input">${ICONS.paperclip} 添加输入资料 · 飞书、GitHub、文件</button>`,e,
-      data=>data.dropChoice==='root'?openTaskModal('create-root',null,offset):openResourceModal(null,false,offset));
+      <button data-drop-choice="input">${ICONS.paperclip} 添加输入资料 · 飞书、GitHub、文件</button>
+      <section><b>放置飞书机器人</b>${botChoices()}</section>`,e,(data,edit)=>{
+        if (activePage()?.id!==page.id) return;
+        if (data.addBot!==undefined) return editBot(null,{page,offset});
+        if (data.botId) return edit?editBot(botById(data.botId),{page,offset}):placeBot(page,data.botId,null,offset);
+        return data.dropChoice==='root'?openTaskModal('create-root',null,offset):openResourceModal(null,false,offset);
+      });
   });
 
   const ACTIVE_WINDOW_MS=60*60*1000;
@@ -6448,7 +6481,7 @@ SOFTWARE.
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
       nodes: (page.nodes || []).map((n) => ({
         id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,server:n.resourceType==='server'?[n.sshTarget,n.deployPath,n.deviceId,n.transport,serverStatus(ui.snap,n)]:null,bytes:n.size,
-        plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
+        plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,free:n.freePosition,anchor:n.anchorTaskId,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         bot:n.botId?botById(n.botId):null,
         q:(n.messageQueue || []).length,
@@ -6608,6 +6641,8 @@ SOFTWARE.
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
     if (!child || !parent || (targetPageId && targetPageId!==page.id)) return showToast('请连接同一子项目内的节点');
+    if (parent.resourceType==='feishu-bot' && child.kind!=='resource') return changeResourceLink(child,parent,'downstream');
+    if (child.resourceType==='feishu-bot' && parent.kind!=='resource') return changeResourceLink(parent,child,'downstream');
     if (input) {
       if (child.kind!=='resource') return showToast('请从输入端点连接资料卡');
       return changeResourceLink(parent,child,'upstream');

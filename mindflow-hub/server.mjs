@@ -625,7 +625,7 @@ export function createStandaloneHub({
 
     saveState((st) => {
       if (op === 'setDeskFlag') return setDeskFlag(st,payload)
-      if (op==='upsertBotTarget' || op==='removeBotTarget') return bots.mutate(st,op,payload)
+      if (op==='upsertBotTarget' || op==='removeBotTarget') return bots.mutate(st,op,payload,uid)
       if (deployOps.includes(op)) return mutateDeployTargets(st,op,payload,uid)
       if (Object.hasOwn(tabMutations, op)) return tabMutations[op](st, payload)
       if (op === 'selectPage') {

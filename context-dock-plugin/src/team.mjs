@@ -274,7 +274,14 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
     const ids = new Set(task[key])
     if (op==='unlinkResource') ids.delete(res.id)
     else ids.add(res.id)
+    // Remember the first owner even when later subscribers precede it in page order.
+    const owners=page.nodes.filter(n=>n.kind!=='resource' && (n.upstreamIds?.includes(res.id) || n.downstreamIds?.includes(res.id)))
     task[key]=[...ids]
+    if (!res.freePosition) {
+      const anchor=owners.find(n=>n.id===res.anchorTaskId) || owners[0] || task
+      if (anchor.upstreamIds?.includes(res.id) || anchor.downstreamIds?.includes(res.id)) res.anchorTaskId=anchor.id
+      else delete res.anchorTaskId
+    }
   }
   if (op==='deleteNode') {
     page.nodes=page.nodes.filter(n=>n!==res)

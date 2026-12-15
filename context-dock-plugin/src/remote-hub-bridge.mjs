@@ -252,7 +252,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       repos: []
     }))
     const projects = (repoRes.repos || [])
-      .filter((p) => p && !p.isHidden && !p.hidden && !p.hiddenAt && p.path)
+      .filter((p) => p && !p.isHidden && !p.hidden && !p.hiddenAt && p.path && !p.path.includes('/.mindflow-custom-'))
       .map((p) => ({
         id: p.id,
         title: shortTitle(p.displayName || p.name || path.basename(p.path)),

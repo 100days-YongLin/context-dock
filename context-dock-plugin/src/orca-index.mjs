@@ -175,5 +175,9 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
     delete (dropA ? a : b).parentSessionId
   }
   if (!explicitRows && !lineageOverride) indexed.push(...await nativeAgents().catch(()=>[]))
-  return {projects:catalog,agents:indexed}
+  // A private Git worktree may also appear as an Orca folder with an opaque ID.
+  const shared=row=>!JSON.stringify(row).includes('/.mindflow-custom-')
+  const hidden=new Set(catalog.filter(p=>!shared(p)).map(p=>p.id))
+  return {projects:catalog.filter(p=>!hidden.has(p.id)),
+    agents:indexed.filter(a=>shared(a) && !hidden.has(a.worktreeId) && !hidden.has(a.worktreeId?.split('::')[0]))}
 }

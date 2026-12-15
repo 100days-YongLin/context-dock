@@ -216,7 +216,7 @@ export function startMindflowWorkerConnector({
       repos: []
     }))
     const projects = (repoRes.repos || [])
-      .filter((p) => p && !p.isHidden && !p.hidden && !p.hiddenAt && p.path)
+      .filter((p) => p && !p.isHidden && !p.hidden && !p.hiddenAt && p.path && !p.path.includes('/.mindflow-custom-'))
       .map((p) => ({
         id: p.id,
         title: shortTitle(p.displayName || p.name || path.basename(p.path)),
@@ -547,6 +547,7 @@ export function startMindflowWorkerConnector({
             feishuSync: vaultTel.hasFeishuSync
           },
           agents: (index?.agents || [...(agentRes.agents || []),...await (await import('./codex-native.mjs')).nativeAgents()])
+            .filter(a=>!JSON.stringify(a).includes('/.mindflow-custom-'))
             .filter(a=>a.agent!=='codex-native' || desktopIds.has(a.orcaSessionId)),
           models: cat.models,
           projects: index?.projects || cat.projects,

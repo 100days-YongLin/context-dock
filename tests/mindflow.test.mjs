@@ -1261,3 +1261,57 @@ fi`,{mode:0o755})
     assert.match(args,/--effort max/)
   } finally { process.env.ORCA_CLI_COMMAND=original }
 })
+
+test('server addresses distinguish SSH ports and paths from GitHub remotes and credentials',async()=>{
+  const {parseServerSource:parse}=await import('../mindflow-hub/context.mjs')
+  assert.deepEqual(parse('ssh://ops@Example.org:2222/opt/app/'),{transport:'ssh',sshTarget:'ops@example.org:2222',deployPath:'/opt/app'})
+  assert.equal(parse('ops@host:/srv/app').deployPath,'/srv/app')
+  assert.equal(parse('ops@host:22').sshTarget,'ops@host')
+  assert.equal(parse('ops@[::1]:2200').sshTarget,'ops@[::1]:2200')
+  for (const value of ['git@github.com:a/b.git','ssh://git@github.com/a/b','ssh://admin:password@host/app','ops@host:0','ops@host:65536','/tmp/app','user@host:/dir?key=123']) assert.equal(parse(value),null)
+})
+
+for (const mode of ['local','hub']) test(mode+': server bindings persist, reuse targets by directory and require explicit deployment',async t=>{
+  const {resolveNodeTeam,teamPromptPrefix,taskInputs}=await import('../mindflow-hub/team.mjs')
+  const {contextHeader}=await import('../mindflow-hub/context.mjs')
+  const remote=mode==='hub'?await hub(t):null
+  const dir=remote?.dir || fixture(t)
+  const file=path.join(dir,remote?'hub-state.json':'mindflow.json')
+  fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',nodes:[{id:'a'},{id:'b'}]}],activePageId:'p'}))
+  async function change(op,data) {
+    const payload={pageId:'p',...data}
+    if (!remote) return mutateMindflowGraph(dir,{op,payload})
+    const res=await remote.api('request',{name:'mindflow.mutate',input:{op,...payload}})
+    if (!res.ok) throw Error(res.error)
+    return res.output
+  }
+  const target={name:'预发',transport:'ssh',sshTarget:'ops@server:2222',deployPath:'/opt/app',note:'私人备注'}
+  const saved=await change('upsertDeployTarget',target)
+  assert.deepEqual(saved.deployTargets,JSON.parse(fs.readFileSync(file)).deployTargets)
+  const targetId=saved.deployTargets[0].id
+  const params={...target,targetId,title:target.name,resourceType:'server',connectToTaskId:'a',connectDirection:'downstream'}
+  await change('addResourceNode',{targetId,resourceType:'server',connectToTaskId:'a',connectDirection:'downstream'})
+  await change('addResourceNode',{...params,deployPath:'/opt/app/'})
+  const snap=await change('addResourceNode',{...params,connectToTaskId:'b'})
+  const [a,b,r]=snap.pages[0].nodes
+  assert.equal(snap.pages[0].nodes.length,3)
+  assert.deepEqual(a.downstreamIds,[r.id])
+  assert.deepEqual(b.downstreamIds,[r.id])
+  const team=resolveNodeTeam(snap,{nodeId:'a'})
+  for (const launching of [true,false]) {
+    const prompt=teamPromptPrefix(team,launching)
+    assert.match(prompt,/仅当用户明确要求部署.*绝不自动触发部署/)
+    assert.match(prompt,/下游部署目标服务器: 预发.*ops@server:2222.*\/opt\/app/)
+    assert.doesNotMatch(prompt,/飞书文档|私人备注/)
+  }
+  const next=await change('addResourceNode',{...params,deployPath:'/opt/b',connectDirection:'upstream'})
+  assert.equal(next.pages[0].nodes.length,4)
+  const inputs=taskInputs(next.pages[0],next.pages[0].nodes[0])
+  assert.equal(inputs[0].kind,'server')
+  assert.match(contextHeader(inputs),/上游环境服务器.*只读/)
+  await change('updateResourceNode',{nodeId:r.id,title:'测试机',deployPath:'/srv/app'})
+  const removed=await change('removeDeployTarget',{targetId})
+  assert.deepEqual(removed.deployTargets,[])
+  assert.equal(removed.pages[0].nodes[2].deployPath,'/srv/app')
+  assert.deepEqual(removed.pages[0].nodes[0].downstreamIds,[r.id])
+})

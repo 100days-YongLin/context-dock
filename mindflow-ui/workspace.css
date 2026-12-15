@@ -299,3 +299,42 @@
     background:color-mix(in srgb,var(--card) 82%,transparent); backdrop-filter:blur(14px);
     border:1px solid var(--border); border-radius:14px;
   }
+  /* Reserve a second telemetry row when status text grows, without shifting other trees. */
+  .overview-partition .card-telemetry { min-height:47px; align-content:center; }
+
+  .work-tools { width:fit-content; max-width:calc(100% - 36px); white-space:nowrap; gap:7px; }
+  .work-tools > button,#server-dock > button { flex:none; }
+  #server-dock,.server-chip,.deploy-line,.deploy-status,.deploy-ghost { display:flex; align-items:center; gap:6px; }
+  #server-dock { margin-left:4px; padding-left:12px; border-left:1px solid var(--border); height:18px; }
+  .dock-label,.deploy-status { color:var(--muted); font-size:11px; font-weight:550; white-space:nowrap; }
+  .deploy-status { color:var(--server-sub); }
+  #server-dock button,.server-chip,.deploy-ghost {
+    padding:0 9px; height:30px; border-radius:10px; font-size:12px; line-height:16px; font-weight:550;
+    border:1px solid var(--border); background:light-dark(#ffffffeb,#22232af5); color:var(--fg);
+    box-shadow:inset 0 1px 0 light-dark(#fff,#ffffff12),0 1px 3px #0000000d;
+  }
+  #server-dock [hidden] { display:none!important; }
+  .server-chip { min-width:0; max-width:158px; }
+  .server-chip span:last-child,.deploy-line span,.deploy-line small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .server-chip[data-action=pick-target] { cursor:grab; touch-action:none; }
+  #server-dock button:hover,.server-chip:hover { border-color:var(--server-edge); color:var(--server-ink); }
+  .server-chip.in-flight { opacity:.45; }
+  .server-chip .grip { flex:none; width:8px; height:12px; color:var(--muted); background:radial-gradient(circle,currentColor 1px,transparent 1.2px) 0 0/4px 4px; }
+  .deploy-dot { display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; border:1px solid var(--muted); }
+  .deploy-dot.online { background:var(--server-ok); border-color:var(--server-ok); }
+  .deploy-dot.configured { border:0; height:2px; border-radius:1px; background:var(--muted); }
+  .deploy-ghost { position:fixed; left:0; top:0; z-index:115; pointer-events:none; box-shadow:0 8px 24px #0003; color:var(--server-ink); }
+  .deploy-ghost small { color:var(--fg-2); }
+  .wf-node.deploy-hit { outline:2px solid var(--server-ink); outline-offset:3px; }
+  .deploy-line { width:100%; gap:8px; text-align:left; font-size:12px; color:var(--fg); }
+  button.deploy-line { padding:8px; background:var(--pill); border:1px solid var(--border); border-radius:9px; }
+  button.deploy-line:hover { border-color:var(--server-edge); }
+  .deploy-line :is(span,b) { flex:1; }
+  .deploy-line small { display:block; color:var(--muted); }
+  .deploy-line .ico,.server-chip .ico,.deploy-ghost .ico { width:16px; height:16px; color:var(--server-ink); }
+  #pop-menu .server-chip { margin:4px; max-width:calc(100% - 8px); width:calc(100% - 8px); }
+  #deploy-choices { max-height:110px; overflow:auto; }
+  #map-area:has(#server-dock .server-more:only-child) .work-tools { gap:4px; left:10px; max-width:calc(100% - 20px); }
+  .work-tools:has(.server-more:only-child) > button { font-size:0; padding:0 7px; }
+  .work-tools:has(.server-more:only-child) > button::after { font-size:12px; content:'＋ 任务'; }
+  .work-tools:has(.server-more:only-child) > button[data-action=add-resource]::after { content:'＋ 资料'; }

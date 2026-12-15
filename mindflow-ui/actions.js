@@ -153,10 +153,11 @@
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">Hub 与设备</strong>
+        <strong style="font-size:15px">设备与部署</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
 
+      ${deployManager()}
       <div style="display:flex;flex-direction:column;gap:6px">
         <span class="field-label">已接入的设备</span>
         ${hostsListHtml}
@@ -227,6 +228,7 @@
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (['add-target','edit-target','pick-target','more-targets','bind-target','place-target'].includes(act)) return void runUiTask(()=>deployAction(actionEl));
       if (act==='enter-partition-page') return selectPage(actionEl.dataset.pageId);
       if (act==='add-resource') return openResourceModal();
       if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);

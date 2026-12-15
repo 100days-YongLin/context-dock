@@ -538,6 +538,7 @@
     ui.overviewParts=collectActiveOverviewPartitions(ui.snap,Date.now(),{
       groups,busy:ui.busyNodes,dismissed:dismissedQuestions,finishedAt:{...notifStore?.recentlySeenAt,...notifStore?.finishedAt}
     });
+    if (ui.activeOverview) ui.overviewParts=pinOverviewParts(ui.overviewParts,ui.overviewPinnedPageIds);
     document.body.classList.toggle('active-overview',ui.activeOverview);
     byId('overview-empty').hidden=!ui.activeOverview || Boolean(ui.overviewParts.length);
     const matches = i => pendingProject

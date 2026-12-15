@@ -340,6 +340,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   ::selection { background:color-mix(in srgb,var(--accent) 28%,transparent); }
   * { scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
   input::placeholder,textarea::placeholder { color:var(--muted); opacity:1; }
+
+:root {
+  --server-glass:
+    linear-gradient(128deg,light-dark(#ffffffb8,#c3aaff12),transparent 49%),
+    linear-gradient(145deg,light-dark(#f5f1ff,#29243b),light-dark(#eae5f8,#1a1826));
+  --server-edge:light-dark(#7652b438,#b99aff47);
+  --server-mark:.115;
+  --server-ink:light-dark(#614096,#ceb6ff);
+  --server-badge:light-dark(#7243bd14,#b794ff1c);
+  --server-sub:light-dark(#635b74,#bcb4cf);
+  --server-ok:light-dark(#087951,#58daa3);
+}
+:root[data-theme="light"] { --server-mark:.09 }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     height: 100%;
@@ -1530,6 +1543,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     pointer-events:none; z-index:9; text-align:center; padding-top:52px; font-size:14px;
     color:var(--accent-fg); background:var(--accent-soft);
   }
+
+.resource-node.kind-server {
+  background:var(--server-glass);
+  --glass-edge:var(--server-edge);
+  --glass-shine:light-dark(#ffffffed,#e3d6ff21);
+  --mark-opacity:var(--server-mark);
+  --mark-hover:.15;
+}
+.kind-server .resource-badge {color:var(--server-ink);background:var(--server-badge)}
+.kind-server .res-backdrop .ico {
+  width:88px;height:88px;right:-8px;bottom:-13px;
+  color:var(--server-ink);transform:rotate(-9deg)
+}
+.kind-server .res-sub {
+  font:11.5px/17px var(--mono);color:var(--server-sub);
+  display:block;max-width:100%;min-width:0
+}
   .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
   .work-tools,.work-hint { position:absolute; left:18px; top:18px; z-index:6; display:flex; align-items:center; gap:12px; }
   .work-hint { top:65px; font-size:12px; color:var(--muted); pointer-events:none; }
@@ -1831,6 +1861,45 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     background:color-mix(in srgb,var(--card) 82%,transparent); backdrop-filter:blur(14px);
     border:1px solid var(--border); border-radius:14px;
   }
+  /* Reserve a second telemetry row when status text grows, without shifting other trees. */
+  .overview-partition .card-telemetry { min-height:47px; align-content:center; }
+
+  .work-tools { width:fit-content; max-width:calc(100% - 36px); white-space:nowrap; gap:7px; }
+  .work-tools > button,#server-dock > button { flex:none; }
+  #server-dock,.server-chip,.deploy-line,.deploy-status,.deploy-ghost { display:flex; align-items:center; gap:6px; }
+  #server-dock { margin-left:4px; padding-left:12px; border-left:1px solid var(--border); height:18px; }
+  .dock-label,.deploy-status { color:var(--muted); font-size:11px; font-weight:550; white-space:nowrap; }
+  .deploy-status { color:var(--server-sub); }
+  #server-dock button,.server-chip,.deploy-ghost {
+    padding:0 9px; height:30px; border-radius:10px; font-size:12px; line-height:16px; font-weight:550;
+    border:1px solid var(--border); background:light-dark(#ffffffeb,#22232af5); color:var(--fg);
+    box-shadow:inset 0 1px 0 light-dark(#fff,#ffffff12),0 1px 3px #0000000d;
+  }
+  #server-dock [hidden] { display:none!important; }
+  .server-chip { min-width:0; max-width:158px; }
+  .server-chip span:last-child,.deploy-line span,.deploy-line small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .server-chip[data-action=pick-target] { cursor:grab; touch-action:none; }
+  #server-dock button:hover,.server-chip:hover { border-color:var(--server-edge); color:var(--server-ink); }
+  .server-chip.in-flight { opacity:.45; }
+  .server-chip .grip { flex:none; width:8px; height:12px; color:var(--muted); background:radial-gradient(circle,currentColor 1px,transparent 1.2px) 0 0/4px 4px; }
+  .deploy-dot { display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; border:1px solid var(--muted); }
+  .deploy-dot.online { background:var(--server-ok); border-color:var(--server-ok); }
+  .deploy-dot.configured { border:0; height:2px; border-radius:1px; background:var(--muted); }
+  .deploy-ghost { position:fixed; left:0; top:0; z-index:115; pointer-events:none; box-shadow:0 8px 24px #0003; color:var(--server-ink); }
+  .deploy-ghost small { color:var(--fg-2); }
+  .wf-node.deploy-hit { outline:2px solid var(--server-ink); outline-offset:3px; }
+  .deploy-line { width:100%; gap:8px; text-align:left; font-size:12px; color:var(--fg); }
+  button.deploy-line { padding:8px; background:var(--pill); border:1px solid var(--border); border-radius:9px; }
+  button.deploy-line:hover { border-color:var(--server-edge); }
+  .deploy-line :is(span,b) { flex:1; }
+  .deploy-line small { display:block; color:var(--muted); }
+  .deploy-line .ico,.server-chip .ico,.deploy-ghost .ico { width:16px; height:16px; color:var(--server-ink); }
+  #pop-menu .server-chip { margin:4px; max-width:calc(100% - 8px); width:calc(100% - 8px); }
+  #deploy-choices { max-height:110px; overflow:auto; }
+  #map-area:has(#server-dock .server-more:only-child) .work-tools { gap:4px; left:10px; max-width:calc(100% - 20px); }
+  .work-tools:has(.server-more:only-child) > button { font-size:0; padding:0 7px; }
+  .work-tools:has(.server-more:only-child) > button::after { font-size:12px; content:'＋ 任务'; }
+  .work-tools:has(.server-more:only-child) > button[data-action=add-resource]::after { content:'＋ 资料'; }
   .inspector-drawer { container-type:inline-size; }
   .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
   .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
@@ -2508,7 +2577,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     <button id="add-ws-tab-btn" class="icon-pill-btn ghost" data-action="open-add-workspace" title="查找或新建工作区" aria-label="查找或新建工作区"></button>
     <div class="top-right">
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
-      <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="Hub 与设备"></button>
+      <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="设备与部署"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
   </nav>
@@ -2519,6 +2588,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     <div class="work-tools">
       <button class="icon-pill-btn primary" data-action="add-root-task">＋ 新建任务</button>
       <button class="icon-pill-btn" data-action="add-resource">＋ 资料 / 链接</button>
+      <div id="server-dock" role="group" aria-label="部署目标"></div>
     </div>
     <div class="work-hint"></div>
     <div id="overview-empty" hidden>过去 1 小时暂无运行或活跃的任务树</div>
@@ -2712,6 +2782,7 @@ function contextHeader(inputs, handoff = '') {
   if (inputs?.length) {
     lines.push('【本节点挂载的输入上下文】')
     for (const i of compactInputs(inputs)) {
+      if (i.kind==='server') { lines.push(serverLine(i)); continue }
       if (i.kind==='github') {
         lines.push('- GitHub 仓库 '+i.repoSlug+(i.branch?' 分支 '+i.branch:'')+' 链接 '+i.url+' 远端 '+i.remoteUrl)
         continue
@@ -2723,6 +2794,51 @@ function contextHeader(inputs, handoff = '') {
     lines.push('')
   }
   return lines.length ? lines.join('\n')+'\n' : ''
+}
+
+// Recognize full SSH references only. Credentials and GitHub remotes are not deployment targets.
+function parseServerSource(value) {
+  const text=String(value || '').trim()
+  const match=/^(ssh:\/\/)?([\w.][\w.-]*)@(\[[\da-f:]+\]|[\w][\w.-]*)(?::(\d+)|(:)(?=\/))?(\/[^?#\x00-\x1f]*)?$/i.exec(text)
+  if (!match) return null
+  const [,scheme,user,host,port,scp,path='']=match
+  if (/^git@github\.com$/i.test(user+'@'+host) || (port && (+port<1 || +port>65535)) ||
+      (scheme && scp)) return null
+  const sshTarget=user+'@'+host.toLowerCase()+(port && +port!==22?':'+Number(port):'')
+  return {transport:'ssh',sshTarget,deployPath:path.replace(/\/+$/,'') || (path?'/':'')}
+}
+
+function serverFields(data) {
+  const text=v=>String(v || '').trim()
+  const transport=data.transport || (data.sshTarget?'ssh':'device')
+  const ssh=text(data.sshTarget), parsed=ssh && parseServerSource(ssh)
+  if (ssh && !parsed) throw Error('请填写 user@host 或 user@host:端口，不要填写口令')
+  const deviceId=transport==='ssh'?'':text(data.deviceId)
+  if (!['device','hub','ssh'].includes(transport) || (transport==='ssh'?!parsed:!deviceId) ||
+      /[\x00-\x1f]/.test(deviceId)) throw Error('请选择设备或填写 SSH 目标')
+  const path=text(data.deployPath) || parsed?.deployPath || ''
+  if (path && !/^~?\/[^?#\x00-\x1f]*$/.test(path)) throw Error('部署目录需为绝对路径或 ~/ 开头')
+  return {transport,deviceId,sshTarget:parsed?.sshTarget || '',deployPath:path.replace(/\/+$/,'') || (path?'/':''),
+    targetId:text(data.targetId),note:text(data.note).slice(0,500)}
+}
+
+function serverStatus(snapshot,r) {
+  if (r.transport==='ssh') return '已配置'
+  if (snapshot.remoteUnavailable || snapshot.hubDisconnected) return '离线'
+  if (r.transport==='hub') {
+    if (snapshot.hubConfig?.connected===false) return '离线'
+    return snapshot.hubMode==='standalone' || snapshot.hubConfig?.connected ? '在线':'已配置'
+  }
+  const online=snapshot.catalog?.hosts?.find(h=>h.id===r.deviceId)?.online
+  return online===true?'在线':online===false?'离线':'已配置'
+}
+
+function serverLine(r,downstream=false) {
+  const mode={device:'Orca算力设备',hub:'Hub主机',ssh:'SSH'}[r.transport]
+  const label=downstream?'下游部署目标服务器':'上游环境服务器'
+  return '- ['+label+': '+r.title+'] 方式('+mode+') 目标('+(r.sshTarget || r.deviceId)+') 目录('+
+    (r.deployPath || '按项目约定')+') 状态('+(r.status || '已配置')+')'+
+    (downstream?'':'（仅作为只读环境参考或日志排查来源，非用户指示不得写入部署）')
 }
 
 function githubRepoLink(value) {
@@ -2840,6 +2956,8 @@ SOFTWARE.
     flow: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8"/></svg>',
     spark: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/></svg>',
     bolt: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+    serverBadge: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <path d="M4.5 3h15A2.5 2.5 0 0 1 22 5.5v2A2.5 2.5 0 0 1 19.5 10h-15A2.5 2.5 0 0 1 2 7.5v-2A2.5 2.5 0 0 1 4.5 3Z M4.5 14h15a2.5 2.5 0 0 1 2.5 2.5v2a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 18.5v-2A2.5 2.5 0 0 1 4.5 14Z"/>  <path d="M13 6.5h5M13 17.5h5"/>  <path d="M6.2 6.5h.1M6.2 17.5h.1" stroke-width="2.5"/></svg>',
+    serverMark: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">  <path d="M4 2.75h16a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2Z M4 13.75h16a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2Z"/>  <path d="M5 10.25v3.5M19 10.25v3.5M5 21.25v1M19 21.25v1"/>  <path stroke-width=".85" d="M12.5 5.25v2.5M14.75 5.25v2.5M17 5.25v2.5M19.25 5.25v2.5M12.5 16.25v2.5M14.75 16.25v2.5M17 16.25v2.5M19.25 16.25v2.5"/>  <path stroke-width="1.65" d="M5.2 6.5h.02M8.1 6.5h.02M5.2 17.5h.02M8.1 17.5h.02"/></svg>',
     server: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/></svg>',
     wiki: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
     globe: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3.6" y1="9" x2="20.4" y2="9"/><line x1="3.6" y1="15" x2="20.4" y2="15"/><path d="M12 3a14.5 14.5 0 0 0 0 18 14.5 14.5 0 0 0 0-18z"/></svg>',
@@ -2907,7 +3025,7 @@ SOFTWARE.
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    activeOverview:false,
+    activeOverview:false,overviewPinnedPageIds:[],
     listView: false,
     panX: 0,
     panY: 0,
@@ -5223,6 +5341,7 @@ SOFTWARE.
     ui.overviewParts=collectActiveOverviewPartitions(ui.snap,Date.now(),{
       groups,busy:ui.busyNodes,dismissed:dismissedQuestions,finishedAt:{...notifStore?.recentlySeenAt,...notifStore?.finishedAt}
     });
+    if (ui.activeOverview) ui.overviewParts=pinOverviewParts(ui.overviewParts,ui.overviewPinnedPageIds);
     document.body.classList.toggle('active-overview',ui.activeOverview);
     byId('overview-empty').hidden=!ui.activeOverview || Boolean(ui.overviewParts.length);
     const matches = i => pendingProject
@@ -5245,6 +5364,226 @@ SOFTWARE.
     })),selected.items.findIndex(matches),i=>openProject(selected.items[i]),'items:'+selected.key);
   }
 
+  function resolveDeployTargets(snap) {
+    const saved=snap.deployTargets || [], targets=[], used=new Set();
+    const add=(base,match)=>{
+      const override=saved.find(t=>!used.has(t.id) && match(t));
+      if (override) used.add(override.id);
+      targets.push({...base,...override,automatic:true});
+    };
+    for (const h of snap.catalog?.hosts || []) {
+      if (!h.id || h.id==='auto' || ['placeholder','auto'].includes(h.kind)) continue;
+      add({id:'device:'+h.id,deviceId:h.id,name:stripLeadingEmoji(h.label || h.id),transport:'device'},
+        t=>t.transport==='device' && t.deviceId===h.id);
+    }
+    let host=snap.hubHostname || (typeof location!=='undefined' && location.hostname);
+    if (snap.hubConfig?.hubUrl) {
+      try { host=new URL(snap.hubConfig.hubUrl).hostname; } catch {}
+    }
+    if ((snap.hubMode==='standalone' || snap.hubConfig?.hubUrl) && host) {
+      add({id:'hub:'+host,name:'Ubuntu',deviceId:host,transport:'hub'},
+        t=>(t.transport==='hub' && t.deviceId===host) || t.sshTarget?.split('@')[1]?.replace(/:\d+$/,'')===host);
+    }
+    targets.push(...saved.filter(t=>!used.has(t.id)));
+    return targets.map(t=>({...t,status:serverStatus(snap,t)}));
+  }
+
+  function deployDot(status) {
+    const state=status==='在线'?'online':status==='离线'?'offline':'configured';
+    return `<i class="deploy-dot ${state}" title="${status}"></i>`;
+  }
+
+  function deployChip(t,action='pick-target') {
+    const drag=action==='pick-target';
+    return `<button type="button" class="server-chip" data-action="${action}" data-target-id="${esc(t.id)}"
+      title="${esc([t.name,t.status,t.sshTarget || t.deviceId,t.deployPath,drag?'拖到任务绑定或点击选择':''].filter(Boolean).join(' · '))}">
+      ${drag?'<span class="grip" aria-hidden="true"></span>':ICONS.serverBadge}${deployDot(t.status)}<span>${esc(t.name)}</span></button>`;
+  }
+
+  function deployManager() {
+    return `<section class="mf-section"><div class="deploy-line"><b>部署目标</b>
+      <button class="mf-action-pill" data-action="add-target">＋ 新增服务器</button></div>
+      ${resolveDeployTargets(ui.snap).map(t=>`<button class="deploy-line" data-action="edit-target" data-target-id="${esc(t.id)}">
+        ${ICONS.serverBadge}<span>${esc(t.name)}<small>${esc([t.sshTarget || t.deviceId,t.deployPath].filter(Boolean).join(' · '))}</small></span>
+        ${deployDot(t.status)}${t.status} ${ICONS.pencil}</button>`).join('')}</section>`;
+  }
+
+  function editDeployTarget(target={},node=false) {
+    const page=activePage(), id=target.id;
+    const devices=resolveDeployTargets(ui.snap).filter(t=>t.transport==='device');
+    if (target.transport==='device' && !devices.some(d=>d.deviceId===target.deviceId)) devices.push(target);
+    const choices=new Map(devices.map(t=>[t.deviceId,t.name || t.deviceId]));
+    const stored=!node && ui.snap.deployTargets?.some(t=>t.id===id);
+    openModal(`${formHead(node?'服务器节点详情':id?'编辑部署目标':'新增服务器','serverBadge',
+      node?'仅修改当前画布中的绑定':'已有画布节点保留原地址和目录')}
+      <div class="mf-body"><section class="mf-section">
+      <label for="deploy-name">显示名称</label><input id="deploy-name" maxlength="80" value="${esc(target.name || target.title || '')}" ${id?'':'data-autofocus'}>
+      <label for="deploy-mode">接入方式</label><select id="deploy-mode">
+        <option value="ssh">SSH 服务器</option>
+        ${target.transport==='hub'?`<option value="hub">Hub 主机 · ${esc(target.deviceId)}</option>`:''}
+        ${[...choices].map(([key,name])=>`<option value="device:${esc(key)}">算力设备 · ${esc(name)}</option>`).join('')}</select>
+      <label for="deploy-ssh">SSH 地址 · 设备可选填</label><input id="deploy-ssh" value="${esc(target.sshTarget || '')}" placeholder="user@host:2222">
+      <label for="deploy-path">部署目录</label><input id="deploy-path" value="${esc(target.deployPath || '')}" placeholder="/srv/apps 或 ~/apps，留空按项目约定">
+      <label for="deploy-note">备注 · 不发送给 AI</label><input id="deploy-note" maxlength="500" value="${esc(target.note || '')}">
+      <small>请勿填写密码或私钥。连接画布不会执行部署。</small></section>
+      ${node?`<section class="mf-section" id="res-links" data-id="${esc(id)}"></section>`:''}</div>
+      <footer class="mf-foot">${node?`<button class="mf-danger-btn" data-action="remove-resource" data-node-id="${esc(id)}">删除节点</button>`:
+        stored?`<button class="mf-danger-btn" id="deploy-remove">${target.automatic && target.transport!=='ssh'?'恢复默认':'移出列表'}</button>`:''}
+      ${formCancel}<button id="deploy-save" class="icon-pill-btn primary">保存</button></footer>`);
+    if (node) refreshResourceLinks(id);
+    const mode=byId('deploy-mode'), addr=byId('deploy-ssh'), save=byId('deploy-save');
+    mode.value=target.transport==='device'?'device:'+target.deviceId:target.transport || 'ssh';
+    mode.disabled=Boolean(target.automatic && target.transport!=='ssh');
+    mode.onchange=()=>{addr.value='';};
+    if (stored) byId('deploy-remove').onclick=()=>runUiTask(async()=>{
+      await resourceMutation(page.id,'removeDeployTarget',{targetId:id});
+      closeModal();
+    });
+    save.onclick=()=>runUiTask(async()=>{
+      const title=byId('deploy-name').value.trim();
+      if (!title) throw Error('请填写显示名称');
+      const transport=mode.value.split(':')[0];
+      const fields=serverFields({transport,deviceId:transport==='hub'?target.deviceId:mode.value.slice(7),
+        sshTarget:addr.value,deployPath:byId('deploy-path').value,note:byId('deploy-note').value});
+      save.disabled=true;
+      try {
+        if (node) await resourceMutation(page.id,'updateResourceNode',{...fields,title,nodeId:id});
+        else await resourceMutation(page.id,'upsertDeployTarget',{...fields,name:title,targetId:id});
+        if (save.isConnected) closeModal();
+      } finally { save.disabled=false; }
+    });
+  }
+
+  async function placeServer(page,t,taskId,offset) {
+    if (activePage()?.id!==page.id) return;
+    const params={...serverFields(t),resourceType:'server',title:t.name,targetId:t.id,offset,
+      connectToTaskId:taskId,connectDirection:'downstream'};
+    await resourceMutation(page.id,'addResourceNode',params);
+    showToast((taskId?'已将「'+t.name+'」设为下游部署目标':'已放置「'+t.name+'」')+(t.status==='离线'?' · 当前离线':''));
+  }
+
+  let dockWidth=0,dockSignature='',dockDrag;
+  function paintServerDock() {
+    if (!ui.snap || ui.activeOverview || dockDrag) return;
+    const dock=byId('server-dock'),targets=resolveDeployTargets(ui.snap);
+    const sig=JSON.stringify([dockWidth,targets]);
+    if (sig===dockSignature) return;
+    dockSignature=sig;
+    const compact=dockWidth<520;
+    const more='<button class="server-more" data-action="more-targets"></button>';
+    dock.innerHTML=compact?more:`<span class="dock-label">部署到</span>${targets.map(t=>deployChip(t)).join('')}${more}
+      <button data-action="add-target" title="新增服务器" aria-label="新增服务器">＋</button>`;
+    const button=dock.querySelector('.server-more');
+    const chips=[...dock.querySelectorAll('.server-chip')];
+    let visible=chips.length;
+    if (!compact) {
+      const tools=dock.parentElement;
+      const available=dockWidth-36;
+      button.hidden=true;
+      const widths=chips.map(c=>c.offsetWidth+6);
+      let need=tools.scrollWidth;
+      if (need>available) {
+        need+=88;
+        while (visible && need>available) need-=widths[--visible];
+        for (const c of chips.slice(visible)) c.hidden=true;
+      }
+    }
+    button.hidden=!compact && visible===targets.length;
+    button.dataset.from=visible;
+    button.textContent=compact?'部署 ▾':'另 '+(targets.length-visible)+' 台 ▾';
+  }
+
+  function deployAction(el) {
+    const {action,targetId,from}=el.dataset;
+    const targets=resolveDeployTargets(ui.snap),t=targets.find(t=>t.id===targetId);
+    if (action==='more-targets') return openPopMenuAt(el,'deploy-list',
+      targets.slice(Number(from)).map(t=>deployChip(t)).join('')+'<button class="pop-item" data-action="add-target">＋ 新增服务器</button>');
+    if (action==='add-target') return editDeployTarget();
+    if (!t) return;
+    if (action==='edit-target') return editDeployTarget(t);
+    const page=activePage(),node=resolveSelectedNodeInPage(page);
+    if (action==='pick-target') {
+      const anchor=el.closest('#pop-menu')?byId('server-dock').querySelector('.server-more'):el;
+      const item=(key,label)=>`<button class="pop-item" data-action="${key}" data-target-id="${esc(t.id)}">${esc(label)}</button>`;
+      return openPopMenuAt(anchor,'deploy:'+t.id,(node && node.kind!=='resource'?item('bind-target','设为「'+node.title+'」的下游部署目标'):'')+
+        item('place-target','放置到当前画布')+item('edit-target','编辑服务器配置…'));
+    }
+    closePopMenu();
+    return placeServer(page,t,action==='bind-target'?node?.id:null);
+  }
+
+  function startDeployDrag(e) {
+    const chip=e.target.closest('.server-chip[data-action="pick-target"]');
+    if (!chip || dockDrag || e.button!==0 || !e.isPrimary || ui.activeOverview) return;
+    const t=resolveDeployTargets(ui.snap).find(t=>t.id===chip.dataset.targetId),page=activePage();
+    if (!t) return;
+    const dock=byId('server-dock');
+    let ghost,frame,point,hit,task,allowed;
+    const paint=()=>{
+      frame=0;
+      ghost.style.transform=`translate3d(${point.clientX+12}px,${point.clientY+12}px,0)`;
+      hit=document.elementFromPoint(point.clientX,point.clientY);
+      const next=hit?.closest('.wf-node:not(.resource-node)');
+      if (next!==task) {
+        task?.classList.remove('deploy-hit');
+        task=next;
+        task?.classList.add('deploy-hit');
+      }
+      allowed=hit?.closest('#map-area') && !hit.closest('.resource-node,.work-tools,.zoom-hud,.partition-jump');
+      const label=!allowed?'移到画布或任务卡':task?'松手绑定为下游部署目标':'松手放置服务器节点';
+      if (ghost.lastElementChild.textContent!==label) ghost.lastElementChild.textContent=label;
+    };
+    const move=ev=>{
+      if (e.pointerId!==ev.pointerId) return;
+      if (!ghost) {
+        if (Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<5) return;
+        dock.setPointerCapture(e.pointerId);
+        chip.classList.add('in-flight');
+        closePopMenu();
+        ghost=document.createElement('div');
+        ghost.className='deploy-ghost';
+        ghost.innerHTML=ICONS.serverBadge+deployDot(t.status)+esc(t.name)+'<small></small>';
+        document.body.append(ghost);
+      }
+      point=ev;
+      if (!frame) frame=requestAnimationFrame(paint);
+    };
+    const escape=ev=>{if (ev.key==='Escape') {ev.stopPropagation();end();}};
+    function end(ev) {
+      if (ev && ev.pointerId!==e.pointerId) return;
+      window.removeEventListener('pointermove',move);
+      window.removeEventListener('pointerup',end);
+      window.removeEventListener('pointercancel',end);
+      window.removeEventListener('keydown',escape,true);
+      dock.removeEventListener('lostpointercapture',end);
+      dockDrag=null;
+      if (!ghost) return;
+      cancelAnimationFrame(frame);
+      if (ev?.type==='pointerup') {point=ev;paint();}
+      ghost.remove();
+      task?.classList.remove('deploy-hit');
+      chip.classList.remove('in-flight');
+      if (dock.hasPointerCapture(e.pointerId)) dock.releasePointerCapture(e.pointerId);
+      paintServerDock();
+      if (!allowed || ev?.type!=='pointerup' || ui.activeOverview || page.id!==activePage()?.id) return;
+      const rect=byId('trees-root').getBoundingClientRect();
+      const offset=task?null:{x:(ev.clientX-rect.left)/ui.zoom-138,y:(ev.clientY-rect.top)/ui.zoom-48};
+      void runUiTask(()=>placeServer(page,t,task?.dataset.nodeId,offset));
+    }
+    dockDrag=end;
+    window.addEventListener('pointermove',move);
+    window.addEventListener('pointerup',end);
+    window.addEventListener('pointercancel',end);
+    window.addEventListener('keydown',escape,true);
+    dock.addEventListener('lostpointercapture',end);
+  }
+
+  document.addEventListener('pointerdown',startDeployDrag);
+  if (typeof ResizeObserver!=='undefined') new ResizeObserver(([entry])=>{
+    dockWidth=entry.contentRect.width;
+    paintServerDock();
+  }).observe(byId('map-area'));
+
   function resourceLayout(page,render=true) {
     const positions = new Map(), edges = [], resources = new Map();
     for (const n of page.nodes) if (n.kind==='resource') resources.set(n.id,n);
@@ -5256,7 +5595,7 @@ SOFTWARE.
         if (!r) continue;
         const input = direction==='upstream';
         const edge = {task,r,direction,id:input?task.id:id,parentId:input?id:task.id,
-          label:r.repoSlug?(input?'GitHub 仓库':'输出 → GitHub 仓库'):input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
+          label:r.resourceType==='server'?(input?'服务器 · ':'部署 → ')+r.title.slice(0,14):r.repoSlug?(input?'GitHub 仓库':'输出 → GitHub 仓库'):input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
         edges.push(edge);
         if (!links.has(id)) links.set(id,[]);
         links.get(id).push(edge);
@@ -5281,6 +5620,8 @@ SOFTWARE.
   }
 
   function resourceCaption(r) {
+    if (r.resourceType==='server') return {badge:'服务器',title:r.title,
+      subtitle:[r.sshTarget || r.deviceId,r.deployPath || '未指定目录'].join(' · ')};
     if (r.resourceType==='github') {
       const [owner,repo] = r.repoSlug.split('/');
       const alias = r.manualTitle && r.title!==r.repoSlug && r.title!==r.repoSlug+' ('+r.branch+')';
@@ -5300,13 +5641,16 @@ SOFTWARE.
     const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
     const {badge,title,subtitle} = resourceCaption(r);
-    const logo = ICONS[r.resourceType];
+    const server=r.resourceType==='server';
+    const logo=server?ICONS.serverBadge:ICONS[r.resourceType];
+    const status=server?serverStatus(ui.snap,r):'';
     const open = r.repoSlug?'打开仓库':'打开文档';
     return `<div class="wf-node resource-node kind-${esc(r.resourceType)} ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
-      <span class="res-backdrop" aria-hidden="true">${logo}</span>
+      <span class="res-backdrop" aria-hidden="true">${server?ICONS.serverMark:logo}</span>
       ${links.length===1?disconnectButton(links[0],'unlink-port'):''}
       <div class="res-head">
         <span class="resource-badge">${logo}${badge}</span>
+        ${server?`<span class="deploy-status">${deployDot(status)}${status} · ${r.sshTarget?'SSH':r.transport==='hub'?'Hub':r.deviceId==='local'?'本机':'设备'}</span>`:''}
         ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
         <div class="resource-tools">
           ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="${open}" aria-label="${open}">${ICONS.external}</a>`:''}
@@ -5316,7 +5660,7 @@ SOFTWARE.
       </div>
       <button class="task-row" data-action="resource-details" data-node-id="${id}">
         <span class="res-title" title="${esc(title)}">${esc(title)}</span>
-        <span class="res-sub" title="${esc(r.url || r.filePath)}">${esc(subtitle)}</span>
+        <span class="res-sub" title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
       </button>
       <button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>
     </div>`;
@@ -5378,6 +5722,7 @@ SOFTWARE.
   function resourceDetails(id) {
     const page=activePage(), r=page.nodes.find(n=>n.id===id);
     if (!r) return;
+    if (r.resourceType==='server') return editDeployTarget(r,true);
     const repo=r.resourceType==='github', doc=r.resourceType==='feishu';
     const sourceUrl=repo?githubRepoLink(r.url || r.remoteUrl).url:doc?documentLink(r.url).url:'';
     openModal(`${formHead('资料节点详情',r.resourceType,resourceCaption(r).badge)}
@@ -5440,9 +5785,11 @@ SOFTWARE.
       githubRepoLink(link);
       return resourceMutation(page.id,'addResourceNode',{resourceType:'github',url:link,...params});
     }
+    const server=parseServerSource(text);
+    if (server) return resourceMutation(page.id,'addResourceNode',{...params,...server,resourceType:'server',connectDirection:'downstream'});
     if (!link) {
       const filePath = text.trim().replace(/^(['"])(.*)\1$/,'$2');
-      if (params.connectDirection==='downstream' || !/^~?\//.test(filePath)) throw Error('请粘贴飞书链接、GitHub 仓库地址或完整文件路径');
+      if (params.connectDirection==='downstream' || !/^~?\//.test(filePath)) throw Error('请粘贴飞书链接、GitHub 仓库、SSH 地址或完整文件路径');
       const result = await callHub('mindflow.createCanvasFileNode',{pageId:page.id,filePath,...params});
       ui.snap = result.snapshot;
       renderAll(true);
@@ -5479,6 +5826,8 @@ SOFTWARE.
       const {repoSlug}=githubRepoLink(raw);
       return ICONS.github+' 已识别 GitHub 仓库 '+esc(repoSlug);
     } catch {}
+    const server=parseServerSource(raw);
+    if (server) return ICONS.serverBadge+' 已识别 SSH 服务器 '+esc(server.sshTarget+' '+server.deployPath);
     try {
       const type=new URL(documentLink(raw).url).pathname.split('/')[1];
       return ICONS.feishu+' 已识别飞书 '+({wiki:'Wiki 云文档',docx:'Docx 云文档',docs:'云文档',base:'多维表格',sheets:'电子表格'})[type];
@@ -5489,12 +5838,14 @@ SOFTWARE.
 
   function openResourceModal(task=null) {
     const page=activePage();
+    const targets=resolveDeployTargets(ui.snap);
     openModal(`${formHead(task?'连接下游资料':'添加资料 / 链接',task?'feishu':'paperclip')}
       <div class="mf-body">
         ${task?`<div class="mf-origin">${ICONS.branch}<span>接收输出自 · ${esc(task.title)}</span><button class="mini-tool" id="res-child">改建下游 Agent</button></div>`:''}
+        ${targets.length?`<section class="mf-section"><b>一键选择服务器 / 部署节点</b><div class="mf-chips" id="deploy-choices">${targets.map(t=>deployChip(t,'quick-server')).join('')}</div></section>`:''}
         <section class="mf-section">
-          <label for="res-source">飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
-          <input data-autofocus id="res-source" placeholder="飞书 Wiki / Docx、https://github.com/… 或 git@github.com:…">
+          <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
+          <input data-autofocus id="res-source" placeholder="ssh://user@host/dir、飞书 Wiki 或 GitHub 仓库">
           <small id="res-detect" aria-live="polite"></small>
           <label for="res-title">显示标题</label><input id="res-title" maxlength="160" placeholder="留空自动读取标题">
         </section>
@@ -5506,7 +5857,23 @@ SOFTWARE.
     const submit=byId('res-create'), input=byId('res-source'), title=byId('res-title');
     const picker=byId('res-files'), drop=byId('res-drop'), list=byId('res-selected');
     const files=[];
-    input.oninput=()=>{byId('res-detect').innerHTML=describeSource(input.value,task);};
+    byId('deploy-choices')?.addEventListener('click',ev=>{
+      const chip=ev.target.closest('[data-target-id]');
+      if (!chip || submit.disabled) return;
+      if (files.length || input.value.trim() || title.value.trim()) return showToast('请先清空已填资料，再选择服务器');
+      submit.disabled=true;
+      void runUiTask(async()=>{
+        try {
+          await placeServer(page,targets.find(t=>t.id===chip.dataset.targetId),task?.id);
+          if (submit.isConnected) closeModal();
+        } finally {submit.disabled=false;}
+      });
+    });
+    const initialLabel=submit.textContent;
+    input.oninput=()=>{
+      byId('res-detect').innerHTML=describeSource(input.value,task);
+      submit.textContent=parseServerSource(input.value)?(task?'绑定部署目标':'添加服务器'):initialLabel;
+    };
     if (task) byId('res-child').onclick=()=>spawnChildBranch(task.id);
     else {
       function paintFiles() {
@@ -5579,7 +5946,6 @@ SOFTWARE.
     const sessions=new Map(), plans=new Map((snapshot.plans || []).map(p=>[p.id,p]));
     const hosts=snapshot.catalog?.hosts || [];
     const stamp=v=>Number(v) || Date.parse(v || '') || 0;
-    const firstLive=(a,b)=>Number(b.hasLive)-Number(a.hasLive) || b.latestAt-a.latestAt;
     for (const s of snapshot.orcaSessions || []) {
       const sid=s.orcaSessionId;
       if (!sessions.has(sid)) sessions.set(sid,[]);
@@ -5628,12 +5994,20 @@ SOFTWARE.
       for (const n of nodes) if (!ids.has(n.parentId)) collect(n);
       for (const n of nodes) collect(n);
       if (!trees.length) continue;
-      trees.sort(firstLive);
       parts.push({page,groupLabel:group.label,itemLabel:item.label,activeNodesSet,
-        roots:trees.map(t=>t.root),hasLive:trees[0].hasLive,latestAt:Math.max(...trees.map(t=>t.latestAt)),
+        roots:trees.map(t=>t.root),hasLive:trees.some(t=>t.hasLive),latestAt:Math.max(...trees.map(t=>t.latestAt)),
         attachedResources:page.nodes.filter(n=>n.kind==='resource' && resources.has(n.id))});
     }
-    return parts.sort(firstLive);
+    return parts;
+  }
+
+  function pinOverviewParts(parts,pinned) {
+    const byId=new Map(parts.map(part=>[part.page.id,part]));
+    const ids=pinned.filter(id=>byId.has(id));
+    const existing=new Set(ids);
+    for (const id of byId.keys()) if (!existing.has(id)) ids.push(id);
+    pinned.splice(0,pinned.length,...ids);
+    return ids.map(id=>byId.get(id));
   }
 
   function overviewPage(part) {
@@ -5648,9 +6022,9 @@ SOFTWARE.
     return ui.snap?.pages.find(p=>p.nodes.some(n=>n.id===nodeId));
   }
 
-  function useOverviewOwner(pageId) {
+  function useOverviewOwner(pageId,{keepInspector=false}={}) {
     if (!ui.activeOverview || !pageId || pageId===activePage()?.id) return;
-    if (ui.inspectorOpen) closeInspector();
+    if (ui.inspectorOpen && !keepInspector) closeInspector();
     ui.viewPageId=pageId;
     savePersistedNavState();
   }
@@ -5666,6 +6040,7 @@ SOFTWARE.
     closeNotifPopover();
     cancelLinkMode();
     closeDropCreate();
+    ui.overviewPinnedPageIds=[];
     ui.activeOverview=true;
     savePersistedNavState();
     resetViewport();
@@ -5880,6 +6255,7 @@ SOFTWARE.
     const curPage = activePage();
 
     renderProjectTabs(curPage);
+    paintServerDock();
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
     const hubBtn = document.getElementById('hub-status-btn');
@@ -5888,7 +6264,7 @@ SOFTWARE.
     const mode = ui.snap.hubMode || 'local';
     const hubCfg = ui.snap.hubConfig || {};
     if (mode === 'standalone') {
-      hubBtn.innerHTML = `<span class="dot ${onlineCount > 0 ? 'online' : 'offline'}"></span><span class="hide-mobile-text">Ubuntu Hub · </span><span>${onlineCount}台</span>`;
+      hubBtn.innerHTML = `<span class="dot ${ui.hubDisconnected ? 'offline' : 'online'}"></span><span class="hide-mobile-text">Ubuntu Hub · </span><span>${onlineCount}台</span>`;
     } else if (mode === 'remote-bridged' || (hubCfg.enabled && hubCfg.hubUrl)) {
       const ok = hubCfg.connected !== false && !hubCfg.lastError;
       hubBtn.innerHTML = `<span class="dot ${ok ? 'online' : 'working'}"></span><span class="hide-mobile-text">${ok ? 'Ubuntu Hub · ' : ''}</span><span>${ok ? `${onlineCount}台` : '重连中'}</span>`;
@@ -5910,7 +6286,7 @@ SOFTWARE.
       expOut: [...ui.expandedOutputs],
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
       nodes: (page.nodes || []).map((n) => ({
-        id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,bytes:n.size,
+        id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,server:n.resourceType==='server'?[n.sshTarget,n.deployPath,n.deviceId,n.transport,serverStatus(ui.snap,n)]:null,bytes:n.size,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         q:(n.messageQueue || []).length,
@@ -6111,7 +6487,7 @@ SOFTWARE.
       <button role="menuitem" data-drop-choice="agent"><span class="mf-symbol">${ICONS.spark}</span>
         <span>创建下游 Agent<small>选模型与强度 · 待命子任务或立即执行</small></span></button>
       <button role="menuitem" data-drop-choice="resource"><span class="mf-symbol feishu">${ICONS.feishu}</span>
-        <span>连接下游资料<small>绑定飞书云文档或 GitHub 仓库输出</small></span></button>`;
+        <span>连接下游资料<small>绑定飞书文档、GitHub 仓库或部署服务器</small></span></button>`;
     dropCreate.hidden=false;
     const right=Math.min(innerWidth,byId('map-area').getBoundingClientRect().right);
     const w=dropCreate.offsetWidth,h=dropCreate.offsetHeight;
@@ -6227,7 +6603,9 @@ SOFTWARE.
       const nodeId = card.dataset.nodeId;
       if (!ui.activeOverview) bindMove(card, page);
       else card.addEventListener('click',ev=>{
-        if (!ui.linkingFromId && !ev.target.closest('a')) useOverviewOwner(page.id);
+        if (!ui.linkingFromId && !ev.target.closest('a')) useOverviewOwner(page.id,{
+          keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port,.unlink-port')
+        });
       },true);
       bindLinkPort(card, nodeId);
       if (card.classList.contains('resource-node')) return;
@@ -6448,7 +6826,7 @@ SOFTWARE.
        ${itemsHtml}
        <div class="pop-divider"></div>
        <button class="pop-item" data-action="open-hub-modal">
-         <span class="pop-item-left">${ICONS.server}<span>Hub 与设备…</span></span>
+         <span class="pop-item-left">${ICONS.server}<span>设备与部署…</span></span>
        </button>`
     );
   }
@@ -7553,8 +7931,8 @@ SOFTWARE.
     paintChat(box, box.baseHtml ?? '', box.messages || [], follow);
   }
 
-  async function openNodeChat(nodeId) {
-    if (ui.activeOverview && !activePage()?.nodes.some(n=>n.id===nodeId)) useOverviewOwner(findNodeOwnerPage(nodeId)?.id);
+  async function openNodeChat(nodeId,{autoPan=false}={}) {
+    if (ui.activeOverview && !activePage()?.nodes.some(n=>n.id===nodeId)) useOverviewOwner(findNodeOwnerPage(nodeId)?.id,{keepInspector:true});
     const page = activePage();
     if (!page) return;
     if (!page.nodes.some(n => n.id === nodeId)) return;
@@ -7568,7 +7946,7 @@ SOFTWARE.
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
-    if (!mobileMedia.matches) {
+    if (autoPan && !mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
       const scope=ui.activeOverview ? [...byId('trees-root').children].find(el=>el.dataset.pageId===page.id) : document;
       const card = scope?.querySelector('#'+CSS.escape('wf-node-'+nodeId))?.getBoundingClientRect();
@@ -9243,10 +9621,11 @@ SOFTWARE.
 
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">Hub 与设备</strong>
+        <strong style="font-size:15px">设备与部署</strong>
         <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
       </div>
 
+      ${deployManager()}
       <div style="display:flex;flex-direction:column;gap:6px">
         <span class="field-label">已接入的设备</span>
         ${hostsListHtml}
@@ -9317,6 +9696,7 @@ SOFTWARE.
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (['add-target','edit-target','pick-target','more-targets','bind-target','place-target'].includes(act)) return void runUiTask(()=>deployAction(actionEl));
       if (act==='enter-partition-page') return selectPage(actionEl.dataset.pageId);
       if (act==='add-resource') return openResourceModal();
       if (act==='resource-details') return resourceDetails(actionEl.dataset.nodeId);

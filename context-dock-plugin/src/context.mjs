@@ -29,6 +29,7 @@ export function contextHeader(inputs, handoff = '') {
   if (inputs?.length) {
     lines.push('【本节点挂载的输入上下文】')
     for (const i of compactInputs(inputs)) {
+      if (i.kind==='server') { lines.push(serverLine(i)); continue }
       if (i.kind==='github') {
         lines.push('- GitHub 仓库 '+i.repoSlug+(i.branch?' 分支 '+i.branch:'')+' 链接 '+i.url+' 远端 '+i.remoteUrl)
         continue
@@ -40,6 +41,51 @@ export function contextHeader(inputs, handoff = '') {
     lines.push('')
   }
   return lines.length ? lines.join('\n')+'\n' : ''
+}
+
+// Recognize full SSH references only. Credentials and GitHub remotes are not deployment targets.
+export function parseServerSource(value) {
+  const text=String(value || '').trim()
+  const match=/^(ssh:\/\/)?([\w.][\w.-]*)@(\[[\da-f:]+\]|[\w][\w.-]*)(?::(\d+)|(:)(?=\/))?(\/[^?#\x00-\x1f]*)?$/i.exec(text)
+  if (!match) return null
+  const [,scheme,user,host,port,scp,path='']=match
+  if (/^git@github\.com$/i.test(user+'@'+host) || (port && (+port<1 || +port>65535)) ||
+      (scheme && scp)) return null
+  const sshTarget=user+'@'+host.toLowerCase()+(port && +port!==22?':'+Number(port):'')
+  return {transport:'ssh',sshTarget,deployPath:path.replace(/\/+$/,'') || (path?'/':'')}
+}
+
+export function serverFields(data) {
+  const text=v=>String(v || '').trim()
+  const transport=data.transport || (data.sshTarget?'ssh':'device')
+  const ssh=text(data.sshTarget), parsed=ssh && parseServerSource(ssh)
+  if (ssh && !parsed) throw Error('请填写 user@host 或 user@host:端口，不要填写口令')
+  const deviceId=transport==='ssh'?'':text(data.deviceId)
+  if (!['device','hub','ssh'].includes(transport) || (transport==='ssh'?!parsed:!deviceId) ||
+      /[\x00-\x1f]/.test(deviceId)) throw Error('请选择设备或填写 SSH 目标')
+  const path=text(data.deployPath) || parsed?.deployPath || ''
+  if (path && !/^~?\/[^?#\x00-\x1f]*$/.test(path)) throw Error('部署目录需为绝对路径或 ~/ 开头')
+  return {transport,deviceId,sshTarget:parsed?.sshTarget || '',deployPath:path.replace(/\/+$/,'') || (path?'/':''),
+    targetId:text(data.targetId),note:text(data.note).slice(0,500)}
+}
+
+export function serverStatus(snapshot,r) {
+  if (r.transport==='ssh') return '已配置'
+  if (snapshot.remoteUnavailable || snapshot.hubDisconnected) return '离线'
+  if (r.transport==='hub') {
+    if (snapshot.hubConfig?.connected===false) return '离线'
+    return snapshot.hubMode==='standalone' || snapshot.hubConfig?.connected ? '在线':'已配置'
+  }
+  const online=snapshot.catalog?.hosts?.find(h=>h.id===r.deviceId)?.online
+  return online===true?'在线':online===false?'离线':'已配置'
+}
+
+export function serverLine(r,downstream=false) {
+  const mode={device:'Orca算力设备',hub:'Hub主机',ssh:'SSH'}[r.transport]
+  const label=downstream?'下游部署目标服务器':'上游环境服务器'
+  return '- ['+label+': '+r.title+'] 方式('+mode+') 目标('+(r.sshTarget || r.deviceId)+') 目录('+
+    (r.deployPath || '按项目约定')+') 状态('+(r.status || '已配置')+')'+
+    (downstream?'':'（仅作为只读环境参考或日志排查来源，非用户指示不得写入部署）')
 }
 
 export function githubRepoLink(value) {

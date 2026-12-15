@@ -6,7 +6,6 @@
     const sessions=new Map(), plans=new Map((snapshot.plans || []).map(p=>[p.id,p]));
     const hosts=snapshot.catalog?.hosts || [];
     const stamp=v=>Number(v) || Date.parse(v || '') || 0;
-    const firstLive=(a,b)=>Number(b.hasLive)-Number(a.hasLive) || b.latestAt-a.latestAt;
     for (const s of snapshot.orcaSessions || []) {
       const sid=s.orcaSessionId;
       if (!sessions.has(sid)) sessions.set(sid,[]);
@@ -55,12 +54,20 @@
       for (const n of nodes) if (!ids.has(n.parentId)) collect(n);
       for (const n of nodes) collect(n);
       if (!trees.length) continue;
-      trees.sort(firstLive);
       parts.push({page,groupLabel:group.label,itemLabel:item.label,activeNodesSet,
-        roots:trees.map(t=>t.root),hasLive:trees[0].hasLive,latestAt:Math.max(...trees.map(t=>t.latestAt)),
+        roots:trees.map(t=>t.root),hasLive:trees.some(t=>t.hasLive),latestAt:Math.max(...trees.map(t=>t.latestAt)),
         attachedResources:page.nodes.filter(n=>n.kind==='resource' && resources.has(n.id))});
     }
-    return parts.sort(firstLive);
+    return parts;
+  }
+
+  function pinOverviewParts(parts,pinned) {
+    const byId=new Map(parts.map(part=>[part.page.id,part]));
+    const ids=pinned.filter(id=>byId.has(id));
+    const existing=new Set(ids);
+    for (const id of byId.keys()) if (!existing.has(id)) ids.push(id);
+    pinned.splice(0,pinned.length,...ids);
+    return ids.map(id=>byId.get(id));
   }
 
   function overviewPage(part) {
@@ -75,9 +82,9 @@
     return ui.snap?.pages.find(p=>p.nodes.some(n=>n.id===nodeId));
   }
 
-  function useOverviewOwner(pageId) {
+  function useOverviewOwner(pageId,{keepInspector=false}={}) {
     if (!ui.activeOverview || !pageId || pageId===activePage()?.id) return;
-    if (ui.inspectorOpen) closeInspector();
+    if (ui.inspectorOpen && !keepInspector) closeInspector();
     ui.viewPageId=pageId;
     savePersistedNavState();
   }
@@ -93,6 +100,7 @@
     closeNotifPopover();
     cancelLinkMode();
     closeDropCreate();
+    ui.overviewPinnedPageIds=[];
     ui.activeOverview=true;
     savePersistedNavState();
     resetViewport();

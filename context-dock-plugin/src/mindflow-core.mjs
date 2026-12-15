@@ -3,7 +3,7 @@ import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, rea
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
 import { indexOrca } from './orca-index.mjs'
-import { mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
@@ -580,6 +580,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     desk: raw.desk || {},
     tabLabels: raw.tabLabels || {},
     tabOrders: raw.tabOrders || {},
+    deployTargets: raw.deployTargets || [],
     customGroups: raw.customGroups || [],
     tabGroups: raw.tabGroups || {},
     activePageId: raw.activePageId || enrichedPages[0]?.id || '',
@@ -767,7 +768,7 @@ export async function runOrSteerMindflowNode(
   const launching = !node.orcaSessionId || modelChanged || forceNewLaunch
   const team = page.nodes.some(c=>c.parentId === nodeId)
     ? resolveNodeTeam(await getMindflowSnapshot(root),{pageId,nodeId})
-    : resolveNodeTeam(raw,{pageId,nodeId})
+    : resolveNodeTeam({...raw,catalog:cachedCatalog},{pageId,nodeId})
   const inputs = taskInputs(page,node)
   const prefix = teamPromptPrefix(team,launching)
 
@@ -1140,6 +1141,7 @@ export async function mutateMindflowGraph(
   }
   saveMindflowRaw(root, (st) => {
     if (op === 'setDeskFlag') return setDeskFlag(st,payload)
+    if (deployOps.includes(op)) return mutateDeployTargets(st,op,payload,uid)
     if (Object.hasOwn(tabMutations, op)) return tabMutations[op](st, payload)
     if (op === 'selectPage') {
       const p = st.pages.find((x) => x.id === payload.pageId)
@@ -1176,7 +1178,7 @@ export async function mutateMindflowGraph(
 
     if (mutateResources(page,op,payload,uid,(n,previous)=>{
       syncNodeInputsToVaultSession(root,n.orcaSessionId,n.title,n.workDir || page.workDir,taskInputs(page,n),previous)
-    })) return st
+    },st.deployTargets)) return st
 
     if (op === 'layout') {
       applyLayout(page, payload)

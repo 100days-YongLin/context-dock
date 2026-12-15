@@ -120,3 +120,16 @@
   ::selection { background:color-mix(in srgb,var(--accent) 28%,transparent); }
   * { scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
   input::placeholder,textarea::placeholder { color:var(--muted); opacity:1; }
+
+:root {
+  --server-glass:
+    linear-gradient(128deg,light-dark(#ffffffb8,#c3aaff12),transparent 49%),
+    linear-gradient(145deg,light-dark(#f5f1ff,#29243b),light-dark(#eae5f8,#1a1826));
+  --server-edge:light-dark(#7652b438,#b99aff47);
+  --server-mark:.115;
+  --server-ink:light-dark(#614096,#ceb6ff);
+  --server-badge:light-dark(#7243bd14,#b794ff1c);
+  --server-sub:light-dark(#635b74,#bcb4cf);
+  --server-ok:light-dark(#087951,#58daa3);
+}
+:root[data-theme="light"] { --server-mark:.09 }

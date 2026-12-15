@@ -9,7 +9,7 @@
         if (!r) continue;
         const input = direction==='upstream';
         const edge = {task,r,direction,id:input?task.id:id,parentId:input?id:task.id,
-          label:r.repoSlug?(input?'GitHub 仓库':'输出 → GitHub 仓库'):input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
+          label:r.resourceType==='server'?(input?'服务器 · ':'部署 → ')+r.title.slice(0,14):r.repoSlug?(input?'GitHub 仓库':'输出 → GitHub 仓库'):input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档'};
         edges.push(edge);
         if (!links.has(id)) links.set(id,[]);
         links.get(id).push(edge);
@@ -34,6 +34,8 @@
   }
 
   function resourceCaption(r) {
+    if (r.resourceType==='server') return {badge:'服务器',title:r.title,
+      subtitle:[r.sshTarget || r.deviceId,r.deployPath || '未指定目录'].join(' · ')};
     if (r.resourceType==='github') {
       const [owner,repo] = r.repoSlug.split('/');
       const alias = r.manualTitle && r.title!==r.repoSlug && r.title!==r.repoSlug+' ('+r.branch+')';
@@ -53,13 +55,16 @@
     const offset = (free || !r.freePosition) && r.offset;
     const style = offset ? `transform:translate(${Number(offset.x)}px,${Number(offset.y)}px)` : '';
     const {badge,title,subtitle} = resourceCaption(r);
-    const logo = ICONS[r.resourceType];
+    const server=r.resourceType==='server';
+    const logo=server?ICONS.serverBadge:ICONS[r.resourceType];
+    const status=server?serverStatus(ui.snap,r):'';
     const open = r.repoSlug?'打开仓库':'打开文档';
     return `<div class="wf-node resource-node kind-${esc(r.resourceType)} ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
-      <span class="res-backdrop" aria-hidden="true">${logo}</span>
+      <span class="res-backdrop" aria-hidden="true">${server?ICONS.serverMark:logo}</span>
       ${links.length===1?disconnectButton(links[0],'unlink-port'):''}
       <div class="res-head">
         <span class="resource-badge">${logo}${badge}</span>
+        ${server?`<span class="deploy-status">${deployDot(status)}${status} · ${r.sshTarget?'SSH':r.transport==='hub'?'Hub':r.deviceId==='local'?'本机':'设备'}</span>`:''}
         ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
         <div class="resource-tools">
           ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="${open}" aria-label="${open}">${ICONS.external}</a>`:''}
@@ -69,7 +74,7 @@
       </div>
       <button class="task-row" data-action="resource-details" data-node-id="${id}">
         <span class="res-title" title="${esc(title)}">${esc(title)}</span>
-        <span class="res-sub" title="${esc(r.url || r.filePath)}">${esc(subtitle)}</span>
+        <span class="res-sub" title="${esc(r.url || r.filePath || subtitle)}">${esc(subtitle)}</span>
       </button>
       <button class="link-port" data-node-id="${id}" aria-label="连向任务"></button>
     </div>`;
@@ -131,6 +136,7 @@
   function resourceDetails(id) {
     const page=activePage(), r=page.nodes.find(n=>n.id===id);
     if (!r) return;
+    if (r.resourceType==='server') return editDeployTarget(r,true);
     const repo=r.resourceType==='github', doc=r.resourceType==='feishu';
     const sourceUrl=repo?githubRepoLink(r.url || r.remoteUrl).url:doc?documentLink(r.url).url:'';
     openModal(`${formHead('资料节点详情',r.resourceType,resourceCaption(r).badge)}
@@ -193,9 +199,11 @@
       githubRepoLink(link);
       return resourceMutation(page.id,'addResourceNode',{resourceType:'github',url:link,...params});
     }
+    const server=parseServerSource(text);
+    if (server) return resourceMutation(page.id,'addResourceNode',{...params,...server,resourceType:'server',connectDirection:'downstream'});
     if (!link) {
       const filePath = text.trim().replace(/^(['"])(.*)\1$/,'$2');
-      if (params.connectDirection==='downstream' || !/^~?\//.test(filePath)) throw Error('请粘贴飞书链接、GitHub 仓库地址或完整文件路径');
+      if (params.connectDirection==='downstream' || !/^~?\//.test(filePath)) throw Error('请粘贴飞书链接、GitHub 仓库、SSH 地址或完整文件路径');
       const result = await callHub('mindflow.createCanvasFileNode',{pageId:page.id,filePath,...params});
       ui.snap = result.snapshot;
       renderAll(true);
@@ -232,6 +240,8 @@
       const {repoSlug}=githubRepoLink(raw);
       return ICONS.github+' 已识别 GitHub 仓库 '+esc(repoSlug);
     } catch {}
+    const server=parseServerSource(raw);
+    if (server) return ICONS.serverBadge+' 已识别 SSH 服务器 '+esc(server.sshTarget+' '+server.deployPath);
     try {
       const type=new URL(documentLink(raw).url).pathname.split('/')[1];
       return ICONS.feishu+' 已识别飞书 '+({wiki:'Wiki 云文档',docx:'Docx 云文档',docs:'云文档',base:'多维表格',sheets:'电子表格'})[type];
@@ -242,12 +252,14 @@
 
   function openResourceModal(task=null) {
     const page=activePage();
+    const targets=resolveDeployTargets(ui.snap);
     openModal(`${formHead(task?'连接下游资料':'添加资料 / 链接',task?'feishu':'paperclip')}
       <div class="mf-body">
         ${task?`<div class="mf-origin">${ICONS.branch}<span>接收输出自 · ${esc(task.title)}</span><button class="mini-tool" id="res-child">改建下游 Agent</button></div>`:''}
+        ${targets.length?`<section class="mf-section"><b>一键选择服务器 / 部署节点</b><div class="mf-chips" id="deploy-choices">${targets.map(t=>deployChip(t,'quick-server')).join('')}</div></section>`:''}
         <section class="mf-section">
-          <label for="res-source">飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
-          <input data-autofocus id="res-source" placeholder="飞书 Wiki / Docx、https://github.com/… 或 git@github.com:…">
+          <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
+          <input data-autofocus id="res-source" placeholder="ssh://user@host/dir、飞书 Wiki 或 GitHub 仓库">
           <small id="res-detect" aria-live="polite"></small>
           <label for="res-title">显示标题</label><input id="res-title" maxlength="160" placeholder="留空自动读取标题">
         </section>
@@ -259,7 +271,23 @@
     const submit=byId('res-create'), input=byId('res-source'), title=byId('res-title');
     const picker=byId('res-files'), drop=byId('res-drop'), list=byId('res-selected');
     const files=[];
-    input.oninput=()=>{byId('res-detect').innerHTML=describeSource(input.value,task);};
+    byId('deploy-choices')?.addEventListener('click',ev=>{
+      const chip=ev.target.closest('[data-target-id]');
+      if (!chip || submit.disabled) return;
+      if (files.length || input.value.trim() || title.value.trim()) return showToast('请先清空已填资料，再选择服务器');
+      submit.disabled=true;
+      void runUiTask(async()=>{
+        try {
+          await placeServer(page,targets.find(t=>t.id===chip.dataset.targetId),task?.id);
+          if (submit.isConnected) closeModal();
+        } finally {submit.disabled=false;}
+      });
+    });
+    const initialLabel=submit.textContent;
+    input.oninput=()=>{
+      byId('res-detect').innerHTML=describeSource(input.value,task);
+      submit.textContent=parseServerSource(input.value)?(task?'绑定部署目标':'添加服务器'):initialLabel;
+    };
     if (task) byId('res-child').onclick=()=>spawnChildBranch(task.id);
     else {
       function paintFiles() {

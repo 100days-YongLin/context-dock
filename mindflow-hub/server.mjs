@@ -6,7 +6,7 @@ import { compactInputs, cleanNodeOutputs } from './context.mjs'
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { resourceOps, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
@@ -543,11 +543,12 @@ export function createStandaloneHub({
       }))
 
     return {
-      hubMode: 'standalone',
+      hubMode: 'standalone', hubHostname:os.hostname(),
       plans:summaries,
       desk: raw.desk || {},
       tabLabels: raw.tabLabels || {},
       tabOrders: raw.tabOrders || {},
+      deployTargets: raw.deployTargets || [],
       customGroups: raw.customGroups || [],
       tabGroups: raw.tabGroups || {},
       activePageId: raw.activePageId || pages[0]?.id || '',
@@ -596,7 +597,7 @@ export function createStandaloneHub({
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
       'setDeskFlag',
-      ...Object.keys(tabMutations), ...resourceOps,
+      ...Object.keys(tabMutations), ...resourceOps, ...deployOps,
       'selectPage',
       'selectNode',
       'setParent',
@@ -616,6 +617,7 @@ export function createStandaloneHub({
 
     saveState((st) => {
       if (op === 'setDeskFlag') return setDeskFlag(st,payload)
+      if (deployOps.includes(op)) return mutateDeployTargets(st,op,payload,uid)
       if (Object.hasOwn(tabMutations, op)) return tabMutations[op](st, payload)
       if (op === 'selectPage') {
         const p = st.pages.find((x) => x.id === payload.pageId)
@@ -650,7 +652,7 @@ export function createStandaloneHub({
       const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
       if (!page) throw new Error('未找到目标工作区页面')
 
-      if (mutateResources(page,op,payload,uid,queueSelection)) return st
+      if (mutateResources(page,op,payload,uid,queueSelection,st.deployTargets)) return st
 
       if (op === 'layout') {
         applyLayout(page, payload)

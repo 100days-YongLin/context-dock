@@ -202,8 +202,8 @@
     paintChat(box, box.baseHtml ?? '', box.messages || [], follow);
   }
 
-  async function openNodeChat(nodeId) {
-    if (ui.activeOverview && !activePage()?.nodes.some(n=>n.id===nodeId)) useOverviewOwner(findNodeOwnerPage(nodeId)?.id);
+  async function openNodeChat(nodeId,{autoPan=false}={}) {
+    if (ui.activeOverview && !activePage()?.nodes.some(n=>n.id===nodeId)) useOverviewOwner(findNodeOwnerPage(nodeId)?.id,{keepInspector:true});
     const page = activePage();
     if (!page) return;
     if (!page.nodes.some(n => n.id === nodeId)) return;
@@ -217,7 +217,7 @@
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
-    if (!mobileMedia.matches) {
+    if (autoPan && !mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
       const scope=ui.activeOverview ? [...byId('trees-root').children].find(el=>el.dataset.pageId===page.id) : document;
       const card = scope?.querySelector('#'+CSS.escape('wf-node-'+nodeId))?.getBoundingClientRect();

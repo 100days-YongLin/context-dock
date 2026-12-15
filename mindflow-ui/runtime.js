@@ -33,6 +33,8 @@ SOFTWARE.
     flow: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 11.2C12 10 13 7.5 15.5 7.2M8.5 12.8C12 14 13 16.5 15.5 16.8"/></svg>',
     spark: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/></svg>',
     bolt: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+    serverBadge: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <path d="M4.5 3h15A2.5 2.5 0 0 1 22 5.5v2A2.5 2.5 0 0 1 19.5 10h-15A2.5 2.5 0 0 1 2 7.5v-2A2.5 2.5 0 0 1 4.5 3Z M4.5 14h15a2.5 2.5 0 0 1 2.5 2.5v2a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 18.5v-2A2.5 2.5 0 0 1 4.5 14Z"/>  <path d="M13 6.5h5M13 17.5h5"/>  <path d="M6.2 6.5h.1M6.2 17.5h.1" stroke-width="2.5"/></svg>',
+    serverMark: '<svg viewBox="0 0 24 24" class="ico" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">  <path d="M4 2.75h16a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2Z M4 13.75h16a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2Z"/>  <path d="M5 10.25v3.5M19 10.25v3.5M5 21.25v1M19 21.25v1"/>  <path stroke-width=".85" d="M12.5 5.25v2.5M14.75 5.25v2.5M17 5.25v2.5M19.25 5.25v2.5M12.5 16.25v2.5M14.75 16.25v2.5M17 16.25v2.5M19.25 16.25v2.5"/>  <path stroke-width="1.65" d="M5.2 6.5h.02M8.1 6.5h.02M5.2 17.5h.02M8.1 17.5h.02"/></svg>',
     server: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/></svg>',
     wiki: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
     globe: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3.6" y1="9" x2="20.4" y2="9"/><line x1="3.6" y1="15" x2="20.4" y2="15"/><path d="M12 3a14.5 14.5 0 0 0 0 18 14.5 14.5 0 0 0 0-18z"/></svg>',
@@ -100,7 +102,7 @@ SOFTWARE.
   const ui = {
     snap: null,
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
-    activeOverview:false,
+    activeOverview:false,overviewPinnedPageIds:[],
     listView: false,
     panX: 0,
     panY: 0,

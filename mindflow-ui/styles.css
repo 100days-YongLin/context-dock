@@ -1188,3 +1188,20 @@
     pointer-events:none; z-index:9; text-align:center; padding-top:52px; font-size:14px;
     color:var(--accent-fg); background:var(--accent-soft);
   }
+
+.resource-node.kind-server {
+  background:var(--server-glass);
+  --glass-edge:var(--server-edge);
+  --glass-shine:light-dark(#ffffffed,#e3d6ff21);
+  --mark-opacity:var(--server-mark);
+  --mark-hover:.15;
+}
+.kind-server .resource-badge {color:var(--server-ink);background:var(--server-badge)}
+.kind-server .res-backdrop .ico {
+  width:88px;height:88px;right:-8px;bottom:-13px;
+  color:var(--server-ink);transform:rotate(-9deg)
+}
+.kind-server .res-sub {
+  font:11.5px/17px var(--mono);color:var(--server-sub);
+  display:block;max-width:100%;min-width:0
+}

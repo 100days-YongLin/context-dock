@@ -42,6 +42,7 @@
     const curPage = activePage();
 
     renderProjectTabs(curPage);
+    paintServerDock();
 
     // 3. Ubuntu Hub 与在线算力机状态胶囊
     const hubBtn = document.getElementById('hub-status-btn');
@@ -50,7 +51,7 @@
     const mode = ui.snap.hubMode || 'local';
     const hubCfg = ui.snap.hubConfig || {};
     if (mode === 'standalone') {
-      hubBtn.innerHTML = `<span class="dot ${onlineCount > 0 ? 'online' : 'offline'}"></span><span class="hide-mobile-text">Ubuntu Hub · </span><span>${onlineCount}台</span>`;
+      hubBtn.innerHTML = `<span class="dot ${ui.hubDisconnected ? 'offline' : 'online'}"></span><span class="hide-mobile-text">Ubuntu Hub · </span><span>${onlineCount}台</span>`;
     } else if (mode === 'remote-bridged' || (hubCfg.enabled && hubCfg.hubUrl)) {
       const ok = hubCfg.connected !== false && !hubCfg.lastError;
       hubBtn.innerHTML = `<span class="dot ${ok ? 'online' : 'working'}"></span><span class="hide-mobile-text">${ok ? 'Ubuntu Hub · ' : ''}</span><span>${ok ? `${onlineCount}台` : '重连中'}</span>`;
@@ -72,7 +73,7 @@
       expOut: [...ui.expandedOutputs],
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
       nodes: (page.nodes || []).map((n) => ({
-        id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,bytes:n.size,
+        id: n.id,up:n.upstreamIds,down:n.downstreamIds,source:n.url || n.filePath,server:n.resourceType==='server'?[n.sshTarget,n.deployPath,n.deviceId,n.transport,serverStatus(ui.snap,n)]:null,bytes:n.size,
         plan:findNodePlan(n)?.rev,planId:n.planId,offset:n.offset,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         q:(n.messageQueue || []).length,
@@ -273,7 +274,7 @@
       <button role="menuitem" data-drop-choice="agent"><span class="mf-symbol">${ICONS.spark}</span>
         <span>创建下游 Agent<small>选模型与强度 · 待命子任务或立即执行</small></span></button>
       <button role="menuitem" data-drop-choice="resource"><span class="mf-symbol feishu">${ICONS.feishu}</span>
-        <span>连接下游资料<small>绑定飞书云文档或 GitHub 仓库输出</small></span></button>`;
+        <span>连接下游资料<small>绑定飞书文档、GitHub 仓库或部署服务器</small></span></button>`;
     dropCreate.hidden=false;
     const right=Math.min(innerWidth,byId('map-area').getBoundingClientRect().right);
     const w=dropCreate.offsetWidth,h=dropCreate.offsetHeight;
@@ -389,7 +390,9 @@
       const nodeId = card.dataset.nodeId;
       if (!ui.activeOverview) bindMove(card, page);
       else card.addEventListener('click',ev=>{
-        if (!ui.linkingFromId && !ev.target.closest('a')) useOverviewOwner(page.id);
+        if (!ui.linkingFromId && !ev.target.closest('a')) useOverviewOwner(page.id,{
+          keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port,.unlink-port')
+        });
       },true);
       bindLinkPort(card, nodeId);
       if (card.classList.contains('resource-node')) return;
@@ -610,7 +613,7 @@
        ${itemsHtml}
        <div class="pop-divider"></div>
        <button class="pop-item" data-action="open-hub-modal">
-         <span class="pop-item-left">${ICONS.server}<span>Hub 与设备…</span></span>
+         <span class="pop-item-left">${ICONS.server}<span>设备与部署…</span></span>
        </button>`
     );
   }

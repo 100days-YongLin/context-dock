@@ -789,7 +789,7 @@ test('overview includes whole active trees, drops stale siblings and isolates wo
     {id:'doc',kind:'resource',freePosition:true,offset:{x:-80,y:0}},{id:'extra',kind:'resource'}])
   const b=page('B',[{id:'recent',orcaSessionId:'s'}])
   const stale=page('C',[{id:'old',liveState:'done'}])
-  const snapshot={pages:[stale,b,a],orcaSessions:[{orcaSessionId:'s',lastActivityAt:now-1200000}]}
+  const snapshot={pages:[stale,a,b],tabOrders:{'items:custom':['page:C','page:A','page:B']},orcaSessions:[{orcaSessionId:'s',lastActivityAt:now-1200000}]}
   const {context:c}=panel()
   loadTaskStatus(c)
   c.esc=String
@@ -803,7 +803,19 @@ test('overview includes whole active trees, drops stale siblings and isolates wo
   assert.match(c.partitionHtml(parts[0],'tree'),/overview-partition.*data-page-id="A"[\s\S]*partition-badge[\s\S]*进入画布[\s\S]*partition-frame">tree/)
   assert.equal(c.collectActiveOverviewPartitions(snapshot,now+2400001).length,1)
   stale.nodes[0].messageQueue=[{}]
-  assert.ok(c.collectActiveOverviewPartitions(snapshot,now).slice(0,2).some(p=>p.page.id==='C'))
+  const pinned=[]
+  c.pinOverviewParts(parts,pinned)
+  const awakened=c.collectActiveOverviewPartitions(snapshot,now)
+  assert.deepEqual(Array.from(awakened,p=>p.page.id),['C','A','B'])
+  assert.deepEqual(Array.from(c.pinOverviewParts(awakened,pinned),p=>p.page.id),['A','B','C'])
+  a.nodes[2].liveState='done'
+  a.nodes[2].updatedAt=now-1000
+  a.nodes[4].liveState='working'
+  b.nodes[0].liveState='working'
+  const flipped=c.pinOverviewParts(c.collectActiveOverviewPartitions(snapshot,now),pinned)
+  assert.deepEqual(Array.from(flipped,p=>p.page.id),['A','B','C'])
+  assert.deepEqual(Array.from(flipped[0].roots,n=>n.id),['root','stale'])
+  assert.ok(flipped[0].hasLive)
   stale.nodes[0].messageQueue=[]
   stale.nodes[0].hasPendingQuestion=true
   stale.nodes[0].pendingQuestionKey='q'
@@ -845,4 +857,24 @@ test('edge drag updates only adjacent paths from cached local rectangles',()=>{
   assert.match(layer.children[0].d,/^M 130 25 .*200 25$/)
   assert.equal(layer.children[1].x,81)
   assert.equal(layer.children[2].d,undefined)
+})
+
+test('deployment dock combines device overrides, Ubuntu and SSH without inventing connectivity',async()=>{
+  const {serverStatus}=await import('../mindflow-hub/context.mjs')
+  const read=file=>fs.readFileSync(new URL('../mindflow-ui/'+file,import.meta.url),'utf8')
+  const snap={catalog:{hosts:[{id:'auto'},{id:'mac',label:'MacBook Pro',online:true},{id:'mini',label:'Mac Mini',online:false}]},
+    hubMode:'standalone',hubHostname:'ubuntu',deployTargets:[
+      {id:'t',transport:'device',name:'Mac Mini',deviceId:'mini',deployPath:'/app'},
+      {id:'external',name:'测试机',transport:'ssh',sshTarget:'user@host'}]}
+  const c=vm.createContext({URL,serverStatus,stripLeadingEmoji:String,ui:{snap},esc:String,ICONS:{serverBadge:'badge',serverMark:'mark'}})
+  vm.runInContext(read('deploy.js').split('  let dockWidth')[0]+read('resources.js').split('  async function resourceMutation')[0],c)
+  const targets=c.resolveDeployTargets(snap)
+  assert.deepEqual(Array.from(targets,t=>t.name+' '+t.status),['MacBook Pro 在线','Mac Mini 离线','Ubuntu 在线','测试机 已配置'])
+  const server={...targets[1],kind:'resource',resourceType:'server',title:'Mac Mini'}
+  const layout=c.resourceLayout({nodes:[server,{id:'task',downstreamIds:['t']}]})
+  assert.equal(layout.edges[0].label,'部署 → Mac Mini')
+  assert.match(layout.positions.get('task').downstream[0],/kind-server.*mark.*离线.*\/app/s)
+  assert.match(read('shell.html'),/class="work-tools">[^]*?data-action="add-resource"[^]*?id="server-dock"/)
+  snap.hubConfig={hubUrl:'https://host:18960'}
+  assert.equal(c.resolveDeployTargets(snap).length,3)
 })

@@ -373,6 +373,7 @@ export function startMindflowWorkerConnector({
     const dispatch=type==='runNode' && dispatches.begin(payload.node)
 
     try {
+      if (type==='runNode' && payload.node?.agent==='codex-desktop') throw Error('请在 Codex Desktop 中手动发送')
       if (type==='runNode' && payload.computerTarget!==undefined) {
         checkComputerTarget(computerPin(payload),payload.node,finalWorkerId,{launching:payload.modelChanged || payload.chatHandoff})
       }

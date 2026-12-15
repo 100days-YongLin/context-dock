@@ -117,6 +117,10 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
 
 // Bound sessions outrank persisted dispatch flags, which can outlive a crash.
 export function taskExecution(node,live,planStates,online,launching) {
+  if (node.agent==='codex-desktop') {
+    const liveState=!node.orcaSessionId?'idle':online===false?'offline':live?.state || 'offline'
+    return {liveState,...(liveState==='failed' && {lastError:live.lastError || '执行失败',failureKey:live.failureKey})}
+  }
   const planState=planStates.get(node.planId)
   const parentRunning=planStates.get(node.parentPlanId)==='running'
   const pending=['sending','running'].includes(node.planStepState)
@@ -309,6 +313,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     if(op==='save' || op==='generate') {
       const page=pages().find(x=>x.id===input.pageId)
       assert(page,'找不到所属项目')
+      assert(!page.nodes?.some(n=>n.id===(input.nodeId || input.source) && n.agent==='codex-desktop'),'Codex Desktop 不支持派活')
       const def=definition(input.plan)
       if(id) {
         assert(p && p.pageId===page.id && p.state==='draft' && p.rev===input.rev,'草稿已变化，请重新打开')

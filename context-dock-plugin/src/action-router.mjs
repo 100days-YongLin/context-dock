@@ -1,3 +1,4 @@
+import {desktopBindings} from './team.mjs'
 import { computerPin } from './handoff.mjs'
 import {nativeSessions,authorizeImport,openDesktop} from './codex-native.mjs'
 import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
@@ -19,7 +20,7 @@ import {
   queryOrcaProjectsAndWorkspaces
 } from './macos-bridge.mjs'
 import {
-  localBots, previewLocalBotCard,
+  readMindflowRaw, localBots, previewLocalBotCard,
   focusNativeOrcaSession,
   getMindflowSnapshot,
   manageLocalMindflowQueue,
@@ -435,25 +436,40 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       const remote=await callRemoteHubIfEnabled(vaultDir,action,payload)
       return remote || localBots(vaultDir).test(payload)
     }
-    case 'mindflow.nativeSessions':
-      return nativeSessions()
+    case 'mindflow.nativeSessions': {
+      if (!extra.localDashboard) throw Error('请从所属本机 Dashboard 选择 Codex 会话')
+      const snapshot=await callRemoteHubIfEnabled(vaultDir,'mindflow.getSnapshot',{},extra) || readMindflowRaw(vaultDir)
+      const desktop=desktopBindings(snapshot.pages)
+      return (await nativeSessions()).map(t=>desktop.has(t.orcaSessionId)?{...t,agent:'codex-desktop',model:'desktop'}:t)
+    }
     case 'mindflow.openDesktop':
+      if (!extra.localDashboard) throw Error('请从所属本机 Dashboard 打开 Codex')
       return openDesktop(await dispatchHubAction('mindflow.getSnapshot',{},extra),payload)
     case 'mindflow.mutate': {
-      if (payload.op==='importSession' && payload.agent==='codex-native') {
-        const t=await authorizeImport(payload.orcaSessionId)
+      const desktop=payload.agent==='codex-desktop' && ['addNode','importSession'].includes(payload.op)
+      const importing=payload.op==='importSession' && (desktop || payload.agent==='codex-native')
+      if (payload.payload?.agent==='codex-desktop' || desktop && (!extra.localDashboard || payload.payload)) throw Error('仅限本机 Dashboard 操作 Codex Desktop')
+      let desktopHost
+      if (desktop || importing) {
         const cfg=getHubConfig(vaultDir)
-        payload={...payload,workDir:t.cwd,model:payload.model || t.model || 'desktop',host:cfg.enabled?cfg.workerId:'local'}
+        const host=cfg.enabled?cfg.workerId:'local'
+        if (desktop && payload.host && payload.host!==host) throw Error('桌面节点所属设备已变化')
+        if (desktop && (payload.files?.length || payload.images?.length)) throw Error('Codex Desktop 不支持附件')
+        if (desktop) desktopHost=host
+        const t=importing ? await authorizeImport(payload.orcaSessionId,{desktopOnly:desktop}) : null
+        payload={...payload,host,workDir:t?.cwd || '',model:desktop?'desktop':payload.model || t.model || 'desktop'}
       }
-      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.mutate', payload || {})
+      const remote = await callRemoteHubIfEnabled(vaultDir,desktop?'mindflow.desktopMutate':'mindflow.mutate',payload || {},extra)
       if (remote) {
-        if (payload.op==='importSession' && payload.agent==='codex-native') {
+        if (importing) {
           await triggerEmbeddedHeartbeat(vaultDir).catch(()=>{})
           void triggerEmbeddedHeartbeat(vaultDir).catch(()=>{})
         }
         return remote
       }
+      if (desktopHost && desktopHost!=='local') throw Error('桌面节点所属设备已变化')
       const localSnap = await mutateMindflowGraph(vaultDir, {
+        desktopHost:desktopHost || (extra.localDashboard && payload.op==='updateNode'?'local':undefined),
         op: String(payload?.op || ''),
         payload: (payload?.payload && typeof payload.payload === 'object'
           ? payload.payload
@@ -463,6 +479,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.spawnSubagent': {
+      if (payload.agent==='codex-desktop' || String(payload.modelQuery).startsWith('codex-desktop::')) throw Error('Codex Desktop 不支持自动派发子任务')
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.spawnSubagent', payload || {}, extra)
       if (remote) {
         saveVaultState(vaultDir, {})
@@ -551,7 +568,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.readChat', payload || {}, extra)
       if (remote) return remote
       return await readMindflowNodeChat(vaultDir, {
-        cursor:payload?.cursor, expectedSessionId:payload?.expectedSessionId,
+        localDashboard:extra.localDashboard,cursor:payload?.cursor, expectedSessionId:payload?.expectedSessionId,
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || '')
       })

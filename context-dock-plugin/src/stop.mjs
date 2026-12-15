@@ -75,6 +75,7 @@ export async function interruptSession(run,registry,{nodeId,orcaSessionId:sid,en
 export function stopTarget(state,{pageId,nodeId,expectedSessionId}) {
   const node=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
   if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
+  if (node.agent==='codex-desktop') throw Error('请在 Codex Desktop 中手动停止')
   if (expectedSessionId && node.orcaSessionId!==expectedSessionId) throw Error('会话已切换，请刷新')
   return node
 }

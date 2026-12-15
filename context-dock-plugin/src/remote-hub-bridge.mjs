@@ -195,6 +195,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
   let pollAbort = null
   let selectionAck = []
   let seededPagesSent = false
+  const desktopKey=crypto.randomUUID()
   let desktopIds=new Set()
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
   let modelsFetchedAt = 0
@@ -384,6 +385,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     const dispatch=type==='runNode' && dispatches.begin(payload.node)
 
     try {
+      if (type==='runNode' && payload.node?.agent==='codex-desktop') throw Error('请在 Codex Desktop 中手动发送')
       if (type==='runNode' && payload.computerTarget!==undefined) {
         checkComputerTarget(computerPin(payload),payload.node,cfg.workerId,{launching:payload.modelChanged || payload.chatHandoff})
       }
@@ -539,8 +541,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
       const res = await fetchWithTimeout(
         `${cfg.hubUrl}/api/worker/heartbeat`,
         {
-          method: 'POST',
-          headers: headers(),
+          method: 'POST',redirect:'error',
+          headers: {...headers(),'x-mindflow-desktop':desktopKey},
           body: JSON.stringify({
             workerId: cfg.workerId,
             label: cfg.workerName,
@@ -633,7 +635,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
 
   return {
     key: `${cfg.hubUrl}|${cfg.token}|${cfg.workerId}|${cfg.workerName}`,
-    initialPromise,
+    initialPromise,desktopKey,
     triggerHeartbeat: sendHeartbeat,
     stop() {
       stopped = true
@@ -757,7 +759,7 @@ function rememberRoutes(scope,snapshot) {
   const nodes=new Map(), agents=new Map()
   for (const page of snapshot.pages) for (const node of page.nodes || []) {
     nodes.set(JSON.stringify([page.id,node.id]),{
-      sid:node.orcaSessionId,host:node.sessionHost || node.host,
+      agent:node.agent,sid:node.orcaSessionId,host:node.sessionHost || node.host,
       workDir:node.workDir || page.workDir || '',plan:!!node.planId
     })
   }
@@ -767,12 +769,18 @@ function rememberRoutes(scope,snapshot) {
   routes={scope,nodes,agents}
 }
 
-async function tryLocalSession(type,input,cfg,vaultDir,scope) {
+async function tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard) {
   if (process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1') return null
   const known=routes?.scope===scope ? routes : null
   const route=known?.nodes.get(JSON.stringify([input.pageId,input.nodeId]))
   const sid=input.expectedSessionId || input.orcaSessionId || route?.sid
-  if (type==='readChat' && String(sid).startsWith('codex-native:') && (!route || route.sid===sid) &&
+  if (route?.agent==='codex-desktop') {
+    if (type!=='readChat' || !localDashboard || route.host!==cfg.workerId) throw Error('仅限所属本机 Dashboard 查看桌面会话')
+    if (sid!==route.sid) throw Error('会话已切换，请刷新')
+    if (!sid) return {orcaSessionId:'',entries:[],state:'idle'}
+    return {...await readOrcaHistory(runOrcaJson,sid,input.cursor),agent:route.agent}
+  }
+  if (type==='readChat' && String(sid).startsWith('codex-native:') && route?.sid===sid &&
       (route?.host || input.sessionHost)===cfg.workerId) return readOrcaHistory(runOrcaJson,sid,input.cursor)
   if (typeof sid!=='string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sid)) return null
   // Plan step membership is checked by the Hub. Never guess after a relay or host change.
@@ -796,13 +804,13 @@ async function tryLocalSession(type,input,cfg,vaultDir,scope) {
   return result
 }
 
-export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false}={}) {
+export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false}={}) {
   const cfg = readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
   const scope=JSON.stringify([vaultDir,cfg.hubUrl,cfg.workerId])
   const type=actionName.startsWith('mindflow.') && actionName.slice('mindflow.'.length)
   if (sessionJobs.has(type)) {
-    const local=await tryLocalSession(type,input,cfg,vaultDir,scope)
+    const local=await tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard)
     if (local) return local
   }
   if (!clientOnly && !activeConnector) {
@@ -811,6 +819,12 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
 
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
+  if (localDashboard && type==='desktopMutate') await activeConnector?.initialPromise
+  if (localDashboard && (['desktopMutate','readChat'].includes(type) || type==='mutate' && input.op==='updateNode') &&
+      activeConnector?.key===`${cfg.hubUrl}|${cfg.token}|${cfg.workerId}|${cfg.workerName}`) {
+    headers['x-mindflow-desktop']=activeConnector.desktopKey
+    headers['x-mindflow-owner']=cfg.workerId
+  }
   const timeoutMs = ['mindflow.replyChildQuestion','mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
 
   const res = await fetchWithTimeout(
@@ -818,7 +832,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     {
       method: 'POST',
       headers,
-      body: JSON.stringify({ name: actionName, input })
+      redirect:'error',body: JSON.stringify({ name: actionName, input })
     },
     timeoutMs
   )

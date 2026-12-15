@@ -11,6 +11,7 @@ const unreadable = '无法读取原会话的完整对话记录，已保留原会
 export const handoffBusy = '原会话仍在运行或等待答复，请先完成当前回合或加入待发队列'
 
 export function resolveSessionOwnerHost(node, liveSessionMap) {
+  if (node.agent==='codex-desktop') return node.host
   if (node.orcaSessionId && liveSessionMap.has(node.orcaSessionId)) {
     return liveSessionMap.get(node.orcaSessionId)._workerId
   }
@@ -96,6 +97,17 @@ export async function sendQuestionAnswer(run,node,expectedSessionId,text,{enviro
   }
   const delivery=answerDelivery(result,expectedSessionId)
   return {orcaSessionId:expectedSessionId,mode:'steered',answerDelivery:delivery}
+}
+
+// Only launches need a matching model and project. Existing sessions stay on their owner.
+export function launchOptions(page,node,owner,target,isWorkerOnline) {
+  if (node.agent==='codex-desktop' || !isWorkerOnline(target)) return {}
+  const source = node.orcaSessionId ? owner : node.workDirHost || page.projectHost
+  const crossHost = source && !['auto','local',target.id].includes(source)
+  const needsProject = !!(crossHost && (node.workDir || page.workDir))
+  const models = target.models || []
+  const modelMissing = !!(node.agent!=='codex-native' && node.model && models.length && !models.some(m=>m.value === node.agent+'::'+node.model))
+  return {needsProject,modelMissing}
 }
 
 export function launchPolicy(node,{answer,crossHost,models,live,forceNewLaunch}) {

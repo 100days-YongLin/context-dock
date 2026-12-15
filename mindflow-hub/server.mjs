@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { launchPolicy, questionReply, resolveSessionOwnerHost, computerPin, checkComputerTarget, checkComputerReceipt } from './handoff.mjs'
+import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost, computerPin, checkComputerTarget, checkComputerReceipt } from './handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
 import { journalState } from './history.mjs'
@@ -12,7 +12,7 @@ import { compactInputs, cleanNodeOutputs } from './context.mjs'
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { syncDesktopThreads, resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { wouldCreateCycle,desktopMutation,desktopBindings,isDesktop,isCodexThread,syncDesktopThreads, resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
@@ -267,6 +267,13 @@ export function createStandaloneHub({
   // Live worker registry: workerId -> { id, label, lastSeenAt, hasFeishuSync, agents, models, projects, queue, pollRes }
   const workers = new Map()
   const questions=hubQuestionRelay(dataDir,readState,dispatchJobToWorker)
+  // Per-connector proof, never included in persisted worker metadata or snapshots.
+  const desktopKeys=new WeakMap()
+  function desktopOwner(req,host) {
+    const worker=workers.get(host)
+    const key=desktopKeys.get(worker)
+    return key && isWorkerOnline(worker) && req.headers['x-mindflow-desktop']===key ? host : undefined
+  }
   const pendingJobs = new Map()
   const runningNodeLocks = new Set()
   const messageQueue=createMessageQueue({
@@ -364,17 +371,6 @@ export function createStandaloneHub({
     return liveSessionMap
   }
 
-  // Only launches need a matching model and project. Existing sessions stay on their owner.
-  function launchOptions(page,node,owner,target) {
-    if (!isWorkerOnline(target)) return {}
-    const source = node.orcaSessionId ? owner : node.workDirHost || page.projectHost
-    const crossHost = source && !['auto','local',target.id].includes(source)
-    const needsProject = !!(crossHost && (node.workDir || page.workDir))
-    const models = target.models || []
-    const modelMissing = !!(node.agent!=='codex-native' && node.model && models.length && !models.some(m=>m.value === node.agent+'::'+node.model))
-    return {needsProject,modelMissing}
-  }
-
   const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchJobToWorker,
     worker:id=>isWorkerOnline(workers.get(id)) ? workers.get(id) : null,
     pages:()=>readState().pages,changed:()=>queueMicrotask(broadcastChanged)})
@@ -457,7 +453,8 @@ export function createStandaloneHub({
         if (n.kind==='resource') return n
         const ownerHost = resolveSessionOwnerHost(n, liveSessionMap)
         const ownerHostEntry = hosts.find((h) => h.id === ownerHost)
-        const live = n.orcaSessionId ? liveSessionMap.get(n.orcaSessionId) : null
+        const live = isDesktop(n) ? workers.get(n.host)?.agents?.find(a=>a.orcaSessionId===n.orcaSessionId)
+          : n.orcaSessionId ? liveSessionMap.get(n.orcaSessionId) : null
 
         const execution=taskExecution(n,live,planStates,ownerHostEntry?.online,dispatchHosts.has(p.id+'::'+n.id))
         const {liveState}=execution
@@ -477,7 +474,7 @@ export function createStandaloneHub({
 
         return {
           planId:'',...n, outputs:cleanNodeOutputs(n.outputs),
-          launchOptions: launchOptions(p,n,ownerHost,workers.get(effectiveHost)),
+          launchOptions: launchOptions(p,n,ownerHost,workers.get(effectiveHost),isWorkerOnline),
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
           ...execution,
@@ -499,6 +496,7 @@ export function createStandaloneHub({
     }
 
     // Filter by workspace on the client before limiting any visible list.
+    const desktopIds=desktopBindings(pages)
     const orcaSessions = [...sessionsByWorker.values()].flat()
       .filter(a => a.orcaSessionId && (!a.repoHidden || boundIds.has(a.orcaSessionId)))
       .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0))
@@ -513,8 +511,8 @@ export function createStandaloneHub({
         updatedAt: a.updatedAt || 0, lastActivityAt:a.lastActivityAt || 0,
         orcaSessionId: a.orcaSessionId,
         title: a.title || a.workspace || '未命名会话',
-        agent: a.agent || 'antigravity',
-        model: a.model || '',
+        agent: desktopIds.has(a.orcaSessionId)?'codex-desktop':a.agent || 'antigravity',
+        model: desktopIds.has(a.orcaSessionId)?'desktop':a.model || '',
         effort: a.effort || '',
         state: a.state || 'done', lastError:a.lastError, failureKey:a.failureKey,
         hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
@@ -573,21 +571,7 @@ export function createStandaloneHub({
     }
   }
 
-  function wouldCreateCycle(nodes, childId, candidateParentId) {
-    if (!candidateParentId) return false
-    if (childId === candidateParentId) return true
-    const byId = new Map((nodes || []).map((n) => [n.id, n]))
-    const seen = new Set([childId])
-    let curr = candidateParentId
-    while (curr) {
-      if (seen.has(curr)) return true
-      seen.add(curr)
-      curr = byId.get(curr)?.parentId || null
-    }
-    return false
-  }
-
-  function mutateGraph(op, payload = {}) {
+  function mutateGraph(op, payload = {}, desktopHost) {
     const SUPPORTED_OPS = new Set([
       'setDeskFlag',
       ...Object.keys(tabMutations), ...resourceOps, ...deployOps, 'upsertBotTarget', 'removeBotTarget',
@@ -646,6 +630,7 @@ export function createStandaloneHub({
       const page = st.pages.find((p) => p.id === (payload.pageId || st.activePageId))
       if (!page) throw new Error('未找到目标工作区页面')
 
+      if (desktopMutation(st,page,op,payload,desktopHost,uid)) return st
       if (mutateResources(page,op,payload,uid,queueSelection,st.deployTargets,st.botTargets)) return st
 
       if (op === 'layout') {
@@ -853,7 +838,7 @@ export function createStandaloneHub({
       }
 
       function queueSelection(node,previous) {
-        if (node.agent==='codex-native' || !node.orcaSessionId) return
+        if (isCodexThread(node) || !node.orcaSessionId) return
         const host = resolveSessionOwnerHost(node,collectLiveSessionMap())
         const updates = st.contextUpdates ??= {}
         const key = JSON.stringify([host,node.orcaSessionId])
@@ -1035,6 +1020,7 @@ export function createStandaloneHub({
         const wasOnline = isWorkerOnline(prev)
         const prevStatesSig = agentSignature(prev?.agents)
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
+        desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
         entry.codexExec = body.capabilities?.codexExec === true
@@ -1103,6 +1089,7 @@ export function createStandaloneHub({
           for (const p of st.pages) {
             if (syncDesktopThreads(p,entry.agents,wid)) graphChanged=true
             for (const n of p.nodes) {
+              if (isDesktop(n) && n.host!==wid) continue
               if (n.orcaSessionId) {
                 const liveA = agentBySid.get(n.orcaSessionId)
                 if (syncLiveModel(n,liveA?.model,liveA?.effort)) graphChanged = true
@@ -1208,7 +1195,7 @@ export function createStandaloneHub({
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        const desktopIds=updatedState.pages.flatMap(p=>p.nodes.filter(n=>n.agent==='codex-native' &&
+        const desktopIds=updatedState.pages.flatMap(p=>p.nodes.filter(n=>isCodexThread(n) &&
           n.host===wid && n.orcaSessionId).map(n=>n.orcaSessionId))
         res.end(JSON.stringify({ ok: true, selections, jobs: immediateJobs,desktopIds }))
       } catch (err) {
@@ -1301,6 +1288,9 @@ export function createStandaloneHub({
           output=await bots.sendManual(input,buildSnapshot())
         } else if (name === 'mindflow.testBotTarget') {
           output=await bots.test(input)
+        } else if (name==='mindflow.desktopMutate') {
+          if (!isDesktop(input) || !['addNode','importSession'].includes(input.op)) throw Error('无效的桌面端操作')
+          output=mutateGraph(input.op,input,desktopOwner(req,input.host))
         } else if (name === 'mindflow.mutate') {
           const payload = input.payload || input
           if (payload.syncOrca === true) {
@@ -1318,7 +1308,9 @@ export function createStandaloneHub({
               if (chat) chat.title = label
             }
           }
-          output = mutateGraph(input.op, payload)
+          const owner=input.op==='updateNode' && req.headers['x-mindflow-desktop']
+            ? desktopOwner(req,req.headers['x-mindflow-owner']) : undefined
+          output = mutateGraph(input.op, payload, owner)
         } else if (name === 'mindflow.stopNode') {
           output = await executeNodeStop(input)
         } else if (name==='mindflow.replyChildQuestion') {
@@ -1363,6 +1355,7 @@ export function createStandaloneHub({
             output={...result,host:worker.id}
           }
         } else if (name === 'mindflow.spawnSubagent') {
+          if (isDesktop(input) || String(input.modelQuery).startsWith('codex-desktop::')) throw Error('Codex Desktop 不支持自动派发子任务')
           const prompt = String(input.prompt || '').trim()
           if (!prompt) throw new Error('请填写子代理执行指令')
           const cleanDir = (d) => String(d || '').normalize('NFC').replace(/\/+$/, '')
@@ -1426,6 +1419,7 @@ export function createStandaloneHub({
               (parentSid && page.nodes.find((n) => n.orcaSessionId === parentSid)) ||
               null
 
+            if (isDesktop(parentNode)) throw Error('Codex Desktop 不支持自动派发子任务')
             if (!parentNode && parentSid) {
               const pHost = liveParent?._workerId || page.projectHost || pickAutoWorker()?.id || 'auto'
               const pAgent = liveParent?.agent || 'antigravity'
@@ -1635,6 +1629,7 @@ export function createStandaloneHub({
           } else {
             if (input.expectedSessionId && input.expectedSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新')
             const liveMap = collectLiveSessionMap()
+            if (isDesktop(node) && !desktopOwner(req,node.host)) throw Error('仅限所属本机 Dashboard 操作 Codex Desktop')
             const sessionHost = resolveSessionOwnerHost(node, liveMap)
             const hostWorker = sessionHost !== 'auto' ? workers.get(sessionHost) : pickAutoWorker()
             if (!hostWorker || !isWorkerOnline(hostWorker)) {
@@ -1654,6 +1649,7 @@ export function createStandaloneHub({
                 { orcaSessionId: node.orcaSessionId, cursor:input.cursor },
                 12000
               )
+              if (isDesktop(node)) output={...output,agent:node.agent}
               if (!input.cursor && output?.state && (!output.orcaSessionId || output.orcaSessionId === node.orcaSessionId)) {
                 const agent = hostWorker.agents?.find(a=>a.orcaSessionId === node.orcaSessionId)
                 // Do not let a slow inspector read rewind a newer heartbeat or dispatch.
@@ -1683,6 +1679,7 @@ export function createStandaloneHub({
           const node = page?.nodes?.find((n) => n.id === input.nodeId)
           if (!page || !node || node.kind==='resource') throw new Error('未找到目标节点')
           const liveMap = collectLiveSessionMap()
+          if (isDesktop(node)) throw Error('请使用 Codex Desktop 打开桌面会话')
           const sessionHost = node.orcaSessionId
             ? resolveSessionOwnerHost(node, liveMap)
             : node.host || 'auto'
@@ -1784,6 +1781,7 @@ export function createStandaloneHub({
     const page = st.pages.find((p) => p.id === input.pageId)
     const node = page?.nodes?.find((n) => n.id === input.nodeId)
     if (!page || !node || node.kind==='resource') throw new Error('未找到目标节点')
+    if (isDesktop(node)) throw Error('请在 Codex Desktop 中手动发送，画布不会代发')
     const native=node.agent==='codex-native'
     if (node.orcaSessionId && native!==node.orcaSessionId.startsWith('codex-native:')) throw Error('请新建节点切换执行模式')
     if (node.planId) throw Error('请在派活步骤中操作')
@@ -1841,7 +1839,7 @@ export function createStandaloneHub({
       let workDir = node.workDir || page.workDir
       if (native && !target?.codexExec) throw Error('该设备未接入 Codex CLI，请检查 Worker 和 Codex 安装')
       if (native && node.orcaSessionId && target.id!==owner) throw Error('请在原设备续聊 Codex 会话')
-      const {needsProject,modelMissing} = launchOptions(page,node,owner,target)
+      const {needsProject,modelMissing} = launchOptions(page,node,owner,target,isWorkerOnline)
       if (launching && modelMissing) {
         throw Error('「'+target.label+'」未列出模型 '+node.model+'，请重新选择模型')
       }
@@ -1945,7 +1943,7 @@ export function createStandaloneHub({
       const liveMap = collectLiveSessionMap()
       for (const page of st.pages || []) {
         for (const node of page.nodes || []) {
-          if (node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
+          if (isDesktop(node) || node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
           if (node.planId) continue
           const lockKey = `${page.id}::${node.id}`
           if (runningNodeLocks.has(lockKey)) continue

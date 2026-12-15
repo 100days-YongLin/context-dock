@@ -57,6 +57,7 @@ export function renameTarget(snapshot, op, input) {
       host = input.host
       if (page.nodes.some(n => n.orcaSessionId === id)) throw Error('会话已关联，请刷新')
     }
+    if (String(id).startsWith('codex-native:')) throw Error('Codex 线程不支持同步 Orca 改名')
     if (!id || id !== input.expectedSessionId || host !== input.expectedHost ||
         !snapshot.orcaSessions.some(s => s.orcaSessionId === id && s.host === host && s.kind === 'chat')) {
       throw Error('Orca 会话已变化或不支持改名，请刷新后重试')

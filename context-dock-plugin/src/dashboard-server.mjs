@@ -177,7 +177,14 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             return JSON.stringify([vault,cfg.enabled ? cfg.hubUrl : ''])
           })
         } else if (actionName===overviewAction) output=await hzpjOverview(req)
-        else output=await dispatchHubAction(actionName,body.input || {})
+        else {
+          const {host,origin,'sec-fetch-site':site}=req.headers
+          const localDashboard=req.socket.remoteAddress==='127.0.0.1' &&
+            ['127.0.0.1:'+req.socket.localPort,'localhost:'+req.socket.localPort].includes(host) &&
+            origin==='http://'+host && (!site || site==='same-origin') &&
+            !Object.keys(req.headers).some(k=>k==='forwarded' || k.startsWith('x-forwarded-'))
+          output=await dispatchHubAction(actionName,body.input || {},{localDashboard})
+        }
         if (actionName === 'vault.switchMount') {
           if (onMountChange) onMountChange()
           else attachVaultWatch(onVaultChange)

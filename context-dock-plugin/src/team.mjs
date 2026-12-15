@@ -1,3 +1,4 @@
+import { configureNewTask } from './subagent.mjs'
 import { hzpjLine, botPreset, serverFields, serverLine, serverStatus, documentLink, githubRepoLink, resolveNodeDuty } from './context.mjs'
 export { resolveNodeDuty }
 const cleanSid = value => String(value || '').trim().replace(/^orca_session_id:/i,'')
@@ -128,6 +129,7 @@ export function teamPromptPrefix(team,launching) {
 }
 
 export function syncLiveModel(node,model,effort) {
+  if (isDesktop(node)) return false
   let changed=false
   if (model && (!node.model || (!node.launchedModel && node.model===model))) {
     node.model ||= model
@@ -219,6 +221,7 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
   const task = find(adding ? data.connectToTaskId : data.taskId)
   const link = adding ? !!data.connectToTaskId : op==='linkResource' || op==='unlinkResource'
   const downstream = (adding ? data.connectDirection : data.direction)==='downstream'
+  if (link && op!=='unlinkResource' && isDesktop(task)) throw Error('Codex Desktop 不支持挂载资料')
   if (link && (!task || isRes(task))) throw Error('请将资料节点连向 AI 任务节点')
   if (!adding && !isRes(res)) throw Error('资料节点不存在')
   const type = adding ? data.resourceType : res.resourceType
@@ -348,7 +351,7 @@ export function syncDesktopThreads(page,agents,host) {
   for (const a of agents) {
     if (a.agent!=='codex-native' || !/^codex-native:[a-f0-9-]{36}$/i.test(a.orcaSessionId)) continue
     const n=page.nodes.find(n=>n.orcaSessionId===a.orcaSessionId)
-    if (n?.agent!=='codex-native' || n.host!==host || a.state!=='done' || !a.nativeTurn || !a.lastAssistantMessage) continue
+    if (!isCodexThread(n) || n.host!==host || a.state!=='done' || !a.nativeTurn || !a.lastAssistantMessage) continue
     const id='desktop-'+a.nativeTurn
     if (!(n.outputs || []).some(o=>o.id===id)) {
       n.outputs=[{id,title:n.title+' · 桌面端总结',summary:a.lastAssistantMessage,filePath:''},...(n.outputs || [])]
@@ -356,4 +359,79 @@ export function syncDesktopThreads(page,agents,host) {
     }
   }
   return changed
+}
+
+export function wouldCreateCycle(nodes, childId, candidateParentId) {
+  if (!candidateParentId) return false
+  if (childId === candidateParentId) return true
+  const byId = new Map((nodes || []).map((n) => [n.id, n]))
+  const seen = new Set([childId])
+  let curr = candidateParentId
+  while (curr) {
+    if (seen.has(curr)) return true
+    seen.add(curr)
+    curr = byId.get(curr)?.parentId || null
+  }
+  return false
+}
+
+// Desktop and CLI read the same Codex journal. A thread ID alone must never
+// select its executor. Only explicit imports can bind an existing Desktop node.
+export const isDesktop=node=>node?.agent==='codex-desktop'
+export const isCodexThread=node=>isDesktop(node) || node?.agent==='codex-native'
+export function desktopBindings(pages) {
+  return new Set(pages.flatMap(p=>p.nodes.filter(n=>isDesktop(n) && n.orcaSessionId).map(n=>n.orcaSessionId)))
+}
+
+export function desktopMutation(state,page,op,input,host,uid) {
+  const node=page.nodes.find(n=>n.id===input.nodeId)
+  if (op==='updateNode') {
+    if (isDesktop(node) && (!host || node.host!==host)) throw Error('仅限所属本机 Dashboard 编辑 Codex Desktop')
+    if ((input.agent!==undefined && isDesktop(node)!==isDesktop(input)) || (isDesktop(node) &&
+        (input.host!==undefined && input.host!==node.host || input.model!==undefined && input.model!=='desktop' ||
+         input.effort || input.syncOrca))) throw Error('请新建节点切换执行方式，Codex Desktop 由所属桌面端管理')
+    return false
+  }
+  if (op==='attachInput' && isDesktop(node)) throw Error('Codex Desktop 不支持附加文件或输入')
+  if (op!=='addNode' && op!=='importSession') return false
+  const binding=op==='importSession'
+  const sid=binding ? input.orcaSessionId : ''
+  if (binding && typeof sid==='string' && /^codex-native:/i.test(sid)) {
+    if (state.pages.some(p=>p.nodes.some(n=>String(n.orcaSessionId).toLowerCase()===sid.toLowerCase() &&
+        (isDesktop(n) || isDesktop(input))))) throw Error('该线程已绑定，请使用原节点，不能重复绑定 CLI 和桌面端')
+  }
+  const parent=input.parentId && page.nodes.find(n=>n.id===input.parentId)
+  if (!isDesktop(input)) {
+    if (binding && isDesktop(node)) throw Error('请使用 Codex Desktop 绑定原节点')
+    if (!binding && isDesktop(parent) && !input.agent) throw Error('请选择子任务的执行方式')
+    return false
+  }
+  if (!host || host!==input.host || host==='auto' || !input.pageId || input.syncOrca ||
+      input.files?.length || input.images?.length) throw Error('仅可从所属本机 Dashboard 操作 Codex Desktop，不支持附件')
+  if (binding && (typeof sid!=='string' || !/^codex-native:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sid))) {
+    throw Error('请先选择真实的 Codex Desktop 会话')
+  }
+  if (input.parentId && (!parent || parent.kind==='resource')) throw Error('未找到父节点')
+  let target
+  if (binding && input.nodeId!==undefined) {
+    if (!isDesktop(node) || node.host!==host || node.orcaSessionId || node.kind==='resource' || node.planId || node.messageQueue?.length) {
+      throw Error('仅能绑定本机尚未关联的 Codex Desktop 节点')
+    }
+    target=node
+  } else {
+    if (input.nodeId && node) throw Error('节点已存在，请刷新画布')
+    const id=!binding && /^node_[a-z0-9_]{6,48}$/i.test(input.nodeId || '') ? input.nodeId : uid('node')
+    target=configureNewTask({id,parentId:parent?.id || null,agent:'codex-desktop',model:'desktop',host,
+      title:input.title || 'Codex Desktop',prompt:binding?'':String(input.prompt || ''),inputs:[],outputs:[],
+      workDir:'',orcaSessionId:'',createdAt:Date.now()},{...input,effort:''})
+    page.nodes.push(target)
+  }
+  if (binding) {
+    Object.assign(target,{orcaSessionId:sid,workDir:input.workDir || '',workDirHost:host,
+      launchedHost:host,launchedAgent:'codex-desktop',launchedModel:'desktop'})
+    if (page.dismissedSessions) page.dismissedSessions=page.dismissedSessions.filter(x=>x!==sid)
+  }
+  page.selectedNodeId=target.id
+  if (state.activePageId===page.id) state.selectedNodeId=target.id
+  return true
 }

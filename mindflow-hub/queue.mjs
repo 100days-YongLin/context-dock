@@ -47,6 +47,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
   function target(state,{pageId,nodeId}) {
     const node=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
     if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
+    if (node.agent==='codex-desktop') throw Error('Codex Desktop 不支持消息排队，请在桌面手动发送')
     return node
   }
 

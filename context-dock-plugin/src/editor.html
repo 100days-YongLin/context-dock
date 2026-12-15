@@ -1611,6 +1611,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .kind-feishu-bot .res-head {gap:4px}
 .kind-feishu-bot .res-sub {color:var(--bot-sub);font:11.5px/17px var(--mono);max-width:100%}
 .kind-feishu-bot .bot-status[data-state="failed"] {color:var(--bot-error)}
+
+/* A failed turn is terminal, with no activity animation. */
+:root{--turn-red:light-dark(#b4232b,#ff938c);--turn-tint:light-dark(#fff2f1,#361f24);--turn-line:color-mix(in srgb,var(--turn-red) 38%,transparent)}
+.wf-node.failed.selected{box-shadow:0 0 0 2px var(--turn-line),var(--shadow-card)}
+.wf-node.failed,.notif-item.failed{border-color:var(--turn-line)}
+.dot.failed{background:var(--turn-red)}
+.tele-pill.status.failed,.ins-state-badge.failed,.notif-pill.failed,.notif-item.failed .notif-state-tag,
+#group-tabs .ws-tab.is-failed,#ws-tabs .ws-tab.is-failed{
+  color:var(--turn-red);background-color:var(--turn-tint);box-shadow:inset 0 0 0 1px var(--turn-line)
+}
   .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
   .source-actions,.detail-actions { display:flex; gap:6px; align-items:center; }
   .task-row,.ins-title { text-align:left; background:none; border:none; color:var(--fg); min-width:0; padding:0; }
@@ -2169,6 +2179,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #ins-stop-btn:hover:not(:disabled),.chat-stop-inline:hover:not(:disabled) {
     color:white; background:light-dark(#dc2626,#ef4444); border-color:transparent;
   }
+
+.turn-error{padding:13px 15px;border-radius:14px;border:1px solid var(--turn-line);background:var(--turn-tint);color:var(--fg);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.turn-error strong,.turn-error footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.turn-error strong{color:var(--turn-red);margin-bottom:6px}
+.turn-error strong span{display:grid;place-items:center;border:1px solid;border-radius:50%;width:16px;height:16px;font-size:11px}
+.turn-error small{margin-left:auto;color:var(--muted);font-weight:400}
+.turn-error details{margin-top:6px;font-size:12px}
+.turn-error summary{cursor:pointer;color:var(--muted)}
+.turn-error pre{white-space:pre-wrap;max-height:180px;overflow:auto}
+.turn-error footer{margin-top:12px}
+.turn-error button{background:transparent;color:var(--fg);border:1px solid var(--turn-line);border-radius:9px;padding:6px 10px;font-size:12px;cursor:pointer}
+.turn-error button:first-child,.turn-error button:hover{background:var(--turn-red);color:var(--turn-tint)}
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -3692,6 +3714,14 @@ SOFTWARE.
         if (notifAttention(member)) alerts.push(member.key+':'+(n.pendingQuestionKey || member.plan?.rev || 'blocked'));
       }
       const updated=Math.max(...members.map(m=>m.updated));
+      const failures=members.filter(m=>m.node.liveState==='failed' && !m.running);
+      if (failures.length) {
+        const token='failure:'+JSON.stringify(failures.map(m=>[m.key,m.node.failureKey || m.node.lastError || m.updated]));
+        if (store.runningKeys[key]) { delete store.runningKeys[key]; dirty=true; }
+        if (store.dismissed[key]!==token) items.push({key,token,row,members,failed:true,attention:true,
+          kind:'failed',sortTime:updated,summary:failures[0].node.lastError,running:members.some(m=>m.running)});
+        if (!members.some(m=>m.running) || store.dismissed[key]!==token) continue;
+      }
       if (members.some(m=>m.running)) {
         const confirmed=members.some(m=>m.confirmed);
         const startedAt=store.runningKeys[key] || Date.now();
@@ -3844,7 +3874,7 @@ SOFTWARE.
   }
 
   function notifAttention(member) {
-    return member.question || member.node.liveState==='blocked' || member.plan?.attention || member.plan?.failed;
+    return member.question || ['blocked','failed'].includes(member.node.liveState) || member.plan?.attention || member.plan?.failed;
   }
 
   function notifChildren(hit) {
@@ -3873,10 +3903,10 @@ SOFTWARE.
     }
     const rows = children.slice(0,expanded ? children.length : preview).map(m=>{
       const alert = notifAttention(m);
-      const label = m.question?'待确认':alert?'需处理':m.running?'运行中':'';
+      const label = m.node.liveState==='failed'?'执行失败':m.question?'待确认':alert?'需处理':m.running?'运行中':'';
       const full = m.node.launchedModel || m.node.model || notifModelShort(m.node);
       return `<button type="button" class="notif-member" data-action="jump-notif" data-notif-key="${key}" data-member-id="${esc(m.node.id || m.key)}">
-        <span class="dot ${label?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
+        <span class="dot ${m.node.liveState==='failed'?'failed':label?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
         <small title="${esc(full)}">${esc(notifMicroModel(m.node))}</small>
         ${label?`<span class="notif-state-tag ${alert?'warn':'running'}">${label}</span>`:''}
       </button>`;
@@ -3907,11 +3937,11 @@ SOFTWARE.
       : (hit.failed ? '需处理' : '已完成');
     const meta = [row.item?.label || row.page?.title, model, host].filter(Boolean).join(' · ');
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
-    const rawSum = plan
+    const rawSum = hit.kind==='failed' ? hit.summary || '执行失败' : plan
       ? (plan.summary || n.lastAssistantMessage || plan.goal || '')
       : (n.lastAssistantMessage || row.session?.lastPreview || n.note || n.prompt || '');
     const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim();
-    const dotCls = hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
+    const dotCls = hit.kind==='failed'?'failed':hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
     const tagCls = hit.kind === 'running' ? 'running' : (hit.failed ? 'warn' : 'done');
     const sublist = grouped ? notifChildren(hit) : '';
     return `<div class="notif-item ${hit.kind}${grouped?' notif-group':''}" data-notif-key="${esc(hit.key)}">
@@ -3936,12 +3966,14 @@ SOFTWARE.
     const runningList = items.filter(x => x.kind === 'running' && !x.muted);
     const mutedRunning = items.filter(x => x.kind === 'running' && x.muted);
     const finishedList = items.filter(x => x.kind === 'finished');
-    const totalActive = runningList.length + finishedList.length;
+    const failures=items.filter(x=>x.kind==='failed');
+    const totalActive = runningList.length + finishedList.length + failures.length;
 
     btn.classList.toggle('has-active', totalActive > 0);
     btn.setAttribute('aria-expanded', String(Boolean(ui.notifOpen)));
     if (totalActive > 0) {
       btn.innerHTML = `${ICONS.bell}` +
+        (failures.length ? `<span class="notif-pill failed">需处理 ${failures.length}</span>` : '') +
         (runningList.length ? `<span class="notif-pill running"><span class="dot working"></span><span>运行中 ${runningList.length}</span></span>` : '') +
         (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>已完成 ${finishedList.length}</span></span>` : '');
     } else if (mutedRunning.length > 0) {
@@ -3952,14 +3984,14 @@ SOFTWARE.
 
     const pop = domNotifEl('notif-popover');
     if (pop && ui.notifOpen) {
-      paintNotifPopover(pop, runningList, finishedList, mutedRunning);
+      paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures);
       positionNotifPopover(btn, pop);
     }
   }
 
-  function paintNotifPopover(pop, runningList, finishedList, mutedRunning) {
-    const totalActive = runningList.length + finishedList.length;
-    let body = '';
+  function paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures=[]) {
+    const totalActive = runningList.length + finishedList.length + failures.length;
+    let body = failures.length ? `<div class="notif-sec-label">需处理 · ${failures.length}</div>`+failures.map(renderNotifRowHtml).join('') : '';
     if (runningList.length > 0) {
       body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
     }
@@ -4070,7 +4102,7 @@ SOFTWARE.
       '未读': r=>r.unread,
       '本项目': r=>r.page?.id === activePage()?.id,
       '运行中': ({node:n,page})=>selfNodeRunning(n,taskHost(n,page)),
-      '待处理': ({node:n})=>['waiting','blocked','offline'].includes(n.liveState) || !findHostMeta(n.host).online,
+      '待处理': ({node:n})=>['waiting','blocked','offline','failed'].includes(n.liveState) || !findHostMeta(n.host).online,
       '有产出': ({node})=>node.outputs?.length,
       '已归档': r=>r.archived
     };
@@ -4134,7 +4166,7 @@ SOFTWARE.
   }
 
   const byId = id => document.getElementById(id);
-  const stateLabels = {working:'运行中', waiting:'等待中', blocked:'需处理', offline:'离线', idle:'待启动', done:'已就绪'};
+  const stateLabels = {failed:'执行失败',working:'运行中', waiting:'等待中', blocked:'需处理', offline:'离线', idle:'待启动', done:'已就绪'};
   const findNodePlan = node => node.planId && ui.snap?.plans?.find(p=>p.id===node.planId);
   function planActivity(p) {
     const count=p.finished+'/'+p.count;
@@ -4151,7 +4183,7 @@ SOFTWARE.
     for (const key of JSON.parse(localStorage.getItem('mf-dismissed-questions-v1') || '[]')) dismissedQuestions.add(key);
   } catch {}
   function needsAnswer(node,dismissed=dismissedQuestions) {
-    return Boolean(node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
+    return Boolean(node.liveState!=='failed' && node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
   // A live session supersedes the step flag saved when its launch began.
@@ -4199,6 +4231,7 @@ SOFTWARE.
   }
 
   function cardStatus(node,host,plan,page=activePage(),children) {
+    if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
     const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));
     const working = selfNodeRunning(node,host,plan);
@@ -5427,7 +5460,7 @@ SOFTWARE.
     if (!edit.querySelector('svg')) edit.insertAdjacentHTML('beforeend',ICONS.pencil);
     const overview=scope==='groups' && {
       count:ui.overviewParts.reduce((count,p)=>count+p.roots.length,0),
-      busy:ui.overviewParts.some(p=>p.hasLive)
+      busy:ui.overviewParts.some(p=>p.hasLive),failed:ui.overviewParts.some(p=>p.hasFailure)
     };
     const signature = JSON.stringify([scope,activeIndex,rows,overview]);
     if (track.dataset.signature === signature) return;
@@ -5437,12 +5470,13 @@ SOFTWARE.
       button.className = 'ws-tab' + (i === activeIndex ? ' active' : '');
       button.classList.toggle('is-running',row.busy>0);
       button.classList.toggle('is-finished',row.done>0);
+      button.classList.toggle('is-failed',row.failed>0);
       button.setAttribute('aria-pressed',String(i === activeIndex));
       if (track.id === 'group-tabs') {
         button.dataset.groupKey = row.key;
         button.dataset.groupLabel = row.label;
       }
-      const status = [row.busy && '运行中 '+row.busy,row.done && '已完成待查看 '+row.done].filter(Boolean);
+      const status = [row.failed && '执行失败 '+row.failed,row.busy && '运行中 '+row.busy,row.done && '已完成待查看 '+row.done].filter(Boolean);
       button.title = [row.tooltip,...status].join('\n');
       button.setAttribute('aria-label',[row.label,...status].join('，'));
       button.textContent = row.label;
@@ -5468,7 +5502,7 @@ SOFTWARE.
     if (overview) {
       const tab=document.createElement('button');
       tab.dataset.overviewTab='true';
-      tab.className='ws-tab'+(ui.activeOverview?' active':'')+(overview.busy?' is-running':'');
+      tab.className='ws-tab'+(ui.activeOverview?' active':'')+(overview.busy?' is-running':'')+(overview.failed?' is-failed':'');
       tab.setAttribute('aria-pressed',String(ui.activeOverview));
       tab.innerHTML=(overview.busy?'<span class="tab-running-dot"></span>':'')+'活跃总览'+
         (overview.count?'<small>'+overview.count+'</small>':'');
@@ -5494,19 +5528,22 @@ SOFTWARE.
   // also identifies native projects that have no MindFlow page yet.
   function applyTabActivity(groups,notifications) {
     const counts = new Map();
-    for (const {kind,muted,row} of notifications) {
+    for (const {kind,muted,row,running} of notifications) {
       const key = row.item.editKey;
       if (!counts.has(key)) counts.set(key,{busy:0,done:0});
       const count = counts.get(key);
-      if (kind==='running') count.busy++;
+      if (kind==='failed') count.failed=(count.failed || 0)+1;
+      if (kind==='running' || running) count.busy++;
       else if (kind==='finished' && !muted) count.done++;
     }
     for (const group of groups) {
-      group.busy = group.done = 0;
+      group.failed = group.busy = group.done = 0;
       for (const item of group.items) {
         const count = counts.get(item.editKey);
         item.busy = count?.busy ?? item.page?.runningCount ?? 0;
         item.done = count?.done || 0;
+        item.failed=count?.failed || 0;
+        group.failed+=item.failed;
         group.busy += item.busy;
         group.done += item.done;
       }
@@ -5533,14 +5570,14 @@ SOFTWARE.
       || group.items.find(i=>i.page) || group.items[0];
     paintTabs(byId('group-tabs'),groups.map(g=>({
       editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g)?.page?.id || preferred(g)?.dir,
-      key:g.key,busy:g.busy,done:g.done
+      key:g.key,busy:g.busy,done:g.done,failed:g.failed
     })),ui.activeOverview?-1:groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
     if (ui.activeOverview) return paintPartitionTabs(byId('ws-tabs'),ui.overviewParts);
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       currentGroupKey:i.currentGroupKey,defaultGroupKey:i.defaultGroupKey,hasGroupOverride:i.hasGroupOverride,host:i.host,
       page:i.project ? null : {id:i.page.id,workDir:i.page.workDir,projectHost:i.page.projectHost},
-      key:i.page?.id || i.host + i.dir,busy:i.busy,done:i.done
+      key:i.page?.id || i.host + i.dir,busy:i.busy,done:i.done,failed:i.failed
     })),selected.items.findIndex(matches),i=>openProject(selected.items[i]),'items:'+selected.key);
   }
 
@@ -6519,7 +6556,7 @@ SOFTWARE.
           const plan=plans.get(n.planId) || null;
           const candidates=sessions.get(n.orcaSessionId) || [];
           const session=candidates.find(s=>s.host===hostId) || (candidates.length===1?candidates[0]:null);
-          hasLive ||= Boolean(n.messageQueue?.length || busy.has(n.id) ||
+          hasLive ||= Boolean((n.messageQueue?.length && !n.queuePaused && n.liveState!=='failed') || busy.has(n.id) ||
             selfNodeRunning(n,host,plan,false,dismissed));
           latestAt=Math.max(latestAt,stamp(session?.updatedAt),stamp(session?.lastActivityAt),
             stamp(plan?.updated),stamp(n.updatedAt),stamp(n.createdAt),stamp(finishedAt[deskKey(n)]));
@@ -6535,6 +6572,7 @@ SOFTWARE.
       for (const n of nodes) collect(n);
       if (!trees.length) continue;
       parts.push({page,groupLabel:group.label,itemLabel:item.label,activeNodesSet,
+        hasFailure:nodes.some(n=>activeNodesSet.has(n.id) && n.liveState==='failed'),
         roots:trees.map(t=>t.root),hasLive:trees.some(t=>t.hasLive),latestAt:Math.max(...trees.map(t=>t.latestAt)),
         attachedResources:page.nodes.filter(n=>n.kind==='resource' && resources.has(n.id))});
     }
@@ -6849,7 +6887,7 @@ SOFTWARE.
         la: n.launchedAgent,
         lm: n.launchedModel,
         lh: n.launchedHost,
-        s: n.liveState, question:[n.pendingQuestionKey,needsAnswer(n)],
+        s: n.liveState, error:n.lastError, failure:n.failureKey, question:[n.pendingQuestionKey,needsAnswer(n)],
         sid: n.orcaSessionId,
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
@@ -6927,7 +6965,7 @@ SOFTWARE.
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
-      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
@@ -8328,8 +8366,24 @@ SOFTWARE.
       toolBatch = [];
     };
 
+    const latestFailure=chatState==='failed' ? entries.findLast(e=>e.kind==='error') : null;
+    function errorCard(e) {
+      const seconds=Math.round((e.durationMs || 0)/1000);
+      const duration=seconds ? (seconds>=60?Math.floor(seconds/60)+' 分 ':'')+seconds%60+' 秒' : '';
+      return `<div class="turn-error" role="group" aria-label="执行失败">
+        <strong><span aria-hidden="true">!</span>执行失败<small>${duration}</small></strong>
+        <div>${esc(e.text || '未能完成此回复')}</div>
+        ${e.detail?'<details><summary>详情</summary><pre>'+esc(e.detail)+'</pre></details>':''}
+        ${allowStop && e===latestFailure?'<footer><button type="button" data-turn-op="retry">重试上一条</button><button type="button" data-turn-op="edit">编辑/换模型重发</button></footer>':''}
+      </div>`;
+    }
     for (const [index,e] of entries.entries()) {
       if (!e) continue;
+      if (e.kind==='error') {
+        flushTools();
+        if (e!==latestFailure) blocks.push(errorCard(e));
+        continue;
+      }
       if (e.kind === 'tool') {
         toolBatch.push(e);
         continue;
@@ -8346,7 +8400,7 @@ SOFTWARE.
         continue;
       }
 
-      if (e.role === 'system' || e.kind === 'error') {
+      if (e.role === 'system') {
         blocks.push(`<div class="sys-note-pill">${esc(rawText.slice(0, 260))}</div>`);
         continue;
       }
@@ -8376,6 +8430,7 @@ SOFTWARE.
     }
     flushTools();
 
+    if (latestFailure) blocks.push(errorCard(latestFailure));
     if (blocks.length === 0) {
       return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
     }
@@ -8556,17 +8611,20 @@ SOFTWARE.
   }
 
   const chatBusy=state=>['working','waiting','blocked'].includes(state);
-  const chatVersion=node=>JSON.stringify([node.liveState,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
+  const chatVersion=node=>JSON.stringify([node.liveState,node.failureKey,node.lastError,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
 
-  function syncChatState(page,node,state) {
-    if (!chatBusy(state) && !['done','idle'].includes(state)) return state || node.liveState;
+  function syncChatState(page,node,state,chat={}) {
+    if (!chatBusy(state) && !['done','idle','failed'].includes(state)) return state || node.liveState;
     if (!chatBusy(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
       ((o.state==='sending' && Date.now()-o.createdAt<46000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
       state=chatBusy(node.liveState) ? node.liveState : 'working';
     }
     const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && (!node.sessionHost || !s.host || s.host===node.sessionHost));
     if (session) session.state=state;
-    if (state!==node.liveState) {
+    const failureChanged=state==='failed' && (node.lastError!==chat.lastError || node.failureKey!==chat.failureKey);
+    if (state!==node.liveState || failureChanged) {
+      node.lastError=state==='failed'?chat.lastError:undefined;
+      node.failureKey=state==='failed'?chat.failureKey:undefined;
       const delta=Number(chatBusy(state))-Number(chatBusy(node.liveState));
       node.liveState=state;
       page.runningCount=Math.max(0,(page.runningCount || 0)+delta);
@@ -8673,8 +8731,11 @@ SOFTWARE.
       const previousState=current.liveState;
       if (!older) {
         // Ignore a transcript sampled before a newer snapshot changed this session.
-        chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state);
+        chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state,next);
         renderPendingQuestion(owner,current,chat);
+      }
+      if (chat.state==='failed' && !chat.entries.some(e=>e.kind==='error' && e.ordinal===chat.journal?.errorEntry?.ordinal)) {
+        chat.entries.push(chat.journal?.errorEntry || {kind:'error',text:chat.lastError || current.lastError || '未能完成此回复'});
       }
       if (chat.state!=='offline') box.history=chat;
       if (previousState===current.liveState) trackChanges();
@@ -8922,7 +8983,7 @@ SOFTWARE.
     if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
-    const sig = JSON.stringify([key,node.queuePaused,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const sig = JSON.stringify([key,node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -8934,7 +8995,7 @@ SOFTWARE.
     const movable = queue.length>1;
     tray.hidden = false;
     tray.title = node.queuePaused?'已暂停自动发送':'当前轮完成后按序自动发送';
-    tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">已暂停自动发送 · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
+    tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">'+(node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
       queue.map((q, idx) => {
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
@@ -9316,7 +9377,29 @@ SOFTWARE.
     showToast('请长按或选中上方文本框内容复制');
   }
 
+  async function recoverFailedTurn(op) {
+    const box=byId('ins-messages'),chat=box.history,inp=byId('ins-input');
+    const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!node || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
+        chat.orcaSessionId!==node.orcaSessionId || (node.failureKey && chat.failureKey!==node.failureKey) || ui.busyNodes.has(node.id)) return;
+    const user=chat.entries.findLast(e=>e.role==='user' && (!chat.journal?.errorEntry || e.ordinal<chat.journal.errorEntry.ordinal));
+    const raw=user?.text || chat.retryText || '';
+    const text=unpackPrompt(raw).trim();
+    if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
+    if (inp.value.trim() || pendingImages(inp.dataset.images).length) return showToast('请先处理当前草稿或附件');
+    inp.value=text;
+    inp.dispatchEvent(new Event('input',{bubbles:true}));
+    inp.focus();
+    if (op==='retry') {
+      const attachments=extractMessageImages(raw);
+      if (user?.images?.length || attachments.images?.length || attachments.files?.length) return showToast('已恢复文字，请核对并重新添加附件后发送');
+      await sendInspectorPrompt();
+    }
+  }
+
   byId('ins-messages').addEventListener('click',async ev=>{
+    const recovery=ev.target.closest('[data-turn-op]');
+    if (recovery) return recoverFailedTurn(recovery.dataset.turnOp);
     const optBtn = ev.target.closest('[data-opt-op]');
     if (optBtn) {
       const nodeId = ui.inspectorNodeId;

@@ -1243,3 +1243,13 @@
 .kind-feishu-bot .res-head {gap:4px}
 .kind-feishu-bot .res-sub {color:var(--bot-sub);font:11.5px/17px var(--mono);max-width:100%}
 .kind-feishu-bot .bot-status[data-state="failed"] {color:var(--bot-error)}
+
+/* A failed turn is terminal, with no activity animation. */
+:root{--turn-red:light-dark(#b4232b,#ff938c);--turn-tint:light-dark(#fff2f1,#361f24);--turn-line:color-mix(in srgb,var(--turn-red) 38%,transparent)}
+.wf-node.failed.selected{box-shadow:0 0 0 2px var(--turn-line),var(--shadow-card)}
+.wf-node.failed,.notif-item.failed{border-color:var(--turn-line)}
+.dot.failed{background:var(--turn-red)}
+.tele-pill.status.failed,.ins-state-badge.failed,.notif-pill.failed,.notif-item.failed .notif-state-tag,
+#group-tabs .ws-tab.is-failed,#ws-tabs .ws-tab.is-failed{
+  color:var(--turn-red);background-color:var(--turn-tint);box-shadow:inset 0 0 0 1px var(--turn-line)
+}

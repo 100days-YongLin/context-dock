@@ -134,4 +134,21 @@ test('journal and session index share pending questions across tool pages and cl
   await check(143)
   add(144,'message',{blocks:[]},'user')
   await check()
+  add(145,'turn',{state:'completed',outcome:'failure',durationMs:212000})
+  add(146,'status',{tone:'error',text:'Codex failed',providerFrame:{payload:{head:JSON.stringify({
+    error:{message:'连接中断 token=private'},unrelated:'hidden-output'
+  })}}})
+  const failed=await journalPage(sid,null,db)
+  assert.equal(failed.state,'failed')
+  assert.equal(failed.lastError,'Codex failed')
+  assert.deepEqual(failed.entries.at(-1),{kind:'error',ordinal:145,text:'Codex failed',durationMs:212000,detail:'连接中断 [已隐藏]'})
+  assert.doesNotMatch(JSON.stringify(failed),/private|hidden-output/)
+  const {indexOrca}=await import('../context-dock-plugin/src/orca-index.mjs?'+randomUUID())
+  const [agent]=(await indexOrca([],[{orcaSessionId:sid,state:'done'}])).agents
+  assert.equal(agent.state,'failed')
+  assert.equal(agent.lastError,failed.lastError)
+  add(147,'turn',{state:'running'})
+  assert.equal((await journalPage(sid,null,db)).state,'working')
+  add(148,'turn',{state:'failed',error:{message:'timeout'}})
+  assert.equal((await journalPage(sid,null,db)).lastError,'timeout')
 })

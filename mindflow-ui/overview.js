@@ -39,7 +39,7 @@
           const plan=plans.get(n.planId) || null;
           const candidates=sessions.get(n.orcaSessionId) || [];
           const session=candidates.find(s=>s.host===hostId) || (candidates.length===1?candidates[0]:null);
-          hasLive ||= Boolean(n.messageQueue?.length || busy.has(n.id) ||
+          hasLive ||= Boolean((n.messageQueue?.length && !n.queuePaused && n.liveState!=='failed') || busy.has(n.id) ||
             selfNodeRunning(n,host,plan,false,dismissed));
           latestAt=Math.max(latestAt,stamp(session?.updatedAt),stamp(session?.lastActivityAt),
             stamp(plan?.updated),stamp(n.updatedAt),stamp(n.createdAt),stamp(finishedAt[deskKey(n)]));
@@ -55,6 +55,7 @@
       for (const n of nodes) collect(n);
       if (!trees.length) continue;
       parts.push({page,groupLabel:group.label,itemLabel:item.label,activeNodesSet,
+        hasFailure:nodes.some(n=>activeNodesSet.has(n.id) && n.liveState==='failed'),
         roots:trees.map(t=>t.root),hasLive:trees.some(t=>t.hasLive),latestAt:Math.max(...trees.map(t=>t.latestAt)),
         attachedResources:page.nodes.filter(n=>n.kind==='resource' && resources.has(n.id))});
     }

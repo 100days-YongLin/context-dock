@@ -399,3 +399,16 @@ test('explicit follow-up after stop may complete between heartbeats',async t=>{
   await pulse(2,'新一轮的有效结果')
   assert.equal(sent.length,1)
 })
+
+test('failed execution sends one error alert even with a paused queue, never a completion',async t=>{
+  const {node,sent,pulse}=botFixture(t)
+  await pulse(0,'previous')
+  await pulse(1,'partial','working')
+  Object.assign(node,{lastError:'请求超时',failureKey:'e:5',messageQueue:[{text:'pending'}],queuePaused:true})
+  await pulse(2,'partial','failed')
+  await pulse(3,'partial','failed')
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].header.template,'red')
+  assert.match(JSON.stringify(sent[0]),/请求超时/)
+  assert.doesNotMatch(JSON.stringify(sent[0]),/结论汇报|partial/)
+})

@@ -24,8 +24,24 @@
       toolBatch = [];
     };
 
+    const latestFailure=chatState==='failed' ? entries.findLast(e=>e.kind==='error') : null;
+    function errorCard(e) {
+      const seconds=Math.round((e.durationMs || 0)/1000);
+      const duration=seconds ? (seconds>=60?Math.floor(seconds/60)+' 分 ':'')+seconds%60+' 秒' : '';
+      return `<div class="turn-error" role="group" aria-label="执行失败">
+        <strong><span aria-hidden="true">!</span>执行失败<small>${duration}</small></strong>
+        <div>${esc(e.text || '未能完成此回复')}</div>
+        ${e.detail?'<details><summary>详情</summary><pre>'+esc(e.detail)+'</pre></details>':''}
+        ${allowStop && e===latestFailure?'<footer><button type="button" data-turn-op="retry">重试上一条</button><button type="button" data-turn-op="edit">编辑/换模型重发</button></footer>':''}
+      </div>`;
+    }
     for (const [index,e] of entries.entries()) {
       if (!e) continue;
+      if (e.kind==='error') {
+        flushTools();
+        if (e!==latestFailure) blocks.push(errorCard(e));
+        continue;
+      }
       if (e.kind === 'tool') {
         toolBatch.push(e);
         continue;
@@ -42,7 +58,7 @@
         continue;
       }
 
-      if (e.role === 'system' || e.kind === 'error') {
+      if (e.role === 'system') {
         blocks.push(`<div class="sys-note-pill">${esc(rawText.slice(0, 260))}</div>`);
         continue;
       }
@@ -72,6 +88,7 @@
     }
     flushTools();
 
+    if (latestFailure) blocks.push(errorCard(latestFailure));
     if (blocks.length === 0) {
       return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
     }
@@ -252,17 +269,20 @@
   }
 
   const chatBusy=state=>['working','waiting','blocked'].includes(state);
-  const chatVersion=node=>JSON.stringify([node.liveState,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
+  const chatVersion=node=>JSON.stringify([node.liveState,node.failureKey,node.lastError,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
 
-  function syncChatState(page,node,state) {
-    if (!chatBusy(state) && !['done','idle'].includes(state)) return state || node.liveState;
+  function syncChatState(page,node,state,chat={}) {
+    if (!chatBusy(state) && !['done','idle','failed'].includes(state)) return state || node.liveState;
     if (!chatBusy(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
       ((o.state==='sending' && Date.now()-o.createdAt<46000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
       state=chatBusy(node.liveState) ? node.liveState : 'working';
     }
     const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && (!node.sessionHost || !s.host || s.host===node.sessionHost));
     if (session) session.state=state;
-    if (state!==node.liveState) {
+    const failureChanged=state==='failed' && (node.lastError!==chat.lastError || node.failureKey!==chat.failureKey);
+    if (state!==node.liveState || failureChanged) {
+      node.lastError=state==='failed'?chat.lastError:undefined;
+      node.failureKey=state==='failed'?chat.failureKey:undefined;
       const delta=Number(chatBusy(state))-Number(chatBusy(node.liveState));
       node.liveState=state;
       page.runningCount=Math.max(0,(page.runningCount || 0)+delta);
@@ -369,8 +389,11 @@
       const previousState=current.liveState;
       if (!older) {
         // Ignore a transcript sampled before a newer snapshot changed this session.
-        chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state);
+        chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state,next);
         renderPendingQuestion(owner,current,chat);
+      }
+      if (chat.state==='failed' && !chat.entries.some(e=>e.kind==='error' && e.ordinal===chat.journal?.errorEntry?.ordinal)) {
+        chat.entries.push(chat.journal?.errorEntry || {kind:'error',text:chat.lastError || current.lastError || '未能完成此回复'});
       }
       if (chat.state!=='offline') box.history=chat;
       if (previousState===current.liveState) trackChanges();
@@ -618,7 +641,7 @@
     if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
-    const sig = JSON.stringify([key,node.queuePaused,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const sig = JSON.stringify([key,node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -630,7 +653,7 @@
     const movable = queue.length>1;
     tray.hidden = false;
     tray.title = node.queuePaused?'已暂停自动发送':'当前轮完成后按序自动发送';
-    tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">已暂停自动发送 · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
+    tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">'+(node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
       queue.map((q, idx) => {
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
@@ -1012,7 +1035,29 @@
     showToast('请长按或选中上方文本框内容复制');
   }
 
+  async function recoverFailedTurn(op) {
+    const box=byId('ins-messages'),chat=box.history,inp=byId('ins-input');
+    const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!node || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
+        chat.orcaSessionId!==node.orcaSessionId || (node.failureKey && chat.failureKey!==node.failureKey) || ui.busyNodes.has(node.id)) return;
+    const user=chat.entries.findLast(e=>e.role==='user' && (!chat.journal?.errorEntry || e.ordinal<chat.journal.errorEntry.ordinal));
+    const raw=user?.text || chat.retryText || '';
+    const text=unpackPrompt(raw).trim();
+    if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
+    if (inp.value.trim() || pendingImages(inp.dataset.images).length) return showToast('请先处理当前草稿或附件');
+    inp.value=text;
+    inp.dispatchEvent(new Event('input',{bubbles:true}));
+    inp.focus();
+    if (op==='retry') {
+      const attachments=extractMessageImages(raw);
+      if (user?.images?.length || attachments.images?.length || attachments.files?.length) return showToast('已恢复文字，请核对并重新添加附件后发送');
+      await sendInspectorPrompt();
+    }
+  }
+
   byId('ins-messages').addEventListener('click',async ev=>{
+    const recovery=ev.target.closest('[data-turn-op]');
+    if (recovery) return recoverFailedTurn(recovery.dataset.turnOp);
     const optBtn = ev.target.closest('[data-opt-op]');
     if (optBtn) {
       const nodeId = ui.inspectorNodeId;

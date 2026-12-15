@@ -125,7 +125,8 @@ export function taskExecution(node,live,planStates,online,launching) {
   else if (planState==='running' || (pending && (parentRunning || launching))) liveState='working'
   else liveState=planState==='done' || node.planStepState==='done'?'done':'idle'
   const stale=pending && !['working','waiting','blocked'].includes(liveState)
-  return {liveState,...(stale && {planStepState:liveState==='done'?'done':undefined})}
+  const failure=liveState==='failed' ? {lastError:live.lastError || '执行失败',failureKey:live.failureKey} : {}
+  return {liveState,...failure,...(stale && {planStepState:liveState==='done'?'done':undefined})}
 }
 
 // Single writer. Persist dispatch intent before talking to a worker. Never replay an
@@ -239,6 +240,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     if(!w) return
     const agent=w.agents.find(a=>a.orcaSessionId===s.sid)
     if(!agent || ['working','waiting','blocked'].includes(agent.state)) return
+    if (agent.state==='failed') { stop(p,s,agent.lastError || '执行失败'); stamp(p); return }
     let receipt=parseReceipt(agent.lastAssistantMessage,s.token)
     if(!receipt) {
       // Some versions truncate the heartbeat preview. Read the actual final message.
@@ -247,6 +249,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       try {
         const chat=await dispatch(s.host,'readChat',{orcaSessionId:s.sid},12000)
         if(s.state!=='running' || p.state==='cancelled' || chat.state==='working') return
+        if (chat.state==='failed') { stop(p,s,chat.lastError || '执行失败'); stamp(p); return }
         const last=chat.entries?.findLast(e=>e.role==='assistant'||e.role==='user')
         if(last?.role==='assistant') receipt=parseReceipt(last.text,s.token)
       } catch {return}

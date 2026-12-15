@@ -577,7 +577,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       title: a.title || a.workspace || '未命名对话',
       lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
       agent: a.agent || 'antigravity',
-      state: a.state || 'done',
+      state: a.state || 'done', lastError:a.lastError, failureKey:a.failureKey,
       hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
       repo: a.repo || '',
       model: a.model || '',
@@ -746,6 +746,7 @@ async function drainLocalMessageQueues(root, liveAgentMap) {
         const lockKey = `${page.id}::${node.id}`
         if (localRunningLocks.has(lockKey)) continue
         const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
+        if (localQueue(root).guardFailure({pageId:page.id,nodeId:node.id},node,live)) continue
         if (live && ['working', 'waiting', 'blocked'].includes(live.state)) continue
         const head = node.messageQueue[0]
         if (!head) continue
@@ -796,7 +797,6 @@ export async function runOrSteerMindflowNode(
     throw new Error('该节点正在派发执行中，请勿重复点击')
   }
   localBots(root).beginTurn({pageId,nodeId},raw)
-  if (node.queuePaused) localQueue(root).setPaused({pageId,nodeId},false)
   localRunningLocks.add(lockKey)
   const dispatch=localDispatches.begin(node)
 
@@ -834,6 +834,7 @@ export async function runOrSteerMindflowNode(
     if (steer) sendArgs.push('--now')
     if (envSelector) sendArgs.push('--environment', envSelector)
     await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: taskDir, timeoutMs: 15000 })
+    if (node.queuePaused) localQueue(root).setPaused({pageId,nodeId},false)
 
     saveMindflowRaw(root, (st) => {
       const p = st.pages.find((x) => x.id === pageId)
@@ -930,6 +931,7 @@ export async function runOrSteerMindflowNode(
     const n = p?.nodes.find((x) => x.id === nodeId)
     if (n) {
       n.prompt = text || (savedImages.length && !savedFiles.length ? '［附图］' : '［附件］')
+      if (node.queuePaused) { delete n.queuePaused; delete n.queueFailure; n.queueRevision=(n.queueRevision || 0)+1 }
       bindLaunchedSession(st,p,n,newSessionId)
       n.launchedAgent = n.agent
       n.launchedModel = node.model

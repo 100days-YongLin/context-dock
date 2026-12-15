@@ -215,3 +215,15 @@
   #ins-stop-btn:hover:not(:disabled),.chat-stop-inline:hover:not(:disabled) {
     color:white; background:light-dark(#dc2626,#ef4444); border-color:transparent;
   }
+
+.turn-error{padding:13px 15px;border-radius:14px;border:1px solid var(--turn-line);background:var(--turn-tint);color:var(--fg);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.turn-error strong,.turn-error footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.turn-error strong{color:var(--turn-red);margin-bottom:6px}
+.turn-error strong span{display:grid;place-items:center;border:1px solid;border-radius:50%;width:16px;height:16px;font-size:11px}
+.turn-error small{margin-left:auto;color:var(--muted);font-weight:400}
+.turn-error details{margin-top:6px;font-size:12px}
+.turn-error summary{cursor:pointer;color:var(--muted)}
+.turn-error pre{white-space:pre-wrap;max-height:180px;overflow:auto}
+.turn-error footer{margin-top:12px}
+.turn-error button{background:transparent;color:var(--fg);border:1px solid var(--turn-line);border-radius:9px;padding:6px 10px;font-size:12px;cursor:pointer}
+.turn-error button:first-child,.turn-error button:hover{background:var(--turn-red);color:var(--turn-tint)}

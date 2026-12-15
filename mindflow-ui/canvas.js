@@ -88,7 +88,7 @@
         la: n.launchedAgent,
         lm: n.launchedModel,
         lh: n.launchedHost,
-        s: n.liveState, question:[n.pendingQuestionKey,needsAnswer(n)],
+        s: n.liveState, error:n.lastError, failure:n.failureKey, question:[n.pendingQuestionKey,needsAnswer(n)],
         sid: n.orcaSessionId,
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
@@ -166,7 +166,7 @@
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
-      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : state==='waiting-children' ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}

@@ -175,3 +175,29 @@ test('chat file links are inert until clicked and keep decoded paths and source 
     assert.doesNotMatch(html,/href=|<img/,html)
   }
 })
+
+test('turn errors are escaped, only current failures offer recovery, retry preserves drafts',async()=>{
+  const input={value:'',dataset:{},dispatchEvent(){},focus(){}}
+  const node={id:'n',orcaSessionId:'sid',liveState:'failed'}
+  const failure={kind:'error',ordinal:5,text:'超时',detail:'<script>',durationMs:212000}
+  const history={state:'failed',orcaSessionId:'sid',entries:[{role:'user',text:'上一条'},failure]}
+  const sent=[]
+  const ctx=vm.createContext({byId:id=>id==='ins-input'?input:{history},activePage:()=>({nodes:[node]}),
+    ui:{inspectorNodeId:'n',busyNodes:new Set()},Event,pendingImages:()=>[],showToast:()=>{},
+    sendInspectorPrompt:()=>sent.push(input.value),esc:context.esc,unpackPrompt:context.unpackPrompt,extractMessageImages:context.extractMessageImages})
+  const chat=source('chat')
+  vm.runInContext(chat.slice(0,chat.indexOf('  // Keep recent conversations'))+
+    chat.slice(chat.indexOf('  async function recoverFailedTurn'),chat.indexOf("  byId('ins-messages').addEventListener('click',async ev=>")),ctx)
+  const render=state=>ctx.renderChatStreamHtml([failure,{...failure}],null,state,null,true)
+  assert.doesNotMatch(render('done'),/data-turn-op/)
+  const html=render('failed')
+  assert.match(html,/3 分 32 秒.*&lt;script&gt;.*编辑\/换模型重发/s)
+  assert.equal(html.match(/data-turn-op="retry"/g).length,1)
+  await ctx.recoverFailedTurn('edit')
+  assert.equal(input.value,'上一条')
+  await ctx.recoverFailedTurn('retry')
+  assert.equal(sent.length,0)
+  input.value=''
+  await ctx.recoverFailedTurn('retry')
+  assert.deepEqual(sent,['上一条'])
+})

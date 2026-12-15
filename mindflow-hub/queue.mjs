@@ -49,13 +49,35 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     return node
   }
 
+  // A resume acknowledges exactly one failed turn. Consume the acknowledgement
+  // before dispatch so a stale heartbeat cannot drain a second queued command.
+  function guardFailure(input,node,live) {
+    // During reconnect a missing journal is not evidence of successful completion.
+    if (node.orcaSessionId && !live?.state) return true
+    if (live?.state!=='failed') return false
+    const key=node.orcaSessionId+':'+(live.failureKey || live.lastError || 'failed')
+    if (node.queueResumeKey===key) return false
+    if (!node.queuePaused && node.messageQueue?.length) {
+      save(state=>{
+        queue(state,input,true)
+        Object.assign(target(state,input),{queuePaused:true,queueFailure:key})
+        return state
+      })
+      changed()
+    }
+    return true
+  }
+
   function setPaused(input,paused) {
     const node=target(read(),input)
     if (Boolean(node.queuePaused)===paused || (paused && !node.messageQueue?.length)) return
     save(state=>{
       queue(state,input,true)
       if (paused) target(state,input).queuePaused=true
-      else delete target(state,input).queuePaused
+      else {
+        delete target(state,input).queuePaused
+        delete target(state,input).queueFailure
+      }
       return state
     })
   }
@@ -90,6 +112,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     sending.add(itemId)
     try {
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
+      if (target(state,input).queueResumeKey) save(s=>{delete target(s,input).queueResumeKey;return s})
       if (steer) setPaused(input,false)
       await send({pageId,nodeId,promptOverride:item.text,...load(item),steer})
       remove(input)
@@ -130,7 +153,12 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     try {
       save(state=>{
         const items=queue(state,input,true)
-        if (op==='resume' || op==='enqueue') delete target(state,input).queuePaused
+        const node=target(state,input)
+        if (op==='resume' && node.queueFailure) {
+          node.queueResumeKey=node.queueFailure
+          delete node.queueFailure
+        }
+        if (op==='resume' || (op==='enqueue' && !node.queueFailure)) delete node.queuePaused
         if (op==='resume') return state
         if (op==='reorder') reorderMessageQueue(items,input)
         else if (op==='enqueue') {
@@ -156,5 +184,5 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     changed()
     return null
   }
-  return {mutate,deliver,setPaused}
+  return {mutate,deliver,setPaused,guardFailure}
 }

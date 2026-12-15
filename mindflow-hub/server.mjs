@@ -44,8 +44,8 @@ function preserveProjectGroups(projects,previous=[]) {
 }
 
 function agentSignature(agents=[]) {
-  return JSON.stringify(agents.map(({orcaSessionId,state,repoHidden,model,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
-    [orcaSessionId,state,repoHidden,model,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+  return JSON.stringify(agents.map(({orcaSessionId,state,lastError,failureKey,repoHidden,model,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
+    [orcaSessionId,state,lastError,failureKey,repoHidden,model,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
 }
 
 function uid(prefix) {
@@ -530,7 +530,7 @@ export function createStandaloneHub({
         agent: a.agent || 'antigravity',
         model: a.model || '',
         effort: a.effort || '',
-        state: a.state || 'done',
+        state: a.state || 'done', lastError:a.lastError, failureKey:a.failureKey,
         hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
         repo: a.repo || '',
         host: a._workerId,
@@ -1656,12 +1656,14 @@ export function createStandaloneHub({
                   output.state=agent.state
                 } else if (agent) {
                   if (output.journal) output.state=journalState(agent,output.journal)
-                  else if (agent.lastActivityAt && agent.state) output.state=agent.state
+                  else if (output.state!=='failed' && agent.lastActivityAt && agent.state) output.state=agent.state
                   const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
-                  if (agent.state !== output.state || (agent.pendingQuestionKey || '') !== key) {
+                  if (agent.state !== output.state || agent.failureKey!==output.failureKey || agent.lastError!==output.lastError || (agent.pendingQuestionKey || '') !== key) {
                     agent.pendingQuestionTitle=output.pendingQuestion?.questions?.[0]?.title || ''
                     agent.hasPendingQuestion=!!key
                     agent.pendingQuestionKey=key
+                    agent.lastError=output.lastError
+                    agent.failureKey=output.failureKey
                     agent.state = output.state
                     broadcastChanged()
                   }
@@ -1836,7 +1838,6 @@ export function createStandaloneHub({
       const prefix = teamPromptPrefix(team,launching)
       const body = instruction || (hasImages && !hasFiles ? '请查看附图。' : '请查看并处理所附文件。')
       bots.beginTurn(input,st)
-      if (node.queuePaused) messageQueue.setPaused(input,false)
       dispatchHosts.set(lockKey,target?.id || targetHost)
       const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
         workDir,
@@ -1883,6 +1884,7 @@ export function createStandaloneHub({
         if (n) {
           n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')
           if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
+          if (node.queuePaused) { delete n.queuePaused; delete n.queueFailure; n.queueRevision=(n.queueRevision || 0)+1 }
           bindLaunchedSession(s,p,n,execRes?.orcaSessionId)
           if (execRes?.workerId) n.host = execRes.workerId
           if (launching && needsProject) {
@@ -1925,6 +1927,7 @@ export function createStandaloneHub({
           const lockKey = `${page.id}::${node.id}`
           if (runningNodeLocks.has(lockKey)) continue
           const live = node.orcaSessionId ? liveMap.get(node.orcaSessionId) : null
+          if (messageQueue.guardFailure({pageId:page.id,nodeId:node.id},node,live)) continue
           if (live && ['working', 'waiting', 'blocked'].includes(live.state)) continue
           const owner = resolveSessionOwnerHost(node, liveMap)
           const target = owner && owner !== 'auto' && owner !== 'local' ? workers.get(owner) : pickAutoWorker()

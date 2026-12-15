@@ -197,6 +197,14 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
   assert.equal(c.activeNotifications()[0].attention,true)
   assert.equal(c.activeNotifications()[0].key,runKey)
 
+  page.nodes[1].liveState='failed'
+  page.nodes[1].lastError='连接失败'
+  c.trackChanges()
+  assert.equal(c.activeNotifications()[0].kind,'failed')
+  assert.match(elements.get('notif-btn').innerHTML,/需处理 1/)
+  assert.match(c.renderNotifRowHtml(c.activeNotifications()[0]),/连接失败/)
+  page.nodes[1].liveState='working'
+  c.trackChanges()
   // 3. Running task finishes -> immediately surfaces as finished notification!
   liveRun.state = 'done'
   liveRun.messageVersion = 'final1'
@@ -1198,6 +1206,8 @@ test('canvas redraws for question, owner, plan and execution changes; only execu
     for(const cls of ['beam-clip','run-orbit']) assert.equal(html.includes(cls),animated)
   }
   check('已完成',false)
+  node.liveState='failed'
+  check('执行失败',false)
   node.liveState='working'
   check('运行中',true)
   node.hasPendingQuestion=true

@@ -130,9 +130,10 @@ export async function callTeamTool(dispatch,name,args,selector) {
     if (!orcaSessionId) return {...child,message:'角色尚未启动',entries:[]}
     const chat = await dispatch('mindflow.readChat',{pageId,nodeId,expectedSessionId:orcaSessionId})
     const limit = Math.min(100,Math.max(1,Math.floor(Number(args.limit) || 8)))
-    const entries = (chat.entries || []).filter(e=>['user','assistant'].includes(e.role) && (!e.kind || e.kind==='message'))
-      .slice(-limit).map(({role,text=''})=>({role,text:role==='user' ? unpackPrompt(text) : text}))
-    return {...child,state:chat.state || child.state,entries}
+    const entries = (chat.entries || []).filter(e=>e.kind==='error' || ['user','assistant'].includes(e.role) && (!e.kind || e.kind==='message'))
+      .slice(-limit).map(({role,text='',kind,durationMs,detail})=>kind==='error'
+        ? {kind,text,durationMs,detail} : {role,text:role==='user' ? unpackPrompt(text) : text})
+    return {...child,state:chat.state || child.state,lastError:(chat.state || child.state)==='failed' ? chat.lastError || child.lastError : undefined,entries}
   }
   if (name !== 'dispatch_to_child_agent' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw Error('请填写委派任务')
   const parent = team.selfNode

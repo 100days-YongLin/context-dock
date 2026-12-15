@@ -189,6 +189,14 @@
         if (notifAttention(member)) alerts.push(member.key+':'+(n.pendingQuestionKey || member.plan?.rev || 'blocked'));
       }
       const updated=Math.max(...members.map(m=>m.updated));
+      const failures=members.filter(m=>m.node.liveState==='failed' && !m.running);
+      if (failures.length) {
+        const token='failure:'+JSON.stringify(failures.map(m=>[m.key,m.node.failureKey || m.node.lastError || m.updated]));
+        if (store.runningKeys[key]) { delete store.runningKeys[key]; dirty=true; }
+        if (store.dismissed[key]!==token) items.push({key,token,row,members,failed:true,attention:true,
+          kind:'failed',sortTime:updated,summary:failures[0].node.lastError,running:members.some(m=>m.running)});
+        if (!members.some(m=>m.running) || store.dismissed[key]!==token) continue;
+      }
       if (members.some(m=>m.running)) {
         const confirmed=members.some(m=>m.confirmed);
         const startedAt=store.runningKeys[key] || Date.now();
@@ -341,7 +349,7 @@
   }
 
   function notifAttention(member) {
-    return member.question || member.node.liveState==='blocked' || member.plan?.attention || member.plan?.failed;
+    return member.question || ['blocked','failed'].includes(member.node.liveState) || member.plan?.attention || member.plan?.failed;
   }
 
   function notifChildren(hit) {
@@ -370,10 +378,10 @@
     }
     const rows = children.slice(0,expanded ? children.length : preview).map(m=>{
       const alert = notifAttention(m);
-      const label = m.question?'待确认':alert?'需处理':m.running?'运行中':'';
+      const label = m.node.liveState==='failed'?'执行失败':m.question?'待确认':alert?'需处理':m.running?'运行中':'';
       const full = m.node.launchedModel || m.node.model || notifModelShort(m.node);
       return `<button type="button" class="notif-member" data-action="jump-notif" data-notif-key="${key}" data-member-id="${esc(m.node.id || m.key)}">
-        <span class="dot ${label?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
+        <span class="dot ${m.node.liveState==='failed'?'failed':label?'working':'done'}"></span><b title="${esc(m.node.title)}">${esc(m.node.title)}</b>
         <small title="${esc(full)}">${esc(notifMicroModel(m.node))}</small>
         ${label?`<span class="notif-state-tag ${alert?'warn':'running'}">${label}</span>`:''}
       </button>`;
@@ -404,11 +412,11 @@
       : (hit.failed ? '需处理' : '已完成');
     const meta = [row.item?.label || row.page?.title, model, host].filter(Boolean).join(' · ');
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
-    const rawSum = plan
+    const rawSum = hit.kind==='failed' ? hit.summary || '执行失败' : plan
       ? (plan.summary || n.lastAssistantMessage || plan.goal || '')
       : (n.lastAssistantMessage || row.session?.lastPreview || n.note || n.prompt || '');
     const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim();
-    const dotCls = hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
+    const dotCls = hit.kind==='failed'?'failed':hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
     const tagCls = hit.kind === 'running' ? 'running' : (hit.failed ? 'warn' : 'done');
     const sublist = grouped ? notifChildren(hit) : '';
     return `<div class="notif-item ${hit.kind}${grouped?' notif-group':''}" data-notif-key="${esc(hit.key)}">
@@ -433,12 +441,14 @@
     const runningList = items.filter(x => x.kind === 'running' && !x.muted);
     const mutedRunning = items.filter(x => x.kind === 'running' && x.muted);
     const finishedList = items.filter(x => x.kind === 'finished');
-    const totalActive = runningList.length + finishedList.length;
+    const failures=items.filter(x=>x.kind==='failed');
+    const totalActive = runningList.length + finishedList.length + failures.length;
 
     btn.classList.toggle('has-active', totalActive > 0);
     btn.setAttribute('aria-expanded', String(Boolean(ui.notifOpen)));
     if (totalActive > 0) {
       btn.innerHTML = `${ICONS.bell}` +
+        (failures.length ? `<span class="notif-pill failed">需处理 ${failures.length}</span>` : '') +
         (runningList.length ? `<span class="notif-pill running"><span class="dot working"></span><span>运行中 ${runningList.length}</span></span>` : '') +
         (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>已完成 ${finishedList.length}</span></span>` : '');
     } else if (mutedRunning.length > 0) {
@@ -449,14 +459,14 @@
 
     const pop = domNotifEl('notif-popover');
     if (pop && ui.notifOpen) {
-      paintNotifPopover(pop, runningList, finishedList, mutedRunning);
+      paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures);
       positionNotifPopover(btn, pop);
     }
   }
 
-  function paintNotifPopover(pop, runningList, finishedList, mutedRunning) {
-    const totalActive = runningList.length + finishedList.length;
-    let body = '';
+  function paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures=[]) {
+    const totalActive = runningList.length + finishedList.length + failures.length;
+    let body = failures.length ? `<div class="notif-sec-label">需处理 · ${failures.length}</div>`+failures.map(renderNotifRowHtml).join('') : '';
     if (runningList.length > 0) {
       body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
     }
@@ -567,7 +577,7 @@
       '未读': r=>r.unread,
       '本项目': r=>r.page?.id === activePage()?.id,
       '运行中': ({node:n,page})=>selfNodeRunning(n,taskHost(n,page)),
-      '待处理': ({node:n})=>['waiting','blocked','offline'].includes(n.liveState) || !findHostMeta(n.host).online,
+      '待处理': ({node:n})=>['waiting','blocked','offline','failed'].includes(n.liveState) || !findHostMeta(n.host).online,
       '有产出': ({node})=>node.outputs?.length,
       '已归档': r=>r.archived
     };

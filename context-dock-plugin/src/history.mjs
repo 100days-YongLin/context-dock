@@ -61,6 +61,47 @@ export const currentTool = `COALESCE((
 
 const terminalTurns=['completed','interrupted','failed','cancelled']
 
+const visible = alias => `${alias}.root=1 AND ${alias}.hidden=0 AND ${alias}.subagent_row=0 AND ${alias}.signed_out=0
+  AND NOT EXISTS (SELECT 1 FROM journal_removed_turns r WHERE r.session_id=${alias}.session_id AND r.epoch=${alias}.epoch AND r.turn_id=${alias}.turn_id)
+  AND NOT EXISTS (SELECT 1 FROM journal_item_tombstones tomb WHERE tomb.session_id=${alias}.session_id AND tomb.epoch=${alias}.epoch AND tomb.item_id=${alias}.item_id)`
+
+// Orca closes failed turns as completed + outcome=failure. Status rows have no
+// turn_id, so never look past the next user message or turn for their details.
+const failedTurn=a=>`(json_extract(${a}.payload_json,'$.body.state')='failed' OR json_extract(${a}.payload_json,'$.body.outcome')='failure')`
+const failureSql=a=>`json_object('ordinal',${a}.ordinal,
+  'durationMs',coalesce(json_extract(${a}.payload_json,'$.body.durationMs'),
+    json_extract(${a}.payload_json,'$.body.completedAt')-json_extract(${a}.payload_json,'$.body.startedAt')),
+  'reason',substr(coalesce(json_extract(${a}.payload_json,'$.body.error.message'),
+    json_extract(${a}.payload_json,'$.body.errorMessage'),
+    CASE WHEN json_type(${a}.payload_json,'$.body.error')='text' THEN json_extract(${a}.payload_json,'$.body.error') END),1,300),
+  'status',json((SELECT json_object('text',substr(json_extract(x.payload_json,'$.body.text'),1,300),
+    'detail',CASE WHEN json_extract(x.payload_json,'$.body.failure.detail.audience')='person'
+      THEN substr(json_extract(x.payload_json,'$.body.failure.detail.text'),1,900)
+      WHEN json_valid(json_extract(x.payload_json,'$.body.providerFrame.payload.head'))
+      THEN substr(json_extract(json_extract(x.payload_json,'$.body.providerFrame.payload.head'),'$.error.message'),1,900) END)
+    FROM journal_items x WHERE x.session_id=${a}.session_id AND x.epoch=${a}.epoch AND x.ordinal>${a}.ordinal
+      AND x.kind='status' AND ${visible('x')} AND json_extract(x.payload_json,'$.body.tone')='error'
+      AND x.ordinal < coalesce((SELECT min(b.ordinal) FROM journal_items b WHERE b.session_id=${a}.session_id
+        AND b.epoch=${a}.epoch AND b.root=1 AND b.ordinal>${a}.ordinal AND (b.kind='turn' OR b.message_role='user')),9223372036854775807)
+    ORDER BY x.ordinal LIMIT 1)))`
+
+function failureEntry(info) {
+  const clean=value=>typeof value==='string'?value.replace(/https?:\/\/[^\s]+|Bearer\s+\S+|(?:token|api[_-]?key|secret|password)\s*[:=]\s*\S+|sk-[\w-]{10,}/gi,'[已隐藏]').trim():''
+  const text=clean(info.status?.text) || clean(info.reason) || 'Agent 未能完成此回复'
+  const detail=clean(info.status?.detail)
+  return {kind:'error',ordinal:info.ordinal,text,detail:detail===text?'':detail,durationMs:Math.max(0,Number(info.durationMs)||0)}
+}
+
+export function parseJournalFacts(raw) {
+  const {failure,...facts}=JSON.parse(raw)
+  if (failure) {
+    facts.errorEntry=failureEntry(failure)
+    facts.lastError=facts.errorEntry.text
+    facts.failureKey=String(failure.ordinal)
+  }
+  return facts
+}
+
 // Read one epoch consistently for the sidebar, worker heartbeat and transcript.
 // A pointer left on a closed turn or a queued command alone is not execution.
 export const journalFactsSql=`json_object(
@@ -69,8 +110,10 @@ export const journalFactsSql=`json_object(
   'activeTurn',COALESCE(s.derived_turn_item_id,'')!='',
   'hasPendingQueue',EXISTS(SELECT 1 FROM journal_queue_cards q WHERE q.session_id=s.session_id AND q.epoch=s.epoch
     AND q.state NOT IN ('dispatched','withdrawn','cleared','cancelled','failed')),
-  'lastTurnState',(SELECT json_extract(t.payload_json,'$.body.state') FROM journal_items t
-    WHERE t.session_id=s.session_id AND t.epoch=s.epoch AND t.root=1 AND t.hidden=0 AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1),
+  'failure',json((SELECT CASE WHEN ${failedTurn('t')} THEN ${failureSql('t')} END FROM journal_items t
+    WHERE t.session_id=s.session_id AND t.epoch=s.epoch AND ${visible('t')} AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1)),
+  'lastTurnState',(SELECT CASE WHEN ${failedTurn('t')} THEN 'failed' ELSE json_extract(t.payload_json,'$.body.state') END FROM journal_items t
+    WHERE t.session_id=s.session_id AND t.epoch=s.epoch AND ${visible('t')} AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1),
   'newTurn',EXISTS(SELECT 1 FROM journal_items j WHERE j.session_id=s.session_id AND j.epoch=s.epoch
     AND j.root=1 AND j.hidden=0 AND j.item_id=s.derived_turn_item_id AND j.ordinal>(
       SELECT MAX(t.ordinal) FROM journal_items t WHERE t.session_id=s.session_id AND t.epoch=s.epoch AND t.kind='turn' AND t.root=1 AND t.hidden=0)),
@@ -89,6 +132,7 @@ export function journalState(agent,meta) {
   const ended=terminalTurns.includes(meta.lastTurnState)
   if (meta.lastTurnState==='running' || meta.newTurn ||
       (!ended && (meta.activeTurn || meta.hasRunningTool))) return busy ? agent.state : 'working'
+  if (meta.lastTurnState==='failed') return 'failed'
   if (!busy || quietMs<=2500) return agent.state
   if (!ended && (meta.hasPendingQueue || !meta.lastRole || meta.lastRole==='user') && quietMs<=5000) return agent.state
   return meta.lastRole || ended ? 'done' : 'idle'
@@ -96,10 +140,6 @@ export function journalState(agent,meta) {
 
 // Keep the index and transcript on the same visibility and resolution rules.
 // Search beyond the history window, returning only the requested fields.
-const visible = alias => `${alias}.root=1 AND ${alias}.hidden=0 AND ${alias}.subagent_row=0 AND ${alias}.signed_out=0
-  AND NOT EXISTS (SELECT 1 FROM journal_removed_turns r WHERE r.session_id=${alias}.session_id AND r.epoch=${alias}.epoch AND r.turn_id=${alias}.turn_id)
-  AND NOT EXISTS (SELECT 1 FROM journal_item_tombstones t WHERE t.session_id=${alias}.session_id AND t.epoch=${alias}.epoch AND t.item_id=${alias}.item_id)`
-
 export function pendingQuestionSql(session, epoch, ordinalOnly=false) {
   const questions="CASE WHEN q.kind='question' THEN json_extract(b.value,'$.questions') ELSE json_extract(b.value,'$.input.questions') END"
   return `(SELECT ${ordinalOnly ? 'q.ordinal' : `json_object('ordinal',q.ordinal,'id',coalesce(json_extract(b.value,'$.callId'),q.item_id),'questions',json(${questions}))`}
@@ -135,7 +175,7 @@ export async function journalPage(sid, cursor, db) {
     throw Error('历史记录位置无效，请重新打开会话')
   }
   const query = `
-    WITH recent AS (SELECT j.epoch, j.ordinal, j.kind, j.message_role AS role,
+    WITH recent AS (SELECT j.epoch, j.ordinal, j.kind, j.message_role AS role, CASE WHEN j.kind='turn' THEN ${failureSql('j')} END AS failure,
       CASE WHEN j.kind='message' THEN json_extract(j.payload_json,'$.body.blocks') END AS blocks,
       CASE WHEN j.kind='tool-call' THEN substr(json_extract(j.payload_json,'$.body.name'),1,160) END AS name,
       CASE WHEN j.kind='tool-call' THEN CASE
@@ -143,7 +183,7 @@ export async function journalPage(sid, cursor, db) {
         ELSE substr(json_extract(j.payload_json,'$.body.state'),1,50) END END AS state
     FROM journal_items j JOIN journal_chat_state s USING(session_id,epoch)
     WHERE j.session_id='${sid}' AND ${visible('j')}
-      AND (j.kind IN ('tool-call','question') OR (j.kind='message' AND j.message_role IN ('user','assistant')))
+      AND ((j.kind='turn' AND ${failedTurn('j')}) OR j.kind IN ('tool-call','question') OR (j.kind='message' AND j.message_role IN ('user','assistant')))
       ${cursor ? 'AND j.ordinal<'+cursor.before : ''}
     ORDER BY j.ordinal DESC LIMIT ${pageSize+1})
     SELECT recent.*${cursor?'':`, CASE WHEN ordinal=(SELECT MAX(ordinal) FROM recent)
@@ -159,22 +199,32 @@ export async function journalPage(sid, cursor, db) {
     // A turn can exist before its first message or tool is visible.
     const [row]=await querySqliteJson(db,`SELECT s.epoch,${journalFactsSql} AS facts FROM journal_chat_state s WHERE s.session_id='${sid}'`)
     if (!row || !uuid.test(row.epoch)) return null
-    const journal={...JSON.parse(row.facts),fetchedAt}
+    const journal={...parseJournalFacts(row.facts),fetchedAt}
     const state=journalState({state:'done'},journal)
     return state==='working' ? {epoch:row.epoch,entries:[],cursor:null,journal,state,pendingQuestion:null} : null
   }
   const epoch = rows[0].epoch
   if (!uuid.test(epoch) || (cursor && epoch!==cursor.epoch)) throw Error('会话历史已变更，请重新打开')
-  const entries = rows.slice(0,pageSize).reverse().map(({ordinal,kind,role,blocks,name,state})=>{
+  const entries = rows.slice(0,pageSize).reverse().map(({ordinal,kind,role,blocks,name,state,failure})=>{
+    if (kind==='turn') return failureEntry(JSON.parse(failure))
     if (kind==='tool-call') return {ordinal,kind:'tool',name,state}
     const parts = typeof blocks==='string' ? JSON.parse(blocks) : blocks
     const text = (parts || []).map(b=>b.type==='text' ? b.text : '').filter(Boolean).join('\n')
     const images=(parts || []).filter(b=>b.type==='image-ref' && typeof b.path==='string' && b.path).map(b=>({path:b.path}))
     return {ordinal,kind,role,text,...images.length?{images}:{}}
   })
-  const journal=cursor?null:{...JSON.parse(rows[0].facts),fetchedAt}
-  return {epoch,entries,
-    ...(!cursor && {pendingQuestion:normalizeQuestion(rows[0].pending,epoch),journal,state:journalState({state:'done'},journal)}),
+  const journal=cursor?null:{...parseJournalFacts(rows[0].facts),fetchedAt}
+  // Long tool-heavy runs can push both the turn marker and its prompt off page one.
+  let retryText
+  if (journal?.errorEntry && !journal.newTurn && !entries.some(e=>e.role==='user' && e.ordinal<journal.errorEntry.ordinal)) {
+    const [prompt]=await querySqliteJson(db,`SELECT json_extract(j.payload_json,'$.body.blocks') AS blocks
+      FROM journal_items j WHERE j.session_id='${sid}' AND j.epoch='${epoch}' AND ${visible('j')}
+      AND j.ordinal<${journal.errorEntry.ordinal} AND j.kind='message' AND j.message_role='user' ORDER BY j.ordinal DESC LIMIT 1`)
+    retryText=JSON.parse(prompt?.blocks || '[]').filter(b=>b.type==='text').map(b=>b.text).join('\n')
+  }
+  return {epoch,entries,...(retryText && {retryText}),
+    ...(!cursor && {pendingQuestion:journal.lastTurnState==='failed'?null:normalizeQuestion(rows[0].pending,epoch),journal,
+      ...(journal.lastError && !journal.newTurn && {lastError:journal.lastError,failureKey:epoch+':'+journal.failureKey}),state:journalState({state:'done'},journal)}),
     cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
 

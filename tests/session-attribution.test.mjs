@@ -42,7 +42,7 @@ test('fresh journal settles a refocused session but protects recent dispatches a
     assert.equal(await read(state,{activeTurn:true,lastTurnState:'running'}),'working')
     assert.equal(await read(state,{hasRunningTool:true,lastTurnState:null}),'working')
     for (const lastTurnState of ['completed','interrupted','failed','cancelled'])
-      assert.equal(await read(state,{activeTurn:true,lastTurnState}),state)
+      assert.equal(await read(state,{activeTurn:true,lastTurnState}),lastTurnState==='failed'?'failed':state)
   }
 })
 

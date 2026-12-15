@@ -1,5 +1,5 @@
   const byId = id => document.getElementById(id);
-  const stateLabels = {working:'运行中', waiting:'等待中', blocked:'需处理', offline:'离线', idle:'待启动', done:'已就绪'};
+  const stateLabels = {failed:'执行失败',working:'运行中', waiting:'等待中', blocked:'需处理', offline:'离线', idle:'待启动', done:'已就绪'};
   const findNodePlan = node => node.planId && ui.snap?.plans?.find(p=>p.id===node.planId);
   function planActivity(p) {
     const count=p.finished+'/'+p.count;
@@ -16,7 +16,7 @@
     for (const key of JSON.parse(localStorage.getItem('mf-dismissed-questions-v1') || '[]')) dismissedQuestions.add(key);
   } catch {}
   function needsAnswer(node,dismissed=dismissedQuestions) {
-    return Boolean(node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
+    return Boolean(node.liveState!=='failed' && node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
   // A live session supersedes the step flag saved when its launch began.
@@ -64,6 +64,7 @@
   }
 
   function cardStatus(node,host,plan,page=activePage(),children) {
+    if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
     const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));
     const working = selfNodeRunning(node,host,plan);

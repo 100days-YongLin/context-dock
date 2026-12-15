@@ -1,7 +1,7 @@
 // Read tab metadata only. Empty structured chats can be absent from agent list.
 import path from 'node:path'
 import os from 'node:os'
-import { pendingQuestionSql, journalFactsSql, journalState, profileDatabase, querySqliteJson } from './history.mjs'
+import { parseJournalFacts, pendingQuestionSql, journalFactsSql, journalState, profileDatabase, querySqliteJson } from './history.mjs'
 
 const query = `
 SELECT domain, '' AS part_key, payload FROM profile_state_documents
@@ -11,7 +11,7 @@ SELECT domain, part_key, payload FROM profile_state_document_parts
  WHERE domain='workspaceSession' AND part_key LIKE '["unifiedTabs",%';`
 
 const lineageQuery = `
-SELECT r.session_id AS sid,
+SELECT r.session_id AS sid,s.epoch AS epoch,
        json_extract(r.record_json, '$.options.model') AS model,
        json_extract(r.record_json, '$.options.effort') AS effort,
        json_extract(r.record_json,'$.createdAt') AS created_at,
@@ -78,8 +78,8 @@ async function sessionLineageMap() {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
       const pending=JSON.parse(row.pending_question || 'null'), question=pending?.questions?.[0]
-      map.set(row.sid,{fetchedAt,model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
-        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,...JSON.parse(row.facts)})
+      map.set(row.sid,{epoch:row.epoch,fetchedAt,model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
+        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,...parseJournalFacts(row.facts)})
     }
     return map
   } catch { return new Map() }
@@ -148,12 +148,14 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
     const meta = lineage.get(a.orcaSessionId)
     const model = a.model || meta?.model || ''
     const parentSessionId = a.parentSessionId || meta?.parentSessionId || ''
+    const state=journalState(a,meta)
     const repo=repos.get(String(a.worktreeId || '').split('::')[0])
     return {
       ...a,
       ...(meta?.lastActivityAt ? {lastActivityAt:meta.lastActivityAt} : {}),
-      ...(meta?.questionOrdinal ? {hasPendingQuestion:true,pendingQuestionTitle:meta.questionTitle,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
-      state:journalState(a,meta),
+      ...(state!=='failed' && meta?.questionOrdinal ? {hasPendingQuestion:true,pendingQuestionTitle:meta.questionTitle,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
+      state,
+      ...(state==='failed' && {lastError:meta?.lastError || '执行失败',failureKey:meta?.epoch+':'+meta?.failureKey}),
       ...(repo?.hiddenAt ? {repoHidden:true} : {}),
       ...(folder ? {folderPath:folder.workDir} : {}),
       ...(meta?.effort ? {effort:meta.effort} : {}),

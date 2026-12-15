@@ -444,7 +444,7 @@
     if (!edit.querySelector('svg')) edit.insertAdjacentHTML('beforeend',ICONS.pencil);
     const overview=scope==='groups' && {
       count:ui.overviewParts.reduce((count,p)=>count+p.roots.length,0),
-      busy:ui.overviewParts.some(p=>p.hasLive)
+      busy:ui.overviewParts.some(p=>p.hasLive),failed:ui.overviewParts.some(p=>p.hasFailure)
     };
     const signature = JSON.stringify([scope,activeIndex,rows,overview]);
     if (track.dataset.signature === signature) return;
@@ -454,12 +454,13 @@
       button.className = 'ws-tab' + (i === activeIndex ? ' active' : '');
       button.classList.toggle('is-running',row.busy>0);
       button.classList.toggle('is-finished',row.done>0);
+      button.classList.toggle('is-failed',row.failed>0);
       button.setAttribute('aria-pressed',String(i === activeIndex));
       if (track.id === 'group-tabs') {
         button.dataset.groupKey = row.key;
         button.dataset.groupLabel = row.label;
       }
-      const status = [row.busy && '运行中 '+row.busy,row.done && '已完成待查看 '+row.done].filter(Boolean);
+      const status = [row.failed && '执行失败 '+row.failed,row.busy && '运行中 '+row.busy,row.done && '已完成待查看 '+row.done].filter(Boolean);
       button.title = [row.tooltip,...status].join('\n');
       button.setAttribute('aria-label',[row.label,...status].join('，'));
       button.textContent = row.label;
@@ -485,7 +486,7 @@
     if (overview) {
       const tab=document.createElement('button');
       tab.dataset.overviewTab='true';
-      tab.className='ws-tab'+(ui.activeOverview?' active':'')+(overview.busy?' is-running':'');
+      tab.className='ws-tab'+(ui.activeOverview?' active':'')+(overview.busy?' is-running':'')+(overview.failed?' is-failed':'');
       tab.setAttribute('aria-pressed',String(ui.activeOverview));
       tab.innerHTML=(overview.busy?'<span class="tab-running-dot"></span>':'')+'活跃总览'+
         (overview.count?'<small>'+overview.count+'</small>':'');
@@ -511,19 +512,22 @@
   // also identifies native projects that have no MindFlow page yet.
   function applyTabActivity(groups,notifications) {
     const counts = new Map();
-    for (const {kind,muted,row} of notifications) {
+    for (const {kind,muted,row,running} of notifications) {
       const key = row.item.editKey;
       if (!counts.has(key)) counts.set(key,{busy:0,done:0});
       const count = counts.get(key);
-      if (kind==='running') count.busy++;
+      if (kind==='failed') count.failed=(count.failed || 0)+1;
+      if (kind==='running' || running) count.busy++;
       else if (kind==='finished' && !muted) count.done++;
     }
     for (const group of groups) {
-      group.busy = group.done = 0;
+      group.failed = group.busy = group.done = 0;
       for (const item of group.items) {
         const count = counts.get(item.editKey);
         item.busy = count?.busy ?? item.page?.runningCount ?? 0;
         item.done = count?.done || 0;
+        item.failed=count?.failed || 0;
+        group.failed+=item.failed;
         group.busy += item.busy;
         group.done += item.done;
       }
@@ -550,13 +554,13 @@
       || group.items.find(i=>i.page) || group.items[0];
     paintTabs(byId('group-tabs'),groups.map(g=>({
       editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g)?.page?.id || preferred(g)?.dir,
-      key:g.key,busy:g.busy,done:g.done
+      key:g.key,busy:g.busy,done:g.done,failed:g.failed
     })),ui.activeOverview?-1:groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
     if (ui.activeOverview) return paintPartitionTabs(byId('ws-tabs'),ui.overviewParts);
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       currentGroupKey:i.currentGroupKey,defaultGroupKey:i.defaultGroupKey,hasGroupOverride:i.hasGroupOverride,host:i.host,
       page:i.project ? null : {id:i.page.id,workDir:i.page.workDir,projectHost:i.page.projectHost},
-      key:i.page?.id || i.host + i.dir,busy:i.busy,done:i.done
+      key:i.page?.id || i.host + i.dir,busy:i.busy,done:i.done,failed:i.failed
     })),selected.items.findIndex(matches),i=>openProject(selected.items[i]),'items:'+selected.key);
   }

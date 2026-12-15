@@ -76,3 +76,22 @@ test('paused queue rejects stale auto-delivery and resumes on manual queue actio
   }
   assert.equal(calls.length,1)
 })
+
+test('failed turns pause queued commands until explicit resume, one acknowledgement per dispatch',async()=>{
+  const node={id:'n',orcaSessionId:'sid'},state={pages:[{id:'p',nodes:[node]}]}
+  const calls=[],input={pageId:'p',nodeId:'n'}
+  const queue=createMessageQueue({read:()=>state,save:fn=>fn(state),send:async args=>calls.push(args)})
+  const live={state:'failed',failureKey:'e:1'}
+  for (const text of ['first','second']) await queue.mutate({...input,op:'enqueue',text})
+  const head={...input,itemId:node.messageQueue[0].id}
+  assert.ok(queue.guardFailure(input,node,live))
+  await queue.deliver(head)
+  assert.equal(calls.length,0)
+  assert.equal(node.messageQueue.length,2)
+  await queue.mutate({...input,op:'resume'})
+  assert.equal(queue.guardFailure(input,node,live),false)
+  await queue.deliver(head)
+  assert.equal(calls.length,1)
+  assert.ok(queue.guardFailure(input,node,{...live,failureKey:'e:2'}))
+  assert.equal(node.queuePaused,true)
+})

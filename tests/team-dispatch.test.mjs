@@ -144,6 +144,16 @@ test('MCP over stdio and Hub: refresh roster, launch a remote role, enqueue, ste
   assert.equal(entries.length,2)
   assert.equal(entries[0].text,remote.payload.node.prompt)
   assert.equal(entries[1].text,'检查完毕')
+  const failure={orcaSessionId:'review-sid',state:'failed',lastError:'连接失败',failureKey:'epoch:55'}
+  await api('worker/heartbeat',{workerId:'mini',agents:[failure]})
+  const task=(await call('list_child_agents')).children[0]
+  assert.equal(task.state,'failed')
+  assert.equal(task.lastError,'连接失败')
+  const failedRead=call('read_child_agent',{role})
+  await job('mini','review-sid',{...failure,entries:[{kind:'error',text:'连接失败',detail:'超时',durationMs:100}]})
+  const result=await failedRead
+  assert.equal(result.entries[0].kind,'error')
+  assert.equal(result.lastError,'连接失败')
   assert.equal(buildSnapshot().catalog.hosts.length,2)
 })
 

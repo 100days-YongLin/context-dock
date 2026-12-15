@@ -1518,3 +1518,25 @@ if [ "$1 $2" = "agent list" ]; then echo '${JSON.stringify({agents:cli})}'; else
     assert.equal(snap.unboundLiveSessions.length,0)
   }
 })
+
+test('Hub pauses the queue on a failed heartbeat and requires explicit recovery',async t=>{
+  const dir=fixture(t)
+  const node={id:'n',host:'mac',orcaSessionId:'sid',inputs:[],messageQueue:[{id:'q_test123',text:'后续任务'}]}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
+  const {api,buildSnapshot}=await hub(t,dir)
+  const agent={orcaSessionId:'sid',state:'failed',failureKey:'e:1',lastError:'网络异常'}
+  for (const agents of [[],[agent],[agent]]) {
+    const {jobs}=await api('worker/heartbeat',{workerId:'mac',agents})
+    assert.equal(jobs.length,0)
+  }
+  const snap=buildSnapshot(), failed=snap.pages[0].nodes[0]
+  assert.equal(snap.totalRunning,0)
+  assert.equal(failed.liveState,'failed')
+  assert.equal(failed.lastError,'网络异常')
+  assert.equal(failed.queuePaused,true)
+  assert.equal(failed.messageQueue.length,1)
+  await api('request',{name:'mindflow.queue',input:{pageId:'p',nodeId:'n',op:'resume'}})
+  const {jobs:[next]}=await api('worker/poll?workerId=mac')
+  assert.match(next.payload.node.prompt,/后续任务/)
+  await api('worker/result',{jobId:next.jobId,result:{workerId:'mac',orcaSessionId:'sid'}})
+})

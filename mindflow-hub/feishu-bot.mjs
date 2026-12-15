@@ -133,13 +133,13 @@ export function cleanConclusionForTeam(raw,secret={}) {
 
 function cardFor(event,bot,secret) {
   const {page,node,type}=event
-  const question=type==='question',test=type==='test'
+  const question=type==='question',test=type==='test',failure=type==='failure'
   secret={...secret,metadata:[node?.model,node?.launchedModel,node?.sessionHost,node?.host]}
   const plain=value=>redact(value,secret).replace(/[|`*#>\r\n]/g,' ').trim()
   const name=plain(node?.title) || '任务'
-  const title=test?'连接验证 · '+plain(bot.name):question?name+' · 待确认事项':
+  const title=failure?name+' · 执行失败':test?'连接验证 · '+plain(bot.name):question?name+' · 待确认事项':
     plain(event.headline) || name+' · 结论汇报'
-  const conclusion=test?'这是一条 MindFlow 连接测试消息。':question?
+  const conclusion=failure?(cleanConclusionForTeam(node.lastError,secret) || '当前回合执行失败，请返回 MindFlow 查看详情。'):test?'这是一条 MindFlow 连接测试消息。':question?
     cleanConclusionForTeam(node.pendingQuestionTitle,secret) || '有新的问题等待确认。':
     cleanConclusionForTeam(event.conclusion ?? node.lastAssistantMessage,secret)
   if (!conclusion) return null
@@ -150,7 +150,7 @@ function cardFor(event,bot,secret) {
   const note=test?'MindFlow · 连接测试':[plain(page.title),name,files.length?'产出 '+files.slice(0,3).join('、'):''].filter(Boolean).join(' · ')
   return {
     config:{wide_screen_mode:true},
-    header:{template:test?'wathet':question?'orange':'turquoise',title:{tag:'plain_text',content:title.slice(0,180)}},
+    header:{template:failure?'red':test?'wathet':question?'orange':'turquoise',title:{tag:'plain_text',content:title.slice(0,180)}},
     elements:[{tag:'div',text:{tag:'lark_md',content}},{tag:'note',elements:[{tag:'plain_text',content:note.slice(0,500)}]}]
   }
 }
@@ -437,6 +437,8 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
         continue
       }
       const cursor=next[key]={...old,version,question,files,outputKeys,active:active || Boolean(old?.active && blocked)}
+      const failure=node.liveState==='failed' ? (node.failureKey || hash([node.orcaSessionId,node.lastError])) : ''
+      cursor.failure=failure || old?.failure || ''
       if (!old) continue
       delete cursor.candidateAt
       delete cursor.candidateVersion
@@ -453,8 +455,10 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
         if (active && old.stoppedTurn==='settled') delete cursor.stoppedTurn
         else continue
       }
+      // Seed historical failures silently on upgrade, even with a pending queue.
       let type
-      if (question && question!==old.lastQuestion && question!==old.question && bot.notifyOnQuestion!==false) type='question'
+      if (failure && failure!==old.failure && old.failure!==undefined && bot.notifyOnDone!==false) type='failure'
+      if (!failure && question && question!==old.lastQuestion && question!==old.question && bot.notifyOnQuestion!==false) type='question'
       if (question) cursor.lastQuestion=question
       const done=!active && !blocked && !failed && node.liveState==='done'
       const candidate=done && (old.active || old.version!==version)

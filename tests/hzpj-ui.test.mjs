@@ -18,9 +18,12 @@ function setup() {
     openModal(){
       for(const k of ['total','add','refresh','list','project']) fields['hzpj-'+k]={}
       Object.assign(fields['hzpj-list'],{addEventListener(_,fn){this.paint=fn},dispatchEvent(){this.paint()}})
-      Object.assign(fields['hzpj-project'],{add(){},replaceChildren(){},selectedIndex:0})
+      Object.assign(fields['hzpj-project'],{
+        add(option){this.options.push(option)},replaceChildren(){this.options=[]},selectedIndex:0
+      })
     },
-    Option:class {},ICONS:{external:'↗',hzpj:'✓'},esc:s=>String(s).replaceAll('<','&lt;'),
+    Option:class {constructor(text,value){this.text=text;this.value=value}},
+    ICONS:{external:'↗',hzpj:'✓'},esc:s=>String(s).replaceAll('<','&lt;'),
     callHub:async(...args)=>{calls.push(args);return {name:'私有姓名',items}},
     resourceMutation:async(...args)=>calls.push(args)
   })
@@ -59,6 +62,29 @@ test('one coalesced local read, live grouped counts, empty and disconnected are 
   env.callHub=async()=>({items:[]})
   await env.refreshHzpj(true)
   assert.match(env.hzpjCaption(''),/^0 项/)
+})
+
+test('picker merges accessible and pending projects by ID and connects zero-item projects after refresh',async()=>{
+  const {env,page,calls,fields}=setup()
+  const projects=[{id:'a',name:'项目新名'},{id:'c',name:'空项目'}]
+  env.callHub=async()=>({name:'私有姓名',projects,items})
+  env.openHzpj(page,{taskId:'agent',direction:'downstream'})
+  await env.refreshHzpj()
+  const select=fields['hzpj-project']
+  assert.deepEqual(select.options.map(o=>[o.value,o.text]),[
+    ['','我的全部任务 · 3'],['a','项目新名 · 2'],['c','空项目 · 0'],['b','项目b · 1']
+  ])
+  select.value='c'
+  select.onchange()
+  env.callHub=async()=>({projects,items:[]})
+  await fields['hzpj-refresh'].onclick()
+  assert.equal(select.value,'c')
+  assert.equal(fields['hzpj-total'].textContent,'0 项待办')
+  assert.equal(fields['hzpj-add'].disabled,false)
+  await fields['hzpj-add'].onclick()
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['p','addResourceNode',{
+    resourceType:'hzpj',projectId:'c',title:'空项目',connectToTaskId:'agent',connectDirection:'downstream'
+  }]])
 })
 
 test('read-only details encode item numbers, escape labels and never render personal rows on cards',async()=>{

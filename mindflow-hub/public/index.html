@@ -6576,8 +6576,11 @@ SOFTWARE.
       && ['local','remote-bridged'].includes(ui.snap?.hubMode);
   }
 
-  function hzpjGroups(items) {
+  function hzpjGroups(items,projects=[]) {
     const scopes=new Map([['',{title:'我的全部任务',items}]]);
+    for (const {id,name} of projects) {
+      if (id && name && !scopes.has(id)) scopes.set(id,{title:name,items:[]});
+    }
     for (const item of items) {
       const {projectId,projectName}=item;
       if (!projectId || !projectName) continue;
@@ -6601,8 +6604,8 @@ SOFTWARE.
     }
     if (hzpjPending) return hzpjPending;
     if (!force && Date.now()-hzpjCheckedAt<30000) return;
-    hzpjPending=callHub('mindflow.hzpjOverview').then(({items})=>{
-      hzpjScopes=localHzpj() && Array.isArray(items)?hzpjGroups(items):null;
+    hzpjPending=callHub('mindflow.hzpjOverview').then(({items,projects})=>{
+      hzpjScopes=localHzpj() && Array.isArray(items)?hzpjGroups(items,projects):null;
     }).catch(()=>{hzpjScopes=null;}).finally(()=>{
       hzpjPending=null;
       hzpjCheckedAt=Date.now();
@@ -6657,7 +6660,7 @@ SOFTWARE.
         return;
       }
       if (select && !scopes.has(id)) {
-        total.textContent='该项目暂无待办';
+        total.textContent='该项目已不在可选范围内';
         list.textContent='请重新选择项目范围。';
         return;
       }

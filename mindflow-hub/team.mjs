@@ -43,7 +43,7 @@ export function resolveNodeTeam(snapshot,{parentSessionId='',nodeId='',pageId=''
   const parent = page.nodes.find(n=>n.id === selfNode.parentId) || null
   const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === selfNode.id).map(c=>describeChild(c,page))
   const resources = (ids,output=false)=>page.nodes.filter(n=>n.kind==='resource' && ids?.includes(n.id) &&
-    (output ? n.resourceType!=='hzpj' : n.resourceType!=='feishu-bot')).map(n=>{
+    (output || n.resourceType!=='feishu-bot')).map(n=>{
       if (n.resourceType==='hzpj') return {id:n.id,resourceType:'hzpj',title:n.title,projectId:n.projectId}
       if (n.resourceType==='server') return {...n,status:serverStatus(snapshot,n)}
       if (n.resourceType!=='feishu-bot') return n
@@ -101,7 +101,6 @@ export function formatTeamRosterBlock({selfNode,parent,children=[],upstreams=[],
       lines.push(line('- '+ref+(r.content?' 摘要('+r.content.slice(0,1200)+')':'')))
     }
   }
-  downstreams = downstreams.filter(r=>r.resourceType!=='hzpj')
   if (downstreams.length) {
     lines.push('关联下游输出目标：')
     if (downstreams.some(r=>r.resourceType==='feishu')) lines.push('仅当用户要求写出、更新或同步到下游飞书文档时，使用 lark-doc 技能或 lark-cli docs 写入下游文档。')
@@ -112,7 +111,13 @@ export function formatTeamRosterBlock({selfNode,parent,children=[],upstreams=[],
         '推送内容必须严格遵守下方【群汇报预制规范】。面向多人协作群，严禁包含「老板」等个人称呼或「已发送至飞书机器人」等过程话术，只汇报精炼结论。')
       for (const b of bots) lines.push(line('- [下游飞书机器人: '+b.title+'] botId('+b.botId+') 群汇报预制规范('+b.presetPrompt+')'))
     }
-    for (const r of downstreams) if (r.resourceType!=='feishu-bot') lines.push(r.resourceType==='server'?serverLine(r,true):r.resourceType==='github'?repoLine(r,true):line('- [下游飞书文档: '+r.title+'] 链接('+r.url+') token('+r.docToken+')'))
+    for (const r of downstreams) {
+      if (r.resourceType==='feishu-bot') continue
+      if (r.resourceType==='hzpj') lines.push(hzpjLine(r,true))
+      else if (r.resourceType==='server') lines.push(serverLine(r,true))
+      else if (r.resourceType==='github') lines.push(repoLine(r,true))
+      else lines.push(line('- [下游飞书文档: '+r.title+'] 链接('+r.url+') token('+r.docToken+')'))
+    }
   }
   return lines.join('\n')+'\n\n'
 }
@@ -217,8 +222,9 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
   if (link && (!task || isRes(task))) throw Error('请将资料节点连向 AI 任务节点')
   if (!adding && !isRes(res)) throw Error('资料节点不存在')
   const type = adding ? data.resourceType : res.resourceType
-  if (downstream && type==='hzpj' && op!=='unlinkResource') throw Error('HZPJ 只读项目仅可作为上游输入')
-  const tasks = page.nodes.filter(n=>!isRes(n) && (n===task || (!adding && n.upstreamIds?.includes(res.id))))
+  let removedInput = false
+  const tasks = link && type==='hzpj' ? [task] :
+    page.nodes.filter(n=>!isRes(n) && (n===task || (!adding && n.upstreamIds?.includes(res.id))))
   const prior = new Map(tasks.map(n=>[n,taskInputs(page,n)]))
   if (adding || editing) {
     const host = type==='hzpj' ? 'local' : (adding ? data.host : res.host) || page.projectHost || 'local'
@@ -226,6 +232,9 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
     if (type==='hzpj') {
       const projectId = data.projectId ?? res?.projectId ?? ''
       if (typeof projectId!=='string' || !/^[a-zA-Z0-9_-]{0,128}$/.test(projectId)) throw Error('HZPJ 项目标识无效')
+      if (editing && page.nodes.some(n=>n!==res && isRes(n) && n.resourceType===type && n.projectId===projectId)) {
+        throw Error('当前画布已存在该 HZPJ 项目，请连接已有卡片')
+      }
       const title = data.title ?? (res?.projectId===projectId ? res.title : '')
       if (projectId && (typeof title!=='string' || !title.trim())) throw Error('请选择 HZPJ 项目')
       source = {projectId,title:projectId ? title.trim().replace(/[\r\n]/g,' ').slice(0,160) : '全部我的任务'}
@@ -282,8 +291,9 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
       }
     }
     if (adding && type==='file' && data.size>0) res.size=Number(data.size)
-    if (type==='hzpj') Object.assign(res,source)
-    else if (editing || !res.title) {
+    if (type==='hzpj') {
+      if (editing || !res.title) Object.assign(res,source)
+    } else if (editing || !res.title) {
       const changed = source.url!==res.url || source.filePath!==res.filePath
       const title = String(data.title || '').trim().replace(/[\r\n]/g,' ').slice(0,160)
       if (changed) { res.content=''; if (editing) res.size=0 }
@@ -302,7 +312,15 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
     const key = downstream?'downstreamIds':'upstreamIds'
     const ids = new Set(task[key])
     if (op==='unlinkResource') ids.delete(res.id)
-    else ids.add(res.id)
+    else {
+      ids.add(res.id)
+      // The most recent HZPJ connection replaces the opposite edge on this task only.
+      const opposite = downstream?'upstreamIds':'downstreamIds'
+      if (type==='hzpj' && task[opposite]?.includes(res.id)) {
+        task[opposite]=task[opposite].filter(id=>id!==res.id)
+        removedInput=downstream
+      }
+    }
     // Remember the first owner even when later subscribers precede it in page order.
     const owners=page.nodes.filter(n=>n.kind!=='resource' && (n.upstreamIds?.includes(res.id) || n.downstreamIds?.includes(res.id)))
     task[key]=[...ids]
@@ -318,7 +336,10 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
       if (n[key]?.includes(res.id)) n[key]=n[key].filter(id=>id!==res.id)
     }
   }
-  for (const [n,previous] of prior) if (res?.resourceType!=='feishu-bot' && n.orcaSessionId && (!link || !downstream)) sync(n,previous)
+  for (const [n,previous] of prior) {
+    if (res?.resourceType==='feishu-bot' || !n.orcaSessionId) continue
+    if (!link || !downstream || (removedInput && n===task)) sync(n,previous)
+  }
   return true
 }
 

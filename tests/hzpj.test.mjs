@@ -77,14 +77,13 @@ test('never relay upstream errors, malformed config or echoed tokens',async()=>{
 })
 
 for (const base of ['context-dock-plugin/src','mindflow-hub']) {
-  test(base+' HZPJ is upstream only, deduplicated by project, with reference-only context',async()=>{
+  test(base+' HZPJ upstream is deduplicated by project, with reference-only context',async()=>{
     const {taskInputs,mutateResources,resolveNodeTeam,formatTeamRosterBlock}=await import('../'+base+'/team.mjs')
     const {contextHeader}=await import('../'+base+'/context.mjs')
     const task={id:'a'},page={id:'p',nodes:[task]}
     const change=(op,data)=>mutateResources(page,op,data,()=>String(page.nodes.length),()=>{})
     const data={resourceType:'hzpj',projectId:'p1',title:'项目一',connectToTaskId:'a',
       host:'remote',url:'bad',content:bot.token,items:[item],token:bot.token}
-    assert.throws(()=>change('addResourceNode',{...data,connectDirection:'downstream'}),/上游/)
     assert.throws(()=>change('addResourceNode',{...data,projectId:'bad\nid'}),/标识/)
     change('addResourceNode',data)
     change('addResourceNode',data)
@@ -93,7 +92,6 @@ for (const base of ['context-dock-plugin/src','mindflow-hub']) {
     assert.equal(page.nodes[2].title,'全部我的任务')
     assert.equal(page.nodes[1].host,'local')
     const link={taskId:'a',resourceId:'1'}
-    assert.throws(()=>change('linkResource',{...link,direction:'downstream'}),/上游/)
     change('updateResourceNode',{...data,nodeId:'1',title:'新名称'})
     assert.doesNotMatch(JSON.stringify(page),/mock-secret|P-1|bad/)
     const inputs=taskInputs(page,task)
@@ -107,5 +105,50 @@ for (const base of ['context-dock-plugin/src','mindflow-hub']) {
     }
     change('unlinkResource',link)
     assert.deepEqual(taskInputs(page,task),[])
+  })
+
+  test(base+' HZPJ downstream drop, reuse, reverse and unlink preserve unrelated edges',async()=>{
+    const {taskInputs,mutateResources,resolveNodeTeam,formatTeamRosterBlock}=await import('../'+base+'/team.mjs')
+    const task={id:'a',orcaSessionId:'session'},other={id:'b',orcaSessionId:'other'}
+    const page={id:'p',nodes:[task,other]},syncs=[]
+    const change=(op,data)=>mutateResources(page,op,data,()=>String(page.nodes.length),
+      (node,previous)=>syncs.push([node.id,previous.length,taskInputs(page,node).length]))
+    const drop={resourceType:'hzpj',projectId:'p1',title:'项目一',connectToTaskId:'a',
+      connectDirection:'downstream',offset:{x:312,y:-16},content:bot.token,items:[item]}
+    change('addResourceNode',drop)
+    const card=page.nodes[2]
+    assert.equal(card.freePosition,true)
+    assert.deepEqual(card.offset,drop.offset)
+    assert.deepEqual(task.downstreamIds,[card.id])
+    assert.deepEqual(taskInputs(page,task),[])
+    const link={resourceId:card.id,taskId:'a',direction:'downstream'}
+    change('linkResource',link)
+    change('addResourceNode',{...drop,offset:{x:500,y:222}})
+    assert.equal(page.nodes.length,3)
+    assert.deepEqual(card.offset,drop.offset)
+    assert.deepEqual(task.downstreamIds,[card.id])
+    assert.deepEqual(syncs,[])
+    const team=resolveNodeTeam({pages:[page]},{nodeId:'a'})
+    assert.deepEqual(team.downstreams,[{id:card.id,resourceType:'hzpj',title:'项目一',projectId:'p1'}])
+    const prompt=formatTeamRosterBlock(team)
+    assert.match(prompt,/关联 HZPJ 项目，只有用户明确要求才可写入，建立连线不触发写入。.*p1.*项目一/)
+    assert.doesNotMatch(prompt,/飞书|undefined|只读|mock-secret|P-1/)
+    assert.doesNotMatch(JSON.stringify(page),/mock-secret|P-1/)
+    change('linkResource',{...link,taskId:'b',direction:'upstream'})
+    change('linkResource',{...link,direction:'upstream'})
+    assert.deepEqual(task.downstreamIds,[])
+    assert.deepEqual(task.upstreamIds,[card.id])
+    change('addResourceNode',drop)
+    assert.deepEqual(task.upstreamIds,[])
+    assert.deepEqual(task.downstreamIds,[card.id])
+    assert.deepEqual(other.upstreamIds,[card.id])
+    assert.deepEqual(syncs,[['b',0,1],['a',0,1],['a',1,0]])
+    change('unlinkResource',link)
+    assert.deepEqual(task.downstreamIds,[])
+    change('linkResource',link)
+    assert.deepEqual(task.downstreamIds,[card.id])
+    assert.equal(syncs.length,3)
+    change('addResourceNode',{resourceType:'hzpj',projectId:''})
+    assert.throws(()=>change('updateResourceNode',{nodeId:card.id,projectId:''}),/已有卡片/)
   })
 }

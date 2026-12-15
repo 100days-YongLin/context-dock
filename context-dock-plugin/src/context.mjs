@@ -23,8 +23,9 @@ export function compactInputs(inputs) {
   })
 }
 
-export function hzpjLine({title,projectId}) {
+export function hzpjLine({title,projectId},output=false) {
   const scope = projectId ? JSON.stringify({projectId,title}) : '全部我的任务'
+  if (output) return '- 关联 HZPJ 项目，只有用户明确要求才可写入，建立连线不触发写入。范围 '+scope
   return '- HZPJ '+scope+'。仅使用本机 hzpj_personal 只读查询，先用 hzpj_whoami 确认 human，再用 hzpj_list_my_work_items 读取我的任务'+
     (projectId?'，按 projectId 筛选':'')+'。不可写入或自动同步，工具不可用时停止查询。'
 }

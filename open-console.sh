@@ -3,9 +3,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ORCA_BIN="/Applications/Orca.app/Contents/Resources/bin/orca"
 
-if ! lsof -iTCP:18960 -sTCP:LISTEN -t >/dev/null 2>&1; then
-  nohup /usr/local/bin/node "$ROOT_DIR/context-dock-plugin/src/dashboard-server.mjs" >/tmp/contextdock-dashboard.log 2>&1 &
-  sleep 0.5
+if ! curl -fs http://127.0.0.1:18960/api/health | grep -q context-dock-local; then
+  "$ROOT_DIR/scripts/install-dashboard.sh"
 fi
 
 if [ -x "$ORCA_BIN" ]; then

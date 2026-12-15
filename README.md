@@ -19,10 +19,8 @@ ContextDock 解决在多项目、多层级子任务、多 AI 客户端（Orca / 
 - **「上输入 · 下产出」迭代闭环**：
   - AI 完成任务调用 `record_task_output` 后，总结报告 (`result.md`) 与产出文件自动归档至该节点的 `outputs/`，并同步更新 Orca 左栏工作区卡片摘要与未读提醒；
   - 产出文件既可一键在 Orca 标签页或 Finder 打开，**也可直接打勾 `☑` 作为下一轮迭代任务的输入上下文**。
-- **双视图 + 多通道启动**：
-  - **Orca 右侧栏原生面板**：紧凑跟随左栏项目切换，随手勾选与查看产出；
-  - **全宽三栏总控台**：支持 `Cmd+Shift+K`、点击底部状态栏、运行 `./open-console.sh` 或在 Orca 内双击 `ContextVault/ContextDock.contextdock` 展开；
-  - 支持一键拉起 `🐋 Orca · Antigravity`、`🐋 Orca · Codex`、`⚡ Orca 后台会话` 及桌面原生屏幕操控最佳的 `🖥 Codex App`。
+- **后台服务**。运行 `./open-console.sh` 打开 MindFlow，或直接访问已启动的 http://127.0.0.1:18960/ 。
+
 
 ---
 
@@ -53,11 +51,10 @@ context-dock/
 │       ├── vault-core.mjs              # ContextVault 本地文件系统存储引擎
 │       ├── feishu-sync.mjs             # 飞书 URL 挂载、MD 一键转飞书文档与增量同步引擎
 │       ├── mcp-server.mjs              # 标准 MCP (stdio) 上下文供血与产出归档服务
-│       ├── panel.tsx                   # Orca 右侧栏原生组件面板
-│       ├── editor.html                 # 全宽三栏总控台界面 (Custom Editor & Web Tab)
+│       ├── editor.html                 # 本机 HTTP 页面
 │       ├── dashboard-server.mjs        # 本地 127.0.0.1 实时 SSE 总控台服务
 │       ├── macos-bridge.mjs            # macOS 原生选文件弹窗 & 多端启动桥接
-│       └── worker.ts                   # Orca Worker (项目同步 / 状态栏 / Hooks)
+│       └── remote-hub-bridge.mjs       # 算力桥接
 ├── mindflow-hub/                       # 24/7 Ubuntu 独立常驻总控后端 + 多算力机器反向接入代理
 │   ├── server.mjs                      # 零第三方依赖常驻 HTTP/SSE/Long-Poll 总控服务 (Ubuntu)
 │   ├── worker-agent.mjs                # 算力机反向心跳与领任务代理 (Mac Mini / MacBook Pro)
@@ -138,7 +135,8 @@ orca plugin test ./context-dock-plugin
 # 3. 加载进 Orca 开发插件目录（首次加载按提示附加 --approve <fingerprint> 或在 Orca Settings → Plugins 中启用）
 orca plugin dev load ./context-dock-plugin
 
-# 4. 随时打开全宽三栏总控台
+# 4. macOS 安装或更新用户级后台服务，然后打开画布
+./scripts/install-dashboard.sh
 ./open-console.sh
 ```
 

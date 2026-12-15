@@ -1,4 +1,4 @@
-import { readRemoteHubConfig } from './remote-hub-bridge.mjs'
+import { readRemoteHubConfig, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -244,6 +244,7 @@ function listenWithFallback(server, startPort) {
     const tryPort = (p) => {
       const onError = (err) => {
         server.removeListener('listening', onListening)
+        if (process.env.MINDFLOW_FIXED_PORT==='1') return reject(err)
         if (err && err.code === 'EADDRINUSE' && p < startPort + 20) {
           tryPort(p + 1)
         } else if (err && err.code === 'EADDRINUSE') {
@@ -267,6 +268,7 @@ function listenWithFallback(server, startPort) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   ensureDashboardServer({ preferredPort: Number(process.env.PORT) || 18960 }).then(({ url }) => {
+    void syncEmbeddedRemoteWorker().catch(console.error)
     console.log(`ContextDock Full-Width Dashboard running at ${url}`)
   })
 }

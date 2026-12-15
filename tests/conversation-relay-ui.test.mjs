@@ -28,7 +28,8 @@ function fixture(patch={}) {
     writeQueue:async(_,n,args)=>queue.push(args)})
   vm.runInContext([
     part('canvas','  function effortRelay','  function openEffortPopover'),
-    part('navigation','  function sessionRelay','  function selfNodeRunning'),
+    source('browser-draft'),
+    part('navigation','  function isLegacyCodex','  function selfNodeRunning'),
     part('workspace','  function renderSendControls','  function bindInspectorResizer'),
     part('chat','  async function dispatchOptimisticSend','  async function stopInspectorPrompt'),
     part('chat','  async function sendInspectorPrompt',"  document.getElementById('ins-input').addEventListener")
@@ -69,7 +70,10 @@ test('idle conversation switches once without answer flags, ordinary steering an
   const native=fixture({agent:'codex-native'})
   assert.equal(native.kind,'')
   await native.c.sendInspectorPrompt({steer:true})
-  assert.equal(native.queue.length,1)
+  assert.equal(native.queue.length,0)
+  assert.equal(native.calls.length,0)
+  assert.equal(native.inp.value,'继续')
+  assert.equal(native.attachments.length,2)
   const ordinary=fixture({model:'a'})
   await ordinary.c.sendInspectorPrompt({steer:true})
   assert.equal(ordinary.calls[0].steer,true)
@@ -131,4 +135,96 @@ test('effort-only handoff avoids a false model switch and does not mark a full h
   const html=ctx.renderChatStreamHtml([entry],'GPT','done',null,false,{modelId:'gpt-id'})
   assert.match(html,/已用新配置接续对话/)
   assert.doesNotMatch(html,/→|省略|gpt-id/)
+})
+
+function browserFixture(bridged=false,patch={}) {
+  const host=bridged?'worker':'local'
+  const f=fixture({host,sessionHost:host,liveState:'done',model:'a',...patch})
+  const {c,inp}=f, page=c.activePage()
+  Object.assign(c.ui.snap,{hubMode:bridged?'remote-bridged':'local',hubConfig:{enabled:bridged,workerId:host},
+    catalog:{hosts:[{id:host,online:true}]}})
+  c.ui.inspectorOpen=true
+  Object.assign(c,{isOrcaFrame:false,location:{protocol:'http:',hostname:'localhost'},composer:inp,
+    esc:String,draftKey:()=> 'draft',showToast(){},findHostMeta:()=>({id:host})})
+  vm.runInContext(part('client','  function clientLocal','  function clientTimeout'),c)
+  inp.setRangeText=(s,a,b)=>{inp.value=inp.value.slice(0,a)+s+inp.value.slice(b)}
+  inp.oninput=()=>{}
+  const button={dataset:{target:c.browserTarget(page,f.node)}}
+  return {...f,insert:()=>c.insertBrowserDraft(button),button:()=>c.browserDraftButton(page,f.node)}
+}
+
+test('background browser is local, explicit, idempotent and limited to one draft',async()=>{
+  for(const bridged of [false,true]){
+    const f=browserFixture(bridged)
+    assert.match(f.button(),/后台浏览器/)
+    f.insert()
+    const draft=f.inp.value
+    f.insert()
+    assert.equal(f.inp.value,draft)
+    assert.match(draft,/mindflow_browser Playwright MCP.*独立无头浏览器.*不接管.*不可用时停止.*禁止回退.*未登录.*browser_close.*\n继续$/)
+    assert.equal(f.calls.length,0)
+    assert.equal(f.attachments.length,2)
+    await f.c.sendInspectorPrompt()
+    assert.equal(f.calls[0].promptOverride,draft)
+    assert.equal(f.inp.value,'')
+    f.inp.value='普通消息'
+    await f.c.sendInspectorPrompt()
+    assert.equal(f.calls[1].promptOverride,'普通消息')
+  }
+})
+
+test('browser draft stays unsent when empty, changing machines, remote, offline or queued',async()=>{
+  for (const change of [
+    f=>{f.node.host='remote'},
+    f=>{f.node.sessionHost='remote'},
+    f=>{f.node.agent='antigravity'},
+    f=>{f.c.ui.snap.hubMode='standalone'},
+    f=>{f.c.location.hostname='remote.invalid'},
+    f=>{f.c.ui.hubDisconnected=true},
+    f=>{f.c.ui.snap.catalog.hosts[0].online=false},
+    f=>{f.node.liveState='working'},
+    f=>{vm.runInContext("changingHosts.add('n')",f.c)}
+  ]){
+    const f=browserFixture(true)
+    f.inp.value=''
+    f.insert()
+    assert.ok(f.c.emptyBrowserDraft(f.inp.value))
+    await f.c.sendInspectorPrompt()
+    assert.equal(f.calls.length,0)
+    assert.ok(f.c.emptyBrowserDraft(f.inp.value+'> 仅有引文'))
+    f.inp.value+='核对路线'
+    change(f)
+    const before=f.inp.value
+    await f.c.sendInspectorPrompt()
+    assert.equal(f.calls.length+f.queue.length,0)
+    assert.equal(f.inp.value,before)
+    assert.equal(f.attachments.length,2)
+  }
+})
+
+test('retired nodes cannot be steered or queued, and unowned sessions cannot insert browser rules',async()=>{
+  for(const patch of [{agent:'codex-native'},{agent:'codex-desktop'},{launchedAgent:'codex-native'},
+    {orcaSessionId:'orca_session_id:codex-native:old'}]){
+    const f=browserFixture(false,patch)
+    assert.equal(f.button(),'')
+    await f.c.sendInspectorPrompt({steer:true})
+    assert.equal(f.calls.length+f.queue.length,0)
+    assert.equal(f.inp.value,'继续')
+  }
+  const f=browserFixture(true,{host:'auto'})
+  assert.match(f.button(),/后台浏览器/)
+  f.node.orcaSessionId='new'
+  f.insert()
+  assert.equal(f.inp.value,'继续')
+  f.node.sessionHost='other'
+  assert.equal(f.button(),'')
+})
+
+test('built pages have no standalone modes or computer-control actions',()=>{
+  for(const file of ['context-dock-plugin/src/editor.html','mindflow-hub/public/index.html']){
+    const html=fs.readFileSync(new URL('../'+file,import.meta.url),'utf8')
+    assert.doesNotMatch(html,/task-runtime|Codex CLI|Codex 桌面端|mindflow\.(?:openDesktop|nativeSessions|computerStatus)|data-cli-recover|【使用 Orca 电脑操控】/)
+    assert.match(html,/data-action="background-browser"/)
+    assert.match(html,/browser_close/)
+  }
 })

@@ -16,12 +16,12 @@
     for (const key of JSON.parse(localStorage.getItem('mf-dismissed-questions-v1') || '[]')) dismissedQuestions.add(key);
   } catch {}
   function needsAnswer(node,dismissed=dismissedQuestions) {
-    return Boolean(node.agent!=='codex-desktop' && node.liveState!=='failed' && node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
+    return Boolean(!isLegacyCodex(node) && node.liveState!=='failed' && node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
   // A live session supersedes the step flag saved when its launch began.
   function executing(node,host,plan,includeBusy=true) {
-    if (node.kind==='resource') return false;
+    if (node.kind==='resource' || isLegacyCodex(node)) return false;
     if (includeBusy && ui.busyNodes?.has(node.id)) return true;
     if (!node.orcaSessionId && plan) return ['running','sending'].includes(plan.state);
     if (host.online===false || node.liveState==='offline') return false;
@@ -29,8 +29,15 @@
       (!node.orcaSessionId && !node.liveState && ['running','sending'].includes(node.planStepState));
   }
 
+  function isLegacyCodex(node) {
+    if (!node) return false;
+    const retired=/^codex-(native|desktop)(?:::|$)/i;
+    return retired.test(node.agent?.trim()) || retired.test(node.launchedAgent?.trim()) ||
+      /^(?:orca_session_id:)?codex-native:/i.test(node.orcaSessionId?.trim());
+  }
+
   function sessionRelay(node) {
-    if (!node.orcaSessionId || node.agent==='codex-native' || node.agent==='codex-desktop') return '';
+    if (!node.orcaSessionId || isLegacyCodex(node)) return '';
     const owner=node.sessionHost || node.launchedHost;
     const target=relayTargetHost(node);
     if (owner && owner!==target && (owner.startsWith('env:') || target?.startsWith('env:') ||
@@ -49,7 +56,7 @@
   }
 
   function queueNextMessage(node,relay) {
-    if (node.agent==='codex-desktop' || !node.orcaSessionId || relay==='device') return false;
+    if (isLegacyCodex(node) || !node.orcaSessionId || relay==='device') return false;
     return ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id) ||
       (relay==='conversation' && Boolean(node.messageQueue?.length || node.hasPendingQuestion));
   }
@@ -88,15 +95,14 @@
   function activity(node,page=activePage()) {
     const host=taskHost(node,page), plan=findNodePlan(node);
     const status=cardStatus(node,host,plan,page);
-    if (status.state==='waiting-children' || status.state==='pending-question') return status.label;
+    if (isLegacyCodex(node) || status.state==='waiting-children' || status.state==='pending-question') return status.label;
     if (plan) return planActivity(plan);
     if (node.liveState==='offline' && host.online!==false && node.sessionHost && node.sessionHost!==node.host) return '可接力';
     return status.label;
   }
 
   function cardStatus(node,host,plan,page=activePage(),children) {
-    if (node.agent==='codex-desktop' && !node.orcaSessionId) return {state:'idle',label:'待绑定',dot:'idle'};
-    if (node.agent==='codex-desktop' && (!node.liveState || ['idle','unknown'].includes(node.liveState))) return {state:'idle',label:node.liveState==='idle'?'已绑定':'状态未知',dot:'idle'};
+    if (isLegacyCodex(node)) return {state:'idle',label:'只读历史',dot:'idle'};
     if (node.liveState==='interrupted') return {state:'interrupted',label:'已中断',dot:'idle'};
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
@@ -184,7 +190,7 @@
   }
   const composer = byId('ins-input');
   function isNodeStoppable(page,node) {
-    if (!node || node.agent==='codex-desktop' || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
+    if (!node || isLegacyCodex(node) || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
     if (node.planId) return findNodePlan(node)?.state==='running';
     return Boolean(ui.busyNodes.has(node.id) || (node.orcaSessionId && ['working','waiting','blocked'].includes(node.liveState)));
   }
@@ -193,7 +199,7 @@
     const send=byId('ins-send-btn');
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
-    const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
+    const disabled=emptyBrowserDraft(composer.value) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
     const stop=byId('ins-stop-btn'), visible=isNodeStoppable(page,node);
@@ -203,7 +209,7 @@
     stop.title=stopping?'正在停止…':'停止当前运行 (Esc)';
     const icon=stopping?'spinner':'stop';
     if (stop.dataset.icon!==icon) { stop.innerHTML=ICONS[icon]; stop.dataset.icon=icon; }
-    send.hidden=node?.agent==='codex-desktop' || visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
+    send.hidden=isLegacyCodex(node) || visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
     steer.disabled=disabled;
     steer.hidden=!visible || send.hidden || steer.dataset.available!=='true';
     const inline=byId('ins-messages').querySelector('.chat-stop-inline');
@@ -232,6 +238,7 @@
     resizeComposer(composer);
   }
   function checkTarget(node) {
+    if (isLegacyCodex(node)) return false;
     if (!node) return false;
     if (findHostMeta(relayTargetHost(node)).online !== false) return true;
     showToast('执行机器离线，请先选择在线机器。草稿已保留');

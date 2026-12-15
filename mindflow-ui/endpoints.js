@@ -73,8 +73,7 @@
         select:()=>openResourceModal(null,false,offset)},
       botDropRow(null,offset,snap.botTargets || []),hzpj
     ];
-    if (src.agent==='codex-desktop') return [{title:'新建下游 Agent',detail:'单独选择执行方式',icon:'spark',
-      attrs:'data-drop-choice="agent"',select:()=>openTaskModal('create-child',src)}];
+    if (isLegacyCodex(src)) return [];
     const server=serverDropRow(src,input,resolveDeployTargets(snap));
     const docs={title:input?'添加上游输入资料':'连接飞书文档 / GitHub 仓库',detail:input?inputs:'设为下游输出目标',
       variant:'feishu',icon:'feishu',attrs:'data-drop-choice="resource"',select:()=>openResourceModal(src,input)};
@@ -153,7 +152,7 @@
 
   function openDownstreamAt(src,target,point,input=false) {
     if (!src || !target?.closest('#map-area') || target.closest('.zoom-hud,.wf-node,button')) return;
-    if (input && src.agent==='codex-desktop') return showToast('Codex 桌面端不支持挂载资料');
+    if (isLegacyCodex(src)) return showToast('旧节点仅可查看历史或移除');
     if (src.kind==='resource') return openTaskModal('create-from-resource',src);
     frozenLink={fromId:src.id,clientX:point.clientX,clientY:point.clientY};
     showEndpointMenu(point,src,input,endpointOffset(point));

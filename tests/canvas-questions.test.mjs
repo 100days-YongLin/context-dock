@@ -22,7 +22,7 @@ function fixture() {
     requestAnimationFrame(){},drawEdges(){},renderAll(){},optimisticSends,
     getNodeOptimisticSends:id=>optimisticSends.get(id)||[],dispatchOptimisticSend:async entry=>{sent.push(entry)},
     callHub:async(name,input)=>{requests.push([name,{...input}]);return chat}})
-  vm.runInContext(source('navigation').split('  function locateTask')[0]+source('questions'),c)
+  vm.runInContext(source('navigation').split('  function locateTask')[0]+source('browser-draft')+source('questions'),c)
   c.document={getElementById(id){assert.equal(id,'pending-question-card');return drawer}}
   const load=()=>c.loadCanvasQuestion(form,page,node,c.canvasQuestionKey(node))
   return {node,page,form,chat,load,requests,field,submit,rows,sent,c}
@@ -31,7 +31,7 @@ function fixture() {
 test('only the original root with a live, undismissed question can show a bubble',()=>{
   const {c,node}=fixture()
   assert.equal(c.canvasQuestionKey(node),'session:42')
-  for (const patch of [{parentId:'p'},{kind:'resource'},{orcaSessionId:''},{liveState:'failed'},
+  for (const patch of [{agent:'codex-native'},{agent:'codex-desktop'},{parentId:'p'},{kind:'resource'},{orcaSessionId:''},{liveState:'failed'},
     {liveState:'offline'},{hasPendingQuestion:false},{pendingQuestionKey:''}]) {
     assert.equal(c.canvasQuestionKey({...node,...patch}),'')
   }

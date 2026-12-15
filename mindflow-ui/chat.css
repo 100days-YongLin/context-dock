@@ -265,20 +265,10 @@
   .ins-messages .relay-excerpt { color:var(--fg-2); margin-bottom:9px; }
   .relay-excerpt .msg-body { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
 
-.cli-recovery {
-  padding:12px 14px; border:1px solid var(--border); border-radius:13px;
-  background:var(--accent-soft); color:var(--fg-2); font-size:12px; line-height:1.6;
+.compose[hidden],.ins-edit-btn[hidden] { display:none !important; }
+.ins-title:disabled { cursor:default; opacity:1; }
+.history-empty { margin:auto; padding:24px; color:var(--muted); }
+
+.chat-bar .ins-meta [data-action="background-browser"] {
+  flex:none; white-space:nowrap; color:var(--accent-fg); background:var(--accent-soft); padding-inline:7px;
 }
-.cli-recovery strong { display:block; margin-bottom:4px; color:var(--fg); font-size:13px; }
-.cli-recovery button { margin-top:9px; color:var(--accent-fg); font-size:12px; }
-  .desktop-compose :is(.chat-bar,#at-file-popover,#compose-queue,#feishu-inline-form),
-  #desktop-tools[hidden],#desktop-tools:empty,#desktop-tools small:empty { display:none !important; }
-  .desktop-empty { margin:auto; text-align:center; color:var(--muted); padding:26px 18px; font-size:13px; line-height:1.9; }
-  .desktop-empty strong { color:var(--fg); font-size:15px; }
-  .desktop-compose #relay-note { line-height:1.6; color:var(--muted); }
-  #desktop-tools { display:flex; gap:7px; flex-wrap:wrap; align-items:center; padding:5px 12px 11px; }
-  #desktop-tools .icon-pill-btn { font-size:12px; border-radius:9px; height:30px; }
-  #desktop-tools [data-desktop-open] { color:var(--accent-fg); background:var(--accent-soft); }
-  #desktop-tools small { flex-basis:100%; color:var(--fg-2); font-size:12px; }
-  #app-options { display:flex; flex-direction:column; gap:8px; }
-  #app-options[hidden] { display:none; }

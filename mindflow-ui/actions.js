@@ -286,7 +286,7 @@
         if (hit) editTask(null,hit);
         return;
       }
-      if (act==='open-desktop') return runUiTask(()=>openDesktopNode(actionEl.dataset.pageId,actionEl.dataset.nodeId,actionEl.dataset.sessionId));
+      if (act==='background-browser') return insertBrowserDraft(actionEl);
       if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'open-spawn-subagent') return openSpawnSubagentModal(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
@@ -436,9 +436,14 @@
         const { nodeId, hostId } = actionEl.dataset;
         closePopMenu();
         const page = activePage();
-        if (!page) return;
+        if (!page || changingHosts.has(nodeId) || isLegacyCodex(page.nodes.find(n=>n.id===nodeId))) return;
+        changingHosts.add(nodeId);
         return void runUiTask(async () => {
-          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, host: hostId });
+          try {
+            ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, host: hostId });
+          } finally {
+            changingHosts.delete(nodeId);
+          }
           renderAll(true);
           if (ui.inspectorOpen) await refreshInspectorChat();
         });

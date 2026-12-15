@@ -366,7 +366,7 @@
 
   const resolvingAttachments=new Map();
   function addImages(files) {
-    if (desktopComposer()) return showToast('请在 Codex 桌面端添加附件');
+    if (composer.readOnly) return showToast('旧节点仅可查看历史或移除');
     const key=composer.dataset.images;
     if (!key || compose.hidden || !files.length) return;
     if (files.length>12) return showToast('每条消息最多添加 4 张图片和 8 个文件');
@@ -414,7 +414,7 @@
   }
 
   function addPreloadedAttachments(items) {
-    if (desktopComposer()) return;
+    if (composer.readOnly) return;
     const key = composer.dataset.images;
     if (!key || compose.hidden || !Array.isArray(items) || !items.length) return;
     const normalized = items.map(x => {
@@ -435,7 +435,7 @@
 
   byId('add-chat-image').innerHTML=ICONS.paperclip || ICONS.image;
   byId('add-chat-image').onclick=()=>runUiTask(async()=>{
-    if (desktopComposer()) return;
+    if (composer.readOnly) return;
     const key=composer.dataset.images;
     const items=await pickReferenceFiles(chatAttachmentTarget(),imagePicker,true);
     if (key===composer.dataset.images && items.length) addPreloadedAttachments(items);
@@ -445,13 +445,7 @@
   compose.addEventListener('paste',ev=>{
     const data=ev.clipboardData;
     if (!data) return;
-    if (desktopComposer()) {
-      if (data.files?.length || [...data.items || []].some(i=>i.kind==='file')) {
-        ev.preventDefault();
-        showToast('请在 Codex 桌面端添加附件');
-      }
-      return;
-    }
+    if (composer.readOnly) return;
     let files=[...data.items || []].filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
     if (!files.length) files=[...data.files || []];
     files=transferFiles(data,files);
@@ -583,7 +577,7 @@
   });
 
   composer.addEventListener('input', () => {
-    if (desktopComposer()) return closeAtPopover();
+    if (composer.readOnly) return closeAtPopover();
     const pos = composer.selectionStart ?? 0;
     const before = composer.value.slice(0, pos);
     const m = /(?:^|[\s(])@([^\s@]{0,80})$/.exec(before);
@@ -597,12 +591,12 @@
     const node = page?.nodes?.find(n => n.id === ui.inspectorNodeId);
     void (async () => {
       const files = await loadWorkspaceFilesForNode(page, node);
-      if (desktopComposer() || (composer.selectionStart ?? 0) !== pos) return;
+      if (composer.readOnly || (composer.selectionStart ?? 0) !== pos) return;
       const seenSids = new Set();
       const sessionCandidates = [];
       for (const p of [page, ...(ui.snap?.pages || []).filter(x => x && x.id !== page?.id)]) {
         for (const n of p?.nodes || []) {
-          if (!n?.orcaSessionId || n.agent==='codex-desktop' || n.id === ui.inspectorNodeId || seenSids.has(n.orcaSessionId)) continue;
+          if (!n?.orcaSessionId || isLegacyCodex(n) || n.id === ui.inspectorNodeId || seenSids.has(n.orcaSessionId)) continue;
           seenSids.add(n.orcaSessionId);
           sessionCandidates.push({ node: n, samePage: p.id === page?.id, pageTitle: p.title || '' });
         }

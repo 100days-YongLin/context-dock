@@ -81,6 +81,11 @@ SOFTWARE.
       const pending=pendingNodeEdits.get(targetId)?.tail || pendingNodeCreates.get(targetId)?.promise;
       if (pending) await pending;
     }
+    if (name==='mindflow.runNode' && input.promptOverride?.includes(browserMarker)) {
+      const page=ui.snap.pages.find(p=>p.id===input.pageId);
+      const issue=browserDraftIssue(page,page?.nodes.find(n=>n.id===targetId),input.promptOverride);
+      if (issue) throw Error(issue);
+    }
     return requestHub(name,input);
   }
 
@@ -94,7 +99,7 @@ SOFTWARE.
       return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: name==='vault.pickFiles'?125000:45000 });
     }
     const resp = await fetch('/api/request', {
-      redirect: client || ['mindflow.hzpjOverview','mindflow.openDesktop','mindflow.nativeSessions'].includes(name) || input?.agent==='codex-desktop'?'error':'follow',
+      redirect: client || name==='mindflow.hzpjOverview'?'error':'follow',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(client?clientTimeout(input.op):name==='mindflow.getSnapshot' && !ui.snap?45000:name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),

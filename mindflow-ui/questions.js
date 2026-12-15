@@ -36,7 +36,7 @@
     const question=chat?.pendingQuestion;
     const sid=node.orcaSessionId,host=node.sessionHost || node.host;
     const key=question && sid+':'+question.ordinal;
-    if (node.agent==='codex-desktop' || !question?.questions?.length || dismissedQuestions.has(key) || sendingQuestions.has(key) || chat.state==='offline') {
+    if (isLegacyCodex(node) || !question?.questions?.length || dismissedQuestions.has(key) || sendingQuestions.has(key) || chat.state==='offline') {
       card.hidden=true;
       card.replaceChildren();
       return;
@@ -90,7 +90,7 @@
       if (card.hidden || card.dataset.key!==key || submit.disabled || dismissedQuestions.has(key) || sendingQuestions.has(key)) return;
       const owner=canvasCard ? ui.snap.pages.find(p=>p.id===page.id) : activePage();
       const current=owner?.nodes.find(n=>n.id===node.id);
-      if (!current || owner.id!==page.id || current.orcaSessionId!==sid ||
+      if (!current || isLegacyCodex(current) || owner.id!==page.id || current.orcaSessionId!==sid ||
           (current.sessionHost || current.host)!==host || (current.pendingQuestionKey && current.pendingQuestionKey!==key)) return;
       if (canvasCard) {
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;

@@ -3,6 +3,12 @@ import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import fs from 'node:fs'
 
+function loadChatPolicy(ctx) {
+  const read=name=>fs.readFileSync(new URL('../mindflow-ui/'+name+'.js',import.meta.url),'utf8')
+  const nav=read('navigation')
+  vm.runInContext(nav.slice(nav.indexOf('  function isLegacyCodex'),nav.indexOf('  function sessionRelay'))+read('browser-draft'),ctx)
+}
+
 function panel() {
   const pages = ['a','b','c'].map(id=>({id}))
   const ui = {snap:{pages,activePageId:'a'}}
@@ -63,9 +69,11 @@ test('project list joins by session ID, retaining manual tasks, branches and sam
   const session={host:'mac',workDir:'/repo',title:'same',orcaSessionId:'other'}
   const ui={snap:{catalog:{projects:[]},orcaSessions:[
     {...session,orcaSessionId:'linked'},session,session,
+    {...session,agent:'codex-native',orcaSessionId:'legacy'}, {...session,orcaSessionId:'codex-native:id'},
     {...session,host:'mini',orcaSessionId:'foreign'}
   ]}}
   const c=vm.createContext({ui})
+  loadChatPolicy(c)
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/sessions.js',import.meta.url),'utf8'),c)
   const rows=c.projectEntries(page)
   assert.equal(rows.length,3)
@@ -735,6 +743,7 @@ test('task panel filters by host, adapts effort and never spawns a duplicate car
   const runtime=fs.readFileSync(new URL('../mindflow-ui/runtime.js',import.meta.url),'utf8')
   Object.assign(c,{setTimeout,clearTimeout})
   vm.runInContext(runtime.slice(runtime.indexOf('  const dispatchTimers'),runtime.indexOf('  function showToast')),c)
+  loadChatPolicy(c)
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/tasks.js',import.meta.url),'utf8'),c)
   const models=[{value:'a'},{value:'b',efforts:['low','high'],defaultEffort:'high'}]
   const {selected}=c.taskModelOptions({modelKeys:['b']},models,'a')
@@ -742,6 +751,12 @@ test('task panel filters by host, adapts effort and never spawns a duplicate car
   assert.equal(c.taskEffortOptions(selected,'max').selected,'high')
   assert.equal(c.taskEffortOptions(selected,'low').selected,'low')
   const fields={agent:'codex',model:'a',prompt:'执行'}
+  for (const agent of ['codex-native','codex-desktop']) {
+    await c.createTask(page,null,null,{...fields,agent},true)
+    await c.createTask(page,{id:'parent',agent},null,fields,true)
+  }
+  assert.equal(page.nodes.length,0)
+  assert.equal(calls.length,0)
   const pending=c.createTask(page,{id:'parent'},null,fields,true)
   assert.equal(page.nodes.length,1)
   await pending
@@ -796,6 +811,7 @@ test('question card submits a choice directly, bypassing queue and hiding before
   const c=vm.createContext({ui:{inspectorNodeId:'n'},activePage:()=>page,byId:()=>card,
     dismissedQuestions:new Set(),esc:String,markdown:{renderInline:String},renderAll(){},optimisticSends:new Map(),
     getNodeOptimisticSends:()=>[],dispatchOptimisticSend:entry=>sent.push([entry.text,entry.steer,card.hidden])})
+  loadChatPolicy(c)
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/questions.js',import.meta.url),'utf8'),c)
   const questions=[{title:'选一个',options:[{label:'甲'},{label:'乙'}]}]
   c.renderPendingQuestion(page,node,{state:'working',pendingQuestion:{id:'a',ordinal:34,questions}})
@@ -965,6 +981,7 @@ test('bot input and task output toggle only downstream, shared cards retain thei
       return context.ui.snap
     }})
   const canvas=read('canvas')
+  loadChatPolicy(context)
   vm.runInContext(read('bots')+read('resources').split('  async function inspectResource')[0]+
     canvas.slice(canvas.indexOf('  async function finishManualLink'),canvas.indexOf('  async function unlinkNodeParent')),context)
   await context.finishManualLink('r','b','p',true)
@@ -999,6 +1016,7 @@ test('endpoint menus align two-line actions and route saved, empty and upstream 
   // Keep the real picker and its Dashboard dependencies out of the menu harness.
   const hzpj=fs.readFileSync(new URL('../mindflow-ui/hzpj.js',import.meta.url),'utf8')
   env.hzpjUsage=vm.runInNewContext(hzpj+'\nhzpjUsage')
+  loadChatPolicy(env)
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/endpoints.js',import.meta.url),'utf8'),env)
   const snap={targets:[],botTargets:[]}
   const menu=(src,input=false)=>env.endpointRows(src,input,offset,snap)
@@ -1076,6 +1094,7 @@ test('stop controls follow the running owner, pending attachments, relay and pla
     findHostMeta:id=>({online:id==='online'}),ICONS:{spinner:'waiting',stop:'square'}})
   loadTaskStatus(ctx)
   const source=fs.readFileSync(new URL('../mindflow-ui/navigation.js',import.meta.url),'utf8')
+  loadChatPolicy(ctx)
   vm.runInContext(source.slice(source.indexOf('  function isNodeStoppable'),source.indexOf('  composer.oninput')),ctx)
   const check=(...visible)=>{
     ctx.updateSendAvailability()
@@ -1198,6 +1217,7 @@ test('readChat done to working enables steering and queueing as soon as a draft 
   const ctx=vm.createContext({ui,composer,activePage:()=>page,byId:id=>els[id],findHostMeta:()=>host,
     ICONS:{stack:'queue'},pendingImages:()=>[],renderChrome(){},renderWorkflowTrees(){},trackChanges(){},
     showTaskDetails:(_,n)=>ctx.renderSendControls(n,host,false,false)})
+  loadChatPolicy(ctx)
   loadTaskStatus(ctx)
   for(const [name,start,end] of [['navigation','function isNodeStoppable','composer.oninput'],
     ['workspace','function renderSendControls','function bindInspectorResizer'],

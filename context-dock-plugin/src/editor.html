@@ -2258,23 +2258,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .ins-messages .relay-excerpt { color:var(--fg-2); margin-bottom:9px; }
   .relay-excerpt .msg-body { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
 
-.cli-recovery {
-  padding:12px 14px; border:1px solid var(--border); border-radius:13px;
-  background:var(--accent-soft); color:var(--fg-2); font-size:12px; line-height:1.6;
+.compose[hidden],.ins-edit-btn[hidden] { display:none !important; }
+.ins-title:disabled { cursor:default; opacity:1; }
+.history-empty { margin:auto; padding:24px; color:var(--muted); }
+
+.chat-bar .ins-meta [data-action="background-browser"] {
+  flex:none; white-space:nowrap; color:var(--accent-fg); background:var(--accent-soft); padding-inline:7px;
 }
-.cli-recovery strong { display:block; margin-bottom:4px; color:var(--fg); font-size:13px; }
-.cli-recovery button { margin-top:9px; color:var(--accent-fg); font-size:12px; }
-  .desktop-compose :is(.chat-bar,#at-file-popover,#compose-queue,#feishu-inline-form),
-  #desktop-tools[hidden],#desktop-tools:empty,#desktop-tools small:empty { display:none !important; }
-  .desktop-empty { margin:auto; text-align:center; color:var(--muted); padding:26px 18px; font-size:13px; line-height:1.9; }
-  .desktop-empty strong { color:var(--fg); font-size:15px; }
-  .desktop-compose #relay-note { line-height:1.6; color:var(--muted); }
-  #desktop-tools { display:flex; gap:7px; flex-wrap:wrap; align-items:center; padding:5px 12px 11px; }
-  #desktop-tools .icon-pill-btn { font-size:12px; border-radius:9px; height:30px; }
-  #desktop-tools [data-desktop-open] { color:var(--accent-fg); background:var(--accent-soft); }
-  #desktop-tools small { flex-basis:100%; color:var(--fg-2); font-size:12px; }
-  #app-options { display:flex; flex-direction:column; gap:8px; }
-  #app-options[hidden] { display:none; }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -2769,9 +2759,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 #bot-card-preview article footer { padding:0 14px 12px; font-size:11.5px; color:var(--muted); }
 #bot-card-preview small { display:block; color:var(--bot-ink); margin-top:6px; }
 
-#desktop-options:not([hidden]), #orca-options:not([hidden]) { display:grid; gap:8px; min-width:0; }
-#desktop-options small { line-height:1.6; color:var(--muted); }
-#desktop-session { width:100%; min-width:0; text-overflow:ellipsis; }
+#orca-options { display:grid; gap:8px; min-width:0; }
 
 .mf-form .hzpj-entry,.hzpj-bar,.hzpj-row {
   display:flex; align-items:center; gap:10px; font-size:13px;
@@ -2943,7 +2931,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
           class="ins-input"
           placeholder="随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…"></textarea>
       </div>
-      <div id="desktop-tools" hidden></div>
       <div class="chat-bar">
         <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加上下文资料" title="挂载上下文资料"></button>
         <button id="add-chat-image" class="mini-tool" aria-label="添加文件或图片" title="添加任意文件或图片（支持粘贴 Finder / 微信文件与拖拽）"></button>
@@ -3322,6 +3309,11 @@ SOFTWARE.
       const pending=pendingNodeEdits.get(targetId)?.tail || pendingNodeCreates.get(targetId)?.promise;
       if (pending) await pending;
     }
+    if (name==='mindflow.runNode' && input.promptOverride?.includes(browserMarker)) {
+      const page=ui.snap.pages.find(p=>p.id===input.pageId);
+      const issue=browserDraftIssue(page,page?.nodes.find(n=>n.id===targetId),input.promptOverride);
+      if (issue) throw Error(issue);
+    }
     return requestHub(name,input);
   }
 
@@ -3335,7 +3327,7 @@ SOFTWARE.
       return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: name==='vault.pickFiles'?125000:45000 });
     }
     const resp = await fetch('/api/request', {
-      redirect: client || ['mindflow.hzpjOverview','mindflow.openDesktop','mindflow.nativeSessions'].includes(name) || input?.agent==='codex-desktop'?'error':'follow',
+      redirect: client || name==='mindflow.hzpjOverview'?'error':'follow',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(client?clientTimeout(input.op):name==='mindflow.getSnapshot' && !ui.snap?45000:name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
@@ -4376,12 +4368,12 @@ SOFTWARE.
     for (const key of JSON.parse(localStorage.getItem('mf-dismissed-questions-v1') || '[]')) dismissedQuestions.add(key);
   } catch {}
   function needsAnswer(node,dismissed=dismissedQuestions) {
-    return Boolean(node.agent!=='codex-desktop' && node.liveState!=='failed' && node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
+    return Boolean(!isLegacyCodex(node) && node.liveState!=='failed' && node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
   // A live session supersedes the step flag saved when its launch began.
   function executing(node,host,plan,includeBusy=true) {
-    if (node.kind==='resource') return false;
+    if (node.kind==='resource' || isLegacyCodex(node)) return false;
     if (includeBusy && ui.busyNodes?.has(node.id)) return true;
     if (!node.orcaSessionId && plan) return ['running','sending'].includes(plan.state);
     if (host.online===false || node.liveState==='offline') return false;
@@ -4389,8 +4381,15 @@ SOFTWARE.
       (!node.orcaSessionId && !node.liveState && ['running','sending'].includes(node.planStepState));
   }
 
+  function isLegacyCodex(node) {
+    if (!node) return false;
+    const retired=/^codex-(native|desktop)(?:::|$)/i;
+    return retired.test(node.agent?.trim()) || retired.test(node.launchedAgent?.trim()) ||
+      /^(?:orca_session_id:)?codex-native:/i.test(node.orcaSessionId?.trim());
+  }
+
   function sessionRelay(node) {
-    if (!node.orcaSessionId || node.agent==='codex-native' || node.agent==='codex-desktop') return '';
+    if (!node.orcaSessionId || isLegacyCodex(node)) return '';
     const owner=node.sessionHost || node.launchedHost;
     const target=relayTargetHost(node);
     if (owner && owner!==target && (owner.startsWith('env:') || target?.startsWith('env:') ||
@@ -4409,7 +4408,7 @@ SOFTWARE.
   }
 
   function queueNextMessage(node,relay) {
-    if (node.agent==='codex-desktop' || !node.orcaSessionId || relay==='device') return false;
+    if (isLegacyCodex(node) || !node.orcaSessionId || relay==='device') return false;
     return ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id) ||
       (relay==='conversation' && Boolean(node.messageQueue?.length || node.hasPendingQuestion));
   }
@@ -4448,15 +4447,14 @@ SOFTWARE.
   function activity(node,page=activePage()) {
     const host=taskHost(node,page), plan=findNodePlan(node);
     const status=cardStatus(node,host,plan,page);
-    if (status.state==='waiting-children' || status.state==='pending-question') return status.label;
+    if (isLegacyCodex(node) || status.state==='waiting-children' || status.state==='pending-question') return status.label;
     if (plan) return planActivity(plan);
     if (node.liveState==='offline' && host.online!==false && node.sessionHost && node.sessionHost!==node.host) return '可接力';
     return status.label;
   }
 
   function cardStatus(node,host,plan,page=activePage(),children) {
-    if (node.agent==='codex-desktop' && !node.orcaSessionId) return {state:'idle',label:'待绑定',dot:'idle'};
-    if (node.agent==='codex-desktop' && (!node.liveState || ['idle','unknown'].includes(node.liveState))) return {state:'idle',label:node.liveState==='idle'?'已绑定':'状态未知',dot:'idle'};
+    if (isLegacyCodex(node)) return {state:'idle',label:'只读历史',dot:'idle'};
     if (node.liveState==='interrupted') return {state:'interrupted',label:'已中断',dot:'idle'};
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
@@ -4544,7 +4542,7 @@ SOFTWARE.
   }
   const composer = byId('ins-input');
   function isNodeStoppable(page,node) {
-    if (!node || node.agent==='codex-desktop' || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
+    if (!node || isLegacyCodex(node) || ui.snap?.remoteUnavailable || ui.hubDisconnected || taskHost(node,page).online===false) return false;
     if (node.planId) return findNodePlan(node)?.state==='running';
     return Boolean(ui.busyNodes.has(node.id) || (node.orcaSessionId && ['working','waiting','blocked'].includes(node.liveState)));
   }
@@ -4553,7 +4551,7 @@ SOFTWARE.
     const send=byId('ins-send-btn');
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
-    const disabled=send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
+    const disabled=emptyBrowserDraft(composer.value) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
     const stop=byId('ins-stop-btn'), visible=isNodeStoppable(page,node);
@@ -4563,7 +4561,7 @@ SOFTWARE.
     stop.title=stopping?'正在停止…':'停止当前运行 (Esc)';
     const icon=stopping?'spinner':'stop';
     if (stop.dataset.icon!==icon) { stop.innerHTML=ICONS[icon]; stop.dataset.icon=icon; }
-    send.hidden=node?.agent==='codex-desktop' || visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
+    send.hidden=isLegacyCodex(node) || visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
     steer.disabled=disabled;
     steer.hidden=!visible || send.hidden || steer.dataset.available!=='true';
     const inline=byId('ins-messages').querySelector('.chat-stop-inline');
@@ -4592,6 +4590,7 @@ SOFTWARE.
     resizeComposer(composer);
   }
   function checkTarget(node) {
+    if (isLegacyCodex(node)) return false;
     if (!node) return false;
     if (findHostMeta(relayTargetHost(node)).online !== false) return true;
     showToast('执行机器离线，请先选择在线机器。草稿已保留');
@@ -4728,26 +4727,30 @@ SOFTWARE.
 
     const outputs = cleanNodeOutputs(node.outputs);
     byId('ins-title').textContent = node.title;
-    const app=node.agent==='codex-desktop';
+    const legacy=isLegacyCodex(node);
     const compose=document.querySelector('.compose');
-    compose.classList.toggle('desktop-compose',app);
-    composer.readOnly=app && !localDesktopNode(node);
-    byId('desktop-tools').hidden=!app;
-    if (!app && byId('desktop-tools').dataset.key) {
-      byId('desktop-tools').replaceChildren();
-      delete byId('desktop-tools').dataset.key;
-    }
+    composer.readOnly=legacy;
+    byId('ins-title').disabled=legacy;
+    byId('ins-title').title=legacy?'只读历史':'编辑任务';
+    document.querySelector('.ins-edit-btn').hidden=legacy;
     compose.classList.toggle('plan-stop',Boolean(node.planId));
-    compose.hidden=Boolean(node.planId && !isNodeStoppable(page,node));
-    byId('ins-orca-btn').hidden=Boolean(node.planId || app || node.agent==='codex-native');
+    compose.hidden=legacy || Boolean(node.planId && !isNodeStoppable(page,node));
+    byId('ins-orca-btn').hidden=Boolean(node.planId || legacy);
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
-      copySidBtn.hidden = !node.orcaSessionId || app || node.agent==='codex-native';
+      copySidBtn.hidden = !node.orcaSessionId || legacy;
       copySidBtn.dataset.nodeId = node.id;
       copySidBtn.dataset.orcaSid = node.orcaSessionId || '';
       copySidBtn.title = node.orcaSessionId
         ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
         : '';
+    }
+    if (legacy) {
+      const details=byId('task-details');
+      delete details.dataset.sig;
+      details.innerHTML=`<div class="detail-actions"><span class="ins-state-badge idle">只读历史</span>
+        <button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除节点</button></div>`;
+      return;
     }
     const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === node.id);
     const countResources = ids=>page.nodes.filter(r=>r.kind==='resource' && ids?.includes(r.id)).length;
@@ -4759,7 +4762,7 @@ SOFTWARE.
       ${children.map(c=>{
         const duty = resolveNodeDuty(c);
         const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
-        const info = [['codex-native','codex-desktop'].includes(c.agent)?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
+        const info = [isLegacyCodex(c)?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
           <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
@@ -4771,7 +4774,7 @@ SOFTWARE.
       ${ui.client?.button(page,node) || ''}
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
-      ${app?'':`<button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>`}
+      <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${summary ? `<button class="mini-tool ins-meta-toggle" data-action="toggle-ins-meta" aria-expanded="${ui.insMetaOpen}" title="${summary}"><span>${summary}</span>${ui.insMetaOpen?'▾':'▸'}</button>` : ''}
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
@@ -4781,28 +4784,11 @@ SOFTWARE.
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
-    if (app) {
-      const local=localDesktopNode(node);
-      const note=byId('relay-note');
-      note.hidden=false;
-      note.textContent=!local?'请在所属 Mac 的本机 Dashboard 打开。':
-        (node.orcaSessionId?'仅复制输入框文字，请在原会话粘贴并确认发送。':'请在桌面确认发送，再回画布绑定真实会话。')+
-        '操作已有 Chrome 窗口时，请在 Codex 桌面端明确选择目标并授权。';
-      composer.placeholder='仅文字 · 回车换行，草稿会保留，不会自动发送';
-      byId('target-project').hidden=true;
-      byId('task-inputs').replaceChildren();
-      delete byId('task-inputs').dataset.sig;
-      byId('compose-queue').hidden=true;
-      delete byId('compose-queue').dataset.sig;
-      desktopTools(page,node);
-      updateSendAvailability();
-      return;
-    }
-    const desktop=node.agent==='codex-native';
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
-      ${desktop?(canOpenDesktop(node)?`<button class="tactile-pill" data-action="open-desktop" data-session-id="${esc(node.orcaSessionId)}" data-page-id="${esc(page.id)}" data-node-id="${id}"><span>原桌面会话 ↗</span></button>`:''):`<button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`}`;
-    const missing = !desktop && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
+      <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>
+      ${browserDraftButton(page,node)}`;
+    const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const note = byId('relay-note');
     note.hidden = !relay && !missing;
     note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
@@ -4829,13 +4815,6 @@ SOFTWARE.
     composer.placeholder = node.orcaSessionId
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
-    if (desktop) {
-      const changed=node.orcaSessionId && (effortRelay(node) || node.launchedModel && node.model!==node.launchedModel);
-      note.hidden=false;
-      note.textContent='回车通过 Codex CLI 执行，桌面权限单独授权。'+
-        (node.orcaSessionId && !canOpenDesktop(node)?'请在所属 Mac 打开桌面会话。':'')+
-        (changed?'同会话切换 · 下次发送生效':'');
-    }
     renderSendControls(node,host,relay,missing);
   }
 
@@ -4846,12 +4825,12 @@ SOFTWARE.
     const steerBtn = byId('ins-steer-btn');
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
-    steerBtn.dataset.available=String(isSessionActive && !carry && node.agent!=='codex-native');
+    steerBtn.dataset.available=String(isSessionActive && !carry);
     updateSendAvailability();
     const label=launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
       carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : '启动任务';
     send.title = isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :
-      isSessionActive && node.agent==='codex-native' ? '加入待发队列 · 当前轮结束后自动发送' : isSessionActive
+      isSessionActive
       ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
       : label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label', label);
@@ -4918,24 +4897,6 @@ SOFTWARE.
   }
   bindInspectorResizer(byId('inspector-resizer'),byId('stage'),byId('inspector'));
 
-  function canOpenDesktop(node) {
-    if (node?.agent==='codex-desktop') return !!node.orcaSessionId && localDesktopNode(node);
-    const {hubMode,hubConfig,remoteUnavailable}=ui.snap;
-    const local=hubConfig?.enabled?hubConfig.workerId:'local';
-    return node?.agent==='codex-native' && !!node.orcaSessionId && !remoteUnavailable &&
-      (!isOrcaFrame && location.protocol==='http:' && ['127.0.0.1','localhost'].includes(location.hostname)) &&
-      (hubMode==='local' || (hubMode==='remote-bridged' && hubConfig?.enabled)) &&
-      !!local && (node.sessionHost || node.host)===local;
-  }
-
-  async function openDesktopNode(pageId,nodeId,expectedSessionId) {
-    const node=ui.snap.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
-    if (!canOpenDesktop(node)) return showToast('请在所属 Mac 的本机面板打开原桌面会话');
-    if (expectedSessionId!==node.orcaSessionId) return showToast('会话已切换，请刷新后再打开 Codex');
-    await requestHub('mindflow.openDesktop',{pageId,nodeId,expectedSessionId});
-    showToast('已打开 Codex 窗口');
-  }
-
   function spawnChildBranch(parentId) {
     const parent=activePage()?.nodes.find(n=>n.id===parentId);
     if (parentId && !parent) return showToast('上级任务已移除');
@@ -4970,11 +4931,7 @@ SOFTWARE.
     const notify=resource && source.resourceType==='feishu-bot';
     const parent=spawning || mode==='create-child' ? source : null;
     const task=editing ? source : null;
-    if (importing && task.orcaSessionId?.startsWith('codex-native:') && threadInUse(task.orcaSessionId)) {
-      return showToast('该线程已有绑定，请打开原节点');
-    }
-    const mac=desktopHost();
-    if (task?.agent==='codex-desktop' && !localDesktopNode(task)) return showToast('请在所属 Mac 的本机 Dashboard 编辑');
+    if (isLegacyCodex(source)) return showToast('旧节点仅可查看历史或移除');
     const origin=task?.sessionHost || task?.host;
     const key=editing && !importing ? draftKey(task.id,'chat') : '';
     const draft=key ? readDraft(key) ?? (task.orcaSessionId?'':task.prompt || '') : '';
@@ -4982,10 +4939,11 @@ SOFTWARE.
     const heading=editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
     const inherited=cleanNodeOutputs(parent?.outputs).length;
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
-    const {models,hosts}=ui.snap.catalog;
+    const {hosts}=ui.snap.catalog;
+    const models=ui.snap.catalog.models.filter(m=>!isLegacyCodex(m) && !isLegacyCodex({agent:m.value}));
     const preferredHost=(task && relayTargetHost(task)) || parent?.host || page.projectHost;
     const initialHost=hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
-    const modelKey=spawning?'codex::gpt-6.3-astra':source?.model?(source.agent==='codex-native'?'codex':source.agent)+'::'+source.model:'antigravity::gemini-4-neon';
+    const modelKey=spawning?'codex::gpt-6.3-astra':source?.model?source.agent+'::'+source.model:'antigravity::gemini-4-neon';
     let effort=spawning?'':source?.effort || '';
     openModal(`${formHead(heading,spawning?'bolt':'spark')}
       <div class="mf-body">
@@ -4994,7 +4952,7 @@ SOFTWARE.
         <section class="mf-section">
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
-          ${task?.orcaSessionId && task.agent!=='codex-native'?renameOption(origin,'会话'):''}
+          ${task?.orcaSessionId?renameOption(origin,'会话'):''}
           <label for="task-duty">节点职责 <small>显示在连线上，供上级按职责派活</small></label>
           <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="例如：代码、绘图、UI设计、调研检索、测试验收">
           <div class="duty-options" role="group" aria-label="快捷填写职责">
@@ -5006,20 +4964,6 @@ SOFTWARE.
             <textarea rows="2" id="task-note" aria-label="任务备注" maxlength="500">${esc(task?.note || '')}</textarea></details>
         </section>
         <section class="mf-section">
-          <label for="task-runtime">执行模式</label>
-          <select id="task-runtime" ${task?.orcaSessionId || task?.planId || task?.agent==='codex-desktop'?'disabled':''}>
-            <option value="orca">Orca</option>
-            <option value="codex-native" ${task?.agent==='codex-native'?'selected':''} ${ui.snap.hubMode==='standalone' && !hosts.some(h=>h.codexExec)?'disabled':''}>Codex CLI</option>
-            ${mac && !spawning && !resource && (!editing || task?.agent==='codex-desktop')?`<option value="codex-desktop" ${task?.agent==='codex-desktop'?'selected':''}>Codex 桌面端</option>`:''}
-          </select>
-          <div id="app-options" hidden>
-            <small>在本机 Codex 桌面端选择模型并手动发送。创建后可在抽屉打开并预填，发送后回到画布绑定真实会话。仅传输入框文字，资料和附件不会自动带入。</small>
-            ${!editing && !parent && !resource?'<label for="app-session">导入已有桌面会话（可选）</label><select id="app-session"></select>':''}
-          </div>
-          <div id="desktop-options" hidden>
-            <small>通过 Codex CLI 执行，桌面端权限单独授权。模型和思考强度在下次发送时生效。</small>
-            ${mac && !editing && !parent && !resource?'<label for="desktop-session">导入已有会话</label><select id="desktop-session"><option value="">新建 CLI 会话</option></select>':''}
-          </div>
           <div id="orca-options"><strong>运行模型与算力</strong>
           <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <label>AI 模型<select id="task-model"></select></label></div>
@@ -5045,29 +4989,7 @@ SOFTWARE.
     duty.oninput();
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
-    const runtime=byId('task-runtime'),sessions=byId('desktop-session');
-    const desktop=()=>runtime.value==='codex-native';
-    const app=()=>runtime.value==='codex-desktop';
-    const appSession=byId('app-session');
-    if (appSession) appSession.onchange=updateActions;
-    let availableThreads=[];
     function updateActions() {
-
-      byId('desktop-options').hidden=!desktop();
-      byId('app-options').hidden=!app();
-      byId('orca-options').hidden=app();
-      if (app()) {
-        if (run) run.hidden=true;
-        save.disabled=!mac || mac!==desktopHost();
-        save.textContent=editing?'保存':appSession?.value?'导入会话':'仅创建';
-        save.classList.add('primary');
-        return;
-      }
-      if (run) {
-        run.hidden=desktop() && !!sessions?.value;
-        run.textContent=spawning?'立即派生执行 ⌘↵':'创建并运行 ⌘↵';
-        save.textContent=run.hidden?'导入会话':spawning?'仅创建待命':'仅创建';
-      }
       const online=host().online;
       save.disabled=!model.value && !editing;
       if (run) {
@@ -5077,7 +4999,7 @@ SOFTWARE.
       }
       const note=byId('task-relay');
       const [agent,modelId]=model.value.split('::');
-      const relay=!desktop() && task?.orcaSessionId && sessionRelay({...task,agent,model:modelId,
+      const relay=task?.orcaSessionId && sessionRelay({...task,agent,model:modelId,
         host:device.value,sessionHost:origin,effort});
       note.hidden=!relay;
       if (relay) note.textContent=relay==='conversation' ? conversationRelayNote(task) : '将在下次发送消息时切换设备。';
@@ -5091,7 +5013,7 @@ SOFTWARE.
       updateActions();
     }
     function paintModels(preferred) {
-      const {available,selected}=taskModelOptions(desktop()?{}:host(),desktop()?models.filter(m=>m.value.startsWith('codex::')):models,preferred);
+      const {available,selected}=taskModelOptions(host(),models,preferred);
       model.replaceChildren();
       for (const [agent,label] of [['antigravity','Antigravity · Gemini & Claude'],['codex','Codex · OpenAI']]) {
         const group=document.createElement('optgroup');
@@ -5102,39 +5024,8 @@ SOFTWARE.
       if (selected) model.value=selected.value;
       paintEfforts();
     }
-    function paintRuntime() {
-      const standalone=ui.snap.hubMode==='standalone';
-      const local=ui.snap.hubConfig?.enabled?ui.snap.hubConfig.workerId:'local';
-      if (app()) {
-        device.value=mac;
-        if (appSession && !appSession.options.length) {
-          void runUiTask(()=>loadDesktopChoices(appSession,'新建未绑定节点',mac));
-        }
-        return updateActions();
-      }
-      device.disabled=desktop() && (!!task?.orcaSessionId || !standalone);
-      for (const opt of device.options) opt.disabled=desktop() && standalone && !hosts.find(h=>h.id===opt.value)?.codexExec;
-      if (desktop()) device.value=task?.orcaSessionId?origin:standalone?hosts.find(h=>h.codexExec)?.id:local;
-      else device.value=initialHost?.id || 'auto';
-      paintModels(modelKey);
-    }
-    paintRuntime();
     let configDirty=false;
-    runtime.onchange=async()=>{
-      configDirty=true;
-      paintRuntime();
-      if (!desktop() || !sessions || availableThreads.length) return;
-      try {
-        availableThreads=await callHub('mindflow.nativeSessions',{});
-        for (const t of availableThreads) if (!threadInUse(t.orcaSessionId)) sessions.append(new Option((t.title || '未命名')+' · '+t.cwd,t.orcaSessionId));
-      } catch(e) {showToast(e.message);}
-    };
-    if (sessions) sessions.onchange=()=>{
-      const t=availableThreads.find(t=>t.orcaSessionId===sessions.value);
-      name.value=t?.title || title;
-      if (t?.model) paintModels('codex::'+t.model);
-      updateActions();
-    };
+    paintModels(modelKey);
     device.onchange=()=>{configDirty=true;paintModels(model.value);};
     model.onchange=()=>{configDirty=true;paintEfforts();};
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
@@ -5159,30 +5050,13 @@ SOFTWARE.
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
       const [agent,modelId]=model.value.split('::');
       const fields={title:name.value.trim(),duty:duty.value.trim().slice(0,32),note:byId('task-note').value.trim()};
-      if (app() && (resource || spawning || (editing && task.agent!=='codex-desktop') || !mac || desktopHost()!==mac || immediate)) return showToast('请在所属 Mac 的本机 Dashboard 仅创建桌面节点');
-      const config=app()?{host:mac,agent:'codex-desktop',model:'desktop',effort:''}:{host:device.value,agent:desktop()?'codex-native':agent,model:modelId,effort};
+      const config={host:device.value,agent,model:modelId,effort};
       const prompt=text?.value || '';
+      if (!editing && immediate) {
+        const issue=browserDraftIssue(page,config,prompt);
+        if (issue) return showToast(issue);
+      }
       save.disabled=true;
-      if (app() && appSession?.value) return runUiTask(async()=>{
-        try {
-          const saved=await bindDesktopThread(page.id,null,appSession.value,mac,fields);
-          if (saved && save.isConnected) {
-            closeModal();
-            if (prompt) storeDraft(draftKey(saved.id,'chat'),prompt);
-            locateTask(saved.id);
-          }
-        } finally {save.disabled=false;}
-      });
-      if (desktop() && sessions?.value) return runUiTask(async()=>{
-        const sid=sessions.value;
-        if (threadInUse(sid)) {save.disabled=false;return showToast('此会话已绑定到其他节点');}
-        try {
-          ui.snap=await callHub('mindflow.mutate',{op:'importSession',pageId:page.id,orcaSessionId:sid,editLabel:true,...fields,...config});
-          closeModal(); renderAll(true);
-          const n=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.orcaSessionId===sid);
-          if (n) locateTask(n.id);
-        } finally {save.disabled=false;}
-      });
       if (!editing) {
         closeModal();
         return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate);
@@ -5192,7 +5066,7 @@ SOFTWARE.
           const modeChanged=config.agent!==task.agent;
           const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
             effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
-          const changed=configDirty && (modeChanged || (!app() && model.value && settingsChanged));
+          const changed=configDirty && (modeChanged || (model.value && settingsChanged));
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=sync?.checked && fields.title!==task.title;
           let id=task.id;
@@ -5219,19 +5093,14 @@ SOFTWARE.
   }
 
   async function createTask(page,parent,resource,fields,immediate) {
-    if (fields.agent==='codex-desktop') {
-      if (resource) return showToast('Codex 桌面端不支持挂载资料');
-      if (!desktopHost() || fields.host!==desktopHost()) return showToast('本机设备已变化，请重新选择');
-      immediate=false;
-    }
+    if (isLegacyCodex(fields) || isLegacyCodex(parent)) return;
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
     const direction=resource?.resourceType==='feishu-bot'?'downstream':'upstream';
     const previous=page.selectedNodeId;
-    if (fields.agent==='codex-desktop') storeDraft(draftKey(nodeId,'chat'),fields.prompt || '');
     const node={id:nodeId,parentId,...fields,liveState:'idle',createdAt:Date.now(),outputs:[],orcaSessionId:'',
       ...(immediate?{planStepState:'sending'}:{}),...(resource?{[direction+'Ids']:[resource.id]}:{}),
-      inputs:fields.agent==='codex-desktop'?[]:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
+      inputs:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
         id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
       }))};
     page.nodes.push(node);
@@ -5244,7 +5113,7 @@ SOFTWARE.
     let persisted=false;
     const pending={node,pageId,beforeLaunch:true};
     async function create() {
-      if (parent && immediate && fields.agent!=='codex-native' && !pending.cancelLaunch) {
+      if (parent && immediate && !pending.cancelLaunch) {
         pending.beforeLaunch=false;
         const result=await callHub('mindflow.spawnSubagent',{pageId,childNodeId:nodeId,parentNodeId:parentId,
           parentSessionId:parent.orcaSessionId || '',workDir:parent.workDir || page.workDir || '',
@@ -5310,7 +5179,7 @@ SOFTWARE.
     return (ui.snap.orcaSessions || ui.snap.unboundLiveSessions || []).filter(s => {
       if (host && !['auto','local'].includes(host) && s.host !== host) return false;
       if (host === 'local' && ui.snap.hubMode === 'local' && s.host !== host) return false;
-      if (!s.orcaSessionId) return false;
+      if (!s.orcaSessionId || isLegacyCodex(s)) return false;
       if (normalize(s.workDir) !== directory) {
         const [repo, path] = String(s.worktreeId || '').split('::');
         if (!repo || !path || !projects.some(p => p.id === repo && (p.hostId || 'local') === s.host)) return false;
@@ -5338,7 +5207,7 @@ SOFTWARE.
   }
 
   function agentLabel(agent) {
-    return agent==='codex-desktop'?'Codex 桌面端':agent === 'codex-native' ? 'Codex CLI' : agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
+    return isLegacyCodex({agent})?'历史会话':agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
   }
 
   function sessionBranch(page,session) {
@@ -5355,7 +5224,7 @@ SOFTWARE.
       ${ICONS.chat}<span class="task-row">
         <span class="row-head"><span class="dot ${state === 'working' ? 'working run-orbit' : 'done'}"></span><b>${esc(session.title)}</b></span>
         <span class="row-note">${esc(meta.join(' · '))}</span>
-        <span class="row-summary">${session.agent==='codex-desktop'?'查看 Codex 桌面会话':session.agent==='codex-native'?'继续 Codex CLI 对话':'继续 Orca 对话'}</span>
+        <span class="row-summary">继续 Orca 对话</span>
       </span>
     </button><button class="mini-tool row-edit" data-action="edit-session" data-session="${esc(session.orcaSessionId)}"
       data-host="${esc(session.host)}" title="编辑会话显示名" aria-label="编辑会话 ${esc(session.title)}">${ICONS.pencil}</button></div>`;
@@ -5372,12 +5241,10 @@ SOFTWARE.
     const intent = ++sessionIntent;
     let node = page.nodes.find(n => n.orcaSessionId === session);
     if (!node) {
-      if (session.startsWith('codex-native:') && threadInUse(session)) return showToast('该线程已绑定，请打开原节点');
-      if (s.agent==='codex-desktop' && (!desktopHost() || desktopHost()!==host)) return showToast('请在所属 Mac 的本机 Dashboard 导入');
       const key = JSON.stringify([pageId,host,session]);
       if (!openingSessions.has(key)) {
         openingSessions.set(key,callHub('mindflow.mutate',{op:'importSession',pageId,orcaSessionId:session,
-          title:s.title,agent:s.agent,model:s.agent==='codex-desktop'?'desktop':s.model || '',workDir:s.workDir,host})
+          title:s.title,agent:s.agent,model:s.model || '',workDir:s.workDir,host})
           .finally(()=>openingSessions.delete(key)));
       }
       const result = await openingSessions.get(key);
@@ -6424,7 +6291,7 @@ SOFTWARE.
   }
 
   async function changeResourceLink(task,r,direction) {
-    if (task.agent==='codex-desktop') throw Error('Codex 桌面端不支持挂载资料');
+    if (isLegacyCodex(task)) throw Error('旧节点仅可查看历史或移除');
     if (task.kind==='resource') throw Error('请将资料节点连向 AI 任务节点');
     const remove = task[direction+'Ids']?.includes(r.id);
     await resourceMutation(activePage().id,remove?'unlinkResource':'linkResource',{taskId:task.id,resourceId:r.id,direction});
@@ -6961,8 +6828,7 @@ SOFTWARE.
         select:()=>openResourceModal(null,false,offset)},
       botDropRow(null,offset,snap.botTargets || []),hzpj
     ];
-    if (src.agent==='codex-desktop') return [{title:'新建下游 Agent',detail:'单独选择执行方式',icon:'spark',
-      attrs:'data-drop-choice="agent"',select:()=>openTaskModal('create-child',src)}];
+    if (isLegacyCodex(src)) return [];
     const server=serverDropRow(src,input,resolveDeployTargets(snap));
     const docs={title:input?'添加上游输入资料':'连接飞书文档 / GitHub 仓库',detail:input?inputs:'设为下游输出目标',
       variant:'feishu',icon:'feishu',attrs:'data-drop-choice="resource"',select:()=>openResourceModal(src,input)};
@@ -7041,7 +6907,7 @@ SOFTWARE.
 
   function openDownstreamAt(src,target,point,input=false) {
     if (!src || !target?.closest('#map-area') || target.closest('.zoom-hud,.wf-node,button')) return;
-    if (input && src.agent==='codex-desktop') return showToast('Codex 桌面端不支持挂载资料');
+    if (isLegacyCodex(src)) return showToast('旧节点仅可查看历史或移除');
     if (src.kind==='resource') return openTaskModal('create-from-resource',src);
     frozenLink={fromId:src.id,clientX:point.clientX,clientY:point.clientY};
     showEndpointMenu(point,src,input,endpointOffset(point));
@@ -7367,12 +7233,7 @@ SOFTWARE.
   }
 
   function findModelMeta(agent, model) {
-    if (agent==='codex-desktop') return {agent,model,cleanLabel:'Codex 桌面端'};
-    if (agent==='codex-native') {
-      if (!model || model==='desktop') return {agent,model,cleanLabel:'Codex CLI'};
-      const meta=findModelMeta('codex',model);
-      return {...meta,cleanLabel:'Codex CLI · '+meta.cleanLabel.replace(/^Codex\s*·\s*/i,'')};
-    }
+    if (isLegacyCodex({agent})) return {agent,model,cleanLabel:'历史会话'};
     const models = ui.snap?.catalog?.models || [];
     const key = `${agent || 'antigravity'}::${model || ''}`;
     const hit = models.find((m) => m.value === key);
@@ -7510,9 +7371,9 @@ SOFTWARE.
     const host = taskHost(node,page);
     const hostLabel = stripLeadingEmoji(host.label);
     const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
-    const desktop=node.agent==='codex-native' || node.agent==='codex-desktop';
-    const model = desktop?findModelMeta(node.agent,node.model).cleanLabel:shortNodeModel(node);
-    const engine = desktop || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
+    const legacy=isLegacyCodex(node);
+    const model = legacy?'Codex':shortNodeModel(node);
+    const engine = legacy || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = executing(node,host,plan);
     const finished = unreadRoot && !isWorking && state==='done';
@@ -7524,7 +7385,7 @@ SOFTWARE.
       <div class="wf-node ${finished ? 'is-finished' : ''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
-        ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : node.agent==='codex-desktop'?'':'<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
+        ${legacy?'':node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
@@ -7536,12 +7397,12 @@ SOFTWARE.
           </span>
         </button>
         <div class="card-hover-tools">
-          ${node.orcaSessionId && !desktop ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
-          ${desktop && canOpenDesktop(node)?`<button class="mini-tool" data-action="open-desktop" data-session-id="${esc(node.orcaSessionId)}" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" title="打开 Codex 桌面会话" aria-label="打开 Codex 桌面会话">↗</button>`:''}
+          ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`
+          ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
-          <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
+          <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>`}
         </div>
-        <button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>
+        ${legacy?'':`<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>`}
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
@@ -7591,6 +7452,7 @@ SOFTWARE.
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
     if (!child || !parent || (targetPageId && targetPageId!==page.id)) return showToast('请连接同一子项目内的节点');
+    if (isLegacyCodex(child) || isLegacyCodex(parent)) return showToast('旧节点仅可查看历史或移除');
     if (parent.resourceType==='feishu-bot' && child.kind!=='resource') return changeResourceLink(child,parent,'downstream');
     if (child.resourceType==='feishu-bot' && parent.kind!=='resource') return changeResourceLink(parent,child,'downstream');
     if (input) {
@@ -7708,23 +7570,23 @@ SOFTWARE.
       if (card.dataset.clientCard!==undefined) return;
       const nodeId = card.dataset.nodeId;
       restore(card,page,nodes.get(nodeId));
-      if (!ui.activeOverview) bindMove(card, page);
+      if (!ui.activeOverview) { if (!isLegacyCodex(nodes.get(nodeId))) bindMove(card,page); }
       else card.addEventListener('click',ev=>{
         if (!ui.linkingFromId && !ev.target.closest('a,.unlink-port,[data-action=remove-resource]')) useOverviewOwner(page.id,{
           keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port')
         });
       },true);
-      bindLinkPort(card, nodeId);
-      if (nodes.get(nodeId)?.agent==='codex-desktop') {
+      if (isLegacyCodex(nodes.get(nodeId))) {
         card.addEventListener('drop',ev=>{
           ev.preventDefault();
           ev.stopPropagation();
           document.body.classList.remove('dragging-context');
           byId('stage').classList.remove('dropping-resource');
-          showToast('Codex 桌面端不支持挂载资料');
+          showToast('旧节点仅可查看历史或移除');
         });
         return;
       }
+      bindLinkPort(card,nodeId);
       if (card.classList.contains('resource-node')) return;
       card.addEventListener('dragover', (ev) => {
         ev.preventDefault();
@@ -7859,7 +7721,7 @@ SOFTWARE.
 
   function openEffortPopover(anchor,nodeId) {
     const node=activePage()?.nodes.find(n=>n.id===nodeId);
-    if (!node || node.agent==='codex-desktop') return;
+    if (!node || isLegacyCodex(node)) return;
     const model=findModelMeta(node.agent,node.model);
     const current=node.effort || model.defaultEffort || 'medium';
     const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
@@ -7876,16 +7738,15 @@ SOFTWARE.
   function openModelPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
-    if (!node || node.agent==='codex-desktop') return;
-    const native=node.agent==='codex-native';
-    const keys = native?null:findHostMeta(relayTargetHost(node)).modelKeys;
+    if (!node || isLegacyCodex(node)) return;
+    const keys = findHostMeta(relayTargetHost(node)).modelKeys;
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
     });
-    const curVal = `${native?'codex':node.agent || 'antigravity'}::${node.model || ''}`;
+    const curVal = `${node.agent || 'antigravity'}::${node.model || ''}`;
 
-    const agModels = native?[]:models.filter((m) => m.agent === 'antigravity');
+    const agModels = models.filter((m) => m.agent === 'antigravity');
     const cxModels = models.filter((m) => m.agent === 'codex');
 
     const renderGroup = (title, list, icon) => list.length === 0 ? '' : `
@@ -7896,7 +7757,7 @@ SOFTWARE.
           <button class="pop-item ${active ? 'active' : ''}"
                   data-action="pick-node-model"
                   data-node-id="${esc(nodeId)}"
-                  data-agent="${esc(native?'codex-native':m.agent)}"
+                  data-agent="${esc(m.agent)}"
                   data-model="${esc(m.model)}">
             <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}</span></span>
             ${active ? ICONS.check : ''}
@@ -7917,7 +7778,7 @@ SOFTWARE.
   function openHostPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
-    if (!node || node.agent==='codex-desktop') return;
+    if (!node || isLegacyCodex(node)) return;
     const hosts = ui.snap?.catalog?.hosts || [];
 
     const itemsHtml = hosts.map((h) => {
@@ -7980,6 +7841,7 @@ SOFTWARE.
 
   function updateTaskOptimistically(page,id,patch) {
     const node=page?.nodes.find(n=>n.id===id);
+    if (isLegacyCodex(node) || isLegacyCodex(patch)) return;
     if (!node) return showToast('任务已移除');
     const entry=pendingNodeEdits.get(id) || {id,pageId:page.id,base:{...node},patches:[],tail:pendingNodeCreates.get(id)?.promise};
     const before=entry.tail;
@@ -8038,7 +7900,7 @@ SOFTWARE.
     const page = activePage();
     if (!item || !page) return;
     const targetNode = target;
-    if (targetNode?.agent==='codex-desktop') return showToast('Codex 桌面端不支持挂载资料');
+    if (isLegacyCodex(targetNode)) return showToast('旧节点仅可查看历史或移除');
     if (!targetNode) {
       showToast('当前页面暂无可挂载节点');
       return;
@@ -8512,7 +8374,7 @@ SOFTWARE.
 
   const resolvingAttachments=new Map();
   function addImages(files) {
-    if (desktopComposer()) return showToast('请在 Codex 桌面端添加附件');
+    if (composer.readOnly) return showToast('旧节点仅可查看历史或移除');
     const key=composer.dataset.images;
     if (!key || compose.hidden || !files.length) return;
     if (files.length>12) return showToast('每条消息最多添加 4 张图片和 8 个文件');
@@ -8560,7 +8422,7 @@ SOFTWARE.
   }
 
   function addPreloadedAttachments(items) {
-    if (desktopComposer()) return;
+    if (composer.readOnly) return;
     const key = composer.dataset.images;
     if (!key || compose.hidden || !Array.isArray(items) || !items.length) return;
     const normalized = items.map(x => {
@@ -8581,7 +8443,7 @@ SOFTWARE.
 
   byId('add-chat-image').innerHTML=ICONS.paperclip || ICONS.image;
   byId('add-chat-image').onclick=()=>runUiTask(async()=>{
-    if (desktopComposer()) return;
+    if (composer.readOnly) return;
     const key=composer.dataset.images;
     const items=await pickReferenceFiles(chatAttachmentTarget(),imagePicker,true);
     if (key===composer.dataset.images && items.length) addPreloadedAttachments(items);
@@ -8591,13 +8453,7 @@ SOFTWARE.
   compose.addEventListener('paste',ev=>{
     const data=ev.clipboardData;
     if (!data) return;
-    if (desktopComposer()) {
-      if (data.files?.length || [...data.items || []].some(i=>i.kind==='file')) {
-        ev.preventDefault();
-        showToast('请在 Codex 桌面端添加附件');
-      }
-      return;
-    }
+    if (composer.readOnly) return;
     let files=[...data.items || []].filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
     if (!files.length) files=[...data.files || []];
     files=transferFiles(data,files);
@@ -8729,7 +8585,7 @@ SOFTWARE.
   });
 
   composer.addEventListener('input', () => {
-    if (desktopComposer()) return closeAtPopover();
+    if (composer.readOnly) return closeAtPopover();
     const pos = composer.selectionStart ?? 0;
     const before = composer.value.slice(0, pos);
     const m = /(?:^|[\s(])@([^\s@]{0,80})$/.exec(before);
@@ -8743,12 +8599,12 @@ SOFTWARE.
     const node = page?.nodes?.find(n => n.id === ui.inspectorNodeId);
     void (async () => {
       const files = await loadWorkspaceFilesForNode(page, node);
-      if (desktopComposer() || (composer.selectionStart ?? 0) !== pos) return;
+      if (composer.readOnly || (composer.selectionStart ?? 0) !== pos) return;
       const seenSids = new Set();
       const sessionCandidates = [];
       for (const p of [page, ...(ui.snap?.pages || []).filter(x => x && x.id !== page?.id)]) {
         for (const n of p?.nodes || []) {
-          if (!n?.orcaSessionId || n.agent==='codex-desktop' || n.id === ui.inspectorNodeId || seenSids.has(n.orcaSessionId)) continue;
+          if (!n?.orcaSessionId || isLegacyCodex(n) || n.id === ui.inspectorNodeId || seenSids.has(n.orcaSessionId)) continue;
           seenSids.add(n.orcaSessionId);
           sessionCandidates.push({ node: n, samePage: p.id === page?.id, pageTitle: p.title || '' });
         }
@@ -8892,7 +8748,7 @@ SOFTWARE.
     const question=chat?.pendingQuestion;
     const sid=node.orcaSessionId,host=node.sessionHost || node.host;
     const key=question && sid+':'+question.ordinal;
-    if (node.agent==='codex-desktop' || !question?.questions?.length || dismissedQuestions.has(key) || sendingQuestions.has(key) || chat.state==='offline') {
+    if (isLegacyCodex(node) || !question?.questions?.length || dismissedQuestions.has(key) || sendingQuestions.has(key) || chat.state==='offline') {
       card.hidden=true;
       card.replaceChildren();
       return;
@@ -8946,7 +8802,7 @@ SOFTWARE.
       if (card.hidden || card.dataset.key!==key || submit.disabled || dismissedQuestions.has(key) || sendingQuestions.has(key)) return;
       const owner=canvasCard ? ui.snap.pages.find(p=>p.id===page.id) : activePage();
       const current=owner?.nodes.find(n=>n.id===node.id);
-      if (!current || owner.id!==page.id || current.orcaSessionId!==sid ||
+      if (!current || isLegacyCodex(current) || owner.id!==page.id || current.orcaSessionId!==sid ||
           (current.sessionHost || current.host)!==host || (current.pendingQuestionKey && current.pendingQuestionKey!==key)) return;
       if (canvasCard) {
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;
@@ -9060,171 +8916,60 @@ SOFTWARE.
     }
   }
 
-  function withoutComputerQuotes(value) {
-    return value.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g,'')
-      .replace(/^\s*[>＞].*$|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/gm,'');
+  const changingHosts=new Set();
+  const browserMarker='【后台浏览器 · 仅本轮】';
+  const browserRule='仅使用 mindflow_browser Playwright MCP 的独立无头浏览器，不接管现有窗口。工具不可用时停止，禁止回退到 Orca 电脑操控。未登录时停止并提示我。如已成功打开浏览器，任务结束时调用 browser_close 释放配置。';
+
+  function emptyBrowserDraft(value) {
+    const text=value.trim();
+    return text.includes(browserMarker) &&
+      !text.replace(browserMarker,'').replace(browserRule,'').replace(/^\s*>.*$/gm,'').trim();
   }
 
-  function computerBlocked(chat) {
-    const entries=chat.entries || [];
-    const index=entries.findLastIndex(e=>e.role==='user');
-    if (index<0 && chat.state!=='failed') return false;
-    const diagnostic=/browser[ _-]+access[ _-]+host[ _-]+(?:is[ _-]+)?unavailable|computer[ _-]+use[ _-]+was[ _-]+not[ _-]+approved/i;
-    const browser='(?:Chrome|Safari|浏览器|电脑操控|电脑操作|Computer Use)';
-    const denied='(?:(?:未|没(?:有)?)(?:能|被)?(?:获得?|得到)?(?:授权|批准|允许|许可|权限|连接)|拒绝(?:访问|授权)|'+
-      '无权(?:访问|控制)|不允许(?:控制|访问)|权限(?:不足|被拒绝)|不可用|无法(?:访问|连接|控制|操控|操作)|连接失败)';
-    const blocked=new RegExp(browser+'.{0,22}?'+denied+'|(?:无法|不能|没法|未获授权|没有权限|无权|未被授权|未能).{0,12}?(?:控制|操控|操作|连接|访问|打开).{0,8}?'+browser,'i');
-    const recovered=/(?:已(?:经)?|现已|现在|目前|成功)\s*(?:恢复|可(?:以)?(?:正常)?(?:用|连接|控制|操作|访问|打开)|获(?:得)?授权|连接成功|成功(?:连接|控制|打开)|正常(?:访问|操作|连接))|(?:问题|故障|限制)已解决|(?:access|connection) (?:is )?(?:restored|available)/i;
-    function matches(value) {
-      if (typeof value!=='string') return false;
-      // Inline code frequently contains the actual diagnostic. Ignore quoted examples and fenced transcripts.
-      const plain=withoutComputerQuotes(value).replaceAll('`','');
-      const sentences=plain.split(/[。！？\n；]/).filter(s=>!/(?:引用|示例|例如|原文|假如|如果|此前|之前|上次|上一轮|曾经|历史报错|你提到|你说的|假设)/.test(s));
-      return sentences.some(s=>diagnostic.test(s) || blocked.test(s)) && !sentences.some(s=>recovered.test(s));
-    }
-    const last=entries.slice(index+1).findLast(e=>e.role==='assistant' || e.kind==='error' || e.kind==='tool' && (e.detail || e.summary || e.text));
-    return [last?.text,last?.content,last?.summary,last?.detail,chat.state==='failed' && chat.lastError].some(matches);
-  }
-
-  // Desktop threads share the native history reader. Only Codex itself executes turns.
-  function desktopHost() {
+  function browserTarget(page,node) {
     const snap=ui.snap;
-    if (!clientLocal(snap) || ui.hubDisconnected) return '';
-    const id=snap.hubMode==='local'?'local':snap.hubConfig?.enabled && snap.hubConfig.workerId;
-    if (!id || id==='auto' || !snap.catalog?.hosts?.some(h=>h.id===id && h.online)) return '';
-    return id;
+    if (!page || node?.agent!=='codex' || changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
+        snap?.remoteUnavailable || !['local','remote-bridged'].includes(snap?.hubMode) ||
+        (!isOrcaFrame && !clientLocal(snap))) return '';
+    const bridged=snap.hubMode==='remote-bridged';
+    const local=bridged ? snap.hubConfig?.workerId : 'local';
+    const host=relayTargetHost(node) || page.projectHost || 'auto';
+    const owner=node.sessionHost || node.launchedHost;
+    if (host==='auto' && findHostMeta(host).id!==local) return '';
+    if (!local || (bridged && !snap.hubConfig?.enabled) ||
+        !(host===local || (!bridged && host==='auto')) ||
+        (node.orcaSessionId && owner && owner!==local) ||
+        !snap.catalog?.hosts?.some(h=>h.id===local && h.online)) return '';
+    return JSON.stringify([page.id,node.id,node.orcaSessionId,local]);
   }
 
-  function localDesktopNode(node) {
-    const host=desktopHost();
-    return !!host && node?.agent==='codex-desktop' && !node.planId &&
-      (node.sessionHost || node.host)===host &&
-      [node.host,node.launchedHost].every(h=>!h || ['local','auto',host].includes(h));
+  function browserDraftIssue(page,node,text) {
+    if (!text?.includes(browserMarker)) return '';
+    if (emptyBrowserDraft(text)) return '请填写本轮浏览器任务';
+    if (!browserTarget(page,node)) return '后台浏览器仅适用于本机托管的 Codex，草稿已保留';
+    return '';
   }
 
-  function desktopComposer() {
-    return ui.inspectorOpen && activePage()?.nodes.some(n=>n.id===ui.inspectorNodeId && n.agent==='codex-desktop');
+  function browserDraftButton(page,node) {
+    const target=browserTarget(page,node);
+    return target ? `<button type="button" class="tactile-pill" data-action="background-browser"
+      data-target="${esc(target)}" title="仅将独立无头浏览器说明加入本轮草稿，不会发送">后台浏览器</button>` : '';
   }
 
-  function threadInUse(sid) {
-    return ui.snap.pages.some(p=>p.nodes.some(n=>n.orcaSessionId?.toLowerCase()===sid.toLowerCase()));
-  }
-
-  async function loadDesktopChoices(select,emptyLabel,host) {
-    select.replaceChildren(new Option('正在读取本机 Codex 会话…',''));
-    select.disabled=true;
-    try {
-      const rows=await callHub('mindflow.nativeSessions',{});
-      if (!select.isConnected || desktopHost()!==host) return;
-      const options=rows.filter(t=>t.orcaSessionId?.startsWith('codex-native:') && !threadInUse(t.orcaSessionId))
-        .map(t=>{
-          const date=Number(t.updatedAt);
-          const summary=[t.title || '未命名',t.cwd || t.workDir,date && new Date(date).toLocaleString(),t.orcaSessionId.slice(-8)];
-          return new Option(summary.filter(Boolean).join(' · '),t.orcaSessionId);
-        });
-      select.replaceChildren(new Option(options.length?emptyLabel:'暂无未绑定会话',''),...options);
-      select.disabled=!options.length;
-      return rows;
-    } catch (err) {
-      select.replaceChildren(new Option('读取失败，请重试',''));
-      throw err;
+  function insertBrowserDraft(button) {
+    const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const target=browserTarget(page,node);
+    if (!ui.inspectorOpen || !target || target!==button.dataset.target || composer.dataset.key!==draftKey(node.id,'chat')) {
+      return showToast('当前任务或设备已变化，请重新选择');
     }
-  }
-
-  async function bindDesktopThread(pageId,nodeId,sid,host,fields={}) {
-    const page=activePage(),node=page?.nodes.find(n=>n.id===nodeId);
-    if (!host || host!==desktopHost() || page?.id!==pageId ||
-        (nodeId && (!localDesktopNode(node) || node.orcaSessionId || ui.inspectorNodeId!==nodeId))) {
-      throw Error('任务或设备已变化，请重新选择');
+    if (!composer.value.includes(browserMarker)) {
+      composer.setRangeText(browserMarker+'\n'+browserRule+'\n',0,0,'end');
+      composer.oninput();
     }
-    if (!sid?.startsWith('codex-native:') || threadInUse(sid)) throw Error('请选择未绑定的 Codex 会话');
-    const snapshot=await callHub('mindflow.mutate',{...fields,op:'importSession',agent:'codex-desktop',model:'desktop',
-      host,pageId,orcaSessionId:sid,...(nodeId?{nodeId}:{})});
-    const saved=snapshot.pages?.find(p=>p.id===pageId)?.nodes.find(n=>n.agent==='codex-desktop' &&
-      n.orcaSessionId===sid && (!nodeId || n.id===nodeId));
-    if (!saved) throw Error('未确认绑定结果，请刷新画布核对');
-    if (activePage()?.id!==pageId || host!==desktopHost()) return;
-    acceptChatSnapshot(snapshot);
-    renderAll(true);
-    return saved;
+    composer.focus();
   }
 
-  function chooseDesktopThread(page,node) {
-    if (!localDesktopNode(node) || node.orcaSessionId || pendingNodeCreates.has(node.id)) return;
-    const host=desktopHost();
-    openModal(formHead('绑定桌面会话','chat',node.title)+`
-      <div class="mf-body mf-section">
-        <label for="desktop-thread">本机 Codex 会话</label>
-        <select id="desktop-thread"></select>
-        <small>在 Codex 桌面端发送后，按标题、目录、时间和线程尾号核对。仅列出未绑定的会话，不会发送草稿。</small>
-      </div>
-      <footer class="mf-foot"><button class="icon-pill-btn" id="refresh-threads">刷新列表</button>
-        ${formCancel}<button id="bind-thread" class="icon-pill-btn primary" disabled>确认绑定</button></footer>`);
-    const select=byId('desktop-thread'),save=byId('bind-thread'),refresh=byId('refresh-threads');
-    select.onchange=()=>{save.disabled=!select.value;};
-    refresh.onclick=()=>runUiTask(async()=>{
-      save.disabled=refresh.disabled=true;
-      try { await loadDesktopChoices(select,'选择已确认的会话',host); }
-      finally {refresh.disabled=false;}
-    });
-    save.onclick=()=>runUiTask(async()=>{
-      const sid=select.value;
-      save.disabled=refresh.disabled=select.disabled=true;
-      try {
-        const saved=await bindDesktopThread(page.id,node.id,sid,host);
-        if (!saved || !save.isConnected) return;
-        closeModal();
-        if (ui.inspectorNodeId===node.id) await refreshInspectorChat(true);
-      } finally {save.disabled=refresh.disabled=select.disabled=false;}
-    });
-    refresh.click();
-  }
-
-  function desktopTools(page,node) {
-    const local=localDesktopNode(node),bound=!!node.orcaSessionId;
-    const key=JSON.stringify([page.id,node.id,node.orcaSessionId || '',desktopHost()]);
-    const tools=byId('desktop-tools');
-    if (tools.dataset.key===key && tools.dataset.local===String(local)) return;
-    tools.dataset.key=key;
-    tools.dataset.local=String(local);
-    tools.innerHTML=local?`<button type="button" class="icon-pill-btn" data-desktop-open>${ICONS.external}
-        ${bound?'复制文字并打开原会话':'打开并预填'}</button>
-      ${bound?'':'<button type="button" class="icon-pill-btn" data-desktop-bind>绑定桌面会话</button>'}
-      ${bound?`<button type="button" class="icon-pill-btn" data-action="open-desktop" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" data-session-id="${esc(node.orcaSessionId)}">原桌面会话 ↗</button>`:''}
-      <small role="status"></small>`:'';
-    if (!local) return;
-    const open=tools.querySelector('[data-desktop-open]'),bind=tools.querySelector('[data-desktop-bind]');
-    const feedback=tools.querySelector('small');
-    const current=()=>{
-      const p=activePage(),n=p?.nodes.find(t=>t.id===ui.inspectorNodeId);
-      return open.isConnected && ui.inspectorOpen && localDesktopNode(n) &&
-        key===JSON.stringify([p.id,n.id,n.orcaSessionId || '',desktopHost()]) && composer.dataset.key===draftKey(n.id,'chat') && n;
-    };
-    if (bind) bind.onclick=()=>{const n=current();if (n) chooseDesktopThread(page,n);};
-    open.onclick=()=>runUiTask(async()=>{
-      const n=current();
-      if (!n || open.disabled) return;
-      const prompt=composer.value.trim();
-      if (bound && !prompt) return showToast('请先填写要复制的文字，或点「原桌面会话」直接查看');
-      if (pendingImages(composer.dataset.images).length) return showToast('请先移除附件，桌面端仅支持文字');
-      open.disabled=true;
-      if (bind) bind.disabled=true;
-      try {
-        await pendingNodeCreates.get(n.id)?.promise;
-        if (!current() || composer.value.trim()!==prompt) return;
-        if (bound && !await copyText(prompt,'已复制本轮文字，未发送')) return;
-        if (!current() || composer.value.trim()!==prompt) return;
-        const result=await requestHub('mindflow.openDesktop',{pageId:page.id,nodeId:n.id,expectedSessionId:n.orcaSessionId || '',
-          ...(!bound && prompt?{prompt}:{})});
-        if (!current()) return;
-        if (!result?.opened) throw Error('未确认桌面窗口已打开，请检查 Codex。草稿已保留');
-        feedback.textContent=bound?'已复制，请在原会话粘贴并确认发送。':
-          (result.prefilled?'已预填':'未预填，请手动填写')+'。请在桌面确认发送，再回画布绑定会话。';
-      } finally {open.disabled=false;if (bind) bind.disabled=false;}
-    });
-  }
-
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {atStart=true,modelId='',models=[]}={}) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,atStart=true,modelId='',models=[]}={}) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -9232,8 +8977,9 @@ SOFTWARE.
         </div>`;
     }
 
-    const progress=['working','waiting'].includes(chatState);
+    const progress=!readOnly && ['working','waiting'].includes(chatState);
     if (!Array.isArray(entries) || (!entries.length && !progress)) {
+      if (readOnly) return '<div class="history-empty">暂无历史消息。</div>';
       return `<div style="margin:auto;color:var(--muted);font-size:12px">暂无消息，可在下方输入指令。</div>`;
     }
 
@@ -9312,7 +9058,7 @@ SOFTWARE.
         ${relayEnvelope || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
-          ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
+          ${isUser && !readOnly ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
         </div>
       </article>`);
     }
@@ -9550,7 +9296,7 @@ SOFTWARE.
   }
 
   function chatRuntime(node) {
-    return node?.agent==='codex-desktop'?'Codex 桌面端':node?.agent==='codex-native'?'Codex CLI':'Orca';
+    return isLegacyCodex(node)?'Codex':'Orca';
   }
 
   function mergeHistory(previous,chat,older) {
@@ -9580,10 +9326,10 @@ SOFTWARE.
     }
 
     restoreComposer(node.id);
-    const modelMeta = findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
+    const modelMeta = isLegacyCodex(node)?{cleanLabel:'Codex'}:findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
-    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]);
+    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId,isLegacyCodex(node)]);
     const switching = box.dataset.stream !== stream;
     if (switching) {
       renderPendingQuestion(page,node,null);
@@ -9596,11 +9342,10 @@ SOFTWARE.
       box.history = null;
       box.stepSid='';box.panelPlan=null;
     }
-    if (node.planId) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,forceScrollBottom); }
-    if (node.agent==='codex-desktop' && (!localDesktopNode(node) || !node.orcaSessionId)) {
+    if (node.planId && !isLegacyCodex(node)) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,forceScrollBottom); }
+    if (isLegacyCodex(node) && !node.orcaSessionId) {
       box.isPlaceholder=true;
-      const message=!localDesktopNode(node)?'请在所属 Mac 的本机 Dashboard 查看。':'填写草稿并打开 Codex，或直接绑定已有会话。';
-      paintChat(box,`<div class="desktop-empty"><strong>Codex 桌面端</strong><br>${message}</div>`,[],false);
+      paintChat(box,'<div class="history-empty">此节点没有已绑定的历史会话。</div>',[],false);
       return;
     }
     if (!node.orcaSessionId) {
@@ -9664,11 +9409,10 @@ SOFTWARE.
       const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       box.version=chatVersion(current);
       box.checkedAt=Date.now();
-      // Keep recovery out of cached HTML until this read has confirmed the session and turn.
-      const recovery=current.agent==='codex-native' && chat.state!=='offline'?desktopRecoveryHtml(box):'';
+
       const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
-        paintChat(box,cached.html+recovery,cached.messages,nearBottom);
+        paintChat(box,cached.html,cached.messages,nearBottom);
         return;
       }
       if (chat.state==='offline' && cached) {
@@ -9679,17 +9423,16 @@ SOFTWARE.
       const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 '+runtime+' 记录 ↑</button>'
         : chat.epoch ? '<div class="history-note">已到 '+runtime+' 当前会话开头</div>'
         : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
-      const html = nav + (current.agent==='codex-desktop' && !chat.entries?.length && !chatBusy(chat.state) && chat.state!=='failed'
-        ? '<div class="desktop-empty">已绑定桌面会话，暂无消息。</div>' : renderChatStreamHtml(
+      const html = nav + renderChatStreamHtml(
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
-        chat.offlineHostLabel,!box.stepSid && current.agent!=='codex-desktop',
-        {atStart:!chat.cursor,modelId:node.launchedModel,models:ui.snap.catalog?.models}
-      ));
+        chat.offlineHostLabel,!box.stepSid && !isLegacyCodex(current),
+        {readOnly:isLegacyCodex(current),atStart:!chat.cursor,modelId:node.launchedModel,models:ui.snap.catalog?.models}
+      );
       const messages = chat.entries || [];
       const offset=box.scrollHeight-box.scrollTop;
-      paintChat(box,html+recovery,messages,!older && nearBottom);
+      paintChat(box,html,messages,!older && nearBottom);
       if (older) box.scrollTop=box.scrollHeight-offset;
       recentChats.delete(stream);
       if (chat.state !== 'offline' && html.length < 500000) {
@@ -9911,7 +9654,7 @@ SOFTWARE.
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
     const carry=Boolean(node.orcaSessionId && sessionRelay(node)==='conversation');
-    const hideNow=carry || (node.agent==='codex-native' && node.liveState==='working');
+    const hideNow=carry;
     const sig = JSON.stringify([key,hideNow,node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
@@ -9979,7 +9722,7 @@ SOFTWARE.
     const curPage = activePage();
     const curNode = curPage?.id === pageId ? curPage.nodes.find(n => n.id === targetNodeId) : null;
     try {
-      if (curNode?.agent==='codex-desktop') throw Error('请在 Codex 桌面端确认发送');
+      if (isLegacyCodex(curNode)) throw Error('旧节点仅可查看历史或移除');
       if (curPage && curNode && ui.inspectorNodeId === targetNodeId) showTaskDetails(curPage, curNode);
       renderAll(true);
       repaintOptimisticInPlace(targetNodeId, true);
@@ -10068,8 +9811,9 @@ SOFTWARE.
     const imageKey=inp.dataset.images;
     const allAttachments=pendingImages(imageKey);
     const node=page.nodes.find(n=>n.id===targetNodeId);
-    if (node.agent==='codex-desktop') return;
-    if (node.agent==='codex-native') steer=false;
+    if (isLegacyCodex(node)) return;
+    const issue=browserDraftIssue(page,node,text);
+    if (issue) return showToast(issue);
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
     if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
@@ -10086,6 +9830,8 @@ SOFTWARE.
     const relay=sessionRelay(node);
     if (relay==='conversation') steer=false;
     const enqueue=queueNextMessage(node,relay) && !steer;
+    // A queued turn could follow a later device change.
+    if (enqueue && text.includes(browserMarker)) return showToast('请等当前轮结束后再发送本机浏览器任务，草稿已保留');
     if (!enqueue && ui.busyNodes.has(targetNodeId) && !steer) return;
 
     // 0ms 立即清空输入框与附件栏，给用户明确的回车即时反馈
@@ -10133,7 +9879,7 @@ SOFTWARE.
   }
 
   document.getElementById('ins-input').addEventListener('keydown', (ev) => {
-    if (desktopComposer()) return;
+    if (composer.readOnly) return;
     if (typeof atState !== 'undefined' && atState.open) {
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
         ev.preventDefault();
@@ -10177,8 +9923,8 @@ SOFTWARE.
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
     const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
-    if (node?.agent==='codex-desktop') return;
-    if (node?.agent==='codex-native') return openDesktopNode(page.id,node.id,node.orcaSessionId);
+    if (isLegacyCodex(node)) return;
+
     const res = await callHub('mindflow.focusNative', {
       sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
       pageId: page.id,
@@ -10315,59 +10061,10 @@ SOFTWARE.
     showToast('请长按或选中上方文本框内容复制');
   }
 
-  function nativeDesktopRecovery(box) {
-    const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
-    const chat=box.history;
-    if (!ui.inspectorOpen || node?.agent!=='codex-native' || !node.orcaSessionId || node.planId || box.stepSid ||
-        !chat || chat.orcaSessionId!==node.orcaSessionId || chat.agent && chat.agent!==node.agent ||
-        box.dataset.stream!==JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]) ||
-        !['done','failed','idle'].includes(chat.state) || node.liveState!==chat.state ||
-        (node.failureKey && node.failureKey!==chat.failureKey) || ui.busyNodes.has(node.id) ||
-        getNodeOptimisticSends(node.id).some(o=>!o.stopped && o.state!=='failed')) return;
-    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && s.host===(node.sessionHost || node.host));
-    if (session?.nativeTurn && chat.nativeTurn && session.nativeTurn!==chat.nativeTurn) return;
-    const index=chat.entries.findLastIndex(e=>e.role==='user');
-    if (!computerBlocked(chat)) return;
-    const user=chat.entries[index];
-    const raw=String(user?.text || user?.content || '').trim().replace(/\r\n/g,'\n');
-    const text=unpackPrompt(raw).trim();
-    // Fail closed when a partial envelope, attachment placeholder or synthetic stop survives decoding.
-    const unsafe=/【(?:MindFlow|上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点|用户指令|附图|附件文件)|^\s*- \[(?:附件|附图) \d+:|^⏹ 已请求停止|^请查看(?:附图|附件|并处理所附文件)。?$|^<environment_context>|^# AGENTS\.md instructions/m.test(text);
-    return {pageId:page.id,nodeId:node.id,stream:box.dataset.stream,sessionId:node.orcaSessionId,turn:chat.nativeTurn,ordinal:user?.ordinal,
-      text:unsafe?'':text,local:canOpenDesktop(node)};
-  }
-
-  function desktopRecoveryHtml(box) {
-    const recovery=nativeDesktopRecovery(box);
-    if (!recovery) return '';
-    const hint=recovery.local
-      ? (recovery.text?'仅复制本轮指令文字，不含附件。请在桌面粘贴并手动发送。':'请在原桌面会话核对指令和附件后手动发送。')
-      : '请在所属 Mac 的本机面板打开原桌面会话。';
-    return `<section class="cli-recovery">
-      <strong>浏览器或电脑操作受限</strong>
-      <div>Codex CLI 与桌面端权限分开。请在桌面确认授权。${hint}</div>
-      ${recovery.local?`<button type="button" class="icon-pill-btn" data-cli-recover>${recovery.text?'复制指令并打开原桌面会话':'打开原桌面会话'} ↗</button>`:''}
-    </section>`;
-  }
-
-  async function recoverInDesktop(button) {
-    const box=byId('ins-messages');
-    const target=nativeDesktopRecovery(box);
-    if (!target?.local || !box.contains(button) || button.disabled) return;
-    button.disabled=true;
-    try {
-      if (target.text && !await copyText(target.text,'指令文字已复制，未发送')) return;
-      const current=nativeDesktopRecovery(box);
-      if (!current?.local || current.stream!==target.stream || current.turn!==target.turn || current.ordinal!==target.ordinal ||
-          current.text!==target.text || !box.contains(button)) return showToast('会话或指令已变化，未打开桌面');
-      await openDesktopNode(target.pageId,target.nodeId,target.sessionId);
-    } finally { button.disabled=false; }
-  }
-
   async function recoverFailedTurn(op) {
     const box=byId('ins-messages'),chat=box.history,inp=byId('ins-input');
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
-    if (!node || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
+    if (!node || isLegacyCodex(node) || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
         chat.orcaSessionId!==node.orcaSessionId || (node.failureKey && chat.failureKey!==node.failureKey) || ui.busyNodes.has(node.id)) return;
     const user=chat.entries.findLast(e=>e.role==='user' && (!chat.journal?.errorEntry || e.ordinal<chat.journal.errorEntry.ordinal));
     const raw=user?.text || chat.retryText || '';
@@ -10385,8 +10082,6 @@ SOFTWARE.
   }
 
   byId('ins-messages').addEventListener('click',async ev=>{
-    const desktop=ev.target.closest('[data-cli-recover]');
-    if (desktop) return runUiTask(()=>recoverInDesktop(desktop));
     const recovery=ev.target.closest('[data-turn-op]');
     if (recovery) return recoverFailedTurn(recovery.dataset.turnOp);
     const optBtn = ev.target.closest('[data-opt-op]');
@@ -10439,7 +10134,7 @@ SOFTWARE.
     const raw = String(entry.text || entry.content || entry.summary || '').trim();
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
     if (action === 'copy') return void copyText(text,'消息已复制');
-    if (action === 'reuse' && !ev.target.closest('#ins-messages').stepSid) {
+    if (action === 'reuse' && !composer.readOnly && !ev.target.closest('#ins-messages').stepSid) {
       if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
       composer.value = text;
       composer.oninput();
@@ -11902,7 +11597,7 @@ SOFTWARE.
         if (hit) editTask(null,hit);
         return;
       }
-      if (act==='open-desktop') return runUiTask(()=>openDesktopNode(actionEl.dataset.pageId,actionEl.dataset.nodeId,actionEl.dataset.sessionId));
+      if (act==='background-browser') return insertBrowserDraft(actionEl);
       if (act === 'edit-task') return editTask(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'open-spawn-subagent') return openSpawnSubagentModal(actionEl.dataset.nodeId || ui.inspectorNodeId);
       if (act === 'reset-layout') return void runUiTask(() => moveTask(activePage().id,{reset:true}));
@@ -12052,9 +11747,14 @@ SOFTWARE.
         const { nodeId, hostId } = actionEl.dataset;
         closePopMenu();
         const page = activePage();
-        if (!page) return;
+        if (!page || changingHosts.has(nodeId) || isLegacyCodex(page.nodes.find(n=>n.id===nodeId))) return;
+        changingHosts.add(nodeId);
         return void runUiTask(async () => {
-          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, host: hostId });
+          try {
+            ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, host: hostId });
+          } finally {
+            changingHosts.delete(nodeId);
+          }
           renderAll(true);
           if (ui.inspectorOpen) await refreshInspectorChat();
         });

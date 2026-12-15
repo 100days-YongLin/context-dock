@@ -128,26 +128,30 @@
 
     const outputs = cleanNodeOutputs(node.outputs);
     byId('ins-title').textContent = node.title;
-    const app=node.agent==='codex-desktop';
+    const legacy=isLegacyCodex(node);
     const compose=document.querySelector('.compose');
-    compose.classList.toggle('desktop-compose',app);
-    composer.readOnly=app && !localDesktopNode(node);
-    byId('desktop-tools').hidden=!app;
-    if (!app && byId('desktop-tools').dataset.key) {
-      byId('desktop-tools').replaceChildren();
-      delete byId('desktop-tools').dataset.key;
-    }
+    composer.readOnly=legacy;
+    byId('ins-title').disabled=legacy;
+    byId('ins-title').title=legacy?'只读历史':'编辑任务';
+    document.querySelector('.ins-edit-btn').hidden=legacy;
     compose.classList.toggle('plan-stop',Boolean(node.planId));
-    compose.hidden=Boolean(node.planId && !isNodeStoppable(page,node));
-    byId('ins-orca-btn').hidden=Boolean(node.planId || app || node.agent==='codex-native');
+    compose.hidden=legacy || Boolean(node.planId && !isNodeStoppable(page,node));
+    byId('ins-orca-btn').hidden=Boolean(node.planId || legacy);
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
-      copySidBtn.hidden = !node.orcaSessionId || app || node.agent==='codex-native';
+      copySidBtn.hidden = !node.orcaSessionId || legacy;
       copySidBtn.dataset.nodeId = node.id;
       copySidBtn.dataset.orcaSid = node.orcaSessionId || '';
       copySidBtn.title = node.orcaSessionId
         ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
         : '';
+    }
+    if (legacy) {
+      const details=byId('task-details');
+      delete details.dataset.sig;
+      details.innerHTML=`<div class="detail-actions"><span class="ins-state-badge idle">只读历史</span>
+        <button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除节点</button></div>`;
+      return;
     }
     const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === node.id);
     const countResources = ids=>page.nodes.filter(r=>r.kind==='resource' && ids?.includes(r.id)).length;
@@ -159,7 +163,7 @@
       ${children.map(c=>{
         const duty = resolveNodeDuty(c);
         const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
-        const info = [['codex-native','codex-desktop'].includes(c.agent)?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
+        const info = [isLegacyCodex(c)?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
           <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
@@ -171,7 +175,7 @@
       ${ui.client?.button(page,node) || ''}
       ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
-      ${app?'':`<button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>`}
+      <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
       ${summary ? `<button class="mini-tool ins-meta-toggle" data-action="toggle-ins-meta" aria-expanded="${ui.insMetaOpen}" title="${summary}"><span>${summary}</span>${ui.insMetaOpen?'▾':'▸'}</button>` : ''}
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
@@ -181,28 +185,11 @@
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
-    if (app) {
-      const local=localDesktopNode(node);
-      const note=byId('relay-note');
-      note.hidden=false;
-      note.textContent=!local?'请在所属 Mac 的本机 Dashboard 打开。':
-        (node.orcaSessionId?'仅复制输入框文字，请在原会话粘贴并确认发送。':'请在桌面确认发送，再回画布绑定真实会话。')+
-        '操作已有 Chrome 窗口时，请在 Codex 桌面端明确选择目标并授权。';
-      composer.placeholder='仅文字 · 回车换行，草稿会保留，不会自动发送';
-      byId('target-project').hidden=true;
-      byId('task-inputs').replaceChildren();
-      delete byId('task-inputs').dataset.sig;
-      byId('compose-queue').hidden=true;
-      delete byId('compose-queue').dataset.sig;
-      desktopTools(page,node);
-      updateSendAvailability();
-      return;
-    }
-    const desktop=node.agent==='codex-native';
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
-      ${desktop?(canOpenDesktop(node)?`<button class="tactile-pill" data-action="open-desktop" data-session-id="${esc(node.orcaSessionId)}" data-page-id="${esc(page.id)}" data-node-id="${id}"><span>原桌面会话 ↗</span></button>`:''):`<button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>`}`;
-    const missing = !desktop && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
+      <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>
+      ${browserDraftButton(page,node)}`;
+    const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const note = byId('relay-note');
     note.hidden = !relay && !missing;
     note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
@@ -229,13 +216,6 @@
     composer.placeholder = node.orcaSessionId
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
-    if (desktop) {
-      const changed=node.orcaSessionId && (effortRelay(node) || node.launchedModel && node.model!==node.launchedModel);
-      note.hidden=false;
-      note.textContent='回车通过 Codex CLI 执行，桌面权限单独授权。'+
-        (node.orcaSessionId && !canOpenDesktop(node)?'请在所属 Mac 打开桌面会话。':'')+
-        (changed?'同会话切换 · 下次发送生效':'');
-    }
     renderSendControls(node,host,relay,missing);
   }
 
@@ -246,12 +226,12 @@
     const steerBtn = byId('ins-steer-btn');
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
-    steerBtn.dataset.available=String(isSessionActive && !carry && node.agent!=='codex-native');
+    steerBtn.dataset.available=String(isSessionActive && !carry);
     updateSendAvailability();
     const label=launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
       carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : '启动任务';
     send.title = isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :
-      isSessionActive && node.agent==='codex-native' ? '加入待发队列 · 当前轮结束后自动发送' : isSessionActive
+      isSessionActive
       ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
       : label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label', label);

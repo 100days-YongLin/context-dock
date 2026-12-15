@@ -9,7 +9,7 @@
     return (ui.snap.orcaSessions || ui.snap.unboundLiveSessions || []).filter(s => {
       if (host && !['auto','local'].includes(host) && s.host !== host) return false;
       if (host === 'local' && ui.snap.hubMode === 'local' && s.host !== host) return false;
-      if (!s.orcaSessionId) return false;
+      if (!s.orcaSessionId || isLegacyCodex(s)) return false;
       if (normalize(s.workDir) !== directory) {
         const [repo, path] = String(s.worktreeId || '').split('::');
         if (!repo || !path || !projects.some(p => p.id === repo && (p.hostId || 'local') === s.host)) return false;
@@ -37,7 +37,7 @@
   }
 
   function agentLabel(agent) {
-    return agent==='codex-desktop'?'Codex 桌面端':agent === 'codex-native' ? 'Codex CLI' : agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
+    return isLegacyCodex({agent})?'历史会话':agent === 'codex' ? 'Codex' : agent === 'antigravity' ? 'Antigravity' : agent;
   }
 
   function sessionBranch(page,session) {
@@ -54,7 +54,7 @@
       ${ICONS.chat}<span class="task-row">
         <span class="row-head"><span class="dot ${state === 'working' ? 'working run-orbit' : 'done'}"></span><b>${esc(session.title)}</b></span>
         <span class="row-note">${esc(meta.join(' · '))}</span>
-        <span class="row-summary">${session.agent==='codex-desktop'?'查看 Codex 桌面会话':session.agent==='codex-native'?'继续 Codex CLI 对话':'继续 Orca 对话'}</span>
+        <span class="row-summary">继续 Orca 对话</span>
       </span>
     </button><button class="mini-tool row-edit" data-action="edit-session" data-session="${esc(session.orcaSessionId)}"
       data-host="${esc(session.host)}" title="编辑会话显示名" aria-label="编辑会话 ${esc(session.title)}">${ICONS.pencil}</button></div>`;
@@ -71,12 +71,10 @@
     const intent = ++sessionIntent;
     let node = page.nodes.find(n => n.orcaSessionId === session);
     if (!node) {
-      if (session.startsWith('codex-native:') && threadInUse(session)) return showToast('该线程已绑定，请打开原节点');
-      if (s.agent==='codex-desktop' && (!desktopHost() || desktopHost()!==host)) return showToast('请在所属 Mac 的本机 Dashboard 导入');
       const key = JSON.stringify([pageId,host,session]);
       if (!openingSessions.has(key)) {
         openingSessions.set(key,callHub('mindflow.mutate',{op:'importSession',pageId,orcaSessionId:session,
-          title:s.title,agent:s.agent,model:s.agent==='codex-desktop'?'desktop':s.model || '',workDir:s.workDir,host})
+          title:s.title,agent:s.agent,model:s.model || '',workDir:s.workDir,host})
           .finally(()=>openingSessions.delete(key)));
       }
       const result = await openingSessions.get(key);

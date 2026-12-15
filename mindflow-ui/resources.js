@@ -138,7 +138,7 @@
   }
 
   async function changeResourceLink(task,r,direction) {
-    if (task.agent==='codex-desktop') throw Error('Codex 桌面端不支持挂载资料');
+    if (isLegacyCodex(task)) throw Error('旧节点仅可查看历史或移除');
     if (task.kind==='resource') throw Error('请将资料节点连向 AI 任务节点');
     const remove = task[direction+'Ids']?.includes(r.id);
     await resourceMutation(activePage().id,remove?'unlinkResource':'linkResource',{taskId:task.id,resourceId:r.id,direction});

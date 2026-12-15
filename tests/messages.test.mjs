@@ -188,6 +188,8 @@ test('turn errors are escaped, only current failures offer recovery, retry prese
   const chat=source('chat')
   vm.runInContext(chat.slice(0,chat.indexOf('  // Keep recent conversations'))+
     chat.slice(chat.indexOf('  async function recoverFailedTurn'),chat.indexOf("  byId('ins-messages').addEventListener('click',async ev=>")),ctx)
+  const nav=source('navigation')
+  vm.runInContext(nav.slice(nav.indexOf('  function isLegacyCodex'),nav.indexOf('  function sessionRelay')),ctx)
   const render=state=>ctx.renderChatStreamHtml([failure,{...failure}],null,state,null,true)
   assert.doesNotMatch(render('done'),/data-turn-op/)
   const html=render('failed')

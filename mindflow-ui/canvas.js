@@ -21,12 +21,7 @@
   }
 
   function findModelMeta(agent, model) {
-    if (agent==='codex-desktop') return {agent,model,cleanLabel:'Codex 桌面端'};
-    if (agent==='codex-native') {
-      if (!model || model==='desktop') return {agent,model,cleanLabel:'Codex CLI'};
-      const meta=findModelMeta('codex',model);
-      return {...meta,cleanLabel:'Codex CLI · '+meta.cleanLabel.replace(/^Codex\s*·\s*/i,'')};
-    }
+    if (isLegacyCodex({agent})) return {agent,model,cleanLabel:'历史会话'};
     const models = ui.snap?.catalog?.models || [];
     const key = `${agent || 'antigravity'}::${model || ''}`;
     const hit = models.find((m) => m.value === key);
@@ -164,9 +159,9 @@
     const host = taskHost(node,page);
     const hostLabel = stripLeadingEmoji(host.label);
     const device = /mini/i.test(host.id+' '+hostLabel) ? ICONS.mini : ICONS.laptop;
-    const desktop=node.agent==='codex-native' || node.agent==='codex-desktop';
-    const model = desktop?findModelMeta(node.agent,node.model).cleanLabel:shortNodeModel(node);
-    const engine = desktop || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
+    const legacy=isLegacyCodex(node);
+    const model = legacy?'Codex':shortNodeModel(node);
+    const engine = legacy || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = executing(node,host,plan);
     const finished = unreadRoot && !isWorking && state==='done';
@@ -178,7 +173,7 @@
       <div class="wf-node ${finished ? 'is-finished' : ''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
-        ${node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : node.agent==='codex-desktop'?'':'<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
+        ${legacy?'':node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
@@ -190,12 +185,12 @@
           </span>
         </button>
         <div class="card-hover-tools">
-          ${node.orcaSessionId && !desktop ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
-          ${desktop && canOpenDesktop(node)?`<button class="mini-tool" data-action="open-desktop" data-session-id="${esc(node.orcaSessionId)}" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" title="打开 Codex 桌面会话" aria-label="打开 Codex 桌面会话">↗</button>`:''}
+          ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`
+          ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
-          <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>
+          <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>`}
         </div>
-        <button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>
+        ${legacy?'':`<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>`}
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
@@ -245,6 +240,7 @@
     const child = page.nodes.find((n) => n.id === childId);
     const parent = page.nodes.find((n) => n.id === parentId);
     if (!child || !parent || (targetPageId && targetPageId!==page.id)) return showToast('请连接同一子项目内的节点');
+    if (isLegacyCodex(child) || isLegacyCodex(parent)) return showToast('旧节点仅可查看历史或移除');
     if (parent.resourceType==='feishu-bot' && child.kind!=='resource') return changeResourceLink(child,parent,'downstream');
     if (child.resourceType==='feishu-bot' && parent.kind!=='resource') return changeResourceLink(parent,child,'downstream');
     if (input) {
@@ -362,23 +358,23 @@
       if (card.dataset.clientCard!==undefined) return;
       const nodeId = card.dataset.nodeId;
       restore(card,page,nodes.get(nodeId));
-      if (!ui.activeOverview) bindMove(card, page);
+      if (!ui.activeOverview) { if (!isLegacyCodex(nodes.get(nodeId))) bindMove(card,page); }
       else card.addEventListener('click',ev=>{
         if (!ui.linkingFromId && !ev.target.closest('a,.unlink-port,[data-action=remove-resource]')) useOverviewOwner(page.id,{
           keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port')
         });
       },true);
-      bindLinkPort(card, nodeId);
-      if (nodes.get(nodeId)?.agent==='codex-desktop') {
+      if (isLegacyCodex(nodes.get(nodeId))) {
         card.addEventListener('drop',ev=>{
           ev.preventDefault();
           ev.stopPropagation();
           document.body.classList.remove('dragging-context');
           byId('stage').classList.remove('dropping-resource');
-          showToast('Codex 桌面端不支持挂载资料');
+          showToast('旧节点仅可查看历史或移除');
         });
         return;
       }
+      bindLinkPort(card,nodeId);
       if (card.classList.contains('resource-node')) return;
       card.addEventListener('dragover', (ev) => {
         ev.preventDefault();
@@ -513,7 +509,7 @@
 
   function openEffortPopover(anchor,nodeId) {
     const node=activePage()?.nodes.find(n=>n.id===nodeId);
-    if (!node || node.agent==='codex-desktop') return;
+    if (!node || isLegacyCodex(node)) return;
     const model=findModelMeta(node.agent,node.model);
     const current=node.effort || model.defaultEffort || 'medium';
     const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
@@ -530,16 +526,15 @@
   function openModelPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
-    if (!node || node.agent==='codex-desktop') return;
-    const native=node.agent==='codex-native';
-    const keys = native?null:findHostMeta(relayTargetHost(node)).modelKeys;
+    if (!node || isLegacyCodex(node)) return;
+    const keys = findHostMeta(relayTargetHost(node)).modelKeys;
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
     });
-    const curVal = `${native?'codex':node.agent || 'antigravity'}::${node.model || ''}`;
+    const curVal = `${node.agent || 'antigravity'}::${node.model || ''}`;
 
-    const agModels = native?[]:models.filter((m) => m.agent === 'antigravity');
+    const agModels = models.filter((m) => m.agent === 'antigravity');
     const cxModels = models.filter((m) => m.agent === 'codex');
 
     const renderGroup = (title, list, icon) => list.length === 0 ? '' : `
@@ -550,7 +545,7 @@
           <button class="pop-item ${active ? 'active' : ''}"
                   data-action="pick-node-model"
                   data-node-id="${esc(nodeId)}"
-                  data-agent="${esc(native?'codex-native':m.agent)}"
+                  data-agent="${esc(m.agent)}"
                   data-model="${esc(m.model)}">
             <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}</span></span>
             ${active ? ICONS.check : ''}
@@ -571,7 +566,7 @@
   function openHostPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
-    if (!node || node.agent==='codex-desktop') return;
+    if (!node || isLegacyCodex(node)) return;
     const hosts = ui.snap?.catalog?.hosts || [];
 
     const itemsHtml = hosts.map((h) => {
@@ -634,6 +629,7 @@
 
   function updateTaskOptimistically(page,id,patch) {
     const node=page?.nodes.find(n=>n.id===id);
+    if (isLegacyCodex(node) || isLegacyCodex(patch)) return;
     if (!node) return showToast('任务已移除');
     const entry=pendingNodeEdits.get(id) || {id,pageId:page.id,base:{...node},patches:[],tail:pendingNodeCreates.get(id)?.promise};
     const before=entry.tail;
@@ -692,7 +688,7 @@
     const page = activePage();
     if (!item || !page) return;
     const targetNode = target;
-    if (targetNode?.agent==='codex-desktop') return showToast('Codex 桌面端不支持挂载资料');
+    if (isLegacyCodex(targetNode)) return showToast('旧节点仅可查看历史或移除');
     if (!targetNode) {
       showToast('当前页面暂无可挂载节点');
       return;

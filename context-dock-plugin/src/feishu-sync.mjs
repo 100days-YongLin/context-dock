@@ -301,7 +301,7 @@ export async function ensureNodeFeishuFolder(
       ? '全局'
       : cleanFeishuFolderName(node?.title || nodeId.split('/').pop(), '任务对话')
   const baseOrigin =
-    rootFolder.url?.match(/^https?:\/\/[^/]+/)?.[0] || 'https://fcnupfi7uk2l.feishu.cn'
+    rootFolder.url?.match(/^https?:\/\/[^/]+/)?.[0] || 'https://www.feishu.cn'
 
   // 模式 A：飞书知识库 Wiki Space（推荐：左侧目录树秒切）
   if (rootFolder.type === 'wiki' || rootFolder.spaceId) {
@@ -476,7 +476,7 @@ export async function moveFeishuDocToNodeFolder(
     )
     const wikiToken = moved.wiki_token || moved.node_token || ''
     const baseOrigin =
-      folder.url?.match(/^https?:\/\/[^/]+/)?.[0] || 'https://fcnupfi7uk2l.feishu.cn'
+      folder.url?.match(/^https?:\/\/[^/]+/)?.[0] || 'https://www.feishu.cn'
     const wikiUrl = wikiToken ? `${baseOrigin}/wiki/${wikiToken}` : ''
     return {
       folder,
@@ -596,7 +596,7 @@ export async function convertLocalMdToFeishuDoc(
   if (autoFolder?.type === 'wiki' && autoFolder.spaceId) {
     const baseOrigin =
       autoFolder.url?.match(/^https?:\/\/[^/]+/)?.[0] ||
-      'https://fcnupfi7uk2l.feishu.cn'
+      docUrl.match(/^https?:\/\/[^/]+/)?.[0] || 'https://www.feishu.cn'
     try {
       const wNode = await runLarkJson([
         'wiki',

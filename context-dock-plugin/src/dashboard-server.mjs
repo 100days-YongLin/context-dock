@@ -276,7 +276,7 @@ function listenWithFallback(server, startPort) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  ensureDashboardServer({ preferredPort: Number(process.env.PORT) || 18960 }).then(({ url }) => {
+  ensureDashboardServer({ preferredPort: process.env.PORT==='0' ? 0 : Number(process.env.PORT) || 18960 }).then(({ url }) => {
     void syncEmbeddedRemoteWorker().catch(console.error)
     fs.mkdirSync(nativeDir,{recursive:true,mode:0o700})
     let timer

@@ -658,8 +658,8 @@ test('Hub messageQueue supports enqueue with files (zero base64 in state), reord
 
 test('Orca native coordinator/handoff lineage auto-links existing nodes, auto-spawns child subagents, and respects manual setParent / unlink', async t => {
   const { extractParentOrcaSessionId, indexOrca } = await import('../context-dock-plugin/src/orca-index.mjs')
-  const pSid = '21ea5a1a-f5fe-420c-807c-84fe43a6d11a'
-  const cSid = '8e0f0a3a-dbd2-48c8-8822-ea7c6c3dad48'
+  const pSid = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const cSid = 'bbbbbbbb-2222-4222-8222-222222222222'
   assert.equal(
     extractParentOrcaSessionId(`You are a dispatched worker.\nYour coordinator's Orca session ID is: orca_session_id:${pSid}\nYour Orca session ID is: orca_session_id:${cSid}`, cSid),
     pSid
@@ -670,22 +670,22 @@ test('Orca native coordinator/handoff lineage auto-links existing nodes, auto-sp
   )
 
   const lineage = new Map([[cSid, { model: 'gpt-6.3-astra', parentSessionId: pSid }]])
-  const indexed = await indexOrca([{ id: 'repo' }], [{ orcaSessionId: cSid, state: 'working', worktreeId: 'repo::/yokid' }], [], lineage)
+  const indexed = await indexOrca([{ id: 'repo' }], [{ orcaSessionId: cSid, state: 'working', worktreeId: 'repo::/demo' }], [], lineage)
   assert.equal(indexed.agents[0].model, 'gpt-6.3-astra')
   assert.equal(indexed.agents[0].parentSessionId, pSid)
 
   const { api, dir, buildSnapshot } = await hub(t)
-  // Seed two unlinked root nodes (like Design + 实现优儿宝... with manual offset)
+  // Seed two unlinked root nodes (like Design + 示例功能 with manual offset)
   fs.writeFileSync(path.join(dir, 'hub-state.json'), JSON.stringify({
-    activePageId: 'p_yokid',
+    activePageId: 'p_demo',
     pages: [{
-      id: 'p_yokid',
-      title: '育儿阿宝',
-      workDir: '/yokid',
+      id: 'p_demo',
+      title: '示例项目',
+      workDir: '/demo',
       projectHost: 'macbook-pro',
       nodes: [
         { id: 'n_design', parentId: null, title: 'Design', agent: 'antigravity', model: 'gemini-4-carbon', orcaSessionId: pSid, host: 'macbook-pro' },
-        { id: 'n_tob', parentId: null, title: '实现优儿宝 ToB', agent: 'codex', model: '', orcaSessionId: cSid, host: 'macbook-pro', offset: { x: 402, y: -132 } },
+        { id: 'n_tob', parentId: null, title: '实现示例功能', agent: 'codex', model: '', orcaSessionId: cSid, host: 'macbook-pro', offset: { x: 402, y: -132 } },
         { id: 'n_other', parentId: null, title: '独立笔记', agent: 'antigravity', model: 'gemini-4-neon', host: 'macbook-pro' }
       ]
     }]
@@ -697,9 +697,9 @@ test('Orca native coordinator/handoff lineage auto-links existing nodes, auto-sp
     workerId: 'macbook-pro',
     label: 'MacBook Pro',
     agents: [
-      { orcaSessionId: pSid, agent: 'antigravity', model: 'gemini-4-carbon', state: 'working', worktreeId: 'r::/yokid' },
-      { orcaSessionId: cSid, agent: 'codex', model: 'gpt-6.3-astra', parentSessionId: pSid, state: 'working', worktreeId: 'r::/yokid' },
-      { orcaSessionId: cSid2, agent: 'codex', model: 'gpt-6.3-astra', parentSessionId: pSid, title: '第二子代理验收', state: 'working', worktreeId: 'r::/yokid' }
+      { orcaSessionId: pSid, agent: 'antigravity', model: 'gemini-4-carbon', state: 'working', worktreeId: 'r::/demo' },
+      { orcaSessionId: cSid, agent: 'codex', model: 'gpt-6.3-astra', parentSessionId: pSid, state: 'working', worktreeId: 'r::/demo' },
+      { orcaSessionId: cSid2, agent: 'codex', model: 'gpt-6.3-astra', parentSessionId: pSid, title: '第二子代理验收', state: 'working', worktreeId: 'r::/demo' }
     ]
   })
   let nodes = buildSnapshot().pages[0].nodes
@@ -713,7 +713,7 @@ test('Orca native coordinator/handoff lineage auto-links existing nodes, auto-sp
   assert.equal(autoChild2.parentId, 'n_design')
 
   // 2. Manual unlink (setParent: null) sets manualRoot so next heartbeat does NOT force re-link!
-  const unlinked = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_yokid', nodeId: 'n_tob', parentId: null } })
+  const unlinked = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_demo', nodeId: 'n_tob', parentId: null } })
   assert.equal(unlinked.ok, true)
   assert.equal(unlinked.output.pages[0].nodes.find(n => n.id === 'n_tob').parentId, null)
   await api('worker/heartbeat', {
@@ -727,16 +727,16 @@ test('Orca native coordinator/handoff lineage auto-links existing nodes, auto-sp
   assert.equal(buildSnapshot().pages[0].nodes.find(n => n.id === 'n_tob').parentId, null)
 
   // 3. Manual link (setParent) connects n_other -> n_tob, and cycle prevention blocks connecting n_design under its own child!
-  const relink = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_yokid', nodeId: 'n_tob', parentId: 'n_design' } })
+  const relink = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_demo', nodeId: 'n_tob', parentId: 'n_design' } })
   assert.equal(relink.ok, true)
   assert.equal(relink.output.pages[0].nodes.find(n=>n.id==='n_tob').manualParent,true)
   assert.equal(relink.output.pages[0].nodes.find(n => n.id === 'n_tob').parentId, 'n_design')
-  const cycleAttempt = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_yokid', nodeId: 'n_design', parentId: 'n_tob' } })
+  const cycleAttempt = await api('request', { name: 'mindflow.mutate', input: { op: 'setParent', pageId: 'p_demo', nodeId: 'n_design', parentId: 'n_tob' } })
   assert.equal(cycleAttempt.ok, false)
   assert.match(cycleAttempt.error, /不能将上级任务连为自己的子任务/)
 
   // 4. Deleting an auto-spawned child records dismissedSessions so heartbeat does NOT recreate it
-  await api('request', { name: 'mindflow.mutate', input: { op: 'deleteNode', pageId: 'p_yokid', nodeId: autoChild2.id } })
+  await api('request', { name: 'mindflow.mutate', input: { op: 'deleteNode', pageId: 'p_demo', nodeId: autoChild2.id } })
   await api('worker/heartbeat', {
     workerId: 'macbook-pro',
     agents: [
@@ -826,14 +826,14 @@ test('Hub binds a launching card once, heals empty model and corrects stale stat
 test('Hub restores missing project groups only for a completely ungrouped heartbeat from the same worker',async t=>{
   const {api,buildSnapshot,dir}=await hub(t)
   const beat=(projects,workerId='mac')=>api('worker/heartbeat',{workerId,projects})
-  const groups={groupId:'g',groupName:'优儿业务',groupOrder:1,projectOrder:3}
+  const groups={groupId:'g',groupName:'示例业务',groupOrder:1,projectOrder:3}
   await beat([{id:'a',workDir:'/a',...groups},{id:'b',workDir:'/b',...groups,projectOrder:4}])
   const missing=[{id:'a',workDir:'/moved',title:'renamed',groupId:'',groupName:''},
     {id:'new-id',workDir:'/b'},{id:'c',workDir:'/c'}]
   await beat(missing)
   const saved=JSON.parse(fs.readFileSync(path.join(dir,'hub-state.json'))).knownWorkers.mac.projects
   assert.deepEqual(saved,[{...missing[0],...groups},{...missing[1],...groups,projectOrder:4},missing[2]])
-  assert.deepEqual(buildSnapshot().catalog.projects.map(p=>p.groupName),['优儿业务','优儿业务',undefined])
+  assert.deepEqual(buildSnapshot().catalog.projects.map(p=>p.groupName),['示例业务','示例业务',undefined])
   await beat(missing,'mini')
   assert.ok(buildSnapshot().catalog.projects.filter(p=>p.hostId==='mini').every(p=>!p.groupName))
   await beat([missing[0],{...missing[1],groupName:'新分区'}])

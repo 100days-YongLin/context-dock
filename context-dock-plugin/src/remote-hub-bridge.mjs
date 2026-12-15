@@ -12,6 +12,7 @@ import { createDispatchRegistry, interruptSession } from './stop.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import { resolveOrcaBin } from './macos-bridge.mjs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -27,8 +28,7 @@ import {
 
 const execFileAsync = promisify(execFile)
 
-const ORCA_BIN =
-  process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca'
+const ORCA_BIN = resolveOrcaBin()
 
 function cleanOrcaEnv() {
   const env = { ...process.env }
@@ -49,16 +49,16 @@ function shortTitle(raw) {
 
 function defaultWorkerName() {
   const host = os.hostname().replace(/\.local$/i, '').trim()
-  return host || 'MacBook Pro'
+  return host || 'Worker'
 }
 
 function slugifyHost(name) {
   return (
-    String(name || 'macbook-pro')
+    String(name || 'worker')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 32) || 'macbook-pro'
+      .slice(0, 32) || 'worker'
   )
 }
 

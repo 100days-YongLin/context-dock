@@ -74,11 +74,11 @@ function parseCliArgs(argv) {
 
 function slugifyHost(name) {
   return (
-    String(name || 'mac-worker')
+    String(name || 'worker')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 32) || 'mac-worker'
+      .slice(0, 32) || 'worker'
   )
 }
 
@@ -113,7 +113,7 @@ export function startMindflowWorkerConnector({
   const cleanHub = String(hubUrl || '').trim().replace(/\/+$/, '')
   if (!cleanHub) throw new Error('Missing hubUrl for MindFlow Worker Connector')
 
-  const defaultLabel = workerName || os.hostname().replace(/\.local$/i, '') || 'Mac Worker'
+  const defaultLabel = workerName || os.hostname().replace(/\.local$/i, '') || 'Worker'
   const finalWorkerId = workerId || slugifyHost(defaultLabel)
 
   let stopped = false
@@ -231,7 +231,7 @@ export function startMindflowWorkerConnector({
 
   /**
    * 跨算力机目录自适应解析：
-   * 当页面 workDir 来自另一台 Mac（如 /Users/chenyonglin/... 发往 Mac Mini /Users/hzcxai/...）时，
+   * 当页面 workDir 来自其他设备时，
    * 依次尝试：原路径 -> 主目录同相对路径 -> 本机同名 Orca 项目 -> 自动挂载 ~/orca/projects/mindflow-workspace 兜底。
    */
   async function resolveExecutableWorkDir(requestedWorkDir) {

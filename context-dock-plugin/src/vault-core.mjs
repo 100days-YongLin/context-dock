@@ -96,33 +96,10 @@ export function ensureVault(vaultDir = getMountedVaultDir()) {
       id: '_global',
       title: '全局上下文',
       kind: 'global',
-      autoPins: ['01-中文精炼沟通偏好.md'],
+      autoPins: [],
       fileRefs: [],
       updatedAt: Date.now()
     })
-
-    // Seed starter global contexts only on initial creation
-    fs.writeFileSync(
-      path.join(globalDir, 'context', '01-中文精炼沟通偏好.md'),
-      [
-        '# 中文精炼沟通偏好',
-        '',
-        '- 始终使用简体中文沟通，表达直接、克制、结构清晰。',
-        '- 先给出核心结论或执行结果，再按需补充关键依据，避免客套铺垫。',
-        '- 涉及文件产出或修改时，在结尾通过 ContextDock 记录清晰的结果摘要与产出文件路径。'
-      ].join('\n') + '\n',
-      'utf8'
-    )
-    fs.writeFileSync(
-      path.join(globalDir, 'context', '02-工程与文档通用严谨规范.md'),
-      [
-        '# 工程与文档通用严谨规范',
-        '',
-        '- 修改代码或文档前先读取上下文挂载的关联文件，保持既有目录整洁，不随意散落临时文件。',
-        '- 图表、公式符号、接口字段命名保持前后一致；存在不确定假设时明确列出待确认项。'
-      ].join('\n') + '\n',
-      'utf8'
-    )
   }
 
   const vaultFile = path.join(root, 'vault.json')
@@ -130,7 +107,7 @@ export function ensureVault(vaultDir = getMountedVaultDir()) {
     writeJsonAtomic(vaultFile, {
       version: 1,
       focusedNodeId: '_global',
-      selectedKeys: ['md::_global::01-中文精炼沟通偏好.md'],
+      selectedKeys: [],
       unpinnedGlobals: [],
       workspaceNodeMap: {},
       dashboardPort: null,
@@ -184,14 +161,6 @@ export function nodeIdToAbsDir(vaultDir, nodeId) {
   return target
 }
 
-const DEFAULT_FEISHU_ROOT_FOLDER = {
-  type: 'wiki',
-  spaceId: '7717925595329547265',
-  token: '7717925595329547265',
-  title: 'PromptRules',
-  url: 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh'
-}
-
 export function readVaultState(vaultDir = getMountedVaultDir()) {
   const root = ensureVault(vaultDir)
   const state = readJsonSafe(path.join(root, 'vault.json'), {})
@@ -213,9 +182,9 @@ export function readVaultState(vaultDir = getMountedVaultDir()) {
     feishuRootFolder:
       state.feishuRootFolder &&
       typeof state.feishuRootFolder === 'object' &&
-      state.feishuRootFolder.token
+      (state.feishuRootFolder.token || state.feishuRootFolder.spaceId)
         ? state.feishuRootFolder
-        : DEFAULT_FEISHU_ROOT_FOLDER,
+        : null,
     dashboardPort: typeof state.dashboardPort === 'number' ? state.dashboardPort : null,
     updatedAt: state.updatedAt || Date.now()
   }

@@ -207,13 +207,7 @@ export function createStandaloneHub({
       version: 2,
       activePageId: 'page_default',
       selectedNodeId: 'node_root_1',
-      feishuRootFolder: {
-        type: 'wiki',
-        spaceId: '7717925595329547265',
-        token: '7717925595329547265',
-        title: 'PromptRules',
-        url: 'https://fcnupfi7uk2l.feishu.cn/wiki/MnmGwB2TCi71ylkjXU3cYvbgnRh'
-      },
+      feishuRootFolder: null,
       shelf: [],
       shelfByWorker: {},
       manualShelf: [],

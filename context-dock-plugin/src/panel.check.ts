@@ -6,11 +6,11 @@ export default defineCheck({
       'project.list': {
         projects: [
           {
-            id: 'repo:phd',
-            name: '博士开题 - PhD Proposal',
+            id: 'repo:demo',
+            name: '示例项目',
             kind: 'folder',
             hostId: 'local',
-            path: '/Users/chenyonglin/ResearchWork/260911 PhD开题'
+            path: '/example/workspace'
           }
         ],
         truncated: false
@@ -18,11 +18,11 @@ export default defineCheck({
       'workspace.list': {
         workspaces: [
           {
-            id: 'ws:phd',
+            id: 'ws:demo',
             kind: 'folder',
-            name: '科研 · PhD 开题',
-            projectId: 'repo:phd',
-            path: '/Users/chenyonglin/ResearchWork/260911 PhD开题',
+            name: '示例工作区',
+            projectId: 'repo:demo',
+            path: '/example/workspace',
             branch: null,
             hostId: 'local'
           }

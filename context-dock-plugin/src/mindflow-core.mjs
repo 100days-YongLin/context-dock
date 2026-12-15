@@ -16,6 +16,7 @@ import { createDispatchRegistry, interruptSession, stopTarget, stopPlan } from '
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import { resolveOrcaBin } from './macos-bridge.mjs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -30,8 +31,7 @@ import {
 
 const execFileAsync = promisify(execFile)
 
-const ORCA_BIN =
-  process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca'
+const ORCA_BIN = resolveOrcaBin()
 
 function cleanOrcaEnv() {
   const env = { ...process.env }
@@ -223,155 +223,19 @@ export async function discoverOrcaCatalog(force = false) {
   }
 }
 
-function makeInitialMindflowState(vaultSnap) {
-  const pages = []
-
-  // 自动根据用户真实常用项目生成初始工作区浏览器标签页
-  const phdDir = '/Users/chenyonglin/ResearchWork/260911 PhD开题'
-  const cdDir = '/Users/chenyonglin/Work/261208AI上下文管理'
-  const robotDir = '/Users/chenyonglin/Work/261126 乐享机器人'
-
-  // 查找已迁移到飞书 PromptRules 的开题规范卡片
-  const phdSessionNode = vaultSnap.nodes.find((n) =>
-    n.id.includes('db18726a-38e7-4230-862b-28a81b666eb7')
-  )
-  const phdInputs = (phdSessionNode?.items || []).map((it) => ({
-    id: `in_${Math.random().toString(36).slice(2, 8)}`,
-    kind: it.feishu?.url ? 'feishu' : it.kind,
-    title: it.title,
-    url: it.feishu?.url || '',
-    filePath: it.filePath || '',
-    sourceKey: it.key
-  }))
-
-  if (fs.existsSync(phdDir)) {
-    const rootId = 'node_phd_root'
-    pages.push({
-      id: 'page_phd',
-      title: '博士开题',
-      workDir: phdDir,
-      nodes: [
-        {
-          id: rootId,
-          parentId: null,
-          title: '开题报告撰写总控',
-          agent: 'antigravity',
-          model: phdSessionNode ? 'gemini-4-carbon' : 'gemini-4-neon',
-          host: 'local',
-          prompt: '统筹博士开题报告各章节论证结构、文献精简与图表规范审查',
-          inputs: phdInputs,
-          outputs: [],
-          orcaSessionId: phdSessionNode ? 'db18726a-38e7-4230-862b-28a81b666eb7' : '',
-          launchedAgent: phdSessionNode ? 'antigravity' : '',
-          launchedModel: phdSessionNode ? 'gemini-4-carbon' : '',
-          launchedHost: phdSessionNode ? 'local' : '',
-          createdAt: Date.now()
-        },
-        {
-          id: 'node_phd_fig',
-          parentId: rootId,
-          title: '核心架构与认知发展插图',
-          agent: 'antigravity',
-          model: 'gemini-4-neon',
-          host: 'local',
-          prompt: '按极简学术黑白灰 + #1E3A5F 强调色生成矢量架构图',
-          inputs: phdInputs.filter((x) => x.title.includes('图表')),
-          outputs: [],
-          orcaSessionId: '',
-          launchedAgent: '',
-          launchedModel: '',
-          launchedHost: '',
-          createdAt: Date.now() + 1
-        },
-        {
-          id: 'node_phd_latex',
-          parentId: rootId,
-          title: 'LaTeX 编译与格式排错',
-          agent: 'codex',
-          model: 'gpt-6.2-sol',
-          host: 'local',
-          prompt: '检查 proposal.tex 编译警告与参考文献格式一致性',
-          inputs: [],
-          outputs: [],
-          orcaSessionId: 'f48d44c6-6d16-4752-8a39-3c001852f095',
-          launchedAgent: 'codex',
-          launchedModel: 'gpt-6.2-sol',
-          launchedHost: 'local',
-          createdAt: Date.now() + 2
-        }
-      ]
-    })
-  }
-
-  if (fs.existsSync(robotDir)) {
-    pages.push({
-      id: 'page_robot',
-      title: '乐享机器人',
-      workDir: robotDir,
-      nodes: [
-        {
-          id: 'node_robot_root',
-          parentId: null,
-          title: '乐享机器人接口与评测工作流',
-          agent: 'codex',
-          model: 'gpt-6.2-sol',
-          host: 'local',
-          prompt: '核对设备状态接口签名与平板评测 Demo 联调',
-          inputs: [],
-          outputs: [],
-          orcaSessionId: '05ceb26e-7fa0-4357-8d41-e511699e8539',
-          launchedAgent: 'codex',
-          launchedModel: 'gpt-6.2-sol',
-          launchedHost: 'local',
-          createdAt: Date.now() + 3
-        }
-      ]
-    })
-  }
-
-  pages.push({
-    id: 'page_cd',
-    title: '261208AI上下文管理',
-    workDir: fs.existsSync(cdDir) ? cdDir : vaultSnap.vaultDir,
-    nodes: [
-      {
-        id: 'node_cd_root',
-        parentId: null,
-        title: 'ContextDock 多线程画布迭代',
-        agent: 'antigravity',
-        model: 'gemini-4-carbon',
-        host: 'local',
-        prompt: '构建浏览器多页面 + 节点内调参 + 跨机调度的思维导图任务控制面板',
-        inputs: [],
-        outputs: [],
-        orcaSessionId: 'c3ece1e3-b351-42d7-8e22-da4e005ca60f',
-        launchedAgent: 'antigravity',
-        launchedModel: 'gemini-4-carbon',
-        launchedHost: 'local',
-        createdAt: Date.now() + 4
-      }
-    ]
-  })
-
-  return {
-    version: 1,
-    activePageId: pages[0]?.id || 'page_cd',
-    selectedNodeId: pages[0]?.nodes?.[0]?.id || '',
-    pages,
-    updatedAt: Date.now()
-  }
-}
-
 export function readMindflowRaw(vaultDir = getMountedVaultDir()) {
   const root = ensureVault(vaultDir)
   const file = mindflowFilePath(root)
   const existing = readJsonSafe(file, null)
-  if (existing && Array.isArray(existing.pages) && existing.pages.length > 0) {
+  if (existing && Array.isArray(existing.pages)) {
     if (normalizePagePaths(existing)) writeJsonAtomic(file, existing)
     return existing
   }
-  const snap = getFullSnapshot(root)
-  const seeded = makeInitialMindflowState(snap)
+  const seeded = addWorkspacePage(
+    { version: 1, pages: [], updatedAt: Date.now() },
+    { workDir: '' },
+    { uid, title: '默认工作区', host: 'local' }
+  )
   writeJsonAtomic(file, seeded)
   return seeded
 }

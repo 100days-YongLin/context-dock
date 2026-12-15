@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
+import { resolveOrcaBin } from './macos-bridge.mjs'
 import path from 'node:path'
 import {
   bindFeishuUrlToContext,
@@ -25,8 +26,7 @@ import {
   upsertMarkdownContext
 } from './vault-core.mjs'
 
-const ORCA_BIN =
-  process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca'
+const ORCA_BIN = resolveOrcaBin()
 
 // MCP processes are Hub clients. Only the installed plugin should poll for worker jobs.
 const requestMindflow = (name,input)=>dispatchHubAction(name,input,{clientOnly:true})
@@ -51,7 +51,7 @@ const TOOLS = [
         },
         nodeId: {
           type: 'string',
-          description: 'Optional explicit ContextDock nodeId (e.g. "博士开题 - PhD Proposal/文章撰写")'
+          description: 'Optional explicit ContextDock nodeId (e.g. "示例项目/文章撰写")'
         }
       }
     }
@@ -120,7 +120,7 @@ const TOOLS = [
         nodeId: {
           type: 'string',
           description:
-            '"_global" or project node path such as "博士开题 - PhD Proposal/插图绘制". Omit to target the current workspace’s active node.'
+            '"_global" or project node path such as "示例项目/插图绘制". Omit to target the current workspace’s active node.'
         },
         title: {
           type: 'string',
@@ -310,7 +310,7 @@ const TOOLS = [
         },
         host: {
           type: 'string',
-          description: 'Optional target compute host ID (e.g. "macbook-pro" or "mac-mini")'
+          description: 'Optional target compute host ID (e.g. "local" or "worker-1")'
         }
       },
       required: ['title', 'prompt']

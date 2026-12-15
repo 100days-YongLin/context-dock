@@ -13,8 +13,24 @@ import {
 
 const execFileAsync = promisify(execFile)
 
-export const ORCA_BIN =
-  process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca'
+export function resolveOrcaBin() {
+  const configured = process.env.ORCA_CLI_COMMAND
+  if (configured && (path.isAbsolute(configured) || configured.includes(path.sep))) return configured
+  const bundled = '/Applications/Orca.app/Contents/Resources/bin/orca'
+  if (!configured && fs.existsSync(bundled)) return bundled
+  const command = configured || 'orca'
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue
+    const candidate = path.join(dir, command)
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      if (fs.statSync(candidate).isFile()) return candidate
+    } catch {}
+  }
+  return configured || bundled
+}
+
+export const ORCA_BIN = resolveOrcaBin()
 
 function resolveCodexBin() {
   const candidates = [

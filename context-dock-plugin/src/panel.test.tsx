@@ -11,6 +11,7 @@ const sampleSnapshot: VaultSnapshotDto = {
   entryFilePath: '/tmp/ContextVault/ContextDock.contextdock',
   focusedNodeId: '博士开题/文章撰写',
   dashboardPort: null,
+  feishuRootFolder: { token: 'fixture', url: 'https://example.invalid/wiki/demo' },
   workspaceNodeMap: {},
   nodes: [
     {
@@ -159,6 +160,10 @@ test('renders upper input contexts and lower output files cleanly', async () => 
   })
 
   panel = await mount(panelModule, { host })
+  assert.ok(!panel.find({ text: /^ContextDock$/ }))
+  assert.ok(panel.find({ text: /多线程画布/ }))
+  assert.ok(panel.find({ text: /飞书库/ }))
+  assert.ok(panel.find({ label: /^同步$/ }))
   assert.ok(panel.find({ text: /本对话/ }))
   assert.ok(panel.find({ text: /全局生效/ }))
 

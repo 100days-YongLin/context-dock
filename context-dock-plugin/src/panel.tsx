@@ -514,10 +514,7 @@ export default function ContextDockPanel() {
     <Stack gap="sm">
       {/* 极简顶栏 */}
       <Box direction="row" justify="between" align="center" gap="xs">
-        <Text size="sm" weight="semibold">
-          ContextDock
-        </Text>
-        <Box direction="row" align="center" gap="xs" shrink={false}>
+        <Box direction="row" align="center" gap="xs">
           <Button
             size="xs"
             variant="outline"
@@ -541,6 +538,8 @@ export default function ContextDockPanel() {
               飞书库
             </Button>
           ) : null}
+        </Box>
+        <Box shrink={false}>
           <IconButton
             icon="refresh"
             label="同步"

@@ -8179,7 +8179,8 @@ SOFTWARE.
   async function loadPreviews(box) {
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
     if (!node) return;
-    const request={pageId:activePage().id,nodeId:node.id,expectedSessionId:box.stepSid || node.orcaSessionId};
+    const sessionHost=box.stepSid ? box.panelPlan?.steps?.find(s=>s.sid===box.stepSid)?.host : node.sessionHost || node.host;
+    const request={pageId:activePage().id,nodeId:node.id,sessionHost,expectedSessionId:box.stepSid || node.orcaSessionId};
     for (const button of box.querySelectorAll('[data-preview]')) {
       if (!button.isConnected) return;
       const path=button.dataset.preview;
@@ -8658,7 +8659,7 @@ SOFTWARE.
 
     try {
       const next = await callHub('mindflow.readChat', {
-        pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId,
+        pageId:page.id,nodeId:node.id,sessionHost:node.sessionHost || node.host,expectedSessionId:node.orcaSessionId,
         cursor:older ? box.history.cursor : undefined
       });
       if (reqSeq !== ui.chatReqSeq || stream!==box.dataset.stream) return;
@@ -9178,7 +9179,9 @@ SOFTWARE.
   async function focusInOrca() {
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
+    const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
     const res = await callHub('mindflow.focusNative', {
+      sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
       pageId: page.id,
       nodeId: ui.inspectorNodeId
     });

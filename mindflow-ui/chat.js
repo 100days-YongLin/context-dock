@@ -355,7 +355,7 @@
 
     try {
       const next = await callHub('mindflow.readChat', {
-        pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId,
+        pageId:page.id,nodeId:node.id,sessionHost:node.sessionHost || node.host,expectedSessionId:node.orcaSessionId,
         cursor:older ? box.history.cursor : undefined
       });
       if (reqSeq !== ui.chatReqSeq || stream!==box.dataset.stream) return;
@@ -875,7 +875,9 @@
   async function focusInOrca() {
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
+    const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
     const res = await callHub('mindflow.focusNative', {
+      sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
       pageId: page.id,
       nodeId: ui.inspectorNodeId
     });

@@ -419,7 +419,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return remote || runLocalMindflowPlan(vaultDir,payload || {})
     }
     case 'mindflow.readImage': {
-      const remote=await callRemoteHubIfEnabled(vaultDir,'mindflow.readImage',payload || {})
+      const remote=await callRemoteHubIfEnabled(vaultDir,'mindflow.readImage', payload || {}, extra)
       return remote || readMindflowImage(vaultDir,payload || {})
     }
     case 'mindflow.previewBotCard':
@@ -527,7 +527,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.focusNative': {
-      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.focusNative', payload || {})
+      const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.focusNative', payload || {}, extra)
       if (remote) return remote
       return await focusNativeOrcaSession(vaultDir, {
         pageId: String(payload?.pageId || ''),

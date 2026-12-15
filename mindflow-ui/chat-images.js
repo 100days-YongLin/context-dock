@@ -648,7 +648,8 @@
   async function loadPreviews(box) {
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
     if (!node) return;
-    const request={pageId:activePage().id,nodeId:node.id,expectedSessionId:box.stepSid || node.orcaSessionId};
+    const sessionHost=box.stepSid ? box.panelPlan?.steps?.find(s=>s.sid===box.stepSid)?.host : node.sessionHost || node.host;
+    const request={pageId:activePage().id,nodeId:node.id,sessionHost,expectedSessionId:box.stepSid || node.orcaSessionId};
     for (const button of box.querySelectorAll('[data-preview]')) {
       if (!button.isConnected) return;
       const path=button.dataset.preview;

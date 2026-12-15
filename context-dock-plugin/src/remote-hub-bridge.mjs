@@ -1,7 +1,7 @@
 import * as canvasFeishu from './feishu-sync.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
-import { readOrcaHistory } from './history.mjs'
+import { readOrcaHistory, journalState, querySqliteJson } from './history.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -461,23 +461,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
       } else if (type === 'listWorkspaceFiles') {
         const { workDir: execDir } = await resolveExecutableWorkDir(payload.workDir || '')
         result = await listWorkspaceFilesLocal({ workDir: execDir })
-      } else if (type === 'readTaskFile') {
-        result = await readWorkerTaskFile(payload,sid=>readOrcaHistory(runOrcaJson,sid,payload.cursor))
-      } else if (type === 'readImage') {
-        result = await readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:payload.orcaSessionId})
-      } else if (type === 'readChat') {
-        const sid = String(payload.orcaSessionId || '').trim()
-        result = await readOrcaHistory(runOrcaJson,sid,payload.cursor)
-      } else if (type === 'focusNative') {
-        const expanded = expandHome(cleanWorkDirInput(payload.workDir))
-        let activatedWorkDir = ''
-        if (expanded && fs.existsSync(expanded)) {
-          await runOrcaJson(['worktree', 'activate', '--worktree', `path:${expanded}`], {
-            timeoutMs: 6000
-          }).catch(() => {})
-          activatedWorkDir = expanded
-        }
-        result = { ok: true, activatedWorkDir }
+      } else if (sessionJobs.has(type)) {
+        result = await runSessionJob(type,payload,vaultDir)
       } else if (type === 'bindFeishuUrl') {
         const bindRes = await bindFeishuUrlToContext(vaultDir, {
           nodeId: '_global',
@@ -730,9 +715,71 @@ export async function setHubConfig(vaultDir = getMountedVaultDir(), payload = {}
   return await syncEmbeddedRemoteWorker(vaultDir)
 }
 
+const sessionJobs = new Set(['readChat','readTaskFile','readImage','focusNative'])
+async function runSessionJob(type,payload,vaultDir) {
+  const {orcaSessionId:sid,cursor}=payload
+  const history=id=>readOrcaHistory(runOrcaJson,id,cursor)
+  if (type==='readChat') return history(sid)
+  if (type==='readImage') return readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:sid})
+  if (type==='readTaskFile') return readWorkerTaskFile(payload,history)
+  const expanded=expandHome(cleanWorkDirInput(payload.workDir))
+  if (!expanded || !fs.existsSync(expanded)) return {ok:true,activatedWorkDir:''}
+  await runOrcaJson(['worktree','activate','--worktree',`path:${expanded}`],{timeoutMs:6000})
+  return {ok:true,activatedWorkDir:expanded}
+}
+
+// Only retain routing metadata from a trusted Hub response, never file roots from UI input.
+let routes
+function rememberRoutes(scope,snapshot) {
+  const nodes=new Map(), agents=new Map()
+  for (const page of snapshot.pages) for (const node of page.nodes || []) {
+    nodes.set(JSON.stringify([page.id,node.id]),{
+      sid:node.orcaSessionId,host:node.sessionHost || node.host,
+      workDir:node.workDir || page.workDir || '',plan:!!node.planId
+    })
+  }
+  for (const {orcaSessionId,host,state,updatedAt} of snapshot.orcaSessions || []) {
+    agents.set(orcaSessionId,{host,state,updatedAt})
+  }
+  routes={scope,nodes,agents}
+}
+
+async function tryLocalSession(type,input,cfg,vaultDir,scope) {
+  if (process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1') return null
+  const known=routes?.scope===scope ? routes : null
+  const route=known?.nodes.get(JSON.stringify([input.pageId,input.nodeId]))
+  const sid=input.expectedSessionId || input.orcaSessionId || route?.sid
+  if (typeof sid!=='string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sid)) return null
+  // Plan step membership is checked by the Hub. Never guess after a relay or host change.
+  if (route && (route.plan || route.sid!==sid)) return null
+  const agent=known?.agents.get(sid)
+  const owners=[route?.host,agent?.host,input.sessionHost || input.host].filter(Boolean)
+  if (!owners.length || owners.some(host=>host!==cfg.workerId)) return null
+  const root=process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
+  const db=path.join(root,'agent-session-domain.db')
+  if (!fs.existsSync(db)) return null
+  const needWorkspace=!route && ['focusNative','readTaskFile'].includes(type)
+  const column=needWorkspace?'workspace_id':'session_id'
+  const [local]=await querySqliteJson(db,`SELECT ${column} FROM journal_chat_state WHERE session_id='${sid}' LIMIT 1`).catch(()=>[])
+  if (!local) return null
+  const workDir=route?.workDir ?? (local.workspace_id?.split('::')[1] || '')
+  const result=await runSessionJob(type,{
+    orcaSessionId:sid,workDir,cursor:input.cursor,path:input.path || input.filePath,filePath:input.filePath
+  },vaultDir)
+  if (type==='focusNative') return {...result,workerId:cfg.workerId,workerLabel:cfg.workerName,orcaSessionId:sid}
+  if (result.journal && agent) result.state=journalState(agent,result.journal)
+  return result
+}
+
 export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false}={}) {
   const cfg = readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
+  const scope=JSON.stringify([vaultDir,cfg.hubUrl,cfg.workerId])
+  const type=actionName.startsWith('mindflow.') && actionName.slice('mindflow.'.length)
+  if (sessionJobs.has(type)) {
+    const local=await tryLocalSession(type,input,cfg,vaultDir,scope)
+    if (local) return local
+  }
   if (!clientOnly && !activeConnector) {
     void syncEmbeddedRemoteWorker(vaultDir)
   }
@@ -755,6 +802,8 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     throw new Error(parsed?.error || `Ubuntu Hub 请求失败 (HTTP ${res.status})`)
   }
   const out = parsed.output
+  const snapshot=out?.snapshot || out
+  if (Array.isArray(snapshot?.pages)) rememberRoutes(scope,snapshot)
   if (actionName==='mindflow.sendBotNotification' && out?.status!=='sent') {
     throw Error('远端发送结果未知，请先查看群消息，避免重复发送')
   }

@@ -252,3 +252,15 @@
   }
   .canvas-question .question-option { min-height:34px; margin-top:2px; padding:5px 7px; }
   .canvas-question .question-submit { position:relative; z-index:1; }
+
+  .history-note:has(+ .relay-divider) { display:none; }
+  .relay-divider {
+    display:flex; align-items:center; gap:10px; width:100%; padding:3px 0 9px;
+    color:var(--muted); font-size:11.5px; line-height:1.5; text-align:center; overflow-wrap:anywhere;
+  }
+  .relay-divider::before,.relay-divider::after {
+    content:""; flex:1 0 18px; height:1px; background:var(--border);
+  }
+  .relay-change { color:var(--accent-fg); }
+  .ins-messages .relay-excerpt { color:var(--fg-2); margin-bottom:9px; }
+  .relay-excerpt .msg-body { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }

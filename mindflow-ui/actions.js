@@ -422,11 +422,12 @@
         const { nodeId, agent, model } = actionEl.dataset;
         closePopMenu();
         const page = activePage();
-        if (!page) return;
-        return void runUiTask(async () => {
-          ui.snap = await callHub('mindflow.mutate', { op: 'updateNode', pageId: page.id, nodeId, agent, model });
-          renderAll(true);
-        });
+        const node=page?.nodes.find(n=>n.id===nodeId);
+        if (!node) return;
+        // Serialize rapid model/effort edits with the next send, including queued sends.
+        const meta=findModelMeta(agent,model);
+        const effort=node.effort ? taskEffortOptions(meta,node.effort).selected : '';
+        return updateTaskOptimistically(page,nodeId,{agent,model,effort});
       }
       if (act === 'pick-node-host') {
         const { nodeId, hostId } = actionEl.dataset;

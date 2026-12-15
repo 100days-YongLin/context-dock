@@ -516,7 +516,7 @@
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node) return;
     const native=node.agent==='codex-native';
-    const keys = native?null:findHostMeta(node.host).modelKeys;
+    const keys = native?null:findHostMeta(relayTargetHost(node)).modelKeys;
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -559,7 +559,7 @@
     const hosts = ui.snap?.catalog?.hosts || [];
 
     const itemsHtml = hosts.map((h) => {
-      const active = h.id === node.host;
+      const active = h.id === relayTargetHost(node);
       const online = h.online !== false && h.kind !== 'placeholder';
       return `
         <button class="pop-item ${active ? 'active' : ''}"
@@ -630,6 +630,10 @@
         if (before) await before;
         const result=await requestHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,...patch});
         const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+        if (saved && 'model' in patch) {
+          const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+          if (current) current.launchOptions=saved.launchOptions;
+        }
         for (const key of Object.keys(patch)) entry.base[key]=saved ? saved[key] : patch[key];
       } catch (err) {
         showToast(err.message);

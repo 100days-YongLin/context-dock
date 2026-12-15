@@ -29,6 +29,37 @@
       (!node.orcaSessionId && !node.liveState && ['running','sending'].includes(node.planStepState));
   }
 
+  function sessionRelay(node) {
+    if (!node.orcaSessionId || node.agent==='codex-native') return '';
+    const owner=node.sessionHost || node.launchedHost;
+    const target=relayTargetHost(node);
+    if (owner && owner!==target && (owner.startsWith('env:') || target?.startsWith('env:') ||
+        !['local','auto'].includes(owner))) return 'device';
+    const changed=(node.launchedAgent && node.launchedAgent!==node.agent) ||
+      (node.launchedModel && node.model && node.launchedModel!==node.model) || effortRelay(node);
+    return changed ? 'conversation' : '';
+  }
+
+  // Hub aliases resolve to the owning worker. A local Orca env: is a distinct device.
+  function relayTargetHost(node) {
+    const owner=node.sessionHost || node.launchedHost;
+    if (node.orcaSessionId && owner && !owner.startsWith('env:') && !['auto','local'].includes(owner) &&
+        (!node.host || ['local','auto'].includes(node.host))) return owner;
+    return node.host;
+  }
+
+  function queueNextMessage(node,relay) {
+    if (!node.orcaSessionId || relay==='device') return false;
+    return ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id) ||
+      (relay==='conversation' && Boolean(node.messageQueue?.length || node.hasPendingQuestion));
+  }
+
+  function conversationRelayNote(node) {
+    const when=node.messageQueue?.length ? '下一条待发消息' :
+      queueNextMessage(node,'conversation') ? '本轮结束后，下次发送' : '下次发送';
+    return when+'将用新配置接续前文，长对话会截取。';
+  }
+
   function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true,dismissed=dismissedQuestions) {
     return node.kind!=='resource' && (needsAnswer(node,dismissed) || executing(node,host,plan,includeBusy));
   }
@@ -200,7 +231,7 @@
   }
   function checkTarget(node) {
     if (!node) return false;
-    if (findHostMeta(node.host).online !== false) return true;
+    if (findHostMeta(relayTargetHost(node)).online !== false) return true;
     showToast('执行机器离线，请先选择在线机器。草稿已保留');
     return false;
   }

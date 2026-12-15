@@ -83,3 +83,29 @@ test('an unsuccessful direct send restores eligibility for the question',async()
   await submit.onclick()
   assert.equal(c.canvasQuestionKey(node),'session:42')
 })
+
+for (const surface of ['drawer','canvas']) test(surface+' answers target the original session even with a pending model switch',async()=>{
+  const {c,node,page,form,rows,chat,submit,load}=fixture()
+  Object.assign(node,{model:'new',launchedModel:'old',effort:'high',launchedEffort:'low'})
+  const calls=[]
+  Object.assign(c,{activePage:()=>page,document:{getElementById:id=>id==='pending-question-card'?form:{messages:[]}},
+    beginDispatch:()=>()=>{},showTaskDetails(){},repaintOptimisticInPlace(){},acceptChatSnapshot(){},
+    refreshInspectorChat(){},callHub:async(name,args)=>{calls.push({name,...args});return c.ui.snap}})
+  if (surface==='drawer') {
+    c.ui.inspectorNodeId=node.id
+    c.renderPendingQuestion(page,node,chat)
+  } else {
+    node.pendingQuestion=chat.pendingQuestion
+    await load()
+  }
+  const js=source('chat')
+  vm.runInContext(js.slice(js.indexOf('  async function dispatchOptimisticSend'),js.indexOf('  async function stopInspectorPrompt')),c)
+  rows[0].onclick()
+  await submit.onclick()
+  assert.equal(calls.length,1)
+  const [request]=calls
+  assert.deepEqual([request.name,request.answerQuestion,request.expectedSessionId,request.nodeId,request.promptOverride],
+    ['mindflow.runNode',true,'session','parent','> 选项\n\n甲'])
+  assert.equal(node.model,'new')
+  assert.equal(node.effort,'high')
+})

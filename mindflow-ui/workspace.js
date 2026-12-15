@@ -98,13 +98,10 @@
 
   function showTaskDetails(page,node) {
     const id = esc(node.id);
-    const host = findHostMeta(node.host);
+    const host = findHostMeta(relayTargetHost(node));
     const model = findModelMeta(node.agent,node.model);
     const parent = page.nodes.find(n => n.id === node.parentId);
-    const relay = node.agent!=='codex-native' && node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
-      || (node.launchedAgent && node.launchedAgent !== node.agent)
-      || (node.sessionHost && node.sessionHost !== node.host)
-      || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
+    const relay=sessionRelay(node);
     const inputs = node.inputs || [];
     const inExpanded = ui.expandedInputs.has(node.id);
     const inherited = inputs.filter(i=>i.kind==='output');
@@ -183,7 +180,7 @@
     const note = byId('relay-note');
     note.hidden = !relay && !missing;
     note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
-      : '将在 '+host.label+' 以新模型/强度新建会话接力。';
+      : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。';
     const destination = byId('target-project');
     destination.hidden = !node.launchOptions?.needsProject;
     if (!destination.hidden) {
@@ -214,31 +211,22 @@
   }
 
   function renderSendControls(node,host,relay,missing) {
-    const isSessionActive = Boolean(
-      node.orcaSessionId &&
-      !relay &&
-      (['working', 'waiting', 'blocked'].includes(node.liveState) || ui.busyNodes.has(node.id))
-    );
+    const isSessionActive=queueNextMessage(node,relay);
+    const carry=relay==='conversation';
     const send = byId('ins-send-btn');
     const steerBtn = byId('ins-steer-btn');
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
-    steerBtn.dataset.available=String(isSessionActive && node.agent!=='codex-native');
+    steerBtn.dataset.available=String(isSessionActive && !carry && node.agent!=='codex-native');
     updateSendAvailability();
-    const label = launchBusyBlock
-      ? '启动中'
-      : relay
-        ? '新会话接力'
-        : isSessionActive
-          ? '加入待发队列'
-          : node.orcaSessionId
-            ? '发送'
-            : '启动任务';
-    send.title = isSessionActive && node.agent==='codex-native' ? '加入待发队列 · 当前轮结束后自动发送' : isSessionActive
+    const label=launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
+      carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : '启动任务';
+    send.title = isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :
+      isSessionActive && node.agent==='codex-native' ? '加入待发队列 · 当前轮结束后自动发送' : isSessionActive
       ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
       : label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label', label);
-    send.innerHTML = launchBusyBlock ? ICONS.spinner : relay ? ICONS.relay : isSessionActive ? ICONS.stack : ICONS.arrowUp;
+    send.innerHTML = launchBusyBlock ? ICONS.spinner : isSessionActive ? ICONS.stack : relay ? ICONS.relay : ICONS.arrowUp;
   }
 
   function bindInspectorResizer(handle,stage,drawer) {

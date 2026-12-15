@@ -46,7 +46,7 @@
     const inherited=cleanNodeOutputs(parent?.outputs).length;
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {models,hosts}=ui.snap.catalog;
-    const preferredHost=task?.host || parent?.host || page.projectHost;
+    const preferredHost=(task && relayTargetHost(task)) || parent?.host || page.projectHost;
     const initialHost=hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
     const modelKey=spawning?'codex::gpt-6.3-astra':source?.model?(source.agent==='codex-native'?'codex':source.agent)+'::'+source.model:'antigravity::gemini-4-neon';
     let effort=spawning?'':source?.effort || '';
@@ -121,10 +121,12 @@
         run.title=!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter';
         save.classList.toggle('primary',run.disabled);
       }
-      const defaultLevel=models.find(m=>m.value===model.value)?.defaultEffort || '';
-      byId('task-relay').hidden=desktop() || !task?.orcaSessionId || (device.value===origin &&
-        model.value===(task.launchedAgent || task.agent)+'::'+(task.launchedModel || task.model) &&
-        effort===(task.launchedEffort || task.effort || defaultLevel));
+      const note=byId('task-relay');
+      const [agent,modelId]=model.value.split('::');
+      const relay=!desktop() && task?.orcaSessionId && sessionRelay({...task,agent,model:modelId,
+        host:device.value,sessionHost:origin,effort});
+      note.hidden=!relay;
+      if (relay) note.textContent=relay==='conversation' ? conversationRelayNote(task) : '将在下次发送消息时切换设备。';
     }
     function paintEfforts() {
       const meta=models.find(m=>m.value===model.value);

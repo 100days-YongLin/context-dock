@@ -1,4 +1,4 @@
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {atStart=true,modelId='',models=[]}={}) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -12,6 +12,7 @@
     }
 
     const blocks = [];
+    const firstUser=atStart ? entries.findIndex(e=>e?.role==='user') : -1;
     let toolBatch = [];
 
     const flushTools = () => {
@@ -66,6 +67,9 @@
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const text=isUser?unpackPrompt(rawText):rawText;
+      const relayEnvelope=isUser && unpacked.text.startsWith('【上游/前序节点接力背景】\n') &&
+        unpacked.text.includes('\n【MindFlow 对话接力】\n') && text!==unpacked.text;
+      if (relayEnvelope && index===firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
       const seenImgPaths=new Set();
       const images=[];
       for (const candidate of [...unpacked.images,...(e.images || [])]) {
@@ -79,7 +83,7 @@
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
-        ${text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        ${relayEnvelope || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
           ${isUser ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
@@ -96,6 +100,30 @@
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
     </div>`);
     return blocks.join('');
+  }
+
+  // History is a read-only excerpt, never a journal entry or a source of chat actions.
+  function renderRelayHistory(envelope,currentModel,modelId,models) {
+    const header=envelope.split(/\n【(?:本节点挂载的输入上下文|当前节点团队拓扑|当前节点任务：[^\n]+)】\n/,1)[0];
+    const line=header.match(/\n【MindFlow 对话接力】\n([^\n]+)/)?.[1];
+    if (!line) return '';
+    let history;
+    try { history=JSON.parse(line); } catch { return ''; }
+    if (typeof history?.model!=='string' || typeof history.truncated!=='boolean' ||
+        !Array.isArray(history.entries) || !history.entries.every(e=>
+          (e?.role==='user' || e?.role==='assistant') && typeof e.text==='string')) return '';
+    const id=history.model.trim();
+    const matches=models.filter(m=>m.value===id || m.model===id || m.value?.split('::')[1]===id);
+    const previous=matches.length===1 && matches[0].label ? stripLeadingEmoji(matches[0].label) : id;
+    const title=previous && currentModel && previous!==currentModel && id!==modelId ?
+      esc(previous)+' → '+esc(currentModel) : '已用新配置接续对话';
+    return '<div class="relay-divider">此前对话 · 只读'+(history.truncated?' · 部分前文已省略':'')+'</div>'+
+      history.entries.map(({role,text})=>{
+        const body=role==='user' ? unpackPrompt(text) : text;
+        if (!body.trim()) return '';
+        return '<div class="msg-card relay-excerpt '+role+'" role="group" aria-label="前文 · '+
+          (role==='user'?'你':'助手')+'"><div class="msg-body">'+esc(body)+'</div></div>';
+      }).join('')+'<div class="relay-divider relay-change">'+title+'</div>';
   }
 
   // Keep recent conversations in this panel only. Always revalidate on return.
@@ -119,7 +147,7 @@
         const raw = String(e.text || e.content || e.summary || '').trim();
         const unpackedText = unpackPrompt(raw).trim();
         const normalizedUnpacked = (unpackedText === '请查看附图。' || unpackedText === '请查看并处理所附文件。') ? '' : unpackedText;
-        if (normOpt && (unpackedText === normOpt || raw.includes(normOpt))) return true;
+        if (normOpt && (unpackedText === normOpt || (!raw.includes('【MindFlow 对话接力】') && raw.includes(normOpt)))) return true;
         if (!normOpt && !normalizedUnpacked) return true;
         return false;
       });
@@ -322,7 +350,7 @@
     }
 
     restoreComposer(node.id);
-    const modelMeta = findModelMeta(node.agent,node.model);
+    const modelMeta = findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
     const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId]);
@@ -416,7 +444,8 @@
         chat.entries || [],
         modelMeta.cleanLabel,
         chat.state,
-        chat.offlineHostLabel,!box.stepSid
+        chat.offlineHostLabel,!box.stepSid,
+        {atStart:!chat.cursor,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
       const messages = chat.entries || [];
       const offset=box.scrollHeight-box.scrollTop;
@@ -641,7 +670,9 @@
     if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
-    const sig = JSON.stringify([key,node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const carry=Boolean(node.orcaSessionId && sessionRelay(node)==='conversation');
+    const hideNow=carry || (node.agent==='codex-native' && node.liveState==='working');
+    const sig = JSON.stringify([key,hideNow,node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -664,7 +695,7 @@
           ${attCount?`<span class="queue-att-tag" title="${esc(attNames)}">${ICONS.paperclip}${attCount>1?attCount:''}</span>`:''}
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回修改" aria-label="撤回修改">${ICONS.pencil}</button>
-            <button type="button" ${node.agent==='codex-native' && node.liveState==='working'?'hidden':''} class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>
+            ${hideNow?'':`<button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>`}
             <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除" aria-label="移除">×</button>
           </span>
         </div>`;
@@ -686,6 +717,7 @@
     const itemId = btn.dataset.qid;
     const node = page.nodes.find(n=>n.id===nodeId);
     if (!node || queueTray.dataset.key!==queueKey(page.id,nodeId)) return;
+    if (op==='sendNow' && sessionRelay(node)==='conversation') return;
     const ledger = reconcileNodeQueue(page.id,node);
     const q = node.messageQueue.find(item=>item.id===itemId);
     if (!q) return;
@@ -716,6 +748,7 @@
         ...(optEntry.targetWorkDir ? { targetWorkDir: optEntry.targetWorkDir } : {}),
         images: optEntry.images,
         files: optEntry.files,
+        ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
         steer: Boolean(optEntry.steer),
         promptOverride: optEntry.text
       });
@@ -724,7 +757,10 @@
       finishDispatch();
       if (optEntry.stopped) return;
       acceptChatSnapshot(result);
-      repaintOptimisticInPlace(targetNodeId, true);
+      const bound=result?.pages?.find(p=>p.id===pageId)?.nodes.find(n=>n.id===targetNodeId);
+      if (optEntry.launching && bound?.orcaSessionId && bound.orcaSessionId!==curNode?.orcaSessionId) {
+        optEntry.baselineUserCount=0;
+      } else repaintOptimisticInPlace(targetNodeId, true);
       renderAll(true);
       if (ui.inspectorNodeId === targetNodeId) await refreshInspectorChat(true);
     } catch (err) {
@@ -801,15 +837,10 @@
     const rawFiles = allAttachments.filter(x => !x.isImage).map(x => ({ ...x }));
     const key = inp.dataset.key;
 
-    const relay = node.agent!=='codex-native' && node.orcaSessionId && (effortRelay(node) || Boolean(node.launchedModel && node.model && node.launchedModel !== node.model)
-      || (node.launchedAgent && node.launchedAgent !== node.agent)
-      || (node.sessionHost && node.sessionHost !== node.host)
-      || (node.launchedHost && !['auto','local',node.host].includes(node.launchedHost)));
-    const isSessionBusy = Boolean(
-      node.orcaSessionId &&
-      !relay &&
-      (['working', 'waiting', 'blocked'].includes(node.liveState) || ui.busyNodes.has(targetNodeId))
-    );
+    const relay=sessionRelay(node);
+    if (relay==='conversation') steer=false;
+    const enqueue=queueNextMessage(node,relay) && !steer;
+    if (!enqueue && ui.busyNodes.has(targetNodeId) && !steer) return;
 
     // 0ms 立即清空输入框与附件栏，给用户明确的回车即时反馈
     for (const item of allAttachments) removeImage(imageKey, item);
@@ -819,7 +850,7 @@
     updateSendAvailability();
     if (!mobileMedia.matches) inp.focus();
 
-    if (isSessionBusy && !steer) {
+    if (enqueue) {
       const itemId = 'q_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
       const createdAt = Date.now();
       const ledger = reconcileNodeQueue(page.id,node);
@@ -830,7 +861,6 @@
       return writeQueue(page,node,{op:'enqueue',itemId,text,images:rawImages,files:rawFiles},{key,imageKey});
     }
 
-    if (ui.busyNodes.has(targetNodeId) && !steer) return;
     const box = byId('ins-messages');
     const curEntries = Array.isArray(box?.messages) ? box.messages : [];
     const baselineUserCount = curEntries.filter(m => m && m.role === 'user').length;
@@ -1067,6 +1097,12 @@
       const opt = list.find(x => x.id === optBtn.dataset.optId);
       if (!opt) return;
       if (optBtn.dataset.optOp === 'retry') {
+        const node=activePage()?.nodes.find(n=>n.id===nodeId);
+        if (!opt.answerQuestion && node && sessionRelay(node)==='conversation') {
+          if (queueNextMessage(node,'conversation')) return showToast('请撤回修改后加入待发队列');
+          opt.steer=false;
+          opt.launching=true;
+        }
         void dispatchOptimisticSend(opt);
         return;
       }

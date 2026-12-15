@@ -79,6 +79,7 @@
             (current.sessionHost || current.host)!==(node.sessionHost || node.host)) return;
       } else if (ui.inspectorNodeId!==node.id) return;
       const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
+        answerQuestion:true,expectedSessionId:node.orcaSessionId,
         steer:card.dataset.steer==='true',images:[],files:[],totalBytes:0,createdAt:Date.now(),
         baselineUserCount:canvasCard ? canvasUsers : (byId('ins-messages').messages || []).filter(m=>m.role==='user').length};
       hideQuestion(card,question,key);

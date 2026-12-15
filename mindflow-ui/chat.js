@@ -242,6 +242,39 @@
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
   }
 
+  function acceptChatSnapshot(snapshot) {
+    if (!Array.isArray(snapshot?.pages)) return;
+    if (ui.snap?.hubMode==='remote-bridged') {
+      snapshot.hubMode='remote-bridged';
+      snapshot.hubConfig ??= ui.snap.hubConfig;
+    }
+    ui.snap=snapshot;
+  }
+
+  const chatBusy=state=>['working','waiting','blocked'].includes(state);
+  const chatVersion=node=>JSON.stringify([node.liveState,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
+
+  function syncChatState(page,node,state) {
+    if (!chatBusy(state) && state!=='done') return state || node.liveState;
+    if (state==='done' && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>
+      o.state==='sending' || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500)))) {
+      state=chatBusy(node.liveState) ? node.liveState : 'working';
+    }
+    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId);
+    if (session) session.state=state;
+    if (state!==node.liveState) {
+      const delta=Number(chatBusy(state))-Number(chatBusy(node.liveState));
+      node.liveState=state;
+      page.runningCount=Math.max(0,(page.runningCount || 0)+delta);
+      ui.snap.totalRunning=Math.max(0,(ui.snap.totalRunning || 0)+delta);
+      showTaskDetails(page,node);
+      trackChanges();
+      renderChrome();
+      renderWorkflowTrees(false);
+    }
+    return state;
+  }
+
   function mergeHistory(previous,chat,older) {
     const entries=chat.entries || [];
     if (!chat.epoch || previous?.epoch!==chat.epoch) {
@@ -303,9 +336,9 @@
 
     if (older && (switching || !box.history?.cursor)) return;
     if (!older && !switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
-    const version = JSON.stringify([node.liveState,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
+    const version = chatVersion(node);
     const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.state !== 'failed');
-    const busy = ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id) || hasActiveOpt;
+    const busy = chatBusy(node.liveState) || ui.busyNodes.has(node.id) || hasActiveOpt;
     if (!older && !forceScrollBottom && !switching && box.version===version &&
         Date.now()-box.checkedAt < (busy ? 2000 : 15000)) return;
     const reqSeq = ++ui.chatReqSeq;
@@ -329,23 +362,29 @@
       if (next.orcaSessionId && next.orcaSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新');
       if (older && next.state==='offline') throw Error('设备离线，暂时不能加载更早记录');
       const chat=mergeHistory(box.history,next,older);
-      chat.state ||= node.liveState;
-      if (!older) renderPendingQuestion(page,node,chat);
+      // A heartbeat can replace the snapshot while readChat is in flight.
+      const owner=ui.snap.pages.find(p=>p.id===page.id);
+      const current=owner?.nodes.find(n=>n.id===node.id);
+      if (!current || current.orcaSessionId!==node.orcaSessionId) return;
+      const previousState=current.liveState;
+      if (!older) {
+        chat.state=syncChatState(owner,current,next.state);
+        renderPendingQuestion(owner,current,chat);
+      }
       if (chat.state!=='offline') box.history=chat;
+      if (previousState===current.liveState) trackChanges();
       const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
-      box.version=version;
+      box.version=chatVersion(current);
       box.checkedAt=Date.now();
       const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html,cached.messages,nearBottom);
-        trackChanges();
         return;
       }
       if (chat.state==='offline' && cached) {
         paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages,nearBottom);
         return;
       }
-      trackChanges();
       const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 Orca 记录 ↑</button>'
         : chat.epoch ? '<div class="history-note">已到 Orca 当前会话开头</div>'
         : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
@@ -659,7 +698,7 @@
       });
       optEntry.state = 'sent';
       optEntry.sentAt = Date.now();
-      if (activePage()?.id === pageId) ui.snap = result;
+      acceptChatSnapshot(result);
       repaintOptimisticInPlace(targetNodeId, true);
       renderAll(true);
       if (ui.inspectorNodeId === targetNodeId) await refreshInspectorChat(true);
@@ -694,7 +733,7 @@
       const {snapshot,mode}=await requestHub('mindflow.stopNode',{
         pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId
       });
-      if (activePage()?.id===page.id) ui.snap=snapshot;
+      acceptChatSnapshot(snapshot);
       renderAll(true);
       showToast(({paused:'计划已暂停',already_done:'当前会话已结束',aborted:'已取消派发'})[mode] || '已请求停止当前对话');
       if (ui.inspectorNodeId===node.id) void refreshInspectorChat();

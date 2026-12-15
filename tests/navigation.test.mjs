@@ -1021,3 +1021,37 @@ test('stop controls follow the running owner, pending attachments, relay and pla
   ui.snap.plans[0].state='running'
   check(false,false,true)
 })
+
+test('readChat updates the owner, counters, stop control and canvas in one pass, including overview switches',()=>{
+  const source=fs.readFileSync(new URL('../mindflow-ui/chat.js',import.meta.url),'utf8')
+  const node={id:'n',orcaSessionId:'s',liveState:'done'}
+  const page={id:'p',nodes:[node],runningCount:0}
+  const ui={snap:{pages:[page],totalRunning:0,orcaSessions:[{orcaSessionId:'s',state:'done'}],
+    hubMode:'remote-bridged',hubConfig:{enabled:true}},activeOverview:true,viewPageId:'other',busyNodes:new Set()}
+  const optimistic=[],calls=[]
+  const ctx=vm.createContext({ui,getNodeOptimisticSends:()=>optimistic,
+    showTaskDetails:(p,n)=>calls.push(['detail',p.id,n.liveState]),trackChanges:()=>calls.push('notifications'),
+    renderChrome:()=>calls.push('tabs'),renderWorkflowTrees:force=>calls.push(['trees',force])})
+  vm.runInContext(source.slice(source.indexOf('  function acceptChatSnapshot'),source.indexOf('  function mergeHistory')),ctx)
+  for (const state of ['working','waiting','done']) {
+    calls.length=0
+    assert.equal(ctx.syncChatState(page,node,state),state)
+    assert.equal(ui.snap.orcaSessions[0].state,state)
+    assert.equal(page.runningCount,state==='done'?0:1)
+    assert.equal(ui.snap.totalRunning,page.runningCount)
+    assert.deepEqual(calls,[['detail','p',state],'notifications','tabs',['trees',false]])
+  }
+  ui.busyNodes.add(node.id)
+  assert.equal(ctx.syncChatState(page,node,'done'),'working')
+  ui.busyNodes.clear()
+  optimistic.push({state:'sent',sentAt:Date.now()})
+  assert.equal(ctx.syncChatState(page,node,'done'),'working')
+  optimistic[0].sentAt-=5000
+  assert.equal(ctx.syncChatState(page,node,'done'),'done')
+  const next={pages:[page,{id:'other'}]}
+  ctx.acceptChatSnapshot(next)
+  assert.equal(ui.snap,next)
+  assert.equal(ui.snap.hubMode,'remote-bridged')
+  assert.ok(ui.snap.hubConfig.enabled && ui.activeOverview)
+  assert.equal(ui.viewPageId,'other')
+})

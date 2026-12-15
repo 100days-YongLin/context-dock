@@ -1459,3 +1459,54 @@ esac`,{mode:0o755})
     assert.match(fs.readFileSync(dir+'/stop-request','utf8'),/agent send orca_session_id:sid 【MindFlow停止指令】.*--now --json/)
   } finally {worker.stop()}
 })
+
+test('hidden repository sessions remain live on bound cards but undiscoverable otherwise, locally and on Hub',
+  {skip:!fs.existsSync('/usr/bin/sqlite3')},async t=>{
+  const {execFileSync}=await import('node:child_process')
+  const dir=fixture(t), profile=path.join(dir,'profiles/local-default'), bin=path.join(dir,'fake-orca')
+  const env=process.env
+  process.env={...env,ORCA_CLI_COMMAND:bin,ORCA_USER_DATA_PATH:dir,CONTEXT_DOCK_VAULT:dir}
+  delete process.env.CONTEXT_DOCK_DISABLE_ORCA_DB
+  delete process.env.ORCA_PLUGIN_CHECK
+  t.after(()=>{process.env=env})
+  fs.mkdirSync(profile,{recursive:true})
+  const worktreeId='repo::/mindflow-workspace'
+  const ids=['PaperWriter','ReferenceSearch','unbound']
+  const tabs=ids.map(id=>({id:'structured-agent-session-'+id,contentType:'agent-session',customLabel:id}))
+  execFileSync('/usr/bin/sqlite3',[path.join(profile,'profile-state.db'),`
+    CREATE TABLE profile_state_documents(domain,payload);
+    CREATE TABLE profile_state_document_parts(domain,part_key,payload);
+    INSERT INTO profile_state_documents VALUES ('repos','[{"id":"repo","hiddenAt":1797248363143}]');
+    INSERT INTO profile_state_document_parts VALUES ('workspaceSession','["unifiedTabs","${worktreeId}"]','${JSON.stringify(tabs)}');`])
+  const db=path.join(dir,'agent-session-domain.db')
+  execFileSync('/usr/bin/sqlite3',[db,`
+    CREATE TABLE journal_chat_state(session_id,epoch,derived_turn_item_id,last_activity_at);
+    CREATE TABLE journal_items(session_id,epoch,ordinal,item_id,turn_id,kind,message_role,root,hidden,subagent_row,signed_out,payload_json);
+    CREATE TABLE journal_removed_turns(session_id,epoch,turn_id);
+    CREATE TABLE journal_item_tombstones(session_id,epoch,item_id);
+    CREATE TABLE journal_queue_cards(session_id,epoch,state);
+    CREATE TABLE agent_session_records(session_id,record_json);
+    ${ids.map(id=>`INSERT INTO agent_session_records VALUES('${id}','{}');
+      INSERT INTO journal_chat_state VALUES('${id}',1,'active',1);
+      INSERT INTO journal_items VALUES('${id}',1,1,'turn','active','turn',null,1,0,0,0,'{"body":{"state":"running"}}');`).join('\n')}`])
+  const cli=[{orcaSessionId:ids[0],worktreeId,state:'done',lastAssistantMessage:'正在整理'}]
+  fs.writeFileSync(bin,`#!/bin/sh
+if [ "$1 $2" = "agent list" ]; then echo '${JSON.stringify({agents:cli})}'; else echo '{}'; fi`,{mode:0o755})
+  const {indexOrca}=await import('../context-dock-plugin/src/orca-index.mjs')
+  const {agents}=await indexOrca([],cli)
+  assert.deepEqual(agents.map(a=>[a.title,a.repoHidden,a.state]),ids.map(id=>[id,true,'working']))
+  const nodes=ids.slice(0,2).map(id=>({id,title:id,host:'local',orcaSessionId:id,inputs:[]}))
+  const data=JSON.stringify({pages:[{id:'p',nodes}],activePageId:'p'})
+  for (const file of ['mindflow.json','hub-state.json']) fs.writeFileSync(path.join(dir,file),data)
+  const {getMindflowSnapshot}=await import('../context-dock-plugin/src/mindflow-core.mjs?hidden-repo')
+  const local=await getMindflowSnapshot(dir,{notifyBots:false})
+  const {api,buildSnapshot}=await hub(t,dir)
+  await api('worker/heartbeat',{workerId:'mac',agents})
+  for (const snap of [local,buildSnapshot()]) {
+    assert.deepEqual(snap.pages[0].nodes.map(n=>n.liveState),['working','working'])
+    assert.equal(snap.pages[0].nodes[0].lastAssistantMessage,'正在整理')
+    assert.equal(snap.totalRunning,2)
+    assert.deepEqual(snap.orcaSessions.map(a=>a.orcaSessionId).sort(),ids.slice(0,2))
+    assert.equal(snap.unboundLiveSessions.length,0)
+  }
+})

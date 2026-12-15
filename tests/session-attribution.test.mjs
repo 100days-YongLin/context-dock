@@ -14,7 +14,7 @@ test('stale agent list needs positive journal evidence, with grace for newly sen
   const state=async(meta,updatedAt=Date.now())=>(await indexOrca([],[{orcaSessionId:a,state:'working',updatedAt}],[],new Map([[a,meta]]))).agents[0].state
   const then=Date.now()-6000
   assert.equal(await state(idle),'working')
-  assert.equal(await state({...idle,lastActivityAt:then},then+501),'working')
+  assert.equal(await state({...idle,lastActivityAt:then,fetchedAt:then},then+501),'working')
   assert.equal(await state({...idle,lastActivityAt:Date.now()},Date.now()),'working')
   assert.equal(await state({...idle,lastActivityAt:then},then+500),'done')
   for (const field of ['activeTurn','hasPendingQueue','hasRunningTool']) assert.equal(await state({...idle,[field]:true}),'working')
@@ -23,6 +23,27 @@ test('stale agent list needs positive journal evidence, with grace for newly sen
   assert.equal(await state({...idle,lastRole:'user',lastActivityAt:Date.now()},0),'working')
   assert.equal(await state({...idle,lastRole:'user'},0),'done')
   assert.equal(await state({...idle,lastRole:null},0),'idle')
+})
+
+test('fresh journal settles a refocused session but protects recent dispatches and older cached reads',async()=>{
+  const cliAt=Date.now()-10000
+  const journal={hasChatState:true,lastRole:'assistant',activeTurn:false,lastTurnState:'completed',
+    lastActivityAt:cliAt-8270000,fetchedAt:cliAt}
+  const read=async(state,meta={},updatedAt=cliAt)=>(await indexOrca([],[{orcaSessionId:a,state,updatedAt}],[],
+    new Map([[a,{...journal,...meta}]]))).agents[0].state
+  for (const state of ['working','waiting','blocked']) {
+    assert.equal(await read(state),'done')
+    assert.equal(await read(state,{fetchedAt:cliAt-1}),state)
+    assert.equal(await read(state,{fetchedAt:Date.now()},Date.now()-100),state)
+    assert.equal(await read(state,{lastTurnState:'running'}),state)
+    for (const flag of ['activeTurn','hasRunningTool','hasPendingQueue']) assert.equal(await read(state,{[flag]:true}),state)
+  }
+  for (const state of ['idle','done']) {
+    assert.equal(await read(state,{activeTurn:true,lastTurnState:'running'}),'working')
+    assert.equal(await read(state,{hasRunningTool:true,lastTurnState:null}),'working')
+    for (const lastTurnState of ['completed','interrupted','failed','cancelled'])
+      assert.equal(await read(state,{activeTurn:true,lastTurnState}),state)
+  }
 })
 
 test('lineage accepts early dispatch but rejects replies, status, self and mail after human tasks',async()=>{

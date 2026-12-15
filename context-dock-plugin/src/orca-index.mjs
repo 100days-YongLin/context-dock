@@ -24,6 +24,9 @@ SELECT r.session_id AS sid,
        EXISTS (SELECT 1 FROM journal_items j WHERE j.session_id=r.session_id AND j.epoch=s.epoch
                AND j.root=1 AND j.hidden=0 AND j.kind='tool-call'
                AND json_extract(j.payload_json,'$.body.state')='running' AND ${currentTool}) AS has_running_tool,
+       (SELECT json_extract(t.payload_json,'$.body.state') FROM journal_items t
+         WHERE t.session_id=r.session_id AND t.epoch=s.epoch AND t.root=1 AND t.hidden=0
+           AND t.kind='turn' ORDER BY t.ordinal DESC LIMIT 1) AS last_turn_state,
        (SELECT jm.message_role FROM journal_items jm WHERE jm.session_id=r.session_id AND jm.epoch=s.epoch
          AND jm.root=1 AND jm.hidden=0 AND jm.subagent_row=0 AND jm.kind='message'
          AND jm.message_role IN ('user','assistant') ORDER BY jm.ordinal DESC LIMIT 1) AS last_role,
@@ -80,13 +83,14 @@ async function sessionLineageMap() {
   const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
   const file = path.join(root,'agent-session-domain.db')
   return readIndex(file,new Map(),async()=>{
+    const fetchedAt=Date.now() // Timestamp the read, never a cache hit.
     const rows = await querySqliteJson(file,lineageQuery,{timeout:1800,maxBuffer:16777216})
     const map = new Map()
     for (const row of rows) {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
       const pending=JSON.parse(row.pending_question || 'null'), question=pending?.questions?.[0]
-      map.set(row.sid,{model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
+      map.set(row.sid,{fetchedAt,lastTurnState:row.last_turn_state,model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
         questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,hasChatState:!!row.has_chat_state,activeTurn:!!row.active_turn,hasPendingQueue:!!row.has_pending_queue,
         hasRunningTool:!!row.has_running_tool,lastRole:row.last_role,lastActivityAt:row.last_activity_at})
     }
@@ -98,6 +102,25 @@ async function profileRows() {
   if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1' || process.env.ORCA_PLUGIN_CHECK) return []
   const file = profileDatabase()
   return readIndex(file,[],()=>querySqliteJson(file,query,{timeout:1800}))
+}
+
+function journalState(agent,meta) {
+  if (!meta?.hasChatState) return agent.state
+  const busy=['working','waiting','blocked'].includes(agent.state)
+  const running=meta.activeTurn || meta.hasRunningTool
+  if (!busy) {
+    const ended=['completed','interrupted','failed','cancelled'].includes(meta.lastTurnState)
+    return running && !ended ? 'working' : agent.state
+  }
+  if (running || meta.hasPendingQueue || meta.lastTurnState==='running') return agent.state
+  const cliAt=Number(agent.updatedAt || 0), journalAt=Number(meta.lastActivityAt || 0)
+  const quietMs=Date.now()-Math.max(cliAt,journalAt)
+  // Focusing or renaming a tab can advance CLI time long after the last message.
+  const fresh=meta.fetchedAt!=null ? cliAt<=meta.fetchedAt : cliAt<=journalAt+500 || quietMs>5000
+  if (fresh && quietMs>2500 && (meta.lastRole==='assistant' || meta.lastTurnState || quietMs>5000)) {
+    return meta.lastRole ? 'done' : 'idle'
+  }
+  return agent.state
 }
 
 export async function indexOrca(projects,agents,rows,lineageOverride) {
@@ -119,7 +142,9 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
   }
   projects = [...projects,...[...folders.values()].filter(f => !projects.some(p => p.workDir === f.workDir))]
   const allowed = new Set([...projects.map(p=>p.id),...folders.keys()])
-  for (const row of rows) {
+  // Read repository metadata before tabs regardless of SQLite row order.
+  const ordered=[...rows.filter(r=>r.domain==='repos'),...rows.filter(r=>r.domain!=='repos')]
+  for (const row of ordered) {
     try {
       const data = JSON.parse(row.payload)
       if (!Array.isArray(data)) continue
@@ -127,7 +152,8 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
       if (row.domain === 'projectGroups') for (const group of data) groups.set(group.id,group)
       if (row.domain !== 'workspaceSession') continue
       const worktreeId = JSON.parse(row.part_key)[1].replace(/^local\|/,'')
-      if (!allowed.has(worktreeId.split('::')[0])) continue
+      const repoId=worktreeId.split('::')[0]
+      if (!allowed.has(repoId) && !repos.has(repoId)) continue
       for (const tab of data) {
         if (tab.contentType !== 'agent-session' || !tab.id?.startsWith('structured-agent-session-')) continue
         const orcaSessionId = tab.id.slice('structured-agent-session-'.length)
@@ -143,28 +169,24 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
     return {...project,groupId:group?.id || '',groupName:group?.name || '',groupOrder:group?.tabOrder ?? 999,
       projectOrder:repo?.projectGroupOrder ?? 999}
   })
-  const merged = agents.filter(a=>!repos.get(String(a.worktreeId || '').split('::')[0])?.hiddenAt).map(a=>{
+  const merged = agents.map(a=>{
     const tab = tabs.get(a.orcaSessionId)
     if (!tab) return a
     tabs.delete(a.orcaSessionId)
-    return {...tab,...a,title:tab.title || a.title}
+    return {...tab,...a,worktreeId:a.worktreeId || tab.worktreeId,title:tab.title || a.title}
   })
   const indexed = [...merged,...tabs.values()].map(a => {
     const folder = folders.get(a.worktreeId)
     const meta = lineage.get(a.orcaSessionId)
     const model = a.model || meta?.model || ''
     const parentSessionId = a.parentSessionId || meta?.parentSessionId || ''
-    const cliAt=Number(a.updatedAt || 0), journalAt=Number(meta?.lastActivityAt || 0)
-    const quietMs=Date.now()-Math.max(cliAt,journalAt)
-    // A cached journal entry may belong to the preceding turn.
-    const finished = cliAt<=journalAt+500 && quietMs>2500 && ['working','waiting','blocked'].includes(a.state) && meta?.hasChatState &&
-      !meta.activeTurn && !meta.hasPendingQueue && !meta.hasRunningTool &&
-      (meta.lastRole === 'assistant' || quietMs > 5000)
+    const repo=repos.get(String(a.worktreeId || '').split('::')[0])
     return {
       ...a,
       ...(meta?.lastActivityAt ? {lastActivityAt:meta.lastActivityAt} : {}),
       ...(meta?.questionOrdinal ? {hasPendingQuestion:true,pendingQuestionTitle:meta.questionTitle,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
-      ...(finished ? {state:meta.lastRole ? 'done' : 'idle'} : {}),
+      state:journalState(a,meta),
+      ...(repo?.hiddenAt ? {repoHidden:true} : {}),
       ...(folder ? {folderPath:folder.workDir} : {}),
       ...(meta?.effort ? {effort:meta.effort} : {}),
       ...(model && !a.model ? {model} : {}),

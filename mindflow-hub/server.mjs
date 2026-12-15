@@ -43,8 +43,8 @@ function preserveProjectGroups(projects,previous=[]) {
 }
 
 function agentSignature(agents=[]) {
-  return JSON.stringify(agents.map(({orcaSessionId,state,model,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
-    [orcaSessionId,state,model,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+  return JSON.stringify(agents.map(({orcaSessionId,state,repoHidden,model,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
+    [orcaSessionId,state,repoHidden,model,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
 }
 
 function uid(prefix) {
@@ -525,7 +525,7 @@ export function createStandaloneHub({
 
     // Filter by workspace on the client before limiting any visible list.
     const orcaSessions = [...sessionsByWorker.values()].flat()
-      .filter(a => a.orcaSessionId)
+      .filter(a => a.orcaSessionId && (!a.repoHidden || boundIds.has(a.orcaSessionId)))
       .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .map(a => ({
         messageVersion: a.lastAssistantMessage ? crypto.createHash('sha256').update(a.lastAssistantMessage).digest('hex').slice(0,16) : '',

@@ -569,7 +569,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     }
   }
   const orcaSessions = [...liveAgentMap.values()]
-    .filter((a) => a.orcaSessionId)
+    .filter(a => a.orcaSessionId && (!a.repoHidden || boundSessionIds.has(a.orcaSessionId)))
     .map((a) => ({
       kind: a.kind,
       parentSessionId: a.parentSessionId || '',

@@ -878,6 +878,10 @@ test('overview includes whole active trees, drops stale siblings and isolates wo
   assert.match(c.partitionHtml(parts[0],'tree'),/overview-partition.*data-page-id="A"[\s\S]*partition-badge[\s\S]*进入画布[\s\S]*partition-frame">tree/)
   assert.equal(c.collectActiveOverviewPartitions(snapshot,now+2400001).length,1)
   stale.nodes[0].messageQueue=[{}]
+  stale.nodes[0].queuePaused=true
+  const paused=c.collectActiveOverviewPartitions(snapshot,now).find(part=>part.page.id==='C')
+  assert.ok(paused && !paused.hasLive)
+  stale.nodes[0].queuePaused=false
   const pinned=[]
   c.pinOverviewParts(parts,pinned)
   const awakened=c.collectActiveOverviewPartitions(snapshot,now)

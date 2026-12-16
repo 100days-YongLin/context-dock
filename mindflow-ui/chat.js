@@ -543,12 +543,18 @@
     }
   }
 
+  function refreshQueueCanvas() {
+    if (ui.activeOverview) renderProjectTabs(activePage());
+    renderWorkflowTrees();
+  }
+
   // Serialize dependent writes only within a task. The UI replays them synchronously.
   async function writeQueue(page,node,change,draft) {
     const pageId=page.id, nodeId=node.id;
     const ledger = reconcileNodeQueue(pageId,node);
     ledger.writes.push({input:{pageId,nodeId,...change},draft});
     renderQueueTray(page,node);
+    refreshQueueCanvas();
     if (ledger.writes.length>1) return;
     while (ledger.writes.length) {
       const {input,draft:origin}=ledger.writes[0];
@@ -585,6 +591,7 @@
       const current = ui.snap.pages.find(p=>p.id===pageId);
       const live = current?.nodes.find(n=>n.id===nodeId);
       if (live) reconcileNodeQueue(pageId,live);
+      refreshQueueCanvas();
       if (live && activePage()?.id===pageId && ui.inspectorNodeId===nodeId) {
         renderQueueTray(current,live);
         if (op==='sendNow') void refreshInspectorChat(true);

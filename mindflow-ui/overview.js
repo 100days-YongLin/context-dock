@@ -27,7 +27,7 @@
       function collect(root) {
         if (visited.has(root.id)) return;
         const stack=[root], members=[];
-        let latestAt=stamp(finishedAt['tree:'+page.id+':'+root.id]), hasLive=false;
+        let latestAt=stamp(finishedAt['tree:'+page.id+':'+root.id]), hasLive=false, hasQueue=false;
         while (stack.length) {
           const n=stack.pop();
           if (visited.has(n.id)) continue;
@@ -39,12 +39,13 @@
           const plan=plans.get(n.planId) || null;
           const candidates=sessions.get(n.orcaSessionId) || [];
           const session=candidates.find(s=>s.host===hostId) || (candidates.length===1?candidates[0]:null);
+          hasQueue ||= Boolean(n.messageQueue?.length);
           hasLive ||= Boolean((n.messageQueue?.length && !n.queuePaused && n.liveState!=='failed') || busy.has(n.id) ||
             selfNodeRunning(n,host,plan,false,dismissed));
           latestAt=Math.max(latestAt,stamp(session?.updatedAt),stamp(session?.lastActivityAt),
             stamp(plan?.updated),stamp(n.updatedAt),stamp(n.createdAt),stamp(finishedAt[deskKey(n)]));
         }
-        if (!hasLive && (!latestAt || now-latestAt>ACTIVE_WINDOW_MS)) return;
+        if (!hasLive && !hasQueue && (!latestAt || now-latestAt>ACTIVE_WINDOW_MS)) return;
         for (const n of members) {
           activeNodesSet.add(n.id);
           for (const id of [...n.upstreamIds || [],...n.downstreamIds || []]) resources.add(id);

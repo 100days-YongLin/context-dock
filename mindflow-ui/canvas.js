@@ -78,7 +78,7 @@
         plan:n.planId && [findNodePlan(n)?.rev,findNodePlan(n)?.state,findNodePlan(n)?.attention],planId:n.planId,offset:n.offset,free:n.freePosition,anchor:n.anchorTaskId,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         bot:n.botId?botById(n.botId):null,
-        q:(n.messageQueue || []).length,
+        q:n.messageQueue?.length ? canvasQueueSummary(n) : null,
         p: n.parentId,
         t: n.title,
         synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,

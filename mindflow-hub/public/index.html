@@ -2226,6 +2226,29 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     display:flex; flex:none; flex-direction:column; align-items:center; gap:15px;
     width:clamp(316px,90vw,424px); position:relative; z-index:2;
   }
+  /* Keep the edge label outside the wider confirmation panel. */
+  .tree-branch:has(> .question-stack > .question-bubble) { column-gap:160px; }
+  .question-stack.queue-only { width:316px; }
+  .queue-bubble {
+    --queue-bg:light-dark(#f8faff,#1d232f);
+    --queue-line:color-mix(in srgb,var(--accent-fg) 32%,var(--border));
+    position:relative; display:grid; gap:5px; width:296px; padding:9px 12px 10px;
+    border-radius:13px; border:1px solid var(--queue-line); background:var(--queue-bg);
+    box-shadow:var(--shadow-card); color:var(--fg); font-size:12px; text-align:left;
+    cursor:pointer; touch-action:manipulation;
+  }
+  .queue-bubble::before {
+    content:""; position:absolute; left:50%; top:-6px; width:11px; height:11px;
+    background:var(--queue-bg); border:solid var(--queue-line); border-width:1px 0 0 1px;
+    transform:translateX(-50%) rotate(45deg); pointer-events:none;
+  }
+  .queue-bubble:is(:hover,:focus-visible) { --queue-line:var(--accent-fg); }
+  .queue-bubble-head,.queue-bubble-row { display:flex; align-items:center; gap:7px; min-width:0; }
+  .queue-bubble-head { color:var(--accent-fg); font-weight:600; line-height:18px; }
+  .queue-bubble-head .ico { width:16px; height:16px; }
+  .queue-bubble-more { margin-left:auto; color:var(--muted); font-size:11px; font-weight:500; }
+  .queue-bubble-status { font-size:11px; color:var(--amber-fg); }
+  .queue-bubble-row { line-height:18px; }
   .question-bubble {
     --question-bg:light-dark(#fff,#20232b);
     --question-line:color-mix(in srgb,var(--amber-fg) 46%,var(--border));
@@ -6982,7 +7005,7 @@ SOFTWARE.
       function collect(root) {
         if (visited.has(root.id)) return;
         const stack=[root], members=[];
-        let latestAt=stamp(finishedAt['tree:'+page.id+':'+root.id]), hasLive=false;
+        let latestAt=stamp(finishedAt['tree:'+page.id+':'+root.id]), hasLive=false, hasQueue=false;
         while (stack.length) {
           const n=stack.pop();
           if (visited.has(n.id)) continue;
@@ -6994,12 +7017,13 @@ SOFTWARE.
           const plan=plans.get(n.planId) || null;
           const candidates=sessions.get(n.orcaSessionId) || [];
           const session=candidates.find(s=>s.host===hostId) || (candidates.length===1?candidates[0]:null);
+          hasQueue ||= Boolean(n.messageQueue?.length);
           hasLive ||= Boolean((n.messageQueue?.length && !n.queuePaused && n.liveState!=='failed') || busy.has(n.id) ||
             selfNodeRunning(n,host,plan,false,dismissed));
           latestAt=Math.max(latestAt,stamp(session?.updatedAt),stamp(session?.lastActivityAt),
             stamp(plan?.updated),stamp(n.updatedAt),stamp(n.createdAt),stamp(finishedAt[deskKey(n)]));
         }
-        if (!hasLive && (!latestAt || now-latestAt>ACTIVE_WINDOW_MS)) return;
+        if (!hasLive && !hasQueue && (!latestAt || now-latestAt>ACTIVE_WINDOW_MS)) return;
         for (const n of members) {
           activeNodesSet.add(n.id);
           for (const id of [...n.upstreamIds || [],...n.downstreamIds || []]) resources.add(id);
@@ -7124,6 +7148,15 @@ SOFTWARE.
   function edgeGeometry(pr,cr) {
     const vertical=Math.abs(cr.left-pr.left)<pr.width && Math.abs(cr.top-pr.top)>pr.height;
     const dir=vertical?Math.sign(cr.top-pr.top):(cr.left>=pr.left?1:-1);
+    // A manually stacked pair needs side ports when the upper card has a
+    // queue. Keep both vertical ends clear of the queue and confirmation.
+    if (vertical && (dir>0 ? pr : cr).queueBelow) {
+      const x1=pr.left+pr.width,x2=cr.left+cr.width;
+      const y1=pr.top+pr.height/2,y2=cr.top+cr.height/2;
+      const side=Math.max(x1,x2)+80, radius=dir*16;
+      return {x:side-98,y:(y1+y2)/2-10,
+        d:`M ${x1} ${y1} H ${side-16} Q ${side} ${y1} ${side} ${y1+radius} V ${y2-radius} Q ${side} ${y2} ${side-16} ${y2} H ${x2}`};
+    }
     const dx=vertical?0:dir, dy=vertical?dir:0;
     const x1=pr.left+pr.width*(1+dx)/2, y1=pr.top+pr.height*(1+dy)/2;
     const x2=cr.left+cr.width*(1-dx)/2, y2=cr.top+cr.height*(1-dy)/2;
@@ -7155,6 +7188,7 @@ SOFTWARE.
       for (const el of scope.querySelectorAll('.wf-node')) {
         const rect=el.getBoundingClientRect();
         const box={left:(rect.left-origin.left)/scale,top:(rect.top-origin.top)/scale,width:rect.width/scale,height:rect.height/scale};
+        box.queueBelow=el.nextElementSibling?.classList.contains('queue-bubble');
         cards.set(el.dataset.nodeId,box);
         cardEdges.set(el,{box,edges:[]});
         box.el=el;
@@ -7315,7 +7349,7 @@ SOFTWARE.
         plan:n.planId && [findNodePlan(n)?.rev,findNodePlan(n)?.state,findNodePlan(n)?.attention],planId:n.planId,offset:n.offset,free:n.freePosition,anchor:n.anchorTaskId,
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         bot:n.botId?botById(n.botId):null,
-        q:(n.messageQueue || []).length,
+        q:n.messageQueue?.length ? canvasQueueSummary(n) : null,
         p: n.parentId,
         t: n.title,
         synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
@@ -8882,6 +8916,47 @@ SOFTWARE.
     return node.pendingQuestionKey || '';
   }
 
+  // Only project short user text onto the canvas. Never expose attachment
+  // paths, tool errors or the raw prompt when a generated envelope is incomplete.
+  function canvasQueuePreview(item) {
+    const raw=browserText(String(item.text || '').trim());
+    const text=browserText(unpackPrompt(raw).trim());
+    if (/【(?:本节点挂载的输入上下文|当前节点团队拓扑|当前节点任务：|上游\/前序节点接力背景|MindFlow 对话接力|附件文件|附图)/.test(text)) return '含上下文的消息';
+    const preview=text.replace(/\s+/g,' ').trim();
+    if (preview) {
+      const chars=Array.from(preview.slice(0,130));
+      return chars.length>60 ? chars.slice(0,60).join('')+'…' : preview;
+    }
+    const images=item.imageMeta?.length || 0, files=item.fileMeta?.length || 0;
+    return [images && images+' 张图片',files && files+' 个文件'].filter(Boolean).join(' · ') || '待发消息';
+  }
+
+  function canvasQueueSummary(node) {
+    const queue=node?.messageQueue;
+    if (!Array.isArray(queue) || !queue.length || node.kind==='resource' || node.planId || isLegacyCodex(node)) return null;
+    return {count:queue.length,rows:queue.slice(0,3).map(canvasQueuePreview),
+      status:queue[0].sendError?'发送失败':node.queuePaused?'已暂停':''};
+  }
+
+  function canvasQueueBubble(page,node,{count,rows,status}) {
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='queue-bubble';
+    button.setAttribute('aria-label',node.title+' · '+count+' 条待发消息，打开对话管理');
+    button.innerHTML=`<span class="queue-bubble-head">${ICONS.stack}待发 ${count}
+      ${status?`<span class="queue-bubble-status">${status}</span>`:''}
+      <span class="queue-bubble-more">${count>rows.length?'查看全部':'管理'} ›</span></span>
+      ${rows.map((text,i)=>`<span class="queue-bubble-row"><span class="queue-idx">${i+1}</span><span class="queue-text">${esc(text)}</span></span>`).join('')}`;
+    for (const type of ['pointerdown','dblclick']) button.addEventListener(type,e=>e.stopPropagation());
+    button.onclick=e=>{
+      e.stopPropagation();
+      if (ui.linkingFromId || !button.isConnected) return;
+      if (ui.activeOverview) useOverviewOwner(page.id,{keepInspector:true});
+      if (activePage()?.id===page.id) void runUiTask(()=>openNodeChat(node.id,{autoPan:true}));
+    };
+    return button;
+  }
+
   // Keep the actual controls, including multi-choice state and caret, across heartbeats.
   function replaceQuestionTrees(container,html) {
     const focus=document.activeElement;
@@ -8889,16 +8964,20 @@ SOFTWARE.
     container.innerHTML=html;
     return (card,page,node)=>{
       const key=canvasQuestionKey(node);
-      if (!key) return;
-      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key]);
+      const queue=canvasQueueSummary(node);
+      if (!key && !queue) return;
       const stack=document.createElement('div');
-      stack.className='question-stack';
+      stack.className=key?'question-stack':'question-stack queue-only';
       stack.style.transform=card.style.transform;
       card.style.transform='';
       card.replaceWith(stack);
+      stack.append(card);
+      if (queue) stack.append(canvasQueueBubble(page,node,queue));
+      if (!key) return;
+      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key]);
       let bubble=previous.get(owner);
       if (bubble) {
-        stack.append(bubble,card);
+        stack.prepend(bubble);
         if (bubble.contains(focus)) focus.focus({preventScroll:true});
         return;
       }
@@ -8909,7 +8988,7 @@ SOFTWARE.
       for (const type of ['pointerdown','click','dblclick','wheel']) {
         bubble.addEventListener(type,e=>e.stopPropagation());
       }
-      stack.append(bubble,card);
+      stack.prepend(bubble);
       const form=document.createElement('div');
       form.className='canvas-question';
       bubble.append(form);
@@ -9710,12 +9789,18 @@ SOFTWARE.
     }
   }
 
+  function refreshQueueCanvas() {
+    if (ui.activeOverview) renderProjectTabs(activePage());
+    renderWorkflowTrees();
+  }
+
   // Serialize dependent writes only within a task. The UI replays them synchronously.
   async function writeQueue(page,node,change,draft) {
     const pageId=page.id, nodeId=node.id;
     const ledger = reconcileNodeQueue(pageId,node);
     ledger.writes.push({input:{pageId,nodeId,...change},draft});
     renderQueueTray(page,node);
+    refreshQueueCanvas();
     if (ledger.writes.length>1) return;
     while (ledger.writes.length) {
       const {input,draft:origin}=ledger.writes[0];
@@ -9752,6 +9837,7 @@ SOFTWARE.
       const current = ui.snap.pages.find(p=>p.id===pageId);
       const live = current?.nodes.find(n=>n.id===nodeId);
       if (live) reconcileNodeQueue(pageId,live);
+      refreshQueueCanvas();
       if (live && activePage()?.id===pageId && ui.inspectorNodeId===nodeId) {
         renderQueueTray(current,live);
         if (op==='sendNow') void refreshInspectorChat(true);

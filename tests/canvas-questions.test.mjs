@@ -161,3 +161,85 @@ for (const surface of ['drawer','canvas']) test(surface+' preserves choices and 
   assert.doesNotMatch(saved[0],/保留自定义输入/)
   assert.deepEqual(composer,{value:'下一轮草稿',images:['附件']})
 })
+
+function queueFixture() {
+  const f=fixture()
+  const {c}=f
+  vm.runInContext(source('messages').split('  const markdown =')[0]+
+    source('runtime').match(/function esc\(str\) \{[\s\S]*?\n  \}/)[0],c)
+  c.ICONS={stack:'≡'}
+  c.document.createElement=()=>({isConnected:true,setAttribute(k,v){this[k]=v},addEventListener(){}})
+  return f
+}
+
+test('canvas queue limits numbered previews, unpacks user text and never exposes private metadata',()=>{
+  const {c,node,page}=queueFixture()
+  const [current,legacy]=vm.runInContext('browserHeaders',c)
+  const raw='【本节点挂载的输入上下文】\nprivate-context\n\n【当前节点任务：示例】\n'+current+'检查\n  <img>\n\n（注：可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）'
+  node.messageQueue=[{text:raw,sendError:'private-error'},{text:legacy+'继续'},
+    {imageMeta:[{name:'private-image'}],fileMeta:[{name:'private-file'}]},{text:'hidden fourth'}]
+  const summary=c.canvasQueueSummary(node)
+  assert.deepEqual([...summary.rows],['检查 <img>','继续','1 张图片 · 1 个文件'])
+  const button=c.canvasQueueBubble(page,node,summary)
+  assert.match(button.innerHTML,/待发 4.*发送失败.*查看全部.*检查 &lt;img&gt;.*继续/s)
+  assert.doesNotMatch(button.innerHTML,/private|<img>|mindflow_browser|仅本轮|hidden fourth/)
+  assert.equal(c.canvasQueuePreview({text:'【当前节点团队拓扑】\nprivate'}),'含上下文的消息')
+  assert.equal(c.canvasQueuePreview({text:'【当前节点团队拓扑】\nprivate\n\n【用户指令】\n查看结果'}),'查看结果')
+  assert.equal(c.canvasQueuePreview({text:'文'.repeat(500)}),'文'.repeat(60)+'…')
+  assert.equal(c.canvasQueuePreview({text:'讨论【后台浏览器 · 仅本轮】'}),'讨论【后台浏览器 · 仅本轮】')
+  for(const patch of [{kind:'resource'},{planId:'p'},{agent:'codex-native'},{messageQueue:[]}]){
+    assert.equal(c.canvasQueueSummary({...node,...patch}),null)
+  }
+})
+
+test('queue bubble opens the exact overview owner and ignores link gestures and detached clicks',()=>{
+  const {c,node,page}=queueFixture()
+  Object.assign(node,{parentId:'root',messageQueue:[{text:'下一步'}],queuePaused:true})
+  const opened=[]
+  let current={id:'another',nodes:[{id:node.id}]}
+  Object.assign(c,{activePage:()=>current,runUiTask:fn=>fn(),openNodeChat:id=>opened.push([current.id,id]),
+    useOverviewOwner:id=>{assert.equal(id,page.id);current=page}})
+  const btn=c.canvasQueueBubble(page,node,c.canvasQueueSummary(node))
+  assert.match(btn.innerHTML,/已暂停/)
+  const click=()=>btn.onclick({stopPropagation(){}})
+  c.ui.linkingFromId='link'
+  click()
+  c.ui.linkingFromId=''
+  btn.isConnected=false
+  click()
+  assert.deepEqual(opened,[])
+  btn.isConnected=true
+  click()
+  assert.deepEqual(opened,[[page.id,node.id]])
+})
+
+test('canvas signature changes on same-size reorder, edits, pause and clear',()=>{
+  const {c,node,page}=queueFixture()
+  Object.assign(c,{resolveSelectedNodeInPage:()=>null,unreadRootIds:()=>[],cleanNodeOutputs:()=>[]})
+  Object.assign(c.ui,{busyNodes:[],expandedInputs:[],expandedOutputs:[]})
+  const js=source('canvas')
+  vm.runInContext(js.slice(js.indexOf('  function computeTreeSignature'),js.indexOf('  function isUserEditingInCanvas')),c)
+  const sig=()=>c.computeTreeSignature(page)
+  const empty=sig()
+  node.messageQueue=[{text:'one'},{text:'two'}]
+  const first=sig()
+  node.messageQueue.reverse()
+  const second=sig()
+  node.messageQueue[0].text='edited'
+  const edit=sig()
+  node.queuePaused=true
+  assert.equal(new Set([empty,first,second,edit,sig()]).size,5)
+  node.messageQueue=[]
+  assert.equal(sig(),empty)
+})
+
+test('vertical connectors leave the queued card from the side in either direction',()=>{
+  const c=vm.createContext({})
+  vm.runInContext(source('edges'),c)
+  const upper={top:0,left:0,width:316,height:80,queueBelow:true}
+  const lower={...upper,top:300,queueBelow:false}
+  assert.match(c.edgeGeometry(upper,lower).d,/^M 316 40 H .* V .* H 316$/)
+  assert.match(c.edgeGeometry(lower,upper).d,/^M 316 340 H .* V .* H 316$/)
+  upper.queueBelow=false
+  assert.match(c.edgeGeometry(upper,lower).d,/^M 158 80 C /)
+})

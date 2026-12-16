@@ -102,11 +102,11 @@ test('launch identity hints remain inside the generated envelope',async()=>{
 test('rapid queue moves stay optimistic through refresh and roll back only the failed change',async()=>{
   const source=fs.readFileSync(new URL('../mindflow-ui/chat.js',import.meta.url),'utf8')
   const node={id:'n',messageQueue:['a','b','c','d'].map(id=>({id}))}
-  const page={id:'p',nodes:[node]}, requests=[], errors=[]
+  const page={id:'p',nodes:[node]}, requests=[], errors=[], painted=[]
   const tray={dataset:{},classList:{contains:()=>false},contains:()=>false,addEventListener(){}}
   const ui={snap:{pages:[page]},inspectorNodeId:'n'}
   const ctx=vm.createContext({ui,activePage:()=>page,byId:()=>tray,ICONS:{pencil:"",bolt:""},document:{},esc:String,
-    showToast:msg=>errors.push(msg),
+    renderWorkflowTrees:()=>painted.push(ids()),showToast:msg=>errors.push(msg),
     callHub:(_,input)=>new Promise((resolve,reject)=>requests.push({input,resolve,reject}))})
   vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/browser-draft.js',import.meta.url),'utf8'),ctx)
   vm.runInContext(source.slice(source.indexOf('  const queueTray ='),source.indexOf("  queueTray?.addEventListener('click'")),ctx)
@@ -115,6 +115,7 @@ test('rapid queue moves stay optimistic through refresh and roll back only the f
   assert.equal(ids(),'cabd')
   await ctx.moveQueueItem(page,node,'c',1)
   assert.equal(ids(),'acbd')
+  assert.deepEqual(painted,['cabd','acbd'])
   assert.equal(requests.length,1)
   page.nodes[0]={id:'n',messageQueue:['a','b','c','e'].map(id=>({id}))}
   ctx.renderQueueTray(page,page.nodes[0])
@@ -125,6 +126,7 @@ test('rapid queue moves stay optimistic through refresh and roll back only the f
   requests[1].reject(Error('offline'))
   await saving
   assert.equal(ids(),'cabe')
+  assert.equal(painted.at(-1),'cabe')
   assert.match(errors[0],/offline/)
 })
 

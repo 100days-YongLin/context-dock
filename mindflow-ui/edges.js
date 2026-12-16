@@ -3,6 +3,15 @@
   function edgeGeometry(pr,cr) {
     const vertical=Math.abs(cr.left-pr.left)<pr.width && Math.abs(cr.top-pr.top)>pr.height;
     const dir=vertical?Math.sign(cr.top-pr.top):(cr.left>=pr.left?1:-1);
+    // A manually stacked pair needs side ports when the upper card has a
+    // queue. Keep both vertical ends clear of the queue and confirmation.
+    if (vertical && (dir>0 ? pr : cr).queueBelow) {
+      const x1=pr.left+pr.width,x2=cr.left+cr.width;
+      const y1=pr.top+pr.height/2,y2=cr.top+cr.height/2;
+      const side=Math.max(x1,x2)+80, radius=dir*16;
+      return {x:side-98,y:(y1+y2)/2-10,
+        d:`M ${x1} ${y1} H ${side-16} Q ${side} ${y1} ${side} ${y1+radius} V ${y2-radius} Q ${side} ${y2} ${side-16} ${y2} H ${x2}`};
+    }
     const dx=vertical?0:dir, dy=vertical?dir:0;
     const x1=pr.left+pr.width*(1+dx)/2, y1=pr.top+pr.height*(1+dy)/2;
     const x2=cr.left+cr.width*(1-dx)/2, y2=cr.top+cr.height*(1-dy)/2;
@@ -34,6 +43,7 @@
       for (const el of scope.querySelectorAll('.wf-node')) {
         const rect=el.getBoundingClientRect();
         const box={left:(rect.left-origin.left)/scale,top:(rect.top-origin.top)/scale,width:rect.width/scale,height:rect.height/scale};
+        box.queueBelow=el.nextElementSibling?.classList.contains('queue-bubble');
         cards.set(el.dataset.nodeId,box);
         cardEdges.set(el,{box,edges:[]});
         box.el=el;

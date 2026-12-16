@@ -145,6 +145,47 @@
     return node.pendingQuestionKey || '';
   }
 
+  // Only project short user text onto the canvas. Never expose attachment
+  // paths, tool errors or the raw prompt when a generated envelope is incomplete.
+  function canvasQueuePreview(item) {
+    const raw=browserText(String(item.text || '').trim());
+    const text=browserText(unpackPrompt(raw).trim());
+    if (/【(?:本节点挂载的输入上下文|当前节点团队拓扑|当前节点任务：|上游\/前序节点接力背景|MindFlow 对话接力|附件文件|附图)/.test(text)) return '含上下文的消息';
+    const preview=text.replace(/\s+/g,' ').trim();
+    if (preview) {
+      const chars=Array.from(preview.slice(0,130));
+      return chars.length>60 ? chars.slice(0,60).join('')+'…' : preview;
+    }
+    const images=item.imageMeta?.length || 0, files=item.fileMeta?.length || 0;
+    return [images && images+' 张图片',files && files+' 个文件'].filter(Boolean).join(' · ') || '待发消息';
+  }
+
+  function canvasQueueSummary(node) {
+    const queue=node?.messageQueue;
+    if (!Array.isArray(queue) || !queue.length || node.kind==='resource' || node.planId || isLegacyCodex(node)) return null;
+    return {count:queue.length,rows:queue.slice(0,3).map(canvasQueuePreview),
+      status:queue[0].sendError?'发送失败':node.queuePaused?'已暂停':''};
+  }
+
+  function canvasQueueBubble(page,node,{count,rows,status}) {
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='queue-bubble';
+    button.setAttribute('aria-label',node.title+' · '+count+' 条待发消息，打开对话管理');
+    button.innerHTML=`<span class="queue-bubble-head">${ICONS.stack}待发 ${count}
+      ${status?`<span class="queue-bubble-status">${status}</span>`:''}
+      <span class="queue-bubble-more">${count>rows.length?'查看全部':'管理'} ›</span></span>
+      ${rows.map((text,i)=>`<span class="queue-bubble-row"><span class="queue-idx">${i+1}</span><span class="queue-text">${esc(text)}</span></span>`).join('')}`;
+    for (const type of ['pointerdown','dblclick']) button.addEventListener(type,e=>e.stopPropagation());
+    button.onclick=e=>{
+      e.stopPropagation();
+      if (ui.linkingFromId || !button.isConnected) return;
+      if (ui.activeOverview) useOverviewOwner(page.id,{keepInspector:true});
+      if (activePage()?.id===page.id) void runUiTask(()=>openNodeChat(node.id,{autoPan:true}));
+    };
+    return button;
+  }
+
   // Keep the actual controls, including multi-choice state and caret, across heartbeats.
   function replaceQuestionTrees(container,html) {
     const focus=document.activeElement;
@@ -152,16 +193,20 @@
     container.innerHTML=html;
     return (card,page,node)=>{
       const key=canvasQuestionKey(node);
-      if (!key) return;
-      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key]);
+      const queue=canvasQueueSummary(node);
+      if (!key && !queue) return;
       const stack=document.createElement('div');
-      stack.className='question-stack';
+      stack.className=key?'question-stack':'question-stack queue-only';
       stack.style.transform=card.style.transform;
       card.style.transform='';
       card.replaceWith(stack);
+      stack.append(card);
+      if (queue) stack.append(canvasQueueBubble(page,node,queue));
+      if (!key) return;
+      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key]);
       let bubble=previous.get(owner);
       if (bubble) {
-        stack.append(bubble,card);
+        stack.prepend(bubble);
         if (bubble.contains(focus)) focus.focus({preventScroll:true});
         return;
       }
@@ -172,7 +217,7 @@
       for (const type of ['pointerdown','click','dblclick','wheel']) {
         bubble.addEventListener(type,e=>e.stopPropagation());
       }
-      stack.append(bubble,card);
+      stack.prepend(bubble);
       const form=document.createElement('div');
       form.className='canvas-question';
       bubble.append(form);

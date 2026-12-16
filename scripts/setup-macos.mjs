@@ -56,7 +56,15 @@ function inspect(app,build) {
   } catch { throw Error('签名或包结构校验失败。'+conflict) }
   if (info.CFBundleIdentifier!==bundleId || info.CFBundleExecutable!=='MindFlow' ||
       info.MindFlowSourceRoot!==source || !/^[a-f0-9]{64}$/.test(info.MindFlowBuildHash)) throw Error(conflict)
-  return {ino:existing.ino,dev:existing.dev,current:info.MindFlowBuildHash===build.digest && info.MindFlowNodePath===process.execPath}
+  return {ino:existing.ino,dev:existing.dev,current:info.MindFlowBuildHash===build.digest}
+}
+
+function requireStopped(app) {
+  // Check this exact executable, not a name or a bundle ID shared by other copies.
+  const binary=path.join(app,'Contents/MacOS/MindFlow')
+  const r=spawnSync('/usr/sbin/lsof',['-nP','-t','-a','-d','txt',binary],{encoding:'utf8',timeout:10000})
+  if (r.stdout?.trim()) throw Error('MindFlow 正在运行。请按 ⌘Q 先退出 App，再重新运行安装命令。已保留原版本。')
+  if (r.error || r.status!==1 || r.stderr?.trim()) throw Error('无法确认 MindFlow 已退出，未替换原版本。')
 }
 
 function compile(stage,build) {
@@ -68,7 +76,7 @@ function compile(stage,build) {
     CFBundleShortVersionString:template.version,CFBundleVersion:template.version,
     LSMinimumSystemVersion:'13.0',NSHighResolutionCapable:true,NSPrincipalClass:'NSApplication',
     NSAppTransportSecurity:{NSAllowsLocalNetworking:true},
-    MindFlowSourceRoot:source,MindFlowNodePath:process.execPath,MindFlowBuildHash:build.digest
+    MindFlowSourceRoot:source,MindFlowBuildHash:build.digest
   }
   run('plutil',['-convert','xml1','-o',path.join(contents,'Info.plist'),'-'],JSON.stringify(plist))
   fs.copyFileSync(build.icon,path.join(contents,'Resources/AppIcon.icns'))
@@ -101,6 +109,7 @@ function publish(stage,bundle,dest,previous,build) {
     throw Error('安装目标或源码已变更，未替换 App，请重新运行。')
   }
   const exchange=(from,to)=>run(path.join(stage,'publish'),[from,to,previous?'swap':'exclusive'])
+  if (previous) requireStopped(dest)
   exchange(bundle,dest)
   try {
     const displaced=stat(bundle)
@@ -146,6 +155,7 @@ export function setupMacOS(args,{web=setup,home=os.homedir()}={}) {
     if (!previous?.current) throw Error('MindFlow.app 未安装或需要更新，请运行 node scripts/setup-macos.mjs。')
     return console.log('App 来源、签名和版本校验通过。'+dest)
   }
+  if (previous && !previous.current) requireStopped(dest)
   if (!previous?.current) {
     try {
       for (const tool of ['swiftc','clang']) run('xcrun',['--find',tool])
@@ -164,12 +174,12 @@ export function setupMacOS(args,{web=setup,home=os.homedir()}={}) {
   }
   let keep=false
   try {
-    const bundle=previous?.current?null:compile(stage,build)
+    // An approval pause must not throw away a completed Swift build.
     if (!only && !status.ready) {
       web([])
       web(['--doctor'])
     }
-    if (bundle) publish(stage,bundle,dest,previous,build)
+    if (!previous?.current) publish(stage,compile(stage,build),dest,previous,build)
     console.log('MindFlow.app 已就绪。'+dest)
   } catch (error) {
     keep=error.keepStage

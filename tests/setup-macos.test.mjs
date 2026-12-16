@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import {once} from 'node:events'
 import os from 'node:os'
 import path from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {execFileSync,spawnSync} from 'node:child_process'
+import {execFileSync,spawn,spawnSync} from 'node:child_process'
 
 const repo=fileURLToPath(new URL('../',import.meta.url))
 function sandbox(t) {
@@ -46,8 +47,32 @@ test('console verifies the exact local app, keeps web-only installs working and 
   assert.equal(run(['--other'],2),'')
 })
 
+function nativeSkipReason(env,probe) {
+  if (env.CI || env.GITHUB_ACTIONS) return false
+  for (const args of [['--find','swiftc'],['--find','clang'],['--sdk','macosx','--show-sdk-path']]) {
+    const result=probe(args)
+    if (result.error || result.signal) throw result.error || Error('xcrun '+result.signal)
+    if (result.status!==0 && !/unable to find|cannot be located|no developer tools|invalid active developer path|not found/i.test(result.stderr)) {
+      throw Error(result.stderr || '无法检查 macOS 编译环境')
+    }
+    if (result.status!==0 || !fs.existsSync(result.stdout.trim())) return '缺少 macOS 编译工具或 SDK：'+args.join(' ')
+  }
+  return false
+}
+
+test('native packaging is mandatory in CI even when the toolchain is missing',()=>{
+  const absent=()=>({status:1,stderr:'unable to find utility'})
+  assert.match(nativeSkipReason({},absent),/swiftc/)
+  assert.equal(nativeSkipReason({CI:'true'},absent),false)
+  assert.equal(nativeSkipReason({GITHUB_ACTIONS:'true'},absent),false)
+  assert.throws(()=>nativeSkipReason({},()=>({signal:'SIGTRAP'})),/SIGTRAP/)
+  assert.throws(()=>nativeSkipReason({},()=>({status:1,stderr:'license error'})),/license error/)
+})
+
 test('macOS CLI builds the real Swift window, signs locally and updates only its own bundle',
   {skip:process.platform!=='darwin',timeout:240000},async t=>{
+  const skip=nativeSkipReason(process.env,args=>spawnSync('/usr/bin/xcrun',args,{encoding:'utf8',timeout:15000}))
+  if (skip) return t.skip(skip)
   const {home,root,dir,env,copy,app}=sandbox(t)
   for (const name of ['macos/MindFlow','scripts/setup-macos.mjs','scripts/setup.mjs','scripts/configure-mcp-path.mjs',
     'scripts/orca-plugin.template.json','context-dock-plugin/src/client-git.mjs']) copy(name)
@@ -74,6 +99,18 @@ test('macOS CLI builds the real Swift window, signs locally and updates only its
   assert.equal(fs.existsSync(app),false)
   assert.throws(()=>run('--doctor'),/未安装/)
   calls.length=0
+  // Invalid Swift makes a premature compile fail before our approval/doctor sentinel.
+  const early=path.join(root,'macos/MindFlow/Early.swift')
+  fs.writeFileSync(early,'#error("must wait for setup")')
+  ready=false
+  for (failure of ['install','--doctor']) {
+    assert.throws(()=>run(),{exitCode:3})
+    assert.deepEqual(calls.splice(0),failure==='install'?['--check','install']:['--check','install','--doctor'])
+    assert.equal(fs.existsSync(app),false)
+  }
+  failure=null
+  ready=true
+  fs.unlinkSync(early)
   assert.match(cli('--build-only',output),/已就绪/)
   const built=path.join(output,'MindFlow.app')
   const inode=fs.statSync(built).ino
@@ -84,6 +121,7 @@ test('macOS CLI builds the real Swift window, signs locally and updates only its
   const plist=path.join(built,'Contents/Info.plist')
   const info=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist]))
   assert.equal(info.MindFlowSourceRoot,root)
+  assert.equal(Object.hasOwn(info,'MindFlowNodePath'),false)
   assert.equal(info.CFBundleIdentifier,'local.context-dock.mindflow')
   assert.equal(info.CFBundleExecutable,'MindFlow')
   assert.equal(info.LSMinimumSystemVersion,'13.0')
@@ -121,6 +159,25 @@ test('macOS CLI builds the real Swift window, signs locally and updates only its
   const swift=path.join(root,'macos/MindFlow/Extra.swift')
   fs.writeFileSync(swift,'// new version\n')
   assert.throws(()=>run('--doctor'),/需要更新/)
+  // Run only a temporary copy of sleep, never the actual GUI executable.
+  const spare=path.join(dir,'original.app')
+  fs.renameSync(app,spare)
+  fs.cpSync(spare,app,{recursive:true})
+  const binary=path.join(app,'Contents/MacOS/MindFlow')
+  fs.copyFileSync('/bin/sleep',binary)
+  execFileSync('/usr/bin/codesign',['--force','--sign','-',app],{env,stdio:'pipe'})
+  const sleeper=spawn(binary,['60'],{env,stdio:'ignore'})
+  await once(sleeper,'spawn')
+  try {
+    assert.throws(()=>run(),/先退出/)
+    assert.equal(sleeper.exitCode,null)
+  } finally {
+    const done=once(sleeper,'exit')
+    sleeper.kill()
+    await done
+  }
+  fs.rmSync(app,{recursive:true})
+  fs.renameSync(spare,app)
   const lock=path.join(home,'Applications/.mindflow-install.lock')
   fs.mkdirSync(lock)
   assert.throws(()=>run(),/正在安装/)

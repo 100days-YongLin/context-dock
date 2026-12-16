@@ -30,6 +30,7 @@
   }
 
   function resourceEdgeLabel(r,input) {
+    if (r.resourceType==='web') return '网页 · 只读';
     if (r.resourceType==='hzpj') return input?'HZPJ 只读':'HZPJ 按指令更新';
     if (r.resourceType==='feishu-bot') return '通知 → '+r.title.slice(0,14);
     if (r.resourceType==='server') return (input?'服务器 · ':'部署 → ')+r.title.slice(0,14);
@@ -46,6 +47,7 @@
   }
 
   function relationLabel(edge) {
+    if (edge.r.resourceType==='web') return '上游 · 只读 → '+edge.task.title;
     if (edge.r.resourceType==='hzpj') return (edge.direction==='downstream'?'下游 · 按指令更新 ← ':'上游 · 只读 → ')+edge.task.title;
     return (edge.direction==='upstream'?'输入到 → ':'接收输出自 ← ')+edge.task.title;
   }
@@ -61,6 +63,10 @@
   }
 
   function resourceCaption(r) {
+    if (r.resourceType==='web') {
+      const {hostname}=webLink(r.url);
+      return {badge:'网页 · 只读',title:r.title,subtitle:r.title===hostname?'按需查阅 · 不同步正文':hostname};
+    }
     if (r.resourceType==='hzpj') return {badge:'HZPJ 项目',title:r.projectId?r.title:'我的全部任务',subtitle:hzpjCaption(r.projectId)};
     if (r.resourceType==='feishu-bot') {
       const b=botById(r.botId);
@@ -94,7 +100,7 @@
     const bot=r.resourceType==='feishu-bot', config=bot && botById(r.botId);
     const logo=bot?ICONS.botBadge:server?ICONS.serverBadge:ICONS[r.resourceType];
     const status=server?serverStatus(ui.snap,r):'';
-    const open = r.repoSlug?'打开仓库':'打开文档';
+    const open = r.resourceType==='web'?'打开网页':r.repoSlug?'打开仓库':'打开文档';
     return `<div class="wf-node resource-node kind-${esc(r.resourceType)} ${placed?'free-resource':''}" id="wf-node-${id}" data-node-id="${id}" style="${style}">
       <span class="res-backdrop" aria-hidden="true">${bot?ICONS.botMark:server?ICONS.serverMark:logo}</span>
       ${links.length===1?disconnectButton(links[0],'unlink-port',pageId):links.length>1?
@@ -106,7 +112,7 @@
         ${server?`<span class="deploy-status">${deployDot(status)}${status} · ${r.sshTarget?'SSH':r.transport==='hub'?'Hub':r.deviceId==='local'?'本机':'设备'}</span>`:''}
         ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
         <div class="resource-tools">
-          ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="${open}" aria-label="${open}">${ICONS.external}</a>`:''}
+          ${r.url?`<a${r.resourceType==='web'?' data-web-link':''} href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="${open}" aria-label="${open}">${ICONS.external}</a>`:''}
           <button class="mini-tool" data-action="resource-details" data-node-id="${id}" aria-label="${actionTitle}" title="${actionTitle}">${hzpj?ICONS.chevRight:ICONS.pencil}</button>
           <button class="mini-tool danger" data-action="remove-resource" data-node-id="${id}" aria-label="删除资料" title="删除资料">×</button>
         </div>
@@ -125,7 +131,7 @@
       if (!refs.length) return '';
       return `<span class="ins-meta-key">${direction==='upstream'?'输入':'输出'} · ${refs.length}</span>
         <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
-          ${r.url?`<a href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
+          ${r.url?`<a${r.resourceType==='web'?' data-web-link':''} href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.resourceType==='web'?'网页 · ':r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
             `<button data-action="resource-details" data-node-id="${esc(r.id)}">${r.resourceType==='hzpj'?esc(resourceEdgeLabel(r,direction==='upstream')+' · '+resourceCaption(r).title):esc(r.title)}</button>`}
           ${disconnectButton({task:node,r,direction},'chip-disconnect',page.id)}</span>`).join('')}</div>`;
     }).join('');
@@ -141,6 +147,8 @@
     if (isLegacyCodex(task)) throw Error('旧节点仅可查看历史或移除');
     if (task.kind==='resource') throw Error('请将资料节点连向 AI 任务节点');
     const remove = task[direction+'Ids']?.includes(r.id);
+    if (!remove && r.resourceType==='web' && direction!=='upstream')
+      return showToast('网页仅支持上游输入，请从任务左端连接网页');
     await resourceMutation(activePage().id,remove?'unlinkResource':'linkResource',{taskId:task.id,resourceId:r.id,direction});
     showToast(remove?'已断开资料连线':direction==='upstream'?'已关联输入资料':'已连接下游目标');
   }
@@ -185,15 +193,17 @@
     if (r.resourceType==='feishu-bot') return botById(r.botId)?editBot(botById(r.botId),{nodeId:id}):showToast('机器人配置已移除');
     if (r.resourceType==='server') return editDeployTarget(r,true);
     const repo=r.resourceType==='github', doc=r.resourceType==='feishu';
-    const sourceUrl=repo?githubRepoLink(r.url || r.remoteUrl).url:doc?documentLink(r.url).url:'';
+    const web=r.resourceType==='web';
+    const parse=repo?githubRepoLink:doc?documentLink:web?webLink:null;
+    const sourceUrl=parse?parse(r.url || r.remoteUrl).url:'';
     openModal(`${formHead('资料节点详情',r.resourceType,resourceCaption(r).badge)}
       <div class="mf-body">
         <section class="mf-section">
           <label for="res-title">显示标题</label><input id="res-title" maxlength="160" value="${esc(r.title)}">
-          <label for="res-source">${repo?'GitHub 仓库地址':doc?'飞书文档链接':'文件路径 · '+esc(r.host)}</label>
+          <label for="res-source">${repo?'GitHub 仓库地址':doc?'飞书文档链接':web?'网页链接':'文件路径 · '+esc(r.host)}</label>
           <input id="res-source" value="${esc(sourceUrl || r.filePath)}">
           <div class="mf-chips">
-            ${sourceUrl?`<a class="mf-action-pill" href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">${ICONS.external} 打开${repo?'仓库':'文档'}</a>`:
+            ${sourceUrl?`<a class="mf-action-pill"${web?' data-web-link':''} href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">${ICONS.external} 打开${repo?'仓库':web?'网页':'文档'}</a>`:
               `<button class="mf-action-pill" id="res-copy">${ICONS.copy} 复制路径</button>`}
             ${doc?'<button class="mf-action-pill" id="res-sync">⟳ 重新同步飞书正文</button>':''}
           </div>
@@ -209,7 +219,7 @@
     if (sourceUrl) {
       const anchor=byId('modal-panel').querySelector('a.mf-action-pill');
       field.oninput=()=>{
-        try { anchor.href=(repo?githubRepoLink:documentLink)(field.value.trim()).url; }
+        try { anchor.href=parse(field.value.trim()).url; }
         catch { anchor.removeAttribute('href'); }
         if (sync) sync.disabled=field.value.trim()!==sourceUrl;
       };
@@ -229,7 +239,7 @@
     };
     save.onclick=()=>runUiTask(async()=>{
       const source=field.value.trim();
-      const change=repo?{url:source}:doc?{url:documentLink(source).url}:{filePath:source};
+      const change=repo?{url:source}:parse?{url:parse(source).url}:{filePath:source};
       if (title.value.trim()!==syncedTitle) change.title=title.value.trim();
       save.disabled=true;
       try {
@@ -240,27 +250,48 @@
     });
   }
 
+  // Preview and submission must agree. Keep dedicated integrations ahead of web links.
+  function canvasSource(text) {
+    const raw=text.trim();
+    const link=raw.match(/(?:https?:\/\/|ssh:\/\/git@github\.com\/|git@github\.com:)[^\s<>"']+/i)?.[0].replace(/[，。；、）】),.]+$/,'');
+    if (/^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)/i.test(link)) {
+      const {repoSlug}=githubRepoLink(link);
+      return {resourceType:'github',url:link,repoSlug};
+    }
+    const server=parseServerSource(raw);
+    if (server) return {resourceType:'server',...server};
+    if (link) {
+      try { return {resourceType:'feishu',...documentLink(link)}; }
+      catch { return {resourceType:'web',url:webLink(raw).url}; }
+    }
+    const filePath=raw.replace(/^(['"])(.*)\1$/,'$2');
+    if (/^~?\//.test(filePath)) return {resourceType:'file',filePath};
+    throw Error('请填写网页、飞书文档、GitHub 仓库、SSH 地址或完整文件路径');
+  }
+
   async function addCanvasSource(page,text,params) {
     const hook=webhookSource(text);
+    if (hook && params.connectDirection==='upstream') throw Error('机器人只支持下游通知，请从任务右端连接');
     if (hook) return editBot(null,{page,taskId:params.connectToTaskId,offset:params.offset,hook});
-    const link = text.match(/(?:https?:\/\/|ssh:\/\/git@github\.com\/|git@github\.com:)[^\s<>"']+/i)?.[0].replace(/[，。；、）】),.]+$/,'');
-    if (/^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)/i.test(link)) {
-      githubRepoLink(link);
-      return resourceMutation(page.id,'addResourceNode',{resourceType:'github',url:link,...params});
-    }
-    const server=parseServerSource(text);
-    if (server) return resourceMutation(page.id,'addResourceNode',{...params,...server,resourceType:'server',connectDirection:params.connectDirection || 'downstream'});
-    if (!link) {
-      const filePath = text.trim().replace(/^(['"])(.*)\1$/,'$2');
-      if (params.connectDirection==='downstream' || !/^~?\//.test(filePath)) throw Error('请粘贴飞书链接、GitHub 仓库、SSH 地址或完整文件路径');
+    const source=canvasSource(text);
+    if (source.resourceType==='file') {
+      if (params.connectDirection==='downstream') throw Error('文件仅支持上游输入');
+      const {filePath}=source;
       const result = await callHub('mindflow.createCanvasFileNode',{pageId:page.id,filePath,...params});
       ui.snap = result.snapshot;
       renderAll(true);
       return;
     }
-    const doc = documentLink(link);
-    const next = await resourceMutation(page.id,'addResourceNode',{resourceType:'feishu',...doc,...params});
-    const r = next.nodes.find(n=>n.kind==='resource' && n.url===doc.url);
+    if (source.resourceType==='web' && params.connectDirection==='downstream') {
+      const task=page.nodes.find(n=>n.id===params.connectToTaskId);
+      if (!task || page.id!==activePage()?.id) throw Error('请从任务左端添加网页');
+      openResourceModal(task,true,params.offset,{url:text,title:params.title});
+      return;
+    }
+    const connectDirection=params.connectDirection || (source.resourceType==='server'?'downstream':'upstream');
+    const next=await resourceMutation(page.id,'addResourceNode',{...params,...source,connectDirection});
+    if (source.resourceType!=='feishu') return;
+    const r = next.nodes.find(n=>n.kind==='resource' && n.url===source.url);
     if (r) void inspectResource(page.id,r);
   }
 
@@ -284,24 +315,20 @@
     }
   }
 
-  function describeSource(value,downstream) {
-    const raw=value.trim();
-    if (!raw) return '';
-    try {
-      const {repoSlug}=githubRepoLink(raw);
-      return ICONS.github+' 已识别 GitHub 仓库 '+esc(repoSlug);
-    } catch {}
-    const server=parseServerSource(raw);
-    if (server) return ICONS.serverBadge+' 已识别 SSH 服务器 '+esc(server.sshTarget+' '+server.deployPath);
-    try {
-      const type=new URL(documentLink(raw).url).pathname.split('/')[1];
-      return ICONS.feishu+' 已识别飞书 '+({wiki:'Wiki 云文档',docx:'Docx 云文档',docs:'云文档',base:'多维表格',sheets:'电子表格'})[type];
-    } catch {}
-    if (!downstream && /^['"]?~?\//.test(raw)) return ICONS.file+' 已识别本地文件路径';
-    return '请检查链接或路径格式';
+  function describeSource(source,downstream) {
+    switch (source.resourceType) {
+      case 'github': return ICONS.github+' 已识别 GitHub 仓库 '+esc(source.repoSlug);
+      case 'server': return ICONS.serverBadge+' 已识别 SSH 服务器 '+esc(source.sshTarget+' '+source.deployPath);
+      case 'web': return ICONS.web+(downstream?' 网页仅支持上游输入，不能接收任务输出':' 网页 · 只读参考，仅提供链接，不同步正文');
+      case 'file': return downstream?'文件仅支持上游输入':ICONS.file+' 已识别本地文件路径';
+      case 'feishu': {
+        const type=new URL(source.url).pathname.split('/')[1];
+        return ICONS.feishu+' 已识别飞书 '+({wiki:'Wiki 云文档',docx:'Docx 云文档',docs:'云文档',base:'多维表格',sheets:'电子表格'})[type];
+      }
+    }
   }
 
-  function openResourceModal(task=null,upstream=false,offset) {
+  function openResourceModal(task=null,upstream=false,offset,draft) {
     const inputTask=upstream?task:null;
     const bindId=task?.id;
     if (upstream) task=null;
@@ -315,8 +342,8 @@
         <button type="button" class="hzpj-entry" id="res-hzpj">${ICONS.hzpj} HZPJ 项目 <small>${hzpjUsage(task?'downstream':inputTask?'upstream':null)}</small>${ICONS.chevRight}</button>
         ${upstream?'':botChoices()}
         <section class="mf-section">
-          <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'或文件路径'}</label>
-          <input data-autofocus id="res-source" placeholder="ssh://user@host/dir、飞书 Wiki 或 GitHub 仓库">
+          <label for="res-source">SSH 服务器、飞书文档、GitHub 仓库${task?'':'、网页或文件路径'}</label>
+          <input data-autofocus id="res-source" aria-describedby="res-detect" placeholder="${task?'粘贴输出目标链接或 SSH 地址':'粘贴网页、文档链接或路径'}">
           <small id="res-detect" aria-live="polite"></small>
           <label for="res-title">显示标题</label><input id="res-title" maxlength="160" placeholder="留空自动读取标题">
         </section>
@@ -361,16 +388,32 @@
       const hook=webhookSource(value);
       if (!hook) return false;
       input.value='';
-      if (upstream) showToast('机器人只支持下游通知，请从任务右端连接');
+      if (upstream) {
+        input.oninput();
+        showToast('机器人只支持下游通知，请从任务右端连接');
+      }
       else editBot(null,{page,taskId:bindId,offset,hook});
       return true;
     };
     if (task) input.onpaste=e=>{if (intercept(e.clipboardData.getData('text/plain'))) e.preventDefault();};
     input.oninput=()=>{
       if (intercept(input.value)) return;
-      byId('res-detect').innerHTML=describeSource(input.value,task);
-      submit.textContent=parseServerSource(input.value)?(task?'绑定部署目标':'添加服务器'):initialLabel;
+      const hint=byId('res-detect');
+      let source;
+      try { source=canvasSource(input.value); }
+      catch (error) { hint.textContent=/^https?:/i.test(input.value.trim())?error.message:input.value.trim()?'请检查链接或路径格式':''; }
+      if (source) hint.innerHTML=describeSource(source,task);
+      const web=source?.resourceType==='web';
+      if (drop) drop.hidden=web;
+      title.placeholder=web?'留空使用网站域名':'留空自动读取标题';
+      submit.textContent=web?(task?'切换为上游输入':inputTask?'添加为上游输入':'添加网页'):
+        source?.resourceType==='server'?(task?'绑定部署目标':'添加服务器'):initialLabel;
     };
+    if (draft) {
+      input.value=draft.url;
+      title.value=draft.title;
+      input.oninput();
+    }
     if (task) byId('res-child').onclick=()=>spawnChildBranch(task.id);
     else {
       function paintFiles() {

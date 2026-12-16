@@ -166,6 +166,11 @@
       cancelLinkMode();
       if (!targetCard) return openDownstreamAt(src,ev.target,ev,input);
     }
+    const webAnchor=ev.target.closest('a[data-web-link][href]');
+    if (webAnchor && isOrcaFrame) {
+      ev.preventDefault();
+      return openExternalUrl(webAnchor.href);
+    }
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;

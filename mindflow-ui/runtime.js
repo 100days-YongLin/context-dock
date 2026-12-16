@@ -67,6 +67,7 @@ SOFTWARE.
     chevLeft: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>',
     chevRight: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>'
   };
+  ICONS.web = ICONS.globe;
 
   /* ================= 通信桥：兼容 Orca 内嵌沙箱 Frame 与独立 Web / 手机端 ================= */
   const isOrcaFrame = typeof window !== 'undefined' && Boolean(window.orca && window.orca.plugin);

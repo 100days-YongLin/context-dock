@@ -1174,7 +1174,7 @@
     background:var(--repo-glass); --glass-edge:var(--repo-edge);
     --mark-opacity:var(--repo-mark); --mark-hover:.13;
   }
-  .resource-node.kind-feishu {
+  .resource-node.kind-feishu,.resource-node.kind-web {
     background:var(--doc-glass); --glass-edge:var(--doc-edge); --glass-shine:rgb(120 215 255 / 10%);
     --mark-opacity:var(--doc-mark); --mark-hover:.19;
   }
@@ -1200,7 +1200,7 @@
   .resource-badge { gap:5px; width:fit-content; flex:none; }
   .resource-badge .ico { width:13px; height:13px; }
   .kind-file .resource-badge { color:light-dark(#865109,#ffcc82); background:#edaa331b; }
-  .kind-feishu .resource-badge { background:#368cff1b; color:light-dark(#1d60bc,#90bfff); }
+  .kind-feishu .resource-badge,.kind-web .resource-badge { background:#368cff1b; color:light-dark(#1d60bc,#90bfff); }
   .res-branch { font-family:var(--mono); font-size:10px; overflow:hidden; text-overflow:ellipsis; }
   .resource-tools { margin-left:auto; flex:none; gap:2px; opacity:.58; transition:opacity .14s; }
   .resource-node:is(:hover,:focus-within) .resource-tools { opacity:1; }

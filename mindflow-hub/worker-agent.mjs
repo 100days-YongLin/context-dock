@@ -514,7 +514,7 @@ export function startMindflowWorkerConnector({
     } finally { dispatch?.release(); release?.() }
 
     await fetch(`${cleanHub}/api/worker/result`, {
-      method: 'POST',
+      method: 'POST',redirect:'error',signal:AbortSignal.timeout(8000),
       headers: authHeaders(),
       body: JSON.stringify({ jobId, workerId: finalWorkerId, ok, result, error })
     }).catch(() => {})
@@ -540,7 +540,7 @@ export function startMindflowWorkerConnector({
       const { indexOrca } = await helpersPromise
       const index = indexOrca ? await indexOrca(cat.projects,agentRes.agents || []) : null
       const res = await fetch(`${cleanHub}/api/worker/heartbeat`, {
-        method: 'POST',
+        method: 'POST',redirect:'error',signal:AbortSignal.timeout(37000),
         headers: authHeaders(),
         body: JSON.stringify({
           workerId: finalWorkerId,
@@ -601,7 +601,7 @@ export function startMindflowWorkerConnector({
         const res = await fetch(
           `${cleanHub}/api/worker/poll?workerId=${encodeURIComponent(finalWorkerId)}`,
           {
-            method: 'GET',
+            method: 'GET', redirect:'error',
             headers: authHeaders(),
             signal: ctrl.signal
           }
@@ -610,7 +610,13 @@ export function startMindflowWorkerConnector({
           await new Promise((r) => setTimeout(r, 1200))
           continue
         }
+        // The Hub may hold headers for 15s. Give claimed attachments a fresh
+        // transfer budget, rather than aborting the body with the idle timer.
+        clearTimeout(pollTimeout)
+        pollTimeout=setTimeout(()=>ctrl.abort(),30000)
+        pollTimeout.unref?.()
         const data = await res.json()
+        clearTimeout(pollTimeout)
         if (data?.unregistered) {
           await sendHeartbeat()
           await new Promise((r) => setTimeout(r, 200))

@@ -127,3 +127,66 @@ test('ambiguous errors, malformed receipts and explicit rejection never cause fa
     assert.equal(calls,before+1)
   }
 })
+
+test('slow chat receipt outlives the old Hub and Dashboard deadlines with exactly one job',async t=>{
+  const {dir,listen,send}=fixture(t)
+  const node={id:'n',title:'demo',host:'mock',agent:'codex',inputs:[],outputs:[],orcaSessionId:'demo'}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({activePageId:'p',pages:[{id:'p',nodes:[node]}]}))
+  const {server}=createStandaloneHub({dataDir:dir,authToken:'fixture'})
+  const url=await listen(server)
+  const api=async(route,body)=>{
+    const res=await fetch(url+'/api/worker/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer fixture',
+      'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(8000)})
+    const data=await res.json()
+    assert.ok(data.ok,data.error)
+    return data
+  }
+  const beat=()=>api('heartbeat',{workerId:'mock',capabilities:{pasteImages:true},agents:[{orcaSessionId:'demo',state:'done'}]})
+  await beat()
+  const timeouts=[],signals=[]
+  const timeout=globalThis.setTimeout,abort=AbortSignal.timeout.bind(AbortSignal)
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
+    timeouts.push(ms)
+    return timeout(fn,ms,...args)
+  })
+  t.mock.method(AbortSignal,'timeout',ms=>{signals.push(ms);return abort(ms)})
+  let posts=0
+  server.on('request',req=>{if (req.url==='/api/request') posts++})
+  const pending=send(run,{...input,images:images()})
+  pending.catch(()=>{})
+  const {jobs}=await api('poll?workerId=mock')
+  assert.equal(jobs.length,1)
+  assert.equal(jobs[0].type,'runNode')
+  assert.equal(jobs[0].payload.images.length,3)
+  assert.ok(timeouts.includes(65000))
+  assert.ok(signals.includes(105000))
+  const started=Date.now()
+  if (process.env.MINDFLOW_SLOW_RECEIPT_TEST==='1') {
+    for (let i=0;i<4;i++) {
+      await new Promise(resolve=>timeout(resolve,9000))
+      assert.equal((await beat()).jobs.length,0)
+    }
+  }
+  await api('result',{jobId:jobs[0].jobId,result:{delivery:'confirmed',workerId:'mock',orcaSessionId:'demo'}})
+  assert.equal((await pending).pages[0].nodes[0].id,'n')
+  assert.equal(posts,1)
+  assert.equal((await beat()).jobs.length,0)
+  t.diagnostic('Worker receipt delay '+(Date.now()-started)+' ms, '+posts+' chat POST')
+})
+
+test('a timeout while reading a partial receipt never resubmits a chat or queue operation',async t=>{
+  const {connect,send}=fixture(t)
+  connect('https://fixture.invalid')
+  let posts=0
+  t.mock.method(AbortSignal,'timeout',ms=>{
+    assert.equal(ms,105000)
+    return AbortSignal.abort()
+  })
+  t.mock.method(globalThis,'fetch',async()=>{
+    posts++
+    return new Response('{"ok":true,"output":')
+  })
+  await assert.rejects(send(),/超时.*未确认.*避免重复/)
+  await assert.rejects(send(queue,{...input,op:'sendNow',itemId:'q_sample'}),/超时.*未确认.*队列/)
+  assert.equal(posts,2)
+})

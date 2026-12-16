@@ -35,6 +35,9 @@ const DEFAULT_HTML_PATH = path.resolve(
   '../context-dock-plugin/src/editor.html'
 )
 const BUNDLED_HTML_PATH = path.join(__dirname, 'public', 'index.html')
+// Starts after upload. Allow the worker to receive attachments, run the CLI,
+// verify the journal and return its receipt before the 105s Dashboard deadline.
+const CHAT_JOB_MS = 65000
 const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 function preserveProjectGroups(projects,previous=[]) {
@@ -1860,7 +1863,7 @@ export function createStandaloneHub({
         forceNewLaunch: Boolean(!answer && input.forceNewLaunch)
       }
       const relay=compatibility ? await legacy.run(lockKey,page.id,target,payload) : null
-      const execRes=relay ? relay.result : await dispatchJobToWorker(target?.id || targetHost,'runNode',payload)
+      const execRes=relay ? relay.result : await dispatchJobToWorker(target?.id || targetHost,'runNode',payload,CHAT_JOB_MS)
 
       if (chatHandoff && (!execRes?.orcaSessionId || execRes.orcaSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
       const activeSid = execRes?.orcaSessionId || node.orcaSessionId

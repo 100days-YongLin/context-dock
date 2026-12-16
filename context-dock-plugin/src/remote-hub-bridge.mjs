@@ -139,8 +139,7 @@ export function getHubConfig(vaultDir = getMountedVaultDir()) {
   }
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
-  const controller = new AbortController()
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000, controller = new AbortController()) {
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     return await fetch(url, { ...options, signal: controller.signal })
@@ -506,7 +505,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     await fetchWithTimeout(
       `${cfg.hubUrl}/api/worker/result`,
       {
-        method: 'POST',
+        method: 'POST',redirect:'error',
         headers: headers(),
         body: JSON.stringify({ jobId, workerId: cfg.workerId, ok, result, error })
       },
@@ -532,6 +531,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       const index = await indexOrca(cat.projects, agentRes.agents || [])
       const vaultTel = collectVaultTelemetry()
 
+      const heartbeat=new AbortController()
       const res = await fetchWithTimeout(
         `${cfg.hubUrl}/api/worker/heartbeat`,
         {
@@ -552,13 +552,14 @@ function createEmbeddedConnector(cfg, vaultDir) {
             outputsBySession: vaultTel.outputsBySession,
             seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
           })
-        },
-        7000
+        },7000,heartbeat
       )
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       seededPagesSent = true
       liveBridgeStatus = { connected: true, error: '' }
-      const data = await res.json()
+      // Preserve the short heartbeat header timeout while allowing a job body.
+      const bodyTimer=setTimeout(()=>heartbeat.abort(),30000)
+      const data=await res.json().finally(()=>clearTimeout(bodyTimer))
       selectionAck = []
       for (const change of data.selections || []) {
         try {
@@ -591,7 +592,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         const res = await fetch(
           `${cfg.hubUrl}/api/worker/poll?workerId=${encodeURIComponent(cfg.workerId)}`,
           {
-            method: 'GET',
+            method: 'GET', redirect:'error',
             headers: headers(),
             signal: ctrl.signal
           }
@@ -600,7 +601,13 @@ function createEmbeddedConnector(cfg, vaultDir) {
           await new Promise((r) => setTimeout(r, 1200))
           continue
         }
+        // The Hub may hold headers for 15s. Give claimed attachments a fresh
+        // transfer budget, rather than aborting the body with the idle timer.
+        clearTimeout(pollTimeout)
+        pollTimeout=setTimeout(()=>ctrl.abort(),30000)
+        pollTimeout.unref?.()
         const data = await res.json()
+        clearTimeout(pollTimeout)
         if (data?.unregistered) {
           await sendHeartbeat()
           await new Promise((r) => setTimeout(r, 200))
@@ -830,8 +837,9 @@ function refusedBeforeSend(cause) {
 }
 
 async function postChat(url,options,queued) {
-  // One deadline includes reconnect and response body, inside the UI's 35s timeout.
-  const signal=AbortSignal.timeout(33000)
+  // One deadline includes upload, the 65s Hub job and snapshot download.
+  // A refused connection may reconnect once, never reset the original deadline.
+  const signal=AbortSignal.timeout(105000)
   const unknown=reason=>Error(reason+'，发送结果未确认。请先核对'+(queued?'待发队列和':'')+'原会话，避免重复发送')
   let res
   for (let attempt=0;attempt<2;attempt++) {

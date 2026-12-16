@@ -11,6 +11,7 @@ on:
       - 'scripts/build-mindflow.mjs'
       - 'scripts/check-mindflow-dialogs.mjs'
       - 'tests/mindflow-dialogs.test.mjs'
+      - 'tests/first-task-ui.test.mjs'
       - '.github/workflows/mindflow-dialogs.yml'
   push:
     branches: [main]
@@ -22,6 +23,7 @@ on:
       - 'scripts/build-mindflow.mjs'
       - 'scripts/check-mindflow-dialogs.mjs'
       - 'tests/mindflow-dialogs.test.mjs'
+      - 'tests/first-task-ui.test.mjs'
       - '.github/workflows/mindflow-dialogs.yml'
 
 permissions:
@@ -45,7 +47,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund --save-exact playwright@1.61.1
           "$RUNNER_TEMP/tools/node_modules/.bin/playwright" install --with-deps --no-shell chromium
           sudo apt-get install -y fonts-noto-cjk
-      - name: Check dialogs on synthetic pages
+      - name: Check dialogs and first task on synthetic pages
         env:
           NODE_PATH: ${{ runner.temp }}/tools/node_modules
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/browsers
@@ -54,7 +56,7 @@ jobs:
         run: |
           node scripts/build-mindflow.mjs
           node scripts/check-mindflow-dialogs.mjs
-          node --test tests/mindflow-dialogs.test.mjs
+          node --test tests/mindflow-dialogs.test.mjs tests/first-task-ui.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -145,6 +145,31 @@
     return (nodeId && optimisticSends.get(nodeId)) || [];
   }
 
+  function matchingAttachments(expected, parsed, structured, image) {
+    // Prompt names precede generated storage names. Older journals only have paths.
+    const paths=new Map();
+    for (const item of [...parsed,...(structured || [])]) {
+      const {path,name}=item || {};
+      if (typeof path==='string' && path && !paths.has(path)) paths.set(path,name);
+    }
+    if (paths.size!==expected.length) return false;
+    const names=expected.map(item=>{
+      // Mirror images.mjs without inferring a display name from a generated path.
+      const base=String(item.localPath || item.name || '').split(/[\\/]/).at(-1);
+      if (item.localPath) return base;
+      const clean=base.replace(/[\x00-\x1f\[\]\x7f]/g,'');
+      return (image?clean:clean.trim()).slice(0,120);
+    });
+    for (const name of paths.values()) {
+      if (!name) continue;
+      let index=names.indexOf(name);
+      if (index<0) index=names.indexOf('');
+      if (index<0) return false;
+      names.splice(index,1);
+    }
+    return true;
+  }
+
   function reconcileOptimisticSends(nodeId, entries, pageId, sessionId, epoch) {
     const list = optimisticSends.get(nodeId);
     if (!list?.length || !Array.isArray(entries)) return;
@@ -153,6 +178,7 @@
     const consumed=new Map();
     const kept=list.filter(opt=>{
       if ((pageId && opt.pageId!==pageId) || opt.state==='failed') return true;
+      if (opt.previousSid && (!sessionId || opt.previousSid===sessionId)) return true;
       if (opt.originSid && (opt.originSid!==sessionId || (opt.epoch && epoch && opt.epoch!==epoch))) return true;
       if (opt.waitingForWrite) {
         // This write has not started. Even an identical turn belongs to an earlier send.
@@ -171,9 +197,9 @@
         opt.afterOrdinal=entries[boundary]?.ordinal;
       }
       const text=String(opt.text || '').trim();
-      const images=opt.imageCount ?? opt.images?.length ?? 0;
-      const files=opt.fileCount ?? opt.files?.length ?? 0;
-      const signature=JSON.stringify([text,images,files]);
+      const images=opt.imageMeta || opt.images || [];
+      const files=opt.fileMeta || opt.files || [];
+      const signature=JSON.stringify([text,images.length,files.length]);
       const prior=consumed.get(signature);
       if (prior) {
         opt.baselineUserCount=Math.max(opt.baselineUserCount || 0,prior.count);
@@ -189,9 +215,8 @@
         if (!matches) return false;
         // History can carry the same attachment in both the prompt and the structured fields.
         const parsed=extractMessageImages(raw);
-        const count=key=>new Set([...(parsed[key] || []),...(entry[key] || [])]
-          .map(item=>item?.path).filter(path=>typeof path==='string' && path)).size;
-        return count('images')===images && count('files')===files;
+        return matchingAttachments(images,parsed.images,entry.images,true) &&
+          matchingAttachments(files,parsed.files,entry.files,false);
       });
       if (index<0) return true;
       consumed.set(signature,{count:index+1,ordinal:users[index].ordinal});
@@ -1009,8 +1034,7 @@
       const box=byId('ins-messages'), entries=box.messages || [];
       draft.transfer={id:q.id,text:queueDisplayText(q),pageId:page.id,nodeId,state:'sending',steer:true,
         waitingForWrite:ledger.writes.length>0,
-        imageCount:cached?.images?.length ?? q.imageMeta?.length ?? 0,
-        fileCount:cached?.files?.length ?? q.fileMeta?.length ?? 0,
+        ...(!cached && {imageMeta:q.imageMeta || [],fileMeta:q.fileMeta || []}),
         images:cached?.images,files:cached?.files || [...(q.imageMeta || []),...(q.fileMeta || [])],
         previousReply:node.lastAssistantMessage,
         createdAt:Date.now(),baselineUserCount:entries.filter(e=>e.role==='user').length,
@@ -1223,6 +1247,7 @@
       nodeId: targetNodeId,
       targetWorkDir: !project.hidden ? project.value : '',
       launching: !node.orcaSessionId || Boolean(relay),
+      previousSid:relay?node.orcaSessionId:'',
       originSid:relay?'':node.orcaSessionId,
       epoch:box.history?.epoch,
       text,browserTarget:browser ? browserTarget(page,node) : null,
@@ -1230,8 +1255,8 @@
       files: rawFiles,
       totalBytes,
       steer: Boolean(steer),
-      baselineUserCount,
-      afterOrdinal:curEntries.at(-1)?.ordinal,
+      baselineUserCount:relay?0:baselineUserCount,
+      afterOrdinal:relay?undefined:curEntries.at(-1)?.ordinal,
       previousReply:node.lastAssistantMessage,
       cold:Boolean(node.orcaSessionId && !relay && !box.history && !curEntries.length),
       state: 'sending',
@@ -1550,7 +1575,16 @@
               !getNodeOptimisticSends(nodeId).includes(opt) || opt.state!==initialState) return;
           opt.checking=true;
           let fresh;
-          try { fresh=await refreshInspectorChat(true); }
+          try {
+            if (opt.launching && (!node?.orcaSessionId || node.orcaSessionId===opt.previousSid)) {
+              await reloadSnapshot(true);
+              if (nodeId!==ui.inspectorNodeId || opt.pageId!==activePage()?.id) return;
+              node=activePage().nodes.find(n=>n.id===nodeId);
+              if (!node?.orcaSessionId || node.orcaSessionId===opt.previousSid)
+                return showToast('暂时无法核对新会话，未重试。请先检查 Orca 历史');
+            }
+            if (!opt.persisted) fresh=await refreshInspectorChat(true);
+          }
           finally { opt.checking=false; }
           if (opt.persisted) return showToast('会话中已有这条消息，未重复发送');
           if (!fresh) return showToast('暂时无法核对最新记录，未重试。请先检查原会话');
@@ -1563,10 +1597,10 @@
               opt.state!==initialState) return showToast('会话或消息已变化，请重新核对');
           node=current;
         }
-        if (!opt.answerQuestion && node && sessionRelay(node)==='conversation') {
+        const relay=!opt.answerQuestion && node && sessionRelay(node);
+        if (relay==='conversation') {
           if (queueNextMessage(node,'conversation')) return showToast('请撤回修改后加入待发队列');
           opt.steer=false;
-          opt.launching=true;
         }
         if (opt.browserTarget) {
           const target=browserContext()?.target;
@@ -1578,8 +1612,12 @@
         }
         if (activePage()?.nodes.find(n=>n.id===nodeId)?.sessionBlocked) return showToast('请先核对会话并恢复派发');
         const entries=byId('ins-messages').messages || [];
-        opt.baselineUserCount=entries.filter(e=>e.role==='user').length;
-        opt.afterOrdinal=entries.at(-1)?.ordinal;
+        opt.previousSid=relay?node.orcaSessionId:'';
+        opt.originSid=relay?'':node?.orcaSessionId;
+        opt.epoch=byId('ins-messages').history?.epoch;
+        opt.launching=Boolean(relay || !node?.orcaSessionId);
+        opt.baselineUserCount=relay?0:entries.filter(e=>e.role==='user').length;
+        opt.afterOrdinal=relay?undefined:entries.at(-1)?.ordinal;
         void dispatchOptimisticSend(opt);
         return;
       }

@@ -13,7 +13,7 @@ const question={id:'choice',ordinal:7,questions:[{title:'采用哪种方案？',
 const entry=(role,text,ordinal)=>({role,text,ordinal})
 const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
 
-async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=false,asking=false,prior=false}={}) {
+async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=false,asking=false,prior=false,start=''}={}) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const snap=sampleSnapshot(), page=snap.pages[0], [node,other]=page.nodes
   snap.pages=[page]
@@ -21,6 +21,8 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
   snap.tabLabels={}
   for (const task of page.nodes) Object.assign(task,{parentId:null,title:task===node?'路线规划':'其他任务',
     orcaSessionId:'session-'+task.id,sessionHost:'local',liveState:'done',prompt:'',note:''})
+  if (start.startsWith('relay')) node.launchedModel='old-model'
+  if (start==='blank') node.orcaSessionId=''
   if (working) node.liveState='working'
   if (asking) Object.assign(node,{liveState:'waiting',hasPendingQuestion:true,pendingQuestionKey:node.orcaSessionId+':7'})
   node.messageQueue=Array.from({length:queued},(_,i)=>({id:'queued-'+i,text:message}))
@@ -92,6 +94,7 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
       node.messageQueue.push({id:input.itemId,text:input.text,imageMeta:input.images.map(({name})=>({name}))})
       node.queueRevision++
     }
+    if (state.fail===op && state.onFailure) state.onFailure()
     if (state.fail===op && state.pauseOnError) {
       Object.assign(node,{sessionBlocked:true,sessionBlockReason:state.reason,queuePaused:true})
       node.queueRevision++
@@ -125,7 +128,7 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
   p.on('pageerror',e=>errors.push(e.message))
   await p.goto('https://mindflow.invalid/')
   await p.click(queued?'.queue-bubble':'#wf-node-source0 .task-row')
-  await p.locator('#ins-messages article.assistant').filter({hasText:'就绪'}).waitFor()
+  if (start!=='blank') await p.locator('#ins-messages article.assistant').filter({hasText:'就绪'}).waitFor()
   assert.equal(calls.length,0)
   return Object.assign(state,{p})
 }
@@ -447,6 +450,7 @@ test('chat delivery in isolated Chromium',{
     await p.waitForSelector('#compose-images img')
     await p.fill('#ins-input',message)
     await p.click('#ins-send-btn')
+    if (f.onFailure) return
     await p.waitForSelector('.optimistic [data-opt-op=retry]')
     assert.equal(await p.locator('.optimistic img').getAttribute('src'),f.calls[0].input.images[0].dataUrl)
   }
@@ -592,6 +596,48 @@ test('chat delivery in isolated Chromium',{
     })
   }
   const timeoutReason='等待 Hub 回执超时，发送结果未确认。请先核对原会话，避免重复发送'
+  for (const start of ['relay','relay-bound','blank']) {
+    await t.test(start+' checks the new first turn before retrying a lost launch receipt',async t=>{
+      const f=await fixture(t,browser,{start})
+      const {p,node,entries,calls}=f
+      const echo={...entry('user',message,1),images:[{name:'demo.png',path:'/demo/demo.png'}]}
+      function bind(){
+        node.orcaSessionId='new-session'
+        node.launchedModel=node.model
+        entries.splice(0,entries.length,echo)
+      }
+      if (start==='relay-bound') f.onFailure=bind
+      await sendImage(f,timeoutReason)
+      if (start==='relay') {
+        entries.push({...echo,ordinal:3})
+        await reopen(p)
+        await p.locator('article[data-index="2"] [data-preview]').waitFor()
+        assert.equal(await p.locator('.optimistic img').count(),1)
+        await p.click('[data-opt-op=retry]')
+        await p.click(accept)
+        await p.locator('#toast').filter({hasText:'暂时无法核对新会话'}).waitFor()
+        assert.equal(calls.length,1)
+      }
+      if (start!=='relay-bound') {
+        await p.click('[data-opt-op=retry]')
+        bind()
+        await p.click(accept)
+      }
+      await p.locator('article[data-index="0"] [data-preview]').waitFor({timeout:2000})
+      assert.equal(await p.locator('.optimistic').count(),0)
+      assert.equal(calls.length,1)
+    })
+  }
+  await t.test('a different named attachment with the same text cannot retire a timeout',async t=>{
+    const f=await fixture(t,browser)
+    await sendImage(f,timeoutReason)
+    f.entries.push(entry('user',message+'\n\n【附图】\n- [附图 1: other.png] /demo/other.png',3))
+    await reopen(f.p)
+    await f.p.locator('article[data-index="2"] [data-preview]').waitFor()
+    assert.equal(await f.p.locator('.optimistic img').count(),1)
+    await f.p.click('[data-opt-op=restore]')
+    assert.equal(await f.p.getAttribute('#compose-images img','src'),f.calls[0].input.images[0].dataUrl)
+  })
   await t.test('late four-image echo retires a timeout card before a reviewed retry can send',async t=>{
     const f=await fixture(t,browser,{prior:true})
     const {p,entries,calls}=f

@@ -113,7 +113,7 @@ SOFTWARE.
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: browser || client || name==='mindflow.hzpjOverview'?'error':'follow',
+      redirect: dispatch || browser || client || name==='mindflow.hzpjOverview'?'error':'follow',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),
@@ -121,8 +121,12 @@ SOFTWARE.
     });
     const data = await resp.json().catch(()=>null);
     if (dispatch && !(data?.ok===false && data.error) && (!resp.ok || data?.ok!==true)) {
-      if (resp.status===413) throw Error('附件过大，消息未发送');
-      throw Error('Hub 回执异常，发送结果未确认');
+      if ([400,401,403,404,405,413,415,422,429].includes(resp.status)) {
+        const reason=resp.status===413?'附件过大':resp.status===429?'请求过于频繁，请稍后再试':
+          [401,403].includes(resp.status)?'请检查访问权限':'请求被拒绝';
+        throw Error(reason+'（HTTP '+resp.status+'），消息未发送');
+      }
+      throw Error('Hub 回执异常（HTTP '+resp.status+'），发送结果未确认');
     }
     if (!data) throw Error(`HTTP ${resp.status}`);
     if (!resp.ok || !data.ok) throw new Error(data.error || `请求失败 (HTTP ${resp.status})`);

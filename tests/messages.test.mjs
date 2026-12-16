@@ -68,6 +68,20 @@ test('optimistic send reconciles only against newly persisted tail user turns', 
     { role: 'user', text: '【当前节点任务：T】\n继续\n\n（注：可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。）' }
   ])
   assert.equal(api.optimisticSends.has('n1'), false)
+
+  const pending={text:'',state:'unconfirmed',images:[{name:'design[1].gif'}],files:[{name:' notes[1].txt '}]}
+  api.optimisticSends.set('n1',[pending])
+  const echo={role:'user',text:'请查看附图。',images:[{path:'/generated',name:'other.gif'}],
+    files:[{path:'/file',name:'notes1.txt'}]}
+  api.reconcileOptimisticSends('n1',[echo])
+  assert.equal(api.optimisticSends.has('n1'),true)
+  echo.images[0].name='design1.gif'
+  echo.files[0].name='other.txt'
+  api.reconcileOptimisticSends('n1',[echo])
+  assert.equal(api.optimisticSends.has('n1'),true)
+  echo.files[0].name='notes1.txt'
+  api.reconcileOptimisticSends('n1',[echo])
+  assert.equal(pending.persisted,true)
 })
 
 test('team envelopes preserve user text and trailing image and file references',async()=>{
@@ -233,4 +247,25 @@ test('web and embedded chat wait beyond the bridge deadline and reject partial r
   const finish=c.beginDispatch('demo')
   assert.ok(timeouts.at(-1)>Math.max(...timeouts.slice(0,-1)))
   finish()
+})
+
+test('dispatch rejects redirects and distinguishes HTTP rejection from ambiguous responses',async()=>{
+  const runtime=source('runtime')
+  let status,redirect
+  const c=vm.createContext({isOrcaFrame:false,ui:{snap:{}},AbortSignal,dispatchTimeout:125000,
+    fetch:async(_,options)=>{
+      redirect=options.redirect
+      return new Response('proxy',{status})
+    }})
+  vm.runInContext(runtime.slice(runtime.indexOf('  async function requestHub'),runtime.indexOf('  /* ================= 全局状态')),c)
+  for (const name of ['mindflow.runNode','mindflow.queue']) {
+    for (status of [400,401,403,404,405,413,415,422,429,408,502,504]) {
+      await assert.rejects(c.requestHub(name,{}),err=>{
+        assert.match(err.message,new RegExp('HTTP '+status))
+        assert.match(err.message,status===408 || status>=500 ? /未确认/ : /消息未发送/)
+        return true
+      })
+      assert.equal(redirect,'error')
+    }
+  }
 })

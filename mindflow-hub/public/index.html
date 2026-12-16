@@ -4144,7 +4144,7 @@ SOFTWARE.
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
     const rawSum = hit.kind==='failed' ? hit.summary || '执行失败' : plan
       ? (plan.summary || n.lastAssistantMessage || plan.goal || '')
-      : (n.lastAssistantMessage || row.session?.lastPreview || n.note || n.prompt || '');
+      : (n.lastAssistantMessage || row.session?.lastPreview || n.note || browserText(n.prompt || ''));
     const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim();
     const dotCls = hit.kind==='failed'?'failed':hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
     const tagCls = hit.kind === 'running' ? 'running' : (hit.failed ? 'warn' : 'done');
@@ -4572,7 +4572,7 @@ SOFTWARE.
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
-    const disabled=!!browserDraftIssue(page,node,composer.value) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
+    const disabled=!!browserDraftIssue(page,node,composer.value,browserTurnEnabled()) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
     const stop=byId('ins-stop-btn'), visible=isNodeStoppable(page,node);
     const stopping=visible && ui.stoppingNodes.has(node.id);
@@ -4605,7 +4605,7 @@ SOFTWARE.
     composer.dataset.images=draftKey(nodeId,'images');
     renderImages(composer.dataset.images);
     const node = activePage().nodes.find(n => n.id === nodeId);
-    composer.value = readDraft(key) ?? readDraft(draftKey(nodeId,'card')) ?? (node.orcaSessionId ? '' : node.prompt || '');
+    composer.value = restoreBrowserText(key,readDraft(key) ?? readDraft(draftKey(nodeId,'card')) ?? (node.orcaSessionId ? '' : node.prompt || ''));
     storeDraft(key,composer.value);
     storeDraft(draftKey(nodeId,'card'),null);
     resizeComposer(composer);
@@ -4956,7 +4956,9 @@ SOFTWARE.
     if (isLegacyCodex(source)) return showToast('旧节点仅可查看历史或移除');
     const origin=task?.sessionHost || task?.host;
     const key=editing && !importing ? draftKey(task.id,'chat') : '';
-    const draft=key ? readDraft(key) ?? (task.orcaSessionId?'':task.prompt || '') : '';
+    const savedDraft=key ? readDraft(key) ?? (task.orcaSessionId?'':task.prompt || '') : '';
+    const draft=browserText(savedDraft);
+    let reuseBrowser=hasBrowserRule(savedDraft);
     const title=editing?task.title:notify?'新任务':resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
     const heading=editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
     const inherited=cleanNodeOutputs(parent?.outputs).length;
@@ -5059,7 +5061,7 @@ SOFTWARE.
       name.oninput=()=>{ if (!chosen) sync.checked=name.value.trim()!==task.title; };
     }
     if (byId('switch-resource')) byId('switch-resource').onclick=()=>openResourceModal(parent);
-    if (byId('reuse-prompt')) byId('reuse-prompt').onclick=()=>{ text.value=task.prompt; text.focus(); };
+    if (byId('reuse-prompt')) byId('reuse-prompt').onclick=()=>{ text.value=browserText(task.prompt); reuseBrowser=hasBrowserRule(task.prompt); text.focus(); };
     name.select();
     form.onkeydown=e=>{
       if (!e.isComposing && e.key==='Enter' && (e.target===name || e.metaKey || e.ctrlKey)) {
@@ -5102,10 +5104,11 @@ SOFTWARE.
           }
           if (save.isConnected) closeModal();
           if (changed && importing || !rename && !importing) updateTaskOptimistically(ui.snap.pages.find(p=>p.id===page.id),id,{...fields,...(changed?config:{})});
-          if (prompt!==draft) {
+          if (prompt!==draft || reuseBrowser) {
             const draftId=key || draftKey(id,'chat');
-            storeDraft(draftId,prompt);
-            if (composer.dataset.key===draftId) {composer.value=prompt;resizeComposer(composer);updateSendAvailability();}
+            const value=restoreBrowserText(draftId,prompt,reuseBrowser);
+            storeDraft(draftId,value);
+            if (composer.dataset.key===draftId) {composer.value=value;composer.oninput();}
           }
         } finally {save.disabled=false;}
       });
@@ -8940,16 +8943,42 @@ SOFTWARE.
 
   const changingHosts=new Set();
   const browserMarker='【后台浏览器 · 仅本轮】';
-  const browserRule='仅使用 mindflow_browser Playwright MCP 的独立无头浏览器，不接管现有窗口。工具不可用时停止，禁止回退到 Orca 电脑操控。未登录时停止并提示我。如已成功打开浏览器，任务结束时调用 browser_close 释放配置。';
+  function browserHeader(forbidden) {
+    return browserMarker+'\n仅使用 mindflow_browser Playwright MCP 的独立无头浏览器，不接管现有窗口。工具不可用时停止，禁止回退到'+forbidden+'。未登录时停止并提示我。如已成功打开浏览器，任务结束时调用 browser_close 释放配置。\n';
+  }
+  const browserPrefix=browserHeader('日常 Chrome、现有浏览器窗口或 Orca 电脑操控');
+  const browserHeaders=[browserPrefix,browserHeader(' Orca 电脑操控')];
 
+  // Only whole generated headers at the start belong to MindFlow. A quoted
+  // rule, a marker by itself or a mention inside prose is ordinary user text.
+  function browserText(value='') {
+    let text=value;
+    while (text.startsWith(browserMarker)) {
+      const header=browserHeaders.find(h=>text.startsWith(h) || text===h.trimEnd());
+      if (!header) break;
+      text=text.slice(header.length);
+    }
+    return text;
+  }
   function hasBrowserRule(text) {
-    return text?.includes(browserMarker) || text?.includes(browserRule);
+    return typeof text==='string' && browserText(text)!==text;
+  }
+  function emptyBrowserDraft(value) {
+    return !browserText(value).replace(/^[ \t]*>.*$/gm,'').trim();
   }
 
-  function emptyBrowserDraft(value) {
-    const text=value.trim();
-    return hasBrowserRule(text) &&
-      !text.replace(browserMarker,'').replace(browserRule,'').replace(/^\s*>.*$/gm,'').trim();
+  // Store the per-turn override alongside the tab's draft. The persistent
+  // preference stays scoped to the task and the local worker.
+  function setBrowserTurn(key,mode) {
+    storeDraft('mf-browser-turn:'+key,mode);
+    browserDraftRevision++;
+  }
+  function restoreBrowserText(key,value,enabled=false) {
+    if (enabled || hasBrowserRule(value)) setBrowserTurn(key,'on');
+    return browserText(value);
+  }
+  function browserTurnEnabled() {
+    return Boolean(ui.inspectorOpen && readDraft('mf-browser-turn:'+composer.dataset.key)==='on');
   }
 
   function browserTarget(page,node) {
@@ -8969,9 +8998,8 @@ SOFTWARE.
     return JSON.stringify([page.id,node.id,node.orcaSessionId,local]);
   }
 
-  function browserDraftIssue(page,node,text) {
-    if (!hasBrowserRule(text)) return '';
-    if (!text.includes(browserMarker)) return '浏览器说明不完整，请取消本轮后重新选择';
+  function browserDraftIssue(page,node,text,enabled=false) {
+    if (!enabled && !hasBrowserRule(text)) return '';
     if (emptyBrowserDraft(text)) return '请填写本轮浏览器任务';
     if (!browserTarget(page,node) || isOrcaFrame) return '后台浏览器仅适用于本机 Dashboard 的托管 Codex，草稿已保留';
     if (browserService.state!=='ready') return '请先完成浏览器准备并关闭登录窗口';
@@ -8984,14 +9012,12 @@ SOFTWARE.
     if (isOrcaFrame) return `<button type="button" class="tactile-pill" data-action="open-external-url"
       data-url="http://127.0.0.1:18960/" title="请在本机 Dashboard 使用后台浏览器">本机 Dashboard ↗</button>`;
     return `<button type="button" class="tactile-pill" data-action="background-browser"
-      data-target="${esc(target)}" title="按需下载 Chromium 并注册 MCP，添加本轮说明，不会发送">后台浏览器</button>`;
+      data-target="${esc(target)}" title="按需下载 Chromium 并注册 MCP，仅发送时附加本轮说明，不会发送">后台浏览器</button>`;
   }
 
   // The local profile is shared. Only an explicit button click can start login.
   const browserService={state:'idle',message:'',registeredNow:false,busy:false,timer:null};
   const browserStates={idle:'尚未准备',preparing:'正在准备',ready:'已就绪',opening:'正在打开登录窗口',login:'等待关窗',error:'准备失败'};
-  const browserPrefix=browserMarker+'\n'+browserRule+'\n';
-  const skippedBrowserTurns=new Set();
 
   function browserContext() {
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
@@ -9042,16 +9068,8 @@ SOFTWARE.
 
   let browserDraftRevision=0;
   function browserInputChanged() {
-    const ctx=browserContext();
     browserDraftRevision++;
-    if (ctx && !hasBrowserRule(composer.value) && rememberBrowser(ctx.key)) skippedBrowserTurns.add(ctx.key);
     renderBrowserTools();
-  }
-
-  function addBrowserPrefix() {
-    if (hasBrowserRule(composer.value)) return;
-    composer.setRangeText(browserPrefix,0,0,'end');
-    composer.oninput();
   }
 
   function insertBrowserDraft(button) {
@@ -9059,8 +9077,9 @@ SOFTWARE.
     if (!ctx?.target || isOrcaFrame || ctx.target!==button.dataset.target) {
       return showToast('当前任务或设备已变化，请重新选择');
     }
-    skippedBrowserTurns.delete(ctx.key);
-    addBrowserPrefix();
+    setBrowserTurn(composer.dataset.key,'on');
+    renderBrowserTools();
+    updateSendAvailability();
     composer.focus();
     return browserRequest('ensure');
   }
@@ -9068,10 +9087,11 @@ SOFTWARE.
   function syncBrowserDraft(page,node,nextTurn=false) {
     const ctx=browserContext();
     if (!ctx || ctx.page.id!==page.id || ctx.node.id!==node.id) return;
-    if (nextTurn) skippedBrowserTurns.delete(ctx.key);
+    const key=composer.dataset.key;
+    if (nextTurn) setBrowserTurn(key,null);
     if (ctx.target && !isOrcaFrame) {
-      if (!skippedBrowserTurns.has(ctx.key) && rememberBrowser(ctx.key)) addBrowserPrefix();
-      if (composer.value.includes(browserMarker) && !browserService.timer && !browserService.busy) {
+      if (!readDraft('mf-browser-turn:'+key) && rememberBrowser(ctx.key)) setBrowserTurn(key,'on');
+      if (browserTurnEnabled() && !browserService.timer && !browserService.busy) {
         if (browserService.state==='idle') void browserRequest('ensure');
         else if (['login','opening','preparing'].includes(browserService.state)) void browserRequest('status');
       }
@@ -9088,14 +9108,14 @@ SOFTWARE.
     if (current.length!==media.length || current.some((item,i)=>item!==media[i])) return false;
     const ctx=browserContext();
     return ctx?.target===target && revision===browserDraftRevision && before===input.value &&
-      !browserDraftIssue(ctx.page,ctx.node,before);
+      !browserDraftIssue(ctx.page,ctx.node,before,true);
   }
 
   function renderBrowserTools() {
     const panel=byId('browser-tools');
     if (!panel) return;
     const ctx=browserContext(), service=browserService;
-    const marked=hasBrowserRule(composer.value);
+    const marked=browserTurnEnabled();
     const local=ctx?.target && !isOrcaFrame;
     const remember=local && rememberBrowser(ctx.key);
     panel.hidden=!ctx || (!marked && !remember);
@@ -9104,7 +9124,7 @@ SOFTWARE.
     const label=state==='away'?'请切回本机托管 Codex':state==='paused'?'本轮已取消':browserStates[state];
     const pending=['preparing','opening','login'].includes(state);
     const hint=state==='ready'?'':state==='login'?'请在独立空白窗口自行输入网址并登录。关窗后自动恢复。':
-      state==='away'?'可取消本轮后继续普通聊天。':state==='paused'?'下轮将自动添加说明。':service.message;
+      state==='away'?'可取消本轮后继续普通聊天。':state==='paused'?'下轮将恢复默认设置。':service.message;
     const html=`<div role="status"><strong>${pending?ICONS.spinner:''}后台浏览器 · ${label}</strong>
       ${hint?`<span>${esc(hint)}</span>`:''}</div>
       ${local && marked && service.registeredNow?'<small>首次注册完成，已有会话可能需要新开才能使用。</small>':''}
@@ -9135,11 +9155,9 @@ SOFTWARE.
       const current=browserContext();
       if (!op || current?.key!==ctx.key) return;
       if (op==='cancel') {
-        skippedBrowserTurns.add(ctx.key);
-        composer.value=composer.value.includes(browserPrefix)
-          ? composer.value.replace(browserPrefix,'')
-          : composer.value.replace(browserMarker,'').replace(browserRule,'');
-        composer.oninput();
+        setBrowserTurn(composer.dataset.key,'off');
+        renderBrowserTools();
+        updateSendAvailability();
         composer.focus();
       } else if (local && current.target===ctx.target && ['ensure','login'].includes(op)) {
         void browserRequest(op);
@@ -9216,7 +9234,8 @@ SOFTWARE.
 
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
-      const text=isUser?unpackPrompt(rawText):rawText;
+      const decoded=isUser?unpackPrompt(rawText):rawText;
+      const text=isUser?browserText(decoded):decoded;
       const relayEnvelope=isUser && unpacked.text.startsWith('【上游/前序节点接力背景】\n') &&
         unpacked.text.includes('\n【MindFlow 对话接力】\n') && text!==unpacked.text;
       if (relayEnvelope && index===firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
@@ -9233,7 +9252,7 @@ SOFTWARE.
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
-        ${relayEnvelope || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        ${relayEnvelope || text !== decoded || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
           ${isUser && !readOnly ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
@@ -9269,7 +9288,7 @@ SOFTWARE.
       esc(previous)+' → '+esc(currentModel) : '已用新配置接续对话';
     return '<div class="relay-divider">此前对话 · 只读'+(history.truncated?' · 部分前文已省略':'')+'</div>'+
       history.entries.map(({role,text})=>{
-        const body=role==='user' ? unpackPrompt(text) : text;
+        const body=role==='user' ? browserText(unpackPrompt(text)) : text;
         if (!body.trim()) return '';
         return '<div class="msg-card relay-excerpt '+role+'" role="group" aria-label="前文 · '+
           (role==='user'?'你':'助手')+'"><div class="msg-body">'+esc(body)+'</div></div>';
@@ -9295,7 +9314,7 @@ SOFTWARE.
       const normOpt = String(opt.text || '').trim();
       const matched = tailUsers.some(e => {
         const raw = String(e.text || e.content || e.summary || '').trim();
-        const unpackedText = unpackPrompt(raw).trim();
+        const unpackedText = browserText(unpackPrompt(raw)).trim();
         const normalizedUnpacked = (unpackedText === '请查看附图。' || unpackedText === '请查看并处理所附文件。') ? '' : unpackedText;
         if (normOpt && (unpackedText === normOpt || (!raw.includes('【MindFlow 对话接力】') && raw.includes(normOpt)))) return true;
         if (!normOpt && !normalizedUnpacked) return true;
@@ -9675,9 +9694,9 @@ SOFTWARE.
   function restoreQueueDraft({key,imageKey},text,payload,focus=false) {
     const current = composer.dataset.key===key;
     if (text) {
-      const value = [text,current ? composer.value : readDraft(key)].filter(Boolean).join('\n');
+      const value = [restoreBrowserText(key,text),current ? composer.value : readDraft(key)].filter(Boolean).join('\n');
       storeDraft(key,value);
-      if (current) { composer.value=value; resizeComposer(composer); }
+      if (current) { composer.value=value; composer.oninput(); }
     }
     const attachments = [...(payload?.images || []).map(x=>({...x,isImage:true})),
       ...(payload?.files || []).map(x=>({...x,isImage:false}))];
@@ -9847,12 +9866,13 @@ SOFTWARE.
     tray.title = node.queuePaused?'已暂停自动发送':'当前轮完成后按序自动发送';
     tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">'+(node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
       queue.map((q, idx) => {
+        const visible=browserText(q.text || '');
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
         return `<div class="queue-card${movable?' movable':''}" data-qid="${esc(q.id)}" tabindex="0"
           ${movable?'aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="上下拖动调整发送顺序 · Alt+↑/↓"':''}>
           <span class="queue-idx">${idx+1}</span>
-          <span class="queue-text" title="${esc(q.sendError || q.text || attNames)}">${q.sendError?'⚠ ':''}${esc(q.text || attNames)}</span>
+          <span class="queue-text" title="${esc(q.sendError || visible || attNames)}">${q.sendError?'⚠ ':''}${esc(visible || attNames)}</span>
           ${attCount?`<span class="queue-att-tag" title="${esc(attNames)}">${ICONS.paperclip}${attCount>1?attCount:''}</span>`:''}
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回修改" aria-label="撤回修改">${ICONS.pencil}</button>
@@ -9882,6 +9902,7 @@ SOFTWARE.
     const ledger = reconcileNodeQueue(page.id,node);
     const q = node.messageQueue.find(item=>item.id===itemId);
     if (!q) return;
+    if (op==='sendNow' && hasBrowserRule(q.text)) return showToast('请先撤回修改，确认后台浏览器状态后再发送');
     const cached = localQueuedAttachments.get(itemId) ||
       ledger.writes.find(w=>w.input.op==='enqueue' && w.input.itemId===itemId)?.input;
     const draft = {key:composer.dataset.key,imageKey:composer.dataset.images,
@@ -9912,7 +9933,7 @@ SOFTWARE.
         files: optEntry.files,
         ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
-        promptOverride: optEntry.text
+        promptOverride: optEntry.browserTarget ? browserPrefix+optEntry.text : optEntry.text
       });
       optEntry.state = 'sent';
       optEntry.sentAt = Date.now();
@@ -9985,13 +10006,15 @@ SOFTWARE.
       return;
     }
     const inp = document.getElementById('ins-input');
-    const text = inp.value.trim();
+    const raw = inp.value.trim();
+    const browser=browserTurnEnabled() || hasBrowserRule(raw);
+    const text=browserText(raw).trim();
     const imageKey=inp.dataset.images;
     let node=page.nodes.find(n=>n.id===targetNodeId);
     if (isLegacyCodex(node)) return;
-    const issue=browserDraftIssue(page,node,text);
+    const issue=browserDraftIssue(page,node,text,browser);
     if (issue) return showToast(issue);
-    if (text.includes(browserMarker)) {
+    if (browser) {
       if (!await confirmBrowserDraft(page,node,inp)) return;
       page=activePage();
       node=page.nodes.find(n=>n.id===targetNodeId);
@@ -10014,7 +10037,7 @@ SOFTWARE.
     if (relay==='conversation') steer=false;
     const enqueue=queueNextMessage(node,relay) && !steer;
     // A queued turn could follow a later device change.
-    if (enqueue && text.includes(browserMarker)) return showToast('请等当前轮结束后再发送本机浏览器任务，草稿已保留');
+    if (enqueue && browser) return showToast('请等当前轮结束后再发送本机浏览器任务，草稿已保留');
     if (!enqueue && ui.busyNodes.has(targetNodeId) && !steer) return;
 
     // 0ms 立即清空输入框与附件栏，给用户明确的回车即时反馈
@@ -10047,7 +10070,7 @@ SOFTWARE.
       nodeId: targetNodeId,
       targetWorkDir: !project.hidden ? project.value : '',
       launching: !node.orcaSessionId || Boolean(relay),
-      text,
+      text,browserTarget:browser ? browserTarget(page,node) : null,
       images: rawImages,
       files: rawFiles,
       totalBytes,
@@ -10251,16 +10274,17 @@ SOFTWARE.
     if (!node || isLegacyCodex(node) || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
         chat.orcaSessionId!==node.orcaSessionId || (node.failureKey && chat.failureKey!==node.failureKey) || ui.busyNodes.has(node.id)) return;
     const user=chat.entries.findLast(e=>e.role==='user' && (!chat.journal?.errorEntry || e.ordinal<chat.journal.errorEntry.ordinal));
-    const raw=user?.text || chat.retryText || '';
-    const text=unpackPrompt(raw).trim();
+    const raw=user?.text || user?.content || chat.retryText || '';
+    const decoded=unpackPrompt(raw);
+    const text=browserText(decoded).trim();
     if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
     if (inp.value.trim() || pendingImages(inp.dataset.images).length) return showToast('请先处理当前草稿或附件');
-    inp.value=text;
+    inp.value=restoreBrowserText(inp.dataset.key,decoded).trim();
     inp.dispatchEvent(new Event('input',{bubbles:true}));
     inp.focus();
     if (op==='retry') {
       const attachments=extractMessageImages(raw);
-      if (user?.images?.length || attachments.images?.length || attachments.files?.length) return showToast('已恢复文字，请核对并重新添加附件后发送');
+      if (user?.images?.length || user?.files?.length || attachments.images?.length || attachments.files?.length) return showToast('已恢复文字，请核对并重新添加附件后发送');
       await sendInspectorPrompt();
     }
   }
@@ -10281,6 +10305,14 @@ SOFTWARE.
           opt.steer=false;
           opt.launching=true;
         }
+        if (opt.browserTarget) {
+          const target=browserContext()?.target;
+          if (target!==opt.browserTarget || opt.pageId!==activePage()?.id || opt.state!=='failed' ||
+              !await browserRequest('status') || browserContext()?.target!==target ||
+              !getNodeOptimisticSends(nodeId).includes(opt) || opt.state!=='failed') {
+            return showToast('请核对本机任务和后台浏览器状态后重试');
+          }
+        }
         void dispatchOptimisticSend(opt);
         return;
       }
@@ -10291,9 +10323,9 @@ SOFTWARE.
         repaintOptimisticInPlace(nodeId, false);
         const inp = byId('ins-input');
         const cur = inp.value.trim();
-        inp.value = cur ? `${opt.text}\n${cur}`.trim() : (opt.text || '');
-        storeDraft(inp.dataset.key, inp.value);
-        resizeComposer(inp);
+        const text=restoreBrowserText(inp.dataset.key,opt.text || '',opt.browserTarget);
+        inp.value = cur ? `${text}\n${cur}`.trim() : text;
+        inp.oninput();
         const atts = [...(opt.images || []), ...(opt.files || [])];
         if (atts.length) addPreloadedAttachments(atts);
         updateSendAvailability();
@@ -10317,10 +10349,10 @@ SOFTWARE.
     const entry = ev.currentTarget.messages[button.closest('article').dataset.index];
     const raw = String(entry.text || entry.content || entry.summary || '').trim();
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
-    if (action === 'copy') return void copyText(text,'消息已复制');
+    if (action === 'copy') return void copyText(entry.role==='user'?browserText(text):text,'消息已复制');
     if (action === 'reuse' && !composer.readOnly && !ev.target.closest('#ins-messages').stepSid) {
       if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
-      composer.value = text;
+      composer.value = restoreBrowserText(composer.dataset.key,text);
       composer.oninput();
       composer.focus();
     }

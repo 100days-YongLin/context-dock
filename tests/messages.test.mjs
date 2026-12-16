@@ -51,6 +51,7 @@ test('optimistic send reconciles only against newly persisted tail user turns', 
   const reconcileMatch = chatSrc.match(/const optimisticSends = new Map\(\);[\s\S]*?function reconcileOptimisticSends\([\s\S]*?\n  \}/)
   assert.ok(reconcileMatch, 'reconcileOptimisticSends extracted')
   const subCtx = vm.createContext({ unpackPrompt: context.unpackPrompt })
+  vm.runInContext(source('browser-draft'),subCtx)
   const api = vm.runInContext(`${reconcileMatch[0]}\n;({ optimisticSends, reconcileOptimisticSends })`, subCtx)
 
   // Old '继续' at index 0 (baselineUserCount = 1) must NOT prematurely clear a new optimistic '继续'
@@ -107,6 +108,7 @@ test('rapid queue moves stay optimistic through refresh and roll back only the f
   const ctx=vm.createContext({ui,activePage:()=>page,byId:()=>tray,ICONS:{pencil:"",bolt:""},document:{},esc:String,
     showToast:msg=>errors.push(msg),
     callHub:(_,input)=>new Promise((resolve,reject)=>requests.push({input,resolve,reject}))})
+  vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/browser-draft.js',import.meta.url),'utf8'),ctx)
   vm.runInContext(source.slice(source.indexOf('  const queueTray ='),source.indexOf("  queueTray?.addEventListener('click'")),ctx)
   const ids=()=>page.nodes[0].messageQueue.map(q=>q.id).join('')
   const saving=ctx.moveQueueItem(page,node,'c',0)
@@ -186,7 +188,7 @@ test('turn errors are escaped, only current failures offer recovery, retry prese
     ui:{inspectorNodeId:'n',busyNodes:new Set()},Event,pendingImages:()=>[],showToast:()=>{},
     sendInspectorPrompt:()=>sent.push(input.value),esc:context.esc,unpackPrompt:context.unpackPrompt,extractMessageImages:context.extractMessageImages})
   const chat=source('chat')
-  vm.runInContext(chat.slice(0,chat.indexOf('  // Keep recent conversations'))+
+  vm.runInContext(source('browser-draft')+chat.slice(0,chat.indexOf('  // Keep recent conversations'))+
     chat.slice(chat.indexOf('  async function recoverFailedTurn'),chat.indexOf("  byId('ins-messages').addEventListener('click',async ev=>")),ctx)
   const nav=source('navigation')
   vm.runInContext(nav.slice(nav.indexOf('  function isLegacyCodex'),nav.indexOf('  function sessionRelay')),ctx)

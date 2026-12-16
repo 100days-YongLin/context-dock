@@ -1,15 +1,41 @@
   const changingHosts=new Set();
   const browserMarker='【后台浏览器 · 仅本轮】';
-  const browserRule='仅使用 mindflow_browser Playwright MCP 的独立无头浏览器，不接管现有窗口。工具不可用时停止，禁止回退到 Orca 电脑操控。未登录时停止并提示我。如已成功打开浏览器，任务结束时调用 browser_close 释放配置。';
+  function browserHeader(forbidden) {
+    return browserMarker+'\n仅使用 mindflow_browser Playwright MCP 的独立无头浏览器，不接管现有窗口。工具不可用时停止，禁止回退到'+forbidden+'。未登录时停止并提示我。如已成功打开浏览器，任务结束时调用 browser_close 释放配置。\n';
+  }
+  const browserPrefix=browserHeader('日常 Chrome、现有浏览器窗口或 Orca 电脑操控');
+  const browserHeaders=[browserPrefix,browserHeader(' Orca 电脑操控')];
 
+  // Only whole generated headers at the start belong to MindFlow. A quoted
+  // rule, a marker by itself or a mention inside prose is ordinary user text.
+  function browserText(value='') {
+    let text=value;
+    while (text.startsWith(browserMarker)) {
+      const header=browserHeaders.find(h=>text.startsWith(h) || text===h.trimEnd());
+      if (!header) break;
+      text=text.slice(header.length);
+    }
+    return text;
+  }
   function hasBrowserRule(text) {
-    return text?.includes(browserMarker) || text?.includes(browserRule);
+    return typeof text==='string' && browserText(text)!==text;
+  }
+  function emptyBrowserDraft(value) {
+    return !browserText(value).replace(/^[ \t]*>.*$/gm,'').trim();
   }
 
-  function emptyBrowserDraft(value) {
-    const text=value.trim();
-    return hasBrowserRule(text) &&
-      !text.replace(browserMarker,'').replace(browserRule,'').replace(/^\s*>.*$/gm,'').trim();
+  // Store the per-turn override alongside the tab's draft. The persistent
+  // preference stays scoped to the task and the local worker.
+  function setBrowserTurn(key,mode) {
+    storeDraft('mf-browser-turn:'+key,mode);
+    browserDraftRevision++;
+  }
+  function restoreBrowserText(key,value,enabled=false) {
+    if (enabled || hasBrowserRule(value)) setBrowserTurn(key,'on');
+    return browserText(value);
+  }
+  function browserTurnEnabled() {
+    return Boolean(ui.inspectorOpen && readDraft('mf-browser-turn:'+composer.dataset.key)==='on');
   }
 
   function browserTarget(page,node) {
@@ -29,9 +55,8 @@
     return JSON.stringify([page.id,node.id,node.orcaSessionId,local]);
   }
 
-  function browserDraftIssue(page,node,text) {
-    if (!hasBrowserRule(text)) return '';
-    if (!text.includes(browserMarker)) return '浏览器说明不完整，请取消本轮后重新选择';
+  function browserDraftIssue(page,node,text,enabled=false) {
+    if (!enabled && !hasBrowserRule(text)) return '';
     if (emptyBrowserDraft(text)) return '请填写本轮浏览器任务';
     if (!browserTarget(page,node) || isOrcaFrame) return '后台浏览器仅适用于本机 Dashboard 的托管 Codex，草稿已保留';
     if (browserService.state!=='ready') return '请先完成浏览器准备并关闭登录窗口';
@@ -44,14 +69,12 @@
     if (isOrcaFrame) return `<button type="button" class="tactile-pill" data-action="open-external-url"
       data-url="http://127.0.0.1:18960/" title="请在本机 Dashboard 使用后台浏览器">本机 Dashboard ↗</button>`;
     return `<button type="button" class="tactile-pill" data-action="background-browser"
-      data-target="${esc(target)}" title="按需下载 Chromium 并注册 MCP，添加本轮说明，不会发送">后台浏览器</button>`;
+      data-target="${esc(target)}" title="按需下载 Chromium 并注册 MCP，仅发送时附加本轮说明，不会发送">后台浏览器</button>`;
   }
 
   // The local profile is shared. Only an explicit button click can start login.
   const browserService={state:'idle',message:'',registeredNow:false,busy:false,timer:null};
   const browserStates={idle:'尚未准备',preparing:'正在准备',ready:'已就绪',opening:'正在打开登录窗口',login:'等待关窗',error:'准备失败'};
-  const browserPrefix=browserMarker+'\n'+browserRule+'\n';
-  const skippedBrowserTurns=new Set();
 
   function browserContext() {
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
@@ -102,16 +125,8 @@
 
   let browserDraftRevision=0;
   function browserInputChanged() {
-    const ctx=browserContext();
     browserDraftRevision++;
-    if (ctx && !hasBrowserRule(composer.value) && rememberBrowser(ctx.key)) skippedBrowserTurns.add(ctx.key);
     renderBrowserTools();
-  }
-
-  function addBrowserPrefix() {
-    if (hasBrowserRule(composer.value)) return;
-    composer.setRangeText(browserPrefix,0,0,'end');
-    composer.oninput();
   }
 
   function insertBrowserDraft(button) {
@@ -119,8 +134,9 @@
     if (!ctx?.target || isOrcaFrame || ctx.target!==button.dataset.target) {
       return showToast('当前任务或设备已变化，请重新选择');
     }
-    skippedBrowserTurns.delete(ctx.key);
-    addBrowserPrefix();
+    setBrowserTurn(composer.dataset.key,'on');
+    renderBrowserTools();
+    updateSendAvailability();
     composer.focus();
     return browserRequest('ensure');
   }
@@ -128,10 +144,11 @@
   function syncBrowserDraft(page,node,nextTurn=false) {
     const ctx=browserContext();
     if (!ctx || ctx.page.id!==page.id || ctx.node.id!==node.id) return;
-    if (nextTurn) skippedBrowserTurns.delete(ctx.key);
+    const key=composer.dataset.key;
+    if (nextTurn) setBrowserTurn(key,null);
     if (ctx.target && !isOrcaFrame) {
-      if (!skippedBrowserTurns.has(ctx.key) && rememberBrowser(ctx.key)) addBrowserPrefix();
-      if (composer.value.includes(browserMarker) && !browserService.timer && !browserService.busy) {
+      if (!readDraft('mf-browser-turn:'+key) && rememberBrowser(ctx.key)) setBrowserTurn(key,'on');
+      if (browserTurnEnabled() && !browserService.timer && !browserService.busy) {
         if (browserService.state==='idle') void browserRequest('ensure');
         else if (['login','opening','preparing'].includes(browserService.state)) void browserRequest('status');
       }
@@ -148,14 +165,14 @@
     if (current.length!==media.length || current.some((item,i)=>item!==media[i])) return false;
     const ctx=browserContext();
     return ctx?.target===target && revision===browserDraftRevision && before===input.value &&
-      !browserDraftIssue(ctx.page,ctx.node,before);
+      !browserDraftIssue(ctx.page,ctx.node,before,true);
   }
 
   function renderBrowserTools() {
     const panel=byId('browser-tools');
     if (!panel) return;
     const ctx=browserContext(), service=browserService;
-    const marked=hasBrowserRule(composer.value);
+    const marked=browserTurnEnabled();
     const local=ctx?.target && !isOrcaFrame;
     const remember=local && rememberBrowser(ctx.key);
     panel.hidden=!ctx || (!marked && !remember);
@@ -164,7 +181,7 @@
     const label=state==='away'?'请切回本机托管 Codex':state==='paused'?'本轮已取消':browserStates[state];
     const pending=['preparing','opening','login'].includes(state);
     const hint=state==='ready'?'':state==='login'?'请在独立空白窗口自行输入网址并登录。关窗后自动恢复。':
-      state==='away'?'可取消本轮后继续普通聊天。':state==='paused'?'下轮将自动添加说明。':service.message;
+      state==='away'?'可取消本轮后继续普通聊天。':state==='paused'?'下轮将恢复默认设置。':service.message;
     const html=`<div role="status"><strong>${pending?ICONS.spinner:''}后台浏览器 · ${label}</strong>
       ${hint?`<span>${esc(hint)}</span>`:''}</div>
       ${local && marked && service.registeredNow?'<small>首次注册完成，已有会话可能需要新开才能使用。</small>':''}
@@ -195,11 +212,9 @@
       const current=browserContext();
       if (!op || current?.key!==ctx.key) return;
       if (op==='cancel') {
-        skippedBrowserTurns.add(ctx.key);
-        composer.value=composer.value.includes(browserPrefix)
-          ? composer.value.replace(browserPrefix,'')
-          : composer.value.replace(browserMarker,'').replace(browserRule,'');
-        composer.oninput();
+        setBrowserTurn(composer.dataset.key,'off');
+        renderBrowserTools();
+        updateSendAvailability();
         composer.focus();
       } else if (local && current.target===ctx.target && ['ensure','login'].includes(op)) {
         void browserRequest(op);

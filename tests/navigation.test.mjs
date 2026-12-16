@@ -165,7 +165,7 @@ test('notifications track running -> finished transitions, jump-and-dismiss, man
     document: { hidden: false, getElementById: id => elements.get(id) }
   })
   loadTaskStatus(c)
-  for (const name of ['projects', 'sessions', 'desk']) {
+  for (const name of ['projects', 'sessions', 'browser-draft', 'desk']) {
     vm.runInContext(fs.readFileSync(new URL('../mindflow-ui/' + name + '.js', import.meta.url), 'utf8'), c)
   }
 

@@ -200,7 +200,7 @@
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
-    const disabled=!!browserDraftIssue(page,node,composer.value) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
+    const disabled=!!browserDraftIssue(page,node,composer.value,browserTurnEnabled()) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
     const stop=byId('ins-stop-btn'), visible=isNodeStoppable(page,node);
     const stopping=visible && ui.stoppingNodes.has(node.id);
@@ -233,7 +233,7 @@
     composer.dataset.images=draftKey(nodeId,'images');
     renderImages(composer.dataset.images);
     const node = activePage().nodes.find(n => n.id === nodeId);
-    composer.value = readDraft(key) ?? readDraft(draftKey(nodeId,'card')) ?? (node.orcaSessionId ? '' : node.prompt || '');
+    composer.value = restoreBrowserText(key,readDraft(key) ?? readDraft(draftKey(nodeId,'card')) ?? (node.orcaSessionId ? '' : node.prompt || ''));
     storeDraft(key,composer.value);
     storeDraft(draftKey(nodeId,'card'),null);
     resizeComposer(composer);

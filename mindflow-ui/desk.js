@@ -423,7 +423,7 @@
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
     const rawSum = hit.kind==='failed' ? hit.summary || '执行失败' : plan
       ? (plan.summary || n.lastAssistantMessage || plan.goal || '')
-      : (n.lastAssistantMessage || row.session?.lastPreview || n.note || n.prompt || '');
+      : (n.lastAssistantMessage || row.session?.lastPreview || n.note || browserText(n.prompt || ''));
     const cleanSum = String(rawSum || '').replace(/\s+/g, ' ').trim();
     const dotCls = hit.kind==='failed'?'failed':hit.kind === 'running' ? 'working' : (hit.failed ? 'working' : 'done');
     const tagCls = hit.kind === 'running' ? 'running' : (hit.failed ? 'warn' : 'done');

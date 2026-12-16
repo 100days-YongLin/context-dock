@@ -35,7 +35,9 @@
     if (isLegacyCodex(source)) return showToast('旧节点仅可查看历史或移除');
     const origin=task?.sessionHost || task?.host;
     const key=editing && !importing ? draftKey(task.id,'chat') : '';
-    const draft=key ? readDraft(key) ?? (task.orcaSessionId?'':task.prompt || '') : '';
+    const savedDraft=key ? readDraft(key) ?? (task.orcaSessionId?'':task.prompt || '') : '';
+    const draft=browserText(savedDraft);
+    let reuseBrowser=hasBrowserRule(savedDraft);
     const title=editing?task.title:notify?'新任务':resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
     const heading=editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
     const inherited=cleanNodeOutputs(parent?.outputs).length;
@@ -138,7 +140,7 @@
       name.oninput=()=>{ if (!chosen) sync.checked=name.value.trim()!==task.title; };
     }
     if (byId('switch-resource')) byId('switch-resource').onclick=()=>openResourceModal(parent);
-    if (byId('reuse-prompt')) byId('reuse-prompt').onclick=()=>{ text.value=task.prompt; text.focus(); };
+    if (byId('reuse-prompt')) byId('reuse-prompt').onclick=()=>{ text.value=browserText(task.prompt); reuseBrowser=hasBrowserRule(task.prompt); text.focus(); };
     name.select();
     form.onkeydown=e=>{
       if (!e.isComposing && e.key==='Enter' && (e.target===name || e.metaKey || e.ctrlKey)) {
@@ -181,10 +183,11 @@
           }
           if (save.isConnected) closeModal();
           if (changed && importing || !rename && !importing) updateTaskOptimistically(ui.snap.pages.find(p=>p.id===page.id),id,{...fields,...(changed?config:{})});
-          if (prompt!==draft) {
+          if (prompt!==draft || reuseBrowser) {
             const draftId=key || draftKey(id,'chat');
-            storeDraft(draftId,prompt);
-            if (composer.dataset.key===draftId) {composer.value=prompt;resizeComposer(composer);updateSendAvailability();}
+            const value=restoreBrowserText(draftId,prompt,reuseBrowser);
+            storeDraft(draftId,value);
+            if (composer.dataset.key===draftId) {composer.value=value;composer.oninput();}
           }
         } finally {save.disabled=false;}
       });

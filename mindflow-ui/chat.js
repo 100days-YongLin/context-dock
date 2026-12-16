@@ -67,7 +67,8 @@
 
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
-      const text=isUser?unpackPrompt(rawText):rawText;
+      const decoded=isUser?unpackPrompt(rawText):rawText;
+      const text=isUser?browserText(decoded):decoded;
       const relayEnvelope=isUser && unpacked.text.startsWith('【上游/前序节点接力背景】\n') &&
         unpacked.text.includes('\n【MindFlow 对话接力】\n') && text!==unpacked.text;
       if (relayEnvelope && index===firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
@@ -84,7 +85,7 @@
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
-        ${relayEnvelope || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
+        ${relayEnvelope || text !== decoded || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
           ${isUser && !readOnly ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
@@ -120,7 +121,7 @@
       esc(previous)+' → '+esc(currentModel) : '已用新配置接续对话';
     return '<div class="relay-divider">此前对话 · 只读'+(history.truncated?' · 部分前文已省略':'')+'</div>'+
       history.entries.map(({role,text})=>{
-        const body=role==='user' ? unpackPrompt(text) : text;
+        const body=role==='user' ? browserText(unpackPrompt(text)) : text;
         if (!body.trim()) return '';
         return '<div class="msg-card relay-excerpt '+role+'" role="group" aria-label="前文 · '+
           (role==='user'?'你':'助手')+'"><div class="msg-body">'+esc(body)+'</div></div>';
@@ -146,7 +147,7 @@
       const normOpt = String(opt.text || '').trim();
       const matched = tailUsers.some(e => {
         const raw = String(e.text || e.content || e.summary || '').trim();
-        const unpackedText = unpackPrompt(raw).trim();
+        const unpackedText = browserText(unpackPrompt(raw)).trim();
         const normalizedUnpacked = (unpackedText === '请查看附图。' || unpackedText === '请查看并处理所附文件。') ? '' : unpackedText;
         if (normOpt && (unpackedText === normOpt || (!raw.includes('【MindFlow 对话接力】') && raw.includes(normOpt)))) return true;
         if (!normOpt && !normalizedUnpacked) return true;
@@ -526,9 +527,9 @@
   function restoreQueueDraft({key,imageKey},text,payload,focus=false) {
     const current = composer.dataset.key===key;
     if (text) {
-      const value = [text,current ? composer.value : readDraft(key)].filter(Boolean).join('\n');
+      const value = [restoreBrowserText(key,text),current ? composer.value : readDraft(key)].filter(Boolean).join('\n');
       storeDraft(key,value);
-      if (current) { composer.value=value; resizeComposer(composer); }
+      if (current) { composer.value=value; composer.oninput(); }
     }
     const attachments = [...(payload?.images || []).map(x=>({...x,isImage:true})),
       ...(payload?.files || []).map(x=>({...x,isImage:false}))];
@@ -698,12 +699,13 @@
     tray.title = node.queuePaused?'已暂停自动发送':'当前轮完成后按序自动发送';
     tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">'+(node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
       queue.map((q, idx) => {
+        const visible=browserText(q.text || '');
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
         return `<div class="queue-card${movable?' movable':''}" data-qid="${esc(q.id)}" tabindex="0"
           ${movable?'aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="上下拖动调整发送顺序 · Alt+↑/↓"':''}>
           <span class="queue-idx">${idx+1}</span>
-          <span class="queue-text" title="${esc(q.sendError || q.text || attNames)}">${q.sendError?'⚠ ':''}${esc(q.text || attNames)}</span>
+          <span class="queue-text" title="${esc(q.sendError || visible || attNames)}">${q.sendError?'⚠ ':''}${esc(visible || attNames)}</span>
           ${attCount?`<span class="queue-att-tag" title="${esc(attNames)}">${ICONS.paperclip}${attCount>1?attCount:''}</span>`:''}
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回修改" aria-label="撤回修改">${ICONS.pencil}</button>
@@ -733,6 +735,7 @@
     const ledger = reconcileNodeQueue(page.id,node);
     const q = node.messageQueue.find(item=>item.id===itemId);
     if (!q) return;
+    if (op==='sendNow' && hasBrowserRule(q.text)) return showToast('请先撤回修改，确认后台浏览器状态后再发送');
     const cached = localQueuedAttachments.get(itemId) ||
       ledger.writes.find(w=>w.input.op==='enqueue' && w.input.itemId===itemId)?.input;
     const draft = {key:composer.dataset.key,imageKey:composer.dataset.images,
@@ -763,7 +766,7 @@
         files: optEntry.files,
         ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
-        promptOverride: optEntry.text
+        promptOverride: optEntry.browserTarget ? browserPrefix+optEntry.text : optEntry.text
       });
       optEntry.state = 'sent';
       optEntry.sentAt = Date.now();
@@ -836,13 +839,15 @@
       return;
     }
     const inp = document.getElementById('ins-input');
-    const text = inp.value.trim();
+    const raw = inp.value.trim();
+    const browser=browserTurnEnabled() || hasBrowserRule(raw);
+    const text=browserText(raw).trim();
     const imageKey=inp.dataset.images;
     let node=page.nodes.find(n=>n.id===targetNodeId);
     if (isLegacyCodex(node)) return;
-    const issue=browserDraftIssue(page,node,text);
+    const issue=browserDraftIssue(page,node,text,browser);
     if (issue) return showToast(issue);
-    if (text.includes(browserMarker)) {
+    if (browser) {
       if (!await confirmBrowserDraft(page,node,inp)) return;
       page=activePage();
       node=page.nodes.find(n=>n.id===targetNodeId);
@@ -865,7 +870,7 @@
     if (relay==='conversation') steer=false;
     const enqueue=queueNextMessage(node,relay) && !steer;
     // A queued turn could follow a later device change.
-    if (enqueue && text.includes(browserMarker)) return showToast('请等当前轮结束后再发送本机浏览器任务，草稿已保留');
+    if (enqueue && browser) return showToast('请等当前轮结束后再发送本机浏览器任务，草稿已保留');
     if (!enqueue && ui.busyNodes.has(targetNodeId) && !steer) return;
 
     // 0ms 立即清空输入框与附件栏，给用户明确的回车即时反馈
@@ -898,7 +903,7 @@
       nodeId: targetNodeId,
       targetWorkDir: !project.hidden ? project.value : '',
       launching: !node.orcaSessionId || Boolean(relay),
-      text,
+      text,browserTarget:browser ? browserTarget(page,node) : null,
       images: rawImages,
       files: rawFiles,
       totalBytes,
@@ -1102,16 +1107,17 @@
     if (!node || isLegacyCodex(node) || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
         chat.orcaSessionId!==node.orcaSessionId || (node.failureKey && chat.failureKey!==node.failureKey) || ui.busyNodes.has(node.id)) return;
     const user=chat.entries.findLast(e=>e.role==='user' && (!chat.journal?.errorEntry || e.ordinal<chat.journal.errorEntry.ordinal));
-    const raw=user?.text || chat.retryText || '';
-    const text=unpackPrompt(raw).trim();
+    const raw=user?.text || user?.content || chat.retryText || '';
+    const decoded=unpackPrompt(raw);
+    const text=browserText(decoded).trim();
     if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
     if (inp.value.trim() || pendingImages(inp.dataset.images).length) return showToast('请先处理当前草稿或附件');
-    inp.value=text;
+    inp.value=restoreBrowserText(inp.dataset.key,decoded).trim();
     inp.dispatchEvent(new Event('input',{bubbles:true}));
     inp.focus();
     if (op==='retry') {
       const attachments=extractMessageImages(raw);
-      if (user?.images?.length || attachments.images?.length || attachments.files?.length) return showToast('已恢复文字，请核对并重新添加附件后发送');
+      if (user?.images?.length || user?.files?.length || attachments.images?.length || attachments.files?.length) return showToast('已恢复文字，请核对并重新添加附件后发送');
       await sendInspectorPrompt();
     }
   }
@@ -1132,6 +1138,14 @@
           opt.steer=false;
           opt.launching=true;
         }
+        if (opt.browserTarget) {
+          const target=browserContext()?.target;
+          if (target!==opt.browserTarget || opt.pageId!==activePage()?.id || opt.state!=='failed' ||
+              !await browserRequest('status') || browserContext()?.target!==target ||
+              !getNodeOptimisticSends(nodeId).includes(opt) || opt.state!=='failed') {
+            return showToast('请核对本机任务和后台浏览器状态后重试');
+          }
+        }
         void dispatchOptimisticSend(opt);
         return;
       }
@@ -1142,9 +1156,9 @@
         repaintOptimisticInPlace(nodeId, false);
         const inp = byId('ins-input');
         const cur = inp.value.trim();
-        inp.value = cur ? `${opt.text}\n${cur}`.trim() : (opt.text || '');
-        storeDraft(inp.dataset.key, inp.value);
-        resizeComposer(inp);
+        const text=restoreBrowserText(inp.dataset.key,opt.text || '',opt.browserTarget);
+        inp.value = cur ? `${text}\n${cur}`.trim() : text;
+        inp.oninput();
         const atts = [...(opt.images || []), ...(opt.files || [])];
         if (atts.length) addPreloadedAttachments(atts);
         updateSendAvailability();
@@ -1168,10 +1182,10 @@
     const entry = ev.currentTarget.messages[button.closest('article').dataset.index];
     const raw = String(entry.text || entry.content || entry.summary || '').trim();
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
-    if (action === 'copy') return void copyText(text,'消息已复制');
+    if (action === 'copy') return void copyText(entry.role==='user'?browserText(text):text,'消息已复制');
     if (action === 'reuse' && !composer.readOnly && !ev.target.closest('#ins-messages').stepSid) {
       if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
-      composer.value = text;
+      composer.value = restoreBrowserText(composer.dataset.key,text);
       composer.oninput();
       composer.focus();
     }

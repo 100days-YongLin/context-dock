@@ -6,7 +6,7 @@ import { createBotService, publicBots } from './feishu-bot.mjs'
 import { workflows,planTree,taskExecution } from './workflows.mjs'
 import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
-import { contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
+import { webReference, contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
 import {mutateParents,detachSubtree,hasParent,dispatchSource,recordSender,shouldQueue,enqueueDispatch} from './parents.mjs'
 import {mergePage, mergedDestination, openWorkspace, visibleProjects} from './merge-page.mjs'
 import { indexOrca } from './orca-index.mjs'
@@ -1379,7 +1379,7 @@ export async function mutateMindflowGraph(
     if (op === 'attachInput') {
       const node = page.nodes.find((n) => n.id === payload.nodeId)
       if (!node || !payload.item) throw new Error('未找到挂载目标节点')
-      const item = payload.item
+      const item = payload.item?.kind==='web' ? {kind:'web',...webReference(payload.item)} : payload.item
       const dup = (node.inputs || []).some((x) => {
         if (item.sourceKey && x.sourceKey) return x.sourceKey === item.sourceKey
         if (item.url && x.url) return x.url === item.url

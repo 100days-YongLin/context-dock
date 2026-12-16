@@ -11,7 +11,7 @@ import { stopTarget, stopPlan } from './stop.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { workflows,planTree,taskExecution } from './workflows.mjs'
-import { compactInputs, cleanNodeOutputs } from './context.mjs'
+import { webReference, compactInputs, cleanNodeOutputs } from './context.mjs'
 /**
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
@@ -825,7 +825,7 @@ export function createStandaloneHub({
       }
       if (op === 'attachInput') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
-        const item = payload.item
+        const item = payload.item?.kind==='web' ? {kind:'web',...webReference(payload.item)} : payload.item
         if (!node) throw new Error('未找到挂载目标节点')
         if (!item) throw new Error('缺少挂载内容')
         const dup = (node.inputs || []).some((x) => {

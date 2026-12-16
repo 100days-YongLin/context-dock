@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { compactInputs, hzpjLine } from './context.mjs'
+import { compactInputs, hzpjLine, webLine } from './context.mjs'
 
 const fingerprint = item => createHash('sha256').update(JSON.stringify([
   item.title?.replace(/\.md$/i,''),
@@ -27,7 +27,7 @@ export function sessionSelection(dir) {
 export function mergeSelection(inputs,node,mdSections,fileEntries,expandHome,preview) {
   const common = {nodeId:node.id,nodeTitle:node.title}
   for (const i of inputs) {
-    const content = i.kind==='hzpj' ? hzpjLine(i) : i.content || (!i.filePath && i.url)
+    const content = i.kind==='web' ? webLine(i) : i.kind==='hzpj' ? hzpjLine(i) : i.content || (!i.filePath && i.url)
     if (content) {
       if (!mdSections.some(m=>m.content.trim()===content.trim())) {
         mdSections.push({...common,title:i.title,content,filePath:''})

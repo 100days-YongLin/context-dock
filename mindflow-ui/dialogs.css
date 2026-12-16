@@ -386,3 +386,9 @@
 .hzpj-row:hover,.hzpj-row:focus-visible { background:var(--accent-soft); color:var(--accent-fg); }
 .mf-relation .hzpj-relation { white-space:normal; overflow-wrap:anywhere; }
 .hzpj-relation small { display:block; margin-top:3px; }
+
+.merge-workspaces { line-height:1.55; overflow-wrap:anywhere; }
+.merge-workspaces small { color:var(--muted); font-size:12px; }
+.merge-workspaces :empty { display:none; }
+#merge-total { color:var(--accent-fg); }
+#merge-error { color:var(--danger); }

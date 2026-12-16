@@ -169,8 +169,8 @@
 
   // Keep drafts in this browser tab only. Storage can be unavailable in an Orca frame.
   const drafts = new Map();
-  function draftKey(nodeId, kind) {
-    return JSON.stringify(['mindflow-v2',ui.snap?.hubConfig?.hubUrl || ui.snap?.hubMode,activePage()?.id,nodeId,kind]);
+  function draftKey(nodeId, kind, pageId=activePage()?.id) {
+    return JSON.stringify(['mindflow-v2',ui.snap?.hubConfig?.hubUrl || ui.snap?.hubMode,pageId,nodeId,kind]);
   }
   function readDraft(key) {
     if (drafts.has(key)) return drafts.get(key);

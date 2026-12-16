@@ -235,6 +235,7 @@
       <footer class="mf-foot">
         ${current?`<button class="icon-pill-btn" id="reset-tab" title="${esc(source)}">恢复原名</button>`:''}
         ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
+        ${entry.workspaceId ? `<button type="button" class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(entry.workspaceId)}">合并到…</button>`:''}
         ${page && ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(page.id)}">移除此子项目</button>`:''}
         ${group && entry.key.startsWith('custom:') ? '<button class="mf-danger-btn" id="delete-group">删除此项目分组</button>':''}
         ${formCancel}<button id="save-tab" class="icon-pill-btn primary">保存</button></footer>
@@ -560,7 +561,124 @@
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
       editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       currentGroupKey:i.currentGroupKey,defaultGroupKey:i.defaultGroupKey,hasGroupOverride:i.hasGroupOverride,host:i.host,
-      page:i.project ? null : {id:i.page.id,workDir:i.page.workDir,projectHost:i.page.projectHost},
+      workspaceId:i.page?.id,page:i.project ? null : {id:i.page.id,workDir:i.page.workDir,projectHost:i.page.projectHost},
       key:i.page?.id || i.host + i.dir,busy:i.busy,done:i.done,failed:i.failed
     })),selected.items.findIndex(matches),i=>openProject(selected.items[i]),'items:'+selected.key);
+  }
+
+  // Overview partitions contain only recent trees. Count and move drafts for every node.
+  function mergeWorkspaces(snapshot) {
+    const pages=new Map();
+    for (const group of projectGroups(snapshot)) for (const item of group.items) {
+      const page=item.page;
+      if (!page) continue;
+      const host=snapshot.catalog?.hosts?.find(h=>h.id===item.host);
+      pages.set(page.id,{
+        id:page.id,groupKey:group.key,label:group.label+' · '+item.label,
+        directory:(host?.label || item.host)+' · '+(page.workDir || '未指定默认目录'),
+        nodes:page.nodes.map(n=>n.id)
+      });
+    }
+    return pages;
+  }
+
+  function movePageDrafts(source,targetId) {
+    for (const id of source.nodes) {
+      for (const kind of ['chat','card','images']) {
+        const from=draftKey(id,kind,source.id), to=draftKey(id,kind,targetId);
+        if (kind==='chat') moveBrowserPreference(from,to);
+        if (kind==='images') {
+          if (imageDrafts.has(from)) {
+            imageDrafts.set(to,imageDrafts.get(from));
+            imageDrafts.delete(from);
+          }
+          continue;
+        }
+        for (const prefix of kind==='chat'?['','mf-browser-turn:']:['']) {
+          const value=readDraft(prefix+from);
+          if (value===null) continue;
+          storeDraft(prefix+to,value);
+          storeDraft(prefix+from,null);
+        }
+      }
+    }
+  }
+
+  function openPageMerge(pageId) {
+    const pages=mergeWorkspaces(ui.snap), source=pages.get(pageId);
+    if (!source) return showToast('来源工作区已变化，请重新选择');
+    for (const [id,page] of pages) {
+      if (id===pageId || page.groupKey!==source.groupKey) pages.delete(id);
+    }
+    if (!pages.size) return openModal(`${formHead('暂无可合并的工作区','flow')}
+      <div class="mf-body">「${esc(source.label)}」所在的项目分组没有其他工作区。请先在同一分组打开或新建另一个工作区。</div>
+      <footer class="mf-foot"><button class="icon-pill-btn" data-action="close-modal">知道了</button></footer>`,{compact:true});
+    const count=p=>p.nodes.length+' 个节点';
+    openModal(`${formHead('合并工作区','flow')}
+      <div class="mf-body merge-workspaces">
+        <div class="mf-section">
+          <strong>来源 · ${esc(source.label)}（${count(source)}）</strong>
+          <small>${esc(source.directory)}</small>
+          <label for="merge-target">合并到</label>
+          <select id="merge-target" data-autofocus>
+            <option value="">请选择同一项目分组的工作区</option>
+            ${[...pages.values()].map(p=>`<option value="${esc(p.id)}">${esc(p.label)}（${count(p)}）</option>`).join('')}
+          </select>
+          <small id="merge-directory"></small>
+          <strong id="merge-total" aria-live="polite"></strong>
+        </div>
+        <div>包含总览未显示的空闲节点。已有节点保留原对话和执行目录，新任务默认使用目标工作区的目录。</div>
+        <div>只移除来源画布，保留原项目。不会移动或删除磁盘上的文件和目录。</div>
+        <div id="merge-error" role="alert"></div>
+      </div>
+      <footer class="mf-foot">${formCancel}<button type="button" class="icon-pill-btn primary" id="merge-review" disabled>核对合并</button></footer>`);
+    const select=byId('merge-target'), review=byId('merge-review'), error=byId('merge-error');
+    select.onchange=()=>{
+      const target=pages.get(select.value);
+      review.disabled=!target;
+      error.textContent='';
+      byId('merge-directory').textContent=target?.directory || '';
+      byId('merge-total').textContent=target?`合并后共 ${source.nodes.length+target.nodes.length} 个节点`:'';
+    };
+    review.onclick=async()=>{
+      const target=pages.get(select.value);
+      if (!target || review.disabled) return;
+      const detail=`来源 · ${source.label}（${count(source)}）\n${source.directory}\n\n目标 · ${target.label}（${count(target)}）\n${target.directory}\n\n合并后共 ${source.nodes.length+target.nodes.length} 个节点。只移除来源画布，原对话、执行目录和磁盘文件保持不变。`;
+      const panel=byId('modal-panel');
+      const block=e=>e.preventDefault();
+      review.disabled=true;
+      modal.addEventListener('cancel',block);
+      try {
+        if (!await askAction('确认合并工作区？',detail,'确认合并',true)) return;
+        const current=mergeWorkspaces(ui.snap);
+        if ([source,target].some(p=>JSON.stringify(current.get(p.id))!==JSON.stringify(p))) {
+          error.textContent='工作区或节点已变化，请关闭后重新核对。';
+          select.disabled=true;
+          return;
+        }
+        const pending=p=>p.nodes.some(id=>pendingNodeCreates.has(id) || pendingNodeEdits.has(id) ||
+          resolvingAttachments.has(draftKey(id,'images',p.id)));
+        if (pending(source) || pending(target)) {
+          error.textContent='节点或附件正在保存，请稍后重试。';
+          return;
+        }
+        error.textContent='';
+        review.textContent='合并中…';
+        panel.inert=true;
+        const snapshot=await callHub('mindflow.mutate',{op:'mergePage',pageId,targetPageId:target.id});
+        if (!snapshot?.pages?.some(p=>p.id===target.id) || snapshot.pages.some(p=>p.id===pageId)) throw Error('未收到合并后的工作区，请刷新核对');
+        movePageDrafts(source,target.id);
+        acceptChatSnapshot(snapshot);
+        closeModal();
+        displayPage(target.id);
+        showToast('已合并到「'+target.label+'」');
+      } catch (err) {
+        error.textContent='合并失败 · '+err.message;
+      } finally {
+        modal.removeEventListener('cancel',block);
+        panel.inert=false;
+        review.disabled=select.disabled;
+        review.textContent='核对合并';
+      }
+    };
   }

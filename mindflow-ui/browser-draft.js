@@ -80,8 +80,21 @@
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
     if (!ui.inspectorOpen || !node || composer.dataset.key!==draftKey(node.id,'chat')) return null;
     const target=browserTarget(page,node);
-    const key=JSON.stringify(['mf-browser-v1',composer.dataset.key,ui.snap.hubConfig?.workerId || 'local']);
+    const key=browserPreferenceKey(composer.dataset.key);
     return {target,key,node,page};
+  }
+
+  function browserPreferenceKey(key) {
+    return JSON.stringify(['mf-browser-v1',key,ui.snap.hubConfig?.workerId || 'local']);
+  }
+
+  function moveBrowserPreference(from,to) {
+    const key=browserPreferenceKey(from);
+    if (!rememberBrowser(key)) return;
+    try {
+      localStorage.setItem(browserPreferenceKey(to),'1');
+      localStorage.removeItem(key);
+    } catch {}
   }
 
   function rememberBrowser(key) {

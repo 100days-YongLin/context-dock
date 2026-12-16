@@ -41,7 +41,7 @@
   let outsideModal=false;
   modal.addEventListener('pointerdown',e=>{outsideModal=e.target===modal;});
   modal.addEventListener('click',e=>{
-    if(outsideModal&&e.target===modal)closeModal();
+    if(outsideModal&&e.target===modal&&!byId("modal-panel").inert)closeModal();
     outsideModal=false;
   });
   planDialog.setAttribute('aria-label','派活');

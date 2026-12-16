@@ -82,6 +82,7 @@
       </div>
       <footer class="mf-foot">
       ${ui.snap.pages.length > 1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(currentLabel)}」</button>` : ''}
+        ${!ui.activeOverview ? `<button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(activePage().id)}">合并到…</button>`:''}
         ${formCancel}<button class="icon-pill-btn primary" data-action="create-custom-page">新建</button>
       </footer>
     `);
@@ -235,6 +236,7 @@
       if (act==='edit-target') return editDeployTarget(resolveDeployTargets(ui.snap).find(t=>t.id===actionEl.dataset.targetId));
       if (act==='add-bot') return editBot();
       if (act==='edit-bot') return editBot(botById(actionEl.dataset.botId));
+      if (act==='merge-page') return openPageMerge(actionEl.dataset.pageId);
       if (act==='enter-partition-page') return selectPage(actionEl.dataset.pageId);
       const targetPageId=actionEl.dataset.pageId || actionEl.closest('.overview-partition')?.dataset.pageId || activePage()?.id;
       if (act==='resource-details') {

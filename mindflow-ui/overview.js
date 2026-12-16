@@ -147,6 +147,7 @@
       <div class="partition-head-row"><div class="partition-badge">
         ${part.hasLive?'<span class="dot working run-orbit"></span>':''}<span>${esc(title)}</span>
         <button type="button" class="partition-jump" data-action="enter-partition-page" data-page-id="${esc(part.page.id)}">进入画布 ↗</button>
+        <button type="button" class="partition-jump" data-action="merge-page" data-page-id="${esc(part.page.id)}">合并到…</button>
       </div></div>
       <div class="partition-frame">${body}</div></section>`;
   }

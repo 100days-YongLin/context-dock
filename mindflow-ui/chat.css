@@ -136,6 +136,11 @@
   .steer-btn { height:28px; padding:0 9px; border-radius:999px; border:1px solid var(--amber); background:var(--amber-soft); color:var(--amber-fg); font-weight:600; flex:none; }
   .steer-btn:hover:not(:disabled) { background:color-mix(in srgb,var(--amber) 26%,transparent); color:var(--amber-fg); }
   .compose-queue { display:flex; flex-direction:column; gap:5px; margin:8px 10px 2px; padding:7px 9px; border-radius:11px; background:var(--card); border:1px solid var(--border); max-height:145px; overflow-y:auto; }
+  .session-pause { color:var(--fg); font-size:13px; line-height:1.45; }
+  .session-pause header { display:flex; align-items:center; justify-content:space-between; gap:6px; color:var(--amber-fg); }
+  .session-pause button { flex:none; color:var(--accent-fg); font-weight:600; }
+  .session-pause p { margin:3px 0; overflow-wrap:anywhere; }
+  .queue-card.review .queue-state { color:var(--amber-fg); }
   .queue-head { font-size:11px; font-weight:600; color:var(--amber-fg); display:flex; align-items:center; justify-content:space-between; }
   .queue-card { position:relative; flex:none; display:flex; align-items:center; gap:7px; padding:4px 6px; border-radius:7px; background:var(--recessed); font-size:12px; }
   .queue-state { flex:none; color:var(--muted); font-size:11px; }
@@ -187,7 +192,7 @@
     .chat-bar .ins-meta:has(.effort-pill) .ico:last-child { display:none; }
   }
 
-  .tele-pill.status.pending-question, .ins-state-badge.pending-question {
+  .tele-pill.status:is(.pending-question,.blocked), .ins-state-badge:is(.pending-question,.blocked) {
     color:var(--amber-fg); background:var(--amber-soft); box-shadow:inset 0 0 0 1px #eea14c66;
   }
   #pending-question-card {

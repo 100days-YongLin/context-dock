@@ -99,12 +99,23 @@ export function parseJournalFacts(raw) {
     facts.lastError=facts.errorEntry.text
     facts.failureKey=String(failure.ordinal)
   }
+  if (facts.conflictOrdinal!=null) {
+    facts.sessionOccupied=true
+    facts.failureKey=String(facts.conflictOrdinal)
+    facts.lastError='会话被其他窗口或进程占用'
+  }
   return facts
 }
 
 // Read one epoch consistently for the sidebar, worker heartbeat and transcript.
 // A pointer left on a closed turn or a queued command alone is not execution.
 export const journalFactsSql=`json_object(
+  'conflictOrdinal',(SELECT j.ordinal FROM journal_items j WHERE j.session_id=s.session_id AND j.epoch=s.epoch
+    AND j.kind='status' AND ${visible('j')}
+    AND j.ordinal>coalesce((SELECT max(m.ordinal) FROM journal_items m WHERE m.session_id=s.session_id AND m.epoch=s.epoch
+      AND (m.kind='turn' OR m.message_role IN ('assistant','user')) AND ${visible('m')}),-1)
+    AND (lower(j.payload_json) LIKE '%conversationopenelsewhere%' OR lower(j.payload_json) LIKE '%active writer%'
+      OR lower(j.payload_json) LIKE '%another codex window%') ORDER BY j.ordinal DESC LIMIT 1),
   'hasChatState',s.session_id IS NOT NULL,
   'lastActivityAt',COALESCE(s.last_activity_at,0),
   'activeTurn',COALESCE(s.derived_turn_item_id,'')!='',
@@ -123,6 +134,7 @@ export const journalFactsSql=`json_object(
     AND j.root=1 AND j.hidden=0 AND j.kind='tool-call' AND json_extract(j.payload_json,'$.body.state')='running' AND ${currentTool}))`
 
 export function journalState(agent,meta) {
+  if (meta?.sessionOccupied) return 'failed'
   if (!meta?.hasChatState) return agent.state
   const busy=['working','waiting','blocked'].includes(agent.state)
   const cliAt=Number(agent.updatedAt || 0), journalAt=Number(meta.lastActivityAt || 0)
@@ -201,6 +213,8 @@ export async function journalPage(sid, cursor, db) {
     if (!row || !uuid.test(row.epoch)) return null
     const journal={...parseJournalFacts(row.facts),fetchedAt}
     const state=journalState({state:'done'},journal)
+    if (journal.sessionOccupied) return {epoch:row.epoch,entries:[],cursor:null,journal,state,pendingQuestion:null,
+      sessionOccupied:true,lastError:journal.lastError,failureKey:row.epoch+':'+journal.failureKey}
     return state==='working' ? {epoch:row.epoch,entries:[],cursor:null,journal,state,pendingQuestion:null} : null
   }
   const epoch = rows[0].epoch
@@ -224,7 +238,7 @@ export async function journalPage(sid, cursor, db) {
   }
   return {epoch,entries,...(retryText && {retryText}),
     ...(!cursor && {pendingQuestion:journal.lastTurnState==='failed'?null:normalizeQuestion(rows[0].pending,epoch),journal,
-      ...(journal.lastError && !journal.newTurn && {lastError:journal.lastError,failureKey:epoch+':'+journal.failureKey}),state:journalState({state:'done'},journal)}),
+      ...(journal.sessionOccupied && {sessionOccupied:true}),...(journal.lastError && (!journal.newTurn || journal.sessionOccupied) && {lastError:journal.lastError,failureKey:epoch+':'+journal.failureKey}),state:journalState({state:'done'},journal)}),
     cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
 
@@ -242,5 +256,5 @@ export async function readOrcaHistory(run,sid,cursor,environment='') {
   const args=['agent','read','orca_session_id:'+sid,'--limit','100']
   if (environment) args.push('--environment',environment)
   const data=await run(args,{timeoutMs:8000})
-  return {orcaSessionId:sid,agent:data.agent,pendingQuestion:null,state:data.state || 'done',entries:data.entries || []}
+  return {orcaSessionId:sid,agent:data.agent,lastError:data.lastError,failureKey:data.failureKey,pendingQuestion:null,state:data.state || 'done',entries:data.entries || []}
 }

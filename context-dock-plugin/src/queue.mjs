@@ -1,3 +1,5 @@
+import {assertAvailable,reviewSession,busy} from './delivery.mjs'
+import {claimDispatch} from './mindflow-lock.mjs'
 import {dispatchSource} from './parents.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy } from './handoff.mjs'
@@ -57,7 +59,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
   // before dispatch so a stale heartbeat cannot drain a second queued command.
   function guardFailure(input,node,live) {
     // During reconnect a missing journal is not evidence of successful completion.
-    if (live?.hasPendingQuestion || (node.orcaSessionId && !live?.state)) return true
+    if (node.sessionBlocked || live?.hasPendingQueue || live?.hasPendingQuestion || (node.orcaSessionId && !live?.state)) return true
     if (live?.state!=='failed') return false
     const key=node.orcaSessionId+':'+(live.failureKey || live.lastError || 'failed')
     if (node.queueResumeKey===key) return false
@@ -74,7 +76,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   function setPaused(input,paused) {
     const node=target(read(),input)
-    if (Boolean(node.queuePaused)===paused || (paused && !node.messageQueue?.length)) return
+    if (node.sessionBlocked || Boolean(node.queuePaused)===paused || (paused && !node.messageQueue?.length)) return
     save(state=>{
       queue(state,input,true)
       if (paused) target(state,input).queuePaused=true
@@ -105,32 +107,64 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     changed()
   }
 
-  async function deliver(input,steer=false) {
+  // Keep the claim through graph removal and sidecar cleanup, including across MCP processes.
+  async function exclusive(input,fn) {
+    if (!dir) return fn()
+    fs.mkdirSync(dir,{recursive:true,mode:0o700})
+    const release=claimDispatch(dir,null,input.itemId)
+    if (!release) throw Error('该消息正在发送')
+    try { return await fn() } finally { release() }
+  }
+  const deliver=(input,steer=false)=>exclusive(input,()=>sendItem(input,steer))
+  async function sendItem(input,steer) {
     const {pageId,nodeId,itemId}=input
     const state=read()
     if (!steer && target(state,input).queuePaused) return
+    assertAvailable(state,target(state,input).orcaSessionId)
     const items=queue(state,input)
     const item=items.find(q=>q.id===itemId)
     if (!steer && (!item || item!==items[0] || item.sendError || sending.has(itemId))) return
     if (!item || sending.has(itemId)) throw Error('消息正在发送或已移除')
+    const previous=item.sendError
+    let marked=false
     sending.add(itemId)
     try {
       requireCurrentPrompt(item.text)
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
-      if (target(state,input).queueResumeKey) save(s=>{delete target(s,input).queueResumeKey;return s})
+      const payload=load(item)
+      // A crash after dispatch but before acknowledgement must not replay the head.
+      // The per-item process lock protects this marker from concurrent removal.
+      save(s=>{
+        const node=target(s,input)
+        assertAvailable(s,node.orcaSessionId)
+        const items=queue(s,input,true)
+        const current=items.find(q=>q.id===itemId)
+        if (!current || (!steer && (current!==items[0] || current.sendError || node.queuePaused))) throw busy()
+        delete node.queueResumeKey
+        current.sendError='投递结果待核对，请检查原会话'
+        return s
+      })
+      marked=true
       if (steer) setPaused(input,false)
-      await send({pageId,nodeId,promptOverride:item.text,...load(item),steer,
+      await send({pageId,nodeId,promptOverride:item.text,...payload,steer,
         ...(item.dispatchedBy && {dispatchedBy:item.dispatchedBy}),
         ...(item.targetWorkDir && {targetWorkDir:item.targetWorkDir})},item.id)
       remove(input)
     } catch (err) {
       // A fresh journal can still be busy after a stale idle heartbeat. Nothing was launched.
-      if (!steer && err.message?.endsWith(handoffBusy)) return
+      if (!steer && (err.sessionBusy || err.message?.endsWith(handoffBusy))) {
+        if (marked) save(s=>{
+          const pending=queue(s,input,true).find(q=>q.id===itemId)
+          if (pending && !target(s,input).sessionBlocked && pending.sendError==='投递结果待核对，请检查原会话') pending.sendError=previous
+          return s
+        })
+        return
+      }
       save(state=>{
         const pending=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue?.find(q=>q.id===itemId)
-        if (pending && !target(state,input).queuePaused) {
+        if (pending && (!target(state,input).queuePaused || target(state,input).sessionBlocked)) {
           queue(state,input,true)
-          pending.sendError=/无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
+          pending.sendError=target(state,input).sessionBlocked ? target(state,input).sessionBlockReason : /无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
             ? err.message.slice(0,220) : '发送失败，请检查附件或重试'
         }
         return state
@@ -155,23 +189,25 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     }
     if (sending.has(itemId)) throw Error('该消息正在发送')
     if (op==='sendNow') { await deliver(input,true); return null }
-    if (op==='remove' || op==='withdraw') {
+    if (op==='remove' || op==='withdraw') return exclusive(input,()=>{
       const item=queue(read(),input).find(q=>q.id===itemId)
       if (!item) throw Error('该排队消息已发送或不存在')
       const withdrawn=op==='withdraw' ? {...item,...load(item)} : null
       remove(input)
       return withdrawn
-    }
+    })
     let added
     try {
       save(state=>{
         const items=queue(state,input,true)
         const node=target(state,input)
+        if (op==='resume' && reviewSession(state,node,input)) return state
+        if (op==='enqueue' && input.dispatchedBy) assertAvailable(state,node.orcaSessionId)
         if (op==='resume' && node.queueFailure) {
           node.queueResumeKey=node.queueFailure
           delete node.queueFailure
         }
-        if (op==='resume' || (op==='enqueue' && !node.queueFailure && !input.dispatchedBy)) delete node.queuePaused
+        if (op==='resume' || (op==='enqueue' && !node.sessionBlocked && !node.queueFailure && !input.dispatchedBy)) delete node.queuePaused
         if (op==='resume') return state
         if (op==='reorder') reorderMessageQueue(items,input)
         else if (op==='enqueue') {

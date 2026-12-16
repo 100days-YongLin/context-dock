@@ -64,7 +64,7 @@ async function fixture(t,browser) {
     await p.evaluate(s=>window.feed.dispatchEvent(new MessageEvent('mindflow.changed',{data:JSON.stringify(s)})),snap)
     await rendered(text)
   }
-  return {p,entries,update,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
+  return {p,node,entries,update,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
 }
 
 // Use a wheel gesture and a text range. Measuring scrollTop alone misses a
@@ -120,6 +120,18 @@ test('chat reading position in isolated Chromium',{
     const distance=await gap(f.p)
     assert.ok(distance>10 && distance<90)
     await stable(t,f,3)
+  })
+  await t.test('session pause and recovery keep the visible paragraph in place',async t=>{
+    const f=await fixture(t,browser)
+    await wheel(f.p,-900)
+    const anchor=await position(f.p)
+    for (const blocked of [true,false]) {
+      Object.assign(f.node,{sessionBlocked:blocked,sessionBlockReason:blocked?'会话被占用':'',queuePaused:blocked})
+      await f.update(blocked?'暂停派发':'恢复派发')
+      assert.equal(await f.p.locator('.session-pause').isVisible(),blocked)
+      const after=await position(f.p,anchor.text)
+      assert.ok(after.visible && Math.abs(after.y-anchor.y)<=2)
+    }
   })
   await t.test('middle stays still during updates, returning to bottom resumes following',async t=>{
     const f=await fixture(t,browser)

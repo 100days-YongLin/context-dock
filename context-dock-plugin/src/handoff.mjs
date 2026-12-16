@@ -1,3 +1,4 @@
+import {sendVerified} from './delivery.mjs'
 import { isCodexThread, requireManaged } from './codex-native.mjs'
 import { unpackPrompt } from './prompt-decoder.mjs'
 import { effortChanged } from './subagent.mjs'
@@ -49,20 +50,22 @@ export function answerDelivery(result,sid) {
 }
 
 // A question answer is pinned to one chat. Never launch, interrupt or retry as ordinary input.
-export async function sendQuestionAnswer(run,node,expectedSessionId,text,{environment='local',signal}={}) {
+export async function sendQuestionAnswer(run,node,expectedSessionId,text,{environment='local',signal,verify=false,reviewed=node.sessionReviewed}={}) {
   questionReply(node,{answerQuestion:true,expectedSessionId})
   if (typeof text!=='string' || !text.trim()) throw Error('请提供明确答复')
   let result
   try {
-    result=await run(['agent','send','orca_session_id:'+expectedSessionId,text.trim(),'--now','--environment',environment],
-      {signal,timeoutMs:18000})
+    const args=['agent','send','orca_session_id:'+expectedSessionId,text.trim(),'--now','--environment',environment]
+    const options={signal,timeoutMs:18000}
+    result=verify ? await sendVerified(run,args,options,reviewed) : await run(args,options)
   } catch (error) {
+    if (error.sessionBlockReason || error.notSent) throw error
     if (/Nothing was sent\.\s*$|^未找到 Orca CLI:/.test(error.message) || ['ENOENT','EACCES'].includes(error.code)) {
       throw Object.assign(Error('Orca 未发送答复，请核对原会话后重试'),{notSent:true})
     }
     throw Error('答复投递结果未知，请先核对原会话，勿重复提交')
   }
-  const delivery=answerDelivery(result,expectedSessionId)
+  const delivery=verify ? 'confirmed' : answerDelivery(result,expectedSessionId)
   return {orcaSessionId:expectedSessionId,mode:'steered',answerDelivery:delivery}
 }
 

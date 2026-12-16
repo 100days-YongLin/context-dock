@@ -92,6 +92,7 @@
       const current=owner?.nodes.find(n=>n.id===node.id);
       if (!current || isLegacyCodex(current) || owner.id!==page.id || current.orcaSessionId!==sid ||
           (current.sessionHost || current.host)!==host || (current.pendingQuestionKey && current.pendingQuestionKey!==key)) return;
+      if (current.sessionBlocked) return showToast(sessionPauseLabel(current)+'，请打开对话核对并恢复派发');
       if (canvasCard) {
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;
       } else if (ui.inspectorNodeId!==node.id) return;
@@ -170,7 +171,7 @@
     const queue=node?.messageQueue;
     if (!Array.isArray(queue) || !queue.length || node.kind==='resource' || node.planId || isLegacyCodex(node)) return null;
     return {count:queue.length,rows:queue.slice(0,3).map(canvasQueuePreview),
-      status:queue[0].sendError?'发送失败':node.queuePaused?'已暂停':''};
+      status:node.sessionBlocked?sessionPauseLabel(node):queue[0].sendError?queueErrorLabel(queue[0].sendError):node.queuePaused?'已暂停':''};
   }
 
   function canvasQueueBubble(page,node,{count,rows,status}) {

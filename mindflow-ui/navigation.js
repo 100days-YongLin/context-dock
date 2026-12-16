@@ -36,6 +36,31 @@
       /^(?:orca_session_id:)?codex-native:/i.test(node.orcaSessionId?.trim());
   }
 
+  // Recognize both the Dashboard's normalized reasons and older raw Codex errors.
+  function deliveryIssue(reason) {
+    if (!reason) return '';
+    if (/conversationOpenElsewhere|active[ _-]?writer|another (?:codex )?window.{0,55}conversation open|conversation (?:is )?(?:already )?open (?:elsewhere|in another)|会话被其他窗口|会话(?:已)?被占用|会话被.{1,16}占用/i.test(reason)) return '会话被占用';
+    if (/Orca 已排队|回执显示答复已排队/.test(reason)) return 'Orca 已排队';
+    if (/Orca 已退回/.test(reason)) return 'Orca 已退回';
+    if (/投递结果未知|尚未确认送达|operation_unknown|ownership_unknown/.test(reason)) return '送达未确认';
+    return '';
+  }
+
+  function queueErrorLabel(reason) {
+    return deliveryIssue(reason) || /未确认|待核对|请核对原会话|是否送达|结果不确定/.test(reason) ? '待核对' : '发送失败';
+  }
+
+  function sessionPauseLabel(node) {
+    return deliveryIssue(node.sessionBlockReason || node.lastError) || '送达未确认';
+  }
+
+  function sessionPauseHint(issue) {
+    const hint=issue==='会话被占用'?'先关闭另一窗口、终端或聊天中的对应会话。'
+      :issue==='Orca 已排队'?'尚未确认送达，请勿重复发送。'
+      :issue==='Orca 已退回'?'这条消息未送达。':'';
+    return hint+'核对 Orca 历史和待发项，避免重复发送。';
+  }
+
   function sessionRelay(node) {
     if (!node.orcaSessionId || isLegacyCodex(node)) return '';
     const owner=node.sessionHost || node.launchedHost;
@@ -114,6 +139,7 @@
 
   function cardStatus(node,host,plan,page=activePage(),children) {
     if (isLegacyCodex(node)) return {state:'idle',label:'只读历史',dot:'idle'};
+    if (node.sessionBlocked) return {state:'blocked',label:sessionPauseLabel(node),dot:'blocked'};
     if (node.liveState==='interrupted') return {state:'interrupted',label:'已中断',dot:'idle'};
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
@@ -128,6 +154,10 @@
     else if (state!=='offline' && (node.liveState==='blocked' || plan?.attention)) label='需处理';
     else if (working && sending) label='派发中';
     else if (plan && state==='idle') label=planActivity(plan);
+    if (node.messageQueue?.length && state==='done') {
+      const paused=node.queuePaused || node.messageQueue[0].sendError;
+      return {state:paused?'blocked':'idle',label:(paused?'待处理':'待发')+' · '+node.messageQueue.length,dot:paused?'blocked':'idle'};
+    }
     if (node.messageQueue?.length) label+=' · 队列'+node.messageQueue.length;
     return {state,label,dot:waiting?'working':state};
   }

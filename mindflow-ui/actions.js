@@ -282,7 +282,7 @@
       if (act === 'stop-inspector-prompt') return void stopInspectorPrompt();
       if (act === 'resume-message-queue') {
         const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
-        if (node?.queuePaused) void writeQueue(page,node,{op:'resume'});
+        if (node?.queuePaused || node?.sessionBlocked) void resumeMessageQueue(page,node);
         return;
       }
       if (act === 'send-inspector-prompt') return void sendInspectorPrompt({ steer: false });

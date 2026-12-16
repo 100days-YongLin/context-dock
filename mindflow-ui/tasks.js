@@ -292,7 +292,8 @@
       const snapshot=await promise;
       const saved=snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
       if (!saved) throw Error('服务端未返回新任务');
-      launched=immediate && !pending.cancelLaunch;
+      launched=immediate && !pending.cancelLaunch && !snapshot.dispatchQueued && !saved.sessionBlocked;
+      if (snapshot.dispatchQueued) showToast('已保存到待发队列，尚未发送');
       const current=ui.snap.pages.find(p=>p.id===pageId);
       const live=current?.nodes.find(n=>n.id===nodeId);
       if (live) {

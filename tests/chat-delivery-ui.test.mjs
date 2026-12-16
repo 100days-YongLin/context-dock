@@ -13,7 +13,7 @@ const question={id:'choice',ordinal:7,questions:[{title:'采用哪种方案？',
 const entry=(role,text,ordinal)=>({role,text,ordinal})
 const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
 
-async function fixture(t,browser,{working=false,queued=0,asking=false,prior=false}={}) {
+async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=false,asking=false,prior=false}={}) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const snap=sampleSnapshot(), page=snap.pages[0], [node,other]=page.nodes
   snap.pages=[page]
@@ -24,6 +24,14 @@ async function fixture(t,browser,{working=false,queued=0,asking=false,prior=fals
   if (working) node.liveState='working'
   if (asking) Object.assign(node,{liveState:'waiting',hasPendingQuestion:true,pendingQuestionKey:node.orcaSessionId+':7'})
   node.messageQueue=Array.from({length:queued},(_,i)=>({id:'queued-'+i,text:message}))
+  if (blocked || conflict) {
+    Object.assign(node,{agent:'codex',model:'gpt-5'})
+    snap.catalog.models.push({value:'codex::gpt-5',label:'Codex · GPT-5'})
+  }
+  if (blocked) {
+    Object.assign(node,{sessionBlocked:true,sessionBlockReason:blocked,queuePaused:true})
+    if (!queued) delete node.messageQueue
+  }
   node.queueRevision=1
   const entries=[entry('user',prior?message:'开始调研',1),entry('assistant','就绪',2)]
   const errors=[],calls=[],gates=new Map()
@@ -65,6 +73,11 @@ async function fixture(t,browser,{working=false,queued=0,asking=false,prior=fals
     if (name==='mindflow.readChat') {
       if (input.nodeId===other.id) return respond({state:'done',entries:[entry('assistant','另一条对话',1)]})
       await pause('history')
+      if (conflict) {
+        Object.assign(node,{liveState:'failed',sessionBlocked:true,sessionBlockReason:'会话被其他窗口或进程占用',queuePaused:true})
+        return respond({entries,state:'failed',sessionOccupied:true,orcaSessionId:node.orcaSessionId,
+          failureKey:'demo:3',lastError:'conversationOpenElsewhere',epoch:'demo'})
+      }
       return respond({state:node.liveState,orcaSessionId:node.orcaSessionId,epoch:'demo',entries,
         pendingQuestion:node.hasPendingQuestion?question:null})
     }
@@ -74,14 +87,28 @@ async function fixture(t,browser,{working=false,queued=0,asking=false,prior=fals
     }
     calls.push({op,input})
     await pause(op)
+    if (state.fail===op && state.pauseOnError) {
+      Object.assign(node,{sessionBlocked:true,sessionBlockReason:state.reason,queuePaused:true})
+      node.queueRevision++
+    }
     if (state.fail===op) return route.fulfill({json:{ok:false,error:state.reason || '模拟网络失败'}})
     if (name==='mindflow.runNode') {
+      if (state.dispatchQueued) {
+        node.messageQueue.push({id:'deferred',text:input.promptOverride})
+        node.queueRevision++
+        return respond({...snap,dispatchQueued:true})
+      }
       node.liveState='working'
       node.hasPendingQuestion=false
       node.pendingQuestionKey=''
       return respond(snap)
     }
-    if (op==='enqueue') node.messageQueue.push({id:input.itemId,text:input.text,
+    if (op==='resume') {
+      for (const q of node.messageQueue || []) q.sendError ||= '请核对原会话后手动发送或移除'
+      delete node.queuePaused
+      delete node.sessionBlocked
+      delete node.sessionBlockReason
+    } else if (op==='enqueue') node.messageQueue.push({id:input.itemId,text:input.text,
       imageMeta:input.images.map(({name})=>({name})),fileMeta:input.files.map(({name})=>({name}))})
     else if (op==='sendNow' || op==='remove') node.messageQueue=node.messageQueue.filter(q=>q.id!==input.itemId)
     else errors.push('unexpected '+op)
@@ -418,6 +445,104 @@ test('chat delivery in isolated Chromium',{
     await p.waitForSelector('.optimistic [data-opt-op=retry]')
     assert.equal(await p.locator('.optimistic img').getAttribute('src'),f.calls[0].input.images[0].dataUrl)
   }
+  const resume='#compose-queue [data-action="resume-message-queue"]'
+  const accept='#action-confirm [value="accept"]'
+  const occupied='Another Codex window, terminal or chat has this conversation open. Close it there and try again.'
+  await t.test('a conflict first observed in history refreshes the hold without retrying the failed turn',async t=>{
+    const {p,calls}=await fixture(t,browser,{conflict:true})
+    await p.locator(resume).waitFor()
+    assert.match(await p.innerText('.turn-error'),/会话被占用/)
+    assert.equal(await p.locator('[data-turn-op=retry]').count(),0)
+    assert.equal(calls.length,0)
+  })
+  await t.test('occupied session without queued messages requires review and keeps the draft and image',async t=>{
+    const {p,calls,node,hold}=await fixture(t,browser,{blocked:occupied})
+    await p.setViewportSize({width:375,height:667})
+    await p.fill('#ins-input',message)
+    await p.setInputFiles('#chat-image-input',pics[0])
+    await p.waitForSelector('#compose-images img')
+    await p.locator(resume).waitFor()
+    assert.match(await p.innerText('.session-pause'),/会话被占用.*已暂停派发.*关闭另一.*Orca 历史/s)
+    assert.ok(await p.isDisabled('#ins-send-btn'))
+    await p.press('#ins-input','Control+Enter')
+    await p.click(resume)
+    assert.match(await p.innerText('#confirm-detail'),/核对 Orca 历史和待发项.*恢复不会自动重发.*逐条核对/)
+    await p.click('#action-confirm [value="cancel"]')
+    assert.equal(calls.length,0)
+    const release=hold('resume')
+    await p.click(resume)
+    await p.click(accept)
+    await release.entered()
+    assert.ok(await p.isDisabled(resume))
+    release()
+    await p.waitForSelector(resume,{state:'hidden'})
+    assert.deepEqual(calls.map(c=>c.input),[{op:'resume',pageId:'source',nodeId:node.id,expectedSessionId:node.orcaSessionId,reviewed:true}])
+    assert.equal(await p.inputValue('#ins-input'),message)
+    assert.ok(await p.isEnabled('#ins-send-btn'))
+    assert.equal(await p.locator('#compose-images img').count(),1)
+  })
+  await t.test('reviewing an uncertain send leaves the item in place until separately confirmed',async t=>{
+    const {p,calls}=await fixture(t,browser,{blocked:'发送结果未确认',queued:1})
+    assert.match(await p.innerText('.session-pause'),/送达未确认/)
+    assert.equal(await p.locator(sendNow).count(),0)
+    await p.click(resume)
+    await p.click(accept)
+    await p.locator(sendNow).waitFor()
+    assert.equal(await p.innerText(queue+' .queue-state'),'待核对')
+    await p.click(sendNow)
+    await p.click('#action-confirm [value="cancel"]')
+    assert.deepEqual(calls.map(c=>c.op),['resume'])
+    assert.equal(await count(p),0)
+    await p.click(sendNow)
+    await p.click(accept)
+    await p.waitForSelector('.msg-delivery.sent')
+    assert.deepEqual(calls.map(c=>c.op),['resume','sendNow'])
+  })
+  await t.test('runNode dispatchQueued only paints the queue, never a sent message',async t=>{
+    const f=await fixture(t,browser)
+    f.dispatchQueued=true
+    await f.p.fill('#ins-input',message)
+    await f.p.click('#ins-send-btn')
+    await f.p.locator(queue).waitFor()
+    assert.equal(await f.p.locator('.optimistic, .msg-delivery.sent').count(),0)
+    assert.equal(await f.p.innerText(queue+' .queue-text'),message)
+    assert.deepEqual(f.calls.map(c=>c.op),['mindflow.runNode'])
+  })
+  for (const [reason,label] of [
+    ['会话被其他窗口或进程占用，请先退出占用端，再核对原会话与待发消息后手动恢复','会话被占用'],
+    ['Orca 已排队，尚未确认送达，请核对原会话和待发消息后手动恢复，勿重复发送','Orca 已排队'],
+    ['Orca 投递结果未知，请核对原会话和待发消息后手动恢复，勿重复发送','送达未确认'],
+    ['Orca 已退回消息，未送达，请核对原会话与待发消息后手动恢复','Orca 已退回']
+  ]) await t.test(label+' refreshes the hold, preserves the image and never claims success',async t=>{
+    const f=await fixture(t,browser)
+    f.pauseOnError=true
+    await sendImage(f,reason)
+    await f.p.locator(resume).waitFor()
+    for (const selector of ['.msg-delivery','.session-pause']) {
+      const text=await f.p.innerText(selector)
+      assert.ok(text.includes(label),text)
+      assert.doesNotMatch(text,/已提交|连接中断|发送失败/)
+    }
+    await f.p.click('[data-opt-op=retry]')
+    await f.p.click('[data-opt-op=restore]')
+    await reopen(f.p)
+    assert.equal(await f.p.inputValue('#ins-input'),message)
+    assert.equal(await f.p.locator('#compose-images img').count(),1)
+    assert.deepEqual(f.calls.map(c=>c.op),['mindflow.runNode'])
+  })
+  await t.test('legacy Codex conflict stays editable without resending or inventing a resume operation',async t=>{
+    const f=await fixture(t,browser)
+    await sendImage(f,occupied)
+    assert.match(await f.p.innerText('.msg-delivery'),/会话被占用.*先关闭.*核对/)
+    await reopen(f.p)
+    assert.equal(await f.p.locator(resume).count(),0)
+    await f.p.click('[data-opt-op=retry]')
+    await f.p.click('#action-confirm [value="cancel"]')
+    await f.p.click('[data-opt-op=restore]')
+    assert.equal(await f.p.inputValue('#ins-input'),message)
+    assert.equal(await f.p.locator('#compose-images img').count(),1)
+    assert.equal(f.calls.length,1)
+  })
   await t.test('legacy fetch failed keeps image and editable text without resending',async t=>{
     const f=await fixture(t,browser,{prior:true})
     await sendImage(f,'fetch failed')

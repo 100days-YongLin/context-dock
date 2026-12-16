@@ -337,7 +337,7 @@ export function createStandaloneHub({
         const index = target.queue.findIndex((queued) => queued.jobId === jobId)
         if (index >= 0) target.queue.splice(index, 1)
         else {
-          reject(new Error(`「${target.label}」已领取任务，结果尚未确认。请先检查会话，避免重复派发。`))
+          reject(Object.assign(Error(`「${target.label}」已领取任务，结果尚未确认。请先检查会话，避免重复派发。`),{code:'HUB_CLAIM_TIMEOUT'}))
           return
         }
         reject(Object.assign(Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`),{notSent:true}))

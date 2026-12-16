@@ -26,10 +26,15 @@ export function assertAvailable(state,sid) {
   if (blocked) throw Object.assign(Error(blocked.sessionBlockReason || occupied),{notSent:true})
 }
 
-function pauseSession(state,sid,reason,key) {
+// Keep only the time and a fixed classification. Worker errors can contain prompts.
+function pauseSession(state,sid,reason,key,stage) {
+  const at=Date.now()
+  const cause=reason===occupied?'occupied':reason===queued?'queued':reason===returned?'returned':stage
   for (const n of aliases(state,sid)) {
     if (key && n.sessionReviewed===key && !n.sessionBlocked) continue
     if (n.sessionBlocked && n.sessionBlockKey===key && n.sessionBlockReason===reason) continue
+    n.sessionBlockedAt=at
+    n.sessionBlockCause=cause
     n.sessionBlocked=true
     n.sessionBlockReason=reason
     n.sessionBlockKey=key
@@ -56,6 +61,8 @@ export function reviewSession(state,node,input) {
   for (const n of group) {
     if (n.sessionBlockKey) n.sessionReviewed=n.queueResumeKey=n.sessionBlockKey
     delete n.sessionBlocked
+    delete n.sessionBlockedAt
+    delete n.sessionBlockCause
     delete n.sessionBlockReason
     delete n.sessionBlockKey
     delete n.queuePaused
@@ -68,11 +75,15 @@ export function reviewSession(state,node,input) {
 }
 
 export function recordDispatchError(save,sid,error) {
+  return recordFailure(save,sid,error,'local_unconfirmed')
+}
+
+function recordFailure(save,sid,error,stage) {
   const reason=[occupied,unknown,returned,queued].find(r=>error.sessionBlockReason===r || error.message?.includes(r)) ||
     (isOccupied(error.code) || isOccupied(error.message) ? occupied :
       !error.notSent && /已领取任务|结果未知|回执显示答复已排队|operation_unknown|ownership_unknown|may already have reached/i.test(error.message) ? unknown : '')
   if (reason && sid) {
-    save(state=>pauseSession(state,sid,reason,error.failureKey))
+    save(state=>pauseSession(state,sid,reason,error.failureKey,stage))
     error.message=reason
     error.sessionBlockReason=reason
   }
@@ -189,23 +200,27 @@ export function hubDispatch({read,save,dispatch,changed}) {
     const state=read()
     assertAvailable(state,sid)
     active.add(sid)
+    let stage='worker_unconfirmed'
     try {
       const reviewed=aliases(state,sid).find(n=>n.sessionReviewed)?.sessionReviewed
       const result=await dispatch(host,type,{...payload,sessionReviewed:reviewed},...args)
+      const mismatch=result?.orcaSessionId && result.orcaSessionId!==sid ||
+        result?.workerId && host!=='auto' && result.workerId!==host
+      stage=mismatch?'receipt_mismatch':'receipt_unverified'
       if (payload.answerQuestion) {
         const status=receiptStatus(result,sid,true)
         if (status==='queued') throw hold(queued)
         if (status==='pending') throw hold(unknown)
       } else if (!payload.forceNewLaunch && !payload.modelChanged) {
         const status=receiptStatus(result,sid,true)
-        if (result?.orcaSessionId!==sid || result?.workerId && host!=='auto' && result.workerId!==host) throw hold(unknown)
+        if (!result?.orcaSessionId || mismatch) throw hold(unknown)
         if (status==='queued') throw hold(queued)
         if (status!=='confirmed') throw hold(unknown)
       }
       assertAvailable(read(),sid)
       return result
     } catch (e) {
-      recordDispatchError(save,sid,e)
+      recordFailure(save,sid,e,e.code==='HUB_CLAIM_TIMEOUT'?'hub_claim_timeout':stage)
       if (e.sessionBlockReason) changed()
       throw e
     } finally { active.delete(sid) }

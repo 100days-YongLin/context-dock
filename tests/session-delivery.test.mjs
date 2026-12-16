@@ -146,3 +146,42 @@ test('admission and a user-only echo in a working environment are not delivery p
   await assert.rejects(sendVerified(run,['agent','send','orca_session_id:s','demo','--environment','mock']),/投递结果未知/)
   assert.equal(sends,1)
 })
+
+test('unknown delivery records only incident time and fixed stage across aliases until review',async()=>{
+  for (const [cause,result] of [
+    ['hub_claim_timeout',Object.assign(Error('private 已领取任务，结果尚未确认'),{code:'HUB_CLAIM_TIMEOUT'})],
+    ['worker_unconfirmed',Error('private 投递结果未知')],
+    ['receipt_unverified',{orcaSessionId:'s',mode:'sent',detail:'private'}],
+    ['receipt_mismatch',{orcaSessionId:'private',delivery:'confirmed'}],
+    ['receipt_mismatch',{orcaSessionId:'s',workerId:'private',delivery:'confirmed'}]
+  ]) {
+    const [node,alias]=[{orcaSessionId:'s'},{orcaSessionId:'s'}]
+    const state={pages:[{nodes:[node]},{nodes:[alias]}]}
+    let count=0
+    const send=hubDispatch({read:()=>state,save:fn=>fn(state),changed(){},dispatch:async()=>{
+      count++
+      if (result instanceof Error) throw result
+      return result
+    }})
+    const run=()=>send('w','runNode',{node})
+    const start=Date.now()
+    await assert.rejects(run(),/投递结果未知/)
+    const at=node.sessionBlockedAt
+    assert.ok(at>=start && at<=Date.now())
+    await assert.rejects(run(),/投递结果未知/)
+    assert.equal(count,1)
+    assert.doesNotMatch(JSON.stringify(state),/private/)
+    for (const n of [node,alias]) {
+      assert.equal(n.sessionBlockedAt,at)
+      assert.equal(n.sessionBlockCause,cause)
+      assert.equal(n.queueRevision,1)
+      assert.ok(n.sessionBlocked && n.queuePaused)
+    }
+    reviewSession(state,node,{reviewed:true,expectedSessionId:'s'})
+    for (const n of [node,alias]) {
+      assert.equal(n.sessionBlockedAt,undefined)
+      assert.equal(n.sessionBlockCause,undefined)
+    }
+    assert.equal(count,1)
+  }
+})

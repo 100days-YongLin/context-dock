@@ -117,7 +117,9 @@ test('chat file context menu, shortcuts, copied paths and remote preview', {
     await item('system').click()
     assert.equal(calls.length,2)
     await p.reload()
-    await p.click('.wf-node .task-row')
+    // Navigation restores the open chat over the canvas, including on narrow screens.
+    await link.waitFor({state:'visible'})
+    assert.equal(await link.innerText(),'chap01.tex')
     await check(()=>link.click(),'system')
     await check(()=>link.click({modifiers:['Meta']}),'orca')
     await check(()=>link.click({modifiers:['Shift','Meta']}),'system')

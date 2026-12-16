@@ -136,35 +136,55 @@
     return (nodeId && optimisticSends.get(nodeId)) || [];
   }
 
-  function reconcileOptimisticSends(nodeId, entries) {
+  function reconcileOptimisticSends(nodeId, entries, pageId) {
     const list = optimisticSends.get(nodeId);
     if (!list?.length || !Array.isArray(entries)) return;
-    const userEntries = entries.filter(e => e && e.role === 'user');
-    const now = Date.now();
-    const kept = list.filter(opt => {
-      if (opt.state === 'failed') return true;
-      const tailUsers = userEntries.slice(Math.max(0, opt.baselineUserCount || 0));
-      const normOpt = String(opt.text || '').trim();
-      const matched = tailUsers.some(e => {
-        const raw = String(e.text || e.content || e.summary || '').trim();
-        const unpackedText = browserText(unpackPrompt(raw)).trim();
-        const normalizedUnpacked = (unpackedText === '请查看附图。' || unpackedText === '请查看并处理所附文件。') ? '' : unpackedText;
-        if (normOpt && (unpackedText === normOpt || (!raw.includes('【MindFlow 对话接力】') && raw.includes(normOpt)))) return true;
-        if (!normOpt && !normalizedUnpacked) return true;
-        return false;
-      });
-      if (matched) return false;
-      if (opt.state === 'sent' && opt.sentAt && now - opt.sentAt > 25000 && userEntries.length > (opt.baselineUserCount || 0)) {
-        return false;
+    const users=entries.filter(e=>e?.role==='user');
+    // A persisted turn can retire exactly one send, even across repeated polls.
+    const consumed=new Map();
+    const kept=list.filter(opt=>{
+      if ((pageId && opt.pageId!==pageId) || opt.state==='failed') return true;
+      if (opt.waitingForWrite) {
+        // This write has not started. Even an identical turn belongs to an earlier send.
+        opt.cold=false;
+        opt.baselineUserCount=users.length;
+        opt.afterOrdinal=entries.at(-1)?.ordinal;
+        return true;
       }
-      return true;
+      if (opt.cold) {
+        opt.cold=false;
+        // The first read can already include the echo. Ignore completed old
+        // exchanges, but still compare the new tail of this first window.
+        let boundary=entries.findLastIndex(e=>e.role==='assistant' && opt.previousReply && e.text===opt.previousReply);
+        if (boundary<0) boundary=entries.findLastIndex(e=>e.role==='assistant');
+        opt.baselineUserCount=entries.slice(0,boundary+1).filter(e=>e.role==='user').length;
+        opt.afterOrdinal=entries[boundary]?.ordinal;
+      }
+      const text=String(opt.text || '').trim();
+      const prior=consumed.get(text);
+      if (prior) {
+        opt.baselineUserCount=Math.max(opt.baselineUserCount || 0,prior.count);
+        if (Number.isSafeInteger(prior.ordinal)) opt.afterOrdinal=Math.max(opt.afterOrdinal ?? -1,prior.ordinal);
+      }
+      const index=users.findIndex((entry,i)=>{
+        if (Number.isSafeInteger(opt.afterOrdinal) && Number.isSafeInteger(entry.ordinal)
+          ? entry.ordinal<=opt.afterOrdinal : i<(opt.baselineUserCount || 0)) return false;
+        const raw=String(entry.text || entry.content || entry.summary || '').trim();
+        const actual=browserText(unpackPrompt(raw)).trim();
+        if (opt.answerQuestion && actual.replace(/\s+/g,' ').includes(text.replace(/\s+/g,' '))) return true;
+        return actual===text || (!text && ['请查看附图。','请查看并处理所附文件。'].includes(actual));
+      });
+      if (index<0) return true;
+      consumed.set(text,{count:index+1,ordinal:users[index].ordinal});
+      opt.persisted=true;
+      return false;
     });
     if (kept.length) optimisticSends.set(nodeId, kept);
     else optimisticSends.delete(nodeId);
   }
 
-  function renderOptimisticBubblesHtml(nodeId) {
-    const list = getNodeOptimisticSends(nodeId);
+  function renderOptimisticBubblesHtml(nodeId,pageId) {
+    const list=getNodeOptimisticSends(nodeId).filter(o=>o.pageId===pageId && !o.stopped);
     if (!list.length) return '';
     return list.map(opt => {
       const hasMediaOnly = (opt.images?.length || 0) > 0 && !String(opt.text || '').trim();
@@ -183,10 +203,11 @@
       let statusHtml = '';
       if (opt.state === 'sending') {
         const sizeNote = opt.totalBytes > 180 * 1024 && typeof formatFileSize === 'function' ? ` (${formatFileSize(opt.totalBytes)})` : '';
-        const label = opt.launching ? `正在启动会话并发送${sizeNote}…` : opt.steer ? `正在插队发送${sizeNote}…` : `正在发送${sizeNote}…`;
+        const label = opt.answerQuestion ? '正在发送答复…' : opt.waitingForWrite ? '等待插队发送…' :
+          opt.launching ? `正在启动会话并发送${sizeNote}…` : opt.steer ? `正在插队发送${sizeNote}…` : `正在发送${sizeNote}…`;
         statusHtml = `<div class="msg-delivery sending" role="status">${ICONS.spinner}<span>${esc(label)}</span></div>`;
       } else if (opt.state === 'sent') {
-        statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已送达 · 等待模型响应…</span></div>`;
+        statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已提交 · 等待对话同步…</span></div>`;
       } else if (opt.state === 'failed') {
         statusHtml = `<div class="msg-delivery failed" role="alert">
           <span class="msg-delivery-err">${/已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+esc(opt.error || '网络异常')}</span>
@@ -226,22 +247,30 @@
 
   function paintChat(box, html, messages, follow) {
     const nodeId = ui.inspectorNodeId;
+    const pageId=activePage()?.id;
     box.messages = messages;
     box.baseHtml = html;
     if (nodeId && Array.isArray(messages) && messages.length) {
-      reconcileOptimisticSends(nodeId, messages);
+      reconcileOptimisticSends(nodeId, messages, pageId);
     }
-    const optHtml = renderOptimisticBubblesHtml(nodeId);
+    const optHtml = renderOptimisticBubblesHtml(nodeId,pageId);
     const effectiveBase = optHtml && box.isPlaceholder ? '' : html;
     const fullHtml = effectiveBase + optHtml;
     if (box.lastHtml !== fullHtml) {
-      const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
-      box.innerHTML = fullHtml;
+      // Keep long transcripts, previews and expanded tools mounted on delivery changes.
+      if (box.lastHtml!=null && box.renderedBase===effectiveBase) {
+        for (const el of box.querySelectorAll(':scope > .optimistic')) el.remove();
+        box.insertAdjacentHTML('beforeend',optHtml);
+      } else {
+        const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
+        box.innerHTML = fullHtml;
+        box.renderedBase=effectiveBase;
+        void loadPreviews(box);
+        for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
+      }
       box.lastHtml = fullHtml;
       updateSendAvailability();
-      void loadPreviews(box);
       bindOptimisticPreviews(box, nodeId);
-      for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
     }
     if (follow) box.scrollTop = box.scrollHeight;
   }
@@ -249,7 +278,7 @@
   function repaintOptimisticInPlace(nodeId, follow = false) {
     if (ui.inspectorNodeId !== nodeId) return;
     const box = byId('ins-messages');
-    if (!box) return;
+    if (!box || box.ownerKey!==queueKey(activePage()?.id,nodeId)) return;
     paintChat(box, box.baseHtml ?? '', box.messages || [], follow);
   }
 
@@ -365,6 +394,7 @@
       renderPendingQuestion(page,node,null);
       ui.chatReqSeq++;
       box.dataset.stream = stream;
+      box.ownerKey=queueKey(page.id,node.id);
       box.lastHtml = null;
       box.baseHtml = '';
       box.isPlaceholder = false;
@@ -378,10 +408,16 @@
       paintChat(box,'<div class="history-empty">此节点没有已绑定的历史会话。</div>',[],false);
       return;
     }
+    const creation=pendingNodeCreates.get(node.id);
+    if (creation?.node.planStepState==='sending' && !creation.feedback && !creation.cancelLaunch) {
+      creation.feedback={id:'launch_'+node.id,pageId:page.id,nodeId:node.id,state:'sending',
+        launching:true,text:creation.node.prompt,createdAt:Date.now()};
+      optimisticSends.set(node.id,[...getNodeOptimisticSends(node.id),creation.feedback]);
+    }
     if (!node.orcaSessionId) {
       box.isPlaceholder = true;
       if (executing(node,taskHost(node,page),findNodePlan(node))) {
-        paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],false);
+        paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],forceScrollBottom);
         return;
       }
       const empty = `
@@ -391,7 +427,7 @@
       paintChat(box,empty,[],Boolean(getNodeOptimisticSends(node.id).length));
       return;
     }
-    box.isPlaceholder = false;
+    if (!switching && forceScrollBottom) repaintOptimisticInPlace(node.id,true);
 
     if (older && (switching || !box.history?.cursor)) return;
     if (!older && !switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
@@ -409,7 +445,6 @@
     } else if (switching) {
       box.isPlaceholder = true;
       paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, [], true);
-      box.isPlaceholder = false;
     }
 
     try {
@@ -421,6 +456,7 @@
       if (next.orcaSessionId && next.orcaSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新');
       if (older && next.state==='offline') throw Error('设备离线，暂时不能加载更早记录');
       const chat=mergeHistory(box.history,next,older);
+      box.isPlaceholder=!chat.entries?.length && chat.state!=='offline';
       // A heartbeat can replace the snapshot while readChat is in flight.
       const owner=ui.snap.pages.find(p=>p.id===page.id);
       const current=owner?.nodes.find(n=>n.id===node.id);
@@ -477,7 +513,8 @@
         return;
       }
       box.lastHtml = null;
-      box.innerHTML = `<div class="sys-note-pill"  style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`;
+      box.isPlaceholder=false;
+      paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[],true);
     } finally {
       if (box.reading === reqSeq) box.reading = null;
     }
@@ -560,8 +597,17 @@
       const {input,draft:origin}=ledger.writes[0];
       const {op,itemId}=input;
       const removing = ['sendNow','remove','withdraw'].includes(op);
+      const transfer=op==='sendNow' && origin?.transfer;
+      if (transfer?.waitingForWrite) {
+        transfer.waitingForWrite=false;
+        if (activePage()?.id===pageId) repaintOptimisticInPlace(nodeId);
+      }
       try {
         const {snapshot,withdrawn} = await callHub('mindflow.queue',input);
+        if (transfer) {
+          transfer.state='sent';
+          transfer.sentAt=Date.now();
+        }
         const saved = snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
         if (saved?.queueRevision) reconcileNodeQueue(pageId,saved);
         else applyQueueOp(ledger.base,input,ledger.enqueuing.get(itemId));
@@ -575,9 +621,15 @@
           const cancelled = ledger.writes.some(w=>w.input.itemId===itemId && w.input.op==='remove');
           if (!cancelled && ledger.enqueuing.has(itemId)) restoreQueueDraft(origin,input.text,input);
           localQueuedAttachments.delete(itemId);
+          const dependent=ledger.writes.find(w=>w.input.itemId===itemId && w.input.op==='sendNow');
+          if (dependent) {
+            removeOptimisticSend(dependent.draft.transfer);
+            if (activePage()?.id===pageId) repaintOptimisticInPlace(nodeId);
+          }
           ledger.writes = ledger.writes.filter((w,i)=>!i || w.input.itemId!==itemId);
           ledger.suppressed.delete(itemId);
         } else if (removing) {
+          if (transfer) removeOptimisticSend(transfer);
           ledger.suppressed.delete(itemId);
           if (/已发送或不存在/.test(err.message)) {
             applyQueueOp(ledger.base,input);
@@ -597,6 +649,12 @@
         if (op==='sendNow') void refreshInspectorChat(true);
       }
     }
+  }
+
+  function removeOptimisticSend(entry) {
+    const rest=getNodeOptimisticSends(entry.nodeId).filter(o=>o!==entry);
+    if (rest.length) optimisticSends.set(entry.nodeId,rest);
+    else optimisticSends.delete(entry.nodeId);
   }
 
   function moveQueueItem(page,node,itemId,toIndex) {
@@ -686,13 +744,13 @@
     const tray = queueTray;
     if (!tray) return;
     const key = JSON.stringify([page.id,node.id]);
-    reconcileNodeQueue(page.id,node);
+    const ledger=reconcileNodeQueue(page.id,node);
     if (tray.dataset.key===key && tray.classList.contains('reordering-queue')) return;
     tray.dataset.key = key;
     const queue = Array.isArray(node.messageQueue) ? node.messageQueue : [];
     const carry=Boolean(node.orcaSessionId && sessionRelay(node)==='conversation');
     const hideNow=carry;
-    const sig = JSON.stringify([key,hideNow,node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const sig = JSON.stringify([key,hideNow,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (!queue.length) {
@@ -706,7 +764,9 @@
     tray.title = node.queuePaused?'已暂停自动发送':'当前轮完成后按序自动发送';
     tray.innerHTML = (node.queuePaused ? '<button class="mini-tool" data-action="resume-message-queue">'+(node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>' : movable ? `<div class="queue-head">排队 · ${queue.length}</div>` : '') +
       queue.map((q, idx) => {
-        const visible=browserText(q.text || '');
+        const text=browserText(q.text || '');
+        const visible=text.includes('【') ? queueDisplayText(q) : text;
+        const pending=ledger.enqueuing.has(q.id);
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
         return `<div class="queue-card${movable?' movable':''}" data-qid="${esc(q.id)}" tabindex="0"
@@ -714,6 +774,7 @@
           <span class="queue-idx">${idx+1}</span>
           <span class="queue-text" title="${esc(q.sendError || visible || attNames)}">${q.sendError?'⚠ ':''}${esc(visible || attNames)}</span>
           ${attCount?`<span class="queue-att-tag" title="${esc(attNames)}">${ICONS.paperclip}${attCount>1?attCount:''}</span>`:''}
+          <span class="queue-state" role="status">${q.sendError?'发送失败':pending?'正在加入队列…':node.queuePaused?'已暂停':'排队中'}</span>
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回修改" aria-label="撤回修改">${ICONS.pencil}</button>
             ${hideNow?'':`<button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>`}
@@ -747,6 +808,17 @@
       ledger.writes.find(w=>w.input.op==='enqueue' && w.input.itemId===itemId)?.input;
     const draft = {key:composer.dataset.key,imageKey:composer.dataset.images,
       needsAttachments:!cached && Boolean(q.imageMeta?.length || q.fileMeta?.length)};
+    if (op==='sendNow') {
+      // The queue write owns delivery. This entry only bridges the wait for history.
+      const box=byId('ins-messages'), entries=box.messages || [];
+      draft.transfer={id:q.id,text:queueDisplayText(q),pageId:page.id,nodeId,state:'sending',steer:true,
+        waitingForWrite:ledger.writes.length>0,
+        files:[...(q.imageMeta || []),...(q.fileMeta || [])],previousReply:node.lastAssistantMessage,
+        createdAt:Date.now(),baselineUserCount:entries.filter(e=>e.role==='user').length,
+        afterOrdinal:entries.at(-1)?.ordinal,cold:!box.history && !entries.length};
+      optimisticSends.set(nodeId,[...getNodeOptimisticSends(nodeId),draft.transfer]);
+      repaintOptimisticInPlace(nodeId,true);
+    }
     if (op==='withdraw') restoreQueueDraft(draft,q.text,cached,true);
     ledger.suppressed.set(itemId,Infinity);
     const action = op==='withdraw' && cached ? 'remove' : op;
@@ -762,9 +834,11 @@
     const curNode = curPage?.id === pageId ? curPage.nodes.find(n => n.id === targetNodeId) : null;
     try {
       if (isLegacyCodex(curNode)) throw Error('旧节点仅可查看历史或移除');
-      if (curPage && curNode && ui.inspectorNodeId === targetNodeId) showTaskDetails(curPage, curNode);
-      renderAll(true);
-      repaintOptimisticInPlace(targetNodeId, true);
+      if (curNode) repaintOptimisticInPlace(targetNodeId,true);
+      // Let the bubble paint before updating the canvas and its status badges.
+      globalThis.requestAnimationFrame?.(()=>setTimeout(()=>{
+        if (optEntry.state==='sending') renderAll(false);
+      },0));
       const result = await callHub('mindflow.runNode', {
         pageId,
         nodeId: targetNodeId,
@@ -783,26 +857,23 @@
       const bound=result?.pages?.find(p=>p.id===pageId)?.nodes.find(n=>n.id===targetNodeId);
       if (optEntry.launching && bound?.orcaSessionId && bound.orcaSessionId!==curNode?.orcaSessionId) {
         optEntry.baselineUserCount=0;
-      } else repaintOptimisticInPlace(targetNodeId, true);
-      renderAll(true);
-      if (ui.inspectorNodeId === targetNodeId) await refreshInspectorChat(true);
+        optEntry.afterOrdinal=undefined;
+        optEntry.cold=false;
+      }
+      if (ui.inspectorNodeId===targetNodeId && activePage()?.id===pageId) void refreshInspectorChat(true);
     } catch (err) {
-      if (optEntry.answerQuestion && optEntry.state==='sent') {
-        showToast('回答已送达，暂时无法刷新会话');
+      if (optEntry.state==='sent' || optEntry.persisted) {
+        optEntry.state='sent';
+        showToast('消息已提交，暂时无法刷新会话');
         return;
       }
       optEntry.state = 'failed';
       optEntry.error = err instanceof Error ? err.message : String(err);
-      repaintOptimisticInPlace(targetNodeId, true);
+      if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId, true);
       if (!/已取消派发/.test(optEntry.error)) showToast('发送失败：' + optEntry.error);
     } finally {
       finishDispatch();
-      const pAfter = activePage();
-      if (ui.inspectorNodeId === targetNodeId && pAfter?.id === pageId) {
-        const nAfter = pAfter.nodes.find(n => n.id === targetNodeId) || curNode;
-        if (nAfter) showTaskDetails(pAfter, nAfter);
-      }
-      renderAll(true);
+      if (!optEntry.answerQuestion) renderAll(false);
     }
   }
 
@@ -916,6 +987,9 @@
       totalBytes,
       steer: Boolean(steer),
       baselineUserCount,
+      afterOrdinal:curEntries.at(-1)?.ordinal,
+      previousReply:node.lastAssistantMessage,
+      cold:Boolean(node.orcaSessionId && !relay && !box.history && !curEntries.length),
       state: 'sending',
       error: '',
       createdAt: Date.now(),
@@ -1217,7 +1291,7 @@
       const nodeId = ui.inspectorNodeId;
       const list = getNodeOptimisticSends(nodeId);
       const opt = list.find(x => x.id === optBtn.dataset.optId);
-      if (!opt) return;
+      if (!opt || opt.state!=='failed' || opt.pageId!==activePage()?.id) return;
       if (optBtn.dataset.optOp === 'retry') {
         const node=activePage()?.nodes.find(n=>n.id===nodeId);
         if (!opt.answerQuestion && node && sessionRelay(node)==='conversation') {

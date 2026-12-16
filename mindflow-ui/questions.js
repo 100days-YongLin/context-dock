@@ -28,7 +28,7 @@
     }
     card.hidden=true;
     card.replaceChildren();
-    renderAll(true);
+    if (!sendingQuestions.has(key)) renderAll(true);
   }
 
   function renderPendingQuestion(page,node,chat,canvasCard) {
@@ -52,7 +52,7 @@
       <button class="icon-pill-btn primary question-submit" disabled>提交 ↵</button>`;
     card.hidden=false;
     const submit=card.querySelector('.question-submit');
-    const canvasUsers=canvasCard && (chat.entries || []).filter(m=>m.role==='user').length;
+
     const answers=question.questions.map(()=>[]);
     const draft=failedQuestionDrafts.get(key);
     const restore=draft && draft.id===question.id && draft.host===host && draft.pageId===page.id && draft.nodeId===node.id;
@@ -95,9 +95,11 @@
       if (canvasCard) {
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;
       } else if (ui.inspectorNodeId!==node.id) return;
+      const history=canvasCard ? chat.entries : byId('ins-messages').messages;
       const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
         answerQuestion:true,expectedSessionId:sid,steer:true,images:[],files:[],totalBytes:0,createdAt:Date.now(),
-        baselineUserCount:canvasCard ? canvasUsers : (byId('ins-messages').messages || []).filter(m=>m.role==='user').length};
+        afterOrdinal:Math.max(history?.at(-1)?.ordinal ?? -1,question.ordinal ?? -1),
+        baselineUserCount:(history || []).filter(m=>m.role==='user').length};
       sendingQuestions.add(key);
       hideQuestion(card,question,key);
       // The ordinary composer (including its attachments) is a separate draft.
@@ -130,10 +132,10 @@
     const drawer=globalThis.document?.getElementById('pending-question-card');
     const active=activePage();
     const latest=active?.id===page.id && active.nodes.find(n=>n.id===node.id);
-    if (drawer?.dataset.key===key && ui.inspectorNodeId===node.id && latest?.orcaSessionId===entry.expectedSessionId &&
+    if (drawer && ui.inspectorNodeId===node.id && latest?.orcaSessionId===entry.expectedSessionId &&
         (latest.sessionHost || latest.host)===host &&
         (!latest.pendingQuestionKey || latest.pendingQuestionKey===key)) {
-      renderPendingQuestion(page,latest,chat);
+      if (drawer.hidden || drawer.dataset.key===key) renderPendingQuestion(page,latest,chat);
       repaintOptimisticInPlace(node.id);
     }
   }
@@ -147,11 +149,15 @@
 
   // Only project short user text onto the canvas. Never expose attachment
   // paths, tool errors or the raw prompt when a generated envelope is incomplete.
-  function canvasQueuePreview(item) {
+  function queueDisplayText(item) {
     const raw=browserText(String(item.text || '').trim());
     const text=browserText(unpackPrompt(raw).trim());
     if (/【(?:本节点挂载的输入上下文|当前节点团队拓扑|当前节点任务：|上游\/前序节点接力背景|MindFlow 对话接力|附件文件|附图)/.test(text)) return '含上下文的消息';
-    const preview=text.replace(/\s+/g,' ').trim();
+    return text;
+  }
+
+  function canvasQueuePreview(item) {
+    const preview=queueDisplayText(item).replace(/\s+/g,' ').trim();
     if (preview) {
       const chars=Array.from(preview.slice(0,130));
       return chars.length>60 ? chars.slice(0,60).join('')+'…' : preview;

@@ -138,6 +138,7 @@
   .compose-queue { display:flex; flex-direction:column; gap:5px; margin:8px 10px 2px; padding:7px 9px; border-radius:11px; background:var(--card); border:1px solid var(--border); max-height:145px; overflow-y:auto; }
   .queue-head { font-size:11px; font-weight:600; color:var(--amber-fg); display:flex; align-items:center; justify-content:space-between; }
   .queue-card { position:relative; flex:none; display:flex; align-items:center; gap:7px; padding:4px 6px; border-radius:7px; background:var(--recessed); font-size:12px; }
+  .queue-state { flex:none; color:var(--muted); font-size:11px; }
   .queue-card.movable { cursor:grab; user-select:none; touch-action:none; }
   .queue-card:focus-visible { outline:1px solid var(--accent); outline-offset:1px; }
   .queue-card.dragging { opacity:.45; }

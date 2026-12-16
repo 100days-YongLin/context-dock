@@ -263,7 +263,7 @@
       storeDraft(draftKey(nodeId,'chat'),'');
     }
     const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
-    let persisted=false;
+    let persisted=false,launched=false;
     const pending={node,pageId,beforeLaunch:true};
     async function create() {
       if (parent && immediate && !pending.cancelLaunch) {
@@ -292,6 +292,7 @@
       const snapshot=await promise;
       const saved=snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
       if (!saved) throw Error('服务端未返回新任务');
+      launched=immediate && !pending.cancelLaunch;
       const current=ui.snap.pages.find(p=>p.id===pageId);
       const live=current?.nodes.find(n=>n.id===nodeId);
       if (live) {
@@ -313,6 +314,10 @@
       }
       void reloadSnapshot(true);
     } finally {
+      if (pending.feedback) {
+        if (launched) Object.assign(pending.feedback,{state:'sent',sentAt:Date.now()});
+        else removeOptimisticSend(pending.feedback);
+      }
       delete node.planStepState;
       pendingNodeCreates.delete(nodeId);
       if (finishDispatch) finishDispatch();

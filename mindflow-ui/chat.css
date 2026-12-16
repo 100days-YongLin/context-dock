@@ -1,6 +1,8 @@
   .inspector-drawer { container-type:inline-size; }
   .ins-messages { overflow-anchor:none; overflow-x:hidden; overscroll-behavior:contain; }
   @media (pointer:fine) {
+    /* Only the Mac shell sets --mf-controls. Leave its window resize edge free. */
+    .ins-messages { margin-right:min(6px,var(--mf-controls,0px)); }
     /* Keep a native drag target wider than the visible thumb. */
     .ins-messages { scrollbar-width:auto; scrollbar-color:auto; scrollbar-gutter:stable; }
     .ins-messages::-webkit-scrollbar { width:16px; }

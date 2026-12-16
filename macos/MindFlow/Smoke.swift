@@ -163,6 +163,7 @@ enum Smoke {
               return rect('.topbar').top === 0 && innerWidth === \(width) &&
                 logo.left === \(inset) && logo.right === \(inset + 116) &&
                 rect('.tabs-bar-group').left >= logo.right && plus.right <= innerWidth &&
+                rect('#inspector').right - rect('#ins-messages').right >= 6 &&
                 plus.width > 0 && document.querySelector('.wf-node') !== null;
             })()
             """)

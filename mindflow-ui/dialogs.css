@@ -444,3 +444,29 @@
   .merge-count { grid-area:1/2; }
   .merge-effects { grid-template-columns:4em 1fr; }
 }
+
+  #pop-menu:has(.chat-file-menu) {
+    width:min(372px,calc(100vw - 20px)); min-width:0; max-width:none;
+    background:light-dark(#fff,#121214); padding:4px;
+  }
+  .file-menu-head { display:flex; align-items:center; gap:3px; border-bottom:1px solid var(--line); padding:5px 5px 8px 9px; margin-bottom:3px; }
+  .file-menu-head code {
+    flex:1; min-width:0; color:var(--fg-2); font:13px/1.45 ui-monospace,monospace;
+    overflow-wrap:anywhere; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  }
+  .file-menu-head button {
+    display:grid; place-items:center; width:30px; height:30px; border:0; border-radius:6px;
+    background:transparent; color:var(--fg-2); cursor:pointer;
+  }
+  .file-menu-head button:is(:hover,[aria-expanded=true]) { background:var(--line); color:var(--fg); }
+  .file-menu-head button:focus-visible { outline:2px solid var(--accent); }
+  .chat-file-menu .ico { width:16px; height:16px; }
+  #pop-menu .chat-file-menu .pop-item { min-height:36px; font-size:14px; font-weight:400; padding:6px 9px; }
+  #pop-menu .chat-file-menu .pop-item:enabled:is(:hover,:focus-visible) { color:var(--fg); background:var(--pill-hover); }
+  #pop-menu .chat-file-menu .pop-item:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+  .chat-file-menu .pop-item span { display:inline-flex; gap:5px; align-items:center; }
+  .chat-file-menu kbd {
+    color:var(--fg-2); background:var(--pill); border:1px solid var(--line); border-radius:5px;
+    padding:1px 5px; font:500 12px/1.4 -apple-system,system-ui,sans-serif;
+  }
+  .file-menu-label { color:var(--muted); font-size:12px; padding:5px 9px; }

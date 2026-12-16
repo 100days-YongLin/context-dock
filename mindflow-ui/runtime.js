@@ -220,6 +220,14 @@ SOFTWARE.
     if (window.orca?.storage?.set) Promise.resolve(window.orca.storage.set(chatWidthKey,value)).catch(()=>{});
   }
 
+  const fileModeKey='mindflow_chat_file_mode_v1';
+  let chatFileMode='orca';
+  function saveChatFileMode(mode) {
+    chatFileMode=mode;
+    try { localStorage.setItem(fileModeKey,mode); } catch {}
+    if (window.orca?.storage?.set) Promise.resolve(window.orca.storage.set(fileModeKey,mode)).catch(()=>{});
+  }
+
   const insMetaKey = 'mindflow_ins_meta_open_v1';
   function saveInsMetaOpen(open) {
     ui.insMetaOpen = open;
@@ -228,6 +236,7 @@ SOFTWARE.
   }
 
   async function loadPersistedTheme() {
+    try { if (localStorage.getItem(fileModeKey)==='system') chatFileMode='system'; } catch {}
     try { ui.insMetaOpen = localStorage.getItem(insMetaKey)==='true'; } catch {}
     try { restoreChatWidth(localStorage.getItem(chatWidthKey)); } catch {}
     try {
@@ -236,12 +245,14 @@ SOFTWARE.
     } catch {}
     if (isOrcaFrame && window.orca?.storage?.get) {
       try {
-        const [saved, savedNav, savedWidth, savedMeta] = await Promise.all([
+        const [saved, savedNav, savedWidth, savedMeta, savedMode] = await Promise.all([
           window.orca.storage.get('mindflow_theme'),
           window.orca.storage.get('mindflow_client_nav_v1'),
           Promise.resolve(window.orca.storage.get(chatWidthKey)).catch(()=>null),
-          Promise.resolve(window.orca.storage.get(insMetaKey)).catch(()=>null)
+          Promise.resolve(window.orca.storage.get(insMetaKey)).catch(()=>null),
+          Promise.resolve(window.orca.storage.get(fileModeKey)).catch(()=>null)
         ]);
+        if (savedMode==='system' || savedMode==='orca') chatFileMode=savedMode;
         restoreChatWidth(savedWidth);
         if (savedMeta!=null) ui.insMetaOpen = String(savedMeta)==='true';
         if (saved === 'light' || saved === 'dark') {

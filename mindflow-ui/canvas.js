@@ -441,10 +441,10 @@
     const next=e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
     items[next].focus();
   });
-  function openPopMenuAt(anchorEl, menuKey, html) {
+  function openPopMenuAt(anchorEl, menuKey, html, point) {
     if (typeof closeNotifPopover === 'function') closeNotifPopover();
     const menu = document.getElementById('pop-menu');
-    if (ui.menuOpen && ui.menuKey === menuKey) {
+    if (!point && ui.menuOpen && ui.menuKey === menuKey) {
       closePopMenu();
       return;
     }
@@ -455,8 +455,9 @@
     ui.menuOpen = true;
     ui.menuKey = menuKey;
 
-    const rect = anchorEl.getBoundingClientRect();
-    menu.style.maxHeight = Math.min(340,Math.max(rect.top,window.innerHeight-rect.bottom)-18)+'px';
+    const rect = point || anchorEl.getBoundingClientRect();
+    const available=point ? window.innerHeight-16 : Math.max(rect.top,window.innerHeight-rect.bottom)-18;
+    menu.style.maxHeight = Math.min(340,available)+'px';
     const mw = menu.offsetWidth;
     let left = rect.left;
     if (left + mw > window.innerWidth - 10) left = window.innerWidth - mw - 10;
@@ -464,7 +465,7 @@
     if (top + menu.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - menu.offsetHeight - 6);
 
     menu.style.left = `${Math.max(10, Math.round(left))}px`;
-    menu.style.top = `${Math.round(top)}px`;
+    menu.style.top = `${Math.round(Math.min(top,window.innerHeight-menu.offsetHeight-8))}px`;
     (menu.querySelector('.active:enabled')||menu.querySelector('button:enabled'))?.focus({preventScroll:true});
   }
 

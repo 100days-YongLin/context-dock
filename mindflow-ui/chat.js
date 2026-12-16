@@ -1001,29 +1001,39 @@
     }
   }
 
-  async function openChatFile(link,anchor) {
+  function chatFileContext(link,anchor) {
     const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
     if (!node) throw Error('请重新打开任务对话');
     const box=byId('ins-messages');
     const step=box.stepSid && box.panelPlan?.steps?.find(s=>s.sid===box.stepSid);
-    const host=step?.host || node.sessionHost || (node.host!=='auto' && node.host) || page.projectHost || 'local';
-    const workDir=node.workDir || page.workDir || '';
+    const host=step?.host || node.sessionHost || node.launchedHost || (node.host!=='auto' && node.host) || page.projectHost || 'local';
+    const workDir=step?.dir || node.workDir || page.workDir || '';
     const local=ui.snap.hubMode!=='standalone' && (isOrcaFrame || ['127.0.0.1','localhost','[::1]'].includes(location.hostname))
       && (host==='local' || host===ui.snap.hubConfig?.workerId || ui.snap.hubMode==='local' && host==='auto');
-    const nativeOpen=async()=>{
-      await callHub('file.open',{filePath:link.path,workDir,fromChat:true});
-      showToast('已打开：'+link.filePath);
-    };
-    if (local) {
-      try { return await nativeOpen(); } catch { /* Fall through to a read-only preview. */ }
-    }
     const index=anchor.closest('#ins-messages article')?.dataset.index;
     const ordinal=box.messages?.[index]?.ordinal;
     const cursor=box.history?.epoch && Number.isSafeInteger(ordinal) ? {epoch:box.history.epoch,before:ordinal+1} : undefined;
-    const result=await callHub(local?'file.readText':'mindflow.readTaskFile',{
-      filePath:link.path,workDir,host,cursor,pageId:page.id,nodeId:node.id,expectedSessionId:box.stepSid || node.orcaSessionId
-    });
-    if (page.id!==activePage()?.id || node.id!==ui.inspectorNodeId || !ui.inspectorOpen) return;
+    const input={filePath:link.path,workDir,host,pageId:page.id,nodeId:node.id,
+      expectedSessionId:box.stepSid || node.orcaSessionId || ''};
+    return {link,input,local,cursor};
+  }
+
+  function readChatFile({input,local,cursor}) {
+    return callHub(local?'file.readText':'mindflow.readTaskFile',{...input,cursor});
+  }
+
+  async function openChatFile(file,mode='orca') {
+    const {input,link,local}=file;
+    const nativeOpen=async()=>{
+      const result=await callHub('file.open',{...input,fromChat:true,mode});
+      showToast((result?.mode==='finder'?'已在 Finder 中显示：':'已打开：')+link.filePath);
+    };
+    if (local) {
+      if (mode!=='orca') return nativeOpen();
+      try { return await nativeOpen(); } catch { /* Fall through to a read-only preview. */ }
+    }
+    const result=await readChatFile(file);
+    if (input.pageId!==activePage()?.id || input.nodeId!==ui.inspectorNodeId || !ui.inspectorOpen) return;
     const {filePath,text,directory,truncated}=result;
     const body=!directory && /\.(?:md|markdown|mdown|mdx)$/i.test(filePath)
       ? '<div class="msg-body file-preview">'+formatMessageBodyHtml(text)+'</div>'
@@ -1041,13 +1051,83 @@
     });
   }
 
+  function chatFilePath({filePath},workDir) {
+    if (filePath.startsWith('/')) return filePath;
+    if (!workDir.startsWith('/') || filePath.startsWith('~/')) return '';
+    const parts=[];
+    for (const part of (workDir+'/'+filePath).split('/')) {
+      if (part==='..') parts.pop();
+      else if (part && part!=='.') parts.push(part);
+    }
+    return '/'+parts.join('/');
+  }
+
+  function showChatFileMenu(anchor,link,point,settings=false) {
+    const file=chatFileContext(link,anchor);
+    const {local,input}=file;
+    const full=chatFilePath(link,input.workDir);
+    const path=esc(full || link.filePath);
+    const copyLabel=full || local?'复制完整路径':'复制原始路径（无法确定完整路径）';
+    const gear='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><circle cx="12" cy="12" r="3.3"/><path d="m10 2-.6 2.6-2 .9-2.3-1.2-2.2 3.8 2 1.8v4.2l-2 1.8 2.2 3.8 2.3-1.2 2 .9.6 2.6h4l.6-2.6 2-.9 2.3 1.2 2.2-3.8-2-1.8V9.9l2-1.8-2.2-3.8-2.3 1.2-2-.9L14 2Z"/></svg>';
+    const rows=[['orca','打开文件'],['system','用默认应用打开']];
+    const actions=settings ? '<div class="file-menu-label">普通单击打开方式</div>'+rows.map(([mode,label])=>
+      `<button class="pop-item" data-mode="${mode}" aria-pressed="${mode===chatFileMode}">${label}${mode===chatFileMode?ICONS.check:''}</button>`).join('') :
+      local ? rows.map(([mode,label])=>
+        `<button class="pop-item" data-mode="${mode}">${label}<span aria-hidden="true">${mode==='system'?'<kbd>⇧</kbd>':''}<kbd>⌘</kbd><kbd>Click</kbd></span></button>`).join('')+
+        `<button class="pop-item" data-mode="finder"><span>${ICONS.external}在 Finder 中显示</span></button>` :
+        '<button class="pop-item" data-mode="preview">只读预览</button>';
+    openPopMenuAt(anchor,'chat-file',`<div class="chat-file-menu">
+      <div class="file-menu-head"><code title="${path}">${path}</code>
+        <button data-mode="copy" aria-label="${copyLabel}" title="${copyLabel}">${ICONS.copy}</button>
+        ${local?`<button data-mode="settings" aria-label="普通单击打开方式" title="普通单击打开方式" aria-expanded="${settings}">${gear}</button>`:''}
+      </div>${actions}</div>`,point);
+    const menu=byId('pop-menu').querySelector('.chat-file-menu');
+    menu.querySelector(settings?'[aria-pressed=true]':'.pop-item').focus({preventScroll:true});
+    menu.onclick=ev=>{
+      const mode=ev.target.closest('button')?.dataset.mode;
+      if (!mode) return;
+      if (mode==='settings') return showChatFileMenu(anchor,link,point,!settings);
+      closePopMenu();
+      if (mode==='copy') return void runUiTask(async()=>{
+        let value=full;
+        if (!value && local) {
+          const result=await callHub('file.readText',{...input,pathOnly:true});
+          if (result?.filePath?.startsWith('/')) value=result.filePath;
+        }
+        await copyText(value || link.filePath,value?'路径已复制':'无法确定完整路径，已复制原始路径');
+      });
+      if (settings) {
+        saveChatFileMode(mode);
+        return showToast('普通单击：'+(mode==='orca'?'打开文件':'用默认应用打开'));
+      }
+      void runUiTask(()=>openChatFile(file,mode));
+    };
+  }
+
+  function chatFileMenuEvent(ev) {
+    const anchor=ev.target.closest('a.md-file-link');
+    if (!anchor) return;
+    const link=classifyChatLink(anchor.dataset.rawTarget);
+    if (link?.kind!=='file') return;
+    ev.preventDefault();
+    const point=ev.clientX || ev.clientY ? {left:ev.clientX,top:ev.clientY,bottom:ev.clientY} : anchor.getBoundingClientRect();
+    void runUiTask(()=>showChatFileMenu(anchor,link,point));
+  }
+  byId('ins-messages').addEventListener('contextmenu',chatFileMenuEvent);
+  byId('ins-messages').addEventListener('keydown',ev=>{
+    if (ev.key==='ContextMenu' || (ev.shiftKey && ev.key==='F10')) chatFileMenuEvent(ev);
+  });
+
   document.addEventListener('click',ev=>{
     const anchor=ev.target.closest('a.md-link');
     if (!anchor) return;
     if (anchor.classList.contains('md-file-link')) {
       ev.preventDefault();
       const link=classifyChatLink(anchor.dataset.rawTarget);
-      if (link?.kind==='file') void runUiTask(()=>openChatFile(link,anchor));
+      if (link?.kind==='file') {
+        const mode=ev.metaKey || ev.ctrlKey ? (ev.shiftKey?'system':'orca') : chatFileMode;
+        void runUiTask(()=>openChatFile(chatFileContext(link,anchor),mode));
+      }
     } else if (isOrcaFrame) {
       ev.preventDefault();
       if (classifyChatLink(anchor.href)?.kind==='external') openExternalUrl(anchor.href);

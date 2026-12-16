@@ -2901,6 +2901,32 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .merge-count { grid-area:1/2; }
   .merge-effects { grid-template-columns:4em 1fr; }
 }
+
+  #pop-menu:has(.chat-file-menu) {
+    width:min(372px,calc(100vw - 20px)); min-width:0; max-width:none;
+    background:light-dark(#fff,#121214); padding:4px;
+  }
+  .file-menu-head { display:flex; align-items:center; gap:3px; border-bottom:1px solid var(--line); padding:5px 5px 8px 9px; margin-bottom:3px; }
+  .file-menu-head code {
+    flex:1; min-width:0; color:var(--fg-2); font:13px/1.45 ui-monospace,monospace;
+    overflow-wrap:anywhere; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  }
+  .file-menu-head button {
+    display:grid; place-items:center; width:30px; height:30px; border:0; border-radius:6px;
+    background:transparent; color:var(--fg-2); cursor:pointer;
+  }
+  .file-menu-head button:is(:hover,[aria-expanded=true]) { background:var(--line); color:var(--fg); }
+  .file-menu-head button:focus-visible { outline:2px solid var(--accent); }
+  .chat-file-menu .ico { width:16px; height:16px; }
+  #pop-menu .chat-file-menu .pop-item { min-height:36px; font-size:14px; font-weight:400; padding:6px 9px; }
+  #pop-menu .chat-file-menu .pop-item:enabled:is(:hover,:focus-visible) { color:var(--fg); background:var(--pill-hover); }
+  #pop-menu .chat-file-menu .pop-item:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+  .chat-file-menu .pop-item span { display:inline-flex; gap:5px; align-items:center; }
+  .chat-file-menu kbd {
+    color:var(--fg-2); background:var(--pill); border:1px solid var(--line); border-radius:5px;
+    padding:1px 5px; font:500 12px/1.4 -apple-system,system-ui,sans-serif;
+  }
+  .file-menu-label { color:var(--muted); font-size:12px; padding:5px 9px; }
   .resource-node.kind-client {
     background:linear-gradient(132deg,light-dark(#f4f7ff,#232d46),light-dark(#dee8ff,#192238));
     --glass-edge:rgb(98 136 241 / 32%); --mark-opacity:.11; --mark-hover:.17;
@@ -3586,6 +3612,14 @@ SOFTWARE.
     if (window.orca?.storage?.set) Promise.resolve(window.orca.storage.set(chatWidthKey,value)).catch(()=>{});
   }
 
+  const fileModeKey='mindflow_chat_file_mode_v1';
+  let chatFileMode='orca';
+  function saveChatFileMode(mode) {
+    chatFileMode=mode;
+    try { localStorage.setItem(fileModeKey,mode); } catch {}
+    if (window.orca?.storage?.set) Promise.resolve(window.orca.storage.set(fileModeKey,mode)).catch(()=>{});
+  }
+
   const insMetaKey = 'mindflow_ins_meta_open_v1';
   function saveInsMetaOpen(open) {
     ui.insMetaOpen = open;
@@ -3594,6 +3628,7 @@ SOFTWARE.
   }
 
   async function loadPersistedTheme() {
+    try { if (localStorage.getItem(fileModeKey)==='system') chatFileMode='system'; } catch {}
     try { ui.insMetaOpen = localStorage.getItem(insMetaKey)==='true'; } catch {}
     try { restoreChatWidth(localStorage.getItem(chatWidthKey)); } catch {}
     try {
@@ -3602,12 +3637,14 @@ SOFTWARE.
     } catch {}
     if (isOrcaFrame && window.orca?.storage?.get) {
       try {
-        const [saved, savedNav, savedWidth, savedMeta] = await Promise.all([
+        const [saved, savedNav, savedWidth, savedMeta, savedMode] = await Promise.all([
           window.orca.storage.get('mindflow_theme'),
           window.orca.storage.get('mindflow_client_nav_v1'),
           Promise.resolve(window.orca.storage.get(chatWidthKey)).catch(()=>null),
-          Promise.resolve(window.orca.storage.get(insMetaKey)).catch(()=>null)
+          Promise.resolve(window.orca.storage.get(insMetaKey)).catch(()=>null),
+          Promise.resolve(window.orca.storage.get(fileModeKey)).catch(()=>null)
         ]);
+        if (savedMode==='system' || savedMode==='orca') chatFileMode=savedMode;
         restoreChatWidth(savedWidth);
         if (savedMeta!=null) ui.insMetaOpen = String(savedMeta)==='true';
         if (saved === 'light' || saved === 'dark') {
@@ -8029,10 +8066,10 @@ SOFTWARE.
     const next=e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
     items[next].focus();
   });
-  function openPopMenuAt(anchorEl, menuKey, html) {
+  function openPopMenuAt(anchorEl, menuKey, html, point) {
     if (typeof closeNotifPopover === 'function') closeNotifPopover();
     const menu = document.getElementById('pop-menu');
-    if (ui.menuOpen && ui.menuKey === menuKey) {
+    if (!point && ui.menuOpen && ui.menuKey === menuKey) {
       closePopMenu();
       return;
     }
@@ -8043,8 +8080,9 @@ SOFTWARE.
     ui.menuOpen = true;
     ui.menuKey = menuKey;
 
-    const rect = anchorEl.getBoundingClientRect();
-    menu.style.maxHeight = Math.min(340,Math.max(rect.top,window.innerHeight-rect.bottom)-18)+'px';
+    const rect = point || anchorEl.getBoundingClientRect();
+    const available=point ? window.innerHeight-16 : Math.max(rect.top,window.innerHeight-rect.bottom)-18;
+    menu.style.maxHeight = Math.min(340,available)+'px';
     const mw = menu.offsetWidth;
     let left = rect.left;
     if (left + mw > window.innerWidth - 10) left = window.innerWidth - mw - 10;
@@ -8052,7 +8090,7 @@ SOFTWARE.
     if (top + menu.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - menu.offsetHeight - 6);
 
     menu.style.left = `${Math.max(10, Math.round(left))}px`;
-    menu.style.top = `${Math.round(top)}px`;
+    menu.style.top = `${Math.round(Math.min(top,window.innerHeight-menu.offsetHeight-8))}px`;
     (menu.querySelector('.active:enabled')||menu.querySelector('button:enabled'))?.focus({preventScroll:true});
   }
 
@@ -10583,29 +10621,39 @@ SOFTWARE.
     }
   }
 
-  async function openChatFile(link,anchor) {
+  function chatFileContext(link,anchor) {
     const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
     if (!node) throw Error('请重新打开任务对话');
     const box=byId('ins-messages');
     const step=box.stepSid && box.panelPlan?.steps?.find(s=>s.sid===box.stepSid);
-    const host=step?.host || node.sessionHost || (node.host!=='auto' && node.host) || page.projectHost || 'local';
-    const workDir=node.workDir || page.workDir || '';
+    const host=step?.host || node.sessionHost || node.launchedHost || (node.host!=='auto' && node.host) || page.projectHost || 'local';
+    const workDir=step?.dir || node.workDir || page.workDir || '';
     const local=ui.snap.hubMode!=='standalone' && (isOrcaFrame || ['127.0.0.1','localhost','[::1]'].includes(location.hostname))
       && (host==='local' || host===ui.snap.hubConfig?.workerId || ui.snap.hubMode==='local' && host==='auto');
-    const nativeOpen=async()=>{
-      await callHub('file.open',{filePath:link.path,workDir,fromChat:true});
-      showToast('已打开：'+link.filePath);
-    };
-    if (local) {
-      try { return await nativeOpen(); } catch { /* Fall through to a read-only preview. */ }
-    }
     const index=anchor.closest('#ins-messages article')?.dataset.index;
     const ordinal=box.messages?.[index]?.ordinal;
     const cursor=box.history?.epoch && Number.isSafeInteger(ordinal) ? {epoch:box.history.epoch,before:ordinal+1} : undefined;
-    const result=await callHub(local?'file.readText':'mindflow.readTaskFile',{
-      filePath:link.path,workDir,host,cursor,pageId:page.id,nodeId:node.id,expectedSessionId:box.stepSid || node.orcaSessionId
-    });
-    if (page.id!==activePage()?.id || node.id!==ui.inspectorNodeId || !ui.inspectorOpen) return;
+    const input={filePath:link.path,workDir,host,pageId:page.id,nodeId:node.id,
+      expectedSessionId:box.stepSid || node.orcaSessionId || ''};
+    return {link,input,local,cursor};
+  }
+
+  function readChatFile({input,local,cursor}) {
+    return callHub(local?'file.readText':'mindflow.readTaskFile',{...input,cursor});
+  }
+
+  async function openChatFile(file,mode='orca') {
+    const {input,link,local}=file;
+    const nativeOpen=async()=>{
+      const result=await callHub('file.open',{...input,fromChat:true,mode});
+      showToast((result?.mode==='finder'?'已在 Finder 中显示：':'已打开：')+link.filePath);
+    };
+    if (local) {
+      if (mode!=='orca') return nativeOpen();
+      try { return await nativeOpen(); } catch { /* Fall through to a read-only preview. */ }
+    }
+    const result=await readChatFile(file);
+    if (input.pageId!==activePage()?.id || input.nodeId!==ui.inspectorNodeId || !ui.inspectorOpen) return;
     const {filePath,text,directory,truncated}=result;
     const body=!directory && /\.(?:md|markdown|mdown|mdx)$/i.test(filePath)
       ? '<div class="msg-body file-preview">'+formatMessageBodyHtml(text)+'</div>'
@@ -10623,13 +10671,83 @@ SOFTWARE.
     });
   }
 
+  function chatFilePath({filePath},workDir) {
+    if (filePath.startsWith('/')) return filePath;
+    if (!workDir.startsWith('/') || filePath.startsWith('~/')) return '';
+    const parts=[];
+    for (const part of (workDir+'/'+filePath).split('/')) {
+      if (part==='..') parts.pop();
+      else if (part && part!=='.') parts.push(part);
+    }
+    return '/'+parts.join('/');
+  }
+
+  function showChatFileMenu(anchor,link,point,settings=false) {
+    const file=chatFileContext(link,anchor);
+    const {local,input}=file;
+    const full=chatFilePath(link,input.workDir);
+    const path=esc(full || link.filePath);
+    const copyLabel=full || local?'复制完整路径':'复制原始路径（无法确定完整路径）';
+    const gear='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><circle cx="12" cy="12" r="3.3"/><path d="m10 2-.6 2.6-2 .9-2.3-1.2-2.2 3.8 2 1.8v4.2l-2 1.8 2.2 3.8 2.3-1.2 2 .9.6 2.6h4l.6-2.6 2-.9 2.3 1.2 2.2-3.8-2-1.8V9.9l2-1.8-2.2-3.8-2.3 1.2-2-.9L14 2Z"/></svg>';
+    const rows=[['orca','打开文件'],['system','用默认应用打开']];
+    const actions=settings ? '<div class="file-menu-label">普通单击打开方式</div>'+rows.map(([mode,label])=>
+      `<button class="pop-item" data-mode="${mode}" aria-pressed="${mode===chatFileMode}">${label}${mode===chatFileMode?ICONS.check:''}</button>`).join('') :
+      local ? rows.map(([mode,label])=>
+        `<button class="pop-item" data-mode="${mode}">${label}<span aria-hidden="true">${mode==='system'?'<kbd>⇧</kbd>':''}<kbd>⌘</kbd><kbd>Click</kbd></span></button>`).join('')+
+        `<button class="pop-item" data-mode="finder"><span>${ICONS.external}在 Finder 中显示</span></button>` :
+        '<button class="pop-item" data-mode="preview">只读预览</button>';
+    openPopMenuAt(anchor,'chat-file',`<div class="chat-file-menu">
+      <div class="file-menu-head"><code title="${path}">${path}</code>
+        <button data-mode="copy" aria-label="${copyLabel}" title="${copyLabel}">${ICONS.copy}</button>
+        ${local?`<button data-mode="settings" aria-label="普通单击打开方式" title="普通单击打开方式" aria-expanded="${settings}">${gear}</button>`:''}
+      </div>${actions}</div>`,point);
+    const menu=byId('pop-menu').querySelector('.chat-file-menu');
+    menu.querySelector(settings?'[aria-pressed=true]':'.pop-item').focus({preventScroll:true});
+    menu.onclick=ev=>{
+      const mode=ev.target.closest('button')?.dataset.mode;
+      if (!mode) return;
+      if (mode==='settings') return showChatFileMenu(anchor,link,point,!settings);
+      closePopMenu();
+      if (mode==='copy') return void runUiTask(async()=>{
+        let value=full;
+        if (!value && local) {
+          const result=await callHub('file.readText',{...input,pathOnly:true});
+          if (result?.filePath?.startsWith('/')) value=result.filePath;
+        }
+        await copyText(value || link.filePath,value?'路径已复制':'无法确定完整路径，已复制原始路径');
+      });
+      if (settings) {
+        saveChatFileMode(mode);
+        return showToast('普通单击：'+(mode==='orca'?'打开文件':'用默认应用打开'));
+      }
+      void runUiTask(()=>openChatFile(file,mode));
+    };
+  }
+
+  function chatFileMenuEvent(ev) {
+    const anchor=ev.target.closest('a.md-file-link');
+    if (!anchor) return;
+    const link=classifyChatLink(anchor.dataset.rawTarget);
+    if (link?.kind!=='file') return;
+    ev.preventDefault();
+    const point=ev.clientX || ev.clientY ? {left:ev.clientX,top:ev.clientY,bottom:ev.clientY} : anchor.getBoundingClientRect();
+    void runUiTask(()=>showChatFileMenu(anchor,link,point));
+  }
+  byId('ins-messages').addEventListener('contextmenu',chatFileMenuEvent);
+  byId('ins-messages').addEventListener('keydown',ev=>{
+    if (ev.key==='ContextMenu' || (ev.shiftKey && ev.key==='F10')) chatFileMenuEvent(ev);
+  });
+
   document.addEventListener('click',ev=>{
     const anchor=ev.target.closest('a.md-link');
     if (!anchor) return;
     if (anchor.classList.contains('md-file-link')) {
       ev.preventDefault();
       const link=classifyChatLink(anchor.dataset.rawTarget);
-      if (link?.kind==='file') void runUiTask(()=>openChatFile(link,anchor));
+      if (link?.kind==='file') {
+        const mode=ev.metaKey || ev.ctrlKey ? (ev.shiftKey?'system':'orca') : chatFileMode;
+        void runUiTask(()=>openChatFile(chatFileContext(link,anchor),mode));
+      }
     } else if (isOrcaFrame) {
       ev.preventDefault();
       if (classifyChatLink(anchor.href)?.kind==='external') openExternalUrl(anchor.href);

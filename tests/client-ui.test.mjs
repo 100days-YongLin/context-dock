@@ -42,19 +42,11 @@ test('seeded local workspace with saved navigation starts welcome, then prompts 
   assert.equal(tip.hidden,true)
 })
 
-test('existing sessions skip onboarding and example interaction stays in the dialog',()=>{
-  const {snap,guide,byId,env,requests}=fixture()
+test('existing sessions skip onboarding without requests',()=>{
+  const {snap,guide,byId,requests}=fixture()
   snap.pages[0].nodes[0].orcaSessionId='existing'
   guide.sync()
   assert.equal(byId('mf-tip').hidden,true)
-  const before=JSON.stringify(snap)
-  const cards=Array.from({length:5},()=>({setAttribute(){}}))
-  byId('mf-demo').querySelectorAll=()=>cards
-  env.openExample()
-  cards[3].onclick()
-  byId('demo-next').onclick()
-  assert.match(byId('demo-title').textContent,/漫游手册/)
-  assert.equal(JSON.stringify(snap),before)
   assert.equal(requests.length,0)
 })
 

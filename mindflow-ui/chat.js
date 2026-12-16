@@ -254,6 +254,7 @@
       reconcileOptimisticSends(nodeId, messages, pageId);
     }
     const optHtml = renderOptimisticBubblesHtml(nodeId,pageId);
+    if (getNodeOptimisticSends(nodeId).some(o=>o.pageId===pageId && o.state==='sending')) turnFiles.clear();
     const effectiveBase = optHtml && box.isPlaceholder ? '' : html;
     const fullHtml = effectiveBase + optHtml;
     if (box.lastHtml !== fullHtml) {
@@ -312,6 +313,7 @@
   function closeInspector() {
     sessionIntent++;
     ui.inspectorOpen = false;
+    turnFiles.clear();
     ui.inspectorNodeId = '';
     ui.chatReqSeq++;
     document.getElementById('inspector').classList.add('closed');
@@ -479,9 +481,11 @@
       const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html,cached.messages,nearBottom);
+        turnFiles.show(owner,current,chat);
         return;
       }
       if (chat.state==='offline' && cached) {
+        turnFiles.clear();
         paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages,nearBottom);
         return;
       }
@@ -499,6 +503,7 @@
       const messages = chat.entries || [];
       const offset=box.scrollHeight-box.scrollTop;
       paintChat(box,html,messages,!older && nearBottom);
+      turnFiles.show(owner,current,chat);
       if (older) box.scrollTop=box.scrollHeight-offset;
       recentChats.delete(stream);
       if (chat.state !== 'offline' && html.length < 500000) {
@@ -507,6 +512,7 @@
       }
     } catch (err) {
       if (reqSeq !== ui.chatReqSeq) return;
+      turnFiles.fallback(page,node);
       if (older || (box.history && !cached)) return showToast(err.message || '读取失败，请重试');
       if (cached) {
         paintChat(box,cached.html+'<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages,false);
@@ -1085,7 +1091,7 @@
     const local=ui.snap.hubMode!=='standalone' && (isOrcaFrame || ['127.0.0.1','localhost','[::1]'].includes(location.hostname))
       && (host==='local' || host===ui.snap.hubConfig?.workerId || ui.snap.hubMode==='local' && host==='auto');
     const index=anchor.closest('#ins-messages article')?.dataset.index;
-    const ordinal=box.messages?.[index]?.ordinal;
+    const ordinal=index!=null ? box.messages?.[index]?.ordinal : Number(anchor.closest('#turn-files li')?.dataset.ordinal);
     const cursor=box.history?.epoch && Number.isSafeInteger(ordinal) ? {epoch:box.history.epoch,before:ordinal+1} : undefined;
     const input={filePath:link.path,workDir,host,pageId:page.id,nodeId:node.id,
       expectedSessionId:box.stepSid || node.orcaSessionId || ''};
@@ -1187,8 +1193,8 @@
     const point=ev.clientX || ev.clientY ? {left:ev.clientX,top:ev.clientY,bottom:ev.clientY} : anchor.getBoundingClientRect();
     void runUiTask(()=>showChatFileMenu(anchor,link,point));
   }
-  byId('ins-messages').addEventListener('contextmenu',chatFileMenuEvent);
-  byId('ins-messages').addEventListener('keydown',ev=>{
+  byId('inspector').addEventListener('contextmenu',chatFileMenuEvent);
+  byId('inspector').addEventListener('keydown',ev=>{
     if (ev.key==='ContextMenu' || (ev.shiftKey && ev.key==='F10')) chatFileMenuEvent(ev);
   });
 

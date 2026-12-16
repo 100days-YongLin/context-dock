@@ -398,9 +398,17 @@
         else ui.expandedInputs.add(nid);
         return renderWorkflowTrees(true);
       }
-      if (act === 'toggle-ins-meta') {
+      if (act==='toggle-turn-files' || act==='toggle-ins-meta') {
         const page = activePage(), node = page?.nodes.find(n=>n.id===ui.inspectorNodeId);
         if (!node) return;
+        if (act==='toggle-turn-files') {
+          turnFiles.flip(page,node);
+          byId('task-details').querySelector('.turn-files-trigger')?.focus({preventScroll:true});
+          return;
+        }
+        // The archive-only label may still be awaiting the first transcript.
+        if (!turnFiles.size(page,node) && cleanNodeOutputs(node.outputs).length &&
+            (!ui.insMetaOpen || turnFiles.active(page,node)) && turnFiles.flip(page,node)) return;
         saveInsMetaOpen(!ui.insMetaOpen);
         showTaskDetails(page,node);
         byId('task-details').querySelector('.ins-meta-toggle')?.focus({preventScroll:true});
@@ -415,8 +423,16 @@
       }
       if (act === 'open-node-chat' || act === 'open-node-outputs') {
         ev.stopPropagation();
-        if (act==='open-node-outputs') saveInsMetaOpen(true);
-        return void runUiTask(() => openNodeChat(actionEl.dataset.nodeId));
+        const id=actionEl.dataset.nodeId;
+        if (act==='open-node-chat') return void runUiTask(()=>openNodeChat(id));
+        const same=ui.inspectorOpen && ui.inspectorNodeId===id;
+        if (!same) void runUiTask(()=>openNodeChat(id));
+        const page=activePage(), node=page?.nodes.find(n=>n.id===id);
+        if (node && ui.inspectorNodeId===id && !turnFiles.flip(page,node)) {
+          saveInsMetaOpen(!same || !ui.insMetaOpen);
+          showTaskDetails(page,node);
+        }
+        return;
       }
       if (act === 'spawn-child-branch') {
         ev.stopPropagation();

@@ -104,6 +104,15 @@
         </div>
         <div id="task-details"></div>
       </div>
+      <section id="turn-files" aria-label="本轮交付文件" hidden>
+        <button id="turn-files-toggle" type="button" title="收起本轮交付文件">
+          <span>本轮交付文件</span><span id="turn-files-count"></span>
+          <span id="turn-files-hint" hidden>滚动查看更多</span>
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+        </button>
+        <ul id="turn-files-list"></ul>
+        <button id="turn-files-more" type="button" aria-controls="turn-files-list" hidden></button>
+      </section>
       <div id="ins-messages" class="ins-messages"></div>
       <section class="compose">
       <div id="compose-queue" class="compose-queue" hidden></div>

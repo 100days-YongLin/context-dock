@@ -1620,3 +1620,159 @@ esac`,{mode:0o755})
     assert.equal(res.output.pages[0].nodes.find(n=>n.id==='n').orcaSessionId,'fresh')
   } finally {worker.stop()}
 })
+
+async function legacyFixture(t,{dir=fixture(t),workDir=dir,managedInputs=true}={}) {
+  const file=path.join(dir,'hub-state.json')
+  const node={id:'n',title:'Task',host:'mini',agent:'antigravity',model:'gemini-4-neon',effort:'low',
+    launchedHost:'mini',launchedAgent:'antigravity',launchedModel:'old-model',orcaSessionId:'old',inputs:[]}
+  if (!fs.existsSync(file)) fs.writeFileSync(file,JSON.stringify({activePageId:'p',pages:[
+    {id:'p',workDir,nodes:[node]}, {id:'other',nodes:[{id:'bound',orcaSessionId:'taken'}]}]}))
+  const {api,server}=await hub(t,dir)
+  const state=()=>JSON.parse(fs.readFileSync(file))
+  const beat=()=>api('worker/heartbeat',{workerId:'mini',capabilities:{managedInputs},agents:[
+    {orcaSessionId:'old',state:'done'},{orcaSessionId:'existing',state:'done'}]})
+  await beat()
+  const run=(text='继续')=>api('request',{name:'mindflow.runNode',input:{pageId:'p',nodeId:'n',promptOverride:text}})
+  const next=async(type,sid)=>{
+    const {jobs}=await api('worker/poll?workerId=mini')
+    assert.equal(jobs.length,1)
+    const [job]=jobs
+    assert.equal(job.type,type)
+    if (sid) assert.equal(job.payload.orcaSessionId,sid)
+    return {...job.payload,reply:(result,extra={})=>api('worker/result',{jobId:job.jobId,workerId:'mini',result,...extra})}
+  }
+  const history={orcaSessionId:'old',state:'done',entries:[{role:'user',text:'private-history'}]}
+  const launch=async()=>{
+    await (await next('readChat','old')).reply(history)
+    return next('runNode')
+  }
+  return {state,dir,file,server,run,next,history,launch,beat}
+}
+
+test('legacy Worker relays only a verified fresh user turn and keeps history out of Hub state',async t=>{
+  const f=await legacyFixture(t)
+  const pending=f.run()
+  const job=await f.launch()
+  assert.match((await f.run()).error,/重复/)
+  assert.equal(job.node.orcaSessionId,'')
+  assert.ok(job.workflow && job.forceNewLaunch && job.modelChanged && !job.chatHandoff && !job.steer)
+  assert.match(job.node.prompt,/【MindFlow 接力校验 [0-9a-f-]{36}】/)
+  assert.match(job.node.prompt,/【MindFlow 对话接力】\n.*private-history.*【当前节点任务：Task】\n继续/s)
+  await job.reply({orcaSessionId:'fresh',mode:'launched',workerId:'mini',launchedEffort:'low'})
+  const verify=await f.next('readChat','fresh')
+  assert.equal(f.state().pages[0].nodes[0].orcaSessionId,'old')
+  assert.doesNotMatch(JSON.stringify(f.state()),/private-history/)
+  await verify.reply({orcaSessionId:'fresh',state:'working',entries:[{role:'user',text:job.node.prompt}]})
+  const result=await pending
+  assert.ok(result.ok,result.error)
+  const state=f.state()
+  assert.equal(state.pages[0].nodes[0].orcaSessionId,'fresh')
+  assert.equal(state.pages[0].nodes[0].prompt,'继续')
+  assert.deepEqual(state.legacyHandoffs,{})
+  assert.doesNotMatch(JSON.stringify(state),/private-history|接力校验/)
+})
+
+test('legacy read failures, mismatched owner and pending questions never launch',async t=>{
+  const f=await legacyFixture(t)
+  for (const [patch,extra] of [[{entries:[]}],[{orcaSessionId:'other'}],[{pendingQuestion:{}}],
+    [{journal:{hasPendingQueue:true}}],[{}, {workerId:'wrong'}],[{}, {ok:false,error:'private-history'}]]) {
+    const pending=f.run()
+    await (await f.next('readChat','old')).reply({...f.history,...patch},extra)
+    assert.match((await pending).error,/无法读取原会话|仍在运行/)
+    assert.equal(f.state().legacyHandoffs,undefined)
+    assert.equal(f.state().pages[0].nodes[0].orcaSessionId,'old')
+  }
+})
+
+test('legacy invalid or lost launch receipts cannot rebind or dispatch twice',async t=>{
+  for (const sid of ['','old','taken','existing',null]) {
+    const f=await legacyFixture(t)
+    const pending=f.run()
+    const job=await f.launch()
+    await job.reply({orcaSessionId:sid},sid===null?{ok:false,error:'unknown'}:{})
+    assert.match((await pending).error,/未确认接力会话/)
+    assert.match((await f.run()).error,/勿重复派发/)
+    assert.equal(f.state().pages[0].nodes[0].orcaSessionId,'old')
+  }
+})
+
+test('legacy verification survives restart, rejects echoes and rechecks all bindings at commit',async t=>{
+  const f=await legacyFixture(t)
+  const pending=f.run()
+  const job=await f.launch()
+  await job.reply({orcaSessionId:'fresh'})
+  const text=job.node.prompt
+  await (await f.next('readChat','fresh')).reply({orcaSessionId:'fresh',entries:[{role:'assistant',text}]})
+  assert.match((await pending).error,/重新核验/)
+  f.server.closeAllConnections()
+  f.server.close()
+  const retry=await legacyFixture(t,{dir:f.dir})
+  assert.match((await retry.run('另一条消息')).error,/勿重复派发/)
+  for (const [sid,body] of [['different',text],['fresh','wrong marker']]) {
+    const result=retry.run()
+    await (await retry.next('readChat','fresh')).reply({orcaSessionId:sid,entries:[{role:'user',text:body}]})
+    assert.match((await result).error,/重新核验/)
+  }
+  const result=retry.run()
+  const verify=await retry.next('readChat','fresh')
+  const state=f.state()
+  state.pages[1].nodes[0].orcaSessionId='fresh'
+  fs.writeFileSync(f.file,JSON.stringify(state))
+  await verify.reply({orcaSessionId:'fresh',entries:[{role:'user',text}]})
+  assert.match((await result).error,/未确认接力会话/)
+  assert.equal(f.state().pages[0].nodes[0].orcaSessionId,'old')
+})
+
+test('legacy projectless unmanaged Worker keeps one launch envelope and retries verification only',async t=>{
+  const f=await legacyFixture(t,{workDir:'',managedInputs:false})
+  const pending=f.run()
+  const job=await f.launch()
+  assert.equal(job.workflow,false)
+  const {workerPrompt}=await import('../mindflow-hub/context.mjs')
+  const text=workerPrompt(job.node,job.modelChanged)
+  assert.equal(text.split('【当前节点任务：').length,2)
+  assert.match(text,/private-history/)
+  await job.reply({orcaSessionId:'new'})
+  await (await f.next('readChat','new')).reply({orcaSessionId:'new',entries:[]})
+  assert.match((await pending).error,/重新核验/)
+  const retry=f.run()
+  await (await f.next('readChat','new')).reply({orcaSessionId:'new',entries:[{role:'user',content:text}]})
+  assert.equal((await retry).ok,true)
+  assert.equal(f.state().pages[0].nodes[0].orcaSessionId,'new')
+})
+
+test('legacy source pagination is rechecked, flattened and bounded before launch',async t=>{
+  const f=await legacyFixture(t)
+  const pending=f.run()
+  const cursor={epoch:'epoch',before:3}
+  const tail={...f.history,epoch:'epoch',cursor,entries:[{ordinal:3,role:'assistant',text:'尾'.repeat(50000)+'END'}]}
+  await (await f.next('readChat','old')).reply(tail)
+  const older=await f.next('readChat','old')
+  assert.deepEqual(older.cursor,cursor)
+  const {workerPrompt}=await import('../mindflow-hub/context.mjs')
+  const {buildHandoff,handoffBudget}=await import('../mindflow-hub/handoff.mjs')
+  const prior=await buildHandoff({orcaSessionId:'old'},null,'',async()=>f.history)
+  const text=workerPrompt({title:'Previous',prompt:'second turn'},true,prior)
+  await older.reply({...f.history,epoch:'epoch',entries:[{role:'user',text,ordinal:2}]})
+  await (await f.next('readChat','old')).reply(tail)
+  const job=await f.next('runNode')
+  const parts=job.node.prompt.split('【MindFlow 对话接力】\n')
+  assert.equal(parts.length,2)
+  const json=parts[1].split('\n')[0]
+  assert.ok(Buffer.byteLength(json)<=handoffBudget)
+  const data=JSON.parse(json)
+  assert.ok(data.truncated)
+  assert.equal(data.entries[0].text,'private-history')
+  assert.equal(data.entries[1].text,'second turn')
+  assert.match(data.entries.at(-1).text,/END$/)
+  await job.reply({orcaSessionId:'new'})
+  await (await f.next('readChat','new')).reply({orcaSessionId:'new',entries:[{role:'user',text:job.node.prompt}]})
+  assert.equal((await pending).ok,true)
+})
+
+test('managed legacy Worker needs a known project and never guesses a new session for vault sync',async t=>{
+  const f=await legacyFixture(t,{workDir:''})
+  assert.match((await f.run()).error,/原项目目录/)
+  assert.equal(f.state().legacyHandoffs,undefined)
+  assert.equal(f.state().pages[0].nodes[0].orcaSessionId,'old')
+})

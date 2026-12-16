@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost } from './handoff.mjs'
+import { legacyHandoffs } from './legacy-handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
 import { journalState } from './history.mjs'
@@ -298,7 +299,7 @@ export function createStandaloneHub({
     return onlineList[0]
   }
 
-  function dispatchJobToWorker(workerId, type, payload, timeoutMs = 28000) {
+  function dispatchJobToWorker(workerId, type, payload, timeoutMs = 28000, strict=false) {
     if (type==='runNode') {
       requireManaged(payload.node)
       requireCurrentPrompt(payload.node.prompt)
@@ -330,7 +331,7 @@ export function createStandaloneHub({
         reject(Object.assign(Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`),{notSent:true}))
       }, timeoutMs)
 
-      pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type })
+      pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type, expectedWorker:strict && workerId })
 
       if (target.pollRes) {
         const res = target.pollRes
@@ -340,7 +341,7 @@ export function createStandaloneHub({
         if (alive) {
           let requeued = false
           const rescueIfAborted = () => {
-            if (requeued || res.writableFinished || !pendingJobs.has(jobId)) return
+            if ((strict && type==='runNode') || requeued || res.writableFinished || !pendingJobs.has(jobId)) return
             requeued = true
             if (!target.queue.some((q) => q.jobId === jobId)) target.queue.unshift(job)
           }
@@ -1026,6 +1027,7 @@ export function createStandaloneHub({
         entry.label = body.label || wid
         entry.lastSeenAt = Date.now()
         entry.chatHandoff = body.capabilities?.chatHandoff === true
+        entry.legacyHandoff = !Object.hasOwn(body.capabilities || {},'chatHandoff')
         entry.pasteImages = body.capabilities?.pasteImages === true
         entry.pasteFiles = body.capabilities?.pasteFiles === true
         entry.managedInputs = body.capabilities?.managedInputs === true
@@ -1249,7 +1251,9 @@ export function createStandaloneHub({
         if (pending) {
           clearTimeout(pending.timer)
           pendingJobs.delete(body.jobId)
-          if (body.ok === false) {
+          if (pending.expectedWorker && body.workerId!==pending.expectedWorker) {
+            pending.reject(Error('接力回执设备不匹配'))
+          } else if (body.ok === false) {
             const err = String(body.error || '算力节点执行失败')
             // Older workers return Node's execFile error, including the complete prompt.
             const unsafe = /command failed|--prompt|orca agent|orca_session_id:|【当前节点任务/i.test(err)
@@ -1743,6 +1747,7 @@ export function createStandaloneHub({
     res.end('Not found')
   })
 
+  const legacy=legacyHandoffs({read:readState,save:saveState,dispatch:dispatchJobToWorker,live:collectLiveSessionMap})
   const dispatchHosts=new Map()
   async function executeNodeStop(input) {
     const node=stopTarget(readState(),input)
@@ -1755,7 +1760,8 @@ export function createStandaloneHub({
     else {
       const nodeId=node.id, orcaSessionId=node.orcaSessionId
       const target=dispatchHosts.get(input.pageId+'::'+nodeId)
-      const owner=orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
+      const cancelling=legacy.cancel(input.pageId+'::'+nodeId)
+      const owner=!cancelling && orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
       const queue=workers.get(target)?.queue
       const index=queue?.findIndex(job=>job.type==='runNode' && job.payload.node.id===nodeId)
       if (index>=0) {
@@ -1763,7 +1769,7 @@ export function createStandaloneHub({
         const pending=pendingJobs.get(job.jobId)
         clearTimeout(pending.timer)
         pendingJobs.delete(job.jobId)
-        pending.reject(Error('已取消派发'))
+        pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
         result={mode:'aborted'}
       } else if (target && target!==owner) result=await interrupt(target,{nodeId})
       if (owner) result=await interrupt(owner,{nodeId,orcaSessionId})
@@ -1816,7 +1822,9 @@ export function createStandaloneHub({
       const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,crossHost,models:target?.models,
         live:liveMap.get(node.orcaSessionId),forceNewLaunch:input.forceNewLaunch})
 
-      if (chatHandoff && isWorkerOnline(target) && !target.chatHandoff) {
+      const compatibility=chatHandoff && isWorkerOnline(target) &&
+        (legacy.pending(st,target.id,node.orcaSessionId) || target.legacyHandoff)
+      if (chatHandoff && isWorkerOnline(target) && !target.chatHandoff && !compatibility) {
         throw Error('「'+target.label+'」不支持对话接力，请更新该设备 Worker 后重试，原会话已保留')
       }
       if (hasImages && isWorkerOnline(target) && target.pasteImages !== true) {
@@ -1844,7 +1852,7 @@ export function createStandaloneHub({
       const body = instruction || (hasImages && !hasFiles ? '请查看附图。' : '请查看并处理所附文件。')
       bots.beginTurn(input,st)
       dispatchHosts.set(lockKey,target?.id || targetHost)
-      const execRes = await dispatchJobToWorker(target?.id || targetHost, 'runNode', {
+      const payload = {
         workDir,
         pageTitle: page.title,
         images: input.images,
@@ -1860,32 +1868,14 @@ export function createStandaloneHub({
         },
         modelChanged, chatHandoff,
         forceNewLaunch: Boolean(!answer && input.forceNewLaunch)
-      })
+      }
+      const relay=compatibility ? await legacy.run(lockKey,page.id,target,payload) : null
+      const execRes=relay ? relay.result : await dispatchJobToWorker(target?.id || targetHost,'runNode',payload)
 
       if (chatHandoff && (!execRes?.orcaSessionId || execRes.orcaSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
       const activeSid = execRes?.orcaSessionId || node.orcaSessionId
-      if (launching && node.parentId) questions.arm(activeSid)
-      if (activeSid && target) {
-        target.agents = Array.isArray(target.agents) ? target.agents : []
-        const existingAgent = target.agents.find((a) => a?.orcaSessionId === activeSid)
-        if (existingAgent) {
-          existingAgent.dispatchAt = Date.now()
-          existingAgent.state = 'working'
-          existingAgent.updatedAt = Date.now()
-        } else {
-          target.agents.unshift({
-            orcaSessionId: activeSid,dispatchAt:Date.now(),
-            agent: node.agent,
-            model: node.model,
-            title: node.title,
-            state: 'working',
-            worktreeId: workDir ? `repo::${workDir}` : '',
-            updatedAt: Date.now()
-          })
-        }
-      }
-
       saveState((s) => {
+        relay?.commit(s)
         const p = s.pages.find((x) => x.id === input.pageId)
         const n = p?.nodes?.find((x) => x.id === input.nodeId)
         if (n) {
@@ -1912,6 +1902,27 @@ export function createStandaloneHub({
         }
         return s
       })
+      if (launching && node.parentId) questions.arm(activeSid)
+      if (activeSid && target) {
+        target.agents = Array.isArray(target.agents) ? target.agents : []
+        const existingAgent = target.agents.find((a) => a?.orcaSessionId === activeSid)
+        if (existingAgent) {
+          existingAgent.dispatchAt = Date.now()
+          existingAgent.state = 'working'
+          existingAgent.updatedAt = Date.now()
+        } else {
+          target.agents.unshift({
+            orcaSessionId: activeSid,dispatchAt:Date.now(),
+            agent: node.agent,
+            model: node.model,
+            title: node.title,
+            state: 'working',
+            worktreeId: workDir ? `repo::${workDir}` : '',
+            updatedAt: Date.now()
+          })
+        }
+      }
+
       if (launching && node.parentId) void questions.observe(readState().pages,collectLiveSessionMap())
       broadcastChanged()
       return buildSnapshot()

@@ -44,6 +44,10 @@ test('fresh dashboard separates demo, workspace, model choice and first dispatch
     assert.deepEqual(calls.filter(op=>op!=='status'),[])
     await p.keyboard.press('Escape')
     if (local) {
+      await p.click('.login-warning')
+      await p.locator('#pop-menu [data-agent=codex]').filter({hasText:'已登录'}).waitFor()
+      await p.keyboard.press('Escape')
+      assert.ok(!calls.includes('updateNode'))
       await p.click('.wf-node .task-row')
       await p.locator('#relay-note').filter({hasText:'未登录'}).waitFor()
       await p.fill('#ins-input','演示草稿')
@@ -79,6 +83,24 @@ test('fresh dashboard separates demo, workspace, model choice and first dispatch
     assert.equal(await p.locator('#modal-panel [data-action=remove-page]').count(),0)
     assert.equal(await p.locator('#modal-panel [data-action=merge-page]').count(),0)
     assert.ok(!calls.includes('addNode') && !calls.includes('mindflow.runNode'))
+    if (local) {
+      snap.catalog.projects=[{id:'design',hostId:'local',groupName:'演示',title:'设计指南',workDir:'/demo/design'}]
+      await p.reload()
+      await p.click('#mf-guide')
+      const recommended=p.locator('#guide-project')
+      assert.match(await recommended.innerText(),/设计指南[\s\S]*demo\/design/)
+      assert.equal(calls.filter(op=>op==='addPage').length,1)
+      await recommended.click()
+      await p.locator('#ws-tabs .active').filter({hasText:'设计指南'}).waitFor()
+      assert.equal(calls.filter(op=>op==='addPage').length,2)
+      const node=snap.pages.at(-1).nodes[0]
+      node.outputs=[{title:'示例报告',filePath:'/demo/outputs/test/result.md'}]
+      await p.reload()
+      await p.click('#tip-close')
+      await p.locator('[data-action=open-node-outputs]').filter({hasText:'产出 1'}).click()
+      await p.locator('.out-pill').filter({hasText:'result.md'}).waitFor()
+      assert.ok(!calls.includes('mindflow.runNode'))
+    }
     await context.close()
   }
 })

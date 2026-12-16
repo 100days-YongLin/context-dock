@@ -55,13 +55,17 @@
     function open() {
       const local=clientLocal(ui.snap);
       const page=activePage(), ready=page?.workDir && !ui.activeOverview;
+      const suggested=!ready && projectGroups(ui.snap).flatMap(g=>g.items)
+        .find(item=>item.dir && item.host==='local' && item.project);
       const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
         page?.workDir || '尚未指定目录。直接运行会使用默认目录，无法保证读到你的项目文件。';
       openModal(formHead('欢迎使用 MindFlow','flow','先核对工作目录，再选择已登录的模型。')+`
         <div class="mf-body">
           <section class="mf-section"><strong>${ui.activeOverview?'活跃总览':esc(page?.title || '我的工作区')}</strong>
             <small>${esc(description)}</small>
-            <div class="client-bar"><button class="icon-pill-btn ${ready?'':'primary'}" id="guide-workspace">打开工作区</button>
+            ${suggested?`<button class="proj-item guide-project" id="guide-project">
+              <span><b>${esc(suggested.label)}</b><small>${esc(suggested.dir)}</small></span><span>使用此工作区</span></button>`:''}
+            <div class="client-bar"><button class="icon-pill-btn ${ready || suggested?'':'primary'}" id="guide-workspace">打开工作区</button>
               ${page && !ui.activeOverview?`<button class="icon-pill-btn ${ready?'primary':''}" id="guide-task">新建任务</button>`:''}</div></section>
           <section class="mf-section"><strong>${local?'本机 Agent 与模型':'Agent 与模型'}</strong>
             <div id="guide-agents" role="status">正在检查…</div>
@@ -71,6 +75,7 @@
         </div>
         <footer class="mf-foot">${local?'<button class="icon-pill-btn" id="guide-client">客户端与版本</button>':''}
           <button class="icon-pill-btn" id="guide-demo">示例画布 · 零 Token</button></footer>`);
+      if (suggested) byId('guide-project').onclick=()=>{closeModal();void runUiTask(()=>openProject(suggested));};
       byId('guide-workspace').onclick=()=>openAddWorkspaceModal();
       if (byId('guide-task')) byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
       byId('guide-demo').onclick=openExample;

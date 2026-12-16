@@ -62,6 +62,7 @@
         <section class="mf-section">
           <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
           ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。请在 Orca 打开项目后刷新，或在下方填写已有目录的完整路径。</small>':''}
+          <small id="project-more" hidden></small>
           <div class="proj-grid">
             ${sorted.map((item,idx) => `
               <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
@@ -100,12 +101,20 @@
 
     bindGroupFields('custom-ws-group','custom-ws-new-group');
     const query = byId('project-query');
+    const grid=byId('modal-panel').querySelector('.proj-grid'), more=byId('project-more');
+    function updateHint() {
+      const count=grid.querySelectorAll('.proj-item:not([hidden])').length;
+      more.hidden=count>0 && grid.scrollHeight<=grid.clientHeight;
+      more.textContent=count?'共 '+count+' 个工作区，可滚动查看':'没有匹配的工作区，请换个关键词。';
+    }
+    updateHint();
     query.oninput = () => {
       const key = query.value.trim().toLowerCase();
       document.querySelectorAll('[data-proj-idx]').forEach((button,i) => {
         const item = sorted[i];
-        button.style.display = [item.group,item.label,item.dir,item.project?.fullName].join(' ').toLowerCase().includes(key) ? '' : 'none';
+        button.hidden = ![item.group,item.label,item.dir,item.project?.fullName].join(' ').toLowerCase().includes(key);
       });
+      updateHint();
     };
     document.querySelectorAll('#custom-ws-title, #custom-ws-dir, #custom-ws-new-group').forEach((el) => {
       el.addEventListener('keydown', (ev) => {
@@ -404,8 +413,9 @@
         else ui.expandedOutputs.add(nid);
         return renderWorkflowTrees(true);
       }
-      if (act === 'open-node-chat') {
+      if (act === 'open-node-chat' || act === 'open-node-outputs') {
         ev.stopPropagation();
+        if (act==='open-node-outputs') saveInsMetaOpen(true);
         return void runUiTask(() => openNodeChat(actionEl.dataset.nodeId));
       }
       if (act === 'spawn-child-branch') {

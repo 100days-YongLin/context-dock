@@ -46,6 +46,14 @@
     .ins-messages .msg-card { margin-bottom:24px; }
   }
 
+  @media(max-width:480px) {
+    .compose:not(.plan-stop) .chat-bar { flex-wrap:wrap; }
+    .chat-bar .ins-meta { order:-1; flex:0 0 100%; gap:4px; }
+    .chat-bar .ins-meta .tactile-pill { font-size:12px; }
+    .chat-bar .ins-meta .tactile-pill .ico:last-child { display:none; }
+    #add-chat-image { margin-right:auto; }
+  }
+
   .assistant .msg-body { white-space:normal; line-height:1.75; user-select:text; }
   .assistant .msg-body :is(h1,h2,h3,h4,h5,h6) { margin:1.25em 0 .55em; line-height:1.45; font-size:1.08em; font-weight:650; }
   .assistant .msg-body h1 { font-size:1.42em; }
@@ -172,7 +180,7 @@
   @container (max-width:470px) {
     .chat-bar .ins-meta:has(.effort-pill) { gap:2px; }
     .chat-bar .ins-meta:has(.effort-pill) .tactile-pill { padding-inline:2px; }
-    .chat-bar .ins-meta:has(.effort-pill) .tactile-pill:not(.effort-pill) { flex:1 1 0; }
+    .chat-bar .ins-meta:has(.effort-pill) .tactile-pill:not(.effort-pill) { flex:1 1 auto; }
     .chat-bar .ins-meta:has(.effort-pill) .ico:last-child { display:none; }
   }
 

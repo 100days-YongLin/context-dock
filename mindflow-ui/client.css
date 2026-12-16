@@ -9,7 +9,7 @@
   .client-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
   .client-bar>:first-child { margin-right:auto; }
   #guide-agents { max-height:25dvh; overflow:auto; }
-  #guide-agents .client-bar { padding:5px 0; }
+  #guide-agents .client-bar { padding:5px 0; font-size:14px; }
   #client-body,#client-feedback { overflow-wrap:anywhere; }
   #client-feedback { flex:1; max-height:14dvh; overflow:auto; white-space:pre-wrap; }
   #client-body button:disabled { opacity:.48; cursor:default; }
@@ -52,9 +52,12 @@
     .demo-map button b { font-size:13px; }
   }
 
-  #guide-agents .client-bar { font-size:14px; }
   #guide-agents .client-bar span { flex:1; min-width:0; }
   #guide-login:empty { display:none; }
+  .mf-form .guide-project { text-align:left; background:var(--accent-soft); border-color:var(--border); }
+  .guide-project>span:first-child { min-width:0; overflow-wrap:anywhere; }
+  .guide-project small { display:block; margin-top:3px; }
+  .guide-project>span:last-child { flex:none; color:var(--accent-fg); }
   #mf-tip>span { overflow-wrap:anywhere; }
   #mf-tip #tip-close { margin-left:auto; }
   #task-example { margin-left:8px; color:var(--accent-fg); }
@@ -63,6 +66,5 @@
   .first-duty .duty-options { margin-top:8px; }
   @media(max-width:480px) {
     #mf-tip>span { flex-basis:100%; }
-    .stage:has(#mf-tip:not([hidden])) .canvas-plane { padding-left:clamp(12px,(100vw - 316px)/2,28px); }
     #modal-panel:has(#task-example) .mf-compute { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); }
   }

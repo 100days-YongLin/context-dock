@@ -22,7 +22,7 @@
     const node = page.nodes.find(n => n.id === card.dataset.nodeId);
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.in-port,.unlink-port')) return;
+      if (e.target.closest('.resource-tools,.card-hover-tools,.card-shortcut,.link-port,.in-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
       const moving=card.closest('.question-stack') || card;
       let position, frame, moved = false;

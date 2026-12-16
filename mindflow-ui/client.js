@@ -31,7 +31,8 @@
       if (!force && status && Date.now()-checked<60000) return Promise.resolve(status);
       probe=request('status').then(result=>{
         if (!local()) return null;
-        const changed=status?.version!==result.version || JSON.stringify(status?.bindings)!==JSON.stringify(result.bindings);
+        const changed=status?.version!==result.version || JSON.stringify(status?.bindings)!==JSON.stringify(result.bindings) ||
+          JSON.stringify(status?.agents)!==JSON.stringify(result.agents);
         status=result;
         checked=Date.now();
         if (changed || ui.inspectorOpen) renderWorkflowTrees(false);

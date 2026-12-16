@@ -22,6 +22,12 @@
   .tele-pill.model.ag { background:var(--accent-soft); color:var(--accent-fg); }
   .tele-pill.host { white-space:nowrap; }
   .tele-pill.host .ico { width:11px; height:11px; }
+  .card-shortcut {
+    display:inline-flex; align-self:flex-start; align-items:center; gap:5px; cursor:pointer;
+    border:0; padding:4px 9px; border-radius:7px; background:var(--accent-soft); color:var(--accent-fg); font-size:12px;
+  }
+  .card-shortcut .ico { width:14px; height:14px; }
+  .card-shortcut.login-warning { background:var(--amber-soft); color:var(--amber-fg); }
   .wf-node.moving { transition:none!important; will-change:transform; cursor:grabbing; z-index:5; border-color:var(--accent); }
   .card-hover-tools {
     position:absolute; top:8px; right:8px; z-index:4; display:inline-flex; align-items:center; gap:2px;
@@ -238,12 +244,21 @@
   .notif-pill.finished { background:var(--codex-soft); color:var(--codex-fg); }
 
   /* Keep the scrollable project strip usable when both notification categories are present. */
+  @media(max-width:480px) {
+    body:not(.active-overview) .canvas-plane { padding-left:clamp(12px,(100vw - 316px)/2,28px); }
+    .subprojects .tab-edit { padding-inline:3px; }
+    #ws-tabs { gap:2px; padding-inline:1px; }
+    #ws-tabs .ws-tab { gap:3px; padding-inline:4px; }
+  }
   @media(max-width:620px) {
     .topbar { gap:3px; padding-inline:4px; }
     .top-right .icon-pill-btn { gap:3px; padding-inline:5px; }
     .top-right .notif-pill { padding:0; background:none; gap:0; }
     .notif-pill > span:last-child { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
     .tabs-bar-group { gap:0; }
+    #group-tabs { padding-inline:4px; }
+    #group-tabs .ws-tab { padding-inline:5px; gap:3px; }
+    #group-tabs .ws-tab:not(.active) small { display:none; }
     .tabs-bar-group .tab-edit { padding-inline:3px; }
     .chrome-new-tab-btn { margin-inline:0; }
   }

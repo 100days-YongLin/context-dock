@@ -1674,6 +1674,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .tele-pill.model.ag { background:var(--accent-soft); color:var(--accent-fg); }
   .tele-pill.host { white-space:nowrap; }
   .tele-pill.host .ico { width:11px; height:11px; }
+  .card-shortcut {
+    display:inline-flex; align-self:flex-start; align-items:center; gap:5px; cursor:pointer;
+    border:0; padding:4px 9px; border-radius:7px; background:var(--accent-soft); color:var(--accent-fg); font-size:12px;
+  }
+  .card-shortcut .ico { width:14px; height:14px; }
+  .card-shortcut.login-warning { background:var(--amber-soft); color:var(--amber-fg); }
   .wf-node.moving { transition:none!important; will-change:transform; cursor:grabbing; z-index:5; border-color:var(--accent); }
   .card-hover-tools {
     position:absolute; top:8px; right:8px; z-index:4; display:inline-flex; align-items:center; gap:2px;
@@ -1890,12 +1896,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .notif-pill.finished { background:var(--codex-soft); color:var(--codex-fg); }
 
   /* Keep the scrollable project strip usable when both notification categories are present. */
+  @media(max-width:480px) {
+    body:not(.active-overview) .canvas-plane { padding-left:clamp(12px,(100vw - 316px)/2,28px); }
+    .subprojects .tab-edit { padding-inline:3px; }
+    #ws-tabs { gap:2px; padding-inline:1px; }
+    #ws-tabs .ws-tab { gap:3px; padding-inline:4px; }
+  }
   @media(max-width:620px) {
     .topbar { gap:3px; padding-inline:4px; }
     .top-right .icon-pill-btn { gap:3px; padding-inline:5px; }
     .top-right .notif-pill { padding:0; background:none; gap:0; }
     .notif-pill > span:last-child { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
     .tabs-bar-group { gap:0; }
+    #group-tabs { padding-inline:4px; }
+    #group-tabs .ws-tab { padding-inline:5px; gap:3px; }
+    #group-tabs .ws-tab:not(.active) small { display:none; }
     .tabs-bar-group .tab-edit { padding-inline:3px; }
     .chrome-new-tab-btn { margin-inline:0; }
   }
@@ -2041,6 +2056,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .ins-messages .msg-card { margin-bottom:24px; }
   }
 
+  @media(max-width:480px) {
+    .compose:not(.plan-stop) .chat-bar { flex-wrap:wrap; }
+    .chat-bar .ins-meta { order:-1; flex:0 0 100%; gap:4px; }
+    .chat-bar .ins-meta .tactile-pill { font-size:12px; }
+    .chat-bar .ins-meta .tactile-pill .ico:last-child { display:none; }
+    #add-chat-image { margin-right:auto; }
+  }
+
   .assistant .msg-body { white-space:normal; line-height:1.75; user-select:text; }
   .assistant .msg-body :is(h1,h2,h3,h4,h5,h6) { margin:1.25em 0 .55em; line-height:1.45; font-size:1.08em; font-weight:650; }
   .assistant .msg-body h1 { font-size:1.42em; }
@@ -2167,7 +2190,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   @container (max-width:470px) {
     .chat-bar .ins-meta:has(.effort-pill) { gap:2px; }
     .chat-bar .ins-meta:has(.effort-pill) .tactile-pill { padding-inline:2px; }
-    .chat-bar .ins-meta:has(.effort-pill) .tactile-pill:not(.effort-pill) { flex:1 1 0; }
+    .chat-bar .ins-meta:has(.effort-pill) .tactile-pill:not(.effort-pill) { flex:1 1 auto; }
     .chat-bar .ins-meta:has(.effort-pill) .ico:last-child { display:none; }
   }
 
@@ -2889,7 +2912,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .client-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
   .client-bar>:first-child { margin-right:auto; }
   #guide-agents { max-height:25dvh; overflow:auto; }
-  #guide-agents .client-bar { padding:5px 0; }
+  #guide-agents .client-bar { padding:5px 0; font-size:14px; }
   #client-body,#client-feedback { overflow-wrap:anywhere; }
   #client-feedback { flex:1; max-height:14dvh; overflow:auto; white-space:pre-wrap; }
   #client-body button:disabled { opacity:.48; cursor:default; }
@@ -2932,9 +2955,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .demo-map button b { font-size:13px; }
   }
 
-  #guide-agents .client-bar { font-size:14px; }
   #guide-agents .client-bar span { flex:1; min-width:0; }
   #guide-login:empty { display:none; }
+  .mf-form .guide-project { text-align:left; background:var(--accent-soft); border-color:var(--border); }
+  .guide-project>span:first-child { min-width:0; overflow-wrap:anywhere; }
+  .guide-project small { display:block; margin-top:3px; }
+  .guide-project>span:last-child { flex:none; color:var(--accent-fg); }
   #mf-tip>span { overflow-wrap:anywhere; }
   #mf-tip #tip-close { margin-left:auto; }
   #task-example { margin-left:8px; color:var(--accent-fg); }
@@ -2943,7 +2969,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .first-duty .duty-options { margin-top:8px; }
   @media(max-width:480px) {
     #mf-tip>span { flex-basis:100%; }
-    .stage:has(#mf-tip:not([hidden])) .canvas-plane { padding-left:clamp(12px,(100vw - 316px)/2,28px); }
     #modal-panel:has(#task-example) .mf-compute { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); }
   }
 </style>
@@ -4745,7 +4770,7 @@ SOFTWARE.
     const node = page.nodes.find(n => n.id === card.dataset.nodeId);
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
-      if (e.target.closest('.resource-tools,.card-hover-tools,.link-port,.in-port,.unlink-port')) return;
+      if (e.target.closest('.resource-tools,.card-hover-tools,.card-shortcut,.link-port,.in-port,.unlink-port')) return;
       const start = (node.freePosition && !card.classList.contains('free-resource') ? null : node.offset) || {x:0,y:0};
       const moving=card.closest('.question-stack') || card;
       let position, frame, moved = false;
@@ -7654,6 +7679,7 @@ SOFTWARE.
         lh: n.launchedHost,
         s: n.liveState, error:n.lastError, failure:n.failureKey, question:[n.pendingQuestionKey,needsAnswer(n)],
         sid: n.orcaSessionId,
+        login:!n.orcaSessionId && ui.client?.login(n.host,n.agent+'::'+n.model),
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
       }))
@@ -7728,6 +7754,8 @@ SOFTWARE.
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = executing(node,host,plan);
     const finished = unreadRoot && !isWorking && state==='done';
+    const outputs=!legacy && node.outputs?.length ? cleanNodeOutputs(node.outputs).length : 0;
+    const signedOut=!legacy && !node.orcaSessionId && ui.client?.login(node.host,node.agent+'::'+node.model)==='signed-out';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
@@ -7747,6 +7775,8 @@ SOFTWARE.
             <span class="tele-pill host">${device}${esc(hostLabel)}</span>
           </span>
         </button>
+        ${outputs?`<button type="button" class="card-shortcut" data-action="open-node-outputs" data-node-id="${esc(node.id)}">${ICONS.file} 产出 ${outputs}</button>`:''}
+        ${signedOut?`<button type="button" class="card-shortcut login-warning" data-action="open-model-popover" data-node-id="${esc(node.id)}">模型未登录 · 切换模型 ${ICONS.chevDown}</button>`:''}
         <div class="card-hover-tools">
           ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`
           ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
@@ -11598,7 +11628,8 @@ SOFTWARE.
       if (!force && status && Date.now()-checked<60000) return Promise.resolve(status);
       probe=request('status').then(result=>{
         if (!local()) return null;
-        const changed=status?.version!==result.version || JSON.stringify(status?.bindings)!==JSON.stringify(result.bindings);
+        const changed=status?.version!==result.version || JSON.stringify(status?.bindings)!==JSON.stringify(result.bindings) ||
+          JSON.stringify(status?.agents)!==JSON.stringify(result.agents);
         status=result;
         checked=Date.now();
         if (changed || ui.inspectorOpen) renderWorkflowTrees(false);
@@ -11868,13 +11899,17 @@ SOFTWARE.
     function open() {
       const local=clientLocal(ui.snap);
       const page=activePage(), ready=page?.workDir && !ui.activeOverview;
+      const suggested=!ready && projectGroups(ui.snap).flatMap(g=>g.items)
+        .find(item=>item.dir && item.host==='local' && item.project);
       const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
         page?.workDir || '尚未指定目录。直接运行会使用默认目录，无法保证读到你的项目文件。';
       openModal(formHead('欢迎使用 MindFlow','flow','先核对工作目录，再选择已登录的模型。')+`
         <div class="mf-body">
           <section class="mf-section"><strong>${ui.activeOverview?'活跃总览':esc(page?.title || '我的工作区')}</strong>
             <small>${esc(description)}</small>
-            <div class="client-bar"><button class="icon-pill-btn ${ready?'':'primary'}" id="guide-workspace">打开工作区</button>
+            ${suggested?`<button class="proj-item guide-project" id="guide-project">
+              <span><b>${esc(suggested.label)}</b><small>${esc(suggested.dir)}</small></span><span>使用此工作区</span></button>`:''}
+            <div class="client-bar"><button class="icon-pill-btn ${ready || suggested?'':'primary'}" id="guide-workspace">打开工作区</button>
               ${page && !ui.activeOverview?`<button class="icon-pill-btn ${ready?'primary':''}" id="guide-task">新建任务</button>`:''}</div></section>
           <section class="mf-section"><strong>${local?'本机 Agent 与模型':'Agent 与模型'}</strong>
             <div id="guide-agents" role="status">正在检查…</div>
@@ -11884,6 +11919,7 @@ SOFTWARE.
         </div>
         <footer class="mf-foot">${local?'<button class="icon-pill-btn" id="guide-client">客户端与版本</button>':''}
           <button class="icon-pill-btn" id="guide-demo">示例画布 · 零 Token</button></footer>`);
+      if (suggested) byId('guide-project').onclick=()=>{closeModal();void runUiTask(()=>openProject(suggested));};
       byId('guide-workspace').onclick=()=>openAddWorkspaceModal();
       if (byId('guide-task')) byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
       byId('guide-demo').onclick=openExample;
@@ -12009,6 +12045,7 @@ SOFTWARE.
         <section class="mf-section">
           <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
           ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。请在 Orca 打开项目后刷新，或在下方填写已有目录的完整路径。</small>':''}
+          <small id="project-more" hidden></small>
           <div class="proj-grid">
             ${sorted.map((item,idx) => `
               <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
@@ -12047,12 +12084,20 @@ SOFTWARE.
 
     bindGroupFields('custom-ws-group','custom-ws-new-group');
     const query = byId('project-query');
+    const grid=byId('modal-panel').querySelector('.proj-grid'), more=byId('project-more');
+    function updateHint() {
+      const count=grid.querySelectorAll('.proj-item:not([hidden])').length;
+      more.hidden=count>0 && grid.scrollHeight<=grid.clientHeight;
+      more.textContent=count?'共 '+count+' 个工作区，可滚动查看':'没有匹配的工作区，请换个关键词。';
+    }
+    updateHint();
     query.oninput = () => {
       const key = query.value.trim().toLowerCase();
       document.querySelectorAll('[data-proj-idx]').forEach((button,i) => {
         const item = sorted[i];
-        button.style.display = [item.group,item.label,item.dir,item.project?.fullName].join(' ').toLowerCase().includes(key) ? '' : 'none';
+        button.hidden = ![item.group,item.label,item.dir,item.project?.fullName].join(' ').toLowerCase().includes(key);
       });
+      updateHint();
     };
     document.querySelectorAll('#custom-ws-title, #custom-ws-dir, #custom-ws-new-group').forEach((el) => {
       el.addEventListener('keydown', (ev) => {
@@ -12351,8 +12396,9 @@ SOFTWARE.
         else ui.expandedOutputs.add(nid);
         return renderWorkflowTrees(true);
       }
-      if (act === 'open-node-chat') {
+      if (act === 'open-node-chat' || act === 'open-node-outputs') {
         ev.stopPropagation();
+        if (act==='open-node-outputs') saveInsMetaOpen(true);
         return void runUiTask(() => openNodeChat(actionEl.dataset.nodeId));
       }
       if (act === 'spawn-child-branch') {

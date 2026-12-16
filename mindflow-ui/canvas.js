@@ -91,6 +91,7 @@
         lh: n.launchedHost,
         s: n.liveState, error:n.lastError, failure:n.failureKey, question:[n.pendingQuestionKey,needsAnswer(n)],
         sid: n.orcaSessionId,
+        login:!n.orcaSessionId && ui.client?.login(n.host,n.agent+'::'+n.model),
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
       }))
@@ -165,6 +166,8 @@
     const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
     const isWorking = executing(node,host,plan);
     const finished = unreadRoot && !isWorking && state==='done';
+    const outputs=!legacy && node.outputs?.length ? cleanNodeOutputs(node.outputs).length : 0;
+    const signedOut=!legacy && !node.orcaSessionId && ui.client?.login(node.host,node.agent+'::'+node.model)==='signed-out';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const isLinkSrc = ui.linkingFromId === node.id;
@@ -184,6 +187,8 @@
             <span class="tele-pill host">${device}${esc(hostLabel)}</span>
           </span>
         </button>
+        ${outputs?`<button type="button" class="card-shortcut" data-action="open-node-outputs" data-node-id="${esc(node.id)}">${ICONS.file} 产出 ${outputs}</button>`:''}
+        ${signedOut?`<button type="button" class="card-shortcut login-warning" data-action="open-model-popover" data-node-id="${esc(node.id)}">模型未登录 · 切换模型 ${ICONS.chevDown}</button>`:''}
         <div class="card-hover-tools">
           ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`
           ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}

@@ -33,7 +33,7 @@ async function fixture(t,browser,length=48) {
     const {name,input}=req.postDataJSON()
     const respond=output=>route.fulfill({json:{ok:true,output}})
     if (name==='mindflow.getSnapshot' || (name==='mindflow.mutate' && input.op==='selectNode')) return respond(snap)
-    if (name==='mindflow.readChat') return respond({entries,state:node.liveState,epoch:'demo',orcaSessionId:'demo'})
+    if (name==='mindflow.readChat') return respond({entries,state:node.liveState,epoch:'demo',orcaSessionId:node.orcaSessionId})
     if (name==='mindflow.readImage') {
       await preview.promise
       return respond({dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='})
@@ -65,15 +65,18 @@ async function fixture(t,browser,length=48) {
   await p.evaluate(()=>document.fonts.ready.then(()=>true))
   await frames(p)
   assert.ok(Math.abs(await gap(p))<=2,'initial history opens at bottom')
-  const update=async (text,held=false)=>{
+  const notify=async text=>{
     append(text)
     await p.evaluate(s=>window.feed.dispatchEvent(new MessageEvent('mindflow.changed',{data:JSON.stringify(s)})),snap)
+  }
+  const update=async (text,held=false)=>{
+    await notify(text)
     if (held) {
       await p.waitForFunction(text=>document.querySelector('#ins-messages').history?.entries.at(-1)?.text===text,text)
       await frames(p)
     } else await rendered(text)
   }
-  return {p,node,entries,update,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
+  return {p,node,entries,update,notify,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
 }
 
 // Use a wheel gesture and a text range. Measuring scrollTop alone misses a
@@ -161,6 +164,41 @@ test('chat reading position in isolated Chromium',{
     await p.mouse.move(80,r.y+r.height/2)
     await p.mouse.wheel(0,90)
     await p.waitForFunction(before=>document.querySelector('#canvas-plane').style.transform!==before,before)
+  })
+  await t.test('history arriving just before wheel waits for motion but keeps updating during a long gesture',async t=>{
+    const f=await fixture(t,browser),{p}=f
+    const box=p.locator(pane)
+    const start=await box.evaluate(b=>b.scrollTop)
+    await p.clock.install()
+    await p.clock.pauseAt(new Date(Date.now()+1000))
+    f.node.liveState='working'
+    const receive=async text=>{
+      await f.notify(text)
+      await p.waitForFunction(text=>document.querySelector('#ins-messages').history?.entries.at(-1)?.text===text,text)
+    }
+    const seen=text=>box.evaluate((b,text)=>b.textContent.includes(text),text)
+    // WebKit can resolve readChat before delivering the native wheel event.
+    await receive('先到达的更新')
+    assert.equal(await seen('先到达的更新'),false)
+    const tick=async()=>{
+      await box.evaluate(b=>b.dispatchEvent(new WheelEvent('wheel',{deltaY:-80,bubbles:true})))
+      await p.clock.runFor(60)
+    }
+    await tick()
+    assert.equal(await seen('先到达的更新'),false)
+    await box.evaluate(b=>{b.scrollTop-=80})
+    await receive('忙碌中的最新更新')
+    for (let i=0;i<8;i++) await tick()
+    assert.equal(await seen('忙碌中的最新更新'),true)
+    assert.ok(Math.abs(await box.evaluate(b=>b.scrollTop)-start+80)<=2)
+    await receive('旧会话待刷新')
+    f.node.orcaSessionId='other'
+    f.entries.length=0
+    await receive('切换后的内容')
+    assert.equal(await seen('切换后的内容'),true)
+    await p.clock.runFor(600)
+    assert.equal(await seen('旧会话待刷新'),false)
+    assert.equal(await seen('切换后的内容'),true)
   })
   await t.test('upward wheel wins a simultaneous refresh and streamed text stays below',async t=>{
     const f=await fixture(t,browser,260),{p}=f

@@ -10777,16 +10777,33 @@ SOFTWARE.
     let following=true, top=box.scrollTop, anchor=null, rows=[];
     // Changing scrollHeight while the native thumb is held moves the reader
     // even with a stationary pointer. Coalesce only the visual update.
-    let dragging=false, pending=null;
-    function release() {
-      if (!dragging) return;
-      dragging=false;
+    let dragging=false, pending=null, timer, wheelUntil=0;
+    function flush() {
+      clearTimeout(timer);
+      if (dragging) return;
       const paint=pending;
       pending=null;
       if (paint && ui.inspectorOpen) {
         readScroll();
         paint();
       }
+    }
+    function release() {
+      if (!dragging) return;
+      dragging=false;
+      flush();
+    }
+    // WKWebView may deliver wheel after the history response, while the native
+    // scroll is already in flight. Give it a turn before replacing the rows.
+    function schedule() {
+      clearTimeout(timer);
+      const deadline=performance.now()+400;
+      function settle() {
+        const remaining=Math.min(deadline,wheelUntil)-performance.now();
+        if (remaining>0) timer=setTimeout(settle,remaining);
+        else flush();
+      }
+      timer=setTimeout(settle,48);
     }
     box.addEventListener('pointerdown',event=>{
       if (event.target!==box || event.button!==0 || event.pointerType!=='mouse') return;
@@ -10842,22 +10859,28 @@ SOFTWARE.
     // A stream update can arrive between wheel and the compositor's first scroll.
     // Pause immediately, leaving movement and nested scrolling to the browser.
     box.addEventListener('wheel',event=>{
-      if (!following || event.deltaY>=0 || event.ctrlKey || event.metaKey || box.scrollTop<=0) return;
+      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
       for (let el=event.target;el && el!==box;el=el.parentElement) {
         if (el.scrollTop>0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
       }
+      wheelUntil=performance.now()+140;
+      if (!following || event.deltaY>0 || box.scrollTop<=0) return;
       following=false;
       remember();
     },{passive:true});
     box.addEventListener('scroll',readScroll,{passive:true});
     return box.viewport={
-      hold(paint) {
-        if (!dragging) return false;
+      hold(paint,refresh) {
+        if (!dragging && !pending && !refresh) return false;
+        // Continuous input or streaming must not starve the latest update.
+        if (!pending && !dragging) schedule();
         pending=paint;
         return true;
       },
       before(mode) {
         if (mode) {
+          clearTimeout(timer);
+          wheelUntil=0;
           dragging=false;
           pending=null;
         }
@@ -10889,6 +10912,7 @@ SOFTWARE.
     viewport.before(mode);
     const nodeId = ui.inspectorNodeId;
     const pageId=activePage()?.id;
+    const refresh=!mode && box.messages?.length && messages?.length && box.renderedBase!==html;
     box.messages = messages;
     box.baseHtml = html;
     if (nodeId && Array.isArray(messages) && messages.length) {
@@ -10897,7 +10921,7 @@ SOFTWARE.
     }
     if (getNodeOptimisticSends(nodeId).some(o=>o.pageId===pageId && o.state==='sending')) turnFiles.clear();
     const render=()=>renderChatRows(box,viewport,nodeId,pageId,html);
-    if (!viewport.hold(render)) render();
+    if (!viewport.hold(render,refresh)) render();
   }
 
   function renderChatRows(box,viewport,nodeId,pageId,html) {

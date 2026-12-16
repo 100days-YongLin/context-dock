@@ -6,6 +6,7 @@ import { workflows,planTree,taskExecution } from './workflows.mjs'
 import { formatPromptWithAttachments, saveIncomingImages, saveIncomingFiles, readChatImageDataUrl } from './images.mjs'
 import { readOrcaHistory } from './history.mjs'
 import { contextHeader, nodeIdentityHint, collectRunOutputs } from './context.mjs'
+import {mergePage, mergedDestination, openWorkspace, visibleProjects} from './merge-page.mjs'
 import { indexOrca } from './orca-index.mjs'
 import { wouldCreateCycle,guardMutation, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
@@ -420,7 +421,11 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   })
   if (autoLinked) raw = readMindflowRaw(root)
   if (notifyBots) void localQuestions(root).observe(raw.pages,liveAgentMap)
-  const summaries=localPlans.list()
+  queueMicrotask(() => { void drainLocalMessageQueues(root, liveAgentMap) })
+  return buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,localPlans.list(),notifyBots)
+}
+
+function buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,summaries,notifyBots) {
   const planStates=new Map(summaries.map(p=>[p.id,p.state]))
   let totalRunning = 0
 
@@ -483,8 +488,6 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
       host: a._hostKey || 'local'
     }))
 
-  queueMicrotask(() => { void drainLocalMessageQueues(root, liveAgentMap) })
-
   const snapshot={
     botTargets:publicBots(raw),
     hubMode: 'local',
@@ -499,7 +502,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     selectedNodeId: raw.selectedNodeId || '',
     totalRunning,
     feishuRootFolder: vaultSnap.feishuRootFolder || null,
-    catalog: {...catalog,projects:index.projects.map(p=>({...p,hostId:p.hostId || 'local'}))},
+    catalog: {...catalog,projects:visibleProjects(raw,index.projects).map(p=>({...p,hostId:p.hostId || 'local'}))},
     shelf: collectContextShelf(vaultSnap),
     orcaSessions,
     unboundLiveSessions: orcaSessions.filter(a => !boundSessionIds.has(a.orcaSessionId)).slice(0,20),
@@ -903,6 +906,7 @@ export async function spawnLocalMindflowSubagent(
       (input.pageId && st.pages.find((p) => p.id === input.pageId)) ||
       (input.parentNodeId && st.pages.find(p=>p.nodes?.some(n=>n.id===input.parentNodeId))) ||
       (parentSid && st.pages.find((p) => p.nodes?.some((n) => n.orcaSessionId === parentSid))) ||
+      (effectiveDir && mergedDestination(st,liveParent?._hostKey || input.host || 'local',effectiveDir)) ||
       (effectiveDir && st.pages.find((p) => cleanDir(p.workDir) === effectiveDir)) ||
       null
 
@@ -953,7 +957,7 @@ export async function spawnLocalMindflowSubagent(
 
     requireManaged(parentNode)
     if (parentNode?.kind==='resource' || (!parentNode && input.parentNodeId)) throw Error('未找到指定主控节点')
-    if (!parentNode) parentNode = fallbackParent(page,liveAgentMap)
+    if (!parentNode) parentNode = fallbackParent(page,liveAgentMap,effectiveDir)
 
     const host = input.host || parentNode?.host || page.projectHost || 'local'
     const execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
@@ -1087,6 +1091,26 @@ export async function mutateMindflowGraph(
   const root = ensureVault(vaultDir)
 
   requireManaged(payload)
+  if (op==='mergePage') {
+    // A normal snapshot also discovers children and drains queues. Only read live
+    // facts before the synchronous validation and atomic graph replacement.
+    const catalog=await discoverOrcaCatalog(true)
+    const live=await fetchLiveAgentsByHost(catalog.hosts)
+    const index=await indexOrca(catalog.projects || [],[...live.values()].filter(a=>a._hostKey==='local'))
+    for (const a of index.agents) live.set(a.orcaSessionId,{...a,_hostKey:'local'})
+    const vaultSnap=getFullSnapshot(root)
+    const file=mindflowFilePath(root)
+    const state=readJsonSafe(file,null)
+    if (!Array.isArray(state?.pages)) throw Error('未找到工作区，请刷新后再试')
+    normalizePagePaths(state)
+    const planFile=path.join(root,'plans.json')
+    const plans=schedulers.get(root)?.list() || (fs.existsSync(planFile) ? readJsonSafe(planFile,null)?.plans : [])
+    if (!Array.isArray(plans)) throw Error('无法核对计划，已取消合并')
+    mergePage(state,payload,{projects:visibleProjects(state,index.projects),live,locks:localRunningLocks,plans})
+    state.updatedAt=Date.now()
+    writeJsonAtomic(file,state)
+    return buildLocalSnapshot(root,state,vaultSnap,catalog,index,live,plans.length ? localScheduler(root).list() : [],false)
+  }
   if (payload.syncOrca === true) {
     const target = renameTarget(await getMindflowSnapshot(root),op,payload)
     await renameOrca(runOrcaJson,target)
@@ -1111,7 +1135,7 @@ export async function mutateMindflowGraph(
     if (op === 'addPage') {
       const host = payload.host || 'local'
       const title = shortTitle(payload.title || path.basename(cleanWorkDirInput(payload.workDir)) || '新工作区')
-      return addWorkspacePage(st, payload, {uid, title, host})
+      return openWorkspace(st, payload, {uid, title, host})
     }
 
     if (op === 'removePage') {

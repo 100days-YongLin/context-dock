@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost } from './handoff.mjs'
+import {mergePage, mergedDestination, openWorkspace, visibleProjects} from './merge-page.mjs'
 import { legacyHandoffs } from './legacy-handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
@@ -15,7 +16,7 @@ import { compactInputs, cleanNodeOutputs } from './context.mjs'
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
 import { wouldCreateCycle,guardMutation, resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
-import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
+import { normalizeDuty, setDeskFlag, tabMutations, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, resolveSubagentModel, configureNewTask, updateEffort } from './subagent.mjs'
@@ -154,7 +155,7 @@ export function createStandaloneHub({
   fs.mkdirSync(dataDir, { recursive: true })
   const stateFile = path.join(dataDir, 'hub-state.json')
 
-  function normalizeLoadedState(st) {
+  function normalizeLoadedState(st,persist) {
     let dirty = normalizePagePaths(st)
     for (const p of st.pages || []) {
       for (const n of p.nodes || []) {
@@ -196,7 +197,7 @@ export function createStandaloneHub({
         dirty = true
       }
     }
-    if (dirty) {
+    if (dirty && persist) {
       try {
         writeJsonAtomic(stateFile, st)
       } catch {}
@@ -204,7 +205,7 @@ export function createStandaloneHub({
     return st
   }
 
-  function readState() {
+  function readState(persist=true) {
     const fallback = {
       version: 2,
       activePageId: 'page_default',
@@ -251,11 +252,11 @@ export function createStandaloneHub({
     if (loaded && !loaded.shelfByWorker && Array.isArray(loaded.shelf)) {
       merged.legacyShelf = loaded.shelf
     }
-    return normalizeLoadedState(merged)
+    return normalizeLoadedState(merged,persist)
   }
 
   function saveState(updater) {
-    const cur = readState()
+    const cur = readState(false)
     const next = typeof updater === 'function' ? updater(cur) : { ...cur, ...updater }
     next.shelf = rebuildMergedShelf(next)
     next.updatedAt = Date.now()
@@ -380,8 +381,7 @@ export function createStandaloneHub({
   const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchJobToWorker,
     worker:id=>isWorkerOnline(workers.get(id)) ? workers.get(id) : null,
     pages:()=>readState().pages,changed:()=>queueMicrotask(broadcastChanged)})
-  function buildSnapshot() {
-    const raw = readState()
+  function buildSnapshot(raw=readState()) {
     const hosts = []
     const allProjects = []
     const seenProj = new Set()
@@ -541,7 +541,7 @@ export function createStandaloneHub({
       catalog: {
         hosts,
         models: [...modelMap.values()],
-        projects: allProjects
+        projects: visibleProjects(raw,allProjects)
       },
       shelf: rebuildMergedShelf(raw),
       orcaSessions,
@@ -582,7 +582,7 @@ export function createStandaloneHub({
       'selectNode',
       'setParent',
       'layout',
-      'addPage',
+      'addPage','mergePage',
       'removePage',
       'addNode',
       'importSession',
@@ -611,10 +611,15 @@ export function createStandaloneHub({
         return st
       }
 
+      if (op === 'mergePage') {
+        const snapshot=buildSnapshot(st)
+        return mergePage(st,payload,{projects:snapshot.catalog.projects,plans:snapshot.plans,
+          live:collectLiveSessionMap(),locks:new Set([...runningNodeLocks,...dispatchHosts.keys()])})
+      }
       if (op === 'addPage') {
         const host = payload.host && payload.host !== 'local' ? payload.host : pickAutoWorker()?.id || 'auto'
         const title = shortTitle(payload.title || '新工作区')
-        return addWorkspacePage(st, payload, {uid, title, host})
+        return openWorkspace(st, payload, {uid, title, host})
       }
 
       if (op === 'removePage') {
@@ -1158,7 +1163,7 @@ export function createStandaloneHub({
 
           if (
             st.pages.length === 1 &&
-            st.pages[0].id === 'page_default' &&
+            st.pages[0].id === 'page_default' && !st.pages[0].mergedProjects &&
             !st.pages[0].workDir && !st.pages[0].nodes.some(n=>n.planId)
           ) {
             if (Array.isArray(body.seedPages) && body.seedPages.length > 0) {
@@ -1293,7 +1298,7 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.mutate') {
           const payload = input.payload || input
           requireManaged(payload)
-          if (payload.syncOrca === true) {
+          if (payload.syncOrca === true && input.op!=='mergePage') {
             const target = renameTarget(buildSnapshot(), input.op, payload)
             const {host, kind, id, label} = target
             const result = await dispatchJobToWorker(host, 'renameOrca', {kind,id,label}, 12000)
@@ -1368,6 +1373,7 @@ export function createStandaloneHub({
             ? cleanDir(String(liveParent.worktreeId || '').split('::')[1] || liveParent.folderPath || '')
             : ''
           const effectiveDir = reqDir || liveParentDir
+          const explicitHost=input.host && !['auto','local'].includes(input.host) ? input.host : ''
 
           let targetPageId = ''
           let parentId = ''
@@ -1382,6 +1388,7 @@ export function createStandaloneHub({
               (input.pageId && st.pages.find((p) => p.id === input.pageId)) ||
               (input.parentNodeId && st.pages.find(p=>p.nodes?.some(n=>n.id===input.parentNodeId))) ||
               (parentSid && st.pages.find((p) => p.nodes?.some((n) => n.orcaSessionId === parentSid))) ||
+              (effectiveDir && mergedDestination(st,liveParent?._workerId || explicitHost || pickAutoWorker()?.id,effectiveDir)) ||
               (effectiveDir &&
                 st.pages.find(
                   (p) =>
@@ -1392,11 +1399,7 @@ export function createStandaloneHub({
               null
 
             if (!page && effectiveDir) {
-              const hostForPage =
-                (input.host && input.host !== 'auto' && input.host !== 'local' ? input.host : '') ||
-                liveParent?._workerId ||
-                pickAutoWorker()?.id ||
-                'auto'
+              const hostForPage = explicitHost || liveParent?._workerId || pickAutoWorker()?.id || 'auto'
               const newPageId = uid('page')
               const projTitle = shortTitle(path.basename(effectiveDir) || '工作区')
               page = {
@@ -1445,10 +1448,10 @@ export function createStandaloneHub({
             }
 
             if (parentNode?.kind==='resource' || (!parentNode && input.parentNodeId)) throw Error('未找到指定主控节点')
-            if (!parentNode) parentNode = fallbackParent(page,liveMap)
+            if (!parentNode) parentNode = fallbackParent(page,liveMap,effectiveDir)
 
             const desiredHost =
-              (input.host && !['auto', 'local'].includes(input.host) ? input.host : '') ||
+              explicitHost ||
               (parentNode ? resolveSessionOwnerHost(parentNode, liveMap) : '') ||
               page.projectHost ||
               'auto'

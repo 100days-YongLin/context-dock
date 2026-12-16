@@ -27,7 +27,7 @@ export function resolveNodeTeam(snapshot,{parentSessionId='',nodeId='',pageId=''
   let matches = nodeId ? all.filter(x=>x.selfNode.id === nodeId) : []
   if (!matches.length && sid) matches = all.filter(x=>x.selfNode.orcaSessionId === sid)
   if (!nodeId && !parentSessionId && workDir) {
-    matches = all.filter(({page,selfNode})=>directory(page.workDir) === directory(workDir) &&
+    matches = all.filter(({page,selfNode})=>directory(selfNode.workDir || page.workDir) === directory(workDir) &&
       !selfNode.parentId)
     for (const test of [
       ({page,selfNode})=>page.nodes.some(c=>c.kind!=='resource' && c.parentId === selfNode.id),
@@ -150,8 +150,10 @@ export function hasLaunchingChild(page,parent,locks) {
     (['sending','running'].includes(c.planStepState) || locks.has(page.id+'::'+c.id)))
 }
 
-export function fallbackParent(page,live) {
-  const roots = page.nodes.filter(n=>n.kind!=='resource' && !n.parentId && !n.subagent)
+export function fallbackParent(page,live,workDir) {
+  const all = page.nodes.filter(n=>n.kind!=='resource' && !n.parentId && !n.subagent)
+  const matching=workDir && page.mergedProjects && all.filter(n=>directory(n.workDir || page.workDir)===directory(workDir))
+  const roots=matching?.length ? matching : all
   const busy = roots.filter(n=>(live.get(n.orcaSessionId)?.state || n.liveState) === 'working')
   if (busy.length === 1) return busy[0]
   let node = page.nodes.find(n=>n.id === page.selectedNodeId)

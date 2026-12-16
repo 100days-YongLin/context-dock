@@ -3,7 +3,7 @@ import WebKit
 
 @main @MainActor
 final class MindFlow: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800),
+    let window = CanvasWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
     private(set) var web: WKWebView?
@@ -19,7 +19,6 @@ final class MindFlow: NSObject, NSApplicationDelegate {
     var externalLinks: [URL] = []
     #endif
     let downloads = Downloads()
-    let brand = BrandHandle()
     var lastInset: Int?
 
     static func main() {
@@ -130,7 +129,7 @@ final class MindFlow: NSObject, NSApplicationDelegate {
 
     private func detachPage() {
         starting = false
-        brand.removeFromSuperview()
+        window.chrome = nil
         lastInset = nil
         web?.navigationDelegate = nil
         web?.uiDelegate = nil

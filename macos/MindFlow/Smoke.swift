@@ -73,6 +73,71 @@ enum Smoke {
         exit(1)
     }
 
+    @MainActor private static func checkDrag(_ window: CanvasWindow, _ web: WKWebView) async throws -> NSPoint {
+        let points = try await web.evaluateJavaScript("""
+        (() => {
+            const rect = s => document.querySelector(s).getBoundingClientRect();
+            const plus = rect('#add-group-tab-btn'), logo = rect('.brand-mark');
+            const work = rect('#ws-tabs'), add = rect('#add-ws-tab-btn'), right = rect('.top-right');
+            const start = Math.max(work.right, add.right);
+            const result = {
+              logo:[logo.left+20,20], lightsGap:[logo.left-6,16],
+              beforePlus:[plus.left-3,20], afterPlus:[plus.right+3,20],
+              projectSpace:[(plus.right+innerWidth)/2,20],
+              workspaceSpace:[(start+right.left)/2,work.top+work.height/2],
+              canvas:[innerWidth/2,150]
+            };
+            for (const selector of ['#group-tabs','#ws-tabs','#add-group-tab-btn','#add-ws-tab-btn','#mf-guide','#notif-btn','#theme-toggle-btn']) {
+                const r = rect(selector);
+                if (r.width) result[selector] = [r.left+r.width/2,r.top+r.height/2];
+            }
+            return result;
+        })()
+        """) as! [String: [Double]]
+        func point(_ name: String) -> NSPoint {
+            let p = points[name]!
+            return web.convert(NSPoint(x: p[0], y: web.isFlipped ? p[1] : web.bounds.height-p[1]), to: nil)
+        }
+        for name in points.keys {
+            let expected = !name.hasPrefix("#") && name != "canvas"
+            guard window.canDrag(at: point(name)) == expected else { fail("drag hit \(name) \(points)") }
+            if expected {
+                let count = window.dragRequests
+                let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point(name), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+                guard window.dragRequests == count + 1 else { fail("drag dispatch " + name) }
+            }
+        }
+        let space = point("workspaceSpace")
+        func expect(_ script: String, _ hit: Bool) async throws {
+            _ = try await web.evaluateJavaScript(script)
+            for _ in 0..<40 {
+                if window.canDrag(at: space) == hit { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            fail("drag after " + script)
+        }
+        try await expect("document.querySelector('#pop-menu').showPopover()", false)
+        try await expect("document.querySelector('#pop-menu').hidePopover()", true)
+        try await expect("""
+            (() => {
+                const tabs = document.querySelector('#ws-tabs');
+                const probe = tabs.querySelector('.ws-tab').cloneNode(true);
+                probe.id = 'smoke-probe';
+                probe.style.minWidth = '1800px';
+                tabs.append(probe);
+                tabs.scrollLeft = 400;
+            })()
+        """, false)
+        guard try await web.evaluateJavaScript("document.querySelector('#ws-tabs').scrollLeft") as? Double ?? 0 > 0
+            else { fail("horizontal tab scroll") }
+        try await expect("document.querySelector('#smoke-probe').remove()", true)
+        try await click("#ws-tabs .ws-tab.active", in: web)
+        return space
+    }
+
     @MainActor private static func checkChrome(_ app: MindFlow, _ web: WKWebView) async throws {
         let window = app.window
         guard !Dashboard.isExternal(URL(string: "file:///example")!),
@@ -85,21 +150,24 @@ enum Smoke {
             guard web.frame.minY == 0, web.frame.height == window.frame.height,
                   window.titlebarAppearsTransparent, window.titleVisibility == .hidden,
                   window.styleMask.contains([.fullSizeContentView, .resizable]) else { fail("title bar") }
-            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let inset = app.lastInset else { fail("missing inset") }
+            for button in CanvasWindow.lights {
                 guard let control = window.standardWindowButton(button), !control.isHidden,
-                      control.convert(control.bounds, to: web).maxX < app.brand.frame.minX else { fail("controls") }
+                      !window.canDrag(at: control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: nil)),
+                      control.convert(control.bounds, to: web).maxX < CGFloat(inset) else { fail("controls") }
             }
             let geometry = try await web.evaluateJavaScript("""
             (() => {
               const rect = selector => document.querySelector(selector).getBoundingClientRect();
               const logo = rect('.brand-mark'), plus = rect('#add-group-tab-btn');
               return rect('.topbar').top === 0 && innerWidth === \(width) &&
-                logo.left === \(app.brand.frame.minX) && logo.right === \(app.brand.frame.maxX) &&
+                logo.left === \(inset) && logo.right === \(inset + 116) &&
                 rect('.tabs-bar-group').left >= logo.right && plus.right <= innerWidth &&
                 plus.width > 0 && document.querySelector('.wf-node') !== null;
             })()
             """)
             guard geometry as? Bool == true else { fail("header layout \(width)") }
+            let space = try await checkDrag(window, web)
             if width == 1240 {
                 _ = try await web.evaluateJavaScript("""
                   document.querySelector('#theme-toggle-btn').addEventListener('click', () => {
@@ -121,8 +189,9 @@ enum Smoke {
             try await click("#add-group-tab-btn", in: web)
             let focus = try await web.evaluateJavaScript("document.activeElement.id")
             guard focus as? String == "quick-group-title" else { fail("first row click/focus \(width): \(String(describing: focus))") }
+            guard !window.canDrag(at: space) else { fail("modal drag") }
             if width == 1240 { _ = try await web.evaluateJavaScript("document.querySelector('#modal-backdrop').close()") }
-            print("PASS: \(width) x 720, both themes, traffic lights, project button and focus")
+            print("PASS: \(width) x 720, both themes, both drag strips, menu, redraw, modal, traffic lights, project button and focus")
         }
     }
 
@@ -134,7 +203,8 @@ enum Smoke {
         """) as! [Double]
         let point = web.convert(NSPoint(x: pos[0], y: web.isFlipped ? pos[1] : web.bounds.height-pos[1]), to: nil)
         let window = web.window!
-        guard let target = window.contentView?.hitTest(point), target === web || target.isDescendant(of: web) else {
+        guard (window as? CanvasWindow)?.canDrag(at: point) == false,
+              let target = window.contentView?.hitTest(point), target === web || target.isDescendant(of: web) else {
             fail("native overlay intercepting " + selector)
         }
         // WK may defer a mouseDown across a focus/size change. Sending mouseUp

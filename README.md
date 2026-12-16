@@ -4,17 +4,21 @@
 
 **在一台 Mac 上，让多个 Orca Agent 并行工作。** 把飞书需求文档和 GitHub 仓库连到主控任务，主控按职责分派工作。你可以在同一张 **MindFlow** 画布上切换各条对话，查看进度、回答问题、收取交付文件。**ContextDock** 负责把所选资料交给 Agent，并归档结果。
 
-## 发给 Orca Agent 安装
+## 安装 MindFlow.app
 
-准备一台 Mac，打开 Orca 1.4.291 或更新版本，确认至少一个模型能正常对话。安装需要 Git、Node.js 22 或更新版本和 Python 3。无需另配服务器、飞书或第三方密钥。
+首次安装由 Orca 拉取源码，在本机编译并安装到 `~/Applications/MindFlow.app`。以后在 Spotlight 搜索 **MindFlow** 就能打开，也可以把图标留在程序坞。
+
+准备一台运行 macOS 13 或更新系统的 Mac，打开 Orca 1.4.291 或更新版本，确认至少一个模型能正常对话。安装需要 Git、Node.js 22 或更新版本、Python 3 和带 Swift 的 Xcode 命令行工具。无需另配服务器、飞书或第三方密钥。
 
 **复制下面整句话**，发给能在这台 Mac 上执行命令的 Orca Agent。
 
-> 请帮我安装 https://github.com/100days-YongLin/context-dock ，按仓库根目录 INSTALL.md 完成本机预检、安装和验收，打开 MindFlow。遇到首次插件授权时停下来让我确认。
+> 请帮我安装 https://github.com/100days-YongLin/context-dock ，按 INSTALL.md 在本机安装并验证 MindFlow.app，完成后打开应用，保留网页入口。遇到首次插件授权时停下来让我确认。
 
 1. **核对授权。** 如果安装停在插件审批，打开 Orca → Settings → Plugins，核对 ContextDock 的目录与 Agent 报告的路径一致。批准后回到原对话，发送「已批准，请继续安装并验收」。无需重新克隆。
-2. **确认连接。** 安装完成后打开 [MindFlow](http://127.0.0.1:18960/)。在 Orca **新开一个对话**，发送「请实际调用 context_dock 的 get_active_context，只告诉我调用是否成功，不输出资料」。返回空资料也算成功。
-3. **遇到问题。** 如果网页打不开，或能打开但新对话找不到工具，查看[对应的排障步骤](docs/setup.md#常见问题)。如果你已明确要求安装，下一条可以只发仓库链接。单独分享链接不会触发安装。
+2. **确认连接。** 看到 MindFlow 独立窗口后，在 Orca **新开一个对话**，发送「请实际调用 context_dock 的 get_active_context，只告诉我调用是否成功，不输出资料」。返回空资料也算成功。
+3. **遇到问题。** 如果 App 或网页打不开，或能打开但新对话找不到工具，查看[对应的排障步骤](docs/setup.md#常见问题)。如果你已明确要求安装，下一条可以只发仓库链接。单独分享链接不会触发安装。
+
+**已有网页版？** 在原仓库运行 `node scripts/setup-macos.mjs` 即可加装 App。请保留源码目录，画布和后台服务仍从这里运行。关窗或退出 App 后，已交给后台的任务可以继续。可随时打开[本机网页版](http://127.0.0.1:18960/)，它和 App 使用同一份项目数据。
 
 [Agent 安装说明](INSTALL.md) · [手动安装与排障](docs/setup.md) · [画布与派活](docs/workflows.md) · [多机部署](docs/hub.md) · [开发指南](CONTRIBUTING.md)
 

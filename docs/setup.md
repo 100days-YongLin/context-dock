@@ -4,6 +4,8 @@
 
 ## 安装
 
+桌面版在本机编译，需要 macOS 13 或更高版本和带 Swift 的 Xcode 命令行工具。可用 `xcrun swiftc --version` 检查，缺少时运行 `xcode-select --install` 并完成系统提示。
+
 准备一台已经登录桌面的 Mac，启动 Orca ≥ 1.4.291，并确认在其中能使用一个 Agent。本机需要 Git（升级合并需要 2.38 或更高版本）、Node.js ≥ 22、Python 3，以及 Orca 自带的 CLI。无需 sudo、npm 依赖、云服务器或第三方 API 密钥。
 
 首次安装时，选择一个长期保留的目录。下例使用用户自己的 Applications 文件夹。已有安装请跳到[更新](#更新)。
@@ -12,13 +14,13 @@
 mkdir -p "$HOME/Applications"
 git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HOME/Applications/context-dock"
 cd "$HOME/Applications/context-dock"
-node scripts/setup.mjs --check
+node scripts/setup-macos.mjs --check
 ```
 
 预检通过后，在同一目录运行安装命令。
 
 ```bash
-node scripts/setup.mjs
+node scripts/setup-macos.mjs
 ```
 
 全新安装会在干净、与官方 `origin/main` 一致且尚无 `personal` 的仓库中创建本地 `personal` 分支。它用于保留个人定制。已安装的开发目录会保留原分支。请不要用 ZIP 替代 Git 克隆。
@@ -28,25 +30,35 @@ node scripts/setup.mjs
 若提示授权，在 Orca → Settings → Plugins 查看 ContextDock，核对它使用本机 Node 运行此仓库的 `context-dock-plugin/src/mcp-server.mjs`。若没有对应条目，在插件设置中添加该开发目录并核对权限。批准后再运行同一条安装命令。完成后验收并打开画布。
 
 ```bash
-node scripts/setup.mjs --doctor
+node scripts/setup-macos.mjs --doctor
 ./open-console.sh
 ```
+
+打开 `~/Applications/MindFlow.app` 后可以将它保留在程序坞。按 ⌘W 关窗，点击程序坞图标恢复。按 ⌘R 重新加载画布，按 ⌘Q 退出 App。以后直接点图标即可。App 使用系统 WebKit 显示同一份画布，不需要打开浏览器标签页。请保留安装目录，服务和插件仍依赖其中的文件。
 
 `./open-console.sh` 会先自检，失败时停止。按提示处理后再打开，不会自动重装。
 
 验收检查 Orca 记录的插件来源、本机 MCP 握手和工具清单、服务所属进程和健康接口。再开一个 Orca 会话，发送「请用 context_dock 的 get_active_context 检查当前资料是否为空，只汇报成败」。空资料库也可以正常返回。
+
+## 网页入口与手机访问
+
+在 Mac 上选择「文件 → 在浏览器中打开」（⌘O），或访问 [本机画布](http://127.0.0.1:18960/)。只装网页版时，把前述命令的 `scripts/setup-macos.mjs` 换成 `scripts/setup.mjs`，最后运行 `./open-console.sh --web`。已有网页用户只需在更新后的原仓库运行 `node scripts/setup-macos.mjs`。
+
+App 和网页共用后台服务、项目与已保存的对话。主题和未提交的草稿等本地状态可能各自保留。关窗或退出 App 不会卸载服务，也不会让睡眠中的 Mac 继续执行任务。
+
+手机上的 `127.0.0.1` 指向手机自己。需要跨设备访问时，请使用[已配置身份验证的 Hub](hub.md)，不要直接公开本机端口。
 
 ## 常见问题
 
 | 现象 | 下一步 |
 | --- | --- |
 | 退出码 1 | 根据报错检查版本、桌面登录、开发目录和端口归属。 |
-| 退出码 2 | 运行 `node scripts/setup.mjs --help` 查看参数。 |
+| 退出码 2 | 运行 `node scripts/setup-macos.mjs --help` 查看参数。 |
 | 退出码 3 | Orca 等待你核对权限。完成授权后再次运行安装命令。 |
 | 发现另一份安装 | 在 Orca 插件设置中找到原开发目录，回到对应仓库运行自检。先备份原资料库，再考虑迁移。 |
 | 18960 被占用 | 运行 `lsof -nP -iTCP:18960 -sTCP:LISTEN` 查看使用者，避免误停其他服务。 |
 | 画布打不开 | 运行 `curl -fsS http://127.0.0.1:18960/api/health`，应看到 `context-dock-local`。查看 `~/Library/Logs/local.context-dock.dashboard.log`，分享前先脱敏。 |
-| 画布能打开，Agent 看不到工具 | 在安装目录运行 `node scripts/setup.mjs --doctor`。若自检通过，核对插件启用状态和目录，用能调用 MCP 的 Agent 新开对话，实际调用 `get_active_context`。若仍失败，记录模型、Orca 版本和脱敏报错。 |
+| 画布能打开，Agent 看不到工具 | 在安装目录运行 `node scripts/setup-macos.mjs --doctor`。若自检通过，核对插件启用状态和目录，用能调用 MCP 的 Agent 新开对话，实际调用 `get_active_context`。若仍失败，记录模型、Orca 版本和脱敏报错。 |
 | 模型显示未登录或状态未知 | 在 Orca 中用同一模型发一条测试消息。未登录时先完成登录。状态未知只表示画布无法确认，不能据此断定登录失败。 |
 | 已有回复，找不到文件 | 点击任务卡上的产出数量，或展开任务详情顶部的「产出」，查看结果报告。没有产出时，核对 Agent 是否成功调用了 `record_task_output` 并归档到当前节点。 |
 | 移动了目录或更换了 Node | 已有清单引用的是绝对路径。先备份原目录、清单、资料库和挂载配置，卸载旧引用后在新目录安装。 |
@@ -66,19 +78,23 @@ node scripts/setup.mjs --doctor
 git status --short --branch
 git remote get-url origin
 git pull --ff-only origin main
-node scripts/setup.mjs
+node scripts/setup-macos.mjs
 ```
 
 安装器复跑会保留健康的后台进程。更新包含后台代码时，在确认是本目录的服务且没有活跃任务后，运行以下命令让服务重新载入代码。
 
 ```bash
 launchctl kickstart -k "gui/$(id -u)/local.context-dock.dashboard"
-node scripts/setup.mjs --doctor
+node scripts/setup-macos.mjs --doctor
 ```
 
 服务启动需要几秒。若 Orca 未刷新开发插件，在设置中重新加载此目录，再新开会话。
 
+更新涉及原生窗口、图标或应用菜单时，先退出 App，再从更新后的原仓库运行 `node scripts/setup-macos.mjs` 并重新打开。只改画布内容时可重新加载画布。
+
 ## 停用并保留资料
+
+只想回到网页版时，退出 MindFlow 后将 `~/Applications/MindFlow.app` 移到废纸篓即可。请保留源码、插件和后台服务。
 
 确认本目录是正在使用的安装，先备份，再从 Orca → Settings → Plugins 移除 ContextDock 的开发目录。要同时停止本机画布并取消登录启动，可在终端执行以下命令。第二条将服务配置移出自动加载目录并保留副本。
 

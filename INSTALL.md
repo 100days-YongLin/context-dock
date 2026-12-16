@@ -1,10 +1,10 @@
 # 给 Orca Agent 的安装说明
 
-用户要求安装 ContextDock 时，从这里开始。目标是在用户的 Mac 上加载 Orca 插件、启动 MindFlow，并给出可核实的结果。只在用户明确要求安装或更新时执行。若用户只想了解仓库，介绍功能即可。
+用户要求安装 ContextDock 时，从这里开始。目标是在用户的 Mac 上加载 Orca 插件、安装并打开 MindFlow.app，并给出可核实的结果。只在用户明确要求安装或更新时执行。若用户只想了解仓库，介绍功能即可。
 
 ## 1. 找到稳定的安装目录
 
-确认当前终端运行在目标 Mac 的登录用户下。要求 Orca ≥ 1.4.291 和 Node.js ≥ 22。客户端升级合并需要 Git ≥ 2.38。检查 `git --version`、`node --version`、`python3 --version`，确认 Orca 桌面端已启动，插件功能可用。没有本机执行权限时，报告缺少的能力。
+确认当前终端运行在目标 Mac 的登录用户下。桌面版要求 macOS 13 或更高版本和 Swift 编译器，先用 `xcrun swiftc --version` 检查。若缺少命令行工具，提示用户在系统安装窗口完成安装后续跑。两种入口都要求 Orca ≥ 1.4.291 和 Node.js ≥ 22。客户端升级合并需要 Git ≥ 2.38。检查 `git --version`、`node --version`、`python3 --version`，确认 Orca 桌面端已启动，插件功能可用。没有本机执行权限时，报告缺少的能力。
 
 源码定制需要完整的 Git 历史。不要下载 ZIP 或浅克隆。优先复用已有的官方仓库，核对 `git remote get-url origin` 和 `git status --short --branch`。不要覆盖别人的目录、重置本地改动或在临时目录安装。首次安装且目标目录不存在时执行以下命令。
 
@@ -15,7 +15,7 @@ cd "$HOME/Applications/context-dock"
 git rev-parse --short HEAD
 ```
 
-已有安装先从它的根目录执行 `node scripts/setup.mjs --doctor`。若健康直接打开画布。若上次停在插件授权，批准后回到同一目录续装。旧版没有该脚本，或用户要求更新时，按[更新说明](docs/setup.md#更新)处理。
+已有安装先从它的根目录执行 `node scripts/setup.mjs --doctor`。若健康，继续检查桌面端，缺少 App 时在原目录加装。若上次停在插件授权，批准后回到同一目录续装。旧版没有该脚本，或用户要求更新时，按[更新说明](docs/setup.md#更新)处理。
 
 ## 2. 预检、安装、验收
 
@@ -23,20 +23,23 @@ git rev-parse --short HEAD
 
 ```bash
 node scripts/setup.mjs --check
-node scripts/setup.mjs
-node scripts/setup.mjs --doctor
+node scripts/setup-macos.mjs --check
+node scripts/setup-macos.mjs
+node scripts/setup-macos.mjs --doctor
 ./open-console.sh
 ```
 
 - `--check` 只检查前置条件。成功不表示已安装。
 - 全新官方克隆会从干净的 `main` 创建本机 `personal` 分支。保留这个分支及其本地改动，不要推送到官方仓库。已有安装不要擅自切分支。
-- 遇到退出码 3，告诉用户插件来源、名称、MCP 命令及路径，并留下恢复指令「请在 Orca → Settings → Plugins 核对并批准 ContextDock，完成后回复『已批准，继续安装』」。不要代替用户批准指纹或绕过信任设置。批准后回到原仓库，从 `node scripts/setup.mjs` 继续，再验收和打开画布。
+- 遇到退出码 3，告诉用户插件来源、名称、MCP 命令及路径，并留下恢复指令「请在 Orca → Settings → Plugins 核对并批准 ContextDock，完成后回复『已批准，继续安装』」。不要代替用户批准指纹或绕过信任设置。批准后回到原仓库，从 `node scripts/setup-macos.mjs` 继续，再验收和打开画布。
 - 遇到其他安装目录或端口冲突，保留正在运行的实例，报告检测到的路径或端口。不要杀进程、删除资料、覆盖已有配置或反复安装。
 - 不自动安装 Playwright MCP、开通飞书或 HZPJ、部署远程 Hub，也不索取任何第三方令牌。
 
+默认安装器复用 `scripts/setup.mjs` 处理服务和插件，在当前用户的 `~/Applications` 下安装 MindFlow.app。保留原仓库。若明确只要网页，使用 `node scripts/setup.mjs --check`、`node scripts/setup.mjs`、`node scripts/setup.mjs --doctor` 和 `./open-console.sh --web`。桌面版安装失败时，报告具体失败项，不要把网页打开当作 App 安装成功。
+
 ## 3. 回报结果
 
-运行 `git status --short --branch`，记录安装路径、当前分支、提交版本、插件状态、MCP 握手和本机服务健康状态，附上 http://127.0.0.1:18960/ 。如果当前会话能调用 `context_dock.get_active_context`，只报告调用成败，不回显资料内容。旧会话看不到新工具时，请用户新开 Orca 对话验证。
+运行 `git status --short --branch`，分别记录源码和 App 路径、当前分支、提交版本、插件状态、MCP 握手和本机服务健康状态，附上 http://127.0.0.1:18960/ 。如果当前会话能调用 `context_dock.get_active_context`，只报告调用成败，不回显资料内容。旧会话看不到新工具时，请用户新开 Orca 对话验证。
 
 给用户一条新会话验证指令「请实际调用 context_dock 的 get_active_context，只报告成功或失败，不输出资料」。空资料也算成功。若工具不可见，先在插件设置里检查启用状态和目录，再排查当前模型能否使用 MCP。不要把 CLI 自检结果当成新会话的调用结果。
 

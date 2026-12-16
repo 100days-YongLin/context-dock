@@ -6,6 +6,17 @@ URL='http://127.0.0.1:18960'
 
 # Opening the canvas must never install, replace or restart a service.
 cd "$ROOT_DIR"
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --web ) ]]; then
+  echo "用法：./open-console.sh [--web]" >&2
+  exit 2
+fi
+APP="$HOME/Applications/MindFlow.app"
+if [[ $# -eq 0 && -f scripts/setup-macos.mjs && ( -e "$APP" || -L "$APP" ) ]]; then
+  node scripts/setup-macos.mjs --doctor
+  open "$APP"
+  echo "已打开 MindFlow.app"
+  exit 0
+fi
 node scripts/setup.mjs --doctor
 env -u ORCA_SHARED_TOOL_PROCESS_PROVIDER -u ORCA_STRUCTURED_SESSION -u ORCA_PROVIDER_TREE \
   "$ORCA_BIN" tab create --environment local --url "$URL" --json >/dev/null || open "$URL"

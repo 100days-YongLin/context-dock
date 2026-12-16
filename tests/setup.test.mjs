@@ -66,7 +66,7 @@ async function sandbox(t) {
 test('fresh checkout checks without writes, manual approval and repeat setup preserve the installation',async t=>{
   const {run,dir,home,manifest,script,state,calls}=await sandbox(t)
   assert.throws(()=>run('--approve'),{exitCode:2})
-  run('--check')
+  assert.deepEqual(run('--check'),{ready:false})
   assert.throws(()=>run('--doctor'),/尚未就绪/)
   assert.equal(fs.existsSync(manifest),false)
   assert.deepEqual(fs.readdirSync(home),[])
@@ -82,6 +82,7 @@ test('fresh checkout checks without writes, manual approval and repeat setup pre
   run()
   run()
   run('--doctor')
+  assert.deepEqual(run('--check'),{ready:true})
   assert.equal(calls.filter(c=>c[2]==='dev').length,1)
   assert.equal(calls.filter(c=>c[0]==='/bin/bash').length,1)
   assert.equal(fs.readFileSync(manifest,'utf8'),raw)

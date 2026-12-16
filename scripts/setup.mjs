@@ -142,7 +142,10 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
     if (install && !manifest) configure()
     fail(approval,3)
   }
-  if (check) return console.log('只读预检通过。安装或续装请运行 node scripts/setup.mjs')
+  if (check) {
+    console.log('只读预检通过。安装或续装请运行 node scripts/setup.mjs')
+    return {ready:Boolean(manifest && state==='ready' && service==='ready')}
+  }
   if (install) {
     if (!manifest && state==='missing' && service==='missing') {
       console.log(initializePersonal()?'已创建本机 personal 分支。':'保留当前版本。仅干净的官方 main 首装自动建立 personal 分支。')

@@ -97,7 +97,7 @@ test('fresh dashboard separates demo, workspace, model choice and first dispatch
       node.outputs=[{title:'示例报告',filePath:'/demo/outputs/test/result.md'}]
       await p.reload()
       await p.click('#tip-close')
-      await p.locator('[data-action=open-node-outputs]').filter({hasText:'产出 1'}).click()
+      await p.getByRole('button',{name:'产出 1',exact:true}).click()
       await p.locator('.out-pill').filter({hasText:'result.md'}).waitFor()
       assert.ok(!calls.includes('mindflow.runNode'))
     }

@@ -1693,6 +1693,30 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
   .card-shortcut .ico { width:14px; height:14px; }
   .card-shortcut.login-warning { background:var(--amber-soft); color:var(--amber-fg); }
+  /* Keep the output target fixed while the adjacent tools fade in. */
+  .wf-node.has-outputs { --output-right:12px; --output-slot:52px; }
+  .wf-node.has-outputs.is-finished { --output-right:19px; }
+  .wf-node .output-count {
+    position:absolute; z-index:4; top:9px; right:var(--output-right);
+    height:25px; min-width:34px; max-width:var(--output-slot); justify-content:center;
+    padding:0 6px; gap:4px; border-radius:7px; background:var(--pill); color:var(--fg-2);
+    font:550 12px/1 var(--font); font-variant-numeric:tabular-nums;
+  }
+  .output-count .ico { width:13px; height:13px; }
+  .output-count:is(:hover,:focus-visible) { color:var(--accent-fg); background:var(--accent-soft); }
+  .output-count:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .wf-node.has-outputs .card-hover-tools { right:calc(var(--output-right) + var(--output-slot) + 3px); }
+  .has-outputs .row-head { width:calc(100% - var(--output-right) - var(--output-slot) + 8px); }
+  /* Keep the original line count while tools narrow the visible title. */
+  .wf-node.has-outputs:is(:hover,:focus-within) .row-head { position:relative; }
+  .wf-node.has-outputs:is(:hover,:focus-within) .row-head::before {
+    content:attr(data-title); visibility:hidden; font-weight:650; line-height:1.42;
+    font-variation-settings:"ROND" 20,"slnt" 0,"wdth" 100;
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere;
+  }
+  .wf-node.has-outputs:is(:hover,:focus-within) .card-title {
+    position:absolute; top:0; left:0; max-width:calc(100% - 86px); max-height:100%;
+  }
   .wf-node.moving { transition:none!important; will-change:transform; cursor:grabbing; z-index:5; border-color:var(--accent); }
   .card-hover-tools {
     position:absolute; top:8px; right:8px; z-index:4; display:inline-flex; align-items:center; gap:2px;
@@ -8145,6 +8169,8 @@ SOFTWARE.
     const finished = unreadRoot && !isWorking && state==='done';
     const turn=ui.turnFiles?.size(page,node);
     const outputs=!legacy && node.outputs?.length ? cleanNodeOutputs(node.outputs).length : 0;
+    const count=turn || outputs;
+    const outputLabel=turn?'产出 · 本轮 '+turn:'产出 '+outputs;
     const signedOut=!legacy && !node.orcaSessionId && ui.client?.login(node.host,node.agent+'::'+node.model)==='signed-out';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
@@ -8152,7 +8178,7 @@ SOFTWARE.
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
-      <div class="wf-node ${finished ? 'is-finished' : ''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${finished ? 'is-finished' : ''} ${count?'has-outputs':''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${legacy?'':parents.length>1 ?
@@ -8160,7 +8186,7 @@ SOFTWARE.
           node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
-          <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
+          <span class="row-head" data-title="${esc(node.title)}"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
           ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
           <span class="card-telemetry">
             <span class="tele-pill status ${state}">${finished?'✓ ':`<span class="dot ${dot}${isWorking?' run-orbit':''}"></span>`}${esc(label)}</span>
@@ -8168,7 +8194,8 @@ SOFTWARE.
             <span class="tele-pill host">${device}${esc(hostLabel)}</span>
           </span>
         </button>
-        ${turn || outputs?`<button type="button" class="card-shortcut" data-action="open-node-outputs" data-node-id="${esc(node.id)}">${ICONS.file} 产出 ${turn?'· 本轮 '+turn:outputs}</button>`:''}
+        ${count?`<button type="button" class="card-shortcut output-count" data-action="open-node-outputs" data-node-id="${esc(node.id)}"
+          aria-label="${outputLabel}" title="查看${outputLabel}${turn && outputs?' · 历史 '+outputs:''}">${ICONS.file}${count}</button>`:''}
         ${signedOut?`<button type="button" class="card-shortcut login-warning" data-action="open-model-popover" data-node-id="${esc(node.id)}">模型未登录 · 切换模型 ${ICONS.chevDown}</button>`:''}
         <div class="card-hover-tools">
           ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`

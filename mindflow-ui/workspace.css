@@ -28,6 +28,30 @@
   }
   .card-shortcut .ico { width:14px; height:14px; }
   .card-shortcut.login-warning { background:var(--amber-soft); color:var(--amber-fg); }
+  /* Keep the output target fixed while the adjacent tools fade in. */
+  .wf-node.has-outputs { --output-right:12px; --output-slot:52px; }
+  .wf-node.has-outputs.is-finished { --output-right:19px; }
+  .wf-node .output-count {
+    position:absolute; z-index:4; top:9px; right:var(--output-right);
+    height:25px; min-width:34px; max-width:var(--output-slot); justify-content:center;
+    padding:0 6px; gap:4px; border-radius:7px; background:var(--pill); color:var(--fg-2);
+    font:550 12px/1 var(--font); font-variant-numeric:tabular-nums;
+  }
+  .output-count .ico { width:13px; height:13px; }
+  .output-count:is(:hover,:focus-visible) { color:var(--accent-fg); background:var(--accent-soft); }
+  .output-count:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .wf-node.has-outputs .card-hover-tools { right:calc(var(--output-right) + var(--output-slot) + 3px); }
+  .has-outputs .row-head { width:calc(100% - var(--output-right) - var(--output-slot) + 8px); }
+  /* Keep the original line count while tools narrow the visible title. */
+  .wf-node.has-outputs:is(:hover,:focus-within) .row-head { position:relative; }
+  .wf-node.has-outputs:is(:hover,:focus-within) .row-head::before {
+    content:attr(data-title); visibility:hidden; font-weight:650; line-height:1.42;
+    font-variation-settings:"ROND" 20,"slnt" 0,"wdth" 100;
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere;
+  }
+  .wf-node.has-outputs:is(:hover,:focus-within) .card-title {
+    position:absolute; top:0; left:0; max-width:calc(100% - 86px); max-height:100%;
+  }
   .wf-node.moving { transition:none!important; will-change:transform; cursor:grabbing; z-index:5; border-color:var(--accent); }
   .card-hover-tools {
     position:absolute; top:8px; right:8px; z-index:4; display:inline-flex; align-items:center; gap:2px;

@@ -70,9 +70,9 @@ test('current turn files follow the drawer, route safely and clear on the next s
     const panel=p.locator('#turn-files'),links=panel.locator('li a'),toggle=panel.locator('#turn-files-toggle')
     const card=p.locator('#wf-node-source0 [data-action=open-node-outputs]')
     const trigger=p.locator('#task-details [data-action=toggle-turn-files]')
-    if (local) assert.match(await card.textContent(),/本轮 5/)
+    if (local) assert.match(await card.getAttribute('aria-label'),/本轮 5/)
     if (!local) {
-      assert.match(await card.textContent(),/产出 1/)
+      assert.match(await card.getAttribute('aria-label'),/产出 1/)
       reading=Promise.withResolvers()
       await card.click()
       assert.equal(await panel.isVisible(),false)
@@ -197,4 +197,91 @@ test('current turn files follow the drawer, route safely and clear on the next s
     assert.deepEqual(errors,[])
     await ctx.close()
   }
+})
+
+test('output count stays beside the title without shifting the queue or covering tools',{
+  skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' && 'Set MINDFLOW_DIALOG_TESTS=1 for Chromium'
+},async t=>{
+  const browser=await launchChromium()
+  t.after(()=>browser.close())
+  const snap=sampleSnapshot(), page=snap.pages[0]
+  snap.pages=[page]
+  snap.tabLabels={}
+  page.title='版本发布'
+  page.workDir='/demo/release'
+  snap.catalog.hosts[0].label='演示工作站'
+  page.nodes=[8,59,1,0].map((count,i)=>({
+    id:'task'+i,parentId:i?'task0':null,host:'local',sessionHost:'local',orcaSessionId:'fixture-'+i,
+    agent:'codex',model:'astra',liveState:i?'done':'working',updatedAt:Date.now(),
+    title:['版本发布 · 产品经理','UI 工程师 · 工作区合并与长标题下的交付文件核对及多设备同步验收','前端复核','发布文档'][i],
+    inputs:[],outputs:Array.from({length:count},(_,j)=>({title:'成果 '+j,filePath:'/demo/result-'+j+'.pdf'}))
+  }))
+  page.selectedNodeId=snap.selectedNodeId='task0'
+  page.nodes[0].messageQueue=['检查窄屏显示','核对新建任务流程','整理发布说明','检查更新记录'].map((text,i)=>({id:'q'+i,text}))
+  const p=await browser.newPage({serviceWorkers:'block',viewport:{width:1050,height:660},hasTouch:true})
+  const errors=[]
+  p.on('pageerror',err=>errors.push(err.message))
+  p.setDefaultTimeout(4000)
+  await p.route('**/*',route=>{
+    const req=route.request()
+    if (req.url()==='https://mindflow.invalid/') return route.fulfill({contentType:'text/html',body:html})
+    if (!req.url().endsWith('/api/request')) return route.abort()
+    const {name,input}=req.postDataJSON()
+    if (!(name==='mindflow.getSnapshot' || name==='mindflow.readChat' || input.op==='selectNode')) errors.push(name)
+    const output=name==='mindflow.readChat'?{entries:[],epoch:'test',state:'done'}:snap
+    return route.fulfill({json:{ok:true,output}})
+  })
+  const shot=async name=>{
+    if (process.env.MF_BADGE_SHOTS) await p.screenshot({path:process.env.MF_BADGE_SHOTS+'/'+name+'.png',animations:'disabled'})
+  }
+  const card=i=>p.locator('#wf-node-task'+i)
+  const badge=i=>card(i).locator('[data-action=open-node-outputs]')
+  const queue=p.locator('.queue-bubble')
+  async function check(i,count) {
+    const el=badge(i)
+    assert.equal(await el.innerText(),String(count))
+    assert.equal(await el.getAttribute('aria-label'),'产出 '+count)
+    assert.equal(await el.getAttribute('title'),'查看产出 '+count)
+    const before=await card(i).boundingBox(),initial=await el.boundingBox(),bubble=await queue.boundingBox()
+    assert.ok(initial.y-before.y<14 && before.x+before.width-initial.x-initial.width<24)
+    await el.hover()
+    assert.deepEqual(await el.boundingBox(),initial)
+    assert.deepEqual(await card(i).boundingBox(),before)
+    assert.deepEqual(await queue.boundingBox(),bubble)
+    assert.ok(await card(i).evaluate(node=>{
+      const rect=selector=>node.querySelector(selector).getBoundingClientRect()
+      const title=rect('.card-title'),tools=rect('.card-hover-tools'),count=rect('.output-count'),port=rect('.link-port')
+      const matches=(r,s)=>document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest(s)
+      return title.right<=tools.left && tools.right<=count.left && count.right<=port.left &&
+        node.getBoundingClientRect().bottom-rect('.card-telemetry').bottom<15 &&
+        matches(count,'.output-count') && matches(port,'.link-port') &&
+        [...node.querySelectorAll('.card-hover-tools button')].every(b=>matches(b.getBoundingClientRect(),'button')===b)
+    }))
+  }
+  await p.goto('https://mindflow.invalid/')
+  await queue.waitFor()
+  await shot('dark')
+  await check(0,8)
+  await check(2,1)
+  assert.equal(await badge(3).count(),0)
+  assert.equal((await card(2).boundingBox()).height,(await card(3).boundingBox()).height)
+  const root=await card(0).boundingBox(),bubble=await queue.boundingBox()
+  assert.equal(bubble.y-root.y-root.height,15)
+  await check(1,59)
+  await shot('hover')
+  await badge(1).click()
+  await p.waitForSelector('.out-pill')
+  await p.click('#ins-close-btn')
+  await p.click('#theme-toggle-btn')
+  await p.click('[data-overview-tab]')
+  await p.waitForSelector('.overview-partition')
+  await check(1,59)
+  await shot('light-overview')
+  await p.setViewportSize({width:375,height:667})
+  await badge(0).waitFor()
+  await p.mouse.move(0,0)
+  await shot('narrow')
+  await badge(0).tap()
+  await p.waitForSelector('.out-pill')
+  assert.deepEqual(errors,[])
 })

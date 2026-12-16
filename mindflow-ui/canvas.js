@@ -163,6 +163,8 @@
     const finished = unreadRoot && !isWorking && state==='done';
     const turn=ui.turnFiles?.size(page,node);
     const outputs=!legacy && node.outputs?.length ? cleanNodeOutputs(node.outputs).length : 0;
+    const count=turn || outputs;
+    const outputLabel=turn?'产出 · 本轮 '+turn:'产出 '+outputs;
     const signedOut=!legacy && !node.orcaSessionId && ui.client?.login(node.host,node.agent+'::'+node.model)==='signed-out';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
@@ -170,7 +172,7 @@
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
-      <div class="wf-node ${finished ? 'is-finished' : ''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
+      <div class="wf-node ${finished ? 'is-finished' : ''} ${count?'has-outputs':''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
         ${legacy?'':parents.length>1 ?
@@ -178,7 +180,7 @@
           node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
-          <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
+          <span class="row-head" data-title="${esc(node.title)}"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
           ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
           <span class="card-telemetry">
             <span class="tele-pill status ${state}">${finished?'✓ ':`<span class="dot ${dot}${isWorking?' run-orbit':''}"></span>`}${esc(label)}</span>
@@ -186,7 +188,8 @@
             <span class="tele-pill host">${device}${esc(hostLabel)}</span>
           </span>
         </button>
-        ${turn || outputs?`<button type="button" class="card-shortcut" data-action="open-node-outputs" data-node-id="${esc(node.id)}">${ICONS.file} 产出 ${turn?'· 本轮 '+turn:outputs}</button>`:''}
+        ${count?`<button type="button" class="card-shortcut output-count" data-action="open-node-outputs" data-node-id="${esc(node.id)}"
+          aria-label="${outputLabel}" title="查看${outputLabel}${turn && outputs?' · 历史 '+outputs:''}">${ICONS.file}${count}</button>`:''}
         ${signedOut?`<button type="button" class="card-shortcut login-warning" data-action="open-model-popover" data-node-id="${esc(node.id)}">模型未登录 · 切换模型 ${ICONS.chevDown}</button>`:''}
         <div class="card-hover-tools">
           ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`

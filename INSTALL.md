@@ -4,7 +4,7 @@
 
 ## 1. 找到稳定的安装目录
 
-确认当前终端运行在目标 Mac 的登录用户下。桌面版要求 macOS 13 或更高版本和 Swift 编译器，先用 `xcrun swiftc --version` 检查。若缺少命令行工具，提示用户在系统安装窗口完成安装后续跑。两种入口都要求 Orca ≥ 1.4.291 和 Node.js ≥ 22。客户端升级合并需要 Git ≥ 2.38。检查 `git --version`、`node --version`、`python3 --version`，确认 Orca 桌面端已启动，插件功能可用。没有本机执行权限时，报告缺少的能力。
+确认当前终端运行在目标 Mac 的登录用户下。桌面版要求 macOS 13 或更高版本和 Swift 编译器，先用 `xcrun swiftc --version` 检查。若缺少命令行工具，可让用户选择完成系统安装提示后续装，或先使用下文的网页版流程。两种入口都要求 Orca ≥ 1.4.291 和 Node.js ≥ 22。客户端升级合并需要 Git ≥ 2.38。检查 `git --version`、`node --version`、`python3 --version`，确认 Orca 桌面端已启动，插件功能可用。没有本机执行权限时，报告缺少的能力。
 
 源码定制需要完整的 Git 历史。不要下载 ZIP 或浅克隆。优先复用已有的官方仓库，核对 `git remote get-url origin` 和 `git status --short --branch`。不要覆盖别人的目录、重置本地改动或在临时目录安装。首次安装且目标目录不存在时执行以下命令。
 
@@ -15,7 +15,7 @@ cd "$HOME/Applications/context-dock"
 git rev-parse --short HEAD
 ```
 
-已有安装先从它的根目录执行 `node scripts/setup.mjs --doctor`。若健康，继续检查桌面端，缺少 App 时在原目录加装。若上次停在插件授权，批准后回到同一目录续装。旧版没有该脚本，或用户要求更新时，按[更新说明](docs/setup.md#更新)处理。
+更新已有桌面 App 前请先退出 MindFlow（⌘Q），保留后台服务。已有安装先从它的根目录执行 `node scripts/setup.mjs --doctor`。若健康，继续检查桌面端，缺少 App 时在原目录加装。若上次停在插件授权，批准后回到同一目录续装。旧版没有该脚本，或用户要求更新时，按[更新说明](docs/setup.md#更新)处理。
 
 ## 2. 预检、安装、验收
 

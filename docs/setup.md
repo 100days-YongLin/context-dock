@@ -4,7 +4,7 @@
 
 ## 安装
 
-桌面版在本机编译，需要 macOS 13 或更高版本和带 Swift 的 Xcode 命令行工具。可用 `xcrun swiftc --version` 检查，缺少时运行 `xcode-select --install` 并完成系统提示。
+桌面版在本机编译，需要 macOS 13 或更高版本和带 Swift 的 Xcode 命令行工具。画布使用系统 WebKit，建议先更新 Safari。若系统缺少画布需要的显示功能，可用新版浏览器访问网页入口。可用 `xcrun swiftc --version` 检查，缺少时运行 `xcode-select --install` 并完成系统提示。
 
 准备一台已经登录桌面的 Mac，启动 Orca ≥ 1.4.291，并确认在其中能使用一个 Agent。本机需要 Git（升级合并需要 2.38 或更高版本）、Node.js ≥ 22、Python 3，以及 Orca 自带的 CLI。无需 sudo、npm 依赖、云服务器或第三方 API 密钥。
 
@@ -56,6 +56,7 @@ App 和网页共用后台服务、项目与已保存的对话。主题和未提�
 | 退出码 2 | 运行 `node scripts/setup-macos.mjs --help` 查看参数。 |
 | 退出码 3 | Orca 等待你核对权限。完成授权后再次运行安装命令。 |
 | 发现另一份安装 | 在 Orca 插件设置中找到原开发目录，回到对应仓库运行自检。先备份原资料库，再考虑迁移。 |
+| 能看见画布但没有模型或项目 | 确认 Orca 正在运行，先在 Orca 内核对模型和项目目录，再回到 MindFlow 重新加载。 |
 | 18960 被占用 | 运行 `lsof -nP -iTCP:18960 -sTCP:LISTEN` 查看使用者，避免误停其他服务。 |
 | 画布打不开 | 运行 `curl -fsS http://127.0.0.1:18960/api/health`，应看到 `context-dock-local`。查看 `~/Library/Logs/local.context-dock.dashboard.log`，分享前先脱敏。 |
 | 画布能打开，Agent 看不到工具 | 在安装目录运行 `node scripts/setup-macos.mjs --doctor`。若自检通过，核对插件启用状态和目录，用能调用 MCP 的 Agent 新开对话，实际调用 `get_active_context`。若仍失败，记录模型、Orca 版本和脱敏报错。 |

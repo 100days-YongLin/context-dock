@@ -23,7 +23,7 @@ test('retired computer requests fail closed while Orca-managed Codex still sends
     CONTEXT_DOCK_DISABLE_ORCA_DB:'1',CODEX_HOME:dir})
   fs.writeFileSync(bin,`#!/bin/sh
 echo "$@" >> "$0.calls"
-echo '{}'
+if [ "$1 $2" = "agent send" ]; then echo '{"delivery":"confirmed"}'; else echo '{}'; fi
 `,{mode:0o700})
   execFileSync(bin,['--version'],{timeout:30000})
   const {dispatchHubAction}=await import('../context-dock-plugin/src/action-router.mjs')

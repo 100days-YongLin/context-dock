@@ -88,7 +88,7 @@ test('local mock CLI keeps binding on history failure, answers original session,
   fs.writeFileSync(bin,`#!/bin/sh
 case "$1 $2" in
   "agent read") cat '${dir}/history' ;;
-  "agent send") echo "$@" > '${dir}/send'; echo '{}' ;;
+  "agent send") echo "$@" > '${dir}/send'; echo '{"delivery":"confirmed"}' ;;
   "agent launch") echo "$@" > '${dir}/launch'; echo '{"orcaSessionId":"new"}' ;;
   *) echo '{}' ;;
 esac`,{mode:0o755})

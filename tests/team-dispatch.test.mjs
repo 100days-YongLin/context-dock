@@ -97,7 +97,7 @@ test('MCP over stdio and Hub: refresh roster, launch a remote role, enqueue, ste
   await first
   await request('mindflow.mutate',{pageId,nodeId:'child',op:'updateNode',note:'最新备注'})
   const next=send()
-  assert.match((await job('mbp',sid)).payload.node.prompt,/最新备注[\s\S]*【当前节点指令】\n开始$/)
+  assert.match((await job('mbp',sid,{delivery:'confirmed'})).payload.node.prompt,/最新备注[\s\S]*【当前节点指令】\n开始$/)
   await next
   assert.equal(buildSnapshot().pages[0].nodes[0].prompt,'开始')
 
@@ -133,7 +133,7 @@ test('MCP over stdio and Hub: refresh roster, launch a remote role, enqueue, ste
   assert.match((await delegate('稍后')).message,/待发队列/)
   assert.equal((await call('list_child_agents')).children[0].queuedCount,1)
   const urgent=delegate('优先',true)
-  assert.equal((await job('mini','review-sid')).payload.steer,true)
+  assert.equal((await job('mini','review-sid',{delivery:'confirmed'})).payload.steer,true)
   await urgent
   const reading=call('read_child_agent',{role,limit:2})
   const history=await job('mini','review-sid',{entries:[
@@ -167,6 +167,8 @@ if [ "$1 $2" = "agent launch" ]; then
   printf '%s' "$2" > "${log}"
 elif [ "$1 $2" = "agent send" ]; then
   printf '%s' "$4" > "${log}"
+  echo '{"delivery":"confirmed"}'
+  exit 0
 fi
 echo '{"ok":true,"result":{"orcaSessionId":"local-sid"}}'
 `,{mode:0o755})

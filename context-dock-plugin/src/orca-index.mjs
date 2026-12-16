@@ -12,6 +12,8 @@ SELECT domain, part_key, payload FROM profile_state_document_parts
 
 const lineageQuery = `
 SELECT r.session_id AS sid,s.epoch AS epoch,
+       EXISTS(SELECT 1 FROM journal_queue_cards q WHERE q.session_id=s.session_id AND q.epoch=s.epoch
+         AND q.state IN ('waiting','pending')) AS waiting,
        json_extract(r.record_json, '$.options.model') AS model,
        json_extract(r.record_json, '$.options.effort') AS effort,
        json_extract(r.record_json,'$.createdAt') AS created_at,
@@ -79,7 +81,9 @@ async function sessionLineageMap() {
       const model = typeof row.model === 'string' ? row.model.trim() : ''
       const pending=JSON.parse(row.pending_question || 'null'), question=pending?.questions?.[0]
       map.set(row.sid,{epoch:row.epoch,fetchedAt,model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
-        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,...parseJournalFacts(row.facts)})
+        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,...parseJournalFacts(row.facts),
+        // Returned cards stay visible for review but are no longer waiting to run.
+        hasPendingQueue:Boolean(row.waiting)})
     }
     return map
   } catch { return new Map() }
@@ -156,7 +160,10 @@ export async function indexOrca(projects,agents,rows,lineageOverride) {
       ...(meta?.lastActivityAt ? {lastActivityAt:meta.lastActivityAt} : {}),
       ...(state!=='failed' && meta?.questionOrdinal ? {hasPendingQuestion:true,questionEpoch:meta.epoch,pendingQuestionTitle:meta.questionTitle,pendingQuestionKey:a.orcaSessionId+':'+meta.questionOrdinal} : {}),
       state,
-      ...(state==='failed' && {lastError:meta?.lastError || '执行失败',failureKey:meta?.epoch+':'+meta?.failureKey}),
+      ...(meta?.sessionOccupied && {sessionOccupied:true}),
+      ...(meta?.hasPendingQueue && {hasPendingQueue:true}),
+      ...(state==='failed' && {lastError:meta?.lastError || a.lastError || '执行失败',
+        failureKey:meta?.failureKey ? meta.epoch+':'+meta.failureKey : a.failureKey}),
       ...(repo?.hiddenAt ? {repoHidden:true} : {}),
       ...(folder ? {folderPath:folder.workDir} : {}),
       ...(meta?.effort ? {effort:meta.effort} : {}),

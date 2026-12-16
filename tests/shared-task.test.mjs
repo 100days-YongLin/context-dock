@@ -48,7 +48,7 @@ async function hub(t,dir) {
     return data
   }
   const dispatch=async(name,input)=>(await api('request',{name,input})).output
-  const beat=agents=>api('worker/heartbeat',{workerId:'mock',agents,projects:[{workDir:dir}]})
+  const beat=agents=>api('worker/heartbeat',{workerId:'mock',agents,capabilities:{pasteFiles:true},projects:[{workDir:dir}]})
   const poll=async()=> (await api('worker/poll?workerId=mock')).jobs[0]
   const finish=(job,result)=>api('worker/result',{jobId:job.jobId,result:{workerId:'mock',orcaSessionId:'shared',...result}})
   return {dispatch,beat,poll,finish,buildSnapshot}
@@ -126,7 +126,7 @@ test('MCP stale idle readers serialize on Hub, preserve sender and reuse the exa
   assert.equal(next.type,'runNode')
   assert.equal(next.payload.node.orcaSessionId,'shared')
   assert.match(next.payload.node.prompt,/「b」/)
-  await finish(next)
+  await finish(next,{delivery:'confirmed'})
   for (let i=0;i<100 && child(read()).messageQueue.length;i++) await delay(10)
   assert.equal(child(read()).messageQueue.length,0)
   assert.deepEqual(child(read()).dispatchedBy,sender('b'))
@@ -223,4 +223,51 @@ test('missing initial receipt does not launch a second shared session from the q
   assert.ok(node.queuePaused)
   assert.equal(node.orcaSessionId,'')
   assert.deepEqual(node.messageQueue[0].dispatchedBy,sender('b'))
+})
+
+test('Hub blocks cross-page aliases, retains attachments and requires explicit review without replay',async t=>{
+  const {dir,state,save}=fixture(t,'mock')
+  child(state).orcaSessionId='shared'
+  const other={pageId:'other',nodeId:'other'}
+  state.pages.push({id:'other',nodes:[{...child(state),id:'other',parentId:''}]})
+  save()
+  const {dispatch,beat,poll,finish,buildSnapshot}=await hub(t,dir)
+  const agent={orcaSessionId:'shared',state:'working'}
+  await beat([agent])
+  const run=input=>dispatch('mindflow.runNode',{promptOverride:'test',steer:true,...input})
+  const queue=(op,input)=>dispatch('mindflow.queue',{...target,op,...input})
+  const file={name:'test.txt',dataUrl:'data:text/plain;base64,YQ=='}
+  const {snapshot}=await queue('enqueue',{text:'check',files:[file]})
+  const itemId=child(snapshot).messageQueue[0].id
+  const pending=assert.rejects(queue('sendNow',{itemId}),/退回/)
+  const job=await poll()
+  await assert.rejects(run(other),/正在派发/)
+  await finish(job,{state:'returned'})
+  await pending
+  const blocked=()=>buildSnapshot().pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId==='shared')
+  assert.equal(blocked().length,2)
+  for (const n of blocked()) assert.ok(n.sessionBlocked && n.queuePaused)
+  assert.ok(child(buildSnapshot()).messageQueue[0].sendError)
+  await assert.rejects(run(other),/退回/)
+  await assert.rejects(run({...target,steer:false,dispatchedBy:sender('a')}),/退回/)
+  await assert.rejects(queue('sendNow',{itemId}),/退回/)
+  await queue('enqueue',{text:'later'})
+  assert.ok(child(buildSnapshot()).queuePaused)
+  const failure={...agent,state:'failed',lastError:'conversationOpenElsewhere',failureKey:'e:9'}
+  await beat([failure])
+  await assert.rejects(queue('resume',{}),/核对/)
+  await assert.rejects(queue('resume',{reviewed:true,expectedSessionId:'wrong'}),/核对/)
+  await queue('resume',{reviewed:true,expectedSessionId:'shared'})
+  assert.equal((await beat([failure])).jobs.length,0)
+  assert.equal((await beat([{...agent,state:'done'}])).jobs.length,0)
+  for (const n of blocked()) assert.ok(!n.sessionBlocked && !n.queuePaused)
+  const items=child(buildSnapshot()).messageQueue
+  assert.equal(items.length,2)
+  assert.ok(items.every(x=>x.sendError))
+  assert.deepEqual((await queue('withdraw',{itemId})).withdrawn.files,[file])
+  const next=run(other)
+  const nextJob=await poll()
+  assert.equal(nextJob.payload.node.id,'other')
+  await finish(nextJob,{delivery:'confirmed'})
+  await next
 })

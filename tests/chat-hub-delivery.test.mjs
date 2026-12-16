@@ -67,7 +67,7 @@ test('Dashboard, bridge and Hub accept three synthetic images at the combined li
   assert.equal(jobs.length,1)
   assert.equal(jobs[0].payload.node.orcaSessionId,'demo')
   assert.equal(jobs[0].payload.images.length,3)
-  await api('result',{jobId:jobs[0].jobId,result:{workerId:'mock',orcaSessionId:'demo'}})
+  await api('result',{jobId:jobs[0].jobId,result:{delivery:'confirmed',workerId:'mock',orcaSessionId:'demo'}})
   const receipt=await pending
   assert.equal(receipt.ok,true,receipt.error)
   assert.equal(receipt.output.hubMode,'remote-bridged')

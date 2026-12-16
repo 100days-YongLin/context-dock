@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {hubDispatch,observeSession,assertAvailable,busy} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost } from './handoff.mjs'
 import {mutateParents,detachSubtree,dispatchSource,recordSender,shouldQueue,enqueueDispatch} from './parents.mjs'
@@ -270,6 +271,7 @@ export function createStandaloneHub({
 
   // Live worker registry: workerId -> { id, label, lastSeenAt, hasFeishuSync, agents, models, projects, queue, pollRes }
   const workers = new Map()
+  const dispatchJobToWorker=hubDispatch({read:readState,save:saveState,dispatch:submitJob,changed:broadcastChanged})
   const questions=hubQuestionRelay(dataDir,readState,dispatchJobToWorker,
     (pageId,nodeId)=>runningNodeLocks.has(pageId+'::'+nodeId))
   // Per-connector proof, never included in persisted worker metadata or snapshots.
@@ -302,7 +304,7 @@ export function createStandaloneHub({
     return onlineList[0]
   }
 
-  function dispatchJobToWorker(workerId, type, payload, timeoutMs = 28000, strict=false) {
+  function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false) {
     if (type==='runNode') {
       requireManaged(payload.node)
       requireCurrentPrompt(payload.node.prompt)
@@ -344,7 +346,7 @@ export function createStandaloneHub({
         if (alive) {
           let requeued = false
           const rescueIfAborted = () => {
-            if ((strict && type==='runNode') || requeued || res.writableFinished || !pendingJobs.has(jobId)) return
+            if (type==='runNode' || requeued || res.writableFinished || !pendingJobs.has(jobId)) return
             requeued = true
             if (!target.queue.some((q) => q.jobId === jobId)) target.queue.unshift(job)
           }
@@ -358,6 +360,7 @@ export function createStandaloneHub({
             })
             return
           } catch {
+            if (type==='runNode') return // The socket may already have delivered the job.
             res.removeListener('error', rescueIfAborted)
             res.removeListener('close', rescueIfAborted)
           }
@@ -1013,7 +1016,7 @@ export function createStandaloneHub({
           for (const old of entry.agents || []) {
             if (!old.dispatchAt || Date.now()-old.dispatchAt>2500) continue
             const next=agents.get(old.orcaSessionId)
-            if (!next || (next.state!=='working' && next.updatedAt && next.updatedAt<old.dispatchAt)) agents.set(old.orcaSessionId,old)
+            if (!next || (next.state!=='failed' && !next.sessionOccupied && next.state!=='working' && next.updatedAt && next.updatedAt<old.dispatchAt)) agents.set(old.orcaSessionId,old)
           }
           entry.agents=[...agents.values()]
         }
@@ -1037,6 +1040,7 @@ export function createStandaloneHub({
         let shelfChanged = false
         let graphChanged = false
         const updatedState = saveState((st) => {
+          for (const [sid,agent] of agentBySid) observeSession(st,sid,agent)
           if (entry.managedInputs) {
             const ack = new Set(Array.isArray(body.selectionAck) ? body.selectionAck : [])
             for (const [key,change] of Object.entries(st.contextUpdates || {})) {
@@ -1232,7 +1236,7 @@ export function createStandaloneHub({
             // Older workers return Node's execFile error, including the complete prompt.
             const unsafe = /command failed|--prompt|orca agent|orca_session_id:|【当前节点任务/i.test(err)
             const message = unsafe ? 'Orca 命令失败，请核对目标设备的模型和项目目录，检查会话后再重试' : err.slice(0,220)
-            pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true}))
+            pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true,failureKey:body.result?.failureKey,sessionBusy:body.result?.sessionBusy===true}))
           }
           else pending.resolve(body.result)
         }
@@ -1633,6 +1637,7 @@ export function createStandaloneHub({
                     agent.lastActivityAt!==prior?.lastActivityAt || agent.pendingQuestionKey!==prior?.pendingQuestionKey)) {
                   output.state=agent.state
                 } else if (agent) {
+                  if (output.sessionOccupied || output.lastError) saveState(st=>{observeSession(st,node.orcaSessionId,output);return st})
                   if (output.journal) output.state=journalState(agent,output.journal)
                   else if (output.state!=='failed' && agent.lastActivityAt && agent.state) output.state=agent.state
                   const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
@@ -1772,15 +1777,15 @@ export function createStandaloneHub({
     const source=dispatchSource(page,node,input.dispatchedBy)
     const liveMap=collectLiveSessionMap()
     const live=liveMap.get(node.orcaSessionId)
-    const locked=runningNodeLocks.has(lockKey)
+    assertAvailable(st,node.orcaSessionId)
+    const locked=runningNodeLocks.has(lockKey) || dispatchJobToWorker.busy(node.orcaSessionId)
     if (source && !queueId && !input.steer && shouldQueue(node,live,locked)) {
       await enqueueDispatch(messageQueue,input,source)
       return {...buildSnapshot(),dispatchQueued:true}
     }
     if (source && live?.hasPendingQuestion) throw Error('请先答复子代理问题')
-    if (locked) {
-      throw new Error('该节点正在派发执行中，请勿重复点击')
-    }
+    if (locked) throw busy()
+    if (queueId && !node.messageQueue?.some(q=>q.id===queueId)) throw Error('该排队消息已发送或不存在')
     runningNodeLocks.add(lockKey)
 
     try {
@@ -1928,13 +1933,13 @@ export function createStandaloneHub({
     drainingQueues = true
     try {
       const st = readState()
-      const liveMap = collectLiveSessionMap()
+      const liveMap = collectLiveSessionMap(), sent=new Set()
       for (const page of st.pages || []) {
         for (const node of page.nodes || []) {
           if (isCodexThread(node) || node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
           if (node.planId) continue
           const lockKey = `${page.id}::${node.id}`
-          if (runningNodeLocks.has(lockKey)) continue
+          if (runningNodeLocks.has(lockKey) || dispatchJobToWorker.busy(node.orcaSessionId)) continue
           const live = node.orcaSessionId ? liveMap.get(node.orcaSessionId) : null
           if (messageQueue.guardFailure({pageId:page.id,nodeId:node.id},node,live)) continue
           if (live?.hasPendingQuestion || (live && ['working', 'waiting', 'blocked'].includes(live.state))) continue
@@ -1943,7 +1948,8 @@ export function createStandaloneHub({
           if (!target || !isWorkerOnline(target)) continue
 
           const head = node.messageQueue[0]
-          if (!head) continue
+          if (!head || head.sendError || sent.has(node.orcaSessionId)) continue
+          if (node.orcaSessionId) sent.add(node.orcaSessionId)
           try {
             await messageQueue.deliver({pageId:page.id,nodeId:node.id,itemId:head.id})
           } catch (err) {

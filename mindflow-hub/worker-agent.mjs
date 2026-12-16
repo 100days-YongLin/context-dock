@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {busy,claimSession,sendVerified} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 /**
  * MindFlow Outbound Compute Worker Connector
@@ -368,13 +369,16 @@ export function startMindflowWorkerConnector({
     let result = null
     let ok = true
     let error = ''
-    const dispatch=type==='runNode' && dispatches.begin(payload.node)
+    let dispatch,release
 
     try {
       if (type==='runNode') {
         requireManaged(payload)
         requireManaged(payload.node)
         requireCurrentPrompt(payload.node.prompt)
+        release=claimSession(vaultDir,payload.node.orcaSessionId)
+        if (!release) throw busy()
+        dispatch=dispatches.begin(payload.node)
       }
       if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
@@ -385,7 +389,7 @@ export function startMindflowWorkerConnector({
         if (heartbeatInFlight) await heartbeatInFlight
         await sendHeartbeat()
       } else if (type==='runNode' && payload.answerQuestion) {
-        result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal})
+        result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal,verify:true,reviewed:payload.sessionReviewed})
         result.workerId=finalWorkerId
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
@@ -405,11 +409,11 @@ export function startMindflowWorkerConnector({
           if (!payload.questionRelay) await syncInputsIntoLocalVaultIfAvailable(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
           if (payload.steer || payload.workflow) sendArgs.push('--now')
-          await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: execDir, timeoutMs: 18000 })
+          await sendVerified(runOrcaJson,sendArgs,{signal:dispatch.signal,cwd:execDir,timeoutMs:18000},payload.sessionReviewed)
           result = {
             orcaSessionId: node.orcaSessionId,
             workerId: finalWorkerId,
-            mode: payload.steer ? 'steered' : 'queued_or_sent',
+            mode: payload.steer ? 'steered' : 'sent', delivery:'confirmed',
             execWorkDir: execDir,
             remappedWorkDir: remapped
           }
@@ -506,8 +510,8 @@ export function startMindflowWorkerConnector({
     } catch (err) {
       ok = false
       error = err instanceof Error ? err.message : String(err)
-      if (payload.answerQuestion && err.notSent===true) result={notSent:true}
-    } finally { if (dispatch) dispatch.release() }
+      if (err.notSent || err.sessionBlockReason) result={notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy}
+    } finally { dispatch?.release(); release?.() }
 
     await fetch(`${cleanHub}/api/worker/result`, {
       method: 'POST',

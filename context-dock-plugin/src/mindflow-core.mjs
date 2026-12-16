@@ -1,3 +1,4 @@
+import {assertAvailable,claimSession,busy,observeSession,recordDispatchError,sendVerified} from './delivery.mjs'
 import {claimDispatch,graphTransaction} from './mindflow-lock.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy, launchPolicy, questionReply, sendQuestionAnswer, buildHandoff } from './handoff.mjs'
@@ -340,6 +341,20 @@ export function localBots(root) {
 }
 
 const questionServices=new Map()
+async function withLocalSession(root,node,fn) {
+  const sid=node.orcaSessionId
+  const release=claimSession(root,sid)
+  if (!release) throw busy()
+  try {
+    const state=readMindflowRaw(root)
+    assertAvailable(state,sid)
+    return await fn()
+  } catch (error) {
+    recordDispatchError(fn=>saveMindflowRaw(root,fn),sid,error)
+    throw error
+  } finally { release() }
+}
+
 function localQuestions(root) {
   const environment=host=>host?.startsWith('env:')?host.slice(4):''
   if (!questionServices.has(root)) questionServices.set(root,createQuestionRelay({
@@ -350,10 +365,10 @@ function localQuestions(root) {
       return !release
     },
     history:(host,sid)=>readOrcaHistory(runOrcaJson,sid,undefined,environment(host)),
-    send:(host,page,node,text,steer,questionId)=>questionId
-      ? sendQuestionAnswer(runOrcaJson,node,node.orcaSessionId,text,{environment:environment(host) || 'local'})
-      : runOrcaJson(['agent','send','orca_session_id:'+node.orcaSessionId,text,
-      ...(steer?['--now']:[]),...(environment(host)?['--environment',environment(host)]:[])],{timeoutMs:18000})
+    send:(host,page,node,text,steer,questionId)=>withLocalSession(root,node,()=>questionId
+      ? sendQuestionAnswer(runOrcaJson,node,node.orcaSessionId,text,{verify:true,environment:environment(host) || 'local'})
+      : sendVerified(runOrcaJson,['agent','send','orca_session_id:'+node.orcaSessionId,text,
+      ...(steer?['--now']:[]),...(environment(host)?['--environment',environment(host)]:[])],{timeoutMs:18000},node.sessionReviewed))
   }))
   return questionServices.get(root)
 }
@@ -384,6 +399,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   for (const agent of index.agents) liveAgentMap.set(agent.orcaSessionId, {...agent,_hostKey:'local'})
   localPlans.update(catalog,index)
   const raw=saveMindflowRaw(root, (st) => {
+    for (const [sid,a] of liveAgentMap) observeSession(st,sid,a)
     for (const p of st.pages || []) {
       for (const n of p.nodes || []) {
         if (!n.orcaSessionId || isCodexThread(n)) continue
@@ -557,7 +573,7 @@ export async function stopMindflowNode(vaultDir,input) {
 
 const schedulers=new Map()
 
-async function dispatchLocalPlan(host,type,payload) {
+async function dispatchLocalPlan(root,host,type,payload) {
   if (host!=='local') throw Error('请在本机项目执行派活')
   if (type==='readChat') return readOrcaHistory(runOrcaJson,payload.orcaSessionId,payload.cursor)
   const {node,workDir}=payload
@@ -565,14 +581,14 @@ async function dispatchLocalPlan(host,type,payload) {
   requireCurrentPrompt(node.prompt)
   if (!fs.existsSync(workDir)) throw Error('计划项目目录不可用')
   const dispatch=localDispatches.begin(node)
-  try { return await runPlanStep(node,workDir,dispatch.signal) }
+  try { return await withLocalSession(root,node,()=>runPlanStep(node,workDir,dispatch.signal)) }
   finally { dispatch.release() }
 }
 
 async function runPlanStep(node,workDir,signal) {
   const options={cwd:workDir,timeoutMs:25000,signal}
   if (node.orcaSessionId) {
-    await runOrcaJson(['agent','send','orca_session_id:'+node.orcaSessionId,node.prompt,'--now'],options)
+    await sendVerified(runOrcaJson,['agent','send','orca_session_id:'+node.orcaSessionId,node.prompt,'--now'],options,node.sessionReviewed)
     return {orcaSessionId:node.orcaSessionId,execWorkDir:workDir}
   }
   const result=await launchWithEffort(runOrcaJson,['agent','launch','--agent',node.agent,'--model',node.model,
@@ -593,7 +609,7 @@ function localScheduler(root) {
       timer.unref?.()
     }
   }
-  const engine=workflows({dataDir:root,write:writeJsonAtomic,dispatch:dispatchLocalPlan,
+  const engine=workflows({dataDir:root,write:writeJsonAtomic,dispatch:dispatchLocalPlan.bind(null,root),
     pages:()=>readMindflowRaw(root).pages,worker:id=>id==='local'?target:null,
     onPlanSync:planTree(fn=>saveMindflowRaw(root,fn),localRunningLocks,n=>collectNodeOutputs(n,getFullSnapshot(root))),
     changed:()=>queueMicrotask(schedule)})
@@ -703,6 +719,7 @@ export async function runOrSteerMindflowNode(
   const root=ensureVault(vaultDir)
   const {pageId,nodeId}=input
   const release=claimDispatch(root,pageId,nodeId)
+  let unlock
   try {
     const raw=readMindflowRaw(root)
     const page=raw.pages.find(p=>p.id===pageId)
@@ -712,22 +729,27 @@ export async function runOrSteerMindflowNode(
     requireManaged(input)
     if (node.planId) throw Error('请在派活步骤中操作')
     const source=dispatchSource(page,node,input.dispatchedBy)
+    assertAvailable(raw,node.orcaSessionId)
+    if (release) unlock=claimSession(root,node.orcaSessionId)
     const live=lastLive.get(root)?.get(node.orcaSessionId)
-    if (source && !queueId && !input.steer && shouldQueue(node,live,!release || recentlySent(node))) {
+    if (source && !queueId && !input.steer && shouldQueue(node,live,!unlock || recentlySent(node))) {
       await enqueueDispatch(localQueue(root),input,source)
       return {...await getMindflowSnapshot(root),dispatchQueued:true}
     }
-    if (queueId && (!release || (!input.steer && recentlySent(node)))) throw Error(handoffBusy)
+    if (queueId && (!unlock || (!input.steer && recentlySent(node)))) throw Error(handoffBusy)
     if (queueId && !node.messageQueue?.some(q=>q.id===queueId)) throw Error('该排队消息已发送或不存在')
     if (source && live?.hasPendingQuestion) throw Error('请先答复子代理问题')
-    if (!release) throw Error('该节点正在派发执行中，请勿重复点击')
+    if (!unlock) throw busy()
+    assertAvailable(readMindflowRaw(root),node.orcaSessionId)
     try {
       return await runLocked(root,input,source,raw,page,node)
     } catch (error) {
+      recordDispatchError(fn=>saveMindflowRaw(root,fn),node.orcaSessionId,error)
       if (!node.orcaSessionId && node.extraParentIds?.length) localQueue(root).setPaused(input,true)
       throw error
     }
   } finally {
+    unlock?.()
     release?.()
     const live=lastLive.get(root)
     if (release && live && [...live.values()].some(a=>a.hasPendingQuestion)) {
@@ -766,7 +788,7 @@ async function runLocked(root,
     if (hasAttachment) throw Error('问题答复仅支持文本')
     if (owner && !['local','auto'].includes(owner) && !environmentOf(owner)) throw Error('无法确认提问所属设备，请刷新')
     const receipt=await sendQuestionAnswer(runOrcaJson,node,expectedSessionId,promptOverride,
-      {environment:environmentOf(owner) || 'local',signal:dispatch.signal})
+      {verify:true,environment:environmentOf(owner) || 'local',signal:dispatch.signal})
     return {...await getMindflowSnapshot(root,{notifyBots:false}),answerDelivery:receipt.answerDelivery}
   }
   const envSelector=environmentOf(node.host)
@@ -795,7 +817,8 @@ async function runLocked(root,
     const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
     if (steer) sendArgs.push('--now')
     if (envSelector) sendArgs.push('--environment', envSelector)
-    await runOrcaJson(sendArgs, { signal:dispatch.signal, cwd: taskDir, timeoutMs: 15000 })
+    await sendVerified(runOrcaJson,sendArgs,{signal:dispatch.signal,cwd:taskDir,timeoutMs:15000},node.sessionReviewed)
+    assertAvailable(readMindflowRaw(root),node.orcaSessionId)
     if (source) localQuestions(root).arm(node.orcaSessionId)
     if (node.queuePaused) localQueue(root).setPaused({pageId,nodeId},false)
 
@@ -804,7 +827,8 @@ async function runLocked(root,
       const n = p?.nodes.find((x) => x.id === nodeId)
       if (n) {
         recordSender(n,source)
-        n.localDispatchAt=Date.now()
+        for (const page of st.pages) for (const alias of page.nodes)
+          if (alias.orcaSessionId===node.orcaSessionId) alias.localDispatchAt=Date.now()
         n.prompt = text || (savedImages.length && !savedFiles.length ? '［附图］' : '［附件］')
       }
       return st
@@ -1125,6 +1149,10 @@ export async function readMindflowNodeChat(
   const envSelector = ownerHost.startsWith('env:') ? ownerHost.slice(4) : ''
   if (expectedSessionId && expectedSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新')
   const chat=await readOrcaHistory(runOrcaJson,node.orcaSessionId,cursor,envSelector)
+  if (!cursor && (chat.sessionOccupied || chat.lastError)) saveMindflowRaw(root,st=>{
+    observeSession(st,node.orcaSessionId,chat)
+    return st
+  })
   return isCodexThread(node)?{...chat,agent:node.agent}:chat
 }
 

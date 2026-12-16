@@ -80,8 +80,12 @@ case "$1 $2" in
       echo '{"error":{"message":"synthetic failure"}}'
       exit 1
     fi
+    if [ -f "$HOME/returned" ]; then
+      echo '{"status":"returned"}'
+      exit 0
+    fi
     printf '%s' "$4" > "$HOME/retry"
-    echo '{}' ;;
+    echo '{"delivery":"confirmed"}' ;;
   *) echo '{}' ;;
 esac`,{mode:0o700})
   const host=remote?'mock':'local'
@@ -133,4 +137,15 @@ for (const remote of [false,true]) test((remote?'Hub and Worker':'local')+' pres
   await call('queue',send)
   verifyPrompt(dir,'retry')
   assert.deepEqual(read().messageQueue,[])
+  fs.writeFileSync(path.join(dir,'returned'),'')
+  await call('queue',enqueue)
+  const itemId=read().messageQueue[0].id
+  await assert.rejects(call('queue',{op:'sendNow',itemId}),/退回/)
+  assert.ok(read().sessionBlocked && read().queuePaused)
+  await assert.rejects(call('runNode',run),/退回/)
+  await call('queue',{op:'resume',expectedSessionId:'demo',reviewed:true})
+  assert.ok(read().messageQueue[0].sendError)
+  const {withdrawn}=await call('queue',{op:'withdraw',itemId})
+  assert.deepEqual(withdrawn.images,images)
+  assert.deepEqual(withdrawn.files,files)
 })

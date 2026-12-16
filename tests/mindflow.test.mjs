@@ -202,7 +202,7 @@ test('imported worktree and its child dispatch in the directory reported by Orca
     const pending=api('request',{name:'mindflow.runNode',input:{pageId,nodeId:node.id,promptOverride:'test'}})
     const {jobs:[job]}=await api('worker/poll?workerId=mac')
     assert.equal(job.payload.workDir,'/branch')
-    await api('worker/result',{jobId:job.jobId,result:{workerId:'mac',orcaSessionId:node.orcaSessionId||'child'}})
+    await api('worker/result',{jobId:job.jobId,result:{delivery:'confirmed',workerId:'mac',orcaSessionId:node.orcaSessionId||'child'}})
     assert.equal((await pending).ok,true)
   }
 })
@@ -621,7 +621,7 @@ test('Hub messageQueue supports enqueue with files (zero base64 in state), reord
   assert.equal(steerJob.type, 'runNode')
   assert.equal(steerJob.payload.steer, true)
   assert.equal(steerJob.payload.node.prompt, '紧急插队 C')
-  await api('worker/result', { jobId: steerJob.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'q_sid_1', mode: 'steered' } })
+  await api('worker/result', { jobId: steerJob.jobId, result: { delivery:'confirmed', workerId: 'macbook-pro', orcaSessionId: 'q_sid_1', mode: 'steered' } })
   assert.equal((await steerPending).ok, true)
 
   // Remaining queue still has B and A waiting while session is 'working'
@@ -638,7 +638,7 @@ test('Hub messageQueue supports enqueue with files (zero base64 in state), reord
   assert.equal(autoJob1.type, 'runNode')
   assert.equal(autoJob1.payload.steer, false)
   assert.equal(autoJob1.payload.node.prompt, '排队消息 B')
-  await api('worker/result', { jobId: autoJob1.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'q_sid_1' } })
+  await api('worker/result', { jobId: autoJob1.jobId, result: { delivery:'confirmed', workerId: 'macbook-pro', orcaSessionId: 'q_sid_1' } })
   assert.equal(buildSnapshot().pages[0].nodes[0].messageQueue.length, 1)
 
   // Next turn finishes -> Hub automatically pops '排队消息 A（重排）' with its attached file!
@@ -652,7 +652,7 @@ test('Hub messageQueue supports enqueue with files (zero base64 in state), reord
   assert.equal(autoJob2.payload.node.prompt, '排队消息 A（重排）')
   assert.equal(autoJob2.payload.files.length, 1)
   assert.equal(autoJob2.payload.files[0].name, 'spec.md')
-  await api('worker/result', { jobId: autoJob2.jobId, result: { workerId: 'macbook-pro', orcaSessionId: 'q_sid_1' } })
+  await api('worker/result', { jobId: autoJob2.jobId, result: { delivery:'confirmed', workerId: 'macbook-pro', orcaSessionId: 'q_sid_1' } })
   assert.equal(buildSnapshot().pages[0].nodes[0].messageQueue.length, 0)
 })
 
@@ -791,7 +791,7 @@ test('Hub binds a launching card once, heals empty model and corrects stale stat
   const heartbeat=agents=>api('worker/heartbeat',{workerId,agents})
   const call=(name,input={})=>api('request',{name,input:{pageId,nodeId,...input}})
   const poll=async()=> (await api('worker/poll?workerId=mac')).jobs[0]
-  const finish=(job,orcaSessionId,state)=>api('worker/result',{jobId:job.jobId,result:{workerId,orcaSessionId,state,entries:[]}})
+  const finish=(job,orcaSessionId,state)=>api('worker/result',{jobId:job.jobId,result:{delivery:'confirmed',workerId,orcaSessionId,state,entries:[]}})
   const nodes=()=>buildSnapshot().pages[0].nodes
   await heartbeat([])
   const send=call('mindflow.runNode',{nodeId:'old',promptOverride:'继续'})
@@ -1101,7 +1101,7 @@ test('Hub sends existing default effort in place and relays an explicit change',
     assert.equal(job.payload.modelChanged,changed)
     assert.equal(job.payload.chatHandoff,changed)
     assert.equal(job.payload.node.effort,effort)
-    await api('worker/result',{jobId:job.jobId,result:{workerId:'mac',orcaSessionId:changed?'s2':'s1'}})
+    await api('worker/result',{jobId:job.jobId,result:{delivery:'confirmed',workerId:'mac',orcaSessionId:changed?'s2':'s1'}})
     assert.equal((await pending).output.pages[0].nodes[0].launchedEffort,changed?'low':'')
   }
 })
@@ -1409,7 +1409,7 @@ test('Hub stop uses the session owner, pauses queued work and explicit run resum
   const {jobs:[next]}=await api('worker/poll?workerId=mac')
   assert.equal(next.type,'runNode')
   assert.match(next.payload.node.prompt,/主动发送/)
-  await api('worker/result',{jobId:next.jobId,result:{workerId:'mac',orcaSessionId:'sid'}})
+  await api('worker/result',{jobId:next.jobId,result:{delivery:'confirmed',workerId:'mac',orcaSessionId:'sid'}})
   assert.equal((await run).ok,true)
   assert.equal(buildSnapshot().pages[0].nodes[0].queuePaused,undefined)
 })
@@ -1541,7 +1541,7 @@ test('Hub pauses the queue on a failed heartbeat and requires explicit recovery'
   await api('request',{name:'mindflow.queue',input:{pageId:'p',nodeId:'n',op:'resume'}})
   const {jobs:[next]}=await api('worker/poll?workerId=mac')
   assert.match(next.payload.node.prompt,/后续任务/)
-  await api('worker/result',{jobId:next.jobId,result:{workerId:'mac',orcaSessionId:'sid'}})
+  await api('worker/result',{jobId:next.jobId,result:{delivery:'confirmed',workerId:'mac',orcaSessionId:'sid'}})
 })
 
 test('Hub refuses blind handoffs and directs pinned answers to the original worker without applying staged changes',async t=>{

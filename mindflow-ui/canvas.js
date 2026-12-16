@@ -527,7 +527,7 @@
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node || isLegacyCodex(node)) return;
-    const keys = findHostMeta(relayTargetHost(node)).modelKeys;
+    const {id:hostId,modelKeys:keys}=findHostMeta(relayTargetHost(node));
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -541,13 +541,14 @@
       <div class="pop-group-label">${esc(title)}</div>
       ${list.map((m) => {
         const active = m.value === curVal;
+        const login=!node.orcaSessionId && ui.client?.login(hostId,m.value);
         return `
           <button class="pop-item ${active ? 'active' : ''}"
                   data-action="pick-node-model"
                   data-node-id="${esc(nodeId)}"
                   data-agent="${esc(m.agent)}"
                   data-model="${esc(m.model)}">
-            <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}</span></span>
+            <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}${login && login!=='unknown'?' · '+clientLogin(login):''}</span></span>
             ${active ? ICONS.check : ''}
           </button>
         `;

@@ -114,6 +114,7 @@
     .stage:not(.panning) .canvas-plane { touch-action:none; }
   }
 
+  #task-details .out-pill { border:0; }
   #task-details .out-rail { overflow:auto; border-top:0; padding-top:0; max-height:96px; }
   .session-line { display:flex; align-items:flex-start; border-radius:8px; }
   .session-line .row-edit { margin:9px 6px 0 0; }
@@ -292,10 +293,11 @@
   .partition-frame > .resource-node { align-self:flex-start; }
   #overview-empty {
     position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); padding:22px;
-    font-size:13px; text-align:center; color:var(--muted); pointer-events:none;
+    font-size:13px; text-align:center; color:var(--muted); width:min(320px,90%); z-index:4;
     background:color-mix(in srgb,var(--card) 82%,transparent); backdrop-filter:blur(14px);
     border:1px solid var(--border); border-radius:14px;
   }
+  #overview-empty button { display:flex; margin:14px auto 0; }
   /* Reserve a second telemetry row when status text grows, without shifting other trees. */
   .overview-partition .card-telemetry { min-height:47px; align-content:center; }
 

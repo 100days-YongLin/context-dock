@@ -78,7 +78,7 @@
     return outputs.length > 0
       ? `<span class="ins-meta-key">产出 · ${outputs.length}</span><div class="ins-meta-vals out-rail">
           ${shownOutputs.map((out, oIdx) => `
-            <span class="out-pill"
+            <button type="button" class="out-pill"
                   draggable="true"
                   data-action="open-input-target"
                   data-url=""
@@ -87,8 +87,8 @@
                   data-out-idx="${oIdx}"
                   title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
               ${ICONS.file}
-              <span>${esc(out.title)}</span>
-            </span>
+              <span>${out.filePath?.endsWith('/result.md') && out.title!=='result.md'?'result.md · ':''}${esc(out.title)}</span>
+            </button>
           `).join('')}
           ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项</button>` : ''}
           ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
@@ -190,9 +190,14 @@
       <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
     const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
+    const auth=!node.orcaSessionId && ui.client?.login(host.id,node.agent+'::'+node.model);
+    const signedOut=auth==='signed-out';
+    const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    note.hidden = !relay && !missing;
+    note.hidden = !relay && !missing && !signedOut && !unknown;
     note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
+      : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
+      : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
       : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。';
     const destination = byId('target-project');
     destination.hidden = !node.launchOptions?.needsProject;
@@ -217,7 +222,7 @@
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
     syncBrowserDraft(page,node);
-    renderSendControls(node,host,relay,missing);
+    renderSendControls(node,host,relay,missing || signedOut);
   }
 
   function renderSendControls(node,host,relay,missing) {

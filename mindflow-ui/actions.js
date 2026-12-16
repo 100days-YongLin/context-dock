@@ -51,7 +51,7 @@
   function openAddWorkspaceModal(preselectedGroup = '') {
     const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
     window._sortedModalProjects = sorted;
-    const current = sorted.find(item=>item.page?.id === activePage()?.id);
+    const current = !ui.activeOverview && sorted.find(item=>item.page?.id === activePage()?.id);
     const currentLabel = current?.label || activePage()?.title;
     const hostOptionsHtml = workspaceHosts();
     const selectedGroup = preselectedGroup || current?.currentGroupKey || 'custom';
@@ -61,6 +61,7 @@
       <div class="mf-body workspace-picker">
         <section class="mf-section">
           <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
+          ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。请在 Orca 打开项目后刷新，或在下方填写已有目录的完整路径。</small>':''}
           <div class="proj-grid">
             ${sorted.map((item,idx) => `
               <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
@@ -72,11 +73,11 @@
               </button>`).join('')}
           </div>
         </section>
-        ${!ui.activeOverview || ui.snap.pages.length>1 ? `<section class="mf-section">
+        ${current && ui.snap.pages.length>1 ? `<section class="mf-section">
           <div class="mf-secondary">
             <strong>当前工作区 · ${esc(currentLabel)}</strong>
-            ${!ui.activeOverview ? `<button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(activePage().id)}">合并到…</button>`:''}
-            ${ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区</button>` : ''}
+            <button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(current.page.id)}">合并到…</button>
+            <button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(current.page.id)}">移除当前工作区</button>
           </div>
         </section>` : ''}
         <section class="mf-section">
@@ -86,9 +87,10 @@
             <label>标签名称<input maxlength="100" id="custom-ws-title" class="field-input" placeholder="如：论文实验"></label>
           </div>
           <div class="mf-compute">
-            <label>工作目录（可选）<input id="custom-ws-dir" class="field-input" placeholder="输入工作目录路径"></label>
+            <label>工作目录（可选）<input id="custom-ws-dir" class="field-input" placeholder="已有目录的完整路径"></label>
             ${hostOptionsHtml ? `<label>运行设备<select id="custom-ws-host" class="field-input">${hostOptionsHtml}</select></label>` : ''}
           </div>
+          <small>留空会使用默认目录。要读取项目文件，请填写项目所在目录。</small>
         </section>
       </div>
       <footer class="mf-foot">

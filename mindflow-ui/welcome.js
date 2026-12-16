@@ -26,8 +26,8 @@
       cards.forEach((el,j)=>el.setAttribute('aria-pressed',String(j===i)));
       byId('demo-title').textContent=nodes[i][2];
       byId('demo-copy').textContent=nodes[i][4];
-      byId('demo-next').textContent=['查看任务','查看分工','查看文案','查看交付物','重新体验'][i];
-      byId('demo-next').onclick=()=>select((i+1)%nodes.length);
+      byId('demo-next').textContent=['查看任务','查看分工','查看文案','查看交付物','选择我的工作区'][i];
+      byId('demo-next').onclick=i===nodes.length-1 ? ()=>openAddWorkspaceModal() : ()=>select(i+1);
     }
     cards.forEach((el,i)=>el.onclick=()=>select(i));
     byId('demo-back').onclick=welcomeUI.open;
@@ -54,28 +54,36 @@
     }
     function open() {
       const local=clientLocal(ui.snap);
-      openModal(formHead('欢迎使用 MindFlow','flow','从自己的工作区开始，或先体验一条完整的工作流。')+`
+      const page=activePage(), ready=page?.workDir && !ui.activeOverview;
+      const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
+        page?.workDir || '尚未指定目录。直接运行会使用默认目录，无法保证读到你的项目文件。';
+      openModal(formHead('欢迎使用 MindFlow','flow','先核对工作目录，再选择已登录的模型。')+`
         <div class="mf-body">
-          <section class="mf-section"><strong>${esc(activePage()?.title || '我的工作区')}</strong>
-            <small>新建任务，拖动卡片右侧圆点连接资料或派生下游 Agent。</small>
-            <div class="client-bar"><button class="icon-pill-btn" id="guide-workspace">打开工作区</button>
-              <button class="icon-pill-btn primary" id="guide-task" ${!activePage() || ui.activeOverview?'disabled':''}>新建任务</button></div></section>
-          <section class="mf-section"><strong>Agent 与模型</strong><div id="guide-agents" role="status">正在检查…</div></section>
+          <section class="mf-section"><strong>${ui.activeOverview?'活跃总览':esc(page?.title || '我的工作区')}</strong>
+            <small>${esc(description)}</small>
+            <div class="client-bar"><button class="icon-pill-btn ${ready?'':'primary'}" id="guide-workspace">打开工作区</button>
+              ${page && !ui.activeOverview?`<button class="icon-pill-btn ${ready?'primary':''}" id="guide-task">新建任务</button>`:''}</div></section>
+          <section class="mf-section"><strong>${local?'本机 Agent 与模型':'Agent 与模型'}</strong>
+            <div id="guide-agents" role="status">正在检查…</div>
+            <small id="guide-login"></small></section>
+          <section class="mf-section"><strong>找回任务结果</strong>
+            <small>点任务卡查看回复。归档后，展开顶部「产出」打开报告或文件。</small></section>
         </div>
         <footer class="mf-foot">${local?'<button class="icon-pill-btn" id="guide-client">客户端与版本</button>':''}
           <button class="icon-pill-btn" id="guide-demo">示例画布 · 零 Token</button></footer>`);
       byId('guide-workspace').onclick=()=>openAddWorkspaceModal();
-      byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
+      if (byId('guide-task')) byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
       byId('guide-demo').onclick=openExample;
       if (local) byId('guide-client').onclick=()=>clientUI.open();
       const list=byId('guide-agents');
       function show(s) {
         if (!list.isConnected) return;
-        const agents=s?.agents ?? ui.snap?.catalog?.models ?? [];
-        list.innerHTML=agents.map(a=>`<div class="client-bar"><span>${esc([a.agent,a.label || a.model].filter(Boolean).join(' · '))}</span>
-          <small>${clientLogin(s?a.login:null)}</small></div>`).join('') || '<small>暂无可用模型</small>';
+        const agents=s?.agents?.length?s.agents:ui.snap?.catalog?.models || [];
+        list.innerHTML=agents.map(a=>`<div class="client-bar"><span>${esc(a.label || a.model)}</span>
+          <small>${clientLogin(s?.agents?.length?a.login:null)}</small></div>`).join('') || '<small>暂无可用模型</small>';
+        byId('guide-login').textContent=s?.agents?.some(a=>a.login==='signed-in')?'':'请在 Orca 中登录并确认模型能正常对话，再回到这里。';
       }
-      if (local) clientUI.read().then(show,()=>show(null)); else show(null);
+      if (local) clientUI.read(true).then(show,()=>show(null)); else show(null);
     }
     function sync() {
       if (!ui.snap?.pages || ui.connecting) return;
@@ -92,16 +100,29 @@
       const nodes=activePage()?.nodes || [];
       if (stage!=='derive' && nodes.some(n=>n.parentId || n.upstreamIds?.length || n.downstreamIds?.length)) setStage('derive');
       else if (stage==='welcome' && hasGuideTask(activePage())) setStage('link');
+      const ready=stage==='welcome' && !ui.activeOverview && activePage()?.workDir;
+      const result=stage==='link' && nodes.find(n=>n.outputs?.length);
       tip.hidden=ui.activeOverview && stage!=='welcome';
-      if (tip.dataset.stage===stage) return;
+      const signature=JSON.stringify([stage,ready,activePage()?.id,result?.id,ui.activeOverview]);
+      if (tip.dataset.signature===signature) return;
+      tip.dataset.signature=signature;
       tip.dataset.stage=stage;
-      const copy={welcome:'欢迎使用 MindFlow',link:'从任务右侧圆点拖到空白处，选择下游目标。',derive:'打开任务，选择「派生子代理」分配工作。'};
-      tip.innerHTML=`<span>${copy[stage]}</span><button class="icon-pill-btn" id="tip-next">${stage==='welcome'?'开始使用':stage==='link'?'下一步':'知道了'}</button>
+      const copy={welcome:ready?'已选工作区 · '+activePage().title:'欢迎使用 MindFlow · 先选择工作区',
+        link:result?'任务已归档，展开「产出」查看文件。':'点任务卡查看回复，归档后展开「产出」。',
+        derive:'打开任务，选择「派生子代理」分配工作。'};
+      const action=ready?'新建任务':stage==='welcome'?'开始使用':result?'查看任务':stage==='link'?'下一步':'知道了';
+      tip.innerHTML=`<span>${esc(copy[stage])}</span><button class="icon-pill-btn primary" id="tip-next">${action}</button>
         ${stage==='welcome'?'<button class="icon-pill-btn" id="tip-demo">示例画布</button>':''}
-        <button class="mini-tool" aria-label="跳过引导"  id="tip-close">${ICONS.close}</button>`;
+        <button class="mini-tool" aria-label="跳过引导" id="tip-close">${ICONS.close}</button>`;
       if (stage==='welcome') byId('tip-demo').onclick=openExample;
       byId('tip-close').onclick=()=>{setStage('done');tip.hidden=true;};
       byId('tip-next').onclick=()=>{
+        if (ready) return void runUiTask(addRootTask);
+        if (result) {
+          setStage('done');
+          tip.hidden=true;
+          return locateTask(result.id);
+        }
         if (stage==='welcome') return open();
         setStage(stage==='link'?'derive':'done');
         sync();

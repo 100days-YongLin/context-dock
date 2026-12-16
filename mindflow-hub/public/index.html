@@ -1766,6 +1766,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .stage:not(.panning) .canvas-plane { touch-action:none; }
   }
 
+  #task-details .out-pill { border:0; }
   #task-details .out-rail { overflow:auto; border-top:0; padding-top:0; max-height:96px; }
   .session-line { display:flex; align-items:flex-start; border-radius:8px; }
   .session-line .row-edit { margin:9px 6px 0 0; }
@@ -1944,10 +1945,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .partition-frame > .resource-node { align-self:flex-start; }
   #overview-empty {
     position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); padding:22px;
-    font-size:13px; text-align:center; color:var(--muted); pointer-events:none;
+    font-size:13px; text-align:center; color:var(--muted); width:min(320px,90%); z-index:4;
     background:color-mix(in srgb,var(--card) 82%,transparent); backdrop-filter:blur(14px);
     border:1px solid var(--border); border-radius:14px;
   }
+  #overview-empty button { display:flex; margin:14px auto 0; }
   /* Reserve a second telemetry row when status text grows, without shifting other trees. */
   .overview-partition .card-telemetry { min-height:47px; align-content:center; }
 
@@ -2929,6 +2931,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .demo-map button { width:100%; display:flex; justify-content:space-between; padding:10px; }
     .demo-map button b { font-size:13px; }
   }
+
+  #guide-agents .client-bar { font-size:14px; }
+  #guide-agents .client-bar span { flex:1; min-width:0; }
+  #guide-login:empty { display:none; }
+  #mf-tip>span { overflow-wrap:anywhere; }
+  #mf-tip #tip-close { margin-left:auto; }
+  #task-example { margin-left:8px; color:var(--accent-fg); }
+  .first-duty[open] { display:grid; gap:8px; }
+  .first-duty[open] summary { margin-bottom:6px; }
+  .first-duty .duty-options { margin-top:8px; }
+  @media(max-width:480px) {
+    #mf-tip>span { flex-basis:100%; }
+    .stage:has(#mf-tip:not([hidden])) .canvas-plane { padding-left:clamp(12px,(100vw - 316px)/2,28px); }
+    #modal-panel:has(#task-example) .mf-compute { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); }
+  }
 </style>
 </head>
 <body>
@@ -2962,7 +2979,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   <main id="stage" class="stage">
     <div id="map-area">
     <button class="icon-pill-btn primary" id="first-task" data-action="add-root-task" hidden>＋ 创建首个 AI 任务</button>
-    <div id="overview-empty" hidden>过去 1 小时暂无运行或活跃的任务树</div>
+    <div id="overview-empty" hidden>过去 1 小时暂无运行或活跃的任务树<button type="button" class="icon-pill-btn primary" data-action="open-add-workspace">打开工作区</button></div>
     <aside id="mf-tip" hidden></aside>
     <div id="canvas-plane" class="canvas-plane">
       <svg id="edges-svg" role="group" aria-label="画布连线">
@@ -3760,7 +3777,7 @@ SOFTWARE.
     stage.addEventListener('pointerdown', (e) => {
       if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .edge-above-label, .zoom-hud, #mf-tip, #first-task, .partition-jump')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .edge-above-label, .zoom-hud, #mf-tip, #overview-empty, #first-task, .partition-jump')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;
@@ -4694,7 +4711,12 @@ SOFTWARE.
   function checkTarget(node) {
     if (isLegacyCodex(node)) return false;
     if (!node) return false;
-    if (findHostMeta(relayTargetHost(node)).online !== false) return true;
+    const host=relayTargetHost(node);
+    if (!node.orcaSessionId && ui.client?.login(host,node.agent+'::'+node.model)==='signed-out') {
+      showToast('当前模型未登录。请在下方切换模型，或在 Orca 登录后刷新。草稿已保留');
+      return false;
+    }
+    if (findHostMeta(host).online !== false) return true;
     showToast('执行机器离线，请先选择在线机器。草稿已保留');
     return false;
   }
@@ -4779,7 +4801,7 @@ SOFTWARE.
     return outputs.length > 0
       ? `<span class="ins-meta-key">产出 · ${outputs.length}</span><div class="ins-meta-vals out-rail">
           ${shownOutputs.map((out, oIdx) => `
-            <span class="out-pill"
+            <button type="button" class="out-pill"
                   draggable="true"
                   data-action="open-input-target"
                   data-url=""
@@ -4788,8 +4810,8 @@ SOFTWARE.
                   data-out-idx="${oIdx}"
                   title="可拖拽至下游子节点 · ${esc(out.summary || out.filePath || out.title)}">
               ${ICONS.file}
-              <span>${esc(out.title)}</span>
-            </span>
+              <span>${out.filePath?.endsWith('/result.md') && out.title!=='result.md'?'result.md · ':''}${esc(out.title)}</span>
+            </button>
           `).join('')}
           ${hiddenOutCount > 0 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">+${hiddenOutCount} 项</button>` : ''}
           ${outExpanded && outputs.length > 4 ? `<button class="rail-more-btn" data-action="toggle-expand-out" data-node-id="${esc(node.id)}">收起</button>` : ''}
@@ -4891,9 +4913,14 @@ SOFTWARE.
       <button class="tactile-pill" data-action="open-host-popover" data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
     const missing = node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
+    const auth=!node.orcaSessionId && ui.client?.login(host.id,node.agent+'::'+node.model);
+    const signedOut=auth==='signed-out';
+    const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    note.hidden = !relay && !missing;
+    note.hidden = !relay && !missing && !signedOut && !unknown;
     note.textContent = missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
+      : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
+      : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
       : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。';
     const destination = byId('target-project');
     destination.hidden = !node.launchOptions?.needsProject;
@@ -4918,7 +4945,7 @@ SOFTWARE.
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
     syncBrowserDraft(page,node);
-    renderSendControls(node,host,relay,missing);
+    renderSendControls(node,host,relay,missing || signedOut);
   }
 
   function renderSendControls(node,host,relay,missing) {
@@ -5026,9 +5053,12 @@ SOFTWARE.
     return {levels,selected:[previous,model?.defaultEffort,...levels].find(v=>levels.includes(v)) || ''};
   }
 
+  const firstTaskPrompt='调用 context_dock 的 get_active_context。只读查看项目 README，写三条上手建议。没有 README 时，只列出一级文件夹。用 record_task_output 将结果归档到当前节点，标题为「首次体验」。不要修改项目文件。如果工具不可用，请告诉我缺少哪个工具。';
+
   function openTaskModal(mode,source,offset) {
     const page=activePage();
     if (!page) return;
+    const root=mode==='create-root', first=root && !hasGuideTask(page);
     const importing=mode==='import-session', editing=mode==='edit' || importing;
     const spawning=mode==='spawn-subagent', resource=mode==='create-from-resource';
     const notify=resource && source.resourceType==='feishu-bot';
@@ -5050,7 +5080,8 @@ SOFTWARE.
     const initialHost=hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
     const modelKey=spawning?'codex::gpt-6.3-astra':source?.model?source.agent+'::'+source.model:'antigravity::gemini-4-neon';
     let effort=spawning?'':source?.effort || '';
-    openModal(`${formHead(heading,spawning?'bolt':'spark')}
+    const destination=first ? page.title+' · '+(page.workDir || '未指定项目目录，将使用默认目录') : '';
+    openModal(`${formHead(heading,spawning?'bolt':'spark',destination)}
       <div class="mf-body">
         ${parent || resource?`<div class="mf-origin">${ICONS[notify?'botBadge':resource?source.resourceType:'branch']}<span>${notify?'下游通知':resource && source.resourceType==='hzpj'?'上游只读输入':resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
           ${parent && !spawning?'<button class="mini-tool" id="switch-resource">改连下游资料</button>':''}</div>`:''}
@@ -5058,12 +5089,14 @@ SOFTWARE.
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
           ${task?.orcaSessionId?renameOption(origin,'会话'):''}
+          ${first?'<details class="first-duty"><summary>节点职责（可选）</summary>':''}
           <label for="task-duty">节点职责 <small>显示在连线上，供上级派活</small></label>
           <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="输入职责或选择下方选项">
           <div class="duty-options" role="group" aria-label="快捷填写职责">
             ${['代码','绘图','UI设计','调研检索','测试审校'].map(d=>`<button type="button" data-duty="${d}">${d}</button>`).join('')}
           </div>
-          ${task?.planId?'':`<label for="task-text">${task?.orcaSessionId?'下一条指令草稿':'启动指令'}${task?.orcaSessionId && task.prompt?' <button id="reuse-prompt" class="mini-tool">填入上次指令</button>':''}</label>
+          ${first?'</details>':''}
+          ${task?.planId?'':`<label for="task-text">${task?.orcaSessionId?'下一条指令草稿':'启动指令'}${first?'<button type="button" id="task-example" class="mini-tool">填入示例指令</button>':''}${task?.orcaSessionId && task.prompt?' <button id="reuse-prompt" class="mini-tool">填入上次指令</button>':''}</label>
           <textarea rows="3" id="task-text" placeholder="${editing?'保存后不会自动发送':'可留空，稍后在对话中启动'}">${esc(prompt)}</textarea>`}
           <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅在画布显示，不发送给 AI</small></summary>
             <textarea rows="2" id="task-note" aria-label="任务备注" maxlength="500">${esc(task?.note || '')}</textarea></details>
@@ -5072,6 +5105,7 @@ SOFTWARE.
           <div id="orca-options"><strong>运行设置</strong>
           <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <label>AI 模型<select id="task-model"></select></label></div>
+          ${root?'<small id="task-login" role="status"></small>':''}
           <div id="task-effort" role="radiogroup" aria-label="思考强度"></div>
           <small id="task-relay" hidden>将在下次发送消息时以新配置接力。</small></div>
         </section>
@@ -5094,12 +5128,30 @@ SOFTWARE.
     duty.oninput();
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
+    const login=()=>root?clientUI.login(device.value,model.value):'';
+    const example=byId('task-example');
+    if (example) example.onclick=()=>{
+      if (text.value.trim()) return;
+      text.value=firstTaskPrompt;
+      text.oninput();
+      text.focus();
+      text.setSelectionRange(0,0);
+      text.scrollTop=0;
+    };
     function updateActions() {
       const online=host().online;
+      const auth=login();
+      if (example) example.hidden=Boolean(text.value.trim());
+      if (root) {
+        const note=byId('task-login');
+        note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
+          auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
+          '登录状态未知，请先在 Orca 确认该模型能正常对话。';
+      }
       save.disabled=!model.value && !editing;
       if (run) {
-        run.disabled=run.hidden || !text.value.trim() || !online || !model.value;
-        run.title=!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter';
+        run.disabled=run.hidden || auth==='signed-out' || !text.value.trim() || !online || !model.value;
+        run.title=auth==='signed-out'?'请先登录模型':!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter';
         save.classList.toggle('primary',run.disabled);
       }
       const note=byId('task-relay');
@@ -5117,20 +5169,31 @@ SOFTWARE.
       levels.innerHTML=values.length?`<span>思考强度</span><div>${values.map(v=>`<label><input type="radio" name="effort" value="${v}" ${effort===v?'checked':''}><span>${effortLabels[v]}${v===meta.defaultEffort?' · 默认':''}</span></label>`).join('')}</div>`:'';
       updateActions();
     }
-    function paintModels(preferred) {
+    function paintModels(preferred,preferLogin=false) {
       const {available,selected}=taskModelOptions(host(),models,preferred);
       model.replaceChildren();
       for (const [agent,label] of [['antigravity','Antigravity · Gemini & Claude'],['codex','Codex · OpenAI']]) {
         const group=document.createElement('optgroup');
         group.label=label;
-        for (const m of available.filter(m=>m.agent===agent)) group.append(new Option(stripLeadingEmoji(m.label).replace(/^(Codex|Antigravity)\s*·\s*/i,''),m.value));
+        for (const m of available.filter(m=>m.agent===agent)) {
+          const title=stripLeadingEmoji(m.label).replace(/^(Codex|Antigravity)\s*·\s*/i,'');
+          const auth=root && clientUI.login(device.value,m.value);
+          group.append(new Option(auth && auth!=='unknown'?title+' · '+clientLogin(auth):title,m.value));
+        }
         if (group.children.length) model.append(group);
       }
       if (selected) model.value=selected.value;
+      if (preferLogin && login()!=='signed-in') {
+        const signed=available.find(m=>clientUI.login(device.value,m.value)==='signed-in');
+        if (signed) model.value=signed.value;
+      }
       paintEfforts();
     }
     let configDirty=false;
-    paintModels(modelKey);
+    paintModels(modelKey,first);
+    if (root && clientLocal(ui.snap)) clientUI.read().then(()=>{
+      if (model.isConnected && modal.open) paintModels(model.value,first && !configDirty && !text.value.trim());
+    },()=>{});
     device.onchange=()=>{configDirty=true;paintModels(model.value);};
     model.onchange=()=>{configDirty=true;paintEfforts();};
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
@@ -5147,6 +5210,11 @@ SOFTWARE.
     form.onkeydown=e=>{
       if (!e.isComposing && e.key==='Enter' && (e.target===name || e.metaKey || e.ctrlKey)) {
         e.preventDefault();
+        if (first) {
+          if (e.metaKey || e.ctrlKey) run.click();
+          else text.focus();
+          return;
+        }
         ((e.metaKey || e.ctrlKey) && run && !run.hidden && !run.disabled ? run : save).click();
       }
     };
@@ -5195,7 +5263,15 @@ SOFTWARE.
       });
     }
     save.onclick=()=>submit(false);
-    if (run) run.onclick=()=>submit(true);
+    if (run) run.onclick=async()=>{
+      if (run.disabled || login()==='signed-out') return;
+      if (first && login()==='unknown') {
+        const selection=model.value;
+        if (!await askAction('确认使用这个模型？',model.selectedOptions[0].text+' 的登录状态未知。请先在 Orca 确认可以对话。继续会创建任务并发送启动指令。','创建并运行')) return;
+        if (!run.isConnected || !modal.open || run.disabled || model.value!==selection || login()==='signed-out') return;
+      }
+      submit(true);
+    };
   }
 
   async function createTask(page,parent,resource,fields,immediate) {
@@ -8014,7 +8090,7 @@ SOFTWARE.
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node || isLegacyCodex(node)) return;
-    const keys = findHostMeta(relayTargetHost(node)).modelKeys;
+    const {id:hostId,modelKeys:keys}=findHostMeta(relayTargetHost(node));
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -8028,13 +8104,14 @@ SOFTWARE.
       <div class="pop-group-label">${esc(title)}</div>
       ${list.map((m) => {
         const active = m.value === curVal;
+        const login=!node.orcaSessionId && ui.client?.login(hostId,m.value);
         return `
           <button class="pop-item ${active ? 'active' : ''}"
                   data-action="pick-node-model"
                   data-node-id="${esc(nodeId)}"
                   data-agent="${esc(m.agent)}"
                   data-model="${esc(m.model)}">
-            <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}</span></span>
+            <span class="pop-item-left">${icon}<span>${esc(stripLeadingEmoji(m.label))}${login && login!=='unknown'?' · '+clientLogin(login):''}</span></span>
             ${active ? ICONS.check : ''}
           </button>
         `;
@@ -11524,7 +11601,7 @@ SOFTWARE.
         const changed=status?.version!==result.version || JSON.stringify(status?.bindings)!==JSON.stringify(result.bindings);
         status=result;
         checked=Date.now();
-        if (changed) renderWorkflowTrees(false);
+        if (changed || ui.inspectorOpen) renderWorkflowTrees(false);
         return result;
       }).finally(()=>{probe=null;});
       return probe;
@@ -11724,7 +11801,13 @@ SOFTWARE.
       if (status) render();
       if (!status || Date.now()-checked>60000) void run('refresh');
     }
-    return {open,read,bind,cards,edges,button,signature};
+    // Login probes describe only the Dashboard's own worker. Never annotate remote catalogs.
+    function login(hostId,value) {
+      const id=ui.snap?.hubMode==='remote-bridged'?ui.snap.hubConfig?.workerId:'local';
+      if (!local() || !id || id!==hostId) return 'unknown';
+      return status?.agents?.find(a=>a.agent+'::'+a.model===value)?.login || 'unknown';
+    }
+    return {open,read,login,bind,cards,edges,button,signature};
   })();
   ui.client=clientUI;
 
@@ -11756,8 +11839,8 @@ SOFTWARE.
       cards.forEach((el,j)=>el.setAttribute('aria-pressed',String(j===i)));
       byId('demo-title').textContent=nodes[i][2];
       byId('demo-copy').textContent=nodes[i][4];
-      byId('demo-next').textContent=['查看任务','查看分工','查看文案','查看交付物','重新体验'][i];
-      byId('demo-next').onclick=()=>select((i+1)%nodes.length);
+      byId('demo-next').textContent=['查看任务','查看分工','查看文案','查看交付物','选择我的工作区'][i];
+      byId('demo-next').onclick=i===nodes.length-1 ? ()=>openAddWorkspaceModal() : ()=>select(i+1);
     }
     cards.forEach((el,i)=>el.onclick=()=>select(i));
     byId('demo-back').onclick=welcomeUI.open;
@@ -11784,28 +11867,36 @@ SOFTWARE.
     }
     function open() {
       const local=clientLocal(ui.snap);
-      openModal(formHead('欢迎使用 MindFlow','flow','从自己的工作区开始，或先体验一条完整的工作流。')+`
+      const page=activePage(), ready=page?.workDir && !ui.activeOverview;
+      const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
+        page?.workDir || '尚未指定目录。直接运行会使用默认目录，无法保证读到你的项目文件。';
+      openModal(formHead('欢迎使用 MindFlow','flow','先核对工作目录，再选择已登录的模型。')+`
         <div class="mf-body">
-          <section class="mf-section"><strong>${esc(activePage()?.title || '我的工作区')}</strong>
-            <small>新建任务，拖动卡片右侧圆点连接资料或派生下游 Agent。</small>
-            <div class="client-bar"><button class="icon-pill-btn" id="guide-workspace">打开工作区</button>
-              <button class="icon-pill-btn primary" id="guide-task" ${!activePage() || ui.activeOverview?'disabled':''}>新建任务</button></div></section>
-          <section class="mf-section"><strong>Agent 与模型</strong><div id="guide-agents" role="status">正在检查…</div></section>
+          <section class="mf-section"><strong>${ui.activeOverview?'活跃总览':esc(page?.title || '我的工作区')}</strong>
+            <small>${esc(description)}</small>
+            <div class="client-bar"><button class="icon-pill-btn ${ready?'':'primary'}" id="guide-workspace">打开工作区</button>
+              ${page && !ui.activeOverview?`<button class="icon-pill-btn ${ready?'primary':''}" id="guide-task">新建任务</button>`:''}</div></section>
+          <section class="mf-section"><strong>${local?'本机 Agent 与模型':'Agent 与模型'}</strong>
+            <div id="guide-agents" role="status">正在检查…</div>
+            <small id="guide-login"></small></section>
+          <section class="mf-section"><strong>找回任务结果</strong>
+            <small>点任务卡查看回复。归档后，展开顶部「产出」打开报告或文件。</small></section>
         </div>
         <footer class="mf-foot">${local?'<button class="icon-pill-btn" id="guide-client">客户端与版本</button>':''}
           <button class="icon-pill-btn" id="guide-demo">示例画布 · 零 Token</button></footer>`);
       byId('guide-workspace').onclick=()=>openAddWorkspaceModal();
-      byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
+      if (byId('guide-task')) byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
       byId('guide-demo').onclick=openExample;
       if (local) byId('guide-client').onclick=()=>clientUI.open();
       const list=byId('guide-agents');
       function show(s) {
         if (!list.isConnected) return;
-        const agents=s?.agents ?? ui.snap?.catalog?.models ?? [];
-        list.innerHTML=agents.map(a=>`<div class="client-bar"><span>${esc([a.agent,a.label || a.model].filter(Boolean).join(' · '))}</span>
-          <small>${clientLogin(s?a.login:null)}</small></div>`).join('') || '<small>暂无可用模型</small>';
+        const agents=s?.agents?.length?s.agents:ui.snap?.catalog?.models || [];
+        list.innerHTML=agents.map(a=>`<div class="client-bar"><span>${esc(a.label || a.model)}</span>
+          <small>${clientLogin(s?.agents?.length?a.login:null)}</small></div>`).join('') || '<small>暂无可用模型</small>';
+        byId('guide-login').textContent=s?.agents?.some(a=>a.login==='signed-in')?'':'请在 Orca 中登录并确认模型能正常对话，再回到这里。';
       }
-      if (local) clientUI.read().then(show,()=>show(null)); else show(null);
+      if (local) clientUI.read(true).then(show,()=>show(null)); else show(null);
     }
     function sync() {
       if (!ui.snap?.pages || ui.connecting) return;
@@ -11822,16 +11913,29 @@ SOFTWARE.
       const nodes=activePage()?.nodes || [];
       if (stage!=='derive' && nodes.some(n=>n.parentId || n.upstreamIds?.length || n.downstreamIds?.length)) setStage('derive');
       else if (stage==='welcome' && hasGuideTask(activePage())) setStage('link');
+      const ready=stage==='welcome' && !ui.activeOverview && activePage()?.workDir;
+      const result=stage==='link' && nodes.find(n=>n.outputs?.length);
       tip.hidden=ui.activeOverview && stage!=='welcome';
-      if (tip.dataset.stage===stage) return;
+      const signature=JSON.stringify([stage,ready,activePage()?.id,result?.id,ui.activeOverview]);
+      if (tip.dataset.signature===signature) return;
+      tip.dataset.signature=signature;
       tip.dataset.stage=stage;
-      const copy={welcome:'欢迎使用 MindFlow',link:'从任务右侧圆点拖到空白处，选择下游目标。',derive:'打开任务，选择「派生子代理」分配工作。'};
-      tip.innerHTML=`<span>${copy[stage]}</span><button class="icon-pill-btn" id="tip-next">${stage==='welcome'?'开始使用':stage==='link'?'下一步':'知道了'}</button>
+      const copy={welcome:ready?'已选工作区 · '+activePage().title:'欢迎使用 MindFlow · 先选择工作区',
+        link:result?'任务已归档，展开「产出」查看文件。':'点任务卡查看回复，归档后展开「产出」。',
+        derive:'打开任务，选择「派生子代理」分配工作。'};
+      const action=ready?'新建任务':stage==='welcome'?'开始使用':result?'查看任务':stage==='link'?'下一步':'知道了';
+      tip.innerHTML=`<span>${esc(copy[stage])}</span><button class="icon-pill-btn primary" id="tip-next">${action}</button>
         ${stage==='welcome'?'<button class="icon-pill-btn" id="tip-demo">示例画布</button>':''}
-        <button class="mini-tool" aria-label="跳过引导"  id="tip-close">${ICONS.close}</button>`;
+        <button class="mini-tool" aria-label="跳过引导" id="tip-close">${ICONS.close}</button>`;
       if (stage==='welcome') byId('tip-demo').onclick=openExample;
       byId('tip-close').onclick=()=>{setStage('done');tip.hidden=true;};
       byId('tip-next').onclick=()=>{
+        if (ready) return void runUiTask(addRootTask);
+        if (result) {
+          setStage('done');
+          tip.hidden=true;
+          return locateTask(result.id);
+        }
         if (stage==='welcome') return open();
         setStage(stage==='link'?'derive':'done');
         sync();
@@ -11894,7 +11998,7 @@ SOFTWARE.
   function openAddWorkspaceModal(preselectedGroup = '') {
     const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
     window._sortedModalProjects = sorted;
-    const current = sorted.find(item=>item.page?.id === activePage()?.id);
+    const current = !ui.activeOverview && sorted.find(item=>item.page?.id === activePage()?.id);
     const currentLabel = current?.label || activePage()?.title;
     const hostOptionsHtml = workspaceHosts();
     const selectedGroup = preselectedGroup || current?.currentGroupKey || 'custom';
@@ -11904,6 +12008,7 @@ SOFTWARE.
       <div class="mf-body workspace-picker">
         <section class="mf-section">
           <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
+          ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。请在 Orca 打开项目后刷新，或在下方填写已有目录的完整路径。</small>':''}
           <div class="proj-grid">
             ${sorted.map((item,idx) => `
               <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
@@ -11915,11 +12020,11 @@ SOFTWARE.
               </button>`).join('')}
           </div>
         </section>
-        ${!ui.activeOverview || ui.snap.pages.length>1 ? `<section class="mf-section">
+        ${current && ui.snap.pages.length>1 ? `<section class="mf-section">
           <div class="mf-secondary">
             <strong>当前工作区 · ${esc(currentLabel)}</strong>
-            ${!ui.activeOverview ? `<button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(activePage().id)}">合并到…</button>`:''}
-            ${ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区</button>` : ''}
+            <button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(current.page.id)}">合并到…</button>
+            <button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(current.page.id)}">移除当前工作区</button>
           </div>
         </section>` : ''}
         <section class="mf-section">
@@ -11929,9 +12034,10 @@ SOFTWARE.
             <label>标签名称<input maxlength="100" id="custom-ws-title" class="field-input" placeholder="如：论文实验"></label>
           </div>
           <div class="mf-compute">
-            <label>工作目录（可选）<input id="custom-ws-dir" class="field-input" placeholder="输入工作目录路径"></label>
+            <label>工作目录（可选）<input id="custom-ws-dir" class="field-input" placeholder="已有目录的完整路径"></label>
             ${hostOptionsHtml ? `<label>运行设备<select id="custom-ws-host" class="field-input">${hostOptionsHtml}</select></label>` : ''}
           </div>
+          <small>留空会使用默认目录。要读取项目文件，请填写项目所在目录。</small>
         </section>
       </div>
       <footer class="mf-foot">

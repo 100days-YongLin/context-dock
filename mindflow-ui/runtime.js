@@ -436,7 +436,7 @@ SOFTWARE.
     stage.addEventListener('pointerdown', (e) => {
       if (draggingTask) return;
       if (ui.linkingFromId || (e.button !== 0 && e.button !== 1)) return;
-      if (e.target.closest('.wf-node, .inspector-drawer, .edge-above-label, .zoom-hud, #mf-tip, #first-task, .partition-jump')) return;
+      if (e.target.closest('.wf-node, .inspector-drawer, .edge-above-label, .zoom-hud, #mf-tip, #overview-empty, #first-task, .partition-jump')) return;
       closePopMenu();
       isPanning = true;
       startX = e.clientX;

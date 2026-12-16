@@ -241,7 +241,12 @@
   function checkTarget(node) {
     if (isLegacyCodex(node)) return false;
     if (!node) return false;
-    if (findHostMeta(relayTargetHost(node)).online !== false) return true;
+    const host=relayTargetHost(node);
+    if (!node.orcaSessionId && ui.client?.login(host,node.agent+'::'+node.model)==='signed-out') {
+      showToast('当前模型未登录。请在下方切换模型，或在 Orca 登录后刷新。草稿已保留');
+      return false;
+    }
+    if (findHostMeta(host).online !== false) return true;
     showToast('执行机器离线，请先选择在线机器。草稿已保留');
     return false;
   }

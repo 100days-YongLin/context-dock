@@ -34,7 +34,7 @@
         const changed=status?.version!==result.version || JSON.stringify(status?.bindings)!==JSON.stringify(result.bindings);
         status=result;
         checked=Date.now();
-        if (changed) renderWorkflowTrees(false);
+        if (changed || ui.inspectorOpen) renderWorkflowTrees(false);
         return result;
       }).finally(()=>{probe=null;});
       return probe;
@@ -234,6 +234,12 @@
       if (status) render();
       if (!status || Date.now()-checked>60000) void run('refresh');
     }
-    return {open,read,bind,cards,edges,button,signature};
+    // Login probes describe only the Dashboard's own worker. Never annotate remote catalogs.
+    function login(hostId,value) {
+      const id=ui.snap?.hubMode==='remote-bridged'?ui.snap.hubConfig?.workerId:'local';
+      if (!local() || !id || id!==hostId) return 'unknown';
+      return status?.agents?.find(a=>a.agent+'::'+a.model===value)?.login || 'unknown';
+    }
+    return {open,read,login,bind,cards,edges,button,signature};
   })();
   ui.client=clientUI;

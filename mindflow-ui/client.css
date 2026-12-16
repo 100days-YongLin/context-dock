@@ -51,3 +51,18 @@
     .demo-map button { width:100%; display:flex; justify-content:space-between; padding:10px; }
     .demo-map button b { font-size:13px; }
   }
+
+  #guide-agents .client-bar { font-size:14px; }
+  #guide-agents .client-bar span { flex:1; min-width:0; }
+  #guide-login:empty { display:none; }
+  #mf-tip>span { overflow-wrap:anywhere; }
+  #mf-tip #tip-close { margin-left:auto; }
+  #task-example { margin-left:8px; color:var(--accent-fg); }
+  .first-duty[open] { display:grid; gap:8px; }
+  .first-duty[open] summary { margin-bottom:6px; }
+  .first-duty .duty-options { margin-top:8px; }
+  @media(max-width:480px) {
+    #mf-tip>span { flex-basis:100%; }
+    .stage:has(#mf-tip:not([hidden])) .canvas-plane { padding-left:clamp(12px,(100vw - 316px)/2,28px); }
+    #modal-panel:has(#task-example) .mf-compute { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); }
+  }

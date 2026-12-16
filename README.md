@@ -39,7 +39,7 @@
 
    > 调用 context_dock 的 get_active_context。只读查看项目 README，写三条上手建议。没有 README 时，只列出一级文件夹。用 record_task_output 将结果归档到当前节点，标题为「首次体验」。不要修改项目文件。如果工具不可用，请告诉我缺少哪个工具。
 
-3. 点任务卡上的「产出 1」，打开结果报告 `result.md`。如果只有聊天回复，先让 Agent 核对 `record_task_output` 的回执。确认归档后，可点「新建子任务」继承这份结果，交给另一个 Agent 核对。
+3. 点任务卡右上角带数字的文件图标，打开结果报告 `result.md`。如果只有聊天回复，先让 Agent 核对 `record_task_output` 的回执。确认归档后，可点「新建子任务」继承这份结果，交给另一个 Agent 核对。
 
 ## 接下来可以做什么
 

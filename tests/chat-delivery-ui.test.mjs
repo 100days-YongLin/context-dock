@@ -451,9 +451,10 @@ test('chat delivery in isolated Chromium',{
     await p.fill('#ins-input',message)
     await p.click('#ins-send-btn')
     if (f.onFailure) return
-    await p.waitForSelector('.optimistic [data-opt-op=retry]')
+    await p.waitForSelector('.optimistic [data-opt-op=restore]')
     assert.equal(await p.locator('.optimistic img').getAttribute('src'),f.calls[0].input.images[0].dataUrl)
   }
+  const review='.optimistic [data-opt-op=review]'
   const resume='#compose-queue [data-action="resume-message-queue"]'
   const accept='#action-confirm [value="accept"]'
   const occupied='Another Codex window, terminal or chat has this conversation open. Close it there and try again.'
@@ -472,6 +473,8 @@ test('chat delivery in isolated Chromium',{
     await p.waitForSelector('#compose-images img')
     await p.locator(resume).waitFor()
     assert.match(await p.innerText('.session-pause'),/会话被占用.*已暂停派发.*关闭另一.*Orca 历史/s)
+    assert.equal(await p.innerText(resume),'核对并恢复派发')
+    assert.match(await p.innerText('.session-pause'),/没有待发项.*不会重发/)
     assert.ok(await p.isDisabled('#ins-send-btn'))
     await p.press('#ins-input','Control+Enter')
     await p.click(resume)
@@ -532,12 +535,66 @@ test('chat delivery in isolated Chromium',{
       assert.ok(text.includes(label),text)
       assert.doesNotMatch(text,/已提交|连接中断|发送失败/)
     }
-    await f.p.click('[data-opt-op=retry]')
+    assert.equal(await f.p.locator('[data-opt-op=retry]').count(),0)
+    await f.p.click(review)
+    assert.match(await f.p.innerText('#confirm-detail'),/恢复不会自动重发/)
+    await f.p.click('#action-confirm [value="cancel"]')
     await f.p.click('[data-opt-op=restore]')
     await reopen(f.p)
     assert.equal(await f.p.inputValue('#ins-input'),message)
     assert.equal(await f.p.locator('#compose-images img').count(),1)
     assert.deepEqual(f.calls.map(c=>c.op),['mindflow.runNode'])
+  })
+  const unknown='Orca 投递结果未知，请核对原会话和待发消息后手动恢复，勿重复发送'
+  await t.test('review on a paused card only resumes the empty queue and reconciles a late receipt',async t=>{
+    const f=await fixture(t,browser)
+    f.pauseOnError=true
+    await sendImage(f,unknown)
+    const {p,node,calls,entries}=f
+    await p.locator(resume).waitFor()
+    await p.fill('#ins-input','保留我的下一条')
+    await p.click(review)
+    assert.equal(await p.innerText(accept),'已核对，恢复派发')
+    entries.push({...entry('user',message,3),images:[{path:'/sample/demo.png',name:'demo.png'}]})
+    await p.click(accept)
+    await p.locator('article[data-index="2"] [data-preview]').waitFor()
+    assert.equal(await p.locator('.optimistic').count(),0)
+    assert.equal(await p.inputValue('#ins-input'),'保留我的下一条')
+    assert.deepEqual(calls.map(c=>c.op),['mindflow.runNode','resume'])
+    assert.deepEqual(calls[1].input,{op:'resume',pageId:'source',nodeId:node.id,expectedSessionId:node.orcaSessionId,reviewed:true})
+  })
+  await t.test('after recovery a missing receipt keeps text and attachments without a direct retry',async t=>{
+    const f=await fixture(t,browser)
+    f.pauseOnError=true
+    await sendImage(f,unknown)
+    const {p,calls}=f
+    await p.click(resume)
+    await p.click(accept)
+    await p.locator(resume).waitFor({state:'hidden'})
+    assert.equal(await p.innerText(review),'核对会话')
+    assert.equal(await p.locator('[data-opt-op=retry]').count(),0)
+    await p.click(review)
+    assert.equal(await p.innerText(accept),'恢复草稿')
+    await p.click(accept)
+    await p.locator('.optimistic').waitFor({state:'hidden'})
+    assert.equal(await p.inputValue('#ins-input'),message)
+    assert.equal(await p.getAttribute('#compose-images img','src'),calls[0].input.images[0].dataUrl)
+    assert.deepEqual(calls.map(c=>c.op),['mindflow.runNode','resume'])
+  })
+  await t.test('older unblocked snapshots only check history, never repeat an unknown dispatch',async t=>{
+    const f=await fixture(t,browser)
+    await sendImage(f,unknown)
+    const {p,entries,calls}=f
+    assert.equal(await p.locator('[data-opt-op=retry]').count(),0)
+    await p.click(review)
+    assert.equal(await p.innerText(accept),'恢复草稿')
+    await p.click('#action-confirm [value="cancel"]')
+    entries.push({...entry('user',message,3),images:[{path:'/sample/demo.png'}]})
+    await p.click(review)
+    await p.locator('.optimistic').waitFor({state:'hidden'})
+    assert.equal(await p.inputValue('#ins-input'),'')
+    assert.equal(await p.locator('#action-confirm').count(),0)
+    assert.deepEqual(calls.map(c=>c.op),['mindflow.runNode'])
   })
   await t.test('legacy Codex conflict stays editable without resending or inventing a resume operation',async t=>{
     const f=await fixture(t,browser)

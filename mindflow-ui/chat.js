@@ -230,6 +230,7 @@
   function renderOptimisticBubblesHtml(nodeId,pageId) {
     const list=getNodeOptimisticSends(nodeId).filter(o=>o.pageId===pageId && !o.stopped);
     if (!list.length) return '';
+    const blocked=activePage()?.nodes.find(n=>n.id===nodeId)?.sessionBlocked;
     return list.map(opt => {
       const hasMediaOnly = (opt.images?.length || 0) > 0 && !String(opt.text || '').trim();
       const galleryHtml = opt.images?.length ? `<div class="msg-gallery" data-count="${opt.images.length}">${
@@ -253,11 +254,13 @@
       } else if (opt.state === 'sent') {
         statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已提交 · 等待对话同步…</span></div>`;
       } else if (opt.state==='failed' || opt.state==='unconfirmed') {
+        const review=blocked || opt.manualReview;
+        const action=blocked?'核对并恢复':review?'核对会话':opt.state==='unconfirmed'?'核对后重试':'重试';
         const label=opt.state==='unconfirmed' || opt.deliveryIssue ? opt.error : /已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+(opt.error || '网络异常');
         statusHtml = `<div class="msg-delivery ${opt.state}" role="alert">
           <span class="msg-delivery-err">${esc(label)}</span>
           <span class="msg-delivery-ops">
-            <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">${opt.state==='unconfirmed'?'核对后重试':'重试'}</button>
+            <button type="button" class="opt-act ${review?'review':'retry'}" data-opt-op="${review?'review':'retry'}" data-opt-id="${esc(opt.id)}">${action}</button>
             <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">${opt.state==='unconfirmed'?'恢复草稿':'撤回修改'}</button>
           </span>
         </div>`;
@@ -816,12 +819,15 @@
     if (!node.sessionBlocked) return writeQueue(page,node,{op:'resume'});
     const expectedSessionId=node.orcaSessionId;
     if (!expectedSessionId) return showToast('请先刷新并核对会话绑定');
-    const detail=sessionPauseHint(sessionPauseLabel(node))+
-      ' 恢复不会自动重发。原有待发项请逐条核对，已收到或已在 Orca 排队的请移除，确认未收到再手动插队。';
+    const at=node.sessionBlockedAt;
+    const time=Number.isFinite(at) && at>0 ? '暂停时间 '+new Date(at).toLocaleString()+'。' : '';
+    const detail=time+sessionPauseHint(sessionPauseLabel(node))+' 恢复不会自动重发。'+
+      (node.messageQueue?.length?'原有待发项请逐条核对，已收到或已在 Orca 排队的请移除，确认未收到再手动插队。':
+        '当前没有待发项。请逐条核对原会话，确认未收到后再恢复草稿、手动发送。');
     if (!await askAction('已核对会话和待发项？',detail,'已核对，恢复派发')) return;
     const current=activePage(), live=current?.nodes.find(n=>n.id===node.id);
     if (current?.id!==page.id || ui.inspectorNodeId!==node.id || !live?.sessionBlocked ||
-        live.orcaSessionId!==expectedSessionId || live.sessionBlockReason!==node.sessionBlockReason ||
+        live.orcaSessionId!==expectedSessionId || live.sessionBlockedAt!==at || live.sessionBlockReason!==node.sessionBlockReason ||
         live.queueRevision!==node.queueRevision) return showToast('会话或待发项已变化，请重新核对');
     return writeQueue(current,live,{op:'resume',expectedSessionId,reviewed:true});
   }
@@ -840,6 +846,7 @@
       const {op,itemId}=input;
       const removing = ['sendNow','remove','withdraw'].includes(op);
       const transfer=op==='sendNow' && origin?.transfer;
+      let reviewed=false;
       if (transfer?.waitingForWrite) {
         transfer.waitingForWrite=false;
         if (activePage()?.id===pageId) repaintOptimisticInPlace(nodeId);
@@ -852,6 +859,7 @@
           // A push may already have superseded this response or rebound the node.
           if (before===ui.snap) {
             acceptChatSnapshot(snapshot);
+            reviewed=true;
             renderAll(false);
           } else void reloadSnapshot();
         }
@@ -912,7 +920,13 @@
       refreshQueueCanvas();
       if (live && activePage()?.id===pageId && ui.inspectorNodeId===nodeId) {
         renderQueueTray(current,live);
-        if (op==='resume') showTaskDetails(current,live);
+        if (op==='resume') {
+          showTaskDetails(current,live);
+          if (reviewed && live.orcaSessionId===input.expectedSessionId && !live.sessionBlocked) {
+            showToast('已恢复派发，未重发消息');
+            void refreshInspectorChat(true);
+          }
+        }
         if (op==='sendNow') void refreshInspectorChat(true);
       }
     }
@@ -1023,6 +1037,12 @@
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (blocked && !reviewing) tray.scrollTop=0;
+    // A pause can arrive on a snapshot without a transcript change.
+    if (blocked!==(tray.dataset.blocked==='true')) {
+      tray.dataset.blocked=String(blocked);
+      if (getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && ['failed','unconfirmed'].includes(o.state)))
+        repaintOptimisticInPlace(node.id);
+    }
     if (!queue.length && !blocked) {
       tray.hidden = true;
       tray.innerHTML = '';
@@ -1035,8 +1055,8 @@
     const issue=blocked && sessionPauseLabel(node);
     const pause=blocked ? `<div class="session-pause">
       <header><strong>${issue} · 已暂停派发</strong>
-      <button type="button" class="mini-tool" data-action="resume-message-queue" ${reviewing?'disabled':''}>${reviewing?'恢复中…':'恢复派发'}</button></header>
-      <p role="status">${sessionPauseHint(issue)}</p></div>` : '';
+      <button type="button" class="mini-tool" data-action="resume-message-queue" ${reviewing?'disabled':''}>${reviewing?'恢复中…':'核对并恢复派发'}</button></header>
+      <p role="status">${sessionPauseHint(issue)}${queue.length?'':' 当前没有待发项，恢复不会重发消息。'}</p></div>` : '';
     let header=pause;
     if (!header && node.queuePaused) {
       header='<button class="mini-tool" data-action="resume-message-queue">'+
@@ -1187,6 +1207,7 @@
       optEntry.state=uncertain && !optEntry.answerQuestion?'unconfirmed':'failed';
       if (uncertain) optEntry.uncertainAt=Date.now();
       optEntry.deliveryIssue=issue;
+      optEntry.manualReview=/投递结果未知|手动恢复|operation_unknown|ownership_unknown/i.test(reason);
       optEntry.error=hint;
       if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId);
       const visible=ui.inspectorOpen && ui.inspectorNodeId===targetNodeId && activePage()?.id===pageId;
@@ -1635,11 +1656,32 @@
       const opt = list.find(x => x.id === optBtn.dataset.optId);
       if (!opt || !['failed','unconfirmed'].includes(opt.state) || opt.pageId!==activePage()?.id) return;
       const initialState=opt.state;
-      if (optBtn.dataset.optOp === 'retry') {
-        let node=activePage()?.nodes.find(n=>n.id===nodeId);
-        if (node?.sessionBlocked) return showToast('请先核对会话并恢复派发');
+      let op=optBtn.dataset.optOp;
+      let node=activePage()?.nodes.find(n=>n.id===nodeId);
+      if (!node || opt.checking) return;
+      if (op==='review' || (op==='retry' && (node.sessionBlocked || opt.manualReview))) {
+        // Reviewing a hold never authorizes a second runNode, even on an old Dashboard.
+        if (opt.originSid && node.orcaSessionId!==opt.originSid) return showToast('会话已变化，请核对原会话');
+        if (node.sessionBlocked) return resumeMessageQueue(activePage(),node);
+        const sid=node.orcaSessionId;
+        const current=()=>activePage()?.id===opt.pageId && ui.inspectorNodeId===nodeId &&
+          activePage().nodes.find(n=>n.id===nodeId && n.orcaSessionId===sid);
+        opt.checking=true;
+        try {
+          await reloadSnapshot(true);
+          if (!current()) return showToast('会话已变化，请重新核对');
+          if (!opt.persisted) await refreshInspectorChat(true);
+          const live=current();
+          if (!live) return;
+          if (live.sessionBlocked) return resumeMessageQueue(activePage(),live);
+          if (opt.persisted) return showToast('会话中已有这条消息，未重复发送');
+          if (!await askAction('仍未确认送达','请核对 Orca 历史和待发项。若已收到或已在排队，请取消。恢复草稿不会发送消息。','恢复草稿')) return;
+          if (!current() || !getNodeOptimisticSends(nodeId).includes(opt)) return;
+          op='restore';
+        } finally { opt.checking=false; }
+      }
+      if (op==='retry') {
         if (initialState==='unconfirmed') {
-          if (opt.checking) return;
           if (!await askAction('确认重试这条消息？','请核对 Orca 历史和待发项。若已收到或正在排队，请取消重试。','确认未收到，重试')) return;
           // The user may have received a late echo while reviewing the dialog.
           // A cached or failed read cannot authorize a second POST.
@@ -1693,7 +1735,7 @@
         void dispatchOptimisticSend(opt);
         return;
       }
-      if (optBtn.dataset.optOp === 'restore') {
+      if (op==='restore') {
         const atts = [...(opt.images || []), ...(opt.files || [])];
         const inp = byId('ins-input');
         if (inp.readOnly || compose.hidden || !inp.dataset.key) return;

@@ -207,3 +207,30 @@ test('turn errors are escaped, only current failures offer recovery, retry prese
   await ctx.recoverFailedTurn('retry')
   assert.deepEqual(sent,['上一条'])
 })
+
+test('web and embedded chat wait beyond the bridge deadline and reject partial receipts',async()=>{
+  const runtime=source('runtime'),timeouts=[],snap={pages:[]}
+  let response
+  const c=vm.createContext({
+    isOrcaFrame:false,ui:{snap,busyNodes:new Set()},
+    AbortSignal:{timeout:ms=>timeouts.push(ms)},
+    fetch:async()=>({ok:true,status:200,json:async()=>({ok:true,output:response})}),
+    window:{orca:{plugin:{request:async(_,args,{timeoutMs})=>{timeouts.push(timeoutMs);return response}}}},
+    setTimeout:(_,ms)=>timeouts.push(ms),clearTimeout(){}
+  })
+  vm.runInContext(runtime.slice(runtime.indexOf('  async function requestHub'),runtime.indexOf('  /* ================= 全局状态'))+
+    runtime.slice(runtime.indexOf('  const dispatchTimers'),runtime.indexOf('  function showToast')),c)
+  for (const embedded of [false,true]) {
+    c.isOrcaFrame=embedded
+    for (const name of ['mindflow.runNode','mindflow.queue']) {
+      response=name==='mindflow.queue'?{snapshot:snap}:snap
+      assert.equal(await c.requestHub(name,{}),response)
+      assert.ok(timeouts.at(-1)>105000)
+      response={}
+      await assert.rejects(c.requestHub(name,{}),/回执异常.*未确认/)
+    }
+  }
+  const finish=c.beginDispatch('demo')
+  assert.ok(timeouts.at(-1)>Math.max(...timeouts.slice(0,-1)))
+  finish()
+})

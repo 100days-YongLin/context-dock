@@ -73,6 +73,7 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
     if (name==='mindflow.readChat') {
       if (input.nodeId===other.id) return respond({state:'done',entries:[entry('assistant','另一条对话',1)]})
       await pause('history')
+      if (state.historyUnavailable) return route.fulfill({json:{ok:false,error:'暂时无法读取历史'}})
       if (conflict) {
         Object.assign(node,{liveState:'failed',sessionBlocked:true,sessionBlockReason:'会话被其他窗口或进程占用',queuePaused:true})
         return respond({entries,state:'failed',sessionOccupied:true,orcaSessionId:node.orcaSessionId,
@@ -87,6 +88,10 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
     }
     calls.push({op,input})
     await pause(op)
+    if (op==='enqueue' && state.persistQueue) {
+      node.messageQueue.push({id:input.itemId,text:input.text,imageMeta:input.images.map(({name})=>({name}))})
+      node.queueRevision++
+    }
     if (state.fail===op && state.pauseOnError) {
       Object.assign(node,{sessionBlocked:true,sessionBlockReason:state.reason,queuePaused:true})
       node.queueRevision++
@@ -572,11 +577,67 @@ test('chat delivery in isolated Chromium',{
       assert.equal(calls.length,1)
     })
   }
+  const timeoutReason='等待 Hub 回执超时，发送结果未确认。请先核对原会话，避免重复发送'
+  await t.test('late four-image echo retires a timeout card before a reviewed retry can send',async t=>{
+    const f=await fixture(t,browser,{prior:true})
+    const {p,entries,calls}=f
+    f.fail='mindflow.runNode'
+    f.reason=timeoutReason
+    await p.setInputFiles(picker,pics.slice(0,4))
+    await p.locator(thumbs).nth(3).waitFor()
+    await p.fill('#ins-input',message)
+    await p.click('#ins-send-btn')
+    await p.locator('.msg-delivery.unconfirmed').waitFor()
+    assert.match(await p.innerText('.msg-delivery'),/回执超时.*送达未确认/)
+    assert.match(await p.innerText('.ins-state-badge'),/送达未确认/)
+    assert.doesNotMatch(await p.innerText('.msg-delivery'),/发送失败|连接中断/)
+    assert.equal(await p.locator('.optimistic img').count(),4)
+    await p.click('[data-opt-op=retry]')
+    entries.push(entry('user',message+'\n\n【附图】\n'+pics.slice(0,4).map(({name},i)=>'- [附图 '+(i+1)+': '+name+'] /demo/'+name).join('\n'),3))
+    await p.click(accept)
+    await p.locator('[data-preview]:enabled').nth(3).waitFor()
+    assert.doesNotMatch(await p.innerText('.ins-state-badge'),/送达未确认/)
+    assert.equal(await p.locator('.optimistic').count(),0)
+    assert.equal(await count(p),2)
+    assert.equal(calls.length,1)
+  })
+  await t.test('failed verification cannot replay a timed out send, draft keeps the image',async t=>{
+    const f=await fixture(t,browser)
+    await sendImage(f,timeoutReason)
+    f.historyUnavailable=true
+    await f.p.click('[data-opt-op=retry]')
+    await f.p.click(accept)
+    await f.p.locator('#toast').filter({hasText:'未重试'}).waitFor()
+    assert.equal(f.calls.length,1)
+    await f.p.click('[data-opt-op=restore]')
+    assert.equal(await f.p.inputValue('#ins-input'),message)
+    assert.equal(await f.p.getAttribute('#compose-images img','src'),f.calls[0].input.images[0].dataUrl)
+  })
+  await t.test('lost enqueue receipt checks server ID and keeps one copy with its attachment',async t=>{
+    const f=await fixture(t,browser,{working:true})
+    f.fail='enqueue'
+    f.reason=timeoutReason
+    f.persistQueue=true
+    await f.p.setInputFiles(picker,pics[0])
+    await f.p.locator(thumbs).waitFor()
+    await f.p.fill('#ins-input',message)
+    await f.p.click('#ins-send-btn')
+    await f.p.locator('#toast').filter({hasText:'无需重复添加'}).waitFor()
+    assert.equal(await f.p.locator(queue).count(),1)
+    assert.equal(await f.p.inputValue('#ins-input'),'')
+    assert.equal(await f.p.locator(thumbs).count(),0)
+    assert.deepEqual(f.calls.map(c=>c.op),['enqueue'])
+    await f.p.click(queue+' [data-queue-op=withdraw]')
+    assert.equal(await f.p.inputValue('#ins-input'),message)
+    assert.equal(await f.p.getAttribute('#compose-images img','src'),f.calls[0].input.images[0].dataUrl)
+  })
   await t.test('only explicit retry resends the original image',async t=>{
     const f=await fixture(t,browser)
     await sendImage(f,'fetch failed')
     f.fail=''
     await f.p.click('[data-opt-op=retry]')
+    assert.equal(f.calls.length,1)
+    await f.p.click(accept)
     await f.p.waitForSelector('.msg-delivery.sent')
     assert.equal(f.calls.length,2)
     assert.deepEqual(f.calls[1].input,f.calls[0].input)

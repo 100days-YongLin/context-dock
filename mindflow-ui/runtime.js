@@ -101,19 +101,32 @@ SOFTWARE.
     if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
-    if (isOrcaFrame) {
-      return await window.orca.plugin.request('hub.action', { name, input }, { timeoutMs: name==='vault.pickFiles'?125000:45000 });
+    const dispatch=name==='mindflow.runNode' || name==='mindflow.queue';
+    const timeoutMs=dispatch ? dispatchTimeout : name==='vault.pickFiles' ? 125000 :
+      isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && !ui.snap ? 45000 :
+      ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
+        'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
+    function checked(output) {
+      if (dispatch && !Array.isArray((name==='mindflow.queue'?output?.snapshot:output)?.pages))
+        throw Error('Hub 回执异常，发送结果未确认');
+      return output;
     }
+    if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
       redirect: browser || client || name==='mindflow.hzpjOverview'?'error':'follow',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(client?clientTimeout(input.op):name==='mindflow.getSnapshot' && !ui.snap?45000:name==='vault.pickFiles'?125000:['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.stopNode','mindflow.runNode','mindflow.spawnSubagent','mindflow.queue','feishu.addUrl'].includes(name) ? 35000 : 16000),
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({ name, input })
     });
-    const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
+    const data = await resp.json().catch(()=>null);
+    if (dispatch && !(data?.ok===false && data.error) && (!resp.ok || data?.ok!==true)) {
+      if (resp.status===413) throw Error('附件过大，消息未发送');
+      throw Error('Hub 回执异常，发送结果未确认');
+    }
+    if (!data) throw Error(`HTTP ${resp.status}`);
     if (!resp.ok || !data.ok) throw new Error(data.error || `请求失败 (HTTP ${resp.status})`);
-    return data.output;
+    return checked(data.output);
   }
 
   /* ================= 全局状态 ================= */
@@ -168,6 +181,8 @@ SOFTWARE.
   // Limit optimistic activity to the lifetime of the request. A late finally
   // from a stopped request must not clear the next dispatch on the same node.
   const dispatchTimers=new Map();
+  // Includes the 105s bridge deadline plus upload and response overhead.
+  const dispatchTimeout=125000;
   function clearDispatch(id) {
     clearTimeout(dispatchTimers.get(id));
     dispatchTimers.delete(id);
@@ -179,7 +194,7 @@ SOFTWARE.
     const timer=setTimeout(()=>{
       finish();
       renderAll(true);
-    },46000);
+    },dispatchTimeout+1000);
     dispatchTimers.set(id,timer);
     function finish() {
       if (dispatchTimers.get(id)===timer) clearDispatch(id);

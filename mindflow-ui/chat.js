@@ -137,13 +137,15 @@
 
   // Keep recent conversations in this panel only. Always revalidate on return.
   const recentChats = new Map();
+  ui.hasUnconfirmedSend=(page,node)=>Boolean(node && getNodeOptimisticSends(node.id).some(o=>
+    o.pageId===page?.id && o.state==='unconfirmed' && !o.stopped && (!o.originSid || o.originSid===node.orcaSessionId)));
   const optimisticSends = new Map();
 
   function getNodeOptimisticSends(nodeId) {
     return (nodeId && optimisticSends.get(nodeId)) || [];
   }
 
-  function reconcileOptimisticSends(nodeId, entries, pageId) {
+  function reconcileOptimisticSends(nodeId, entries, pageId, sessionId, epoch) {
     const list = optimisticSends.get(nodeId);
     if (!list?.length || !Array.isArray(entries)) return;
     const users=entries.filter(e=>e?.role==='user');
@@ -151,6 +153,7 @@
     const consumed=new Map();
     const kept=list.filter(opt=>{
       if ((pageId && opt.pageId!==pageId) || opt.state==='failed') return true;
+      if (opt.originSid && (opt.originSid!==sessionId || (opt.epoch && epoch && opt.epoch!==epoch))) return true;
       if (opt.waitingForWrite) {
         // This write has not started. Even an identical turn belongs to an earlier send.
         opt.cold=false;
@@ -220,8 +223,8 @@
         statusHtml = `<div class="msg-delivery ${opt.state}" role="alert">
           <span class="msg-delivery-err">${esc(label)}</span>
           <span class="msg-delivery-ops">
-            <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>
-            <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">撤回修改</button>
+            <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">${opt.state==='unconfirmed'?'核对后重试':'重试'}</button>
+            <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">${opt.state==='unconfirmed'?'恢复草稿':'撤回修改'}</button>
           </span>
         </div>`;
       }
@@ -332,7 +335,8 @@
     box.messages = messages;
     box.baseHtml = html;
     if (nodeId && Array.isArray(messages) && messages.length) {
-      reconcileOptimisticSends(nodeId, messages, pageId);
+      const node=activePage()?.nodes.find(n=>n.id===nodeId);
+      reconcileOptimisticSends(nodeId,messages,pageId,box.history?.orcaSessionId || node?.orcaSessionId,box.history?.epoch);
     }
     const optHtml = renderOptimisticBubblesHtml(nodeId,pageId);
     if (getNodeOptimisticSends(nodeId).some(o=>o.pageId===pageId && o.state==='sending')) turnFiles.clear();
@@ -366,6 +370,15 @@
       bindOptimisticPreviews(box, nodeId);
     }
     viewport.after(changed);
+    if (changed) {
+      const page=activePage(), node=page?.nodes.find(n=>n.id===nodeId);
+      const pending=ui.hasUnconfirmedSend(page,node);
+      if (node && Boolean(box.unconfirmed)!==pending) {
+        box.unconfirmed=pending;
+        showTaskDetails(page,node);
+        renderWorkflowTrees();
+      }
+    }
   }
 
   function repaintOptimisticInPlace(nodeId, follow = false) {
@@ -427,7 +440,7 @@
   function syncChatState(page,node,state,chat={}) {
     if (!chatBusy(state) && !['done','idle','failed','interrupted'].includes(state)) return state || node.liveState;
     if (!chatBusy(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
-      ((o.state==='sending' && Date.now()-o.createdAt<46000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
+      ((o.state==='sending' && Date.now()-o.createdAt<dispatchTimeout+1000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
       state=chatBusy(node.liveState) ? node.liveState : 'working';
     }
     const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && (!node.sessionHost || !s.host || s.host===node.sessionHost));
@@ -527,7 +540,8 @@
     if (older && (switching || !box.history?.cursor)) return;
     if (!older && !switching && !force && box.reading === ui.chatReqSeq) return;
     const version = chatVersion(node);
-    const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.state==='sending' || o.state==='sent');
+    const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.pageId===page.id &&
+      (o.state==='sending' || o.state==='sent' || (o.state==='unconfirmed' && Date.now()-o.uncertainAt<60000)));
     const busy = chatBusy(node.liveState) || ui.busyNodes.has(node.id) || hasActiveOpt;
     if (!older && !force && !switching && box.version===version &&
         Date.now()-box.checkedAt < (busy ? 2000 : 15000)) return;
@@ -578,7 +592,7 @@
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html,cached.messages);
         turnFiles.show(owner,current,chat);
-        return;
+        return true;
       }
       if (chat.state==='offline' && cached) {
         turnFiles.clear();
@@ -604,6 +618,7 @@
         recentChats.set(stream,{html,messages,signature,history:chat});
         if (recentChats.size > 8) recentChats.delete(recentChats.keys().next().value);
       }
+      return chat.state!=='offline' && Array.isArray(next.entries);
     } catch (err) {
       if (reqSeq !== ui.chatReqSeq) return;
       turnFiles.fallback(page,node);
@@ -751,10 +766,14 @@
           if (withdrawn && origin?.needsAttachments) restoreQueueDraft(origin,'',withdrawn);
         }
       } catch (err) {
+        // The enqueue POST can have succeeded even though its response was lost.
+        // Read the server's queue by item ID before putting a second copy in the draft.
+        const ambiguous=(op==='enqueue' || op==='sendNow') && deliveryUnconfirmed(err);
+        if (ambiguous && op==='enqueue') await reloadSnapshot();
         if (op==='enqueue') {
           const cancelled = ledger.writes.some(w=>w.input.itemId===itemId && w.input.op==='remove');
           if (!cancelled && ledger.enqueuing.has(itemId)) restoreQueueDraft(origin,input.text,input);
-          localQueuedAttachments.delete(itemId);
+          if (!ledger.base.some(q=>q.id===itemId)) localQueuedAttachments.delete(itemId);
           const dependent=ledger.writes.find(w=>w.input.itemId===itemId && w.input.op==='sendNow');
           if (dependent) {
             removeOptimisticSend(dependent.draft.transfer);
@@ -770,12 +789,13 @@
             localQueuedAttachments.delete(itemId);
           }
         }
-        if (op==='sendNow' || op==='resume' || op==='enqueue') void reloadSnapshot();
+        if (op==='sendNow' || op==='resume' || (op==='enqueue' && !ambiguous)) void reloadSnapshot();
         const issue=op!=='reorder' && deliveryIssue(err.message);
-        if (issue) {
-          showToast(issue+'。'+sessionPauseHint(issue));
-        } else if ((op==='enqueue' || op==='sendNow') && deliveryUnconfirmed(err)) {
-          showToast('连接中断，发送结果未确认。请先核对待发队列和会话再重试。');
+        if (ambiguous && op==='enqueue' && ledger.base.some(q=>q.id===itemId)) {
+          showToast('已在待发队列中找到这条消息，无需重复添加');
+        } else if (issue || ambiguous) {
+          showToast(issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue) :
+            '发送结果未确认。请先核对待发队列和原会话，避免重复发送。');
         } else showToast((op==='reorder'?'队列顺序保存失败 · ':'')+err.message);
       }
       if (op==='enqueue') ledger.enqueuing.delete(itemId);
@@ -1042,10 +1062,14 @@
       const reason=err?.message || String(err);
       const issue=deliveryIssue(reason);
       const uncertain=issue ? issue!=='Orca 已退回' : deliveryUnconfirmed(err);
-      const hint=issue?issue+'。'+sessionPauseHint(issue):uncertain?'连接中断，未确认是否送达。请先核对会话再重试。':reason;
+      const hint=issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue)
+        :uncertain?unconfirmedHint(err):reason;
       if (issue || uncertain) void reloadSnapshot();
       if (optEntry.state==='sent' || optEntry.persisted) {
-        if (issue || uncertain) return showToast(hint);
+        if (issue || uncertain) {
+          if (!optEntry.persisted) showToast(hint);
+          return;
+        }
         optEntry.state='sent';
         showToast('消息已提交，暂时无法刷新会话');
         return;
@@ -1054,10 +1078,12 @@
       // A lost receipt can still match a new persisted turn. A definite
       // rejection must stay editable even if a later message has the same text.
       optEntry.state=uncertain && !optEntry.answerQuestion?'unconfirmed':'failed';
+      if (uncertain) optEntry.uncertainAt=Date.now();
       optEntry.deliveryIssue=issue;
       optEntry.error=hint;
       if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId);
       const visible=ui.inspectorOpen && ui.inspectorNodeId===targetNodeId && activePage()?.id===pageId;
+      if (uncertain && visible && !optEntry.answerQuestion && !optEntry.persisted) void refreshInspectorChat(true);
       if (issue || uncertain) {
         if (!visible || optEntry.answerQuestion) showToast(optEntry.error);
       } else if (!/已取消派发/.test(reason)) showToast('发送失败：'+reason);
@@ -1067,10 +1093,18 @@
     }
   }
 
+  function unconfirmedHint(err) {
+    const reason=err?.message || String(err);
+    if (err?.name==='TimeoutError' || /超时|timed? ?out/i.test(reason))
+      return '等待回执超时，送达未确认。请核对原会话和待发项，避免重复发送。';
+    if (deliveryIssue(reason)==='送达未确认') return '送达未确认。'+sessionPauseHint('送达未确认');
+    return '连接中断，未确认是否送达。请先核对会话再重试。';
+  }
+
   function deliveryUnconfirmed(err) {
     const reason=err?.message || String(err);
     return !/消息未发送/.test(reason) && (err?.name==='TimeoutError' ||
-      /发送结果未确认|fetch failed|failed to fetch|load failed|networkerror/i.test(reason));
+      /发送结果未确认|结果尚未确认|回执超时|回执异常|fetch failed|failed to fetch|load failed|networkerror|timed? ?out|请求超时|AbortError/i.test(reason));
   }
 
   async function stopInspectorPrompt() {
@@ -1178,6 +1212,8 @@
       nodeId: targetNodeId,
       targetWorkDir: !project.hidden ? project.value : '',
       launching: !node.orcaSessionId || Boolean(relay),
+      originSid:relay?'':node.orcaSessionId,
+      epoch:box.history?.epoch,
       text,browserTarget:browser ? browserTarget(page,node) : null,
       images: rawImages,
       files: rawFiles,
@@ -1494,11 +1530,25 @@
       if (optBtn.dataset.optOp === 'retry') {
         let node=activePage()?.nodes.find(n=>n.id===nodeId);
         if (node?.sessionBlocked) return showToast('请先核对会话并恢复派发');
-        if (opt.deliveryIssue && initialState==='unconfirmed') {
+        if (initialState==='unconfirmed') {
+          if (opt.checking) return;
           if (!await askAction('确认重试这条消息？','请核对 Orca 历史和待发项。若已收到或正在排队，请取消重试。','确认未收到，重试')) return;
+          // The user may have received a late echo while reviewing the dialog.
+          // A cached or failed read cannot authorize a second POST.
+          if (nodeId!==ui.inspectorNodeId || opt.pageId!==activePage()?.id ||
+              !getNodeOptimisticSends(nodeId).includes(opt) || opt.state!==initialState) return;
+          opt.checking=true;
+          let fresh;
+          try { fresh=await refreshInspectorChat(true); }
+          finally { opt.checking=false; }
+          if (opt.persisted) return showToast('会话中已有这条消息，未重复发送');
+          if (!fresh) return showToast('暂时无法核对最新记录，未重试。请先检查原会话');
+          const journal=byId('ins-messages').history?.journal;
+          if (journal?.hasPendingQueue) return showToast('Orca 仍有待发消息，请先核对，未重试');
           const current=activePage()?.nodes.find(n=>n.id===nodeId);
           if (opt.pageId!==activePage()?.id || ui.inspectorNodeId!==nodeId || !current || current.sessionBlocked ||
-              current.orcaSessionId!==node?.orcaSessionId || !getNodeOptimisticSends(nodeId).includes(opt) ||
+              current.orcaSessionId!==node?.orcaSessionId || (opt.originSid && (opt.originSid!==current.orcaSessionId ||
+                (opt.epoch && byId('ins-messages').history?.epoch!==opt.epoch))) || !getNodeOptimisticSends(nodeId).includes(opt) ||
               opt.state!==initialState) return showToast('会话或消息已变化，请重新核对');
           node=current;
         }

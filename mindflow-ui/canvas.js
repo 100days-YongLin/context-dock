@@ -82,7 +82,7 @@
         la: n.launchedAgent,
         lm: n.launchedModel,
         lh: n.launchedHost,
-        s: n.liveState, pause:[n.sessionBlocked,n.sessionBlockReason], error:n.lastError, failure:n.failureKey, question:[n.pendingQuestionKey,needsAnswer(n)],
+        s: n.liveState, pause:[n.sessionBlocked,n.sessionBlockReason,ui.hasUnconfirmedSend?.(page,n)], error:n.lastError, failure:n.failureKey, question:[n.pendingQuestionKey,needsAnswer(n)],
         sid: n.orcaSessionId,
         login:!n.orcaSessionId && ui.client?.login(n.host,n.agent+'::'+n.model),
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),

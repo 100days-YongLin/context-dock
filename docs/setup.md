@@ -32,6 +32,8 @@ node scripts/setup.mjs --doctor
 ./open-console.sh
 ```
 
+`./open-console.sh` 会先自检，失败时停止。按提示处理后再打开，不会自动重装。
+
 验收检查 Orca 记录的插件来源、本机 MCP 握手和工具清单、服务所属进程和健康接口。再开一个 Orca 会话，发送「请用 context_dock 的 get_active_context 检查当前资料是否为空，只汇报成败」。空资料库也可以正常返回。
 
 ## 常见问题
@@ -44,9 +46,11 @@ node scripts/setup.mjs --doctor
 | 发现另一份安装 | 在 Orca 插件设置中找到原开发目录，回到对应仓库运行自检。先备份原资料库，再考虑迁移。 |
 | 18960 被占用 | 运行 `lsof -nP -iTCP:18960 -sTCP:LISTEN` 查看使用者，避免误停其他服务。 |
 | 画布打不开 | 运行 `curl -fsS http://127.0.0.1:18960/api/health`，应看到 `context-dock-local`。查看 `~/Library/Logs/local.context-dock.dashboard.log`，分享前先脱敏。 |
-| 画布能打开，Agent 看不到工具 | 核对插件启用状态，重开 Agent 会话。在仓库中运行 `--doctor`，区分 MCP 与网页故障。 |
+| 画布能打开，Agent 看不到工具 | 在安装目录运行 `node scripts/setup.mjs --doctor`。若自检通过，核对插件启用状态和目录，用能调用 MCP 的 Agent 新开对话，实际调用 `get_active_context`。若仍失败，记录模型、Orca 版本和脱敏报错。 |
+| 模型显示未登录或状态未知 | 在 Orca 中用同一模型发一条测试消息。未登录时先完成登录。状态未知只表示画布无法确认，不能据此断定登录失败。 |
+| 已有回复，找不到文件 | 展开任务详情顶部的「产出」，查看结果报告。没有产出时，核对 Agent 是否成功调用了 `record_task_output` 并归档到当前节点。 |
 | 移动了目录或更换了 Node | 已有清单引用的是绝对路径。先备份原目录、清单、资料库和挂载配置，卸载旧引用后在新目录安装。 |
-| 查不到工作区 | 先在 Orca 打开项目目录，再用画布顶部「＋」查找或新建工作区。 |
+| 查不到工作区 | 先在 Orca 打开自己的项目目录，再到「入门」打开工作区。顶部有两个「＋」时，使用工作区栏的按钮，项目栏的按钮用于创建分组。 |
 
 ## 更新
 

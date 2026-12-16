@@ -6,6 +6,10 @@
 import AppKit
 import Network
 import WebKit
+#if MINDFLOW_SHOTS
+// Optional: add -D MINDFLOW_SHOTS to save only this fixture window in $d.
+import ScreenCaptureKit
+#endif
 
 enum Smoke {
     private static let listener: NWListener = {
@@ -19,7 +23,7 @@ enum Smoke {
 
     private static func serve(_ client: NWConnection) {
         client.start(queue: .main)
-        client.receive(minimumIncompleteLength: 14, maximumLength: 8192) { data, _, _, _ in
+        client.receive(minimumIncompleteLength: 22, maximumLength: 8192) { data, _, _, _ in
             let request = String(decoding: data ?? Data(), as: UTF8.self)
             var status = "200 OK"
             let body: String
@@ -33,12 +37,31 @@ enum Smoke {
                 case 3:
                     status = "302 Found\r\nLocation: /blocked"
                     body = ""
+                case 4:
+                    client.cancel()
+                    return
                 default: body = #"{"ok":true,"service":"context-dock-local"}"#
                 }
             } else if request.hasPrefix("GET / ") {
                 pages += 1
                 type = "text/html"
-                body = "<!doctype html><title>Fixture</title><input id='draft' value='sample'>"
+                guard let html = try? String(contentsOfFile: "mindflow-hub/public/index.html", encoding: .utf8) else {
+                    fail("run from the repository root")
+                }
+                body = html
+            } else if request.hasPrefix("GET /api/events ") {
+                status = "204 No Content"
+                type = "text/event-stream"
+                body = ""
+            } else if request.hasPrefix("POST /api/request ") {
+                type = "application/json"
+                body = """
+                {"ok":true,"output":{"hubMode":"standalone","shelf":[],"plans":[],"orcaSessions":[],
+                  "catalog":{"projects":[],"hosts":[{"id":"local","label":"示例设备","online":true}],"models":[]},
+                  "activePageId":"demo","pages":[{"id":"demo","title":"版本发布","customPage":true,
+                    "nodes":[{"id":"root","title":"星笺 v2.4 · 发布准备","host":"local","liveState":"done","inputs":[],"outputs":[]},
+                             {"id":"qa","parentId":"root","title":"离线编辑 · 回归测试","host":"local","liveState":"done","inputs":[],"outputs":[]}]}]}}
+                """
             } else { fail("unexpected request") }
             let reply = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
             client.send(content: Data(reply.utf8), completion: .contentProcessed { _ in client.cancel() })
@@ -49,6 +72,113 @@ enum Smoke {
         FileHandle.standardError.write(Data("FAIL: \(reason)\n".utf8))
         exit(1)
     }
+
+    @MainActor private static func checkChrome(_ app: MindFlow, _ web: WKWebView) async throws {
+        let window = app.window
+        guard !Dashboard.isExternal(URL(string: "file:///example")!),
+              !Dashboard.isExternal(URL(string: "custom://test")!),
+              !Dashboard.isExternal(serverURL.appendingPathComponent("api/health")) else { fail("link policy") }
+        for width in [1240, 640] {
+            window.setContentSize(NSSize(width: width, height: 720))
+            window.center()
+            try await Task.sleep(for: .milliseconds(500))
+            guard web.frame.minY == 0, web.frame.height == window.frame.height,
+                  window.titlebarAppearsTransparent, window.titleVisibility == .hidden,
+                  window.styleMask.contains([.fullSizeContentView, .resizable]) else { fail("title bar") }
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                guard let control = window.standardWindowButton(button), !control.isHidden,
+                      control.convert(control.bounds, to: web).maxX < app.brand.frame.minX else { fail("controls") }
+            }
+            let geometry = try await web.evaluateJavaScript("""
+            (() => {
+              const rect = selector => document.querySelector(selector).getBoundingClientRect();
+              const logo = rect('.brand-mark'), plus = rect('#add-group-tab-btn');
+              return rect('.topbar').top === 0 && innerWidth === \(width) &&
+                logo.left === \(app.brand.frame.minX) && logo.right === \(app.brand.frame.maxX) &&
+                rect('.tabs-bar-group').left >= logo.right && plus.right <= innerWidth &&
+                plus.width > 0 && document.querySelector('.wf-node') !== null;
+            })()
+            """)
+            guard geometry as? Bool == true else { fail("header layout \(width)") }
+            if width == 1240 {
+                _ = try await web.evaluateJavaScript("""
+                  document.querySelector('#theme-toggle-btn').addEventListener('click', () => {
+                    window.open('https://example.invalid/test', '_blank', 'noopener')
+                  }, {once:true})
+                """)
+            }
+            for _ in 0..<2 {
+                let theme = try await web.evaluateJavaScript("document.documentElement.dataset.theme") as! String
+                #if MINDFLOW_SHOTS
+                if #available(macOS 14.4, *) { try await capture(window, "\(theme)-\(width)") }
+                #endif
+                try await click("#theme-toggle-btn", in: web)
+                let changed = try await web.evaluateJavaScript("document.documentElement.dataset.theme")
+                guard changed as? String != theme else { fail("theme click \(width)") }
+            }
+            for _ in 0..<30 where app.externalLinks.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            guard app.externalLinks.map({ $0.absoluteString }) == ["https://example.invalid/test"] else { fail("external link") }
+            try await click("#add-group-tab-btn", in: web)
+            let focus = try await web.evaluateJavaScript("document.activeElement.id")
+            guard focus as? String == "quick-group-title" else { fail("first row click/focus \(width): \(String(describing: focus))") }
+            if width == 1240 { _ = try await web.evaluateJavaScript("document.querySelector('#modal-backdrop').close()") }
+            print("PASS: \(width) x 720, both themes, traffic lights, project button and focus")
+        }
+    }
+
+    // Deliver ordinary mouse events to this test window only. No global event tap.
+    @MainActor private static func click(_ selector: String, in web: WKWebView) async throws {
+        let pos = try await web.evaluateJavaScript("""
+          (()=>{const r=document.querySelector('\(selector)').getBoundingClientRect();
+          return [r.left+r.width/2,r.top+r.height/2]})()
+        """) as! [Double]
+        let point = web.convert(NSPoint(x: pos[0], y: web.isFlipped ? pos[1] : web.bounds.height-pos[1]), to: nil)
+        let window = web.window!
+        guard let target = window.contentView?.hitTest(point), target === web || target.isDescendant(of: web) else {
+            fail("native overlay intercepting " + selector)
+        }
+        // WK may defer a mouseDown across a focus/size change. Sending mouseUp
+        // immediately can deliver it first. Wait for actual DOM delivery of each.
+        for (type, name) in [(NSEvent.EventType.leftMouseDown, "mousedown"), (.leftMouseUp, "click")] {
+            _ = try await web.evaluateJavaScript("""
+              window.smokeDelivered = false;
+              document.querySelector('\(selector)').addEventListener('\(name)', () => {
+                window.smokeDelivered = true;
+              }, {capture:true, once:true})
+            """)
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { target.mouseDown(with: event) }
+            else { target.mouseUp(with: event) }
+            for attempt in 0...80 {
+                if try await web.evaluateJavaScript("window.smokeDelivered") as? Bool == true { break }
+                if attempt == 80 { fail("missing \(name) on \(selector)") }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+
+    #if MINDFLOW_SHOTS
+    @available(macOS 14.4, *)
+    @MainActor private static func capture(_ window: NSWindow, _ name: String) async throws {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(300))
+        let content = try await SCShareableContent.currentProcess
+        guard let own = content.windows.first(where: { $0.windowID == window.windowNumber }) else { fail("window") }
+        let filter = SCContentFilter(desktopIndependentWindow: own)
+        let config = SCStreamConfiguration()
+        config.width = Int(window.frame.width * window.backingScaleFactor)
+        config.height = Int(window.frame.height * window.backingScaleFactor)
+        config.scalesToFit = true
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
+        try data.write(to: URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(name + ".png"))
+    }
+    #endif
 
     @MainActor static func run(_ app: MindFlow) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { fail("timed out") }
@@ -65,16 +195,18 @@ enum Smoke {
                     }
                     app.connect()
                     while app.web?.isHidden != false { try await Task.sleep(for: .milliseconds(40)) }
-                    guard let web = app.web, web.url == serverURL, web.title == "Fixture",
+                    try await Task.sleep(for: .milliseconds(250))
+                    guard let web = app.web, web.url == serverURL, web.title?.contains("MindFlow") == true,
                           web.configuration.websiteDataStore.isPersistent == false,
-                          app.window.isVisible, pages == 1, probes == 4 else { fail("load") }
-                    _ = try await web.evaluateJavaScript("document.querySelector('#draft').value='kept'; location.href='/blocked'")
+                          app.window.isVisible, pages == 1, probes == 5 else { fail("load title=\(app.web?.title ?? "" ) pages=\(pages) probes=\(probes)") }
+                    try await checkChrome(app, web)
+                    _ = try await web.evaluateJavaScript("document.querySelector('#quick-group-title').value='kept'; location.href='/blocked'")
                     try await Task.sleep(for: .milliseconds(250))
                     guard web.url == serverURL, app.web === web else { fail("unexpected navigation") }
                     app.window.performClose(nil)
                     guard !app.window.isVisible else { fail("close") }
                     _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
-                    let value = try await web.evaluateJavaScript("document.querySelector('#draft').value")
+                    let value = try await web.evaluateJavaScript("document.querySelector('#quick-group-title').value")
                     guard app.window.isVisible, app.web === web, web.window === app.window,
                           value as? String == "kept", pages == 1 else { fail("reopen") }
                     print("PASS: rejected wrong service, retried, loaded WKWebView, reopened same window with draft")

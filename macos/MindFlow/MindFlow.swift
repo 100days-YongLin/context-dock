@@ -4,7 +4,7 @@ import WebKit
 @main @MainActor
 final class MindFlow: NSObject, NSApplicationDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
     private(set) var web: WKWebView?
     private var probe: Task<Void, Never>?
@@ -16,8 +16,11 @@ final class MindFlow: NSObject, NSApplicationDelegate {
     private lazy var retry = NSButton(title: "重试连接", target: self, action: #selector(connect))
     #if MINDFLOW_SMOKE
     var canRetry: Bool { !retry.isHidden }
+    var externalLinks: [URL] = []
     #endif
     let downloads = Downloads()
+    let brand = BrandHandle()
+    var lastInset: Int?
 
     static func main() {
         let app = NSApplication.shared
@@ -30,6 +33,11 @@ final class MindFlow: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
         window.title = "MindFlow"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.delegate = self
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 460)
         window.center()
@@ -108,6 +116,7 @@ final class MindFlow: NSObject, NSApplicationDelegate {
         #if MINDFLOW_SMOKE
         config.websiteDataStore = .nonPersistent()
         #endif
+        configureChrome(config)
         let page = WKWebView(frame: window.contentView!.bounds, configuration: config)
         page.autoresizingMask = [.width, .height]
         page.navigationDelegate = self
@@ -121,6 +130,8 @@ final class MindFlow: NSObject, NSApplicationDelegate {
 
     private func detachPage() {
         starting = false
+        brand.removeFromSuperview()
+        lastInset = nil
         web?.navigationDelegate = nil
         web?.uiDelegate = nil
         web?.stopLoading()
@@ -180,6 +191,17 @@ final class MindFlow: NSObject, NSApplicationDelegate {
 }
 
 extension MindFlow: WKNavigationDelegate {
+    func routeExternal(_ page: WKWebView, _ action: WKNavigationAction) {
+        guard page === web, !page.isHidden, page.url == Dashboard.home, action.sourceFrame.isMainFrame,
+              action.navigationType == .linkActivated || action.targetFrame == nil,
+              let url = action.request.url, Dashboard.isExternal(url) else { return }
+        #if MINDFLOW_SMOKE
+        externalLinks.append(url)
+        #else
+        NSWorkspace.shared.open(url)
+        #endif
+    }
+
     func webView(_ page: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard page === web, let url = action.request.url else { return decisionHandler(.cancel) }
@@ -192,10 +214,7 @@ extension MindFlow: WKNavigationDelegate {
             if action.shouldPerformDownload && Dashboard.isDownload(url) {
                 return decisionHandler(.download)
             }
-            if (action.navigationType == .linkActivated || action.targetFrame == nil),
-               Dashboard.isExternal(url) {
-                NSWorkspace.shared.open(url)
-            }
+            routeExternal(page, action)
         }
         decisionHandler(.cancel)
     }
@@ -217,16 +236,30 @@ extension MindFlow: WKNavigationDelegate {
 
     func webView(_ page: WKWebView, didFinish navigation: WKNavigation!) {
         guard page === web, page.url == Dashboard.home else { return }
-        spinner.stopAnimation(nil)
-        status.isHidden = true
-        page.isHidden = false
-        window.makeFirstResponder(page)
+        let features = """
+        CSS.supports('color', 'light-dark(black, white)') &&
+        typeof HTMLElement.prototype.showPopover === 'function' &&
+        typeof HTMLElement.prototype.hidePopover === 'function'
+        """
+        page.evaluateJavaScript(features, in: nil, in: .defaultClient) { [weak self, weak page] result in
+            guard let self, let page, page === self.web else { return }
+            guard (try? result.get() as? Bool) == true else {
+                self.detachPage()
+                self.showStatus("当前 WebKit 不支持画布所需的配色或弹出菜单。请更新 Safari 或 macOS，或选择「文件」中的「在浏览器中打开」。")
+                return
+            }
+            self.spinner.stopAnimation(nil)
+            self.status.isHidden = true
+            page.isHidden = false
+            self.positionChrome()
+            self.window.makeFirstResponder(page)
+        }
     }
 
     private func failed(_ page: WKWebView) {
         guard page === web else { return }
         detachPage()
-        showStatus("本机画布加载失败。请检查 Orca 和 ContextDock 后重试。")
+        showStatus("本机画布加载失败。请检查 Dashboard 和原安装仓库，运行 node scripts/setup-macos.mjs --doctor 诊断。")
     }
 
     func webView(_ page: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(page) }

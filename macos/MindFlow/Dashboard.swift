@@ -27,15 +27,25 @@ enum Dashboard {
         var errorDescription: String? {
             switch self {
             case .unexpected: return "本机端口返回了其他服务或无效响应。为保护工作区，已停止加载。"
-            case .unavailable: return "请确认本机 ContextDock 后台服务已启动，再重试连接。若尚未完成安装，请先在 Orca 中批准插件。"
+            case .unavailable: return "请检查本机 Dashboard 是否在运行，原安装仓库是否仍在原位。可在原仓库中运行 node scripts/setup-macos.mjs --doctor 诊断。"
             }
         }
     }
 
     static func check() async throws {
+        for delay in [350, 900] {
+            do { return try await probe() }
+            catch let error as URLError where [.cannotConnectToHost, .networkConnectionLost, .timedOut].contains(error.code) {
+                try await Task.sleep(for: .milliseconds(delay))
+            }
+        }
+        try await probe()
+    }
+
+    private static func probe() async throws {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 4
-        config.timeoutIntervalForResource = 6
+        config.timeoutIntervalForRequest = 2
+        config.timeoutIntervalForResource = 3
         config.urlCredentialStorage = nil
         config.urlCache = nil
         let session = URLSession(configuration: config, delegate: DirectOnly(), delegateQueue: nil)

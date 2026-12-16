@@ -2,6 +2,14 @@ import AppKit
 import WebKit
 
 extension MindFlow: WKUIDelegate {
+    // WebKit can deliver window.open directly here. The navigation delegate
+    // cancels handled requests, so it never requests a second web view.
+    func webView(_ page: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil { routeExternal(page, action) }
+        return nil
+    }
+
     private func trusted(_ page: WKWebView, _ frame: WKFrameInfo) -> Bool {
         page === web && frame.isMainFrame && page.url == Dashboard.home && window.isVisible
     }

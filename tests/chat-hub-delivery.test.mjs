@@ -190,3 +190,104 @@ test('a timeout while reading a partial receipt never resubmits a chat or queue 
   await assert.rejects(send(queue,{...input,op:'sendNow',itemId:'q_sample'}),/超时.*未确认.*队列/)
   assert.equal(posts,2)
 })
+
+test('plain HTTP refusals are actionable, do not replay requests, and exclude timeouts',async t=>{
+  const {connect,send}=fixture(t)
+  connect('https://fixture.invalid')
+  let posts=0,status
+  t.mock.method(globalThis,'fetch',async()=>{
+    posts++
+    return new Response('<html>private upstream diagnostic</html>',{status})
+  })
+  for (status of [401,403,404,405,413,415,422,429,400,408,502,504]) {
+    const before=posts
+    await assert.rejects(send(),error=>{
+      assert.match(error.message,new RegExp('HTTP '+status))
+      assert.doesNotMatch(error.message,/private/)
+      if (status===408 || status>=500) assert.match(error.message,/结果未确认/)
+      else assert.match(error.message,/消息未发送/)
+      return true
+    })
+    assert.equal(posts,before+1)
+  }
+})
+
+test('an authenticated open poll keeps a slow upload routable without extending stale queue evidence',async t=>{
+  const {dir,listen,send}=fixture(t)
+  const node={id:'n',title:'demo',host:'mock',agent:'codex',inputs:[],outputs:[],orcaSessionId:'demo'}
+  fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({activePageId:'p',pages:[{id:'p',nodes:[node]}]}))
+  const {server,buildSnapshot}=createStandaloneHub({dataDir:dir,authToken:'fixture'})
+  const url=await listen(server)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const api=async(route,body)=>{
+    const res=await fetch(url+'/api/worker/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer fixture',
+      'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(3000)})
+    return res.json()
+  }
+  const online=()=>buildSnapshot().catalog.hosts.find(w=>w.id==='mock').online
+  await api('heartbeat',{workerId:'mock',agents:[{orcaSessionId:'demo',state:'done'}]})
+  now+=18000
+  const requested=once(server,'request')
+  const polling=api('poll?workerId=mock')
+  polling.catch(()=>{})
+  await requested
+  assert.ok(online(),'live poll after 18 seconds')
+  now+=40000
+  assert.ok(online(),'open socket after heartbeat expiry')
+  await send(queue,{...input,op:'enqueue',text:'wait for fresh idle evidence'})
+  const pending=send()
+  pending.catch(()=>{})
+  const {jobs}=await polling
+  assert.equal(jobs.length,1)
+  assert.equal(jobs[0].payload.node.prompt,input.promptOverride)
+  await api('result',{workerId:'mock',jobId:jobs[0].jobId,result:{delivery:'confirmed',workerId:'mock',orcaSessionId:'demo'}})
+  assert.ok((await pending).pages)
+  assert.equal(buildSnapshot().pages[0].nodes[0].messageQueue.length,1)
+  now+=31000
+  assert.ok(online(),'acknowledged job is recent transport activity')
+  now+=10000
+  assert.ok(!online(),'no live socket or recent transport activity')
+  await api('result',{workerId:'mock',jobId:'not-a-job',result:{}})
+  assert.ok(!online(),'unmatched result cannot revive a worker')
+})
+
+for (const embedded of [true,false]) test((embedded?'embedded':'standalone')+' retries only a lost Worker result with the same job ID',async t=>{
+  const {dir,connect}=fixture(t)
+  const bin=path.join(dir,'fake-orca'), hubUrl='https://fixture.invalid'
+  const env=process.env
+  process.env={...env,HOME:dir,CONTEXT_DOCK_VAULT:dir,ORCA_CLI_COMMAND:bin,ORCA_USER_DATA_PATH:dir}
+  t.after(()=>{process.env=env})
+  connect(hubUrl)
+  fs.writeFileSync(bin,`#!/bin/sh
+if [ "$1 $2" = "agent send" ]; then
+  echo sent >> "$HOME/calls"
+  echo '{"delivery":"confirmed"}'
+else echo '{}'; fi`,{mode:0o700})
+  const jobs=[{jobId:'job_test',type:'runNode',payload:{workDir:dir,node:{id:'n',orcaSessionId:'demo',prompt:'test',inputs:[]}}}]
+  const results=[]
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    if (url.endsWith('/heartbeat')) return Response.json({jobs:jobs.splice(0)})
+    if (url.includes('/poll?')) return new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>reject(Error('stop'))))
+    if (!url.endsWith('/result')) throw Error('unexpected endpoint')
+    results.push(opts.body)
+    if (results.length===1) throw TypeError('lost receipt')
+    return Response.json({ok:true})
+  })
+  if (embedded) {
+    const bridge=await import('../context-dock-plugin/src/remote-hub-bridge.mjs?receipt')
+    t.after(bridge.stopEmbeddedRemoteWorker)
+    await bridge.syncEmbeddedRemoteWorker(dir)
+  } else {
+    const {startMindflowWorkerConnector}=await import('../mindflow-hub/worker-agent.mjs')
+    const worker=startMindflowWorkerConnector({hubUrl,vaultDir:dir,orcaBin:bin,workerId:'mock'})
+    t.after(()=>worker.stop())
+    await worker.triggerHeartbeat()
+  }
+  for (let i=0;i<100 && results.length<2;i++) await new Promise(r=>setTimeout(r,25))
+  assert.equal(fs.readFileSync(path.join(dir,'calls'),'utf8'),'sent\n')
+  assert.equal(results.length,2)
+  assert.equal(results[0],results[1])
+  assert.equal(JSON.parse(results[1]).jobId,'job_test')
+  assert.equal(JSON.parse(results[1]).ok,true)
+})

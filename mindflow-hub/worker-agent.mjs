@@ -513,11 +513,19 @@ export function startMindflowWorkerConnector({
       if (err.notSent || err.sessionBlockReason) result={notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy}
     } finally { dispatch?.release(); release?.() }
 
-    await fetch(`${cleanHub}/api/worker/result`, {
-      method: 'POST',redirect:'error',signal:AbortSignal.timeout(8000),
-      headers: authHeaders(),
-      body: JSON.stringify({ jobId, workerId: finalWorkerId, ok, result, error })
-    }).catch(() => {})
+    // Hub consumes a jobId once. Retry the identical receipt, never executeJob.
+    const body=JSON.stringify({jobId,workerId:finalWorkerId,ok,result,error})
+    for (let attempt=0;attempt<2;attempt++) {
+      try {
+        await fetch(cleanHub+'/api/worker/result',{method:'POST',redirect:'error',
+          signal:AbortSignal.timeout(8000),headers:authHeaders(),body})
+        break
+      } catch {
+        if (attempt || stopped || type!=='runNode') break
+        await new Promise(resolve=>setTimeout(resolve,300))
+        if (stopped) break
+      }
+    }
 
     if (type!=='stopNode') void sendHeartbeat()
   }

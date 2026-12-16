@@ -502,15 +502,19 @@ function createEmbeddedConnector(cfg, vaultDir) {
       if (err.notSent || err.sessionBlockReason) result={notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy}
     } finally { dispatch?.release(); release?.() }
 
-    await fetchWithTimeout(
-      `${cfg.hubUrl}/api/worker/result`,
-      {
-        method: 'POST',redirect:'error',
-        headers: headers(),
-        body: JSON.stringify({ jobId, workerId: cfg.workerId, ok, result, error })
-      },
-      8000
-    ).catch(() => {})
+    // Hub consumes a jobId once. Retry the identical receipt, never executeJob.
+    const body=JSON.stringify({jobId,workerId:cfg.workerId,ok,result,error})
+    for (let attempt=0;attempt<2;attempt++) {
+      try {
+        await fetch(cfg.hubUrl+'/api/worker/result',{method:'POST',redirect:'error',
+          signal:AbortSignal.timeout(8000),headers:headers(),body})
+        break
+      } catch {
+        if (attempt || stopped || type!=='runNode') break
+        await new Promise(resolve=>setTimeout(resolve,300))
+        if (stopped) break
+      }
+    }
 
     if (type!=='stopNode') void sendHeartbeat()
   }
@@ -855,8 +859,15 @@ async function postChat(url,options,queued) {
     }
   }
   const parsed=await res.json().catch(()=>null)
-  if (res.status===413) throw Error('Hub 或代理拒绝了过大的请求（HTTP 413），请减小附件后再试')
+  if (res.status===413) throw Error('Hub 或代理拒绝了过大的请求（HTTP 413），消息未发送，请减小附件后再试')
   if (parsed?.ok===false && parsed.error) throw Error(parsed.error)
+  // Gateways may reject before dispatch with a plain text or HTML body.
+  // A timeout or upstream failure still cannot establish non-delivery.
+  if ([400,401,403,404,405,415,422,429].includes(res.status)) {
+    const hint=[401,403].includes(res.status) ? '请检查 Hub 访问权限和密钥' :
+      res.status===429 ? '请求过于频繁，请稍后再试' : '请检查 Hub 地址和请求参数'
+    throw Error('Hub 或代理拒绝请求（HTTP '+res.status+'），消息未发送。'+hint)
+  }
   if (signal.aborted) throw unknown('等待 Hub 回执超时')
   if (!res.ok || parsed?.ok!==true || !Array.isArray((queued?parsed.output?.snapshot:parsed.output)?.pages)) {
     throw unknown('Hub 回执异常（HTTP '+res.status+'）')

@@ -291,10 +291,14 @@ export function createStandaloneHub({
   })
   const browserSseClients = new Set()
 
-  const WORKER_ONLINE_TTL_MS = 15000
+  // Transport can stay busy for a 30s attachment download. A poll or job
+  // receipt proves reachability, never that a previously idle session is idle.
+  const WORKER_ONLINE_TTL_MS = 35000
+  const freshHeartbeat=w=>w && Date.now()-w.heartbeatAt<15000
+  const openPoll=res=>res && !res.writableEnded && !res.destroyed && res.socket?.writable && !res.socket.destroyed
 
   function isWorkerOnline(w) {
-    return Boolean(w && Date.now() - w.lastSeenAt < WORKER_ONLINE_TTL_MS)
+    return Boolean(w && (openPoll(w.pollRes) || Date.now()-w.lastSeenAt<WORKER_ONLINE_TTL_MS))
   }
 
   function pickAutoWorker({ preferFeishu = false } = {}) {
@@ -339,14 +343,12 @@ export function createStandaloneHub({
         reject(Object.assign(Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`),{notSent:true}))
       }, timeoutMs)
 
-      pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type, expectedWorker:strict && workerId })
+      pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type, target, expectedWorker:strict && workerId })
 
       if (target.pollRes) {
         const res = target.pollRes
         target.pollRes = null
-        const sock = res.socket
-        const alive = !res.writableEnded && !res.destroyed && sock && !sock.destroyed && sock.writable
-        if (alive) {
+        if (openPoll(res)) {
           let requeued = false
           const rescueIfAborted = () => {
             if (type==='runNode' || requeued || res.writableFinished || !pendingJobs.has(jobId)) return
@@ -387,7 +389,7 @@ export function createStandaloneHub({
   }
 
   const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchJobToWorker,
-    worker:id=>isWorkerOnline(workers.get(id)) ? workers.get(id) : null,
+    worker:id=>freshHeartbeat(workers.get(id)) ? workers.get(id) : null,
     pages:()=>readState().pages,changed:()=>queueMicrotask(broadcastChanged)})
   function buildSnapshot(raw=readState()) {
     const hosts = []
@@ -1005,7 +1007,7 @@ export function createStandaloneHub({
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
         desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
         entry.label = body.label || wid
-        entry.lastSeenAt = Date.now()
+        entry.heartbeatAt = entry.lastSeenAt = Date.now()
         entry.chatHandoff = body.capabilities?.chatHandoff === true
         entry.legacyHandoff = !Object.hasOwn(body.capabilities || {},'chatHandoff')
         entry.pasteImages = body.capabilities?.pasteImages === true
@@ -1195,7 +1197,7 @@ export function createStandaloneHub({
         res.end(JSON.stringify({ ok: true, unregistered: true, jobs: [] }))
         return
       }
-      // Long polling proves transport reachability, not freshness of the session list.
+      entry.lastSeenAt=Date.now()
       if (entry.queue.length > 0) {
         const jobs = entry.queue.splice(0, entry.queue.length)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -1230,6 +1232,7 @@ export function createStandaloneHub({
         const body = await readJsonBody(req)
         const pending = pendingJobs.get(body.jobId)
         if (pending) {
+          if (body.workerId===pending.target.id) pending.target.lastSeenAt=Date.now()
           clearTimeout(pending.timer)
           pendingJobs.delete(body.jobId)
           if (pending.expectedWorker && body.workerId!==pending.expectedWorker) {
@@ -1948,7 +1951,7 @@ export function createStandaloneHub({
           if (live?.hasPendingQuestion || (live && ['working', 'waiting', 'blocked'].includes(live.state))) continue
           const owner = resolveSessionOwnerHost(node, liveMap)
           const target = owner && owner !== 'auto' && owner !== 'local' ? workers.get(owner) : pickAutoWorker()
-          if (!target || !isWorkerOnline(target)) continue
+          if (!freshHeartbeat(target)) continue
 
           const head = node.messageQueue[0]
           if (!head || head.sendError || sent.has(node.orcaSessionId)) continue

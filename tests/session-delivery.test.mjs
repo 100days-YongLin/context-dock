@@ -131,3 +131,18 @@ else echo '{}'; fi`,{mode:0o700})
   assert.equal(fs.readFileSync(path.join(dir,'jobs'),'utf8'),'send\nsend\nsend\n')
   for (const p of JSON.parse(fs.readFileSync(path.join(dir,'mindflow.json'))).pages) assert.ok(p.nodes[0].sessionBlocked)
 })
+
+test('admission and a user-only echo in a working environment are not delivery proof',async t=>{
+  let sends=0,now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const run=async args=>{
+    if (args[1]==='read') {
+      if (sends) now+=7000
+      return {state:'working',entries:sends?[{role:'user',text:'demo'}]:[]}
+    }
+    sends++
+    return {status:'accepted',receipt:{orcaSessionId:'s',delivery:'admitted_submitted'}}
+  }
+  await assert.rejects(sendVerified(run,['agent','send','orca_session_id:s','demo','--environment','mock']),/投递结果未知/)
+  assert.equal(sends,1)
+})

@@ -161,7 +161,7 @@
         .find(item=>item.dir && item.host==='local' && item.project);
       const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
         page?.workDir || '尚未指定目录。直接运行会使用默认目录，无法保证读到你的项目文件。';
-      openModal(formHead('欢迎使用 MindFlow','flow','连接资料，让多个 Agent 并行协作。')+`
+      openModal(formHead('欢迎使用 MindFlow','flow','连接飞书、GitHub 与本地文件，让多个 Agent 并行协作。')+`
         <div class="mf-body">
           <button id="guide-demo" type="button"><span>示例画布 · 零 Token</span><b>看研发、测试和文档如何并行准备发布</b>${ICONS.chevRight}</button>
           <section class="mf-section"><strong>${ui.activeOverview?'活跃总览':esc(page?.title || '我的工作区')}</strong>

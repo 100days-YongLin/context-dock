@@ -420,9 +420,9 @@
   }
 
   function addPreloadedAttachments(items) {
-    if (composer.readOnly) return;
+    if (composer.readOnly) return false;
     const key = composer.dataset.images;
-    if (!key || compose.hidden || !Array.isArray(items) || !items.length) return;
+    if (!key || compose.hidden || !Array.isArray(items) || !items.length) return false;
     const normalized = items.map(x => {
       const entry = {
         name: x.name || 'clipboard-file',
@@ -434,9 +434,14 @@
       else entry.dataUrl = normalizeAttachmentDataUrl(entry, x.dataUrl);
       return entry;
     });
-    if (!checkAttachmentLimits(pendingImages(key), normalized)) return;
+    if (normalized.some(item=>!item.localPath && !item.dataUrl)) {
+      showToast('附件不完整，请核对后再试');
+      return false;
+    }
+    if (!checkAttachmentLimits(pendingImages(key), normalized)) return false;
     imageDrafts.set(key, [...pendingImages(key), ...normalized]);
     renderImages(key);
+    return true;
   }
 
   byId('add-chat-image').innerHTML=ICONS.paperclip || ICONS.image;

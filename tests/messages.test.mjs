@@ -50,7 +50,7 @@ test('optimistic send reconciles only against newly persisted tail user turns', 
   const chatSrc = fs.readFileSync(new URL('../mindflow-ui/chat.js', import.meta.url), 'utf8')
   const reconcileMatch = chatSrc.match(/const optimisticSends = new Map\(\);[\s\S]*?function reconcileOptimisticSends\([\s\S]*?\n  \}/)
   assert.ok(reconcileMatch, 'reconcileOptimisticSends extracted')
-  const subCtx = vm.createContext({ unpackPrompt: context.unpackPrompt })
+  const subCtx = vm.createContext({ unpackPrompt: context.unpackPrompt, extractMessageImages: context.extractMessageImages })
   vm.runInContext(source('browser-draft'),subCtx)
   const api = vm.runInContext(`${reconcileMatch[0]}\n;({ optimisticSends, reconcileOptimisticSends })`, subCtx)
 
@@ -225,7 +225,7 @@ test('web and embedded chat wait beyond the bridge deadline and reject partial r
     for (const name of ['mindflow.runNode','mindflow.queue']) {
       response=name==='mindflow.queue'?{snapshot:snap}:snap
       assert.equal(await c.requestHub(name,{}),response)
-      assert.ok(timeouts.at(-1)>105000)
+      assert.equal(timeouts.at(-1),125000)
       response={}
       await assert.rejects(c.requestHub(name,{}),/回执异常.*未确认/)
     }

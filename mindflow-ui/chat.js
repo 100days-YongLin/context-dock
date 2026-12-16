@@ -171,7 +171,10 @@
         opt.afterOrdinal=entries[boundary]?.ordinal;
       }
       const text=String(opt.text || '').trim();
-      const prior=consumed.get(text);
+      const images=opt.imageCount ?? opt.images?.length ?? 0;
+      const files=opt.fileCount ?? opt.files?.length ?? 0;
+      const signature=JSON.stringify([text,images,files]);
+      const prior=consumed.get(signature);
       if (prior) {
         opt.baselineUserCount=Math.max(opt.baselineUserCount || 0,prior.count);
         if (Number.isSafeInteger(prior.ordinal)) opt.afterOrdinal=Math.max(opt.afterOrdinal ?? -1,prior.ordinal);
@@ -181,11 +184,17 @@
           ? entry.ordinal<=opt.afterOrdinal : i<(opt.baselineUserCount || 0)) return false;
         const raw=String(entry.text || entry.content || entry.summary || '').trim();
         const actual=browserText(unpackPrompt(raw)).trim();
-        if (opt.answerQuestion && actual.replace(/\s+/g,' ').includes(text.replace(/\s+/g,' '))) return true;
-        return actual===text || (!text && ['请查看附图。','请查看并处理所附文件。'].includes(actual));
+        const matches=actual===text || (!text && ['请查看附图。','请查看并处理所附文件。'].includes(actual)) ||
+          (opt.answerQuestion && actual.replace(/\s+/g,' ').includes(text.replace(/\s+/g,' ')));
+        if (!matches) return false;
+        // History can carry the same attachment in both the prompt and the structured fields.
+        const parsed=extractMessageImages(raw);
+        const count=key=>new Set([...(parsed[key] || []),...(entry[key] || [])]
+          .map(item=>item?.path).filter(path=>typeof path==='string' && path)).size;
+        return count('images')===images && count('files')===files;
       });
       if (index<0) return true;
-      consumed.set(text,{count:index+1,ordinal:users[index].ordinal});
+      consumed.set(signature,{count:index+1,ordinal:users[index].ordinal});
       opt.persisted=true;
       return false;
     });
@@ -1000,6 +1009,8 @@
       const box=byId('ins-messages'), entries=box.messages || [];
       draft.transfer={id:q.id,text:queueDisplayText(q),pageId:page.id,nodeId,state:'sending',steer:true,
         waitingForWrite:ledger.writes.length>0,
+        imageCount:cached?.images?.length ?? q.imageMeta?.length ?? 0,
+        fileCount:cached?.files?.length ?? q.fileMeta?.length ?? 0,
         images:cached?.images,files:cached?.files || [...(q.imageMeta || []),...(q.fileMeta || [])],
         previousReply:node.lastAssistantMessage,
         createdAt:Date.now(),baselineUserCount:entries.filter(e=>e.role==='user').length,
@@ -1574,17 +1585,15 @@
       }
       if (optBtn.dataset.optOp === 'restore') {
         const atts = [...(opt.images || []), ...(opt.files || [])];
-        if (!checkAttachmentLimits(pendingImages(composer.dataset.images),atts)) return;
-        const rest = list.filter(x => x.id !== opt.id);
-        if (rest.length) optimisticSends.set(nodeId, rest);
-        else optimisticSends.delete(nodeId);
-        repaintOptimisticInPlace(nodeId, false);
         const inp = byId('ins-input');
+        if (inp.readOnly || compose.hidden || !inp.dataset.key) return;
+        if (atts.length && !addPreloadedAttachments(atts)) return;
         const cur = inp.value.trim();
         const text=restoreBrowserText(inp.dataset.key,opt.text || '',opt.browserTarget);
         inp.value = cur ? `${text}\n${cur}`.trim() : text;
         inp.oninput();
-        if (atts.length) addPreloadedAttachments(atts);
+        removeOptimisticSend(opt);
+        repaintOptimisticInPlace(nodeId, false);
         updateSendAvailability();
         inp.focus();
         return;

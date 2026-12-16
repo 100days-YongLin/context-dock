@@ -656,7 +656,8 @@
     const sessionHost=box.stepSid ? box.panelPlan?.steps?.find(s=>s.sid===box.stepSid)?.host : node.sessionHost || node.host;
     const request={pageId:activePage().id,nodeId:node.id,sessionHost,expectedSessionId:box.stepSid || node.orcaSessionId};
     for (const button of box.querySelectorAll('[data-preview]')) {
-      if (!button.isConnected) return;
+      if (!button.isConnected) continue;
+      if (button._imgItem) continue;
       const path=button.dataset.preview;
       const idx=Number(button.dataset.idx) || 0;
       const hintName=button.dataset.name || '';
@@ -675,7 +676,7 @@
         img.alt=displayName;
         img.src=dataUrl;
         await img.decode();
-        const follow=box.scrollHeight-box.clientHeight-box.scrollTop<90;
+        if (!button.isConnected) continue;
         const badge=document.createElement('span');
         badge.className='img-zoom-badge';
         badge.innerHTML=ICONS.zoomIn;
@@ -690,7 +691,6 @@
           const pos=Math.max(0,peers.indexOf(button));
           openLightbox(items,pos);
         };
-        if (follow) box.scrollTop=box.scrollHeight;
       } catch {
         imagePreviewCache.delete(key);
         if (button.isConnected) {

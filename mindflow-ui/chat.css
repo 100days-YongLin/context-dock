@@ -1,5 +1,5 @@
   .inspector-drawer { container-type:inline-size; }
-  .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
+  .ins-messages { overflow-anchor:none; overflow-x:hidden; overscroll-behavior:contain; }
   .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
   .ins-messages .msg-card.user { padding:8px 14px; border:0; max-width:85%; border-radius:16px 16px 5px 16px; background:var(--bubble-user); }
   .ins-messages .msg-card.assistant { padding:0; width:100%; max-width:100%; border:0; background:none; }
@@ -169,11 +169,13 @@
   .msg-delivery .ico { width:12.5px; height:12.5px; flex:none; }
   .msg-delivery.sending { color:var(--amber-fg); }
   .msg-delivery.sent { color:var(--codex-fg); }
-  .msg-delivery.failed { flex-wrap:wrap; justify-content:space-between; gap:8px; padding:5px 8px; margin-top:7px; border-radius:8px; background:color-mix(in srgb,var(--danger) 14%,transparent); color:var(--danger); }
+  .msg-delivery:is(.failed,.unconfirmed) { flex-wrap:wrap; justify-content:space-between; gap:8px; padding:5px 8px; margin-top:7px; border-radius:8px; background:color-mix(in srgb,var(--danger) 14%,transparent); color:var(--danger); }
+  .msg-delivery.unconfirmed { color:var(--amber-fg); background:color-mix(in srgb,var(--amber-fg) 10%,transparent); }
   .msg-delivery-err { flex:1; min-width:120px; text-align:left; font-weight:500; }
   .msg-delivery-ops { display:inline-flex; align-items:center; gap:5px; flex:none; }
   .opt-act { border:1px solid color-mix(in srgb,var(--danger) 38%,transparent); background:var(--card); color:var(--fg); border-radius:6px; padding:2px 8px; font-size:11px; font-weight:600; cursor:pointer; }
   .opt-act.retry { background:var(--danger); border-color:transparent; color:#fff; }
+  .unconfirmed .opt-act { border-color:var(--border-strong); background:var(--card); color:var(--fg); }
   .opt-act:hover { filter:brightness(1.06); }
 
   .chat-bar .effort-pill { flex:none; color:var(--accent-fg); }

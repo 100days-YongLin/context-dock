@@ -70,7 +70,7 @@ async function fixture(t,browser,{working=false,queued=0,asking=false,prior=fals
     }
     calls.push({op,input})
     await pause(op)
-    if (state.fail===op) return route.fulfill({json:{ok:false,error:'模拟网络失败'}})
+    if (state.fail===op) return route.fulfill({json:{ok:false,error:state.reason || '模拟网络失败'}})
     if (name==='mindflow.runNode') {
       node.liveState='working'
       node.hasPendingQuestion=false
@@ -306,6 +306,56 @@ test('chat delivery in isolated Chromium',{
       assert.equal(await p.evaluate(()=>!!window.sample.lost),false)
     })
   }
+  async function sendImage(f,reason) {
+    f.fail='mindflow.runNode'
+    f.reason=reason
+    const {p}=f
+    const buffer=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+    await p.setInputFiles('#chat-image-input',{name:'demo.png',mimeType:'image/png',buffer})
+    await p.waitForSelector('#compose-images img')
+    await p.fill('#ins-input',message)
+    await p.click('#ins-send-btn')
+    await p.waitForSelector('.optimistic [data-opt-op=retry]')
+    assert.equal(await p.locator('.optimistic img').getAttribute('src'),f.calls[0].input.images[0].dataUrl)
+  }
+  await t.test('legacy fetch failed keeps image and editable text without resending',async t=>{
+    const f=await fixture(t,browser,{prior:true})
+    await sendImage(f,'fetch failed')
+    const {p,calls}=f
+    assert.match(await p.innerText('.msg-delivery'),/未确认是否送达.*核对会话/)
+    assert.doesNotMatch(await p.innerText('body'),/发送失败|fetch failed/i)
+    await reopen(p)
+    assert.equal(await count(p),2)
+    await p.click('[data-opt-op=restore]')
+    assert.equal(await p.inputValue('#ins-input'),message)
+    assert.equal(await p.locator('#compose-images img').getAttribute('src'),calls[0].input.images[0].dataUrl)
+    assert.equal(calls.length,1)
+  })
+  for (const [reason,uncertain] of [['发送结果未确认',true],['Failed to fetch',true],['Hub 拒绝连接，消息未发送',false]]) {
+    await t.test(reason+' only a new echo can retire an uncertain message',async t=>{
+      const f=await fixture(t,browser,{prior:true})
+      const {p,entries,calls}=f
+      await sendImage(f,reason)
+      assert.equal(await count(p),2)
+      assert.match(await p.innerText('.msg-delivery'),uncertain?/未确认是否送达/:/消息未发送/)
+      entries.push(entry('user',message,3))
+      await reopen(p)
+      await p.waitForSelector('#ins-messages article[data-index="2"]')
+      await frames(p)
+      assert.equal(await count(p),uncertain?2:3)
+      assert.equal(await p.locator('.optimistic').count(),uncertain?0:1)
+      assert.equal(calls.length,1)
+    })
+  }
+  await t.test('only explicit retry resends the original image',async t=>{
+    const f=await fixture(t,browser)
+    await sendImage(f,'fetch failed')
+    f.fail=''
+    await f.p.click('[data-opt-op=retry]')
+    await f.p.waitForSelector('.msg-delivery.sent')
+    assert.equal(f.calls.length,2)
+    assert.deepEqual(f.calls[1].input,f.calls[0].input)
+  })
   await t.test('failed ordinary message restores editable draft',async t=>{
     const f=await fixture(t,browser)
     f.fail='mindflow.runNode'

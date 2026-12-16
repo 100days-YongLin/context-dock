@@ -2046,7 +2046,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .kind-feishu-bot .in-port::after { background:var(--bot-ink); }
   body.linking-mode .wf-node .in-port { opacity:1; }
   .inspector-drawer { container-type:inline-size; }
-  .ins-messages { overflow-x:hidden; overscroll-behavior:contain; }
+  .ins-messages { overflow-anchor:none; overflow-x:hidden; overscroll-behavior:contain; }
   .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
   .ins-messages .msg-card.user { padding:8px 14px; border:0; max-width:85%; border-radius:16px 16px 5px 16px; background:var(--bubble-user); }
   .ins-messages .msg-card.assistant { padding:0; width:100%; max-width:100%; border:0; background:none; }
@@ -2216,11 +2216,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .msg-delivery .ico { width:12.5px; height:12.5px; flex:none; }
   .msg-delivery.sending { color:var(--amber-fg); }
   .msg-delivery.sent { color:var(--codex-fg); }
-  .msg-delivery.failed { flex-wrap:wrap; justify-content:space-between; gap:8px; padding:5px 8px; margin-top:7px; border-radius:8px; background:color-mix(in srgb,var(--danger) 14%,transparent); color:var(--danger); }
+  .msg-delivery:is(.failed,.unconfirmed) { flex-wrap:wrap; justify-content:space-between; gap:8px; padding:5px 8px; margin-top:7px; border-radius:8px; background:color-mix(in srgb,var(--danger) 14%,transparent); color:var(--danger); }
+  .msg-delivery.unconfirmed { color:var(--amber-fg); background:color-mix(in srgb,var(--amber-fg) 10%,transparent); }
   .msg-delivery-err { flex:1; min-width:120px; text-align:left; font-weight:500; }
   .msg-delivery-ops { display:inline-flex; align-items:center; gap:5px; flex:none; }
   .opt-act { border:1px solid color-mix(in srgb,var(--danger) 38%,transparent); background:var(--card); color:var(--fg); border-radius:6px; padding:2px 8px; font-size:11px; font-weight:600; cursor:pointer; }
   .opt-act.retry { background:var(--danger); border-color:transparent; color:#fff; }
+  .unconfirmed .opt-act { border-color:var(--border-strong); background:var(--card); color:var(--fg); }
   .opt-act:hover { filter:brightness(1.06); }
 
   .chat-bar .effort-pill { flex:none; color:var(--accent-fg); }
@@ -9574,7 +9576,8 @@ SOFTWARE.
     const sessionHost=box.stepSid ? box.panelPlan?.steps?.find(s=>s.sid===box.stepSid)?.host : node.sessionHost || node.host;
     const request={pageId:activePage().id,nodeId:node.id,sessionHost,expectedSessionId:box.stepSid || node.orcaSessionId};
     for (const button of box.querySelectorAll('[data-preview]')) {
-      if (!button.isConnected) return;
+      if (!button.isConnected) continue;
+      if (button._imgItem) continue;
       const path=button.dataset.preview;
       const idx=Number(button.dataset.idx) || 0;
       const hintName=button.dataset.name || '';
@@ -9593,7 +9596,7 @@ SOFTWARE.
         img.alt=displayName;
         img.src=dataUrl;
         await img.decode();
-        const follow=box.scrollHeight-box.clientHeight-box.scrollTop<90;
+        if (!button.isConnected) continue;
         const badge=document.createElement('span');
         badge.className='img-zoom-badge';
         badge.innerHTML=ICONS.zoomIn;
@@ -9608,7 +9611,6 @@ SOFTWARE.
           const pos=Math.max(0,peers.indexOf(button));
           openLightbox(items,pos);
         };
-        if (follow) box.scrollTop=box.scrollHeight;
       } catch {
         imagePreviewCache.delete(key);
         if (button.isConnected) {
@@ -10272,7 +10274,7 @@ SOFTWARE.
     function eligible(page,node) {
       return node.orcaSessionId && !node.planId && !isLegacyCodex(node) &&
         node.liveState==='done' && !node.hasPendingQuestion && !ui.busyNodes.has(node.id) &&
-        !getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && !o.stopped && o.state!=='failed');
+        !getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && !o.stopped && (o.state==='sending' || o.state==='sent'));
     }
     // A snapshot is a hint for the card only. Never open a file until the
     // current transcript confirms the link and its message ordinal.
@@ -10411,13 +10413,14 @@ SOFTWARE.
 
     const blocks = [];
     const firstUser=atStart ? entries.findIndex(e=>e?.role==='user') : -1;
-    let toolBatch = [];
+    const rowKey=index=>esc(String(entries[index]?.ordinal ?? index));
+    let toolBatch = [], toolStart;
 
     const flushTools = () => {
       if (toolBatch.length === 0) return;
       const running = toolBatch.some((t) => t.state === 'running');
       const uniqueNames = [...new Set(toolBatch.map((t) => t.name || 'tool'))].slice(0, 4);
-      blocks.push(`<details class="tool-steps"><summary>
+      blocks.push(`<details class="tool-steps" data-chat-row="tools-${rowKey(toolStart)}"><summary>
         ${running ? ICONS.spinner : ICONS.tool} ${running ? '正在执行' : '已执行'} ${toolBatch.length} 步 · ${esc(uniqueNames.join('、'))}
         </summary>${toolBatch.map(t=>'<div>'+esc(t.name || '工具')+' · '+esc(t.summary || t.state || '已调用')+'</div>').join('')}</details>`);
       toolBatch = [];
@@ -10442,6 +10445,7 @@ SOFTWARE.
         continue;
       }
       if (e.kind === 'tool') {
+        if (!toolBatch.length) toolStart=index;
         toolBatch.push(e);
         continue;
       }
@@ -10458,7 +10462,7 @@ SOFTWARE.
       }
 
       if (e.role === 'system') {
-        blocks.push(`<div class="sys-note-pill">${esc(rawText.slice(0, 260))}</div>`);
+        blocks.push(`<div data-chat-row="sys-${rowKey(index)}" class="sys-note-pill">${esc(rawText.slice(0, 260))}</div>`);
         continue;
       }
 
@@ -10478,7 +10482,7 @@ SOFTWARE.
       }
       const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
       const visibleText = isUser && images.length && text.trim() === '请查看附图。' ? '' : text;
-      blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
+      blocks.push(`<article data-chat-row="msg-${rowKey(index)}" data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
@@ -10605,9 +10609,10 @@ SOFTWARE.
         statusHtml = `<div class="msg-delivery sending" role="status">${ICONS.spinner}<span>${esc(label)}</span></div>`;
       } else if (opt.state === 'sent') {
         statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已提交 · 等待对话同步…</span></div>`;
-      } else if (opt.state === 'failed') {
-        statusHtml = `<div class="msg-delivery failed" role="alert">
-          <span class="msg-delivery-err">${/已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+esc(opt.error || '网络异常')}</span>
+      } else if (opt.state==='failed' || opt.state==='unconfirmed') {
+        const label=opt.state==='unconfirmed' ? opt.error : /已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+(opt.error || '网络异常');
+        statusHtml = `<div class="msg-delivery ${opt.state}" role="alert">
+          <span class="msg-delivery-err">${esc(label)}</span>
           <span class="msg-delivery-ops">
             <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>
             <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">撤回修改</button>
@@ -10642,7 +10647,80 @@ SOFTWARE.
     }
   }
 
-  function paintChat(box, html, messages, follow) {
+  // The drawer reuses one scroll box. A network refresh never resumes following.
+  // Keep a visible row at its screen coordinate through redraws and image decodes.
+  function chatViewport(box) {
+    if (box.viewport) return box.viewport;
+    let following=true, top=box.scrollTop, anchor=null, rows=[];
+    function remember() {
+      top=box.scrollTop;
+      anchor=null;
+      if (following) return;
+      const bounds=box.getBoundingClientRect();
+      // Rows are in vertical order. Avoid scanning the entire loaded history per wheel tick.
+      let lo=0, hi=rows.length;
+      while (lo<hi) {
+        const mid=(lo+hi)>>>1;
+        if (rows[mid].getBoundingClientRect().bottom<=bounds.top) lo=mid+1;
+        else hi=mid;
+      }
+      const row=rows[lo];
+      if (!row) return;
+      const y=row.getBoundingClientRect().top;
+      if (y<bounds.bottom) anchor={row,key:row.dataset.chatRow ?? row.dataset.optCard,y};
+    }
+    function readScroll() {
+      // A render can precede the next scroll event.
+      if (box.scrollTop===top) return;
+      const atEnd=box.scrollHeight-box.clientHeight-box.scrollTop<1;
+      // Shrinking content may clamp scrollTop without any user gesture.
+      if (box.scrollTop<top && atEnd) return;
+      following=atEnd;
+      remember();
+    }
+    function restore() {
+      if (following) box.scrollTop=box.scrollHeight;
+      else if (anchor) {
+        const row=anchor.row.isConnected ? anchor.row :
+          box.querySelector('[data-chat-row="'+CSS.escape(anchor.key)+'"],[data-opt-card="'+CSS.escape(anchor.key)+'"]');
+        if (row) box.scrollTop+=row.getBoundingClientRect().top-anchor.y;
+        else box.scrollTop=top;
+      } else box.scrollTop=top;
+      remember();
+    }
+    const observer=new ResizeObserver(()=>{
+      readScroll();
+      restore();
+    });
+    box.addEventListener('scroll',readScroll,{passive:true});
+    return box.viewport={
+      before(mode) {
+        readScroll();
+        if (mode==='end' || mode==='start') {
+          following=mode==='end';
+          top=box.scrollTop;
+          anchor=null;
+          if (!following) box.scrollTop=top=0;
+        } else if (mode==='older') {
+          following=false;
+          remember();
+        }
+      },
+      after(changed) {
+        if (changed) {
+          rows=box.querySelectorAll('[data-chat-row],[data-opt-card]');
+          observer.disconnect();
+          observer.observe(box);
+          for (const row of box.children) observer.observe(row);
+        }
+        restore();
+      }
+    };
+  }
+
+  function paintChat(box, html, messages, mode) {
+    const viewport=chatViewport(box);
+    viewport.before(mode);
     const nodeId = ui.inspectorNodeId;
     const pageId=activePage()?.id;
     box.messages = messages;
@@ -10654,30 +10732,41 @@ SOFTWARE.
     if (getNodeOptimisticSends(nodeId).some(o=>o.pageId===pageId && o.state==='sending')) turnFiles.clear();
     const effectiveBase = optHtml && box.isPlaceholder ? '' : html;
     const fullHtml = effectiveBase + optHtml;
-    if (box.lastHtml !== fullHtml) {
+    const changed=box.lastHtml !== fullHtml;
+    if (changed) {
       // Keep long transcripts, previews and expanded tools mounted on delivery changes.
       if (box.lastHtml!=null && box.renderedBase===effectiveBase) {
         for (const el of box.querySelectorAll(':scope > .optimistic')) el.remove();
         box.insertAdjacentHTML('beforeend',optHtml);
       } else {
-        const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
+        const detailKey=d=>d.dataset.chatRow || d.textContent;
+        const opened=new Set(box.lastHtml==null ? [] : [...box.querySelectorAll('details[open]')].map(detailKey));
+        // Replacing a tall image with a skeleton can clamp the scroll position.
+        const previews=new Map();
+        if (box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
+          if (el._imgItem) previews.set(el.dataset.preview,el);
+        }
         box.innerHTML = fullHtml;
         box.renderedBase=effectiveBase;
+        if (previews.size) for (const el of box.querySelectorAll('[data-preview]')) {
+          const image=previews.get(el.dataset.preview);
+          if (image && !image.isConnected) el.replaceWith(image);
+        }
+        for (const d of box.querySelectorAll('details')) d.open=opened.has(detailKey(d));
         void loadPreviews(box);
-        for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
       }
       box.lastHtml = fullHtml;
       updateSendAvailability();
       bindOptimisticPreviews(box, nodeId);
     }
-    if (follow) box.scrollTop = box.scrollHeight;
+    viewport.after(changed);
   }
 
   function repaintOptimisticInPlace(nodeId, follow = false) {
     if (ui.inspectorNodeId !== nodeId) return;
     const box = byId('ins-messages');
     if (!box || box.ownerKey!==queueKey(activePage()?.id,nodeId)) return;
-    paintChat(box, box.baseHtml ?? '', box.messages || [], follow);
+    paintChat(box, box.baseHtml ?? '', box.messages || [], follow?'end':undefined);
   }
 
   async function openNodeChat(nodeId,{autoPan=false}={}) {
@@ -10704,7 +10793,7 @@ SOFTWARE.
         applyViewportTransform();
       }
     }
-    await refreshInspectorChat(isSwitchingNode);
+    await refreshInspectorChat(isSwitchingNode,false,isSwitchingNode);
   }
 
   function closeInspector() {
@@ -10774,7 +10863,7 @@ SOFTWARE.
     return {...chat,entries};
   }
 
-  async function refreshInspectorChat(forceScrollBottom = false, older = false) {
+  async function refreshInspectorChat(force = false, older = false, opening = false) {
     if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === ui.inspectorNodeId);
@@ -10801,10 +10890,11 @@ SOFTWARE.
       box.history = null;
       box.stepSid='';box.panelPlan=null;
     }
-    if (node.planId && !isLegacyCodex(node)) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,forceScrollBottom); }
+    if (switching || opening) chatViewport(box).before(node.planId && !box.stepSid?'start':'end');
+    if (node.planId && !isLegacyCodex(node)) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,force); }
     if (isLegacyCodex(node) && !node.orcaSessionId) {
       box.isPlaceholder=true;
-      paintChat(box,'<div class="history-empty">此节点没有已绑定的历史会话。</div>',[],false);
+      paintChat(box,'<div class="history-empty">此节点没有已绑定的历史会话。</div>',[]);
       return;
     }
     const creation=pendingNodeCreates.get(node.id);
@@ -10816,34 +10906,34 @@ SOFTWARE.
     if (!node.orcaSessionId) {
       box.isPlaceholder = true;
       if (executing(node,taskHost(node,page),findNodePlan(node))) {
-        paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],forceScrollBottom);
+        paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[]);
         return;
       }
       const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
         </div>`;
-      paintChat(box,empty,[],Boolean(getNodeOptimisticSends(node.id).length));
+      paintChat(box,empty,[]);
       return;
     }
-    if (!switching && forceScrollBottom) repaintOptimisticInPlace(node.id,true);
+    if (!switching && force) repaintOptimisticInPlace(node.id);
 
     if (older && (switching || !box.history?.cursor)) return;
-    if (!older && !switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
+    if (!older && !switching && !force && box.reading === ui.chatReqSeq) return;
     const version = chatVersion(node);
-    const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.state !== 'failed');
+    const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.state==='sending' || o.state==='sent');
     const busy = chatBusy(node.liveState) || ui.busyNodes.has(node.id) || hasActiveOpt;
-    if (!older && !forceScrollBottom && !switching && box.version===version &&
+    if (!older && !force && !switching && box.version===version &&
         Date.now()-box.checkedAt < (busy ? 2000 : 15000)) return;
     const reqSeq = ++ui.chatReqSeq;
     box.reading = reqSeq;
     const cached = recentChats.get(stream);
     if (switching && cached) {
       box.history=cached.history;
-      paintChat(box,cached.html,cached.messages,true);
+      paintChat(box,cached.html,cached.messages);
     } else if (switching) {
       box.isPlaceholder = true;
-      paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, [], true);
+      paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, []);
     }
 
     try {
@@ -10871,19 +10961,18 @@ SOFTWARE.
       }
       if (chat.state!=='offline') box.history=chat;
       if (previousState===current.liveState) trackChanges();
-      const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       box.version=chatVersion(current);
       box.checkedAt=Date.now();
 
       const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
-        paintChat(box,cached.html,cached.messages,nearBottom);
+        paintChat(box,cached.html,cached.messages);
         turnFiles.show(owner,current,chat);
         return;
       }
       if (chat.state==='offline' && cached) {
         turnFiles.clear();
-        paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages,nearBottom);
+        paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages);
         return;
       }
       const runtime=chatRuntime(current);
@@ -10898,10 +10987,8 @@ SOFTWARE.
         {readOnly:isLegacyCodex(current),atStart:!chat.cursor,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
       const messages = chat.entries || [];
-      const offset=box.scrollHeight-box.scrollTop;
-      paintChat(box,html,messages,!older && nearBottom);
+      paintChat(box,html,messages,older?'older':undefined);
       turnFiles.show(owner,current,chat);
-      if (older) box.scrollTop=box.scrollHeight-offset;
       recentChats.delete(stream);
       if (chat.state !== 'offline' && html.length < 500000) {
         recentChats.set(stream,{html,messages,signature,history:chat});
@@ -10912,12 +10999,12 @@ SOFTWARE.
       turnFiles.fallback(page,node);
       if (older || (box.history && !cached)) return showToast(err.message || '读取失败，请重试');
       if (cached) {
-        paintChat(box,cached.html+'<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages,false);
+        paintChat(box,cached.html+'<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages);
         return;
       }
       box.lastHtml = null;
       box.isPlaceholder=false;
-      paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[],true);
+      paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[]);
     } finally {
       if (box.reading === reqSeq) box.reading = null;
     }
@@ -11039,7 +11126,9 @@ SOFTWARE.
             localQueuedAttachments.delete(itemId);
           }
         }
-        showToast((op==='reorder'?'队列顺序保存失败 · ':'')+err.message);
+        if ((op==='enqueue' || op==='sendNow') && deliveryUnconfirmed(err)) {
+          showToast('连接中断，发送结果未确认。请先核对待发队列和会话再重试。');
+        } else showToast((op==='reorder'?'队列顺序保存失败 · ':'')+err.message);
       }
       if (op==='enqueue') ledger.enqueuing.delete(itemId);
       ledger.writes.shift();
@@ -11270,14 +11359,27 @@ SOFTWARE.
         showToast('消息已提交，暂时无法刷新会话');
         return;
       }
-      optEntry.state = 'failed';
-      optEntry.error = err instanceof Error ? err.message : String(err);
-      if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId, true);
-      if (!/已取消派发/.test(optEntry.error)) showToast('发送失败：' + optEntry.error);
+      const reason=err?.message || String(err);
+      const uncertain=deliveryUnconfirmed(err);
+      // A lost receipt can still match a new persisted turn. A definite
+      // rejection must stay editable even if a later message has the same text.
+      optEntry.state=uncertain && !optEntry.answerQuestion?'unconfirmed':'failed';
+      optEntry.error=uncertain?'连接中断，未确认是否送达。请先核对会话再重试。':reason;
+      if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId);
+      const visible=ui.inspectorOpen && ui.inspectorNodeId===targetNodeId && activePage()?.id===pageId;
+      if (uncertain) {
+        if (!visible || optEntry.answerQuestion) showToast(optEntry.error);
+      } else if (!/已取消派发/.test(reason)) showToast('发送失败：'+reason);
     } finally {
       finishDispatch();
       if (!optEntry.answerQuestion) renderAll(false);
     }
+  }
+
+  function deliveryUnconfirmed(err) {
+    const reason=err?.message || String(err);
+    return !/消息未发送/.test(reason) && (err?.name==='TimeoutError' ||
+      /发送结果未确认|fetch failed|failed to fetch|load failed|networkerror/i.test(reason));
   }
 
   async function stopInspectorPrompt() {
@@ -11694,7 +11796,8 @@ SOFTWARE.
       const nodeId = ui.inspectorNodeId;
       const list = getNodeOptimisticSends(nodeId);
       const opt = list.find(x => x.id === optBtn.dataset.optId);
-      if (!opt || opt.state!=='failed' || opt.pageId!==activePage()?.id) return;
+      if (!opt || !['failed','unconfirmed'].includes(opt.state) || opt.pageId!==activePage()?.id) return;
+      const initialState=opt.state;
       if (optBtn.dataset.optOp === 'retry') {
         const node=activePage()?.nodes.find(n=>n.id===nodeId);
         if (!opt.answerQuestion && node && sessionRelay(node)==='conversation') {
@@ -11704,12 +11807,15 @@ SOFTWARE.
         }
         if (opt.browserTarget) {
           const target=browserContext()?.target;
-          if (target!==opt.browserTarget || opt.pageId!==activePage()?.id || opt.state!=='failed' ||
+          if (target!==opt.browserTarget || opt.pageId!==activePage()?.id || opt.state!==initialState ||
               !await browserRequest('status') || browserContext()?.target!==target ||
-              !getNodeOptimisticSends(nodeId).includes(opt) || opt.state!=='failed') {
+              !getNodeOptimisticSends(nodeId).includes(opt) || opt.state!==initialState) {
             return showToast('请核对本机任务和后台浏览器状态后重试');
           }
         }
+        const entries=byId('ins-messages').messages || [];
+        opt.baselineUserCount=entries.filter(e=>e.role==='user').length;
+        opt.afterOrdinal=entries.at(-1)?.ordinal;
         void dispatchOptimisticSend(opt);
         return;
       }
@@ -12417,7 +12523,7 @@ SOFTWARE.
         } else if(s.state==='failed') action=button('retry','重试',s.id,true)+button('edit','编辑 / 高级处理');
       }
       const result=s.result?'<div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div>':'';
-      return `<section class="step-card">
+      return `<section class="step-card" data-chat-row="step-${esc(s.id)}">
         <div class="step-title"><strong>${i+1}. ${esc(s.title)}</strong><span>${planStates[s.state] || '待启动'}</span></div>
         <small>${s.kind==='human'?'人工':esc(planModel(s.model))}</small>
         <p>${esc(s.prompt.slice(0,300))}${s.prompt.length>300?'…':''}</p>
@@ -12446,25 +12552,23 @@ SOFTWARE.
       if (seq!==ui.chatReqSeq) return;
       if (sid) {
         const back='<button class="mini-tool" data-panel="back">← 返回派活步骤</button>';
-        const follow=force || box.scrollHeight-box.clientHeight-box.scrollTop<90;
-        paintChat(box,back+renderChatStreamHtml(data.entries,'Orca',data.state,data.offlineHostLabel),data.entries || [],follow);
+        paintChat(box,back+renderChatStreamHtml(data.entries,'Orca',data.state,data.offlineHostLabel),data.entries || []);
         return;
       }
       if (prev?.rev===data.rev && box.lastHtml && !force) return;
       box.panelPlan=data;
       const note=box.querySelector('[data-note]');
       const focused=note && document.activeElement===note;
-      const top=box.scrollTop;
-      paintChat(box,planPanelHtml(data),[],false);
+      paintChat(box,planPanelHtml(data),[],switching?'start':undefined);
       const next=box.querySelector('[data-note]');
       if (note && next && next!==note && note.dataset.note===next.dataset.note) {
         next.value=note.value;
         if (focused) { next.focus({preventScroll:true});next.setSelectionRange(note.selectionStart,note.selectionEnd); }
       }
-      box.scrollTop=switching?0:top;
       if (findNodePlan(node)?.rev!==data.rev) void reloadSnapshot();
     } catch(e) {
       if (seq!==ui.chatReqSeq) return;
+      if (box.lastHtml) return showToast(e.message);
       box.lastHtml=null;
       box.innerHTML=(sid?'<button class="mini-tool" data-panel="back">← 返回派活步骤</button>':'')+'<p>'+esc(e.message)+'</p>';
     } finally { if(box.reading===seq)box.reading=null; }
@@ -12480,6 +12584,7 @@ SOFTWARE.
       box.stepSid=op==='chat'?step:'';
       box.lastHtml=null;
       box.textContent='正在读取…';
+      chatViewport(box).before(box.stepSid?'end':'start');
       return void refreshInspectorChat(true);
     }
     const note=box.querySelector('[data-note]')?.value || '';

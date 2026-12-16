@@ -14,7 +14,7 @@
         } else if(s.state==='failed') action=button('retry','重试',s.id,true)+button('edit','编辑 / 高级处理');
       }
       const result=s.result?'<div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div>':'';
-      return `<section class="step-card">
+      return `<section class="step-card" data-chat-row="step-${esc(s.id)}">
         <div class="step-title"><strong>${i+1}. ${esc(s.title)}</strong><span>${planStates[s.state] || '待启动'}</span></div>
         <small>${s.kind==='human'?'人工':esc(planModel(s.model))}</small>
         <p>${esc(s.prompt.slice(0,300))}${s.prompt.length>300?'…':''}</p>
@@ -43,25 +43,23 @@
       if (seq!==ui.chatReqSeq) return;
       if (sid) {
         const back='<button class="mini-tool" data-panel="back">← 返回派活步骤</button>';
-        const follow=force || box.scrollHeight-box.clientHeight-box.scrollTop<90;
-        paintChat(box,back+renderChatStreamHtml(data.entries,'Orca',data.state,data.offlineHostLabel),data.entries || [],follow);
+        paintChat(box,back+renderChatStreamHtml(data.entries,'Orca',data.state,data.offlineHostLabel),data.entries || []);
         return;
       }
       if (prev?.rev===data.rev && box.lastHtml && !force) return;
       box.panelPlan=data;
       const note=box.querySelector('[data-note]');
       const focused=note && document.activeElement===note;
-      const top=box.scrollTop;
-      paintChat(box,planPanelHtml(data),[],false);
+      paintChat(box,planPanelHtml(data),[],switching?'start':undefined);
       const next=box.querySelector('[data-note]');
       if (note && next && next!==note && note.dataset.note===next.dataset.note) {
         next.value=note.value;
         if (focused) { next.focus({preventScroll:true});next.setSelectionRange(note.selectionStart,note.selectionEnd); }
       }
-      box.scrollTop=switching?0:top;
       if (findNodePlan(node)?.rev!==data.rev) void reloadSnapshot();
     } catch(e) {
       if (seq!==ui.chatReqSeq) return;
+      if (box.lastHtml) return showToast(e.message);
       box.lastHtml=null;
       box.innerHTML=(sid?'<button class="mini-tool" data-panel="back">← 返回派活步骤</button>':'')+'<p>'+esc(e.message)+'</p>';
     } finally { if(box.reading===seq)box.reading=null; }
@@ -77,6 +75,7 @@
       box.stepSid=op==='chat'?step:'';
       box.lastHtml=null;
       box.textContent='正在读取…';
+      chatViewport(box).before(box.stepSid?'end':'start');
       return void refreshInspectorChat(true);
     }
     const note=box.querySelector('[data-note]')?.value || '';

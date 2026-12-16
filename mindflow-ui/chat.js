@@ -14,13 +14,14 @@
 
     const blocks = [];
     const firstUser=atStart ? entries.findIndex(e=>e?.role==='user') : -1;
-    let toolBatch = [];
+    const rowKey=index=>esc(String(entries[index]?.ordinal ?? index));
+    let toolBatch = [], toolStart;
 
     const flushTools = () => {
       if (toolBatch.length === 0) return;
       const running = toolBatch.some((t) => t.state === 'running');
       const uniqueNames = [...new Set(toolBatch.map((t) => t.name || 'tool'))].slice(0, 4);
-      blocks.push(`<details class="tool-steps"><summary>
+      blocks.push(`<details class="tool-steps" data-chat-row="tools-${rowKey(toolStart)}"><summary>
         ${running ? ICONS.spinner : ICONS.tool} ${running ? '正在执行' : '已执行'} ${toolBatch.length} 步 · ${esc(uniqueNames.join('、'))}
         </summary>${toolBatch.map(t=>'<div>'+esc(t.name || '工具')+' · '+esc(t.summary || t.state || '已调用')+'</div>').join('')}</details>`);
       toolBatch = [];
@@ -45,6 +46,7 @@
         continue;
       }
       if (e.kind === 'tool') {
+        if (!toolBatch.length) toolStart=index;
         toolBatch.push(e);
         continue;
       }
@@ -61,7 +63,7 @@
       }
 
       if (e.role === 'system') {
-        blocks.push(`<div class="sys-note-pill">${esc(rawText.slice(0, 260))}</div>`);
+        blocks.push(`<div data-chat-row="sys-${rowKey(index)}" class="sys-note-pill">${esc(rawText.slice(0, 260))}</div>`);
         continue;
       }
 
@@ -81,7 +83,7 @@
       }
       const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
       const visibleText = isUser && images.length && text.trim() === '请查看附图。' ? '' : text;
-      blocks.push(`<article data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
+      blocks.push(`<article data-chat-row="msg-${rowKey(index)}" data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${imageMarkup(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
@@ -208,9 +210,10 @@
         statusHtml = `<div class="msg-delivery sending" role="status">${ICONS.spinner}<span>${esc(label)}</span></div>`;
       } else if (opt.state === 'sent') {
         statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已提交 · 等待对话同步…</span></div>`;
-      } else if (opt.state === 'failed') {
-        statusHtml = `<div class="msg-delivery failed" role="alert">
-          <span class="msg-delivery-err">${/已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+esc(opt.error || '网络异常')}</span>
+      } else if (opt.state==='failed' || opt.state==='unconfirmed') {
+        const label=opt.state==='unconfirmed' ? opt.error : /已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+(opt.error || '网络异常');
+        statusHtml = `<div class="msg-delivery ${opt.state}" role="alert">
+          <span class="msg-delivery-err">${esc(label)}</span>
           <span class="msg-delivery-ops">
             <button type="button" class="opt-act retry" data-opt-op="retry" data-opt-id="${esc(opt.id)}">重试</button>
             <button type="button" class="opt-act restore" data-opt-op="restore" data-opt-id="${esc(opt.id)}">撤回修改</button>
@@ -245,7 +248,80 @@
     }
   }
 
-  function paintChat(box, html, messages, follow) {
+  // The drawer reuses one scroll box. A network refresh never resumes following.
+  // Keep a visible row at its screen coordinate through redraws and image decodes.
+  function chatViewport(box) {
+    if (box.viewport) return box.viewport;
+    let following=true, top=box.scrollTop, anchor=null, rows=[];
+    function remember() {
+      top=box.scrollTop;
+      anchor=null;
+      if (following) return;
+      const bounds=box.getBoundingClientRect();
+      // Rows are in vertical order. Avoid scanning the entire loaded history per wheel tick.
+      let lo=0, hi=rows.length;
+      while (lo<hi) {
+        const mid=(lo+hi)>>>1;
+        if (rows[mid].getBoundingClientRect().bottom<=bounds.top) lo=mid+1;
+        else hi=mid;
+      }
+      const row=rows[lo];
+      if (!row) return;
+      const y=row.getBoundingClientRect().top;
+      if (y<bounds.bottom) anchor={row,key:row.dataset.chatRow ?? row.dataset.optCard,y};
+    }
+    function readScroll() {
+      // A render can precede the next scroll event.
+      if (box.scrollTop===top) return;
+      const atEnd=box.scrollHeight-box.clientHeight-box.scrollTop<1;
+      // Shrinking content may clamp scrollTop without any user gesture.
+      if (box.scrollTop<top && atEnd) return;
+      following=atEnd;
+      remember();
+    }
+    function restore() {
+      if (following) box.scrollTop=box.scrollHeight;
+      else if (anchor) {
+        const row=anchor.row.isConnected ? anchor.row :
+          box.querySelector('[data-chat-row="'+CSS.escape(anchor.key)+'"],[data-opt-card="'+CSS.escape(anchor.key)+'"]');
+        if (row) box.scrollTop+=row.getBoundingClientRect().top-anchor.y;
+        else box.scrollTop=top;
+      } else box.scrollTop=top;
+      remember();
+    }
+    const observer=new ResizeObserver(()=>{
+      readScroll();
+      restore();
+    });
+    box.addEventListener('scroll',readScroll,{passive:true});
+    return box.viewport={
+      before(mode) {
+        readScroll();
+        if (mode==='end' || mode==='start') {
+          following=mode==='end';
+          top=box.scrollTop;
+          anchor=null;
+          if (!following) box.scrollTop=top=0;
+        } else if (mode==='older') {
+          following=false;
+          remember();
+        }
+      },
+      after(changed) {
+        if (changed) {
+          rows=box.querySelectorAll('[data-chat-row],[data-opt-card]');
+          observer.disconnect();
+          observer.observe(box);
+          for (const row of box.children) observer.observe(row);
+        }
+        restore();
+      }
+    };
+  }
+
+  function paintChat(box, html, messages, mode) {
+    const viewport=chatViewport(box);
+    viewport.before(mode);
     const nodeId = ui.inspectorNodeId;
     const pageId=activePage()?.id;
     box.messages = messages;
@@ -257,30 +333,41 @@
     if (getNodeOptimisticSends(nodeId).some(o=>o.pageId===pageId && o.state==='sending')) turnFiles.clear();
     const effectiveBase = optHtml && box.isPlaceholder ? '' : html;
     const fullHtml = effectiveBase + optHtml;
-    if (box.lastHtml !== fullHtml) {
+    const changed=box.lastHtml !== fullHtml;
+    if (changed) {
       // Keep long transcripts, previews and expanded tools mounted on delivery changes.
       if (box.lastHtml!=null && box.renderedBase===effectiveBase) {
         for (const el of box.querySelectorAll(':scope > .optimistic')) el.remove();
         box.insertAdjacentHTML('beforeend',optHtml);
       } else {
-        const opened = [...box.querySelectorAll('details[open]')].map(d=>d.textContent);
+        const detailKey=d=>d.dataset.chatRow || d.textContent;
+        const opened=new Set(box.lastHtml==null ? [] : [...box.querySelectorAll('details[open]')].map(detailKey));
+        // Replacing a tall image with a skeleton can clamp the scroll position.
+        const previews=new Map();
+        if (box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
+          if (el._imgItem) previews.set(el.dataset.preview,el);
+        }
         box.innerHTML = fullHtml;
         box.renderedBase=effectiveBase;
+        if (previews.size) for (const el of box.querySelectorAll('[data-preview]')) {
+          const image=previews.get(el.dataset.preview);
+          if (image && !image.isConnected) el.replaceWith(image);
+        }
+        for (const d of box.querySelectorAll('details')) d.open=opened.has(detailKey(d));
         void loadPreviews(box);
-        for (const d of box.querySelectorAll('details')) d.open = opened.includes(d.textContent);
       }
       box.lastHtml = fullHtml;
       updateSendAvailability();
       bindOptimisticPreviews(box, nodeId);
     }
-    if (follow) box.scrollTop = box.scrollHeight;
+    viewport.after(changed);
   }
 
   function repaintOptimisticInPlace(nodeId, follow = false) {
     if (ui.inspectorNodeId !== nodeId) return;
     const box = byId('ins-messages');
     if (!box || box.ownerKey!==queueKey(activePage()?.id,nodeId)) return;
-    paintChat(box, box.baseHtml ?? '', box.messages || [], follow);
+    paintChat(box, box.baseHtml ?? '', box.messages || [], follow?'end':undefined);
   }
 
   async function openNodeChat(nodeId,{autoPan=false}={}) {
@@ -307,7 +394,7 @@
         applyViewportTransform();
       }
     }
-    await refreshInspectorChat(isSwitchingNode);
+    await refreshInspectorChat(isSwitchingNode,false,isSwitchingNode);
   }
 
   function closeInspector() {
@@ -377,7 +464,7 @@
     return {...chat,entries};
   }
 
-  async function refreshInspectorChat(forceScrollBottom = false, older = false) {
+  async function refreshInspectorChat(force = false, older = false, opening = false) {
     if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === ui.inspectorNodeId);
@@ -404,10 +491,11 @@
       box.history = null;
       box.stepSid='';box.panelPlan=null;
     }
-    if (node.planId && !isLegacyCodex(node)) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,forceScrollBottom); }
+    if (switching || opening) chatViewport(box).before(node.planId && !box.stepSid?'start':'end');
+    if (node.planId && !isLegacyCodex(node)) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,force); }
     if (isLegacyCodex(node) && !node.orcaSessionId) {
       box.isPlaceholder=true;
-      paintChat(box,'<div class="history-empty">此节点没有已绑定的历史会话。</div>',[],false);
+      paintChat(box,'<div class="history-empty">此节点没有已绑定的历史会话。</div>',[]);
       return;
     }
     const creation=pendingNodeCreates.get(node.id);
@@ -419,34 +507,34 @@
     if (!node.orcaSessionId) {
       box.isPlaceholder = true;
       if (executing(node,taskHost(node,page),findNodePlan(node))) {
-        paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[],forceScrollBottom);
+        paintChat(box,`<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>正在启动子代理 (${esc(modelMeta.cleanLabel)}) 会话…</span></div>`,[]);
         return;
       }
       const empty = `
         <div style="margin:auto;text-align:center;color:var(--muted);padding:30px 18px;font-size:12.5px">
           <strong>准备开始任务</strong><br/>在下方填写指令，按需添加资料，点击「启动任务」即可在 <strong>${esc(stripLeadingEmoji(findHostMeta(node.host).label))}</strong> 上执行。
         </div>`;
-      paintChat(box,empty,[],Boolean(getNodeOptimisticSends(node.id).length));
+      paintChat(box,empty,[]);
       return;
     }
-    if (!switching && forceScrollBottom) repaintOptimisticInPlace(node.id,true);
+    if (!switching && force) repaintOptimisticInPlace(node.id);
 
     if (older && (switching || !box.history?.cursor)) return;
-    if (!older && !switching && !forceScrollBottom && box.reading === ui.chatReqSeq) return;
+    if (!older && !switching && !force && box.reading === ui.chatReqSeq) return;
     const version = chatVersion(node);
-    const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.state !== 'failed');
+    const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.state==='sending' || o.state==='sent');
     const busy = chatBusy(node.liveState) || ui.busyNodes.has(node.id) || hasActiveOpt;
-    if (!older && !forceScrollBottom && !switching && box.version===version &&
+    if (!older && !force && !switching && box.version===version &&
         Date.now()-box.checkedAt < (busy ? 2000 : 15000)) return;
     const reqSeq = ++ui.chatReqSeq;
     box.reading = reqSeq;
     const cached = recentChats.get(stream);
     if (switching && cached) {
       box.history=cached.history;
-      paintChat(box,cached.html,cached.messages,true);
+      paintChat(box,cached.html,cached.messages);
     } else if (switching) {
       box.isPlaceholder = true;
-      paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, [], true);
+      paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, []);
     }
 
     try {
@@ -474,19 +562,18 @@
       }
       if (chat.state!=='offline') box.history=chat;
       if (previousState===current.liveState) trackChanges();
-      const nearBottom = (switching && !cached) || (!switching && forceScrollBottom) || (box.scrollHeight - box.scrollTop - box.clientHeight < 90);
       box.version=chatVersion(current);
       box.checkedAt=Date.now();
 
       const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
-        paintChat(box,cached.html,cached.messages,nearBottom);
+        paintChat(box,cached.html,cached.messages);
         turnFiles.show(owner,current,chat);
         return;
       }
       if (chat.state==='offline' && cached) {
         turnFiles.clear();
-        paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages,nearBottom);
+        paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages);
         return;
       }
       const runtime=chatRuntime(current);
@@ -501,10 +588,8 @@
         {readOnly:isLegacyCodex(current),atStart:!chat.cursor,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
       const messages = chat.entries || [];
-      const offset=box.scrollHeight-box.scrollTop;
-      paintChat(box,html,messages,!older && nearBottom);
+      paintChat(box,html,messages,older?'older':undefined);
       turnFiles.show(owner,current,chat);
-      if (older) box.scrollTop=box.scrollHeight-offset;
       recentChats.delete(stream);
       if (chat.state !== 'offline' && html.length < 500000) {
         recentChats.set(stream,{html,messages,signature,history:chat});
@@ -515,12 +600,12 @@
       turnFiles.fallback(page,node);
       if (older || (box.history && !cached)) return showToast(err.message || '读取失败，请重试');
       if (cached) {
-        paintChat(box,cached.html+'<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages,false);
+        paintChat(box,cached.html+'<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages);
         return;
       }
       box.lastHtml = null;
       box.isPlaceholder=false;
-      paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[],true);
+      paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[]);
     } finally {
       if (box.reading === reqSeq) box.reading = null;
     }
@@ -642,7 +727,9 @@
             localQueuedAttachments.delete(itemId);
           }
         }
-        showToast((op==='reorder'?'队列顺序保存失败 · ':'')+err.message);
+        if ((op==='enqueue' || op==='sendNow') && deliveryUnconfirmed(err)) {
+          showToast('连接中断，发送结果未确认。请先核对待发队列和会话再重试。');
+        } else showToast((op==='reorder'?'队列顺序保存失败 · ':'')+err.message);
       }
       if (op==='enqueue') ledger.enqueuing.delete(itemId);
       ledger.writes.shift();
@@ -873,14 +960,27 @@
         showToast('消息已提交，暂时无法刷新会话');
         return;
       }
-      optEntry.state = 'failed';
-      optEntry.error = err instanceof Error ? err.message : String(err);
-      if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId, true);
-      if (!/已取消派发/.test(optEntry.error)) showToast('发送失败：' + optEntry.error);
+      const reason=err?.message || String(err);
+      const uncertain=deliveryUnconfirmed(err);
+      // A lost receipt can still match a new persisted turn. A definite
+      // rejection must stay editable even if a later message has the same text.
+      optEntry.state=uncertain && !optEntry.answerQuestion?'unconfirmed':'failed';
+      optEntry.error=uncertain?'连接中断，未确认是否送达。请先核对会话再重试。':reason;
+      if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId);
+      const visible=ui.inspectorOpen && ui.inspectorNodeId===targetNodeId && activePage()?.id===pageId;
+      if (uncertain) {
+        if (!visible || optEntry.answerQuestion) showToast(optEntry.error);
+      } else if (!/已取消派发/.test(reason)) showToast('发送失败：'+reason);
     } finally {
       finishDispatch();
       if (!optEntry.answerQuestion) renderAll(false);
     }
+  }
+
+  function deliveryUnconfirmed(err) {
+    const reason=err?.message || String(err);
+    return !/消息未发送/.test(reason) && (err?.name==='TimeoutError' ||
+      /发送结果未确认|fetch failed|failed to fetch|load failed|networkerror/i.test(reason));
   }
 
   async function stopInspectorPrompt() {
@@ -1297,7 +1397,8 @@
       const nodeId = ui.inspectorNodeId;
       const list = getNodeOptimisticSends(nodeId);
       const opt = list.find(x => x.id === optBtn.dataset.optId);
-      if (!opt || opt.state!=='failed' || opt.pageId!==activePage()?.id) return;
+      if (!opt || !['failed','unconfirmed'].includes(opt.state) || opt.pageId!==activePage()?.id) return;
+      const initialState=opt.state;
       if (optBtn.dataset.optOp === 'retry') {
         const node=activePage()?.nodes.find(n=>n.id===nodeId);
         if (!opt.answerQuestion && node && sessionRelay(node)==='conversation') {
@@ -1307,12 +1408,15 @@
         }
         if (opt.browserTarget) {
           const target=browserContext()?.target;
-          if (target!==opt.browserTarget || opt.pageId!==activePage()?.id || opt.state!=='failed' ||
+          if (target!==opt.browserTarget || opt.pageId!==activePage()?.id || opt.state!==initialState ||
               !await browserRequest('status') || browserContext()?.target!==target ||
-              !getNodeOptimisticSends(nodeId).includes(opt) || opt.state!=='failed') {
+              !getNodeOptimisticSends(nodeId).includes(opt) || opt.state!==initialState) {
             return showToast('请核对本机任务和后台浏览器状态后重试');
           }
         }
+        const entries=byId('ins-messages').messages || [];
+        opt.baselineUserCount=entries.filter(e=>e.role==='user').length;
+        opt.afterOrdinal=entries.at(-1)?.ordinal;
         void dispatchOptimisticSend(opt);
         return;
       }

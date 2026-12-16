@@ -10,7 +10,7 @@
     function eligible(page,node) {
       return node.orcaSessionId && !node.planId && !isLegacyCodex(node) &&
         node.liveState==='done' && !node.hasPendingQuestion && !ui.busyNodes.has(node.id) &&
-        !getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && !o.stopped && o.state!=='failed');
+        !getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && !o.stopped && (o.state==='sending' || o.state==='sent'));
     }
     // A snapshot is a hint for the card only. Never open a file until the
     // current transcript confirms the link and its message ordinal.

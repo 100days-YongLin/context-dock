@@ -1,3 +1,4 @@
+import {questionParent} from './parents.mjs'
 import {questionRef} from './question-relay.mjs'
 import { querySqliteJson } from './history.mjs'
 import os from 'node:os'
@@ -125,6 +126,7 @@ export async function callTeamTool(dispatch,name,args,selector) {
   }
   const team = await currentTeam(dispatch,selector)
   if (name === 'list_child_agents') return {nodeId:team.selfNode.id,children:team.children}
+  if (selector?.parentSessionId && selector.parentSessionId.replace(/^orca_session_id:/i,'')!==team.selfNode.orcaSessionId) throw Error('主控会话已变更')
   const child = matchChildByRole(team.children,args.role)
   const {nodeId,pageId,orcaSessionId,roleName} = child
   if (name === 'read_child_agent') {
@@ -134,24 +136,28 @@ export async function callTeamTool(dispatch,name,args,selector) {
     const entries = (chat.entries || []).filter(e=>e.kind==='error' || ['user','assistant'].includes(e.role) && (!e.kind || e.kind==='message'))
       .slice(-limit).map(({role,text='',kind,durationMs,detail})=>kind==='error'
         ? {kind,text,durationMs,detail} : {role,text:role==='user' ? unpackPrompt(text) : text})
-    const questionId=questionRef(orcaSessionId,chat)
+    const owner=questionParent(team.page,team.page.nodes.find(n=>n.id===nodeId))
+    const questionId=owner===team.selfNode && questionRef(orcaSessionId,chat)
     return {...child,...(questionId && {questionId,pendingQuestion:chat.pendingQuestion}),state:chat.state || child.state,lastError:(chat.state || child.state)==='failed' ? chat.lastError || child.lastError : undefined,entries}
   }
   if (name !== 'dispatch_to_child_agent' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw Error('请填写委派任务')
   const parent = team.selfNode
   if (args.questionId!==undefined) {
-    if (!args.questionId || !orcaSessionId || !parent.orcaSessionId || (selector.parentSessionId && selector.parentSessionId!==parent.orcaSessionId)) throw Error('请核对子代理待确认问题')
+    if (!args.questionId || !orcaSessionId || !parent.orcaSessionId) throw Error('请核对子代理待确认问题')
     return dispatch('mindflow.replyChildQuestion',{pageId,nodeId,parentSessionId:parent.orcaSessionId,
       expectedSessionId:orcaSessionId,questionId:args.questionId,prompt:args.prompt})
   }
+  const dispatchedBy={nodeId:parent.id,sessionId:parent.orcaSessionId || ''}
+  const queued={message:'已排入角色「'+roleName+'」待发队列',roleName,nodeId,orcaSessionId}
   const sid = parent.orcaSessionId ? ' (orca_session_id:'+parent.orcaSessionId+')' : ''
   const text = '【来自上级主控「'+parent.title+'」'+sid+' · 按角色「'+roleName+'」委派】\n'+args.prompt
-  if (orcaSessionId && ['working','waiting','blocked'].includes(child.state) && !args.steer) {
-    await dispatch('mindflow.queue',{op:'enqueue',pageId,nodeId,text,images:[],files:[]})
-    return {message:'已排入角色「'+roleName+'」待发队列',roleName,nodeId,orcaSessionId}
+  if ((child.queuedCount || child.hasPendingQuestion || ['working','waiting','blocked'].includes(child.state)) && !args.steer) {
+    await dispatch('mindflow.queue',{op:'enqueue',pageId,nodeId,text,dispatchedBy,targetWorkDir:args.targetWorkDir,images:[],files:[]})
+    return queued
   }
-  const snapshot = await dispatch('mindflow.runNode',{pageId,nodeId,promptOverride:text,steer:Boolean(args.steer),
+  const snapshot = await dispatch('mindflow.runNode',{pageId,nodeId,dispatchedBy,promptOverride:text,steer:Boolean(args.steer),
     ...(args.targetWorkDir ? {targetWorkDir:args.targetWorkDir} : {})})
+  if (snapshot.dispatchQueued) return queued
   const updated = resolveNodeTeam(snapshot,{pageId,nodeId:parent.id})?.children.find(c=>c.nodeId===nodeId)
   if (!updated?.orcaSessionId) throw Error('任务已派发，尚未确认绑定，请先刷新角色名册')
   return {roleName,nodeId,orcaSessionId:updated.orcaSessionId,agent:updated.agent,model:updated.model,host:updated.host}

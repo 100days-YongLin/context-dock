@@ -1,3 +1,4 @@
+import {dispatchSource} from './parents.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy } from './handoff.mjs'
 import fs from 'node:fs'
@@ -118,7 +119,9 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
       if (target(state,input).queueResumeKey) save(s=>{delete target(s,input).queueResumeKey;return s})
       if (steer) setPaused(input,false)
-      await send({pageId,nodeId,promptOverride:item.text,...load(item),steer})
+      await send({pageId,nodeId,promptOverride:item.text,...load(item),steer,
+        ...(item.dispatchedBy && {dispatchedBy:item.dispatchedBy}),
+        ...(item.targetWorkDir && {targetWorkDir:item.targetWorkDir})},item.id)
       remove(input)
     } catch (err) {
       // A fresh journal can still be busy after a stale idle heartbeat. Nothing was launched.
@@ -168,7 +171,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
           node.queueResumeKey=node.queueFailure
           delete node.queueFailure
         }
-        if (op==='resume' || (op==='enqueue' && !node.queueFailure)) delete node.queuePaused
+        if (op==='resume' || (op==='enqueue' && !node.queueFailure && !input.dispatchedBy)) delete node.queuePaused
         if (op==='resume') return state
         if (op==='reorder') reorderMessageQueue(items,input)
         else if (op==='enqueue') {
@@ -179,6 +182,10 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
           if (!text && !imgs.length && !fls.length) throw Error('不能加入空消息')
           added={id:clientId ? itemId : 'q_'+randomUUID(),text,createdAt:Date.now(),
             imageMeta:imgs.map(({name})=>({name})),fileMeta:fls.map(({name,size})=>({name,size}))}
+          if (input.dispatchedBy!==undefined) {
+            added.dispatchedBy=dispatchSource(state.pages.find(p=>p.id===input.pageId),node,input.dispatchedBy)
+            if (input.targetWorkDir) added.targetWorkDir=input.targetWorkDir
+          }
           if (imgs.length || fls.length) {
             if (files.some(f=>f.localPath && path.resolve(f.localPath)===payloadPath(added.id))) throw Error('不能引用队列内部文件')
             persist(added.id,{images,files})

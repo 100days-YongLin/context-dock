@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost } from './handoff.mjs'
+import {mutateParents,detachSubtree,dispatchSource,recordSender,shouldQueue,enqueueDispatch} from './parents.mjs'
 import {mergePage, mergedDestination, openWorkspace, visibleProjects} from './merge-page.mjs'
 import { legacyHandoffs } from './legacy-handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
@@ -269,7 +270,8 @@ export function createStandaloneHub({
 
   // Live worker registry: workerId -> { id, label, lastSeenAt, hasFeishuSync, agents, models, projects, queue, pollRes }
   const workers = new Map()
-  const questions=hubQuestionRelay(dataDir,readState,dispatchJobToWorker)
+  const questions=hubQuestionRelay(dataDir,readState,dispatchJobToWorker,
+    (pageId,nodeId)=>runningNodeLocks.has(pageId+'::'+nodeId))
   // Per-connector proof, never included in persisted worker metadata or snapshots.
   const desktopKeys=new WeakMap()
   function desktopOwner(req,host) {
@@ -580,7 +582,7 @@ export function createStandaloneHub({
       ...Object.keys(tabMutations), ...resourceOps, ...deployOps, 'upsertBotTarget', 'removeBotTarget',
       'selectPage',
       'selectNode',
-      'setParent',
+      'setParent','addParent','removeParent',
       'layout',
       'addPage','mergePage',
       'removePage',
@@ -657,27 +659,8 @@ export function createStandaloneHub({
         return st
       }
 
-      if (op === 'setParent') {
-        const node = page.nodes.find((n) => n.id === payload.nodeId)
-        if (!node) throw new Error('未找到目标节点')
-        const nextParentId = payload.parentId ? String(payload.parentId) : null
-        if (nextParentId) {
-          const parent = page.nodes.find((n) => n.id === nextParentId)
-          if (!parent) throw new Error('未找到上级节点')
-          if (wouldCreateCycle(page.nodes, node.id, parent.id)) {
-            throw new Error('不能将上级任务连为自己的子任务')
-          }
-          node.parentId = parent.id
-          node.manualParent = true
-          delete node.manualRoot
-          delete node.offset
-        } else {
-          node.parentId = null
-          node.manualRoot = true
-          delete node.manualParent
-          delete node.subagent
-          delete node.offset
-        }
+      if (['setParent','addParent','removeParent'].includes(op)) {
+        mutateParents(page,{...payload,op})
         return st
       }
 
@@ -724,6 +707,7 @@ export function createStandaloneHub({
 
       if (op === 'importSession') {
         if (!payload.orcaSessionId) throw Error('请选择有效的 Orca 会话')
+        if (payload.parentId && !page.nodes.some(n=>n.id===payload.parentId)) throw Error('未找到上级节点')
         const existing = page.nodes.find(n => n.orcaSessionId === payload.orcaSessionId)
         if (existing) {
           if (payload.editLabel) throw Error('会话已关联，请在任务列表中编辑')
@@ -801,23 +785,8 @@ export function createStandaloneHub({
       }
 
       if (op === 'deleteNode') {
-        const rm = new Set([payload.nodeId])
-        let loop = true
-        while (loop) {
-          loop = false
-          for (const n of page.nodes) {
-            if (n.parentId && rm.has(n.parentId) && !rm.has(n.id)) {
-              rm.add(n.id)
-              loop = true
-            }
-          }
-        }
-        const removedNodes = page.nodes.filter(n=>rm.has(n.id))
-        const removedSids = removedNodes.map(n => n.orcaSessionId).filter(Boolean)
-        if (removedSids.length) {
-          page.dismissedSessions = [...new Set([...(page.dismissedSessions || []), ...removedSids])].slice(-120)
-        }
-        plans.cancelNodes(removedNodes)
+        const rm = detachSubtree(page,payload.nodeId)
+        plans.cancelNodes(page.nodes.filter(n=>rm.has(n.id)))
         page.nodes = page.nodes.filter((n) => !rm.has(n.id))
         if (!page.nodes.some(n=>n.kind!=='resource')) {
           page.nodes.push({
@@ -1534,6 +1503,7 @@ export function createStandaloneHub({
           broadcastChanged()
 
           const childKey=targetPageId+'::'+childId
+          runningNodeLocks.add(childKey)
           dispatchHosts.set(childKey,chosenWorker.id)
           try {
             const team = resolveNodeTeam(buildSnapshot(),{pageId:targetPageId,nodeId:childId})
@@ -1571,6 +1541,7 @@ export function createStandaloneHub({
               const n = p?.nodes?.find((x) => x.id === childId)
               if (n) {
                 bindLaunchedSession(st,p,n,newSid)
+                if (team.parent) recordSender(n,{nodeId:team.parent.id,sessionId:team.parent.orcaSessionId || ''})
                 n.launchedEffort = execRes?.launchedEffort ?? childSnapshotNode.effort ?? ''
                 if (n.effort===childSnapshotNode.effort) n.effort=n.launchedEffort
                 if (execRes?.execWorkDir) n.workDir = execRes.execWorkDir
@@ -1578,7 +1549,7 @@ export function createStandaloneHub({
               }
               return st
             })
-            if (newSid) void questions.observe(readState().pages,collectLiveSessionMap())
+            if (newSid) queueMicrotask(()=>void questions.observe(readState().pages,collectLiveSessionMap()))
             broadcastChanged()
             output = {
               ok: true,
@@ -1604,7 +1575,10 @@ export function createStandaloneHub({
             })
             broadcastChanged()
             throw err
-          } finally { dispatchHosts.delete(childKey) }
+          } finally {
+            runningNodeLocks.delete(childKey)
+            dispatchHosts.delete(childKey)
+          }
         } else if (name === 'mindflow.readImage' || name === 'mindflow.readTaskFile') {
           const page=readState().pages.find(p=>p.id===input.pageId)
           const node=page?.nodes.find(n=>n.id===input.nodeId)
@@ -1780,7 +1754,7 @@ export function createStandaloneHub({
     return {mode:result?.mode || 'already_done',snapshot:buildSnapshot()}
   }
 
-  async function executeNodeRun(input) {
+  async function executeNodeRun(input,queueId) {
     const st = readState()
     const page = st.pages.find((p) => p.id === input.pageId)
     const node = page?.nodes?.find((n) => n.id === input.nodeId)
@@ -1795,13 +1769,21 @@ export function createStandaloneHub({
     if (!instruction && !attached) throw new Error('请填写任务指令')
 
     const lockKey = `${page.id}::${node.id}`
-    if (runningNodeLocks.has(lockKey)) {
+    const source=dispatchSource(page,node,input.dispatchedBy)
+    const liveMap=collectLiveSessionMap()
+    const live=liveMap.get(node.orcaSessionId)
+    const locked=runningNodeLocks.has(lockKey)
+    if (source && !queueId && !input.steer && shouldQueue(node,live,locked)) {
+      await enqueueDispatch(messageQueue,input,source)
+      return {...buildSnapshot(),dispatchQueued:true}
+    }
+    if (source && live?.hasPendingQuestion) throw Error('请先答复子代理问题')
+    if (locked) {
       throw new Error('该节点正在派发执行中，请勿重复点击')
     }
     runningNodeLocks.add(lockKey)
 
     try {
-      const liveMap = collectLiveSessionMap()
       const latestLiveMsg =
         (node.orcaSessionId && liveMap.get(node.orcaSessionId)?.lastAssistantMessage) ||
         node.lastAssistantMessage ||
@@ -1877,11 +1859,13 @@ export function createStandaloneHub({
 
       if (chatHandoff && (!execRes?.orcaSessionId || execRes.orcaSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
       const activeSid = execRes?.orcaSessionId || node.orcaSessionId
+      if (!activeSid && node.extraParentIds?.length) throw Error('未确认共享任务会话，请核对后再继续')
       saveState((s) => {
         relay?.commit(s)
         const p = s.pages.find((x) => x.id === input.pageId)
         const n = p?.nodes?.find((x) => x.id === input.nodeId)
         if (n) {
+          recordSender(n,source)
           n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')
           if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
           if (node.queuePaused) { delete n.queuePaused; delete n.queueFailure; n.queueRevision=(n.queueRevision || 0)+1 }
@@ -1905,7 +1889,7 @@ export function createStandaloneHub({
         }
         return s
       })
-      if (launching && node.parentId) questions.arm(activeSid)
+      if ((launching || source) && node.parentId) questions.arm(activeSid)
       if (activeSid && target) {
         target.agents = Array.isArray(target.agents) ? target.agents : []
         const existingAgent = target.agents.find((a) => a?.orcaSessionId === activeSid)
@@ -1926,9 +1910,12 @@ export function createStandaloneHub({
         }
       }
 
-      if (launching && node.parentId) void questions.observe(readState().pages,collectLiveSessionMap())
+      if ((launching || source) && node.parentId) queueMicrotask(()=>void questions.observe(readState().pages,collectLiveSessionMap()))
       broadcastChanged()
       return buildSnapshot()
+    } catch (error) {
+      if (!node.orcaSessionId && node.extraParentIds?.length) messageQueue.setPaused(input,true)
+      throw error
     } finally {
       dispatchHosts.delete(lockKey)
       runningNodeLocks.delete(lockKey)

@@ -1,16 +1,18 @@
+import {parentIds,hasParent,redirectParents,questionParent} from './parents.mjs'
+export {wouldCreateCycle} from './parents.mjs'
 import { isCodexThread, requireManaged } from './codex-native.mjs'
 import { hzpjLine, botPreset, serverFields, serverLine, serverStatus, documentLink, githubRepoLink, resolveNodeDuty } from './context.mjs'
 export { resolveNodeDuty }
 const cleanSid = value => String(value || '').trim().replace(/^orca_session_id:/i,'')
 const directory = value => String(value || '').normalize('NFC').replace(/\/+$/,'') || (value === '/' ? '/' : '')
 
-function describeChild(c,page) {
+function describeChild(c,page,reader) {
   return {
     nodeId:c.id, pageId:page.id, roleName:String(c.title || '').trim() || '子任务',
     duty:resolveNodeDuty(c), note:String(c.note || '').trim(), agent:c.agent || 'antigravity', model:c.model || '',
     host:c.sessionHost || c.host || page.projectHost || 'local',
     orcaSessionId:c.orcaSessionId || '', state:c.liveState || (c.orcaSessionId ? 'done' : 'idle'),
-    ...(c.hasPendingQuestion && {hasPendingQuestion:true,pendingQuestionTitle:c.pendingQuestionTitle}),
+    ...(c.hasPendingQuestion && {hasPendingQuestion:true,...(questionParent(page,c)===reader && {pendingQuestionTitle:c.pendingQuestionTitle})}),
     ...(c.liveState==='failed' && {lastError:c.lastError || '执行失败'}),
     queuedCount:Array.isArray(c.messageQueue) ? c.messageQueue.length : 0,
     latestSummary:String(c.lastAssistantMessage || '').slice(0,320),
@@ -30,7 +32,7 @@ export function resolveNodeTeam(snapshot,{parentSessionId='',nodeId='',pageId=''
     matches = all.filter(({page,selfNode})=>directory(selfNode.workDir || page.workDir) === directory(workDir) &&
       !selfNode.parentId)
     for (const test of [
-      ({page,selfNode})=>page.nodes.some(c=>c.kind!=='resource' && c.parentId === selfNode.id),
+      ({page,selfNode})=>page.nodes.some(c=>c.kind!=='resource' && hasParent(c,selfNode.id)),
       ({selfNode})=>selfNode.liveState === 'working',
       ({selfNode})=>Boolean(selfNode.orcaSessionId)
     ]) {
@@ -42,7 +44,8 @@ export function resolveNodeTeam(snapshot,{parentSessionId='',nodeId='',pageId=''
   if (matches.length !== 1) return null
   const {page,selfNode} = matches[0]
   const parent = page.nodes.find(n=>n.id === selfNode.parentId) || null
-  const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === selfNode.id).map(c=>describeChild(c,page))
+  const parents = parentIds(selfNode).map(id=>page.nodes.find(n=>n.id===id)).filter(Boolean)
+  const children = page.nodes.filter(c=>c.kind!=='resource' && hasParent(c,selfNode.id)).map(c=>describeChild(c,page,selfNode))
   const resources = (ids,output=false)=>page.nodes.filter(n=>n.kind==='resource' && ids?.includes(n.id) &&
     (output || n.resourceType!=='feishu-bot')).map(n=>{
       if (n.resourceType==='hzpj') return {id:n.id,resourceType:'hzpj',title:n.title,projectId:n.projectId}
@@ -51,7 +54,7 @@ export function resolveNodeTeam(snapshot,{parentSessionId='',nodeId='',pageId=''
       const bot=snapshot.botTargets?.find(b=>b.id===n.botId)
       return {id:n.id,title:bot?.name || n.title,resourceType:'feishu-bot',botId:n.botId,presetPrompt:botPreset(bot?.presetPrompt)}
     })
-  return {page,selfNode,parent,children,upstreams:resources(selfNode.upstreamIds),downstreams:resources(selfNode.downstreamIds,true)}
+  return {page,selfNode,parent,parents,children,upstreams:resources(selfNode.upstreamIds),downstreams:resources(selfNode.downstreamIds,true)}
 }
 
 export function matchChildByRole(children=[],query='') {
@@ -77,10 +80,10 @@ function repoLine(r,output=false) {
     ' 链接('+r.url+') 远端('+r.remoteUrl+')'+(output?'（仅当用户要求提交或推送到该仓库时执行 git push）':'（若用户要求拉取、关联或推送代码，以此目标仓库为准）'))
 }
 
-export function formatTeamRosterBlock({selfNode,parent,children=[],upstreams=[],downstreams=[]}={}) {
+export function formatTeamRosterBlock({selfNode,parent,parents=parent?[parent]:[],children=[],upstreams=[],downstreams=[]}={}) {
   if (!children.length && !parent && !upstreams.length && !downstreams.length) return ''
   const lines = ['【当前节点团队拓扑】']
-  if (parent) lines.push('上级主控节点：「'+line(parent.title)+'」'+(parent.orcaSessionId?' (orca_session_id:'+parent.orcaSessionId+')':''))
+  for (const parent of parents) lines.push('上级主控节点：「'+line(parent.title)+'」'+(parent.orcaSessionId?' (orca_session_id:'+parent.orcaSessionId+')':''))
   if (children.length) {
     lines.push('直属子节点（主控 nodeId='+selfNode.id+(selfNode.orcaSessionId?', parentSessionId=orca_session_id:'+selfNode.orcaSessionId:'')+'）。按角色名或唯一职责调用 context_dock MCP 的 dispatch_to_child_agent 分配任务，read_child_agent 查看对话与产出，list_child_agents 刷新名册。')
     for (const c of children) {
@@ -146,7 +149,7 @@ export function syncLiveModel(node,model,effort) {
 }
 
 export function hasLaunchingChild(page,parent,locks) {
-  return page.nodes.some(c=>c.parentId === parent.id && !c.orcaSessionId &&
+  return page.nodes.some(c=>hasParent(c,parent.id) && !c.orcaSessionId &&
     (['sending','running'].includes(c.planStepState) || locks.has(page.id+'::'+c.id)))
 }
 
@@ -175,7 +178,7 @@ export function bindLaunchedSession(state,page,node,sid) {
     const key = o=>o.id || JSON.stringify([o.filePath,o.title,o.summary])
     const outputs = [...(node.outputs || []),...(other.outputs || [])]
     node.outputs = [...new Map(outputs.map(o=>[key(o),o])).values()]
-    for (const child of page.nodes) if (child.parentId === other.id && child !== node) child.parentId = node.id
+    redirectParents(page,other.id,node.id)
     if (page.selectedNodeId === other.id) page.selectedNodeId = node.id
     if (state.activePageId === page.id && state.selectedNodeId === other.id) state.selectedNodeId = node.id
     page.nodes = page.nodes.filter(x=>x !== other)
@@ -351,20 +354,6 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
     if (!link || !downstream || (removedInput && n===task)) sync(n,previous)
   }
   return true
-}
-
-export function wouldCreateCycle(nodes, childId, candidateParentId) {
-  if (!candidateParentId) return false
-  if (childId === candidateParentId) return true
-  const byId = new Map((nodes || []).map((n) => [n.id, n]))
-  const seen = new Set([childId])
-  let curr = candidateParentId
-  while (curr) {
-    if (seen.has(curr)) return true
-    seen.add(curr)
-    curr = byId.get(curr)?.parentId || null
-  }
-  return false
 }
 
 export function guardMutation(page,op,input) {

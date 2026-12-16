@@ -543,6 +543,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         steer: Boolean(payload?.steer),
         answerQuestion: payload?.answerQuestion===true,
         expectedSessionId: payload?.expectedSessionId,
+        dispatchedBy: payload?.dispatchedBy,
         forceNewLaunch: Boolean(payload?.forceNewLaunch)
       })
       return { ...localSnap, hubConfig: getHubConfig(vaultDir) }

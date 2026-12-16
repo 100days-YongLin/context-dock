@@ -1,3 +1,4 @@
+import {parentIds} from './parents.mjs'
 import fs from 'node:fs'
 import { webhookSource, botPreset } from './context.mjs'
 import { mutateResources, resolveNodeTeam } from './team.mjs'
@@ -212,8 +213,10 @@ function observations(snapshot) {
         if (n.resourceType==='feishu-bot') bindings.set(n.id,bots.get(n.botId))
         continue
       }
-      if (!children.has(n.parentId)) children.set(n.parentId,[])
-      children.get(n.parentId).push(n)
+      for (const id of parentIds(n)) {
+        if (!children.has(id)) children.set(id,[])
+        children.get(id).push(n)
+      }
     }
     for (const node of page.nodes) {
       const targets=new Set(node.downstreamIds?.map(id=>bindings.get(id)).filter(Boolean))

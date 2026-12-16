@@ -1,3 +1,4 @@
+import {questionParent,parentIds,wouldCreateCycle} from './parents.mjs'
 import { isCodexThread } from './codex-native.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -20,16 +21,10 @@ export function questionRef(sid,chat) {
 function route(page,node) {
   const sid=session(node)
   if (!sid || !node.parentId) return
-  const nodes=new Map(page.nodes.map(n=>[n.id,n]))
-  const parent=nodes.get(node.parentId)
+  const parent=questionParent(page,node)
   const parentSid=session(parent)
-  if (!parentSid) return
-  const seen=new Set([sid,node.id])
-  for (let p=parent;p;p=nodes.get(p.parentId)) {
-    if (seen.has(p.id) || (session(p) && seen.has(session(p)))) return
-    seen.add(p.id)
-    if (session(p)) seen.add(session(p))
-  }
+  if (!parentSid || parentSid===sid || page.nodes.some(n=>n!==node && session(n)===sid) ||
+      parentIds(node).some(id=>wouldCreateCycle(page.nodes,node.id,id))) return
   return {page,node,parent,sid,parentSid}
 }
 
@@ -60,7 +55,7 @@ function quotedReply(question,prompt) {
 
 // A claim is exclusive across dashboard/MCP processes, including ambiguous CLI timeouts.
 // Only hashes touch disk. No prompt, answer or credentials in the ledger.
-export function createQuestionRelay({dir,read,history,send}) {
+export function createQuestionRelay({dir,read,history,send,dispatching=()=>false}) {
   const startedAt=Date.now(),baseline=new Map(),reading=new Set(),launched=new Set()
   let live=new Map()
   const marker=(kind,key)=>path.join(dir,kind+'-'+hash(key))
@@ -70,6 +65,9 @@ export function createQuestionRelay({dir,read,history,send}) {
     catch (e) { if (e.code==='EEXIST') return false; throw e }
   }
   function current(r) {
+    // A heartbeat can show the next question before the send receipt commits
+    // its new sender. Never notify or accept a reply for the previous sender.
+    if (dispatching(r.page.id,r.node.id)) return
     const page=read().pages.find(p=>p.id===r.page.id)
     const next=page && route(page,page.nodes.find(n=>n.id===r.node.id))
     if (next?.sid===r.sid && next.parentSid===r.parentSid && next.parent.id===r.parent.id) return next
@@ -98,13 +96,16 @@ export function createQuestionRelay({dir,read,history,send}) {
     for (const page of pages) for (const node of page.nodes) {
       const child=agents.get(session(node))
       if (!child || !node.parentId) continue
+      if (child.hasPendingQuestion && dispatching(page.id,node.id)) continue
       const r=route(page,node)
       if (!r) continue
       const edge=JSON.stringify([page.id,node.id,r.sid,r.parentSid])
       const key=keyOf(child)
       // First observation after startup/import is a baseline, not a new question.
-      if (!baseline.has(edge)) {
-        const fresh=launched.delete(r.sid) || (node.autoDiscovered && Number(child.sessionCreatedAt || child.createdAt)>=startedAt)
+      const armed=launched.delete(r.sid)
+      if (armed || !baseline.has(edge)) {
+        const fresh=armed || (node.dispatchedBy && node.localDispatchAt>=startedAt) ||
+          (node.autoDiscovered && Number(child.sessionCreatedAt || child.createdAt)>=startedAt)
         baseline.set(edge,fresh?'':key)
       }
       if (!key || baseline.get(edge)===key) continue
@@ -156,9 +157,9 @@ export async function dispatchQuestionAnswer(dispatch,host,page,node,prompt,ques
   return {answerDelivery:result.answerDelivery==='confirmed' ? 'confirmed' : delivery}
 }
 
-export function hubQuestionRelay(dataDir,read,dispatch) {
+export function hubQuestionRelay(dataDir,read,dispatch,dispatching) {
   return createQuestionRelay({
-    dir:path.join(dataDir,'question-relay'),read,
+    dir:path.join(dataDir,'question-relay'),read,dispatching,
     history:(host,orcaSessionId)=>dispatch(host,'readChat',{orcaSessionId},12000),
     // Resume the exact bound session even if a different model is staged on the card.
     send:(host,page,n,prompt,steer,questionId)=>questionId

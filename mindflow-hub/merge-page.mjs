@@ -1,3 +1,4 @@
+import {parentIds,wouldCreateCycle} from './parents.mjs'
 import {addWorkspacePage, cleanWorkDirInput, clearPageTabs, setTabGroup} from './labels.mjs'
 import {requireManaged} from './codex-native.mjs'
 
@@ -71,8 +72,10 @@ function validate(state,pages,{plans=[],live=new Map(),locks=new Set()}) {
       if (locks.has(page.id+'::'+n.id) || [n.state,n.liveState,n.planStepState,agent?.state].some(s=>busy.has(s)) ||
           [n,agent].some(a=>a?.hasPendingQuestion || a?.pendingQuestion || a?.pendingQuestionKey || a?.pendingApproval || a?.hasPendingApproval))
         throw Error('任务正在运行、等待答复或审批，请稍后再合并')
-      if ([n.parentId,n.anchorTaskId,...(n.upstreamIds || []),...(n.downstreamIds || [])].some(id=>id && !local.has(id)))
+      if ([...parentIds(n),n.anchorTaskId,...(n.upstreamIds || []),...(n.downstreamIds || [])].some(id=>id && !local.has(id)))
         throw Error('存在失效的父节点或连线，请修复后再合并')
+      const parents=parentIds(n)
+      if (new Set(parents).size!==parents.length || parents.some(id=>wouldCreateCycle(page.nodes,n.id,id))) throw Error('上级连线重复或存在回路')
       if (n.kind!=='resource') requireManaged(n)
     }
   }

@@ -818,6 +818,40 @@ async function tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard) {
   return result
 }
 
+// The Dashboard can lose a receipt after Hub already dispatched a turn.
+// Only a TCP connect refusal proves no bytes of this POST reached Hub.
+function refusedBeforeSend(cause) {
+  if (cause instanceof AggregateError) return cause.errors.length>0 && cause.errors.every(refusedBeforeSend)
+  return cause?.code==='ECONNREFUSED' && cause.syscall==='connect'
+}
+
+async function postChat(url,options,queued) {
+  // One deadline includes reconnect and response body, inside the UI's 35s timeout.
+  const signal=AbortSignal.timeout(33000)
+  const unknown=reason=>Error(reason+'，发送结果未确认。请先核对'+(queued?'待发队列和':'')+'原会话，避免重复发送')
+  let res
+  for (let attempt=0;attempt<2;attempt++) {
+    try {
+      res=await fetch(url,{...options,signal})
+      break
+    } catch (error) {
+      if (!refusedBeforeSend(error.cause)) {
+        throw unknown(signal.aborted || error.name==='AbortError' ? '等待 Hub 回执超时' : '与 Hub 的连接中断')
+      }
+      if (attempt || signal.aborted) throw Error('Hub 拒绝连接，消息未发送。请确认 Hub 已恢复后再试')
+      await new Promise(resolve=>setTimeout(resolve,500))
+    }
+  }
+  const parsed=await res.json().catch(()=>null)
+  if (res.status===413) throw Error('Hub 或代理拒绝了过大的请求（HTTP 413），请减小附件后再试')
+  if (parsed?.ok===false && parsed.error) throw Error(parsed.error)
+  if (signal.aborted) throw unknown('等待 Hub 回执超时')
+  if (!res.ok || parsed?.ok!==true || !Array.isArray((queued?parsed.output?.snapshot:parsed.output)?.pages)) {
+    throw unknown('Hub 回执异常（HTTP '+res.status+'）')
+  }
+  return parsed.output
+}
+
 export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false}={}) {
   const cfg = readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
@@ -837,22 +871,18 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
       activeConnector?.key===`${cfg.hubUrl}|${cfg.token}|${cfg.workerId}|${cfg.workerName}`) {
     headers['x-mindflow-desktop']=activeConnector.desktopKey
   }
-  const timeoutMs = ['mindflow.replyChildQuestion','mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.runNode', 'mindflow.spawnSubagent', 'mindflow.queue'].includes(actionName) ? 35000 : 12000
-
-  const res = await fetchWithTimeout(
-    `${cfg.hubUrl}/api/request`,
-    {
-      method: 'POST',
-      headers,
-      redirect:'error',body: JSON.stringify({ name: actionName, input })
-    },
-    timeoutMs
-  )
-  const parsed = await res.json().catch(() => null)
-  if (!res.ok || !parsed || parsed.ok === false) {
-    throw new Error(parsed?.error || `Hub 请求失败 (HTTP ${res.status})`)
+  const url=cfg.hubUrl+'/api/request'
+  const options={method:'POST',headers,redirect:'error',body:JSON.stringify({name:actionName,input})}
+  let out
+  if (type==='runNode' || type==='queue') {
+    out=await postChat(url,options,type==='queue')
+  } else {
+    const timeoutMs = ['mindflow.replyChildQuestion','mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.spawnSubagent'].includes(actionName) ? 35000 : 12000
+    const res=await fetchWithTimeout(url,options,timeoutMs)
+    const parsed=await res.json().catch(()=>null)
+    if (!res.ok || !parsed || parsed.ok===false) throw Error(parsed?.error || 'Hub 请求失败 (HTTP '+res.status+')')
+    out=parsed.output
   }
-  const out = parsed.output
   // Null means local mode to the router, never a safe retry after a remote launch.
   if (actionName==='mindflow.spawnSubagent' && (out?.ok===false || typeof out?.childNodeId!=='string' || !out.childNodeId.trim())) {
     throw Error('远端子代理派发结果未确认，请先核对画布，避免重复派发')

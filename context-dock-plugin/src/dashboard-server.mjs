@@ -94,7 +94,7 @@ async function readJsonBodyBounded(req) {
   for await (const chunk of req) {
     total += chunk.length
     if (total > MAX_BODY_BYTES) {
-      const err = new Error('Request body exceeds 8MB limit')
+      const err = new Error('请求体超过 '+(MAX_BODY_BYTES / 1024 / 1024)+' MiB 限制，请减小附件后再试')
       err.statusCode = 413
       throw err
     }

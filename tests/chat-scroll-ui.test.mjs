@@ -9,9 +9,11 @@ const frames=p=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>re
 const pane='#ins-messages'
 const gap=p=>p.locator(pane).evaluate(el=>Math.round(el.scrollHeight-el.clientHeight-el.scrollTop))
 
-async function fixture(t,browser) {
+async function fixture(t,browser,length=48) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const errors=[]
+  const preview=Promise.withResolvers()
+  t.after(()=>preview.resolve())
   const receipt=Promise.withResolvers()
   t.after(async()=>{receipt.resolve();await context.close();assert.deepEqual(errors,[])})
   const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
@@ -19,7 +21,7 @@ async function fixture(t,browser) {
   page.nodes=[node]
   snap.tabLabels={}
   Object.assign(node,{title:'调研记录',orcaSessionId:'demo',sessionHost:'local',liveState:'done',prompt:'',note:''})
-  const entries=Array.from({length:48},(_,i)=>({ordinal:i+1,role:i%2?'assistant':'user',text:'历史记录第 '+(i+1)+' 条，核对站点。'}))
+  const entries=Array.from({length},(_,i)=>({ordinal:i+1,role:i%2?'assistant':'user',text:'历史记录第 '+(i+1)+' 条，核对站点。'}))
   const append=(text,role='assistant')=>{
     entries.push({ordinal:entries.length+1,role,text})
     node.lastAssistantMessage=text
@@ -32,6 +34,10 @@ async function fixture(t,browser) {
     const respond=output=>route.fulfill({json:{ok:true,output}})
     if (name==='mindflow.getSnapshot' || (name==='mindflow.mutate' && input.op==='selectNode')) return respond(snap)
     if (name==='mindflow.readChat') return respond({entries,state:node.liveState,epoch:'demo',orcaSessionId:'demo'})
+    if (name==='mindflow.readImage') {
+      await preview.promise
+      return respond({dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='})
+    }
     if (name==='mindflow.runNode') {
       await receipt.promise
       append(input.promptOverride,'user')
@@ -59,12 +65,15 @@ async function fixture(t,browser) {
   await p.evaluate(()=>document.fonts.ready.then(()=>true))
   await frames(p)
   assert.ok(Math.abs(await gap(p))<=2,'initial history opens at bottom')
-  const update=async text=>{
+  const update=async (text,held=false)=>{
     append(text)
     await p.evaluate(s=>window.feed.dispatchEvent(new MessageEvent('mindflow.changed',{data:JSON.stringify(s)})),snap)
-    await rendered(text)
+    if (held) {
+      await p.waitForFunction(text=>document.querySelector('#ins-messages').history?.entries.at(-1)?.text===text,text)
+      await frames(p)
+    } else await rendered(text)
   }
-  return {p,node,entries,update,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
+  return {p,node,entries,update,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
 }
 
 // Use a wheel gesture and a text range. Measuring scrollTop alone misses a
@@ -112,8 +121,78 @@ async function stable(t,f,rounds) {
 test('chat reading position in isolated Chromium',{
   skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' && 'Set MINDFLOW_DIALOG_TESTS=1 for Chromium'
 },async t=>{
-  const browser=await launchChromium()
+  const browser=await launchChromium({scrollbars:true})
   t.after(()=>browser.close())
+  await t.test('native right scrollbar drags during live updates without moving the canvas',async t=>{
+    const f=await fixture(t,browser,260),{p}=f
+    const box=p.locator(pane),r=await box.boundingBox()
+    const canvas=()=>p.locator('#canvas-plane').evaluate(el=>el.style.transform)
+    const before=await canvas()
+    const x=r.x+r.width-13,y=r.y+r.height-12
+    await p.mouse.move(x,y)
+    await p.mouse.down()
+    let last=await box.evaluate(b=>b.scrollTop)
+    for (let i=1;i<=4;i++) {
+      await p.mouse.move(x,y-i*58,{steps:4})
+      await frames(p)
+      const top=await box.evaluate(b=>b.scrollTop)
+      assert.ok(top<last-300,'thumb must move up with pointer, got '+(top-last))
+      await f.update('拖动中收到进展 '+i,true)
+      assert.ok(Math.abs(await box.evaluate(b=>b.scrollTop)-top)<=2)
+      last=top
+    }
+    await p.mouse.up()
+    await box.locator('.msg-body').filter({hasText:'拖动中收到进展 4'}).waitFor()
+    assert.ok(Math.abs(await box.evaluate(b=>b.scrollTop)-last)<=2)
+    // The new content changed the track ratio. Grab the thumb at its new center.
+    const center=await box.evaluate(b=>{
+      const h=b.clientHeight, thumb=Math.max(32,h*h/b.scrollHeight)
+      return thumb/2+(h-thumb)*b.scrollTop/(b.scrollHeight-h)
+    })
+    await p.mouse.move(x,r.y+center)
+    await p.mouse.down()
+    await p.mouse.move(x,r.y+r.height-1,{steps:6})
+    await p.mouse.up()
+    await frames(p)
+    await f.update('拖回底部后跟随')
+    assert.ok(Math.abs(await gap(p))<=2)
+    await wheel(p,-90)
+    assert.equal(await canvas(),before)
+    await p.mouse.move(80,r.y+r.height/2)
+    await p.mouse.wheel(0,90)
+    await p.waitForFunction(before=>document.querySelector('#canvas-plane').style.transform!==before,before)
+  })
+  await t.test('upward wheel wins a simultaneous refresh and streamed text stays below',async t=>{
+    const f=await fixture(t,browser,260),{p}=f
+    const box=p.locator(pane),r=await box.boundingBox()
+    await p.mouse.move(r.x+r.width/2,r.y+r.height/2)
+    f.node.liveState='working'
+    for (let i=0;i<4;i++) {
+      const before=await box.evaluate(b=>b.scrollTop)
+      await p.mouse.wheel(0,-81)
+      await f.update('滚动中追加 '+i)
+      const moved=before-await box.evaluate(b=>b.scrollTop)
+      assert.ok(Math.abs(moved-81)<=2,'wheel moved '+moved+'px')
+    }
+    const anchor=await position(p)
+    f.entries.at(-1).text+='\n\n连续流式输出。'.repeat(32)
+    await f.update('流式更新完成')
+    assert.ok(Math.abs((await position(p,anchor.text)).y-anchor.y)<=2)
+  })
+  await t.test('late preview above the reader preserves the visible text',async t=>{
+    const f=await fixture(t,browser),{p}=f
+    f.entries[0].images=[{path:'/demo/history.png'}]
+    await f.update('等待预览')
+    await wheel(p,-1100)
+    const anchor=await position(p)
+    const thumb=p.locator(pane+' [data-preview]')
+    const height=(await thumb.boundingBox()).height
+    f.decode()
+    await thumb.locator('img').waitFor({state:'attached'})
+    await frames(p)
+    assert.notEqual((await thumb.boundingBox()).height,height)
+    assert.ok(Math.abs((await position(p,anchor.text)).y-anchor.y)<=2)
+  })
   await t.test('small upward gesture inside the old 90px threshold stops following',async t=>{
     const f=await fixture(t,browser)
     await wheel(f.p,-56)

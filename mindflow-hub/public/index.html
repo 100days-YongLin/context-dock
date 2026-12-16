@@ -2047,6 +2047,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   body.linking-mode .wf-node .in-port { opacity:1; }
   .inspector-drawer { container-type:inline-size; }
   .ins-messages { overflow-anchor:none; overflow-x:hidden; overscroll-behavior:contain; }
+  @media (pointer:fine) {
+    /* Keep a native drag target wider than the visible thumb. */
+    .ins-messages { scrollbar-width:auto; scrollbar-color:auto; scrollbar-gutter:stable; }
+    .ins-messages::-webkit-scrollbar { width:16px; }
+    .ins-messages::-webkit-scrollbar-thumb {
+      min-height:32px; border:4px solid transparent; border-radius:12px;
+      background:color-mix(in srgb,var(--muted) 65%,transparent); background-clip:padding-box;
+    }
+    .ins-messages::-webkit-scrollbar-thumb:is(:hover,:active) { background-color:var(--muted); }
+  }
   .ins-messages .msg-card { position:relative; min-width:0; margin-bottom:18px; font-size:14px; line-height:1.65; }
   .ins-messages .msg-card.user { padding:8px 14px; border:0; max-width:85%; border-radius:16px 16px 5px 16px; background:var(--bubble-user); }
   .ins-messages .msg-card.assistant { padding:0; width:100%; max-width:100%; border:0; background:none; }
@@ -10763,6 +10773,28 @@ SOFTWARE.
   function chatViewport(box) {
     if (box.viewport) return box.viewport;
     let following=true, top=box.scrollTop, anchor=null, rows=[];
+    // Changing scrollHeight while the native thumb is held moves the reader
+    // even with a stationary pointer. Coalesce only the visual update.
+    let dragging=false, pending=null;
+    function release() {
+      if (!dragging) return;
+      dragging=false;
+      const paint=pending;
+      pending=null;
+      if (paint && ui.inspectorOpen) {
+        readScroll();
+        paint();
+      }
+    }
+    box.addEventListener('pointerdown',event=>{
+      if (event.target!==box || event.button!==0 || event.pointerType!=='mouse') return;
+      const x=event.clientX-box.getBoundingClientRect().left;
+      if (x>=box.clientWidth && box.scrollHeight>box.clientHeight) dragging=true;
+    });
+    for (const type of ['pointerup','pointercancel','blur']) window.addEventListener(type,release);
+    window.addEventListener('pointermove',event=>{
+      if (dragging && !event.buttons) release();
+    });
     function remember() {
       top=box.scrollTop;
       anchor=null;
@@ -10790,22 +10822,43 @@ SOFTWARE.
       remember();
     }
     function restore() {
-      if (following) box.scrollTop=box.scrollHeight;
+      // Even writing the current offset can interrupt a native scroll gesture.
+      let target=top;
+      if (following) target=Math.max(0,box.scrollHeight-box.clientHeight);
       else if (anchor) {
         const row=anchor.row.isConnected ? anchor.row :
           box.querySelector('[data-chat-row="'+CSS.escape(anchor.key)+'"],[data-opt-card="'+CSS.escape(anchor.key)+'"]');
-        if (row) box.scrollTop+=row.getBoundingClientRect().top-anchor.y;
-        else box.scrollTop=top;
-      } else box.scrollTop=top;
+        if (row) target=box.scrollTop+row.getBoundingClientRect().top-anchor.y;
+      }
+      if (Math.abs(target-box.scrollTop)>=0.5) box.scrollTop=target;
       remember();
     }
     const observer=new ResizeObserver(()=>{
       readScroll();
       restore();
     });
+    // A stream update can arrive between wheel and the compositor's first scroll.
+    // Pause immediately, leaving movement and nested scrolling to the browser.
+    box.addEventListener('wheel',event=>{
+      if (!following || event.deltaY>=0 || event.ctrlKey || event.metaKey || box.scrollTop<=0) return;
+      for (let el=event.target;el && el!==box;el=el.parentElement) {
+        if (el.scrollTop>0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
+      }
+      following=false;
+      remember();
+    },{passive:true});
     box.addEventListener('scroll',readScroll,{passive:true});
     return box.viewport={
+      hold(paint) {
+        if (!dragging) return false;
+        pending=paint;
+        return true;
+      },
       before(mode) {
+        if (mode) {
+          dragging=false;
+          pending=null;
+        }
         readScroll();
         if (mode==='end' || mode==='start') {
           following=mode==='end';
@@ -10840,8 +10893,13 @@ SOFTWARE.
       const node=activePage()?.nodes.find(n=>n.id===nodeId);
       reconcileOptimisticSends(nodeId,messages,pageId,box.history?.orcaSessionId || node?.orcaSessionId,box.history?.epoch);
     }
-    const optHtml = renderOptimisticBubblesHtml(nodeId,pageId);
     if (getNodeOptimisticSends(nodeId).some(o=>o.pageId===pageId && o.state==='sending')) turnFiles.clear();
+    const render=()=>renderChatRows(box,viewport,nodeId,pageId,html);
+    if (!viewport.hold(render)) render();
+  }
+
+  function renderChatRows(box,viewport,nodeId,pageId,html) {
+    const optHtml = renderOptimisticBubblesHtml(nodeId,pageId);
     const effectiveBase = optHtml && box.isPlaceholder ? '' : html;
     const fullHtml = effectiveBase + optHtml;
     const changed=box.lastHtml !== fullHtml;

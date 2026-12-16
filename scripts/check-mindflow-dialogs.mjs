@@ -34,7 +34,7 @@ export function sampleSnapshot() {
       models:[{value:'antigravity::gemini-4-neon',label:'Gemini 4 Neon'}]}}
 }
 
-export function launchChromium() {
+export function launchChromium({scrollbars=false}={}) {
   const require=createRequire(import.meta.url)
   let modulePath
   try { modulePath=require.resolve('playwright') }
@@ -45,7 +45,7 @@ export function launchChromium() {
     process.env.PLAYWRIGHT_BROWSERS_PATH=path.join(base,'browsers')
   }
   // Never connect to a running browser or pass a persistent user data directory.
-  return require(modulePath).chromium.launch({channel:'chromium',headless:true})
+  return require(modulePath).chromium.launch({channel:'chromium',headless:true,ignoreDefaultArgs:scrollbars?['--hide-scrollbars']:[]})
 }
 
 // Runs in the page. Native field values can scroll internally. The controls

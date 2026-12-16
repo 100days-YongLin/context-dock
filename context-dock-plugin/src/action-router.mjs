@@ -53,6 +53,7 @@ import {
   listDirectoryEntries,
   pasteNodeContexts,
   recordTaskOutput,
+  saveVaultState,
   selectNodeWithAncestors,
   setFocusedNode,
   setMountedVaultDir,
@@ -452,15 +453,13 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     case 'mindflow.spawnSubagent': {
       requireManaged(payload)
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.spawnSubagent', payload || {}, extra)
-      if (remote) {
-        saveVaultState(vaultDir, {})
-        return remote
-      }
-      const localRes = await spawnLocalMindflowSubagent(vaultDir, payload || {})
-      saveVaultState(vaultDir, {})
-      return {
-        ...localRes,
-        snapshot: { ...localRes.snapshot, hubConfig: getHubConfig(vaultDir) }
+      const result = remote || await spawnLocalMindflowSubagent(vaultDir, payload || {})
+      // The child already exists. A failed watcher notification must not invite a second launch.
+      try { saveVaultState(vaultDir, {}) }
+      catch { console.warn('子代理已派发，资料库刷新通知失败，请手动刷新画布。') }
+      return remote || {
+        ...result,
+        snapshot: { ...result.snapshot, hubConfig: getHubConfig(vaultDir) }
       }
     }
 

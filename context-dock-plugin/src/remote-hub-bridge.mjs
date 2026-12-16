@@ -828,6 +828,10 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     throw new Error(parsed?.error || `Ubuntu Hub 请求失败 (HTTP ${res.status})`)
   }
   const out = parsed.output
+  // Null means local mode to the router, never a safe retry after a remote launch.
+  if (actionName==='mindflow.spawnSubagent' && (out?.ok===false || typeof out?.childNodeId!=='string' || !out.childNodeId.trim())) {
+    throw Error('远端子代理派发结果未确认，请先核对画布，避免重复派发')
+  }
   if ((actionName==='mindflow.replyChildQuestion' && (!out || out.questionId!==input.questionId || out.orcaSessionId!==input.expectedSessionId)) ||
       (actionName==='mindflow.runNode' && input.answerQuestion && !Array.isArray(out?.pages))) {
     throw Error('远端答复结果未知，请核对原会话，避免重复发送')

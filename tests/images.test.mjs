@@ -15,7 +15,9 @@ const mb=1024*1024
 
 test('image validation checks types, base64, signatures and decoded message limits',()=>{
   assert.equal(validateIncomingImages([png,image('jpeg','\xff\xd8\xff'),image('webp','RIFF1234WEBP'),image('gif','GIF89a')]).length,4)
-  for (const value of [null,{},Array(5).fill(png),[image('svg+xml','svg')],[image('png','GIF89a')],
+  assert.equal(validateIncomingImages(Array(10).fill(png)).length,10)
+  assert.throws(()=>validateIncomingImages(Array(11).fill(png)),/10 张图片/)
+  for (const value of [null,{},[image('svg+xml','svg')],[image('png','GIF89a')],
     [{...png,type:'image/jpeg'}],[{dataUrl:png.dataUrl+'?'}],[image('jpeg','text')]]) {
     assert.throws(()=>validateIncomingImages(value))
   }

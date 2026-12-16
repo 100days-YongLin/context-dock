@@ -1,7 +1,7 @@
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
-import { resolveTaskPath, referenceMetadata, chatPathAttachment } from './attachments-local.mjs'
+import { resolveTaskPath, referenceMetadata, chatPathAttachments } from './attachments-local.mjs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
@@ -84,8 +84,9 @@ export async function pickMacFiles({defaultDir='',chat=false}={}) {
     throw Error('无法打开本机文件选择器')
   }
   const paths=stdout.replace(/\n$/,'').split('\0').filter(Boolean)
-  if (paths.length>(chat?8:5)) throw Error('一次最多选择 '+(chat?8:5)+' 个文件')
-  return {cancelled:false,files:paths.map(chat?chatPathAttachment:referenceMetadata)}
+  if (chat) return {cancelled:false,files:chatPathAttachments(paths)}
+  if (paths.length>5) throw Error('一次最多选择 5 个文件')
+  return {cancelled:false,files:paths.map(referenceMetadata)}
 }
 
 export async function pickMacPath({

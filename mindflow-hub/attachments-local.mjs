@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 const MB = 1024 * 1024
+export const maxChatImages=10, maxChatFiles=8
 
 function detectImageMime(bytes) {
   if (!bytes || bytes.length < 8) return ''
@@ -70,7 +71,7 @@ export async function resolveDroppedFilesLocal({items=[],workDir=''}={},run=exec
   if (process.platform!=='darwin' || !Array.isArray(items) || !items.length) return {matches:[]}
   const pools=await pasteboardPaths(true,run)
   const roots=[expandHomeDir(workDir),...['Work','Desktop','Downloads'].map(d=>path.join(os.homedir(),d))].filter(Boolean)
-  const matches=await Promise.all(items.slice(0,8).map(async(item,index)=>{
+  const matches=await Promise.all(items.slice(0,maxChatFiles).map(async(item,index)=>{
     const name=String(item?.name || '').normalize('NFC')
     if (!name || name.length>255 || /[\/\x00-\x1f]/.test(name) || privateFile(name)) return null
     const candidates=(paths,spotlight=false)=>{
@@ -114,19 +115,34 @@ export function chatPathAttachment(filePath) {
   return {name,size,mimeType:'application/octet-stream',isImage:false,localPath:filePath}
 }
 
-export async function readClipboardFilesLocal({hintText='',pathsOnly=false}={}) {
+// Finder supplies one mixed selection. Classify before applying each limit.
+export function chatPathAttachments(paths,{ignoreMissing=false}={}) {
+  if (paths.length>maxChatImages+maxChatFiles) throw Error('每条消息最多添加 '+maxChatImages+' 张图片和 '+maxChatFiles+' 个文件')
+  const files=[]
+  let bytes=0,images=0
+  for (const p of paths) {
+    try {
+      const item=chatPathAttachment(p)
+      if (item.isImage) {
+        if (++images>maxChatImages) throw Error('每条消息最多添加 '+maxChatImages+' 张图片')
+        if ((bytes+=item.size)>8*MB) throw Error('图片总大小不能超过 8MB')
+      } else if (files.length-images>=maxChatFiles) throw Error('每条消息最多添加 '+maxChatFiles+' 个附件文件')
+      files.push(item)
+    } catch (e) { if (!ignoreMissing || e.code!=='ENOENT') throw e }
+  }
+  return files
+}
+
+export async function readClipboardFilesLocal({hintText='',pathsOnly=false}={},run=execFileAsync) {
   if (process.platform!=='darwin') return {files:[]}
-  const [paths=[]]=await pasteboardPaths(false,execFileAsync)
+  const [paths=[]]=await pasteboardPaths(false,run)
   const hints=String(hintText).split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
   if (!hints.every(line=>paths.some(p=>line===path.basename(p) || line===p || line===encodeURI('file://'+p)))) return {files:[]}
+  if (!pathsOnly) return {files:chatPathAttachments(paths,{ignoreMissing:true})}
   const files=[]
-  let bytes=0
-  for (const p of paths.slice(0,8)) {
-    try {
-      const item=pathsOnly?referenceMetadata(p):chatPathAttachment(p)
-      if (item.isImage && (bytes+=item.size)>8*MB) throw Error('图片总大小不能超过 8MB')
-      files.push(item)
-    } catch (e) { if (e.code!=='ENOENT') throw e }
+  for (const p of paths.slice(0,maxChatFiles)) {
+    try { files.push(referenceMetadata(p)) }
+    catch (e) { if (e.code!=='ENOENT') throw e }
   }
   return {files}
 }

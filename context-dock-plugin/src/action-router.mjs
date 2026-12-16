@@ -78,7 +78,7 @@ export async function callRemoteHubIfEnabled(vaultDir,action,input={},options) {
         return localBots(vaultDir).test(draft)
       }
     }
-    throw Error('远端 Ubuntu Hub 服务版本较旧，请重启/更新远端 Hub 后重试（'+action+'）')
+    throw Error('远端 Hub 服务版本较旧，请重启/更新远端 Hub 后重试（'+action+'）')
   }
 }
 
@@ -365,7 +365,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         autoPin: typeof payload?.autoPin === 'boolean' ? payload.autoPin : undefined,
         checked: payload?.checked !== false
       })
-      // 若已接入远端 Ubuntu Hub，立即推送最新素材架心跳，确保画布刷新即刻可见、零延迟
+      // 若已接入远端 Hub，立即推送最新素材架心跳，确保画布刷新即刻可见、零延迟
       await triggerEmbeddedHeartbeat(vaultDir).catch(() => {})
       return bound
     }

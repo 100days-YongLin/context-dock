@@ -45,21 +45,14 @@
     renderProjectTabs(curPage);
 
 
-    // 3. Ubuntu Hub 与在线算力机状态胶囊
-    const hubBtn = document.getElementById('hub-status-btn');
-    const hosts = ui.snap.catalog?.hosts || [];
-    const onlineCount = hosts.filter((h) => h.online !== false && h.kind !== 'placeholder').length;
-    const mode = ui.snap.hubMode || 'local';
-    const hubCfg = ui.snap.hubConfig || {};
-    if (mode === 'standalone') {
-      hubBtn.innerHTML = `<span class="dot ${ui.hubDisconnected ? 'offline' : 'online'}"></span><span class="hide-mobile-text">Ubuntu Hub · </span><span>${onlineCount}台</span>`;
-    } else if (mode === 'remote-bridged' || (hubCfg.enabled && hubCfg.hubUrl)) {
-      const ok = hubCfg.connected !== false && !hubCfg.lastError;
-      hubBtn.innerHTML = `<span class="dot ${ok ? 'online' : 'working'}"></span><span class="hide-mobile-text">${ok ? 'Ubuntu Hub · ' : ''}</span><span>${ok ? `${onlineCount}台` : '重连中'}</span>`;
-    } else {
-      hubBtn.innerHTML = `<span class="dot online"></span>${ICONS.server}<span class="hide-mobile-text">本地直连</span>`;
-    }
+    renderDeviceStatus();
+  }
 
+  function renderDeviceStatus() {
+    const button=byId('hub-status-btn');
+    const {label,count,retrying,online}=deviceSummary(ui.snap,ui.snap.hubConfig);
+    button.title=button.ariaLabel='运行设备 · '+label+' · '+count;
+    button.innerHTML=`<span class="dot ${retrying?'working':online?'online':'offline'}"></span><span class="hide-mobile-text">${label} · </span><span>${retrying?'重连中':count}</span>`;
   }
 
   /* ================= 思维导图工作流树构建与渲染 ================= */
@@ -602,7 +595,7 @@
        ${itemsHtml}
        <div class="pop-divider"></div>
        <button class="pop-item" data-action="open-hub-modal">
-         <span class="pop-item-left">${ICONS.server}<span>设备、部署与机器人…</span></span>
+         <span class="pop-item-left">${ICONS.server}<span>管理设备…</span></span>
        </button>`
     );
   }

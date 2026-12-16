@@ -47,7 +47,7 @@
     }
   });
 
-  /* ================= 模态框：多算力机工作区选择 & Ubuntu Hub 总控 ================= */
+  /* ================= 模态框：工作区与设备选择 ================= */
   function openAddWorkspaceModal(preselectedGroup = '') {
     const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
     window._sortedModalProjects = sorted;
@@ -142,94 +142,12 @@
   }
 
   async function openHubModal() {
-    let cfg = ui.snap?.hubConfig || {};
-    try {
-      cfg = await callHub('mindflow.getHubConfig', {});
-    } catch {}
-
-    const isStandaloneServer = cfg.mode === 'standalone';
-    const hosts = ui.snap?.catalog?.hosts || [];
-    const safeOrigin =
-      window.location.origin && window.location.origin !== 'null'
-        ? window.location.origin
-        : (cfg.hubUrl || '');
-    const workerHub=isStandaloneServer?safeOrigin:cfg.hubUrl;
-
-    const hostsListHtml = hosts.map((h) => {
-      const online = h.online !== false && h.kind !== 'placeholder';
-      return `
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:var(--recessed);border:1px solid var(--border)">
-          <span style="display:inline-flex;align-items:center;gap:7px;font-weight:550">
-            <span class="dot ${online ? 'online' : 'offline'}"></span>
-            <span>${esc(stripLeadingEmoji(h.label))}</span>
-          </span>
-          <span style="font-size:11.5px;color:${online ? 'var(--success)' : 'var(--muted)'}">${online ? '在线 · 随时可派发' : '离线'}</span>
-        </div>
-      `;
-    }).join('');
-
-    const ubuntuCmd = `git clone https://github.com/100days-YongLin/context-dock.git && cd context-dock\nbash mindflow-hub/deploy/install-ubuntu-hub.sh --port 18960`;
-    const macMiniCmd = !workerHub ? '' : `bash mindflow-hub/deploy/install-mac-worker.sh \\\n  --hub ${workerHub} \\\n  --token ${cfg.token || '<MINDFLOW_TOKEN>'} \\\n  --id mac-mini --name "Mac Mini"`;
-    window._copyUbuntuCmd = ubuntuCmd;
-    window._copyMacMiniCmd = macMiniCmd;
-
-    openModal(`
-      <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">设备、部署与机器人</strong>
-        <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
-      </div>
-
-      ${deployManager()}${botManager()}
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <span class="field-label">已接入的设备</span>
-        ${hostsListHtml}
-      </div>
-
-      ${!isStandaloneServer ? `
-        <div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--pill);border:1px solid var(--border)">
-          <div style="font-weight:600;font-size:12.5px">将本机 Orca 接入你的 24/7 Ubuntu Hub</div>
-          <div>
-            <label class="field-label">Ubuntu Hub 访问地址（留空则保持纯本地直连模式）</label>
-            <input id="hub-url-inp" class="field-input" placeholder="例如 http://hub.example.org:18960" value="${esc(cfg.hubUrl || '')}" />
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <div style="flex:1;min-width:160px">
-              <label class="field-label">访问密钥 (MINDFLOW_TOKEN)</label>
-              <input id="hub-token-inp" type="password" class="field-input" placeholder="Ubuntu 部署输出的 Token" value="${esc(cfg.token || '')}" />
-            </div>
-            <div style="width:160px">
-              <label class="field-label">本机算力显示名</label>
-              <input id="hub-wname-inp" class="field-input" placeholder="MacBook Pro" value="${esc(cfg.workerName || 'MacBook Pro')}" />
-            </div>
-          </div>
-          ${cfg.lastError ? `<div style="font-size:11.5px;color:var(--amber-fg)">上次连接提示：${esc(cfg.lastError)}</div>` : ''}
-          </div><footer class="mf-foot">
-            ${cfg.enabled ? `<button class="mf-danger-btn" data-action="disconnect-remote-hub">切回本地直连</button>` : ''}
-            ${formCancel}<button class="icon-pill-btn primary" data-action="save-remote-hub">保存并接入 Ubuntu Hub</button>
-          </footer>
-      ` : `
-        <div style="font-size:12px;color:var(--success);padding:8px 11px;border-radius:9px;background:var(--codex-soft)">
-          当前页面直接运行于独立后端 Hub (${esc(cfg.hostname || safeOrigin)}) · 支持手机浏览器全天候访问
-        </div>
-      `}
-
-      <details class="hub-setup"><summary>部署与接入命令</summary>
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <div style="display:flex;align-items:center;justify-content:space-between">
-          <span class="field-label" style="margin:0">1. Ubuntu 服务器一键常驻部署</span>
-          <button class="mini-tool" data-action="copy-ubuntu-cmd">${ICONS.copy}<span>复制</span></button>
-        </div>
-        <div class="code-box">${esc(ubuntuCmd)}</div>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <div style="display:flex;align-items:center;justify-content:space-between">
-          <span class="field-label" style="margin:0">2. Mac Mini 24h 常驻算力接入 (launchd)</span>
-          <button class="mini-tool" data-action="copy-macmini-cmd" ${macMiniCmd?'':'disabled'}>${ICONS.copy}<span>复制</span></button>
-        </div>
-        <div class="code-box">${macMiniCmd?esc(macMiniCmd):'请先配置并保存 Ubuntu Hub 访问地址，再复制接入命令。'}</div>
-      </div></details>
-    `,{icon:'tool'});
+    let cfg=ui.snap?.hubConfig || {};
+    try { cfg=await callHub('mindflow.getHubConfig',{}) || cfg; }
+    catch {
+      if (!ui.snap) return showToast('暂时无法获取设备设置，请稍后重试');
+    }
+    showDeviceManager(cfg);
   }
 
   /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
@@ -495,33 +413,7 @@
         return void runUiTask(() => openProject(p));
       }
       if (act === 'create-custom-page') return void runUiTask(createCustomPage);
-      if (act === 'copy-ubuntu-cmd') return void copyText(window._copyUbuntuCmd || '');
-      if (act === 'copy-macmini-cmd') return void copyText(window._copyMacMiniCmd || '');
-      if (act === 'save-remote-hub') {
-        return void runUiTask(async () => {
-          const hubUrl = document.getElementById('hub-url-inp')?.value.trim() || '';
-          const token = document.getElementById('hub-token-inp')?.value.trim() || '';
-          const workerName = document.getElementById('hub-wname-inp')?.value.trim() || 'MacBook Pro';
-          showToast('正在验证并接入 Ubuntu Hub…');
-          await callHub('mindflow.setHubConfig', {
-            enabled: Boolean(hubUrl),
-            hubUrl,
-            token,
-            workerName
-          });
-          closeModal();
-          await reloadSnapshot(true);
-          showToast(hubUrl ? '已成功接入 Ubuntu Hub，本机已上线' : '已切回本地直连模式');
-        });
-      }
-      if (act === 'disconnect-remote-hub') {
-        return void runUiTask(async () => {
-          await callHub('mindflow.setHubConfig', { enabled: false });
-          closeModal();
-          await reloadSnapshot(true);
-          showToast('已切回纯本地直连模式');
-        });
-      }
+      if (act==='copy-setup') return void copyText(actionEl.closest('section').querySelector('pre').textContent);
       return;
     }
 
@@ -543,7 +435,7 @@
       return;
     }
     const cfg=ui.snap?.hubConfig;
-    byId('hub-reconnect-url').textContent=cfg?.hubUrl || '';
+    byId('hub-reconnect-url').textContent=cfg?.hubUrl ? displayHubUrl(cfg.hubUrl) : '';
     overlay.querySelector('[data-action="open-hub-modal"]').hidden=!(isOrcaFrame || ui.snap?.hubMode==='remote-bridged' || cfg?.enabled);
     if (!overlay.open) {
       if (ui.linkingFromId) cancelLinkMode();
@@ -585,6 +477,7 @@
       } catch {
         ui.hubDisconnected=true;
         syncConnectionOverlay();
+        if (ui.snap) renderDeviceStatus();
         return;
       }
       ui.hubDisconnected=false;
@@ -592,6 +485,7 @@
         // Never replace the user's active workspace with the read-only fallback.
         ui.snap=ui.snap ? {...ui.snap,remoteUnavailable:true,hubConfig:snapshot.hubConfig || ui.snap.hubConfig} : snapshot;
         syncConnectionOverlay();
+        if (ui.snap) renderDeviceStatus();
         return;
       }
       if (version !== navigationVersion || hiddenSnapDirty || before!==ui.snap) return;

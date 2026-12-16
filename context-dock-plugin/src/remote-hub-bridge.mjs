@@ -78,7 +78,7 @@ function remoteHubFilePath(vaultDir) {
 function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', {encoding:'utf8',mode:0o600})
   fs.renameSync(tmp, filePath)
 }
 
@@ -130,7 +130,6 @@ export function getHubConfig(vaultDir = getMountedVaultDir()) {
     mode: cfg.enabled && cfg.hubUrl ? 'remote-bridged' : 'local',
     enabled: cfg.enabled,
     hubUrl: cfg.hubUrl,
-    token: cfg.token,
     tokenConfigured: Boolean(cfg.token),
     workerId: cfg.workerId,
     workerName: cfg.workerName,
@@ -678,7 +677,10 @@ export async function setHubConfig(vaultDir = getMountedVaultDir(), payload = {}
   const prev = readRemoteHubConfig(vaultDir)
   const hubUrl =
     typeof payload.hubUrl === 'string' ? normalizeHubUrl(payload.hubUrl) : prev.hubUrl
-  const token = typeof payload.token === 'string' ? payload.token.trim() : prev.token
+  // Omission retains the saved credential only at the exact saved endpoint.
+  const sameHub = Boolean(hubUrl && hubUrl === prev.hubUrl)
+  const token = typeof payload.token === 'string' ? payload.token.trim() : sameHub ? prev.token : ''
+  if (!sameHub && token && token === prev.token) throw Error('Hub 地址已改变，请填写新 Hub 的访问密钥')
   const workerName =
     typeof payload.workerName === 'string' && payload.workerName.trim()
       ? payload.workerName.trim()
@@ -686,36 +688,44 @@ export async function setHubConfig(vaultDir = getMountedVaultDir(), payload = {}
   const workerId =
     typeof payload.workerId === 'string' && payload.workerId.trim()
       ? slugifyHost(payload.workerId)
-      : slugifyHost(workerName)
+      : prev.hubUrl ? prev.workerId : slugifyHost(workerName)
   const enabled =
     typeof payload.enabled === 'boolean' ? Boolean(payload.enabled && hubUrl) : Boolean(hubUrl)
 
+  if (enabled) {
+    let url
+    try { url = new URL(hubUrl) } catch { throw Error('Hub 地址无效') }
+    if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw Error('请单独填写 Hub 地址和访问密钥')
+    }
+  }
   if (enabled && hubUrl && !payload.skipVerify) {
     let healthRes
     try {
-      healthRes = await fetchWithTimeout(`${hubUrl}/api/health`, { method: 'GET' }, 6000)
+      healthRes = await fetchWithTimeout(`${hubUrl}/api/health`, { method: 'GET', redirect: 'error' }, 6000)
     } catch (err) {
       throw new Error(
-        `无法连通远端 Ubuntu Hub (${hubUrl})，请确认服务已启动且端口已放通 (${err instanceof Error ? err.message : err})`
+        `无法连通远端 Hub (${hubUrl})，请确认服务已启动且端口已放通 (${err instanceof Error ? err.message : err})`
       )
     }
     if (!healthRes.ok) {
-      throw new Error(`远端 Ubuntu Hub 响应异常 (HTTP ${healthRes.status})`)
+      throw new Error(`远端 Hub 响应异常 (HTTP ${healthRes.status})`)
     }
     const headers = { 'Content-Type': 'application/json' }
     if (token) headers.Authorization = `Bearer ${token}`
     const authRes = await fetchWithTimeout(
       `${hubUrl}/api/request`,
       {
-        method: 'POST',
+        method: 'POST', redirect: 'error',
         headers,
         body: JSON.stringify({ name: 'mindflow.getHubConfig', input: {} })
       },
       6000
     )
-    if (authRes.status === 401) {
+    if (authRes.status === 401 || authRes.status === 403) {
       throw new Error('访问密钥 (MINDFLOW_TOKEN) 验证失败，请检查 Token 是否一致')
     }
+    if (!authRes.ok) throw Error(`远端 Hub 验证失败 (HTTP ${authRes.status})`)
   }
 
   writeJsonAtomic(remoteHubFilePath(vaultDir), {
@@ -840,7 +850,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   )
   const parsed = await res.json().catch(() => null)
   if (!res.ok || !parsed || parsed.ok === false) {
-    throw new Error(parsed?.error || `Ubuntu Hub 请求失败 (HTTP ${res.status})`)
+    throw new Error(parsed?.error || `Hub 请求失败 (HTTP ${res.status})`)
   }
   const out = parsed.output
   // Null means local mode to the router, never a safe retry after a remote launch.

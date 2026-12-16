@@ -940,17 +940,17 @@ test('edge drag updates only adjacent paths from cached local rectangles',()=>{
   assert.equal(layer.children[2].d,undefined)
 })
 
-test('endpoint menu combines device overrides, Ubuntu and SSH without inventing connectivity',async()=>{
+test('endpoint menu combines device overrides, the Hub and SSH without inventing connectivity',async()=>{
   const {serverStatus}=await import('../mindflow-hub/context.mjs')
   const read=file=>fs.readFileSync(new URL('../mindflow-ui/'+file,import.meta.url),'utf8')
   const snap={catalog:{hosts:[{id:'auto'},{id:'mac',label:'MacBook Pro',online:true},{id:'mini',label:'Mac Mini',online:false}]},
-    hubMode:'standalone',hubHostname:'ubuntu',deployTargets:[
+    hubMode:'standalone',hubHostname:'shared-hub',deployTargets:[
       {id:'t',transport:'device',name:'Mac Mini',deviceId:'mini',deployPath:'/app'},
       {id:'external',name:'测试机',transport:'ssh',sshTarget:'user@host'}]}
   const c=vm.createContext({URL,serverStatus,stripLeadingEmoji:String,ui:{snap},esc:String,ICONS:{serverBadge:'badge',serverMark:'mark'}})
   vm.runInContext(read('deploy.js')+read('resources.js').split('  async function resourceMutation')[0],c)
   const targets=c.resolveDeployTargets(snap)
-  assert.deepEqual(Array.from(targets,t=>t.name+' '+t.status),['MacBook Pro 在线','Mac Mini 离线','Ubuntu 在线','测试机 已配置'])
+  assert.deepEqual(Array.from(targets,t=>t.name+' '+t.status),['MacBook Pro 在线','Mac Mini 离线','Hub 主机 在线','测试机 已配置'])
   const server={...targets[1],kind:'resource',resourceType:'server',title:'Mac Mini'}
   const layout=c.resourceLayout({nodes:[server,{id:'task',downstreamIds:['t']}]})
   assert.equal(layout.edges[0].label,'部署 → Mac Mini')
@@ -968,6 +968,16 @@ test('endpoint menu combines device overrides, Ubuntu and SSH without inventing 
   assert.match(read('canvas.js'),/class="in-port"/)
   snap.hubConfig={hubUrl:'https://host:18960'}
   assert.equal(c.resolveDeployTargets(snap).length,3)
+  snap.hubMode='local'
+  snap.hubConfig.enabled=false
+  snap.catalog.hosts.push({id:'env:design',kind:'environment',label:'设计环境',online:true},
+    {id:'placeholder',kind:'placeholder',online:true},{id:'mac',label:'MacBook Pro',online:true})
+  assert.equal(c.deviceSummary(snap,snap.hubConfig).online,1)
+  assert.equal(c.resolveDeployTargets(snap).some(t=>t.transport==='hub'),false)
+  snap.hubMode='standalone'
+  snap.deployTargets.push({id:'custom',transport:'hub',deviceId:'shared-hub',name:'制作中心'})
+  const configured=c.resolveDeployTargets(snap).filter(t=>t.transport==='hub')
+  assert.deepEqual(Array.from(configured,t=>t.name),['制作中心'])
 })
 
 test('bot input and task output toggle only downstream, shared cards retain their first owner or free coordinates',async()=>{

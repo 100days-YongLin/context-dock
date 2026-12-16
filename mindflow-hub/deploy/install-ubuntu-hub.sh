@@ -29,13 +29,33 @@ if [[ -z "$NODE_BIN" ]]; then
   exit 1
 fi
 
-if [[ -z "$TOKEN" ]]; then
-  TOKEN="$(openssl rand -hex 16 2>/dev/null || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+SERVICE_FILE="/etc/systemd/system/mindflow-hub.service"
+SECRET_FILE="/etc/mindflow-hub.env"
+# Keep an existing key on upgrades, including the original inline unit format.
+if [[ -z "$TOKEN" && -f "$SERVICE_FILE" ]] && ! grep -Fxq "EnvironmentFile=$SECRET_FILE" "$SERVICE_FILE"; then
+  TOKEN="$(sudo sed -n 's/^Environment=MINDFLOW_TOKEN=//p' "$SERVICE_FILE")"
+  if [[ -z "$TOKEN" ]]; then
+    echo 'Existing service has a custom configuration. Provide MINDFLOW_TOKEN explicitly.' >&2
+    exit 1
+  fi
 fi
-
+if [[ -z "$TOKEN" && ! -f "$SECRET_FILE" ]]; then
+  if [[ -f "$SERVICE_FILE" ]]; then
+    echo 'Existing service credential file is missing. Provide MINDFLOW_TOKEN explicitly.' >&2
+    exit 1
+  fi
+  TOKEN="$(openssl rand -hex 16)"
+fi
+if [[ -n "$TOKEN" ]]; then
+  if [[ "$TOKEN" == *$'\n'* || "$TOKEN" == *$'\r'* || "$TOKEN" == *"'"* ]]; then
+    echo 'Use a single-line MINDFLOW_TOKEN without single quotes.' >&2
+    exit 1
+  fi
+  printf "MINDFLOW_TOKEN='%s'\n" "$TOKEN" | sudo install -m 600 /dev/stdin "$SECRET_FILE"
+fi
+unset TOKEN MINDFLOW_TOKEN
 mkdir -p "$DATA_DIR"
 
-SERVICE_FILE="/etc/systemd/system/mindflow-hub.service"
 RUN_USER="$(whoami)"
 
 echo "Installing systemd service: $SERVICE_FILE ..."
@@ -52,7 +72,7 @@ WorkingDirectory=${HUB_DIR}
 Environment=NODE_ENV=production
 Environment=MINDFLOW_PORT=${PORT}
 Environment=MINDFLOW_BIND=0.0.0.0
-Environment=MINDFLOW_TOKEN=${TOKEN}
+EnvironmentFile=${SECRET_FILE}
 Environment=MINDFLOW_DATA_DIR=${DATA_DIR}
 ExecStart=${NODE_BIN} ${HUB_DIR}/server.mjs
 Restart=always
@@ -68,18 +88,11 @@ sudo systemctl restart mindflow-hub.service
 
 echo ""
 echo "=================================================================="
-echo "MindFlow 24/7 Ubuntu Hub is ONLINE"
-echo "------------------------------------------------------------------"
-echo "Local Listen : http://0.0.0.0:${PORT}"
-echo "Auth Token   : ${TOKEN}"
-echo "Data Dir     : ${DATA_DIR}"
-echo "------------------------------------------------------------------"
-echo "1) Expose http://127.0.0.1:${PORT} via Nginx / Caddy / Cloudflare / FRP."
-echo "2) On your 24/7 Mac Mini, run:"
-echo "   bash mindflow-hub/deploy/install-mac-worker.sh \\"
-echo "     --hub https://<YOUR_UBUNTU_ENDPOINT> \\"
-echo "     --token ${TOKEN} \\"
-echo "     --id mac-mini --name \"Mac Mini\""
-echo "3) On your MacBook Pro Orca canvas, click [独立后端 Hub] and paste"
-echo "   the same URL & Token — MacBook Pro will join automatically whenever open."
-echo "=================================================================="
+echo "MindFlow Hub service installed. Check with systemctl is-active mindflow-hub.service"
+echo "Local listen  : http://0.0.0.0:${PORT}"
+echo "Credential    : ${SECRET_FILE} (root only; keep private)"
+echo "Data directory: ${DATA_DIR}"
+echo "Restrict network access before connecting devices. Use HTTPS for remote access."
+echo "In MindFlow, open 运行设备 → 连接 Hub. For a dedicated macOS worker,"
+echo "set MINDFLOW_HUB_URL and MINDFLOW_TOKEN privately, then run:"
+echo "  bash mindflow-hub/deploy/install-mac-worker.sh"

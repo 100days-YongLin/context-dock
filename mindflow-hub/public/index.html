@@ -6504,8 +6504,10 @@ SOFTWARE.
     const retrying=ui.hubDisconnected || snap.remoteUnavailable || (remote && (cfg.connected===false || cfg.lastError));
     const hosts=deviceHosts(snap);
     const label=standalone?'独立 Hub':remote?(retrying?'远程 Hub':'已连接 Hub'):'本机直连';
-    const count=retrying?'正在重连':hosts.filter(h=>h.online===true).length+' 台在线';
-    return {hosts,standalone,remote,retrying,label,count};
+    // An Orca environment can share the same machine and has no device heartbeat.
+    const online=hosts.filter(h=>h.kind!=='environment' && h.online===true).length;
+    const count=retrying?'正在重连':online+' 台在线';
+    return {hosts,standalone,remote,retrying,label,count,online};
   }
 
   function displayHubUrl(value) {
@@ -6527,11 +6529,12 @@ SOFTWARE.
   }
 
   function showDeviceManager(cfg) {
-    const {hosts,standalone,remote,retrying,label,count}=deviceSummary(ui.snap,cfg);
+    const snap=ui.snap || {};
+    const {hosts,standalone,remote,retrying,label,count}=deviceSummary(snap,cfg);
     const localId=remote?cfg.workerId:'local';
     const rows=hosts.map(h=>{
       const local=!standalone && h.id===localId;
-      const state=retrying || h.online==null?'待确认':h.online?'在线':'离线';
+      const state=retrying || h.online==null?'待确认':h.kind==='environment'?(h.online?'运行环境':'离线'):h.online?'在线':'离线';
       return `<li>${deployDot(state)}<span>${esc(h.label || h.id)}</span>${local?'<small>本机</small>':''}<small>${state}</small></li>`;
     }).join('');
     const hint=retrying?'连接恢复前，设备状态暂时无法确认。':
@@ -6544,11 +6547,11 @@ SOFTWARE.
           <div class="device-connection"><small>${hint}</small>
             ${standalone?'':`<button id="configure-hub" class="icon-pill-btn">${remote?'连接设置':'连接 Hub'}</button>`}</div>
         </section>
-        <div class="device-options">
+        ${ui.snap?`<div class="device-options">
           <details><summary>部署目标<small>${resolveDeployTargets(ui.snap).length} 个</small></summary>${deployManager()}</details>
           <details><summary>飞书通知机器人<small>${ui.snap.botTargets?.length || 0} 个</small></summary>${botManager()}</details>
           <details><summary>部署与接入命令<small>按平台查看</small></summary>${setupExamples()}</details>
-        </div>
+        </div>`:''}
       </div>`);
     if (!standalone) byId('configure-hub').onclick=()=>editHubConnection(cfg);
   }
@@ -6571,7 +6574,13 @@ SOFTWARE.
     const panel=byId('modal-panel'),password=byId('hub-token-inp'),error=byId('hub-error');
     const save=panel.querySelector('[data-action="save-remote-hub"]');
     const disconnect=panel.querySelector('[data-action="disconnect-remote-hub"]');
+    const address=byId('hub-url-inp');
     const clear=()=>{password.value='';};
+    address.oninput=()=>{
+      clear();
+      password.placeholder=cfg.tokenConfigured && address.value.trim().replace(/\/+$/,'')===saved?
+        '地址不变时留空保留原密钥':'填写此 Hub 的访问密钥';
+    };
     modal.addEventListener('close',clear,{once:true});
     async function apply(input) {
       if (panel.inert) return;
@@ -6597,7 +6606,7 @@ SOFTWARE.
     }
     save.onclick=()=>{
       let hubUrl=byId('hub-url-inp').value.trim().replace(/\/+$/,'');
-      if (hubUrl && !/^https?:\/\//i.test(hubUrl)) hubUrl='http://'+hubUrl;
+      if (hubUrl && !hubUrl.includes('://')) hubUrl='http://'+hubUrl;
       if (!displayHubUrl(hubUrl)) {
         error.textContent='请填写有效的 Hub 地址，不要包含账号、密码或查询参数。';
         return byId('hub-url-inp').focus();
@@ -7958,9 +7967,9 @@ SOFTWARE.
 
   function renderDeviceStatus() {
     const button=byId('hub-status-btn');
-    const {label,count,retrying}=deviceSummary(ui.snap,ui.snap.hubConfig);
+    const {label,count,retrying,online}=deviceSummary(ui.snap,ui.snap.hubConfig);
     button.title=button.ariaLabel='运行设备 · '+label+' · '+count;
-    button.innerHTML=`<span class="dot ${retrying?'working':'online'}"></span><span class="hide-mobile-text">${label} · </span><span>${retrying?'重连中':count}</span>`;
+    button.innerHTML=`<span class="dot ${retrying?'working':online?'online':'offline'}"></span><span class="hide-mobile-text">${label} · </span><span>${retrying?'重连中':count}</span>`;
   }
 
   /* ================= 思维导图工作流树构建与渲染 ================= */
@@ -12768,7 +12777,7 @@ SOFTWARE.
         .find(item=>item.dir && item.host==='local' && item.project);
       const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
         page?.workDir || '尚未指定目录。直接运行会使用默认目录，无法保证读到你的项目文件。';
-      openModal(formHead('欢迎使用 MindFlow','flow','连接资料，让多个 Agent 并行协作。')+`
+      openModal(formHead('欢迎使用 MindFlow','flow','连接飞书、GitHub 与本地文件，让多个 Agent 并行协作。')+`
         <div class="mf-body">
           <button id="guide-demo" type="button"><span>示例画布 · 零 Token</span><b>看研发、测试和文档如何并行准备发布</b>${ICONS.chevRight}</button>
           <section class="mf-section"><strong>${ui.activeOverview?'活跃总览':esc(page?.title || '我的工作区')}</strong>

@@ -1,0 +1,22 @@
+.device-list {
+  list-style:none; padding:0; margin:0; background:var(--control);
+  border:1px solid var(--dlg-line); border-radius:12px;
+}
+.device-list li { display:flex; align-items:center; gap:10px; padding:12px 14px; }
+.device-list li+li { border-top:1px solid var(--dlg-line); }
+.device-list li span { flex:1; min-width:0; font-weight:550; }
+.device-list li small { flex:none; }
+.device-list li small:not(:last-child) { border-radius:5px; padding:1px 6px; color:var(--accent-fg); background:var(--accent-soft); }
+.device-connection { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:4px; }
+.device-connection button { flex:none; }
+.device-options details { border-top:1px solid var(--dlg-line); }
+.device-options summary { min-height:46px; }
+.device-options .mf-section { padding-bottom:14px; }
+.device-options pre {
+  margin:0; padding:10px; font-size:12px; line-height:1.6; border-radius:8px;
+  white-space:pre-wrap; overflow-wrap:anywhere; background:var(--control);
+}
+.device-options .deploy-line span { min-width:0; }
+.device-settings .mf-danger-btn { align-self:flex-start; }
+.device-settings [role=alert] { color:var(--amber-fg); }
+.device-settings [role=alert]:empty { display:none; }

@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# MindFlow Compute Worker — macOS (Mac Mini 24/7 launchd Installer)
-# Starts headless `orca serve --supervise` + `worker-agent.mjs` automatically on boot
-# so your Mac Mini stays online 24/7 for commuting phone & remote Ubuntu Hub dispatches.
-# ==============================================================================
+# Optional macOS launchd installation for a dedicated Orca worker.
+umask 077
 set -euo pipefail
 
 HUB_URL="${MINDFLOW_HUB_URL:-}"
 TOKEN="${MINDFLOW_TOKEN:-}"
-WORKER_ID="${MINDFLOW_WORKER_ID:-mac-mini}"
-WORKER_NAME="${MINDFLOW_WORKER_NAME:-Mac Mini}"
+WORKER_ID="${MINDFLOW_WORKER_ID:-}"
+WORKER_NAME="${MINDFLOW_WORKER_NAME:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -22,13 +19,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$HUB_URL" ]]; then
-  echo "Usage: bash install-mac-worker.sh --hub https://<ubuntu-endpoint> [--token <token>] [--id mac-mini] [--name \"Mac Mini\"]"
+  echo "Usage: bash install-mac-worker.sh --hub https://hub.example.org [--id unique-id] [--name display-name] (set MINDFLOW_TOKEN in the environment)"
   exit 1
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HUB_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-NODE_BIN="$(command -v node || echo /usr/local/bin/node)"
+NODE_BIN="$(command -v node)"
 ORCA_BIN="/Applications/Orca.app/Contents/Resources/bin/orca"
 
 if [[ ! -x "$ORCA_BIN" ]]; then
@@ -45,76 +42,45 @@ mkdir -p "$LAUNCH_AGENTS_DIR" "$HOME/.mindflow-worker/logs"
 ORCA_PLIST="$LAUNCH_AGENTS_DIR/com.contextdock.orca-headless.plist"
 WORKER_PLIST="$LAUNCH_AGENTS_DIR/com.contextdock.mindflow-worker.plist"
 
-cat > "$ORCA_PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>com.contextdock.orca-headless</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${ORCA_BIN}</string>
-    <string>serve</string>
-    <string>--supervise</string>
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>ORCA_SERVE_RUNTIME</key>
-    <string>orcad</string>
-    <key>PATH</key>
-    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-  </dict>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>${HOME}/.mindflow-worker/logs/orca-serve.log</string>
-  <key>StandardErrorPath</key>
-  <string>${HOME}/.mindflow-worker/logs/orca-serve.err.log</string>
-</dict>
-</plist>
-EOF
-
-cat > "$WORKER_PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>com.contextdock.mindflow-worker</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${NODE_BIN}</string>
-    <string>${HUB_DIR}/worker-agent.mjs</string>
-    <string>--hub</string>
-    <string>${HUB_URL}</string>
-    <string>--token</string>
-    <string>${TOKEN}</string>
-    <string>--id</string>
-    <string>${WORKER_ID}</string>
-    <string>--name</string>
-    <string>${WORKER_NAME}</string>
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>ORCA_CLI_COMMAND</key>
-    <string>${ORCA_BIN}</string>
-    <key>PATH</key>
-    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-  </dict>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>${HOME}/.mindflow-worker/logs/worker.log</string>
-  <key>StandardErrorPath</key>
-  <string>${HOME}/.mindflow-worker/logs/worker.err.log</string>
-</dict>
-</plist>
-EOF
+# Retain the identity of an installed worker even after a display-name change.
+# Read legacy --token values only for the same Hub. Do not put secrets in argv.
+export HUB_URL TOKEN WORKER_ID WORKER_NAME ORCA_BIN HUB_DIR ORCA_PLIST WORKER_PLIST
+"$NODE_BIN" --input-type=commonjs <<'NODE'
+const {execFileSync}=require('node:child_process')
+const fs=require('node:fs')
+const os=require('node:os')
+const {HUB_URL,TOKEN,WORKER_ID,WORKER_NAME,ORCA_BIN,HUB_DIR,ORCA_PLIST,WORKER_PLIST,HOME}=process.env
+const endpoint=new URL(HUB_URL)
+if (!['https:','http:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+  throw Error('Provide a Hub address without embedded credentials or query parameters')
+const old=fs.existsSync(WORKER_PLIST)
+  ? JSON.parse(execFileSync('plutil',['-convert','json','-o','-',WORKER_PLIST],{encoding:'utf8'})) : {}
+const args=old.ProgramArguments || []
+const previous=flag=>args.includes(flag)?args[args.indexOf(flag)+1]:''
+const clean=url=>(url || '').replace(/\/+$/,'')
+const same=clean(previous('--hub'))===clean(HUB_URL)
+const saved=old.EnvironmentVariables?.MINDFLOW_TOKEN || previous('--token')
+if (saved && !same && (!TOKEN || TOKEN===saved)) throw Error('Supply the new Hub credential before changing the Hub address')
+const token=TOKEN || (same?saved:'')
+const host=os.hostname().replace(/\.local$/i,'')
+const name=WORKER_NAME || previous('--name') || host || 'Worker'
+const id=WORKER_ID || previous('--id') || host.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32) ||
+  'worker-'+require('node:crypto').randomBytes(6).toString('hex')
+function write(file,Label,ProgramArguments,env,log) {
+  const base=HOME+'/.mindflow-worker/logs/'+log
+  const data={Label,ProgramArguments,RunAtLoad:true,KeepAlive:true,
+    EnvironmentVariables:{...env,PATH:'/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'},
+    StandardOutPath:base+'.log',StandardErrorPath:base+'.err.log'}
+  const xml=execFileSync('plutil',['-convert','xml1','-o','-','-'],{input:JSON.stringify(data)})
+  const tmp=file+'.tmp-'+process.pid
+  fs.writeFileSync(tmp,xml,{flag:'wx',mode:0o600})
+  fs.renameSync(tmp,file)
+}
+write(ORCA_PLIST,'com.contextdock.orca-headless',[ORCA_BIN,'serve','--supervise'],{ORCA_SERVE_RUNTIME:'orcad'},'orca-serve')
+write(WORKER_PLIST,'com.contextdock.mindflow-worker',[process.execPath,HUB_DIR+'/worker-agent.mjs','--hub',HUB_URL,'--id',id,'--name',name],
+  {ORCA_CLI_COMMAND:ORCA_BIN,MINDFLOW_TOKEN:token || ''},'worker')
+NODE
+unset TOKEN MINDFLOW_TOKEN
 
 launchctl unload "$ORCA_PLIST" 2>/dev/null || true
 launchctl unload "$WORKER_PLIST" 2>/dev/null || true
@@ -123,7 +89,7 @@ launchctl load -w "$WORKER_PLIST"
 
 echo ""
 echo "=================================================================="
-echo "Mac Compute Worker (${WORKER_NAME}) registered & running via launchd"
-echo "Connected Hub : ${HUB_URL}"
+echo "macOS Worker installed via launchd. Check its status in MindFlow."
+echo "Hub address   : ${HUB_URL}"
 echo "Logs          : ~/.mindflow-worker/logs/worker.log"
 echo "=================================================================="

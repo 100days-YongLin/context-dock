@@ -5,17 +5,17 @@
       if (override) used.add(override.id);
       targets.push({...base,...override,automatic:true});
     };
-    for (const h of snap.catalog?.hosts || []) {
-      if (!h.id || h.id==='auto' || ['placeholder','auto'].includes(h.kind)) continue;
+    for (const h of deviceHosts(snap)) {
       add({id:'device:'+h.id,deviceId:h.id,name:stripLeadingEmoji(h.label || h.id),transport:'device'},
         t=>t.transport==='device' && t.deviceId===h.id);
     }
     let host=snap.hubHostname || (typeof location!=='undefined' && location.hostname);
-    if (snap.hubConfig?.hubUrl) {
+    const configured=snap.hubConfig?.enabled!==false && snap.hubConfig?.hubUrl;
+    if (configured) {
       try { host=new URL(snap.hubConfig.hubUrl).hostname; } catch {}
     }
-    if ((snap.hubMode==='standalone' || snap.hubConfig?.hubUrl) && host) {
-      add({id:'hub:'+host,name:'Ubuntu',deviceId:host,transport:'hub'},
+    if ((snap.hubMode==='standalone' || configured) && host) {
+      add({id:'hub:'+host,name:'Hub 主机',deviceId:host,transport:'hub'},
         t=>(t.transport==='hub' && t.deviceId===host) || t.sshTarget?.split('@')[1]?.replace(/:\d+$/,'')===host);
     }
     targets.push(...saved.filter(t=>!used.has(t.id)));
@@ -97,4 +97,133 @@
       connectToTaskId:taskId,connectDirection:direction};
     await resourceMutation(page.id,'addResourceNode',params);
     showToast(direction==='upstream'?'已连接上游环境服务器':(taskId?'已将「'+t.name+'」设为下游部署目标':'已放置「'+t.name+'」')+(t.status==='离线'?' · 当前离线':''));
+  }
+
+  function deviceHosts(snap) {
+    const devices=new Map();
+    for (const h of snap.catalog?.hosts || []) {
+      if (!h.id || h.id==='auto' || ['placeholder','auto'].includes(h.kind)) continue;
+      devices.set(h.id,h);
+    }
+    return [...devices.values()];
+  }
+
+  function deviceSummary(snap,cfg={}) {
+    const standalone=snap.hubMode==='standalone' || cfg.mode==='standalone';
+    const remote=!standalone && (snap.hubMode==='remote-bridged' || cfg.enabled);
+    const retrying=ui.hubDisconnected || snap.remoteUnavailable || (remote && (cfg.connected===false || cfg.lastError));
+    const hosts=deviceHosts(snap);
+    const label=standalone?'独立 Hub':remote?(retrying?'远程 Hub':'已连接 Hub'):'本机直连';
+    // An Orca environment can share the same machine and has no device heartbeat.
+    const online=hosts.filter(h=>h.kind!=='environment' && h.online===true).length;
+    const count=retrying?'正在重连':online+' 台在线';
+    return {hosts,standalone,remote,retrying,label,count,online};
+  }
+
+  function displayHubUrl(value) {
+    try {
+      const url=new URL(value);
+      if (/^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash) return value;
+    } catch {}
+    return '';
+  }
+
+  function setupExamples() {
+    const example=(title,note,command)=>`<section class="mf-section">
+      <div class="deploy-line"><b>${title}</b><button class="mf-action-pill" data-action="copy-setup">${ICONS.copy} 复制命令</button></div>
+      <small>${note}</small><pre>${esc(command)}</pre></section>`;
+    return example('Ubuntu · 部署独立 Hub','在项目根目录运行。已有 Hub 可跳过。',
+      'bash mindflow-hub/deploy/install-ubuntu-hub.sh --port 18960')+
+      example('macOS · 常驻运行设备','在另一台设备的项目根目录运行。先设置 MINDFLOW_HUB_URL 和对应的 MINDFLOW_TOKEN。已通过此面板接入的设备无需重复安装。',
+      'bash mindflow-hub/deploy/install-mac-worker.sh --hub "$MINDFLOW_HUB_URL"');
+  }
+
+  function showDeviceManager(cfg) {
+    const snap=ui.snap || {};
+    const {hosts,standalone,remote,retrying,label,count}=deviceSummary(snap,cfg);
+    const localId=remote?cfg.workerId:'local';
+    const rows=hosts.map(h=>{
+      const local=!standalone && h.id===localId;
+      const state=retrying || h.online==null?'待确认':h.kind==='environment'?(h.online?'运行环境':'离线'):h.online?'在线':'离线';
+      return `<li>${deployDot(state)}<span>${esc(h.label || h.id)}</span>${local?'<small>本机</small>':''}<small>${state}</small></li>`;
+    }).join('');
+    const hint=retrying?'连接恢复前，设备状态暂时无法确认。':
+      standalone?'浏览器直接访问独立 Hub，任务由在线设备运行。':
+      remote?'本机已接入 Hub，可为任务选择运行设备。':'本机即可运行任务。需要跨设备协作时再连接 Hub。';
+    openModal(`${formHead('运行设备','server',label+' · '+count)}
+      <div class="mf-body device-manager">
+        <section class="mf-section">
+          ${rows?`<ul class="device-list">${rows}</ul>`:'<small>暂无运行设备，接入后会显示在这里。</small>'}
+          <div class="device-connection"><small>${hint}</small>
+            ${standalone?'':`<button id="configure-hub" class="icon-pill-btn">${remote?'连接设置':'连接 Hub'}</button>`}</div>
+        </section>
+        ${ui.snap?`<div class="device-options">
+          <details><summary>部署目标<small>${resolveDeployTargets(ui.snap).length} 个</small></summary>${deployManager()}</details>
+          <details><summary>飞书通知机器人<small>${ui.snap.botTargets?.length || 0} 个</small></summary>${botManager()}</details>
+          <details><summary>部署与接入命令<small>按平台查看</small></summary>${setupExamples()}</details>
+        </div>`:''}
+      </div>`);
+    if (!standalone) byId('configure-hub').onclick=()=>editHubConnection(cfg);
+  }
+
+  function editHubConnection(cfg) {
+    const saved=displayHubUrl(cfg.hubUrl);
+    openModal(`${formHead('连接 Hub','server','连接后，本机可与其他设备共享画布并接收任务。')}
+      <div class="mf-body device-settings"><section class="mf-section">
+        <label for="hub-url-inp">Hub 地址</label>
+        <input id="hub-url-inp" type="url" placeholder="https://hub.example.org" value="${esc(saved)}" data-autofocus>
+        <label for="hub-token-inp">访问密钥</label>
+        <input id="hub-token-inp" type="password" autocomplete="new-password" placeholder="${cfg.tokenConfigured?'地址不变时留空保留原密钥':'填写此 Hub 的访问密钥'}">
+        <label for="hub-wname-inp">本机显示名称</label>
+        <input id="hub-wname-inp" value="${esc(cfg.workerName || '')}" placeholder="默认使用本机名称">
+        <small id="hub-error" role="alert"></small>
+      </section>
+      ${cfg.enabled?'<section class="mf-section"><small>切回后仅显示本机画布，已保存的连接会保留。</small><button class="mf-danger-btn" data-action="disconnect-remote-hub">切回本机</button></section>':''}
+      </div>
+      <footer class="mf-foot">${formCancel}<button class="icon-pill-btn primary" data-action="save-remote-hub">保存并连接</button></footer>`);
+    const panel=byId('modal-panel'),password=byId('hub-token-inp'),error=byId('hub-error');
+    const save=panel.querySelector('[data-action="save-remote-hub"]');
+    const disconnect=panel.querySelector('[data-action="disconnect-remote-hub"]');
+    const address=byId('hub-url-inp');
+    const clear=()=>{password.value='';};
+    address.oninput=()=>{
+      clear();
+      password.placeholder=cfg.tokenConfigured && address.value.trim().replace(/\/+$/,'')===saved?
+        '地址不变时留空保留原密钥':'填写此 Hub 的访问密钥';
+    };
+    modal.addEventListener('close',clear,{once:true});
+    async function apply(input) {
+      if (panel.inert) return;
+      panel.inert=true;
+      error.textContent='';
+      save.textContent='正在保存…';
+      const block=e=>e.preventDefault();
+      modal.addEventListener('cancel',block);
+      try {
+        await callHub('mindflow.setHubConfig',input);
+        clear();
+        closeModal();
+        await reloadSnapshot(true);
+        showToast(input.enabled?'连接设置已保存':'已切回本机');
+      } catch (err) {
+        error.textContent=/401|密钥/.test(err.message)?'访问密钥验证失败，请重新填写。':'未能保存，请检查 Hub 地址、网络和服务状态。';
+        error.scrollIntoView({block:'nearest'});
+      } finally {
+        panel.inert=false;
+        modal.removeEventListener('cancel',block);
+        save.textContent='保存并连接';
+      }
+    }
+    save.onclick=()=>{
+      let hubUrl=byId('hub-url-inp').value.trim().replace(/\/+$/,'');
+      if (hubUrl && !hubUrl.includes('://')) hubUrl='http://'+hubUrl;
+      if (!displayHubUrl(hubUrl)) {
+        error.textContent='请填写有效的 Hub 地址，不要包含账号、密码或查询参数。';
+        return byId('hub-url-inp').focus();
+      }
+      const token=password.value.trim();
+      const workerName=byId('hub-wname-inp').value.trim();
+      void apply({enabled:true,hubUrl,workerName,...(token || hubUrl!==saved?{token}:{})});
+    };
+    if (disconnect) disconnect.onclick=()=>apply({enabled:false});
   }

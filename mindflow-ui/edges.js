@@ -25,6 +25,16 @@
       d:`M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}`};
   }
 
+  function captionLane(x,y,captions,cards) {
+    const center=x+98, boxes=[...cards.values()];
+    for (let i=0;;i++) {
+      const top=y+(i%2?1:-1)*Math.ceil(i/2)*24;
+      if (captions.some(c=>Math.abs(c.x-x)<104 && Math.abs(c.y-top)<22)) continue;
+      if (!boxes.some(c=>center+40>c.left && center-40<c.left+c.width &&
+          top+20>c.top && top<c.top+c.height)) return top;
+    }
+  }
+
   const cardEdges=new WeakMap();
   let lastEdgeMarkup='', previewOrigin, previewFrame, hoverTarget;
   function drawEdges() {
@@ -39,7 +49,7 @@
       if (!page) continue;
       const scope=ui.activeOverview?panels[index]:byId('trees-root');
       if (!scope) continue;
-      const cards=new Map();
+      const cards=new Map(), titles=new Map(page.nodes.map(n=>[n.id,n.title]));
       for (const el of scope.querySelectorAll('.wf-node')) {
         const rect=el.getBoundingClientRect();
         const box={left:(rect.left-origin.left)/scale,top:(rect.top-origin.top)/scale,width:rect.width/scale,height:rect.height/scale};
@@ -49,20 +59,35 @@
         box.el=el;
       }
       const selId=page.id===activePage()?.id?resolveSelectedNodeInPage(activePage())?.id:'';
-      for (const n of [...page.nodes,...resourceLayout(page,false).edges,...(ui.client?.edges(page) || [])]) {
-        const parent=cards.get(n.parentId),child=cards.get(n.id);
+      const captions=[];
+      const links=[];
+      for (const task of page.nodes) {
+        const parents=taskParentIds(task);
+        parents.forEach((parentId,i)=>links.push({node:task,parentId,number:parents.length>1?i+1:0}));
+      }
+      for (const edge of [...resourceLayout(page,false).edges,...(ui.client?.edges(page) || [])]) {
+        links.push({node:edge,parentId:edge.parentId});
+      }
+      // Place normal controls first. Extra lines never move a card or displace
+      // the original label, even when both links share the same midpoint.
+      links.sort((a,b)=>Number(a.number>1)-Number(b.number>1));
+      for (const {node:n,parentId,number} of links) {
+        const parent=cards.get(parentId),child=cards.get(n.id);
         if (!parent || !child) continue;
         const {d,x,y}=edgeGeometry(parent,child);
         const working=!n.direction && executing(n,taskHost(n,page),findNodePlan(n));
-        const selected=selId===n.id || selId===n.parentId;
+        const selected=selId===n.id || selId===parentId;
         const style=n.direction?'data-flow '+n.direction:working?'working':selected?'selected':n.subagent || n.planStepId?'subagent':'';
         const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';
-        const label=n.direction?n.label:resolveNodeDuty(n);
-        markup.push(`<path data-edge-parent="${esc(n.parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
+        const duty=n.direction?n.label:resolveNodeDuty(n);
+        const label=number?number+' '+(duty || '上游'):duty;
+        markup.push(`<path data-edge-parent="${esc(parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
         if (label) {
+          const top=number?captionLane(x,y,captions,cards):y;
+          captions.push({x,y:top});
           const unlink=n.client?'':n.direction?disconnectButton(n,'edge-unlink',page.id,label):n.planStepId?'':
-            `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" title="断开与上级任务的连线" aria-label="断开连线：${esc(label)}">×</button>`;
-          markup.push(`<foreignObject data-label-parent="${esc(n.parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${y}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
+            `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" data-parent-id="${esc(parentId)}" title="断开上游：${esc(titles.get(parentId) || label)}" aria-label="断开连线：${esc(label)}">×</button>`;
+          markup.push(`<foreignObject data-label-parent="${esc(parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${top}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${number?'shared-edge ':''}${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
         }
         records.push({parent,child,label});
       }

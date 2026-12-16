@@ -17,7 +17,7 @@
       if (!page) continue;
       const nodes=page.nodes.filter(n=>n.kind!=='resource');
       const ids=new Set(nodes.map(n=>n.id)), children=new Map(), visited=new Set(), trees=[];
-      const resources=new Set(), activeNodesSet=new Set();
+      const resources=new Set(), activeNodesSet=new Set(), owner=new Map();
       for (const n of nodes) {
         if (!children.has(n.parentId)) children.set(n.parentId,[]);
         children.get(n.parentId).push(n);
@@ -45,19 +45,33 @@
           latestAt=Math.max(latestAt,stamp(session?.updatedAt),stamp(session?.lastActivityAt),
             stamp(plan?.updated),stamp(n.updatedAt),stamp(n.createdAt),stamp(finishedAt[deskKey(n)]));
         }
-        if (!hasLive && !hasQueue && (!latestAt || now-latestAt>ACTIVE_WINDOW_MS)) return;
-        for (const n of members) {
-          activeNodesSet.add(n.id);
-          for (const id of [...n.upstreamIds || [],...n.downstreamIds || []]) resources.add(id);
-        }
-        trees.push({root,hasLive,latestAt});
+        const tree={root,hasLive,latestAt,members,related:[]};
+        for (const n of members) owner.set(n.id,tree);
+        if (hasLive || hasQueue || (latestAt && now-latestAt<=ACTIVE_WINDOW_MS)) trees.push(tree);
       }
       for (const n of nodes) if (!ids.has(n.parentId)) collect(n);
       for (const n of nodes) collect(n);
       if (!trees.length) continue;
+      // Preserve the primary forest and include inactive trees linked to an
+      // active one through a shared child. Never render the same card twice.
+      for (const n of nodes) for (const id of n.extraParentIds || []) {
+        const a=owner.get(n.id), b=owner.get(id);
+        if (!b || a===b) continue;
+        a.related.push(b);
+        b.related.push(a);
+      }
+      const included=new Set(trees);
+      for (const tree of included) {
+        for (const other of tree.related) included.add(other);
+        for (const n of tree.members) {
+          activeNodesSet.add(n.id);
+          for (const id of [...n.upstreamIds || [],...n.downstreamIds || []]) resources.add(id);
+        }
+      }
+      const roots=nodes.filter(n=>included.has(owner.get(n.id)) && owner.get(n.id).root===n);
       parts.push({page,groupLabel:group.label,itemLabel:item.label,activeNodesSet,
         hasFailure:nodes.some(n=>activeNodesSet.has(n.id) && n.liveState==='failed'),
-        roots:trees.map(t=>t.root),hasLive:trees.some(t=>t.hasLive),latestAt:Math.max(...trees.map(t=>t.latestAt)),
+        roots,hasLive:trees.some(t=>t.hasLive),latestAt:Math.max(...trees.map(t=>t.latestAt)),
         attachedResources:page.nodes.filter(n=>n.kind==='resource' && resources.has(n.id))});
     }
     return parts;

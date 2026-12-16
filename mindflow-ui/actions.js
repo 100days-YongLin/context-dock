@@ -360,9 +360,16 @@
         ev.stopPropagation();
         return void runUiTask(() => removeNode(actionEl.dataset.nodeId));
       }
+      if (act==='task-parents') return openTaskParents(actionEl,targetPageId,actionEl.dataset.nodeId);
+      if (act==='visit-parent') {
+        closePopMenu();
+        if (ui.activeOverview) useOverviewOwner(targetPageId);
+        return void runUiTask(()=>openNodeChat(actionEl.dataset.nodeId));
+      }
       if (act === 'unlink-parent') {
+        if (actionEl.closest('#pop-menu')) closePopMenu();
         ev.stopPropagation();
-        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId,targetPageId));
+        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId,targetPageId,actionEl.dataset.parentId));
       }
       if (act === 'open-effort-popover') return openEffortPopover(actionEl,actionEl.dataset.nodeId);
       if (act === 'pick-node-effort') {

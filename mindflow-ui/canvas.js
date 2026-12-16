@@ -72,7 +72,7 @@
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         bot:n.botId?botById(n.botId):null,
         q:n.messageQueue?.length ? canvasQueueSummary(n) : null,
-        p: n.parentId,
+        p: n.parentId,extra:n.extraParentIds,
         t: n.title,
         synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
         note:n.note, duty:n.duty || '',
@@ -133,9 +133,10 @@
       byParent.get(pid).push(n);
     }
 
+    const relations=nodes.some(n=>n.extraParentIds?.length)?taskChildren(nodes):byParent;
     const roots = byParent.get('__root__') || [];
     const unread=unreadRootIds(page.id);
-    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id))).join('') + resources.free + (ui.client?.cards(page) || '');
+    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id), relations)).join('') + resources.free + (ui.client?.cards(page) || '');
   }
 
   function shortNodeModel(node) {
@@ -145,7 +146,7 @@
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false) {
+  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false, relations=byParent) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
@@ -157,7 +158,7 @@
     const legacy=isLegacyCodex(node);
     const model = legacy?'Codex':shortNodeModel(node);
     const engine = legacy || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
-    const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
+    const {state,label,dot} = cardStatus(node,host,plan,page,relations);
     const isWorking = executing(node,host,plan);
     const finished = unreadRoot && !isWorking && state==='done';
     const turn=ui.turnFiles?.size(page,node);
@@ -165,13 +166,16 @@
     const signedOut=!legacy && !node.orcaSessionId && ui.client?.login(node.host,node.agent+'::'+node.model)==='signed-out';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
+    const parents=taskParentIds(node);
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
       <div class="wf-node ${finished ? 'is-finished' : ''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
-        ${legacy?'':node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
+        ${legacy?'':parents.length>1 ?
+          `<button type="button" class="unlink-port shared-parents" data-action="task-parents" data-node-id="${esc(node.id)}" title="查看或断开上游任务" aria-label="查看 ${parents.length} 个上游任务">${parents.length}</button>` :
+          node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
@@ -190,11 +194,11 @@
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>`}
         </div>
-        ${legacy?'':`<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>`}
+        ${legacy?'':`<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="拖到任务卡或点击后选择任务，添加上游并保留已有连线" aria-label="从 ${esc(node.title)} 手动连线"></button>`}
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page, false, relations)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -249,29 +253,60 @@
     }
     if (parent.kind==='resource') return changeResourceLink(child,parent,'upstream');
     if (child.kind==='resource') return changeResourceLink(parent,child,'downstream');
-    const disconnecting = child.parentId === parentId;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'setParent',
-      pageId: page.id,
-      nodeId: child.id,
-      parentId: disconnecting ? null : parent.id
-    });
-    renderAll(true);
-    showToast(disconnecting ? `已断开「${child.title}」连线` : `已连线：${parent.title} → ${child.title}`);
+    await editTaskLink('addParent',page.id,childId,parentId);
   }
 
-  async function unlinkNodeParent(nodeId,pageId) {
-    const page = ui.snap.pages.find(p=>p.id===pageId);
-    const child = page?.nodes?.find((n) => n.id === nodeId);
-    if (!page || !child || !child.parentId) return;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'setParent',
-      pageId: page.id,
-      nodeId: child.id,
-      parentId: null
+  async function unlinkNodeParent(nodeId,pageId,parentId) {
+    await editTaskLink('removeParent',pageId,nodeId,parentId);
+  }
+
+  // Serialize edge mutations so two fast drops cannot apply snapshots out of order.
+  let linkTail=Promise.resolve();
+  function editTaskLink(op,pageId,nodeId,parentId) {
+    const result=linkTail.then(async()=>{
+      const page=ui.snap.pages.find(p=>p.id===pageId);
+      const nodes=new Map(page?.nodes.map(n=>[n.id,n]));
+      const child=nodes.get(nodeId), parent=nodes.get(parentId);
+      if (!parent || !child || parent===child || child.kind==='resource' || parent.kind==='resource') return;
+      const parents=taskParentIds(child);
+      const add=op==='addParent';
+      if (parents.includes(parentId)===add) return showToast(add?'这两个任务已连接':'这条连线已断开');
+      if (add) {
+        const stack=[parentId], seen=new Set();
+        while (stack.length) {
+          const id=stack.pop();
+          if (id===nodeId) return showToast('这条连线会形成循环，请选择其他任务');
+          if (seen.has(id) || !nodes.has(id)) continue;
+          seen.add(id);
+          stack.push(...taskParentIds(nodes.get(id)));
+        }
+      }
+      ui.snap=await callHub('mindflow.mutate',{op,pageId,nodeId,parentId});
+      renderAll(true);
+      showToast(add && parents.length?'已添加上游，共用原对话，普通任务按顺序排队':
+        `${add?'已连接':'已断开'}「${parent.title}」→「${child.title}」`);
     });
-    renderAll(true);
-    showToast(`已断开「${child.title}」与上级的连线`);
+    linkTail=result.catch(()=>{});
+    return result;
+  }
+
+  function openTaskParents(anchor,pageId,nodeId) {
+    const page=ui.snap.pages.find(p=>p.id===pageId);
+    const nodes=new Map(page?.nodes.map(n=>[n.id,n]));
+    const child=nodes.get(nodeId);
+    if (!child) return;
+    const rows=taskParentIds(child).map((id,index)=>{
+      const parent=nodes.get(id);
+      if (!parent) return '';
+      const label=(index+1)+' · '+parent.title;
+      return `<div class="parent-link-row">
+        <button class="pop-item" data-action="visit-parent" data-page-id="${esc(pageId)}" data-node-id="${esc(id)}">
+          <span>${esc(label)}</span>${!index?'<small>主线</small>':''}</button>
+        <button class="pop-item" data-action="unlink-parent" data-page-id="${esc(pageId)}" data-node-id="${esc(nodeId)}"
+          data-parent-id="${esc(id)}" aria-label="断开 ${esc(label)}">断开</button></div>`;
+    });
+    openPopMenuAt(anchor,'task-parents:'+pageId+':'+nodeId,
+      '<div class="pop-group-label">上游任务 · 共用一个对话</div>'+rows.join(''));
   }
 
   function bindLinkPort(card, nodeId) {
@@ -668,11 +703,11 @@
     const page = activePage();
     if (!page) return;
     const node = page.nodes.find((n) => n.id === nodeId);
-    const hasChildren = page.nodes.some((n) => n.parentId === nodeId);
+    const hasChildren = page.nodes.some(n=>taskParentIds(n).includes(nodeId));
     if (!node || !await askAction('移除「'+node.title+'」？',
-      (hasChildren?'这项任务和全部子任务都会从 MindFlow 移除。':'这项任务会从 MindFlow 移除。')+
+      (hasChildren?'将移除此任务和失去全部上游的子任务。仍有其他上游的共享任务及其分支会保留。':'这项任务会从 MindFlow 移除。')+
         (node.planId || hasChildren?'关联派活将停止后续派发，已启动的 Orca 会话保留。':''),
-      hasChildren?'移除全部':'移除任务',true)) return;
+      '移除任务',true)) return;
     closePopMenu();
     ui.snap = await callHub('mindflow.mutate', {
       op: 'deleteNode',

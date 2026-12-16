@@ -71,15 +71,26 @@
     return node.kind!=='resource' && (needsAnswer(node,dismissed) || executing(node,host,plan,includeBusy));
   }
 
-  function runningDescendants(page,node,children) {
-    if (!children) {
-      children=new Map();
-      for (const child of page?.nodes || []) {
-        if (child.kind==='resource' || !child.parentId) continue;
-        if (!children.has(child.parentId)) children.set(child.parentId,[]);
-        children.get(child.parentId).push(child);
+  // Only the primary parent owns layout. All upstreams share the same task.
+  function taskParentIds(node) {
+    const extra=Array.isArray(node.extraParentIds)?node.extraParentIds:[];
+    return [...new Set([node.parentId,...extra].filter(id=>id && id!==node.id))];
+  }
+
+  function taskChildren(nodes) {
+    const children=new Map();
+    for (const child of nodes) {
+      if (child.kind==='resource') continue;
+      for (const id of taskParentIds(child)) {
+        if (!children.has(id)) children.set(id,[]);
+        children.get(id).push(child);
       }
     }
+    return children;
+  }
+
+  function runningDescendants(page,node,children) {
+    children ||= taskChildren(page?.nodes || []);
     const visited=new Set([node.id]), running=[], stack=[node.id];
     while (stack.length) {
       for (const child of children.get(stack.pop()) || []) {

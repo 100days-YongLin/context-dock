@@ -17,6 +17,8 @@ on:
       - 'tests/chat-file-ui.test.mjs'
       - 'tests/chat-delivery-ui.test.mjs'
       - 'tests/turn-files-ui.test.mjs'
+      - 'tests/shared-task-ui.test.mjs'
+      - 'mindflow-hub/parents.mjs'
       - '.github/workflows/mindflow-dialogs.yml'
   push:
     branches: [main]
@@ -34,6 +36,8 @@ on:
       - 'tests/chat-file-ui.test.mjs'
       - 'tests/chat-delivery-ui.test.mjs'
       - 'tests/turn-files-ui.test.mjs'
+      - 'tests/shared-task-ui.test.mjs'
+      - 'mindflow-hub/parents.mjs'
       - '.github/workflows/mindflow-dialogs.yml'
 
 permissions:
@@ -66,7 +70,7 @@ jobs:
         run: |
           node scripts/build-mindflow.mjs
           node scripts/check-mindflow-dialogs.mjs
-          node --test tests/mindflow-dialogs.test.mjs tests/first-task-ui.test.mjs tests/welcome-ui.test.mjs tests/devices-ui.test.mjs tests/chat-file-ui.test.mjs tests/chat-delivery-ui.test.mjs tests/turn-files-ui.test.mjs
+          node --test tests/mindflow-dialogs.test.mjs tests/first-task-ui.test.mjs tests/welcome-ui.test.mjs tests/devices-ui.test.mjs tests/chat-file-ui.test.mjs tests/chat-delivery-ui.test.mjs tests/turn-files-ui.test.mjs tests/shared-task-ui.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

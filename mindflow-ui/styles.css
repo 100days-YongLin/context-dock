@@ -1282,3 +1282,16 @@
 .kind-hzpj .resource-badge,.mf-symbol.hzpj,.mf-form .hzpj-entry {
   color:light-dark(#922c54,#ffadcb); background:light-dark(#fbe1eb,#502e40);
 }
+
+  /* Parent numbers match the per-edge disconnect menu, including duplicate names. */
+  .wf-node .shared-parents {
+    opacity:1; color:var(--accent-fg); background:var(--card); border-color:var(--accent);
+    min-width:22px; width:auto; height:22px; left:-11px; font:600 12px var(--font);
+  }
+  .edge-above-label.shared-edge { max-width:80px; }
+  .shared-edge .edge-unlink { width:18px; opacity:1; }
+  #pop-menu .parent-link-row { display:flex; align-items:center; gap:4px; }
+  #pop-menu .parent-link-row [data-action=visit-parent] { flex:1; min-width:0; }
+  .parent-link-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .parent-link-row small { flex:none; color:var(--muted); }
+  #pop-menu .parent-link-row [data-action=unlink-parent] { width:auto; flex:none; }

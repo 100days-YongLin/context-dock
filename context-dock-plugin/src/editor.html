@@ -1650,6 +1650,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .kind-hzpj .resource-badge,.mf-symbol.hzpj,.mf-form .hzpj-entry {
   color:light-dark(#922c54,#ffadcb); background:light-dark(#fbe1eb,#502e40);
 }
+
+  /* Parent numbers match the per-edge disconnect menu, including duplicate names. */
+  .wf-node .shared-parents {
+    opacity:1; color:var(--accent-fg); background:var(--card); border-color:var(--accent);
+    min-width:22px; width:auto; height:22px; left:-11px; font:600 12px var(--font);
+  }
+  .edge-above-label.shared-edge { max-width:80px; }
+  .shared-edge .edge-unlink { width:18px; opacity:1; }
+  #pop-menu .parent-link-row { display:flex; align-items:center; gap:4px; }
+  #pop-menu .parent-link-row [data-action=visit-parent] { flex:1; min-width:0; }
+  .parent-link-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .parent-link-row small { flex:none; color:var(--muted); }
+  #pop-menu .parent-link-row [data-action=unlink-parent] { width:auto; flex:none; }
   .stage { --rail:clamp(320px,29vw,410px); min-height:0; }
   .source-actions,.detail-actions { display:flex; gap:6px; align-items:center; }
   .task-row,.ins-title { text-align:left; background:none; border:none; color:var(--fg); min-width:0; padding:0; }
@@ -4758,15 +4771,26 @@ SOFTWARE.
     return node.kind!=='resource' && (needsAnswer(node,dismissed) || executing(node,host,plan,includeBusy));
   }
 
-  function runningDescendants(page,node,children) {
-    if (!children) {
-      children=new Map();
-      for (const child of page?.nodes || []) {
-        if (child.kind==='resource' || !child.parentId) continue;
-        if (!children.has(child.parentId)) children.set(child.parentId,[]);
-        children.get(child.parentId).push(child);
+  // Only the primary parent owns layout. All upstreams share the same task.
+  function taskParentIds(node) {
+    const extra=Array.isArray(node.extraParentIds)?node.extraParentIds:[];
+    return [...new Set([node.parentId,...extra].filter(id=>id && id!==node.id))];
+  }
+
+  function taskChildren(nodes) {
+    const children=new Map();
+    for (const child of nodes) {
+      if (child.kind==='resource') continue;
+      for (const id of taskParentIds(child)) {
+        if (!children.has(id)) children.set(id,[]);
+        children.get(id).push(child);
       }
     }
+    return children;
+  }
+
+  function runningDescendants(page,node,children) {
+    children ||= taskChildren(page?.nodes || []);
     const visited=new Set([node.id]), running=[], stack=[node.id];
     while (stack.length) {
       for (const child of children.get(stack.pop()) || []) {
@@ -5041,6 +5065,7 @@ SOFTWARE.
     const id = esc(node.id);
     const host = findHostMeta(relayTargetHost(node));
     const model = findModelMeta(node.agent,node.model);
+    const parents=taskParentIds(node);
     const parent = page.nodes.find(n => n.id === node.parentId);
     const relay=sessionRelay(node);
     const inputs = node.inputs || [];
@@ -5094,7 +5119,7 @@ SOFTWARE.
         <button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除节点</button></div>`;
       return;
     }
-    const children = page.nodes.filter(c=>c.kind!=='resource' && c.parentId === node.id);
+    const children = page.nodes.filter(c=>c.kind!=='resource' && taskParentIds(c).includes(node.id));
     const countResources = ids=>page.nodes.filter(r=>r.kind==='resource' && ids?.includes(r.id)).length;
     const turn=turnFiles.size(page,node);
     const summary = [['下属',children.length],['输入',countResources(node.upstreamIds)],
@@ -5115,7 +5140,8 @@ SOFTWARE.
     const detail = `<div class="detail-actions">
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(status.label)}</span>
       ${ui.client?.button(page,node) || ''}
-      ${parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" title="断开与上级任务的连线">断开</button>` : ''}
+      ${parents.length>1 ? `<button class="mini-tool" data-action="task-parents" data-node-id="${id}">↑ 上游任务 ${parents.length} ▾</button>` :
+        parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" data-parent-id="${esc(parent.id)}" title="断开与上级任务的连线">断开</button>` : ''}
       ${node.planId?`<button class="mini-tool" data-action="edit-plan" data-node-id="${id}">编辑派活</button>`:''}
       <button class="mini-tool" data-action="open-spawn-subagent" data-node-id="${id}" title="从当前任务引出子代理连线并立即执行（默认 GPT-6.3-Astra）">${ICONS.bolt} 派生子代理</button>
       <button class="mini-tool" data-action="spawn-child-branch" data-node-id="${id}" title="继承当前已有产出，不会自动执行">${ICONS.branch} 新建子任务</button>
@@ -7640,7 +7666,7 @@ SOFTWARE.
       if (!page) continue;
       const nodes=page.nodes.filter(n=>n.kind!=='resource');
       const ids=new Set(nodes.map(n=>n.id)), children=new Map(), visited=new Set(), trees=[];
-      const resources=new Set(), activeNodesSet=new Set();
+      const resources=new Set(), activeNodesSet=new Set(), owner=new Map();
       for (const n of nodes) {
         if (!children.has(n.parentId)) children.set(n.parentId,[]);
         children.get(n.parentId).push(n);
@@ -7668,19 +7694,33 @@ SOFTWARE.
           latestAt=Math.max(latestAt,stamp(session?.updatedAt),stamp(session?.lastActivityAt),
             stamp(plan?.updated),stamp(n.updatedAt),stamp(n.createdAt),stamp(finishedAt[deskKey(n)]));
         }
-        if (!hasLive && !hasQueue && (!latestAt || now-latestAt>ACTIVE_WINDOW_MS)) return;
-        for (const n of members) {
-          activeNodesSet.add(n.id);
-          for (const id of [...n.upstreamIds || [],...n.downstreamIds || []]) resources.add(id);
-        }
-        trees.push({root,hasLive,latestAt});
+        const tree={root,hasLive,latestAt,members,related:[]};
+        for (const n of members) owner.set(n.id,tree);
+        if (hasLive || hasQueue || (latestAt && now-latestAt<=ACTIVE_WINDOW_MS)) trees.push(tree);
       }
       for (const n of nodes) if (!ids.has(n.parentId)) collect(n);
       for (const n of nodes) collect(n);
       if (!trees.length) continue;
+      // Preserve the primary forest and include inactive trees linked to an
+      // active one through a shared child. Never render the same card twice.
+      for (const n of nodes) for (const id of n.extraParentIds || []) {
+        const a=owner.get(n.id), b=owner.get(id);
+        if (!b || a===b) continue;
+        a.related.push(b);
+        b.related.push(a);
+      }
+      const included=new Set(trees);
+      for (const tree of included) {
+        for (const other of tree.related) included.add(other);
+        for (const n of tree.members) {
+          activeNodesSet.add(n.id);
+          for (const id of [...n.upstreamIds || [],...n.downstreamIds || []]) resources.add(id);
+        }
+      }
+      const roots=nodes.filter(n=>included.has(owner.get(n.id)) && owner.get(n.id).root===n);
       parts.push({page,groupLabel:group.label,itemLabel:item.label,activeNodesSet,
         hasFailure:nodes.some(n=>activeNodesSet.has(n.id) && n.liveState==='failed'),
-        roots:trees.map(t=>t.root),hasLive:trees.some(t=>t.hasLive),latestAt:Math.max(...trees.map(t=>t.latestAt)),
+        roots,hasLive:trees.some(t=>t.hasLive),latestAt:Math.max(...trees.map(t=>t.latestAt)),
         attachedResources:page.nodes.filter(n=>n.kind==='resource' && resources.has(n.id))});
     }
     return parts;
@@ -7816,6 +7856,16 @@ SOFTWARE.
       d:`M ${x1} ${y1} C ${x1+dx*bend} ${y1+dy*bend}, ${x2-dx*bend} ${y2-dy*bend}, ${x2} ${y2}`};
   }
 
+  function captionLane(x,y,captions,cards) {
+    const center=x+98, boxes=[...cards.values()];
+    for (let i=0;;i++) {
+      const top=y+(i%2?1:-1)*Math.ceil(i/2)*24;
+      if (captions.some(c=>Math.abs(c.x-x)<104 && Math.abs(c.y-top)<22)) continue;
+      if (!boxes.some(c=>center+40>c.left && center-40<c.left+c.width &&
+          top+20>c.top && top<c.top+c.height)) return top;
+    }
+  }
+
   const cardEdges=new WeakMap();
   let lastEdgeMarkup='', previewOrigin, previewFrame, hoverTarget;
   function drawEdges() {
@@ -7830,7 +7880,7 @@ SOFTWARE.
       if (!page) continue;
       const scope=ui.activeOverview?panels[index]:byId('trees-root');
       if (!scope) continue;
-      const cards=new Map();
+      const cards=new Map(), titles=new Map(page.nodes.map(n=>[n.id,n.title]));
       for (const el of scope.querySelectorAll('.wf-node')) {
         const rect=el.getBoundingClientRect();
         const box={left:(rect.left-origin.left)/scale,top:(rect.top-origin.top)/scale,width:rect.width/scale,height:rect.height/scale};
@@ -7840,20 +7890,35 @@ SOFTWARE.
         box.el=el;
       }
       const selId=page.id===activePage()?.id?resolveSelectedNodeInPage(activePage())?.id:'';
-      for (const n of [...page.nodes,...resourceLayout(page,false).edges,...(ui.client?.edges(page) || [])]) {
-        const parent=cards.get(n.parentId),child=cards.get(n.id);
+      const captions=[];
+      const links=[];
+      for (const task of page.nodes) {
+        const parents=taskParentIds(task);
+        parents.forEach((parentId,i)=>links.push({node:task,parentId,number:parents.length>1?i+1:0}));
+      }
+      for (const edge of [...resourceLayout(page,false).edges,...(ui.client?.edges(page) || [])]) {
+        links.push({node:edge,parentId:edge.parentId});
+      }
+      // Place normal controls first. Extra lines never move a card or displace
+      // the original label, even when both links share the same midpoint.
+      links.sort((a,b)=>Number(a.number>1)-Number(b.number>1));
+      for (const {node:n,parentId,number} of links) {
+        const parent=cards.get(parentId),child=cards.get(n.id);
         if (!parent || !child) continue;
         const {d,x,y}=edgeGeometry(parent,child);
         const working=!n.direction && executing(n,taskHost(n,page),findNodePlan(n));
-        const selected=selId===n.id || selId===n.parentId;
+        const selected=selId===n.id || selId===parentId;
         const style=n.direction?'data-flow '+n.direction:working?'working':selected?'selected':n.subagent || n.planStepId?'subagent':'';
         const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';
-        const label=n.direction?n.label:resolveNodeDuty(n);
-        markup.push(`<path data-edge-parent="${esc(n.parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
+        const duty=n.direction?n.label:resolveNodeDuty(n);
+        const label=number?number+' '+(duty || '上游'):duty;
+        markup.push(`<path data-edge-parent="${esc(parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
         if (label) {
+          const top=number?captionLane(x,y,captions,cards):y;
+          captions.push({x,y:top});
           const unlink=n.client?'':n.direction?disconnectButton(n,'edge-unlink',page.id,label):n.planStepId?'':
-            `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" title="断开与上级任务的连线" aria-label="断开连线：${esc(label)}">×</button>`;
-          markup.push(`<foreignObject data-label-parent="${esc(n.parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${y}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
+            `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" data-parent-id="${esc(parentId)}" title="断开上游：${esc(titles.get(parentId) || label)}" aria-label="断开连线：${esc(label)}">×</button>`;
+          markup.push(`<foreignObject data-label-parent="${esc(parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${top}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${number?'shared-edge ':''}${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
         }
         records.push({parent,child,label});
       }
@@ -7989,7 +8054,7 @@ SOFTWARE.
         sub:n.subagent,psId:n.planStepId,psSt:n.planStepState,
         bot:n.botId?botById(n.botId):null,
         q:n.messageQueue?.length ? canvasQueueSummary(n) : null,
-        p: n.parentId,
+        p: n.parentId,extra:n.extraParentIds,
         t: n.title,
         synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
         note:n.note, duty:n.duty || '',
@@ -8050,9 +8115,10 @@ SOFTWARE.
       byParent.get(pid).push(n);
     }
 
+    const relations=nodes.some(n=>n.extraParentIds?.length)?taskChildren(nodes):byParent;
     const roots = byParent.get('__root__') || [];
     const unread=unreadRootIds(page.id);
-    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id))).join('') + resources.free + (ui.client?.cards(page) || '');
+    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id), relations)).join('') + resources.free + (ui.client?.cards(page) || '');
   }
 
   function shortNodeModel(node) {
@@ -8062,7 +8128,7 @@ SOFTWARE.
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false) {
+  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false, relations=byParent) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
@@ -8074,7 +8140,7 @@ SOFTWARE.
     const legacy=isLegacyCodex(node);
     const model = legacy?'Codex':shortNodeModel(node);
     const engine = legacy || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
-    const {state,label,dot} = cardStatus(node,host,plan,page,byParent);
+    const {state,label,dot} = cardStatus(node,host,plan,page,relations);
     const isWorking = executing(node,host,plan);
     const finished = unreadRoot && !isWorking && state==='done';
     const turn=ui.turnFiles?.size(page,node);
@@ -8082,13 +8148,16 @@ SOFTWARE.
     const signedOut=!legacy && !node.orcaSessionId && ui.client?.login(node.host,node.agent+'::'+node.model)==='signed-out';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
+    const parents=taskParentIds(node);
     const isLinkSrc = ui.linkingFromId === node.id;
     return `<div class="tree-branch">
       ${upstream.length?'<div class="tree-upstreams">'+upstream.join('')+'</div>':''}
       <div class="wf-node ${finished ? 'is-finished' : ''} ${isSelected ? 'selected' : ''} ${isSubagent ? 'subagent-node' : ''} ${isWorking ? 'working' : (state==='waiting-children' || state==='failed') ? state : ''} ${isLinkSrc ? 'linking-source' : ''}" id="wf-node-${esc(node.id)}"
         data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId || '')}" style="${style}">
         ${isWorking?'<span class="beam-clip" aria-hidden="true"></span>':''}
-        ${legacy?'':node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
+        ${legacy?'':parents.length>1 ?
+          `<button type="button" class="unlink-port shared-parents" data-action="task-parents" data-node-id="${esc(node.id)}" title="查看或断开上游任务" aria-label="查看 ${parents.length} 个上游任务">${parents.length}</button>` :
+          node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
           <span class="row-head"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
@@ -8107,11 +8176,11 @@ SOFTWARE.
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>`}
         </div>
-        ${legacy?'':`<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="按住拖向目标卡片或点击后选择子任务以建立连线" aria-label="从 ${esc(node.title)} 手动连线"></button>`}
+        ${legacy?'':`<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="拖到任务卡或点击后选择任务，添加上游并保留已有连线" aria-label="从 ${esc(node.title)} 手动连线"></button>`}
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page, false, relations)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -8166,29 +8235,60 @@ SOFTWARE.
     }
     if (parent.kind==='resource') return changeResourceLink(child,parent,'upstream');
     if (child.kind==='resource') return changeResourceLink(parent,child,'downstream');
-    const disconnecting = child.parentId === parentId;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'setParent',
-      pageId: page.id,
-      nodeId: child.id,
-      parentId: disconnecting ? null : parent.id
-    });
-    renderAll(true);
-    showToast(disconnecting ? `已断开「${child.title}」连线` : `已连线：${parent.title} → ${child.title}`);
+    await editTaskLink('addParent',page.id,childId,parentId);
   }
 
-  async function unlinkNodeParent(nodeId,pageId) {
-    const page = ui.snap.pages.find(p=>p.id===pageId);
-    const child = page?.nodes?.find((n) => n.id === nodeId);
-    if (!page || !child || !child.parentId) return;
-    ui.snap = await callHub('mindflow.mutate', {
-      op: 'setParent',
-      pageId: page.id,
-      nodeId: child.id,
-      parentId: null
+  async function unlinkNodeParent(nodeId,pageId,parentId) {
+    await editTaskLink('removeParent',pageId,nodeId,parentId);
+  }
+
+  // Serialize edge mutations so two fast drops cannot apply snapshots out of order.
+  let linkTail=Promise.resolve();
+  function editTaskLink(op,pageId,nodeId,parentId) {
+    const result=linkTail.then(async()=>{
+      const page=ui.snap.pages.find(p=>p.id===pageId);
+      const nodes=new Map(page?.nodes.map(n=>[n.id,n]));
+      const child=nodes.get(nodeId), parent=nodes.get(parentId);
+      if (!parent || !child || parent===child || child.kind==='resource' || parent.kind==='resource') return;
+      const parents=taskParentIds(child);
+      const add=op==='addParent';
+      if (parents.includes(parentId)===add) return showToast(add?'这两个任务已连接':'这条连线已断开');
+      if (add) {
+        const stack=[parentId], seen=new Set();
+        while (stack.length) {
+          const id=stack.pop();
+          if (id===nodeId) return showToast('这条连线会形成循环，请选择其他任务');
+          if (seen.has(id) || !nodes.has(id)) continue;
+          seen.add(id);
+          stack.push(...taskParentIds(nodes.get(id)));
+        }
+      }
+      ui.snap=await callHub('mindflow.mutate',{op,pageId,nodeId,parentId});
+      renderAll(true);
+      showToast(add && parents.length?'已添加上游，共用原对话，普通任务按顺序排队':
+        `${add?'已连接':'已断开'}「${parent.title}」→「${child.title}」`);
     });
-    renderAll(true);
-    showToast(`已断开「${child.title}」与上级的连线`);
+    linkTail=result.catch(()=>{});
+    return result;
+  }
+
+  function openTaskParents(anchor,pageId,nodeId) {
+    const page=ui.snap.pages.find(p=>p.id===pageId);
+    const nodes=new Map(page?.nodes.map(n=>[n.id,n]));
+    const child=nodes.get(nodeId);
+    if (!child) return;
+    const rows=taskParentIds(child).map((id,index)=>{
+      const parent=nodes.get(id);
+      if (!parent) return '';
+      const label=(index+1)+' · '+parent.title;
+      return `<div class="parent-link-row">
+        <button class="pop-item" data-action="visit-parent" data-page-id="${esc(pageId)}" data-node-id="${esc(id)}">
+          <span>${esc(label)}</span>${!index?'<small>主线</small>':''}</button>
+        <button class="pop-item" data-action="unlink-parent" data-page-id="${esc(pageId)}" data-node-id="${esc(nodeId)}"
+          data-parent-id="${esc(id)}" aria-label="断开 ${esc(label)}">断开</button></div>`;
+    });
+    openPopMenuAt(anchor,'task-parents:'+pageId+':'+nodeId,
+      '<div class="pop-group-label">上游任务 · 共用一个对话</div>'+rows.join(''));
   }
 
   function bindLinkPort(card, nodeId) {
@@ -8585,11 +8685,11 @@ SOFTWARE.
     const page = activePage();
     if (!page) return;
     const node = page.nodes.find((n) => n.id === nodeId);
-    const hasChildren = page.nodes.some((n) => n.parentId === nodeId);
+    const hasChildren = page.nodes.some(n=>taskParentIds(n).includes(nodeId));
     if (!node || !await askAction('移除「'+node.title+'」？',
-      (hasChildren?'这项任务和全部子任务都会从 MindFlow 移除。':'这项任务会从 MindFlow 移除。')+
+      (hasChildren?'将移除此任务和失去全部上游的子任务。仍有其他上游的共享任务及其分支会保留。':'这项任务会从 MindFlow 移除。')+
         (node.planId || hasChildren?'关联派活将停止后续派发，已启动的 Orca 会话保留。':''),
-      hasChildren?'移除全部':'移除任务',true)) return;
+      '移除任务',true)) return;
     closePopMenu();
     ui.snap = await callHub('mindflow.mutate', {
       op: 'deleteNode',
@@ -13217,9 +13317,16 @@ SOFTWARE.
         ev.stopPropagation();
         return void runUiTask(() => removeNode(actionEl.dataset.nodeId));
       }
+      if (act==='task-parents') return openTaskParents(actionEl,targetPageId,actionEl.dataset.nodeId);
+      if (act==='visit-parent') {
+        closePopMenu();
+        if (ui.activeOverview) useOverviewOwner(targetPageId);
+        return void runUiTask(()=>openNodeChat(actionEl.dataset.nodeId));
+      }
       if (act === 'unlink-parent') {
+        if (actionEl.closest('#pop-menu')) closePopMenu();
         ev.stopPropagation();
-        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId,targetPageId));
+        return void runUiTask(() => unlinkNodeParent(actionEl.dataset.nodeId,targetPageId,actionEl.dataset.parentId));
       }
       if (act === 'open-effort-popover') return openEffortPopover(actionEl,actionEl.dataset.nodeId);
       if (act === 'pick-node-effort') {

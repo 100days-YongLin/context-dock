@@ -52,8 +52,8 @@ test('macOS CLI builds the real Swift window, signs locally and updates only its
   for (const name of ['macos/MindFlow','scripts/setup-macos.mjs','scripts/setup.mjs','scripts/configure-mcp-path.mjs',
     'scripts/orca-plugin.template.json','context-dock-plugin/src/client-git.mjs']) copy(name)
   const entry=path.join(root,'scripts/setup-macos.mjs')
-  const output=path.join(dir,'build')
-  fs.mkdirSync(output)
+  const output=execFileSync('/usr/bin/mktemp',['-d'],{env,encoding:'utf8'}).trim()
+  t.after(()=>fs.rmSync(output,{recursive:true,force:true}))
   env.PATH='/usr/bin:/bin:/usr/sbin:/sbin'
   const cli=(...args)=>execFileSync(process.execPath,[entry,...args],{cwd:root,env,encoding:'utf8',timeout:180000})
   const {setupMacOS}=await import(pathToFileURL(entry))

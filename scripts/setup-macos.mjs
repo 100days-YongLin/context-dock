@@ -117,7 +117,9 @@ function publish(stage,bundle,dest,previous,build) {
 
 function tempOutput(dir,home) {
   const real=fs.realpathSync(dir)
-  const temporary=[os.tmpdir(),'/tmp'].some(tmp=>real.startsWith(fs.realpathSync(tmp)+'/'))
+  // macOS mktemp may use the Darwin per-user directory even if TMPDIR is overridden.
+  const roots=[os.tmpdir(),'/tmp',run('getconf',['DARWIN_USER_TEMP_DIR'])]
+  const temporary=roots.some(tmp=>tmp && fs.existsSync(tmp) && real.startsWith(fs.realpathSync(tmp)+'/'))
   const user=fs.existsSync(home)?fs.realpathSync(home):path.resolve(home)
   if (!temporary || real===user || real===path.join(user,'Applications')) {
     throw Error('--build-only 请使用 mktemp -d 新建的临时目录。')

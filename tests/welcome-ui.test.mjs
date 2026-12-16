@@ -49,7 +49,17 @@ test('release walkthrough stays local, connects all roles and can pause, inspect
     const click=id=>p.click('#demo-'+id)
     const select=i=>p.click('[data-demo="'+i+'"]')
     const checkLayout=async()=>{
-      const issues=await p.locator('#modal-backdrop').evaluate(box=>{
+      const issues=await p.locator('#modal-backdrop').evaluate(async box=>{
+        // The click can return before Chromium's first layout. Observe the same
+        // map after the renderer so its paths are measured in the pre-paint
+        // resize delivery, even while Playwright's animation clock is paused.
+        await new Promise(resolve=>{
+          const observer=new ResizeObserver(()=>{
+            observer.disconnect()
+            resolve()
+          })
+          observer.observe(box.querySelector('.demo-map'))
+        })
         const problems=[]
         for (const el of box.querySelectorAll('button,#mf-demo,#modal-title,.demo-map')) {
           const r=el.getBoundingClientRect()
@@ -60,8 +70,13 @@ test('release walkthrough stays local, connects all roles and can pause, inspect
         const svg=box.querySelector('.demo-map svg')
         const {x,y}=svg.getBoundingClientRect()
         const links=[[0,2],[1,2],[2,3],[2,4],[2,5],[3,6],[4,6],[5,6]]
+        if (svg.children.length!==links.length) problems.push('Expected eight connections')
         links.forEach(([a,b],i)=>{
           const path=svg.children[i]
+          if (!path?.getAttribute('d') || !(path.getTotalLength()>0)) {
+            problems.push('Empty connection '+a+' → '+b)
+            return
+          }
           for (const [index,len] of [[a,0],[b,path.getTotalLength()]]) {
             const p=path.getPointAtLength(len), r=cards[index]
             if (!(x+p.x>=r.left-1 && x+p.x<=r.right+1 && y+p.y>=r.top-1 && y+p.y<=r.bottom+1))

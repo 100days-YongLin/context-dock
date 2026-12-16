@@ -10,7 +10,7 @@
   }
 
   // Capture DataTransfer synchronously: browser access expires when the listener returns.
-  function transferFiles(dt,files=[...dt.files]) {
+  function transferFiles(dt,files=[...dt.files],keepUpload) {
     const paths=[];
     for (const type of ['text/uri-list','text/plain']) {
       for (const line of dt.getData(type).split(/\r?\n/)) {
@@ -21,6 +21,7 @@
     }
     if (!files.length) return paths.map(filePath=>({filePath,name:filePath.split('/').pop()}));
     return files.map((file,i)=>{
+      if (keepUpload?.(file)) return file;
       const path=file.path || paths[i];
       return path?.startsWith('/') && path.split('/').pop().normalize('NFC')===file.name.normalize('NFC')
         ? {filePath:path,name:file.name,size:file.size} : file;

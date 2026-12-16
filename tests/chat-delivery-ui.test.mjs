@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 import {launchChromium,sampleSnapshot} from '../scripts/check-mindflow-dialogs.mjs'
 
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 const message='继续核对公交站点'
 const user='#ins-messages article.user .msg-body'
 const queue='#compose-queue .queue-card'
@@ -58,6 +59,9 @@ async function fixture(t,browser,{working=false,queued=0,asking=false,prior=fals
     const respond=output=>route.fulfill({json:{ok:true,output}})
     if (name==='mindflow.mutate' && op==='selectNode') return respond(snap)
     if (name==='mindflow.getSnapshot') return respond(snap)
+    if (name==='clipboard.readFiles' && state.clipboard) return route.fulfill({json:state.clipboard})
+    if (name==='clipboard.resolveDroppedFiles') return respond({matches:[]})
+    if (name==='mindflow.readImage') return respond({dataUrl:'data:image/png;base64,'+png.toString('base64')})
     if (name==='mindflow.readChat') {
       if (input.nodeId===other.id) return respond({state:'done',entries:[entry('assistant','另一条对话',1)]})
       await pause('history')
@@ -77,8 +81,9 @@ async function fixture(t,browser,{working=false,queued=0,asking=false,prior=fals
       node.pendingQuestionKey=''
       return respond(snap)
     }
-    if (op==='enqueue') node.messageQueue.push({id:input.itemId,text:input.text})
-    else if (op==='sendNow') node.messageQueue=node.messageQueue.filter(q=>q.id!==input.itemId)
+    if (op==='enqueue') node.messageQueue.push({id:input.itemId,text:input.text,
+      imageMeta:input.images.map(({name})=>({name})),fileMeta:input.files.map(({name})=>({name}))})
+    else if (op==='sendNow' || op==='remove') node.messageQueue=node.messageQueue.filter(q=>q.id!==input.itemId)
     else errors.push('unexpected '+op)
     node.queueRevision++
     return respond({snapshot:snap})
@@ -306,12 +311,107 @@ test('chat delivery in isolated Chromium',{
       assert.equal(await p.evaluate(()=>!!window.sample.lost),false)
     })
   }
+  const pics=Array.from({length:10},(_,i)=>({name:'sample-'+(i+1)+'.png',mimeType:'image/png',buffer:png}))
+  const docs=Array.from({length:8},(_,i)=>({name:'notes-'+i+'.txt',mimeType:'text/plain',buffer:Buffer.from('demo')}))
+  const picker='#chat-image-input'
+  const thumbs='#compose-images .draft-thumb:not(:disabled)'
+  const chips='#compose-images .att-file-chip'
+  async function transfer(p,type,items) {
+    await p.locator('#ins-input').evaluate((el,{type,names,data})=>{
+      const dt=new DataTransfer()
+      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+      for (const name of names) dt.items.add(new File([bytes],name,{type:'image/png'}))
+      dt.setData('text/uri-list',names.map(name=>'file:///sample/'+name).join('\r\n'))
+      const init={bubbles:true,cancelable:true}
+      el.dispatchEvent(type==='paste'?new ClipboardEvent(type,{...init,clipboardData:dt}):new DragEvent(type,{...init,dataTransfer:dt}))
+    },{type,names:items.map(i=>i.name),data:png.toString('base64')})
+  }
+  await t.test('ten images across picker, clipboard and drop, replace one and restore failed send',async t=>{
+    const f=await fixture(t,browser), {p,calls}=f
+    await p.setInputFiles(picker,pics.slice(0,4))
+    await transfer(p,'paste',pics.slice(4,7))
+    await transfer(p,'drop',pics.slice(7))
+    await p.locator(thumbs).nth(9).waitFor()
+    await transfer(p,'paste',[pics[0]])
+    await p.locator('#toast').filter({hasText:'最多添加 10 张图片'}).waitFor()
+    assert.equal(await p.locator(thumbs).count(),10)
+    await p.locator('#compose-images .image-remove').first().click()
+    await p.setInputFiles(picker,pics[0])
+    await p.locator(thumbs).nth(9).click()
+    assert.equal(await p.innerText('#lb-counter'),'10 / 10')
+    await p.click('#lb-close')
+    f.fail='mindflow.runNode'
+    await p.click('#ins-send-btn')
+    await p.waitForSelector('.optimistic [data-opt-op=restore]')
+    assert.deepEqual(calls[0].input.images.map(x=>x.name),[...pics.slice(1),pics[0]].map(x=>x.name))
+    assert.equal(await p.locator('.optimistic [data-count="10"] img').count(),10)
+    await p.setInputFiles(picker,pics[0])
+    await p.locator(thumbs).waitFor()
+    await p.click('[data-opt-op=restore]')
+    assert.equal(await p.locator('.optimistic img').count(),10)
+    await p.click('#compose-images .image-remove')
+    await p.click('[data-opt-op=restore]')
+    assert.equal(await p.locator(thumbs).count(),10)
+    assert.equal(calls.length,1)
+  })
+  await t.test('native clipboard keeps all ten previews and reports overflow instead of pasting filenames',async t=>{
+    const f=await fixture(t,browser), {p}=f
+    const paste=()=>p.locator('#ins-input').evaluate(el=>{
+      const dt=new DataTransfer()
+      dt.setData('text/plain','sample.png')
+      el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt}))
+    })
+    f.clipboard={ok:true,output:{files:pics.map(({name,mimeType})=>({name,mimeType,size:png.length,
+      isImage:true,dataUrl:'data:image/png;base64,'+png.toString('base64')}))}}
+    await paste()
+    await p.locator(thumbs).nth(9).waitFor()
+    f.clipboard={ok:false,error:'每条消息最多添加 10 张图片'}
+    await paste()
+    await p.locator('#toast').filter({hasText:'最多添加 10 张图片'}).waitFor()
+    assert.equal(await p.inputValue('#ins-input'),'')
+    assert.equal(await p.locator(thumbs).count(),10)
+  })
+  await t.test('mixed 10 + 8 selection survives queue withdrawal and sendNow on narrow screens',async t=>{
+    const {p,calls,hold}=await fixture(t,browser,{working:true})
+    await p.setViewportSize({width:375,height:667})
+    await p.setInputFiles(picker,[...pics,...docs])
+    await p.locator(thumbs).nth(9).waitFor()
+    await p.waitForSelector('#compose-images .att-file-chip:nth-child(18) small')
+    await p.setInputFiles(picker,docs[0])
+    await p.locator('#toast').filter({hasText:'最多添加 8 个文件'}).waitFor()
+    assert.equal(await p.locator(chips).count(),8)
+    await p.locator(chips).last().scrollIntoViewIfNeeded()
+    assert.ok(await p.locator('#ins-send-btn').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
+    await p.fill('#ins-input',message)
+    await p.click('#ins-send-btn')
+    await p.locator(queue+' .queue-att-tag').filter({hasText:'18'}).waitFor()
+    await p.click(queue+' [data-queue-op=withdraw]')
+    assert.equal(await p.locator(thumbs).count(),10)
+    assert.equal(await p.locator(chips).count(),8)
+    await p.click('#ins-send-btn')
+    const release=hold('sendNow')
+    await p.click(sendNow)
+    await release.entered()
+    assert.equal(await p.locator('.optimistic img').count(),10)
+    assert.equal(await p.locator('.optimistic .msg-chip').count(),8)
+    for (const {input} of calls.filter(c=>c.op==='enqueue')) {
+      assert.equal(input.images.length,10)
+      assert.equal(input.files.length,8)
+    }
+    release()
+  })
+  await t.test('history previews include the tenth image',async t=>{
+    const {p,entries}=await fixture(t,browser)
+    entries.push(entry('user',message+'\n\n【附图】\n'+pics.map(({name},i)=>'- [附图 '+(i+1)+': '+name+'] /sample/'+name).join('\n'),3))
+    await reopen(p)
+    await p.click('.msg-gallery[data-count="10"] [data-idx="9"]:enabled')
+    assert.equal(await p.innerText('#lb-counter'),'10 / 10')
+  })
   async function sendImage(f,reason) {
     f.fail='mindflow.runNode'
     f.reason=reason
     const {p}=f
-    const buffer=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
-    await p.setInputFiles('#chat-image-input',{name:'demo.png',mimeType:'image/png',buffer})
+    await p.setInputFiles('#chat-image-input',{name:'demo.png',mimeType:'image/png',buffer:png})
     await p.waitForSelector('#compose-images img')
     await p.fill('#ins-input',message)
     await p.click('#ins-send-btn')

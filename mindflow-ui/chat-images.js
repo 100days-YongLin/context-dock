@@ -3,6 +3,7 @@
   const imagePicker=byId('chat-image-input');
   const imageTray=byId('compose-images');
   const atPopover=byId('at-file-popover');
+  const maxChatImages=10, maxChatFiles=8;
   const imageTypes=['image/png','image/jpeg','image/webp','image/gif'];
   const pendingImages=key=>imageDrafts.get(key) || [];
 
@@ -339,6 +340,10 @@
     }
   }
 
+  function clearChatAttachments(key) {
+    if (imageDrafts.delete(key)) renderImages(key);
+  }
+
   function removeImage(key,item) {
     const remaining=pendingImages(key).filter(x=>x!==item);
     if (remaining.length) imageDrafts.set(key,remaining);
@@ -350,8 +355,8 @@
     const nextAll = [...existing, ...incoming];
     const nextImgs = nextAll.filter(x => x.isImage);
     const nextFiles = nextAll.filter(x => !x.isImage);
-    if (nextImgs.length > 4) { showToast('每条消息最多添加 4 张图片'); return false; }
-    if (nextFiles.length > 8) { showToast('每条消息最多添加 8 个文件'); return false; }
+    if (nextImgs.length > maxChatImages) { showToast(`每条消息最多添加 ${maxChatImages} 张图片`); return false; }
+    if (nextFiles.length > maxChatFiles) { showToast(`每条消息最多添加 ${maxChatFiles} 个文件`); return false; }
     if (incoming.some(f => f.isImage && f.size > 5 * 1024 * 1024)) { showToast('单张预览图片不能超过 5MB'); return false; }
     if (incoming.some(f => !f.isImage && !f.localPath && f.size > uploadFileLimit)) { showToast(uploadLimitHint); return false; }
     if (nextImgs.reduce((s, x) => s + (x.size || 0), 0) > 8 * 1024 * 1024) { showToast('图片总大小不能超过 8MB'); return false; }
@@ -369,7 +374,7 @@
     if (composer.readOnly) return showToast('旧节点仅可查看历史或移除');
     const key=composer.dataset.images;
     if (!key || compose.hidden || !files.length) return;
-    if (files.length>12) return showToast('每条消息最多添加 4 张图片和 8 个文件');
+    if (files.length>maxChatImages+maxChatFiles) return showToast(`每条消息最多添加 ${maxChatImages} 张图片和 ${maxChatFiles} 个文件`);
     resolvingAttachments.set(key,(resolvingAttachments.get(key)||0)+1);
     void runUiTask(async()=>{
       try { await stageChatFiles(files,chatAttachmentTarget()); }
@@ -381,12 +386,13 @@
     });
   }
 
+  const isChatPreview=file=>!file.filePath && file.size<=5*1024*1024 && (imageTypes.includes(file.type) || (!file.type && /\.(png|jpe?g|webp|gif)$/i.test(file.name)));
+
   async function stageChatFiles(files,target) {
     const key=composer.dataset.images;
     if (!key || compose.hidden || !files?.length) return;
-    const isPreview=file=>!file.filePath && file.size<=5*1024*1024 && (imageTypes.includes(file.type) || (!file.type && /\.(png|jpe?g|webp|gif)$/i.test(file.name)));
-    const refs=files.filter(file=>!isPreview(file));
-    if (refs.length>8) throw Error('每条消息最多添加 8 个文件');
+    const refs=files.filter(file=>!isChatPreview(file));
+    if (refs.length>maxChatFiles) throw Error(`每条消息最多添加 ${maxChatFiles} 个文件`);
     const batch=await resolveFileBatch(refs,target);
     const staged = files.map(file => {
       const ref=batch[refs.indexOf(file)];
@@ -448,7 +454,7 @@
     if (composer.readOnly) return;
     let files=[...data.items || []].filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
     if (!files.length) files=[...data.files || []];
-    files=transferFiles(data,files);
+    files=transferFiles(data,files,isChatPreview);
     const rawPlain=data.getData('text/plain');
     const text=rawPlain.trim();
     if (files.length) {
@@ -480,7 +486,7 @@
           return;
         }
       } catch (error) {
-        if (!rawPlain) showToast(error.message || '无法读取剪贴板文件');
+        if (!rawPlain || /每条消息最多添加|图片总大小不能超过/.test(error.message)) return showToast(error.message || '无法读取剪贴板文件');
       }
       if (rawPlain && key===composer.dataset.images) {
         const start = composer.selectionStart ?? composer.value.length;
@@ -504,7 +510,7 @@
     compose.classList.remove('drop-hover');
     if (!fileDrag(ev)) return;
     ev.preventDefault();
-    addImages(transferFiles(ev.dataTransfer));
+    addImages(transferFiles(ev.dataTransfer,undefined,isChatPreview));
   });
 
   /* ================= @ 引用工作区文件与资料联想菜单 ================= */
@@ -639,7 +645,6 @@
 
   function imageMarkup(images) {
     if (!images?.length) return '';
-    const count = Math.min(images.length, 4);
     const cards = images.map((img, idx) => {
       const rawName = img.name || img.path.split('/').pop() || '';
       const friendly = cleanImageDisplayName(rawName, idx);
@@ -647,7 +652,7 @@
         <span class="img-skeleton">${ICONS.image}<span>${esc(friendly)}</span></span>
       </button>`;
     }).join('');
-    return `<div class="msg-gallery" data-count="${count}">${cards}</div>`;
+    return `<div class="msg-gallery" data-count="${images.length}">${cards}</div>`;
   }
 
   async function loadPreviews(box) {

@@ -190,7 +190,7 @@
     if (!list.length) return '';
     return list.map(opt => {
       const hasMediaOnly = (opt.images?.length || 0) > 0 && !String(opt.text || '').trim();
-      const galleryHtml = opt.images?.length ? `<div class="msg-gallery" data-count="${Math.min(opt.images.length, 4)}">${
+      const galleryHtml = opt.images?.length ? `<div class="msg-gallery" data-count="${opt.images.length}">${
         opt.images.map((img, idx) => {
           const friendly = typeof cleanImageDisplayName === 'function' ? cleanImageDisplayName(img.name, idx) : (img.name || `附图 ${idx + 1}`);
           return `<button type="button" class="image-thumb" data-opt-img="${esc(opt.id)}" data-opt-idx="${idx}" aria-label="${esc(friendly)}">
@@ -906,7 +906,8 @@
       const box=byId('ins-messages'), entries=box.messages || [];
       draft.transfer={id:q.id,text:queueDisplayText(q),pageId:page.id,nodeId,state:'sending',steer:true,
         waitingForWrite:ledger.writes.length>0,
-        files:[...(q.imageMeta || []),...(q.fileMeta || [])],previousReply:node.lastAssistantMessage,
+        images:cached?.images,files:cached?.files || [...(q.imageMeta || []),...(q.fileMeta || [])],
+        previousReply:node.lastAssistantMessage,
         createdAt:Date.now(),baselineUserCount:entries.filter(e=>e.role==='user').length,
         afterOrdinal:entries.at(-1)?.ordinal,cold:!box.history && !entries.length};
       optimisticSends.set(nodeId,[...getNodeOptimisticSends(nodeId),draft.transfer]);
@@ -1058,7 +1059,7 @@
     if (!enqueue && ui.busyNodes.has(targetNodeId) && !steer) return;
 
     // 0ms 立即清空输入框与附件栏，给用户明确的回车即时反馈
-    for (const item of allAttachments) removeImage(imageKey, item);
+    clearChatAttachments(imageKey);
     storeDraft(key, null);
     inp.value = '';
     if (ui.inspectorOpen) syncBrowserDraft(page,node,true);
@@ -1421,6 +1422,8 @@
         return;
       }
       if (optBtn.dataset.optOp === 'restore') {
+        const atts = [...(opt.images || []), ...(opt.files || [])];
+        if (!checkAttachmentLimits(pendingImages(composer.dataset.images),atts)) return;
         const rest = list.filter(x => x.id !== opt.id);
         if (rest.length) optimisticSends.set(nodeId, rest);
         else optimisticSends.delete(nodeId);
@@ -1430,7 +1433,6 @@
         const text=restoreBrowserText(inp.dataset.key,opt.text || '',opt.browserTarget);
         inp.value = cur ? `${text}\n${cur}`.trim() : text;
         inp.oninput();
-        const atts = [...(opt.images || []), ...(opt.files || [])];
         if (atts.length) addPreloadedAttachments(atts);
         updateSendAvailability();
         inp.focus();

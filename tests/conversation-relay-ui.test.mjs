@@ -19,7 +19,7 @@ function fixture(patch={}) {
   const queue=[],calls=[],attachments=[{isImage:true,dataUrl:'picture'},{isImage:false,localPath:'/tmp/notes'}]
   const c=vm.createContext({ui,activePage:()=>page,byId:id=>els[id],document:{getElementById:id=>els[id]},
     checkTarget:()=>true,pendingImages:()=>attachments.slice(),checkAttachmentLimits:()=>true,resolvingAttachments:new Set(),
-    removeImage:(_,item)=>attachments.splice(attachments.indexOf(item),1),storeDraft(){},resizeComposer(){},
+    clearChatAttachments:()=>attachments.splice(0),storeDraft(){},resizeComposer(){},
     updateSendAvailability(){},mobileMedia:{matches:false},ICONS:{stack:'queue',relay:'relay'},
     findModelMeta:()=>({defaultEffort:'medium'}),getNodeOptimisticSends:()=>[],optimisticSends:new Map(),
     beginDispatch:()=>()=>{},renderAll(){},repaintOptimisticInPlace(){},showTaskDetails(){},acceptChatSnapshot(){},
@@ -50,6 +50,7 @@ test('same-device model, effort and provider changes queue even on the steer sho
     await f.c.sendInspectorPrompt({steer:true})
     assert.equal(f.calls.length,0)
     assert.equal(f.queue.length,1)
+    assert.equal(f.attachments.length,0)
     const [q]=f.queue
     assert.deepEqual([q.op,q.text,q.images[0].dataUrl,q.files[0].localPath],['enqueue','继续','picture','/tmp/notes'])
   }

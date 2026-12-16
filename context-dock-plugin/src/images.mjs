@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { referenceMetadata, validateReference } from './attachments-local.mjs'
+import { maxChatImages, maxChatFiles, referenceMetadata, validateReference } from './attachments-local.mjs'
 import os from 'node:os'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
@@ -21,7 +21,7 @@ function detect(bytes) {
 }
 
 export function validateIncomingImages(images=[]) {
-  if (!Array.isArray(images) || images.length>4) throw Error('每条消息最多添加 4 张图片')
+  if (!Array.isArray(images) || images.length>maxChatImages) throw Error('每条消息最多添加 '+maxChatImages+' 张图片')
   let total=0
   return images.map(item=>{
     const url=typeof item==='string'?item:item?.dataUrl
@@ -64,7 +64,7 @@ export function formatPromptWithImages(text,saved=[]) {
 
 export function validateIncomingFiles(files=[]) {
   if (files === undefined || files === null) return []
-  if (!Array.isArray(files) || files.length > 8) throw Error('每条消息最多添加 8 个附件文件')
+  if (!Array.isArray(files) || files.length > maxChatFiles) throw Error('每条消息最多添加 '+maxChatFiles+' 个附件文件')
   let total = 0
   const uploadLimit='未定位到本机路径，跨设备上传单文件上限 15 MB；本机大文件请直接粘贴路径或从 Finder 拖入'
   return files.map(item => {

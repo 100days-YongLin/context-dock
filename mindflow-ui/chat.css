@@ -89,7 +89,7 @@
   .step-card textarea { flex:1 0 100%; padding:10px; border-radius:10px; border:1px solid var(--border); background:var(--recessed); color:inherit; resize:vertical; }
   .step-stack .detail-actions { flex-wrap:wrap; margin-top:8px; }
   .compose.drop-hover { outline:2px solid var(--accent); background:var(--accent-soft); }
-  #compose-images { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px 4px; }
+  #compose-images { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px 8px; max-height:min(236px,35dvh); overflow:auto; overscroll-behavior:contain; }
   #compose-images>span { position:relative; }
   .att-img-wrap { display:inline-flex; position:relative; }
   .image-thumb { position:relative; overflow:hidden; border-radius:12px; padding:0; border:0; background:light-dark(rgb(0 0 0 / 4%),rgb(255 255 255 / 5%)); box-shadow:inset 0 0 0 1px light-dark(rgb(0 0 0 / 10%),rgb(255 255 255 / 12%)),0 3px 12px rgb(0 0 0 / 10%); vertical-align:middle; max-width:100%; cursor:zoom-in; transition:transform 0.16s cubic-bezier(0.2,0.8,0.2,1),box-shadow 0.16s ease; }

@@ -221,28 +221,50 @@
     const current = ui.snap.tabLabels?.[key];
     const project = ui.snap.catalog.projects.find(p => p.id && key === 'project:'+JSON.stringify([p.hostId || 'local',p.id]));
     const source = project?.fullName || entry.original;
-    openModal(`<div class="picker-head"><strong>${group?'管理项目分组':'管理子项目与归属'}</strong>
-      <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <label for="tab-name">显示名称</label>
-      <input data-autofocus id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
-      ${project ? renameOption(project.hostId || 'local','子项目') : ''}
-      ${group ? '' : groupFields('tab-parent-group','tab-new-group-name',entry.currentGroupKey,entry.hasGroupOverride)}
-      ${page ? `<label for="tab-workdir">工作目录路径</label>
-        <input id="tab-workdir" class="finder" value="${esc(page.workDir || '')}" placeholder="本地或远端设备工作目录路径（自动去除引号）">
-        <label for="tab-host">默认运行设备</label>
-        <select id="tab-host" class="field-input">${workspaceHosts(page.projectHost || entry.host)}</select>
-        <small>目录和设备用于新任务，已绑定的会话保持原样。</small>` : ''}
-      <footer class="mf-foot">
-        ${current?`<button class="icon-pill-btn" id="reset-tab" title="${esc(source)}">恢复原名</button>`:''}
-        ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
-        ${entry.workspaceId ? `<button type="button" class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(entry.workspaceId)}">合并到…</button>`:''}
-        ${page && ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(page.id)}">移除此子项目</button>`:''}
-        ${group && entry.key.startsWith('custom:') ? '<button class="mf-danger-btn" id="delete-group">删除此项目分组</button>':''}
-        ${formCancel}<button id="save-tab" class="icon-pill-btn primary">保存</button></footer>
-      ${group?`<details class="new-tab-group"><summary>+ 新建一级项目分组</summary>
-        <div class="tab-controls"><input id="create-group-title" class="finder" maxlength="100" placeholder="输入分组名称">
-        <button id="create-group" class="icon-pill-btn">创建</button></div></details>`:''}`);
+    openModal(`${formHead(group?'管理项目分组':'管理子项目与归属','pencil')}
+      <div class="mf-body tab-editor">
+        <section class="mf-section">
+          <label for="tab-name">显示名称</label>
+          <input data-autofocus id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
+          ${project ? renameOption(project.hostId || 'local','子项目') : ''}
+          ${group ? '' : groupFields('tab-parent-group','tab-new-group-name',entry.currentGroupKey,entry.hasGroupOverride)}
+        </section>
+        ${page ? `<section class="mf-section">
+          <strong>新任务默认设置</strong>
+          <label for="tab-workdir">工作目录路径</label>
+          <input id="tab-workdir" class="finder" value="${esc(page.workDir || '')}" placeholder="本地或远端设备工作目录路径（自动去除引号）">
+          <label for="tab-host">默认运行设备</label>
+          <select id="tab-host" class="field-input">${workspaceHosts(page.projectHost || entry.host)}</select>
+          <small>已绑定的会话继续使用原目录和设备。</small>
+        </section>` : ''}
+        ${group?`<details class="new-tab-group"><summary>+ 新建一级项目分组</summary>
+          <div class="tab-controls"><input id="create-group-title" class="finder" maxlength="100" placeholder="输入分组名称">
+          <button id="create-group" class="icon-pill-btn">创建</button></div></details>`:''}
+        <div class="mf-secondary">
+          <strong>${group?'分组操作':'画布操作'}</strong>
+          ${current?`<button class="icon-pill-btn" id="reset-tab" title="${esc(source)}">恢复原名</button>`:''}
+          ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
+          ${entry.workspaceId ? `<button type="button" class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(entry.workspaceId)}">合并到…</button>`:''}
+          ${page && ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(page.id)}">移除此子项目</button>`:''}
+          ${group && entry.key.startsWith('custom:') ? '<button class="mf-danger-btn" id="delete-group">删除此项目分组</button>':''}
+          <small id="tab-pending" role="status" hidden>请先保存或还原修改，再合并或移除画布。</small>
+        </div>
+      </div>
+      <footer class="mf-foot">${formCancel}<button id="save-tab" class="icon-pill-btn primary">保存</button></footer>`);
     if (!group) bindGroupFields('tab-parent-group','tab-new-group-name');
+    if (entry.workspaceId) {
+      const editor=byId('modal-panel').querySelector('.tab-editor');
+      const actions=editor.querySelectorAll('[data-action="merge-page"],[data-action="remove-page"]');
+      const fields=[...editor.querySelectorAll('input,select')];
+      const values=()=>JSON.stringify(fields.map(el=>el.hidden ? null : el.type==='checkbox'?el.checked:el.value));
+      const initial=values();
+      const sync=()=>{
+        const changed=values()!==initial;
+        for (const action of actions) action.disabled=changed;
+        byId('tab-pending').hidden=!changed;
+      };
+      editor.oninput=editor.onchange=sync;
+    }
     const field = byId('tab-name'), save = byId('save-tab');
     const mutate = async input => { ui.snap = await callHub('mindflow.mutate',input); };
     function submit(action) {
@@ -574,7 +596,7 @@
       if (!page) continue;
       const host=snapshot.catalog?.hosts?.find(h=>h.id===item.host);
       pages.set(page.id,{
-        id:page.id,groupKey:group.key,label:group.label+' · '+item.label,
+        id:page.id,groupKey:group.key,group:group.label,name:item.label,label:group.label+' · '+item.label,
         directory:(host?.label || item.host)+' · '+(page.workDir || '未指定默认目录'),
         nodes:page.nodes.map(n=>n.id)
       });
@@ -614,22 +636,32 @@
       <div class="mf-body">「${esc(source.label)}」所在的项目分组没有其他工作区。请先在同一分组打开或新建另一个工作区。</div>
       <footer class="mf-foot"><button class="icon-pill-btn" data-action="close-modal">知道了</button></footer>`,{compact:true});
     const count=p=>p.nodes.length+' 个节点';
-    openModal(`${formHead('合并工作区','flow')}
+    const summary=target=>`合并后共 ${source.nodes.length+target.nodes.length} 个节点`;
+    const row=(page,role)=>`<div class="merge-row">
+      <span>${role}</span><b>${esc(page.name)}</b><span class="merge-count">${count(page)}</span>
+      <small>${esc(page.directory)}</small></div>`;
+    openModal(`${formHead('合并工作区','flow',source.group)}
       <div class="mf-body merge-workspaces">
-        <div class="mf-section">
-          <strong>来源 · ${esc(source.label)}（${count(source)}）</strong>
-          <small>${esc(source.directory)}</small>
-          <label for="merge-target">合并到</label>
-          <select id="merge-target" data-autofocus>
-            <option value="">请选择同一项目分组的工作区</option>
-            ${[...pages.values()].map(p=>`<option value="${esc(p.id)}">${esc(p.label)}（${count(p)}）</option>`).join('')}
-          </select>
+        ${row(source,'来源画布')}
+        <div class="merge-row merge-destination">
+          <label for="merge-target">保留画布</label>
+          <div class="merge-choice">
+            <select id="merge-target" data-autofocus aria-describedby="merge-directory merge-count">
+              <option value="">选择同一分组的工作区</option>
+              ${[...pages.values()].map(p=>`<option value="${esc(p.id)}">${esc(p.name)}（${count(p)}）</option>`).join('')}
+            </select>
+            <b id="merge-name" aria-hidden="true"></b>
+          </div>
+          <span class="merge-count" id="merge-count"></span>
           <small id="merge-directory"></small>
-          <strong id="merge-total" aria-live="polite"></strong>
         </div>
-        <div>包含总览未显示的空闲节点。已有节点保留原对话和执行目录，新任务默认使用目标工作区的目录。</div>
-        <div>只移除来源画布，保留原项目。不会移动或删除磁盘上的文件和目录。</div>
-        <div id="merge-error" role="alert"></div>
+        <div class="merge-outcome" aria-live="polite"><strong id="merge-total"></strong><span>包含总览未显示的空闲节点</span></div>
+        <dl class="merge-effects">
+          <dt>已有节点</dt><dd>保留原对话和执行目录</dd>
+          <dt>新任务</dt><dd>默认使用保留画布的目录</dd>
+          <dt>移除范围</dt><dd>仅移除来源画布，原项目和磁盘文件不变</dd>
+        </dl>
+        <div id="merge-error" tabindex="-1" role="alert"></div>
       </div>
       <footer class="mf-foot">${formCancel}<button type="button" class="icon-pill-btn primary" id="merge-review" disabled>核对合并</button></footer>`);
     const select=byId('merge-target'), review=byId('merge-review'), error=byId('merge-error');
@@ -637,13 +669,19 @@
       const target=pages.get(select.value);
       review.disabled=!target;
       error.textContent='';
+      byId('merge-count').textContent=target?count(target):'';
+      byId('merge-name').textContent=target?.name || '';
       byId('merge-directory').textContent=target?.directory || '';
-      byId('merge-total').textContent=target?`合并后共 ${source.nodes.length+target.nodes.length} 个节点`:'';
+      byId('merge-total').textContent=target?summary(target):'';
     };
     review.onclick=async()=>{
       const target=pages.get(select.value);
       if (!target || review.disabled) return;
-      const detail=`来源 · ${source.label}（${count(source)}）\n${source.directory}\n\n目标 · ${target.label}（${count(target)}）\n${target.directory}\n\n合并后共 ${source.nodes.length+target.nodes.length} 个节点。只移除来源画布，原对话、执行目录和磁盘文件保持不变。`;
+      const detail=()=>`<div class="merge-workspaces">
+        ${row(source,'移除画布')}${row(target,'保留画布')}
+        <div class="merge-outcome"><strong>${summary(target)}</strong></div>
+        <div>原对话和执行目录保留，磁盘文件不变。</div>
+      </div>`;
       const panel=byId('modal-panel');
       const block=e=>e.preventDefault();
       review.disabled=true;
@@ -679,6 +717,7 @@
         panel.inert=false;
         review.disabled=select.disabled;
         review.textContent='核对合并';
+        if (modal.open) (error.textContent?error:review).focus();
       }
     };
   }

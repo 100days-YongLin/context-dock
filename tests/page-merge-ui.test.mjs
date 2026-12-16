@@ -85,3 +85,25 @@ test('cancel, pending target attachment, failure and stale scope leave source dr
   assert.equal(c.readDraft(key),'text')
   assert.equal(ui.activeOverview,true)
 })
+
+test('merge review keeps full names and directories distinct and restores focus on cancel',async()=>{
+  const {c,fields,requests,pages,review}=fixture()
+  pages[1].title='跨部门协作项目'.repeat(6)+' · 保留'
+  pages[1].workDir='/demo/'+ 'long-directory/'.repeat(8)
+  Object.assign(c.ui.snap.catalog.projects[1],pages[1])
+  c.openPageMerge('A')
+  fields['merge-target'].onchange()
+  assert.equal(fields['merge-name'].textContent,pages[1].title)
+  assert.match(fields['merge-directory'].textContent,/long-directory\/$/)
+  assert.equal(fields['merge-count'].textContent,'1 个节点')
+  let confirmation,focused=false
+  c.modal.open=true
+  review.focus=()=>{focused=true}
+  c.askAction=async(_,render)=>{confirmation=render();return false}
+  await review.onclick()
+  assert.match(confirmation,/移除画布[\s\S]*7 个节点[\s\S]*保留画布[\s\S]*1 个节点[\s\S]*8 个节点/)
+  assert.ok(confirmation.includes(pages[1].title))
+  assert.ok(confirmation.includes(pages[1].workDir))
+  assert.equal(focused,true)
+  assert.equal(requests.length,0)
+})

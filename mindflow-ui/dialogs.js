@@ -34,6 +34,7 @@
     if (!modal.open) modal.showModal();
     focus.focus({preventScroll:true});
     panel.scrollTop=0;
+    panel.querySelector('.mf-body').scrollTop=0;
   }
   function closeModal() { modal.close(); }
 
@@ -56,7 +57,7 @@
     box.setAttribute('aria-describedby','confirm-detail');
     box.innerHTML=`<form method="dialog">
       <strong id="confirm-title">${esc(title)}</strong>
-      <p id="confirm-detail">${esc(detail)}</p>
+      <div id="confirm-detail">${typeof detail==='function'?detail():esc(detail)}</div>
       <footer><button value="cancel" autofocus>取消</button>
       <button value="accept" class="${destructive?'destructive':'accept'}">${esc(label)}</button></footer>
     </form>`;

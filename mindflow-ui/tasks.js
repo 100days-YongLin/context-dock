@@ -56,18 +56,18 @@
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
           ${task?.orcaSessionId?renameOption(origin,'会话'):''}
-          <label for="task-duty">节点职责 <small>显示在连线上，供上级按职责派活</small></label>
-          <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="例如：代码、绘图、UI设计、调研检索、测试验收">
+          <label for="task-duty">节点职责 <small>显示在连线上，供上级派活</small></label>
+          <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="输入职责或选择下方选项">
           <div class="duty-options" role="group" aria-label="快捷填写职责">
             ${['代码','绘图','UI设计','调研检索','测试审校'].map(d=>`<button type="button" data-duty="${d}">${d}</button>`).join('')}
           </div>
           ${task?.planId?'':`<label for="task-text">${task?.orcaSessionId?'下一条指令草稿':'启动指令'}${task?.orcaSessionId && task.prompt?' <button id="reuse-prompt" class="mini-tool">填入上次指令</button>':''}</label>
           <textarea rows="3" id="task-text" placeholder="${editing?'保存后不会自动发送':'可留空，稍后在对话中启动'}">${esc(prompt)}</textarea>`}
-          <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅画布显示，不发送给 AI</small></summary>
+          <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅在画布显示，不发送给 AI</small></summary>
             <textarea rows="2" id="task-note" aria-label="任务备注" maxlength="500">${esc(task?.note || '')}</textarea></details>
         </section>
         <section class="mf-section">
-          <div id="orca-options"><strong>运行模型与算力</strong>
+          <div id="orca-options"><strong>运行设置</strong>
           <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <label>AI 模型<select id="task-model"></select></label></div>
           <div id="task-effort" role="radiogroup" aria-label="思考强度"></div>

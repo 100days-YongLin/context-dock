@@ -2431,17 +2431,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     #plan-dialog.dispatch .sequence-presets button { padding:7px 9px; }
   }
   dialog.modal-backdrop { width:min(540px,calc(100vw - 28px)); max-width:none; margin:auto; padding:0; border:1px solid var(--border-strong); border-radius:16px; }
-  .modal-panel { display:flex; flex-direction:column; gap:12px; max-height:86dvh; overflow:auto; overscroll-behavior:contain; padding:18px 20px; }
+  .modal-panel { display:flex; flex-direction:column; overflow:auto; overscroll-behavior:contain; }
   .modal-panel>* { flex-shrink:0; }
-  .modal-panel>:first-child { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-  .modal-panel #modal-title { font-size:16px; line-height:1.4; }
-  .modal-panel label { font-size:13px; }
-  .modal-panel label:has(+.finder) { margin-bottom:-6px; }
-  .modal-panel small { color:var(--muted); line-height:1.55; }
+  .modal-panel .mf-head { display:flex; align-items:center; gap:12px; }
   .modal-panel .picker-head:last-child { justify-content:flex-end; gap:8px; }
-  @media(max-width:600px) {
-    .modal-panel { padding:14px; }
-  }
 
   /* Shared system surfaces for browser and embedded Orca windows. */
   :is(dialog,#pop-menu,#notif-popover,#toast) {
@@ -2459,10 +2452,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   dialog::backdrop,dialog.modal-backdrop::backdrop,#plan-dialog::backdrop {
     background:light-dark(rgb(15 18 28 / 19%),rgb(0 0 0 / 38%)); backdrop-filter:none;
   }
-  #action-confirm { padding:20px; margin:auto; width:min(370px,calc(100vw - 32px)); max-width:none; max-height:88dvh; border-radius:15px; }
-  #action-confirm strong { display:block; font-size:16px; line-height:1.35; overflow-wrap:anywhere; }
-  #action-confirm p { color:var(--fg-2); font-size:13px; line-height:1.55; overflow-wrap:anywhere; white-space:pre-wrap; margin:8px 0 22px; }
-  #action-confirm footer { display:flex; gap:9px; justify-content:flex-end; }
+  #action-confirm { padding:0; margin:auto; width:min(440px,calc(100vw - 28px)); max-width:none; }
+  #action-confirm:has(.merge-workspaces) { width:min(536px,calc(100vw - 28px)); }
+  #action-confirm form { display:flex; flex-direction:column; }
+  #action-confirm::backdrop { background:light-dark(rgb(15 18 28 / 36%),rgb(0 0 0 / 58%)); }
+  body:has(#action-confirm[open]) #modal-backdrop { opacity:0; }
+  #confirm-detail { color:var(--fg-2); overflow-wrap:anywhere; }
+  #confirm-detail:not(:has(*)) { white-space:pre-wrap; }
   #action-confirm button,.modal-panel .icon-pill-btn:not(.ghost),#plan-dialog .plan-btn {
     border:1px solid var(--line); border-radius:7px; padding:5px 12px; min-height:30px; font-size:13px;
     font-weight:500; background:var(--control); box-shadow:0 1px 2px rgb(0 0 0 / 6%); cursor:pointer;
@@ -2647,7 +2643,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
 
 /* Shared form glass. Keep menus, the composer and Quick Look independent. */
-#modal-backdrop, #drop-create-popover {
+#modal-backdrop, #action-confirm, #drop-create-popover {
   --dlg-bg: light-dark(rgb(250 251 253 / 95%), rgb(24 26 32 / 95%));
   --dlg-section: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 4.5%));
   --dlg-field: light-dark(#fff,#1b1e25);
@@ -2658,36 +2654,63 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   box-shadow:0 22px 66px rgb(0 0 0 / 24%),0 4px 12px rgb(0 0 0 / 8%),inset 0 1px rgb(255 255 255 / 10%);
 }
 #modal-backdrop:has(.mf-form.compact) { width:min(390px,calc(100vw - 28px)); }
-.mf-form { padding:18px; gap:15px; max-height:90dvh; }
+#modal-backdrop:has(#task-name,.workspace-picker,.merge-workspaces) { width:min(584px,calc(100vw - 28px)); }
+.mf-form,#action-confirm form {
+  --gutter:24px; padding:20px var(--gutter); gap:20px; max-height:92dvh;
+  font-size:14px; line-height:1.5; overflow-wrap:anywhere;
+}
+.mf-form>.mf-body,#confirm-detail {
+  flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain;
+  padding:4px var(--gutter); margin:0 calc(-1 * var(--gutter)); scroll-padding:10px;
+}
+.mf-form>.mf-body>* { flex-shrink:0; }
+.mf-form small,#confirm-detail small { font-size:13px; font-weight:400; color:var(--muted); line-height:1.5; }
+.mf-form .mf-head small { display:block; margin-top:2px; max-height:15dvh; overflow:auto; }
+#action-confirm form>:not(#confirm-detail) { flex:none; }
 .mf-form [hidden], #drop-create-popover[hidden], .mf-form :is(#res-detect,#res-body,#res-selected):empty { display:none; }
 .mf-head>div { flex:1; min-width:0; }
-.mf-form #modal-title { margin:0; outline:none; font-size:16px; font-weight:650; overflow-wrap:anywhere; }
+.mf-form #modal-title,#confirm-title { margin:0; outline:none; font-size:19px; line-height:1.35; font-weight:650; overflow-wrap:anywhere; }
 .mf-form .mf-head [data-action=close-modal] { width:28px; height:28px; border:1px solid var(--dlg-line); }
 .mf-symbol { display:grid; place-items:center; width:32px; height:32px; flex:none; border-radius:9px; color:var(--accent-fg); background:var(--accent-soft); }
 .mf-symbol svg { width:18px; height:18px; }
 .mf-symbol.feishu { background:var(--doc-glass,var(--accent-soft)); }
 .mf-symbol.github { color:var(--fg); background:var(--repo-glass,var(--pill)); }
 .mf-symbol.file { background:var(--amber-soft); color:var(--amber-fg); }
-.mf-body,.mf-section { display:flex; flex-direction:column; gap:12px; min-width:0; }
-.mf-section { padding:13px 14px; border:1px solid var(--dlg-line); background:var(--dlg-section); border-radius:13px; gap:9px; }
-.mf-form label,.mf-form strong,.mf-disclosure>summary { font-size:12px; font-weight:580; color:var(--fg-2); }
-.mf-form label:has(+input,+textarea,+select) { margin-bottom:-4px; }
+.mf-body,.mf-section { display:flex; flex-direction:column; gap:18px; min-width:0; }
+.mf-section { gap:8px; }
+.mf-section + .mf-section { border-top:1px solid var(--dlg-line); padding-top:16px; }
+.mf-form strong { font-size:15px; color:var(--fg); font-weight:620; }
+.mf-form label,.mf-disclosure>summary,#task-effort>span { font-size:14px; font-weight:550; color:var(--fg-2); }
+.mf-section > :not(strong,button) + :is(label[for],.group-fields),.mf-section > .mf-disclosure { margin-top:7px; }
+.mf-form .group-fields,.mf-compute>label { display:flex; align-items:stretch; flex-direction:column; flex-wrap:nowrap; gap:7px; min-width:0; }
+.mf-form .group-fields :is(input,select) { flex:auto; }
+.mf-secondary { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.mf-secondary:not(:has(button)) { display:none; }
+.tab-editor .mf-secondary { padding-top:16px; border-top:1px solid var(--dlg-line); }
+.mf-secondary strong { margin-right:auto; }
+.mf-secondary small { width:100%; }
+.mf-form .mf-secondary button:disabled { color:var(--muted); opacity:.6; }
+.mf-form .mf-secondary button { margin:0; min-height:34px; font-size:14px; }
+.mf-form .mf-secondary .mf-danger-btn { padding-block:6px; border:0; background:transparent; white-space:normal; height:auto; }
+.workspace-picker .proj-grid { max-height:24dvh; gap:2px; }
+.workspace-picker .proj-item { flex:none; padding:7px 4px; font-size:14px; }
+.workspace-picker .proj-item small { display:block; overflow-wrap:anywhere; }
 .mf-form :is(.mf-input,.mf-select,.mf-textarea) {
-  display:block; width:100%; min-width:0; height:36px; padding:0 10px; font:inherit; color:var(--fg);
+  display:block; width:100%; min-width:0; height:39px; padding:0 11px; font:inherit; font-weight:400; color:var(--fg);
   border:1px solid var(--dlg-line); border-radius:9px; background:var(--dlg-field); box-shadow:none;
 }
 .mf-form .mf-textarea { height:auto; min-height:60px; max-height:32dvh; resize:vertical; padding:8px 10px; }
 #modal-panel.mf-form :is(.mf-input,.mf-textarea,.mf-select):is(:focus,:focus-visible) {
-  outline:none; border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent);
+  outline:1px solid var(--accent); outline-offset:0; border-color:var(--accent); box-shadow:none;
 }
 .mf-form .mf-select { appearance:none; padding-right:27px; white-space:nowrap; text-overflow:ellipsis;
   background-image:url("data:image/svg+xml,%3Csvg width='14' height='14' viewBox='0 0 16 16' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%238690a4' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E");
   background-position:right 9px center; background-repeat:no-repeat;
 }
-.mf-form .mf-foot { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; padding-top:14px; border-top:1px solid var(--dlg-line); }
-.mf-form .mf-foot .icon-pill-btn, .mf-danger-btn { min-width:78px; height:34px; border-radius:9px; justify-content:center; }
+.mf-form .mf-foot,#action-confirm footer { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; padding-top:14px; border-top:1px solid var(--dlg-line); }
+.mf-form .mf-foot .icon-pill-btn, .mf-danger-btn,#action-confirm footer button { font-size:14px; min-width:80px; height:38px; border-radius:9px; justify-content:center; }
 .mf-foot kbd { font:inherit; font-size:11px; opacity:.8; }
-.mf-form :disabled { opacity:.5; cursor:not-allowed; }
+.mf-form :disabled { opacity:.78; cursor:not-allowed; }
 .mf-form .mf-foot .primary:disabled { background:var(--pill); color:var(--muted); border-color:var(--dlg-line); }
 .mf-danger-btn { margin-right:auto; padding:0 11px; color:light-dark(#b4232b,#ff8e88); background:color-mix(in srgb,var(--danger) 10%,transparent); border:1px solid color-mix(in srgb,var(--danger) 24%,transparent); max-width:100%; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; cursor:pointer; }
 .mf-form .mf-danger-btn:hover { background:color-mix(in srgb,var(--danger) 18%,transparent); }
@@ -2715,12 +2738,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .mf-dropzone:hover,.mf-dropzone.hover { background:var(--accent-soft); border-color:var(--accent); }
 .mf-dropzone svg { color:var(--accent-fg); width:19px; height:19px; }
 .mf-compute { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); gap:10px; }
-.mf-compute select { margin-top:5px; font-weight:450; }
+
 #task-effort { font-size:12px; color:var(--fg-2); }
 #task-effort>div { margin-top:5px; display:flex; flex-wrap:wrap; gap:3px; padding:3px; border-radius:10px; background:var(--dlg-field); border:1px solid var(--dlg-line); }
 #task-effort label { flex:1 0 auto; position:relative; }
 #task-effort input { position:absolute; opacity:0; pointer-events:none; }
-#task-effort label span { display:block; cursor:pointer; padding:6px; border-radius:7px; color:var(--muted); text-align:center; font-size:11.5px; }
+#task-effort label span { display:block; cursor:pointer; padding:6px; border-radius:7px; color:var(--muted); text-align:center; font-size:13px; }
 #task-effort :checked+span { color:var(--accent-fg); background:var(--accent-soft); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent); }
 #task-effort :focus-visible+span { outline:2px solid var(--accent); }
 #drop-create-popover { z-index:110; position:fixed; width:min(308px,calc(100vw - 16px)); max-height:calc(100dvh - 24px); overflow:auto; padding:7px; border-radius:15px; font-size:13px; }
@@ -2740,11 +2763,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 #drop-create-popover:not(:has(button:hover)) button:focus-visible { background:var(--accent-soft); }
 @media(max-width:600px) {
   #drop-create-popover { top:auto !important; left:50% !important; transform:translateX(-50%); bottom:max(12px,env(safe-area-inset-bottom)); }
-  .mf-form { padding:12px; gap:11px; }
-  .mf-section { padding:10px; }
+  .mf-form,#action-confirm form { --gutter:16px; padding-block:16px; gap:14px; max-height:94dvh; }
   .mf-form .mf-foot { gap:5px; }
-  .mf-form .mf-foot .icon-pill-btn { padding:4px 8px; min-width:58px; font-size:12px; }
+  .mf-form .mf-foot .icon-pill-btn { padding:4px 8px; min-width:58px; font-size:14px; }
   .mf-compute { grid-template-columns:minmax(0,1fr); }
+  .mf-form :is(.mf-input,.mf-select,.mf-textarea) { font-size:16px; }
+  .mf-foot kbd { display:none; }
+  .mf-form .mf-secondary { gap:8px; }
+  .mf-secondary strong { width:100%; }
+  .mf-form .mf-secondary button { padding-inline:8px; }
 }
 
   #sync-note[hidden] {display:none!important}
@@ -2768,7 +2795,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .mf-form label[for="task-duty"] small { margin-left:5px; font-weight:400; color:var(--muted); }
   .mf-form .duty-options { display:flex; flex-wrap:wrap; gap:5px; }
   .mf-form .duty-options button {
-    font:inherit; font-size:11.5px; font-weight:500; line-height:1.5; padding:3px 9px; border-radius:99px;
+    font:inherit; font-size:13px; font-weight:500; line-height:1.5; padding:3px 9px; border-radius:99px;
     border:1px solid var(--dlg-line); background:var(--dlg-section); color:var(--fg-2); cursor:pointer;
   }
   .mf-form .duty-options button:hover { background:var(--pill-hover); color:var(--fg); }
@@ -2819,11 +2846,36 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .mf-relation .hzpj-relation { white-space:normal; overflow-wrap:anywhere; }
 .hzpj-relation small { display:block; margin-top:3px; }
 
-.merge-workspaces { line-height:1.55; overflow-wrap:anywhere; }
-.merge-workspaces small { color:var(--muted); font-size:12px; }
+.merge-workspaces { display:flex; flex-direction:column; gap:18px; color:var(--fg); }
 .merge-workspaces :empty { display:none; }
-#merge-total { color:var(--accent-fg); }
+.merge-row { display:grid; grid-template-columns:5em minmax(0,1fr) auto; gap:4px 12px; align-items:center; }
+.merge-row > :first-child,.merge-effects dt { font-size:14px; color:var(--fg-2); font-weight:500; }
+.merge-row b { font-size:16px; font-weight:620; }
+.merge-row small { grid-column:2/-1; overflow-wrap:anywhere; }
+.merge-count { font-weight:560; font-variant-numeric:tabular-nums; }
+/* Let the native select keep keyboard and popup handling while its selected name wraps. */
+.merge-choice { display:grid; min-width:0; }
+.merge-choice > * { grid-area:1/1; }
+.merge-choice .mf-select { height:100%; min-height:40px; cursor:pointer; }
+.merge-choice b { z-index:1; pointer-events:none; padding:9px 30px 9px 12px; }
+.merge-choice:has(b:not(:empty)) select { color:transparent; }
+.merge-choice option { color:var(--fg); background:var(--dlg-field); }
+.merge-destination > label,.merge-destination .merge-count { color:var(--accent-fg); }
+@media(forced-colors:active) {
+  .merge-choice > b { grid-area:2/1; }
+}
+.merge-outcome { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; padding-top:16px; border-top:1px solid var(--dlg-line); }
+.merge-outcome strong { font-size:16px; color:var(--accent-fg); }
+.merge-outcome span { color:var(--muted); font-size:13px; }
+.merge-effects { display:grid; grid-template-columns:5em 1fr; gap:8px 12px; margin:0; }
+.merge-effects dd { margin:0; }
 #merge-error { color:var(--danger); }
+@media(max-width:520px) {
+  .merge-row { grid-template-columns:minmax(0,1fr) auto; gap:5px; }
+  .merge-row > :is(b,.merge-choice,small) { grid-column:1/-1; }
+  .merge-count { grid-area:1/2; }
+  .merge-effects { grid-template-columns:4em 1fr; }
+}
   .resource-node.kind-client {
     background:linear-gradient(132deg,light-dark(#f4f7ff,#232d46),light-dark(#dee8ff,#192238));
     --glass-edge:rgb(98 136 241 / 32%); --mark-opacity:.11; --mark-hover:.17;
@@ -5006,18 +5058,18 @@ SOFTWARE.
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
           ${task?.orcaSessionId?renameOption(origin,'会话'):''}
-          <label for="task-duty">节点职责 <small>显示在连线上，供上级按职责派活</small></label>
-          <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="例如：代码、绘图、UI设计、调研检索、测试验收">
+          <label for="task-duty">节点职责 <small>显示在连线上，供上级派活</small></label>
+          <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="输入职责或选择下方选项">
           <div class="duty-options" role="group" aria-label="快捷填写职责">
             ${['代码','绘图','UI设计','调研检索','测试审校'].map(d=>`<button type="button" data-duty="${d}">${d}</button>`).join('')}
           </div>
           ${task?.planId?'':`<label for="task-text">${task?.orcaSessionId?'下一条指令草稿':'启动指令'}${task?.orcaSessionId && task.prompt?' <button id="reuse-prompt" class="mini-tool">填入上次指令</button>':''}</label>
           <textarea rows="3" id="task-text" placeholder="${editing?'保存后不会自动发送':'可留空，稍后在对话中启动'}">${esc(prompt)}</textarea>`}
-          <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅画布显示，不发送给 AI</small></summary>
+          <details class="mf-disclosure" ${task?.note?'open':''}><summary>任务备注 <small>仅在画布显示，不发送给 AI</small></summary>
             <textarea rows="2" id="task-note" aria-label="任务备注" maxlength="500">${esc(task?.note || '')}</textarea></details>
         </section>
         <section class="mf-section">
-          <div id="orca-options"><strong>运行模型与算力</strong>
+          <div id="orca-options"><strong>运行设置</strong>
           <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <label>AI 模型<select id="task-model"></select></label></div>
           <div id="task-effort" role="radiogroup" aria-label="思考强度"></div>
@@ -5534,28 +5586,50 @@ SOFTWARE.
     const current = ui.snap.tabLabels?.[key];
     const project = ui.snap.catalog.projects.find(p => p.id && key === 'project:'+JSON.stringify([p.hostId || 'local',p.id]));
     const source = project?.fullName || entry.original;
-    openModal(`<div class="picker-head"><strong>${group?'管理项目分组':'管理子项目与归属'}</strong>
-      <button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <label for="tab-name">显示名称</label>
-      <input data-autofocus id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
-      ${project ? renameOption(project.hostId || 'local','子项目') : ''}
-      ${group ? '' : groupFields('tab-parent-group','tab-new-group-name',entry.currentGroupKey,entry.hasGroupOverride)}
-      ${page ? `<label for="tab-workdir">工作目录路径</label>
-        <input id="tab-workdir" class="finder" value="${esc(page.workDir || '')}" placeholder="本地或远端设备工作目录路径（自动去除引号）">
-        <label for="tab-host">默认运行设备</label>
-        <select id="tab-host" class="field-input">${workspaceHosts(page.projectHost || entry.host)}</select>
-        <small>目录和设备用于新任务，已绑定的会话保持原样。</small>` : ''}
-      <footer class="mf-foot">
-        ${current?`<button class="icon-pill-btn" id="reset-tab" title="${esc(source)}">恢复原名</button>`:''}
-        ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
-        ${entry.workspaceId ? `<button type="button" class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(entry.workspaceId)}">合并到…</button>`:''}
-        ${page && ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(page.id)}">移除此子项目</button>`:''}
-        ${group && entry.key.startsWith('custom:') ? '<button class="mf-danger-btn" id="delete-group">删除此项目分组</button>':''}
-        ${formCancel}<button id="save-tab" class="icon-pill-btn primary">保存</button></footer>
-      ${group?`<details class="new-tab-group"><summary>+ 新建一级项目分组</summary>
-        <div class="tab-controls"><input id="create-group-title" class="finder" maxlength="100" placeholder="输入分组名称">
-        <button id="create-group" class="icon-pill-btn">创建</button></div></details>`:''}`);
+    openModal(`${formHead(group?'管理项目分组':'管理子项目与归属','pencil')}
+      <div class="mf-body tab-editor">
+        <section class="mf-section">
+          <label for="tab-name">显示名称</label>
+          <input data-autofocus id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
+          ${project ? renameOption(project.hostId || 'local','子项目') : ''}
+          ${group ? '' : groupFields('tab-parent-group','tab-new-group-name',entry.currentGroupKey,entry.hasGroupOverride)}
+        </section>
+        ${page ? `<section class="mf-section">
+          <strong>新任务默认设置</strong>
+          <label for="tab-workdir">工作目录路径</label>
+          <input id="tab-workdir" class="finder" value="${esc(page.workDir || '')}" placeholder="本地或远端设备工作目录路径（自动去除引号）">
+          <label for="tab-host">默认运行设备</label>
+          <select id="tab-host" class="field-input">${workspaceHosts(page.projectHost || entry.host)}</select>
+          <small>已绑定的会话继续使用原目录和设备。</small>
+        </section>` : ''}
+        ${group?`<details class="new-tab-group"><summary>+ 新建一级项目分组</summary>
+          <div class="tab-controls"><input id="create-group-title" class="finder" maxlength="100" placeholder="输入分组名称">
+          <button id="create-group" class="icon-pill-btn">创建</button></div></details>`:''}
+        <div class="mf-secondary">
+          <strong>${group?'分组操作':'画布操作'}</strong>
+          ${current?`<button class="icon-pill-btn" id="reset-tab" title="${esc(source)}">恢复原名</button>`:''}
+          ${ui.snap.tabOrders?.[scope]?.length ? '<button class="icon-pill-btn" id="reset-order">恢复默认顺序</button>' : ''}
+          ${entry.workspaceId ? `<button type="button" class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(entry.workspaceId)}">合并到…</button>`:''}
+          ${page && ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(page.id)}">移除此子项目</button>`:''}
+          ${group && entry.key.startsWith('custom:') ? '<button class="mf-danger-btn" id="delete-group">删除此项目分组</button>':''}
+          <small id="tab-pending" role="status" hidden>请先保存或还原修改，再合并或移除画布。</small>
+        </div>
+      </div>
+      <footer class="mf-foot">${formCancel}<button id="save-tab" class="icon-pill-btn primary">保存</button></footer>`);
     if (!group) bindGroupFields('tab-parent-group','tab-new-group-name');
+    if (entry.workspaceId) {
+      const editor=byId('modal-panel').querySelector('.tab-editor');
+      const actions=editor.querySelectorAll('[data-action="merge-page"],[data-action="remove-page"]');
+      const fields=[...editor.querySelectorAll('input,select')];
+      const values=()=>JSON.stringify(fields.map(el=>el.hidden ? null : el.type==='checkbox'?el.checked:el.value));
+      const initial=values();
+      const sync=()=>{
+        const changed=values()!==initial;
+        for (const action of actions) action.disabled=changed;
+        byId('tab-pending').hidden=!changed;
+      };
+      editor.oninput=editor.onchange=sync;
+    }
     const field = byId('tab-name'), save = byId('save-tab');
     const mutate = async input => { ui.snap = await callHub('mindflow.mutate',input); };
     function submit(action) {
@@ -5887,7 +5961,7 @@ SOFTWARE.
       if (!page) continue;
       const host=snapshot.catalog?.hosts?.find(h=>h.id===item.host);
       pages.set(page.id,{
-        id:page.id,groupKey:group.key,label:group.label+' · '+item.label,
+        id:page.id,groupKey:group.key,group:group.label,name:item.label,label:group.label+' · '+item.label,
         directory:(host?.label || item.host)+' · '+(page.workDir || '未指定默认目录'),
         nodes:page.nodes.map(n=>n.id)
       });
@@ -5927,22 +6001,32 @@ SOFTWARE.
       <div class="mf-body">「${esc(source.label)}」所在的项目分组没有其他工作区。请先在同一分组打开或新建另一个工作区。</div>
       <footer class="mf-foot"><button class="icon-pill-btn" data-action="close-modal">知道了</button></footer>`,{compact:true});
     const count=p=>p.nodes.length+' 个节点';
-    openModal(`${formHead('合并工作区','flow')}
+    const summary=target=>`合并后共 ${source.nodes.length+target.nodes.length} 个节点`;
+    const row=(page,role)=>`<div class="merge-row">
+      <span>${role}</span><b>${esc(page.name)}</b><span class="merge-count">${count(page)}</span>
+      <small>${esc(page.directory)}</small></div>`;
+    openModal(`${formHead('合并工作区','flow',source.group)}
       <div class="mf-body merge-workspaces">
-        <div class="mf-section">
-          <strong>来源 · ${esc(source.label)}（${count(source)}）</strong>
-          <small>${esc(source.directory)}</small>
-          <label for="merge-target">合并到</label>
-          <select id="merge-target" data-autofocus>
-            <option value="">请选择同一项目分组的工作区</option>
-            ${[...pages.values()].map(p=>`<option value="${esc(p.id)}">${esc(p.label)}（${count(p)}）</option>`).join('')}
-          </select>
+        ${row(source,'来源画布')}
+        <div class="merge-row merge-destination">
+          <label for="merge-target">保留画布</label>
+          <div class="merge-choice">
+            <select id="merge-target" data-autofocus aria-describedby="merge-directory merge-count">
+              <option value="">选择同一分组的工作区</option>
+              ${[...pages.values()].map(p=>`<option value="${esc(p.id)}">${esc(p.name)}（${count(p)}）</option>`).join('')}
+            </select>
+            <b id="merge-name" aria-hidden="true"></b>
+          </div>
+          <span class="merge-count" id="merge-count"></span>
           <small id="merge-directory"></small>
-          <strong id="merge-total" aria-live="polite"></strong>
         </div>
-        <div>包含总览未显示的空闲节点。已有节点保留原对话和执行目录，新任务默认使用目标工作区的目录。</div>
-        <div>只移除来源画布，保留原项目。不会移动或删除磁盘上的文件和目录。</div>
-        <div id="merge-error" role="alert"></div>
+        <div class="merge-outcome" aria-live="polite"><strong id="merge-total"></strong><span>包含总览未显示的空闲节点</span></div>
+        <dl class="merge-effects">
+          <dt>已有节点</dt><dd>保留原对话和执行目录</dd>
+          <dt>新任务</dt><dd>默认使用保留画布的目录</dd>
+          <dt>移除范围</dt><dd>仅移除来源画布，原项目和磁盘文件不变</dd>
+        </dl>
+        <div id="merge-error" tabindex="-1" role="alert"></div>
       </div>
       <footer class="mf-foot">${formCancel}<button type="button" class="icon-pill-btn primary" id="merge-review" disabled>核对合并</button></footer>`);
     const select=byId('merge-target'), review=byId('merge-review'), error=byId('merge-error');
@@ -5950,13 +6034,19 @@ SOFTWARE.
       const target=pages.get(select.value);
       review.disabled=!target;
       error.textContent='';
+      byId('merge-count').textContent=target?count(target):'';
+      byId('merge-name').textContent=target?.name || '';
       byId('merge-directory').textContent=target?.directory || '';
-      byId('merge-total').textContent=target?`合并后共 ${source.nodes.length+target.nodes.length} 个节点`:'';
+      byId('merge-total').textContent=target?summary(target):'';
     };
     review.onclick=async()=>{
       const target=pages.get(select.value);
       if (!target || review.disabled) return;
-      const detail=`来源 · ${source.label}（${count(source)}）\n${source.directory}\n\n目标 · ${target.label}（${count(target)}）\n${target.directory}\n\n合并后共 ${source.nodes.length+target.nodes.length} 个节点。只移除来源画布，原对话、执行目录和磁盘文件保持不变。`;
+      const detail=()=>`<div class="merge-workspaces">
+        ${row(source,'移除画布')}${row(target,'保留画布')}
+        <div class="merge-outcome"><strong>${summary(target)}</strong></div>
+        <div>原对话和执行目录保留，磁盘文件不变。</div>
+      </div>`;
       const panel=byId('modal-panel');
       const block=e=>e.preventDefault();
       review.disabled=true;
@@ -5992,6 +6082,7 @@ SOFTWARE.
         panel.inert=false;
         review.disabled=select.disabled;
         review.textContent='核对合并';
+        if (modal.open) (error.textContent?error:review).focus();
       }
     };
   }
@@ -11360,6 +11451,7 @@ SOFTWARE.
     if (!modal.open) modal.showModal();
     focus.focus({preventScroll:true});
     panel.scrollTop=0;
+    panel.querySelector('.mf-body').scrollTop=0;
   }
   function closeModal() { modal.close(); }
 
@@ -11382,7 +11474,7 @@ SOFTWARE.
     box.setAttribute('aria-describedby','confirm-detail');
     box.innerHTML=`<form method="dialog">
       <strong id="confirm-title">${esc(title)}</strong>
-      <p id="confirm-detail">${esc(detail)}</p>
+      <div id="confirm-detail">${typeof detail==='function'?detail():esc(detail)}</div>
       <footer><button value="cancel" autofocus>取消</button>
       <button value="accept" class="${destructive?'destructive':'accept'}">${esc(label)}</button></footer>
     </form>`;
@@ -11808,32 +11900,41 @@ SOFTWARE.
     const selectedGroup = preselectedGroup || current?.currentGroupKey || 'custom';
 
     openModal(`
-      <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">打开工作区</strong>
-        <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
-      </div>
-      <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
-      <div class="proj-grid">
-        ${sorted.map((item,idx) => `
-          <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
-            <span style="min-width:0;text-align:left">
-              <b>${esc(item.label)}</b><span class="host-chip">${esc(item.group)}</span>
-              <span style="display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.project?.displayWorkDir || item.dir)}</span>
-            </span>
-            <span style="white-space:nowrap;color:var(--accent-fg)">${item.page ? '切换' : '打开'}</span>
-          </button>`).join('')}
-      </div>
-
-      <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
-        <strong>新建子项目工作区</strong>
-        ${groupFields('custom-ws-group','custom-ws-new-group',selectedGroup)}
-        <input maxlength="100" id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
-        <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
-        ${hostOptionsHtml ? `<select id="custom-ws-host" class="field-input" style="width:130px">${hostOptionsHtml}</select>` : ''}
+      ${formHead('打开工作区','flow')}
+      <div class="mf-body workspace-picker">
+        <section class="mf-section">
+          <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
+          <div class="proj-grid">
+            ${sorted.map((item,idx) => `
+              <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
+                <span style="min-width:0;text-align:left">
+                  <b>${esc(item.label)}</b><span class="host-chip">${esc(item.group)}</span>
+                  <small>${esc(item.project?.displayWorkDir || item.dir)}</small>
+                </span>
+                <span style="white-space:nowrap;color:var(--accent-fg)">${item===current ? '当前' : item.page ? '切换' : '打开'}</span>
+              </button>`).join('')}
+          </div>
+        </section>
+        ${!ui.activeOverview || ui.snap.pages.length>1 ? `<section class="mf-section">
+          <div class="mf-secondary">
+            <strong>当前工作区 · ${esc(currentLabel)}</strong>
+            ${!ui.activeOverview ? `<button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(activePage().id)}">合并到…</button>`:''}
+            ${ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区</button>` : ''}
+          </div>
+        </section>` : ''}
+        <section class="mf-section">
+          <strong>新建子项目工作区</strong>
+          <div class="mf-compute">
+            ${groupFields('custom-ws-group','custom-ws-new-group',selectedGroup)}
+            <label>标签名称<input maxlength="100" id="custom-ws-title" class="field-input" placeholder="如：论文实验"></label>
+          </div>
+          <div class="mf-compute">
+            <label>工作目录（可选）<input id="custom-ws-dir" class="field-input" placeholder="输入工作目录路径"></label>
+            ${hostOptionsHtml ? `<label>运行设备<select id="custom-ws-host" class="field-input">${hostOptionsHtml}</select></label>` : ''}
+          </div>
+        </section>
       </div>
       <footer class="mf-foot">
-      ${ui.snap.pages.length > 1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(currentLabel)}」</button>` : ''}
-        ${!ui.activeOverview ? `<button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(activePage().id)}">合并到…</button>`:''}
         ${formCancel}<button class="icon-pill-btn primary" data-action="create-custom-page">新建</button>
       </footer>
     `);

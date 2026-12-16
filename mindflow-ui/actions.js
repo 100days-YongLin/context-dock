@@ -57,32 +57,41 @@
     const selectedGroup = preselectedGroup || current?.currentGroupKey || 'custom';
 
     openModal(`
-      <div style="display:flex;align-items:center;justify-content:space-between">
-        <strong style="font-size:15px">打开工作区</strong>
-        <button class="icon-pill-btn ghost" data-action="close-modal">${ICONS.close}</button>
-      </div>
-      <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
-      <div class="proj-grid">
-        ${sorted.map((item,idx) => `
-          <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
-            <span style="min-width:0;text-align:left">
-              <b>${esc(item.label)}</b><span class="host-chip">${esc(item.group)}</span>
-              <span style="display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.project?.displayWorkDir || item.dir)}</span>
-            </span>
-            <span style="white-space:nowrap;color:var(--accent-fg)">${item.page ? '切换' : '打开'}</span>
-          </button>`).join('')}
-      </div>
-
-      <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-wrap:wrap;gap:8px">
-        <strong>新建子项目工作区</strong>
-        ${groupFields('custom-ws-group','custom-ws-new-group',selectedGroup)}
-        <input maxlength="100" id="custom-ws-title" class="field-input" placeholder="标签名称（如：论文实验）" style="flex:1;min-width:130px" />
-        <input id="custom-ws-dir" class="field-input" placeholder="工作目录路径（可选）" style="flex:1.2;min-width:150px" />
-        ${hostOptionsHtml ? `<select id="custom-ws-host" class="field-input" style="width:130px">${hostOptionsHtml}</select>` : ''}
+      ${formHead('打开工作区','flow')}
+      <div class="mf-body workspace-picker">
+        <section class="mf-section">
+          <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
+          <div class="proj-grid">
+            ${sorted.map((item,idx) => `
+              <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
+                <span style="min-width:0;text-align:left">
+                  <b>${esc(item.label)}</b><span class="host-chip">${esc(item.group)}</span>
+                  <small>${esc(item.project?.displayWorkDir || item.dir)}</small>
+                </span>
+                <span style="white-space:nowrap;color:var(--accent-fg)">${item===current ? '当前' : item.page ? '切换' : '打开'}</span>
+              </button>`).join('')}
+          </div>
+        </section>
+        ${!ui.activeOverview || ui.snap.pages.length>1 ? `<section class="mf-section">
+          <div class="mf-secondary">
+            <strong>当前工作区 · ${esc(currentLabel)}</strong>
+            ${!ui.activeOverview ? `<button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(activePage().id)}">合并到…</button>`:''}
+            ${ui.snap.pages.length>1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区</button>` : ''}
+          </div>
+        </section>` : ''}
+        <section class="mf-section">
+          <strong>新建子项目工作区</strong>
+          <div class="mf-compute">
+            ${groupFields('custom-ws-group','custom-ws-new-group',selectedGroup)}
+            <label>标签名称<input maxlength="100" id="custom-ws-title" class="field-input" placeholder="如：论文实验"></label>
+          </div>
+          <div class="mf-compute">
+            <label>工作目录（可选）<input id="custom-ws-dir" class="field-input" placeholder="输入工作目录路径"></label>
+            ${hostOptionsHtml ? `<label>运行设备<select id="custom-ws-host" class="field-input">${hostOptionsHtml}</select></label>` : ''}
+          </div>
+        </section>
       </div>
       <footer class="mf-foot">
-      ${ui.snap.pages.length > 1 ? `<button class="mf-danger-btn" data-action="remove-page" data-page-id="${esc(activePage().id)}">移除当前工作区「${esc(currentLabel)}」</button>` : ''}
-        ${!ui.activeOverview ? `<button class="icon-pill-btn" data-action="merge-page" data-page-id="${esc(activePage().id)}">合并到…</button>`:''}
         ${formCancel}<button class="icon-pill-btn primary" data-action="create-custom-page">新建</button>
       </footer>
     `);

@@ -65,26 +65,29 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
     const location=detail.match(/node (\/[^\n]*\/src\/mcp-server\.mjs)$/)?.[1]
     const conflict='已有其他目录或来源的 ContextDock'+(location?'（'+location+'）':'')+'。请回原目录运行，或先在 Orca 设置中核对开发目录和 Vault 归属，未自动替换。'
     if (matches.length!==1 || p.pluginKey!=='local.context-dock' || !p.isDev) fail(conflict)
+    const pending=p.needsReconsent || ['pending','disabled'].includes(p.status)
+    if (pending && !detail) fail('Orca 中有待批准或停用的 ContextDock，但未提供 MCP 路径。请在 Settings → Plugins 核对开发目录是否为 '+plugin+'，确认来源前不要批准，未自动替换。',3)
     if (!detail.endsWith(' '+script)) fail(conflict)
     const command=manifest?.contributes.mcpServers[0].command || process.execPath
     if (detail!==command+' '+script) {
       fail('Orca 已加载的 Node 命令与本机清单或当前 Node 不符，请切回原 Node，或核对后手动重新加载此开发目录。')
     }
-    if (p.needsReconsent || ['pending','disabled'].includes(p.status)) return 'pending'
+    if (pending) return 'pending'
     if (!['running','idle'].includes(p.status)) fail('ContextDock 状态异常，请在 Orca 设置中检查开发目录后重试。')
     return 'ready'
   }
   function serviceState() {
     const loaded=run('launchctl',['print',job])
     const active=loaded.status===0
+    // Only a missing service permits creation. In particular, a missing GUI
+    // domain cannot be fixed by generating a plist or loading the plugin.
+    if (!active && loaded.status!==113 && !/could not find service/i.test(loaded.stderr || '')) {
+      fail('无法核对 launchd 服务，请在已登录 macOS 图形桌面的用户会话中重试。')
+    }
     const present=fs.lstatSync(plist,{throwIfNoEntry:false})
     const conflict='已有其他目录或无法识别的 Dashboard，请核对 '+plist+'，不会停止或覆盖原服务。'
     if (present) {
       if (!present.isFile()) fail(conflict)
-      const arg=run('plutil',['-extract','ProgramArguments.1','raw','-o','-',plist])
-      if (arg.status || arg.stdout.trim()!==dashboard) fail(conflict)
-    }
-    if (!active && present) {
       const config=run('plutil',['-convert','json','-o','-',plist])
       const jobConfig=parse(config.stdout)
       const args=jobConfig?.ProgramArguments
@@ -120,8 +123,17 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
   if (process.getuid()===0 && process.platform==='darwin') fail('请以登录 macOS 桌面的普通用户运行，不要用 sudo。')
   let manifest=currentManifest()
   let service=serviceState()
-  if (service==='missing' && run('python3',['-c','import plistlib']).status) fail('请安装 Python 3 以生成 LaunchAgent。')
+  if (service!=='ready' && (check || install)) {
+    if (run('curl',['-q','--version']).status) fail('请检查 curl，无法验证 Dashboard 健康状态。')
+    if (service==='missing') {
+      if (run('python3',['-c','import plistlib']).status) fail('请安装 Python 3 以生成 LaunchAgent。')
+      if (run('plutil',['-help']).status) fail('请检查 plutil，无法核对 LaunchAgent。')
+    }
+  }
   let state=pluginState(manifest)
+  if ((check || install) && !manifest && state==='missing' && service==='missing' && run('git',['--version']).status) {
+    fail('未找到可用的 Git，请先安装 Git 再进行首次安装。')
+  }
   console.log('Orca '+version.stdout.trim()+' · Node '+process.versions.node+' · '+plugin)
   console.log('本机清单 '+(manifest?'已存在':'待生成')+' · 插件 '+state+' · Dashboard '+service)
   console.log('本机 MCP context_dock · '+(manifest?.contributes.mcpServers[0].command || process.execPath)+' '+script)

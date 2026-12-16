@@ -123,10 +123,14 @@ export async function openPathTarget({
   fromChat = false,
   workDir = ''
 }) {
+  if (!['orca','system','finder'].includes(mode) && !(mode==='diff' && !fromChat)) throw Error('不支持的文件打开方式')
   const abs = resolveTaskPath(filePath,workDir)
 
   // A Markdown label can disguise an app or script. Never execute it via Launch Services.
-  if (fromChat && (fs.statSync(abs).mode & 0o111 || /\.(?:app|command|workflow|webloc|url|pkg|dmg|scpt)$/i.test(abs))) mode='finder'
+  const stat=fs.statSync(abs)
+  if (!stat.isDirectory() && !stat.isFile()) throw Error('仅支持普通文件与目录')
+  if (fromChat && (stat.isDirectory() || stat.mode & 0o111 ||
+      /\.(?:app|command|workflow|webloc|inetloc|fileloc|url|pkg|dmg|scpt|applescript|terminal|shortcut|tool|sh|bash|zsh)$/i.test(abs))) mode='finder'
   if (mode === 'finder') {
     await execFileAsync('/usr/bin/open', ['-R', abs])
     return { ok: true, mode: 'finder' }

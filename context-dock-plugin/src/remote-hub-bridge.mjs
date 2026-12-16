@@ -759,6 +759,21 @@ function rememberRoutes(scope,snapshot) {
   routes={scope,nodes,agents}
 }
 
+// Native file operations must stay on the owner recorded by the Hub. A stale
+// menu or a caller-supplied local host must not override a remote binding.
+export function bridgedFileDirectory(vaultDir,cfg,{pageId,nodeId,expectedSessionId}) {
+  const scope=JSON.stringify([vaultDir,cfg.hubUrl,cfg.workerId])
+  const route=routes?.scope===scope && routes.nodes.get(JSON.stringify([pageId,nodeId]))
+  if (!route || (!route.plan && (route.sid || '')!==(expectedSessionId || ''))) {
+    throw Error('任务或会话已切换，请刷新后重新打开文件')
+  }
+  const agent=routes.agents.get(expectedSessionId)
+  if ((route.plan ? agent?.host : route.host)!==cfg.workerId || (agent?.host && agent.host!==cfg.workerId)) {
+    throw Error('仅可在文件所属设备打开')
+  }
+  return route.workDir
+}
+
 async function tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard) {
   if (process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1') return null
   const known=routes?.scope===scope ? routes : null

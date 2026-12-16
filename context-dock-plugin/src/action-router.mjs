@@ -18,7 +18,7 @@ import {
   queryOrcaProjectsAndWorkspaces
 } from './macos-bridge.mjs'
 import {
-  localBots, previewLocalBotCard,
+  localBots, previewLocalBotCard, localFileRoute,
   focusNativeOrcaSession,
   getMindflowSnapshot,
   manageLocalMindflowQueue,
@@ -30,9 +30,9 @@ import {
   pollLocalQuestions, runOrSteerMindflowNode,
   spawnLocalMindflowSubagent
 } from './mindflow-core.mjs'
-import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readTaskFile } from './attachments-local.mjs'
+import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readTaskFile, resolveTaskPath } from './attachments-local.mjs'
 import {
-  callRemoteHubIfEnabled as requestRemoteHub,
+  callRemoteHubIfEnabled as requestRemoteHub, bridgedFileDirectory,
   getHubConfig,
   setHubConfig,
   triggerEmbeddedHeartbeat
@@ -80,6 +80,24 @@ export async function callRemoteHubIfEnabled(vaultDir,action,input={},options) {
     }
     throw Error('远端 Ubuntu Hub 服务版本较旧，请重启/更新远端 Hub 后重试（'+action+'）')
   }
+}
+
+function localFileDirectory(vaultDir,input,extra) {
+  if (extra.localDashboard===false) throw Error('仅限本机 Dashboard 打开文件')
+  const {host,sessionHost,pageId,nodeId,workDir=''}=input
+  // Old chat links and resource cards sent only a path and optional directory.
+  if (!host && !sessionHost && !pageId && !nodeId && !input.expectedSessionId) return workDir
+  const cfg=getHubConfig(vaultDir)
+  function checkHost(value) {
+    if (value && value!==cfg.workerId && !['local','auto'].includes(value)) throw Error('仅可在文件所属设备打开')
+  }
+  checkHost(host)
+  checkHost(sessionHost)
+  if (!pageId && !nodeId && !input.expectedSessionId) return workDir
+  if (cfg.enabled) return bridgedFileDirectory(vaultDir,cfg,input)
+  const route=localFileRoute(vaultDir,input)
+  checkHost(route.host)
+  return route.workDir
 }
 
 export async function dispatchHubAction(action, payload = {}, extra = {}) {
@@ -265,9 +283,9 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       }
       return await openPathTarget({
         filePath: targetPath,
-        fromChat:payload.fromChat===true,
-        mode: payload?.mode || 'orca',
-        workDir: payload?.workDir || ''
+        fromChat:payload.fromChat===true || Boolean(payload.nodeId),
+        mode: payload?.mode ?? 'orca',
+        workDir: localFileDirectory(vaultDir,payload,extra)
       })
     }
 
@@ -290,8 +308,11 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       if (payload.host && !['auto','local',getHubConfig(vaultDir).workerId].includes(payload.host)) throw Error('目标设备未接入 Hub，无法读取文件')
       return readTaskFile(payload)
     }
-    case 'file.readText':
-      return readTaskFile(payload)
+    case 'file.readText': {
+      const workDir=localFileDirectory(vaultDir,payload,extra)
+      if (payload.pathOnly===true) return {filePath:resolveTaskPath(payload.filePath,workDir)}
+      return readTaskFile({...payload,workDir})
+    }
 
     case 'output.record': {
       const res = recordTaskOutput(vaultDir, payload)

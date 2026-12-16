@@ -7,6 +7,7 @@ export function pickMacPath(opts?: {
 export function openPathTarget(opts: {
   filePath: string
   mode?: 'orca' | 'diff' | 'finder' | 'system'
+  fromChat?: boolean
   workDir?: string
 }): Promise<{ ok: boolean; mode: string }>
 

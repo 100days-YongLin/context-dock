@@ -611,6 +611,21 @@ export async function runLocalMindflowPlan(vaultDir,input) {
   return scheduler.action(input)
 }
 
+export function localFileRoute(vaultDir,{pageId,nodeId,expectedSessionId}) {
+  const page=readJsonSafe(mindflowFilePath(vaultDir),null)?.pages?.find(p=>p.id===pageId)
+  const node=page?.nodes.find(n=>n.id===nodeId)
+  if (!node) throw Error('找不到任务，请刷新后重新打开文件')
+  const workDir=node.workDir || page.workDir || ''
+  if (node.planId) {
+    const plan=readJsonSafe(path.join(vaultDir,'plans.json'),null)?.plans?.find(p=>p.id===node.planId)
+    const step=plan?.steps.find(s=>s.sid && s.sid===expectedSessionId)
+    if (!step?.host) throw Error('计划步骤已切换，请刷新')
+    return {host:step.host,workDir:step.dir || workDir}
+  }
+  if ((node.orcaSessionId || '')!==(expectedSessionId || '')) throw Error('会话已切换，请刷新')
+  return {host:node.sessionHost || node.launchedHost || node.host || page.projectHost || 'local',workDir}
+}
+
 export async function readMindflowImage(vaultDir,input) {
   const page=readMindflowRaw(vaultDir).pages.find(p=>p.id===input.pageId)
   const node=page?.nodes.find(n=>n.id===input.nodeId)

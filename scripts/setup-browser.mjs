@@ -68,10 +68,13 @@ function writeAtomic(file,data) {
   fs.writeFileSync(tmp,data,{mode:0o600,flag:'wx'})
   fs.renameSync(tmp,file)
 }
-function prepare() {
+function checkInstallPaths() {
   for (const file of [modules,launcher,browsers,cache]) {
     if (fs.lstatSync(file,{throwIfNoEntry:false})?.isSymbolicLink()) throw Error('专用安装路径不能是符号链接')
   }
+}
+function prepare() {
+  checkInstallPaths()
   if (fs.existsSync(packageFiles[0]) && JSON.parse(fs.readFileSync(packageFiles[0])).version!==version)
     throw Error('专用目录中已有其他版本的 MCP，未覆盖')
   let current=runtime()
@@ -118,6 +121,18 @@ function fingerprint(exe) {
     hash.update(JSON.stringify([file,ino,size,mtimeMs,mode]))
   }
   return hash.digest('hex')
+}
+// The previous verifier hashed setup-browser.mjs too, so its cache cannot
+// authenticate the bundled pre-resize launcher after this upgrade.
+const previousLauncherSha256='a9adab09b346297bb8e1970ab66694625250c0a6422dd44810673b74533bd790'
+function refreshLoginLauncher(exe) {
+  const stat=fs.lstatSync(launcher,{throwIfNoEntry:false})
+  if (!stat?.isFile() || stat.uid!==process.getuid()) throw Error('请先执行 node scripts/setup-browser.mjs --ensure')
+  const installed=createHash('sha256').update(fs.readFileSync(launcher)).digest('hex')
+  if (installed!==previousLauncherSha256 &&
+      !(fs.lstatSync(cache,{throwIfNoEntry:false})?.isFile() && fs.readFileSync(cache,'utf8')===fingerprint(exe)))
+    throw Error('无法确认专用启动脚本来源，未覆盖')
+  writeAtomic(launcher,fs.readFileSync(source))
 }
 async function verify(exe,force=false) {
   const key=fingerprint(exe)
@@ -168,9 +183,11 @@ async function execute(mode) {
   }
   privateDir(base)
   if (mode && mode!=='--ensure') {
-    const {exe}=runtime()
-    if (!exe || !sameLauncher() || reg!=='ours') throw Error('请先执行 node scripts/setup-browser.mjs --ensure')
+    checkInstallPaths()
+    const {exe}=reg==='ours'?runtime():{}
+    if (!exe || (mode==='--doctor' && !sameLauncher())) throw Error('请先执行 node scripts/setup-browser.mjs --ensure')
     if (mode==='--doctor') return verify(exe,true)
+    if (!sameLauncher()) refreshLoginLauncher(exe)
     const r=spawnSync(process.execPath,[launcher,mode],{cwd:base,stdio:'inherit'})
     if (r.status!==0) throw Error('专用窗口未能启动，请检查浏览器是否仍被占用')
     return

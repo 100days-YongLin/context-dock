@@ -30,7 +30,7 @@ function fakePlaywright() {
   const fs=require('node:fs')
   const exe=()=>process.env.PLAYWRIGHT_BROWSERS_PATH+'/chromium-1/fake'
   exports.chromium={executablePath:exe,async launchPersistentContext(profile,options){
-    if (!profile.endsWith('/session/profile') || options.headless!==false || !options.chromiumSandbox ||
+    if (!profile.endsWith('/session/profile') || options.headless!==false || options.viewport!==null || !options.chromiumSandbox ||
         process.env.PLAYWRIGHT_MCP_CDP_ENDPOINT || options.args.some(a=>a.includes('://'))) throw Error('unsafe')
     fs.appendFileSync('login-events','open\n')
     return {pages:()=>[{isClosed:()=>false,url:()=>fs.existsSync('unexpected')?'unexpected':'about:blank'}],
@@ -167,6 +167,77 @@ test('ensure caches success only, repairs missing components independently and n
   ensure(true)
   assert.equal(run('--doctor').stdout,'manual\n')
   assert.equal(counts(),6)
+})
+
+test('cached login refreshes only a known launcher under lock without setup or registration changes',t=>{
+  const {home,base,run}=fixture(t)
+  assert.equal(run('--ensure').status,0)
+  const source=path.join(home,'browser-mcp.mjs')
+  const launcher=path.join(base,'browser-mcp.mjs')
+  const registration=path.join(home,'registration')
+  const read=file=>fs.readFileSync(file,'utf8')
+  const original=read(launcher), registered=read(registration)
+  fs.writeFileSync(path.join(base,'closed'),'')
+  fs.appendFileSync(source,'\n// launcher update')
+  const lock=path.join(path.dirname(base),'setup.lock')
+  fs.symlinkSync(String(process.pid),lock)
+  assert.match(run('--dashboard-login').stderr,/正在准备或登录/)
+  fs.unlinkSync(lock)
+  assert.equal(run('--check').status,1)
+  assert.equal(run('--doctor').status,1)
+  assert.equal(read(launcher),original)
+  const refresh=()=>{
+    const before=fs.statSync(launcher).ino
+    const r=run('--dashboard-login')
+    assert.equal(r.status,0,r.stderr)
+    assert.equal(r.stdout,'LOGIN_READY\n')
+    assert.notEqual(fs.statSync(launcher).ino,before)
+    assert.equal(read(launcher),read(source))
+  }
+  refresh()
+  // Upgrade from the shipped launcher even when the verifier itself changed.
+  fs.writeFileSync(launcher,original.replace('viewport:null,',''))
+  fs.writeFileSync(path.join(base,'verified.sha256'),'previous verifier')
+  refresh()
+  assert.equal(read(registration),registered)
+  assert.equal(read(path.join(home,'diagnostics')),'doctor\n')
+  assert.equal(read(path.join(base,'installer/installs')),'npm\n')
+  assert.equal(read(path.join(base,'installs')),'browser\n')
+})
+
+test('login preserves custom launchers and registrations and never repairs dependencies',t=>{
+  const {home,base,run}=fixture(t)
+  assert.equal(run('--ensure').status,0)
+  fs.writeFileSync(path.join(base,'closed'),'')
+  const launcher=path.join(base,'browser-mcp.mjs')
+  const registration=path.join(home,'registration')
+  const original=fs.readFileSync(launcher,'utf8'), registered=fs.readFileSync(registration)
+  fs.appendFileSync(path.join(home,'browser-mcp.mjs'),'\n// update')
+  const refuse=expected=>{
+    assert.equal(run('--dashboard-login').status,1)
+    assert.equal(fs.readFileSync(launcher,'utf8'),expected)
+    assert.ok(!fs.existsSync(path.join(base,'login-events')))
+  }
+  fs.writeFileSync(registration,'{"enabled":false}')
+  refuse(original)
+  assert.equal(fs.readFileSync(registration,'utf8'),'{"enabled":false}')
+  fs.unlinkSync(registration)
+  refuse(original)
+  assert.ok(!fs.existsSync(registration))
+  fs.writeFileSync(registration,registered)
+  fs.writeFileSync(launcher,'// custom')
+  refuse('// custom')
+  const other=path.join(home,'other')
+  fs.renameSync(launcher,other)
+  fs.symlinkSync(other,launcher)
+  refuse('// custom')
+  assert.ok(fs.lstatSync(launcher).isSymbolicLink())
+  fs.unlinkSync(launcher)
+  fs.writeFileSync(launcher,original)
+  const exe=path.join(base,'browsers/chromium-1/fake')
+  fs.unlinkSync(exe)
+  refuse(original)
+  assert.ok(!fs.existsSync(exe))
 })
 
 test('dashboard login confirms only its own blank page, waits for close and excludes concurrent calls',async t=>{

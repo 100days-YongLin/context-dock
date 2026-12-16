@@ -47,7 +47,7 @@ async function main() {
     }
     process.env=env
     const {chromium}=createRequire(import.meta.url)('playwright')
-    const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:false,chromiumSandbox:true,args})
+    const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:false,viewport:null,chromiumSandbox:true,args})
     // Only acknowledge a live, blank page in this newly launched persistent context.
     // No navigation, automation of login, or access to the user's regular Chrome.
     try {

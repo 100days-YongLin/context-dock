@@ -34,7 +34,9 @@ node scripts/setup-macos.mjs --doctor
 ./open-console.sh
 ```
 
-打开 `~/Applications/MindFlow.app` 后可以将它保留在程序坞。按 ⌘W 关窗，点击程序坞图标恢复。按 ⌘R 重新加载画布，按 ⌘Q 退出 App。以后直接点图标即可。App 使用系统 WebKit 显示同一份画布，不需要打开浏览器标签页。请保留安装目录，服务和插件仍依赖其中的文件。
+打开 `~/Applications/MindFlow.app` 后可以将它保留在程序坞。按住左上角的 MindFlow 标志，或顶部两行标签栏的空白处，即可拖动窗口。拖动标签本身仍可调整顺序。
+
+按 ⌘W 关窗，点击程序坞图标恢复。按 ⌘R 重新加载画布，按 ⌘Q 退出 App。App 使用系统 WebKit 显示同一份画布。请保留安装目录，服务和插件仍依赖其中的文件。
 
 `./open-console.sh` 会先自检，失败时停止。按提示处理后再打开，不会自动重装。
 

@@ -11,7 +11,7 @@ const gap=p=>p.locator(pane).evaluate(el=>Math.round(el.scrollHeight-el.clientHe
 
 async function fixture(t,browser,length=48) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
-  const errors=[]
+  const errors=[],reads=[],pictures=new Map()
   const preview=Promise.withResolvers()
   t.after(()=>preview.resolve())
   const receipt=Promise.withResolvers()
@@ -34,8 +34,16 @@ async function fixture(t,browser,length=48) {
     const respond=output=>route.fulfill({json:{ok:true,output}})
     if (name==='mindflow.getSnapshot' || (name==='mindflow.mutate' && input.op==='selectNode')) return respond(snap)
     if (name==='mindflow.readChat') return respond({entries,state:node.liveState,epoch:'demo',orcaSessionId:node.orcaSessionId})
+    if (name==='mindflow.plan' && node.planId) {
+      if (input.op==='list') return respond({plans:[],templates:[]})
+      if (input.op==='get') return respond({id:node.planId,title:'核对图片',state:'done',steps:[
+        {id:'review',kind:'task',title:'审阅',state:'done',prompt:'检查',deps:[],sid:'demo'}]})
+      if (input.op==='chat') return respond({entries,state:'done'})
+    }
     if (name==='mindflow.readImage') {
+      reads.push(input.path)
       await preview.promise
+      if (pictures.has(input.path)) return respond({dataUrl:pictures.get(input.path)})
       return respond({dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='})
     }
     if (name==='mindflow.runNode') {
@@ -76,7 +84,7 @@ async function fixture(t,browser,length=48) {
       await frames(p)
     } else await rendered(text)
   }
-  return {p,node,entries,update,notify,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
+  return {p,node,entries,update,notify,reads,pictures,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
 }
 
 // Use a wheel gesture and a text range. Measuring scrollTop alone misses a
@@ -126,6 +134,104 @@ test('chat reading position in isolated Chromium',{
 },async t=>{
   const browser=await launchChromium({scrollbars:true})
   t.after(()=>browser.close())
+  await t.test('view operations fold only paired shells, load on demand and stay expanded during streaming',async t=>{
+    const {p,entries,update,reads,pictures,decode}=await fixture(t,browser,2)
+    const samples=await p.evaluate(()=>Array.from({length:7},(_,i)=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=200;canvas.height=90
+      const ctx=canvas.getContext('2d')
+      ctx.fillStyle='hsl('+(180+i*39)+' 54% 37%)'
+      ctx.fillRect(0,0,200,90)
+      ctx.fillStyle='white';ctx.font='bold 24px sans-serif'
+      ctx.fillText('Sample 0'+(i+1),36,54)
+      return canvas.toDataURL()
+    }))
+    samples.forEach((url,i)=>pictures.set('/demo/source-'+(i+1)+'.png',url))
+    const field=p.locator('#ins-input')
+    await field.fill('待补充的草稿')
+    const shell=summary=>entries.push({ordinal:entries.length+1,kind:'tool',state:'completed',name:'shell',summary})
+    function view(path,extra={}) {
+      shell('预处理 '+entries.length)
+      entries.push({ordinal:entries.length+1,role:'assistant',text:'Viewed image',imageOperation:'view',
+        imagePreparationOrdinal:entries.length,images:[{path}],...extra})
+    }
+    shell('保留在组外')
+    for (let i=1;i<=6;i++) view('/demo/source-'+i+'.png')
+    await update('完成第一轮核对')
+    const group=p.locator(pane+' .image-views')
+    const title=group.locator('summary')
+    assert.match(await title.innerText(),/已查看 6 张图片/)
+    assert.equal(await group.locator('.view-tool').count(),6)
+    assert.match(await p.locator(pane+' .tool-steps').textContent(),/保留在组外/)
+    assert.deepEqual(reads,[])
+    decode()
+    await title.click()
+    await group.locator('img').nth(5).waitFor({state:'attached'})
+    assert.deepEqual(reads,Array.from({length:6},(_,i)=>'/demo/source-'+(i+1)+'.png'))
+    assert.deepEqual(await group.locator('img').evaluateAll(images=>images.map(img=>img.src)),samples.slice(0,6))
+    await group.locator('button').first().click()
+    await p.locator('#image-lightbox[open]').waitFor()
+    assert.equal(await p.locator('#lb-img').getAttribute('src'),samples[0])
+    await p.keyboard.press('Escape')
+    entries.pop()
+    view('/demo/source-7.png')
+    await update('新增一张')
+    assert.match(await title.innerText(),/已查看 7 张图片/)
+    await group.locator('img').nth(6).waitFor()
+    assert.equal(reads.length,7)
+    await p.setViewportSize({width:375,height:667})
+    await frames(p)
+    assert.ok(await group.evaluate(el=>el.open && el.scrollWidth<=el.clientWidth))
+    assert.equal(await field.inputValue(),'待补充的草稿')
+    await title.click()
+    await update('核对结束')
+    assert.equal(await group.evaluate(el=>el.open),false)
+  })
+
+  await t.test('legacy reused paths and unavailable views never impersonate earlier images',async t=>{
+    const {p,entries,update,reads,decode}=await fixture(t,browser,2)
+    const add=(path,extra={})=>entries.push({ordinal:entries.length+1,role:'assistant',text:'Viewed image',images:[{path}],...extra})
+    decode()
+    add('/tmp/out.png')
+    await update('查看完成')
+    await p.locator(pane+' article .image-thumb img').waitFor()
+    assert.deepEqual(reads,['/tmp/out.png'])
+    entries.pop()
+    entries.push({kind:'tool',name:'shell',state:'completed',ordinal:entries.length+1})
+    add('/tmp/out.png')
+    add('/demo/unavailable.png',{imageOperation:'view',imageUnavailable:true})
+    await update('下面是其他图片')
+    const group=p.locator(pane+' .image-views')
+    await group.locator('summary').click()
+    assert.equal(await group.locator('.view-missing').count(),3)
+    assert.equal(await group.locator('[data-preview]').count(),0)
+    assert.equal(await group.locator('.view-tool').count(),1)
+    assert.deepEqual(reads,['/tmp/out.png'])
+    add('/demo/single.png')
+    add('/demo/generated.png',{imageOperation:'generate',text:'Generated image'})
+    add('/demo/view.png')
+    add('/demo/attachment.png',{role:'user'})
+    await update('正文结束')
+    await p.locator(pane+' article .image-thumb img').nth(3).waitFor()
+    assert.equal(await group.count(),1)
+    assert.deepEqual(reads.slice(1),['/demo/single.png','/demo/generated.png','/demo/view.png','/demo/attachment.png'])
+  })
+
+  await t.test('plan sidebar directs image views to the full chat without reading files',async t=>{
+    const {p,node,entries,notify,reads}=await fixture(t,browser,2)
+    node.planId='plan'
+    for (const ordinal of [3,4]) entries.push({ordinal,role:'assistant',text:'Viewed image',
+      imageOperation:'view',images:[{path:'/demo/'+ordinal+'.png'}]})
+    await notify('完成审阅')
+    await p.click('#task-details [data-action="edit-plan"]')
+    await p.click('#plan-dialog [data-p="chat"]')
+    await p.click('#plan-chat .image-views summary')
+    await p.locator('#plan-dialog [data-p="continue"]').waitFor()
+    assert.match(await p.locator('#plan-chat').innerText(),/打开完整对话查看图片/)
+    assert.equal(await p.locator('#plan-chat [data-preview]').count(),0)
+    assert.deepEqual(reads,[])
+  })
+
   await t.test('native right scrollbar drags during live updates without moving the canvas',async t=>{
     const f=await fixture(t,browser,260),{p}=f
     const box=p.locator(pane),r=await box.boundingBox()

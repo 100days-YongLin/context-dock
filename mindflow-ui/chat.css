@@ -34,6 +34,12 @@
   .code-block pre { overflow:auto; padding:12px; margin:0; }
   .msg-card .code-block code { font-size:13px; background:none; padding:0; }
   .prompt-source,.tool-steps,.chat-progress { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+  .image-views,.view-missing { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+  .image-views summary { cursor:pointer; width:fit-content; padding:5px 0; }
+  .image-views summary svg { vertical-align:middle; margin:0 3px; }
+  .image-views > div { padding:5px 12px; border-left:1px solid var(--border); }
+  .view-step > span:first-child { font-weight:550; color:var(--fg); }
+  .view-missing { display:block; margin-top:4px; line-height:1.6; }
   .prompt-source summary,.tool-steps summary { cursor:pointer; }
   .prompt-source pre { white-space:pre-wrap; max-height:32vh; overflow:auto; }
   .tool-steps div { padding:4px 16px; border-left:1px solid var(--border); }

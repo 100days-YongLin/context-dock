@@ -164,10 +164,12 @@
       try {
         const chat=await planRequest({op:'chat',id:plan.id,sid:chatSid});
         if (!box.isConnected) return;
-        const html=renderChatStreamHtml(chat.entries || [],'Orca',chat.state,chat.offlineHostLabel);
+        const html=renderChatStreamHtml(chat.entries || [],'Orca',chat.state,chat.offlineHostLabel,false,{previewImages:false});
         if(html!==lastChat) {
           const follow=!lastChat || box.parentElement.scrollHeight-box.parentElement.scrollTop-box.parentElement.clientHeight<70;
+          const opened=new Set([...box.querySelectorAll('details[open][data-chat-row]')].map(d=>d.dataset.chatRow));
           box.innerHTML=html;lastChat=html;
+          for (const d of box.querySelectorAll('details[data-chat-row]')) d.open=opened.has(d.dataset.chatRow);
           if(follow) box.parentElement.scrollTop=box.parentElement.scrollHeight;
         }
       }catch(e){if(!lastChat)box.textContent=e.message;}

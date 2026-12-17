@@ -648,30 +648,31 @@
     return `<div class="msg-files">${files.map(f => `<span class="att-file-chip msg-chip" title="${esc(f.path)}">${ICONS.file}<span class="att-file-name">${esc(f.name || f.path.split('/').pop())}</span></span>`).join('')}</div>`;
   }
 
-  function imageMarkup(images) {
+  function imageMarkup(images,viewId) {
     if (!images?.length) return '';
     const cards = images.map((img, idx) => {
       const rawName = img.name || img.path.split('/').pop() || '';
       const friendly = cleanImageDisplayName(rawName, idx);
-      return `<button type="button" disabled class="image-thumb is-loading" data-preview="${esc(img.path)}" data-name="${esc(rawName)}" data-idx="${idx}" aria-label="${esc(friendly)}">
+      return `<button type="button" disabled class="image-thumb is-loading" data-preview="${esc(img.path)}"${viewId==null?'':' data-view-id="'+esc(viewId)+'"'} data-name="${esc(rawName)}" data-idx="${idx}" aria-label="${esc(friendly)}">
         <span class="img-skeleton">${ICONS.image}<span>${esc(friendly)}</span></span>
       </button>`;
     }).join('');
     return `<div class="msg-gallery" data-count="${images.length}">${cards}</div>`;
   }
 
-  async function loadPreviews(box) {
+  async function loadPreviews(box,root=box) {
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
     if (!node) return;
     const sessionHost=box.stepSid ? box.panelPlan?.steps?.find(s=>s.sid===box.stepSid)?.host : node.sessionHost || node.host;
     const request={pageId:activePage().id,nodeId:node.id,sessionHost,expectedSessionId:box.stepSid || node.orcaSessionId};
-    for (const button of box.querySelectorAll('[data-preview]')) {
+    for (const button of root.querySelectorAll('[data-preview]')) {
+      if (root===box ? button.closest('.image-views') : !root.open) continue;
       if (!button.isConnected) continue;
       if (button._imgItem) continue;
       const path=button.dataset.preview;
       const idx=Number(button.dataset.idx) || 0;
       const hintName=button.dataset.name || '';
-      const key=JSON.stringify([box.dataset.stream,request.expectedSessionId,path]);
+      const key=JSON.stringify([box.dataset.stream,request.expectedSessionId,box.history?.epoch,button.dataset.viewId,path]);
       try {
         if (!imagePreviewCache.has(key)) {
           if (imagePreviewCache.size>=16) imagePreviewCache.delete(imagePreviewCache.keys().next().value);

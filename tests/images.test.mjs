@@ -122,3 +122,20 @@ test('chat image gallery cleans paste hashes and builds bento gallery markup saf
   ])
   assert.match(multi, /class="msg-gallery" data-count="3"/)
 })
+
+test('view runs respect journal boundaries, shell status and explicit preparation identity',()=>{
+  const src=fs.readFileSync(new URL('../mindflow-ui/chat.js',import.meta.url),'utf8')
+  const scan=vm.runInNewContext(src.slice(src.indexOf('  function imageViewRuns'),src.indexOf('  // History is a read-only excerpt'))+';imageViewRuns')
+  const view={role:'assistant',text:'Viewed image',imageOperation:'view',images:[{path:'/demo/input.png'}]}
+  const shell={kind:'tool',name:'shell',state:'completed',ordinal:2}
+  const next={...view,ordinal:3,imagePreparationOrdinal:2}
+  assert.equal(scan([view,shell,next]).runs.get(0).count,2)
+  for (const other of [{...shell,state:'failed'},{...shell,state:'running'},{...shell,exitCode:1},
+    {...shell,name:'search'},{...shell,ordinal:1},{...view,role:'user'},{...view,text:'正文'},
+    {...view,imageOperation:'generate'},{kind:'error',text:'失败'}]) {
+    assert.equal(scan([view,other,next]).runs.size,0)
+  }
+  assert.equal(scan([view,shell,view]).runs.size,0)
+  assert.equal(scan([view,shell,{...next,imagePreparationOrdinal:1}]).runs.size,0)
+  assert.equal(scan([shell,{...shell,ordinal:2},next,view]).runs.get(1).count,2)
+})

@@ -1,4 +1,4 @@
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,atStart=true,modelId='',models=[]}={}) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,atStart=true,modelId='',models=[],previewImages=true,epoch=''}={}) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -15,6 +15,30 @@
     const blocks = [];
     const firstUser=atStart ? entries.findIndex(e=>e?.role==='user') : -1;
     const rowKey=index=>esc(String(entries[index]?.ordinal ?? index));
+    const {views,runs,repeated}=imageViewRuns(entries);
+    const toolLine=t=>esc(t.name || '工具')+' · '+esc(t.summary || t.state || '已调用');
+    const previews=(images,id)=>images.length && !previewImages
+      ? '<span class="view-missing">打开完整对话查看图片</span>' : imageMarkup(images,id);
+    function viewPreview(e,index) {
+      if (e.imageUnavailable || !e.images?.some(img=>img?.path)) {
+        return '<span class="view-missing">此步骤的原图无法还原</span>';
+      }
+      // Older workers only return a mutable path. Never load a later file as
+      // evidence of what was visible during a previous view.
+      const available=e.images.filter(img=>img?.path && !repeated.has(img.path));
+      const missing=available.length<e.images.length ? '<span class="view-missing">多次查看使用同一路径，无法确认当时的图片</span>' : '';
+      return previews(available,epoch+':'+(e.ordinal ?? index))+missing;
+    }
+    function viewGroup(start,{first,last,count}) {
+      let body='',number=0;
+      for (let i=start;i<=last;i++) {
+        const e=entries[i];
+        if (e.kind==='tool') body+='<div class="view-tool">'+toolLine(e)+'</div>';
+        else body+='<div class="view-step"><span>第 '+(++number)+' 次查看</span>'+viewPreview(e,i)+'</div>';
+      }
+      return '<details class="image-views" data-chat-row="views-'+rowKey(first)+'"><summary>'+ICONS.image+
+        ' 已查看 '+count+' 张图片</summary>'+body+'</details>';
+    }
     let toolBatch = [], toolStart;
 
     const flushTools = () => {
@@ -23,7 +47,7 @@
       const uniqueNames = [...new Set(toolBatch.map((t) => t.name || 'tool'))].slice(0, 4);
       blocks.push(`<details class="tool-steps" data-chat-row="tools-${rowKey(toolStart)}"><summary>
         ${running ? ICONS.spinner : ICONS.tool} ${running ? '正在执行' : '已执行'} ${toolBatch.length} 步 · ${esc(uniqueNames.join('、'))}
-        </summary>${toolBatch.map(t=>'<div>'+esc(t.name || '工具')+' · '+esc(t.summary || t.state || '已调用')+'</div>').join('')}</details>`);
+        </summary>${toolBatch.map(t=>'<div>'+toolLine(t)+'</div>').join('')}</details>`);
       toolBatch = [];
     };
 
@@ -43,8 +67,16 @@
         ${allowStop && e===latestFailure?'<footer><button type="button" data-turn-op="retry">重试上一条</button><button type="button" data-turn-op="edit">编辑/换模型重发</button></footer>':''}
       </div>`;
     }
-    for (const [index,e] of entries.entries()) {
+    for (let index=0;index<entries.length;index++) {
+      const e=entries[index];
       if (!e) continue;
+      const run=runs.get(index);
+      if (run) {
+        flushTools();
+        blocks.push(viewGroup(index,run));
+        index=run.last;
+        continue;
+      }
       if (e.kind==='error') {
         flushTools();
         if (e!==latestFailure) blocks.push(errorCard(e));
@@ -57,7 +89,7 @@
       }
 
       const rawText = String(e.text || e.content || e.summary || '').trim();
-      if (!rawText && !e.images?.length) continue;
+      if (!rawText && !e.images?.length && !views.has(index)) continue;
 
       flushTools();
 
@@ -90,7 +122,7 @@
       const visibleText = isUser && images.length && text.trim() === '请查看附图。' ? '' : text;
       blocks.push(`<article data-chat-row="msg-${rowKey(index)}" data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
-        ${imageMarkup(images)}
+        ${views.has(index) ? viewPreview(e,index) : previews(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
         ${relayEnvelope || text !== decoded || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
@@ -109,6 +141,38 @@
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
     </div>`);
     return blocks.join('');
+  }
+
+  // Keep the journal intact: message actions and history pagination use its indexes.
+  function imageViewRuns(entries) {
+    const views=new Set(), runs=new Map(), seen=new Set(), repeated=new Set();
+    let run;
+    for (const [i,e] of entries.entries()) {
+      if (e?.role!=='assistant' || e.kind==='tool' || e.kind==='error' || e.files?.length) continue;
+      const text=String(e.text || e.content || e.summary || '').trim();
+      if (text && text!=='Viewed image') continue;
+      if (e.imageOperation ? e.imageOperation!=='view' : !(text && e.images?.length)) continue;
+
+      const tool=entries[i-1];
+      // Only legacy workers need the adjacency heuristic. A modern view
+      // without a verified preparation ordinal must not hide a shell step.
+      const paired=tool?.kind==='tool' && tool.name==='shell' && ['completed','done','success'].includes(tool.state) &&
+        (tool.exitCode==null || tool.exitCode===0) &&
+        (tool.ordinal==null || e.ordinal==null || tool.ordinal+1===e.ordinal) &&
+        (e.imagePreparationOrdinal!=null ? e.imagePreparationOrdinal===tool.ordinal : !e.imageOperation);
+      const start=paired?i-1:i;
+      if (!run || run.last+1!==start) run={start,first:i,count:0};
+      run.last=i;
+      if (++run.count===2) runs.set(run.start,run);
+      views.add(i);
+      for (const img of e.images || []) {
+        const path=img?.path;
+        if (!path || e.imageUnavailable) continue;
+        if (seen.has(path) && (!e.imageOperation || /(?:^|[\\/])(?:tmp|temp|var[\\/]folders)[\\/]/i.test(path))) repeated.add(path);
+        seen.add(path);
+      }
+    }
+    return {views,runs,repeated};
   }
 
   // History is a read-only excerpt, never a journal entry or a source of chat actions.
@@ -461,17 +525,23 @@
         const detailKey=d=>d.dataset.chatRow || d.textContent;
         const opened=new Set(box.lastHtml==null ? [] : [...box.querySelectorAll('details[open]')].map(detailKey));
         // Replacing a tall image with a skeleton can clamp the scroll position.
+        const previewKey=el=>JSON.stringify([el.dataset.viewId,el.dataset.preview]);
         const previews=new Map();
         if (box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
-          if (el._imgItem) previews.set(el.dataset.preview,el);
+          if (el._imgItem) previews.set(previewKey(el),el);
         }
         box.innerHTML = fullHtml;
         box.renderedBase=effectiveBase;
         if (previews.size) for (const el of box.querySelectorAll('[data-preview]')) {
-          const image=previews.get(el.dataset.preview);
+          const image=previews.get(previewKey(el));
           if (image && !image.isConnected) el.replaceWith(image);
         }
-        for (const d of box.querySelectorAll('details')) d.open=opened.has(detailKey(d));
+        for (const d of box.querySelectorAll('details')) {
+          if (d.classList.contains('image-views')) {
+            d.ontoggle=()=>{ if (d.open && d.isConnected) void loadPreviews(box,d); };
+          }
+          d.open=opened.has(detailKey(d));
+        }
         void loadPreviews(box);
       }
       box.lastHtml = fullHtml;
@@ -717,7 +787,7 @@
         modelMeta.cleanLabel,
         chat.state,
         chat.offlineHostLabel,!box.stepSid && !isLegacyCodex(current),
-        {readOnly:isLegacyCodex(current),atStart:!chat.cursor,modelId:node.launchedModel,models:ui.snap.catalog?.models}
+        {readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
       const messages = chat.entries || [];
       paintChat(box,html,messages,older?'older':undefined);

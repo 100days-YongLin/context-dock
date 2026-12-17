@@ -78,7 +78,9 @@ export function recordDispatchError(save,sid,error) {
   return recordFailure(save,sid,error,'local_unconfirmed')
 }
 
+const proofFailures=new Set(['cli_unknown','receipt_missing','journal_pending','journal_unavailable','history_unconfirmed'])
 function recordFailure(save,sid,error,stage) {
+  if (proofFailures.has(error.proofFailure)) stage=error.proofFailure
   const reason=[occupied,unknown,returned,queued].find(r=>error.sessionBlockReason===r || error.message?.includes(r)) ||
     (isOccupied(error.code) || isOccupied(error.message) ? occupied :
       !error.notSent && /已领取任务|结果未知|回执显示答复已排队|operation_unknown|ownership_unknown|may already have reached/i.test(error.message) ? unknown : '')
@@ -137,6 +139,23 @@ function receiptStatus(result,sid,worker=false) {
   if (records.some(r=>r.delivered===true) || values.some(v=>['delivered','sent','confirmed','dispatched'].includes(v))) return 'confirmed'
 }
 
+// Recover a lost CLI response only by its original mutation UUID. This DB is
+// admission evidence only. The matching journal attempt must still dispatch.
+async function admittedChat(db,sid,requestId) {
+  const rows=await querySqliteJson(path.join(path.dirname(db),'orchestration.db'),`
+    SELECT json_extract(receipt,'$.receipt.chat') AS chat
+    FROM mutation_receipts WHERE request_id=${literal(requestId)}
+      AND method='agent.send' AND state='completed'
+      AND json_extract(receipt,'$.status')='accepted'
+      AND json_extract(receipt,'$.receipt.requestId')=request_id
+      AND json_extract(receipt,'$.receipt.orcaSessionId')=${literal(sid)}
+      AND json_extract(receipt,'$.receipt.chat.sessionId')=${literal(sid)}
+    LIMIT 2`,{timeout:800})
+  if (rows.length===1) return JSON.parse(rows[0].chat)
+}
+
+const uncertain=proofFailure=>Object.assign(hold(unknown),{proofFailure})
+
 export async function sendVerified(run,args,options={},reviewed) {
   const sid=args[2].replace(/^orca_session_id:/,'')
   const selector=args.indexOf('--environment',4)
@@ -150,28 +169,42 @@ export async function sendVerified(run,args,options={},reviewed) {
   }
   check(before)
   if (options.signal?.aborted) throw Error('已取消派发')
-  let result
+  const db=path.join(process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca'),'agent-session-domain.db')
+  const local=!env && process.env.CONTEXT_DOCK_DISABLE_ORCA_DB!=='1' && !process.env.ORCA_PLUGIN_CHECK && fs.existsSync(db)
+  let result,requestId
   try { result=await run(args,options) }
   catch (e) {
     if (isOccupied(e.code) || isOccupied(e.message)) throw hold(occupied)
     if (/Nothing was sent|未找到 Orca CLI/.test(e.message)) e.notSent=true
-    if (!e.notSent && (e instanceof SyntaxError || /timed? ?out|ETIMEDOUT|operation_unknown|ownership_unknown|may already have reached|结果未知|Orca 命令执行失败|ECONNRESET|EPIPE|socket hang up|fetch failed/i.test([e.code,e.message].join(' ')))) throw hold(unknown)
-    throw e
+    if (e.notSent) throw e
+    if (local && ['operation_unknown','runtime_timeout','runtime_unavailable'].includes(e.code) &&
+        typeof e.orchestrationRequestId==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(e.orchestrationRequestId)) {
+      requestId=e.orchestrationRequestId
+    } else if (e instanceof SyntaxError || /timed? ?out|ETIMEDOUT|operation_unknown|ownership_unknown|may already have reached|may have been accepted|结果未知|Orca 命令执行失败|ECONNRESET|EPIPE|socket hang up|fetch failed/i.test([e.code,e.message].join(' '))) throw uncertain('cli_unknown')
+    else throw e
   }
   let status=receiptStatus(result,sid)
-  const chat=(result?.receipt || result?.outcome?.receipt || result)?.chat
-  const db=path.join(process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca'),'agent-session-domain.db')
-  const exact=chat?.operationId && !env && process.env.CONTEXT_DOCK_DISABLE_ORCA_DB!=='1' && !process.env.ORCA_PLUGIN_CHECK && fs.existsSync(db)
+  let chat=(result?.receipt || result?.outcome?.receipt || result)?.chat
+  if (chat?.sessionId && chat.sessionId!==sid) throw uncertain('receipt_missing')
+  const exact=local && (chat?.operationId || requestId)
   if (status==='confirmed' && !exact) return result
-  const deadline=Date.now()+6000
+  // Cold starts can take over 10s to hand off. Only extend the wait for a
+  // command we can track exactly. Never submit again or infer success from busy.
+  const deadline=Date.now()+(exact?20000:6000)
+  let failure=exact?'receipt_missing':'history_unconfirmed'
   do {
     if (options.signal?.aborted) throw hold(unknown)
     if (exact) {
       try {
-        const proof=await journalDelivery(db,chat)
-        if (proof==='confirmed') return result
+        if (!chat && requestId) chat=await admittedChat(db,sid,requestId)
+        const proof=chat && await journalDelivery(db,chat)
+        if (proof==='confirmed') return result ?? {orcaSessionId:sid,delivery:'confirmed'}
         if (proof==='queued') status=proof
-      } catch (e) { if (e.sessionBlockReason) throw e }
+        failure=proof?'journal_pending':'receipt_missing'
+      } catch (e) {
+        if (e.sessionBlockReason) throw e
+        failure='journal_unavailable'
+      }
     } else {
       const after=await read()
       check(after)
@@ -188,7 +221,7 @@ export async function sendVerified(run,args,options={},reviewed) {
     }
     await wait(300)
   } while (Date.now()<deadline)
-  throw hold(status==='queued'?queued:unknown)
+  throw status==='queued'?hold(queued):uncertain(failure)
 }
 
 export function hubDispatch({read,save,dispatch,changed}) {

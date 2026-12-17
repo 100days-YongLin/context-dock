@@ -14098,6 +14098,42 @@ SOFTWARE.
     }, 180);
   }
 
+  // Capture before chat, @ suggestions and dynamically mounted reply fields.
+  function guardCompositionEnter() {
+    const composing=new WeakSet();
+    const committed=new WeakMap();
+    document.addEventListener('compositionstart',e=>composing.add(e.target),true);
+    document.addEventListener('compositionend',e=>{
+      composing.delete(e.target);
+      committed.set(e.target,performance.now());
+    },true);
+    document.addEventListener('blur',e=>{
+      composing.delete(e.target);
+      committed.delete(e.target);
+    },true);
+    document.addEventListener('keyup',e=>committed.delete(e.target),true);
+    document.addEventListener('keydown',e=>{
+      const field=e.target;
+      if (!field.matches?.('textarea,input')) return;
+      if (e.key!=='Enter') {
+        committed.delete(field);
+        return;
+      }
+      if (e.isComposing || e.keyCode===229 || composing.has(field)) {
+        e.stopPropagation(); // Let the IME perform its native commit.
+        return;
+      }
+      // WebKit can commit before keydown. Keyup releases even a fast second
+      // Enter; bound the fallback for mouse selection or a missing keyup.
+      const recent=performance.now()-committed.get(field)<80;
+      if (recent || (e.repeat && !e.shiftKey && field.matches('#ins-input,.question-option input'))) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    },true);
+  }
+
+  guardCompositionEnter();
   initStaticIcons();
   setupCanvasGestures();
   applyViewportTransform();

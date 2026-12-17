@@ -187,6 +187,52 @@ test('chat delivery in isolated Chromium',{
 },async t=>{
   const browser=await launchChromium()
   t.after(()=>browser.close())
+  for (const selector of ['#ins-input','#pending-question-card input','.canvas-question input']) {
+    await t.test('IME confirmation leaves English unsent in '+selector,async t=>{
+      const asking=selector!=='#ins-input'
+      const {p,calls,hold}=await fixture(t,browser,{asking})
+      const ack=hold('mindflow.runNode')
+      const field=p.locator(selector)
+      await field.fill('MindFlow')
+      const defaults=await field.evaluate(el=>{
+        const composition=type=>el.dispatchEvent(new CompositionEvent(type,{bubbles:true,data:'MindFlow'}))
+        const key=(type,options={})=>el.dispatchEvent(new KeyboardEvent(type,{key:'Enter',bubbles:true,cancelable:true,...options}))
+        const native=[key('keydown',{isComposing:true})]
+        key('keyup')
+        native.push(key('keydown',{keyCode:229,metaKey:true}))
+        key('keyup')
+        composition('compositionstart')
+        native.push(key('keydown'))
+        composition('compositionend')
+        key('keyup')
+        composition('compositionstart')
+        composition('compositionend')
+        const late=key('keydown',{keyCode:13})
+        key('keyup')
+        return {native,late,repeat:key('keydown',{repeat:true})}
+      })
+      assert.deepEqual(defaults,{native:[true,true,true],late:false,repeat:false})
+      await frames(p)
+      assert.equal(calls.length,0)
+      assert.equal(await field.inputValue(),'MindFlow')
+      if (!asking) {
+        await field.press('End')
+        await field.press('Shift+Enter')
+        assert.equal(await field.inputValue(),'MindFlow\n')
+        await field.fill('MindFlow')
+        // A mouse commit may have no corresponding keyup.
+        await field.dispatchEvent('compositionend',{data:'MindFlow'})
+        await delay(120)
+      }
+      await field.press('Enter')
+      await ack.entered()
+      await frames(p)
+      assert.equal(calls.length,1)
+      assert.ok(calls[0].input.promptOverride.includes('MindFlow'))
+      assert.equal(!!calls[0].input.answerQuestion,asking)
+      ack()
+    })
+  }
   await t.test('canvas queue opens the same tray; sendNow paints before write and delayed echo',async t=>{
     const {p,hold,entries,calls}=await fixture(t,browser,{working:true,queued:1,prior:true})
     const ack=hold('sendNow'), echo=hold('history')

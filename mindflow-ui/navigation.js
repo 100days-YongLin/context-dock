@@ -131,9 +131,16 @@
 
   // Only show known categories upstream. Error payloads can include prompts,
   // file paths and credentials, even when they fit in a single short line.
+  const downstreamPauseCauses=new Map([
+    ['journal_pending','交接待确认'],['journal_unavailable','回执库不可用'],
+    ['receipt_missing','缺少回执'],['cli_unknown','CLI响应未确认'],
+    ['history_unconfirmed','会话记录未确认']
+  ]);
+
   function downstreamFailure(reason) {
     const issue=deliveryIssue(reason);
     if (issue) return issue;
+    if (/network (?:issue|request failed)|network\s*error|fetch failed|failed to fetch|\b(?:ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)\b|网络连接异常/i.test(reason)) return '网络连接异常';
     if (/未登录|登录已过期|not logged in|authentication required/i.test(reason)) return '需要登录';
     if (/额度不足|配额已用尽|insufficient_quota/i.test(reason)) return '额度不足';
     if (/rate.limit|请求过于频繁/i.test(reason)) return '请求限流';
@@ -146,7 +153,11 @@
   function downstreamBlockerInfo(page,node) {
     if (node.kind==='resource' || isLegacyCodex(node)) return null;
     const blocked=reason=>({kind:'blocked',reason});
-    if (node.sessionBlocked) return blocked(sessionPauseLabel(node)+' · 已暂停派发');
+    if (node.sessionBlocked) {
+      const cause=downstreamPauseCauses.get(node.sessionBlockCause) ||
+        downstreamFailure(node.sessionBlockReason || node.lastError) || sessionPauseLabel(node);
+      return blocked(cause+' · 已暂停派发');
+    }
     if (ui.hasUnconfirmedSend?.(page,node)) return blocked('送达未确认 · 待核对');
     const queue=node.messageQueue;
     if (queue?.length) {

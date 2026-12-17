@@ -130,6 +130,30 @@ test('offline devices only block actual queued work and raw errors stay private'
   assert.equal(reason(),'执行失败 · 需要登录')
 })
 
+test('network failures and receipt stages use fixed downstream labels only',()=>{
+  const ctx=createNavContext()
+  const root={id:'main'}, child={id:'child',parentId:'main',liveState:'failed'}
+  const page={nodes:[root,child]}
+  const reason=()=>ctx.downstreamBlockers(page,root)[0]?.reason
+  for (const error of ['There was a network issue connecting to the server','fetch failed',
+    'TypeError: Failed to fetch','read ECONNRESET','NetworkError when attempting to fetch resource']) {
+    child.lastError=error+' private'
+    assert.equal(reason(),'执行失败 · 网络连接异常')
+  }
+  child.messageQueue=[{sendError:'ECONNRESET private'}]
+  assert.equal(reason(),'网络连接异常 · 队列待处理')
+  child.sessionBlocked=true
+  child.sessionBlockReason='Orca 投递结果未知 private'
+  for (const [cause,label] of [['journal_pending','交接待确认'],['journal_unavailable','回执库不可用'],
+    ['receipt_missing','缺少回执'],['cli_unknown','CLI响应未确认'],['history_unconfirmed','会话记录未确认'],
+    ['constructor','送达未确认']]) {
+    child.sessionBlockCause=cause
+    assert.equal(reason(),label+' · 已暂停派发')
+  }
+  Object.assign(child,{sessionBlocked:false,sessionBlockCause:'receipt_missing',liveState:'done',messageQueue:[]})
+  assert.equal(reason(),undefined)
+})
+
 test('controller chat shows actionable descendants and clears on recovery',{
   skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' && 'Set MINDFLOW_DIALOG_TESTS=1 for Chromium'
 },async t=>{
@@ -143,8 +167,8 @@ test('controller chat shows actionable descendants and clears on recovery',{
   const [root,a,b,failed,paused,offline,queued]=page.nodes
   page.nodes.forEach((n,i)=>Object.assign(n,{title:names[i],duty:'',note:'',prompt:'',liveState:'done',
     orcaSessionId:'session-'+i,sessionHost:'local'}))
-  Object.assign(failed,{parentId:a.id,extraParentIds:[b.id],liveState:'failed',lastError:'token=private'})
-  Object.assign(paused,{parentId:failed.id,sessionBlocked:true,sessionBlockReason:'conversationOpenElsewhere private'})
+  Object.assign(failed,{parentId:a.id,extraParentIds:[b.id],liveState:'failed',lastError:'There was a network issue connecting to the server private'})
+  Object.assign(paused,{parentId:failed.id,sessionBlocked:true,sessionBlockCause:'journal_pending',sessionBlockReason:'Orca 投递结果未知 private'})
   Object.assign(offline,{liveState:'offline',messageQueue:[{id:'q1',text:'private'}]})
   queued.messageQueue=[{id:'q2',text:'private',sendError:'Orca 已退回 private'}]
   const p=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'})
@@ -174,7 +198,8 @@ test('controller chat shows actionable descendants and clears on recovery',{
   assert.doesNotMatch(await strip.innerHTML(),/private|send-inspector-prompt|resume-message-queue/)
   assert.match(await strip.innerText(),/设备离线 · 1 条待发/)
   assert.match(await strip.innerText(),/Orca 已退回/)
-  assert.match(await strip.innerText(),/会话被占用/)
+  assert.match(await strip.innerText(),/交接待确认 · 已暂停派发/)
+  assert.match(await strip.innerText(),/执行失败 · 网络连接异常/)
   assert.match(await p.locator('.ins-state-badge').innerText(),/本任务已完成/)
   const composer=p.locator('#ins-input')
   await composer.fill('未发出的草稿')

@@ -1763,10 +1763,42 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .resource-chip > :first-child:hover { text-decoration:underline; }
   .resource-chip .chip-disconnect { flex:none; width:16px; height:16px; border-radius:4px; opacity:.65; }
   .resource-chip .chip-disconnect:hover { opacity:1; color:var(--danger); background:rgb(0 0 0 / 12%); }
+  .downstream-blockers {
+    margin-top:6px; padding:6px 8px; border-radius:9px;
+    border:1px solid color-mix(in srgb,var(--amber) 28%,var(--border));
+    background:color-mix(in srgb,var(--amber-soft) 55%,transparent);
+    display:flex; flex-direction:column; gap:4px; min-width:0;
+  }
+  .downstream-blockers-head {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    font-size:11px; font-weight:600; color:var(--amber-fg); line-height:1.3;
+  }
+  .downstream-blockers-head small { font-weight:450; color:var(--muted); font-size:10.5px; }
+  .downstream-blocker-list {
+    display:flex; flex-direction:column; gap:3px; max-height:min(108px,16dvh); overflow-y:auto; overscroll-behavior:contain;
+  }
+  .downstream-blocker-row {
+    flex:none; display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:4px 6px;
+    border:0; border-radius:6px; background:transparent; color:var(--fg); font:inherit; font-size:11.5px;
+    text-align:left; cursor:pointer;
+  }
+  .downstream-blocker-row:is(:hover,:focus-visible) { background:var(--pill-hover); }
+  .downstream-blocker-row .dot { flex:none; }
+  .downstream-blocker-row.blocked .dot { background:var(--amber); }
+  .blocker-copy { display:flex; align-items:baseline; gap:6px; flex:1; min-width:0; overflow:hidden; }
+  .blocker-name { font-weight:600; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .blocker-reason { font-size:11.5px; color:var(--amber-fg); flex:none; }
+  .downstream-blocker-row.failed .blocker-reason { color:light-dark(#b4232b,#ff9b96); }
+  .blocker-jump { flex:none; font-size:11px; color:var(--accent-fg); white-space:nowrap; }
   @container (max-width:420px) {
     .ins-title { font-size:14px; }
     .ins-tools .icon-pill-btn span { display:none; }
     .ins-tools .icon-pill-btn { padding:0 5px; }
+    .downstream-blockers:has(.downstream-blocker-row:nth-child(3)) small::before { content:"可滚动查看 · "; }
+    .downstream-blocker-list { max-height:min(89px,16dvh); }
+    .downstream-blocker-row { line-height:17px; }
+    .blocker-copy { flex-direction:column; align-items:flex-start; gap:1px; }
+    .blocker-name,.blocker-reason { flex:none; max-width:100%; }
   }
   .ins-messages { min-height:0; }
   .ins-messages > * { flex:none; }
@@ -4936,6 +4968,85 @@ SOFTWARE.
     return running;
   }
 
+  // Only show known categories upstream. Error payloads can include prompts,
+  // file paths and credentials, even when they fit in a single short line.
+  const downstreamPauseCauses=new Map([
+    ['journal_pending','交接待确认'],['journal_unavailable','回执库不可用'],
+    ['receipt_missing','缺少回执'],['cli_unknown','CLI响应未确认'],
+    ['history_unconfirmed','会话记录未确认']
+  ]);
+
+  function downstreamFailure(reason) {
+    const issue=deliveryIssue(reason);
+    if (issue) return issue;
+    if (/network (?:issue|request failed)|network\s*error|fetch failed|failed to fetch|\b(?:ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)\b|网络连接异常/i.test(reason)) return '网络连接异常';
+    if (/未登录|登录已过期|not logged in|authentication required/i.test(reason)) return '需要登录';
+    if (/额度不足|配额已用尽|insufficient_quota/i.test(reason)) return '额度不足';
+    if (/rate.limit|请求过于频繁/i.test(reason)) return '请求限流';
+    if (/超时|timed? ?out/i.test(reason)) return '请求超时';
+    if (/命令退出码|exit code/i.test(reason)) return '命令执行失败';
+    if (/消息未发送/.test(reason)) return '消息未发送';
+    return '';
+  }
+
+  function downstreamBlockerInfo(page,node) {
+    if (node.kind==='resource' || isLegacyCodex(node)) return null;
+    const blocked=reason=>({kind:'blocked',reason});
+    if (node.sessionBlocked) {
+      const cause=downstreamPauseCauses.get(node.sessionBlockCause) ||
+        downstreamFailure(node.sessionBlockReason || node.lastError) || sessionPauseLabel(node);
+      return blocked(cause+' · 已暂停派发');
+    }
+    if (ui.hasUnconfirmedSend?.(page,node)) return blocked('送达未确认 · 待核对');
+    const queue=node.messageQueue;
+    if (queue?.length) {
+      const error=queue.find(q=>q?.sendError)?.sendError;
+      if (error) return blocked((downstreamFailure(error) || queueErrorLabel(error))+' · 队列待处理');
+      if (node.liveState==='offline' || taskHost(node,page).online===false) {
+        return blocked('设备离线 · '+queue.length+' 条待发');
+      }
+    }
+    if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) {
+      const why=downstreamFailure(node.lastError);
+      return {kind:'failed',reason:['执行失败',why,queue?.length && node.queuePaused && '队列已暂停'].filter(Boolean).join(' · ')};
+    }
+    if (queue?.length && node.queuePaused) return blocked(node.queueFailure?'执行失败 · 队列已暂停':'队列已暂停');
+    const plan=findNodePlan(node);
+    if (plan && !['done','cancelled'].includes(plan.state)) {
+      if (plan.failed || plan.state==='failed') return {kind:'failed',reason:'派活失败'};
+      if (plan.state==='paused') return blocked('派活已暂停');
+    }
+    if (node.liveState==='blocked' && !needsAnswer(node)) return blocked('会话受阻 · 需处理');
+    return null;
+  }
+
+  // BFS across multi-parent edges so deep blockers are discovered once at shortest depth.
+  function downstreamBlockers(page,node,children) {
+    if (!page || !node || node.kind==='resource' || isLegacyCodex(node)) return [];
+    children ||= taskChildren(page.nodes || []);
+    const visited=new Set([node.id]), seenSessions=new Set(), blockers=[];
+    const queue=[{id:node.id,depth:0,via:''}];
+    for (let i=0;i<queue.length;i++) {
+      const {id,depth,via}=queue[i];
+      for (const child of children.get(id) || []) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        const nextDepth=depth+1;
+        const info=downstreamBlockerInfo(page,child);
+        if (info) {
+          const host=taskHost(child,page).id;
+          const sessionKey=child.orcaSessionId ? JSON.stringify([host,child.orcaSessionId,info.reason]) : '';
+          if (!sessionKey || !seenSessions.has(sessionKey)) {
+            if (sessionKey) seenSessions.add(sessionKey);
+            blockers.push({node:child,depth:nextDepth,via,...info});
+          }
+        }
+        queue.push({id:child.id,depth:nextDepth,via:child.title || '子任务'});
+      }
+    }
+    return blockers;
+  }
+
   function activity(node,page=activePage()) {
     const host=taskHost(node,page), plan=findNodePlan(node);
     const status=cardStatus(node,host,plan,page);
@@ -5258,7 +5369,8 @@ SOFTWARE.
         <button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除节点</button></div>`;
       return;
     }
-    const children = page.nodes.filter(c=>c.kind!=='resource' && taskParentIds(c).includes(node.id));
+    const relations=taskChildren(page.nodes);
+    const children=relations.get(node.id) || [];
     const countResources = ids=>page.nodes.filter(r=>r.kind==='resource' && ids?.includes(r.id)).length;
     const turn=turnFiles.size(page,node);
     const summary = [['下属',children.length],['输入',countResources(node.upstreamIds)],
@@ -5268,16 +5380,30 @@ SOFTWARE.
       <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
         const duty = resolveNodeDuty(c);
-        const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
+        const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page,relations).dot;
         const info = [isLegacyCodex(c)?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
           <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
+    const blockers = downstreamBlockers(page,node,relations);
+    const blockersHtml = blockers.length ? `<section class="downstream-blockers" aria-label="下游卡点">
+      <div class="downstream-blockers-head"><span>下游需处理 · ${blockers.length}</span><small>点击直达</small></div>
+      <div class="downstream-blocker-list">${blockers.map(item=>{
+        const c=item.node, duty=resolveNodeDuty(c);
+        const label=(duty && duty!==c.title ? duty+' · ' : '')+(c.title || '子任务');
+        const path=item.depth>1 && item.via ? item.via+' → '+(c.title || '子任务') : label;
+        const tip=path+' · '+item.reason;
+        return `<button type="button" class="downstream-blocker-row ${item.kind}" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(tip)}">
+          <span class="dot ${item.kind}"></span>
+          <span class="blocker-copy"><span class="blocker-name">${esc(label)}</span><span class="blocker-reason">${esc(item.reason)}</span></span>
+          <span class="blocker-jump" aria-hidden="true">查看 ›</span>
+        </button>`;
+      }).join('')}</div></section>` : '';
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
-    const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
+    const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page,relations);
     const detail = `<div class="detail-actions">
-      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(status.label)}</span>
+      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && status.state==='done'?'本任务已完成':status.label)}</span>
       ${ui.client?.button(page,node) || ''}
       ${parents.length>1 ? `<button class="mini-tool" data-action="task-parents" data-node-id="${id}">↑ 上游任务 ${parents.length} ▾</button>` :
         parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" data-parent-id="${esc(parent.id)}" title="断开与上级任务的连线">断开</button>` : ''}
@@ -5287,7 +5413,7 @@ SOFTWARE.
       ${turn?`<button class="mini-tool turn-files-trigger" data-action="toggle-turn-files" aria-controls="turn-files" aria-expanded="${turnFiles.active(page,node)}">产出 · 本轮 ${turn} ${turnFiles.active(page,node)?'▾':'▸'}</button>`:''}
       ${summary ? `<button class="mini-tool ins-meta-toggle" data-action="toggle-ins-meta" aria-expanded="${ui.insMetaOpen}" title="${summary}"><span>${summary}</span>${ui.insMetaOpen?'▾':'▸'}</button>` : ''}
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
-    </div>${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
+    </div>${blockersHtml}${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
       byId('task-details').dataset.sig = detail;

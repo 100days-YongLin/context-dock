@@ -395,10 +395,19 @@ SOFTWARE.
   }
 
   /* ================= 画布平移与以鼠标为中心的滚轮缩放 ================= */
-  let planeEl,zoomReadoutEl,lastZoomPct,viewportFrame;
+  let planeEl,zoomReadoutEl,lastZoomPct,viewportFrame,layoutZoom=1;
   function applyViewportTransform() {
     planeEl ??= document.getElementById('canvas-plane');
-    planeEl.style.transform = `translate3d(${ui.panX.toFixed(2)}px,${ui.panY.toFixed(2)}px,0) scale(${ui.zoom.toFixed(3)})`;
+    // WebKit magnifies cached layer pixels with scale(). Rasterize enlarged
+    // cards and SVG labels at display size, keeping pan in screen pixels.
+    const factor=ui.zoom>1 && 'zoom' in planeEl.style ? ui.zoom : 1;
+    const resized=factor!==layoutZoom;
+    if (resized) {
+      layoutZoom=factor;
+      planeEl.style.zoom=factor===1?'':String(factor);
+    }
+    planeEl.style.transform = `translate3d(${(ui.panX/factor).toFixed(2)}px,${(ui.panY/factor).toFixed(2)}px,0) scale(${(ui.zoom/factor).toFixed(3)})`;
+    if (resized) drawEdges();
     const pct=Math.round(ui.zoom*100);
     if (lastZoomPct!==pct) {
       zoomReadoutEl ??= document.getElementById('zoom-readout');

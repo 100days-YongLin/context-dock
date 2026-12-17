@@ -76,6 +76,42 @@ test('shared task has one session, separate links and stable layout across views
   await p.goto('https://mindflow.invalid/')
   await edge('b').waitFor()
   const before=await card('writer').boundingBox()
+  // Enlarge around the card, then check painted size, SVG endpoints and hit targets.
+  const center={x:before.x+before.width/2,y:before.y+before.height/2}
+  await card('writer').evaluate((el,{x,y})=>{
+    for (let i=0;i<7;i++) el.dispatchEvent(new WheelEvent('wheel',{
+      bubbles:true,ctrlKey:true,deltaY:-1,clientX:x,clientY:y
+    }))
+  },center)
+  await p.locator('#zoom-readout').filter({hasText:'140%'}).waitFor()
+  const zoomed=await card('writer').boundingBox()
+  assert.ok(Math.abs(zoomed.width-before.width*1.4)<1)
+  assert.ok(Math.abs(zoomed.x+zoomed.width/2-center.x)<1 && Math.abs(zoomed.y+zoomed.height/2-center.y)<3)
+  assert.equal(await p.locator('#canvas-plane').evaluate(el=>Number(getComputedStyle(el).zoom)),1.4)
+  await inspect(['b'])
+  const checkEndpoint=()=>p.waitForFunction(()=>{
+    const box=document.querySelector('#wf-node-writer').getBoundingClientRect()
+    const path=document.querySelector('path[data-edge-parent="b"][data-edge-child="writer"]')
+    const tip=path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM())
+    return Math.abs(tip.x-box.x)<1 && Math.abs(tip.y-box.y-box.height/2)<1
+  })
+  await checkEndpoint()
+  for (const dx of [42,-42]) {
+    const r=await card('writer').boundingBox()
+    await p.mouse.move(r.x+64,r.y+30)
+    await p.mouse.down()
+    await p.mouse.move(r.x+64+dx,r.y+30,{steps:5})
+    await p.mouse.up()
+    // Wait for the saved layout, not the temporary translate3d drag preview.
+    await p.waitForFunction(x=>{
+      const card=document.querySelector('#wf-node-writer')
+      return card.style.transform.startsWith('translate(') && Math.abs(card.getBoundingClientRect().x-x)<1
+    },r.x+dx)
+    assert.equal(writer.offset.x,dx>0?44:14)
+    await checkEndpoint()
+  }
+  await p.click('[data-action=zoom-reset]')
+  assert.deepEqual(await card('writer').boundingBox(),before)
   await drag('a','writer')
   await inspect(['b','a'])
   assert.deepEqual(await card('writer').boundingBox(),before)

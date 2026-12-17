@@ -1242,7 +1242,7 @@ export function createStandaloneHub({
             // Older workers return Node's execFile error, including the complete prompt.
             const unsafe = /command failed|--prompt|orca agent|orca_session_id:|【当前节点任务/i.test(err)
             const message = unsafe ? 'Orca 命令失败，请核对目标设备的模型和项目目录，检查会话后再重试' : err.slice(0,220)
-            pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true,failureKey:body.result?.failureKey,sessionBusy:body.result?.sessionBusy===true}))
+            pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true,failureKey:body.result?.failureKey,proofFailure:body.result?.proofFailure,sessionBusy:body.result?.sessionBusy===true}))
           }
           else pending.resolve(body.result)
         }

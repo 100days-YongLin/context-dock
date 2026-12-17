@@ -151,6 +151,8 @@ test('unknown delivery records only incident time and fixed stage across aliases
   for (const [cause,result] of [
     ['hub_claim_timeout',Object.assign(Error('private 已领取任务，结果尚未确认'),{code:'HUB_CLAIM_TIMEOUT'})],
     ['worker_unconfirmed',Error('private 投递结果未知')],
+    ['journal_pending',Object.assign(Error('private 投递结果未知'),{proofFailure:'journal_pending'})],
+    ['worker_unconfirmed',Object.assign(Error('private 投递结果未知'),{proofFailure:'private'})],
     ['receipt_unverified',{orcaSessionId:'s',mode:'sent',detail:'private'}],
     ['receipt_mismatch',{orcaSessionId:'private',delivery:'confirmed'}],
     ['receipt_mismatch',{orcaSessionId:'s',workerId:'private',delivery:'confirmed'}]
@@ -184,4 +186,47 @@ test('unknown delivery records only incident time and fixed stage across aliases
     }
     assert.equal(count,1)
   }
+})
+
+test('slow journal handoff and a lost CLI reply require the original dispatch proof without replay',
+  {skip:!fs.existsSync('/usr/bin/sqlite3')},async t=>{
+  const dir=fixture(t),env=process.env
+  process.env={...env,HOME:dir,ORCA_USER_DATA_PATH:dir,CONTEXT_DOCK_DISABLE_ORCA_DB:'0',ORCA_PLUGIN_CHECK:''}
+  t.after(()=>{process.env=env})
+  const sql=s=>execFileSync('/usr/bin/sqlite3',[path.join(dir,'agent-session-domain.db'),s])
+  sql(`CREATE TABLE agent_session_command_receipts(operation_id,session_id,status,result_json);
+    CREATE TABLE journal_chat_state(session_id,epoch);
+    CREATE TABLE journal_submission_attempts(session_id,epoch,message_id,current,submitted_sequence,dispatch_state);
+    CREATE TABLE journal_queue_cards(session_id,epoch,message_id,state);
+    CREATE TABLE journal_items(session_id,epoch,ordinal,sequence,kind,payload_json);
+    INSERT INTO journal_chat_state VALUES('s','e');
+    INSERT INTO agent_session_command_receipts VALUES('op','s','accepted','{"kind":"journal-row","epoch":"e","sequence":20}');
+    INSERT INTO journal_submission_attempts VALUES('s','e','m',1,20,'pending');`)
+  const requestId='00000000-0000-4000-8000-000000000001'
+  const receipt={status:'accepted',receipt:{requestId,orcaSessionId:'s',delivery:'admitted_submitted',
+    chat:{sessionId:'s',epoch:'e',operationId:'op'}}}
+  execFileSync('/usr/bin/sqlite3',[path.join(dir,'orchestration.db'),`
+    CREATE TABLE mutation_receipts(request_id,method,state,receipt);
+    INSERT INTO mutation_receipts VALUES('${requestId}','agent.send','completed','${JSON.stringify(receipt)}');`])
+  let calls=0,loss
+  const run=async args=>{
+    if (args[1]==='read') return {state:'working',entries:[]}
+    calls++
+    if (loss) throw Object.assign(Error('private'),{code:'operation_unknown',orchestrationRequestId:loss})
+    return receipt
+  }
+  const send=()=>sendVerified(run,['agent','send','orca_session_id:s','private'])
+  const timer=setTimeout(()=>sql("UPDATE journal_submission_attempts SET dispatch_state='accepted'"),10978)
+  t.after(()=>clearTimeout(timer))
+  assert.equal(await send(),receipt)
+  loss=requestId
+  assert.equal((await send()).delivery,'confirmed')
+  sql("UPDATE journal_submission_attempts SET dispatch_state='rejected'")
+  await assert.rejects(send(),/退回/)
+  sql("UPDATE journal_submission_attempts SET dispatch_state='accepted'")
+  loss=requestId.slice(0,-1)+'2'
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now+=25000)
+  await assert.rejects(send(),{proofFailure:'receipt_missing'})
+  assert.equal(calls,4)
 })

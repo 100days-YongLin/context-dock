@@ -151,7 +151,11 @@ export function startMindflowWorkerConnector({
         try {
           const errJson = JSON.parse(err.stdout)
           if (errJson?.error?.message || errJson?.error?.code) {
-            throw Object.assign(new Error(errJson.error.message || errJson.error.code),{code:errJson.error.code})
+            const error=errJson.error
+            throw Object.assign(new Error(error.message || error.code),{
+              code:error?.code,orchestrationRequestId:error?.data?.orchestrationRequestId,
+              notSent:error?.data?.requestSent===false
+            })
           }
         } catch (parseErr) {
           if (parseErr instanceof Error && !parseErr.message.includes('JSON')) {
@@ -165,7 +169,11 @@ export function startMindflowWorkerConnector({
     }
     const parsed = JSON.parse(stdout)
     if (!parsed || parsed.ok === false) {
-      throw Object.assign(new Error(parsed?.error?.message || parsed?.error?.code || 'Orca CLI returned error'),{code:parsed?.error?.code})
+      const error=parsed?.error
+      throw Object.assign(new Error(error?.message || error?.code || 'Orca CLI returned error'),{
+        code:error?.code,orchestrationRequestId:error?.data?.orchestrationRequestId,
+        notSent:error?.data?.requestSent===false
+      })
     }
     return parsed.result ?? parsed
   }
@@ -510,7 +518,7 @@ export function startMindflowWorkerConnector({
     } catch (err) {
       ok = false
       error = err instanceof Error ? err.message : String(err)
-      if (err.notSent || err.sessionBlockReason) result={notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy}
+      if (err.notSent || err.sessionBlockReason) result={notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy,proofFailure:err.proofFailure}
     } finally { dispatch?.release(); release?.() }
 
     // Hub consumes a jobId once. Retry the identical receipt, never executeJob.

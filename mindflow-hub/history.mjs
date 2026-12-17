@@ -159,7 +159,8 @@ export function pendingQuestionSql(session, epoch, ordinalOnly=false) {
       ELSE json_array(json_extract(q.payload_json,'$.body')) END) b
     WHERE q.session_id=${session} AND q.epoch=${epoch}
       AND q.ordinal>coalesce((SELECT u.ordinal FROM journal_items u WHERE u.session_id=${session} AND u.epoch=${epoch}
-        AND u.kind='message' AND u.message_role='user' AND ${visible('u')} ORDER BY u.ordinal DESC LIMIT 1),0)
+        AND u.kind='message' AND u.message_role='user' AND ${visible('u')}
+      AND json_type(u.payload_json,'$.body.blocks')='array' ORDER BY u.ordinal DESC LIMIT 1),0)
       AND (q.kind IN ('question','tool-call') OR (q.kind='message' AND q.message_role='assistant'))
       AND ${visible('q')} AND b.type='object'
       AND ((q.kind='question' AND coalesce(json_extract(b.value,'$.resolution.state'),'')!='resolved')
@@ -177,6 +178,78 @@ function normalizeQuestion(raw,epoch) {
     multiSelect:Boolean(q.multiSelect || q.is_multi_select),
     options:(Array.isArray(q.options)?q.options:[]).map((o,j)=>({id:o?.id || 'opt_'+j,label:String(o?.label ?? o)}))
   }))}
+}
+
+// Never evaluate shell text. Recognize only a single resize with literal paths.
+// Both the command and the destination must match the recorded operation.
+function resizeSource(command,output) {
+  if (typeof command!=='string' || command.length>8192 || /[\x00-\x1f\x7f]/.test(command)) return
+  const wrapped=command.match(/^\/bin\/zsh -lc "([^"]+)"$/)
+  const match=(wrapped?.[1] || command).match(/^(?:\/usr\/bin\/)?sips -Z [1-9]\d{0,4} '(\/[^'"$`\\;|&<>]+)' --out (\/[\w./-]+)(?: >\/dev\/null)?$/)
+  if (!match || match[2]!==output || match[1]===output || path.normalize(output)!==output) return
+  return match[1]
+}
+
+function listedImage(blocks,source,dir) {
+  if (typeof source!=='string' || !path.isAbsolute(source) || !Array.isArray(blocks) || !/\.(png|jpe?g|gif|webp)$/i.test(source) || path.normalize(source)!==source) return false
+  for (const b of blocks) {
+    if (b.type==='image-ref' && b.path===source) return true
+    // Text alone never authorizes a new directory. Restrict the envelope to
+    // uploads already readable from the native attachment store.
+    if (b.type!=='text' || typeof b.text!=='string' || path.dirname(source)!==dir) continue
+    const section=b.text.split('\n\n【附图】\n')
+    if (section.length!==2) continue
+    const lines=section[1].split('\n\n【附件文件】\n')[0].trimEnd().split('\n')
+    const paths=lines.map((line,i)=>line.match(/^- \[附图 (\d+): [^\]\r\n]+\] (\/.+)$/))
+    if (paths.every((m,i)=>m && m[1]===String(i+1)) && paths.some(m=>m[2]===source)) return true
+  }
+  return false
+}
+
+async function restoreViews(db,sid,epoch,views) {
+  if (!views.size) return
+  const ordinals=[...views.keys()].filter(Number.isSafeInteger)
+  if (!ordinals.length) return
+  const turn=a=>`json_extract(${a}.payload_json,'$.turnScope.turnItemId')`
+  // The prompt may be split across multiple user rows or an older page.
+  // Join by actual turn identity and ordinal, never by nearest visible row.
+  const rows=await querySqliteJson(db,`
+    SELECT v.ordinal,json_extract(v.payload_json,'$.body.blocks[1].path') AS output,
+      json_extract(t.payload_json,'$.body.input.command') AS command,
+      json_extract(u.payload_json,'$.body.blocks') AS inputs
+    FROM journal_items v LEFT JOIN journal_items t ON t.session_id=v.session_id AND t.epoch=v.epoch
+      AND t.ordinal=v.ordinal-1 AND ${turn('v')}=${turn('t')} AND t.kind='tool-call' AND ${visible('t')}
+      AND json_extract(t.payload_json,'$.body.name')='shell'
+      AND json_extract(t.payload_json,'$.body.state')='completed'
+      AND json_type(t.payload_json,'$.body.exitCode')='integer' AND json_extract(t.payload_json,'$.body.exitCode')=0
+      AND json_type(t.payload_json,'$.body.input.command')='text'
+      AND length(json_extract(t.payload_json,'$.body.input.command'))<=8192
+    JOIN journal_items u ON u.session_id=v.session_id AND u.epoch=v.epoch AND u.ordinal<v.ordinal
+      AND u.kind='message' AND u.message_role='user' AND ${visible('u')}
+      AND json_type(u.payload_json,'$.body.blocks')='array'
+    WHERE v.session_id='${sid}' AND v.epoch='${epoch}' AND v.ordinal IN (${ordinals.join(',')})
+      AND v.kind='message' AND v.message_role='assistant' AND ${visible('v')}
+      AND json_type(v.payload_json,'$.turnScope.turnItemId')='text' AND ${turn('v')}!=''
+      AND ${turn('v')}=${turn('u')}`).catch(()=>[])
+  const dir=path.join(path.dirname(db),'agent-session-attachments')
+  for (const {ordinal,output,command,inputs} of rows) {
+    const view=views.get(ordinal)
+    if (!view || output!==view.output) continue
+    const blocks=JSON.parse(inputs || '[]')
+    const source=resizeSource(command,output)
+    if (source && listedImage(blocks,source,dir)) {
+      view.entry.images=[{path:source}]
+      view.entry.imagePreparationOrdinal=ordinal-1
+    } else if (!source && listedImage(blocks,output,dir)) {
+      view.entry.images=[{path:output}]
+    } else continue
+    delete view.entry.imageUnavailable
+  }
+}
+
+function unavailableView(entry) {
+  const {images,...rest}=entry
+  return {...rest,imageOperation:'view',imageUnavailable:true}
 }
 
 // Orca CLI exposes only the newest 100 entries. Read older visible rows from
@@ -219,14 +292,22 @@ export async function journalPage(sid, cursor, db) {
   }
   const epoch = rows[0].epoch
   if (!uuid.test(epoch) || (cursor && epoch!==cursor.epoch)) throw Error('会话历史已变更，请重新打开')
+  const views=new Map()
   const entries = rows.slice(0,pageSize).reverse().map(({ordinal,kind,role,blocks,name,state,failure})=>{
     if (kind==='turn') return failureEntry(JSON.parse(failure))
     if (kind==='tool-call') return {ordinal,kind:'tool',name,state}
     const parts = typeof blocks==='string' ? JSON.parse(blocks) : blocks
     const text = (parts || []).map(b=>b.type==='text' ? b.text : '').filter(Boolean).join('\n')
     const images=(parts || []).filter(b=>b.type==='image-ref' && typeof b.path==='string' && b.path).map(b=>({path:b.path}))
+    if (role==='assistant' && text==='Viewed image' && (images.length || parts[0]?.presentation==='image-operation')) {
+      const entry=unavailableView({ordinal,kind,role,text})
+      if (parts.length===2 && parts[0].type==='text' && (!parts[0].presentation || parts[0].presentation==='image-operation') && parts[1].type==='image-ref' && images.length===1)
+        views.set(ordinal,{entry,output:images[0].path})
+      return entry
+    }
     return {ordinal,kind,role,text,...images.length?{images}:{}}
   })
+  await restoreViews(db,sid,epoch,views)
   const journal=cursor?null:{...parseJournalFacts(rows[0].facts),fetchedAt}
   // Long tool-heavy runs can push both the turn marker and its prompt off page one.
   let retryText
@@ -256,5 +337,7 @@ export async function readOrcaHistory(run,sid,cursor,environment='') {
   const args=['agent','read','orca_session_id:'+sid,'--limit','100']
   if (environment) args.push('--environment',environment)
   const data=await run(args,{timeoutMs:8000})
-  return {orcaSessionId:sid,agent:data.agent,lastError:data.lastError,failureKey:data.failureKey,pendingQuestion:null,state:data.state || 'done',entries:data.entries || []}
+  return {orcaSessionId:sid,agent:data.agent,lastError:data.lastError,failureKey:data.failureKey,pendingQuestion:null,state:data.state || 'done',entries:(data.entries || []).map(entry=>
+    entry.role==='assistant' && (entry.imageOperation==='view' || entry.text==='Viewed image' && entry.images?.length)
+      ? unavailableView(entry) : entry)}
 }

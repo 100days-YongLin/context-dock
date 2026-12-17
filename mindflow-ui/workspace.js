@@ -155,7 +155,8 @@
         <button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除节点</button></div>`;
       return;
     }
-    const children = page.nodes.filter(c=>c.kind!=='resource' && taskParentIds(c).includes(node.id));
+    const relations=taskChildren(page.nodes);
+    const children=relations.get(node.id) || [];
     const countResources = ids=>page.nodes.filter(r=>r.kind==='resource' && ids?.includes(r.id)).length;
     const turn=turnFiles.size(page,node);
     const summary = [['下属',children.length],['输入',countResources(node.upstreamIds)],
@@ -165,16 +166,30 @@
       <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
         const duty = resolveNodeDuty(c);
-        const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page).dot;
+        const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page,relations).dot;
         const info = [isLegacyCodex(c)?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
           <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
       }).join('')}
     </div>` : '';
+    const blockers = downstreamBlockers(page,node,relations);
+    const blockersHtml = blockers.length ? `<section class="downstream-blockers" aria-label="下游卡点">
+      <div class="downstream-blockers-head"><span>下游需处理 · ${blockers.length}</span><small>点击直达</small></div>
+      <div class="downstream-blocker-list">${blockers.map(item=>{
+        const c=item.node, duty=resolveNodeDuty(c);
+        const label=(duty && duty!==c.title ? duty+' · ' : '')+(c.title || '子任务');
+        const path=item.depth>1 && item.via ? item.via+' → '+(c.title || '子任务') : label;
+        const tip=path+' · '+item.reason;
+        return `<button type="button" class="downstream-blocker-row ${item.kind}" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(tip)}">
+          <span class="dot ${item.kind}"></span>
+          <span class="blocker-copy"><span class="blocker-name">${esc(label)}</span><span class="blocker-reason">${esc(item.reason)}</span></span>
+          <span class="blocker-jump" aria-hidden="true">查看 ›</span>
+        </button>`;
+      }).join('')}</div></section>` : '';
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
-    const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page);
+    const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page,relations);
     const detail = `<div class="detail-actions">
-      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(status.label)}</span>
+      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && status.state==='done'?'本任务已完成':status.label)}</span>
       ${ui.client?.button(page,node) || ''}
       ${parents.length>1 ? `<button class="mini-tool" data-action="task-parents" data-node-id="${id}">↑ 上游任务 ${parents.length} ▾</button>` :
         parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" data-parent-id="${esc(parent.id)}" title="断开与上级任务的连线">断开</button>` : ''}
@@ -184,7 +199,7 @@
       ${turn?`<button class="mini-tool turn-files-trigger" data-action="toggle-turn-files" aria-controls="turn-files" aria-expanded="${turnFiles.active(page,node)}">产出 · 本轮 ${turn} ${turnFiles.active(page,node)?'▾':'▸'}</button>`:''}
       ${summary ? `<button class="mini-tool ins-meta-toggle" data-action="toggle-ins-meta" aria-expanded="${ui.insMetaOpen}" title="${summary}"><span>${summary}</span>${ui.insMetaOpen?'▾':'▸'}</button>` : ''}
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
-    </div>${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
+    </div>${blockersHtml}${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
     if (byId('task-details').dataset.sig !== detail) {
       byId('task-details').innerHTML = detail;
       byId('task-details').dataset.sig = detail;

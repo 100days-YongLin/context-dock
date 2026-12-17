@@ -98,10 +98,42 @@
   .resource-chip > :first-child:hover { text-decoration:underline; }
   .resource-chip .chip-disconnect { flex:none; width:16px; height:16px; border-radius:4px; opacity:.65; }
   .resource-chip .chip-disconnect:hover { opacity:1; color:var(--danger); background:rgb(0 0 0 / 12%); }
+  .downstream-blockers {
+    margin-top:6px; padding:6px 8px; border-radius:9px;
+    border:1px solid color-mix(in srgb,var(--amber) 28%,var(--border));
+    background:color-mix(in srgb,var(--amber-soft) 55%,transparent);
+    display:flex; flex-direction:column; gap:4px; min-width:0;
+  }
+  .downstream-blockers-head {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    font-size:11px; font-weight:600; color:var(--amber-fg); line-height:1.3;
+  }
+  .downstream-blockers-head small { font-weight:450; color:var(--muted); font-size:10.5px; }
+  .downstream-blocker-list {
+    display:flex; flex-direction:column; gap:3px; max-height:min(108px,16dvh); overflow-y:auto; overscroll-behavior:contain;
+  }
+  .downstream-blocker-row {
+    flex:none; display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:4px 6px;
+    border:0; border-radius:6px; background:transparent; color:var(--fg); font:inherit; font-size:11.5px;
+    text-align:left; cursor:pointer;
+  }
+  .downstream-blocker-row:is(:hover,:focus-visible) { background:var(--pill-hover); }
+  .downstream-blocker-row .dot { flex:none; }
+  .downstream-blocker-row.blocked .dot { background:var(--amber); }
+  .blocker-copy { display:flex; align-items:baseline; gap:6px; flex:1; min-width:0; overflow:hidden; }
+  .blocker-name { font-weight:600; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .blocker-reason { font-size:11.5px; color:var(--amber-fg); flex:none; }
+  .downstream-blocker-row.failed .blocker-reason { color:light-dark(#b4232b,#ff9b96); }
+  .blocker-jump { flex:none; font-size:11px; color:var(--accent-fg); white-space:nowrap; }
   @container (max-width:420px) {
     .ins-title { font-size:14px; }
     .ins-tools .icon-pill-btn span { display:none; }
     .ins-tools .icon-pill-btn { padding:0 5px; }
+    .downstream-blockers:has(.downstream-blocker-row:nth-child(3)) small::before { content:"可滚动查看 · "; }
+    .downstream-blocker-list { max-height:min(89px,16dvh); }
+    .downstream-blocker-row { line-height:17px; }
+    .blocker-copy { flex-direction:column; align-items:flex-start; gap:1px; }
+    .blocker-name,.blocker-reason { flex:none; max-width:100%; }
   }
   .ins-messages { min-height:0; }
   .ins-messages > * { flex:none; }

@@ -129,6 +129,74 @@
     return running;
   }
 
+  // Only show known categories upstream. Error payloads can include prompts,
+  // file paths and credentials, even when they fit in a single short line.
+  function downstreamFailure(reason) {
+    const issue=deliveryIssue(reason);
+    if (issue) return issue;
+    if (/未登录|登录已过期|not logged in|authentication required/i.test(reason)) return '需要登录';
+    if (/额度不足|配额已用尽|insufficient_quota/i.test(reason)) return '额度不足';
+    if (/rate.limit|请求过于频繁/i.test(reason)) return '请求限流';
+    if (/超时|timed? ?out/i.test(reason)) return '请求超时';
+    if (/命令退出码|exit code/i.test(reason)) return '命令执行失败';
+    if (/消息未发送/.test(reason)) return '消息未发送';
+    return '';
+  }
+
+  function downstreamBlockerInfo(page,node) {
+    if (node.kind==='resource' || isLegacyCodex(node)) return null;
+    const blocked=reason=>({kind:'blocked',reason});
+    if (node.sessionBlocked) return blocked(sessionPauseLabel(node)+' · 已暂停派发');
+    if (ui.hasUnconfirmedSend?.(page,node)) return blocked('送达未确认 · 待核对');
+    const queue=node.messageQueue;
+    if (queue?.length) {
+      const error=queue.find(q=>q?.sendError)?.sendError;
+      if (error) return blocked((downstreamFailure(error) || queueErrorLabel(error))+' · 队列待处理');
+      if (node.liveState==='offline' || taskHost(node,page).online===false) {
+        return blocked('设备离线 · '+queue.length+' 条待发');
+      }
+    }
+    if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) {
+      const why=downstreamFailure(node.lastError);
+      return {kind:'failed',reason:['执行失败',why,queue?.length && node.queuePaused && '队列已暂停'].filter(Boolean).join(' · ')};
+    }
+    if (queue?.length && node.queuePaused) return blocked(node.queueFailure?'执行失败 · 队列已暂停':'队列已暂停');
+    const plan=findNodePlan(node);
+    if (plan && !['done','cancelled'].includes(plan.state)) {
+      if (plan.failed || plan.state==='failed') return {kind:'failed',reason:'派活失败'};
+      if (plan.state==='paused') return blocked('派活已暂停');
+    }
+    if (node.liveState==='blocked' && !needsAnswer(node)) return blocked('会话受阻 · 需处理');
+    return null;
+  }
+
+  // BFS across multi-parent edges so deep blockers are discovered once at shortest depth.
+  function downstreamBlockers(page,node,children) {
+    if (!page || !node || node.kind==='resource' || isLegacyCodex(node)) return [];
+    children ||= taskChildren(page.nodes || []);
+    const visited=new Set([node.id]), seenSessions=new Set(), blockers=[];
+    const queue=[{id:node.id,depth:0,via:''}];
+    for (let i=0;i<queue.length;i++) {
+      const {id,depth,via}=queue[i];
+      for (const child of children.get(id) || []) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        const nextDepth=depth+1;
+        const info=downstreamBlockerInfo(page,child);
+        if (info) {
+          const host=taskHost(child,page).id;
+          const sessionKey=child.orcaSessionId ? JSON.stringify([host,child.orcaSessionId,info.reason]) : '';
+          if (!sessionKey || !seenSessions.has(sessionKey)) {
+            if (sessionKey) seenSessions.add(sessionKey);
+            blockers.push({node:child,depth:nextDepth,via,...info});
+          }
+        }
+        queue.push({id:child.id,depth:nextDepth,via:child.title || '子任务'});
+      }
+    }
+    return blockers;
+  }
+
   function activity(node,page=activePage()) {
     const host=taskHost(node,page), plan=findNodePlan(node);
     const status=cardStatus(node,host,plan,page);

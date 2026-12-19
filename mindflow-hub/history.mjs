@@ -206,7 +206,7 @@ function listedImage(blocks,source,dir) {
   return false
 }
 
-async function restoreViews(db,sid,epoch,views) {
+async function restoreViews(db,sid,epoch,views,attachmentDir) {
   if (!views.size) return
   const ordinals=[...views.keys()].filter(Number.isSafeInteger)
   if (!ordinals.length) return
@@ -231,7 +231,7 @@ async function restoreViews(db,sid,epoch,views) {
       AND v.kind='message' AND v.message_role='assistant' AND ${visible('v')}
       AND json_type(v.payload_json,'$.turnScope.turnItemId')='text' AND ${turn('v')}!=''
       AND ${turn('v')}=${turn('u')}`).catch(()=>[])
-  const dir=path.join(path.dirname(db),'agent-session-attachments')
+  const dir=attachmentDir || path.join(path.dirname(db),'agent-session-attachments')
   for (const {ordinal,output,command,inputs} of rows) {
     const view=views.get(ordinal)
     if (!view || output!==view.output) continue
@@ -254,7 +254,7 @@ function unavailableView(entry) {
 
 // Orca CLI exposes only the newest 100 entries. Read older visible rows from
 // the current local journal epoch. Never return raw tool input, output or reasoning.
-export async function journalPage(sid, cursor, db) {
+export async function journalPage(sid, cursor, db, attachmentDir) {
   if (!uuid.test(sid) || !fs.existsSync(db)) return null
   if (cursor && (!Number.isSafeInteger(cursor.before) || cursor.before<1 || !uuid.test(cursor.epoch))) {
     throw Error('历史记录位置无效，请重新打开会话')
@@ -307,7 +307,7 @@ export async function journalPage(sid, cursor, db) {
     }
     return {ordinal,kind,role,text,...images.length?{images}:{}}
   })
-  await restoreViews(db,sid,epoch,views)
+  await restoreViews(db,sid,epoch,views,attachmentDir)
   const journal=cursor?null:{...parseJournalFacts(rows[0].facts),fetchedAt}
   // Long tool-heavy runs can push both the turn marker and its prompt off page one.
   let retryText
@@ -323,7 +323,7 @@ export async function journalPage(sid, cursor, db) {
     cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
 
-export async function readOrcaHistory(run,sid,cursor,environment='') {
+export async function readOrcaHistory(run,sid,cursor,environment='',{archiveHost}={}) {
   if (String(sid).startsWith('codex-native:')) return (await import('./codex-native.mjs')).nativeHistory(sid,cursor)
   if (!sid) return {orcaSessionId:'',state:'idle',entries:[]}
   const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
@@ -331,6 +331,13 @@ export async function readOrcaHistory(run,sid,cursor,environment='') {
   if (!environment && process.env.CONTEXT_DOCK_DISABLE_ORCA_DB!=='1' && !process.env.ORCA_PLUGIN_CHECK) {
     try { page=await journalPage(sid,cursor,path.join(root,'agent-session-domain.db')) }
     catch { if (cursor) throw Error('无法读取更早记录，请刷新后重试') }
+  }
+  // A snapshot cannot establish live delivery or replace a reset/hidden journal.
+  if (archiveHost && !page && !environment && uuid.test(sid) && !process.env.ORCA_PLUGIN_CHECK &&
+      !fs.existsSync(path.join(root,'agent-session-domain.db'))) {
+    const {readArchivedHistory}=await import('./direct-orca-archive.mjs')
+    const archived=readArchivedHistory(sid,cursor,undefined,archiveHost,root)
+    if (archived) return archived
   }
   if (cursor && !page) throw Error('当前设备暂不支持加载更早记录')
   if (page) return {orcaSessionId:sid,...page}

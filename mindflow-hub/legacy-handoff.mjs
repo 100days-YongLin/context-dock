@@ -1,5 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {buildHandoff,handoffBusy,resolveSessionOwnerHost} from './handoff.mjs'
+import {buildLegacyHistory} from './direct-orca-archive.mjs'
+import {handoffBusy,resolveSessionOwnerHost} from './handoff.mjs'
 import {contextHeader,workerPrompt} from './context.mjs'
 
 const uncertain='未确认接力会话，保留原绑定。任务可能已启动，请在目标设备核对，勿重复派发'
@@ -58,7 +59,7 @@ export function legacyHandoffs({read,save,dispatch,live}) {
         const folder=String(original?.worktreeId || '').split('::')[1] || original?.folderPath
         const dir=workDir || (original?._workerId===host && folder?.startsWith('/') ? folder : '')
         if (!dir && target.managedInputs) throw Error('请先选择原项目目录或更新 Worker，原会话已保留')
-        const history=await buildHandoff(node,null,'',(_,sid,cursor)=>chat(sid,cursor))
+        const history=await buildLegacyHistory(node,host,chat)
         const marker='【MindFlow 接力校验 '+randomUUID()+'】'
         const background=marker+'\n'+history
         const fresh={...node,orcaSessionId:'',previousInputs:undefined,lastAssistantMessage:''}
@@ -98,7 +99,7 @@ export function legacyHandoffs({read,save,dispatch,live}) {
       const {sid,marker}=receipt
       check(read(),sid)
       const page=await chat(sid).catch(()=>null)
-      if (page?.orcaSessionId!==sid || page.state==='offline' || !Array.isArray(page.entries) ||
+      if (page?.archived || page?.orcaSessionId!==sid || page.state==='offline' || !Array.isArray(page.entries) ||
           !page.entries.some(e=>e?.role==='user' && (!e.kind || e.kind==='message') &&
             typeof (e.text ?? e.content)==='string' && (e.text ?? e.content).includes(marker))) {
         throw Error(uncertain+'。用相同内容重试只会重新核验')

@@ -12,7 +12,8 @@ import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import {downloadDelivery} from './direct-delivery-files.mjs'
-import { buildHandoff, sendQuestionAnswer } from './handoff.mjs'
+import {workerTransport,answerWorkerQuestion,checkAnswer} from './direct-worker-transport.mjs'
+import { buildHandoff } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -377,6 +378,7 @@ export function startMindflowWorkerConnector({
     }
   }
 
+  const transport=workerTransport({hubUrl:cleanHub,workerId:finalWorkerId,headers:authHeaders,stopped:()=>stopped,execute:executeJob})
   async function executeJob(job) {
     const { jobId, payload = {} } = job
     let type=job.type
@@ -391,6 +393,7 @@ export function startMindflowWorkerConnector({
         requireManaged(payload)
         requireManaged(payload.node)
         requireCurrentPrompt(payload.node.prompt)
+        if (payload.answerQuestion) checkAnswer(payload)
         release=claimSession(vaultDir,payload.node.orcaSessionId)
         if (!release) throw busy()
         dispatch=dispatches.begin(payload.node)
@@ -413,7 +416,7 @@ export function startMindflowWorkerConnector({
         result=await runDirect(payload,{workerId:finalWorkerId,sync:syncInputsIntoLocalVaultIfAvailable,
           signal:dispatch.signal,jobId,vaultDir})
       } else if (type==='runNode' && payload.answerQuestion) {
-        result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal,verify:true,reviewed:payload.sessionReviewed})
+        result=await answerWorkerQuestion(vaultDir,runOrcaJson,payload,dispatch.signal)
         result.workerId=finalWorkerId
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
@@ -544,20 +547,7 @@ export function startMindflowWorkerConnector({
       }
     } finally { dispatch?.release(); release?.() }
 
-    // Hub consumes a jobId once. Retry the identical receipt, never executeJob.
-    const body=JSON.stringify({jobId,workerId:finalWorkerId,ok,result,error})
-    for (let attempt=0;attempt<2;attempt++) {
-      try {
-        await fetch(cleanHub+'/api/worker/result',{method:'POST',redirect:'error',
-          signal:AbortSignal.timeout(8000),headers:authHeaders(),body})
-        break
-      } catch {
-        if (attempt || stopped || type!=='runNode') break
-        await new Promise(resolve=>setTimeout(resolve,300))
-        if (stopped) break
-      }
-    }
-
+    await transport.reply(job,{ok,result,error})
     if (!['stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
@@ -591,7 +581,7 @@ export function startMindflowWorkerConnector({
           workerId: finalWorkerId,
           label: defaultLabel,
           selectionAck,
-          capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
           agents: (index?.agents || agentRes.agents || [])
@@ -609,10 +599,12 @@ export function startMindflowWorkerConnector({
       if (!res.ok) {
         throw new Error(`Hub HTTP ${res.status}`)
       }
-      seededPagesSent = true
-      onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
       const data = await res.json()
       if (stopped) return
+      if (data?.ok===false) throw Error('Hub 未确认心跳')
+      seededPagesSent = true
+      onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
+      transport.flush()
       selectionAck = []
       for (const change of data.selections || []) {
         try {
@@ -624,7 +616,7 @@ export function startMindflowWorkerConnector({
         }
       }
       if (Array.isArray(data.jobs)) {
-        for (const job of data.jobs) void executeJob(job)
+        for (const job of data.jobs) void transport.accept(job)
       }
     } catch (err) {
       onStatusChange?.({
@@ -663,13 +655,15 @@ export function startMindflowWorkerConnector({
         pollTimeout.unref?.()
         const data = await res.json()
         clearTimeout(pollTimeout)
+        if (stopped) break
         if (data?.unregistered) {
           await sendHeartbeat()
           await new Promise((r) => setTimeout(r, 200))
           continue
         }
+        transport.flush()
         if (Array.isArray(data.jobs) && data.jobs.length > 0) {
-          for (const job of data.jobs) void executeJob(job)
+          for (const job of data.jobs) void transport.accept(job)
         }
       } catch {
         if (stopped) break

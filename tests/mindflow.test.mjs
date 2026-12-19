@@ -1387,7 +1387,7 @@ test('Hub resolves drops on the selected worker and adds the returned reference 
   assert.equal(node.filePath,filePath)
 })
 
-test('Hub stop uses the session owner, pauses queued work and explicit run resumes it',async t=>{
+test('Hub stop uses the session owner and an explicit run leaves queued work paused',async t=>{
   const dir=fixture(t)
   const node={id:'n',host:'mini',launchedHost:'mac',orcaSessionId:'sid',inputs:[],messageQueue:[{id:'q_test123',text:'待发'}]}
   fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
@@ -1411,7 +1411,9 @@ test('Hub stop uses the session owner, pauses queued work and explicit run resum
   assert.match(next.payload.node.prompt,/主动发送/)
   await api('worker/result',{jobId:next.jobId,result:{delivery:'confirmed',workerId:'mac',orcaSessionId:'sid'}})
   assert.equal((await run).ok,true)
-  assert.equal(buildSnapshot().pages[0].nodes[0].queuePaused,undefined)
+  const afterRun=buildSnapshot().pages[0].nodes[0]
+  assert.equal(afterRun.queuePaused,true)
+  assert.equal(afterRun.messageQueue[0].id,'q_test123')
 })
 
 test('local stop cancels the in-flight CLI and does not wake the completed session or drain attachments',async t=>{

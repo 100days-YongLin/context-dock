@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {hubRouting,settleWorkerResult,sessionDir,directBinding} from './hub-worker-routing.mjs'
 import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
 import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
 import {hubDispatch,observeSession,assertAvailable,busy,recheckSessions} from './delivery.mjs'
@@ -297,7 +298,8 @@ export function createStandaloneHub({
     return onlineList[0]
   }
 
-  function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false) {
+  const routing=hubRouting({workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob})
+  function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false, refreshed=false) {
     if (type==='runNode') {
       requireManaged(payload.node)
       requireCurrentPrompt(payload.node.prompt)
@@ -313,6 +315,12 @@ export function createStandaloneHub({
       )
     }
 
+    if (type==='runNode' && payload.answerQuestion) {
+      routing.owner(payload.expectedSessionId,target.id)
+      timeoutMs=CHAT_JOB_MS
+    }
+    const warm=type==='runNode' && !refreshed && routing.warm(target,payload)
+    if (warm) return warm.then(()=>submitJob(target.id,type,payload,timeoutMs,strict,true))
     const jobId = uid('job')
     const job = wireJob({jobId,type,payload},target)
 
@@ -518,7 +526,7 @@ export function createStandaloneHub({
         kind: a.kind,
         parentSessionId: a.parentSessionId || '',
         worktreeId: a.worktreeId || '',
-        workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || '',
+        workDir: sessionDir(a),
         workspace: a.workspace || '',
         updatedAt: a.updatedAt || 0, lastActivityAt:a.lastActivityAt || 0,
         orcaSessionId: a.orcaSessionId,runtime:runtimeOf(a),
@@ -720,6 +728,7 @@ export function createStandaloneHub({
           newNode.effort=payload.effort ?? ''
           directSelection(newNode,payload,taskWorker(newNode.host))
         }
+        if (payload.handoffFrom!==undefined) newNode.handoffFrom=routing.pin(page,newNode,payload.handoffFrom)
         page.nodes.push(configureNewTask(newNode,payload,workers.get(newNode.host)?.models || pickAutoWorker()?.models))
         page.selectedNodeId = newId
         if (st.activePageId === page.id) st.selectedNodeId = newId
@@ -767,7 +776,8 @@ export function createStandaloneHub({
           id: newId,
           parentId: resolvedParentId,
           ...(isAutoSubagent ? { subagent: true } : {}),
-          workDir: String(liveHit?.worktreeId || '').split('::')[1] || liveHit?.folderPath || '',
+          workDir: sessionDir(liveHit),
+          ...directBinding(payload,liveHit,routing.owner),
           duty: normalizeDuty(payload.duty),
           note: typeof payload.note === 'string' ? payload.note.trim().slice(0,500) : '',
           title: payload.editLabel && payload.title?.trim() || shortTitle(payload.title || '导入会话'),
@@ -1074,6 +1084,11 @@ export function createStandaloneHub({
               if (isCodexThread(n)) continue
               if (n.orcaSessionId) {
                 const liveA = agentBySid.get(n.orcaSessionId)
+                const workDir=isDirectSid(n.orcaSessionId) && sessionDir(liveA)
+                if (workDir && resolveSessionOwnerHost(n,new Map())===wid && (n.workDir!==workDir || n.workDirHost!==wid)) {
+                  Object.assign(n,{workDir,workDirHost:wid})
+                  graphChanged=true
+                }
                 if (!isDirectSid(n.orcaSessionId) && syncLiveModel(n,liveA?.model,liveA?.effort)) graphChanged = true
                 if (liveA?.parentSessionId && !n.parentId && !n.manualRoot && !n.manualParent) {
                   const parentNode = p.nodes.find((x) => x.orcaSessionId === liveA.parentSessionId)
@@ -1114,7 +1129,7 @@ export function createStandaloneHub({
                 autoDiscovered: true,
                 subagent: true,
                 subagentFromSid: parentNode.orcaSessionId,
-                workDir: String(a.worktreeId || '').split('::')[1] || a.folderPath || parentNode.workDir || p.workDir || '',
+                workDir: sessionDir(a) || parentNode.workDir || p.workDir || '',
                 title: shortTitle(a.title || '子代理任务'),
                 agent: a.agent || 'codex',
                 model: a.model || '',
@@ -1178,7 +1193,7 @@ export function createStandaloneHub({
         void questions.observe(updatedState.pages,agents)
         queueMicrotask(drainMessageQueues)
 
-        const immediateJobs = entry.queue.splice(0, entry.queue.length)
+        const immediateJobs = routing.claim(entry)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: true, selections, jobs: immediateJobs }))
       } catch (err) {
@@ -1192,14 +1207,14 @@ export function createStandaloneHub({
     if (req.method === 'GET' && urlObj.pathname === '/api/worker/poll') {
       const wid = String(urlObj.searchParams.get('workerId') || '').trim()
       const entry = workers.get(wid)
-      if (!entry) {
+      if (!isWorkerOnline(entry)) {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
         res.end(JSON.stringify({ ok: true, unregistered: true, jobs: [] }))
         return
       }
       entry.lastSeenAt=Date.now()
       if (entry.queue.length > 0) {
-        const jobs = entry.queue.splice(0, entry.queue.length)
+        const jobs = routing.claim(entry)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
         res.end(JSON.stringify({ ok: true, jobs }))
         return
@@ -1230,25 +1245,7 @@ export function createStandaloneHub({
     if (req.method === 'POST' && urlObj.pathname === '/api/worker/result') {
       try {
         const body = await readJsonBody(req)
-        const pending = pendingJobs.get(body.jobId)
-        if (pending) {
-          if (body.workerId===pending.target.id) pending.target.lastSeenAt=Date.now()
-          clearTimeout(pending.timer)
-          pendingJobs.delete(body.jobId)
-          if (pending.expectedWorker && body.workerId!==pending.expectedWorker) {
-            pending.reject(Error('接力回执设备不匹配'))
-          } else if (body.ok === false) {
-            const err = String(body.error || '算力节点执行失败')
-            // Older workers return Node's execFile error, including the complete prompt.
-            const unsafe = /command failed|--prompt|orca agent|orca_session_id:|【当前节点任务/i.test(err)
-            const message = unsafe ? 'Orca 命令失败，请核对目标设备的模型和项目目录，检查会话后再重试' : err.slice(0,220)
-            pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true,failureKey:body.result?.failureKey,proofFailure:body.result?.proofFailure,
-              deliveryProof:body.workerId===pending.target.id?body.result?.deliveryProof:undefined,
-              sessionBusy:body.result?.sessionBusy===true}))
-          }
-          else if (pending.directRun && !isDirectSid(body.result?.orcaSessionId)) pending.reject(Error('直连回执无效，请核对原会话'))
-          else pending.resolve(body.result)
-        }
+        settleWorkerResult(pendingJobs,body)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: true }))
       } catch (err) {
@@ -1272,6 +1269,7 @@ export function createStandaloneHub({
             await refreshWorkers(input,workers,isWorkerOnline,submitJob)
           output = buildSnapshot()
         } else if (name === 'mindflow.plan') {
+          await routing.warmPlan(plans,input)
           output = await plans.action(input)
         } else if (name === 'mindflow.previewBotCard') {
           output=bots.preview(input,buildSnapshot())
@@ -1354,7 +1352,7 @@ export function createStandaloneHub({
           const liveMap = collectLiveSessionMap()
           const liveParent = parentSid ? liveMap.get(parentSid) : null
           const liveParentDir = liveParent
-            ? cleanDir(String(liveParent.worktreeId || '').split('::')[1] || liveParent.folderPath || '')
+            ? cleanDir(sessionDir(liveParent))
             : ''
           const effectiveDir = reqDir || liveParentDir
           const explicitHost=input.host && !['auto','local'].includes(input.host) ? input.host : ''
@@ -1728,18 +1726,6 @@ export function createStandaloneHub({
 
   const legacy=legacyHandoffs({read:readState,save:saveState,dispatch:dispatchJobToWorker,live:collectLiveSessionMap})
   const dispatchHosts=new Map()
-  function cancelQueuedRun(host,nodeId,planId) {
-    const queue=workers.get(host)?.queue
-    const index=queue?.findIndex(job=>['runNode','direct:runNode','direct:command'].includes(job.type) &&
-      job.payload.node.id===nodeId && job.payload.planId===planId)
-    if (!(index>=0)) return false
-    const [job]=queue.splice(index,1)
-    const pending=pendingJobs.get(job.jobId)
-    clearTimeout(pending.timer)
-    pendingJobs.delete(job.jobId)
-    pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
-    return true
-  }
   async function executeNodeStop(input) {
     const node=stopTarget(readState(),input)
     messageQueue.setPaused(input,true)
@@ -1748,7 +1734,7 @@ export function createStandaloneHub({
     const interrupt=(host,payload)=>dispatchJobToWorker(host,'stopNode',payload)
     let result
     if (node.planId) result=await stopPlan(plans,node.planId,async(host,payload)=>{
-      if (cancelQueuedRun(host,payload.nodeId,node.planId)) return {mode:'aborted'}
+      if (routing.cancelQueuedRun(host,payload.nodeId,node.planId)) return {mode:'aborted'}
       const receipt=planDispatches.get(node.planId+':'+payload.nodeId)
       const sid=receipt ? (await receipt).orcaSessionId : payload.orcaSessionId
       return interrupt(host,isDirectSid(sid) ? {orcaSessionId:sid} : payload)
@@ -1758,7 +1744,7 @@ export function createStandaloneHub({
       const target=dispatchHosts.get(input.pageId+'::'+nodeId)
       const cancelling=legacy.cancel(input.pageId+'::'+nodeId)
       const owner=!cancelling && orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
-      if (cancelQueuedRun(target,nodeId)) result={mode:'aborted'}
+      if (routing.cancel(input.pageId+'::'+nodeId) || routing.cancelQueuedRun(target,nodeId)) result={mode:'aborted'}
       else if (target && target!==owner) result=await interrupt(target,{nodeId})
       if (owner) result=await interrupt(owner,{nodeId,orcaSessionId})
     }
@@ -1780,6 +1766,7 @@ export function createStandaloneHub({
     const attached = hasImages || hasFiles
     const command=direct ? userCommand(input) : ''
     const instruction = String(input.promptOverride || (attached ? '' : node.prompt) || '').trim()
+    routing.check(node,input,instruction)
     if (!instruction && !attached) throw new Error('请填写任务指令')
 
     const lockKey = `${page.id}::${node.id}`
@@ -1807,11 +1794,14 @@ export function createStandaloneHub({
       requireCurrentPrompt(instruction)
       const answer=questionReply(node,input)
       if (answer) {
+        const bound=resolveSessionOwnerHost(node,new Map())
+        if (!['auto','local',owner].includes(bound)) throw Error('提问所属设备已变化，请核对原会话')
         if (attached) throw Error('问题答复仅支持文本')
         if (!input.promptOverride?.trim()) throw Error('请提供明确答复')
         if (owner==='local' && !liveMap.has(node.orcaSessionId)) throw Error('无法确认提问所属设备，请刷新')
         dispatchHosts.set(lockKey,owner)
-        const receipt=await dispatchQuestionAnswer(dispatchJobToWorker,owner,page,node,input.promptOverride,input.questionId)
+        const send=(host,type,payload)=>dispatchJobToWorker(host,type,{...payload,requestId:input.requestId})
+        const receipt=await dispatchQuestionAnswer(send,owner,page,node,input.promptOverride,input.questionId)
         return {...buildSnapshot(),...receipt}
       }
       const automatic=!node.host || ['local','auto'].includes(node.host)
@@ -1852,6 +1842,7 @@ export function createStandaloneHub({
       const inputs = taskInputs(page,node)
       const prefix = teamPromptPrefix(team,launching)
       const body = instruction || (hasImages && !hasFiles ? '请查看附图。' : '请查看并处理所附文件。')
+      const taskHandoff=node.handoffFrom ? await routing.load(lockKey,page,node,target) : null
       bots.beginTurn(input,st)
       dispatchHosts.set(lockKey,target?.id || targetHost)
       const payload = {
@@ -1859,6 +1850,7 @@ export function createStandaloneHub({
         pageTitle: page.title,
         ...(direct && {requestId:queueId || input.requestId,browserPrompt:source || command || input.subagentLaunch || input.questionRelay || input.workflow?'':input.promptOverride || ''}),
         ...(command && {command}),
+        ...(taskHandoff && {taskHandoff,pageId:page.id}),
         images: input.images,
         files: input.files,
         steer: Boolean(input.steer),
@@ -1887,8 +1879,8 @@ export function createStandaloneHub({
           recordSender(n,source)
           n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')
           if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
-          if (node.queuePaused) { delete n.queuePaused; delete n.queueFailure; n.queueRevision=(n.queueRevision || 0)+1 }
           bindLaunchedSession(s,p,n,execRes?.orcaSessionId)
+          if (taskHandoff && n.orcaSessionId) delete n.handoffFrom
           if (!answer && execRes?.workerId) n.host = execRes.workerId
           if (launching && (needsProject || direct)) {
             n.workDir = execRes?.execWorkDir || workDir

@@ -8,7 +8,8 @@ import {downloadDelivery} from './direct-delivery-files.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory, journalState, querySqliteJson } from './history.mjs'
-import { buildHandoff, sendQuestionAnswer } from './handoff.mjs'
+import {workerTransport,answerWorkerQuestion,checkAnswer} from './direct-worker-transport.mjs'
+import { buildHandoff } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
 import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
@@ -387,6 +388,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     }
   }
 
+  const transport=workerTransport({hubUrl:cfg.hubUrl,workerId:cfg.workerId,headers:headers,stopped:()=>stopped,execute:executeJob})
   async function executeJob(job) {
     const { jobId, payload = {} } = job
     let type=job.type
@@ -401,6 +403,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         requireManaged(payload)
         requireManaged(payload.node)
         requireCurrentPrompt(payload.node.prompt)
+        if (payload.answerQuestion) checkAnswer(payload)
         release=claimSession(vaultDir,payload.node.orcaSessionId)
         if (!release) throw busy()
         dispatch=dispatches.begin(payload.node)
@@ -423,7 +426,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         result=await runDirect(payload,{workerId:cfg.workerId,sync:syncInputsToVault,
           signal:dispatch.signal,jobId,vaultDir})
       } else if (type==='runNode' && payload.answerQuestion) {
-        result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal,verify:true,reviewed:payload.sessionReviewed})
+        result=await answerWorkerQuestion(vaultDir,runOrcaJson,payload,dispatch.signal)
         result.workerId=cfg.workerId
       } else if (type === 'runNode') {
         const { node, modelChanged, forceNewLaunch } = payload
@@ -532,20 +535,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       }
     } finally { dispatch?.release(); release?.() }
 
-    // Hub consumes a jobId once. Retry the identical receipt, never executeJob.
-    const body=JSON.stringify({jobId,workerId:cfg.workerId,ok,result,error})
-    for (let attempt=0;attempt<2;attempt++) {
-      try {
-        await fetch(cfg.hubUrl+'/api/worker/result',{method:'POST',redirect:'error',
-          signal:AbortSignal.timeout(8000),headers:headers(),body})
-        break
-      } catch {
-        if (attempt || stopped || type!=='runNode') break
-        await new Promise(resolve=>setTimeout(resolve,300))
-        if (stopped) break
-      }
-    }
-
+    await transport.reply(job,{ok,result,error})
     if (!['stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
@@ -581,7 +571,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             workerId: cfg.workerId,
             label: cfg.workerName,
             selectionAck,
-            capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
+            capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true
             },
             agents: index.agents.filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents()),
@@ -595,12 +585,14 @@ function createEmbeddedConnector(cfg, vaultDir) {
         },7000,heartbeat
       )
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      seededPagesSent = true
-      liveBridgeStatus = { connected: true, error: '' }
       // Preserve the short heartbeat header timeout while allowing a job body.
       const bodyTimer=setTimeout(()=>heartbeat.abort(),30000)
       const data=await res.json().finally(()=>clearTimeout(bodyTimer))
       if (stopped) return
+      if (data?.ok===false) throw Error('Hub 未确认心跳')
+      seededPagesSent = true
+      liveBridgeStatus = { connected: true, error: '' }
+      transport.flush()
       selectionAck = []
       for (const change of data.selections || []) {
         try {
@@ -612,7 +604,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         }
       }
       if (Array.isArray(data.jobs)) {
-        for (const job of data.jobs) void executeJob(job)
+        for (const job of data.jobs) void transport.accept(job)
       }
     } catch (err) {
       liveBridgeStatus = {
@@ -649,13 +641,15 @@ function createEmbeddedConnector(cfg, vaultDir) {
         pollTimeout.unref?.()
         const data = await res.json()
         clearTimeout(pollTimeout)
+        if (stopped) break
         if (data?.unregistered) {
           await sendHeartbeat()
           await new Promise((r) => setTimeout(r, 200))
           continue
         }
+        transport.flush()
         if (Array.isArray(data.jobs) && data.jobs.length > 0) {
-          for (const job of data.jobs) void executeJob(job)
+          for (const job of data.jobs) void transport.accept(job)
         }
       } catch {
         if (stopped) break
@@ -939,7 +933,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   if (type==='runNode' || type==='queue') {
     out=await postChat(url,options,type==='queue')
   } else {
-    const timeoutMs = (type==='getSnapshot' && (input.forceCatalog || input.refreshDirect)) || ['mindflow.replyChildQuestion','mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.spawnSubagent'].includes(actionName) ? 35000 : 12000
+    const timeoutMs = type==='replyChildQuestion' ? 90000 : (type==='getSnapshot' && (input.forceCatalog || input.refreshDirect)) || ['mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.spawnSubagent'].includes(actionName) ? 35000 : 12000
     const res=await fetchWithTimeout(url,options,timeoutMs)
     const parsed=await res.json().catch(()=>null)
     if (!res.ok || !parsed || parsed.ok===false) throw Error(parsed?.error || 'Hub 请求失败 (HTTP '+res.status+')')

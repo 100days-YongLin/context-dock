@@ -9,6 +9,14 @@ export function descendants(p,id) {
   return ids
 }
 
+export function stepRuntime(step) {
+  const runtime=step.runtime===undefined ? 'orca' : step.runtime
+  if (!['orca','direct'].includes(runtime)) throw Error('计划步骤运行方式无效')
+  if (runtime==='direct' && step.kind!=='human' && !/^(codex|antigravity)::default$/.test(step.model))
+    throw Error('直连步骤请选择 Codex 或 Antigravity 默认模型')
+  return runtime
+}
+
 // Only editable definition fields can cross the client or model boundary.
 export function definition(input) {
   if (!Array.isArray(input.steps) || !input.steps.length || input.steps.length>32) throw Error('计划需要 1–32 个步骤')
@@ -23,6 +31,7 @@ export function definition(input) {
     const step={materials,id,kind:n.kind,title:str(n.title,100),prompt:str(n.prompt,6000),criteria:str(n.criteria,2000),
       output:str(n.output,1000),host:str(n.host),dir:str(n.dir,4096),model:str(n.model),deps,
       repair:str(n.repair,60),confirm:!!n.confirm,x:limit(n.x,null,0,20000),y:limit(n.y,null,0,20000)}
+    if (n.runtime!==undefined) step.runtime=stepRuntime({...step,runtime:n.runtime})
     if (!step.title) throw Error('请填写步骤名称')
     remaining.set(id,step)
   }
@@ -93,6 +102,7 @@ export function generatedDefinition(p,result) {
   if (!Array.isArray(items) || items.length>16) throw Error()
   const base=p.steps[0]
   return definition({...p,mode:p.requestedMode,steps:items.map(n=>({...n,materials:[],host:base.host,dir:base.dir,
+    runtime:n.kind==='work'?p.implementRuntime:base.runtime,
     model:n.kind==='work'?p.implementModel:base.model,confirm:false,
     deps:(n.deps||[]).map(id=>({id}))}))})
 }

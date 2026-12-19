@@ -1,0 +1,85 @@
+const tools=new Set(['commandExecution','fileChange','mcpToolCall','dynamicToolCall','webSearch','imageView','imageGeneration','collabAgentToolCall'])
+
+async function answer(method,p,ask,paths) {
+  if (method==='item/tool/requestUserInput') {
+    const answers=Object.create(null)
+    for (const q of p.questions) {
+      const choices=q.options?.map(o=>o.label) || []
+      if (q.isSecret || !choices.length) continue
+      const text=await ask(q.question,choices)
+      if (text) answers[q.id]={answers:[text]}
+    }
+    return {answers}
+  }
+  if (method==='mcpServer/elicitation/request') return {action:'decline',content:null,_meta:null}
+  const command=method==='item/commandExecution/requestApproval'
+  const permissions=method==='item/permissions/requestApproval'
+  if (!command && !permissions && method!=='item/fileChange/requestApproval') return
+  const detail=command?p.command || JSON.stringify(p.networkApprovalContext):
+    permissions?JSON.stringify(p.permissions):[paths,p.grantRoot && '本会话写入目录 '+p.grantRoot].filter(Boolean).join('\n')
+  const label=command?'执行命令或网络操作':permissions?'授予本轮权限':'修改文件'
+  const title=['是否允许'+label+'？',p.cwd,detail,p.reason].filter(Boolean).join('\n')
+  const allowed=(!command || !p.availableDecisions || p.availableDecisions.includes('accept')) &&
+    await ask(title,['拒绝','允许'])==='允许'
+  if (permissions) return {permissions:allowed?p.permissions:{},scope:'turn'}
+  return {decision:allowed?'accept':'decline'}
+}
+
+export async function runCodex(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask}) {
+  const completed=Promise.withResolvers()
+  const streamed=new Set()
+  const message=text=>emit({kind:'message',role:'assistant',text})
+  let threadId,turnId,startTurn
+  const changes=new Map()
+  rpc.request=async(method,p)=>{
+    if (!startTurn || p.threadId!==threadId || !p.turnId) return
+    // readline can deliver an approval in the same chunk as the start response.
+    // Bind cancellation to the confirmed turn before exposing the question.
+    await startTurn
+    if (p.turnId!==turnId) return
+    return answer(method,p,ask,changes.get(p.itemId))
+  }
+  rpc.event=(method,p)=>{
+    if (method==='mcpServer/startupStatus/updated' && p.name==='context_dock' && p.status==='failed')
+      throw Error('ContextDock MCP 启动失败')
+    if (!startTurn || p.threadId!==threadId) return
+    const id=p.turnId || p.turn?.id
+    if (turnId && id && id!==turnId) return
+    if (method==='turn/started') turnId=p.turn.id
+    if (method==='turn/completed') completed.resolve(p.turn)
+    if (method==='error' && !p.willRetry) throw Error('Codex 本轮执行失败')
+    if (method==='item/agentMessage/delta' && p.delta) {
+      streamed.add(p.itemId)
+      message(p.delta)
+    }
+    if (method!=='item/started' && method!=='item/completed') return
+    const item=p.item
+    const done=method==='item/completed'
+    if (item.type==='fileChange' && !done) changes.set(item.id,item.changes?.map(c=>c.path).join('\n'))
+    if (done && item.type==='agentMessage' && item.text && !streamed.has(item.id)) message(item.text)
+    if (tools.has(item.type)) emit({kind:'tool',name:item.tool || item.type,state:done?item.status || 'completed':'running'})
+  }
+  rpc.cancel=()=>{
+    if (threadId && turnId) rpc.call('turn/interrupt',{threadId,turnId}).catch(()=>{})
+  }
+  await rpc.call('initialize',{clientInfo:{name:'mindflow',version:'1.0.0'}})
+  rpc.notify('initialized',{})
+  const params={cwd,approvalPolicy:'on-request',approvalsReviewer:'user',
+    config:{mcp_servers:{context_dock:{...mcp,required:true}}}}
+  if (model) params.model=model
+  if (providerId) params.threadId=providerId
+  const result=await rpc.call(providerId?'thread/resume':'thread/start',params)
+  threadId=result.thread.id
+  await save(threadId)
+  const input=[{type:'text',text:prompt,text_elements:[]},...images.map(({path})=>({type:'localImage',path}))]
+  const turnParams={threadId,input}
+  if (effort && effort!=='default') turnParams.effort=effort
+  startTurn=rpc.call('turn/start',turnParams).then(({turn})=>{
+    if (!turn.id || turnId && turn.id!==turnId) throw Error('Codex 轮次不匹配')
+    turnId=turn.id
+    return turn
+  })
+  const turn=await startTurn
+  const final=turn.status && turn.status!=='inProgress'?turn:await completed.promise
+  if (!turnId || final.id!==turnId || final.status!=='completed') throw Error('Codex 本轮未正常完成')
+}

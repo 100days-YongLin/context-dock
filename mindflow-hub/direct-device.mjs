@@ -3,26 +3,31 @@ import {directCatalog,refreshDirectCatalog} from './direct-catalog.mjs'
 import {modelCatalog} from './direct-models.mjs'
 
 export const catalogEvents=new EventTarget()
+const cold=(device,agent)=>device.directEngines[agent] && device.directStatus[agent]==='unknown' &&
+  !device.directModels[agent].length
 let priming
 export function directDevice() {
   const directEngines=directCapabilities()
   const catalog=directCatalog()
-  if (!priming && Object.keys(directEngines).some(k=>directEngines[k] && catalog.directStatus[k]==='unknown')) {
+  const device={directEngines,...modelCatalog(catalog)}
+  if (!priming && Object.keys(directEngines).some(k=>cold(device,k))) {
     // Join the initial background probe, without delaying the first snapshot.
     priming=refreshDirectCatalog().then(next=>{
       if (JSON.stringify(next)!==JSON.stringify(catalog)) catalogEvents.dispatchEvent(new Event('ready'))
     }).catch(()=>{})
   }
-  return {directEngines,...modelCatalog(catalog)}
+  return device
 }
 
 // A short-lived MCP host has no preceding Dashboard snapshot. For an
 // explicit choice join its first probe before entering any graph transaction.
-export async function deviceForChoice({model,modelQuery,effort}={}) {
+export async function deviceForChoice({agent,model,modelQuery,effort}={}) {
   const current=directDevice()
-  if (!(modelQuery || (model && model!=='default') || effort) || !priming) return current
-  await priming
-  return directDevice()
+  if (!(modelQuery || (model && model!=='default') || effort)) return current
+  const candidates=agent && !modelQuery ? [agent] : Object.keys(current.directEngines)
+  // The first notification may belong to a previous CLI installation. Join
+  // the current cache's pending probe, or retry an empty unknown directory.
+  return candidates.some(k=>cold(current,k)) ? refreshDevice() : current
 }
 
 export async function refreshDevice() {

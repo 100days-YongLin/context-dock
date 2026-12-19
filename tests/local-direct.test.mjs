@@ -92,7 +92,7 @@ test('standalone local dual-engine graph, approvals, MCP identity and legacy ses
   await run('approve',{requestId:'approval-turn'})
   const pending=(await wait('waiting')).pendingQuestion
   const answer={answerQuestion:true,expectedSessionId:sid,questionId:pending.id}
-  await assert.rejects(run('Yes',{...answer,questionId:'old'}),/刷新/)
+  await assert.rejects(run('Yes',{...answer,questionId:'old'}),/直连审批已过期或不匹配，未授权/)
   await assert.rejects(run('Yes',{...answer,questionId:undefined}),/刷新/)
   assert.equal((await chat()).pendingQuestion.id,pending.id)
   assert.equal((await run('No',answer)).answerDelivery,'confirmed')

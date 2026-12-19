@@ -45,8 +45,8 @@ git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HO
 在 Android 8.0 或更新版本上安装独立的 MindFlow App。仓库提供[安卓工程](android/README.md)，可用 Android Studio 打开 `android/`，选择已连接的测试手机并运行 `app`，也可以[自行构建 APK](docs/setup.md#安装-android-app)。
 
 1. 在 Mac 上运行 MindFlow **Dashboard**，打开要共享的画布，在「连接手机」里选择 Android，打开「局域网发现」开关。只运行 Worker 的电脑没有手机入口。
-2. 两端连到同一受信任的局域网，保持手机 App 在前台。点手机上发现的电脑，或在 Mac 的「附近的手机」中点「邀请」，无需填写 IP。
-3. 本人核对两端的**六位码和证书指纹前 12 位**，都一致才在 Mac 上批准。每次只授权一张画布，有效期 15 分钟。期间短暂断线可自动重连，用完在 Mac 上撤销。
+2. 两端连到同一受信任的局域网，保持手机 App 在前台。点手机上发现的电脑，或在 Mac 的「附近的手机」中点「邀请」。自动发现无需填写 IP。若网络限制广播，可在手机「找不到设备？」中输入同一子网内 Mac 的私网 IPv4 地址，[定向查找电脑](docs/setup.md#定向查找电脑)。
+3. 首次配对时，本人对照两端的**六位码和证书指纹前 12 位**。两项都相符后，在手机点「一致，确认连接」，在 Mac 点「一致，允许连接」。两端都确认后才能打开画布。每次只授权一张画布，有效期 15 分钟。期间短暂断线可自动重连，用完在 Mac 上撤销。
 
 Android 模式使用 HTTPS。也可选[网页扫码](docs/setup.md#手机浏览器扫码)，无需安装手机 App，默认 HTTP 未加密。两种入口一次只开一个。[断线排查与撤销授权](docs/setup.md#断线与撤销)
 

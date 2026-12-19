@@ -54,6 +54,7 @@
     <div class="top-right">
       <button type="button" id="mf-guide" class="icon-pill-btn" title="入门、示例画布与客户端" aria-label="入门、示例画布与客户端">?<span class="hide-mobile-text">入门</span></button>
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
+      <button type="button" id="mobile-pair-btn" class="icon-pill-btn" hidden title="手机连接" aria-label="手机连接"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></svg><span class="hide-mobile-text">手机连接</span></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="设备、部署与机器人"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
@@ -131,6 +132,7 @@
       </div>
       <section id="browser-tools" aria-label="后台浏览器" hidden></section>
       <div id="compose-images" hidden></div>
+      <div id="command-menu" class="at-file-popover" role="listbox" aria-label="直连指令" hidden></div>
       <div id="at-file-popover" class="at-file-popover" hidden></div>
       <div class="ins-footer">
         <textarea rows="1" aria-label="发送消息" id="ins-input"

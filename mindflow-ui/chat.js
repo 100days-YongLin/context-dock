@@ -686,6 +686,7 @@
       box.isPlaceholder = false;
       box.messages = [];
       box.history = null;
+      directCommands.hide();
       box.stepSid='';box.panelPlan=null;
     }
     if (switching || opening) chatViewport(box).before(node.planId && !box.stepSid?'start':'end');
@@ -763,6 +764,7 @@
         chat.entries.push(chat.journal?.errorEntry || {kind:'error',text:chat.lastError || current.lastError || '未能完成此回复'});
       }
       if (chat.state!=='offline') box.history=chat;
+      if (composer.value.startsWith('/')) directCommands.update();
       if (previousState===current.liveState) trackChanges();
       box.version=chatVersion(current);
       box.checkedAt=Date.now();
@@ -1377,7 +1379,13 @@
 
     const relay=sessionRelay(node);
     if (relay==='conversation') steer=false;
-    const enqueue=queueNextMessage(node,relay) && !steer;
+    const running=queueNextMessage(node,relay);
+    if (isDirectTask(node) && text.startsWith('/')) {
+      const problem=directCommands.validate(node,text,allAttachments,running);
+      if (problem) return showToast(problem);
+      directCommands.hide();
+    }
+    const enqueue=running && !steer;
     // A queued turn could follow a later device change.
     if (enqueue && browser) return showToast('请等当前轮结束后再发送本机浏览器任务，草稿已保留');
     if (!enqueue && ui.busyNodes.has(targetNodeId) && !steer) return;
@@ -1435,7 +1443,7 @@
   }
 
   document.getElementById('ins-input').addEventListener('keydown', (ev) => {
-    if (composer.readOnly) return;
+    if (composer.readOnly || directCommands.key(ev)) return;
     if (typeof atState !== 'undefined' && atState.open) {
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
         ev.preventDefault();

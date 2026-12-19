@@ -49,6 +49,7 @@
   }
 
   function renderDeviceStatus() {
+    byId('mobile-pair-btn').hidden=!clientLocal(ui.snap);
     const button=byId('hub-status-btn');
     const {label,count,retrying,online}=deviceSummary(ui.snap,ui.snap.hubConfig);
     button.title=button.ariaLabel='运行设备 · '+label+' · '+count;

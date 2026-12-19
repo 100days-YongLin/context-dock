@@ -479,3 +479,12 @@
 #task-engines label:has(:checked) { background:var(--accent-soft); border-color:var(--accent); }
 #task-engines input { width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--accent); }
 #task-engines small { margin-left:auto; font-weight:400; }
+
+#mobile-pair-btn[hidden],#mobile-error:empty { display:none; }
+#mobile-pair { overflow-wrap:anywhere; gap:12px; }
+#mobile-pair .mobile-check { display:grid; justify-items:center; gap:10px; padding:6px 0; }
+#mobile-pair .mobile-qr { width:min(205px,56vw,32dvh); background:white; border-radius:10px; overflow:hidden; }
+#mobile-pair .mobile-qr svg { width:100%; height:auto; display:block; }
+#mobile-pair .mobile-check b { font:600 34px var(--mono); letter-spacing:.15em; }
+#mobile-actions { flex-wrap:wrap; }
+#mobile-error { color:var(--danger); }

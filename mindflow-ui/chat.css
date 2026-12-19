@@ -346,3 +346,10 @@
 .browser-actions button { border:0; cursor:pointer; font:inherit; font-weight:550; padding:3px 7px; border-radius:8px; color:var(--accent-fg); background:var(--accent-soft); }
 .browser-actions [data-browser="cancel"] { color:var(--muted); background:transparent; }
 .browser-actions button:hover { background:var(--pill-hover); color:var(--fg); }
+
+#command-menu[hidden] { display:none; }
+#command-menu { max-height:min(285px,42dvh); overscroll-behavior:contain; }
+#command-menu .command-heading,#command-menu small { display:flex; justify-content:space-between; padding:7px 10px; color:var(--muted); font-size:12px; }
+#command-menu button { flex:none; min-height:37px; font-size:13px; }
+#command-menu code { min-width:9em; font:600 13px var(--mono); }
+@media(pointer:coarse) { #command-menu button { min-height:44px; } }

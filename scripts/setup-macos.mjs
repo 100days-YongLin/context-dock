@@ -11,7 +11,7 @@ import {root,template} from './configure-mcp-path.mjs'
 const self=fileURLToPath(import.meta.url)
 const source=fs.realpathSync(root)
 const bundleId='local.context-dock.mindflow'
-const usage='node scripts/setup-macos.mjs [--check | --doctor | --build-only 临时目录]'
+const usage='node scripts/setup-macos.mjs [--standalone] [--check | --doctor | --build-only 临时目录]'
 const stat=file=>fs.lstatSync(file,{throwIfNoEntry:false})
 const appName='MindFlow.app'
 
@@ -21,6 +21,13 @@ function run(cmd,args,input,env=process.env) {
   return r.stdout.trim()
 }
 
+// Earlier bundles hashed the entire CLI. Keep the exact pre-standalone
+// release fingerprints only while its compiler recipe, Swift and icon match.
+const previousBuilds=new Map([
+  ['fc541961e0f8a4eb1f3c8030b7ab744d51c20d3ca8fa5a93e4d9e94a6b9a594a','c4880d64910f9ed70c44305468db67e5cb8111875d401e83223393afea112f96'],
+  ['d93a1f8f820888e71986867465945c899d90225b25c9d94504b7677fe40d6002','3ce399cd868082864b0195fb7c6a2e1c42e0350535c5c4f2243e6909005e1060']
+])
+
 function inputs() {
   const dir=path.join(source,'macos/MindFlow')
   const swift=fs.readdirSync(dir).filter(f=>f.endsWith('.swift')).sort().map(f=>path.join(dir,f))
@@ -28,8 +35,8 @@ function inputs() {
   if (!swift.length || !stat(icon)?.isFile()) throw Error('请确认 macos/MindFlow 下的 Swift 源码和 AppIcon.icns 完整。')
   const arch={arm64:'arm64',x64:'x86_64'}[process.arch]
   if (!arch) throw Error('仅支持 Apple Silicon 和 Intel Mac。')
-  const hash=createHash('sha256').update(arch).update(template.version)
-  for (const file of [self,icon,...swift]) {
+  const hash=createHash('sha256').update(arch).update(template.version).update(bundleId).update(compile.toString())
+  for (const file of [icon,...swift]) {
     if (!stat(file)?.isFile()) throw Error('打包输入必须为普通文件。')
     const data=fs.readFileSync(file)
     if (file===icon && (data.length<=8 || data.toString('ascii',0,4)!=='icns' || data.readUInt32BE(4)!==data.length)) {
@@ -56,7 +63,7 @@ function inspect(app,build) {
   } catch { throw Error('签名或包结构校验失败。'+conflict) }
   if (info.CFBundleIdentifier!==bundleId || info.CFBundleExecutable!=='MindFlow' ||
       info.MindFlowSourceRoot!==source || !/^[a-f0-9]{64}$/.test(info.MindFlowBuildHash)) throw Error(conflict)
-  return {ino:existing.ino,dev:existing.dev,current:info.MindFlowBuildHash===build.digest}
+  return {ino:existing.ino,dev:existing.dev,current:info.MindFlowBuildHash===build.digest || info.MindFlowBuildHash===previousBuilds.get(build.digest)}
 }
 
 function requireStopped(app) {
@@ -137,10 +144,13 @@ function tempOutput(dir,home) {
 }
 
 export function setupMacOS(args,{web=setup,home=os.homedir()}={}) {
+  const standalone=args.includes('--standalone')
+  if (standalone) args=args.toSpliced(args.indexOf('--standalone'),1)
+  const dashboard=flags=>web(standalone?[...flags,'--standalone']:flags)
   const [mode,output]=args
-  if (mode==='--help' && args.length===1) return console.log(usage+'\n默认安装或更新，--build-only 仅构建签名包，不访问 Orca 或启动服务。')
+  if (mode==='--help' && args.length===1) return console.log(usage+'\n--standalone 无需 Orca；默认安装或更新，--build-only 仅构建签名包，不访问 Orca 或启动服务。')
   const only=mode==='--build-only'
-  if (only ? args.length!==2 || !output : args.length && (args.length!==1 || !['--check','--doctor'].includes(mode))) {
+  if (only ? standalone || args.length!==2 || !output : args.length && (args.length!==1 || !['--check','--doctor'].includes(mode))) {
     throw Object.assign(Error(usage),{exitCode:2})
   }
   if (process.platform!=='darwin' || Number(os.release().split('.')[0])<22) throw Error('需要 macOS 13 或更高版本。')
@@ -151,8 +161,8 @@ export function setupMacOS(args,{web=setup,home=os.homedir()}={}) {
   const build=inputs()
   const previous=inspect(dest,build)
   if (mode==='--doctor') {
-    web(['--doctor'])
-    if (!previous?.current) throw Error('MindFlow.app 未安装或需要更新，请运行 node scripts/setup-macos.mjs。')
+    dashboard(['--doctor'])
+    if (!previous?.current) throw Error('MindFlow.app 未安装或需要更新，请运行 node scripts/setup-macos.mjs'+(standalone?' --standalone':'')+'。')
     return console.log('App 来源、签名和版本校验通过。'+dest)
   }
   if (previous && !previous.current) requireStopped(dest)
@@ -162,9 +172,9 @@ export function setupMacOS(args,{web=setup,home=os.homedir()}={}) {
       run('xcrun',['--sdk','macosx','--show-sdk-path'])
     } catch { throw Error('请先安装 Xcode 或 Command Line Tools，并确认可使用 Swift 编译器和 macOS SDK。') }
   }
-  const status=only?null:web(['--check'])
+  const status=only?null:dashboard(['--check'])
   if (mode==='--check') return console.log('App 预检通过。'+(previous?.current?'已是当前版本。':'将构建到 '+dest))
-  if (status?.ready) web(['--doctor'])
+  if (status?.ready) dashboard(['--doctor'])
   if (previous?.current && (only || status.ready)) return console.log('已是当前版本。'+dest)
   fs.mkdirSync(parent,{recursive:true})
   const stage=path.join(parent,'.mindflow-install.lock')
@@ -176,8 +186,8 @@ export function setupMacOS(args,{web=setup,home=os.homedir()}={}) {
   try {
     // An approval pause must not throw away a completed Swift build.
     if (!only && !status.ready) {
-      web([])
-      web(['--doctor'])
+      dashboard([])
+      dashboard(['--doctor'])
     }
     if (!previous?.current) publish(stage,compile(stage,build),dest,previous,build)
     console.log('MindFlow.app 已就绪。'+dest)

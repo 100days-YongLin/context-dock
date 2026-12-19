@@ -2,7 +2,45 @@
 
 [首页](../README.md) · [交给 Agent 安装](../INSTALL.md) · [第一条任务](../README.md#跑通第一条任务)
 
+## 独立安装与原地升级
+
+首次安装按[首页](../README.md#独立安装无需-orca)操作。每次安装、预检和自检都带 `--standalone`。省略时仍走 Orca 插件流程。两个入口共用同一仓库、用户级 Dashboard、App 和 Vault。独立安装保留当前 Git 分支，不生成插件清单，不注册 Orca 插件，不切换远端模式。新装服务只监听 `127.0.0.1:18960`，launchd 在登录后启动并持续守护，退出 App 不会停止服务。
+
+### 升级前备份
+
+等队列、审批、远端 Worker 任务结束，暂停新派发。核对原仓库、当前分支、`git rev-parse HEAD` 和 `git status --short --branch`，记录版本。使用私密的完整备份或一致性快照，备份不放在 Git 仓库中。不要输出配置内容、令牌或历史记录。
+
+- 保留原仓库及忽略文件、`.contextdock-mount.json`、实际 Vault 全目录（含 `vault.json`、`remote-hub.json`、任务和附件）、原业务工作目录及未提交修改。Dashboard 的 `CONTEXT_DOCK_VAULT` 优先，其次是挂载文件，最后是原仓库的 `ContextVault/`。先确认外置盘在线。已有挂载丢失时先恢复，不能靠新建空目录修复。
+- 备份 `~/Applications/MindFlow.app`、`~/Library/LaunchAgents/local.context-dock.dashboard.plist`、原插件清单和本机 `~/.mindflow-direct-v1/`（如有）。远端 Hub 的数据需在服务器另行备份。保留原 Worker 身份和引擎本地会话。
+- 旧历史仍依赖原 Orca 数据目录（默认 `~/Library/Application Support/orca/`，自定义时看 `ORCA_USER_DATA_PATH`）。保留整个目录，包括 `agent-session-domain.db`、`orca-profile-index.json` 和 `profiles/*/profile-state.db`。复制前退出相关写入进程或使用一致性快照，连同 SQLite 的 WAL、SHM 文件一起保留。独立安装不转换历史，旧节点仍按 Orca 执行。无原库时历史可能不可读，续聊旧节点仍需原 Orca 环境。
+
+### 在原目录更新
+
+仅干净的官方 main 使用 `git pull --ff-only origin main`。个人或开发分支按[更新](#更新)的分支说明处理，保留改动。不要另建仓库替换现有目录。更新源码后依次运行下列命令。
+
+```bash
+node scripts/setup.mjs --standalone --check
+node scripts/setup-macos.mjs --standalone --check
+node scripts/setup-macos.mjs --standalone
+```
+
+预检提示 App 需要更新且正在运行时先按 ⌘Q。安装器复用健康服务，已卸载但配置匹配的服务会重新加载。旧服务进程仍在运行时，确认归属、备份、挂载和所有任务均已核对后再执行下面第一条命令加载新代码。等几秒再验收。新装无需重启。
+
+```bash
+launchctl kickstart -k "gui/$(id -u)/local.context-dock.dashboard"
+node scripts/setup-macos.mjs --standalone --doctor
+open "$HOME/Applications/MindFlow.app"
+```
+
+自检核对后台配置、监听进程、健康接口、App 来源、版本和签名。引擎探测使用服务配置的 PATH，Mac 也检查 `~/.local/bin` 和 `~/.npm-global/bin`，旧服务更新后无需重写 plist 即可发现这些目录中的 `agy`。引擎可见只代表找到可执行文件。若终端可用而服务不可见，请核对 CLI 所在目录与原服务 PATH，避免覆盖原配置。重新加载画布后核对项目数、工作目录、挂载、远端开关及执行设备，再用新直连任务验证登录。远端设备需单独更新和自检。
+
+### 回退条件
+
+仅需恢复 Orca 使用时，保留新版和所有数据，在原目录按默认流程检查插件与授权，继续使用原节点。必须回退旧程序时，先停派、等所有任务结束、退出 App 并停止对应服务，保存当前完整快照。只有原版本能读取现有数据且没有直连节点、待处理消息或不兼容变更时，才可直接恢复原程序。否则先协调 Hub 和各 Worker，用同一时间点的备份恢复兼容的数据与程序，单独保留升级后新增的成果。无法确认一致性时停止回退，不要让旧版派发直连节点。恢复到原路径，核对原挂载、工作目录和服务配置后再启动，按原版本自检。不要执行 `git clean -fdx` 或强制重置。
+
 ## 安装
+
+以下为默认 Orca 流程。
 
 桌面版在本机编译，需要 macOS 13 或更高版本和带 Swift 的 Xcode 命令行工具。画布使用系统 WebKit，建议先更新 Safari。若系统缺少画布需要的显示功能，可用新版浏览器访问网页入口。可用 `xcrun swiftc --version` 检查，缺少时运行 `xcode-select --install` 并完成系统提示。
 

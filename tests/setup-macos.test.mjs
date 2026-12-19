@@ -96,6 +96,11 @@ test('macOS CLI builds the real Swift window, signs locally and updates only its
   assert.throws(()=>run('--build-only',home,'--doctor'),{exitCode:2})
   run('--check')
   assert.deepEqual(calls.splice(0),['--check'])
+  const flags=[]
+  const independent=args=>setupMacOS(args,{home,web:opts=>{flags.push(opts);return {ready:true}}})
+  independent(['--standalone','--check'])
+  assert.throws(()=>independent(['--doctor','--standalone']),/未安装/)
+  assert.deepEqual(flags.splice(0),[['--check','--standalone'],['--doctor','--standalone']])
   assert.equal(fs.existsSync(app),false)
   assert.throws(()=>run('--doctor'),/未安装/)
   calls.length=0
@@ -139,6 +144,8 @@ test('macOS CLI builds the real Swift window, signs locally and updates only its
   assert.equal(fs.readFileSync(app,'utf8'),'unrelated')
   fs.unlinkSync(app)
   fs.renameSync(built,app)
+  independent(['--standalone'])
+  assert.deepEqual(flags,[['--check','--standalone'],['--doctor','--standalone']])
   run()
   assert.deepEqual(calls.splice(0),['--check','--doctor'])
   assert.equal(fs.statSync(app).ino,inode)

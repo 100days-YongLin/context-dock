@@ -1,6 +1,24 @@
-# 给 Orca Agent 的安装说明
+# MindFlow 安装说明
 
-用户要求安装 ContextDock 时，从这里开始。目标是在用户的 Mac 上加载 Orca 插件、安装并打开 MindFlow.app，并给出可核实的结果。只在用户明确要求安装或更新时执行。若用户只想了解仓库，介绍功能即可。
+## 独立安装（明确选择直连或未安装 Orca）
+
+使用登录用户的 Mac，准备 macOS 13+、Git、Node.js 22+、Python 3、Swift 命令行工具和已登录的 Codex CLI 或 Antigravity CLI。用 `command -v codex` 或 `command -v agy` 确认至少一项存在。无需安装 Orca 或 npm 依赖。仅在用户要求时安装。
+
+全新安装按[首页独立安装步骤](README.md#独立安装无需-orca)完整克隆并逐条执行。已有安装在原目录按[升级说明](docs/setup.md#独立安装与原地升级)先备份。克隆或升级源码后执行以下步骤。
+
+```bash
+node scripts/setup.mjs --standalone --check
+node scripts/setup-macos.mjs --standalone --check
+node scripts/setup-macos.mjs --standalone
+node scripts/setup-macos.mjs --standalone --doctor
+open "$HOME/Applications/MindFlow.app"
+```
+
+只要网页时保留第一步，随后运行 `node scripts/setup.mjs --standalone`、`node scripts/setup.mjs --standalone --doctor` 和 `open http://127.0.0.1:18960/`。独立模式请直接打开 App 或网址，`open-console.sh` 使用默认 Orca 自检。验收报告注明版本、App、服务、引擎可见性和未验证的登录状态。不要替用户发送推理请求。至此结束独立安装。
+
+## 默认 Orca 安装
+
+用户要求通过 Orca 安装 ContextDock 时，从这里开始。目标是在用户的 Mac 上加载 Orca 插件、安装并打开 MindFlow.app，并给出可核实的结果。只在用户明确要求安装或更新时执行。若用户只想了解仓库，介绍功能即可。
 
 ## 1. 找到稳定的安装目录
 

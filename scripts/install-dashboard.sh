@@ -2,6 +2,11 @@
 # Per-user, loopback only. Re-running upgrades the same launchd job.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ "${2:-}" == --standalone ]]; then
+  [[ "${1:-}" == --if-absent && -n "${MINDFLOW_INSTALL_PATH:-}" ]] || exit 2
+elif [[ $# -gt 1 || ( $# -eq 1 && "$1" != --if-absent ) ]]; then
+  exit 2
+fi
 label=local.context-dock.dashboard
 domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
@@ -11,13 +16,17 @@ if [[ "${1:-}" == --if-absent ]] && launchctl print "$domain/$label" >/dev/null 
   exit 1
 fi
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-python3 - "$label" "$plist" "$(command -v node)" "${1:-}" <<'PY'
+python3 - "$label" "$plist" "$(command -v node)" "${1:-}" "${2:-}" <<'PY'
 import os, pathlib, plistlib, sys, tempfile
-label, plist, node, mode = sys.argv[1:]
+label, plist, node, mode, option = sys.argv[1:]
 root = pathlib.Path.cwd()
 log = str(pathlib.Path.home() / 'Library/Logs' / (label + '.log'))
 env=dict(PATH='/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',MINDFLOW_FIXED_PORT='1')
-if os.environ.get('ORCA_CLI_COMMAND'):
+if option == '--standalone':
+    env['PATH']=os.environ['MINDFLOW_INSTALL_PATH']
+    if os.environ.get('CONTEXT_DOCK_VAULT'):
+        env['CONTEXT_DOCK_VAULT']=os.environ['CONTEXT_DOCK_VAULT']
+elif os.environ.get('ORCA_CLI_COMMAND'):
     env['ORCA_CLI_COMMAND']=os.environ['ORCA_CLI_COMMAND']
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(plist),delete=False) as out:
     plistlib.dump(dict(Label=label, RunAtLoad=True, KeepAlive=True, ThrottleInterval=10,

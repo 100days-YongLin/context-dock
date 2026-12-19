@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {execFileSync,spawnSync} from 'node:child_process'
+import {execFileSync,spawnSync,spawn} from 'node:child_process'
+import {once} from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -49,7 +50,7 @@ function sandbox(t) {
     const {setup}=await import(pathToFileURL(process.argv[2]))
     function spawn(cmd,args,opts) {
       if (cmd===process.env.FAULT) return {status:null,error:Error('missing')}
-      return spawnSync(cmd,args,{...opts,env:{...opts.env,PATH:process.env.PATH}})
+      return spawnSync(cmd,args,{...opts,env:{...opts.env,PATH:args[0]==='--input-type=module'?opts.env.PATH:process.env.PATH}})
     }
     try {setup(process.argv.slice(3),{platform:'darwin',spawn})}
     catch(e) {console.error(e.message);process.exitCode=e.exitCode || 1}
@@ -110,9 +111,9 @@ esac`)
   git('update-ref','refs/remotes/origin/main','HEAD')
   function run(action,status=0,fault='') {
     const open=action==='open'
-    const args=open?['open-console.sh']:['scripts/setup.mjs',...(action?[action]:[])]
+    const args=open?['open-console.sh']:['scripts/setup.mjs',...(Array.isArray(action)?action:action?[action]:[])]
     if (open) args[0]=path.join(dir,'open-console.sh')
-    const r=spawnSync(open?'/bin/bash':'node',args,{cwd:open?home:dir,env:{...env,FAULT:fault},timeout:30000,encoding:'utf8'})
+    const r=spawnSync(open?'/bin/bash':process.execPath,open?args:[path.join(home,'run-setup.mjs'),...args],{cwd:open?home:dir,env:{...env,FAULT:fault},timeout:30000,encoding:'utf8'})
     assert.equal(r.status,status,r.stderr || r.error?.message || action)
     return r.stdout+r.stderr
   }
@@ -184,4 +185,84 @@ test('preflight rejects missing prerequisites and conflicts before changing the 
   assert.equal(fs.existsSync(manifest),false)
   assert.equal(fs.existsSync(plist),false)
   assert.deepEqual(actions(),[])
+})
+
+test('standalone preserves mounted data, remote mode, old history and the original launch job',t=>{
+  const {home,dir,env,run,git,actions,manifest,plist}=sandbox(t)
+  fs.unlinkSync(env.ORCA_CLI_COMMAND)
+  fs.unlinkSync(path.join(env.PATH,'node'))
+  fs.symlinkSync(process.execPath,path.join(env.PATH,'node'))
+  fs.writeFileSync(path.join(env.PATH,'agy'),'#!/bin/bash\nexit 1\n',{mode:0o700})
+  const mount=path.join(dir,'.contextdock-mount.json')
+  const vault=path.join(home,'外部 Vault')
+  const history=path.join(env.ORCA_USER_DATA_PATH,'agent-session-domain.db')
+  const standalone=(args=[],code=0,fault)=>run(['--standalone',...args],code,fault)
+  assert.match(standalone(['--check']),/Antigravity 可用/)
+  assert.equal(fs.existsSync(path.join(dir,'ContextVault')),false)
+  assert.equal(fs.existsSync(plist),false)
+  fs.writeFileSync(mount,'{')
+  assert.match(standalone([],1),/mount/)
+  fs.writeFileSync(mount,JSON.stringify({vaultDir:vault}))
+  assert.match(standalone([],1),/vault.json/)
+  assert.equal(fs.existsSync(vault),false)
+  assert.deepEqual(actions(),[])
+  fs.mkdirSync(vault)
+  fs.mkdirSync(env.ORCA_USER_DATA_PATH)
+  fs.writeFileSync(history,'old')
+  fs.writeFileSync(manifest,'original')
+  const data=path.join(vault,'vault.json'),remote=path.join(vault,'remote-hub.json')
+  fs.writeFileSync(data,JSON.stringify({workspaceNodeMap:{demo:'/original'}}))
+  fs.writeFileSync(remote,JSON.stringify({enabled:true,hubUrl:'https://example.invalid',token:'fixture-only'}))
+  const saved=[mount,history,manifest,data,remote].map(file=>[file,fs.readFileSync(file)])
+  assert.doesNotMatch(standalone(),/fixture-only/)
+  const job=fs.readFileSync(plist,'utf8')
+  assert.ok(job.includes(env.PATH))
+  assert.doesNotMatch(job,/ORCA_CLI_COMMAND|fixture-only/)
+  standalone()
+  standalone(['--doctor'])
+  if (process.platform==='darwin') {
+    // Existing launchd PATH predates standalone and lacks ~/.local/bin.
+    const local=path.join(home,'.local/bin')
+    fs.mkdirSync(local,{recursive:true})
+    fs.renameSync(path.join(env.PATH,'agy'),path.join(local,'agy'))
+    assert.match(standalone(['--doctor']),/Antigravity 可用/)
+  }
+  for (const fault of ['health','other-job','port']) standalone(['--doctor'],1,fault)
+  fs.unlinkSync(path.join(home,'active'))
+  standalone()
+  assert.deepEqual(actions(),['bootstrap','bootstrap'])
+  assert.equal(fs.readFileSync(plist,'utf8'),job)
+  assert.equal(git('branch','--show-current'),'main')
+  assert.equal(fs.existsSync(path.join(dir,'ContextVault')),false)
+  for (const [file,bytes] of saved) assert.deepEqual(fs.readFileSync(file),bytes)
+  fs.writeFileSync(plist,job.replace(/(<key>KeepAlive<\/key>\s*)<true\/>/,'$1<false/>'))
+  assert.match(standalone([],1),/守护/)
+})
+
+test('Dashboard starts without Orca on isolated loopback and initializes a fresh vault', {timeout:20000},async t=>{
+  const {dir,env,manifest}=sandbox(t)
+  fs.unlinkSync(env.ORCA_CLI_COMMAND)
+  const child=spawn(process.execPath,['context-dock-plugin/src/dashboard-server.mjs'],{
+    cwd:dir,env:{...env,PORT:'0',MINDFLOW_FIXED_PORT:'1'},stdio:['ignore','pipe','pipe'],timeout:15000})
+  try {
+    let log=''
+    for await (const chunk of child.stdout) {
+      log+=chunk
+      const url=log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+      if (!url) continue
+      const health=await (await fetch(url+'/api/health')).json()
+      assert.equal(health.ok,true)
+      assert.equal(health.service,'context-dock-local')
+      assert.ok(fs.existsSync(path.join(dir,'ContextVault/vault.json')))
+      assert.equal(fs.existsSync(manifest),false)
+      return
+    }
+    assert.fail('Dashboard exited before reporting the loopback URL')
+  } finally {
+    if (child.exitCode===null && !child.signalCode) {
+      const exit=once(child,'exit')
+      child.kill()
+      await exit
+    }
+  }
 })

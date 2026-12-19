@@ -2,9 +2,29 @@
 
 **macOS 内测版**　[内测路线](docs/beta.md) · [定制自己的客户端](docs/client.md) · [提交内测反馈](https://github.com/100days-YongLin/context-dock/issues/new?template=beta-feedback.md)
 
-**在一台 Mac 上，让多个 Orca Agent 并行工作。** 把飞书需求文档和 GitHub 仓库连到主控任务，主控按职责分派工作。你可以在同一张 **MindFlow** 画布上切换各条对话，查看进度、回答问题、收取交付文件。**ContextDock** 负责把所选资料交给 Agent，并归档结果。
+**在一台 Mac 上，让多个 Agent 并行工作。** 把飞书需求文档和 GitHub 仓库连到主控任务，主控按职责分派工作。你可以在同一张 **MindFlow** 画布上切换各条对话，查看进度、回答问题、收取交付文件。**ContextDock** 负责把所选资料交给 Agent，并归档结果。
 
 ## 安装 MindFlow.app
+
+### 独立安装，无需 Orca
+
+准备 macOS 13 或更新版本、Git、Node.js 22+、Python 3 和带 Swift 的 Xcode 命令行工具。在本机安装并登录至少一种引擎，确认终端能找到 `codex` 或 `agy`。无需 npm 安装依赖。已有安装请先看[原地升级与回退](docs/setup.md#独立安装与原地升级)，保留原仓库和资料库。
+
+首次安装在终端执行以下命令，任一步报错就停下核对。
+
+```bash
+git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HOME/Applications/context-dock"
+cd "$HOME/Applications/context-dock"
+node scripts/setup.mjs --standalone --check
+node scripts/setup-macos.mjs --standalone --check
+node scripts/setup-macos.mjs --standalone
+node scripts/setup-macos.mjs --standalone --doctor
+open "$HOME/Applications/MindFlow.app"
+```
+
+新建任务时选择本机、直连和已登录的 Codex 或 Antigravity，核对工作目录。可以先发「只回复已连接，不读写文件」验证模型，这一步会使用模型额度。原 Orca 会话保留原执行方式。
+
+### 通过 Orca 安装（默认）
 
 首次安装由 Orca 拉取源码，在本机编译并安装到 `~/Applications/MindFlow.app`。以后在 Spotlight 搜索 **MindFlow** 就能打开，也可以把图标留在程序坞。
 
@@ -34,7 +54,7 @@
 
 ## 跑通第一条任务
 
-1. 在 Orca 打开一个可用于练习的项目目录，在示例底部点「选择我的工作区」，或从「入门」点「打开工作区」。如果「入门」推荐的路径正是你的项目，直接点「使用此工作区」。注意别选到 ContextDock 安装目录。
+1. 选一个可用于练习的项目目录。使用 Orca 时先在 Orca 打开它。在示例底部点「选择我的工作区」，或从「入门」点「打开工作区」。如果「入门」推荐的路径正是你的项目，直接点「使用此工作区」。注意别选到 ContextDock 安装目录。
 2. 点「新建任务」或左下角「＋ 新建」，选本机和已登录的模型。点「填入示例指令」预览内容。已有任务的工作区可以手动粘贴下文。核对后点「创建并运行」，这一步会使用模型额度。
 
    > 调用 context_dock 的 get_active_context。只读查看项目 README，写三条上手建议。没有 README 时，只列出一级文件夹。用 record_task_output 将结果归档到当前节点，标题为「首次体验」。不要修改项目文件。如果工具不可用，请告诉我缺少哪个工具。
@@ -58,7 +78,7 @@
 ## 本机安装会改变什么
 
 - 默认面向 **macOS + Orca ≥ 1.4.291**。准备 Git 2.38 或更高版本、Node.js 22 或更高版本、Python 3 和可用的 Orca CLI。前端已构建，无需运行 `npm install`。
-- 从官方仓库完整克隆并首次安装时，安装器会在干净的 `main` 上创建本机 `personal` 分支。安装器将本机插件目录加载到 Orca，注册 `context_dock` MCP，并用用户级 LaunchAgent 启动只监听本机的画布服务。**安装后请保留仓库目录。**
+- 通过 Orca 从官方仓库完整克隆并首次安装时，安装器会在干净的 `main` 上创建本机 `personal` 分支。安装器将本机插件目录加载到 Orca，注册 `context_dock` MCP，并用用户级 LaunchAgent 启动只监听本机的画布服务。**安装后请保留仓库目录。**
 - 默认资料库在仓库内的 `ContextVault/`，已被 Git 忽略。删除仓库或执行 `git clean -fdx` 前务必备份。已挂载外部资料库的用户应备份实际目录和挂载配置。
 - 本地存储不等于离线推理。发给 Agent 的内容会交给选定的模型处理。飞书、HZPJ、后台浏览器和远程 Hub 均为可选项。
 

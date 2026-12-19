@@ -250,7 +250,7 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
       devices.push({id:p.id,label:p.name+' · 等待手机领取',expiresAt:p.expiresAt})
     return {mode:s?.mode || 'web',fp:s?.fp || '',nearby:s?.discovery?phones(s):[],
       invite:s?.discovery?.invited() || '',...(discoveryError && {discoveryError}),
-      addresses:addresses(),running:!!s,url:s?.ticket?s.origin+'/#'+s.ticket:'',
+      address:s?.ip || '',addresses:addresses(),running:!!s,url:s?.ticket?s.origin+'/#'+s.ticket:'',
       expiresAt:p?.until || s?.until || 0,pageId:s?.pageId || '',
       pending:p?.state==='pending'?{id:p.id,code:p.code,...(p.name && {name:p.name})}:null,
       devices,

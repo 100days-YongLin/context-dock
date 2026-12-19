@@ -80,12 +80,14 @@ export function matchingParent(p,s) {
   return s.deps.filter(d=>!s.selectedParent || d.id===s.selectedParent)
     .map(d=>({edge:d,node:findStep(p,d.id)}))
     .filter(({edge,node})=>node.state==='done' && (edge.on==='always' || edge.on===node.verdict))
-    .sort((a,b)=>a.node.ended-b.node.ended)[0]?.node
+    .sort((a,b)=>a.node.ended-b.node.ended || (a.node.finishRev || 0)-(b.node.finishRev || 0))[0]?.node
 }
 
 export function dependency(p,s) {
   if (!s.deps.length) return 'ready'
-  const waiting=parents(p,s).some(n=>!['done','skipped'].includes(n.state))
+  // A failed parent can be retried. Never turn an unresolved dependency into a skip.
+  const inputs=s.selectedParent?[findStep(p,s.selectedParent)]:parents(p,s)
+  const waiting=inputs.some(n=>!['done','skipped'].includes(n?.state))
   if (s.waitFor==='any') return matchingParent(p,s)?'ready':waiting?'wait':'skip'
   if (waiting) return 'wait'
   let active=false

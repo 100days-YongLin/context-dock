@@ -1,3 +1,4 @@
+import {mobileFiles} from './mobile-files.mjs'
 import {randomUUID} from 'node:crypto'
 import {unpackPrompt} from './prompt-decoder.mjs'
 import {isCodexThread} from './codex-native.mjs'
@@ -5,6 +6,7 @@ import {isCodexThread} from './codex-native.mjs'
 export function deny(message='手机端不支持该操作',statusCode=403) {
   throw Object.assign(Error(message),{statusCode,mobileSafe:true})
 }
+const claim='mindflow.claimDelivery'
 const snapshot='mindflow.getSnapshot', read='mindflow.readChat', send='mindflow.runNode', stop='mindflow.stopNode'
 const valid=(s,max=256)=>typeof s==='string' && s.length>0 && s.length<=max
 const states=new Set(['working','idle','done','failed','interrupted','waiting','blocked','offline','paused'])
@@ -13,6 +15,25 @@ const value=x=>typeof x==='string'?x:''
 const text=(x,max=32000)=>value(x).slice(0,max)
 const allowed=n=>n.kind!=='resource' && !isCodexThread(n) && !n.readOnly
 const runtime=n=>n.runtime==='direct'?'direct':'orca'
+
+// Never forward worker errors, paths or queue contents to the phone.
+function guidance(n) {
+  if (n.sessionBlocked) {
+    if (n.sessionBlockCause==='occupied') return '会话被占用。请在 Mac 退出占用窗口，核对待发消息后恢复。'
+    if (n.sessionBlockCause==='returned') return '消息已退回。请在 Mac 核对原会话和待发消息后恢复。'
+    return '投递未确认。请在 Mac 核对原会话后恢复，勿重复发送。'
+  }
+  if (n.liveState==='offline') return '设备离线。请唤醒执行电脑并检查网络，再刷新。'
+  if (n.queueFailure || n.queuePaused) return '待发队列已暂停，请在 Mac 核对并恢复。'
+  if (n.messageQueue?.length) return '消息正在排队，请等待送达，勿重复发送。'
+  if (n.liveState==='failed') {
+    const error=value(n.lastError)
+    if (/登录|认证|unauthori[sz]ed|sign in/i.test(error)) return '请在执行电脑重新登录对应引擎，再核对任务。'
+    if (/限流|额度|quota|rate limit/i.test(error)) return '请在执行电脑检查额度或限流，稍后重试。'
+    if (/超时|timeout|timed out/i.test(error)) return '执行超时，请在电脑核对结果，勿重复发送。'
+  }
+  return ''
+}
 
 function visibleQuestion(q) {
   if (!q || !valid(q.id,512) || !Array.isArray(q.questions)) return null
@@ -38,7 +59,7 @@ function view(snap,pageId) {
     agent:value(n.agent),model:value(n.model),runtime:runtime(n),liveState:state(n.liveState),
     orcaSessionId:value(n.orcaSessionId),hasPendingQuestion:!!n.hasPendingQuestion,
     pendingQuestionKey:value(n.pendingQuestionKey),pendingQuestionTitle:text(n.pendingQuestionTitle,300),
-    sessionBlocked:!!n.sessionBlocked,planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200)
+    guidance:guidance(n),sessionBlocked:!!n.sessionBlocked,planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200)
   }))
   return {activePageId:pageId,pages:[{id:pageId,title:text(page.title,256),nodes}]}
 }
@@ -60,21 +81,32 @@ function chatView(chat,sid) {
     commands:Array.isArray(chat.commands)?[...new Set(chat.commands.filter(c=>commands.has(c)))]:[]}
 }
 
-export async function mobileAction({name,input={}},pageId,call,device) {
-  if (![snapshot,read,send,stop].includes(name) || !input || typeof input!=='object' || Array.isArray(input)) deny()
+export async function mobileAction({name,input={}},pageId,call,device,scope={}) {
+  if (![snapshot,read,send,stop,claim].includes(name) || !input || typeof input!=='object' || Array.isArray(input)) deny()
   if (input.pageId!==undefined && input.pageId!==pageId) deny()
   const keys=name===snapshot?['pageId']:['pageId','nodeId','expectedSessionId']
+  if (name===claim) keys.push('fileId')
   if (name===send) keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer')
   if (Object.keys(input).some(k=>!keys.includes(k))) deny()
   const snap=await call(snapshot,{})
   const page=findMobilePage(snap,pageId)
   if (name===snapshot) return view(snap,pageId)
-  const node=page.nodes.find(n=>n.id===input.nodeId)
+  const matches=page.nodes.filter(n=>n.id===input.nodeId)
+  const node=matches.length===1 && matches[0]
   if (!node || !valid(input.nodeId) || !allowed(node)) deny()
   const sid=value(node.orcaSessionId)
   if (input.expectedSessionId!==undefined && input.expectedSessionId!==sid) deny('会话已切换，请刷新')
   const target={pageId,nodeId:node.id,expectedSessionId:sid}
-  if (name===read) return chatView(await call(read,target),sid)
+  if (name===claim) {
+    if (!sid || input.expectedSessionId!==sid || input.pageId!==pageId || !valid(input.fileId,64)) deny()
+    const file=await mobileFiles(page,node,scope,device,input.fileId)
+    if (!file.buffer) deny('文件已变更或不可领取，请刷新后在 Mac 核对。',409)
+    return file
+  }
+  if (name===read) {
+    const chat=chatView(await call(read,target),sid)
+    return {...chat,...await mobileFiles(page,node,scope,device)}
+  }
   if (name===stop) {
     if (!sid && !node.planId) deny('没有可停止的会话')
     const result=await call(stop,target)

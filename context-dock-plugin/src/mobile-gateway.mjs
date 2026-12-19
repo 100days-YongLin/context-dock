@@ -157,6 +157,8 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
       if (!device) deny('请先在 Mac 批准配对',401)
       check(s,device)
       const write=['mindflow.runNode','mindflow.stopNode'].includes(body.name)
+      const download=body.name==='mindflow.claimDelivery'
+      if (download) limit(s.rates,'download:'+device.id,12,now())
       if (write) limit(s.rates,'write:'+device.id,20,now())
       if (s.inFlight>=8 || (write && s.writing)) deny('请求处理中，请稍后重试',429)
       s.inFlight++
@@ -167,8 +169,14 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
           const value=await dispatch(name,input)
           check(s,device)
           return value
-        },device)
+        },device,scope())
         check(s,device)
+        if (download) {
+          res.setHeader('Content-Type','application/octet-stream')
+          res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(output.name).replaceAll("'",'%27'))
+          res.end(output.buffer)
+          return
+        }
         if (write) changed()
         const {token}=scope()
         res.end(JSON.stringify({ok:true,output,...lifetime(device,now())},(_,v)=>token && typeof v==='string' && v.includes(token)?'[已隐藏]':v))

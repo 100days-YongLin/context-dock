@@ -43,6 +43,10 @@ small{display:block;font-size:14px;color:var(--muted)}
 #stop{color:var(--warn)}
 #messages{display:flex;flex-direction:column;gap:20px;padding-block:22px}
 article{flex:none;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+article a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+article.assistant a{color:light-dark(#175bc3,#8cb8ff)}
+.delivery{flex:none;text-align:left;overflow-wrap:anywhere}
+#list small.reason,#reason{white-space:normal;color:var(--warn)}
 article.user{align-self:flex-end;max-width:89%;background:var(--bubble);color:white;border-radius:17px 17px 4px 17px;padding:9px 14px}
 article small{margin-bottom:6px;font-weight:600;color:var(--muted)}
 #notice{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -79,6 +83,7 @@ article small{margin-bottom:6px;font-weight:600;color:var(--muted)}
   <section id="list" hidden></section>
   <section id="messages" hidden aria-label="对话"></section>
   <footer hidden>
+    <small id="reason" hidden></small>
     <small id="notice" role="status"></small>
     <div id="approval" hidden></div>
     <div id="commands" hidden></div>
@@ -138,7 +143,7 @@ function end(message) {
   page=node=chat=null;drafts.clear();text.value='';lastBody=lastQuestion=answered=''
   for (const e of [list,messages,approval,commands]) e.replaceChildren()
   for (const e of [head,foot,list,messages]) e.hidden=true
-  $('#title').textContent=$('#state').textContent=$('#code').textContent=''
+  $('#reason').textContent=$('#title').textContent=$('#state').textContent=$('#code').textContent=''
   notice()
   $('#heading').textContent='连接已结束'
   $('#hint').textContent=message+' 请在电脑上打开「手机连接」重新扫码。'
@@ -150,6 +155,7 @@ async function post(url,data) {
   const start=Date.now()
   const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),
     credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(data.name==='mindflow.runNode'?125000:12000)})
+  if (data.name==='mindflow.claimDelivery' && response.ok && response.headers.get('content-type')==='application/octet-stream') return response.blob()
   const result=await response.json().catch(()=>null)
   if (response.status===401 || response.status===410) {
     end('授权已失效。')
@@ -200,6 +206,8 @@ function showList() {
   for (const item of page.nodes) {
     const row=element('button',''),info=element('div','','grow')
     info.append(element('b',item.title),element('small',engine(item)+' · '+(item.sessionBlocked?'需在电脑核对':labels[item.liveState] || '待启动')))
+    const hint=taskHint(item,item.liveState)
+    if (hint) info.append(element('small',hint,'reason'))
     row.append(element('i','',item.liveState),info)
     row.onclick=()=>openTask(item)
     list.append(row)
@@ -207,6 +215,7 @@ function showList() {
 }
 function openTask(item) {
   version++;node=item;chat=null;follow=true;lastQuestion=lastBody=answered=''
+  $('#reason').hidden=true
   head.hidden=messages.hidden=foot.hidden=$('#back').hidden=false
   list.hidden=bar.hidden=approval.hidden=commands.hidden=stopBtn.hidden=true
   $('#title').textContent=item.title
@@ -217,12 +226,73 @@ function openTask(item) {
   notice()
   void refresh(true)
 }
+function appendLinks(article,body) {
+  let offset=0
+  const links=/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s<>"()]+)\)|https?:\/\/[^\s<>"`，。；！？、（）【】]+/gi
+  for (const match of body.matchAll(links)) {
+    let raw=match[2] || match[0].replace(/[.,;!?:\]}]+$/,'')
+    if (!match[2]) {
+      const extra=raw.split(')').length-raw.split('(').length
+      if (extra>0) raw=raw.replace(/\)+$/,suffix=>suffix.slice(0,-extra))
+    }
+    if (/[\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(raw) || !/^https?:\/\/[^/]/i.test(raw)) continue
+    let url
+    try { url=new URL(raw) } catch { continue }
+    if (url.username || url.password || url.origin===location.origin) continue
+    const a=element('a',match[1]?match[1]+' · '+url.host:url.href)
+    a.dir='ltr'
+    a.href=url.href
+    a.target='_blank'
+    a.rel='noopener noreferrer'
+    a.referrerPolicy='no-referrer'
+    article.append(document.createTextNode(body.slice(offset,match.index)),a)
+    offset=match.index+(match[2]?match[0]:raw).length
+  }
+  article.append(document.createTextNode(body.slice(offset)))
+}
+
+function showDeliveries() {
+  for (const file of chat?.files || []) {
+    const button=element('button','领取 '+file.name+' · '+Math.ceil(file.size/1024)+' KB','delivery')
+    button.onclick=async()=>{
+      if (checkExpiry() || document.hidden) return
+      button.disabled=true
+      try {
+        const blob=await api('claimDelivery',{...target(),fileId:file.id})
+        if (checkExpiry() || !button.isConnected || document.hidden || messages.hidden) return
+        const a=element('a','')
+        a.href=URL.createObjectURL(blob)
+        a.download=file.name
+        a.click()
+        setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+      } catch {
+        if (!expired && button.isConnected) notice('领取失败，请刷新后重试，或在 Mac 核对文件。',true)
+      } finally {button.disabled=false}
+    }
+    messages.append(button)
+  }
+  if (chat?.fileHint) messages.append(element('small',chat.fileHint))
+}
+
+function taskHint(item,state) {
+  if (item.guidance) return item.guidance
+  if (item.sessionBlocked) return '派发已暂停，请在电脑上核对会话。'
+  if (item.hasPendingQuestion) return '等待答复，请打开任务核对提问。'
+  return ({
+    waiting:'正在等待确认，请在执行电脑查看待处理请求。',
+    blocked:'任务受阻，请在执行电脑检查审批和权限。',
+    failed:'执行失败，请在执行电脑检查引擎和会话记录，再决定是否重试。',
+    paused:'任务已暂停，请在执行电脑检查暂停原因后恢复。',
+    offline:'设备离线。请唤醒执行电脑并检查网络，再刷新。'
+  })[state] || ''
+}
+
 function paint() {
   const state=node.liveState==='offline'?'offline':chat?.state || node.liveState
   $('#title').textContent=node.title
   $('#state').textContent=engine(node)+' · '+(labels[state] || '待启动')
   const entries=chat?.entries || []
-  const signature=JSON.stringify(entries)
+  const signature=JSON.stringify([entries,chat?.unavailable,chat?.files,chat?.fileHint])
   if (lastBody!==signature) {
     const top=messages.scrollTop
     lastBody=signature
@@ -230,14 +300,15 @@ function paint() {
     for (const entry of entries) {
       const article=element('article','',entry.role==='user'?'user':'assistant')
       if (entry.role==='assistant') article.append(element('small',engine(node)))
-      article.append(document.createTextNode(entry.text))
+      appendLinks(article,entry.text)
       messages.append(article)
     }
-    if (!entries.length) messages.append(element('small',node.planId?'请在电脑上查看计划详情。':'暂无对话记录'))
+    if (!entries.length) messages.append(element('small',chat?.unavailable?'对话暂不可用，请稍后刷新。':node.planId?'请在电脑上查看计划详情。':'暂无对话记录'))
+    showDeliveries()
     messages.scrollTop=follow?messages.scrollHeight:top
   }
-  const blocked=node.sessionBlocked || state==='offline'
-  stopBtn.hidden=state==='offline' || !active() || (!node.orcaSessionId && !node.planId)
+  const blocked=chat?.unavailable || node.sessionBlocked || state==='offline'
+  stopBtn.hidden=!!chat?.unavailable || state==='offline' || !active() || (!node.orcaSessionId && !node.planId)
   stopBtn.disabled=writing
   const q=chat?.pendingQuestion
   const pending=q || node.hasPendingQuestion
@@ -245,10 +316,12 @@ function paint() {
   approval.hidden=!!(blocked || node.planId || !q?.id || !q.questions?.length || answered===q.id)
   if (!approval.hidden && lastQuestion!==q.id) drawQuestion(q)
   if (!q) lastQuestion=''
-  if (blocked) notice(node.sessionBlocked?'派发已暂停，请在电脑上核对会话。':'设备已离线。',true)
-  else if ($('#notice').textContent===uncertain) return updateInput()
+  const hint=q && !approval.hidden?'':taskHint(node,state) || taskHint(node,node.liveState)
+  $('#reason').textContent=hint
+  $('#reason').hidden=!hint
+  if ($('#notice').textContent===uncertain) return updateInput()
   else if (node.hasPendingQuestion && !q) notice('请在电脑上核对待确认问题。')
-  else if (active() && !pending && !node.planId) notice('任务运行中，结束后可发送。'+(stopBtn.hidden?'':'可在上方停止。'))
+  else if (!hint && active() && !pending && !node.planId) notice('任务运行中，结束后可发送。'+(stopBtn.hidden?'':'可在上方停止。'))
   else if (/^(任务运行中|请在电脑上核对待确认问题)/.test($('#notice').textContent)) notice()
   updateInput()
 }
@@ -276,7 +349,14 @@ async function refresh(force=false) {
       drafts.delete(node.id)
       return showList()
     }
-    const history=next.orcaSessionId && !next.planId?await api('readChat',{pageId:page.id,nodeId:next.id,expectedSessionId:next.orcaSessionId}):null
+    let history=null
+    if (next.orcaSessionId && !next.planId) {
+      try { history=await api('readChat',{pageId:page.id,nodeId:next.id,expectedSessionId:next.orcaSessionId}) }
+      catch (error) {
+        if (expired || !taskHint(next,next.liveState)) throw error
+        history={unavailable:true,state:next.liveState}
+      }
+    }
     if (token!==version) return
     node=next;chat=history
     if (document.hidden) return mask()

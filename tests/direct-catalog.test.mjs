@@ -106,3 +106,33 @@ test('test contexts and inherited child environments never launch catalog CLIs i
     {env:process.env,timeout:5000})
   assert.equal(fs.existsSync(path.join(dir,'.gemini')),false)
 })
+
+test('macOS system-only launchd PATH prefers user engines for catalog and provider, preserving custom PATH', {
+  skip:process.platform!=='darwin',timeout:30000
+},async t=>{
+  const {dir,cli}=fixture(t)
+  const {executable,cliEnvironment}=await import('../mindflow-hub/direct-catalog-cli.mjs')
+  const {runProvider}=await import('../mindflow-hub/direct-provider.mjs')
+  for (const bin of ['.npm-global/bin','.local/bin','custom']) fs.mkdirSync(path.join(dir,bin),{recursive:true})
+  cli('.npm-global/bin/codex',codex)
+  cli('.local/bin/agy',agy)
+  cli('custom/codex','process.exit(1)')
+  const system='/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+  process.env.PATH=system
+  const userCodex=path.join(dir,'.npm-global/bin/codex')
+  assert.equal(executable('codex'),userCodex)
+  assert.equal(executable('agy'),path.join(dir,'.local/bin/agy'))
+  const childPath=cliEnvironment(dir).PATH.split(':')
+  assert.ok(childPath.indexOf(path.dirname(userCodex))<childPath.indexOf('/usr/local/bin'))
+  const catalog=await refreshDirectCatalog()
+  assert.deepEqual(catalog.directStatus,{codex:'ready',antigravity:'ready'})
+  let text=''
+  await runProvider({agent:'codex',sid:'fixture',cwd:dir,command:'/model',signal:AbortSignal.timeout(12000),
+    onSession:()=>assert.fail('read-only model listing created a session'),onEvent:e=>{text+=e.text}})
+  assert.ok(text.includes(catalog.directModels.codex.map(m=>m.id).join('、')))
+  assert.equal(fs.readFileSync(path.join(dir,'calls'),'utf8').match(/model\/list/g).length,4)
+  process.env.PATH=path.join(dir,'custom')+':'+system
+  assert.equal(executable('codex'),path.join(dir,'custom/codex'))
+  process.env.PATH=path.join(dir,'custom')
+  assert.equal(executable('agy'),path.join(dir,'.local/bin/agy'))
+})

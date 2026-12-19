@@ -1,12 +1,21 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+
+const macSystemBins=new Set(['/usr/local/bin','/opt/homebrew/bin','/usr/bin','/bin','/usr/sbin','/sbin'])
+
 function searchPath() {
-  const dirs=(process.env.PATH || '').split(path.delimiter)
+  const dirs=(process.env.PATH || '').split(path.delimiter).filter(dir=>path.isAbsolute(dir))
   if (process.platform==='darwin') {
-    for (const bin of ['.local/bin','.npm-global/bin']) dirs.push(path.join(process.env.HOME || os.homedir(),bin))
+    const home=process.env.HOME || os.homedir()
+    const userBins=['.local/bin','.npm-global/bin'].map(bin=>path.join(home,bin)).filter(dir=>path.isAbsolute(dir))
+    // launchd's system-only PATH can hide the user's working npm install
+    // behind a stale /usr/local/bin/codex. Preserve explicitly configured
+    // search orders, including custom worker wrappers and version managers.
+    if (dirs.every(dir=>macSystemBins.has(dir))) dirs.unshift(...userBins)
+    else dirs.push(...userBins)
   }
-  return [...new Set(dirs.filter(dir=>path.isAbsolute(dir)))]
+  return [...new Set(dirs)]
 }
 
 export function executable(name) {

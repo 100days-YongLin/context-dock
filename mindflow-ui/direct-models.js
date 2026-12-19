@@ -4,7 +4,7 @@
     const status=host.directStatus?.[agent];
     if (status==='missing' || host.directEngines?.[agent]===false) return '未检测到';
     if (!host.directEngines?.[agent]) return '未提供信息';
-    return ({ready:'目录就绪', 'signed-out':'未登录',error:'探测失败',unknown:'登录未知'})[status] || '已检测';
+    return ({ready:'目录就绪', 'signed-out':'未登录',error:'探测失败',unknown:'登录未确认'})[status] || '已检测';
   }
 
   function directLoginHint(host,agent) {
@@ -13,7 +13,9 @@
   }
 
   function directChoices(host,agent) {
-    const rows=host?.directStatus?.[agent]==='ready'?host.directModels?.[agent] || []:[];
+    // A usable CLI catalog and a verified login are independent observations.
+    const models=host?.directModels?.[agent];
+    const rows=['ready','unknown'].includes(host?.directStatus?.[agent]) && Array.isArray(models)?models:[];
     const current=rows.find(m=>m.isDefault);
     return [{...current,id:'default',label:'CLI 默认'+(current?' · '+current.label:'')},...rows];
   }

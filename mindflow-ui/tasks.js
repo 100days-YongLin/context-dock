@@ -180,7 +180,7 @@
       if (direct) {
         note.textContent=unavailable || (host().directStatus?.[engine]==='ready'?
           directAgentName(engine)+' · '+(id==='default'?'跟随 CLI 默认模型':id):
-          directStatusLabel(host(),engine)+' · CLI 登录状态未验证，请先在运行设备确认。');
+          directStatusLabel(host(),engine)+' · 请先在运行设备确认 CLI 登录状态。');
       } else if (root) {
         note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':

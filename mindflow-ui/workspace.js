@@ -230,8 +230,10 @@
     const signedOut=auth==='signed-out';
     const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    note.hidden = !ref && !issue && !relay && !missing && !signedOut && !unknown && !locked;
-    note.textContent = issue || (ref?handoffNotice(source,host,node.agent):locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
+    const loginUnknown=direct && host.directStatus?.[node.agent]==='unknown';
+    note.hidden = !loginUnknown && !ref && !issue && !relay && !missing && !signedOut && !unknown && !locked;
+    note.textContent = issue || (loginUnknown?'登录未确认。':'')+(ref?handoffNotice(source,host,node.agent):locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
+      : loginUnknown?'请在运行设备确认 CLI 登录状态。'
       : missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
       : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
       : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'

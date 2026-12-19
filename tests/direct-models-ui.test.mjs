@@ -9,7 +9,7 @@ const selected='codex::demo/v2'
 test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
   const browser=await launchChromium()
   t.after(()=>browser.close())
-  async function fixture(t,{width=1440,bound=false,cold=false,large=false}={}) {
+  async function fixture(t,{width=1440,bound=false,cold=false,large=false,status}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?740:920},colorScheme:width===375?'light':'dark'})
     t.after(()=>context.close())
     const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
@@ -31,7 +31,14 @@ test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_T
     snap.catalog.hosts=[host,{...host,id:'remote',label:'第二台设备',directModels:{codex:[],antigravity:[]}}]
     snap.catalog.models=[{agent:'codex',value:selected,model:'demo/v2',label:'Orca Demo V2'}]
     const calls=[],errors=[],refreshes=[]
-    if(cold)host.directStatus.codex='unknown'
+    if(status) {
+      host.directStatus.codex=status
+      Object.assign(node,{model:'demo/v2',effort:'high',liveState:'done'})
+    }
+    if(cold){
+      host.directStatus.codex='unknown'
+      host.directModels.codex=[]
+    }
     await context.route('**/*',r=>{
       const req=r.request()
       if(req.url()==='http://localhost:31234/')return r.fulfill({contentType:'text/html',body:html})
@@ -138,12 +145,26 @@ test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_T
     await p.click('#ins-meta [data-action=open-model-popover]')
     const option=p.locator('#pop-menu [data-runtime=direct][data-model="demo/v2"]')
     assert.equal(await option.count(),0)
-    host.directStatus.codex='ready'
+    host.directModels.codex=[{id:'demo/v2',label:'Demo V2',efforts:['medium','high']}]
     await option.waitFor()
     await p.click('#pop-menu [data-action=refresh-models]')
     await p.locator('#pop-menu .pop-group-label').filter({hasText:/Antigravity.*就绪/}).waitFor()
     await p.locator('#pop-menu [data-model=demo-agy]').waitFor()
     assert.deepEqual(refreshes,['local'])
+    assert.deepEqual(calls,[])
+  })
+  for(const status of ['unknown','signed-out'])await t.test('bound concrete model and effort with a reported catalog, login '+status,async t=>{
+    const {p,calls}=await fixture(t,{bound:true,status})
+    await p.click('.wf-node .task-row')
+    await p.waitForSelector('#ins-messages article.assistant')
+    await p.fill('#ins-input','保留在草稿')
+    assert.equal(await p.isEnabled('#ins-send-btn'),status==='unknown')
+    assert.match(await p.innerText('#relay-note'),status==='unknown'?/登录未确认/:/未登录.*codex login/)
+    await p.click('#ins-meta [data-action=open-model-popover]')
+    const menu=p.locator('#pop-menu')
+    assert.match(await menu.innerText(),status==='unknown'?/登录未确认/:/未登录/)
+    if(status==='unknown')assert.ok(await menu.locator('[data-model="demo/v2"]').isEnabled())
+    else assert.equal(await menu.locator('[data-runtime=direct]:enabled').count(),0)
     assert.deepEqual(calls,[])
   })
   await t.test('edit a bound task without changing device or starting another turn',async t=>{

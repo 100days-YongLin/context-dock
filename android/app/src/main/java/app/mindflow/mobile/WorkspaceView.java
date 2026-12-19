@@ -1,0 +1,545 @@
+package app.mindflow.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+import static app.mindflow.mobile.WorkspaceProtocol.*;
+import static app.mindflow.mobile.WorkspaceWidgets.*;
+
+/** One approved canvas. LanClient and its grant lifetime belong to the activity. */
+public final class WorkspaceView extends FrameLayout {
+    private static final int SAVE_FILE=0x4d46;
+    private static final String UNCERTAIN="操作结果未确认，请先核对会话，勿重复发送。";
+    private final Activity activity;
+    private final LanClient client;
+    private final Runnable exit;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final WorkspaceWidgets w;
+    private final LinearLayout content, cover, bar, commands;
+    private final ScrollView approval;
+    private final HorizontalScrollView suggestions;
+    private final TextView title, subtitle, guidance, notice, coverText;
+    private final Button stop, send, back, latest;
+    private final EditText editor;
+    private final WorkspaceFeed feed;
+    private final Map<String,String> drafts=new HashMap<>();
+    private final Set<String> uncertain=new HashSet<>(), answered=new HashSet<>();
+    private final Runnable poll=this::refresh;
+    private JSONObject page,node,chat;
+    private boolean paused=true, closed, reading, writing, downloading, follow, changing;
+    private volatile int generation;
+    private String formKey="", pendingFile="", pendingOwner="";
+    private Uri destination;
+    private AlertDialog dialog;
+
+    public WorkspaceView(Activity activity, LanClient client, Runnable onExit) {
+        super(activity);
+        this.activity=activity;
+        this.client=client;
+        this.exit=onExit;
+        w=new WorkspaceWidgets(activity);
+        setBackgroundColor(w.bg);
+        setSaveFromParentEnabled(false);
+        content=w.box(true);
+        addView(content,-1,-1);
+        LinearLayout header=w.box(false);
+        header.setBackgroundColor(w.surface);
+        w.pad(header,12,10);
+        back=w.button("退出",false,()->{ if (!back()) leave(); });
+        header.addView(back);
+        LinearLayout titles=w.box(true);
+        w.pad(titles,10,0);
+        title=w.text("",17,w.fg,true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        subtitle=w.text("",13,w.muted,false);
+        titles.addView(title);
+        titles.addView(subtitle);
+        header.addView(titles,grow());
+        stop=w.button("停止",false,this::confirmStop);
+        stop.setTextColor(w.warning);
+        header.addView(stop);
+        header.addView(w.button("刷新",false,this::refresh));
+        content.addView(header);
+        guidance=w.text("",13,w.warning,false);
+        w.pad(guidance,16,6);
+        content.addView(guidance);
+        feed=new WorkspaceFeed(w,this::open,this::chooseFile);
+        FrameLayout body=new FrameLayout(activity);
+        body.addView(feed.list,-1,-1);
+        latest=w.button("↓ 最新",false,feed::latest);
+        latest.setVisibility(GONE);
+        LayoutParams jump=new LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
+        jump.setMargins(0,0,w.dp(12),w.dp(8));
+        body.addView(latest,jump);
+        feed.list.setOnScrollChangeListener((v,x,y,ox,oy)->updateJump());
+        feed.list.setOnScrollListener(new AbsListView.OnScrollListener(){
+            public void onScrollStateChanged(AbsListView v,int state) { updateJump(); }
+            public void onScroll(AbsListView v,int first,int count,int total) { updateJump(); }
+        });
+        content.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        notice=w.text("",13,w.muted,false);
+        notice.setGravity(Gravity.CENTER);
+        w.pad(notice,12,5);
+        content.addView(notice);
+        approval=new ScrollView(activity) {
+            @Override protected void onMeasure(int width,int height) {
+                int limit=Math.max(w.dp(80),WorkspaceView.this.getHeight()*2/5);
+                super.onMeasure(width,MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST));
+            }
+        };
+        approval.setBackgroundColor(w.surface);
+        content.addView(approval,-1,-2);
+        suggestions=new HorizontalScrollView(activity);
+        commands=w.box(false);
+        suggestions.addView(commands);
+        content.addView(suggestions,-1,-2);
+        bar=w.box(false);
+        bar.setBackgroundColor(w.surface);
+        w.pad(bar,12,10);
+        editor=w.editor("输入消息",this::edited);
+        LinearLayout.LayoutParams editParams=grow();
+        editParams.rightMargin=w.dp(8);
+        bar.addView(editor,editParams);
+        send=w.button("发送",true,this::sendMessage);
+        bar.addView(send);
+        content.addView(bar,-1,-2);
+        cover=w.box(true);
+        cover.setGravity(Gravity.CENTER);
+        w.pad(cover,28,14);
+        coverText=w.text("正在核对连接…",16,w.fg,true);
+        coverText.setGravity(Gravity.CENTER);
+        w.pad(coverText,0,16);
+        cover.addView(coverText);
+        LinearLayout actions=w.box(false);
+        actions.addView(w.button("退出",false,this::leave));
+        actions.addView(w.button("重新连接",true,this::refresh));
+        cover.addView(actions,-2,-2);
+        addView(cover,-1,-1);
+        content.setVisibility(GONE);
+        resume();
+    }
+
+    private void updateJump() {
+        latest.setVisibility(node!=null && feed.list.canScrollVertically(1)?VISIBLE:GONE);
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager ime=activity.getSystemService(InputMethodManager.class);
+        if (ime!=null) ime.hideSoftInputFromWindow(getWindowToken(),0);
+        clearFocus();
+    }
+
+    private void mask(String text) {
+        hideKeyboard();
+        if (dialog!=null) dialog.dismiss();
+        coverText.setText(text);
+        content.setVisibility(GONE);
+        cover.setVisibility(VISIBLE);
+    }
+
+    private void leave() {
+        if (closed) return;
+        close();
+        exit.run();
+    }
+
+    public boolean back() {
+        if (closed || node==null) return false;
+        if (writing || downloading) { status("操作处理中，请稍候。"); return true; }
+        open(null);
+        return true;
+    }
+
+    public void pause() {
+        if (paused || closed) return;
+        if (writing) {
+            uncertain.add(owner());
+            status(UNCERTAIN);
+            editor.setEnabled(true);
+        }
+        if (downloading) status("领取中断，请核对保存结果。");
+        generation++;
+        handler.removeCallbacks(poll);
+        paused=true;
+        reading=writing=downloading=false;
+        mask("正在核对连接…");
+    }
+
+    public void resume() {
+        if (closed || !paused) return;
+        paused=false;
+        refresh();
+    }
+
+    public void close() {
+        if (closed) return;
+        pause();
+        closed=true;
+        drafts.clear();
+        uncertain.clear();
+        answered.clear();
+        clearFile();
+        node=chat=page=null;
+        feed.clear();
+        editor.setText("");
+        approval.removeAllViews();
+        removeAllViews();
+    }
+
+    private String owner() {
+        return str(node,"id")+"\n"+str(node,"orcaSessionId");
+    }
+
+    private void open(JSONObject next) {
+        if (paused || closed || writing || downloading) return;
+        generation++;
+        reading=false;
+        hideKeyboard();
+        node=next;
+        chat=null;
+        follow=true;
+        formKey="";
+        approval.removeAllViews();
+        feed.clear();
+        changing=true;
+        editor.setText(drafts.get(owner()));
+        editor.setSelection(editor.length());
+        changing=false;
+        status("");
+        if (node==null) paint();
+        else mask("正在读取对话…");
+        refresh();
+    }
+
+    private void status(String text) {
+        notice.setText(text);
+        notice.setVisibility(text.isEmpty()?GONE:VISIBLE);
+    }
+
+    private void schedule() {
+        handler.removeCallbacks(poll);
+        if (!closed && !paused) handler.postDelayed(poll,3500);
+    }
+
+    private void disconnected() {
+        reading=false;
+        mask((uncertain.contains(owner())?UNCERTAIN+"\n":"")+"连接中断，正在重试。请检查电脑和局域网。");
+        schedule();
+    }
+
+    private void refresh() {
+        if (closed || paused || reading || writing || downloading) return;
+        handler.removeCallbacks(poll);
+        reading=true;
+        int token=generation;
+        client.api("mindflow.getSnapshot",new JSONObject(),(snap,error)->{
+            if (token!=generation) return;
+            if (error!=null || snap==null) { disconnected(); return; }
+            JSONArray pages=array(snap,"pages");
+            JSONObject current=pages.optJSONObject(0);
+            if (pages.length()!=1 || str(current,"id").isEmpty() ||
+                    (page!=null && !str(page,"id").equals(str(current,"id")))) { leave(); return; }
+            page=current;
+            if (node==null) { completeRead(null,null); return; }
+            JSONObject next=find(array(page,"nodes"),str(node,"id"));
+            String sid=str(node,"orcaSessionId");
+            if (next==null || (!sid.isEmpty() && !sid.equals(str(next,"orcaSessionId"))) ||
+                    !str(node,"runtime").equals(str(next,"runtime"))) {
+                drafts.remove(owner());
+                clearFile();
+                open(null);
+                status("任务或会话已变化，请重新选择。");
+                return;
+            }
+            String session=str(next,"orcaSessionId");
+            if (session.isEmpty() || !str(next,"planId").isEmpty()) { completeRead(next,null); return; }
+            client.api("mindflow.readChat",target(page,next),(history,problem)->{
+                if (token!=generation) return;
+                if ((problem!=null || history==null) && !guidance(next,str(next,"liveState")).isEmpty()) {
+                    try {
+                        completeRead(next,new JSONObject().put("unavailable",true).put("state",str(next,"liveState")));
+                    } catch (JSONException e) { disconnected(); }
+                    return;
+                }
+                if (problem!=null || history==null || !session.equals(str(history,"orcaSessionId"))) {
+                    disconnected();
+                    return;
+                }
+                completeRead(next,history);
+            });
+        });
+    }
+
+    private void completeRead(JSONObject next,JSONObject history) {
+        String previous=owner();
+        node=next;
+        if (!previous.equals(owner())) {
+            drafts.remove(previous);
+            if (uncertain.remove(previous)) uncertain.add(owner());
+        }
+        reading=false;
+        chat=history;
+        paint();
+        schedule();
+        if (destination!=null) download();
+    }
+
+    private boolean active() {
+        return busy(str(node,"liveState")) || busy(str(chat,"state"));
+    }
+
+    private String questionKey(JSONObject question) {
+        return owner()+"\n"+str(question,"id")+"\n"+question.optLong("ordinal",-1);
+    }
+
+    private void paint() {
+        cover.setVisibility(GONE);
+        content.setVisibility(VISIBLE);
+        boolean tasks=node==null;
+        back.setText(tasks?"退出":"返回");
+        title.setText(str(tasks?page:node,"title"));
+        feed.show(page,node,chat,follow);
+        follow=false;
+        updateJump();
+        if (tasks) {
+            subtitle.setText("当前画布  ·  "+array(page,"nodes").length()+" 个任务");
+            for (View v : new View[]{bar,stop,suggestions,approval,guidance}) v.setVisibility(GONE);
+            return;
+        }
+        String live=str(node,"liveState");
+        String state=chat==null || live.equals("offline") || busy(live) ? live : str(chat,"state");
+        if (state.isEmpty()) state=live;
+        subtitle.setText(engine(node)+"  ·  "+label(state));
+        boolean plan=!str(node,"planId").isEmpty();
+        boolean offline="offline".equals(state) || (chat!=null && chat.optBoolean("unavailable"));
+        boolean blocked=offline || node.optBoolean("sessionBlocked");
+        boolean stoppable=!offline && active() && (plan || !str(node,"orcaSessionId").isEmpty());
+        stop.setVisibility(stoppable?VISIBLE:GONE);
+        enable(stop,!writing && !downloading);
+        JSONObject q=chat==null?null:chat.optJSONObject("pendingQuestion");
+        String key=q==null?"":questionKey(q);
+        boolean pending=q!=null || node.optBoolean("hasPendingQuestion");
+        boolean answer=!blocked && !plan && !str(q,"id").isEmpty() && array(q,"questions").length()>0
+            && !answered.contains(key);
+        if (!key.equals(formKey)) {
+            approval.removeAllViews();
+            formKey=key;
+        }
+        if (answer && approval.getChildCount()==0) {
+            hideKeyboard();
+            approval.addView(w.form(q,direct(node),text->{
+                if (!key.equals(formKey) || approval.getVisibility()!=VISIBLE || answered.contains(key)) return;
+                write("runNode",text,str(q,"id"));
+            }));
+        }
+        approval.setVisibility(answer?VISIBLE:GONE);
+        boolean compose=!blocked && !pending && !plan;
+        if (!compose && editor.hasFocus()) hideKeyboard();
+        bar.setVisibility(compose?VISIBLE:GONE);
+        editor.setHint(direct(node)?"输入消息或 / 指令":"输入消息");
+        String hint=answer?"":guidance(node,state);
+        if (answered.contains(key)) hint="请在电脑核对此问题的答复状态。";
+        if (pending && !answer && hint.isEmpty()) hint="请在电脑上核对提问和答复状态。";
+        if (uncertain.contains(owner()) && !notice.getText().toString().contains(UNCERTAIN))
+            hint=hint.isEmpty()?UNCERTAIN:hint+"\n"+UNCERTAIN;
+        if (active() && compose && hint.isEmpty()) hint="任务运行中，结束后可发送。";
+        guidance.setText(hint);
+        guidance.setVisibility(hint.isEmpty()?GONE:VISIBLE);
+        edited();
+    }
+
+    private void edited() {
+        if (changing || closed || node==null) return;
+        String text=editor.getText().toString();
+        if (text.isEmpty()) drafts.remove(owner());
+        else drafts.put(owner(),text);
+        boolean available=!writing && !downloading && bar.getVisibility()==VISIBLE && !active();
+        enable(send,available && !text.trim().isEmpty());
+        suggestions.setVisibility(GONE);
+        if (!available || !direct(node) || !text.matches("/[a-z]*(?: [a-z]*)?")) return;
+        commands.removeAllViews();
+        for (String name : commands(node,chat)) {
+            if (name.equals("goal") && "codex".equals(str(node,"agent")) && text.startsWith("/goal ")) {
+                for (String arg : new String[]{"pause","resume","clear"}) command(text,"/goal "+arg);
+            } else command(text,"/"+name);
+        }
+        if (commands.getChildCount()>0) suggestions.setVisibility(VISIBLE);
+    }
+
+    private void command(String prefix,String cmd) {
+        if (!cmd.startsWith(prefix) || cmd.equals(prefix)) return;
+        commands.addView(w.button(cmd,false,()->{
+            editor.setText(cmd.equals("/goal")?cmd+" ":cmd);
+            editor.setSelection(editor.length());
+            editor.requestFocus();
+        }));
+    }
+
+    private void sendMessage() {
+        String prompt=editor.getText().toString().trim();
+        if (prompt.isEmpty() || active() || bar.getVisibility()!=VISIBLE) return;
+        String issue=commandIssue(node,chat,prompt);
+        if (!issue.isEmpty()) { status(issue); return; }
+        Runnable sendNow=()->write("runNode",prompt,"");
+        if (uncertain.contains(owner())) confirm("已核对当前会话？","上次操作结果未确认。如已收到或在排队，请取消。","确认发送",sendNow);
+        else sendNow.run();
+    }
+
+    private void confirmStop() {
+        confirm("停止当前运行？",str(node,"title"),"停止",()->{
+            if (stop.getVisibility()==VISIBLE && active()) write("stopNode","","");
+        });
+    }
+
+    private void confirm(String heading,String detail,String action,Runnable yes) {
+        String expected=owner();
+        dialog=new AlertDialog.Builder(activity).setTitle(heading).setMessage(detail)
+            .setNegativeButton("取消",null).setPositiveButton(action,(d,i)->{
+                if (node!=null && expected.equals(owner()) && !paused && !closed) yes.run();
+            }).show();
+    }
+
+    private void write(String op,String prompt,String questionId) {
+        if (paused || closed || writing || downloading || node==null || content.getVisibility()!=VISIBLE) return;
+        boolean stopping=op.equals("stopNode"), answer=!questionId.isEmpty();
+        if (!stopping && (node.optBoolean("sessionBlocked") || !str(node,"planId").isEmpty())) return;
+        if (!stopping && !answer && (active() || bar.getVisibility()!=VISIBLE)) return;
+        if (prompt.length()>12000) { status("消息不能超过 12000 字。"); return; }
+        JSONObject input=stopping?target(page,node):message(page,node,prompt,questionId);
+        String original=owner();
+        // Claim before dispatch. A lifecycle interruption can discard the callback.
+        if (answer && !answered.add(formKey)) return;
+        int token=++generation;
+        handler.removeCallbacks(poll);
+        reading=false;
+        writing=true;
+        hideKeyboard();
+        enable(stop,false);
+        enable(send,false);
+        editor.setEnabled(false);
+        approval.setVisibility(GONE);
+        status(stopping?"正在请求停止…":"正在提交…");
+        client.api("mindflow."+op,input,(result,error)->{
+            if (token!=generation) return;
+            writing=false;
+            editor.setEnabled(true);
+            if (error!=null || result==null) {
+                uncertain.add(original);
+                status(UNCERTAIN);
+            } else {
+                if (!stopping && !answer) uncertain.remove(original);
+                if (!stopping && !answer) {
+                    drafts.remove(original);
+                    editor.setText("");
+                    follow=true;
+                }
+                status(stopping?"已请求停止，请核对任务状态。":result.optBoolean("dispatchQueued")?"已加入待发队列。":
+                    answer?("confirmed".equals(str(result,"answerDelivery"))?"答复已确认。":"已请求答复，请核对结果。"):
+                    "已提交，请核对对话记录。");
+            }
+            refresh();
+        });
+    }
+
+    private void chooseFile(JSONObject file) {
+        if (closed || paused || writing || downloading || !pendingFile.isEmpty() || node==null) return;
+        String id=str(file,"id");
+        if (id.isEmpty() || find(array(chat,"files"),id)==null) return;
+        String name=str(file,"name").replaceAll("[/\\\\\\p{Cntrl}\\u202a-\\u202e\\u2066-\\u2069]","_");
+        if (name.isEmpty() || name.startsWith(".")) name="MindFlow-"+name;
+        pendingFile=id;
+        pendingOwner=owner();
+        try {
+            Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
+            activity.startActivityForResult(create,SAVE_FILE);
+        } catch (RuntimeException e) {
+            clearFile();
+            status("无法打开系统文件选择器。");
+        }
+    }
+
+    public void onActivityResult(int requestCode,int resultCode,Intent data) {
+        if (closed || requestCode!=SAVE_FILE || pendingFile.isEmpty()) return;
+        Uri uri=data==null?null:data.getData();
+        if (resultCode!=Activity.RESULT_OK || uri==null || !"content".equals(uri.getScheme())) {
+            clearFile();
+            return;
+        }
+        // The picker pauses the activity. Revalidate the live grant, task and
+        // delivery before asking for bytes, even when the client reconnected.
+        destination=uri;
+        refresh();
+    }
+
+    private void clearFile() {
+        destination=null;
+        pendingOwner=pendingFile="";
+    }
+
+    private void download() {
+        String id=pendingFile, expected=pendingOwner;
+        Uri uri=destination;
+        clearFile();
+        if (node==null || !expected.equals(owner()) || find(array(chat,"files"),id)==null) {
+            status("交付已变化，请重新选择文件。");
+            return;
+        }
+        JSONObject input=target(page,node);
+        try { input.put("fileId",id); } catch (JSONException e) { return; }
+        downloading=true;
+        int token=generation;
+        enable(send,false);
+        enable(stop,false);
+        status("正在领取…");
+        client.download(input,(bytes,error)->{
+            if (generation!=token) return;
+            if (error!=null || bytes==null || bytes.length>16*1024*1024) { saved(false); return; }
+            new Thread(()->{
+                boolean ok=false;
+                try {
+                    if (generation!=token) return;
+                    try (OutputStream stream=activity.getContentResolver().openOutputStream(uri,"wt")) {
+                        if (stream==null || generation!=token) return;
+                        stream.write(bytes);
+                    }
+                    ok=true;
+                } catch (Exception ignored) {
+                    // Provider messages can contain document paths.
+                } finally {
+                    Arrays.fill(bytes,(byte)0);
+                    boolean success=ok;
+                    handler.post(()->{ if (generation==token) saved(success); });
+                }
+            },"MindFlow-save").start();
+        });
+    }
+
+    private void saved(boolean success) {
+        downloading=false;
+        status(success?"交付已保存。":"领取失败，请刷新后重试或到执行电脑领取。");
+        paint();
+        schedule();
+    }
+}

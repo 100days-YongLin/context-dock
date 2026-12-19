@@ -1,0 +1,127 @@
+package app.mindflow.mobile;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Only the phone gateway's projected fields and operations belong here. */
+final class WorkspaceProtocol {
+    private WorkspaceProtocol() {}
+
+    static String str(JSONObject o, String key) {
+        return o != null && o.opt(key) instanceof String ? o.optString(key) : "";
+    }
+
+    static JSONArray array(JSONObject o, String key) {
+        JSONArray rows = o == null ? null : o.optJSONArray(key);
+        return rows == null ? new JSONArray() : rows;
+    }
+
+    static JSONObject find(JSONArray rows, String id) {
+        if (id.isEmpty()) return null;
+        JSONObject found = null;
+        for (int i=0; i<rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (!id.equals(str(row, "id"))) continue;
+            if (found != null) return null;
+            found = row;
+        }
+        return found;
+    }
+
+    static JSONObject target(JSONObject page, JSONObject node) {
+        try {
+            return new JSONObject().put("pageId", str(page,"id")).put("nodeId", str(node,"id"))
+                .put("expectedSessionId", str(node,"orcaSessionId"));
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+    }
+
+    static JSONObject message(JSONObject page, JSONObject node, String text, String questionId) {
+        try {
+            JSONObject input = target(page,node).put("promptOverride",text)
+                .put("runtime",direct(node) ? "direct" : "orca")
+                .put("requestId",UUID.randomUUID().toString());
+            if (!questionId.isEmpty()) input.put("answerQuestion",true).put("steer",true).put("questionId",questionId);
+            return input;
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+    }
+
+    static boolean direct(JSONObject node) { return "direct".equals(str(node,"runtime")); }
+
+    static String engine(JSONObject node) {
+        return direct(node) ? ("codex".equals(str(node,"agent")) ? "Codex" : "Antigravity") + " 直连" : "Orca";
+    }
+
+    static boolean busy(String state) {
+        return "working".equals(state) || "waiting".equals(state) || "blocked".equals(state);
+    }
+
+    static String label(String state) {
+        switch (state) {
+            case "working": return "运行中";
+            case "waiting": return "待确认";
+            case "blocked": return "需处理";
+            case "done": return "已就绪";
+            case "failed": return "执行失败";
+            case "offline": return "设备离线";
+            case "paused": return "已暂停";
+            case "interrupted": return "已停止";
+            default: return "待启动";
+        }
+    }
+
+    static String guidance(JSONObject node, String state) {
+        String hint = str(node,"guidance");
+        if (!hint.isEmpty()) return hint;
+        if (node.optBoolean("sessionBlocked")) return "派发已暂停，请在电脑核对会话。";
+        if (node.optBoolean("hasPendingQuestion")) return "等待答复，请核对提问。";
+        switch (state) {
+            case "failed": return "执行失败，请在电脑核对记录后再决定是否重试。";
+            case "offline": return "请检查执行电脑的网络。";
+            case "paused": return "请在电脑检查暂停原因。";
+            case "waiting":
+            case "blocked": return "请在执行电脑检查待确认请求。";
+            default: return "";
+        }
+    }
+
+    private static final Pattern COMMAND = Pattern.compile("^/([a-zA-Z][\\w-]*)(?=\\s|$)");
+    private static final List<String> COMMANDS = Arrays.asList("goal","status","compact","skills","model","usage","help");
+
+    static List<String> commands(JSONObject node, JSONObject chat) {
+        List<String> result = new ArrayList<>();
+        if (!direct(node)) return result;
+        JSONArray names = array(chat,"commands");
+        boolean known = chat != null && chat.optBoolean("commandsKnown",names.length()>0);
+        boolean agy = "antigravity".equals(str(node,"agent"));
+        for (String name : COMMANDS) {
+            if (agy && name.equals("help")) { result.add(name); continue; }
+            if (agy && (!known || !(name.equals("goal") || name.equals("compact")))) continue;
+            if (!known) result.add(name);
+            else for (int i=0; i<names.length(); i++) {
+                if (name.equals(names.optString(i))) { result.add(name); break; }
+            }
+        }
+        return result;
+    }
+
+    static String commandIssue(JSONObject node, JSONObject chat, String prompt) {
+        if (!direct(node)) return "";
+        if (prompt.equals("/")) return "请选择一条指令。";
+        Matcher m = COMMAND.matcher(prompt);
+        if (!m.find()) return "";
+        if (!commands(node,chat).contains(m.group(1))) return "当前引擎未提供此指令。输入 / 查看可用项。";
+        if (prompt.contains("\n") || prompt.contains("\r") || prompt.contains("\0") ||
+                (!"goal".equals(m.group(1)) && !prompt.equals(m.group()))) return "请单独发送一行指令，仅 /goal 支持参数。";
+        if ("antigravity".equals(str(node,"agent")) && prompt.matches("(?i)/goal(?:\\s+(?:pause|resume|clear))?"))
+            return "Antigravity 需要具体目标文本。";
+        return "";
+    }
+}

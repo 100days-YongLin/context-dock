@@ -1,0 +1,420 @@
+package app.mindflow.mobile;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.JsonReader;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.*;
+import java.net.URL;
+import java.security.KeyStore;
+import java.util.*;
+import java.util.concurrent.*;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.net.ssl.HttpsURLConnection;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/** Main-thread API. The UI never receives the bearer, even at login. */
+public final class CloudClient implements AutoCloseable {
+    private static final String BASE="https://teuriwrjljmy.sealoshzh.site/mindflow/";
+    private static final String LOGIN="请重新登录 MindFlow 账号";
+    private static final String INVALID="账号服务响应无效，请稍后重试";
+    private static final String UNKNOWN="操作结果未确认，请刷新核对，勿重复发送";
+    private static final int MIB=1024*1024;
+    private static final String ALIAS="app.mindflow.mobile.cloud.v1";
+    private static final String ACCOUNT="[a-zA-Z0-9_.-]{3,32}";
+    private final SharedPreferences prefs;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final ExecutorService io=Executors.newFixedThreadPool(4);
+    private final Set<Call> calls=new HashSet<>();
+    private Session session;
+    private String device="";
+    private boolean closed;
+    private int loginAttempt;
+
+    private static final class Session {
+        final String token,username;
+        final long expiresAt;
+        Session(JSONObject obj) throws Exception {
+            token=string(obj,"token");
+            username=string(obj,"username");
+            Object expiry=obj.opt("expiresAt");
+            if (!(expiry instanceof Number) || !token.matches("[a-zA-Z0-9._~+/=-]{1,4096}") ||
+                    !username.matches(ACCOUNT)) throw new IOException();
+            expiresAt=((Number)expiry).longValue();
+            if (expiresAt<=System.currentTimeMillis()) throw new IOException();
+        }
+        JSONObject info() throws Exception {
+            return new JSONObject().put("ok",true).put("username",username).put("expiresAt",expiresAt);
+        }
+    }
+
+    public CloudClient(Context context) {
+        prefs=context.getApplicationContext().getSharedPreferences(ALIAS,Context.MODE_PRIVATE);
+        try {
+            String encrypted=prefs.getString("grant",null);
+            if (encrypted!=null) session=restore(encrypted);
+        } catch (Exception unavailable) {
+            prefs.edit().remove("grant").apply();
+        }
+    }
+
+    private static synchronized SecretKey key(boolean create) throws Exception {
+        KeyStore store=KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        SecretKey key=(SecretKey)store.getKey(ALIAS,null);
+        if (key!=null) return key;
+        if (!create) throw new IOException();
+        KeyGenerator generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return generator.generateKey();
+    }
+
+    private static String seal(Session grant) throws Exception {
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE,key(true));
+        cipher.updateAAD(BASE.getBytes(UTF_8));
+        byte[] plain=grant.info().put("token",grant.token).toString().getBytes(UTF_8);
+        try {
+            return Base64.getEncoder().encodeToString(cipher.getIV())+"."+
+                Base64.getEncoder().encodeToString(cipher.doFinal(plain));
+        } finally { Arrays.fill(plain,(byte)0); }
+    }
+
+    private static Session restore(String text) throws Exception {
+        String[] parts=text.split("\\.",-1);
+        if (parts.length!=2 || text.length()>10000) throw new IOException();
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,Base64.getDecoder().decode(parts[0])));
+        cipher.updateAAD(BASE.getBytes(UTF_8));
+        byte[] plain=cipher.doFinal(Base64.getDecoder().decode(parts[1]));
+        try { return new Session(new JSONObject(new String(plain,UTF_8))); }
+        finally { Arrays.fill(plain,(byte)0); }
+    }
+
+    public String username() {
+        if (session!=null && session.expiresAt<=System.currentTimeMillis()) forget();
+        return session==null?"":session.username;
+    }
+
+    public void register(String username,String password,LanClient.Callback<JSONObject> cb) {
+        reject(cb,"请在 Mac 的 MindFlow 界面注册账号");
+    }
+
+    public void login(String username,String password,LanClient.Callback<JSONObject> cb) {
+        if (closed) return;
+        int attempt=++loginAttempt;
+        int length=password==null?0:password.codePointCount(0,password.length());
+        if (username==null || !username.matches(ACCOUNT) || length<10 || length>128) {
+            reject(cb,"账号须为 3 至 32 位字母、数字、下划线、点或连字符，密码须为 10 至 128 个字符");
+            return;
+        }
+        try {
+            byte[] data=encode(new JSONObject().put("username",username).put("password",password));
+            Call call=new Call("login",null);
+            io.execute(()->{
+                Session grant=null;
+                try {
+                    grant=new Session((JSONObject)call.post(data,false));
+                    if (!username.equalsIgnoreCase(grant.username)) throw new IOException();
+                    String encrypted=seal(grant);
+                    JSONObject result=grant.info();
+                    Session accepted=grant;
+                    main.post(()->{
+                        if (closed || attempt!=loginAttempt) { revoke(accepted); return; }
+                        Session previous=session;
+                        cancel(false);
+                        device="";
+                        session=accepted;
+                        prefs.edit().putString("grant",encrypted).apply();
+                        if (previous!=null && !previous.token.equals(accepted.token)) revoke(previous);
+                        cb.complete(result,null);
+                    });
+                } catch (Exception e) {
+                    if (grant!=null) revoke(grant);
+                    String error=grant!=null?"无法安全保存登录，请检查系统密钥库":
+                        e instanceof Failure?e.getMessage():"无法登录，请检查网络及账号服务";
+                    main.post(()->{ if (!closed && attempt==loginAttempt) cb.complete(null,error); });
+                } finally { Arrays.fill(data,(byte)0); }
+            });
+        } catch (Exception e) { reject(cb,"请检查账号和密码格式"); }
+    }
+
+    public void select(String deviceId) {
+        if (closed) return;
+        cancel(true);
+        device=validId(deviceId)?deviceId:"";
+    }
+
+    private static boolean validId(String id) {
+        return id!=null && id.matches("[a-zA-Z0-9._~-]{1,256}");
+    }
+
+    public void devices(LanClient.Callback<JSONObject> cb) {
+        submit("devices",new JSONObject(),false,false,cb,raw->{
+            JSONArray rows=((JSONObject)raw).getJSONArray("devices");
+            JSONArray list=new JSONArray();
+            Set<String> ids=new HashSet<>();
+            for (int i=0;i<rows.length();i++) {
+                JSONObject item=rows.getJSONObject(i);
+                String id=string(item,"id");
+                if (!validId(id) || !ids.add(id)) throw new IOException();
+                list.put(new JSONObject().put("id",id).put("name",string(item,"name")).put("label",string(item,"label")));
+            }
+            return new JSONObject().put("ok",true).put("devices",list);
+        });
+    }
+
+    public void api(String name,JSONObject input,LanClient.Callback<JSONObject> cb) {
+        String op=name!=null && name.startsWith("mindflow.")?name:"mindflow."+name;
+        boolean write="mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op);
+        if (!write && !"mindflow.getSnapshot".equals(op) && !"mindflow.readChat".equals(op)) {
+            reject(cb,"不支持的操作"); return;
+        }
+        request(op,input,false,write,cb,raw->((JSONObject)raw).getJSONObject("output"));
+    }
+
+    public void download(JSONObject input,LanClient.Callback<byte[]> cb) {
+        request("mindflow.claimDelivery",input,true,false,cb,raw->(byte[])raw);
+    }
+
+    private interface Decode<T> { T read(Object raw) throws Exception; }
+
+    private <T> void request(String op,JSONObject input,boolean file,boolean write,LanClient.Callback<T> cb,Decode<T> decode) {
+        if (device.isEmpty()) { reject(cb,"请先选择分享中的电脑"); return; }
+        try {
+            JSONObject body=new JSONObject().put("name",op).put("input",input==null?new JSONObject():input);
+            submit("request",new JSONObject().put("deviceId",device).put("body",body),file,write,cb,decode);
+        } catch (Exception e) { reject(cb,"请求格式不正确"); }
+    }
+
+    private <T> void reject(LanClient.Callback<T> cb,String reason) {
+        int attempt=loginAttempt;
+        Session owner=session;
+        String selected=device;
+        main.post(()->{
+            if (!closed && attempt==loginAttempt && owner==session && selected.equals(device)) cb.complete(null,reason);
+        });
+    }
+
+    private <T> void submit(String endpoint,JSONObject body,boolean file,boolean write,LanClient.Callback<T> cb,Decode<T> decode) {
+        if (closed) return;
+        if (username().isEmpty()) { reject(cb,LOGIN); return; }
+        if (calls.size()>=4) { reject(cb,"请求处理中，请稍后重试"); return; }
+        byte[] data;
+        try { data=encode(body); }
+        catch (Exception e) { reject(cb,"请求格式无效或超过 1 MiB"); return; }
+        Call call=new Call(endpoint,session);
+        calls.add(call);
+        io.execute(()->{
+            T value=null;
+            String error=null;
+            boolean unauthorized=false;
+            try { value=decode.read(call.post(data,file)); }
+            catch (Failure e) {
+                unauthorized=e.status==401;
+                error=unauthorized?LOGIN:e.getMessage();
+            } catch (Exception e) { error=write?UNKNOWN:"连接失败，请检查网络和电脑分享状态"; }
+            T result=value;
+            String problem=error;
+            boolean expired=unauthorized;
+            main.post(()->{
+                if (closed || !calls.remove(call) || session!=call.owner) return;
+                if (expired || session.expiresAt<=System.currentTimeMillis()) {
+                    forget();
+                    cb.complete(null,LOGIN);
+                } else cb.complete(result,problem);
+            });
+        });
+    }
+
+    private void cancel(boolean requestsOnly) {
+        Iterator<Call> iter=calls.iterator();
+        while (iter.hasNext()) {
+            Call call=iter.next();
+            if (requestsOnly && !call.endpoint.equals("request")) continue;
+            iter.remove();
+            call.cancelled=true;
+            HttpsURLConnection conn=call.active;
+            if (conn!=null) io.execute(conn::disconnect);
+        }
+    }
+
+    private void forget() {
+        cancel(false);
+        session=null;
+        device="";
+        prefs.edit().remove("grant").apply();
+    }
+
+    private static void revoke(Session grant) { revoke(grant,null); }
+
+    private static void revoke(Session grant,LanClient.Callback<JSONObject> cb) {
+        // Revocation must survive immediate activity destruction. Never replay it.
+        new Thread(()->{
+            try {
+                JSONObject reply=(JSONObject)new Call("logout",grant).post("{}".getBytes(UTF_8),false);
+                if (cb!=null) cb.complete(reply,null);
+            } catch (Exception e) {
+                if (cb!=null) cb.complete(null,"本机已退出，但服务端撤销未确认");
+            }
+        },"MindFlow-signout").start();
+    }
+
+    public void logout() { logout(null); }
+
+    public void logout(LanClient.Callback<JSONObject> cb) {
+        if (closed) return;
+        int attempt=++loginAttempt;
+        Session prior=session;
+        forget();
+        if (prior==null) {
+            if (cb!=null) reject(cb,"本机已退出，没有可撤销的登录凭据");
+            return;
+        }
+        revoke(prior,cb==null?null:(value,error)->main.post(()->{
+            if (!closed && attempt==loginAttempt) cb.complete(value,error);
+        }));
+    }
+
+    @Override public void close() {
+        if (closed) return;
+        closed=true;
+        loginAttempt++;
+        cancel(false);
+        session=null;
+        device="";
+        io.shutdown();
+    }
+
+    private static String string(JSONObject json,String key) throws IOException {
+        Object value=json.opt(key);
+        if (!(value instanceof String)) throw new IOException();
+        return (String)value;
+    }
+
+    private static byte[] encode(JSONObject body) throws IOException {
+        byte[] data=body.toString().getBytes(UTF_8);
+        if (data.length>MIB) throw new IOException();
+        return data;
+    }
+
+    private static final class Failure extends IOException {
+        final int status;
+        Failure(int status,String message) { super(message); this.status=status; }
+    }
+
+    private static final class Call {
+        final String endpoint;
+        final Session owner;
+        volatile HttpsURLConnection active;
+        volatile boolean cancelled;
+        Call(String endpoint,Session owner) { this.endpoint=endpoint; this.owner=owner; }
+
+        Object post(byte[] body,boolean file) throws Exception {
+            if (cancelled || (owner!=null && owner.expiresAt<=System.currentTimeMillis())) throw new IOException();
+            HttpsURLConnection conn=(HttpsURLConnection)new URL(BASE+endpoint).openConnection();
+            active=conn;
+            try {
+                if (cancelled) throw new IOException();
+                conn.setInstanceFollowRedirects(false);
+                conn.setUseCaches(false);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(endpoint.equals("request")?55000:15000);
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type","application/json; charset=utf-8");
+                conn.setRequestProperty("Accept","application/json");
+                conn.setRequestProperty("Accept-Encoding","identity");
+                conn.setRequestProperty("Cache-Control","no-store");
+                if (owner!=null) conn.setRequestProperty("Authorization","Bearer "+owner.token);
+                // Stream once. Do not let the HTTP stack buffer a replayable write.
+                conn.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out=conn.getOutputStream()) {
+                    if (cancelled) throw new IOException();
+                    out.write(body);
+                }
+                int status=conn.getResponseCode();
+                if (status>=300 && status<400) throw new Failure(status,"账号服务地址异常，已拒绝跳转");
+                if (status==401) throw new Failure(status,owner==null?"账号或密码不正确":LOGIN);
+                boolean ok=status>=200 && status<300;
+                String type=conn.getContentType();
+                if (type==null || !"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()))
+                    throw new IOException();
+                int max=ok?(endpoint.equals("request")?48*MIB:MIB):16384;
+                if (conn.getContentLengthLong()>max) throw new IOException();
+                try (InputStream stream=ok?conn.getInputStream():conn.getErrorStream()) {
+                    if (stream==null) throw new IOException();
+                    InputStream bounded=new LimitedStream(stream,max);
+                    if (ok && file) return downloadBody(bounded);
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    byte[] buf=new byte[8192];
+                    for (int count;(count=bounded.read(buf))!=-1;) bytes.write(buf,0,count);
+                    JSONObject json=new JSONObject(bytes.toString("UTF-8"));
+                    if (!ok || !Boolean.TRUE.equals(json.opt("ok"))) {
+                        String message=json.optString("error","");
+                        if (message.length()>180 || !message.matches(".*[一-龥].*") ||
+                                (owner!=null && message.contains(owner.token))) message=INVALID;
+                        throw new Failure(status,message);
+                    }
+                    return json;
+                }
+            } finally {
+                active=null;
+                conn.disconnect();
+            }
+        }
+    }
+
+    // Avoid building a second JSON object and byte buffer for large delivery files.
+    private static byte[] downloadBody(InputStream in) throws Exception {
+        try (JsonReader reader=new JsonReader(new InputStreamReader(in,UTF_8))) {
+            reader.beginObject();
+            boolean ok=false;
+            byte[] data=null;
+            while (reader.hasNext()) {
+                String key=reader.nextName();
+                if ("ok".equals(key) && !ok) {
+                    if (!reader.nextBoolean()) throw new IOException();
+                    ok=true;
+                } else if ("base64".equals(key) && data==null) {
+                    if (reader.peek()!=android.util.JsonToken.STRING) throw new IOException();
+                    String encoded=reader.nextString();
+                    if (encoded.length()>4*((16*MIB+2)/3)) throw new IOException();
+                    data=Base64.getDecoder().decode(encoded);
+                    if (data.length>16*MIB) throw new IOException();
+                } else throw new IOException();
+            }
+            reader.endObject();
+            if (!ok || data==null || reader.peek()!=android.util.JsonToken.END_DOCUMENT) throw new IOException();
+            return data;
+        }
+    }
+
+    private static final class LimitedStream extends FilterInputStream {
+        int remaining;
+        LimitedStream(InputStream in,int limit) { super(in); remaining=limit; }
+        @Override public int read() throws IOException {
+            int b=in.read();
+            if (b!=-1 && --remaining<0) throw new IOException();
+            return b;
+        }
+        @Override public int read(byte[] buf,int off,int len) throws IOException {
+            int n=in.read(buf,off,Math.min(remaining+1,len));
+            if (n>0 && (remaining-=n)<0) throw new IOException();
+            return n;
+        }
+    }
+}

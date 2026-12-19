@@ -1,0 +1,7 @@
+<!-- Separate test APK only. No network permission, no access to the app's keys. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.mindflow.cloudtest">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <application android:allowBackup="false" />
+    <instrumentation android:name="app.mindflow.mobile.CloudClientTest"
+        android:targetPackage="app.mindflow.cloudtest" />
+</manifest>

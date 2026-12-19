@@ -1,0 +1,175 @@
+package app.mindflow.mobile;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.os.Bundle;
+import android.os.Looper;
+import org.json.JSONObject;
+
+import java.io.*;
+import java.net.*;
+import java.security.cert.Certificate;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.HttpsURLConnection;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+// Standalone instrumentation for a disposable test APK with no INTERNET permission.
+// Never run in a user's app process: the URL handler and test grant are process-local.
+public final class CloudClientTest extends Instrumentation {
+    private static final String SECRET=" padded fixture ";
+    private static final String TOKEN="fixture-token-never-written-in-clear";
+    private static final String BASE="https://teuriwrjljmy.sealoshzh.site/mindflow/";
+    private static final AtomicInteger total=new AtomicInteger();
+    private static final CountDownLatch revoked=new CountDownLatch(1);
+    private static final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+    private static volatile int status=200;
+    private static volatile boolean hold;
+    private static volatile String op;
+    private CloudClient client;
+
+    private static void check(boolean value,String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    private static final class Fake extends HttpsURLConnection {
+        final ByteArrayOutputStream sent=new ByteArrayOutputStream();
+        final String path;
+        final int result;
+        String response="{\"ok\":true}";
+        Fake(URL url) {
+            super(url);
+            check(url.toString().startsWith(BASE),"fixed origin");
+            path=url.toString().substring(BASE.length());
+            result=status;
+        }
+        public void connect() {}
+        public void disconnect() {}
+        public boolean usingProxy() { return false; }
+        public Certificate[] getLocalCertificates() { return null; }
+        public Certificate[] getServerCertificates() { return null; }
+        public String getCipherSuite() { return "fixture"; }
+        public OutputStream getOutputStream() { return sent; }
+        public int getResponseCode() throws IOException {
+            total.incrementAndGet();
+            check(!getInstanceFollowRedirects() && !getUseCaches() && "POST".equals(getRequestMethod()),"POST policy");
+            check(fixedContentLength==sent.size(),"fixed request length");
+            check(getRequestProperty("Content-Type").startsWith("application/json"),"JSON");
+            String auth=getRequestProperty("Authorization");
+            try {
+                JSONObject body=new JSONObject(sent.toString("UTF-8"));
+                if ("login".equals(path)) {
+                    check(auth==null && body.getString("password").equals(SECRET),"password whitespace");
+                    response=new JSONObject().put("ok",true).put("username","user.1").put("token",TOKEN)
+                        .put("expiresAt",System.currentTimeMillis()+600000).toString();
+                } else {
+                    check(("Bearer "+TOKEN).equals(auth),"bearer");
+                    if ("logout".equals(path)) {
+                        if (result==0) throw new IOException();
+                        revoked.countDown();
+                    }
+                    else if ("devices".equals(path)) {
+                        response="{\"ok\":true,\"devices\":[{\"id\":\"mac\",\"name\":\"Mac\",\"label\":\"demo\"}]}";
+                    } else {
+                        check("request".equals(path) && body.getString("deviceId").equals("mac"),"device binding");
+                        op=body.getJSONObject("body").getString("name");
+                        if (hold) {
+                            entered.countDown();
+                            check(release.await(5,TimeUnit.SECONDS),"release");
+                        }
+                        response=op.equals("mindflow.claimDelivery")?"{\"ok\":true,\"base64\":\"YWJj\"}":
+                            "{\"ok\":true,\"output\":{\"fixture\":true}}";
+                    }
+                }
+            } catch (Exception e) { throw new IOException(); }
+            return result;
+        }
+        public String getContentType() { return "application/json"; }
+        public long getContentLengthLong() { return -1; }
+        public InputStream getInputStream() { return new ByteArrayInputStream(response.getBytes(UTF_8)); }
+    }
+
+    private interface Invoke<T> { void run(LanClient.Callback<T> cb); }
+    private <T> T await(Invoke<T> action,boolean success) throws Exception {
+        CompletableFuture<T> result=new CompletableFuture<>();
+        runOnMainSync(()->action.run((value,error)->{
+            if (Looper.myLooper()!=Looper.getMainLooper() || (error==null)!=success)
+                result.completeExceptionally(new AssertionError("unexpected callback"));
+            else result.complete(value);
+        }));
+        return result.get(8,TimeUnit.SECONDS);
+    }
+
+    private void test() throws Exception {
+        URL.setURLStreamHandlerFactory(protocol->!"https".equals(protocol)?null:new URLStreamHandler() {
+            protected URLConnection openConnection(URL url) { return new Fake(url); }
+        });
+        Context ctx=getTargetContext();
+        check(!ctx.getPackageName().equals("app.mindflow.mobile"),"standalone test package required");
+        runOnMainSync(()->client=new CloudClient(ctx));
+        this.<JSONObject>await(cb->client.register("User.1",SECRET,cb),false);
+        this.<JSONObject>await(cb->client.login("x",SECRET,cb),false);
+        check(total.get()==0,"Mac-only registration and input validation");
+        JSONObject info=this.<JSONObject>await(cb->client.login("User.1",SECRET,cb),true);
+        check(!info.has("token") && info.getString("username").equals("user.1"),"redacted login");
+        String saved=ctx.getSharedPreferences("app.mindflow.mobile.cloud.v1",0).getString("grant","");
+        check(!saved.isEmpty() && !saved.contains(TOKEN) && !saved.contains(SECRET) && !saved.contains("user.1"),"encrypted");
+        runOnMainSync(()->{client.close(); client=new CloudClient(ctx);});
+        check(client.username().equals("user.1"),"keystore restore");
+        check(await(client::devices,true).getJSONArray("devices").length()==1,"device list");
+        runOnMainSync(()->client.select("mac"));
+        int before=total.get();
+        this.<JSONObject>await(cb->client.api("unshare",null,cb),false);
+        JSONObject large=new JSONObject().put("promptOverride",new String(new char[1048577]).replace('\0','a'));
+        this.<JSONObject>await(cb->client.api("runNode",large,cb),false);
+        check(total.get()==before,"allowlist and size limit");
+        for (String name:new String[]{"getSnapshot","readChat","runNode","stopNode"}) {
+            JSONObject output=this.<JSONObject>await(cb->client.api(name,new JSONObject(),cb),true);
+            check(output.getBoolean("fixture") && op.equals("mindflow."+name),"projection");
+        }
+        byte[] file=this.<byte[]>await(cb->client.download(new JSONObject(),cb),true);
+        check("abc".equals(new String(file,UTF_8)),"download");
+        before=total.get();
+        status=307;
+        this.<JSONObject>await(cb->client.api("runNode",null,cb),false);
+        check(total.get()==before+1,"redirect not followed and write not replayed");
+        status=401;
+        hold=true;
+        AtomicInteger stale=new AtomicInteger();
+        runOnMainSync(()->client.api("getSnapshot",null,(x,e)->stale.incrementAndGet()));
+        check(entered.await(5,TimeUnit.SECONDS),"request started");
+        runOnMainSync(()->client.select("other"));
+        hold=false;
+        release.countDown();
+        status=200;
+        await(client::devices,true);
+        check(stale.get()==0 && !client.username().isEmpty(),"stale 401 discarded");
+        status=401;
+        await(client::devices,false);
+        check(client.username().isEmpty(),"401 cleared");
+        status=200;
+        this.<JSONObject>await(cb->client.login("User.1",SECRET,cb),true);
+        status=0;
+        this.<JSONObject>await(cb->client.logout(cb),false);
+        runOnMainSync(()->{client.close();client=new CloudClient(ctx);});
+        check(client.username().isEmpty() && revoked.getCount()==1,"offline sign-out is local only");
+        status=200;
+        this.<JSONObject>await(cb->client.login("User.1",SECRET,cb),true);
+        this.<JSONObject>await(cb->client.logout(cb),true);
+        runOnMainSync(()->{client.close();client=new CloudClient(ctx);});
+        check(revoked.await(5,TimeUnit.SECONDS) && client.username().isEmpty(),"logout revoked and removed");
+    }
+
+    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    @Override public void onStart() {
+        Bundle result=new Bundle();
+        int code=0;
+        try { test();result.putString("result","CloudClientTest passed");code=-1; }
+        catch (Throwable t) {
+            result.putString("result","Failed "+t.getClass().getSimpleName()+" at "+t.getStackTrace()[0]);
+        } finally {
+            runOnMainSync(()->{if (client!=null) client.close();});
+            finish(code,result);
+        }
+    }
+}

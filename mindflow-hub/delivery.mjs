@@ -1,4 +1,6 @@
 import {bindProof,checkedProof,correlation,discardCheck,mutationId,reconcile,retryUnsent,scheduleCheck} from './direct-delivery-proof.mjs'
+import {isDirectSid} from './direct-store.mjs'
+import {directReceipt} from './direct-receipt.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -8,6 +10,7 @@ import {querySqliteJson,readOrcaHistory} from './history.mjs'
 
 const occupied='会话被其他窗口或进程占用，请先退出占用端，再核对原会话与待发消息后手动恢复'
 const unknown='Orca 投递结果未知，请核对原会话和待发消息后手动恢复，勿重复发送'
+const directUnknown='直连投递结果未知，请核对原会话和待发消息后手动恢复，勿重复发送'
 const returned='Orca 已退回消息，未送达，请核对原会话与待发消息后手动恢复'
 const queued='Orca 已排队，尚未确认送达，请核对原会话和待发消息后手动恢复，勿重复发送'
 export const isOccupied=value=>/conversationOpenElsewhere|active[ _-]?writer|another (?:codex )?window.{0,55}conversation open|conversation (?:is )?(?:already )?open (?:elsewhere|in another)|会话被其他窗口|会话已被占用/i.test(String(value))
@@ -47,7 +50,7 @@ function pauseSession(state,sid,reason,key,stage,proof) {
     n.queueRevision=(n.queueRevision || 0)+1
   }
   if (changed) {
-    if (reason===unknown || reason===queued) scheduleCheck(state,sid,group,eligible && proof)
+    if (reason===directUnknown || reason===unknown || reason===queued) scheduleCheck(state,sid,group,eligible && proof)
     else {
       discardCheck(state,sid)
       for (const n of group) if (n.recovery?.reason==='receipt') delete n.recovery
@@ -93,12 +96,14 @@ export function recordDispatchError(save,sid,error) {
 }
 
 const proofFailures=new Set(['cli_unknown','receipt_missing','journal_pending','journal_unavailable','history_unconfirmed'])
-function recordFailure(save,sid,error,stage,host='local') {
-  const proof=stage==='receipt_mismatch'?undefined:bindProof(sid,error.deliveryProof,host)
-  if (proofFailures.has(error.proofFailure)) stage=error.proofFailure
-  const reason=[occupied,unknown,returned,queued].find(r=>error.sessionBlockReason===r || error.message?.includes(r)) ||
+function recordFailure(save,sid,error,stage,host='local',directProof) {
+  const direct=isDirectSid(sid)
+  const proof=stage==='receipt_mismatch'?undefined:bindProof(sid,direct?directProof:error.deliveryProof,host)
+  if (!direct && proofFailures.has(error.proofFailure)) stage=error.proofFailure
+  let reason=[occupied,unknown,returned,queued].find(r=>error.sessionBlockReason===r || error.message?.includes(r)) ||
     (isOccupied(error.code) || isOccupied(error.message) ? occupied :
       !error.notSent && /已领取任务|结果未知|回执显示答复已排队|operation_unknown|ownership_unknown|may already have reached/i.test(error.message) ? unknown : '')
+  if (direct && (stage==='hub_claim_timeout' || reason && reason!==occupied)) reason=directUnknown
   if (reason && sid) {
     save(state=>pauseSession(state,sid,reason,error.failureKey,stage,proof))
     error.message=reason
@@ -176,7 +181,9 @@ async function admittedChat(db,sid,requestId) {
 // Workers only read their own databases. No CLI mutation, transcript matching
 // or inference from a later successful turn is permitted during recovery.
 export async function verifyDelivery({orcaSessionId:sid,proof:raw}) {
-  const proof=checkedProof(sid,raw),db=database()
+  const proof=checkedProof(sid,raw)
+  if (isDirectSid(sid)) return directReceipt(sid,proof)
+  const db=database()
   if (!proof || !enabled(db)) return {delivery:'unknown'}
   let delivery
   try {
@@ -312,7 +319,12 @@ export function hubDispatch({read,save,dispatch,changed}) {
       return result
     } catch (e) {
       if (proof && [unknown,queued].includes(e.sessionBlockReason)) e.deliveryProof=proof
-      recordFailure(save,sid,e,e.code==='HUB_CLAIM_TIMEOUT'?'hub_claim_timeout':stage,host)
+      // Only the Hub's original request identifies a direct send. Answers
+      // bypass the request ledger and launches write a different session.
+      const timeout=e.code==='HUB_CLAIM_TIMEOUT'
+      const directProof=timeout && isDirectSid(sid) && !payload.answerQuestion &&
+        !payload.modelChanged && !payload.forceNewLaunch && correlation(sid,null,payload.requestId)
+      recordFailure(save,sid,e,timeout?'hub_claim_timeout':stage,host,directProof)
       if (e.sessionBlockReason) changed()
       throw e
     } finally { active.delete(sid) }

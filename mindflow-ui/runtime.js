@@ -91,13 +91,13 @@ SOFTWARE.
   }
 
   async function requestHub(name,input) {
-    const client=name==='mindflow.client', browser=name==='mindflow.browser';
+    const client=name==='mindflow.client', browser=name==='mindflow.browser', mobile=name==='mindflow.mobile';
     if (browser) {
       if (!clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
       if (!['ensure','ensureDirect','status','login'].includes(input?.op) || Object.keys(input).length!==1) throw Error('无效的浏览器操作');
       input={op:input.op};
     }
-    if ((client || name==='mindflow.mobile') && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
+    if ((client || mobile) && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
     if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
@@ -115,7 +115,8 @@ SOFTWARE.
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: dispatch || browser || client || name==='mindflow.mobile' || name==='mindflow.hzpjOverview'?'error':'follow',
+      redirect: dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
+      ...(mobile && {mode:'same-origin',cache:'no-store'}),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),

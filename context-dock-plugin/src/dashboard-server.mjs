@@ -5,6 +5,7 @@ import {pollLocalDashboard} from './mindflow-core.mjs'
 import { readRemoteHubConfig, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
+import {isIPv4} from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { clientAction, clientDashboard } from './client-dashboard.mjs'
@@ -107,6 +108,23 @@ async function readJsonBodyBounded(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
 }
 
+// Only the gateway selects an interface, issues credentials and sets expiry.
+// An invitation addresses a discovered phone. Approval uses a separate claim ID.
+function mobileInput(input) {
+  if (!input || typeof input!=='object' || Array.isArray(input)) throw Error('无效的手机操作')
+  const {op,mode,pageId,trustedLan,address,id}=input
+  const only=(...fields)=>Object.keys(input).every(k=>k==='op' || fields.includes(k))
+  if (op==='start' && only('mode','pageId','trustedLan','address') &&
+      (mode===undefined || mode==='web' || mode==='android') && trustedLan===true &&
+      typeof pageId==='string' && pageId.trim() && pageId.length<=256 &&
+      (address===undefined || (typeof address==='string' && isIPv4(address)))) return input
+  if (op==='invite' && only('id') && typeof id==='string' && /^[0-9a-f]{32}$/.test(id)) return input
+  if (['approve','reject','revoke'].includes(op) && only('id') && typeof id==='string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) return input
+  if (['status','stop'].includes(op) && only()) return input
+  throw Error('无效的手机配对操作或参数')
+}
+
 export async function ensureDashboardServer({ preferredPort = 18960, onVaultChange, onMountChange } = {}) {
   if (activeServer && activePort) {
     return { port: activePort, url: `http://127.0.0.1:${activePort}` }
@@ -197,7 +215,10 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             if (!localDashboard || body.name!==mobileName) {
               throw Object.assign(Error('仅限本机 Dashboard 管理手机配对'),{statusCode:403})
             }
-            output=await mobile.manage(body.input)
+            if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/.test(ctype)) {
+              throw Object.assign(Error('仅支持 JSON'),{statusCode:415})
+            }
+            output=await mobile.manage(mobileInput(body.input))
           } else if (actionName===browserAction) {
             if (!localDashboard || body.name!==browserAction) {
               throw Object.assign(Error('仅限本机 Dashboard 操作后台浏览器'),{statusCode:403})

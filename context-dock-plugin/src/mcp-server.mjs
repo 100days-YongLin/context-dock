@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {isDirectSid} from './direct-runtime.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import { resolveOrcaBin } from './macos-bridge.mjs'
@@ -282,10 +283,11 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        runtime: {type:'string',enum:['direct','orca'],description:'Execution mode. Defaults to the parent mode for direct sessions.'},
         model: {
           type: 'string',
           description:
-            'Target sub-agent model or shorthand alias (e.g. "astra6.3", "gpt-6.3-astra", "codex", "gemini-4-neon", "claude-sonnet-5-5"). Defaults to "astra6.3".'
+            'Target sub-agent model or shorthand alias (e.g. "astra6.3", "gpt-6.3-astra", "codex", "gemini-4-neon", "claude-sonnet-5-5"). Direct sessions use the CLI default when omitted.'
         },
         title: {
           type: 'string',
@@ -354,6 +356,7 @@ function tryUpdateOrcaWorkspaceCard(workDir, title, summary) {
 
 function extractEnvSessionTabId() {
   const raw =
+    (isDirectSid(process.env.CONTEXT_DOCK_SESSION_ID) && process.env.CONTEXT_DOCK_SESSION_ID) ||
     process.env.CONTEXT_DOCK_TAB_ID ||
     process.env.ORCA_SESSION_ID ||
     process.env.ORCA_STRUCTURED_SESSION ||
@@ -379,7 +382,7 @@ async function handleToolCall(name, args = {}) {
 
   if (teamTools.some(tool=>tool.name === name)) {
     const nodeId = sessionFrom(args.nodeId) ? '' : args.nodeId || ''
-    let parentSessionId = args.parentSessionId || ''
+    let parentSessionId = isDirectSid(resolvedSid) ? resolvedSid : args.parentSessionId || ''
     if (!nodeId && !parentSessionId) {
       if (name==='send_feishu_bot_notification') parentSessionId=resolvedSid
       else parentSessionId = sessionFrom(envTabId) || sessionFrom(resolveActiveConversationNode(vaultDir,{
@@ -433,7 +436,7 @@ async function handleToolCall(name, args = {}) {
     })
     // Touch vault state timestamp so file watchers notify open panels immediately
     saveVaultState(vaultDir, {})
-    tryUpdateOrcaWorkspaceCard(res.workDir, args.title, args.summary)
+    if (!isDirectSid(resolvedSid)) tryUpdateOrcaWorkspaceCard(res.workDir, args.title, args.summary)
     return {
       content: [
         {
@@ -655,10 +658,11 @@ async function handleToolCall(name, args = {}) {
   }
 
   if (name === 'spawn_subagent_task') {
-    const parentSessionId = args.parentNodeId ? '' : sessionFrom(envTabId) ||
+    const parentSessionId = args.parentNodeId && !isDirectSid(resolvedSid) ? '' : sessionFrom(envTabId) ||
       sessionFrom(resolveActiveConversationNode(vaultDir,{workspaceId:fallbackWsId,cwd:workDir,agent:callerAgent}))
     const res = await requestMindflow('mindflow.spawnSubagent', {
-      modelQuery: args.model || 'astra6.3',
+      ...(args.runtime || isDirectSid(parentSessionId) ? {runtime:args.runtime || 'direct'} : {}),
+      modelQuery: args.model || '',
       title: args.title,
       prompt: args.prompt,
       planSummary: args.planSummary || '',
@@ -676,7 +680,7 @@ async function handleToolCall(name, args = {}) {
             `- 子代理模型: ${res.modelLabel} (${res.agent}::${res.model})`,
             `- 子节点标题: ${args.title}`,
             `- 运行设备: ${res.host}`,
-            `- Orca 会话 ID: ${res.orcaSessionId || '(已派发)'}`,
+            `- MindFlow 会话 ID: ${res.orcaSessionId || '(已派发)'}`,
             `- 画布节点 ID: ${res.childNodeId} (父节点: ${res.parentNodeId || '根节点'})`
           ].join('\n')
         }

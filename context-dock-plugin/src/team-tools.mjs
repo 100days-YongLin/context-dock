@@ -1,3 +1,4 @@
+import {isDirectSid} from './direct-runtime.mjs'
 import {questionParent} from './parents.mjs'
 import {questionRef} from './question-relay.mjs'
 import { querySqliteJson } from './history.mjs'
@@ -64,6 +65,11 @@ const normalize = value=>String(value || '').normalize('NFC').replace(/\/+$/,'')
 export async function resolveCallerSessionId(toolName,args={},env=process.env) {
   const explicit = String(args.parentSessionId || '').trim().replace(/^orca_session_id:/i,'') ||
     String(args.nodeId || '').match(/^session\/structured-agent-session-([^/]+)$/)?.[1]
+  const managed=env.CONTEXT_DOCK_SESSION_ID
+  if (isDirectSid(managed)) {
+    if (explicit && explicit!==managed) throw Error('当前直连会话与指定会话不匹配')
+    return managed
+  }
   if (explicit) return explicit
   for (const raw of [env.ORCA_AGENT_SESSION_ID,env.CONTEXT_DOCK_TAB_ID,env.ORCA_SESSION_ID]) {
     const hit = String(raw || '').match(uuid)

@@ -197,3 +197,62 @@ test('quick handoff preserves shared summaries, distinct paths and path-only out
   for (const file of source.outputs) assert.ok(body.includes(file.filePath))
   assert.equal(source.orcaSessionId,'existing')
 })
+
+for (const notSent of [true,false,undefined]) test('paused writer only releases its directory with explicit non-delivery: '+notSent,async t=>{
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'plan-unclaimed-'))
+  t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}))
+  const pending=Promise.withResolvers()
+  const calls=[]
+  const init=()=>workflows({dataDir,pages:()=>[{id:'p'}],changed(){},
+    write:(f,data)=>fs.writeFileSync(f,JSON.stringify(data)),
+    worker:()=>({directEngines:{codex:true},agents:[]}),
+    dispatch:async(host,type,payload)=>{
+      calls.push(payload.planId)
+      if (calls.length===1) return pending.promise
+      return {orcaSessionId:'11111111-1111-8111-a111-111111111111'}
+    }})
+  let app=init()
+  async function start() {
+    const steps=[step('s1',[],{kind:'task',runtime:'direct',model:'codex::default'})]
+    const {id,rev}=await app.action({op:'save',pageId:'p',plan:{title:'test',goal:'test',mode:'auto',steps}})
+    return app.action({op:'start',id,rev})
+  }
+  const first=await start()
+  await app.action({op:'pause',id:first.id,rev:first.rev})
+  pending.reject(Object.assign(Error('dispatch stopped'),{notSent}))
+  await flush()
+  app=init()
+  const saved=await app.action({op:'get',id:first.id})
+  assert.equal(saved.state,'paused')
+  assert.equal(saved.steps[0].state,'failed')
+  assert.equal(!!saved.steps[0].unconfirmed,notSent!==true)
+  const second=await start()
+  await flush()
+  app.tick()
+  assert.deepEqual(calls,notSent===true?[first.id,second.id]:[first.id])
+})
+
+test('manual completion cannot release a busy writer to a second writer after timeout',async t=>{
+  let now=100000
+  t.mock.method(Date,'now',()=>now)
+  const q=await fixture(t,[step('a',[],{kind:'work'}),step('b',[],{kind:'work'})],{timeout:1})
+  assert.deepEqual(q.jobs.map(j=>j.id),['a'])
+  await assert.rejects(q.act('override','a','premature'),/原会话仍在执行/)
+  now+=61000
+  await q.tick()
+  q.restart()
+  const timedOut=await q.read()
+  assert.equal(timedOut.steps[0].state,'failed')
+  assert.equal(timedOut.steps[0].unconfirmed,true)
+  for (const state of ['working','waiting','blocked']) {
+    q.jobs[0].agent.state=state
+    await assert.rejects(q.act('override','a','premature'),/原会话仍在执行/)
+    await q.tick()
+    assert.deepEqual(await q.read(),timedOut)
+    assert.deepEqual(q.jobs.map(j=>j.id),['a'])
+  }
+  q.jobs[0].agent.state='interrupted'
+  await q.act('override','a','checked after stop')
+  await q.tick()
+  assert.deepEqual(q.jobs.map(j=>j.id),['a','b'])
+})

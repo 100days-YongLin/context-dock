@@ -196,11 +196,19 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
   function log(p,s,message) {
     p.events.push({at:Date.now(),step:s?.title || '',message,sid:s?.sid || '',host:s?.host || ''})
   }
-  function stop(p,s,why) {
-    if (s.state==='sending') s.unconfirmed=true
+  function stop(p,s,why,dispatchError) {
+    // An unclaimed job removed by the Hub never acquired the directory.
+    // A lost receipt or restart still needs reconciliation before another write.
+    if (s.state==='sending' && dispatchError?.notSent!==true) s.unconfirmed=true
     s.state='failed'
     s.error=why
     log(p,s,why)
+  }
+  function checkPreviousSession(s) {
+    if (!s.sid) return
+    const busy=worker(s.host)?.agents?.some(a=>a.orcaSessionId===s.sid &&
+      ['working','waiting','blocked'].includes(a.state))
+    assert(!busy,'原会话仍在执行，请先等待结束或停止后再操作')
   }
   function summary(p) {
     return {nodeId:p.nodeId || '',parentId:p.parentId || null,failed:p.steps.filter(s=>s.state==='failed').length,
@@ -298,7 +306,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       stamp(p)
       await dispatchStep(p,s,prompt,32000)
       log(p,s,'等待本轮结果')
-    } catch(e) {stop(p,s,e.message)}
+    } catch(e) {stop(p,s,e.message,e)}
     stamp(p)
   }
   async function supplement(p,s,message) {
@@ -314,7 +322,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       const prompt=message+'\n请用新标记结束本轮，最后单独一行写 MF_'+s.token+' PASS 或 MF_'+s.token+' FAIL。'
       await dispatchStep(p,s,prompt,20000)
       s.started=Date.now()
-    } catch(e){stop(p,s,e.message)}
+    } catch(e) {stop(p,s,e.message,e)}
     stamp(p)
   }
   async function inspect(p,s) {
@@ -503,8 +511,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
         settle(p,s,'fail',note)
       } else if(op==='retry') {
         assert(s.state==='failed' && (s.kind==='human' || p.used<p.budget),'当前无法重试，请检查状态与额度')
-        const previous=s.sid && worker(s.host)?.agents?.find(a=>a.orcaSessionId===s.sid)
-        assert(!['working','waiting','blocked'].includes(previous?.state),'原会话仍在执行，请先核对或停止后重试')
+        checkPreviousSession(s)
         s.feedback=note || s.result || s.feedback
         resetAttempt(s)
         if (s.supplements?.length) {
@@ -515,6 +522,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
         log(p,s,'手动重试')
       } else if(op==='override') {
         assert(['failed','running'].includes(s.state) && !p.generating && note,'请填写人工验收结论')
+        checkPreviousSession(s)
         settle(p,s,'pass',note)
         log(p,s,'人工标记完成')
       } else throw Error('未知计划操作')

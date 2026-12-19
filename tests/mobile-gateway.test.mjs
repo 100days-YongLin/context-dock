@@ -9,6 +9,7 @@ import {execFileSync} from 'node:child_process'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {createMobileGateway,mobileAddresses} from '../context-dock-plugin/src/mobile-gateway.mjs'
+import {fixtureCatalog} from './direct-device-fixture.mjs'
 
 const address='192.168.17.12',pageId='page1'
 const start={op:'start',trustedLan:true,pageId}
@@ -236,6 +237,8 @@ test('loopback Dashboard manages a page-scoped phone session for local and bridg
   for (const file of fs.readdirSync(plugin).filter(f=>f.endsWith('.mjs')))
     fs.copyFileSync(new URL(file,plugin),path.join(src,file))
   fs.writeFileSync(path.join(src,'mobile.html'),'<html>mobile</html>')
+  // Keep discovery consistent with the fake provider even on runners without a CLI.
+  fixtureCatalog(src)
   fs.writeFileSync(path.join(src,'direct-provider.mjs'),`
     export const directCapabilities=()=>({codex:true,antigravity:true})
     export async function runProvider({onSession,onEvent,onQuestion,signal,prompt}) {

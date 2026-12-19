@@ -403,8 +403,20 @@ function localQuestions(root) {
   return questionServices.get(root)
 }
 
-export async function pollLocalQuestions(root,reply) {
-  const pages=readJsonSafe(mindflowFilePath(root),null)?.pages || []
+export async function pollLocalDashboard(root) {
+  const raw=readJsonSafe(mindflowFilePath(root),null)
+  const pages=raw?.pages || []
+  // Without a tab or bot there are no snapshot requests to drive the queue.
+  // Use the same guarded scheduler, including fresh owner and session checks.
+  if (raw?.deliveryChecks || pages.some(p=>p.nodes.some(n=>!n.planId && !isCodexThread(n) &&
+      !n.queuePaused && !n.sessionBlocked && n.messageQueue?.length && !n.messageQueue[0].sendError))) {
+    await getMindflowSnapshot(root)
+    return
+  }
+  return pollLocalQuestions(root,undefined,pages)
+}
+
+export async function pollLocalQuestions(root,reply,pages=readJsonSafe(mindflowFilePath(root),null)?.pages || []) {
   const bound=pages.flatMap(page=>page.nodes.filter(n=>n.orcaSessionId && !isCodexThread(n)))
   if (!reply && !bound.some(n=>n.parentId)) return
   const catalog=await discoverOrcaCatalog(false)

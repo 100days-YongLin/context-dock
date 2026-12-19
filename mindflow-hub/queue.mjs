@@ -6,9 +6,25 @@ import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy } from './handoff.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash,randomUUID } from 'node:crypto'
 import { validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { reorderMessageQueue } from './layout.mjs'
+
+const clientKey=id=>typeof id==='string' && /^q_[a-z0-9_]{6,48}$/i.test(id)
+const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('base64url')
+const receiptKey=id=>digest(id.toLowerCase())
+const receiptOwner=({pageId,nodeId,itemId})=>digest([pageId,nodeId,itemId])
+
+// The queue entry protects a pending request. Once removed, keep just its
+// identity in the private graph, atomically with removal, even on withdrawal.
+function duplicate(state,node,input) {
+  const {itemId}=input
+  const owner=state.queueReceipts?.[receiptKey(itemId)]
+  if (owner===receiptOwner(input) || node.messageQueue?.some(q=>q.id===itemId)) return true
+  if (owner || state.pages.some(p=>p.nodes.some(n=>n.messageQueue?.some(q=>q.id.toLowerCase()===itemId.toLowerCase()))))
+    throw Error('排队消息标识已被占用')
+  return false
+}
 
 // Store binary payloads outside the graph, scoped to one Hub or vault.
 export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
@@ -117,6 +133,10 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
       const idx=items.findIndex(q=>q.id===input.itemId)
       if (idx<0) throw Error('该排队消息已发送或不存在')
       removed=items.splice(idx,1)[0]
+      if (clientKey(removed.id)) {
+        state.queueReceipts ??= {}
+        state.queueReceipts[receiptKey(removed.id)]=receiptOwner(input)
+      }
       return state
     })
     cleanup(removed)
@@ -199,13 +219,10 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     }
     const {op,itemId}=input
     if (op==='enqueue' && (input.answerQuestion || input.questionId!=null)) throw Error('问题答复不能排队，请直接回复原会话')
-    const clientId=op==='enqueue' && typeof itemId==='string' && /^q_[a-z0-9_]{6,48}$/i.test(itemId)
+    const clientId=op==='enqueue' && clientKey(itemId)
     if (clientId) {
       const state=read()
-      if (queue(state,input).some(item=>item.id===itemId)) return null
-      // Attachment sidecars share a directory, including on case-insensitive volumes.
-      if (state.pages.some(p=>p.nodes.some(n=>n.messageQueue?.some(q=>q.id.toLowerCase()===itemId.toLowerCase()))))
-        throw Error('排队消息标识已被占用')
+      if (duplicate(state,target(state,input),input)) return null
     }
     if (sending.has(itemId)) throw Error('该消息正在发送')
     if (op==='sendNow') { await deliver(input,true); return null }
@@ -219,8 +236,11 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     let added
     try {
       save(state=>{
-        const items=queue(state,input,true)
         const node=target(state,input)
+        // Dashboard and MCP can both pass the optimistic read before either
+        // obtains the graph lock. Recheck before revision, pause or sidecar edits.
+        if (clientId && duplicate(state,node,input)) return state
+        const items=queue(state,input,true)
         if (op==='resume' && reviewSession(state,node,input)) return state
         if (op==='enqueue' && input.dispatchedBy) assertAvailable(state,node.orcaSessionId)
         if (op==='resume' && node.queueFailure) {
@@ -254,7 +274,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
       if (added && cache.has(added.id)) cleanup(added)
       throw err
     }
-    changed()
+    if (op!=='enqueue' || added) changed()
     return null
   }
   return {mutate,deliver,setPaused,guardFailure}

@@ -1,7 +1,7 @@
 import {catalogEvents} from './direct-device.mjs'
 import {createMobileGateway,mobileName} from './mobile-gateway.mjs'
 import { browserAction, browserDashboard } from './browser-dashboard.mjs'
-import {pollLocalQuestions} from './mindflow-core.mjs'
+import {pollLocalDashboard} from './mindflow-core.mjs'
 import { readRemoteHubConfig, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -246,7 +246,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
       if (readRemoteHubConfig(dir).enabled) return
       if (fs.statSync(file,{throwIfNoEntry:false})?.size>2) {
         await dispatchHubAction('mindflow.getSnapshot')
-      } else await pollLocalQuestions(dir)
+      } else await pollLocalDashboard(dir)
     } catch {} finally { pending=false }
   },4500)
   botPoll.unref()

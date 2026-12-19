@@ -10,17 +10,13 @@
 
 准备 macOS 13 或更新版本、Git、Node.js 22+、Python 3 和带 Swift 的 Xcode 命令行工具。在本机安装并登录至少一种引擎，确认终端能找到 `codex` 或 `agy`。无需 npm 安装依赖。已有安装请先看[原地升级与回退](docs/setup.md#独立安装与原地升级)，保留原仓库和资料库。
 
-首次安装在终端执行以下命令，任一步报错就停下核对。
+首次安装在终端粘贴下面整行。它会完整克隆源码，自动预检、安装、自检并打开 App。任一步失败都会停止，保留原目录。
 
 ```bash
-git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HOME/Applications/context-dock"
-cd "$HOME/Applications/context-dock"
-node scripts/setup.mjs --standalone --check
-node scripts/setup-macos.mjs --standalone --check
-node scripts/setup-macos.mjs --standalone
-node scripts/setup-macos.mjs --standalone --doctor
-open "$HOME/Applications/MindFlow.app"
+git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HOME/Applications/context-dock" && "$HOME/Applications/context-dock/Install.command"
 ```
+
+已完整克隆的用户可在原仓库双击 **Install.command**。如果 Finder 找不到 Node，请在能运行 `node` 的终端进入该仓库执行 `./Install.command`。**安装后请保留源码目录。** 全新、干净的官方克隆会建立本机 `personal` 分支，可从「入门」→「客户端与版本」升级，也可用[直连引擎定制](docs/client.md)。
 
 新建任务时选择本机、直连和已登录的 Codex 或 Antigravity，核对工作目录。可以先发「只回复已连接，不读写文件」验证模型，这一步会使用模型额度。原 Orca 会话保留原执行方式。
 
@@ -38,7 +34,7 @@ open "$HOME/Applications/MindFlow.app"
 2. **确认连接。** 看到 MindFlow 独立窗口后，在 Orca **新开一个对话**，发送「请实际调用 context_dock 的 get_active_context，只告诉我调用是否成功，不输出资料」。返回空资料也算成功。
 3. **遇到问题。** 如果 App 或网页打不开，或能打开但新对话找不到工具，查看[对应的排障步骤](docs/setup.md#常见问题)。如果你已明确要求安装，下一条可以只发仓库链接。单独分享链接不会触发安装。
 
-**已有网页版？** 在原仓库运行 `node scripts/setup-macos.mjs` 即可加装 App。请保留源码目录，画布和后台服务仍从这里运行。关窗或退出 App 后，已交给后台的任务可以继续。可随时打开[本机网页版](http://127.0.0.1:18960/)，它和 App 使用同一份项目数据。
+**已有网页版？** 在原仓库加装 App，独立版运行 `./Install.command`，Orca 版运行 `node scripts/setup-macos.mjs`。请保留源码目录，画布和后台服务仍从这里运行。关窗或退出 App 后，已交给后台的任务可以继续。可随时打开[本机网页版](http://127.0.0.1:18960/)，它和 App 使用同一份项目数据。
 
 [Agent 安装说明](INSTALL.md) · [手动安装与排障](docs/setup.md) · [画布与派活](docs/workflows.md) · [多机部署](docs/hub.md) · [开发指南](CONTRIBUTING.md)
 
@@ -80,7 +76,7 @@ open "$HOME/Applications/MindFlow.app"
 ## 本机安装会改变什么
 
 - 默认面向 **macOS + Orca ≥ 1.4.291**。准备 Git 2.38 或更高版本、Node.js 22 或更高版本、Python 3 和可用的 Orca CLI。前端已构建，无需运行 `npm install`。
-- 通过 Orca 从官方仓库完整克隆并首次安装时，安装器会在干净的 `main` 上创建本机 `personal` 分支。安装器将本机插件目录加载到 Orca，注册 `context_dock` MCP，并用用户级 LaunchAgent 启动只监听本机的画布服务。**安装后请保留仓库目录。**
+- 两种安装方式都会用用户级 LaunchAgent 启动只监听本机的画布服务。仅 Orca 安装会将本机插件目录加载到 Orca 并注册插件 MCP。**安装后请保留仓库目录。**
 - 默认资料库在仓库内的 `ContextVault/`，已被 Git 忽略。删除仓库或执行 `git clean -fdx` 前务必备份。已挂载外部资料库的用户应备份实际目录和挂载配置。
 - 本地存储不等于离线推理。发给 Agent 的内容会交给选定的模型处理。飞书、HZPJ、后台浏览器和远程 Hub 均为可选项。
 

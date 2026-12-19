@@ -51,6 +51,36 @@ else if(cmd==='agent show') {
 }
 `
 
+const agy=`#!/usr/bin/env node
+const fs=require('node:fs')
+if(process.argv[2]==='models') {
+  console.log('local-high\\tLocal (High)')
+  process.exit(0)
+}
+const send=data=>console.log(JSON.stringify({jsonrpc:'2.0',...data}))
+let turn
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,method,params,result}=JSON.parse(line)
+  if(method==='initialize') send({id,result:{agentCapabilities:{}}})
+  if(method==='session/new') {
+    if(!process.cwd().includes('/.mindflow-custom-') || params.cwd!==process.cwd()) process.exit(1)
+    send({id,result:{sessionId:'private-provider',configOptions:[
+      {id:'model',category:'model',currentValue:'local'},
+      {id:'thought_level',currentValue:'high'}]}})
+  }
+  if(method==='session/prompt') {
+    if(!params.prompt[0].text.includes('等待用户')) process.exit(1)
+    turn=id
+    send({method:'session/request_permission',id:'approval',params:{sessionId:'private-provider',
+      toolCall:{title:'修改示例'},options:[{kind:'allow_once',optionId:'yes'},{kind:'reject_once',optionId:'no'}]}})
+  }
+  if(id==='approval' && result.outcome.optionId==='yes') {
+    fs.writeFileSync('mindflow-ui/sample.js','direct')
+    send({id:turn,result:{stopReason:'end_turn'}})
+  }
+})
+`
+
 test('本机 HTTP 定制从独立 Git 工作区验证、应用、撤回，不改变普通任务',async t=>{
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'client test ')))
   const repo=path.join(home,'install'),src='context-dock-plugin/src/'
@@ -147,6 +177,54 @@ test('本机 HTTP 定制从独立 Git 工作区验证、应用、撤回，不改
   assert.equal((await request({op:'status'})).bindings[0].state,'failed')
   await request({op:'unbind',...scope})
   assert.deepEqual((await request({op:'status'})).bindings,[])
+  // Remove the Orca fixture and exercise the real ACP adapter in a local worktree.
+  child.kill()
+  await once(child,'close')
+  fs.unlinkSync(env.ORCA_CLI_COMMAND)
+  fs.symlinkSync(process.execPath,home+'/node')
+  env.PATH=home+':/usr/bin:/bin'
+  env.MINDFLOW_TEST_DIRECT_CATALOG='1'
+  fs.writeFileSync(home+'/agy',agy,{mode:0o700})
+  url=await startServer()
+  async function waitFor(check) {
+    for (let i=0;i<50;i++) {
+      const state=await request({op:'status'})
+      assert.ok(!JSON.stringify(state).includes('private-provider'))
+      if (check(state)) return state
+      await new Promise(resolve=>setTimeout(resolve,40))
+    }
+    assert.fail('未收到直连定制状态')
+  }
+  await request(bind)
+  await waitFor(s=>s.directStatus.antigravity==='ready')
+  const direct={...start,runtime:'direct',agent:'antigravity',model:'local',effort:'high'}
+  await assert.rejects(request({...direct,effort:'invalid'}),/思考强度/)
+  const started=await request(direct)
+  assert.match(started.sessionId,/^.{14}8/)
+  const pending=await waitFor(s=>s.bindings[0].question)
+  const {question}=pending.bindings[0]
+  const answer={op:'answer',...scope,id:started.id,questionId:question.id,index:1}
+  await assert.rejects(request({...answer,questionId:'stale'}),/已变化/)
+  await request(answer)
+  await waitFor(s=>s.bindings[0].state==='done')
+  assert.equal(fs.readFileSync(sample,'utf8'),'original')
+  assert.equal(fs.existsSync(home+'/.mindflow-direct-v1'),false)
+  child.kill()
+  await once(child,'close')
+  url=await startServer()
+  const recovered=await waitFor(s=>s.directStatus.antigravity==='ready')
+  assert.equal(recovered.bindings[0].state,'done')
+  assert.equal((await request({op:'verify',id:started.id})).passed,true)
+  await request({op:'apply',id:started.id})
+  assert.equal(fs.readFileSync(sample,'utf8'),'direct')
+  await request({op:'undo'})
+  assert.equal(git('rev-parse','HEAD'),before)
+  const again=await request(direct)
+  await waitFor(s=>s.bindings[0].question)
+  await request({op:'stop',id:again.id})
+  await waitFor(s=>s.bindings[0].state==='failed')
+  await assert.rejects(request({op:'apply',id:again.id}),/无法确认/)
+
 })
 
 test('Orca 索引过滤客户端工作树及其会话，避免进入 Hub',async()=>{

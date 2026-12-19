@@ -47,7 +47,7 @@ function verifyVault(home,job,existing) {
   const dir=resolve(target || 'ContextVault')
   if (process.env.CONTEXT_DOCK_VAULT && resolve(process.env.CONTEXT_DOCK_VAULT)!==dir)
     fail('终端与 Dashboard 资料库路径不同，请先核对 CONTEXT_DOCK_VAULT。')
-  if (!target && !existing && !exists(manifestPath) && !exists(dir)) return
+  if (!target && !existing && !exists(manifestPath) && !exists(dir)) return true
   read(path.join(dir,'vault.json'))
   const remote=path.join(dir,'remote-hub.json')
   if (exists(remote)) read(remote)
@@ -71,12 +71,11 @@ function enginePath(env) {
 
 export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.homedir()}={}) {
   if (args.length===1 && args[0]==='--help') {
-    console.log(usage+'\n--standalone 跳过 Orca，检查直连引擎；默认安装或复跑；--check 只读预检；--doctor 只读验收。退出码 0 成功，1 环境或冲突，2 参数错误，3 待授权。')
+    console.log(usage+'\n--standalone 跳过 Orca，检查直连引擎；默认安装 Orca 插件，诊断自动识别独立安装；--check 只读预检；--doctor 只读验收。退出码 0 成功，1 环境或冲突，2 参数错误，3 待授权。')
     return
   }
-  const standalone=args.includes('--standalone')
+  let standalone=args.includes('--standalone')
   if (standalone) args=args.toSpliced(args.indexOf('--standalone'),1)
-  const command='node scripts/setup.mjs'+(standalone?' --standalone':'')
   if (args.length>1 || (args.length && !['--check','--doctor'].includes(args[0]))) fail(usage,2)
   const install=!args.length, check=args[0]==='--check'
   if (platform!=='darwin') fail('仅支持 macOS，请在 Mac 本机运行。')
@@ -86,8 +85,9 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
   const plist=path.join(home,'Library/LaunchAgents',label+'.plist')
   const env={...process.env,PATH:path.dirname(process.execPath)+':'+process.env.PATH}
   for (const k of ['ORCA_PAIRING_CODE','ORCA_ENVIRONMENT','ORCA_SHARED_TOOL_PROCESS_PROVIDER','ORCA_STRUCTURED_SESSION','ORCA_PROVIDER_TREE']) delete env[k]
-  function run(cmd,argv,options={}) {
+  function run(cmd,argv,options={},allowMissing=false) {
     const r=spawn(cmd,argv,{cwd:root,env,encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024,...options})
+    if (allowMissing && r.error?.code==='ENOENT') return null
     if (r.error || r.status==null) fail(cmd+' 无法运行，请检查安装、执行权限或超时。')
     return r
   }
@@ -124,7 +124,7 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
     if (!['running','idle'].includes(p.status)) fail('ContextDock 状态异常，请在 Orca 设置中检查开发目录后重试。')
     return 'ready'
   }
-  let jobConfig
+  let jobConfig,freshVault
   function serviceState() {
     jobConfig=null
     const loaded=run('launchctl',['print',job])
@@ -148,7 +148,7 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
       if (jobConfig && (jobConfig.WorkingDirectory!==path.resolve(root) || jobConfig.RunAtLoad!==true ||
           jobConfig.KeepAlive!==true || jobConfig.EnvironmentVariables?.MINDFLOW_FIXED_PORT!=='1'))
         fail('请核对原 Dashboard 工作目录、登录启动、守护和固定端口配置，未修改原服务。')
-      verifyVault(home,jobConfig,active || present)
+      freshVault=verifyVault(home,jobConfig,active || present)
     }
     if (active && !loaded.stdout.split('\n').some(line=>line.trim()===dashboard)) fail(conflict)
     const pid=active && loaded.stdout.match(/^\s*pid = (\d+)\s*$/m)?.[1]
@@ -173,7 +173,12 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
         !replies.find(x=>x?.id===2)?.result?.tools?.some(x=>x.name==='get_active_context')) fail('MCP 握手失败，请检查 Node 和 src/mcp-server.mjs。')
   }
 
-  const version=standalone?null:run(orca,['--version'])
+  // Preserve Orca installation and consent handling. An existing standalone
+  // checkout has no plugin manifest. Uninstalling Orca can leave one behind.
+  if (!install && fs.existsSync(plist) && !fs.existsSync(manifestPath)) standalone=true
+  const version=standalone?null:run(orca,['--version'],{},!install)
+  if (!version) standalone=true
+  const command='node scripts/setup.mjs'+(standalone?' --standalone':'')
   if (version && (version.status || versionNumber(version.stdout)<versionNumber(template.engines.orca))) fail('请安装并打开 Orca '+template.engines.orca+'。')
   if (run(process.execPath,['scripts/build-mindflow.mjs','--check']).status) fail('构建产物不一致，请先运行 node scripts/build-mindflow.mjs。')
   if (process.getuid()===0 && process.platform==='darwin') fail('请以登录 macOS 桌面的普通用户运行，不要用 sudo。')
@@ -196,6 +201,7 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
     if (probe.status || !caps) fail('无法加载直连模块，请核对仓库版本和 Dashboard 使用的 Node。')
     console.log('独立模式 · Dashboard '+service+' · Codex '+(caps.codex?'可用':'未找到')+' · Antigravity '+(caps.antigravity?'可用':'未找到'))
     if (!caps.codex && !caps.antigravity) fail('Dashboard 未找到 codex 或 agy，请核对 CLI 安装和 LaunchAgent 的 PATH。')
+    if (freshVault && (install || check) && run('git',['--version']).status) fail('首次安装需要 Git。')
     if (check) {
       console.log('只读预检通过。安装或续装请运行 '+command)
       return {ready:service==='ready'}
@@ -233,6 +239,9 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
   if (install && service!=='ready') {
     service=serviceState()
     if (service==='missing') {
+      if (standalone && freshVault) {
+        console.log(initializePersonal()?'已创建本机 personal 分支。':'保留现有分支。界面应用和升级需使用干净的 personal 分支。')
+      }
       const r=run('/bin/bash',['scripts/install-dashboard.sh','--if-absent',...(standalone?['--standalone']:[])],{timeout:35000})
       if (r.status) fail('Dashboard 启动失败，请检查 '+plist+' 和日志后重新运行 '+command+'。')
     } else if (service==='unloaded') {

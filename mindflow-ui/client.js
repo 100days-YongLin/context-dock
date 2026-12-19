@@ -12,7 +12,23 @@
     return login==='signed-in'?'已登录':login==='signed-out'?'未登录':'登录状态未知';
   }
 
+  // Only use the local Dashboard's catalog, even when viewing a remote Hub.
+  function clientChoices(host) {
+    const choices=(host.agents || []).map(a=>({...a,runtime:'orca'}));
+    for (const agent of ['codex','antigravity']) {
+      const status=host.directStatus?.[agent];
+      if (!host.directEngines?.[agent] || status==='missing') continue;
+      const models=status==='ready'?host.directModels?.[agent] || []:[];
+      const login=status==='ready'?'signed-in':status==='signed-out'?'signed-out':'unknown';
+      choices.push({runtime:'direct',agent,model:'default',label:'引擎默认',login,
+        efforts:models.find(m=>m.isDefault)?.efforts || []});
+      for (const row of models) choices.push({runtime:'direct',agent,model:row.id,label:row.label,login,efforts:row.efforts});
+    }
+    return choices;
+  }
+
   function clientState(binding) {
+    if (binding?.question) return '待确认';
     if (!binding?.id && !binding?.state) return '已连接';
     return ({working:'定制中',done:'已完成',failed:'定制失败'})[binding.state] || '状态未知';
   }
@@ -94,17 +110,23 @@
           <button type="button" class="icon-pill-btn" data-action="close-modal">关闭</button></footer>`);
       const body=byId('client-body'),feedback=byId('client-feedback');
       const live=()=>body.isConnected && modal.open && local();
-      let change=null,verification=null,upgrade=null,selected='',started=null;
+      let change=null,verification=null,upgrade=null,selected='',effort='',started=null;
+      let choices=[],question;
+      const choiceKey=a=>JSON.stringify([a.runtime,a.agent,a.model]);
       const action=(op,label,disabled=false,primary=false)=>`<button type="button" class="icon-pill-btn${primary?' primary':''}" data-client-op="${op}" ${disabled?'disabled':''}>${label}</button>`;
       function render() {
         if (!live()) return;
         const s=status || {};
         const b=find(pageId,nodeId);
-        const agents=s.agents || [];
+        choices=clientChoices(s);
+        const agents=choices;
         const job=started || b;
         const ready=!!job?.id && job.state!=='working';
-        const current=agents.findIndex(a=>a.agent===node.agent && a.model===node.model && a.login!=='signed-out');
-        if (!selected) selected=String(current>=0?current:Math.max(0,agents.findIndex(a=>a.login==='signed-in')));
+        question=job?.question;
+        const current=agents.find(a=>a.runtime===(node.runtime || 'orca') && a.agent===node.agent &&
+          a.model===(node.model || 'default') && a.login!=='signed-out');
+        if (!selected && agents.length) selected=choiceKey(current || agents.find(a=>a.runtime===node.runtime && a.agent===node.agent && a.login!=='signed-out') || agents.find(a=>a.login==='signed-in') || agents.find(a=>a.login!=='signed-out') || agents[0]);
+        const selectedIndex=agents.findIndex(a=>choiceKey(a)===selected);
         const files=change?.files || [];
         body.innerHTML=`<div class="client-bar"><strong>${esc(s.version?.slice(0,12) || '版本未知')} · ${esc(s.branch || '分支未知')}</strong>
           <span>${b?clientState(job):s.ready?'已就绪':'未就绪'}</span>${action('refresh','刷新')}</div>
@@ -114,7 +136,11 @@
             <label for="client-prompt">定制指令</label>
             <textarea class="mf-textarea" id="client-prompt" maxlength="32000" rows="3" placeholder="例如，将画布任务卡片的圆角调小，保留深浅主题"></textarea>
             <label for="client-model">本机 Agent 与模型</label>
-            <select class="mf-select" id="client-model">${agents.map((a,i)=>`<option value="${i}" ${i===Number(selected)?'selected':''} ${a.login==='signed-out'?'disabled':''}>${esc([a.agent,a.label || a.model,clientLogin(a.login)].join(' · '))}</option>`).join('') || '<option>暂无可用模型</option>'}</select>
+            <select class="mf-select" id="client-model">${agents.length && selectedIndex<0?'<option value="" selected disabled>请重新选择模型</option>':''}${agents.map((a,i)=>`<option value="${i}" ${i===selectedIndex?'selected':''} ${a.login==='signed-out'?'disabled':''}>${esc([a.runtime==='direct'?'直连':'Orca',a.agent,a.label || a.model,a.runtime==='direct' && a.login==='signed-in'?'可用':clientLogin(a.login)].join(' · '))}</option>`).join('') || '<option>暂无可用模型</option>'}</select>
+            <label id="client-effort-label" for="client-effort" hidden>思考强度</label>
+            <select class="mf-select" id="client-effort" hidden></select>
+            ${question?`<pre class="client-diff">${esc(question.title)}</pre><div class="client-bar">${question.options.map((label,i)=>action('answer-'+i,esc(label))).join('')}</div>`:''}
+            ${job?.runtime==='direct' && job.state==='working'?action('stop','停止定制'):''}
             <small>仅发送上方指令，不附带普通聊天或附件。先生成变更，确认后才应用。</small>
             <div class="client-bar">${action('unbind','解除连接',job?.state==='working')}${action('start','开始定制',true,true)}</div>
           </section>
@@ -132,14 +158,25 @@
         const input=byId('client-prompt'),model=byId('client-model');
         if (input) {
           input.value=drafts.get(key) || '';
-          input.oninput=model.onchange=()=>{
-            selected=model.value;
+          const strength=byId('client-effort');
+          model.onchange=()=>{
+            const a=agents[model.value];
+            if (a && selected!==choiceKey(a)) {selected=choiceKey(a);effort='';}
+            const levels=a?.efforts || [];
+            if (!levels.includes(effort)) effort='';
+            strength.hidden=byId('client-effort-label').hidden=!levels.length;
+            strength.innerHTML='<option value="">引擎默认</option>'+levels.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');
+            strength.value=effort;
+            strength.onchange=()=>{effort=strength.value;};
+            input.oninput();
+          };
+          input.oninput=()=>{
             if (input.value) drafts.set(key,input.value); else drafts.delete(key);
-            const a=agents[Number(selected)];
+            const a=agents[model.value];
             body.querySelector('[data-client-op=start]').disabled=!s.ready || !a || a.login==='signed-out' ||
               job?.state==='working' || !input.value.trim();
           };
-          input.oninput();
+          model.onchange();
         }
       }
       async function execute(op) {
@@ -155,10 +192,19 @@
           change=verification=upgrade=null;
           return;
         }
-        if (op==='start') {
-          const a=status.agents[Number(selected)],prompt=drafts.get(key)?.trim();
+        if (op.startsWith('answer-') || op==='stop') {
+          if (op==='stop') {
+            if (!await askAction('停止本次定制？','已写入隔离工作区的改动会保留。','停止定制',true) || !live()) return;
+            await request('stop',target);
+          } else if (question) {
+            await request('answer',{...target,questionId:question.id,index:Number(op.slice(7))});
+          }
+          started=null;
+        } else if (op==='start') {
+          const a=choices.find(item=>choiceKey(item)===selected),prompt=drafts.get(key)?.trim();
           if (!a || a.login==='signed-out' || !prompt || !status.ready || job?.state==='working') return;
-          const next=await request(op,{...scope,prompt,agent:a.agent,model:a.model});
+          const next=await request(op,{...scope,prompt,agent:a.agent,model:a.model,
+            ...(a.runtime==='direct' && {runtime:'direct',effort})});
           if (!next?.id) throw Error('未收到定制任务标识，请刷新');
           started={...next,state:next.state || 'working'};
           drafts.delete(key);

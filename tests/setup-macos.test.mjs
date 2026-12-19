@@ -197,3 +197,20 @@ test('macOS CLI builds the real Swift window, signs locally and updates only its
   fs.appendFileSync(path.join(app,'Contents/MacOS/MindFlow'),'damage')
   assert.throws(()=>run(),/签名/)
 })
+
+test('one-click installation runs from the clone and opens only after standalone verification',t=>{
+  const {home,root,bin,env,copy,stub,app}=sandbox(t)
+  copy('Install.command')
+  fs.symlinkSync('/usr/bin/dirname',path.join(bin,'dirname'))
+  stub('node','echo "$PWD $@" >> "$HOME/log"; if [[ "$*" == *--doctor ]]; then exit "$CODE"; fi')
+  stub('open','echo "open $1" >> "$HOME/log"')
+  const run=CODE=>spawnSync('/bin/bash',[path.join(root,'Install.command')],{cwd:home,env:{...env,CODE}})
+  assert.equal(run('0').status,1)
+  fs.mkdirSync(path.join(root,'.git'))
+  assert.equal(run('3').status,3)
+  const log=path.join(home,'log')
+  const calls=root+' scripts/setup-macos.mjs --standalone\n'+root+' scripts/setup-macos.mjs --standalone --doctor\n'
+  assert.equal(fs.readFileSync(log,'utf8'),calls)
+  assert.equal(run('0').status,0)
+  assert.equal(fs.readFileSync(log,'utf8'),calls+calls+'open '+app+'\n')
+})

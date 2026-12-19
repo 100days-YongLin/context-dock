@@ -4,7 +4,11 @@
 
 ## 独立安装与原地升级
 
-首次安装按[首页](../README.md#独立安装无需-orca)操作。每次安装、预检和自检都带 `--standalone`。省略时仍走 Orca 插件流程。两个入口共用同一仓库、用户级 Dashboard、App 和 Vault。独立安装保留当前 Git 分支，不生成插件清单，不注册 Orca 插件，不切换远端模式。新装服务只监听 `127.0.0.1:18960`，launchd 在登录后启动并持续守护，退出 App 不会停止服务。
+首次安装按[首页](../README.md#独立安装无需-orca)操作。完整克隆后执行 `./Install.command` 即可完成预检、安装、自检并打开 App。手动独立安装用 `--standalone`，省略该选项的安装命令保留 Orca 插件流程。两个入口共用同一仓库、用户级 Dashboard、App 和 Vault。独立安装不生成插件清单，不注册 Orca 插件，不切换远端模式。新装服务只监听 `127.0.0.1:18960`，launchd 在登录后启动并持续守护，退出 App 不会停止服务。
+
+从干净的官方 `main` 全新安装到默认资料库时，安装器会创建本机 `personal` 分支。已有安装、已挂载资料库或已存在个人分支时，独立安装不会替你切换分支。请保留仓库目录。
+
+**默认自检**　`node scripts/setup-macos.mjs --doctor` 在 Orca CLI 不存在或已有服务且没有插件清单时走独立诊断。可直接运行 `./open-console.sh`，网页入口加 `--web`。若仍装有 Orca 并保留插件清单，但只希望核对直连，请显式加 `--standalone` 运行自检。插件待授权时按原流程核对。
 
 ### 升级前备份
 
@@ -12,11 +16,11 @@
 
 - 保留原仓库及忽略文件、`.contextdock-mount.json`、实际 Vault 全目录（含 `vault.json`、`remote-hub.json`、任务和附件）、原业务工作目录及未提交修改。Dashboard 的 `CONTEXT_DOCK_VAULT` 优先，其次是挂载文件，最后是原仓库的 `ContextVault/`。先确认外置盘在线。已有挂载丢失时先恢复，不能靠新建空目录修复。
 - 备份 `~/Applications/MindFlow.app`、`~/Library/LaunchAgents/local.context-dock.dashboard.plist`、原插件清单和本机 `~/.mindflow-direct-v1/`（如有）。远端 Hub 的数据需在服务器另行备份。保留原 Worker 身份和引擎本地会话。
-- 旧历史仍依赖原 Orca 数据目录（默认 `~/Library/Application Support/orca/`，自定义时看 `ORCA_USER_DATA_PATH`）。保留整个目录，包括 `agent-session-domain.db`、`orca-profile-index.json` 和 `profiles/*/profile-state.db`。复制前退出相关写入进程或使用一致性快照，连同 SQLite 的 WAL、SHM 文件一起保留。独立安装不转换历史，旧节点仍按 Orca 执行。无原库时历史可能不可读，续聊旧节点仍需原 Orca 环境。
+- 旧历史仍依赖原 Orca 数据目录（默认 `~/Library/Application Support/orca/`，自定义时看 `ORCA_USER_DATA_PATH`）。保留整个目录，包括 `agent-session-domain.db`、`orca-profile-index.json` 和 `profiles/*/profile-state.db`。复制前退出相关写入进程或使用一致性快照，连同 SQLite 的 WAL、SHM 文件一起保留。新建独立服务会保留安装时指定的 `ORCA_USER_DATA_PATH`。原有服务不会改写，若使用自定义路径，先核对原 LaunchAgent 中的设置。独立安装不转换历史，旧节点仍按 Orca 执行。无原库时历史可能不可读，续聊旧节点仍需原 Orca 环境。
 
 ### 在原目录更新
 
-仅干净的官方 main 使用 `git pull --ff-only origin main`。个人或开发分支按[更新](#更新)的分支说明处理，保留改动。不要另建仓库替换现有目录。更新源码后依次运行下列命令。
+已在 `personal` 的用户从「入门」→「客户端与版本」检查更新，核对目标后点「升级」。旧独立版仍在干净的官方 `main` 时，先核对 `git status --short --branch`、`git remote get-url origin` 和 `git branch --list personal`，再用 `git pull --ff-only origin main`。若没有同名个人分支，可执行 `git switch --no-track -c personal` 启用界面升级和应用定制。已有同名分支时先核对历史，勿覆盖。开发分支按[更新](#更新)处理，保留改动。不要另建仓库替换现有目录。更新源码后依次运行下列命令。
 
 ```bash
 node scripts/setup.mjs --standalone --check
@@ -82,7 +86,7 @@ node scripts/setup-macos.mjs --doctor
 
 ## 网页入口与手机访问
 
-在 Mac 上选择「文件 → 在浏览器中打开」（⌘O），或访问 [本机画布](http://127.0.0.1:18960/)。只装网页版时，把前述命令的 `scripts/setup-macos.mjs` 换成 `scripts/setup.mjs`，最后运行 `./open-console.sh --web`。已有网页用户只需在更新后的原仓库运行 `node scripts/setup-macos.mjs`。
+在 Mac 上选择「文件 → 在浏览器中打开」（⌘O），或访问 [本机画布](http://127.0.0.1:18960/)。独立网页版按[独立安装说明](../INSTALL.md)操作。Orca 只装网页版时，把前述命令的 `scripts/setup-macos.mjs` 换成 `scripts/setup.mjs`，最后运行 `./open-console.sh --web`。已有网页用户只需在更新后的原仓库运行 `node scripts/setup-macos.mjs`。
 
 App 和网页共用后台服务、项目与已保存的对话。主题和未提交的草稿等本地状态可能各自保留。关窗或退出 App 不会卸载服务，也不会让睡眠中的 Mac 继续执行任务。
 

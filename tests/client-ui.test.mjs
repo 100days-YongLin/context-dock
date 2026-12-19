@@ -121,3 +121,37 @@ test('preview restrictions, post-build diff, confirmation, version and server su
   await run('checkUpdate');await run('update')
   assert.deepEqual(ops.find(p=>p.op==='update'),{op:'update',version:'next'})
 })
+
+test('client selects a local direct model and effort even if the remote host and Orca share its ID',async()=>{
+  const {env,client,snap,byId,requests}=fixture()
+  const page=snap.pages[0],node=page.nodes[0]
+  Object.assign(node,{runtime:'direct',agent:'codex',model:'sample'})
+  snap.hubMode='remote-bridged'
+  snap.catalog={hosts:[{directModels:{codex:[{id:'remote-only'}]}}]}
+  env.result={ready:true,bindings:[{nodeId:node.id,pageId:page.id}],
+    agents:[{agent:'codex',model:'sample',login:'signed-in'}],
+    directEngines:{codex:true},directStatus:{codex:'ready'},
+    directModels:{codex:[{id:'sample',label:'Local model',efforts:['high']}]}}
+  const body=byId('client-body')
+  body.querySelector=()=>({})
+  const model=byId('client-model')
+  model.value='2'
+  await client.read()
+  client.open(page.id,node.id)
+  assert.match(body.innerHTML,/value="2" selected.*直连.*Local model/)
+  assert.doesNotMatch(body.innerHTML,/remote-only/)
+  const strength=byId('client-effort')
+  assert.equal(strength.hidden,false)
+  assert.match(strength.innerHTML,/high/)
+  strength.value='high'
+  strength.onchange()
+  const prompt=byId('client-prompt')
+  prompt.value='调整布局'
+  prompt.oninput()
+  body.onclick({target:{closest:()=>({dataset:{clientOp:'start'}})}})
+  await new Promise(resolve=>setImmediate(resolve))
+  const sent=requests.find(r=>r.op==='start')
+  assert.equal(sent.runtime,'direct')
+  assert.equal(sent.model,'sample')
+  assert.equal(sent.effort,'high')
+})

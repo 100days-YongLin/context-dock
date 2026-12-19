@@ -18,6 +18,10 @@ if [[ $# -eq 0 && -f scripts/setup-macos.mjs && ( -e "$APP" || -L "$APP" ) ]]; t
   exit 0
 fi
 node scripts/setup.mjs --doctor
-env -u ORCA_SHARED_TOOL_PROCESS_PROVIDER -u ORCA_STRUCTURED_SESSION -u ORCA_PROVIDER_TREE \
-  "$ORCA_BIN" tab create --environment local --url "$URL" --json >/dev/null || open "$URL"
+if [[ ! -x "$ORCA_BIN" || ( -f scripts/setup.mjs && ! -f context-dock-plugin/orca-plugin.json ) ]]; then
+  open "$URL"
+else
+  env -u ORCA_SHARED_TOOL_PROCESS_PROVIDER -u ORCA_STRUCTURED_SESSION -u ORCA_PROVIDER_TREE \
+    "$ORCA_BIN" tab create --environment local --url "$URL" --json >/dev/null || open "$URL"
+fi
 echo "MindFlow 画布已打开 $URL"

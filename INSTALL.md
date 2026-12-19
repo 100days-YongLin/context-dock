@@ -4,7 +4,7 @@
 
 使用登录用户的 Mac，准备 macOS 13+、Git、Node.js 22+、Python 3、Swift 命令行工具和已登录的 Codex CLI 或 Antigravity CLI。用 `command -v codex` 或 `command -v agy` 确认至少一项存在。无需安装 Orca 或 npm 依赖。仅在用户要求时安装。
 
-全新安装按[首页独立安装步骤](README.md#独立安装无需-orca)完整克隆并逐条执行。已有安装在原目录按[升级说明](docs/setup.md#独立安装与原地升级)先备份。克隆或升级源码后执行以下步骤。
+全新安装按[首页独立安装步骤](README.md#独立安装无需-orca)完整克隆并运行 `./Install.command`。安装器已包含预检和自检，成功后无需重复安装。已有安装在原目录按[升级说明](docs/setup.md#独立安装与原地升级)先备份。升级源码后或需要分步排障时，依次执行以下步骤。
 
 ```bash
 node scripts/setup.mjs --standalone --check
@@ -14,7 +14,7 @@ node scripts/setup-macos.mjs --standalone --doctor
 open "$HOME/Applications/MindFlow.app"
 ```
 
-只要网页时保留第一步，随后运行 `node scripts/setup.mjs --standalone`、`node scripts/setup.mjs --standalone --doctor` 和 `open http://127.0.0.1:18960/`。独立模式请直接打开 App 或网址，`open-console.sh` 使用默认 Orca 自检。验收报告注明版本、App、服务、引擎可见性和未验证的登录状态。不要替用户发送推理请求。至此结束独立安装。
+只要网页时保留第一步，随后运行 `node scripts/setup.mjs --standalone`、`node scripts/setup.mjs --standalone --doctor` 和 `open http://127.0.0.1:18960/`。也可使用 `./open-console.sh` 或 `./open-console.sh --web`。未安装 Orca 时，默认自检可识别独立模式。验收报告注明版本、App、服务、引擎可见性和未验证的登录状态。不要替用户发送推理请求。至此结束独立安装。
 
 ## 默认 Orca 安装
 

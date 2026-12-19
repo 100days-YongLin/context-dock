@@ -66,6 +66,10 @@ case "$1" in
    echo ' pid = 123' ;;
  bootstrap)
    echo bootstrap >> "$HOME/actions"
+   if [[ "$FAULT" == fresh ]]; then
+     mkdir "$PWD/ContextVault"
+     echo '{}' > "$PWD/ContextVault/vault.json"
+   fi
    : > "$HOME/active" ;;
  *) echo unexpected-launchctl >> "$HOME/actions"; exit 1 ;;
 esac`)
@@ -222,6 +226,8 @@ test('standalone preserves mounted data, remote mode, old history and the origin
   assert.doesNotMatch(job,/ORCA_CLI_COMMAND|fixture-only/)
   standalone()
   standalone(['--doctor'])
+  assert.match(run('--doctor'),/独立模式/) // uninstalled Orca left a stale manifest
+  assert.match(run('open'),/画布已打开/)
   if (process.platform==='darwin') {
     // Existing launchd PATH predates standalone and lacks ~/.local/bin.
     const local=path.join(home,'.local/bin')
@@ -232,7 +238,7 @@ test('standalone preserves mounted data, remote mode, old history and the origin
   for (const fault of ['health','other-job','port']) standalone(['--doctor'],1,fault)
   fs.unlinkSync(path.join(home,'active'))
   standalone()
-  assert.deepEqual(actions(),['bootstrap','bootstrap'])
+  assert.deepEqual(actions(),['bootstrap','browser','bootstrap'])
   assert.equal(fs.readFileSync(plist,'utf8'),job)
   assert.equal(git('branch','--show-current'),'main')
   assert.equal(fs.existsSync(path.join(dir,'ContextVault')),false)
@@ -267,4 +273,28 @@ test('Dashboard starts without Orca on isolated loopback and initializes a fresh
     if (child.exitCode===null && !child.signalCode) child.kill()
     await closed
   }
+})
+
+test('fresh standalone checkout enables personal updates and automatic diagnostics without Orca',t=>{
+  const {env,run,git,actions,manifest,plist,dir}=sandbox(t)
+  fs.unlinkSync(env.ORCA_CLI_COMMAND)
+  fs.unlinkSync(path.join(env.PATH,'node'))
+  fs.symlinkSync(process.execPath,path.join(env.PATH,'node'))
+  fs.writeFileSync(path.join(env.PATH,'codex'),'#!/bin/bash\nexit 1\n',{mode:0o700})
+  const before=git('rev-parse','HEAD')
+  run(['--check','--standalone'])
+  assert.equal(git('branch','--show-current'),'main')
+  run('--standalone',0,'fresh')
+  assert.equal(git('branch','--show-current'),'personal')
+  assert.equal(git('rev-parse','HEAD'),before)
+  assert.equal(fs.existsSync(manifest),false)
+  assert.ok(fs.readFileSync(plist,'utf8').includes(env.ORCA_USER_DATA_PATH))
+  assert.match(run('--doctor'),/独立模式/)
+  fs.writeFileSync(env.ORCA_CLI_COMMAND,'#!/bin/bash\nexit 9\n',{mode:0o700})
+  assert.match(run('--doctor'),/独立模式/)
+  run('open')
+  run('--standalone')
+  assert.deepEqual(actions(),['bootstrap','browser'])
+  assert.equal(git('status','--porcelain'),'')
+  assert.ok(fs.existsSync(path.join(dir,'ContextVault/vault.json')))
 })

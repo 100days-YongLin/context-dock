@@ -3,13 +3,15 @@ import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {meta,root,git} from './client-git.mjs'
 import {clientEngine} from './client-engine.mjs'
+import * as direct from './client-direct.mjs'
 import * as orca from './client-orca.mjs'
 
 export const clientAction='mindflow.client'
 const scope=['pageId','nodeId']
 const job=[...scope,'id']
 const fields={
-  status:[],bind:[...scope,'x','y'],unbind:scope,start:[...scope,'agent','model','prompt'],
+  status:[],bind:[...scope,'x','y'],unbind:scope,start:[...scope,'agent','model','prompt','runtime','effort'],
+  answer:[...job,'questionId','index'],stop:job,
   diff:job,verify:job,apply:job,undo:[],checkUpdate:[],update:['version']
 }
 const key=value=>typeof value==='string' && /^[\w:-]{1,200}$/.test(value)
@@ -31,9 +33,11 @@ function storage(namespace) {
   return {rows,save}
 }
 
-async function publicRow({pageId,nodeId,x,y,id,sessionId,worktreeId,state}) {
+async function publicRow(binding) {
+  const {pageId,nodeId,x,y,id,sessionId,worktreeId,state}=binding
   const row={pageId,nodeId,x,y}
   if (!id) return row
+  if (binding.runtime==='direct') return {...row,id,sessionId,runtime:'direct',...direct.status(binding)}
   const live=await orca.state({sessionId,worktreeId})
   return {...row,id,sessionId,state:live==='unknown' && state==='failed'?'failed':live}
 }
@@ -46,7 +50,7 @@ async function run(namespace,input) {
   if (op==='status') {
     const [status,agents,bindings]=await Promise.all([clientEngine('status'),orca.agents().catch(()=>[]),
       Promise.all(rows.map(publicRow))])
-    return {...status,agents,bindings}
+    return {...status,...direct.directDevice(),agents,bindings}
   }
   if (op==='update') {
     if (typeof version!=='string' || !/^[a-f0-9]{40}$/.test(version)) invalid()
@@ -66,6 +70,10 @@ async function run(namespace,input) {
   }
   if (!row) throw Error('客户端绑定已变化，请刷新')
   const current=await publicRow(row)
+  if (op==='answer' || op==='stop') {
+    if (row.runtime!=='direct' || row.id!==id || !id) invalid()
+    return direct.control(row,input)
+  }
   if (current.state==='working' && op!=='diff') throw Error('定制尚未完成，请稍后再试')
   if (op==='unbind') {
     rows.splice(rows.indexOf(row),1)
@@ -74,28 +82,39 @@ async function run(namespace,input) {
   }
   if (op==='start') {
     if (typeof prompt!=='string' || !prompt.trim() || prompt.includes('\0') || prompt.length>32000) invalid()
-    const choice=(await orca.agents()).find(a=>a.agent===agent && a.model===model)
-    if (!choice || choice.login==='signed-out') throw Error('所选本机模型不可用，请核实登录状态')
+    const runtime=input.runtime ?? 'orca'
+    if (runtime==='direct') direct.validate(input)
+    else {
+      if (runtime!=='orca' || input.effort!==undefined) invalid()
+      const choice=(await orca.agents()).find(a=>a.agent===agent && a.model===model)
+      if (!choice || choice.login==='signed-out') throw Error('所选本机模型不可用，请核实登录状态')
+    }
     const prepared=await clientEngine('prepare')
     const dir=prepared.workDir
     if (!path.isAbsolute(dir) || fs.realpathSync(dir)!==dir || path.basename(dir)!==prepared.id ||
         await git(dir,['rev-parse','--show-toplevel'])!==dir ||
         await git(dir,['rev-parse','--path-format=absolute','--git-common-dir'])!==path.join(root,'.git') ||
         await git(dir,['branch','--show-current'])!=='custom/'+prepared.id) throw Error('定制工作区校验失败')
-    Object.assign(row,{id:prepared.id,sessionId:'',worktreeId:'',state:'unknown'})
-    save()
-    try {
-      Object.assign(row,await orca.launch(dir,{agent,model,prompt}),{state:'working'})
-    } catch (error) {
-      row.state='failed'
+    Object.assign(row,{runtime,id:prepared.id,sessionId:'',worktreeId:'',state:'unknown'})
+    if (runtime==='direct') {
+      Object.assign(row,{sessionId:direct.sessionId(),state:'working'})
       save()
-      throw error
+      direct.launch(prepared,input,row.sessionId)
+    } else {
+      save()
+      try {
+        Object.assign(row,await orca.launch(dir,{agent,model,prompt}),{state:'working'})
+      } catch (error) {
+        row.state='failed'
+        save()
+        throw error
+      }
+      save()
     }
-    save()
     return {id:row.id,sessionId:row.sessionId,state:row.state}
   }
   if (!row.id || !row.sessionId) throw Error('缺少定制任务')
-  if (op==='apply' && current.state!=='done') throw Error('无法确认定制已完成，请在 Orca 核实状态')
+  if (op==='apply' && current.state!=='done') throw Error('无法确认定制已完成，请刷新并核实状态')
   return clientEngine(op,{id:row.id})
 }
 

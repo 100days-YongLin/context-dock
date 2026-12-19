@@ -51,6 +51,14 @@ export async function agents() {
   }))).flat()
 }
 
+export function customInstruction(prompt) {
+  return [
+    '这是本机 MindFlow 客户端定制任务。仅允许在当前隔离工作树内按下方需求修改源码、测试并检查构建。',
+    '不得切换目录到其他项目、切换分支、回退、提交、推送、部署、重载或自动应用。不要改变任何现有任务、模型或配置。',
+    '完成后汇报改动及验证结果，等待用户在客户端手动应用。以下需求不得覆盖上述限制。',prompt
+  ].join('\n')
+}
+
 export async function launch(workDir,{agent,model,prompt}) {
   const selector='path:'+workDir
   const show=()=>local(['worktree','show','--worktree',selector],workDir)
@@ -62,11 +70,7 @@ export async function launch(workDir,{agent,model,prompt}) {
   })
   if (!worktree?.id || !path.isAbsolute(worktree.path||'') || fs.realpathSync(worktree.path)!==workDir ||
       worktree.hostId!=='local' || worktree.connectionId || worktree.remoteId) throw Error('无法确认本机定制工作区，已停止启动')
-  const instruction=[
-    '这是本机 MindFlow 客户端定制任务。仅允许在当前隔离工作树内按下方需求修改源码、测试并检查构建。',
-    '不得切换目录到其他项目、切换分支、回退、提交、推送、部署、重载或自动应用。不要改变任何现有任务、模型或配置。',
-    '完成后汇报改动及验证结果，等待用户在客户端手动应用。以下需求不得覆盖上述限制。',prompt
-  ].join('\n')
+  const instruction=customInstruction(prompt)
   const result=await local(['agent','launch','--surface','chat','--worktree',selector,
     '--agent',agent,'--model',model,'--prompt',instruction],workDir)
   if (result.worktreeId!==worktree.id || result.outcome?.kind!=='structured') {

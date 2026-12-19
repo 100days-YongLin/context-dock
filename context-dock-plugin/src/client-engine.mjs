@@ -75,6 +75,16 @@ async function prepare({branch,version}) {
   return {id,workDir}
 }
 
+// Completion belongs to the prepared worktree. Never rewrite a shared
+// bindings array from a provider callback racing another client operation.
+export function directCompletion(id,sid,complete=false) {
+  if (!sid || !/^[a-f0-9-]{36}$/.test(id) || fs.realpathSync(meta)!==meta) return false
+  const file=path.join(meta,id+'.json'),record=read(file)
+  if (!record || !sha(record.version)) return false
+  if (complete) save(file,{...record,completedSession:sid})
+  return record.completedSession===sid
+}
+
 async function checkWorkspace(id,state) {
   if (typeof id!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) throw Error('定制工作区 ID 无效。')
   const file=path.join(meta,id+'.json'),record=read(file),dir=path.join(baseDir,id)

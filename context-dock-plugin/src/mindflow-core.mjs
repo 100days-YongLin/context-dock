@@ -8,6 +8,7 @@ import {assertAvailable,claimSession,busy,observeSession,recordDispatchError,sen
 import {claimDispatch,graphTransaction} from './mindflow-lock.mjs'
 import {serveDelivery,downloadDelivery} from './direct-delivery-files.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
+import {planDevice} from './local-plan-device.mjs'
 import {localReference,checkFirstTurn,localTaskHistory} from './local-handoff.mjs'
 import {answerLocalOrca} from './local-question-answer.mjs'
 import { handoffBusy, launchPolicy, questionReply, buildHandoff } from './handoff.mjs'
@@ -456,6 +457,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
         if (!n.orcaSessionId || isCodexThread(n)) continue
         const liveA = liveAgentMap.get(n.orcaSessionId)
         if (!directNode(n)) syncLiveModel(n,liveA?.model,liveA?.effort)
+        else if (!n.workDir && liveA?._hostKey==='local' && liveA.cwd) n.workDir=liveA.cwd
         if (liveA?.parentSessionId && !n.parentId && !n.manualRoot && !n.manualParent) {
           const parentNode = p.nodes.find((x) => x.orcaSessionId === liveA.parentSessionId)
           if (parentNode && !wouldCreateCycle(p.nodes, n.id, parentNode.id)) {
@@ -646,7 +648,7 @@ async function dispatchLocalPlan(root,host,type,payload) {
 
 async function runPlanStep(root,node,workDir,signal,requestId) {
   if (runtimeOf(node)==='direct') {
-    validateDirectModel(directDevice(),node)
+    validateDirectModel(await deviceForChoice(node),node)
     return {...await sendDirect(node,workDir,node.prompt,{signal,requestId,vaultDir:root}),execWorkDir:workDir}
   }
   const options={cwd:workDir,timeoutMs:25000,signal}
@@ -680,13 +682,15 @@ function localScheduler(root) {
     const projects=index.projects.filter(p=>!p.hostId || p.hostId==='local')
     target={...catalog.hosts[0],models:catalog.models,agents:index.agents,projects}
   }
-  async function refresh() {
+  async function refresh(input) {
     if (!refreshing) refreshing=(async()=>{
       const catalog=await discoverOrcaCatalog()
       const live=await fetchLiveAgentsByHost([])
       update(catalog,await indexOrca(catalog.projects,[...live.values()]))
     })().finally(()=>{refreshing=null})
-    return refreshing
+    await refreshing
+    const device=await planDevice(engine,target,input)
+    if (device) Object.assign(target,device)
   }
   const scheduler={...engine,update,refresh}
   schedulers.set(root,scheduler)
@@ -696,7 +700,7 @@ function localScheduler(root) {
 
 export async function runLocalMindflowPlan(vaultDir,input) {
   const scheduler=localScheduler(ensureVault(vaultDir))
-  if (!['list','get','chat','save','template'].includes(input.op)) await scheduler.refresh()
+  if (!['list','get','chat','save','template'].includes(input.op)) await scheduler.refresh(input)
   return scheduler.action(input)
 }
 
@@ -1267,6 +1271,15 @@ export async function mutateMindflowGraph(
   const root = ensureVault(vaultDir)
 
   requireManaged(payload)
+  // A direct session is bound to one local cwd and engine. A picker can be
+  // stale or refer to another workspace. Read the binding before graph lock.
+  let binding
+  if (op==='importSession' && isDirectSid(payload.orcaSessionId)) {
+    if (payload.host && payload.host!=='local') throw Error('只能导入本机直连会话')
+    const {cwd,agent,model,effort}=await directHistory(payload.orcaSessionId)
+    if (!cwd || (payload.agent && payload.agent!==agent)) throw Error('无法核对直连会话目录或引擎，请刷新后重新导入')
+    binding={cwd,agent,model,effort}
+  }
   if (payload.handoffFrom!==undefined && (op!=='addNode' || payload.runtime!=='direct' || !payload.pageId))
     throw Error('接力仅支持在原工作区新建直连任务')
   if (payload.runtime==='direct' && ['addPage','addNode','updateNode'].includes(op)) await deviceForChoice(payload)
@@ -1429,6 +1442,7 @@ export async function mutateMindflowGraph(
       const existing = page.nodes.find(n => n.orcaSessionId === payload.orcaSessionId)
       if (existing) {
         if (payload.editLabel) throw Error('会话已关联，请在任务列表中编辑')
+        if (binding) existing.workDir=binding.cwd
         if (typeof payload.duty === 'string') existing.duty = normalizeDuty(payload.duty)
         page.selectedNodeId = existing.id
         if (st.activePageId === page.id) st.selectedNodeId = existing.id
@@ -1437,15 +1451,16 @@ export async function mutateMindflowGraph(
       const newId = uid('node')
       const direct=isDirectSid(payload.orcaSessionId)
       if (payload.runtime && payload.runtime!==(direct?'direct':'orca')) throw Error('会话与运行方式不匹配')
-      const agent = payload.agent || 'antigravity'
-      const model = payload.model || ''
+      const agent = binding?.agent || payload.agent || 'antigravity'
+      const model = binding?.model ?? (payload.model || '')
       const host = payload.host || 'local'
       if (page.dismissedSessions) page.dismissedSessions=page.dismissedSessions.filter(sid=>sid!==payload.orcaSessionId)
       const imported={
         runtime:direct?'direct':'orca',
         id: newId,
         parentId: payload.parentId || null,
-        workDir: payload.workDir || '',
+        workDir: binding?.cwd || payload.workDir || '',
+        ...(binding && {effort:binding.effort || '',launchedEffort:binding.effort || ''}),
         duty: normalizeDuty(payload.duty),
         note: typeof payload.note === 'string' ? payload.note.trim().slice(0,500) : '',
         title: payload.editLabel && payload.title?.trim() || shortTitle(payload.title || '导入对话'),

@@ -119,6 +119,47 @@ async function answer() {
   assert.equal(fs.readFileSync('answers','utf8'),'sent\n')
 }
 
+async function cold() {
+  init(parent)
+  const step={id:'one',kind:'task',runtime:'direct',host:'local',model:'codex::first',effort:'low',title:'draft',dir:home}
+  const start=async change=>{
+    const plan=await api('plan',{op:'save',pageId:'p',plan:{title:'cold',goal:'fixture',mode:'auto',steps:[{...step,...change}]}})
+    return api('plan',{op:'start',id:plan.id,rev:plan.rev})
+  }
+  await start({})
+  await until(()=>logs().length===1)
+  assert.deepEqual(JSON.parse(fs.readFileSync('selection','utf8')),{agent:'codex',model:'first',effort:'low'})
+  await assert.rejects(start({effort:'high'}),/强度/)
+  await assert.rejects(start({model:'antigravity::first'}),/登录/)
+  assert.equal(logs().length,1)
+}
+
+async function rebind() {
+  const cwd=path.join(home,'project')
+  fs.mkdirSync(cwd)
+  init({...parent,orcaSessionId:'',workDir:cwd,model:'first',effort:'low',runtime:'direct'})
+  const result=await api('runNode',{...ids,promptOverride:'first message'})
+  const id=result.pages[0].nodes[0].orcaSessionId
+  await until(()=>fs.existsSync(path.join(cwd,'calls')))
+  init(parent)
+  const snap=await api('getSnapshot',{})
+  const session=snap.orcaSessions.find(s=>s.orcaSessionId===id)
+  assert.equal(session.workDir,cwd)
+  const request={op:'importSession',pageId:'p',orcaSessionId:id,runtime:'direct',workDir:home}
+  await assert.rejects(api('mutate',{...request,host:'remote'}),/本机/)
+  await assert.rejects(api('mutate',{...request,agent:'antigravity'}),/引擎/)
+  const imported=await api('mutate',request)
+  const bound=imported.pages[0].nodes.find(n=>n.orcaSessionId===id)
+  assert.equal(bound.workDir,cwd)
+  assert.equal(bound.agent,'codex')
+  assert.equal(bound.model,'first')
+  assert.equal(bound.effort,'low')
+  await api('runNode',{pageId:'p',nodeId:bound.id,promptOverride:'continue'})
+  await until(()=>fs.readFileSync(path.join(cwd,'calls'),'utf8').trim().split('\n').length===2)
+  assert.equal(logs().length,0)
+  assert.equal(nodes().find(n=>n.id===bound.id).orcaSessionId,id)
+}
+
 try {
-  await ({queue,handoff,answer})[scenario]()
+  await ({queue,handoff,answer,cold,rebind})[scenario]()
 } finally { dashboard.stopDashboardServer() }

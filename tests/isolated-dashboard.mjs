@@ -18,10 +18,20 @@ export async function dashboardProcess(t,scenario) {
   for (const file of fs.readdirSync(plugin).filter(name=>name.endsWith('.mjs')))
     fs.copyFileSync(new URL(file,plugin),path.join(src,file))
   fixtureCatalog(src)
+  if (scenario==='cold') fs.writeFileSync(path.join(src,'direct-catalog.mjs'),`
+    export {validModelId} from './direct-catalog-original.mjs'
+    let loaded=false,probe
+    export const directCatalog=()=>({directStatus:{codex:'unknown',antigravity:'signed-out'},
+      directModels:{codex:loaded?[{id:'first',label:'First',efforts:['low']}]:[],antigravity:[]}})
+    export async function refreshDirectCatalog() {
+      probe ??= new Promise(resolve=>setTimeout(()=>{ loaded=true; resolve(directCatalog()) },500))
+      return probe
+    }`)
   fs.writeFileSync(path.join(src,'direct-provider.mjs'),`
     import fs from 'node:fs'
     export const directCapabilities=()=>({codex:true,antigravity:true})
-    export async function runProvider({cwd,prompt,onSession,onEvent,providerId}) {
+    export async function runProvider({cwd,prompt,onSession,onEvent,providerId,agent,model,effort}) {
+      fs.writeFileSync(cwd+'/selection',JSON.stringify({agent,model,effort}))
       fs.appendFileSync(cwd+'/calls',JSON.stringify(prompt)+'\\n')
       onSession(providerId || 'fixture')
       onEvent({kind:'message',role:'assistant',text:'private response'})

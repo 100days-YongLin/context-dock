@@ -372,7 +372,17 @@ export function createStandaloneHub({
     return liveSessionMap
   }
 
-  const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchJobToWorker,
+  // Different plans may both have an s1. Keep each in-flight direct receipt
+  // until a concurrent stop can target its exact session.
+  const planDispatches=new Map()
+  async function dispatchPlan(host,type,payload,timeout) {
+    const result=dispatchJobToWorker(host,type,payload,timeout)
+    if (type!=='runNode' || payload.node.runtime!=='direct') return result
+    const key=payload.planId+':'+payload.node.id
+    planDispatches.set(key,result)
+    try { return await result } finally { planDispatches.delete(key) }
+  }
+  const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchPlan,
     worker:id=>freshHeartbeat(workers.get(id)) ? workers.get(id) : null,
     pages:()=>readState().pages,changed:()=>queueMicrotask(broadcastChanged)})
   function buildSnapshot(raw=readState()) {
@@ -1238,11 +1248,6 @@ export function createStandaloneHub({
         if (name === 'mindflow.getSnapshot') {
           output = buildSnapshot()
         } else if (name === 'mindflow.plan') {
-          if (['save','generate'].includes(input.op)) {
-            const source=readState().pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===(input.nodeId || input.source))
-            if (input.runtime==='direct' || runtimeOf(source)==='direct' || input.plan?.steps?.some?.(s=>s.runtime==='direct'))
-              throw Error('当前派活计划仅支持 Orca，请使用直连子任务')
-          }
           output = await plans.action(input)
         } else if (name === 'mindflow.previewBotCard') {
           output=bots.preview(input,buildSnapshot())
@@ -1711,6 +1716,18 @@ export function createStandaloneHub({
 
   const legacy=legacyHandoffs({read:readState,save:saveState,dispatch:dispatchJobToWorker,live:collectLiveSessionMap})
   const dispatchHosts=new Map()
+  function cancelQueuedRun(host,nodeId,planId) {
+    const queue=workers.get(host)?.queue
+    const index=queue?.findIndex(job=>['runNode','direct:runNode'].includes(job.type) &&
+      job.payload.node.id===nodeId && job.payload.planId===planId)
+    if (!(index>=0)) return false
+    const [job]=queue.splice(index,1)
+    const pending=pendingJobs.get(job.jobId)
+    clearTimeout(pending.timer)
+    pendingJobs.delete(job.jobId)
+    pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
+    return true
+  }
   async function executeNodeStop(input) {
     const node=stopTarget(readState(),input)
     messageQueue.setPaused(input,true)
@@ -1718,22 +1735,19 @@ export function createStandaloneHub({
     broadcastChanged()
     const interrupt=(host,payload)=>dispatchJobToWorker(host,'stopNode',payload)
     let result
-    if (node.planId) result=await stopPlan(plans,node.planId,interrupt)
+    if (node.planId) result=await stopPlan(plans,node.planId,async(host,payload)=>{
+      if (cancelQueuedRun(host,payload.nodeId,node.planId)) return {mode:'aborted'}
+      const receipt=planDispatches.get(node.planId+':'+payload.nodeId)
+      const sid=receipt ? (await receipt).orcaSessionId : payload.orcaSessionId
+      return interrupt(host,isDirectSid(sid) ? {orcaSessionId:sid} : payload)
+    })
     else {
       const nodeId=node.id, orcaSessionId=node.orcaSessionId
       const target=dispatchHosts.get(input.pageId+'::'+nodeId)
       const cancelling=legacy.cancel(input.pageId+'::'+nodeId)
       const owner=!cancelling && orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
-      const queue=workers.get(target)?.queue
-      const index=queue?.findIndex(job=>['runNode','direct:runNode'].includes(job.type) && job.payload.node.id===nodeId)
-      if (index>=0) {
-        const [job]=queue.splice(index,1)
-        const pending=pendingJobs.get(job.jobId)
-        clearTimeout(pending.timer)
-        pendingJobs.delete(job.jobId)
-        pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
-        result={mode:'aborted'}
-      } else if (target && target!==owner) result=await interrupt(target,{nodeId})
+      if (cancelQueuedRun(target,nodeId)) result={mode:'aborted'}
+      else if (target && target!==owner) result=await interrupt(target,{nodeId})
       if (owner) result=await interrupt(owner,{nodeId,orcaSessionId})
     }
     return {mode:result?.mode || 'already_done',snapshot:buildSnapshot()}

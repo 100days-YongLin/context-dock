@@ -13,7 +13,7 @@ const provider=`
 export const directCapabilities=()=>({codex:true,antigravity:true})
 export async function runProvider({agent,providerId,cwd,onSession,onEvent,onQuestion,prompt,signal}) {
   onSession(providerId || 'private-id')
-  if (prompt.endsWith('hold')) return new Promise(resolve=>signal.addEventListener('abort',resolve))
+  if (prompt.endsWith('hold') || prompt.includes('plan-hold')) return new Promise(resolve=>signal.addEventListener('abort',resolve))
   const text=prompt==='ask' ? await onQuestion({title:'Continue?',options:['No','Yes']})
     : [agent,providerId?'resume':'launch',cwd].join('|')
   onEvent({kind:'message',role:'assistant',text})
@@ -149,4 +149,63 @@ for (const embedded of [false,true]) test((embedded?'embedded':'standalone')+' d
   assert.equal(old.orcaSessionId,'legacy')
   assert.deepEqual(old.messageQueue,legacy.messageQueue)
   assert.equal(current.orcaSessionId,sid)
+
+  const step={id:'a',kind:'task',title:'step',host:'fixture',dir:cwd,runtime:'direct',model:'antigravity::default'}
+  const saved=await api('plan',{op:'save',pageId:'p',source:handoff.nodeId,
+    plan:{title:'plan',goal:'plan-hold',mode:'auto',steps:[step]}})
+  const {id,rev}=saved
+  await api('plan',{op:'start',id,rev})
+  const read=()=>api('plan',{op:'get',id})
+  let plan=await read()
+  for (let i=0;i<100 && !plan.steps[0].sid;i++) { await delay(20); plan=await read() }
+  const planSid=plan.steps[0].sid
+  assert.match(planSid,/^.{8}-.{4}-8/)
+  const history=()=>api('plan',{op:'chat',id,sid:planSid})
+  assert.equal((await history()).agent,'antigravity')
+  assert.equal((await history()).state,'working')
+  assert.equal((await api('stopNode',{pageId:'p',nodeId:saved.nodeId})).mode,'paused')
+  for (let i=0;i<60 && (await history()).state!=='interrupted';i++) await delay(20)
+  assert.equal((await history()).state,'interrupted')
+  assert.equal((await read()).state,'paused')
+})
+
+test('stopping a direct plan removes unclaimed jobs and follows a claimed launch to its exact UUID',async t=>{
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'plan-stop-'))
+  const {server}=createStandaloneHub({dataDir,authToken:'fixture'})
+  t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(dataDir,{recursive:true,force:true})})
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const call=async(route,body)=>{
+    const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{
+      method:body?'POST':'GET',headers:{authorization:'Bearer fixture'},body:JSON.stringify(body),signal:AbortSignal.timeout(4000)})
+    const data=await res.json()
+    assert.ok(data.ok,data.error)
+    return data
+  }
+  const api=async(name,input={})=>(await call('request',{name:'mindflow.'+name,input})).output
+  const heartbeat=()=>call('worker/heartbeat',{workerId:'mac',capabilities:{directEngines:{codex:true}},agents:[]})
+  await heartbeat()
+  const pageId=(await api('getSnapshot')).activePageId
+  const launch=async()=>{
+    const step={id:'s1',kind:'task',title:'step',host:'mac',dir:'/project',runtime:'direct',model:'codex::default'}
+    const {id,rev,nodeId}=await api('plan',{op:'save',pageId,plan:{title:'plan',goal:'test',mode:'auto',steps:[step]}})
+    await api('plan',{op:'start',id,rev})
+    return {id,nodeId,pageId}
+  }
+  const first=await launch()
+  await api('stopNode',first)
+  assert.deepEqual((await heartbeat()).jobs,[])
+  const second=await launch()
+  const [job]=(await heartbeat()).jobs
+  assert.equal(job.type,'direct:runNode')
+  const stopped=api('stopNode',second)
+  for (let i=0;i<50 && (await api('plan',{op:'get',id:second.id})).state!=='paused';i++) await delay(10)
+  const sid='11111111-1111-8111-a111-111111111111'
+  const result=(jobId,value)=>call('worker/result',{workerId:'mac',jobId,result:value})
+  await result(job.jobId,{orcaSessionId:sid,execWorkDir:'/project'})
+  const [interrupt]=(await call('worker/poll?workerId=mac')).jobs
+  assert.equal(interrupt.type,'direct:stopNode')
+  assert.deepEqual(interrupt.payload,{orcaSessionId:sid})
+  await result(interrupt.jobId,{mode:'requested'})
+  assert.equal((await stopped).mode,'paused')
 })

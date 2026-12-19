@@ -2,13 +2,20 @@ import { isCodexThread, requireManaged } from './codex-native.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {definition,dependency,descendants,findStep,generatedDefinition,instruction,parseReceipt} from './plan-graph.mjs'
+import {isDirectSid} from './direct-store.mjs'
+import {stepRuntime,definition,dependency,descendants,findStep,generatedDefinition,instruction,parseReceipt} from './plan-graph.mjs'
 
 const uid=()=>randomUUID().replaceAll('-','')
 const active=s=>['running','sending'].includes(s.state)
 const done=s=>['done','skipped'].includes(s.state)
 const assert=(value,msg)=>{if(!value) throw Error(msg)}
 const copy=structuredClone
+
+function checkBinding(step,sid) {
+  const runtime=stepRuntime(step)
+  assert(!sid || (runtime==='direct')===isDirectSid(sid),'计划会话与运行方式不匹配，请核对原会话')
+  return runtime
+}
 
 const conclusion=p=>p.steps.filter(s=>s.state==='done' && s.result).at(-1)?.result || ''
 
@@ -24,7 +31,7 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
       requireManaged(source)
       assert(!p.source || source,'任务已移除，请重新打开派活')
       assert(!source || !locks.has(page.id+'::'+source.id),'任务正在派发，请稍后再试')
-      if (source && !source.orcaSessionId && !source.planId) {
+      if (source && !source.orcaSessionId && !source.planId && !source.messageQueue?.length) {
         node=source
         node.usePlanTitle=!node.titleEdited && /^(新子任务|新任务|子分支任务|新建子分支任务|新主事项|新建独立主事项|.*主控事项)$/.test(node.title)
       } else {
@@ -54,7 +61,13 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
     }
     if (!node) return st
     if (node.usePlanTitle) node.title=p.title
-    node.host=p.steps[0]?.host || node.host
+    const first=p.steps.find(s=>s.kind!=='human')
+    node.host=first?.host || node.host
+    if (first && !node.orcaSessionId) {
+      node.runtime=stepRuntime(first)
+      const [agent,model]=first.model.split('::')
+      Object.assign(node,{agent,model})
+    }
     // Independent branches may finish in a different order from the step list.
     const latest=p.steps.reduce((prev,s)=>s.state==='done' && s.result &&
       (!prev || s.ended>=prev.ended) ? s : prev,null)
@@ -94,6 +107,7 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
           page.nodes.push(stepNode)
         }
         if (stepNode.usePlanTitle && !stepNode.titleEdited) stepNode.title = s.title
+        stepNode.runtime = stepRuntime(s)
         stepNode.host = s.host || stepNode.host
         stepNode.agent = sAgent || stepNode.agent
         stepNode.model = sModel || stepNode.model
@@ -163,13 +177,20 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
   }
   const list=()=>db.plans.map(summary).sort((a,b)=>b.updated-a.updated)
   for(const p of db.plans) for(const s of p.steps) if(s.state==='sending') {
-    stop(p,s,'重启时派发未确认，请先核对 Orca 再重试')
+    stop(p,s,'重启时派发未确认，请先核对会话再重试')
     stamp(p)
   }
   function validateTarget(s) {
     requireManaged({model:s.model,orcaSessionId:s.sid})
     const w=worker(s.host)
     assert(w,'设备离线，请恢复连接后重试')
+    if (checkBinding(s,s.sid)==='direct') {
+      const [agent]=s.model.split('::')
+      assert(w.directEngines?.[agent]===true,'目标设备缺少所选直连引擎，请检查 Worker 和 CLI')
+      assert(path.isAbsolute(s.dir),'直连计划需要目标设备上的绝对工作目录')
+      return w
+    }
+    assert(w.orcaAvailable!==false,'目标设备的 Orca 不可用')
     assert(s.dir && w.projects.some(x=>x.workDir===s.dir),'该设备上找不到指定项目目录')
     assert(w.models.some(m=>m.value===s.model),'该设备未列出所选模型')
     return w
@@ -211,6 +232,20 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     const routed=p.steps.some(n=>n.deps.some(d=>d.id===s.id && d.on==='fail'))
     if (!routed || !['condition','human','review'].includes(s.kind)) stop(p,s,'未通过，请核对结果后处理')
   }
+  async function dispatchStep(p,s,prompt,timeout) {
+    const [agent,model]=s.model.split('::')
+    const runtime=checkBinding(s,s.sid)
+    const result=await dispatch(s.host,'runNode',{workDir:s.dir,workflow:true,planId:p.id,
+      ...(runtime==='direct' && {requestId:p.id+':'+s.token}),
+      node:{id:s.id,title:s.title,runtime,agent,model,prompt,workDir:s.dir,orcaSessionId:s.sid || ''},
+      modelChanged:false,forceNewLaunch:!s.sid},timeout)
+    assert(result?.orcaSessionId && (!s.sid || result.orcaSessionId===s.sid),'未确认会话，请核实后重试')
+    checkBinding(s,result.orcaSessionId)
+    s.sid=result.orcaSessionId
+    assert(!result.remappedWorkDir && (!result.execWorkDir || result.execWorkDir===s.dir),'实际执行目录不匹配，已停止后续派发')
+    s.state='running'
+    s.lastRead=0
+  }
   async function launch(p,s) {
     try {
       validateTarget(s)
@@ -218,24 +253,34 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       s.token=uid()
       const prompt=instruction(p,s)
       assert(Buffer.byteLength(prompt)<115000,'步骤上下文太长，请精简资料后再运行')
-      const [agent,model]=s.model.split('::')
       p.used++
       s.started=Date.now()
       s.state='sending'
-      log(p,s,'派发至 '+s.host+' · '+model)
+      log(p,s,'派发至 '+s.host+' · '+s.model)
       stamp(p)
-      const result=await dispatch(s.host,'runNode',{workDir:s.dir,workflow:true,
-        node:{id:s.id,title:s.title,agent,model,prompt,workDir:s.dir,orcaSessionId:s.sid || ''},
-        modelChanged:false,forceNewLaunch:!s.sid},32000)
-      assert(result?.orcaSessionId && (!s.sid || result.orcaSessionId===s.sid),'未确认会话，请在 Orca 核实后重试')
-      s.sid=result.orcaSessionId
-      assert(!result.remappedWorkDir && (!result.execWorkDir || result.execWorkDir===s.dir),'实际执行目录不匹配，已停止后续派发')
-      s.state='running'
+      await dispatchStep(p,s,prompt,32000)
       log(p,s,'等待本轮结果')
     } catch(e) {stop(p,s,e.message)}
     stamp(p)
   }
+  async function supplement(p,s,message) {
+    try {
+      validateTarget(s)
+      assert(p.used<p.budget,'已达到本次模型调用上限')
+      p.used++
+      s.token=uid()
+      s.state='sending'
+      delete s.supplements
+      log(p,s,'补充执行要求')
+      stamp(p)
+      const prompt=message+'\n请用新标记结束本轮，最后单独一行写 MF_'+s.token+' PASS 或 MF_'+s.token+' FAIL。'
+      await dispatchStep(p,s,prompt,20000)
+      s.started=Date.now()
+    } catch(e){stop(p,s,e.message)}
+    stamp(p)
+  }
   async function inspect(p,s) {
+    try { checkBinding(s,s.sid) } catch (e) { stop(p,s,e.message);stamp(p);return }
     const w=worker(s.host)
     if(Date.now()-s.started>p.timeout*60000) {
       stop(p,s,'等待结果超时，请检查会话，原会话可能仍在运行')
@@ -245,6 +290,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     if(!w) return
     const agent=w.agents.find(a=>a.orcaSessionId===s.sid)
     if(!agent || ['working','waiting','blocked'].includes(agent.state)) return
+    if (agent.state==='interrupted') { stop(p,s,'步骤已停止，请核对会话后重试'); stamp(p); return }
     if (agent.state==='failed') { stop(p,s,agent.lastError || '执行失败'); stamp(p); return }
     let receipt=parseReceipt(agent.lastAssistantMessage,s.token)
     if(!receipt) {
@@ -254,12 +300,19 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       try {
         const chat=await dispatch(s.host,'readChat',{orcaSessionId:s.sid},12000)
         if(s.state!=='running' || p.state==='cancelled' || chat.state==='working') return
+        if (chat.orcaSessionId && chat.orcaSessionId!==s.sid) return
+        if (['waiting','blocked'].includes(chat.state)) return
+        if (chat.state==='interrupted') { stop(p,s,'步骤已停止，请核对会话后重试'); stamp(p); return }
         if (chat.state==='failed') { stop(p,s,chat.lastError || '执行失败'); stamp(p); return }
         const last=chat.entries?.findLast(e=>e.role==='assistant'||e.role==='user')
         if(last?.role==='assistant') receipt=parseReceipt(last.text,s.token)
       } catch {return}
     }
     if(receipt) {
+      if (s.runtime==='direct' && s.supplements?.length) {
+        if (p.state==='running') await supplement(p,s,s.supplements.join('\n\n'))
+        return
+      }
       settle(p,s,receipt.verdict,receipt.result)
       stamp(p)
     } else if(Date.now()-s.started>90000 && agent.state==='done') {
@@ -326,7 +379,9 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       if(op==='generate') {
         assert(def.steps.length===1 && def.steps[0].kind==='plan','规划请求无效')
         p.generating=true
-        p.implementModel=String(input.implementModel || 'codex::gpt-6.3-astra')
+        const planner=def.steps[0]
+        p.implementModel=String(input.implementModel || (planner.runtime==='direct'?planner.model:'codex::gpt-6.3-astra'))
+        p.implementRuntime=stepRuntime({runtime:input.implementRuntime ?? planner.runtime,model:p.implementModel})
         p.requestedMode=p.mode
         p.mode='auto'
         p.steps[0].confirm=false
@@ -351,6 +406,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       const sid=input.sid || s?.sid
       const owner=[...p.steps,p.generator].find(n=>n && (n.sid===sid || n.attempts?.some(a=>a.sid===sid)))
       assert(sid && owner,'找不到本次执行的对话')
+      checkBinding(owner,sid)
       return dispatch(owner.host,'readChat',{orcaSessionId:sid,cursor:input.cursor},11000)
     }
     assert(input.rev===p.rev,'计划已更新，请刷新后再操作')
@@ -359,20 +415,15 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       const message=String(input.note || '').trim()
       assert(message && message.length<=3000 && p.used<p.budget,'请检查指令长度和剩余额度')
       validateTarget(s)
-      const [agent,model]=s.model.split('::')
-      p.used++
-      s.token=uid()
-      s.state='sending'
-      log(p,s,'补充执行要求')
-      stamp(p)
-      try {
-        const prompt=message+'\n请用新标记结束本轮，最后单独一行写 MF_'+s.token+' PASS 或 MF_'+s.token+' FAIL。'
-        const r=await dispatch(s.host,'runNode',{workflow:true,workDir:s.dir,node:{title:s.title,agent,model,workDir:s.dir,orcaSessionId:s.sid,prompt}},20000)
-        assert(r?.orcaSessionId===s.sid,'会话已变化，请确认')
-        s.state='running'
-        s.started=Date.now()
-      } catch(e){stop(p,s,e.message)}
-      stamp(p)
+      if (s.runtime==='direct') {
+        // The CLI accepts only one turn at a time. Keep the original token
+        // until its final receipt and persist notes before acknowledging them.
+        assert((s.supplements?.length || 0)<20,'补充指令队列已满')
+        s.supplements ??= []
+        s.supplements.push(message)
+        log(p,s,'补充指令已排队，当前回合结束后发送')
+        stamp(p)
+      } else await supplement(p,s,message)
       return copy(p)
     }
     if(op==='template') {
@@ -392,7 +443,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     } else if(op==='cancel') {
       assert(['running','paused'].includes(p.state),'当前计划没有运行')
       p.state='cancelled'
-      log(p,null,'取消后续派发，已启动的 Orca 会话保留')
+      log(p,null,'取消后续派发，已启动的会话保留')
     } else {
       assert(p.state==='running' && s,'请先启动或恢复计划')
       const note=String(input.note||'').trim().slice(0,3000)
@@ -407,6 +458,10 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       } else if(op==='retry') {
         assert(s.state==='failed' && p.used<p.budget,'当前无法重试，请检查状态与额度')
         s.state='pending';s.error='';s.approved=s.kind!=='human';s.feedback=note || s.result || s.feedback
+        if (s.supplements?.length) {
+          s.feedback=[s.feedback,...s.supplements].filter(Boolean).join('\n\n')
+          delete s.supplements
+        }
         if(!['work','plan'].includes(s.kind)) s.sid=''
         log(p,s,'手动重试')
       } else if(op==='override') {

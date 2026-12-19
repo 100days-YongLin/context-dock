@@ -50,7 +50,9 @@ for (const name of ['context-dock-plugin/src/prompt-decoder.mjs','mindflow-hub/p
   } else fs.writeFileSync(decoderFile,decoder)
 }
 
-for (const file of ['mindflow-lock.mjs','delivery.mjs','parents.mjs','merge-page.mjs','handoff.mjs','question-relay.mjs','codex-native.mjs','stop.mjs','feishu-bot.mjs','layout.mjs','queue.mjs','team.mjs','labels.mjs','context.mjs','history.mjs','images.mjs','workflows.mjs','plan-graph.mjs','subagent.mjs','attachments-local.mjs']) {
+const directModules = fs.readdirSync(new URL('../mindflow-hub/', import.meta.url))
+  .filter(file => file.startsWith('direct-') && file.endsWith('.mjs')).sort()
+for (const file of [...directModules,'mindflow-lock.mjs','delivery.mjs','parents.mjs','merge-page.mjs','handoff.mjs','question-relay.mjs','codex-native.mjs','stop.mjs','feishu-bot.mjs','layout.mjs','queue.mjs','team.mjs','labels.mjs','context.mjs','history.mjs','images.mjs','workflows.mjs','plan-graph.mjs','subagent.mjs','attachments-local.mjs']) {
   const source = fs.readFileSync(new URL('../mindflow-hub/'+file, import.meta.url), 'utf8')
   const dest = new URL('context-dock-plugin/src/'+file, root)
   if (process.argv.includes('--check')) {

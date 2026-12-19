@@ -1,0 +1,124 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {randomUUID} from 'node:crypto'
+import {graphTransaction,claimDispatch} from './mindflow-lock.mjs'
+
+export const isDirectSid=sid=>typeof sid==='string' && /^[a-f\d]{8}-[a-f\d]{4}-8[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(sid)
+
+function root(create=false) {
+  const dir=path.join(os.homedir(),'.mindflow-direct-v1')
+  if (create) {
+    try { fs.mkdirSync(dir,{mode:0o700}) }
+    catch (e) { if (e.code!=='EEXIST') throw e }
+  }
+  const st=fs.lstatSync(dir,{throwIfNoEntry:false})
+  if (!st) return
+  if (!st.isDirectory() || (process.getuid && (st.uid!==process.getuid() || st.mode & 0o077)))
+    throw Error('直连会话目录必须为当前用户私有目录')
+  return dir
+}
+
+function load(dir,sid) {
+  const file=path.join(dir,sid+'.json')
+  const st=fs.lstatSync(file,{throwIfNoEntry:false})
+  if (!st) return
+  if (!st.isFile()) throw Error('直连记录不可用')
+  let data
+  try { data=JSON.parse(fs.readFileSync(file,'utf8')) }
+  catch { throw Error('直连会话记录损坏，已保留原文件') }
+  if (data.sid!==sid || data.version!==1 || !Array.isArray(data.entries)) throw Error('直连记录格式不兼容')
+  return data
+}
+
+function save(dir,data) {
+  const tmp=path.join(dir,randomUUID()+'.tmp')
+  data.updatedAt=Date.now()
+  try {
+    fs.writeFileSync(tmp,JSON.stringify(data),{flag:'wx',mode:0o600})
+    fs.renameSync(tmp,path.join(dir,data.sid+'.json'))
+  } finally { fs.rmSync(tmp,{force:true}) }
+}
+
+export function append(data,entry) {
+  const ordinal=data.entries.length+1
+  data.entries.push({...entry,ordinal})
+  return ordinal
+}
+
+export function finish(data,state,error) {
+  for (let i=data.entries.length-1;i>=0;i--) {
+    const item=data.entries[i]
+    if (item.role==='user' && !item.answerQuestion) break
+    if (item.kind==='tool' && item.state==='running') item.state=state==='done'?'completed':'ended'
+  }
+  data.state=state
+  data.pendingQuestion=null
+  delete data.active
+  if (error) {
+    data.lastError=error
+    data.failureKey=data.epoch+':'+append(data,{kind:'error',text:error})
+  }
+}
+
+// Only the executor holds this lease through the provider promise. Mutations
+// from other processes (stop/answer) take the short transaction lock only.
+const owned=new Set()
+export function acquire(dir,sid) {
+  if (owned.has(sid)) return
+  const unlock=claimDispatch(dir,'direct',sid)
+  if (!unlock) return
+  owned.add(sid)
+  return ()=>{ owned.delete(sid); unlock() }
+}
+
+// Atomic replacement changes the inode. Idle executors need not parse an
+// entire transcript or acquire a disk lock on every control poll.
+export function revision(sid) {
+  const st=fs.lstatSync(path.join(root(),sid+'.json'),{bigint:true})
+  return st.ino+':'+st.ctimeNs
+}
+
+export function transaction(sid,fn,{create=false}={}) {
+  if (!isDirectSid(sid)) throw Error('无效的直连会话')
+  const dir=root(create)
+  if (!dir) throw Error('本机没有该直连会话')
+  return graphTransaction(dir,()=>{
+    const data=load(dir,sid)
+    if (!data && !create) throw Error('本机没有该直连会话')
+    if (data?.active) {
+      // claimDispatch checks the owning PID and removes only a dead owner's marker.
+      const release=acquire(dir,sid)
+      if (release) {
+        try {
+          finish(data,'failed','直连进程已退出，结果未确认，请先核对记录，未自动重发')
+          save(dir,data)
+        } finally { release() }
+      }
+    }
+    return fn(data,next=>save(dir,next),dir)
+  })
+}
+
+const summaries=new Map()
+export function listSessions(project) {
+  const dir=root()
+  if (!dir) return []
+  const values=[]
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith('.json') || !isDirectSid(name.slice(0,-5))) continue
+    const sid=name.slice(0,-5)
+    try {
+      const stamp=revision(sid)
+      let summary=summaries.get(sid)
+      if (summary?.stamp!==stamp) {
+        const value=transaction(sid,project)
+        summary={stamp,value}
+        // Active sessions must still check whether the owner has exited.
+        if (value.state!=='working' && value.state!=='waiting') summaries.set(sid,summary)
+      }
+      values.push(structuredClone(summary.value))
+    } catch { /* Never replace an unreadable record with an empty session. */ }
+  }
+  return values
+}

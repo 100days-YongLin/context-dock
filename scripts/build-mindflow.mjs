@@ -17,20 +17,39 @@ function fontFace(file,family,axes) {
   return `/*! ${read(base+'.LICENSE')} */
 @font-face {font-family:"${family}";${axes}font-display:swap;src:url(data:font/woff2;base64,${data}) format("woff2");}`
 }
+// One module scope, with eager DOM setup and startup last. Never guess dependency
+// or cascade order from directory order. Vendor assets are assembled separately.
+const sources = new Set(fs.readdirSync(new URL('mindflow-ui/', root))
+  .filter(file => /\.(js|css)$/.test(file)))
+const optional = file => sources.has(file) ? [file] : []
+const scriptsInOrder = [
+  'runtime.js', 'desk.js', 'navigation.js', ...optional('direct-models.js'), 'workspace.js',
+  'tasks.js', 'sessions.js', 'projects.js', 'deploy.js', 'bots.js', 'file-references.js',
+  'resources.js', 'hzpj.js', 'endpoints.js', 'overview.js', 'edges.js', 'canvas.js',
+  'messages.js', 'chat-images.js', 'questions.js', 'browser-draft.js',
+  ...optional('project-deliveries.js'), 'deliverables.js', 'turn-files.js', 'chat.js',
+  'plan-map.js', 'sequence.js', 'dispatch.js', 'plans.js', 'plan-inspector.js',
+  'dialogs.js', 'client.js', 'welcome.js', ...optional('mobile.js'), ...optional('commands.js'), 'actions.js'
+]
+const stylesInOrder = [
+  'theme.css', 'styles.css', 'workspace.css', 'chat.css', 'turn-files.css', 'plan.css',
+  'dispatch.css', 'dialogs.css', 'client.css', 'welcome.css', 'deploy.css'
+]
+for (const file of [...scriptsInOrder, ...stylesInOrder]) {
+  if (!sources.delete(file)) throw Error('Missing or duplicate MindFlow source: ' + file)
+}
+if (sources.size) throw Error('Unlisted MindFlow sources in mindflow-ui: ' + [...sources].sort().join(', '))
+
 const styles = [
   fontFace('flex','Google Sans Flex','font-weight:400 700;font-stretch:92% 100%;'),
   fontFace('code','Google Sans Code','font-weight:300 800;'),
-  ...['theme','styles','workspace','chat','turn-files','plan','dispatch','dialogs','client','welcome','deploy'].map(name=>read(name+'.css'))
+  ...stylesInOrder.map(read)
 ].join('\n')
 const context = fs.readFileSync(new URL('../mindflow-hub/context.mjs',import.meta.url),'utf8').split('export function workerPrompt')[0].replaceAll('export function ','function ')
-const parts = ['runtime', 'desk', 'navigation', 'workspace', 'tasks', 'sessions', 'projects', 'deploy', 'bots', 'file-references', 'resources', 'hzpj', 'endpoints', 'overview', 'edges', 'canvas', 'messages', 'chat-images', 'questions', 'browser-draft', 'deliverables', 'turn-files', 'chat', 'plan-map','sequence','dispatch','plans','plan-inspector','dialogs','client','welcome','actions']
-for (const name of ['mobile','commands']) {
-  if (fs.existsSync(new URL('mindflow-ui/'+name+'.js', root))) parts.splice(parts.indexOf('actions'),0,name)
-}
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => styles)
-  .replace('/* modules */', () => markdown + qr + context + parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
+  .replace('/* modules */', () => markdown + qr + context + scriptsInOrder.map(read).join('\n\n')) + '\n'
 // Parse the final inline bundles before writing either target, including on --check.
 // Script rejects top-level return, while strict mode catches invalid module bindings.
 const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]

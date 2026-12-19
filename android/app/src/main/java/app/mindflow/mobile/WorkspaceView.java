@@ -26,12 +26,13 @@ import java.util.Set;
 import static app.mindflow.mobile.WorkspaceProtocol.*;
 import static app.mindflow.mobile.WorkspaceWidgets.*;
 
-/** One approved canvas. LanClient and its grant lifetime belong to the activity. */
+/** One approved canvas. The activity owns the connection and its grant lifetime. */
 public final class WorkspaceView extends FrameLayout {
     private static final int SAVE_FILE=0x4d46;
     private static final String UNCERTAIN="操作结果未确认，请先核对会话，勿重复发送。";
     private final Activity activity;
-    private final LanClient client;
+    private final LanClient lan;
+    private final CloudClient cloud;
     private final Runnable exit;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final WorkspaceWidgets w;
@@ -53,9 +54,18 @@ public final class WorkspaceView extends FrameLayout {
     private AlertDialog dialog;
 
     public WorkspaceView(Activity activity, LanClient client, Runnable onExit) {
+        this(activity,client,null,onExit);
+    }
+
+    public WorkspaceView(Activity activity, CloudClient client, Runnable onExit) {
+        this(activity,null,client,onExit);
+    }
+
+    private WorkspaceView(Activity activity, LanClient lan, CloudClient cloud, Runnable onExit) {
         super(activity);
         this.activity=activity;
-        this.client=client;
+        this.lan=lan;
+        this.cloud=cloud;
         this.exit=onExit;
         w=new WorkspaceWidgets(activity);
         setBackgroundColor(w.bg);
@@ -242,9 +252,33 @@ public final class WorkspaceView extends FrameLayout {
         if (!closed && !paused) handler.postDelayed(poll,3500);
     }
 
+    // CloudClient clears credentials before delivering a 401. Check the account
+    // before treating an error as a transient outage or an uncertain write.
+    private <T> LanClient.Callback<T> cloudReply(LanClient.Callback<T> callback) {
+        return (value,error)->{
+            if (closed) return;
+            if (cloud.username().isEmpty()) {
+                leave();
+                return;
+            }
+            callback.complete(value,error);
+        };
+    }
+
+    private void api(String name,JSONObject input,LanClient.Callback<JSONObject> callback) {
+        if (cloud==null) lan.api(name,input,callback);
+        else cloud.api(name,input,cloudReply(callback));
+    }
+
+    private void fetchFile(JSONObject input,LanClient.Callback<byte[]> callback) {
+        if (cloud==null) lan.download(input,callback);
+        else cloud.download(input,cloudReply(callback));
+    }
+
     private void disconnected() {
         reading=false;
-        mask((uncertain.contains(owner())?UNCERTAIN+"\n":"")+"连接中断，正在重试。请检查电脑和局域网。");
+        String hint=cloud==null?"请检查电脑和局域网。":"请检查网络和电脑上的画布分享。";
+        mask((uncertain.contains(owner())?UNCERTAIN+"\n":"")+"连接中断，正在重试。"+hint);
         schedule();
     }
 
@@ -253,7 +287,7 @@ public final class WorkspaceView extends FrameLayout {
         handler.removeCallbacks(poll);
         reading=true;
         int token=generation;
-        client.api("mindflow.getSnapshot",new JSONObject(),(snap,error)->{
+        api("mindflow.getSnapshot",new JSONObject(),(snap,error)->{
             if (token!=generation) return;
             if (error!=null || snap==null) { disconnected(); return; }
             JSONArray pages=array(snap,"pages");
@@ -274,7 +308,7 @@ public final class WorkspaceView extends FrameLayout {
             }
             String session=str(next,"orcaSessionId");
             if (session.isEmpty() || !str(next,"planId").isEmpty()) { completeRead(next,null); return; }
-            client.api("mindflow.readChat",target(page,next),(history,problem)->{
+            api("mindflow.readChat",target(page,next),(history,problem)->{
                 if (token!=generation) return;
                 if ((problem!=null || history==null) && !guidance(next,str(next,"liveState")).isEmpty()) {
                     try {
@@ -440,7 +474,7 @@ public final class WorkspaceView extends FrameLayout {
         editor.setEnabled(false);
         approval.setVisibility(GONE);
         status(stopping?"正在请求停止…":"正在提交…");
-        client.api("mindflow."+op,input,(result,error)->{
+        api("mindflow."+op,input,(result,error)->{
             if (token!=generation) return;
             writing=false;
             editor.setEnabled(true);
@@ -513,7 +547,7 @@ public final class WorkspaceView extends FrameLayout {
         enable(send,false);
         enable(stop,false);
         status("正在领取…");
-        client.download(input,(bytes,error)->{
+        fetchFile(input,(bytes,error)->{
             if (generation!=token) return;
             if (error!=null || bytes==null || bytes.length>16*1024*1024) { saved(false); return; }
             new Thread(()->{

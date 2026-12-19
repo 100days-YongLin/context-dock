@@ -63,3 +63,38 @@
   @media(max-width:768px) and (max-height:525px) {
     #turn-files-list { max-height:45px; }
   }
+
+  #delivery-center {
+    margin:auto; width:min(660px,96vw); max-width:none; max-height:min(780px,92dvh); padding:18px;
+    border:1px solid var(--border-strong); border-radius:18px; background:var(--card);
+    color:var(--fg); font:14px/1.5 var(--font); overflow-wrap:anywhere;
+  }
+  #delivery-center[open] { display:flex; flex-direction:column; gap:12px; }
+  #delivery-center::backdrop { background:rgb(0 0 0 / 42%); }
+  #delivery-center :is(header,nav,.delivery-actions,.delivery-name) { display:flex; gap:8px; align-items:center; }
+  #delivery-center header { justify-content:space-between; }
+  #delivery-center h2 { margin:0; font-size:19px; max-height:3em; overflow:auto; }
+  #delivery-center small { display:block; color:var(--muted); font-size:12px; }
+  #delivery-center :is(button,input) {
+    background:var(--chrome); color:inherit; border:1px solid var(--border); border-radius:10px;
+    font:inherit; font-size:13px; padding:7px 11px; min-height:36px; min-width:0;
+  }
+  #delivery-center button { cursor:pointer; }
+  #delivery-center .ico { width:15px; height:15px; vertical-align:middle; }
+  #delivery-center button:is([aria-pressed=true],:hover),#delivery-center b {
+    background:var(--accent-soft); color:var(--accent-fg);
+  }
+  #delivery-center button:disabled { opacity:.6; cursor:wait; }
+  #delivery-center nav button { flex:1; }
+  #delivery-center input { width:100%; flex:none; }
+  .delivery-results { overflow:auto; overscroll-behavior:contain; padding:2px 6px 2px 2px; }
+  #delivery-center article { margin-top:12px; border-top:1px solid var(--border); padding-top:12px; }
+  .delivery-name { margin-block:6px; font-size:15px; }
+  .delivery-name b { flex:none; font-size:11px; padding:3px 6px; border-radius:6px; }
+  .delivery-actions,.delivery-content:not(:empty) { margin-top:9px; }
+  .delivery-content pre { white-space:pre-wrap; max-height:34dvh; overflow:auto; background:var(--chrome); padding:10px; }
+  .delivery-content img { max-width:100%; max-height:40dvh; }
+  @media(max-width:480px) {
+    #delivery-center { padding:12px; gap:8px; }
+    #delivery-center button { padding-inline:6px; min-height:40px; }
+  }

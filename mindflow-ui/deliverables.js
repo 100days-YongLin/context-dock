@@ -81,6 +81,18 @@
     }
   }
 
+  function deliveryWebsite(target,label='') {
+    let url,path;
+    try {
+      url=new URL(target);
+      path=decodeURIComponent(url.pathname);
+    } catch { return; }
+    if (url.username || url.password || !url.hostname || unsafeDeliveryText.test(path) || internalDeliveryPath(path)) return;
+    const title=label.trim() || url.hostname;
+    const type=deliveryFile(path)?.type || (/\/(?:docx?|wiki|sheets?|document|spreadsheets|presentation)\//i.test(url.pathname)?'云文档':'网页');
+    return {key:url.href,title,type,kind:'url'};
+  }
+
   function collectTurnDeliverables({entries,node={},page={},cursor}={}) {
     if (!Array.isArray(entries) || node.hasPendingQuestion || (node.liveState && node.liveState!=='done')) return [];
     const start=entries.findLastIndex(e=>e?.role==='user');
@@ -117,15 +129,8 @@
       if (!link || unsafeDeliveryText.test(link.path || target) || unsafeDeliveryText.test(label)) return;
       if (link.kind==='external') {
         if (!explicit) return;
-        let url,path;
-        try {
-          url=new URL(target);
-          path=decodeURIComponent(url.pathname);
-        } catch { return; }
-        if (url.username || url.password || !url.hostname || unsafeDeliveryText.test(path) || internalDeliveryPath(path)) return;
-        const title=label.trim() || url.hostname;
-        const type=deliveryFile(path)?.type || (/\/(?:docx?|wiki|sheets?|document|spreadsheets|presentation)\//i.test(url.pathname)?'云文档':'网页');
-        if (!items.has(url.href)) items.set(url.href,{kind:'url',target,title,type,ordinal:reply.ordinal});
+        const web=deliveryWebsite(target,label);
+        if (web && !items.has(web.key)) items.set(web.key,{kind:'url',target,title:web.title,type:web.type,ordinal:reply.ordinal});
         return;
       }
       if (!linked && !link.filePath.includes('/') && recorded.has(link.filePath)) {
@@ -142,4 +147,39 @@
     if (typeof reply.text==='string') scanDeliveryText(reply.text,add);
     for (const file of [...(reply.files || []),...(reply.images || [])]) add(file?.path || file?.filePath,'',true);
     return [...items.values()];
+  }
+
+  // Deduplicate within a task only. The same path on two workers can refer to
+  // entirely different files. Archives describe paths, not immutable versions.
+  function taskDeliveries(page,node,current) {
+    const result=new Map(),dir=node.workDir || page.workDir;
+    const resolve=path=>outputPathKey(!dir || /^(?:\/|~\/)/.test(path)?path:dir+'/'+path);
+    const inputs=new Set();
+    for (const input of node.inputs || []) {
+      const path=input?.filePath || input?.path || input?.url;
+      if (typeof path!=='string') continue;
+      const link=classifyChatLink(path);
+      if (link?.kind==='file') inputs.add(resolve(link.filePath));
+      if (link?.kind==='external') inputs.add(deliveryWebsite(path)?.key);
+    }
+    function add(item,history) {
+      if (typeof item.target!=='string' || unsafeDeliveryText.test(item.target)) return;
+      const link=classifyChatLink(item.target);
+      if (!link) return;
+      let key,info;
+      if (link.kind==='external') {
+        info=deliveryWebsite(link.url);
+        if (!info) return;
+        key=info.key;
+      } else {
+        if (unsafeDeliveryText.test(link.path) || internalDeliveryPath(link.filePath)) return;
+        key=resolve(link.filePath);
+        info={kind:'file',...deliveryFile(link.filePath)};
+        if (!info.title) return;
+      }
+      if (!inputs.has(key) && !result.has(key)) result.set(key,{...info,...item,key,history,link});
+    }
+    for (const file of current) add(file,false);
+    for (const output of cleanNodeOutputs(node.outputs)) add({target:output.filePath || output.url},true);
+    return [...result.values()];
   }

@@ -4,7 +4,7 @@
     const toggle=byId('turn-files-toggle'), list=byId('turn-files-list'), more=byId('turn-files-more');
     const hint=byId('turn-files-hint');
     const limit=3;
-    const counts=new Map();
+    const deliveries=new Map();
     let owner='',requested=false,signature='',count=0,loaded=false,turn='';
     const key=(page,node)=>JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId]);
     function eligible(page,node) {
@@ -12,18 +12,21 @@
         node.liveState==='done' && !node.hasPendingQuestion && !ui.busyNodes.has(node.id) &&
         !getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && !o.stopped && (o.state==='sending' || o.state==='sent'));
     }
-    // A snapshot is a hint for the card only. Never open a file until the
+    // A snapshot is a hint for lists and counts. Never open a file until the
     // current transcript confirms the link and its message ordinal.
-    function size(page,node) {
-      if (!eligible(page,node)) return 0;
+    function items(page,node) {
+      if (!eligible(page,node)) return [];
       const id=key(page,node), text=node.lastAssistantMessage || '';
-      const cached=counts.get(id);
-      if (cached?.text===text) return cached.count;
-      if (!text) return 0;
+      const cached=deliveries.get(id);
+      if (cached?.text===text) return cached.files;
+      if (!text) return [];
       const entries=[{role:'user',text:node.prompt},{role:'assistant',text}];
-      const count=collectTurnDeliverables({entries,node,page}).length;
-      counts.set(id,{text,count});
-      return count;
+      const files=collectTurnDeliverables({entries,node,page});
+      deliveries.set(id,{text,files});
+      return files;
+    }
+    function size(page,node) {
+      return items(page,node).length;
     }
     function active(page,node) {
       return requested && owner===key(page,node);
@@ -104,12 +107,12 @@
       const files=collectTurnDeliverables({entries:chat.entries,node,page,cursor:chat.cursor});
       const rows=files.map(row).filter(Boolean);
       const html=rows.join('');
-      if (loaded && signature===html && counts.get(owner)?.text===(node.lastAssistantMessage || '')) return;
+      if (loaded && signature===html && deliveries.get(owner)?.text===(node.lastAssistantMessage || '')) return;
       owner=key(page,node);
       loaded=true;
       signature=html;
       count=rows.length;
-      counts.set(owner,{text:node.lastAssistantMessage || '',count});
+      deliveries.set(owner,{text:node.lastAssistantMessage || '',files});
       if (!count && requested) {
         requested=false;
         if (cleanNodeOutputs(node.outputs).length) saveInsMetaOpen(true);
@@ -130,5 +133,5 @@
         showTaskDetails(page,node);
       }
     }
-    return {show,check,clear,size,active,flip,fallback};
+    return {show,check,clear,size,items,active,flip,fallback};
   })();

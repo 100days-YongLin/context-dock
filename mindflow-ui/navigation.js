@@ -117,8 +117,14 @@
     return node.host;
   }
 
+  function hasPausedBacklog(node) {
+    return Boolean(node.queuePaused && node.messageQueue?.length);
+  }
+
   function queueNextMessage(node,relay) {
-    if (isLegacyCodex(node) || !node.orcaSessionId || relay==='device') return false;
+    if (isLegacyCodex(node)) return false;
+    if (hasPausedBacklog(node)) return true;
+    if (!node.orcaSessionId || relay==='device') return false;
     return ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id) ||
       (relay==='conversation' && Boolean(node.messageQueue?.length || node.hasPendingQuestion));
   }

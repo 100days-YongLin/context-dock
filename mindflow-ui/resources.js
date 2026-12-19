@@ -34,8 +34,8 @@
     if (r.resourceType==='hzpj') return input?'HZPJ 只读':'HZPJ 按指令更新';
     if (r.resourceType==='feishu-bot') return '通知 → '+r.title.slice(0,14);
     if (r.resourceType==='server') return (input?'服务器 · ':'部署 → ')+r.title.slice(0,14);
-    if (r.repoSlug) return input?'GitHub 仓库':'输出 → GitHub 仓库';
-    return input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档';
+    if (r.repoSlug) return input?'资料 · GitHub':'交付 → GitHub';
+    return input?(r.url?'资料 · 飞书':'资料 · 文件'):'交付 → 飞书';
   }
 
   function disconnectAttrs({task,r,direction},pageId) {
@@ -129,7 +129,7 @@
     return ['upstream','downstream'].map(direction=>{
       const refs = page.nodes.filter(r=>r.kind==='resource' && node[direction+'Ids']?.includes(r.id));
       if (!refs.length) return '';
-      return `<span class="ins-meta-key">${direction==='upstream'?'输入':'输出'} · ${refs.length}</span>
+      return `<span class="ins-meta-key">${direction==='upstream'?'提供资料':'交付目标'} · ${refs.length}</span>
         <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
           ${r.url?`<a${r.resourceType==='web'?' data-web-link':''} href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.resourceType==='web'?'网页 · ':r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
             `<button data-action="resource-details" data-node-id="${esc(r.id)}">${r.resourceType==='hzpj'?esc(resourceEdgeLabel(r,direction==='upstream')+' · '+resourceCaption(r).title):esc(r.title)}</button>`}

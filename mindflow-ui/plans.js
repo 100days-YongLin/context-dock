@@ -13,6 +13,14 @@
   const planOptions=(rows,value)=>rows.map(([k,label])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(label)}</option>`).join('');
   const planId=()=> 's'+Math.random().toString(36).slice(2,11);
   const planDefaults={task:'',plan:'分析需求，列出实施步骤和可验证的验收标准。',work:'按上游计划完成实现，说明修改、测试和交付路径。',review:'独立检查实际文件和测试结果，逐项对照需求验收。',human:'确认上游成果是否符合预期。',condition:'判断上游结果是否满足条件。',summary:'汇总交付物、验证证据和未解决问题。'};
+  const waitOptions=[['manual','手动 · 全部结束后确认'],['all','等待全部'],['any','等待任一 · 只采用首个匹配结果']];
+  function toggleDependency(n,id,checked) {
+    n.deps=n.deps.filter(d=>d.id!==id);
+    if (!checked) return;
+    n.deps.push({id,on:'always'});
+    if (n.deps.length===2 && !n.waitFor) n.waitFor='manual';
+  }
+
   function planTarget(host,agent) {
     const device=findHostMeta(host);
     const direct=preferredDirectAgent(device,agent);
@@ -144,32 +152,36 @@
         '<h4>AI 生成可编辑草稿</h4>'+target(plan.steps.find(s=>s.kind==='plan') || plan.steps[0])+
         button('generate','生成计划 · 调用 1 次')+'<p class="plan-note">只创建方案，检查草稿后再启动。以上设备与模型沿用规划节点设置。</p>';
     }
+    let displayedMaterials=[];
     const materialShelf=()=>{
-      const bound=activePage()?.nodes.find(n=>n.id===plan.nodeId);
-      const inputs=(bound || (plan.source===source?.id && source))?.inputs || [];
-      return [...inputs,...(ui.snap.shelf || [])];
+      const owner=ui.snap.pages.find(p=>p.id===(plan.pageId || page.id));
+      const bound=owner?.nodes.find(n=>n.id===(plan.nodeId || plan.source));
+      const upstream=bound?parentMaterials(owner,bound):[];
+      return [...(bound?.inputs || []),...upstream,...(ui.snap.shelf || [])];
     };
     function nodeEditor(n) {
       const deps=plan.steps.filter(x=>x!==n);
       const materials=n.materials || [];
-      const shelf=materialShelf();
+      displayedMaterials=materialShelf();
       return field('title','步骤名称',n.title)+field('kind','节点类型',n.kind,Object.entries(planKinds))+
         (n.kind==='human'?'':target(n))+field('prompt','执行指令',n.prompt,null,'area')+
         field('output','预期交付物',n.output)+field('criteria','验收标准',n.criteria,null,'area')+
         (n.kind==='human'?'':'<h4>输入资料 · 保存当前内容或路径</h4>'+materials.map((i,j)=>'<details><summary>'+esc(i.title)+'</summary><div class="plan-result">'+esc(i.body)+'</div>'+button('remove:'+j,'移除')+'</details>').join('')+
-          '<select aria-label="添加资料" id="plan-material">'+planOptions([['','＋ 从任务或资料库添加'],...shelf.map((i,j)=>[String(j),i.title])],'')+'</select>')+
+          '<select aria-label="添加资料" id="plan-material">'+planOptions([['','＋ 从任务或资料库添加'],...displayedMaterials.map((i,j)=>[String(j),i.title])],'')+'</select>')+
         (n.kind==='human'?'':`<label class="pc-check"><input type="checkbox" data-field="confirm" ${n.confirm?'checked':''}>启动前由我确认</label>`)+
-        '<h4>前置步骤 · 等待全部上游</h4>'+deps.map(x=>{
+        '<h4>前置步骤</h4>'+
+        (n.deps.length || n.waitFor?field('waitFor','上游条件',n.waitFor || 'all',waitOptions):'')+deps.map(x=>{
           const d=n.deps.find(y=>y.id===x.id);
           return `<div class="pc-check"><input type="checkbox" aria-label="依赖 ${esc(x.title)}" data-dep="${x.id}" ${d?'checked':''}><span>${esc(x.title)}</span>${d && ['condition','human','review'].includes(x.kind)?`<select data-edge="${x.id}">${planOptions([['always','始终'],['pass','通过时'],['fail','未通过时']],d.on)}</select>`:''}</div>`;
         }).join('')+(['review','human'].includes(n.kind)?field('repair','不通过时优先退回',n.repair,[['','不返工，按分支处理'],...deps.map(x=>[x.id,x.title])]):'')+
         '<div class="plan-actions">'+button('child','＋ 后续步骤')+button('delete','移除步骤','danger')+'</div>';
     }
     function runtime(n) {
-      const up=n.deps.map(d=>plan.steps.find(x=>x.id===d.id)).filter(Boolean);
+      const up=n.deps.filter(d=>!n.selectedParent || d.id===n.selectedParent).map(d=>plan.steps.find(x=>x.id===d.id)).filter(Boolean);
       const state=planStates[n.state] || '';
       return `<strong>${esc(n.title)} · ${state}</strong><p class="plan-note">${esc(n.kind==='human'?'人工':planModel(n.model,n.runtime)+' · '+findHostMeta(n.host).label)}<br>${esc(n.dir)}</p>
         <div class="plan-result">${esc([n.prompt,n.output,n.criteria].filter(Boolean).join('\n'))}</div>
+        ${up.length?'<small>'+waitOptions.find(([key])=>key===(n.waitFor || 'all'))?.[1]+'</small>':''}
         ${up.map(x=>`<details ${n.state==='approval'?'open':''}><summary>上游 · ${esc(x.title)}</summary><div class="plan-result">${esc(x.result || planStates[x.state])}</div></details>`).join('')}
         ${n.feedback?'<div class="plan-result">返工意见\n'+esc(n.feedback)+'</div>':''}
         ${n.result?'<div class="plan-result">'+esc(n.result)+'</div>':''}
@@ -224,9 +236,7 @@
           link=link===n.id?'':n.id;map();msg(link?'点击目标步骤建立依赖，再点箭头取消。':'已取消连线');return;
         }
         if(link && link!==n.id) {
-          const d=n.deps.findIndex(x=>x.id===link);
-          if (d>=0) n.deps.splice(d,1);
-          else n.deps.push({id:link,on:'always'});
+          toggleDependency(n,link,!n.deps.some(d=>d.id===link));
           changed();
         }
         link='';current=n.id;note='';tab='node';map();side();
@@ -295,7 +305,7 @@
         return;
       }
       if(el.id==='plan-material' && el.value!=='' && editable()) {
-        const item=materialShelf()[Number(el.value)];
+        const item=displayedMaterials[Number(el.value)];
         if(!item) return;
         const body=[item.content,item.url,item.filePath].filter(Boolean).join('\n');
         if (!body || body.length>16000) return msg('资料为空或超过 16000 字，请选择较小的资料',true);
@@ -306,8 +316,7 @@
       if (key==='note') {note=el.value;return;}
       if (!editable()) return;
       if (el.dataset.dep) {
-        n.deps=n.deps.filter(x=>x.id!==el.dataset.dep);
-        if(el.checked)n.deps.push({id:el.dataset.dep,on:'always'});
+        toggleDependency(n,el.dataset.dep,el.checked);
         side();
       } else if (el.dataset.edge) n.deps.find(d=>d.id===el.dataset.edge).on=el.value;
       else if(key) {
@@ -352,7 +361,7 @@
     function makeCopy(def) {
       const p=structuredClone(def);
       const clean=p.steps.map(n=>{
-        const {state,sid,token,attempts,verdict,result,error,feedback,started,lastRead,ended,approved,...rest}=n;
+        const {state,sid,token,attempts,verdict,result,error,feedback,started,lastRead,ended,approved,selectedParent,...rest}=n;
         const device=findHostMeta(rest.host);
         if (rest.kind!=='human' && (directAgentsOn(device).length || device.orcaAvailable===false))
           resetPlanTarget(rest);

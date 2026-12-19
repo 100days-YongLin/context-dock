@@ -61,6 +61,7 @@
   #plan-dialog #plan-switch { min-width:160px; }
   .plan-bar .grow { max-width:55%; }
   .plan-main .plan-actions { position:sticky; bottom:0; background:var(--card); padding:8px 0; }
+  .plan-main aside:has([data-dep]) .plan-actions { position:static; }
   @media(max-width:768px) {
     #plan-dialog #plan-switch { flex-basis:calc(100% - 90px); }
     .plan-sub small { display:none; }

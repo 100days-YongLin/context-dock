@@ -80,14 +80,16 @@
         const style=n.direction?'data-flow '+n.direction:working?'working':selected?'selected':n.subagent || n.planStepId?'subagent':'';
         const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';
         const duty=n.direction?n.label:resolveNodeDuty(n);
-        const label=number?number+' '+(duty || '上游'):duty;
-        markup.push(`<path data-edge-parent="${esc(parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
+        const relation=n.client?'':n.direction==='upstream'?'提供资料':n.direction==='downstream'?'交付':n.planStepId?'计划步骤':'派发';
+        const label=number?number+' 派发':duty || relation;
+        const hint=[relation,duty,titles.get(parentId),titles.get(n.id)].filter(Boolean).join(' · ');
+        markup.push(`<path data-relation="${relation}" data-edge-parent="${esc(parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
         if (label) {
           const top=number?captionLane(x,y,captions,cards):y;
           captions.push({x,y:top});
           const unlink=n.client?'':n.direction?disconnectButton(n,'edge-unlink',page.id,label):n.planStepId?'':
             `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" data-parent-id="${esc(parentId)}" title="断开上游：${esc(titles.get(parentId) || label)}" aria-label="断开连线：${esc(label)}">×</button>`;
-          markup.push(`<foreignObject data-label-parent="${esc(parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${top}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${number?'shared-edge ':''}${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
+          markup.push(`<foreignObject data-label-parent="${esc(parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${top}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${number?'shared-edge ':''}${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(hint || label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
         }
         records.push({parent,child,label});
       }

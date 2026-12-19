@@ -9,6 +9,15 @@ export function descendants(p,id) {
   return ids
 }
 
+// A repair on a late branch must not replay an already chosen, unrelated delivery.
+export function repairBranch(p,id) {
+  const ids=new Set([id])
+  for (const s of p.steps) {
+    if (s.selectedParent ? ids.has(s.selectedParent) : s.deps.some(d=>ids.has(d.id))) ids.add(s.id)
+  }
+  return ids
+}
+
 export function stepRuntime(step) {
   const runtime=step.runtime===undefined ? 'orca' : step.runtime
   if (!['orca','direct'].includes(runtime)) throw Error('计划步骤运行方式无效')
@@ -31,6 +40,10 @@ export function definition(input) {
     const step={materials,id,kind:n.kind,title:str(n.title,100),prompt:str(n.prompt,6000),criteria:str(n.criteria,2000),
       output:str(n.output,1000),host:str(n.host),dir:str(n.dir,4096),model:str(n.model),deps,
       repair:str(n.repair,60),confirm:!!n.confirm,x:limit(n.x,null,0,20000),y:limit(n.y,null,0,20000)}
+    if (n.waitFor!==undefined) {
+      if (!['all','any','manual'].includes(n.waitFor)) throw Error('上游等待方式无效')
+      step.waitFor=n.waitFor
+    }
     if (n.runtime!==undefined) step.runtime=stepRuntime({...step,runtime:n.runtime})
     if (!step.title) throw Error('请填写步骤名称')
     remaining.set(id,step)
@@ -53,9 +66,19 @@ export function definition(input) {
   return p
 }
 
+// Preserve the first matching receipt across approval, capacity waits and restarts.
+export function matchingParent(p,s) {
+  return s.deps.filter(d=>!s.selectedParent || d.id===s.selectedParent)
+    .map(d=>({edge:d,node:findStep(p,d.id)}))
+    .filter(({edge,node})=>node.state==='done' && (edge.on==='always' || edge.on===node.verdict))
+    .sort((a,b)=>a.node.ended-b.node.ended)[0]?.node
+}
+
 export function dependency(p,s) {
-  if (parents(p,s).some(n=>!['done','skipped'].includes(n.state))) return 'wait'
   if (!s.deps.length) return 'ready'
+  const waiting=parents(p,s).some(n=>!['done','skipped'].includes(n.state))
+  if (s.waitFor==='any') return matchingParent(p,s)?'ready':waiting?'wait':'skip'
+  if (waiting) return 'wait'
   let active=false
   for (const d of s.deps) {
     const n=findStep(p,d.id)
@@ -66,8 +89,23 @@ export function dependency(p,s) {
   return active?'ready':'skip'
 }
 
+// Follow only the branches used by this run. Keep topological order and emit diamonds once.
+export function inheritedSteps(p,s) {
+  const used=new Set()
+  function visit(step) {
+    const inputs=step.waitFor==='any'?[matchingParent(p,step)]:parents(p,step)
+    for (const n of inputs) {
+      if (n?.state!=='done' || used.has(n)) continue
+      used.add(n)
+      visit(n)
+    }
+  }
+  visit(s)
+  return p.steps.filter(n=>used.has(n))
+}
+
 export function instruction(p,s) {
-  const upstream=p.steps.filter(n=>n.state==='done' && descendants(p,n.id).has(s.id))
+  const upstream=inheritedSteps(p,s)
   const context=upstream.map(n=>[n.title,n.dir,'结果 '+n.verdict,n.result].join('\n')).join('\n\n')
   if (context.length>48000) throw Error('上游成果超过 48000 字，请先汇总再运行')
   const roles={
@@ -101,7 +139,7 @@ export function generatedDefinition(p,result) {
   const items=JSON.parse(result.replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,''))
   if (!Array.isArray(items) || items.length>16) throw Error()
   const base=p.steps[0]
-  return definition({...p,mode:p.requestedMode,steps:items.map(n=>({...n,materials:[],host:base.host,dir:base.dir,
+  return definition({...p,mode:p.requestedMode,steps:items.map(n=>({...n,waitFor:n.deps?.length>1?'manual':undefined,materials:[],host:base.host,dir:base.dir,
     runtime:n.kind==='work'?p.implementRuntime:base.runtime,
     model:n.kind==='work'?p.implementModel:base.model,confirm:false,
     deps:(n.deps||[]).map(id=>({id}))}))})

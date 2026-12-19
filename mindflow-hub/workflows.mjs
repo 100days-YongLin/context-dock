@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {isDirectSid} from './direct-store.mjs'
-import {stepRuntime,definition,dependency,descendants,findStep,generatedDefinition,instruction,parseReceipt} from './plan-graph.mjs'
+import {stepRuntime,definition,dependency,matchingParent,repairBranch,findStep,generatedDefinition,instruction,parseReceipt} from './plan-graph.mjs'
 
 const uid=()=>randomUUID().replaceAll('-','')
 const active=s=>['running','sending'].includes(s.state)
@@ -218,11 +218,13 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     if (s.repair) {
       if(p.fixes>=p.maxFix) return stop(p,s,'达到返工上限，等待人工处理')
       const target=findStep(p,s.repair)
-      const reset=descendants(p,target.id)
+      const reset=repairBranch(p,target.id)
+      if (!reset.has(s.id)) return stop(p,s,'返工目标不在本次采用的分支，请人工核对')
       if(p.steps.some(n=>reset.has(n.id)&&active(n)&&n!==s)) return stop(p,s,'相关分支仍在执行，请结束后手动退回')
       p.fixes++
       for(const n of p.steps.filter(n=>reset.has(n.id))) {
         Object.assign(n,{state:'pending',approved:false,result:'',verdict:'',error:'',feedback:'',token:''})
+        delete n.selectedParent
         if(n!==target) n.sid=''
       }
       target.feedback=result
@@ -337,7 +339,11 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
         const dep=dependency(p,s)
         if(dep==='wait') continue
         if(dep==='skip') {s.state='skipped';dirty=true;continue}
-        if(s.kind==='human' || (!s.approved && (s.confirm || (p.mode==='semi' && canModify(s))))) {
+        if(s.waitFor==='any' && s.deps.length && !s.selectedParent) {
+          s.selectedParent=matchingParent(p,s).id
+          dirty=true
+        }
+        if(s.kind==='human' || (!s.approved && (s.waitFor==='manual' || s.confirm || (p.mode==='semi' && canModify(s))))) {
           s.state='approval';log(p,s,'等待人工确认');dirty=true;continue
         }
         if(p.mode==='manual' && !s.approved) {s.state='manual';dirty=true;continue}

@@ -48,7 +48,7 @@
       ${primary('dispatch',chain&&plan.steps.length>1?'派发 '+plan.steps.length+' 步':'派发')}</footer>`);
     }
     const approval=running&&['approval','manual'].includes(n.state);
-    const upstream=approval?n.deps.map(d=>plan.steps.find(s=>s.id===d.id)?.result).filter(Boolean):[];
+    const upstream=approval?n.deps.filter(d=>!n.selectedParent || d.id===n.selectedParent).map(d=>plan.steps.find(s=>s.id===d.id)?.result).filter(Boolean):[];
     const result=[...upstream,n.feedback,n.result].filter(Boolean).join('\n\n');
     const next=approval?primary('approve',n.kind==='work'?'确认实施':'确认继续'):
       running&&n.state==='failed'?primary('retry','重试'):plan.state==='paused'?primary('resume','继续'):'';

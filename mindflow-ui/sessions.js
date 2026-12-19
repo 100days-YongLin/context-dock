@@ -54,7 +54,7 @@
       ${ICONS.chat}<span class="task-row">
         <span class="row-head"><span class="dot ${state === 'working' ? 'working run-orbit' : 'done'}"></span><b>${esc(session.title)}</b></span>
         <span class="row-note">${esc(meta.join(' · '))}</span>
-        <span class="row-summary">继续 Orca 对话</span>
+        <span class="row-summary">${isDirectTask(session)?'继续直连对话':'继续 Orca 对话'}</span>
       </span>
     </button><button class="mini-tool row-edit" data-action="edit-session" data-session="${esc(session.orcaSessionId)}"
       data-host="${esc(session.host)}" title="编辑会话显示名" aria-label="编辑会话 ${esc(session.title)}">${ICONS.pencil}</button></div>`;
@@ -73,7 +73,7 @@
     if (!node) {
       const key = JSON.stringify([pageId,host,session]);
       if (!openingSessions.has(key)) {
-        openingSessions.set(key,callHub('mindflow.mutate',{op:'importSession',pageId,orcaSessionId:session,
+        openingSessions.set(key,callHub('mindflow.mutate',{op:'importSession',pageId,orcaSessionId:session,...(isDirectTask(s)?{runtime:'direct'}:{}),
           title:s.title,agent:s.agent,model:s.model || '',workDir:s.workDir,host})
           .finally(()=>openingSessions.delete(key)));
       }

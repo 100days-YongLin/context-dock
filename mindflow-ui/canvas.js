@@ -76,7 +76,7 @@
         t: n.title,
         synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
         note:n.note, duty:n.duty || '',
-        a: n.agent,
+        a: n.agent,runtime:n.runtime,
         m: n.model,
         h: n.host,
         la: n.launchedAgent,
@@ -84,7 +84,7 @@
         lh: n.launchedHost,
         s: n.liveState, pause:[n.sessionBlocked,n.sessionBlockReason,ui.hasUnconfirmedSend?.(page,n)], error:n.lastError, failure:n.failureKey, question:[n.pendingQuestionKey,needsAnswer(n)],
         sid: n.orcaSessionId,
-        login:!n.orcaSessionId && ui.client?.login(n.host,n.agent+'::'+n.model),
+        login:!isDirectTask(n) && !n.orcaSessionId && ui.client?.login(n.host,n.agent+'::'+n.model),
         in: (n.inputs || []).map((i) => `${i.id}:${i.title}`),
         turn:ui.turnFiles?.size(page,n),
         out: cleanNodeOutputs(n.outputs).map((o) => `${o.id || ''}:${o.title}`)
@@ -140,6 +140,7 @@
   }
 
   function shortNodeModel(node) {
+    if (isDirectTask(node)) return directAgentName(node.agent)+' 直连';
     const agent = node.launchedAgent || node.agent || 'antigravity';
     const model = node.launchedModel || node.model || '';
     const meta = findModelMeta(agent, model);
@@ -165,7 +166,7 @@
     const outputs=!legacy && node.outputs?.length ? cleanNodeOutputs(node.outputs).length : 0;
     const count=turn || outputs;
     const outputLabel=turn?'产出 · 本轮 '+turn:'产出 '+outputs;
-    const signedOut=!legacy && !node.orcaSessionId && ui.client?.login(node.host,node.agent+'::'+node.model)==='signed-out';
+    const signedOut=!legacy && !isDirectTask(node) && !node.orcaSessionId && ui.client?.login(node.host,node.agent+'::'+node.model)==='signed-out';
     const summary = node.note?.trim() || plan?.summary?.trim();
     const style = node.offset ? `transform:translate(${Number(node.offset.x)}px,${Number(node.offset.y)}px)` : '';
     const parents=taskParentIds(node);
@@ -193,7 +194,7 @@
         ${signedOut?`<button type="button" class="card-shortcut login-warning" data-action="open-model-popover" data-node-id="${esc(node.id)}">模型未登录 · 切换模型 ${ICONS.chevDown}</button>`:''}
         <div class="card-hover-tools">
           ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`
-          ${node.orcaSessionId ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
+          ${node.orcaSessionId && !isDirectTask(node) ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>`}
         </div>
@@ -566,7 +567,17 @@
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node || isLegacyCodex(node)) return;
-    const {id:hostId,modelKeys:keys}=findHostMeta(relayTargetHost(node));
+    if (node.orcaSessionId && isDirectTask(node)) return;
+    const host=findHostMeta(relayTargetHost(node));
+    const {id:hostId,modelKeys:keys}=host;
+    const direct=!node.orcaSessionId && host.directEngines ? '<div class="pop-group-label">直连 · CLI 默认模型</div>'+
+      ['codex','antigravity'].map(agent=>{
+        const detected=host.online && host.directEngines[agent]===true;
+        const selected=isDirectTask(node) && node.agent===agent;
+        return `<button class="pop-item ${selected?'active':''}" data-action="pick-node-model" data-runtime="direct"
+          data-node-id="${esc(nodeId)}" data-agent="${agent}" data-model="default" ${detected?'':'disabled'}>
+          <span>${directAgentName(agent)} · ${!host.online?'设备离线':detected?'已检测':'未检测到'}</span>${selected?ICONS.check:''}</button>`;
+      }).join('') + (ui.snap.catalog.models?.length?'<div class="pop-group-label">Orca 模型</div>':'') : '';
     const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -579,7 +590,7 @@
     const renderGroup = (title, list, icon) => list.length === 0 ? '' : `
       <div class="pop-group-label">${esc(title)}</div>
       ${list.map((m) => {
-        const active = m.value === curVal;
+        const active = !isDirectTask(node) && m.value === curVal;
         const login=!node.orcaSessionId && ui.client?.login(hostId,m.value);
         return `
           <button class="pop-item ${active ? 'active' : ''}"
@@ -597,7 +608,7 @@
     openPopMenuAt(
       anchorEl,
       `model:${nodeId}`,
-      renderGroup('Antigravity · Gemini & Claude', agModels, ICONS.spark) +
+      direct + renderGroup('Antigravity · Gemini & Claude', agModels, ICONS.spark) +
       (agModels.length && cxModels.length ? '<div class="pop-divider"></div>' : '') +
       renderGroup('Codex · OpenAI', cxModels, ICONS.bolt)
     );
@@ -612,16 +623,17 @@
     const itemsHtml = hosts.map((h) => {
       const active = h.id === relayTargetHost(node);
       const online = h.online !== false && h.kind !== 'placeholder';
+      const unsupported=isDirectTask(node) && h.directEngines?.[node.agent]!==true;
       return `
         <button class="pop-item ${active ? 'active' : ''}"
-                data-action="pick-node-host" ${online ? '' : 'disabled'}
+                data-action="pick-node-host" ${online && !unsupported ? '' : 'disabled'}
                 data-node-id="${esc(nodeId)}"
                 data-host-id="${esc(h.id)}">
           <span class="pop-item-left">
             <span class="dot ${online ? 'online' : 'offline'}"></span>
             <span>${esc(stripLeadingEmoji(h.label))}</span>
           </span>
-          <span class="pop-item-sub">${online ? '在线' : '离线'}</span>
+          <span class="pop-item-sub">${!online?'离线':unsupported?'直连未就绪':'在线'}</span>
         </button>
       `;
     }).join('');
@@ -682,6 +694,8 @@
         if (before) await before;
         const result=await requestHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,...patch});
         const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
+        if (patch.runtime==='direct' && (!isDirectTask(saved) || saved.agent!==patch.agent))
+          throw Error('设备未确认直连配置，已保留原设置');
         if (saved && 'model' in patch) {
           const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
           if (current) current.launchOptions=saved.launchOptions;

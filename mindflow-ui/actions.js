@@ -61,7 +61,7 @@
       <div class="mf-body workspace-picker">
         <section class="mf-section">
           <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
-          ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。请在 Orca 打开项目后刷新，或在下方填写已有目录的完整路径。</small>':''}
+          ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。可在下方新建工作区并填写已有目录的完整路径。</small>':''}
           <small id="project-more" hidden></small>
           <div class="proj-grid">
             ${sorted.map((item,idx) => `
@@ -261,11 +261,17 @@
       if (act === 'zoom-in') return stepZoom(0.12);
       if (act === 'zoom-reset') return resetViewport();
       if (act === 'close-inspector') return closeInspector();
+      if (act==='direct-handoff') {
+        const source=activePage()?.nodes.find(n=>n.id===actionEl.dataset.nodeId);
+        if (source?.orcaSessionId && !isDirectTask(source)) openTaskModal('direct-handoff',source);
+        return;
+      }
       if (act === 'copy-orca-id') {
         ev.stopPropagation();
         const page = activePage();
         const targetNode = page?.nodes?.find(n => n.id === (actionEl.dataset.nodeId || ui.inspectorNodeId));
         const sid = String(actionEl.dataset.orcaSid || targetNode?.orcaSessionId || '').trim();
+        if (isDirectTask(targetNode) || isDirectTask({orcaSessionId:sid})) return;
         if (!sid) return showToast('当前任务尚未绑定 Orca 会话，启动后即可复制');
         const token = sid.startsWith('orca_session_id:') ? sid : `orca_session_id:${sid}`;
         void copyText(token, `已复制 ${token.slice(0, 24)}…（可粘贴到其他对话引用）`);
@@ -395,17 +401,22 @@
         closePopMenu();
         const page = activePage();
         const node=page?.nodes.find(n=>n.id===nodeId);
-        if (!node) return;
+        if (!node || (node.orcaSessionId && isDirectTask(node))) return;
+        const runtime=actionEl.dataset.runtime;
+        if (runtime==='direct') {
+          if (node.orcaSessionId || !directAgentsOn(taskHost(node,page)).includes(agent)) return;
+          return updateTaskOptimistically(page,nodeId,{runtime,agent,model:'default',effort:''});
+        }
         // Serialize rapid model/effort edits with the next send, including queued sends.
         const meta=findModelMeta(agent,model);
         const effort=node.effort ? taskEffortOptions(meta,node.effort).selected : '';
-        return updateTaskOptimistically(page,nodeId,{agent,model,effort});
+        return updateTaskOptimistically(page,nodeId,{agent,model,effort,...(isDirectTask(node)?{runtime:'orca'}:{})});
       }
       if (act === 'pick-node-host') {
         const { nodeId, hostId } = actionEl.dataset;
         closePopMenu();
         const page = activePage();
-        if (!page || changingHosts.has(nodeId) || isLegacyCodex(page.nodes.find(n=>n.id===nodeId))) return;
+        if (!page || page.nodes.some(n=>n.id===nodeId && n.orcaSessionId && isDirectTask(n)) || changingHosts.has(nodeId) || isLegacyCodex(page.nodes.find(n=>n.id===nodeId))) return;
         changingHosts.add(nodeId);
         return void runUiTask(async () => {
           try {

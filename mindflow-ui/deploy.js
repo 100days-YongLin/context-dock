@@ -145,7 +145,9 @@
     const rows=hosts.map(h=>{
       const local=!standalone && h.id===localId;
       const state=retrying || h.online==null?'待确认':h.kind==='environment'?(h.online?'运行环境':'离线'):h.online?'在线':'离线';
-      return `<li>${deployDot(state)}<span>${esc(h.label || h.id)}</span>${local?'<small>本机</small>':''}<small>${state}</small></li>`;
+      const cli=h.directEngines && h.online && !retrying?['codex','antigravity'].map(key=>
+        directAgentName(key)+' CLI '+(h.directEngines[key]===true?'已检测':'未检测到')).join(' · '):'';
+      return `<li>${deployDot(state)}<span>${esc(h.label || h.id)}${cli?`<small class="device-engines">${cli}</small>`:''}</span>${local?'<small>本机</small>':''}<small>${state}</small></li>`;
     }).join('');
     const hint=retrying?'连接恢复前，设备状态暂时无法确认。':
       standalone?'浏览器直接访问独立 Hub，任务由在线设备运行。':

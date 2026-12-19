@@ -36,6 +36,31 @@
       /^(?:orca_session_id:)?codex-native:/i.test(node.orcaSessionId?.trim());
   }
 
+  // The transport still calls this field orcaSessionId. UUIDv8 identifiers
+  // belong to MindFlow and must never be offered to Orca as conversation IDs.
+  function isDirectTask(node) {
+    return node?.runtime==='direct' || /^(?:orca_session_id:)?[\da-f]{8}-[\da-f]{4}-8[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(node?.orcaSessionId || '');
+  }
+
+  function directAgentName(agent) {
+    return agent==='codex'?'Codex':'Antigravity';
+  }
+
+  function directAgentsOn(host) {
+    return ['codex','antigravity'].filter(agent=>host?.directEngines?.[agent]===true);
+  }
+
+  function directIssue(node,host) {
+    if (!isDirectTask(node)) {
+      if (!node.orcaSessionId && host?.directEngines && !ui.snap.catalog.models?.length)
+        return '暂无 Orca 模型，点击下方模型选择直连引擎。';
+      return '';
+    }
+    if (!host?.online) return '设备离线，连接后可继续。';
+    if (!host.directEngines) return '此设备未提供直连能力信息，请检查设备版本。';
+    return host.directEngines[node.agent]===true?'':'未检测到 '+directAgentName(node.agent)+' CLI，请在运行设备安装后刷新。';
+  }
+
   // Recognize both the Dashboard's normalized reasons and older raw Codex errors.
   function deliveryIssue(reason) {
     if (!reason) return '';
@@ -63,7 +88,7 @@
   }
 
   function sessionRelay(node) {
-    if (!node.orcaSessionId || isLegacyCodex(node)) return '';
+    if (!node.orcaSessionId || isLegacyCodex(node) || isDirectTask(node)) return '';
     const owner=node.sessionHost || node.launchedHost;
     const target=relayTargetHost(node);
     if (owner && owner!==target && (owner.startsWith('env:') || target?.startsWith('env:') ||
@@ -364,7 +389,9 @@
     if (isLegacyCodex(node)) return false;
     if (!node) return false;
     const host=relayTargetHost(node);
-    if (!node.orcaSessionId && ui.client?.login(host,node.agent+'::'+node.model)==='signed-out') {
+    const issue=directIssue(node,findHostMeta(host));
+    if (issue) { showToast(issue+'草稿已保留'); return false; }
+    if (!isDirectTask(node) && !node.orcaSessionId && ui.client?.login(host,node.agent+'::'+node.model)==='signed-out') {
       showToast('当前模型未登录。请在下方切换模型，或在 Orca 登录后刷新。草稿已保留');
       return false;
     }

@@ -33,7 +33,10 @@
     const importing=mode==='import-session', editing=mode==='edit' || importing;
     const spawning=mode==='spawn-subagent', resource=mode==='create-from-resource';
     const notify=resource && source.resourceType==='feishu-bot';
-    const parent=spawning || mode==='create-child' ? source : null;
+    const handoff=mode==='direct-handoff';
+    const parent=spawning || handoff || mode==='create-child' ? source : null;
+    const bound=Boolean(editing && source.orcaSessionId);
+    const locked=bound && isDirectTask(source);
     const task=editing ? source : null;
     if (isLegacyCodex(source)) return showToast('旧节点仅可查看历史或移除');
     const origin=task?.sessionHost || task?.host;
@@ -41,25 +44,32 @@
     const savedDraft=key ? readDraft(key) ?? (task.orcaSessionId?'':task.prompt || '') : '';
     const draft=browserText(savedDraft);
     let reuseBrowser=hasBrowserRule(savedDraft);
-    const title=editing?task.title:notify?'新任务':resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
-    const heading=editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
+    const title=handoff?'接力 · '+parent.title:editing?task.title:notify?'新任务':resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
+    const heading=handoff?'新建直连接力任务':editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
     const inherited=cleanNodeOutputs(parent?.outputs).length;
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {hosts}=ui.snap.catalog;
-    const models=ui.snap.catalog.models.filter(m=>!isLegacyCodex(m) && !isLegacyCodex({agent:m.value}));
+    const models=(ui.snap.catalog.models || []).filter(m=>!isLegacyCodex(m) && !isLegacyCodex({agent:m.value}));
     const preferredHost=(task && relayTargetHost(task)) || parent?.host || page.projectHost;
     const initialHost=hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
-    const modelKey=spawning?'codex::gpt-6.3-astra':source?.model?source.agent+'::'+source.model:'antigravity::gemini-4-neon';
+    const modelKey=source?.model && !spawning?source.agent+'::'+source.model:'';
+    let engine=isDirectTask(source)?source.agent:'orca';
+    const initialDirect=directAgentsOn(initialHost);
+    if (!editing && (handoff || !source || resource || !models.length) && initialHost?.directEngines) {
+      engine=initialDirect.find(a=>a===source?.agent) || initialDirect[0] || (handoff || !models.length?'codex':'orca');
+    }
+    if (handoff && engine==='orca') engine='codex';
     let effort=spawning?'':source?.effort || '';
     const destination=first ? page.title+' · '+(page.workDir || '未指定项目目录，将使用默认目录') : '';
     openModal(`${formHead(heading,spawning?'bolt':'spark',destination)}
       <div class="mf-body">
         ${parent || resource?`<div class="mf-origin">${ICONS[notify?'botBadge':resource?source.resourceType:'branch']}<span>${notify?'下游通知':resource && ['hzpj','web'].includes(source.resourceType)?'上游只读输入':resource?'上游输入':'上级任务'} · ${esc(source.title)}${inherited?' · 自动继承 '+inherited+' 项上级产出':''}</span>
-          ${parent && !spawning?'<button class="mini-tool" id="switch-resource">改连下游资料</button>':''}</div>`:''}
+          ${parent && !spawning && !handoff?'<button class="mini-tool" id="switch-resource">改连下游资料</button>':''}</div>`:''}
         <section class="mf-section">
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
-          ${task?.orcaSessionId?renameOption(origin,'会话'):''}
+          ${handoff?'<small>另建下游节点，继承已有产出。原会话和草稿保留，不会重发历史消息。</small>':''}
+          ${task?.orcaSessionId && !locked?renameOption(origin,'会话'):''}
           ${first?'<details class="first-duty"><summary>节点职责（可选）</summary>':''}
           <label for="task-duty">节点职责 <small>显示在连线上，供上级派活</small></label>
           <input id="task-duty" maxlength="32" value="${esc(task?.duty || '')}" placeholder="输入职责或选择下方选项">
@@ -74,9 +84,10 @@
         </section>
         <section class="mf-section">
           <div id="orca-options"><strong>运行设置</strong>
-          <div class="mf-compute"><label>运行设备<select id="task-host">${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
+          <div class="mf-compute"><label>运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <label>AI 模型<select id="task-model"></select></label></div>
-          ${root?'<small id="task-login" role="status"></small>':''}
+          <div id="task-engines" role="radiogroup" aria-label="运行方式" hidden></div>
+          <small id="task-login" role="status" hidden></small>
           <div id="task-effort" role="radiogroup" aria-label="思考强度"></div>
           <small id="task-relay" hidden>将在下次发送消息时以新配置接力。</small></div>
         </section>
@@ -99,11 +110,12 @@
     duty.oninput();
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
-    const login=()=>root?clientUI.login(device.value,model.value):'';
+    const engines=byId('task-engines');
+    const login=()=>engine==='orca' && root?clientUI.login(device.value,model.value):'';
     const example=byId('task-example');
     if (example) example.onclick=()=>{
       if (text.value.trim()) return;
-      text.value=firstTaskPrompt;
+      text.value=engine==='orca'?firstTaskPrompt:'只读查看当前目录的 README，写三条上手建议。没有 README 时，只列出一级文件夹。不要修改文件。';
       text.oninput();
       text.focus();
       text.setSelectionRange(0,0);
@@ -113,27 +125,32 @@
       const online=host().online;
       const auth=login();
       if (example) example.hidden=Boolean(text.value.trim());
-      if (root) {
-        const note=byId('task-login');
+      const direct=engine!=='orca';
+      const unavailable=direct && directIssue({runtime:'direct',agent:engine},host());
+      const note=byId('task-login');
+      note.hidden=!direct && !root;
+      if (direct) {
+        note.textContent=unavailable || 'CLI 登录状态未验证，请先在运行设备登录。';
+      } else if (root) {
         note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
           '登录状态未知，请先在 Orca 确认该模型能正常对话。';
       }
-      save.disabled=!model.value && !editing;
+      save.disabled=(!model.value || (direct && !host().directEngines)) && !editing;
       if (run) {
-        run.disabled=run.hidden || auth==='signed-out' || !text.value.trim() || !online || !model.value;
-        run.title=auth==='signed-out'?'请先登录模型':!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter';
+        run.disabled=run.hidden || Boolean(unavailable) || auth==='signed-out' || !text.value.trim() || !online || !model.value;
+        run.title=unavailable || (auth==='signed-out'?'请先登录模型':!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter');
         save.classList.toggle('primary',run.disabled);
       }
-      const note=byId('task-relay');
+      const relayNote=byId('task-relay');
       const [agent,modelId]=model.value.split('::');
       const relay=task?.orcaSessionId && sessionRelay({...task,agent,model:modelId,
         host:device.value,sessionHost:origin,effort});
-      note.hidden=!relay;
-      if (relay) note.textContent=relay==='conversation' ? conversationRelayNote(task) : '将在下次发送消息时切换设备。';
+      relayNote.hidden=!relay;
+      if (relay) relayNote.textContent=relay==='conversation' ? conversationRelayNote(task) : '将在下次发送消息时切换设备。';
     }
     function paintEfforts() {
-      const meta=models.find(m=>m.value===model.value);
+      const meta=engine==='orca' && models.find(m=>m.value===model.value);
       const {levels:values,selected}=taskEffortOptions(meta,effort);
       effort=selected;
       levels.hidden=!values.length;
@@ -141,8 +158,24 @@
       updateActions();
     }
     function paintModels(preferred,preferLogin=false) {
-      const {available,selected}=taskModelOptions(host(),models,preferred);
+      const deviceHost=host();
+      const {available,selected}=taskModelOptions(deviceHost,models,preferred);
+      const direct=engine!=='orca';
+      engines.hidden=bound || (!deviceHost.directEngines && !handoff && !direct);
+      const choices=handoff?['codex','antigravity']:['codex','antigravity','orca'];
+      engines.innerHTML=engines.hidden?'':choices.map(key=>{
+        const orca=key==='orca';
+        const state=orca?(available.length?'选择模型':'暂无模型'):
+          !deviceHost.online?'设备离线':!deviceHost.directEngines?'未提供信息':deviceHost.directEngines[key]===true?'已检测':'未检测到';
+        return `<label><input type="radio" name="task-engine" value="${key}" ${engine===key?'checked':''}>
+          <span>${orca?'Orca':directAgentName(key)+' 直连'}</span><small>${state}</small></label>`;
+      }).join('');
       model.replaceChildren();
+      model.disabled=direct;
+      if (direct) {
+        model.add(new Option(directAgentName(engine)+' · CLI 默认',engine+'::default'));
+        return paintEfforts();
+      }
       for (const [agent,label] of [['antigravity','Antigravity · Gemini & Claude'],['codex','Codex · OpenAI']]) {
         const group=document.createElement('optgroup');
         group.label=label;
@@ -161,11 +194,21 @@
       paintEfforts();
     }
     let configDirty=false;
+    engines.onchange=e=>{
+      configDirty=true;
+      engine=e.target.value;
+      paintModels(modelKey,first);
+      engines.querySelector('input:checked')?.focus();
+    };
     paintModels(modelKey,first);
-    if (root && clientLocal(ui.snap)) clientUI.read().then(()=>{
+    if (root && models.length && clientLocal(ui.snap)) clientUI.read().then(()=>{
       if (model.isConnected && modal.open) paintModels(model.value,first && !configDirty && !text.value.trim());
     },()=>{});
-    device.onchange=()=>{configDirty=true;paintModels(model.value);};
+    device.onchange=()=>{
+      configDirty=true;
+      if (!editing && !models.length && host().directEngines && engine==='orca') engine=directAgentsOn(host())[0] || 'codex';
+      paintModels(model.value);
+    };
     model.onchange=()=>{configDirty=true;paintEfforts();};
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
     if (text) text.oninput=updateActions;
@@ -195,6 +238,11 @@
       const [agent,modelId]=model.value.split('::');
       const fields={title:name.value.trim(),duty:duty.value.trim().slice(0,32),note:byId('task-note').value.trim()};
       const config={host:device.value,agent,model:modelId,effort};
+      if (engine!=='orca') {
+        config.runtime='direct';
+        if (!editing && !host().directEngines) return showToast('此设备未提供直连能力信息');
+        if (immediate && directIssue(config,host())) return updateActions();
+      } else if (host().directEngines || isDirectTask(task)) config.runtime='orca';
       const prompt=text?.value || '';
       if (!editing && immediate) {
         const issue=browserDraftIssue(page,config,prompt);
@@ -203,19 +251,19 @@
       save.disabled=true;
       if (!editing) {
         closeModal();
-        return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate);
+        return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate,handoff);
       }
       return runUiTask(async()=>{
         try {
-          const modeChanged=config.agent!==task.agent;
+          const modeChanged=config.agent!==task.agent || isDirectTask(config)!==isDirectTask(task);
           const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
             effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
-          const changed=configDirty && (modeChanged || (model.value && settingsChanged));
+          const changed=!locked && configDirty && (modeChanged || (model.value && settingsChanged));
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=sync?.checked && fields.title!==task.title;
           let id=task.id;
           if (importing || rename) {
-            const input=importing?{op:'importSession',orcaSessionId:task.orcaSessionId,host:task.host,agent:task.agent,model:task.model,workDir:task.workDir,editLabel:true}:{op:'updateNode',nodeId:id,...(changed?config:{})};
+            const input=importing?{op:'importSession',...(locked?{runtime:'direct'}:{}),orcaSessionId:task.orcaSessionId,host:task.host,agent:task.agent,model:task.model,workDir:task.workDir,editLabel:true}:{op:'updateNode',nodeId:id,...(changed?config:{})};
             const result=await callHub('mindflow.mutate',{...input,pageId:page.id,...fields,
               ...(rename?{syncOrca:true,expectedSessionId:task.orcaSessionId,expectedHost:origin}:{})});
             if (importing) id=result.pages.find(p=>p.id===page.id).nodes.find(n=>n.orcaSessionId===task.orcaSessionId).id;
@@ -237,15 +285,15 @@
     if (run) run.onclick=async()=>{
       if (run.disabled || login()==='signed-out') return;
       if (first && login()==='unknown') {
-        const selection=model.value;
+        const selection=[engine,device.value,model.value].join(':');
         if (!await askAction('确认使用这个模型？',model.selectedOptions[0].text+' 的登录状态未知。请先在 Orca 确认可以对话。继续会创建任务并发送启动指令。','创建并运行')) return;
-        if (!run.isConnected || !modal.open || run.disabled || model.value!==selection || login()==='signed-out') return;
+        if (!run.isConnected || !modal.open || run.disabled || [engine,device.value,model.value].join(':')!==selection || login()==='signed-out') return;
       }
       submit(true);
     };
   }
 
-  async function createTask(page,parent,resource,fields,immediate) {
+  async function createTask(page,parent,resource,fields,immediate,handoff=false) {
     if (isLegacyCodex(fields) || isLegacyCodex(parent)) return;
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
@@ -266,7 +314,7 @@
     let persisted=false,launched=false;
     const pending={node,pageId,beforeLaunch:true};
     async function create() {
-      if (parent && immediate && !pending.cancelLaunch) {
+      if (parent && immediate && !handoff && !pending.cancelLaunch) {
         pending.beforeLaunch=false;
         const result=await callHub('mindflow.spawnSubagent',{pageId,childNodeId:nodeId,parentNodeId:parentId,
           parentSessionId:parent.orcaSessionId || '',workDir:parent.workDir || page.workDir || '',
@@ -275,6 +323,10 @@
       }
       let result=await callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
       persisted=true;
+      const created=result.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
+      if (fields.runtime==='direct' && (!isDirectTask(created) || created.agent!==fields.agent)) {
+        throw Error('设备未确认直连配置，未发送指令');
+      }
       if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
       pending.beforeLaunch=false;

@@ -157,6 +157,8 @@
     function open() {
       const local=clientLocal(ui.snap);
       const page=activePage(), ready=page?.workDir && !ui.activeOverview;
+      const hosts=ui.snap.catalog?.hosts || [];
+      const device=hosts.find(h=>h.id===(page?.projectHost || 'local')) || hosts.find(h=>h.online) || hosts[0];
       const suggested=!ready && projectGroups(ui.snap).flatMap(g=>g.items)
         .find(item=>item.dir && item.host==='local' && item.project);
       const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
@@ -170,7 +172,7 @@
               <span><b>${esc(suggested.label)}</b><small>${esc(suggested.dir)}</small></span><span>使用此工作区</span></button>`:''}
             <div class="client-bar"><button class="icon-pill-btn ${ready || suggested?'':'primary'}" id="guide-workspace">打开工作区</button>
               ${page && !ui.activeOverview?`<button class="icon-pill-btn ${ready?'primary':''}" id="guide-task">新建任务</button>`:''}</div></section>
-          <section class="mf-section"><strong>${local?'本机 Agent 与模型':'Agent 与模型'}</strong>
+          <section class="mf-section"><strong>${device?.directEngines?esc(device.label || device.id)+' · 直连引擎':local?'本机 Agent 与模型':'Agent 与模型'}</strong>
             <div id="guide-agents" role="status">正在检查…</div>
             <small id="guide-login"></small></section>
           <section class="mf-section"><strong>找回任务结果</strong>
@@ -190,7 +192,13 @@
           <small>${clientLogin(s?.agents?.length?a.login:null)}</small></div>`).join('') || '<small>暂无可用模型</small>';
         byId('guide-login').textContent=s?.agents?.some(a=>a.login==='signed-in')?'':'请先在 Orca 登录，确认模型能正常对话。';
       }
-      if (local) clientUI.read(true).then(show,()=>show(null)); else show(null);
+      if (device?.directEngines) {
+        list.innerHTML=['codex','antigravity'].map(key=>`<div class="client-bar"><span>${directAgentName(key)} CLI</span>
+          <small>${!device.online?'设备离线':device.directEngines[key]===true?'已检测':'未检测到'}</small></div>`).join('');
+        byId('guide-login').textContent=!device.online?'设备上线后可检查直连引擎。':directAgentsOn(device).length?
+          '无需安装 Orca。检测到 CLI 不代表已登录，请先在运行设备登录，再新建任务。':
+          '直连无需 Orca。请在运行设备安装并登录 Codex 或 Antigravity CLI 后刷新。';
+      } else if (local) clientUI.read(true).then(show,()=>show(null)); else show(null);
     }
     function sync() {
       if (!ui.snap?.pages || ui.connecting) return;

@@ -607,7 +607,7 @@
       const sessionCandidates = [];
       for (const p of [page, ...(ui.snap?.pages || []).filter(x => x && x.id !== page?.id)]) {
         for (const n of p?.nodes || []) {
-          if (!n?.orcaSessionId || isLegacyCodex(n) || n.id === ui.inspectorNodeId || seenSids.has(n.orcaSessionId)) continue;
+          if (!n?.orcaSessionId || isDirectTask(n) || isLegacyCodex(n) || n.id === ui.inspectorNodeId || seenSids.has(n.orcaSessionId)) continue;
           seenSids.add(n.orcaSessionId);
           sessionCandidates.push({ node: n, samePage: p.id === page?.id, pageTitle: p.title || '' });
         }

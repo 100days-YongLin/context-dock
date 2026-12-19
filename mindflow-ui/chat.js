@@ -2,7 +2,7 @@
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
-          该会话所在的算力机器 <strong>${esc(offlineHostLabel || '算力节点')}</strong> 当前离线。<br/>开机或打开 Orca 后将自动恢复在线对话流。
+          该会话所在的算力机器 <strong>${esc(offlineHostLabel || '算力节点')}</strong> 当前离线。<br/>设备重新上线后将自动恢复对话。
         </div>`;
     }
 
@@ -641,7 +641,7 @@
   }
 
   function chatRuntime(node) {
-    return isLegacyCodex(node)?'Codex':'Orca';
+    return isDirectTask(node)?directAgentName(node.agent)+' 直连':isLegacyCodex(node)?'Codex':'Orca';
   }
 
   function mergeHistory(previous,chat,older) {
@@ -671,7 +671,7 @@
     }
 
     restoreComposer(node.id);
-    const modelMeta = isLegacyCodex(node)?{cleanLabel:'Codex'}:findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
+    const modelMeta = isDirectTask(node)?{cleanLabel:chatRuntime(node)}:isLegacyCodex(node)?{cleanLabel:'Codex'}:findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
     const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId,isLegacyCodex(node)]);
@@ -1231,7 +1231,7 @@
         images: optEntry.images,
         files: optEntry.files,
         ...(optEntry.runtime && {runtime:optEntry.runtime}),
-        ...(optEntry.runtime==='direct' && (optEntry.answerQuestion ? {questionId:optEntry.questionId} : {requestId:optEntry.id})),
+        ...(optEntry.runtime==='direct' && {requestId:optEntry.id,...(optEntry.answerQuestion && {questionId:optEntry.questionId})}),
         ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
         promptOverride: optEntry.browserTarget ? browserPrefix+optEntry.text : optEntry.text
@@ -1369,7 +1369,7 @@
     const project = byId('target-project');
     if (!project.hidden && !project.value) {
       project.focus();
-      return showToast('请先选择目标机器的 Orca 项目');
+      return showToast('请先选择目标设备的项目');
     }
     const rawImages = allAttachments.filter(x => x.isImage).map(x => ({ ...x }));
     const rawFiles = allAttachments.filter(x => !x.isImage).map(x => ({ ...x }));
@@ -1407,8 +1407,8 @@
     const baselineUserCount = curEntries.filter(m => m && m.role === 'user').length;
     const totalBytes = [...rawImages, ...rawFiles].filter(a=>!a.localPath).reduce((s, a) => s + (Number(a.size) || 0), 0);
     const optEntry = {
-      id: 'opt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-      runtime:node.runtime,
+      id: 'opt_' + (globalThis.crypto?.randomUUID?.() || Date.now()+'_'+Math.random().toString(36).slice(2)),
+      runtime:isDirectTask(node)?'direct':node.runtime,
       pageId: page.id,
       nodeId: targetNodeId,
       targetWorkDir: !project.hidden ? project.value : '',
@@ -1479,7 +1479,7 @@
     const page = activePage();
     if (!page || !ui.inspectorNodeId) return;
     const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
-    if (isLegacyCodex(node)) return;
+    if (isLegacyCodex(node) || isDirectTask(node)) return;
 
     const res = await callHub('mindflow.focusNative', {
       sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,

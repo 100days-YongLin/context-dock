@@ -41,7 +41,10 @@
       card.replaceChildren();
       return;
     }
-    if (!card.hidden && card.dataset.key===key) return;
+    const direct=isDirectTask(node);
+    const questionId=direct?question.id:'';
+    if (!card.hidden && card.dataset.key===key && (!direct || card.dataset.questionId===questionId)) return;
+    card.dataset.questionId=questionId || '';
     card.dataset.key=key;
     card.innerHTML=`<button class="question-close" aria-label="忽略本次提问" title="忽略本次提问">×</button>
       ${question.questions.map(q=>`<section>
@@ -92,13 +95,16 @@
       const current=owner?.nodes.find(n=>n.id===node.id);
       if (!current || isLegacyCodex(current) || owner.id!==page.id || current.orcaSessionId!==sid ||
           (current.sessionHost || current.host)!==host || (current.pendingQuestionKey && current.pendingQuestionKey!==key)) return;
+      if (direct && (!questionId || card.dataset.questionId!==questionId ||
+          (current.pendingQuestion?.id && current.pendingQuestion.id!==questionId)))
+        return showToast('审批问题已变化或缺少标识，请刷新后重新核对');
       if (current.sessionBlocked) return showToast(sessionPauseLabel(current)+'，请打开对话核对并恢复派发');
       if (canvasCard) {
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;
       } else if (ui.inspectorNodeId!==node.id) return;
       const history=canvasCard ? chat.entries : byId('ins-messages').messages;
       const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
-        ...(node.runtime==='direct' && {runtime:'direct',questionId:question.id}),
+        ...(direct?{runtime:'direct',questionId}:{}),
         answerQuestion:true,expectedSessionId:sid,steer:true,images:[],files:[],totalBytes:0,createdAt:Date.now(),
         afterOrdinal:Math.max(history?.at(-1)?.ordinal ?? -1,question.ordinal ?? -1),
         baselineUserCount:(history || []).filter(m=>m.role==='user').length};

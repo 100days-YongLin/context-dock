@@ -20,3 +20,4 @@
 .device-settings .mf-danger-btn { align-self:flex-start; }
 .device-settings [role=alert] { color:var(--amber-fg); }
 .device-settings [role=alert]:empty { display:none; }
+.device-list .device-engines { display:block; font-weight:400; margin-top:3px; }

@@ -40,7 +40,7 @@
 
   function browserTarget(page,node) {
     const snap=ui.snap;
-    if (!page || node?.agent!=='codex' || changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
+    if (!page || node?.agent!=='codex' || isDirectTask(node) || changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
         snap?.remoteUnavailable || !['local','remote-bridged'].includes(snap?.hubMode) ||
         (!isOrcaFrame && !clientLocal(snap))) return '';
     const bridged=snap.hubMode==='remote-bridged';

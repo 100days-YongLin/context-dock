@@ -145,7 +145,9 @@ export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath
     if (typeof filePath!=='string' || !path.isAbsolute(filePath) || filePath.length>4096) throw Error()
     const file=fs.realpathSync(filePath)
     const isolated=process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
-    const dirs=allowedDirs || [fallbackDir(vaultDir),...(isolated?[]:[nativeDir()])]
+    // Direct workers explicitly disable Orca lookups. Apply that boundary
+    // to native attachment directories as well as journal references.
+    const dirs=allowedDirs || [fallbackDir(vaultDir),...(isolated || dbPath===''?[]:[nativeDir()])]
     if (archiveHost && !allowedDirs && dbPath===undefined && !process.env.ORCA_PLUGIN_CHECK &&
         !fs.existsSync(path.join(root(),'agent-session-domain.db'))) {
       const {archivedImageBytes}=await import('./direct-orca-archive.mjs')

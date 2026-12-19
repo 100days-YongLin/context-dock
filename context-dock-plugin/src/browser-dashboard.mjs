@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url'
 export const browserAction='mindflow.browser'
 const script=fileURLToPath(new URL('../../scripts/setup-browser.mjs',import.meta.url))
 
-function start(login) {
+function start(login,direct) {
   const home=os.homedir()
   const env={
     HOME:home,
@@ -16,7 +16,8 @@ function start(login) {
     LANG:'en_US.UTF-8',TMPDIR:os.tmpdir()
   }
   if (process.env.CODEX_HOME) env.CODEX_HOME=process.env.CODEX_HOME
-  return spawn(process.execPath,[script,login?'--dashboard-login':'--ensure'],{
+  const mode=direct ? (login?'--direct-login':'--direct-ensure') : (login?'--dashboard-login':'--ensure')
+  return spawn(process.execPath,[script,mode],{
     cwd:path.dirname(script),env,detached:true,stdio:['ignore','pipe','ignore']
   })
 }
@@ -24,15 +25,15 @@ function start(login) {
 // One job for all Dashboard tabs. A status request never triggers setup or login.
 export function createBrowserDashboard({prepareMs=22*60_000,openMs=45_000,cacheMs=60_000}={}) {
   let current={state:'idle',message:'尚未检查本机后台浏览器'}
-  let registeredNow,checkedAt
-  const ready=()=>({state:'ready',message:'后台浏览器已就绪',registeredNow})
+  let registeredNow,checkedAt,directOnly=false
+  const ready=()=>({state:'ready',message:'后台浏览器已就绪',registeredNow,...(directOnly && {directOnly:true})})
   const failure=login=>({state:'error',message:login
     ? '专用窗口未正常打开或退出，请确认专用浏览器未被占用后重试'
     : '后台浏览器准备失败，请检查网络、npm、Codex 和同名 MCP 注册冲突后重试'})
 
   function launch(login) {
     let child
-    try {child=start(login)} catch {current=failure(login);return}
+    try {child=start(login,directOnly)} catch {current=failure(login);return}
     current=login?{state:'opening',message:'正在打开专用登录窗口'}
       :{state:'preparing',message:'正在准备后台浏览器并检查本机注册'}
     let buffer='',opened=false,finished=false,timedOut=false
@@ -83,12 +84,13 @@ export function createBrowserDashboard({prepareMs=22*60_000,openMs=45_000,cacheM
   return input=>{
     if (!input || typeof input!=='object' || Array.isArray(input) ||
         Object.keys(input).length!==1 || !Object.hasOwn(input,'op') ||
-        !['ensure','status','login'].includes(input.op)) throw Error('后台浏览器操作参数无效')
+        !['ensure','ensureDirect','status','login'].includes(input.op)) throw Error('后台浏览器操作参数无效')
     if (input.op==='status' || ['preparing','opening','login'].includes(current.state)) return {...current}
     if (input.op==='login') {
       if (registeredNow===undefined) return {state:'error',message:'请先完成后台浏览器准备'}
       launch(true)
-    } else if (current.state!=='ready' || performance.now()-checkedAt>=cacheMs) {
+    } else if (current.state!=='ready' || (directOnly && input.op==='ensure') || performance.now()-checkedAt>=cacheMs) {
+      directOnly=input.op==='ensureDirect'
       registeredNow=undefined
       launch(false)
     }

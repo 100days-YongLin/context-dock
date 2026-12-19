@@ -159,7 +159,7 @@ function lockSetup() {
 }
 async function main(mode) {
   process.umask(0o077)
-  if (process.argv.length>3 || !['--ensure','--check','--doctor','--login','--dashboard-login','--remove',undefined].includes(mode))
+  if (process.argv.length>3 || !['--direct-ensure','--direct-login','--ensure','--check','--doctor','--login','--dashboard-login','--remove',undefined].includes(mode))
     throw Error('用法 node scripts/setup-browser.mjs [--ensure|--check|--doctor|--login|--dashboard-login|--remove]')
   if (mode==='--login' && !process.stdin.isTTY) throw Error('请在本机终端主动执行登录')
   if (mode==='--check') {
@@ -182,13 +182,19 @@ async function execute(mode) {
     return
   }
   privateDir(base)
+  // Direct threads receive a per-turn stdio server. Do not persist it in Codex.
+  if (mode==='--direct-ensure') {
+    await verify(prepare())
+    console.log(JSON.stringify({ready:true,registeredNow:false}))
+    return
+  }
   if (mode && mode!=='--ensure') {
     checkInstallPaths()
-    const {exe}=reg==='ours'?runtime():{}
+    const {exe}=reg==='ours' || mode==='--direct-login'?runtime():{}
     if (!exe || (mode==='--doctor' && !sameLauncher())) throw Error('请先执行 node scripts/setup-browser.mjs --ensure')
     if (mode==='--doctor') return verify(exe,true)
     if (!sameLauncher()) refreshLoginLauncher(exe)
-    const r=spawnSync(process.execPath,[launcher,mode],{cwd:base,stdio:'inherit'})
+    const r=spawnSync(process.execPath,[launcher,mode==='--direct-login'?'--dashboard-login':mode],{cwd:base,stdio:'inherit'})
     if (r.status!==0) throw Error('专用窗口未能启动，请检查浏览器是否仍被占用')
     return
   }

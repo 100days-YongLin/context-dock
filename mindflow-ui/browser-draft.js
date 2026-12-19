@@ -40,9 +40,10 @@
 
   function browserTarget(page,node) {
     const snap=ui.snap;
-    if (!page || node?.agent!=='codex' || isDirectTask(node) || changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
+    if (!page || node?.agent!=='codex' || changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
         snap?.remoteUnavailable || !['local','remote-bridged'].includes(snap?.hubMode) ||
         (!isOrcaFrame && !clientLocal(snap))) return '';
+    if (isDirectTask(node) && isOrcaFrame) return '';
     const bridged=snap.hubMode==='remote-bridged';
     const local=bridged ? snap.hubConfig?.workerId : 'local';
     const host=relayTargetHost(node) || page.projectHost || 'auto';
@@ -52,13 +53,13 @@
         !(host===local || (!bridged && host==='auto')) ||
         (node.orcaSessionId && owner && owner!==local) ||
         !snap.catalog?.hosts?.some(h=>h.id===local && h.online)) return '';
-    return JSON.stringify([page.id,node.id,node.orcaSessionId,local]);
+    return JSON.stringify([page.id,node.id,node.orcaSessionId,local,isDirectTask(node)]);
   }
 
   function browserDraftIssue(page,node,text,enabled=false) {
     if (!enabled && !hasBrowserRule(text)) return '';
     if (emptyBrowserDraft(text)) return '请填写本轮浏览器任务';
-    if (!browserTarget(page,node) || isOrcaFrame) return '后台浏览器仅适用于本机 Dashboard 的托管 Codex，草稿已保留';
+    if (!browserTarget(page,node) || isOrcaFrame) return '后台浏览器仅适用于本机 Dashboard 的 Codex，草稿已保留';
     if (browserService.state!=='ready') return '请先完成浏览器准备并关闭登录窗口';
     return '';
   }
@@ -69,7 +70,7 @@
     if (isOrcaFrame) return `<button type="button" class="tactile-pill" data-action="open-external-url"
       data-url="http://127.0.0.1:18960/" title="请在本机 Dashboard 使用后台浏览器">本机 Dashboard ↗</button>`;
     return `<button type="button" class="tactile-pill" data-action="background-browser"
-      data-target="${esc(target)}" title="按需下载 Chromium 并注册 MCP，仅发送时附加本轮说明，不会发送">后台浏览器</button>`;
+      data-target="${esc(target)}" title="${isDirectTask(node)?'准备专用 Chromium，仅本轮启用，不修改全局注册':'按需下载 Chromium 并注册 MCP，仅发送时附加本轮说明，不会发送'}">后台浏览器</button>`;
   }
 
   // The local profile is shared. Only an explicit button click can start login.
@@ -116,12 +117,14 @@
       updateSendAvailability();
     }
     try {
-      const result=await requestHub('mindflow.browser',{op});
+      const direct=isDirectTask(browserContext()?.node);
+      const result=await requestHub('mindflow.browser',{op:direct && op==='ensure'?'ensureDirect':op});
+      if (result?.directOnly && !isDirectTask(browserContext()?.node)) throw Error('请重新准备本机 Codex 浏览器');
       if (!Object.hasOwn(browserStates,result?.state)) throw Error('无法读取浏览器状态');
       if (result.state==='idle') throw Error('服务已重启，请重新准备');
       service.state=result.state;
       service.message=result.message || '';
-      service.registeredNow ||= result.registeredNow===true;
+      service.registeredNow = !result.directOnly && (service.registeredNow || result.registeredNow===true);
     } catch (err) {
       service.state='error';
       service.message=err.message || '请检查本机服务后重试';
@@ -191,13 +194,13 @@
     panel.hidden=!ctx || (!marked && !remember);
     if (panel.hidden) return;
     const state=!local?'away':!marked?'paused':service.state;
-    const label=state==='away'?'请切回本机托管 Codex':state==='paused'?'本轮已取消':browserStates[state];
+    const label=state==='away'?'请切回本机 Codex':state==='paused'?'本轮已取消':browserStates[state];
     const pending=['preparing','opening','login'].includes(state);
     const hint=state==='ready'?'':state==='login'?'请在独立空白窗口自行输入网址并登录。关窗后自动恢复。':
       state==='away'?'可取消本轮后继续普通聊天。':state==='paused'?'下轮将恢复默认设置。':service.message;
     const html=`<div role="status"><strong>${pending?ICONS.spinner:''}后台浏览器 · ${label}</strong>
       ${hint?`<span>${esc(hint)}</span>`:''}</div>
-      ${local && marked && service.registeredNow?'<small>首次注册完成，已有会话可能需要新开才能使用。</small>':''}
+      ${local && marked && !isDirectTask(ctx.node) && service.registeredNow?'<small>首次注册完成，已有会话可能需要新开才能使用。</small>':''}
       <div class="browser-actions">
         ${local?`<label><input type="checkbox" ${remember?'checked':''}>此任务默认使用</label>`:''}
         ${state==='ready'?'<button type="button" data-browser="login">打开登录窗口</button>':''}

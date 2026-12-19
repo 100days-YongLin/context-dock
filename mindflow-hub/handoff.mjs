@@ -82,6 +82,13 @@ export function launchOptions(page,node,owner,target,isWorkerOnline) {
 
 export function launchPolicy(node,{answer,crossHost,models,live,forceNewLaunch}) {
   requireManaged(node)
+  // Direct providers accept model and effort on resume. Keep the existing
+  // session and its history when the next turn changes only those settings.
+  if (node.runtime==='direct') {
+    if (node.orcaSessionId && (crossHost || (node.launchedAgent && node.launchedAgent!==node.agent)))
+      throw Error('直连会话无法跨设备或引擎续接，请新建节点接力')
+    return {modelChanged:false,chatHandoff:false,launching:!node.orcaSessionId || Boolean(!answer && forceNewLaunch)}
+  }
   const orca = node.orcaSessionId && !answer
   const modelChanged = Boolean(orca && (crossHost ||
     (node.launchedAgent && node.launchedAgent !== node.agent) ||

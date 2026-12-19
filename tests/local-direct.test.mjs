@@ -1,3 +1,4 @@
+import {fixtureCatalog} from './direct-device-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -24,10 +25,11 @@ async function standalone(t) {
   const plugin=new URL('../context-dock-plugin/src/',import.meta.url)
   for (const name of fs.readdirSync(plugin).filter(f=>f.endsWith('.mjs')))
     fs.copyFileSync(new URL(name,plugin),path.join(src,name))
+  fixtureCatalog(src)
   fs.writeFileSync(path.join(src,'direct-provider.mjs'),`
     import fs from 'node:fs'
     export const directCapabilities=()=>({codex:true,antigravity:true})
-    export async function runProvider({cwd,prompt,agent,providerId,model,onSession,onQuestion,onEvent,signal,command,onCommands}) {
+    export async function runProvider({cwd,prompt,agent,providerId,model,browserPrompt,vaultDir,effort,onSession,onQuestion,onEvent,signal,command,onCommands}) {
       await onCommands(['goal','help','status'])
       if (command) {
         if (prompt) throw Error('command leaked to prompt')
@@ -37,7 +39,7 @@ async function standalone(t) {
       fs.appendFileSync(cwd+'/calls',JSON.stringify([agent,providerId,model])+'\\n')
       onSession(providerId || 'private-id')
       if (prompt==='hold' || prompt.includes('wait-until-stop')) return new Promise(resolve=>signal.addEventListener('abort',resolve))
-      const text=prompt==='approve'?await onQuestion({title:'Continue?',options:['No','Yes']}):'ok'
+      const text=prompt==='verify local'?[model,effort,browserPrompt,!!vaultDir,!!providerId].join('|'):prompt==='approve'?await onQuestion({title:'Continue?',options:['No','Yes']}):'ok'
       const receipt=prompt.match(/MF_[a-f0-9]+ PASS/)?.[0]
       onEvent({kind:'message',role:'assistant',text:receipt?agent+' done\\n'+receipt:text})
     }`)
@@ -221,4 +223,29 @@ test('local Dashboard routes raw commands, keeps paths, context and delegated te
   const readChild=()=>api('readChat',{pageId:page.id,nodeId:child.childNodeId})
   for (let i=0;i<80 && (await readChild()).state==='working';i++) await delay(20)
   assert.equal((await readChild()).entries.at(-1).text,'ok')
+})
+
+test('local forceCatalog is read only and direct changes apply to the next turn on the original session',async t=>{
+  const {root,cwd,mutate,api}=await standalone(t)
+  const page=(await mutate('addPage',{runtime:'direct',agent:'codex',model:'first',effort:'low',workDir:cwd})).pages.at(-1)
+  const ids={pageId:page.id,nodeId:page.nodes[0].id}
+  const update=fields=>mutate('updateNode',{...ids,...fields})
+  await assert.rejects(update({model:'second'}),/未列出/)
+  const file=path.join(root,'mindflow.json'),before=fs.readFileSync(file,'utf8')
+  const snap=await api('getSnapshot',{forceCatalog:true,host:'local'})
+  assert.equal(snap.catalog.hosts[0].directModels.codex[1].id,'second')
+  assert.equal(fs.readFileSync(file,'utf8'),before)
+  assert.ok(!fs.existsSync(path.join(cwd,'calls')))
+  const run=promptOverride=>api('runNode',{...ids,promptOverride})
+  const started=await run('hold')
+  const sid=started.pages.at(-1).nodes[0].orcaSessionId
+  const edited=(await update({model:'second',effort:'ultra'})).pages.at(-1).nodes[0]
+  assert.equal(edited.orcaSessionId,sid)
+  assert.equal(edited.launchedModel,'first')
+  assert.equal(edited.model,'second')
+  await api('stopNode',{...ids,expectedSessionId:sid})
+  for (let i=0;i<100 && (await api('readChat',ids)).state==='working';i++) await delay(15)
+  assert.equal((await run('verify local')).pages.at(-1).nodes[0].orcaSessionId,sid)
+  for (let i=0;i<100 && (await api('readChat',ids)).state==='working';i++) await delay(15)
+  assert.equal((await api('readChat',ids)).entries.at(-1).text,'second|ultra|verify local|true|true')
 })

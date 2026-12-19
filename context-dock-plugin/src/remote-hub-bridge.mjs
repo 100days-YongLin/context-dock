@@ -1,6 +1,7 @@
+import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
 import {workerJob,runDirect,runtimeOf,stopDirect} from './direct-worker.mjs'
-import {directCapabilities,directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
-import {busy,claimSession,sendVerified} from './delivery.mjs'
+import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
+import {busy,claimSession,sendVerified,verifyDelivery} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
@@ -167,6 +168,7 @@ async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
     stdout = res.stdout
   } catch (err) {
     if (signal?.aborted) throw Error('已取消派发')
+    if (err?.killed && args[0]==='agent' && args[1]==='list') throw Object.assign(Error('Orca 状态查询超时'),{probeTimeout:true})
     if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
       try {
         const errJson = JSON.parse(err.stdout)
@@ -402,7 +404,12 @@ function createEmbeddedConnector(cfg, vaultDir) {
         if (!release) throw busy()
         dispatch=dispatches.begin(payload.node)
       }
-      if (type === 'renameOrca') {
+      if (type==='verifyDelivery') {
+        result=await verifyDelivery(payload)
+      } else if (type==='refreshDirectCatalog') {
+        result=await refreshDevice()
+        if (heartbeatInFlight) await heartbeatInFlight
+      } else if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
       } else if (type==='stopNode') {
@@ -493,7 +500,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         const { workDir: execDir } = await resolveExecutableWorkDir(payload.workDir || '')
         result = await listWorkspaceFilesLocal({ workDir: execDir })
       } else if (sessionJobs.has(type)) {
-        result = await runSessionJob(type,payload,vaultDir)
+        result = await runSessionJob(type,payload,vaultDir,cfg.workerId)
       } else if (type === 'bindFeishuUrl') {
         const bindRes = await bindFeishuUrlToContext(vaultDir, {
           nodeId: '_global',
@@ -515,7 +522,10 @@ function createEmbeddedConnector(cfg, vaultDir) {
     } catch (err) {
       ok = false
       error = err instanceof Error ? err.message : String(err)
-      if (err.notSent || err.sessionBlockReason) result={notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy,proofFailure:err.proofFailure}
+      if (err.notSent || err.sessionBlockReason || err.deliveryProof) result={
+        notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy,
+        proofFailure:err.proofFailure,deliveryProof:err.deliveryProof
+      }
     } finally { dispatch?.release(); release?.() }
 
     // Hub consumes a jobId once. Retry the identical receipt, never executeJob.
@@ -532,9 +542,14 @@ function createEmbeddedConnector(cfg, vaultDir) {
       }
     }
 
-    if (type!=='stopNode') void sendHeartbeat()
+    if (!['stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
+  const onCatalog=async()=>{
+    if (heartbeatInFlight) await heartbeatInFlight
+    if (!stopped) void sendHeartbeat()
+  }
+  catalogEvents.addEventListener('ready',onCatalog,{once:true})
   let heartbeatInFlight
   function sendHeartbeat() {
     heartbeatInFlight ??= pushHeartbeat().finally(()=>{ heartbeatInFlight=null })
@@ -546,7 +561,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     try {
       const [cat, agentRes] = await Promise.all([
         collectCatalog(),
-        runOrcaJson(['agent', 'list'], { timeoutMs: 5000 }).catch(()=>({agents:[],offline:true}))
+        orcaPresence(runOrcaJson,!seededPagesSent)
       ])
       const index = await indexOrca(cat.projects, agentRes.agents || [])
       const vaultTel = collectVaultTelemetry()
@@ -562,7 +577,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             workerId: cfg.workerId,
             label: cfg.workerName,
             selectionAck,
-            capabilities: { directCommands:true, directEngines:directCapabilities(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
+            capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true
             },
             agents: index.agents.filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents()),
@@ -660,6 +675,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     initialPromise,desktopKey,
     triggerHeartbeat: sendHeartbeat,
     stop() {
+      catalogEvents.removeEventListener('ready',onCatalog)
       stopped = true
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer)
@@ -773,12 +789,12 @@ export async function setHubConfig(vaultDir = getMountedVaultDir(), payload = {}
 }
 
 const sessionJobs = new Set(['readChat','readTaskFile','readImage','focusNative'])
-async function runSessionJob(type,payload,vaultDir) {
+async function runSessionJob(type,payload,vaultDir,archiveHost) {
   const {orcaSessionId:sid,cursor}=payload
-  const history=id=>isDirectSid(id)?directHistory(id,cursor):readOrcaHistory(runOrcaJson,id,cursor)
+  const history=id=>isDirectSid(id)?directHistory(id,cursor):readOrcaHistory(runOrcaJson,id,cursor,'',type==='readChat'?{archiveHost}:{})
   if (type==='readChat') return history(sid)
   if (type==='focusNative') { requireManaged(payload); workerJob({type,payload}) }
-  if (type==='readImage') return readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:sid,dbPath:isDirectSid(sid)?'':undefined})
+  if (type==='readImage') return readChatImageDataUrl(payload.path,{archiveHost,vaultDir,orcaSessionId:sid,dbPath:isDirectSid(sid)?'':undefined})
   if (type==='readTaskFile') return readWorkerTaskFile(payload,history)
   const expanded=expandHome(cleanWorkDirInput(payload.workDir))
   if (!expanded || !fs.existsSync(expanded)) return {ok:true,activatedWorkDir:''}
@@ -846,7 +862,7 @@ async function tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard) {
   const workDir=route?.workDir ?? (local.workspace_id?.split('::')[1] || '')
   const result=await runSessionJob(type,{
     orcaSessionId:sid,workDir,cursor:input.cursor,path:input.path || input.filePath,filePath:input.filePath
-  },vaultDir)
+  },vaultDir,cfg.workerId)
   if (type==='focusNative') return {...result,workerId:cfg.workerId,workerLabel:cfg.workerName,orcaSessionId:sid}
   if (result.journal && agent) result.state=journalState(agent,result.journal)
   return result
@@ -919,7 +935,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   if (type==='runNode' || type==='queue') {
     out=await postChat(url,options,type==='queue')
   } else {
-    const timeoutMs = ['mindflow.replyChildQuestion','mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.spawnSubagent'].includes(actionName) ? 35000 : 12000
+    const timeoutMs = (type==='getSnapshot' && (input.forceCatalog || input.refreshDirect)) || ['mindflow.replyChildQuestion','mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.spawnSubagent'].includes(actionName) ? 35000 : 12000
     const res=await fetchWithTimeout(url,options,timeoutMs)
     const parsed=await res.json().catch(()=>null)
     if (!res.ok || !parsed || parsed.ok===false) throw Error(parsed?.error || 'Hub 请求失败 (HTTP '+res.status+')')

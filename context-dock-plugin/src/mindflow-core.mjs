@@ -1,7 +1,10 @@
+import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
+import {directSelection,modelCatalog,validateDirectModel} from './direct-models.mjs'
+import {directDevice,deviceForChoice,refreshDevice} from './direct-device.mjs'
 import {runtimeOf,spawnSettings,stopDirect,updateRuntime,userCommand} from './direct-worker.mjs'
-import {directAgents,directCapabilities,directHistory,isDirectSid} from './direct-runtime.mjs'
+import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {answerDirect,configureLocalNode,directDirectory,directNode,newRuntime,sendDirect,validateDirect} from './local-engines.mjs'
-import {assertAvailable,claimSession,busy,observeSession,recordDispatchError,sendVerified} from './delivery.mjs'
+import {assertAvailable,claimSession,busy,observeSession,recordDispatchError,sendVerified,recheckSessions} from './delivery.mjs'
 import {claimDispatch,graphTransaction} from './mindflow-lock.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy, launchPolicy, questionReply, sendQuestionAnswer, buildHandoff } from './handoff.mjs'
@@ -137,6 +140,7 @@ let cachedCatalogAt = 0
 export async function discoverOrcaCatalog(force = false) {
   const now = Date.now()
   if (!force && cachedCatalog && now - cachedCatalogAt < 45000) {
+    Object.assign(cachedCatalog.hosts[0],directDevice())
     return cachedCatalog
   }
 
@@ -146,7 +150,7 @@ export async function discoverOrcaCatalog(force = false) {
       id: 'local',
       label: localHostName,
       kind: 'local',
-      directEngines:directCapabilities(),
+      ...directDevice(),
       orcaAvailable:fs.existsSync(ORCA_BIN),
       canRename: true,
       online: true,
@@ -228,6 +232,7 @@ export async function discoverOrcaCatalog(force = false) {
         hostId: p.hostId || 'local'
       }))
 
+    for (const host of hosts.slice(1)) Object.assign(host,modelCatalog())
     hosts[0].modelKeys=models.map(m=>m.value)
     cachedCatalog = { hosts, models, projects }
     cachedCatalogAt = now
@@ -309,7 +314,7 @@ async function fetchLiveAgentsByHost(hosts) {
 }
 
 function readLocalHistory(run,sid,cursor,environment) {
-  return isDirectSid(sid) ? directHistory(sid,cursor) : readOrcaHistory(run,sid,cursor,environment)
+  return isDirectSid(sid) ? directHistory(sid,cursor) : readOrcaHistory(run,sid,cursor,environment,{archiveHost:'local'})
 }
 
 function collectContextShelf(vaultSnap) {
@@ -388,7 +393,7 @@ function localQuestions(root) {
     },
     history:(host,sid)=>readLocalHistory(runOrcaJson,sid,undefined,environment(host)),
     send:(host,page,node,text,steer,questionId)=>withLocalSession(root,node,()=>directNode(node)
-      ? (questionId ? answerDirect(node.orcaSessionId,text,questionId) : sendDirect(node,node.workDir || page.workDir,text))
+      ? (questionId ? answerDirect(node.orcaSessionId,text,questionId) : sendDirect(node,node.workDir || page.workDir,text,{vaultDir:root}))
       : questionId
       ? sendQuestionAnswer(runOrcaJson,node,node.orcaSessionId,text,{verify:true,environment:environment(host) || 'local'})
       : sendVerified(runOrcaJson,['agent','send','orca_session_id:'+node.orcaSessionId,text,
@@ -409,18 +414,24 @@ export async function pollLocalQuestions(root,reply) {
   return reply ? relay.reply(reply,agents) : relay.observe(pages,agents)
 }
 
-export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false,notifyBots=true } = {}) {
+export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false,refreshDirect=false,host,notifyBots=true } = {}) {
   const root = ensureVault(vaultDir)
   const [vaultSnap, catalog] = await Promise.all([
     Promise.resolve(getFullSnapshot(root)),
     discoverOrcaCatalog(forceCatalog)
   ])
-  const localPlans=localScheduler(root)
+  const catalogOnly=refreshDirect || forceCatalog
+  if (catalogOnly && (!host || host==='auto' || host==='local')) Object.assign(catalog.hosts[0],await refreshDevice())
   const liveAgentMap = await fetchLiveAgentsByHost(catalog.hosts)
 
   const local = [...liveAgentMap.values()].filter(a => a._hostKey === 'local')
   const index = await indexOrca(catalog.projects || [], local)
   for (const agent of index.agents) liveAgentMap.set(agent.orcaSessionId, {...agent,_hostKey:'local'})
+  if (catalogOnly) {
+    const raw=readJsonSafe(mindflowFilePath(root),null) || {pages:[]}
+    return buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,schedulers.get(root)?.list() || [],false)
+  }
+  const localPlans=localScheduler(root)
   localPlans.update(catalog,index)
   const raw=saveMindflowRaw(root, (st) => {
     for (const [sid,a] of liveAgentMap) observeSession(st,sid,a)
@@ -469,6 +480,8 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
     return st
   })
   lastLive.set(root,liveAgentMap)
+  if (raw.deliveryChecks) void recheckSessions({read:()=>readMindflowRaw(root),
+    save:fn=>saveMindflowRaw(root,fn),agents:liveAgentMap})
   if (notifyBots) void localQuestions(root).observe(raw.pages,liveAgentMap)
   queueMicrotask(() => { void drainLocalMessageQueues(root, liveAgentMap) })
   return buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,localPlans.list(),notifyBots)
@@ -611,13 +624,14 @@ async function dispatchLocalPlan(root,host,type,payload) {
   requireCurrentPrompt(node.prompt)
   if (!fs.existsSync(workDir)) throw Error('计划项目目录不可用')
   const dispatch=localDispatches.begin(node)
-  try { return await withLocalSession(root,node,()=>runPlanStep(node,workDir,dispatch.signal,payload.requestId)) }
+  try { return await withLocalSession(root,node,()=>runPlanStep(root,node,workDir,dispatch.signal,payload.requestId)) }
   finally { dispatch.release() }
 }
 
-async function runPlanStep(node,workDir,signal,requestId) {
+async function runPlanStep(root,node,workDir,signal,requestId) {
   if (runtimeOf(node)==='direct') {
-    return {...await sendDirect(node,workDir,node.prompt,{signal,requestId}),execWorkDir:workDir}
+    validateDirectModel(directDevice(),node)
+    return {...await sendDirect(node,workDir,node.prompt,{signal,requestId,vaultDir:root}),execWorkDir:workDir}
   }
   const options={cwd:workDir,timeoutMs:25000,signal}
   if (node.orcaSessionId) {
@@ -648,8 +662,7 @@ function localScheduler(root) {
     changed:()=>queueMicrotask(schedule)})
   function update(catalog,index) {
     const projects=index.projects.filter(p=>!p.hostId || p.hostId==='local')
-    const {directEngines,orcaAvailable}=catalog.hosts[0]
-    target={models:catalog.models,agents:index.agents,projects,directEngines,orcaAvailable}
+    target={...catalog.hosts[0],models:catalog.models,agents:index.agents,projects}
   }
   async function refresh() {
     if (!refreshing) refreshing=(async()=>{
@@ -695,7 +708,7 @@ export async function readMindflowImage(vaultDir,input) {
     sid=plan.steps.find(s=>s.sid===input.expectedSessionId)?.sid
   }
   if (!sid || (input.expectedSessionId && input.expectedSessionId!==sid)) throw Error('会话已切换')
-  const options=isDirectSid(sid) ? {allowedDirs:[path.join(vaultDir,'attachments')],dbPath:''} : {vaultDir,orcaSessionId:sid}
+  const options=isDirectSid(sid) ? {allowedDirs:[path.join(vaultDir,'attachments')],dbPath:''} : {archiveHost:'local',vaultDir,orcaSessionId:sid}
   return readChatImageDataUrl(input.path || input.filePath,options)
 }
 
@@ -797,7 +810,7 @@ export async function runOrSteerMindflowNode(
 }
 
 async function runLocked(root,
-  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId, questionId, requestId, command },source,raw,page,node
+  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId, questionId, requestId, command,subagentLaunch,questionRelay,workflow },source,raw,page,node
 ) {
   if (images!==undefined && !Array.isArray(images)) throw Error('图片格式不正确')
   if (files!==undefined && !Array.isArray(files)) throw Error('文件格式不正确')
@@ -819,6 +832,7 @@ async function runLocked(root,
   try {
 
   const direct=directNode(node)
+  const browserPrompt=source || command || subagentLaunch || questionRelay || workflow?'':promptOverride
   validateDirect(node)
   const dir=node.workDir || page.workDir
   const answer=questionReply(node,{answerQuestion,expectedSessionId})
@@ -831,9 +845,10 @@ async function runLocked(root,
       {verify:true,environment:environmentOf(owner) || 'local',signal:dispatch.signal})
     return {...await getMindflowSnapshot(root,{notifyBots:false}),answerDelivery:receipt.answerDelivery}
   }
+  if (direct) validateDirectModel(await deviceForChoice(node),node)
   const taskDir=direct ? directDirectory(dir) : dir
   const envSelector=environmentOf(node.host)
-  const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,forceNewLaunch,
+  const {modelChanged,chatHandoff,launching}=launchPolicy({...node,runtime:runtimeOf(node)},{answer,forceNewLaunch,
     crossHost:environmentOf(owner)!==envSelector,models:cachedCatalog?.models})
   const history=chatHandoff ? await buildHandoff(node,runOrcaJson,envSelector,readLocalHistory) : ''
   localBots(root).beginTurn({pageId,nodeId},raw)
@@ -857,7 +872,7 @@ async function runLocked(root,
       inputs
     )
     if (direct) {
-      await sendDirect(node,taskDir,prefix+instruction,{command,images:savedImages,signal:dispatch.signal,requestId})
+      await sendDirect(node,taskDir,prefix+instruction,{command,images:savedImages,signal:dispatch.signal,requestId,vaultDir:root,browserPrompt})
     } else {
       const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
       if (steer) sendArgs.push('--now')
@@ -873,6 +888,7 @@ async function runLocked(root,
       const n = p?.nodes.find((x) => x.id === nodeId)
       if (n) {
         recordSender(n,source)
+        if (direct && !command) Object.assign(n,{launchedModel:node.model,launchedEffort:node.effort || ''})
         for (const page of st.pages) for (const alias of page.nodes)
           if (alias.orcaSessionId===node.orcaSessionId) alias.localDispatchAt=Date.now()
         n.prompt = text || (savedImages.length && !savedFiles.length ? '［附图］' : '［附件］')
@@ -893,7 +909,7 @@ async function runLocked(root,
   const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。${nodeIdentityHint(node,true)}）`,savedImages,savedFiles)
 
   const launchRes=direct
-    ? await sendDirect(node,taskDir,fullPrompt,{sid:'',command,images:savedImages,signal:dispatch.signal,requestId})
+    ? await sendDirect(node,taskDir,fullPrompt,{sid:'',command,images:savedImages,signal:dispatch.signal,requestId,vaultDir:root,browserPrompt})
     : await launchLocalOrca(node,taskDir,envSelector,fullPrompt,chatHandoff,dispatch.signal)
   const newSessionId=launchRes.orcaSessionId
   if (newSessionId) {
@@ -1027,6 +1043,8 @@ export async function spawnLocalMindflowSubagent(
   const index = await indexOrca(catalog.projects || [], local)
   for (const agent of index.agents) liveAgentMap.set(agent.orcaSessionId, { ...agent, _hostKey: 'local' })
 
+  if (input.runtime==='direct' || isDirectSid(parentSid) || input.parentNodeId)
+    Object.assign(catalog.hosts[0],await deviceForChoice(input))
   const liveParent = parentSid ? liveAgentMap.get(parentSid) : null
   const liveParentDir = liveParent
     ? cleanDir(String(liveParent.worktreeId || '').split('::')[1] || liveParent.folderPath || '')
@@ -1069,7 +1087,7 @@ export async function spawnLocalMindflowSubagent(
       (parentSid && page.nodes.find((n) => n.orcaSessionId === parentSid)) ||
       null
 
-    if (isDirectSid(parentSid) && (parentNode?.orcaSessionId!==parentSid || (input.parentNodeId && parentNode.id!==input.parentNodeId))) throw Error('直连主控会话已变更')
+    checkSpawnParent(input,page,parentNode,parentSid)
     if (!parentNode && parentSid) {
       const pHost = liveParent?._hostKey || page.projectHost || 'local'
       const pAgent = liveParent?.agent || 'antigravity'
@@ -1101,32 +1119,10 @@ export async function spawnLocalMindflowSubagent(
 
     const host = input.host || parentNode?.host || page.projectHost || 'local'
     const runtime=newRuntime(input,parentNode,host)
-    resolved=spawnSettings({...input,runtime},parentNode,{models:catalog.models,directEngines:catalog.hosts[0].directEngines})
+    resolved=spawnSettings({...input,runtime},parentNode,{models:catalog.models,...catalog.hosts[0]})
     const execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
-    const inheritedInputs = parentNode
-      ? collectNodeOutputs(parentNode, vaultSnap).map((o) => ({
-          id: uid('in'),
-          kind: 'output',
-          title: o.title,
-          filePath: o.filePath || '',
-          content: o.summary || ''
-        }))
-      : []
-
-    const upstreamPlan =
-      String(input.planSummary || '').trim() ||
-      (parentNode?.orcaSessionId && liveAgentMap.get(parentNode.orcaSessionId)?.lastAssistantMessage) ||
-      parentNode?.lastAssistantMessage ||
-      ''
-    if (upstreamPlan && !inheritedInputs.some((i) => i.content && upstreamPlan.includes(i.content.slice(0, 80)))) {
-      inheritedInputs.unshift({
-        id: uid('in'),
-        kind: 'output',
-        title: `${parentNode?.title || '上级任务'} · 规划上下文`,
-        filePath: '',
-        content: upstreamPlan.slice(0, 4000)
-      })
-    }
+    const inheritedInputs=spawnInputs({page,parent:parentNode,input,uid,live:liveAgentMap,
+      outputs:parentNode?collectNodeOutputs(parentNode,vaultSnap):[]})
 
     childId = typeof input.childNodeId==='string' && /^node_[a-z0-9_]{6,48}$/i.test(input.childNodeId) ? input.childNodeId : uid('node')
     if (page.nodes.some(n=>n.id===childId)) throw Error('子任务已存在')
@@ -1144,7 +1140,7 @@ export async function spawnLocalMindflowSubagent(
       workDir: execDir,
       title: childTitle,
       agent: resolved.agent,
-      model: resolved.model,
+      model: resolved.model, effort:resolved.effort || '',
       host,
       prompt,
       inputs: inheritedInputs,
@@ -1240,6 +1236,7 @@ export async function mutateMindflowGraph(
   const root = ensureVault(vaultDir)
 
   requireManaged(payload)
+  if (payload.runtime==='direct' && ['addPage','addNode','updateNode'].includes(op)) await deviceForChoice(payload)
   if (op==='mergePage') {
     // A normal snapshot also discovers children and drains queues. Only read live
     // facts before the synchronous validation and atomic graph replacement.
@@ -1290,7 +1287,10 @@ export async function mutateMindflowGraph(
       const title = shortTitle(payload.title || path.basename(cleanWorkDirInput(payload.workDir)) || '新工作区')
       const count=st.pages.length
       openWorkspace(st,payload,{uid,title,host})
-      if (st.pages.length>count) configureLocalNode(st.pages.at(-1).nodes[0],payload)
+      if (st.pages.length>count) {
+        const node=configureLocalNode(st.pages.at(-1).nodes[0],payload)
+        if (directNode(node)) directSelection(node,payload,directDevice())
+      }
       return st
     }
 
@@ -1372,6 +1372,7 @@ export async function mutateMindflowGraph(
         createdAt: Date.now()
       }
       configureLocalNode(newNode,payload,parent)
+      if (directNode(newNode)) directSelection(newNode,payload,directDevice())
       if (directNode(newNode) && payload.workDir) newNode.workDir=cleanWorkDirInput(payload.workDir)
       page.nodes.push(configureNewTask(newNode,payload,cachedCatalog?.models))
       page.selectedNodeId = newId
@@ -1440,7 +1441,8 @@ export async function mutateMindflowGraph(
       if (typeof payload.host === 'string') node.host = payload.host
       if (typeof payload.prompt === 'string') node.prompt = payload.prompt
       validateDirect(node)
-      updateEffort(node,payload,cachedCatalog?.models)
+      if (directNode(node)) directSelection(node,payload,directDevice())
+      else updateEffort(node,payload,cachedCatalog?.models)
       return st
     }
 

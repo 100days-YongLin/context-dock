@@ -1,3 +1,4 @@
+import {fixtureCatalog} from './direct-device-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -11,7 +12,7 @@ import {wireJob,workerJob,taskSettings,userCommand} from '../mindflow-hub/direct
 
 const provider=`
 export const directCapabilities=()=>({codex:true,antigravity:true})
-export async function runProvider({agent,providerId,cwd,onSession,onEvent,onQuestion,prompt,command,onCommands,signal}) {
+export async function runProvider({model,effort,browserPrompt,vaultDir,agent,providerId,cwd,onSession,onEvent,onQuestion,prompt,command,onCommands,signal}) {
   await onCommands(['goal','status','help'])
   if (command) {
     if (prompt) throw Error('command leaked to prompt')
@@ -22,6 +23,8 @@ export async function runProvider({agent,providerId,cwd,onSession,onEvent,onQues
   }
   onSession(providerId || 'private-id')
   if (prompt.endsWith('hold') || prompt.includes('plan-hold')) return new Promise(resolve=>signal.addEventListener('abort',resolve))
+  if (prompt==='verify model') return onEvent({kind:'message',role:'assistant',
+    text:[model,effort,browserPrompt,!!vaultDir,!!providerId].join('|')})
   const text=prompt==='ask' ? await onQuestion({title:'Continue?',options:['No','Yes']})
     : [agent,providerId?'resume':'launch',cwd].join('|')
   onEvent({kind:'message',role:'assistant',text})
@@ -67,6 +70,7 @@ for (const embedded of [false,true]) test((embedded?'embedded':'standalone')+' d
     }
   }
   const base=path.join(root,embedded?'context-dock-plugin/src':'mindflow-hub')
+  fixtureCatalog(base)
   fs.writeFileSync(path.join(base,'direct-provider.mjs'),provider)
   const legacy={id:'old',host:'fixture',agent:'codex',orcaSessionId:'legacy',queuePaused:true,
     messageQueue:[{id:'q_preserved',text:'unsent'}],outputs:[],inputs:[]}
@@ -124,6 +128,15 @@ for (const embedded of [false,true]) test((embedded?'embedded':'standalone')+' d
   assert.match(chat.entries[0].text,/fixture.txt/)
   assert.ok(fs.existsSync(chat.entries[0].images[0].path))
   assert.ok(fs.existsSync(path.join(vaultDir,'sessions','structured-agent-session-'+sid)))
+  await assert.rejects(mutate('updateNode',{...target,model:'second'}),/未列出/)
+  const refreshed=await api('getSnapshot',{forceCatalog:true,host:'fixture'})
+  assert.equal(refreshed.catalog.hosts[0].directModels.codex[1].id,'second')
+  assert.ok(!JSON.stringify(refreshed).includes('never-expose'))
+  await assert.rejects(mutate('updateNode',{...target,agent:'antigravity'}),/接力/)
+  await assert.rejects(mutate('updateNode',{...target,model:'second',effort:'low'}),/强度/)
+  await mutate('updateNode',{...target,model:'second',effort:'ultra'})
+  assert.equal(view(await run('verify model'))[1].orcaSessionId,sid)
+  assert.equal((await wait('done')).entries.at(-1).text,'second|ultra|verify model|true|true')
   assert.equal(view(await run('continue'))[1].orcaSessionId,sid)
   assert.equal((await wait('done')).entries.at(-1).text,'codex|resume|'+cwd)
   await run('ask')
@@ -135,7 +148,12 @@ for (const embedded of [false,true]) test((embedded?'embedded':'standalone')+' d
   await api('queue',{...target,op:'enqueue',itemId:'q_direct_a',text:'queued'})
   for (let i=0;i<60 && view(await api('getSnapshot'))[1].messageQueue?.length;i++) await delay(20)
   assert.equal((await wait('done')).entries.filter(e=>e.text==='queued').length,1)
-  const child=await api('spawnSubagent',{pageId:'p',parentNodeId:target.nodeId,agent:'antigravity',model:'default',prompt:'child'})
+  const spawn={pageId:'p',parentNodeId:target.nodeId,parentSessionId:sid,agent:'antigravity',model:'alternate',effort:'high',prompt:'child'}
+  await assert.rejects(api('spawnSubagent',{...spawn,parentNodeId:'old'}),/主控/)
+  await assert.rejects(api('spawnSubagent',{...spawn,parentSessionId:'legacy'}),/主控/)
+  await assert.rejects(api('spawnSubagent',{...spawn,effort:'ultra'}),/强度/)
+  const child=await api('spawnSubagent',spawn)
+  assert.equal(view(await api('getSnapshot')).find(n=>n.id===child.childNodeId).effort,'high')
   assert.equal(child.runtime,'direct')
   assert.equal(child.agent,'antigravity')
   assert.notEqual(child.orcaSessionId,sid)

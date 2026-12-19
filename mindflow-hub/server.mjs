@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import {hubDispatch,observeSession,assertAvailable,busy} from './delivery.mjs'
+import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
+import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
+import {hubDispatch,observeSession,assertAvailable,busy,recheckSessions} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost } from './handoff.mjs'
 import {mutateParents,detachSubtree,dispatchSource,recordSender,shouldQueue,enqueueDispatch} from './parents.mjs'
@@ -404,7 +406,8 @@ export function createStandaloneHub({
         id: wid,
         label,
         online,
-        directEngines: capabilities(online && live.directEngines),
+        directEngines: capabilities(online && live.directEngines),...modelCatalog(online && live),
+        orcaAvailable: online && live.orcaAvailable!==false,
         managedInputs: online && Boolean(live?.managedInputs),
         canRename: online && Boolean(live?.canRename),
         modelKeys: (live?.models || []).map(m=>m?.value).filter(Boolean),
@@ -448,7 +451,7 @@ export function createStandaloneHub({
         id: 'auto',
         label: '等待算力机器接入…',
         online: false,
-        kind: 'placeholder',directEngines:capabilities()
+        kind: 'placeholder',directEngines:capabilities(),...modelCatalog()
       })
     }
 
@@ -579,6 +582,11 @@ export function createStandaloneHub({
     }
   }
 
+  function taskWorker(host) {
+    const worker=!host || ['auto','local'].includes(host)?pickAutoWorker():workers.get(host)
+    return isWorkerOnline(worker)?worker:null
+  }
+
   function mutateGraph(op, payload = {}) {
     const SUPPORTED_OPS = new Set([
       'setDeskFlag',
@@ -626,7 +634,10 @@ export function createStandaloneHub({
         const title = shortTitle(payload.title || '新工作区')
         const count=st.pages.length
         openWorkspace(st, payload, {uid, title, host})
-        if (st.pages.length>count && payload.runtime!==undefined) Object.assign(st.pages.at(-1).nodes[0],taskSettings(payload))
+        if (st.pages.length>count && payload.runtime!==undefined) {
+          const node=Object.assign(st.pages.at(-1).nodes[0],taskSettings(payload))
+          if (node.runtime==='direct') directSelection(node,payload,taskWorker(host))
+        }
         return st
       }
 
@@ -703,6 +714,10 @@ export function createStandaloneHub({
           launchedHost: '',
           lastAssistantMessage: '',
           createdAt: Date.now()
+        }
+        if (newNode.runtime==='direct') {
+          newNode.effort=payload.effort ?? ''
+          directSelection(newNode,payload,taskWorker(newNode.host))
         }
         page.nodes.push(configureNewTask(newNode,payload,workers.get(newNode.host)?.models || pickAutoWorker()?.models))
         page.selectedNodeId = newId
@@ -787,7 +802,8 @@ export function createStandaloneHub({
         for (const k of ['title', 'agent', 'model', 'host', 'prompt']) {
           if (typeof payload[k] === 'string') node[k] = payload[k]
         }
-        updateEffort(node,payload,workers.get(node.host)?.models || pickAutoWorker()?.models)
+        if (node.runtime==='direct') directSelection(node,payload,taskWorker(node.host))
+        else updateEffort(node,payload,workers.get(node.host)?.models || pickAutoWorker()?.models)
         return st
       }
 
@@ -1005,7 +1021,7 @@ export function createStandaloneHub({
         const prevStatesSig = agentSignature(prev?.agents)
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
         desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
-        const previousEngines=JSON.stringify(entry.directEngines)
+        const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable])
         receiveHeartbeat(entry,body,wid)
         workers.set(wid, entry)
         const nextStatesSig = agentSignature(entry.agents)
@@ -1153,9 +1169,12 @@ export function createStandaloneHub({
           return st
         })
 
-        if (!wasOnline || previousEngines!==JSON.stringify(entry.directEngines) || prevStatesSig !== nextStatesSig || shelfChanged || graphChanged) broadcastChanged()
+        if (!wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== nextStatesSig || shelfChanged || graphChanged) broadcastChanged()
         else if (updatedState.botTargets?.length) broadcastChanged(true)
-        void questions.observe(updatedState.pages,collectLiveSessionMap())
+        const agents=collectLiveSessionMap()
+        if (updatedState.deliveryChecks) void recheckSessions({read:readState,save:saveState,agents,
+          probe:(host,payload)=>dispatchJobToWorker(host,'verifyDelivery',payload,5000,true),changed:broadcastChanged})
+        void questions.observe(updatedState.pages,agents)
         queueMicrotask(drainMessageQueues)
 
         const immediateJobs = entry.queue.splice(0, entry.queue.length)
@@ -1222,7 +1241,9 @@ export function createStandaloneHub({
             // Older workers return Node's execFile error, including the complete prompt.
             const unsafe = /command failed|--prompt|orca agent|orca_session_id:|【当前节点任务/i.test(err)
             const message = unsafe ? 'Orca 命令失败，请核对目标设备的模型和项目目录，检查会话后再重试' : err.slice(0,220)
-            pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true,failureKey:body.result?.failureKey,proofFailure:body.result?.proofFailure,sessionBusy:body.result?.sessionBusy===true}))
+            pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true,failureKey:body.result?.failureKey,proofFailure:body.result?.proofFailure,
+              deliveryProof:body.workerId===pending.target.id?body.result?.deliveryProof:undefined,
+              sessionBusy:body.result?.sessionBusy===true}))
           }
           else if (pending.directRun && !isDirectSid(body.result?.orcaSessionId)) pending.reject(Error('直连回执无效，请核对原会话'))
           else pending.resolve(body.result)
@@ -1246,6 +1267,8 @@ export function createStandaloneHub({
         let output = null
 
         if (name === 'mindflow.getSnapshot') {
+          if (input.forceCatalog===true || input.refreshDirect===true)
+            await refreshWorkers(input,workers,isWorkerOnline,submitJob)
           output = buildSnapshot()
         } else if (name === 'mindflow.plan') {
           output = await plans.action(input)
@@ -1381,6 +1404,7 @@ export function createStandaloneHub({
               (parentSid && page.nodes.find((n) => n.orcaSessionId === parentSid)) ||
               null
 
+            checkSpawnParent(input,page,parentNode,parentSid)
             requireManaged(parentNode)
             if (!parentNode && parentSid) {
               const pHost = liveParent?._workerId || page.projectHost || pickAutoWorker()?.id || 'auto'
@@ -1431,27 +1455,8 @@ export function createStandaloneHub({
             resolved=spawnSettings(input,parentNode,chosenWorker)
             execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
 
-            inheritedInputs = cleanNodeOutputs(parentNode?.outputs).map((o) => ({
-              id: uid('in'),
-              kind: 'output',
-              title: o.title,
-              filePath: o.filePath || '',
-              content: o.summary || ''
-            }))
-            const upstreamPlan =
-              String(input.planSummary || '').trim() ||
-              (parentNode?.orcaSessionId && liveMap.get(parentNode.orcaSessionId)?.lastAssistantMessage) ||
-              parentNode?.lastAssistantMessage ||
-              ''
-            if (upstreamPlan && !inheritedInputs.some((i) => i.content && upstreamPlan.includes(i.content.slice(0, 80)))) {
-              inheritedInputs.unshift({
-                id: uid('in'),
-                kind: 'output',
-                title: `${parentNode?.title || '上级任务'} · 规划上下文`,
-                filePath: '',
-                content: upstreamPlan.slice(0, 4000)
-              })
-            }
+            inheritedInputs=spawnInputs({page,parent:parentNode,input,uid,live:liveMap,
+              outputs:cleanNodeOutputs(parentNode?.outputs)})
 
             childId = typeof input.childNodeId==='string' && /^node_[a-z0-9_]{6,48}$/i.test(input.childNodeId) ? input.childNodeId : uid('node')
             if (page.nodes.some(n=>n.id===childId)) throw Error('子任务已存在')
@@ -1469,7 +1474,7 @@ export function createStandaloneHub({
               workDirHost: chosenWorker.id,
               title: childTitle,runtime:resolved.runtime,
               agent: resolved.agent,
-              model: resolved.model,
+              model: resolved.model, effort:resolved.effort || '',
               host: chosenWorker.id,
               prompt,
               inputs: inheritedInputs,
@@ -1498,7 +1503,7 @@ export function createStandaloneHub({
             const childSnapshotNode = team.selfNode
             const execRes = await dispatchJobToWorker(chosenWorker.id, 'runNode', {
               workDir: execDir,
-              pageTitle: team.page.title,
+              pageTitle: team.page.title,subagentLaunch:true,
               node: {
                 ...childSnapshotNode,
                 teamRoster: teamPromptPrefix(team,true),
@@ -1807,7 +1812,7 @@ export function createStandaloneHub({
       const target=targetHost==='auto' ? pickAutoWorker() : workers.get(targetHost)
       const crossHost=Boolean(owner && !['local','auto',targetHost].includes(owner))
       if (direct && node.orcaSessionId && crossHost) throw Error('直连会话仅可在原设备续接，请新建节点接力')
-      const {modelChanged,chatHandoff,launching}=launchPolicy(node,{answer,crossHost,models:target?.models,
+      const {modelChanged,chatHandoff,launching}=launchPolicy({...node,runtime:runtimeOf(node)},{answer,crossHost,models:target?.models,
         live:liveMap.get(node.orcaSessionId),forceNewLaunch:input.forceNewLaunch})
 
       const compatibility=!direct && chatHandoff && isWorkerOnline(target) &&
@@ -1845,7 +1850,7 @@ export function createStandaloneHub({
       const payload = {
         workDir,
         pageTitle: page.title,
-        ...(direct && {requestId:queueId || input.requestId}),
+        ...(direct && {requestId:queueId || input.requestId,browserPrompt:source || command || input.subagentLaunch || input.questionRelay || input.workflow?'':input.promptOverride || ''}),
         ...(command && {command}),
         images: input.images,
         files: input.files,
@@ -1882,7 +1887,7 @@ export function createStandaloneHub({
             n.workDir = execRes?.execWorkDir || workDir
             n.workDirHost = target.id
           }
-          if (launching) {
+          if (launching || (direct && !command)) {
             n.launchedAgent = node.agent
             n.launchedModel = node.model
             n.launchedHost = n.host

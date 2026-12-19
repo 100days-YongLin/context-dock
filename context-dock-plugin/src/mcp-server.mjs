@@ -284,10 +284,11 @@ const TOOLS = [
       type: 'object',
       properties: {
         runtime: {type:'string',enum:['direct','orca'],description:'Execution mode. Defaults to the parent mode for direct sessions.'},
+        effort: {type:'string',description:'Optional reasoning effort supported by the selected model on the target device.'},
         model: {
           type: 'string',
           description:
-            'Target sub-agent model or shorthand alias (e.g. "astra6.3", "gpt-6.3-astra", "codex", "gemini-4-neon", "claude-sonnet-5-5"). Direct sessions use the CLI default when omitted.'
+            'Target sub-agent model or shorthand alias (e.g. "astra6.3", "gpt-6.3-astra", "codex", "gemini-4-neon", "claude-sonnet-5-5"). For direct sessions use engine::modelId from the target device, or omit for CLI default.'
         },
         title: {
           type: 'string',
@@ -663,6 +664,7 @@ async function handleToolCall(name, args = {}) {
     const res = await requestMindflow('mindflow.spawnSubagent', {
       ...(args.runtime || isDirectSid(parentSessionId) ? {runtime:args.runtime || 'direct'} : {}),
       modelQuery: args.model || '',
+      ...(args.effort!==undefined && {effort:args.effort}),
       title: args.title,
       prompt: args.prompt,
       planSummary: args.planSummary || '',

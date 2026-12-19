@@ -14,7 +14,7 @@ const sid=i=>'00000000-0000-8000-a000-'+String(i).padStart(12,'0')
 test('direct plan definitions preserve runtime and never accept engine or device choices from generated JSON',()=>{
   const first=direct('planner')
   assert.throws(()=>definition(plan([{...first,runtime:'unknown'}])))
-  assert.throws(()=>definition(plan([{...first,model:'codex::other'}])))
+  assert.throws(()=>definition(plan([{...first,model:'codex::bad::id'}])))
   const p=definition(plan([first]))
   const items=[{id:'a',title:'work',kind:'work',host:'foreign',runtime:'orca',model:'fake'},
     {id:'b',title:'check',kind:'review',deps:['a'],runtime:'orca'}]
@@ -96,4 +96,21 @@ test('missing engine blocks launch and interruption halts downstream work',async
   await q.tick()
   assert.equal((await q.read()).steps[0].state,'failed')
   assert.equal(q.calls.length,1)
+})
+
+test('plan model and effort must be available on the selected worker, including resumed turns',async t=>{
+  const q=setup(t)
+  const step={...direct('a'),model:'codex::specific',effort:'ultra'}
+  await q.save([step])
+  await assert.rejects(q.action('start'),/目录/)
+  q.worker.directStatus={codex:'ready'}
+  q.worker.directModels={codex:[{id:'specific',efforts:['low']}]}
+  await assert.rejects(q.action('start'),/强度/)
+  assert.equal(q.calls.length,0)
+  q.worker.directModels.codex[0].efforts.push('ultra')
+  await q.action('start')
+  await q.tick()
+  await q.action('steer',{stepId:'a',note:'supplement'})
+  await q.finish(0)
+  assert.deepEqual(q.calls.map(c=>[c.node.model,c.node.effort]),[['specific','ultra'],['specific','ultra']])
 })

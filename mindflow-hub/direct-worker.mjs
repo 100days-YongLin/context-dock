@@ -1,3 +1,4 @@
+import {directQuery,modelCatalog,validateDirectModel} from './direct-models.mjs'
 import {isCodexThread} from './codex-native.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -35,9 +36,14 @@ export function updateRuntime(node,input,locked) {
   const previous=runtimeOf(node)
   if (input.runtime===undefined && previous!=='direct') return
   const next=taskSettings(input,node)
-  if (previous!==next.runtime && (node.orcaSessionId || locked || node.messageQueue?.length || node.planId))
+  if (previous==='direct' && node.orcaSessionId && input.host!==undefined &&
+      ![node.host,node.launchedHost,node.sessionHost].includes(input.host))
+    throw refuse('直连会话仅支持在原设备续接，请新建节点接力')
+  if ((previous!==next.runtime || (previous==='direct' && next.agent!==node.agent)) && (node.orcaSessionId || locked || node.messageQueue?.length || node.planId))
     throw refuse('已有会话或待发任务，请新建节点接力')
   if (previous===next.runtime && input.model===undefined && node.agent===next.agent) next.model=node.model
+  if (next.runtime==='direct' && (previous!==next.runtime || node.agent!==next.agent || node.model!==next.model))
+    node.effort=''
   Object.assign(node,next)
   if (next.runtime==='direct' && !node.orcaSessionId && input.workDir!==undefined)
     node.workDir=cleanWorkDirInput(input.workDir)
@@ -47,20 +53,14 @@ export function spawnSettings(input,parent,worker) {
   const settings=taskSettings(input,parent)
   const query=input.modelQuery || (input.agent && input.model ? input.agent+'::'+input.model : input.model)
   if (settings.runtime==='orca') return {...resolveSubagentModel(query || 'astra6.3',worker.models),runtime:'orca'}
-  const match=/^(codex|antigravity)(?:::(.+))?$/i.exec(query || '')
-  if (match) {
-    settings.agent=match[1].toLowerCase()
-    settings.model=match[2] || 'default'
-  } else if (input.modelQuery && query!=='default') {
-    Object.assign(settings,resolveSubagentModel(query,worker.models))
-  } else settings.model=input.model || 'default'
-  requireEngine(worker,settings.agent)
+  if (input.modelQuery) {
+    directQuery(worker,settings,input.modelQuery)
+    if ((input.agent && input.agent!==settings.agent) || (input.model && input.model!==settings.model))
+      throw refuse('直连模型与引擎参数不一致')
+  } else if (!input.agent && input.model) directQuery(worker,settings,input.model)
+  settings.effort=input.effort ?? ''
+  validateDirectModel(worker,settings)
   return {...settings,shortLabel:settings.agent+' · '+settings.model}
-}
-
-function requireEngine(worker,agent) {
-  if (!engines.includes(agent) || worker?.directEngines?.[agent]!==true)
-    throw refuse('目标设备不支持该直连引擎，请更新 Worker 并检查 CLI')
 }
 
 export function capabilities(value) {
@@ -100,7 +100,7 @@ export function wireJob(job,target) {
   }
   if (type==='focusNative') throw refuse('直连会话无法在 Orca 中打开')
   if (!target.directEngines) throw refuse('目标设备需要更新直连 Worker')
-  if (type==='runNode' && !payload.answerQuestion) requireEngine(target,payload.node.agent)
+  if (type==='runNode' && !payload.answerQuestion) validateDirectModel(target,payload.node)
   if (type==='runNode' && payload.command) {
     checkCommand(payload)
     if (!target.directCommands) throw refuse('目标设备不支持原生指令，请更新 Worker')
@@ -146,6 +146,8 @@ export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId}) {
     await directAnswer(old,id,node.prompt)
     return {workerId,orcaSessionId:old,mode:'steered',answerDelivery:'confirmed',delivery:'confirmed'}
   }
+  const {deviceForChoice}=await import('./direct-device.mjs')
+  validateDirectModel(await deviceForChoice(node),node)
   const sid=modelChanged || forceNewLaunch ? '' : old || ''
   const history=payload.chatHandoff ? await buildHandoff(node,null,'',(_,id,cursor)=>directHistory(id,cursor)) : ''
   const raw=cleanWorkDirInput(payload.workDir)
@@ -164,7 +166,8 @@ export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId}) {
     sid || payload.workflow ? text : workerPrompt({...node,prompt:text},modelChanged,history),images,files)
   if (sid && !payload.questionRelay) await sync(sid,node,cwd)
   signal.throwIfAborted()
-  const result=await directSend({node,prompt,command,cwd,sid,images,signal,requestId:payload.requestId || jobId})
+  const browserPrompt=command || payload.workflow || payload.questionRelay || payload.subagentLaunch?'':payload.browserPrompt || ''
+  const result=await directSend({node,prompt,command,cwd,sid,images,signal,vaultDir,browserPrompt,requestId:payload.requestId || jobId})
   const id=result.orcaSessionId
   if (!isDirectSid(id) || (sid && sid!==id) || (!sid && id===old)) throw Error('直连回执不匹配，请核对会话')
   if (!sid) await sync(id,node,cwd)
@@ -187,8 +190,8 @@ export function preserveProjectGroups(projects,previous=[]) {
 }
 
 export function agentSignature(agents=[]) {
-  return JSON.stringify(agents.map(({orcaSessionId,state,lastError,failureKey,repoHidden,model,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
-    [orcaSessionId,state,lastError,failureKey,repoHidden,model,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+  return JSON.stringify(agents.map(({orcaSessionId,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
+    [orcaSessionId,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
 }
 
 export function receiveHeartbeat(entry,body,wid) {
@@ -196,6 +199,9 @@ export function receiveHeartbeat(entry,body,wid) {
   entry.heartbeatAt = entry.lastSeenAt = Date.now()
   const direct=body.capabilities?.directEngines ?? body.directEngines
   entry.directEngines=direct ? capabilities(direct) : null
+  Object.assign(entry,modelCatalog({directModels:body.capabilities?.directModels ?? body.directModels,
+    directStatus:body.capabilities?.directStatus ?? body.directStatus}))
+  entry.refreshDirect=body.capabilities?.refreshDirect===true
   entry.directCommands=body.capabilities?.directCommands===true
   entry.chatHandoff = body.capabilities?.chatHandoff === true
   entry.legacyHandoff = !Object.hasOwn(body.capabilities || {},'chatHandoff')

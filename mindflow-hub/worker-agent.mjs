@@ -1,7 +1,8 @@
 #!/usr/bin/env node
+import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
 import {workerJob,runDirect,runtimeOf,stopDirect} from './direct-worker.mjs'
-import {directCapabilities,directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
-import {busy,claimSession,sendVerified} from './delivery.mjs'
+import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
+import {busy,claimSession,sendVerified,verifyDelivery} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 /**
  * MindFlow Outbound Compute Worker Connector
@@ -149,6 +150,7 @@ export function startMindflowWorkerConnector({
       stdout = res.stdout
     } catch (err) {
       if (signal?.aborted) throw Error('已取消派发')
+      if (err?.killed && args[0]==='agent' && args[1]==='list') throw Object.assign(Error('Orca 状态查询超时'),{probeTimeout:true})
       if (err && typeof err.stdout === 'string' && err.stdout.trim()) {
         try {
           const errJson = JSON.parse(err.stdout)
@@ -392,7 +394,12 @@ export function startMindflowWorkerConnector({
         if (!release) throw busy()
         dispatch=dispatches.begin(payload.node)
       }
-      if (type === 'renameOrca') {
+      if (type==='verifyDelivery') {
+        result=await verifyDelivery(payload)
+      } else if (type==='refreshDirectCatalog') {
+        result=await refreshDevice()
+        if (heartbeatInFlight) await heartbeatInFlight
+      } else if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
       } else if (type==='stopNode') {
@@ -485,10 +492,10 @@ export function startMindflowWorkerConnector({
       } else if (type === 'readTaskFile') {
         result = await readWorkerTaskFile(payload,sid=>isDirectSid(sid)?directHistory(sid,payload.cursor):readOrcaHistory(runOrcaJson,sid,payload.cursor))
       } else if (type === 'readImage') {
-        result = await readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:payload.orcaSessionId,dbPath:isDirectSid(payload.orcaSessionId)?'':undefined})
+        result = await readChatImageDataUrl(payload.path,{archiveHost:finalWorkerId,vaultDir,orcaSessionId:payload.orcaSessionId,dbPath:isDirectSid(payload.orcaSessionId)?'':undefined})
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
-        result = await (isDirectSid(sid)?directHistory(sid,payload.cursor):readOrcaHistory(runOrcaJson,sid,payload.cursor))
+        result = await (isDirectSid(sid)?directHistory(sid,payload.cursor):readOrcaHistory(runOrcaJson,sid,payload.cursor,'',{archiveHost:finalWorkerId}))
       } else if (type === 'focusNative') {
         requireManaged(payload)
         const expanded = expandLocalHome(payload.workDir)
@@ -526,7 +533,10 @@ export function startMindflowWorkerConnector({
     } catch (err) {
       ok = false
       error = err instanceof Error ? err.message : String(err)
-      if (err.notSent || err.sessionBlockReason) result={notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy,proofFailure:err.proofFailure}
+      if (err.notSent || err.sessionBlockReason || err.deliveryProof) result={
+        notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy,
+        proofFailure:err.proofFailure,deliveryProof:err.deliveryProof
+      }
     } finally { dispatch?.release(); release?.() }
 
     // Hub consumes a jobId once. Retry the identical receipt, never executeJob.
@@ -543,9 +553,14 @@ export function startMindflowWorkerConnector({
       }
     }
 
-    if (type!=='stopNode') void sendHeartbeat()
+    if (!['stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
+  const onCatalog=async()=>{
+    if (heartbeatInFlight) await heartbeatInFlight
+    if (!stopped) void sendHeartbeat()
+  }
+  catalogEvents.addEventListener('ready',onCatalog,{once:true})
   let heartbeatInFlight
   function sendHeartbeat() {
     heartbeatInFlight ??= pushHeartbeat().finally(()=>{ heartbeatInFlight=null })
@@ -557,7 +572,7 @@ export function startMindflowWorkerConnector({
     try {
       const [cat, agentRes, vaultTel] = await Promise.all([
         refreshLocalCatalogIfNeeded(),
-        runOrcaJson(['agent', 'list'], { timeoutMs: 5000 }).catch(()=>({agents:[],offline:true})),
+        orcaPresence(runOrcaJson,!seededPagesSent),
         collectVaultTelemetry()
       ])
 
@@ -571,7 +586,7 @@ export function startMindflowWorkerConnector({
           workerId: finalWorkerId,
           label: defaultLabel,
           selectionAck,
-          capabilities: { directCommands:true, directEngines:directCapabilities(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
           agents: (index?.agents || agentRes.agents || [])
@@ -674,6 +689,7 @@ export function startMindflowWorkerConnector({
     hubUrl: cleanHub,
     triggerHeartbeat: sendHeartbeat,
     stop() {
+      catalogEvents.removeEventListener('ready',onCatalog)
       stopped = true
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer)

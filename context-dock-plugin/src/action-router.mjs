@@ -416,6 +416,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.getSnapshot', payload || {}, extra)
         if (remote) return remote
       } catch (err) {
+        if (payload?.refreshDirect || payload?.forceCatalog) throw err
         const localFallback = await getMindflowSnapshot(vaultDir, {
           notifyBots:false,
           forceCatalog: Boolean(payload?.forceCatalog)
@@ -431,7 +432,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         }
       }
       const localSnap = await getMindflowSnapshot(vaultDir, {
-        forceCatalog: Boolean(payload?.forceCatalog)
+        forceCatalog: Boolean(payload?.forceCatalog),refreshDirect:payload?.refreshDirect===true,host:payload?.host
       })
       return {
         ...localSnap,

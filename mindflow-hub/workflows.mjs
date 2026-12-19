@@ -1,3 +1,4 @@
+import {validateDirectModel} from './direct-models.mjs'
 import { isCodexThread, requireManaged } from './codex-native.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -66,7 +67,7 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
     if (first && !node.orcaSessionId) {
       node.runtime=stepRuntime(first)
       const [agent,model]=first.model.split('::')
-      Object.assign(node,{agent,model})
+      Object.assign(node,{agent,model,effort:first.effort || ''})
     }
     // Independent branches may finish in a different order from the step list.
     const latest=p.steps.reduce((prev,s)=>s.state==='done' && s.result &&
@@ -111,11 +112,13 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
         stepNode.host = s.host || stepNode.host
         stepNode.agent = sAgent || stepNode.agent
         stepNode.model = sModel || stepNode.model
+        stepNode.effort = s.effort || ''
         stepNode.planStepState = s.state
         if (s.sid) {
           stepNode.orcaSessionId = s.sid
           stepNode.launchedAgent = sAgent || stepNode.agent
           stepNode.launchedModel = sModel || stepNode.model
+          stepNode.launchedEffort = stepNode.effort
           stepNode.launchedHost = s.host || stepNode.host
         }
         if (s.result) {
@@ -185,8 +188,8 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     const w=worker(s.host)
     assert(w,'设备离线，请恢复连接后重试')
     if (checkBinding(s,s.sid)==='direct') {
-      const [agent]=s.model.split('::')
-      assert(w.directEngines?.[agent]===true,'目标设备缺少所选直连引擎，请检查 Worker 和 CLI')
+      const [agent,model]=s.model.split('::')
+      validateDirectModel(w,{agent,model,effort:s.effort})
       assert(path.isAbsolute(s.dir),'直连计划需要目标设备上的绝对工作目录')
       return w
     }
@@ -239,7 +242,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     const runtime=checkBinding(s,s.sid)
     const result=await dispatch(s.host,'runNode',{workDir:s.dir,workflow:true,planId:p.id,
       ...(runtime==='direct' && {requestId:p.id+':'+s.token}),
-      node:{id:s.id,title:s.title,runtime,agent,model,prompt,workDir:s.dir,orcaSessionId:s.sid || ''},
+      node:{id:s.id,title:s.title,runtime,agent,model,effort:s.effort || '',prompt,workDir:s.dir,orcaSessionId:s.sid || ''},
       modelChanged:false,forceNewLaunch:!s.sid},timeout)
     assert(result?.orcaSessionId && (!s.sid || result.orcaSessionId===s.sid),'未确认会话，请核实后重试')
     checkBinding(s,result.orcaSessionId)
@@ -387,7 +390,9 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
         p.generating=true
         const planner=def.steps[0]
         p.implementModel=String(input.implementModel || (planner.runtime==='direct'?planner.model:'codex::gpt-6.3-astra'))
-        p.implementRuntime=stepRuntime({runtime:input.implementRuntime ?? planner.runtime,model:p.implementModel})
+        p.implementEffort=input.implementEffort ?? (planner.model===p.implementModel?planner.effort:'')
+        p.implementRuntime=stepRuntime({runtime:input.implementRuntime ?? planner.runtime,model:p.implementModel,effort:p.implementEffort})
+        if (p.implementRuntime==='direct') validateTarget({...planner,runtime:'direct',model:p.implementModel,effort:p.implementEffort})
         p.requestedMode=p.mode
         p.mode='auto'
         p.steps[0].confirm=false

@@ -1,3 +1,4 @@
+import {catalogEvents} from './direct-device.mjs'
 import {createMobileGateway,mobileName} from './mobile-gateway.mjs'
 import { browserAction, browserDashboard } from './browser-dashboard.mjs'
 import {pollLocalQuestions} from './mindflow-core.mjs'
@@ -249,6 +250,9 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
   },4500)
   botPoll.unref()
   server.once('close',()=>clearInterval(botPoll))
+  const onCatalog=()=>broadcastVaultSnapshot()
+  catalogEvents.addEventListener('ready',onCatalog,{once:true})
+  server.once('close',()=>catalogEvents.removeEventListener('ready',onCatalog))
   server.once('close',mobile.stop)
   activeMobile = mobile
   activeServer = server

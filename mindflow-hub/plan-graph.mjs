@@ -1,3 +1,4 @@
+import {validModelId} from './direct-catalog.mjs'
 const kinds = ['task','plan','work','review','human','condition','summary']
 const str = (s,max=200) => typeof s==='string' ? s.trim().slice(0,max) : ''
 const limit = (n,def,min,max) => Number.isInteger(n) ? Math.max(min,Math.min(max,n)) : def
@@ -21,8 +22,12 @@ export function repairBranch(p,id) {
 export function stepRuntime(step) {
   const runtime=step.runtime===undefined ? 'orca' : step.runtime
   if (!['orca','direct'].includes(runtime)) throw Error('计划步骤运行方式无效')
-  if (runtime==='direct' && step.kind!=='human' && !/^(codex|antigravity)::default$/.test(step.model))
-    throw Error('直连步骤请选择 Codex 或 Antigravity 默认模型')
+  if (runtime==='direct' && step.kind!=='human') {
+    const match=/^(codex|antigravity)::(.+)$/.exec(step.model)
+    if (!match || !validModelId(match[2])) throw Error('直连步骤请选择有效的引擎和模型')
+    if (step.effort!==undefined && (typeof step.effort!=='string' || (step.effort && !/^[a-z][a-z0-9_-]{0,31}$/.test(step.effort))))
+      throw Error('直连步骤思考强度无效')
+  }
   return runtime
 }
 
@@ -43,6 +48,10 @@ export function definition(input) {
     if (n.waitFor!==undefined) {
       if (!['all','any','manual'].includes(n.waitFor)) throw Error('上游等待方式无效')
       step.waitFor=n.waitFor
+    }
+    if (n.runtime==='direct' && n.kind!=='human') {
+      if (n.model!==step.model) throw Error('直连模型标识无效')
+      step.effort=n.effort ?? ''
     }
     if (n.runtime!==undefined) step.runtime=stepRuntime({...step,runtime:n.runtime})
     if (!step.title) throw Error('请填写步骤名称')
@@ -141,6 +150,7 @@ export function generatedDefinition(p,result) {
   const base=p.steps[0]
   return definition({...p,mode:p.requestedMode,steps:items.map(n=>({...n,waitFor:n.deps?.length>1?'manual':undefined,materials:[],host:base.host,dir:base.dir,
     runtime:n.kind==='work'?p.implementRuntime:base.runtime,
+    effort:n.kind==='work'?p.implementEffort:base.effort,
     model:n.kind==='work'?p.implementModel:base.model,confirm:false,
     deps:(n.deps||[]).map(id=>({id}))}))})
 }

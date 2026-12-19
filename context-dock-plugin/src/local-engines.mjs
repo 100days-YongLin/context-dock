@@ -46,10 +46,10 @@ export function directDirectory(dir) {
   return cwd
 }
 
-export async function sendDirect(node,dir,prompt,{sid=node.orcaSessionId,images,signal,requestId,command}={}) {
+export async function sendDirect(node,dir,prompt,{sid=node.orcaSessionId,images,signal,requestId,command,vaultDir,browserPrompt=''}={}) {
   validateDirect(node)
   const result=await directSend({node:{...node,runtime:'direct',orcaSessionId:sid},prompt:command?'':prompt,command,cwd:directDirectory(dir),
-    sid,images,signal,requestId:requestId || randomUUID()})
+    sid,images,signal,vaultDir,browserPrompt:command?'':browserPrompt,requestId:requestId || randomUUID()})
   if (!isDirectSid(result?.orcaSessionId) || (sid ? result.orcaSessionId!==sid : result.orcaSessionId===node.orcaSessionId)) throw Error('未确认直连会话，请核对后再继续')
   return result
 }

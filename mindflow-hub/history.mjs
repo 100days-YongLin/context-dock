@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -27,13 +28,14 @@ function readTargets(file) {
   return fs.existsSync(file+'-wal') || fs.existsSync(file+'-shm') ? [file,immutable] : [immutable]
 }
 
-export async function querySqliteJson(file,sql,{timeout=3000,maxBuffer=defaultBuffer}={}) {
+export async function querySqliteJson(file,sql,{timeout=3000,maxBuffer=defaultBuffer,liveOnly=false}={}) {
   const read = async target=>{
     const {stdout} = await exec(sqlite,['-readonly','-json',target,sql],{timeout,maxBuffer})
     const rows = JSON.parse(stdout.trim() || '[]')
     if (!Array.isArray(rows)) throw Error('SQLite 查询结果格式错误')
     return rows
   }
+  if (liveOnly) return read(file)
   const [first,retry] = readTargets(file)
   if (!retry) return read(first)
   return read(first).catch(()=>read(retry))
@@ -344,7 +346,19 @@ export async function readOrcaHistory(run,sid,cursor,environment='',{archiveHost
   const args=['agent','read','orca_session_id:'+sid,'--limit','100']
   if (environment) args.push('--environment',environment)
   const data=await run(args,{timeoutMs:8000})
-  return {orcaSessionId:sid,agent:data.agent,lastError:data.lastError,failureKey:data.failureKey,pendingQuestion:null,state:data.state || 'done',entries:(data.entries || []).map(entry=>
+  if (data.orcaSessionId && data.orcaSessionId!==sid) throw Error('读取到其他会话，请核对绑定')
+  const entries=(data.entries || []).map(entry=>
     entry.role==='assistant' && (entry.imageOperation==='view' || entry.text==='Viewed image' && entry.images?.length)
-      ? unavailableView(entry) : entry)}
+      ? unavailableView(entry) : entry)
+  const result={orcaSessionId:sid,agent:data.agent,lastError:data.lastError,failureKey:data.failureKey,
+    pendingQuestion:null,state:data.state || 'done',entries}
+  // Orca agent read may report done while the final entry is a roleless error.
+  const last=entries.at(-1)
+  if (last?.kind==='error' && !last.role && ['idle','done','failed'].includes(result.state)) {
+    const errorEntry=failureEntry({ordinal:last.ordinal,status:{text:last.text || last.message,detail:last.detail},durationMs:last.durationMs})
+    const key=createHash('sha256').update(JSON.stringify([sid,data.epoch,last.id,last.ordinal,last.timestamp,entries.at(-2),errorEntry])).digest('hex')
+    entries[entries.length-1]=errorEntry
+    Object.assign(result,{state:'failed',lastError:errorEntry.text,failureKey:data.failureKey || 'cli:'+key,journal:{errorEntry}})
+  }
+  return result
 }

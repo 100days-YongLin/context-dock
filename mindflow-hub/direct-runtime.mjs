@@ -21,7 +21,7 @@ function providerFailure(error) {
   // Older RPC adapters only return a formatted hint. Never store the supplied
   // message, method, numeric RPC code or arbitrary provider error fields.
   if (error?.code===mismatchCode) return mismatchHint
-  if (error?.code===loginCode || /^(?:initialize|thread\/(?:start|resume)|turn\/start|session\/(?:new|load|resume|set_config_option|set_model|prompt)) 失败(?: \(-?\d+\))?，请先在本机登录引擎$/.test(error?.message))
+  if (error?.code===loginCode || /^(?:initialize|model\/list|thread\/(?:start|resume)|turn\/start|session\/(?:new|load|resume|set_config_option|set_model|prompt)) 失败(?: \(-?\d+\))?，请先在本机登录引擎$/.test(error?.message))
     return loginHint
   return failed
 }

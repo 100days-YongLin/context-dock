@@ -60,7 +60,7 @@ export async function runProvider({agent,model,prompt,providerId,onSession,onEve
 function fixture(t,{rpc=false}={}) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'direct-runtime-'))
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
-  for (const file of ['direct-runtime','direct-store','mindflow-lock','direct-image-view'])
+  for (const file of ['direct-runtime','direct-store','mindflow-lock','direct-image-view','prompt-decoder'])
     fs.copyFileSync(new URL('../mindflow-hub/'+file+'.mjs',import.meta.url),path.join(dir,file+'.mjs'))
   fs.writeFileSync(path.join(dir,'direct-provider.mjs'),provider)
   fs.writeFileSync(path.join(dir,'images.mjs'),'export const saveIncomingImages=(_,options)=>[options]')

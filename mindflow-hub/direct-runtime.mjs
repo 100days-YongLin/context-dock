@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {acquire,append,finish,isDirectSid,listSessions,revision,transaction} from './direct-store.mjs'
+import {unpackPrompt} from './prompt-decoder.mjs'
 import {imageViewEntry} from './direct-image-view.mjs'
 import {directCapabilities,runProvider} from './direct-provider.mjs'
 
@@ -17,12 +18,18 @@ const mismatchCode='DIRECT_MODEL_MISMATCH'
 const mismatchHint='引擎未确认指定的模型或思考强度，已停止执行'
 const loginCode='DIRECT_LOGIN_REQUIRED'
 const loginHint='直连引擎需要身份验证，请先在本机登录引擎'
-function providerFailure(error) {
+const resumeCode='DIRECT_RESUME_FAILED'
+const resumeHint='原引擎会话无法续接，本地历史已保留。请核对最后一条指令后选择「新建接力」，未自动重发'
+function providerFailure(error,providerId) {
   // Older RPC adapters only return a formatted hint. Never store the supplied
   // message, method, numeric RPC code or arbitrary provider error fields.
   if (error?.code===mismatchCode) return mismatchHint
   if (error?.code===loginCode || /^(?:initialize|model\/list|thread\/(?:start|resume)|turn\/start|session\/(?:new|load|resume|set_config_option|set_model|prompt)) 失败(?: \(-?\d+\))?，请先在本机登录引擎$/.test(error?.message))
     return loginHint
+  if (providerId && (error?.code===resumeCode ||
+      /^(?:thread\/resume|session\/(?:load|resume)) (?:失败(?: \(-?\d+\))?|等待引擎响应超时)$/.test(error?.message) ||
+      ['当前 agy 不支持续接','引擎返回的会话不匹配','引擎会话发生意外变更'].includes(error?.message)))
+    return resumeHint
   return failed
 }
 const noSession='直连引擎未返回会话标识，请核对原任务。下一条新指令将建立引擎会话，旧指令不会重发'
@@ -41,6 +48,16 @@ const timeoutMs=()=> {
   return Number.isSafeInteger(ms) && ms>0 && ms<=2147483647 ? ms : 60*60*1000
 }
 
+function conversationTitle(entries) {
+  // The initial prompt may contain private history, team metadata or attachment paths.
+  const first=entries.find(e=>e.role==='user' && !e.answerQuestion && typeof e.text==='string' && e.text.trim())
+  if (!first) return ''
+  const text=unpackPrompt(first.text).trim()
+  if (/^【(?:上游\/前序节点接力背景|本节点挂载的输入上下文|当前节点团队拓扑|MindFlow 直属子代理待确认|当前节点任务：)/.test(text)) return ''
+  const line=text.split(/[\r\n]/,1)[0].replace(/\s+/g,' ').trim()
+  return Array.from(line.slice(0,128)).slice(0,64).join('')
+}
+
 function summary(d) {
   const {sid,agent,model,effort,state,updatedAt,lastError,failureKey,pendingQuestion:q}=d
   const last=d.entries.findLast(e=>e.role==='assistant')
@@ -49,8 +66,13 @@ function summary(d) {
     ...(q && {pendingQuestionKey:sid+':'+q.ordinal,questionEpoch:d.epoch,pendingQuestion:q})}
 }
 
+const sessionDirectory=d=>typeof d.cwd==='string' && path.isAbsolute(d.cwd) ? d.cwd : ''
+
 export function directAgents() {
-  return listSessions(summary)
+  return listSessions(d=>{
+    const cwd=sessionDirectory(d)
+    return {...summary(d),cwd,folderPath:cwd,title:conversationTitle(d.entries)}
+  })
 }
 
 export async function directHistory(sid,cursor) {
@@ -59,9 +81,12 @@ export async function directHistory(sid,cursor) {
         cursor.before<1 || cursor.before>d.entries.length+1)) throw Error('直连历史位置已变更，请刷新')
     const end=cursor?cursor.before-1:d.entries.length
     const start=Math.max(0,end-100)
-    return {...summary(d),epoch:d.epoch,commands:commands(d.commands),commandsKnown:Array.isArray(d.commands),
+    const page={...summary(d),epoch:d.epoch,commands:commands(d.commands),commandsKnown:Array.isArray(d.commands),
       entries:d.entries.slice(start,end),
       pendingQuestion:cursor?null:d.pendingQuestion,cursor:start?{epoch:d.epoch,before:start+1}:null}
+    // Local import verifies the stored cwd directly. Only discovery advertises
+    // it over the wire, not ordinary chat responses or their spread copies.
+    return Object.defineProperty(page,'cwd',{value:sessionDirectory(d)})
   })
 }
 
@@ -234,14 +259,15 @@ function execute(params,token,signal,deadline,release) {
       if (wait) error='审批未完成，未授权'
       else if (params.command && !hasReply) error=commandFailed
     } catch (cause) {
-      error=providerFailure(cause)
-      if (params.command && error!==loginHint && error!==mismatchHint)
+      error=providerFailure(cause,params.providerId)
+      if (params.command && error!==loginHint && error!==mismatchHint && error!==resumeHint)
         error=cause?.code==='DIRECT_COMMAND_UNSUPPORTED'?unsupported:commandFailed
     }
     try {
       sync(d=>{
         const message=reason || error || (!params.command && !d.providerId && noSession)
         const code=message===loginHint?loginCode:message===mismatchHint?mismatchCode:
+          message===resumeHint?resumeCode:
           message===unsupported?'DIRECT_COMMAND_UNSUPPORTED':
           message===commandFailed?'DIRECT_COMMAND_FAILED':undefined
         finish(d,message ? (reason===stopped?'interrupted':'failed') : 'done',message,code)
@@ -259,21 +285,31 @@ function execute(params,token,signal,deadline,release) {
 }
 
 export async function directAnswer(sid,questionId,answer) {
-  transaction(sid,(d,save)=>{
-    const q=d.pendingQuestion
-    if (!q || d.active?.stop || Date.now()>=d.active.deadline ||
-        ![q.id,hash([sid,d.epoch,q.ordinal,q.id]).slice(0,32)].includes(questionId))
-      throw Error('直连审批已过期或不匹配，未授权')
-    const {title,options}=q.questions[0]
-    const matches=options.filter(o=>o.label===answer || '> '+title+'\n\n'+o.label===answer)
-    const [choice]=matches
-    if (matches.length!==1) throw Error('请选择明确的审批选项，未授权')
-    d.active.answer=choice.label
-    d.pendingQuestion=null
-    d.state='working'
-    append(d,{kind:'message',role:'user',text:'> '+title+'\n\n'+choice.label,answerQuestion:true})
-    save(d)
-  })
+  // Only a pre-commit failure may release the relay's durable reply claim.
+  // A save or lock-release error can occur after the answer became visible.
+  let committing=false
+  try {
+    transaction(sid,(d,save)=>{
+      const q=d.pendingQuestion
+      if (!q?.id || !d.active || d.active.stop || d.active.answer || !Number.isFinite(d.active.deadline) ||
+          Date.now()>=d.active.deadline || q.questions?.length!==1 ||
+          ![q.id,hash([sid,d.epoch,q.ordinal,q.id]).slice(0,32)].includes(questionId))
+        throw Error('直连审批已过期或不匹配，未授权')
+      const {title,options}=q.questions[0]
+      const matches=options.filter(o=>o.label===answer || '> '+title+'\n\n'+o.label===answer)
+      if (typeof answer!=='string' || !answer.trim() || matches.length!==1)
+        throw Error('请选择明确的审批选项，未授权')
+      d.active.answer=matches[0].label
+      d.pendingQuestion=null
+      d.state='working'
+      append(d,{kind:'message',role:'user',text:'> '+title+'\n\n'+d.active.answer,answerQuestion:true})
+      committing=true
+      save(d)
+    })
+  } catch (error) {
+    if (!committing) error.notSent=true
+    throw error
+  }
   running.get(sid)?.()
   return {orcaSessionId:sid,mode:'steered',answerDelivery:'confirmed',delivery:'confirmed'}
 }

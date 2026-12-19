@@ -2,8 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import {randomUUID} from 'node:crypto'
-import {directAnswer,directCapabilities,directHistory,directSend,isDirectSid} from './direct-runtime.mjs'
-import {questionRef} from './question-relay.mjs'
+import {directAnswer,directCapabilities,directSend,isDirectSid} from './direct-runtime.mjs'
 import {expandHome} from './vault-core.mjs'
 import {resolveOrcaBin} from './macos-bridge.mjs'
 
@@ -55,10 +54,9 @@ export async function sendDirect(node,dir,prompt,{sid=node.orcaSessionId,images,
 }
 
 export async function answerDirect(sid,text,questionId) {
-  if (!text?.trim()) throw Error('请提供明确答复')
-  const chat=await directHistory(sid)
-  const id=chat.pendingQuestion?.id
-  if (!id || !questionId || (questionId!==id && questionId!==questionRef(sid,chat))) throw Error('问题已变化，请刷新后再答复')
-  await directAnswer(sid,id,text.trim())
+  if (typeof text!=='string' || !text.trim()) throw Object.assign(Error('请提供明确答复'),{notSent:true})
+  if (!questionId) throw Object.assign(Error('问题已变化，请刷新后再答复'),{notSent:true})
+  // Validate the original ID or relay reference in the same transaction as the answer.
+  await directAnswer(sid,questionId,text.trim())
   return {orcaSessionId:sid,answerDelivery:'confirmed'}
 }

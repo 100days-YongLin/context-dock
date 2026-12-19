@@ -250,7 +250,7 @@ fixture('a restored handoff starts one fresh direct session with the same reques
   const task=path.join(home,'task.txt')
   fs.writeFileSync(task,'接着核对结果')
   ok('handoff','--source',root,'--session',sid,'--instruction-file',task,'--out',prompt)
-  for (const file of ['direct-runtime','direct-store','mindflow-lock','direct-image-view'])
+  for (const file of ['direct-runtime','direct-store','mindflow-lock','direct-image-view','prompt-decoder'])
     fs.copyFileSync(new URL('../mindflow-hub/'+file+'.mjs',import.meta.url),path.join(home,file+'.mjs'))
   fs.writeFileSync(path.join(home,'images.mjs'),'export const saveIncomingImages=()=>[]')
   fs.writeFileSync(path.join(home,'direct-provider.mjs'),`

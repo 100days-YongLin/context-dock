@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import {workerJob,runDirect,runtimeOf,stopDirect} from './direct-worker.mjs'
+import {directCapabilities,directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {busy,claimSession,sendVerified} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 /**
@@ -373,13 +375,15 @@ export function startMindflowWorkerConnector({
   }
 
   async function executeJob(job) {
-    const { jobId, type, payload = {} } = job
+    const { jobId, payload = {} } = job
+    let type=job.type
     let result = null
     let ok = true
     let error = ''
     let dispatch,release
 
     try {
+      type=workerJob(job)
       if (type==='runNode') {
         requireManaged(payload)
         requireManaged(payload.node)
@@ -392,10 +396,14 @@ export function startMindflowWorkerConnector({
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
       } else if (type==='stopNode') {
-        result=await interruptSession(runOrcaJson,dispatches,payload)
+        result=isDirectSid(payload.orcaSessionId) ? await stopDirect(dispatches,payload)
+          : await interruptSession(runOrcaJson,dispatches,payload)
         // A heartbeat already on the wire may still contain pre-stop state.
         if (heartbeatInFlight) await heartbeatInFlight
         await sendHeartbeat()
+      } else if (type==='runNode' && runtimeOf(payload.node)==='direct') {
+        result=await runDirect(payload,{workerId:finalWorkerId,sync:syncInputsIntoLocalVaultIfAvailable,
+          signal:dispatch.signal,jobId,vaultDir})
       } else if (type==='runNode' && payload.answerQuestion) {
         result=await sendQuestionAnswer(runOrcaJson,payload.node,payload.expectedSessionId,payload.node.prompt,{signal:dispatch.signal,verify:true,reviewed:payload.sessionReviewed})
         result.workerId=finalWorkerId
@@ -475,12 +483,12 @@ export function startMindflowWorkerConnector({
         const { workDir: execDir } = await resolveExecutableWorkDir(payload.workDir || '')
         result = await listWorkspaceFilesLocal({ workDir: execDir })
       } else if (type === 'readTaskFile') {
-        result = await readWorkerTaskFile(payload,sid=>readOrcaHistory(runOrcaJson,sid,payload.cursor))
+        result = await readWorkerTaskFile(payload,sid=>isDirectSid(sid)?directHistory(sid,payload.cursor):readOrcaHistory(runOrcaJson,sid,payload.cursor))
       } else if (type === 'readImage') {
-        result = await readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:payload.orcaSessionId})
+        result = await readChatImageDataUrl(payload.path,{vaultDir,orcaSessionId:payload.orcaSessionId,dbPath:isDirectSid(payload.orcaSessionId)?'':undefined})
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
-        result = await readOrcaHistory(runOrcaJson,sid,payload.cursor)
+        result = await (isDirectSid(sid)?directHistory(sid,payload.cursor):readOrcaHistory(runOrcaJson,sid,payload.cursor))
       } else if (type === 'focusNative') {
         requireManaged(payload)
         const expanded = expandLocalHome(payload.workDir)
@@ -549,12 +557,13 @@ export function startMindflowWorkerConnector({
     try {
       const [cat, agentRes, vaultTel] = await Promise.all([
         refreshLocalCatalogIfNeeded(),
-        runOrcaJson(['agent', 'list'], { timeoutMs: 5000 }),
+        runOrcaJson(['agent', 'list'], { timeoutMs: 5000 }).catch(()=>({agents:[],offline:true})),
         collectVaultTelemetry()
       ])
 
       const { indexOrca } = await helpersPromise
       const index = indexOrca ? await indexOrca(cat.projects,agentRes.agents || []) : null
+      if (stopped) return
       const res = await fetch(`${cleanHub}/api/worker/heartbeat`, {
         method: 'POST',redirect:'error',signal:AbortSignal.timeout(37000),
         headers: authHeaders(),
@@ -562,12 +571,12 @@ export function startMindflowWorkerConnector({
           workerId: finalWorkerId,
           label: defaultLabel,
           selectionAck,
-          capabilities: { chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          capabilities: { directEngines:directCapabilities(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
           agents: (index?.agents || agentRes.agents || [])
             .filter(a=>!JSON.stringify(a).includes('/.mindflow-custom-'))
-            .filter(a=>!isCodexThread(a)),
+            .filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents()),
           models: cat.models,
           projects: index?.projects || cat.projects,
           shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
@@ -583,6 +592,7 @@ export function startMindflowWorkerConnector({
       seededPagesSent = true
       onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
       const data = await res.json()
+      if (stopped) return
       selectionAck = []
       for (const change of data.selections || []) {
         try {

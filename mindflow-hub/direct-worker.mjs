@@ -1,0 +1,186 @@
+import {isCodexThread} from './codex-native.mjs'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {isDirectSid} from './direct-store.mjs'
+import {cleanWorkDirInput} from './labels.mjs'
+import {buildHandoff} from './handoff.mjs'
+import {workerPrompt} from './context.mjs'
+import {questionRef} from './question-relay.mjs'
+import {formatPromptWithAttachments,saveIncomingFiles,saveIncomingImages} from './images.mjs'
+import {resolveSubagentModel} from './subagent.mjs'
+
+export {isDirectSid}
+const engines=['codex','antigravity']
+const refuse=message=>Object.assign(Error(message),{notSent:true})
+
+export function runtimeOf(node) {
+  const runtime=node?.runtime ?? (isDirectSid(node?.orcaSessionId)?'direct':'orca')
+  if (!['direct','orca'].includes(runtime)) throw refuse('未知的任务运行方式')
+  if (node?.orcaSessionId && isDirectSid(node.orcaSessionId)!==(runtime==='direct'))
+    throw refuse('会话与运行方式不匹配，请新建节点接力')
+  return runtime
+}
+
+export function taskSettings(input,parent) {
+  const runtime=runtimeOf({runtime:input.runtime ?? runtimeOf(parent)})
+  const agent=input.agent || parent?.agent || (runtime==='direct'?'codex':'antigravity')
+  if (runtime==='direct' && !engines.includes(agent)) throw refuse('不支持该直连引擎')
+  const model=input.model || (runtime==='direct' ? 'default' :
+    (runtimeOf(parent)==='orca' && parent?.model) || 'gemini-4-neon')
+  return {runtime,agent,model}
+}
+
+export function updateRuntime(node,input,locked) {
+  const previous=runtimeOf(node)
+  if (input.runtime===undefined && previous!=='direct') return
+  const next=taskSettings(input,node)
+  if (previous!==next.runtime && (node.orcaSessionId || locked || node.messageQueue?.length || node.planId))
+    throw refuse('已有会话或待发任务，请新建节点接力')
+  if (previous===next.runtime && input.model===undefined && node.agent===next.agent) next.model=node.model
+  Object.assign(node,next)
+  if (next.runtime==='direct' && !node.orcaSessionId && input.workDir!==undefined)
+    node.workDir=cleanWorkDirInput(input.workDir)
+}
+
+export function spawnSettings(input,parent,worker) {
+  const settings=taskSettings(input,parent)
+  const query=input.modelQuery || (input.agent && input.model ? input.agent+'::'+input.model : input.model)
+  if (settings.runtime==='orca') return {...resolveSubagentModel(query || 'astra6.3',worker.models),runtime:'orca'}
+  const match=/^(codex|antigravity)(?:::(.+))?$/i.exec(query || '')
+  if (match) {
+    settings.agent=match[1].toLowerCase()
+    settings.model=match[2] || 'default'
+  } else if (input.modelQuery && query!=='default') {
+    Object.assign(settings,resolveSubagentModel(query,worker.models))
+  } else settings.model=input.model || 'default'
+  requireEngine(worker,settings.agent)
+  return {...settings,shortLabel:settings.agent+' · '+settings.model}
+}
+
+function requireEngine(worker,agent) {
+  if (!engines.includes(agent) || worker?.directEngines?.[agent]!==true)
+    throw refuse('目标设备不支持该直连引擎，请更新 Worker 并检查 CLI')
+}
+
+export function capabilities(value) {
+  return {codex:value?.codex===true,antigravity:value?.antigravity===true}
+}
+
+// A previous Worker can reconnect under the same id between heartbeat and poll.
+// Distinct wire types make old executors reject these jobs before invoking Orca.
+export function wireJob(job,target) {
+  const {type,payload}=job
+  const sid=payload.node?.orcaSessionId || payload.orcaSessionId
+  if (type==='renameOrca' && isDirectSid(payload.id)) throw refuse('直连会话仅支持在 MindFlow 改名')
+  if (runtimeOf(payload.node || {orcaSessionId:sid})!=='direct') {
+    if (type==='runNode' && target.orcaAvailable===false) throw refuse('目标设备的 Orca 不可用，原任务已保留')
+    return job
+  }
+  if (type==='focusNative') throw refuse('直连会话无法在 Orca 中打开')
+  if (!target.directEngines) throw refuse('目标设备需要更新直连 Worker')
+  if (type==='runNode' && !payload.answerQuestion) requireEngine(target,payload.node.agent)
+  return {...job,type:'direct:'+type}
+}
+
+export function workerJob(job) {
+  const {type,payload={}}=job
+  if (type==='renameOrca' && isDirectSid(payload.id)) throw refuse('直连会话不支持 Orca 改名')
+  const direct=runtimeOf(payload.node || payload)==='direct'
+  if (direct && type==='focusNative') throw refuse('直连会话无法在 Orca 中打开')
+  if (!type.startsWith('direct:')) return type
+  if (!direct) throw refuse('直连任务缺少有效绑定')
+  return type.slice(7)
+}
+
+export async function stopDirect(registry,{nodeId,orcaSessionId:sid}) {
+  registry.abort(nodeId,sid)
+  const {directStop}=await import('./direct-runtime.mjs')
+  const result=await directStop(sid)
+  return {ok:true,mode:result?.mode || 'interrupt',orcaSessionId:sid}
+}
+
+export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId}) {
+  const {directHistory,directAnswer,directSend}=await import('./direct-runtime.mjs')
+  const {node,modelChanged,forceNewLaunch}=payload
+  const old=node.orcaSessionId
+  if (payload.answerQuestion) {
+    if (!old || old!==payload.expectedSessionId) throw refuse('提问会话已切换')
+    const chat=await directHistory(old)
+    const id=chat.pendingQuestion?.id
+    if (!id || (payload.questionId && payload.questionId!==id && questionRef(old,chat)!==payload.questionId))
+      throw refuse('提问已变化，请刷新后再答复')
+    signal.throwIfAborted()
+    await directAnswer(old,id,node.prompt)
+    return {workerId,orcaSessionId:old,mode:'steered',answerDelivery:'confirmed',delivery:'confirmed'}
+  }
+  const sid=modelChanged || forceNewLaunch ? '' : old || ''
+  const history=payload.chatHandoff ? await buildHandoff(node,null,'',(_,id,cursor)=>directHistory(id,cursor)) : ''
+  const raw=cleanWorkDirInput(payload.workDir)
+  const home=os.homedir()
+  const cwd=raw.replace(/^~(?=\/|$)/,()=>home) || path.join(home,'.mindflow','workspace')
+  if (!raw) fs.mkdirSync(cwd,{recursive:true,mode:0o700})
+  if (!path.isAbsolute(cwd) || !fs.statSync(cwd,{throwIfNoEntry:false})?.isDirectory())
+    throw refuse('直连工作目录不可用，请选择执行设备上的已有目录')
+  const options={vaultDir,attachmentDir:path.join(vaultDir || os.tmpdir(),'attachments')}
+  const images=saveIncomingImages(payload.images,options)
+  const files=saveIncomingFiles(payload.files,options)
+  if (!node.prompt?.trim() && !images.length && !files.length) throw refuse('请填写直连任务指令')
+  const text=node.prompt.trim() || (images.length && !files.length?'请查看附图。':'请查看并处理所附文件。')
+  const body=sid || payload.workflow ? text : workerPrompt({...node,prompt:text},modelChanged,history)
+  const prompt=formatPromptWithAttachments(body,images,files)
+  if (sid && !payload.questionRelay) await sync(sid,node,cwd)
+  signal.throwIfAborted()
+  const result=await directSend({node,prompt,cwd,sid,images,signal,requestId:payload.requestId || jobId})
+  const id=result.orcaSessionId
+  if (!isDirectSid(id) || (sid && sid!==id) || (!sid && id===old)) throw Error('直连回执不匹配，请核对会话')
+  if (!sid) await sync(id,node,cwd)
+  return {orcaSessionId:id,workerId,mode:sid?'sent':'launched',delivery:'confirmed',
+    execWorkDir:cwd,remappedWorkDir:false,launchedEffort:node.effort || ''}
+}
+
+export function preserveProjectGroups(projects,previous=[]) {
+  if (!projects.length || projects.some(p=>p.groupId || p.groupName)) return projects
+  const grouped = previous.filter(p=>p.groupId || p.groupName)
+  if (!grouped.length) return projects
+  const byId = new Map(grouped.map(p=>[p.id,p]))
+  const byDir = new Map(grouped.map(p=>[p.workDir,p]))
+  return projects.map(project=>{
+    const known = (project.id && byId.get(project.id)) || (project.workDir && byDir.get(project.workDir))
+    if (!known) return project
+    const {groupId,groupName,groupOrder,projectOrder} = known
+    return {...project,groupId,groupName,groupOrder,projectOrder}
+  })
+}
+
+export function agentSignature(agents=[]) {
+  return JSON.stringify(agents.map(({orcaSessionId,state,lastError,failureKey,repoHidden,model,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
+    [orcaSessionId,state,lastError,failureKey,repoHidden,model,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+}
+
+export function receiveHeartbeat(entry,body,wid) {
+  entry.label = body.label || wid
+  entry.heartbeatAt = entry.lastSeenAt = Date.now()
+  const direct=body.capabilities?.directEngines ?? body.directEngines
+  entry.directEngines=direct ? capabilities(direct) : null
+  entry.chatHandoff = body.capabilities?.chatHandoff === true
+  entry.legacyHandoff = !Object.hasOwn(body.capabilities || {},'chatHandoff')
+  entry.pasteImages = body.capabilities?.pasteImages === true
+  entry.pasteFiles = body.capabilities?.pasteFiles === true
+  entry.managedInputs = body.capabilities?.managedInputs === true
+  entry.orcaAvailable=body.capabilities?.orcaAvailable!==false
+  entry.canRename = entry.orcaAvailable && body.capabilities?.rename === true
+  entry.hasFeishuSync = Boolean(body.capabilities?.feishuSync)
+  if (Array.isArray(body.agents)) {
+    // A heartbeat sampled before launch may arrive after the launch response.
+    const agents=new Map(body.agents.filter(a=>a?.orcaSessionId && !isCodexThread(a)).map(a=>[a.orcaSessionId,a]))
+    for (const old of entry.agents || []) {
+      if (!old.dispatchAt || Date.now()-old.dispatchAt>2500) continue
+      const next=agents.get(old.orcaSessionId)
+      if (!next || (next.state!=='failed' && !next.sessionOccupied && next.state!=='working' && next.updatedAt && next.updatedAt<old.dispatchAt)) agents.set(old.orcaSessionId,old)
+    }
+    entry.agents=[...agents.values()]
+  }
+  entry.models = Array.isArray(body.models) ? body.models.filter(m=>!isCodexThread(m)) : entry.models || []
+  entry.projects = Array.isArray(body.projects) ? body.projects : entry.projects || []
+}

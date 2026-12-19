@@ -15,7 +15,7 @@ function phoneLabel(value) {
   return [...safe].slice(0,48).join('').trim() || 'Android'
 }
 
-// The gateway selects the adapter. Never derive a destination from packet data.
+// The gateway selects the adapter. Never trust an address or port in the JSON.
 function subnet(address) {
   if (!privateIp(address)) return
   const matches=[],local=new Set()
@@ -102,7 +102,7 @@ export async function startDiscovery({address,port,fp}) {
   let lan,tx
   const routes=[]
   const unavailable='无法发送发现公告，请检查本地网络权限和 Wi-Fi 连接'
-  function announce() {
+  function announce(peer,includeRoutes=true) {
     if (stopped) return
     let current
     try { current=subnet(address) } catch {}
@@ -111,39 +111,54 @@ export async function startDiscovery({address,port,fp}) {
       return
     }
     expire(Date.now())
+    const invitedIp=devices.get(target)?.address
+    const invite=target && (!peer || peer===invitedIp)
     const packet=Buffer.from(JSON.stringify({v:1,app:'mindflow',kind:'desktop',id,
-      name:'MindFlow Mac',port,fp,...(target && {invite:target})}))
-    let left=routes.length,success=false
+      name:'MindFlow Mac',port,fp,...(invite && {invite:target})}))
+    const destinations=includeRoutes?[...routes]:[]
+    // Periodic announcements repeat a live invitation. A received probe can
+    // only add its own source, never another phone's address or source port.
+    const ip=peer ?? invitedIp
+    if (ip && current.allows(ip)) destinations.push(ip)
+    if (!destinations.length) return
+    let left=destinations.length,success=false
     function sent(err) {
       if (stopped) return
       if (!err) success=true
       if (--left===0) problem=success?'':unavailable
     }
-    for (const destination of routes) {
+    for (const destination of destinations) {
       try { tx.send(packet,discoveryPort,destination,sent) } catch (error) { sent(error) }
     }
   }
 
-  let respondAt=0,resetAt=0,count=0
+  const replied=new Map()
+  let respondAt=0,resetAt=0,count=0,replies=0
   function receive(packet,remote) {
     if (stopped || packet.length>1024 || !lan.allows(remote.address)) return
     const now=Date.now()
-    if (now>=resetAt) { resetAt=now+1000; count=0 }
+    if (now>=resetAt) {
+      resetAt=now+1000
+      count=replies=0
+      for (const [ip,until] of replied) if (now>=until) replied.delete(ip)
+    }
     if (++count>128) return
     let phone
     try { phone=JSON.parse(decoder.decode(packet)) } catch { return }
     if (phone?.v!==1 || phone.app!=='mindflow' || phone.kind!=='android' ||
-        !validId(phone.id) || phone.id===id || typeof phone.name!=='string') return
+        !validId(phone.id) || phone.id===id || typeof phone.name!=='string' || !phone.name.trim()) return
     expire(now)
     const prior=devices.get(phone.id)
     if (prior ? prior.address!==remote.address : devices.size>=maxDevices) return
     devices.set(phone.id,{id:phone.id,name:phoneLabel(phone.name),address:remote.address,expires:now+lifetime})
-    // Multicast and broadcast often deliver the same beacon. Only a new peer
-    // triggers a prompt response, with one shared budget for the whole LAN.
-    if (!prior && now>=respondAt) {
-      respondAt=now+1000
-      announce()
-    }
+    // A known phone may need another unicast after loss. Charge by IP
+    // rather than the rotating device ID and bound the aggregate send rate.
+    if (replies>=8 || now<(replied.get(remote.address) ?? 0)) return
+    replies++
+    replied.set(remote.address,now+1500)
+    const announceNew=!prior && !target && now>=respondAt
+    if (announceNew) respondAt=now+1000
+    announce(remote.address,announceNew)
   }
 
   try {
@@ -165,7 +180,7 @@ export async function startDiscovery({address,port,fp}) {
       routes.push(group)
     } catch {} // Broadcast can still work without multicast membership.
     try { tx.setBroadcast(true); routes.push(lan.broadcast) } catch {}
-    if (!routes.length) fail(unavailable)
+    if (!routes.length) problem='多播和广播不可用，请在手机上输入本机局域网 IP'
     if (!stopped) {
       rx.on('message',receive)
       timer=setInterval(announce,interval)

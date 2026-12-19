@@ -19,7 +19,7 @@ function fixture() {
   const sent=[],requests=[],optimisticSends=new Map()
   const ui={snap:{pages:[page]},activeOverview:true,inspectorNodeId:'other'}
   const c=vm.createContext({ui,activePage:()=>({id:'other',nodes:[]}),esc:String,markdown:{renderInline:String},
-    requestAnimationFrame(){},drawEdges(){},renderAll(){},optimisticSends,
+    requestAnimationFrame(){},drawEdges(){},renderAll(){},showToast(){},optimisticSends,
     getNodeOptimisticSends:id=>optimisticSends.get(id)||[],dispatchOptimisticSend:async entry=>{sent.push(entry)},
     callHub:async(name,input)=>{requests.push([name,{...input}]);return chat}})
   vm.runInContext(source('navigation').split('  function locateTask')[0]+source('browser-draft')+source('questions'),c)
@@ -75,6 +75,50 @@ test('a stale read or detached control cannot answer another session or question
   }
 })
 
+for (const runtime of ['orca','direct']) for (const surface of ['drawer','canvas'])
+test(surface+' '+runtime+' rejects missing, retired or replaced questions even at the same ordinal',async()=>{
+  for (const change of ['missing','retired','replacement','detached','new session','new host']) {
+    const {node,page,form,rows,chat,submit,load,c,sent}=fixture()
+    node.runtime=runtime
+    if (change==='missing') chat.pendingQuestion.id='  '
+    node.pendingQuestion=chat.pendingQuestion
+    Object.assign(c,{activePage:()=>page,showToast(){},document:{getElementById:id=>id==='pending-question-card'?form:{messages:[]}}})
+    c.ui.inspectorNodeId=node.id
+    if (surface==='drawer') c.renderPendingQuestion(page,node,chat)
+    else await load()
+    rows[0].onclick()
+    if (change==='retired') Object.assign(node,{hasPendingQuestion:false,pendingQuestionKey:'',pendingQuestion:null})
+    if (change==='replacement') node.pendingQuestion={...node.pendingQuestion,id:'new'}
+    if (change==='detached') form.isConnected=false
+    if (change==='new session') node.orcaSessionId='other'
+    if (change==='new host') node.sessionHost='other'
+    await submit.onclick()
+    assert.deepEqual(sent,[],change)
+  }
+})
+
+test('the same question has a stable identity across surfaces and a replacement gets its own ID',async()=>{
+  async function answer(id,surface) {
+    const {node,page,form,rows,chat,submit,load,c,sent}=fixture()
+    chat.pendingQuestion.id=id
+    node.pendingQuestion=chat.pendingQuestion
+    node.messageQueue=[{text:'later'}]
+    c.ui.inspectorNodeId=node.id
+    Object.assign(c,{activePage:()=>page,document:{getElementById:key=>key==='pending-question-card'?form:{messages:[]}}})
+    if (surface==='drawer') c.renderPendingQuestion(page,node,chat)
+    else await load()
+    rows[0].onclick()
+    await submit.onclick()
+    assert.equal(sent.length,1)
+    assert.equal(sent[0].questionId,id)
+    assert.equal(node.messageQueue.length,1)
+    return sent[0].id
+  }
+  const id=await answer('original','canvas')
+  assert.equal(await answer('original','drawer'),id)
+  assert.notEqual(await answer('new','drawer'),id)
+})
+
 test('an unsuccessful direct send restores eligibility for the question',async()=>{
   const {c,load,node,rows,submit}=fixture()
   c.dispatchOptimisticSend=async entry=>{entry.state='failed'}
@@ -111,8 +155,8 @@ test(surface+' '+(runtime || 'legacy')+' '+state+' answers steer the original se
     ['mindflow.runNode',true,'session','parent','> 选项\n\n甲'])
   assert.equal(request.steer,true)
   assert.equal(request.runtime,runtime)
-  assert.equal(request.questionId,runtime==='direct' ? 'call' : undefined)
-  assert.equal('questionId' in request,!!runtime)
+  assert.equal(request.questionId,'call')
+  assert.ok(request.requestId)
   assert.equal(node.model,'new')
   assert.equal(node.effort,'high')
 })
@@ -156,6 +200,8 @@ for (const surface of ['drawer','canvas']) test(surface+' preserves choices and 
   assert.equal(submit.disabled,false)
   await submit.onclick()
   assert.equal(calls.length,2)
+  assert.ok(calls[0].requestId)
+  assert.equal(calls[1].requestId,calls[0].requestId)
   for(const call of calls) assert.deepEqual(
     [call.name,call.steer,call.answerQuestion,call.expectedSessionId,call.promptOverride,call.files.length,call.images.length],
     ['mindflow.runNode',true,true,'session','> 选项\n\n甲、保留自定义输入',0,0])

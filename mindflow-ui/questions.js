@@ -42,9 +42,10 @@
       return;
     }
     const direct=isDirectTask(node);
-    const questionId=direct?question.id:'';
-    if (!card.hidden && card.dataset.key===key && (!direct || card.dataset.questionId===questionId)) return;
-    card.dataset.questionId=questionId || '';
+    const questionId=typeof question.id==='string'?question.id:'';
+    const ownerKey=JSON.stringify([page.id,node.id,host,key,questionId]);
+    if (!card.hidden && card.dataset.questionOwner===ownerKey) return;
+    card.dataset.questionOwner=ownerKey;
     card.dataset.key=key;
     card.innerHTML=`<button class="question-close" aria-label="忽略本次提问" title="忽略本次提问">×</button>
       ${question.questions.map(q=>`<section>
@@ -91,13 +92,16 @@
     });
     card.querySelector('.question-close').onclick=()=>hideQuestion(card,question,key);
     submit.onclick=async ()=>{
-      if (card.hidden || card.dataset.key!==key || submit.disabled || dismissedQuestions.has(key) || sendingQuestions.has(key)) return;
+      if (card.hidden || card.isConnected===false || card.dataset.questionOwner!==ownerKey || card.dataset.key!==key || submit.disabled || dismissedQuestions.has(key) || sendingQuestions.has(key)) return;
       const owner=canvasCard ? ui.snap.pages.find(p=>p.id===page.id) : activePage();
       const current=owner?.nodes.find(n=>n.id===node.id);
       if (!current || isLegacyCodex(current) || owner.id!==page.id || current.orcaSessionId!==sid ||
-          (current.sessionHost || current.host)!==host || (current.pendingQuestionKey && current.pendingQuestionKey!==key)) return;
-      if (direct && (!questionId || card.dataset.questionId!==questionId ||
-          (current.pendingQuestion?.id && current.pendingQuestion.id!==questionId)))
+          (current.sessionHost || current.host)!==host || isDirectTask(current)!==direct) return;
+      const live=current.pendingQuestion;
+      if (!sid || !questionId.trim() || question.id!==questionId || (chat.orcaSessionId && chat.orcaSessionId!==sid) ||
+          current.hasPendingQuestion===false || (current.pendingQuestionKey && current.pendingQuestionKey!==key) ||
+          (live && (live.id!==questionId || live.ordinal!==question.ordinal)) ||
+          ['offline','failed','interrupted','cancelled'].includes(current.liveState))
         return showToast('审批问题已变化或缺少标识，请刷新后重新核对');
       if (current.sessionBlocked) return showToast(sessionPauseLabel(current)+'，请打开对话核对并恢复派发');
       // A lost response may already have granted permission. Recheck only,
@@ -124,8 +128,9 @@
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;
       } else if (ui.inspectorNodeId!==node.id) return;
       const history=canvasCard ? chat.entries : byId('ins-messages').messages;
-      const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
-        ...(direct?{runtime:'direct',questionId}:{}),
+      // Both surfaces and explicit retries share one request per original question.
+      const entry={id:'opt_'+key+':'+questionId,questionId,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
+        ...(direct?{runtime:'direct'}:{}),
         answerQuestion:true,expectedSessionId:sid,steer:true,images:[],files:[],totalBytes:0,createdAt:Date.now(),
         afterOrdinal:Math.max(history?.at(-1)?.ordinal ?? -1,question.ordinal ?? -1),
         baselineUserCount:(history || []).filter(m=>m.role==='user').length};
@@ -238,7 +243,7 @@
       stack.append(card);
       if (queue) stack.append(canvasQueueBubble(page,node,queue));
       if (!key) return;
-      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key]);
+      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key,node.pendingQuestion?.id]);
       let bubble=previous.get(owner);
       if (bubble) {
         stack.prepend(bubble);

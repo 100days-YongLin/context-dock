@@ -1251,8 +1251,8 @@
         images: optEntry.images,
         files: optEntry.files,
         ...(optEntry.runtime && {runtime:optEntry.runtime}),
-        ...(optEntry.runtime==='direct' && {requestId:optEntry.id,...(optEntry.answerQuestion && {questionId:optEntry.questionId})}),
-        ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
+        ...((optEntry.runtime==='direct' || optEntry.answerQuestion) && {requestId:optEntry.id}),
+        ...(optEntry.answerQuestion && {answerQuestion:true,questionId:optEntry.questionId,expectedSessionId:optEntry.expectedSessionId}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
         promptOverride: optEntry.browserTarget ? browserPrefix+optEntry.text : optEntry.text
       });

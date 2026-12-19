@@ -59,6 +59,7 @@
     const answers=question.questions.map(()=>[]);
     const draft=failedQuestionDrafts.get(key);
     const restore=draft && draft.id===question.id && draft.host===host && draft.pageId===page.id && draft.nodeId===node.id;
+    if (restore && draft.uncertain) submit.textContent='核对答复状态';
     const fields=[];
     card.querySelectorAll('section').forEach((section,i)=>{
       const q=question.questions[i], field=section.querySelector('input');
@@ -99,6 +100,26 @@
           (current.pendingQuestion?.id && current.pendingQuestion.id!==questionId)))
         return showToast('审批问题已变化或缺少标识，请刷新后重新核对');
       if (current.sessionBlocked) return showToast(sessionPauseLabel(current)+'，请打开对话核对并恢复派发');
+      // A lost response may already have granted permission. Recheck only,
+      // never post a second answer as a side effect of this click.
+      const pending=failedQuestionDrafts.get(key);
+      if (pending?.uncertain && pending.id===question.id) {
+        submit.disabled=true;
+        try {
+          const fresh=await callHub('mindflow.readChat',{pageId:page.id,nodeId:node.id,sessionHost:host,expectedSessionId:sid});
+          if (fresh.orcaSessionId!==sid || fresh.state==='offline') throw Error();
+          if (fresh.pendingQuestion?.id===question.id && fresh.pendingQuestion.ordinal===question.ordinal) {
+            showToast('答复送达未确认，请核对原会话。未重复提交');
+          } else {
+            failedQuestionDrafts.delete(key);
+            card.hidden=true;
+            void reloadSnapshot(true);
+            showToast('原问题已不再待答，未重复提交');
+          }
+        } catch { showToast('暂时无法核对答复，未重复提交'); }
+        finally { submit.disabled=false; }
+        return;
+      }
       if (canvasCard) {
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;
       } else if (ui.inspectorNodeId!==node.id) return;
@@ -130,7 +151,7 @@
   function restoreFailedAnswer(page,node,chat,entry,key,host,fields) {
     // Restore only this form. A generic "撤回修改" would turn the answer
     // into a regular queued message and mix it with the composer's draft.
-    failedQuestionDrafts.set(key,{id:chat.pendingQuestion.id,pageId:page.id,nodeId:node.id,host,fields:fields.map(({field,selected})=>({
+    failedQuestionDrafts.set(key,{uncertain:Boolean(entry.uncertainAt),id:chat.pendingQuestion.id,pageId:page.id,nodeId:node.id,host,fields:fields.map(({field,selected})=>({
       value:field.value,indexes:[...selected]
     }))});
     if (failedQuestionDrafts.size>32) failedQuestionDrafts.delete(failedQuestionDrafts.keys().next().value);

@@ -338,7 +338,29 @@
     if (typeof renderWorkflowTrees === 'function') renderWorkflowTrees(false);
   }
 
+  // Current holds are independent of dismissible tree notifications. Never
+  // store prompts/errors, or collapse two tasks that share a session.
+  function blockedTasks() {
+    const rows=[];
+    for (const page of ui.snap?.pages || []) for (const node of page.nodes || []) {
+      if (node.kind==='resource' || isLegacyCodex(node)) continue;
+      const issue=downstreamBlockerInfo(page,node);
+      const reason=issue?.reason || (needsAnswer(node)?'等你答复':'');
+      if (!reason) continue;
+      const action=node.sessionBlocked?'核对并恢复派发':ui.hasUnconfirmedSend?.(page,node)?'核对会话，勿重复发送':
+        needsAnswer(node)?'打开对话确认':node.messageQueue?.length?'检查 '+node.messageQueue.length+' 条待发':'查看对话';
+      rows.push({page,node,reason,action,key:'hold:'+JSON.stringify([page.id,node.id])});
+    }
+    return rows;
+  }
+
   async function jumpToNotification(key,memberId) {
+    if (key?.startsWith('hold:')) {
+      const row=blockedTasks().find(item=>item.key===key);
+      closeNotifPopover();
+      if (row) await openDeskRow(row);
+      return;
+    }
     const hit = currentNotifItems.find(x => x.key === key);
     if (!hit) return;
     const row = memberId ? hit.members.find(m=>(m.node.id || m.key)===memberId) : hit.row;
@@ -450,14 +472,19 @@
     const runningList = items.filter(x => x.kind === 'running' && !x.muted);
     const mutedRunning = items.filter(x => x.kind === 'running' && x.muted);
     const finishedList = items.filter(x => x.kind === 'finished');
-    const failures=items.filter(x=>x.kind==='failed');
-    const totalActive = runningList.length + finishedList.length + failures.length;
+    const holds=blockedTasks();
+    const held=new Set(holds.map(row=>row.node));
+    const failures=items.filter(x=>x.kind==='failed' && !x.members.some(m=>held.has(m.node)));
+    const attention=holds.length+failures.length;
+    const totalActive = runningList.length + finishedList.length + attention;
 
+    btn.setAttribute('aria-label',attention?'任务通知，需处理 '+attention+' 项':'任务通知');
+    btn.title=attention?'查看阻塞任务与通知':'任务通知';
     btn.classList.toggle('has-active', totalActive > 0);
     btn.setAttribute('aria-expanded', String(Boolean(ui.notifOpen)));
     if (totalActive > 0) {
       btn.innerHTML = `${ICONS.bell}` +
-        (failures.length ? `<span class="notif-pill failed">需处理 ${failures.length}</span>` : '') +
+        (attention ? `<span class="notif-pill failed">需处理 ${attention}</span>` : '') +
         (runningList.length ? `<span class="notif-pill running"><span class="dot working"></span><span>运行中 ${runningList.length}</span></span>` : '') +
         (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>已完成 ${finishedList.length}</span></span>` : '');
     } else if (mutedRunning.length > 0) {
@@ -468,21 +495,26 @@
 
     const pop = domNotifEl('notif-popover');
     if (pop && ui.notifOpen) {
-      paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures);
+      paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures, holds);
       positionNotifPopover(btn, pop);
     }
   }
 
-  function paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures=[]) {
+  function paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures=[], holds=[]) {
     const totalActive = runningList.length + finishedList.length + failures.length;
-    let body = failures.length ? `<div class="notif-sec-label">需处理 · ${failures.length}</div>`+failures.map(renderNotifRowHtml).join('') : '';
+    let body=holds.length?`<div class="notif-sec-label">阻塞任务 · ${holds.length}</div>`+holds.map(({page,node,key,reason,action})=>
+      `<div class="notif-item failed"><button type="button" class="notif-main" data-action="jump-notif" data-notif-key="${esc(key)}">
+        <span class="notif-title-line"><b>${esc(node.title || '未命名任务')}</b></span>
+        <span class="notif-meta-line">${esc(page.title || '工作区')}</span>
+        <span class="notif-sum-line">${esc(reason)} · ${esc(action)}</span></button></div>`).join(''):'';
+    body += failures.length ? `<div class="notif-sec-label">需处理 · ${failures.length}</div>`+failures.map(renderNotifRowHtml).join('') : '';
     if (runningList.length > 0) {
       body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
     }
     if (finishedList.length > 0) {
       body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
     }
-    if (!totalActive) {
+    if (!totalActive && !holds.length) {
       body += `<div class="notif-empty">暂无新的运行或完成通知</div>`;
     }
     if (mutedRunning.length > 0) {

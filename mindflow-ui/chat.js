@@ -1,4 +1,4 @@
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,atStart=true,modelId='',models=[],previewImages=true,epoch=''}={}) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,atStart=true,modelId='',models=[],previewImages=true,epoch='',runtime='Orca'}={}) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -6,8 +6,11 @@
         </div>`;
     }
 
+    const stopNote='<div class="sys-note-pill">当前轮已停止</div>';
+    const stopped=e=>e?.kind==='error' && (e.text==='直连任务已停止' || e.state==='interrupted');
     const progress=!readOnly && ['working','waiting'].includes(chatState);
     if (!Array.isArray(entries) || (!entries.length && !progress)) {
+      if (chatState==='interrupted') return stopNote;
       if (readOnly) return '<div class="history-empty">暂无历史消息。</div>';
       return `<div style="margin:auto;color:var(--muted);font-size:12px">暂无消息，可在下方输入指令。</div>`;
     }
@@ -53,10 +56,11 @@
 
     const latestFailure=chatState==='failed' ? entries.findLast(e=>e.kind==='error') : null;
     function errorCard(e) {
+      if (stopped(e)) return stopNote;
       const issue=deliveryIssue(e.text) || deliveryIssue(e.detail);
       if (issue) {
         return `<div class="turn-error" role="group" aria-label="${issue}">
-          <strong>${issue}</strong><div>${sessionPauseHint(issue)}</div></div>`;
+          <strong>${issue}</strong><div>${sessionPauseHint(issue,runtime)}</div></div>`;
       }
       const seconds=Math.round((e.durationMs || 0)/1000);
       const duration=seconds ? (seconds>=60?Math.floor(seconds/60)+' 分 ':'')+seconds%60+' 秒' : '';
@@ -127,13 +131,14 @@
         ${relayEnvelope || text !== decoded || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
-          ${isUser && !readOnly ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
+          ${isUser && !e.answerQuestion && !readOnly ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
         </div>
       </article>`);
     }
     flushTools();
 
     if (latestFailure) blocks.push(errorCard(latestFailure));
+    if (chatState==='interrupted' && !stopped(entries.at(-1))) blocks.push(stopNote);
     if (blocks.length === 0) {
       return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
     }
@@ -270,6 +275,7 @@
         if (Number.isSafeInteger(prior.ordinal)) opt.afterOrdinal=Math.max(opt.afterOrdinal ?? -1,prior.ordinal);
       }
       const index=users.findIndex((entry,i)=>{
+        if (entry.answerQuestion && !opt.answerQuestion) return false;
         if (Number.isSafeInteger(opt.afterOrdinal) && Number.isSafeInteger(entry.ordinal)
           ? entry.ordinal<=opt.afterOrdinal : i<(opt.baselineUserCount || 0)) return false;
         const raw=String(entry.text || entry.content || entry.summary || '').trim();
@@ -760,7 +766,8 @@
         chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state,next);
         renderPendingQuestion(owner,current,chat);
       }
-      if (chat.state==='failed' && !chat.entries.some(e=>e.kind==='error' && e.ordinal===chat.journal?.errorEntry?.ordinal)) {
+      if (chat.state==='failed' && !(isDirectTask(current) && chat.entries.at(-1)?.kind==='error') &&
+          !chat.entries.some(e=>e.kind==='error' && e.ordinal===chat.journal?.errorEntry?.ordinal)) {
         chat.entries.push(chat.journal?.errorEntry || {kind:'error',text:chat.lastError || current.lastError || '未能完成此回复'});
       }
       if (chat.state!=='offline') box.history=chat;
@@ -789,7 +796,7 @@
         modelMeta.cleanLabel,
         chat.state,
         chat.offlineHostLabel,!box.stepSid && !isLegacyCodex(current),
-        {readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
+        {runtime,readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
       const messages = chat.entries || [];
       paintChat(box,html,messages,older?'older':undefined);
@@ -845,6 +852,7 @@
         if (!next.some(x=>x.id===q.id)) localQueuedAttachments.delete(q.id);
       }
       for (const q of next) ledger.enqueuing.delete(q.id);
+      for (const id of ledger.unconfirmed || []) if (!next.some(q=>q.id===id)) ledger.unconfirmed.delete(id);
       ledger.base = next;
       ledger.revision = revision;
       ledger.paused=Boolean(node.queuePaused);
@@ -856,7 +864,8 @@
       node.sessionBlockReason=ledger.session.reason;
       node.queueFailure=ledger.session.failure;
     }
-    const items = ledger.base.slice();
+    const items = ledger.base.map(q=>ledger.unconfirmed?.has(q.id) && !q.sendError
+      ? {...q,sendError:'插队结果未确认，请核对原会话'} : q);
     for (const {input} of ledger.writes) applyQueueOp(items,input,ledger.enqueuing.get(input.itemId));
     for (const [id,until] of ledger.suppressed) if (until<=Date.now()) ledger.suppressed.delete(id);
     ledger.view = node.messageQueue = items.filter(q=>!ledger.suppressed.has(q.id));
@@ -893,8 +902,8 @@
     if (!expectedSessionId) return showToast('请先刷新并核对会话绑定');
     const at=node.sessionBlockedAt;
     const time=Number.isFinite(at) && at>0 ? '暂停时间 '+new Date(at).toLocaleString()+'。' : '';
-    const detail=time+sessionPauseHint(sessionPauseLabel(node))+' 恢复不会自动重发。'+
-      (node.messageQueue?.length?'原有待发项请逐条核对，已收到或已在 Orca 排队的请移除，确认未收到再手动插队。':
+    const detail=time+sessionPauseHint(sessionPauseLabel(node),chatRuntime(node))+' 恢复不会自动重发。'+
+      (node.messageQueue?.length?'原有待发项请逐条核对，已收到或已在排队的请移除，确认未收到再手动插队。':
         '当前没有待发项。请逐条核对原会话，确认未收到后再恢复草稿、手动发送。');
     if (!await askAction('已核对会话和待发项？',detail,'已核对，恢复派发')) return;
     const current=activePage(), live=current?.nodes.find(n=>n.id===node.id);
@@ -947,6 +956,7 @@
         if (saved?.queueRevision && (!input.reviewed || saved.orcaSessionId===ledger.session?.sid)) reconcileNodeQueue(pageId,saved);
         else applyQueueOp(ledger.base,input,ledger.enqueuing.get(itemId));
         if (removing && !snapshot.dispatchQueued) {
+          ledger.unconfirmed?.delete(itemId);
           ledger.suppressed.set(itemId,Date.now()+10000);
           localQueuedAttachments.delete(itemId);
           if (withdrawn && origin?.needsAttachments) restoreQueueDraft(origin,'',withdrawn);
@@ -955,6 +965,7 @@
         // The enqueue POST can have succeeded even though its response was lost.
         // Read the server's queue by item ID before putting a second copy in the draft.
         const ambiguous=(op==='enqueue' || op==='sendNow') && deliveryUnconfirmed(err);
+        if (ambiguous && op==='sendNow') (ledger.unconfirmed ||= new Set()).add(itemId);
         if (ambiguous && op==='enqueue') await reloadSnapshot();
         if (op==='enqueue') {
           const cancelled = ledger.writes.some(w=>w.input.itemId===itemId && w.input.op==='remove');
@@ -980,7 +991,7 @@
         if (ambiguous && op==='enqueue' && ledger.base.some(q=>q.id===itemId)) {
           showToast('已在待发队列中找到这条消息，无需重复添加');
         } else if (issue || ambiguous) {
-          showToast(issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue) :
+          showToast(issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue,chatRuntime(node)) :
             '发送结果未确认。请先核对待发队列和原会话，避免重复发送。');
         } else showToast((op==='reorder'?'队列顺序保存失败 · ':'')+err.message);
       }
@@ -1104,8 +1115,10 @@
     const carry=Boolean(node.orcaSessionId && sessionRelay(node)==='conversation');
     const blocked=Boolean(node.sessionBlocked);
     const reviewing=ledger.writes.some(w=>w.input.op==='resume');
+    const wait=node.hasPendingQuestion?'等你答复后继续':node.liveState==='offline'?'等待设备上线':
+      ['working','waiting','blocked'].includes(node.liveState)?'等待当前轮结束':'等待派发';
     const hideNow=carry || blocked;
-    const sig = JSON.stringify([key,hideNow,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const sig = JSON.stringify([key,wait,hideNow,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (blocked && !reviewing) tray.scrollTop=0;
@@ -1128,21 +1141,23 @@
     const pause=blocked ? `<div class="session-pause">
       <header><strong>${issue} · 已暂停派发</strong>
       <button type="button" class="mini-tool" data-action="resume-message-queue" ${reviewing?'disabled':''}>${reviewing?'恢复中…':'核对并恢复派发'}</button></header>
-      <p role="status">${sessionPauseHint(issue)}${queue.length?'':' 当前没有待发项，恢复不会重发消息。'}</p></div>` : '';
+      <p role="status">${sessionPauseHint(issue,chatRuntime(node))}${queue.length?'':' 当前没有待发项，恢复不会重发消息。'}</p></div>` : '';
     let header=pause;
     if (!header && node.queuePaused) {
       header='<button class="mini-tool" data-action="resume-message-queue">'+
         (node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>';
     } else if (!header && queue.some(q=>q.sendError && queueErrorLabel(q.sendError)==='待核对')) {
       header='<div class="queue-head">待核对项不会自动发送。已收到请移除，确认未收到再'+(carry?'撤回修改':'插队')+'。</div>';
-    } else if (!header && movable) header=`<div class="queue-head">排队 · ${queue.length}</div>`;
+    } else if (!header && queue.some(q=>q.sendError)) {
+      header='<div class="queue-head">发送失败 · 核对后插队或撤回修改</div>';
+    } else if (!header && movable) header=`<div class="queue-head">排队 · ${queue.length} 条待发 · ${wait}</div>`;
     tray.innerHTML = header +
       queue.map((q, idx) => {
         const text=browserText(q.text || '');
         const visible=text.includes('【') ? queueDisplayText(q) : text;
         const pending=ledger.enqueuing.has(q.id);
         const state=q.sendError ? (blocked?'待核对':queueErrorLabel(q.sendError))
-          : pending?'正在加入队列…':node.queuePaused?'已暂停':'排队中';
+          : pending?'正在加入队列…':node.queuePaused?'已暂停':movable?'排队中':'待发 · '+wait;
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
         return `<div class="queue-card${q.sendError?' review':''}${movable?' movable':''}" data-qid="${esc(q.id)}" tabindex="0"
@@ -1181,7 +1196,7 @@
     if (!q) return;
     if (op==='sendNow' && hasBrowserRule(q.text)) return showToast('请先撤回修改，确认后台浏览器状态后再发送');
     if (op==='sendNow' && q.sendError) {
-      if (!await askAction('确认这条消息尚未送达？','请先核对 Orca 历史。已收到请移除待发项，确认未收到才插队发送。','确认未收到，插队发送')) return;
+      if (!await askAction('确认这条消息尚未送达？','请先核对 '+chatRuntime(node)+' 历史。已收到请移除待发项，确认未收到才插队发送。','确认未收到，插队发送')) return;
       const live=activePage()?.nodes.find(n=>n.id===nodeId);
       if (activePage()?.id!==page.id || ui.inspectorNodeId!==nodeId || !live || live.sessionBlocked ||
           sessionRelay(live)==='conversation' || live.orcaSessionId!==node.orcaSessionId || live.queueRevision!==node.queueRevision ||
@@ -1263,8 +1278,8 @@
       const reason=err?.message || String(err);
       const issue=deliveryIssue(reason);
       const uncertain=issue ? issue!=='Orca 已退回' : deliveryUnconfirmed(err);
-      const hint=issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue)
-        :uncertain?unconfirmedHint(err):reason;
+      const hint=issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue,chatRuntime(curNode || optEntry))
+        :uncertain?unconfirmedHint(err,chatRuntime(curNode || optEntry)):reason;
       if (issue || uncertain) void reloadSnapshot();
       if (optEntry.state==='sent' || optEntry.persisted) {
         if (issue || uncertain) {
@@ -1281,7 +1296,7 @@
       optEntry.state=uncertain && !optEntry.answerQuestion?'unconfirmed':'failed';
       if (uncertain) optEntry.uncertainAt=Date.now();
       optEntry.deliveryIssue=issue;
-      optEntry.manualReview=/投递结果未知|手动恢复|operation_unknown|ownership_unknown/i.test(reason);
+      optEntry.manualReview=(uncertain && optEntry.runtime==='direct') || /投递结果未知|手动恢复|operation_unknown|ownership_unknown/i.test(reason);
       optEntry.error=hint;
       if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId);
       const visible=ui.inspectorOpen && ui.inspectorNodeId===targetNodeId && activePage()?.id===pageId;
@@ -1295,11 +1310,14 @@
     }
   }
 
-  function unconfirmedHint(err) {
+  function unconfirmedHint(err,runtime) {
     const reason=err?.message || String(err);
     if (err?.name==='TimeoutError' || /超时|timed? ?out/i.test(reason))
       return '等待回执超时，送达未确认。请核对原会话和待发项，避免重复发送。';
-    if (deliveryIssue(reason)==='送达未确认') return '送达未确认。'+sessionPauseHint('送达未确认');
+    if (deliveryIssue(reason)==='送达未确认') {
+      const label=/发送结果未确认/.test(reason)?'未确认是否送达':'送达未确认';
+      return label+'。'+sessionPauseHint('送达未确认',runtime);
+    }
     return '连接中断，未确认是否送达。请先核对会话再重试。';
   }
 
@@ -1325,7 +1343,9 @@
         pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId
       });
       clearDispatch(node.id);
-      for (const opt of getNodeOptimisticSends(node.id)) opt.stopped=true;
+      for (const opt of getNodeOptimisticSends(node.id)) {
+        if (opt.pageId===page.id && opt.state==='sent') opt.stopped=true;
+      }
       acceptChatSnapshot(snapshot);
       renderAll(true);
       showToast(({paused:'计划已暂停',already_done:'当前会话已结束',aborted:'已取消派发'})[mode] || '已请求停止当前对话');
@@ -1709,10 +1729,19 @@
     const box=byId('ins-messages'),chat=box.history,inp=byId('ins-input');
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
     if (node?.sessionBlocked && op==='retry') return showToast('请先核对会话并恢复派发');
+    if (ui.hasUnconfirmedSend?.(activePage(),node) && op==='retry') return showToast('仍有未确认的发送，请先核对会话');
     if (!node || isLegacyCodex(node) || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
         chat.orcaSessionId!==node.orcaSessionId || (node.failureKey && chat.failureKey!==node.failureKey) || ui.busyNodes.has(node.id)) return;
-    const user=chat.entries.findLast(e=>e.role==='user' && (!chat.journal?.errorEntry || e.ordinal<chat.journal.errorEntry.ordinal));
+    const failure=chat.journal?.errorEntry || chat.entries.findLast(e=>e.kind==='error');
+    if (failure && (deliveryIssue(failure.text) || deliveryIssue(failure.detail) || failure.text==='直连任务已停止'))
+      return showToast('请先核对原会话，未重发');
+    // An approval is a response to a specific question, never a new prompt.
+    const turns=chat.entries.filter(e=>e.role==='user' && (failure?.ordinal==null || e.ordinal==null || e.ordinal<failure.ordinal));
+    const user=turns.findLast(e=>!e.answerQuestion);
+    if (!user && turns.length) return showToast('请加载更早的记录，审批答复不能重发');
     const raw=user?.text || user?.content || chat.retryText || '';
+    // Older Orca journals store quoted answers without the structured marker.
+    if (op==='retry' && /^> [^\n]+\n\n/.test(raw)) return showToast('这条记录可能是答复，请核对后手动编辑');
     const decoded=unpackPrompt(raw);
     const text=browserText(decoded).trim();
     if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
@@ -1735,7 +1764,7 @@
       const nodeId = ui.inspectorNodeId;
       const list = getNodeOptimisticSends(nodeId);
       const opt = list.find(x => x.id === optBtn.dataset.optId);
-      if (!opt || !['failed','unconfirmed'].includes(opt.state) || opt.pageId!==activePage()?.id) return;
+      if (!opt || opt.answerQuestion || !['failed','unconfirmed'].includes(opt.state) || opt.pageId!==activePage()?.id) return;
       const initialState=opt.state;
       let op=optBtn.dataset.optOp;
       let node=activePage()?.nodes.find(n=>n.id===nodeId);
@@ -1756,14 +1785,14 @@
           if (!live) return;
           if (live.sessionBlocked) return resumeMessageQueue(activePage(),live);
           if (opt.persisted) return showToast('会话中已有这条消息，未重复发送');
-          if (!await askAction('仍未确认送达','请核对 Orca 历史和待发项。若已收到或已在排队，请取消。恢复草稿不会发送消息。','恢复草稿')) return;
+          if (!await askAction('仍未确认送达','请核对 '+chatRuntime(node)+' 历史和待发项。若已收到或已在排队，请取消。恢复草稿不会发送消息。','恢复草稿')) return;
           if (!current() || !getNodeOptimisticSends(nodeId).includes(opt)) return;
           op='restore';
         } finally { opt.checking=false; }
       }
       if (op==='retry') {
         if (initialState==='unconfirmed') {
-          if (!await askAction('确认重试这条消息？','请核对 Orca 历史和待发项。若已收到或正在排队，请取消重试。','确认未收到，重试')) return;
+          if (!await askAction('确认重试这条消息？','请核对 '+chatRuntime(node)+' 历史和待发项。若已收到或正在排队，请取消重试。','确认未收到，重试')) return;
           // The user may have received a late echo while reviewing the dialog.
           // A cached or failed read cannot authorize a second POST.
           if (nodeId!==ui.inspectorNodeId || opt.pageId!==activePage()?.id ||
@@ -1776,7 +1805,7 @@
               if (nodeId!==ui.inspectorNodeId || opt.pageId!==activePage()?.id) return;
               node=activePage().nodes.find(n=>n.id===nodeId);
               if (!node?.orcaSessionId || node.orcaSessionId===opt.previousSid)
-                return showToast('暂时无法核对新会话，未重试。请先检查 Orca 历史');
+                return showToast('暂时无法核对新会话，未重试。请先检查原会话历史');
             }
             if (!opt.persisted) fresh=await refreshInspectorChat(true);
           }
@@ -1784,7 +1813,7 @@
           if (opt.persisted) return showToast('会话中已有这条消息，未重复发送');
           if (!fresh) return showToast('暂时无法核对最新记录，未重试。请先检查原会话');
           const journal=byId('ins-messages').history?.journal;
-          if (journal?.hasPendingQueue) return showToast('Orca 仍有待发消息，请先核对，未重试');
+          if (journal?.hasPendingQueue) return showToast(chatRuntime(node)+' 仍有待发消息，请先核对，未重试');
           const current=activePage()?.nodes.find(n=>n.id===nodeId);
           if (opt.pageId!==activePage()?.id || ui.inspectorNodeId!==nodeId || !current || current.sessionBlocked ||
               current.orcaSessionId!==node?.orcaSessionId || (opt.originSid && (opt.originSid!==current.orcaSessionId ||
@@ -1849,7 +1878,7 @@
     const raw = String(entry.text || entry.content || entry.summary || '').trim();
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
     if (action === 'copy') return void copyText(entry.role==='user'?browserText(text):text,'消息已复制');
-    if (action === 'reuse' && !composer.readOnly && !ev.target.closest('#ins-messages').stepSid) {
+    if (action === 'reuse' && !entry.answerQuestion && !composer.readOnly && !ev.target.closest('#ins-messages').stepSid) {
       if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
       composer.value = restoreBrowserText(composer.dataset.key,text);
       composer.oninput();

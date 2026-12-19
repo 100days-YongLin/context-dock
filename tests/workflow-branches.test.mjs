@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {cleanNodeOutputs,parentMaterials} from '../mindflow-hub/context.mjs'
 import {planTree,workflows} from '../mindflow-hub/workflows.mjs'
 
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
@@ -15,7 +16,8 @@ async function fixture(t,steps,opts={},readChat) {
   const page={id:'p',nodes:[]}
   const worker={models:[{value:'codex::test'}],projects:[{workDir:'/demo'},{workDir:'/demo/'}],agents:[]}
   const jobs=[]
-  const init=()=>workflows({dataDir,pages:()=>[page],worker:()=>worker,changed(){},
+  let online=true
+  const init=()=>workflows({dataDir,pages:()=>[page],worker:()=>online?worker:null,changed(){},
     write:(f,data)=>fs.writeFileSync(f,JSON.stringify(data)),
     onPlanSync:planTree(fn=>fn({pages:[page]}),new Set()),
     dispatch:async(host,type,{node})=>{
@@ -40,7 +42,7 @@ async function fixture(t,steps,opts={},readChat) {
     await tick()
   }
   await act('start')
-  return {read,act,tick,finish,jobs,page,list:()=>app.list(),restart:()=>{app=init()}}
+  return {read,act,tick,finish,jobs,page,worker,online:value=>{online=value},list:()=>app.list(),restart:()=>{app=init()}}
 }
 
 test('failed parent blocks all but not an eligible any, retry cannot replay the winner',async t=>{
@@ -230,6 +232,15 @@ for (const notSent of [true,false,undefined]) test('paused writer only releases 
   await flush()
   app.tick()
   assert.deepEqual(calls,notSent===true?[first.id,second.id]:[first.id])
+  const resumed=await app.action({op:'resume',id:first.id,rev:saved.rev})
+  const action=op=>app.action({op,id:first.id,rev:resumed.rev,stepId:'s1',note:'checked'})
+  if (notSent===true) {
+    const retried=await action('retry')
+    assert.equal(retried.steps[0].state,'pending')
+  } else {
+    await assert.rejects(action('retry'),/尚未确认原会话/)
+    await assert.rejects(action('override'),/尚未确认原会话/)
+  }
 })
 
 test('manual completion cannot release a busy writer to a second writer after timeout',async t=>{
@@ -255,4 +266,61 @@ test('manual completion cannot release a busy writer to a second writer after ti
   await q.act('override','a','checked after stop')
   await q.tick()
   assert.deepEqual(q.jobs.map(j=>j.id),['a','b'])
+})
+
+for (const op of ['retry','override']) test(op+' requires the timed-out session to be confirmed terminal',async t=>{
+  let now=100000
+  t.mock.method(Date,'now',()=>now)
+  const q=await fixture(t,[step('a',[],{kind:'task'}),step('b',[],{kind:'work'})],{timeout:1})
+  const sid=q.jobs[0].sid
+  q.worker.agents=[]
+  now+=61000
+  await q.tick()
+  q.restart()
+  const saved=await q.read()
+  assert.equal(saved.steps[0].unconfirmed,true)
+  for (const agents of [[],[{orcaSessionId:'other',state:'done'}],[{orcaSessionId:sid,state:'unknown'}],
+    [{orcaSessionId:sid,state:'done'},{orcaSessionId:sid,state:'working'}]]) {
+    q.worker.agents=agents
+    await assert.rejects(q.act(op,'a','verify'),/原会话/)
+    await q.tick()
+    assert.deepEqual(await q.read(),saved)
+    assert.equal(q.jobs.length,1)
+  }
+  q.worker.agents=[{orcaSessionId:sid,state:'interrupted'}]
+  q.online(false)
+  await assert.rejects(q.act(op,'a','verify'),/原会话/)
+  assert.deepEqual(await q.read(),saved)
+  q.online(true)
+  await q.act(op,'a','verified')
+  await q.tick()
+  assert.deepEqual(q.jobs.map(j=>j.id),['a',op==='retry'?'a':'b'])
+})
+
+test('an observed interruption remains retryable when the session later leaves the heartbeat',async t=>{
+  const q=await fixture(t,[step('a',[],{kind:'task'})])
+  q.jobs[0].agent.state='interrupted'
+  await q.tick()
+  q.worker.agents=[]
+  q.restart()
+  await q.act('retry','a')
+  assert.equal(q.jobs.length,2)
+})
+
+test('quick handoff and explicit parent materials preserve distinct same-title web references',()=>{
+  const urls=['https://example.org/a?item=1','https://example.org/b#part','https://example.org/c']
+  const source={id:'source',title:'父任务',orcaSessionId:'original',outputs:[
+    {title:'资料',url:urls[0]},{title:'资料',url:urls[1]},
+    {title:'附件',filePath:'/demo/a',url:urls[2],summary:'成果'},
+    {title:'不安全',url:'https://user:password@example.org/'}]}
+  const page={id:'p',nodes:[source]}
+  const sync=planTree(fn=>fn({pages:[page]}),new Set(),n=>cleanNodeOutputs(n.outputs))
+  const p={id:'plan',pageId:'p',source:'source',goal:'review',steps:[step('start',[],{materials:[]})]}
+  sync(p,{creating:true,quick:true})
+  const child=page.nodes[1]
+  assert.deepEqual(child.inputs.map(i=>i.url).filter(Boolean),urls)
+  for (const body of [p.steps[0].materials.map(i=>i.body).join('\n'),parentMaterials(page,child).map(i=>i.content).join('\n')]) {
+    for (const ref of [...urls,'/demo/a']) assert.equal(body.split(ref).length,2)
+    assert.doesNotMatch(body,/password/)
+  }
 })

@@ -1,4 +1,4 @@
-import {contextGroups} from './context.mjs'
+import {contextGroups,outputInput,outputReferences} from './context.mjs'
 import {validateDirectModel} from './direct-models.mjs'
 import { isCodexThread, requireManaged } from './codex-native.mjs'
 import fs from 'node:fs'
@@ -49,9 +49,8 @@ function attachOutputs(first,inputs,goal) {
   for (const {input,members} of contextGroups(inputs.filter(i=>i.kind==='output'))) {
     if (!left) break
     const limit=Math.min(left,16000)
-    const refs=new Set(members.map(m=>m.filePath || m.url).filter(Boolean))
     let body=String(input.content || '').trim().slice(0,Math.min(limit,2000))
-    for (const ref of refs) {
+    for (const ref of outputReferences(members)) {
       const line=(body?'\n':'')+'参考文件：'+ref
       if (body.length+line.length<=limit) body+=line
     }
@@ -81,7 +80,7 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
         node={id:'node_'+uid(),parentId:source?.id || null,usePlanTitle:true,
           workDir:source?.workDir || '',workDirHost:source?.workDirHost || source?.launchedHost || page.projectHost,
           host:source?.host || page.projectHost || 'local',agent:source?.agent || 'antigravity',model:source?.model || '',
-          inputs:source?outputs(source).map(o=>({id:'in_'+uid(),kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''})):[],
+          inputs:source?outputs(source).map(o=>({id:'in_'+uid(),...outputInput(o)})):[],
           outputs:[],orcaSessionId:'',prompt:'',createdAt:Date.now()}
         page.nodes.push(node)
       }
@@ -205,10 +204,15 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     log(p,s,why)
   }
   function checkPreviousSession(s) {
-    if (!s.sid) return
-    const busy=worker(s.host)?.agents?.some(a=>a.orcaSessionId===s.sid &&
-      ['working','waiting','blocked'].includes(a.state))
-    assert(!busy,'原会话仍在执行，请先等待结束或停止后再操作')
+    const matches=s.sid ? worker(s.host)?.agents?.filter(a=>a.orcaSessionId===s.sid) || [] : []
+    assert(!matches.some(a=>a.sessionOccupied || ['working','waiting','blocked'].includes(a.state)),
+      '原会话仍在执行，请先等待结束或停止后再操作')
+    // A missing heartbeat cannot resolve an uncertain launch. An interruption
+    // already observed by inspect remains definitive after the agent disappears.
+    if (s.unconfirmed || s.state==='running') {
+      assert(matches.length===1 && ['done','failed','interrupted'].includes(matches[0].state),
+        '尚未确认原会话已结束，请核对执行设备和会话状态后再操作')
+    }
   }
   function summary(p) {
     return {nodeId:p.nodeId || '',parentId:p.parentId || null,failed:p.steps.filter(s=>s.state==='failed').length,
@@ -335,7 +339,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       return
     }
     if(!w) return
-    const agent=w.agents.find(a=>a.orcaSessionId===s.sid)
+    const agent=w.agents?.find(a=>a.orcaSessionId===s.sid)
     if(!agent || ['working','waiting','blocked'].includes(agent.state)) return
     if (agent.state==='interrupted') { stop(p,s,'步骤已停止，请核对会话后重试'); stamp(p); return }
     if (agent.state==='failed') { stop(p,s,agent.lastError || '执行失败'); stamp(p); return }

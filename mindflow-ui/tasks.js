@@ -89,9 +89,9 @@
           <div id="orca-options"><div class="model-heading"><strong>运行设置</strong>
           <button class="mini-tool" type="button" id="refresh-models" hidden>刷新直连模型</button></div>
           ${locked?'<small>会话已绑定设备和引擎。模型与强度从下一条消息生效，换设备或引擎请新建接力任务。</small>':''}
-          <div class="mf-compute"><label>运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
-          <label>AI 模型<select id="task-model"></select></label></div>
+          <label class="group-fields">运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <div id="task-engines" role="radiogroup" aria-label="运行方式" hidden></div>
+          <label class="group-fields">AI 模型<select id="task-model"></select></label>
           <small id="task-login" role="status" hidden></small>
           <div id="task-effort" role="radiogroup" aria-label="思考强度"></div>
           <small id="task-relay" hidden>将在下次发送消息时以新配置接力。</small></div>
@@ -176,7 +176,7 @@
       byId('refresh-models').hidden=!deviceHost.directEngines;
       engines.hidden=bound || (!deviceHost.directEngines && !handoff && !direct);
       const choices=mode==='direct-handoff'?['codex','antigravity']:['codex','antigravity','orca'];
-      engines.innerHTML=engines.hidden?'':choices.map(key=>{
+      engines.innerHTML=engines.hidden?'':'<span aria-hidden="true">运行方式</span>'+choices.map(key=>{
         const orca=key==='orca';
         const state=orca?(deviceHost.orcaAvailable===false?'不可用':available.length?'选择模型':'暂无模型'):
           directStatusLabel(deviceHost,key);

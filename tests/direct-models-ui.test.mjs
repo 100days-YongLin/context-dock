@@ -9,7 +9,7 @@ const selected='codex::demo/v2'
 test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
   const browser=await launchChromium()
   t.after(()=>browser.close())
-  async function fixture(t,{width=1440,bound=false,cold=false}={}) {
+  async function fixture(t,{width=1440,bound=false,cold=false,large=false}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?740:920},colorScheme:width===375?'light':'dark'})
     t.after(()=>context.close())
     const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
@@ -21,6 +21,13 @@ test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_T
       directStatus:{codex:'ready',antigravity:'signed-out'},modelKeys:[selected],
       directModels:{codex:[{id:'demo/v1',label:'Demo V1',efforts:[],isDefault:true},
         {id:'demo/v2',label:'Demo V2',efforts:['medium','high','ultra'],defaultEffort:'medium'}],antigravity:[]}}
+    if(large){
+      host.directStatus.antigravity='ready'
+      host.orcaAvailable=false
+      for(const agent of ['codex','antigravity'])host.directModels[agent]=Array.from({length:120},(_,i)=>({
+        id:agent+'-'+(i+1),label:'Demo-'+(i+1)+' · '+(agent==='codex'?'Codex':'Antigravity'),efforts:['low','high']
+      }))
+    }
     snap.catalog.hosts=[host,{...host,id:'remote',label:'第二台设备',directModels:{codex:[],antigravity:[]}}]
     snap.catalog.models=[{agent:'codex',value:selected,model:'demo/v2',label:'Orca Demo V2'}]
     const calls=[],errors=[],refreshes=[]
@@ -86,6 +93,44 @@ test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_T
     await p.waitForSelector('#ins-input')
     const saved=calls.find(c=>c.op==='addNode')
     assert.deepEqual([saved.runtime,saved.agent,saved.model,saved.effort],['direct','codex','demo/v2','ultra'])
+  })
+  for(const width of [1440,375])await t.test('device before engine, model and effort with two large catalogs '+width,async t=>{
+    const {p,shot,calls}=await fixture(t,{width,large:true})
+    await p.click('.zoom-btn[data-action=add-root-task]')
+    for(const agent of ['codex','antigravity']){
+      await p.check('#task-engines [value='+agent+']')
+      await p.locator('#task-model').pressSequentially('Demo-120')
+      assert.equal(await p.inputValue('#task-model'),agent+'::'+agent+'-120')
+    }
+    assert.ok(await p.evaluate(()=>{
+      const controls=['task-host','task-engines','task-model','task-effort'].map(id=>document.getElementById(id))
+      return controls.every((el,i)=>!i || (controls[i-1].compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING) &&
+        controls[i-1].getBoundingClientRect().bottom<=el.getBoundingClientRect().top)
+    }))
+    await p.locator('#task-effort').scrollIntoViewIfNeeded()
+    await shot('order-'+width)
+    await p.keyboard.press('Escape')
+    await p.click('.wf-node .task-row')
+    await p.click('#ins-meta [data-action=open-model-popover]')
+    const menu=p.locator('#pop-menu')
+    assert.equal(await menu.locator('.direct-choice').count(),242)
+    await menu.hover()
+    await p.mouse.wheel(0,40000)
+    await p.waitForFunction(()=>{
+      const el=document.querySelector('#pop-menu')
+      return el.scrollTop>0 && el.scrollTop+el.clientHeight>=el.scrollHeight-1
+    })
+    const last=menu.locator('[data-model=antigravity-120]')
+    assert.ok(await last.evaluate(b=>{
+      const r=b.getBoundingClientRect()
+      return r.bottom<=innerHeight && r.top>=0 && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+    }))
+    await last.hover()
+    await shot('end-'+width)
+    const ack=p.waitForResponse(r=>r.request().postDataJSON()?.input?.op==='updateNode')
+    await last.click()
+    await ack
+    assert.equal(calls.find(c=>c.op==='updateNode').model,'antigravity-120')
   })
   await t.test('a cold catalog fills the open menu and manual refresh targets its host',async t=>{
     const {p,host,refreshes,calls}=await fixture(t,{cold:true})

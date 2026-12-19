@@ -472,6 +472,7 @@
   .file-menu-label { color:var(--muted); font-size:12px; padding:5px 9px; }
 
 #task-engines:not([hidden]) { display:grid; gap:5px; }
+#task-engines>span { grid-column:1/-1; color:var(--fg-2); font-size:14px; font-weight:550; }
 #task-engines label {
   display:flex; align-items:center; gap:9px; padding:8px 11px; border-radius:9px;
   border:1px solid var(--dlg-line); cursor:pointer;
@@ -479,6 +480,11 @@
 #task-engines label:has(:checked) { background:var(--accent-soft); border-color:var(--accent); }
 #task-engines input { width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--accent); }
 #task-engines small { margin-left:auto; font-weight:400; }
+@media (min-width:640px) {
+  #task-engines:not([hidden]) { grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); }
+  #task-engines label { display:grid; grid-template-columns:16px minmax(0,1fr); gap:2px 7px; }
+  #task-engines small { grid-column:2; margin:0; }
+}
 
 #mobile-pair-btn[hidden],#mobile-error:empty { display:none; }
 #mobile-pair { overflow-wrap:anywhere; gap:12px; }

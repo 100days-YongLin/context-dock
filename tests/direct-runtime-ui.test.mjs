@@ -12,10 +12,11 @@ const models=[{value:'codex::sample',label:'Codex · Sample',agent:'codex',model
 test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
   const browser=await launchChromium()
   t.after(()=>browser.close())
-  async function fixture(t,{width=1440,engines=cli,orca=false,session='',questionId,rejectFirst=false}={}) {
+  async function fixture(t,{width=1440,engines=cli,orca=false,session='',questionId,rejectFirst=false,gate}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?667:920}})
     t.after(()=>context.close())
     const host={id:'local',label:'演示设备',online:true,...(engines && {directEngines:engines})}
+    if (orca) host.modelKeys=models.map(m=>m.value)
     const snap={pages:[],plans:[],hubMode:'local',orcaSessions:[],shelf:[],
       catalog:{projects:[],models:orca?models:[],hosts:[host,{...host,id:'offline',online:false,label:'备用设备'}]}}
     let index=0
@@ -26,17 +27,22 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
     const pendingQuestion=questionId===undefined?null:{id:questionId,ordinal:7,questions:[{title:'是否允许？',options:[{label:'允许'}]}]}
     if (pendingQuestion) Object.assign(original,{liveState:'waiting',hasPendingQuestion:true,pendingQuestionKey:session+':7',pendingQuestion})
     const calls=[],errors=[]
-    await context.route('**/*',route=>{
+    const oldPlan={id:'old',rev:1,title:'旧计划',state:'draft',pageId:snap.activePageId,goal:'核对原计划',
+      steps:[{kind:'task',id:'s1',model:'codex::sample',title:'检查',host:'local',dir:'/demo/old',prompt:'检查项目',deps:[]}]}
+    await context.route('**/*',async route=>{
       const req=route.request()
       if (req.url()==='http://localhost:31234/') return route.fulfill({contentType:'text/html',body:html})
       if (!req.url().endsWith('/api/request')) return route.abort()
       const {name,input}=req.postDataJSON()
       const reply=output=>route.fulfill({json:{ok:true,output}})
-      if (name==='mindflow.getSnapshot') return reply(snap)
+      if (name==='mindflow.getSnapshot') {await gate;return reply(snap)}
+      if (name==='mindflow.plan' && input.op==='list') return reply({plans:[oldPlan],templates:[]})
+      if (name==='mindflow.plan' && input.op==='get') return reply(oldPlan)
       if (name==='mindflow.client') return reply({agents:models.map(m=>({...m,login:'signed-out'})),bindings:[]})
       if (name==='mindflow.readChat') return reply({state:original.liveState,pendingQuestion,entries:[{ordinal:1,role:'assistant',text:'历史可见'}]})
       if (input.op==='selectNode') return reply(snap)
       calls.push({name,...input})
+      if (name==='mindflow.plan' && input.op==='save') return reply({...input.plan,id:'saved',rev:2})
       if (name==='mindflow.runNode' && rejectFirst) {
         rejectFirst=false
         return route.fulfill({json:{ok:false,error:'消息未发送，测试拒绝'}})
@@ -59,6 +65,60 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
     return {p,calls,original,shot}
   }
 
+  await t.test('workspace picker waits for the first snapshot',async t=>{
+    const gate=Promise.withResolvers()
+    const {p,calls}=await fixture(t,{gate:gate.promise})
+    const add=p.locator('#add-ws-tab-btn')
+    assert.ok(await add.isDisabled())
+    await add.evaluate(button=>button.click())
+    assert.ok(await p.isHidden('#custom-ws-title'))
+    gate.resolve()
+    await add.click()
+    await p.waitForSelector('#custom-ws-title')
+    assert.deepEqual(calls,[])
+  })
+  await t.test('plan steps save distinct direct engines and absolute directories without running',async t=>{
+    const {p,calls,shot}=await fixture(t,{engines:{...cli,antigravity:true}})
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=edit-plan]')
+    const first=p.locator('.dispatch-node').first()
+    await first.locator('[data-field=prompt]').fill('只读检查项目')
+    await first.locator('[data-field=dir]').fill('relative')
+    await p.click('[data-p=dispatch]')
+    await p.locator('.plan-foot').filter({hasText:'绝对目录'}).waitFor()
+    assert.deepEqual(calls,[])
+    await first.locator('[data-field=dir]').fill('/demo/direct')
+    assert.match(await p.innerText('[data-destinations]'),/演示设备 · \/demo\/direct/)
+    await p.click('[data-p=append]')
+    const second=p.locator('.dispatch-node').last()
+    await second.locator('[data-field=prompt]').fill('汇总建议')
+    await second.locator('select').selectOption('antigravity::default')
+    await shot('plan')
+    await p.click('[data-p=graph]')
+    assert.equal(await p.inputValue('aside [data-field=dir]'),'/demo/direct')
+    await p.click('[data-p=save]')
+    await p.getByText('已保存草稿',{exact:true}).waitFor()
+    assert.deepEqual(calls.map(c=>c.op),['save'])
+    assert.deepEqual(calls[0].plan.steps.map(s=>[s.model,s.runtime,s.dir]),[
+      ['codex::default','direct','/demo/direct'],['antigravity::default','direct','/demo/direct']])
+  })
+  await t.test('opening and saving an old plan leaves runtime absent until explicit selection',async t=>{
+    const {p,calls}=await fixture(t,{orca:true})
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=edit-plan]')
+    await p.click('[data-p=history]')
+    await p.click('[data-p="switch:old"]')
+    await p.click('[data-p=save]')
+    await p.getByText('已保存草稿',{exact:true}).waitFor()
+    assert.equal('runtime' in calls[0].plan.steps[0],false)
+    await p.click('[data-p=graph]')
+    await p.selectOption('aside [data-field=model]','codex::default')
+    await p.fill('aside input[data-field=dir]','/demo/new')
+    await p.click('[data-p=save]')
+    await p.getByText('已保存草稿',{exact:true}).waitFor()
+    assert.equal(calls[1].plan.steps[0].runtime,'direct')
+    assert.equal(calls[1].plan.steps[0].dir,'/demo/new')
+  })
   await t.test('no Orca models, narrow screen, no implicit login or launch',async t=>{
     const {p,calls,shot}=await fixture(t,{width:375})
     await p.click('#tip-next')

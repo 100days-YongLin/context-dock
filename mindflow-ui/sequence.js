@@ -14,7 +14,9 @@
   function sequenceNode(host,dir,prompt='',agent='codex') {
     const s=planStep('task',null,host,dir);
     const prefix=agent==='antigravity'?'antigravity::gemini':agent+'::';
-    s.model=findHostMeta(host).modelKeys?.find(k=>k.startsWith(prefix))||s.model;
+    if (s.runtime==='direct') {
+      if (findHostMeta(host).directEngines?.[agent]) s.model=agent+'::default';
+    } else s.model=findHostMeta(host).modelKeys?.find(k=>k.startsWith(prefix))||s.model;
     s.prompt=prompt;
     return s;
   }
@@ -43,7 +45,11 @@
     if(action==='append') {
       if(steps.length>=32)throw Error('最多 32 步');
       const prev=steps.at(-1);
-      steps.push({...sequenceNode(prev.host,prev.dir),model:prev.model});
+      const next=sequenceNode(prev.host,prev.dir);
+      next.model=prev.model;
+      if (prev.runtime) next.runtime=prev.runtime;
+      else delete next.runtime;
+      steps.push(next);
     } else if(i<0) return;
     else if(action==='drop') {
       if(steps.length===1)return;

@@ -49,6 +49,7 @@
 
   /* ================= 模态框：工作区与设备选择 ================= */
   function openAddWorkspaceModal(preselectedGroup = '') {
+    if (!ui.snap?.pages || !ui.snap.catalog) return showToast('正在读取工作区，请稍后再试');
     const sorted = projectGroups(ui.snap).flatMap(group => group.items.map(item => ({...item,group:group.label})));
     window._sortedModalProjects = sorted;
     const current = !ui.activeOverview && sorted.find(item=>item.page?.id === activePage()?.id);
@@ -471,6 +472,7 @@
   }
 
   function renderAll(forceTree = false) {
+    byId('add-ws-tab-btn').disabled=!ui.snap?.pages || !ui.snap.catalog;
     overlayPendingNodes();
     for (const page of ui.snap?.pages || []) for (const node of page.nodes) {
       if (node.queueRevision || clientQueueLedger.has(queueKey(page.id,node.id))) reconcileNodeQueue(page.id,node);

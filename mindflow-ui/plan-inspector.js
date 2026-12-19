@@ -16,7 +16,7 @@
       const result=s.result?'<div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div>':'';
       return `<section class="step-card" data-chat-row="step-${esc(s.id)}">
         <div class="step-title"><strong>${i+1}. ${esc(s.title)}</strong><span>${planStates[s.state] || '待启动'}</span></div>
-        <small>${s.kind==='human'?'人工':esc(planModel(s.model))}</small>
+        <small>${s.kind==='human'?'人工':esc(planModel(s.model,s.runtime))}</small>
         <p>${esc(s.prompt.slice(0,300))}${s.prompt.length>300?'…':''}</p>
         ${s.error?'<p class="danger">'+esc(s.error)+'</p>':''}
         ${result && focus!==s?'<details><summary>查看结果</summary>'+result+'</details>':result}
@@ -43,7 +43,7 @@
       if (seq!==ui.chatReqSeq) return;
       if (sid) {
         const back='<button class="mini-tool" data-panel="back">← 返回派活步骤</button>';
-        paintChat(box,back+renderChatStreamHtml(data.entries,'Orca',data.state,data.offlineHostLabel),data.entries || []);
+        paintChat(box,back+renderChatStreamHtml(data.entries,isDirectTask({orcaSessionId:sid})?'直连':'Orca',data.state,data.offlineHostLabel),data.entries || []);
         return;
       }
       if (prev?.rev===data.rev && box.lastHtml && !force) return;

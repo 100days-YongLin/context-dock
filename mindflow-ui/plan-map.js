@@ -36,7 +36,7 @@
         steps.map(n=>n.deps.map(d=>planWire(steps.find(t=>t.id===d.id),n,d.on)).join('')).join('');
     }
     view.innerHTML='<svg width="100%" height="100%"></svg>'+steps.map((n,i)=>{
-      const agent=n.kind==='human'?'人工':planModel(n.model);
+      const agent=n.kind==='human'?'人工':planModel(n.model,n.runtime);
       return `<div class="plan-card ${n.id===selected?'chosen':''} ${link===n.id?'linking':''}" style="left:${n.x}px;top:${n.y}px" data-step="${esc(n.id)}">
         <button class="pc-body"><span><b>${String(i+1).padStart(2,'0')} · ${planKinds[n.kind]}</b><em class="ps-${n.state}">${planStates[n.state]||'草稿'}</em></span>
         <strong>${esc(n.title)}</strong><small>${esc(agent)}${n.kind==='human'?'':' · '+esc(findHostMeta(n.host).label)}</small></button>

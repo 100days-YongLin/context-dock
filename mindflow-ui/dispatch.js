@@ -1,3 +1,6 @@
+  function planDestinations(steps) {
+    return [...new Set(steps.filter(s=>s.kind!=='human').map(s=>findHostMeta(s.host).label+' · '+(s.dir||'未选目录')))];
+  }
   function dispatchChain(steps,models,mutable) {
     const editing=!!models;
     const stacked=steps.length>3;
@@ -10,12 +13,12 @@
         ${i?tool('earlier','前移',vertical?'↑':'←'):''}
         ${i<steps.length-1?tool('later','后移',vertical?'↓':'→'):''}
         ${tool('drop','移除','×')}</span>`:'';
-      const available=editing?models(s.host):[];
-      if(editing&&!available.some(([key])=>key===s.model))available.unshift([s.model,'暂不可用 · '+planModel(s.model)]);
+      const available=editing?models(s):[];
       const fields=editing?`<select data-step="${esc(s.id)}" data-field="model" aria-label="${label}模型">
-        ${planOptions(available,s.model)}</select>
+        ${planOptions(available,planValue(s))}</select>
+        <input data-field="dir" data-step="${esc(s.id)}" aria-label="${label}直连工作目录" placeholder="运行设备上的绝对目录" value="${esc(s.dir || '')}" ${s.runtime==='direct'?'':'hidden'}>
         <textarea rows="3" maxlength="6000" data-step="${esc(s.id)}" data-field="prompt" aria-label="${label}要求" placeholder="这一步要做什么？">${esc(s.prompt)}</textarea>`:
-        `<span>${esc(planModel(s.model))}</span><small>${planStates[s.state]||''}</small>`;
+        `<span>${esc(planModel(s.model,s.runtime))}</span><small>${planStates[s.state]||''}</small>`;
       return `<div class="dispatch-node" data-state="${s.state||'draft'}"><strong><b>${i+1}</b>${caption}${tools}</strong>${fields}</div>`;
     }).join('')+'</div>';
   }
@@ -33,15 +36,14 @@
     const chain=linearSequence(plan.steps);
     const mutable=editableSequence(plan);
     if(draft) {
-      const destinations=[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>findHostMeta(s.host).label+' · '+(s.dir||'未选目录')))];
-      const team=plan.steps.map(s=>s.kind==='human'?'人工':s.model.startsWith('antigravity::gemini')?'Gemini':s.model.startsWith('codex::')?'Codex':planModel(s.model));
+      const team=plan.steps.map(s=>s.kind==='human'?'人工':s.runtime==='direct'?planModel(s.model,s.runtime):s.model.startsWith('antigravity::gemini')?'Gemini':s.model.startsWith('codex::')?'Codex':planModel(s.model,s.runtime));
       const roles=team.map((name,i)=>name+' '+planKinds[plan.steps[i].kind]).join(' → ');
       return frame(`<section>
         ${quick?'<nav class="sequence-presets">'+Object.entries(sequencePresets).map(([id,t])=>button('sequence:'+id,t.label,id===preset?'current':'')).join('')+'</nav>':''}
         <textarea autofocus data-field="p.goal" aria-label="任务要求" maxlength="10000" placeholder="${mutable?'共同目标或背景（可选）':'这次要完成什么？'}" rows="2">${esc(plan.goal)}</textarea>
         ${context?`<details><summary>${contextLabel}</summary><label><input type="checkbox" data-field="attach" ${attach?'checked':''}>随任务发送</label><p>${esc(context)}</p></details>`:''}
         ${chain?dispatchChain(plan.steps,models,mutable):'<div>'+esc(roles)+'</div>'}
-        <small>${esc(destinations.join('、'))}</small>
+        <small data-destinations>${esc(planDestinations(plan.steps).join('、'))}</small>
       </section><footer>${mutable&&plan.steps.length<32?button('append','＋ 添加一步','sequence-add'):''}${button('save','保存草稿')}${graph}<small>${plan.mode==='semi'&&plan.steps.some(s=>s.kind==='work')?'实施前等你确认':plan.mode==='manual'?'逐步确认':chain&&plan.steps.length>1?'按顺序执行，每步都会收到之前的结果':''}</small>
       ${primary('dispatch',chain&&plan.steps.length>1?'派发 '+plan.steps.length+' 步':'派发')}</footer>`);
     }
@@ -54,7 +56,7 @@
       <small>${planStates[plan.state]} · ${plan.steps.filter(s=>['done','skipped'].includes(s.state)).length} / ${plan.steps.length}</small>
       ${chain?dispatchChain(plan.steps)+plan.steps.filter(s=>s!==n && s.result && !upstream.includes(s.result)).map(s=>
         '<details><summary>'+esc(s.title)+' · 结果</summary><div class="msg-body">'+formatMessageBodyHtml(s.result)+'</div></details>').join(''):''}
-      <strong>${esc(n.title)} · ${esc(n.kind==='human'?'人工':planModel(n.model))} · ${planStates[n.state]||''}</strong>
+      <strong>${esc(n.title)} · ${esc(n.kind==='human'?'人工':planModel(n.model,n.runtime))} · ${planStates[n.state]||''}</strong>
       ${result?'<div class="msg-body">'+formatMessageBodyHtml(result)+'</div>':''}
       ${n.error?'<div class="ps-failed">'+esc(n.error)+'</div>':''}
       ${approval?'<textarea rows="2" aria-label="补充要求" data-field="note" placeholder="补充要求（可选）">'+esc(note)+'</textarea>':''}

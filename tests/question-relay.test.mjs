@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { createQuestionRelay, questionRef } from '../mindflow-hub/question-relay.mjs'
+import { createQuestionRelay, hubQuestionRelay, questionRef } from '../mindflow-hub/question-relay.mjs'
 import { createStandaloneHub } from '../mindflow-hub/server.mjs'
 import { callTeamTool } from '../context-dock-plugin/src/team-tools.mjs'
 
@@ -137,4 +137,61 @@ test('retry only definite non-delivery; an ambiguous answer remains claimed',asy
   await assert.rejects(relay.reply(input,agents),/timeout/)
   await assert.rejects(relay.reply(input,agents),/已提交/)
   assert.equal(sends,2)
+})
+
+test('direct parent defers while busy, retries proven rejection after restart, and claims once across observers',async t=>{
+  const dir=temp(t),pages=[{id:'p',nodes:[{...parent,runtime:'direct'},{...child}]}]
+  let sends=0,reads=0
+  const service=()=>createQuestionRelay({dir,read:()=>({pages}),history:async()=>{ reads++; return chat },
+    send:async(host,page,node,text,steer)=>{
+      sends++
+      assert.equal(steer,false)
+      if (sends===1) throw Object.assign(Error('busy'),{notSent:true,sessionBusy:true})
+    }})
+  const observe=(relay,state)=>relay.observe(pages,new Map([
+    ['ps',{...agent('ps'),state}],['cs',agent('cs',5)]
+  ]))
+  const first=service()
+  first.arm('cs')
+  await observe(first,'working')
+  assert.equal(reads,0)
+  await observe(service(),'done')
+  assert.equal(sends,1)
+  await Promise.all([observe(service(),'done'),observe(service(),'done')])
+  await observe(first,'done')
+  assert.equal(sends,2)
+  assert.ok(fs.readdirSync(dir).every(name=>!name.startsWith('pending-')))
+})
+
+test('a pending notification cannot follow a changed parent or an answered question',async t=>{
+  const dir=temp(t),pages=[{id:'p',nodes:[{...parent,runtime:'direct'},{...child}]}]
+  let sends=0
+  const service=()=>createQuestionRelay({dir,read:()=>({pages}),history:async()=>chat,send:async()=>sends++})
+  const first=service()
+  first.arm('cs')
+  await first.observe(pages,new Map([['ps',agent('ps')],['cs',agent('cs',5)]]))
+  pages[0].nodes[0].orcaSessionId='other'
+  await service().observe(pages,new Map([['other',{...agent('other'),state:'done'}],['cs',agent('cs',5)]]))
+  pages[0].nodes[0].orcaSessionId='ps'
+  await first.observe(pages,new Map([['ps',{...agent('ps'),state:'done'}],['cs',agent('cs')]]))
+  assert.equal(sends,0)
+})
+
+test('Hub notices preserve the bound direct parent model and effort',async t=>{
+  const sid='12345678-1234-8234-abcd-0123456789ab'
+  const pages=[{id:'p',nodes:[{...parent,orcaSessionId:sid,runtime:'direct',model:'next',effort:'high'},{...child}]}]
+  const jobs=[]
+  const relay=hubQuestionRelay(temp(t),()=>({pages}),async(host,type,job)=>{
+    if (type==='readChat') return chat
+    jobs.push(job)
+  })
+  relay.arm('cs')
+  await relay.observe(pages,new Map([[sid,{...agent(sid),state:'done'}],['cs',agent('cs',5)]]))
+  assert.equal(jobs.length,1)
+  const {node,questionRelay}=jobs[0]
+  assert.equal(questionRelay,true)
+  assert.equal(node.orcaSessionId,sid)
+  assert.equal(node.runtime,'direct')
+  assert.equal(node.model,'next')
+  assert.equal(node.effort,'high')
 })

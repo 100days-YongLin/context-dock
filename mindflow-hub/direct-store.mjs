@@ -47,15 +47,21 @@ export function append(data,entry) {
 }
 
 export function finish(data,state,error,code) {
-  for (let i=data.entries.length-1;i>=0;i--) {
+  const start=data.active?.start
+  for (let i=data.entries.length-1;i>=(start ?? 0);i--) {
     const item=data.entries[i]
-    if (item.role==='user' && !item.answerQuestion) break
+    if (start==null && item.role==='user' && !item.answerQuestion) break
     if (item.kind==='tool' && item.state==='running') item.state=state==='done'?'completed':'ended'
   }
   data.state=state
   data.pendingQuestion=null
   delete data.active
-  if (error) {
+  if (state==='interrupted') {
+    delete data.lastError
+    delete data.lastErrorCode
+    delete data.failureKey
+  }
+  if (state==='failed' && error) {
     data.lastError=error
     if (code) data.lastErrorCode=code
     data.failureKey=data.epoch+':'+append(data,{kind:'error',text:error,...(code && {code})})
@@ -92,7 +98,8 @@ export function transaction(sid,fn,{create=false}={}) {
       const release=acquire(dir,sid)
       if (release) {
         try {
-          finish(data,'failed','直连进程已退出，结果未确认，请先核对记录，未自动重发')
+          if (data.active.stop) finish(data,'interrupted')
+          else finish(data,'failed','直连进程已退出，结果未确认，请先核对记录，未自动重发')
           save(dir,data)
         } finally { release() }
       }

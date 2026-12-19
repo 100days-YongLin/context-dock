@@ -10,8 +10,9 @@ import {once} from 'node:events'
 const provider=`
 import fs from 'node:fs'
 export const directCapabilities=()=>({codex:true,antigravity:true})
-export async function runProvider({agent,model,prompt,providerId,onSession,onEvent,onQuestion,signal,command,onCommands}) {
+export async function runProvider({agent,model,prompt,providerId,onSession,onEvent,onQuestion,signal,command,onCommands,onModel,effort,vaultDir,browserPrompt}) {
   fs.appendFileSync('calls',JSON.stringify([agent,model,providerId])+'\\n')
+  if (command && browserPrompt) throw Error('unexpected browser authorization')
   if (command) {
     if (prompt) throw Error('command received wrapped prompt')
     const emit=text=>onEvent({kind:'message',role:'assistant',text})
@@ -23,6 +24,7 @@ export async function runProvider({agent,model,prompt,providerId,onSession,onEve
     onSession(providerId || 'provider-private')
     if (command==='/goal running') {
       emit('started')
+      onEvent({kind:'tool',state:'running',name:'goal'})
       await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
       await new Promise(resolve=>setTimeout(resolve,120))
       emit('late event')
@@ -33,6 +35,15 @@ export async function runProvider({agent,model,prompt,providerId,onSession,onEve
   }
   if (prompt==='missing') return
   onSession(providerId || 'provider-private')
+  if (model==='requested') await onModel('resolved-'+effort)
+  if (prompt==='report') await onModel('engine-default')
+  if (prompt==='wrapped') {
+    onEvent({kind:'message',role:'assistant',text:'raw='+browserPrompt})
+    onEvent({kind:'imageView',item:{type:'imageView',path:'view.png'}})
+    onEvent({kind:'message',role:'assistant',text:'after'})
+    return
+  }
+  if (prompt==='mismatch') throw Object.assign(Error('private-id'),{code:'DIRECT_MODEL_MISMATCH'})
   if (prompt==='fail') throw Error('sensitive diagnostic')
   if (prompt==='login') throw Object.assign(Error('private-id Bearer sensitive'),{code:'DIRECT_LOGIN_REQUIRED'})
   if (prompt==='legacy') throw Error('session/prompt 失败 (-32000)，请先在本机登录引擎')
@@ -46,20 +57,21 @@ export async function runProvider({agent,model,prompt,providerId,onSession,onEve
   if (prompt==='long') for (let i=0;i<105;i++) onEvent({kind:'tool',state:'completed',name:'step',raw:'hidden'})
   for (const text of ['one','two']) onEvent({kind:'message',role:'assistant',text})
 }`
-function fixture(t) {
+function fixture(t,{rpc=false}={}) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'direct-runtime-'))
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
-  for (const file of ['direct-runtime','direct-store','mindflow-lock'])
+  for (const file of ['direct-runtime','direct-store','mindflow-lock','direct-image-view'])
     fs.copyFileSync(new URL('../mindflow-hub/'+file+'.mjs',import.meta.url),path.join(dir,file+'.mjs'))
   fs.writeFileSync(path.join(dir,'direct-provider.mjs'),provider)
-  const options={cwd:dir,env:{HOME:dir,PATH:'',MINDFLOW_DIRECT_TIMEOUT_MS:'10000'},timeout:15000}
+  fs.writeFileSync(path.join(dir,'images.mjs'),'export const saveIncomingImages=(_,options)=>[options]')
+  const options={cwd:dir,env:{HOME:dir,PATH:'',MINDFLOW_DIRECT_TIMEOUT_MS:rpc?'30000':'10000'},timeout:rpc?65000:15000}
   const args=code=>['--input-type=module','-e',`
     import {directAgents,directSend,directHistory,directAnswer,directStop,isDirectSid} from './direct-runtime.mjs'
     import assert from 'node:assert/strict'
     import {setTimeout as delay} from 'node:timers/promises'
     const send=(prompt,opts={})=>directSend({node:{id:'n',runtime:'direct',agent:'codex',model:'default'},cwd:process.cwd(),prompt,...opts})
     const until=async(sid,state)=>{
-      for(let i=0;i<300;i++) {
+      for(let i=0;i<${rpc?2000:300};i++) {
         const h=await directHistory(sid)
         if(h.state===state) return h
         await delay(15)
@@ -222,9 +234,9 @@ test('direct login errors survive restart as fixed hints without forwarding arbi
 })
 
 test('real RPC and runtime reduce CLI authentication failures to a safe login prompt',async t=>{
-  const {dir,run}=fixture(t)
+  const {dir,run}=fixture(t,{rpc:true})
   const hub=new URL('../mindflow-hub/',import.meta.url)
-  for (const file of fs.readdirSync(hub).filter(name=>/^direct-(provider|rpc|agy|codex|command[-\w]*)\.mjs$/.test(name)))
+  for (const file of fs.readdirSync(hub).filter(name=>name.startsWith("direct-") && name.endsWith(".mjs")))
     fs.copyFileSync(new URL(file,hub),path.join(dir,file))
   fs.writeFileSync(path.join(dir,'mcp-server.mjs'),'throw Error("not expected")')
   const fake=`#!${process.execPath}
@@ -320,6 +332,9 @@ for (const pause of [true,false]) test('live goal '+(pause?'pause':'stop')+' can
     await delay(250)
     const stopped=await directHistory(sid)
     assert.equal(stopped.state,'interrupted')
+    assert.ok(!stopped.lastError && !stopped.failureKey)
+    assert.ok(!stopped.entries.some(e=>e.kind==='error'))
+    assert.equal(stopped.entries.find(e=>e.name==='goal').state,'ended')
     assert.equal(stopped.entries.filter(e=>e.text==='/goal pause').length,${pause?1:0})
     assert.doesNotMatch(JSON.stringify(stopped),/late event/)
   `)
@@ -360,4 +375,67 @@ test('Antigravity accepts goal text only, even when a goal is running',async t=>
     assert.equal((await until(sid,'done')).entries.at(-1).text,'native /goal resume writing')
   `)
   assert.equal(calls().length,2)
+})
+
+test('model reports persist separately from selection and busy changes wait for the next turn',async t=>{
+  const {run,calls}=fixture(t)
+  await run(`
+    const node={id:'n',runtime:'direct',agent:'codex',model:'requested',effort:'high'}
+    const {orcaSessionId:sid}=await send('approve',{node})
+    const h=await until(sid,'waiting')
+    assert.equal(h.actualModel,'resolved-high')
+    await assert.rejects(send('report',{sid}),{sessionBusy:true,notSent:true})
+    assert.equal((await directHistory(sid)).model,'requested')
+    await directAnswer(sid,h.pendingQuestion.id,'No')
+    await until(sid,'done')
+  `)
+  await run(`
+    const [{orcaSessionId:sid}]=directAgents()
+    assert.equal((await directHistory(sid)).actualModel,'resolved-high')
+    await send('report',{sid})
+    const next=await until(sid,'done')
+    assert.equal(next.actualModel,'engine-default')
+    assert.equal(next.model,'')
+    await send('again',{sid})
+    assert.equal((await until(sid,'done')).actualModel,'')
+    await send('mismatch',{sid})
+    const failed=await until(sid,'failed')
+    assert.equal(failed.lastErrorCode,'DIRECT_MODEL_MISMATCH')
+    assert.doesNotMatch(failed.lastError,/private-id/)
+  `)
+  assert.deepEqual(calls(),[['codex','requested',null],...Array(3).fill(['codex','','provider-private'])])
+})
+
+test('stop persisted before executor exit is interrupted without a failure card',async t=>{
+  const {run}=fixture(t)
+  await run(`
+    const {orcaSessionId:sid}=await send('approve')
+    await until(sid,'waiting')
+    await directStop(sid)
+    process.exit(0)
+  `)
+  await run(`
+    const [a]=directAgents()
+    assert.equal(a.state,'interrupted')
+    assert.ok(!a.failureKey && !a.lastError)
+    assert.ok(!(await directHistory(a.orcaSessionId)).entries.some(e=>e.kind==='error'))
+  `)
+})
+
+test('browser input is explicit only and image views stay separate from adjacent assistant text',async t=>{
+  const {run,dir}=fixture(t)
+  fs.writeFileSync(path.join(dir,'view.png'),'fixture')
+  await run(`
+    const node={id:'n',agent:'codex',prompt:'old authorization'}
+    const {orcaSessionId:sid}=await send('wrapped',{node})
+    const h=await until(sid,'done')
+    assert.equal(h.entries[1].text,'raw=')
+    assert.equal(h.entries[2].imageUnavailable,true)
+    await send('wrapped',{sid,browserPrompt:'explicit',vaultDir:process.cwd()})
+    const {entries}=await until(sid,'done')
+    assert.deepEqual(entries.slice(-3).map(e=>e.text),['raw=explicit','Viewed image','after'])
+    assert.equal(entries.at(-2).images[0].attachmentDir,process.cwd()+'/attachments')
+    await send('wrapped',{sid,command:'/help',browserPrompt:'explicit'})
+    await until(sid,'done')
+  `)
 })

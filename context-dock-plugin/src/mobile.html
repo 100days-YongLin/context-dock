@@ -154,7 +154,7 @@ async function post(url,data) {
   if (checkExpiry()) throw Error('已失效')
   const start=Date.now()
   const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),
-    credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(data.name==='mindflow.runNode'?125000:12000)})
+    credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(data.name==='mindflow.runNode'?125000:data.name==='mindflow.claimDelivery'?65000:12000)})
   if (data.name==='mindflow.claimDelivery' && response.ok && response.headers.get('content-type')==='application/octet-stream') return response.blob()
   const result=await response.json().catch(()=>null)
   if (response.status===401 || response.status===410) {
@@ -253,7 +253,8 @@ function appendLinks(article,body) {
 
 function showDeliveries() {
   for (const file of chat?.files || []) {
-    const button=element('button','领取 '+file.name+' · '+Math.ceil(file.size/1024)+' KB','delivery')
+    const detail=file.source==='hub'?'本轮交付':Math.ceil(file.size/1024)+' KB'
+    const button=element('button','领取 '+file.name+' · '+detail,'delivery')
     button.onclick=async()=>{
       if (checkExpiry() || document.hidden) return
       button.disabled=true
@@ -266,7 +267,7 @@ function showDeliveries() {
         a.click()
         setTimeout(()=>URL.revokeObjectURL(a.href),30000)
       } catch {
-        if (!expired && button.isConnected) notice('领取失败，请刷新后重试，或在 Mac 核对文件。',true)
+        if (!expired && button.isConnected) notice('领取失败，请刷新后重试，或到执行任务的原设备领取。',true)
       } finally {button.disabled=false}
     }
     messages.append(button)

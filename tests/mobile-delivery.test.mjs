@@ -136,24 +136,28 @@ test('phone shows safe web links, saves binary output and explains blocked reads
       if (req.resourceType()==='document') return r.fulfill({contentType:'text/html',body:html})
       if (!req.url().endsWith('/api/request')) return r.abort()
       const {name}=req.postDataJSON()
+      if (name==='mindflow.claimDelivery' && req.postDataJSON().input.fileId==='hub.mock')
+        return r.fulfill({status:409,json:{ok:false}})
       if (name==='mindflow.claimDelivery') return r.fulfill({contentType:'application/octet-stream',body:Buffer.from([1,0,255])})
       if (name==='mindflow.readChat' && node.liveState!=='done') return r.fulfill({status:502,json:{ok:false}})
       const output=name==='mindflow.getSnapshot'?{pages:[{id:'page',title:'StarNote',nodes:[node]}]}:
         {state:'done',entries:[{role:'assistant',text:'已完成验收。[在线查看](https://example.org/report)\nhttp://example.org/。\nfile:///tmp/a javascript:alert(1) https://u:p@example.org <img src=x>'}],
-          files:[{name:'验收报告.pdf',id:'opaque',size:3}]}
+          files:[{name:'验收报告.pdf',id:'opaque',size:3},{name:'发布包.zip',id:'hub.mock',source:'hub'}]}
       return r.fulfill({json:{ok:true,output,remainingMs:300000}})
     })
     await p.goto('http://phone.invalid/')
     await p.locator('#list button').click()
-    await p.locator('.delivery').waitFor()
+    await p.locator('.delivery').first().waitFor()
     assert.deepEqual(await p.locator('article a').evaluateAll(as=>as.map(a=>[a.href,a.target,a.rel])),
       ['https://example.org/report','http://example.org/'].map(url=>[url,'_blank','noopener noreferrer']))
     assert.equal(await p.locator('article a').first().innerText(),'在线查看 · example.org')
     assert.equal(await p.locator('article img').count(),0)
-    const [download]=await Promise.all([p.waitForEvent('download'),p.locator('.delivery').click()])
+    const [download]=await Promise.all([p.waitForEvent('download'),p.locator('.delivery').first().click()])
     assert.equal(download.suggestedFilename(),'验收报告.pdf')
     assert.deepEqual(fs.readFileSync(await download.path()),Buffer.from([1,0,255]))
     if (process.env.MF_MOBILE_SHOTS) await p.screenshot({path:path.join(process.env.MF_MOBILE_SHOTS,'delivery-'+width+'.png')})
+    await p.getByRole('button',{name:'领取 发布包.zip · 本轮交付'}).click()
+    await p.locator('#notice').filter({hasText:'原设备领取'}).waitFor()
     for (const [state,reason] of [['waiting','等待确认'],['failed','检查引擎']]) {
       node.liveState=state
       await p.locator('#refresh').click()

@@ -1,3 +1,4 @@
+import {hubDeliveries,hubBytes} from './mobile-hub-files.mjs'
 import {mobileFiles} from './mobile-files.mjs'
 import {randomUUID} from 'node:crypto'
 import {unpackPrompt} from './prompt-decoder.mjs'
@@ -81,6 +82,33 @@ function chatView(chat,sid) {
     commands:Array.isArray(chat.commands)?[...new Set(chat.commands.filter(c=>commands.has(c)))]:[]}
 }
 
+function findTask(page,id) {
+  const matches=page.nodes.filter(n=>n.id===id)
+  if (!valid(id) || matches.length!==1 || !allowed(matches[0])) deny()
+  return matches[0]
+}
+
+async function claimHubFile(page,node,target,id,device,scope,call) {
+  if (!scope.enabled || !/^hub\.[\w-]{43}$/.test(id)) deny()
+  const unavailable='交付已变化或无法下载，请到执行任务的原设备领取。'
+  try {
+    const match=(owner,task,chat)=>hubDeliveries(owner,task,chat,device).find(f=>f.id===id)
+    const item=match(page,node,await call(read,target))
+    if (!item) deny(unavailable,409)
+    const result=await call('mindflow.downloadTaskFile',item.input)
+    const buffer=hubBytes(result,scope,item.input)
+    if (!buffer) deny(unavailable,409)
+    // A worker download can outlive the turn, its owner or the phone grant.
+    const chat=await call(read,target)
+    const fresh=findMobilePage(await call(snapshot,{}),page.id)
+    if (!match(fresh,findTask(fresh,node.id),chat)) deny(unavailable,409)
+    return {buffer,name:item.name}
+  } catch (error) {
+    if (error?.mobileSafe && error.statusCode===401) throw error
+    deny(unavailable,409)
+  }
+}
+
 export async function mobileAction({name,input={}},pageId,call,device,scope={}) {
   if (![snapshot,read,send,stop,claim].includes(name) || !input || typeof input!=='object' || Array.isArray(input)) deny()
   if (input.pageId!==undefined && input.pageId!==pageId) deny()
@@ -91,21 +119,30 @@ export async function mobileAction({name,input={}},pageId,call,device,scope={}) 
   const snap=await call(snapshot,{})
   const page=findMobilePage(snap,pageId)
   if (name===snapshot) return view(snap,pageId)
-  const matches=page.nodes.filter(n=>n.id===input.nodeId)
-  const node=matches.length===1 && matches[0]
-  if (!node || !valid(input.nodeId) || !allowed(node)) deny()
+  const node=findTask(page,input.nodeId)
   const sid=value(node.orcaSessionId)
   if (input.expectedSessionId!==undefined && input.expectedSessionId!==sid) deny('会话已切换，请刷新')
   const target={pageId,nodeId:node.id,expectedSessionId:sid}
   if (name===claim) {
     if (!sid || input.expectedSessionId!==sid || input.pageId!==pageId || !valid(input.fileId,64)) deny()
+    if (input.fileId.startsWith('hub.')) return claimHubFile(page,node,target,input.fileId,device,scope,call)
     const file=await mobileFiles(page,node,scope,device,input.fileId)
     if (!file.buffer) deny('文件已变更或不可领取，请刷新后在 Mac 核对。',409)
     return file
   }
   if (name===read) {
-    const chat=chatView(await call(read,target),sid)
-    return {...chat,...await mobileFiles(page,node,scope,device)}
+    const raw=await call(read,target)
+    const chat=chatView(raw,sid)
+    const archive=await mobileFiles(page,node,scope,device)
+    const current=scope.enabled?hubDeliveries(page,node,raw,device):[]
+    if (!current.length) {
+      if (scope.enabled && !archive.files.length && !archive.fileHint &&
+          /\]\((?!https?:)[^)]*\.[a-z0-9]{1,8}\)/i.test(chat.entries.findLast(e=>e.role==='assistant')?.text || ''))
+        archive.fileHint='未能确认本轮可下载文件，请到执行任务的原设备领取。'
+      return {...chat,...archive}
+    }
+    const files=current.map(({id,name})=>({id,name,source:'hub'}))
+    return {...chat,files:[...files,...archive.files]}
   }
   if (name===stop) {
     if (!sid && !node.planId) deny('没有可停止的会话')

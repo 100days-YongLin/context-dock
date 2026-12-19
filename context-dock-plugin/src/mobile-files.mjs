@@ -4,14 +4,14 @@ import {constants} from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 
-const limit=16*1024*1024
-const supported=/\.(?:pdf|docx?|xlsx?|pptx?|csv|tsv|md|txt|png|jpe?g|webp|gif|heic|mp[34]|mov|m4a|wav|zip|html?)$/i
-const unsafe=/(?:^|\/)(?:\.|node_modules\/|(?:brief|result)\.md$)|[\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/i
+export const mobileFileLimit=16*1024*1024
+export const supportedMobileFile=/\.(?:pdf|docx?|xlsx?|pptx?|csv|tsv|md|txt|png|jpe?g|webp|gif|heic|mp[34]|mov|m4a|wav|zip|html?)$/i
+export const unsafeMobilePath=/(?:^|\/)(?:\.|node_modules\/|(?:brief|result)\.md$)|[\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/i
 const fingerprint=s=>[s.dev,s.ino,s.size,s.ctimeMs,s.mtimeMs].join(':')
 
 // Resolve only the trusted root (e.g. /var on macOS). Reject redirects below it.
 async function inspect(root,relative) {
-  if (!relative || path.isAbsolute(relative) || unsafe.test(relative)) throw Error()
+  if (!relative || path.isAbsolute(relative) || unsafeMobilePath.test(relative)) throw Error()
   const file=path.join(await realpath(root),relative)
   if (await realpath(file)!==file) throw Error()
   const stat=await lstat(file)
@@ -42,7 +42,7 @@ async function bytes({file,stat},max) {
 export async function mobileFiles(page,node,scope,device,wanted) {
   const files=[],sid=node.orcaSessionId
   const outputs=(Array.isArray(node.outputs)?node.outputs:[]).filter(o=>
-    typeof o?.filePath==='string' && supported.test(o.filePath) && !unsafe.test(path.basename(o.filePath)))
+    typeof o?.filePath==='string' && supportedMobileFile.test(o.filePath) && !unsafeMobilePath.test(path.basename(o.filePath)))
   if (!outputs.length || !/^[\w-]+$/.test(sid || '') || node.planId) return {files}
   const host=node.sessionHost || node.launchedHost || node.host
   if (scope.enabled ? !scope.workerId || host!==scope.workerId : host!=='local') {
@@ -61,7 +61,7 @@ export async function mobileFiles(page,node,scope,device,wanted) {
       if (!out.id?.startsWith(prefix) || !out.id.endsWith('::'+p) || !path.isAbsolute(p) ||
           path.resolve(p)!==p || !path.isAbsolute(vault)) throw Error()
       const run=out.id.slice(prefix.length,-p.length-2)
-      if (!run || run.startsWith('.') || run.includes('/') || unsafe.test(run)) throw Error()
+      if (!run || run.startsWith('.') || run.includes('/') || unsafeMobilePath.test(run)) throw Error()
       const folder=path.join('sessions',owner,'outputs',run)
       if (!runs.has(run)) {
         const meta=await inspect(vault,path.join(folder,'run.json'))
@@ -77,11 +77,11 @@ export async function mobileFiles(page,node,scope,device,wanted) {
       if (!inArchive && !(await lstat(root)).isDirectory()) throw Error()
       const item=inArchive?await inspect(vault,path.relative(vault,p)):await inspect(root,path.relative(root,p))
       if (!inArchive && item.file.startsWith(await realpath(vault)+'/')) throw Error()
-      if (item.stat.size>limit) throw Error()
+      if (item.stat.size>mobileFileLimit) throw Error()
       const id=createHmac('sha256',device.hash).update(JSON.stringify([page.id,node.id,sid,host,out.id,fingerprint(item.stat)])).digest('base64url')
       const name=path.basename(p)
       if (wanted===id) {
-        const buffer=await bytes(item,limit)
+        const buffer=await bytes(item,mobileFileLimit)
         if (scope.token && buffer.includes(scope.token)) throw Error()
         return {buffer,name}
       }

@@ -82,7 +82,7 @@ function pair(session,req,res,body,now) {
   const cookies=[set('mf_claim','','/pair',0)]
   if (p.state==='approved') {
     const secret=random()
-    session.devices.set(p.id,{id:p.id,label:'手机 · '+p.code.slice(-4),expiresAt:now+sessionMs,hash:digest(secret),sent:new Set()})
+    session.devices.set(p.id,{id:p.id,label:'手机 · '+p.code.slice(-4),expiresAt:now+sessionMs,hash:digest(secret),sent:new Set(),downloads:new Set()})
     cookies.push(set('mf_mobile',secret,'/api/request',sessionMs/1000))
   }
   res.setHeader('Set-Cookie',cookies)
@@ -116,12 +116,20 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
     s.server.close()
     s.server.closeAllConnections()
   }
+  function revoke(s,id) {
+    const device=s?.devices.get(id)
+    if (!device) return false
+    s.devices.delete(id)
+    // Separate phones share the listener. Interrupt only this device's unfinished transfers.
+    for (const res of device.downloads) res.destroy()
+    return true
+  }
   function expire() {
     const s=active
     if (!s) return
     const time=now()
     if (time>=s.until) { s.ticket='';s.pending=null }
-    for (const [id,d] of s.devices) if (d.expiresAt<=time) s.devices.delete(id)
+    for (const [id,d] of s.devices) if (d.expiresAt<=time) revoke(s,id)
     for (const [key,row] of s.rates) if (row.until<=time) s.rates.delete(key)
     if (!s.ticket && !s.pending && !s.devices.size) stop()
   }
@@ -174,6 +182,10 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
         if (download) {
           res.setHeader('Content-Type','application/octet-stream')
           res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(output.name).replaceAll("'",'%27'))
+          if (res.destroyed) return
+          res.setHeader('Content-Length',output.buffer.length)
+          device.downloads.add(res)
+          res.once('close',()=>device.downloads.delete(res))
           res.end(output.buffer)
           return
         }
@@ -258,7 +270,7 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
     if (op==='stop') stop()
     else if (op==='start') await start(input)
     else if (op==='revoke') {
-      if (!active?.devices.delete(id)) throw Error('设备不存在或授权已过期')
+      if (!revoke(active,id)) throw Error('设备不存在或授权已过期')
     } else if (op==='approve' || op==='reject') {
       const p=active?.pending
       if (!p || p.id!==id || p.state!=='pending' || active.binding!==binding()) throw Error('配对已过期，请重新扫码')

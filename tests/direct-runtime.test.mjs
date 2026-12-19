@@ -15,6 +15,9 @@ export async function runProvider({agent,model,prompt,providerId,onSession,onEve
   if (prompt==='missing') return
   onSession(providerId || 'provider-private')
   if (prompt==='fail') throw Error('sensitive diagnostic')
+  if (prompt==='login') throw Object.assign(Error('private-id Bearer sensitive'),{code:'DIRECT_LOGIN_REQUIRED'})
+  if (prompt==='legacy') throw Error('session/prompt 失败 (-32000)，请先在本机登录引擎')
+  if (prompt==='untrusted') throw Error('private-id 登录失败 Bearer sensitive')
   if (prompt==='block') return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted'))))
   if (prompt==='approve') {
     const answer=await onQuestion({title:'Continue?',options:['No','Yes']})
@@ -158,4 +161,60 @@ test('Antigravity pins cwd, honors caller cancellation, and never approves an ex
     assert.equal((await directStop(sid)).mode,'already_done')
   `)
   assert.deepEqual(calls(),[['antigravity','test',null]])
+})
+
+test('direct login errors survive restart as fixed hints without forwarding arbitrary diagnostics',async t=>{
+  const {run,dir}=fixture(t)
+  await run(`
+    for (const prompt of ['login','legacy','untrusted']) {
+      const {orcaSessionId:sid}=await send(prompt)
+      const history=await until(sid,'failed')
+      assert.doesNotMatch(JSON.stringify(history),/private-id|Bearer|sensitive/)
+      if (prompt==='untrusted') {
+        assert.equal(history.lastErrorCode,undefined)
+        assert.doesNotMatch(history.lastError,/登录/)
+      } else {
+        assert.equal(history.lastErrorCode,'DIRECT_LOGIN_REQUIRED')
+        assert.match(history.lastError,/请先在本机登录引擎/)
+        assert.equal(history.entries.at(-1).text,history.lastError)
+        assert.equal(history.entries.at(-1).code,history.lastErrorCode)
+      }
+    }
+  `)
+  const root=path.join(dir,'.mindflow-direct-v1')
+  for (const file of fs.readdirSync(root)) assert.doesNotMatch(fs.readFileSync(path.join(root,file),'utf8'),/private-id|Bearer|sensitive/)
+  await run(`
+    const agents=directAgents()
+    assert.doesNotMatch(JSON.stringify(agents),/private-id|Bearer|sensitive/)
+    const auth=agents.filter(a=>a.lastErrorCode==='DIRECT_LOGIN_REQUIRED')
+    assert.equal(auth.length,2)
+    const sid=auth[0].orcaSessionId
+    await send('next',{sid})
+    const done=await until(sid,'done')
+    assert.equal(done.lastErrorCode,undefined)
+    assert.equal(done.lastError,undefined)
+  `)
+})
+
+test('real RPC and runtime reduce CLI authentication failures to a safe login prompt',async t=>{
+  const {dir,run}=fixture(t)
+  for (const file of ['direct-provider','direct-rpc','direct-agy','direct-codex'])
+    fs.copyFileSync(new URL('../mindflow-hub/'+file+'.mjs',import.meta.url),path.join(dir,file+'.mjs'))
+  fs.writeFileSync(path.join(dir,'mcp-server.mjs'),'throw Error("not expected")')
+  const fake=`#!${process.execPath}
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const {id}=JSON.parse(line)
+      console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32000,message:'Authentication required Bearer private-id'}}))
+    })`
+  for (const bin of ['codex','agy']) fs.writeFileSync(path.join(dir,bin),fake,{mode:0o700})
+  await run(`
+    process.env.PATH=process.cwd()
+    for (const agent of ['codex','antigravity']) {
+      const {orcaSessionId:sid}=await send('start',{node:{runtime:'direct',agent}})
+      const history=await until(sid,'failed')
+      assert.equal(history.lastErrorCode,'DIRECT_LOGIN_REQUIRED')
+      assert.match(history.lastError,/登录/)
+      assert.doesNotMatch(JSON.stringify([history,directAgents()]),/private-id|Bearer|Authentication required/)
+    }
+  `)
 })

@@ -46,7 +46,7 @@ export function append(data,entry) {
   return ordinal
 }
 
-export function finish(data,state,error) {
+export function finish(data,state,error,code) {
   for (let i=data.entries.length-1;i>=0;i--) {
     const item=data.entries[i]
     if (item.role==='user' && !item.answerQuestion) break
@@ -57,7 +57,8 @@ export function finish(data,state,error) {
   delete data.active
   if (error) {
     data.lastError=error
-    data.failureKey=data.epoch+':'+append(data,{kind:'error',text:error})
+    if (code) data.lastErrorCode=code
+    data.failureKey=data.epoch+':'+append(data,{kind:'error',text:error,...(code && {code})})
   }
 }
 

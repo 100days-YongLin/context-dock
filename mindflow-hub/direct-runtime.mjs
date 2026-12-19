@@ -12,6 +12,15 @@ const busy=()=>Object.assign(Error('直连会话正在执行，请加入待发�
 const stopped='直连任务已停止'
 const timedOut='直连任务超时，请核对本轮记录，未自动重试'
 const failed='直连引擎执行失败，请检查本机 CLI、授权和工作目录'
+const loginCode='DIRECT_LOGIN_REQUIRED'
+const loginHint='直连引擎需要身份验证，请先在本机登录引擎'
+function providerFailure(error) {
+  // Older RPC adapters only return a formatted hint. Never store the supplied
+  // message, method, numeric RPC code or arbitrary provider error fields.
+  if (error?.code===loginCode || /^(?:initialize|thread\/(?:start|resume)|turn\/start|session\/(?:new|load|resume|set_config_option|set_model|prompt)) 失败(?: \(-?\d+\))?，请先在本机登录引擎$/.test(error?.message))
+    return loginHint
+  return failed
+}
 const noSession='直连引擎未返回会话标识，请核对原任务后新建会话'
 const timeoutMs=()=> {
   const ms=Number(process.env.MINDFLOW_DIRECT_TIMEOUT_MS)
@@ -22,7 +31,7 @@ function summary(d) {
   const {sid,agent,model,effort,state,updatedAt,lastError,failureKey,pendingQuestion:q}=d
   const last=d.entries.findLast(e=>e.role==='assistant')
   return {orcaSessionId:sid,runtime:'direct',kind:'chat',state,agent,model,effort,updatedAt,lastActivityAt:updatedAt,
-    lastAssistantMessage:last?.text || '',lastError,failureKey,hasPendingQuestion:Boolean(q),
+    lastAssistantMessage:last?.text || '',lastError,lastErrorCode:d.lastErrorCode,failureKey,hasPendingQuestion:Boolean(q),
     ...(q && {pendingQuestionKey:sid+':'+q.ordinal,questionEpoch:d.epoch,pendingQuestion:q})}
 }
 
@@ -80,6 +89,7 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
     try {
       if (key) d.requests[key]=fingerprint
       delete d.lastError
+      delete d.lastErrorCode
       delete d.failureKey
       const deadline=Date.now()+timeoutMs()
       Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid}})
@@ -173,11 +183,11 @@ function execute(params,token,signal,deadline,release) {
       sync()
       if (!reason) await runProvider({...params,...callbacks,signal:controller.signal})
       if (wait) error='审批未完成，未授权'
-    } catch { error=failed }
+    } catch (cause) { error=providerFailure(cause) }
     try {
       sync(d=>{
         const message=reason || error || (!d.providerId && noSession)
-        finish(d,message ? (reason===stopped?'interrupted':'failed') : 'done',message)
+        finish(d,message ? (reason===stopped?'interrupted':'failed') : 'done',message,message===loginHint?loginCode:undefined)
       })
     } catch { /* A later reader recovers an abandoned turn under its lease. */ }
     finally {

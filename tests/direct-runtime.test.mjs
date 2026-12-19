@@ -223,8 +223,9 @@ test('direct login errors survive restart as fixed hints without forwarding arbi
 
 test('real RPC and runtime reduce CLI authentication failures to a safe login prompt',async t=>{
   const {dir,run}=fixture(t)
-  for (const file of ['direct-provider','direct-rpc','direct-agy','direct-codex'])
-    fs.copyFileSync(new URL('../mindflow-hub/'+file+'.mjs',import.meta.url),path.join(dir,file+'.mjs'))
+  const hub=new URL('../mindflow-hub/',import.meta.url)
+  for (const file of fs.readdirSync(hub).filter(name=>/^direct-(provider|rpc|agy|codex|command[-\w]*)\.mjs$/.test(name)))
+    fs.copyFileSync(new URL(file,hub),path.join(dir,file))
   fs.writeFileSync(path.join(dir,'mcp-server.mjs'),'throw Error("not expected")')
   const fake=`#!${process.execPath}
     require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
@@ -332,4 +333,31 @@ for (const pause of [true,false]) test('live goal '+(pause?'pause':'stop')+' can
     await until(sid,'done')
   `)
   assert.deepEqual(calls().map(row=>row[2]),[null,'provider-private','provider-private'])
+})
+
+test('Antigravity accepts goal text only, even when a goal is running',async t=>{
+  const {run,calls}=fixture(t)
+  await run(`
+    const node={id:'agy',runtime:'direct',agent:'antigravity'}
+    const rejectControls=async sid=>{
+      for (const command of ['/goal','/goal pause','/goal  resume','/goal clear','/goal\\tPAUSE']) {
+        await assert.rejects(send('wrapper',{node,sid,command}),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+      }
+    }
+    await rejectControls()
+    assert.equal(directAgents().length,0)
+    const {orcaSessionId:sid}=await send('wrapper',{node,command:'/goal running'})
+    for(let i=0;i<100 && !(await directHistory(sid)).commandsKnown;i++) await delay(15)
+    assert.equal((await directHistory(sid)).commandsKnown,true)
+    await rejectControls(sid)
+    const live=await directHistory(sid)
+    assert.equal(live.state,'working')
+    assert.deepEqual(live.entries.filter(e=>e.role==='user').map(e=>e.text),['/goal running'])
+    await directStop(sid)
+    await until(sid,'interrupted')
+    await rejectControls(sid)
+    await send('wrapper',{node,sid,command:'/goal resume writing'})
+    assert.equal((await until(sid,'done')).entries.at(-1).text,'native /goal resume writing')
+  `)
+  assert.equal(calls().length,2)
 })

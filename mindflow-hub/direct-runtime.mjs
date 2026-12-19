@@ -72,6 +72,9 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
   // Only the router knows which text is an explicit user command. Context,
   // prompts, queued payloads and approval answers are never scanned here.
   if (command!=null && command!=='') validateCommand(command)
+  // Advertising agy's goal command does not imply Codex lifecycle controls.
+  if (node?.agent==='antigravity' && command && /^\/goal(?:\s+(?:pause|resume|clear))?\s*$/i.test(command))
+    throw Object.assign(Error('Antigravity 仅支持 /goal 目标文本，不支持目标控制指令'),{code:'DIRECT_COMMAND_UNSUPPORTED',notSent:true})
   const text=command || prompt
   if (!['codex','antigravity'].includes(node?.agent) || node.runtime && node.runtime!=='direct')
     throw Error('不支持的直连引擎')
@@ -100,7 +103,7 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
     if (d.active) {
       // Never open a second writer to pause a live goal. Signal its owner,
       // which retains the lease through provider cancellation and cleanup.
-      if (command!=='/goal pause' || !d.active.goal || d.active.stop) throw busy()
+      if (d.agent!=='codex' || command!=='/goal pause' || !d.active.goal || d.active.stop) throw busy()
       if (key) d.requests[key]=fingerprint
       append(d,{kind:'message',role:'user',text})
       requestStop(d,save)

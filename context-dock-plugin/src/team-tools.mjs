@@ -165,14 +165,23 @@ export async function callTeamTool(dispatch,name,args,selector) {
   const input={pageId,nodeId,promptOverride:text,
     ...(args.requestId!==undefined && {requestId:args.requestId}),
     ...(args.targetWorkDir ? {targetWorkDir:args.targetWorkDir} : {})}
+  const replay=status=>({...queued,...(child.runtime && {runtime:child.runtime}),dispatchReplay:status,
+    message:({sent:'该委派已发送，未重复派发',withdrawn:'该委派已撤回，未再次派发',
+      unconfirmed:'该委派正在发送或送达结果未确认，请核对原会话，未重复派发'})[status] || '该委派已处理或撤回，未重复派发'})
+  function queueResult(snapshot,itemId) {
+    const pending=snapshot?.pages?.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue
+    return itemId && snapshot?.pages && !pending?.some(q=>q.id===itemId)?replay('unconfirmed'):queued
+  }
   if ((child.queuedCount || child.hasPendingQuestion || ['working','waiting','blocked'].includes(child.state)) && !args.steer) {
-    await dispatch('mindflow.queue',dispatchQueueInput(input,dispatchedBy))
-    return queued
+    const entry=dispatchQueueInput(input,dispatchedBy)
+    const result=await dispatch('mindflow.queue',entry)
+    return queueResult(result?.snapshot,entry.itemId)
   }
   validateDispatchRequestId(args.requestId)
   const snapshot = await dispatch('mindflow.runNode',{...input,dispatchedBy,steer:Boolean(args.steer),
     ...(child.runtime && {runtime:child.runtime})})
-  if (snapshot.dispatchQueued) return queued
+  if (snapshot.dispatchReplay) return snapshot.dispatchReplay==='queued'?queued:replay(snapshot.dispatchReplay)
+  if (snapshot.dispatchQueued) return queueResult(snapshot,dispatchQueueInput(input,dispatchedBy).itemId)
   const updated = resolveNodeTeam(snapshot,{pageId,nodeId:parent.id})?.children.find(c=>c.nodeId===nodeId)
   if (!updated?.orcaSessionId) throw Error('任务已派发，尚未确认绑定，请先刷新角色名册')
   return {roleName,nodeId,orcaSessionId:updated.orcaSessionId,...(child.runtime && {runtime:child.runtime}),agent:updated.agent,model:updated.model,host:updated.host}

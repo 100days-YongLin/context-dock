@@ -1782,6 +1782,8 @@ export function createStandaloneHub({
     if (source && live?.hasPendingQuestion) throw Error('请先答复子代理问题')
     if (locked) throw busy()
     if (queueId && !node.messageQueue?.some(q=>q.id===queueId)) throw Error('该排队消息已发送或不存在')
+    const claim=messageQueue.claimDelegation(input,source,queueId)
+    if (claim?.replay) return {...buildSnapshot(),dispatchReplay:claim.replay}
     runningNodeLocks.add(lockKey)
 
     try {
@@ -1848,7 +1850,7 @@ export function createStandaloneHub({
       const payload = {
         workDir,
         pageTitle: page.title,
-        ...(direct && {requestId:queueId || input.requestId,browserPrompt:source || command || input.subagentLaunch || input.questionRelay || input.workflow?'':input.promptOverride || ''}),
+        ...(direct && {requestId:queueId || claim?.itemId || input.requestId,browserPrompt:source || command || input.subagentLaunch || input.questionRelay || input.workflow?'':input.promptOverride || ''}),
         ...(command && {command}),
         ...(taskHandoff && {taskHandoff,pageId:page.id}),
         images: input.images,
@@ -1865,6 +1867,7 @@ export function createStandaloneHub({
         modelChanged, chatHandoff,
         forceNewLaunch: Boolean(!answer && input.forceNewLaunch)
       }
+      claim?.attempt()
       const relay=compatibility ? await legacy.run(lockKey,page.id,target,payload) : null
       const execRes=relay ? relay.result : await dispatchJobToWorker(target?.id || targetHost,'runNode',payload,CHAT_JOB_MS)
 
@@ -1900,6 +1903,7 @@ export function createStandaloneHub({
         }
         return s
       })
+      claim?.finish()
       if ((launching || source) && node.parentId) questions.arm(activeSid)
       if (activeSid && target) {
         target.agents = Array.isArray(target.agents) ? target.agents : []
@@ -1925,6 +1929,7 @@ export function createStandaloneHub({
       broadcastChanged()
       return buildSnapshot()
     } catch (error) {
+      claim?.finish(error)
       if (!node.orcaSessionId && node.extraParentIds?.length) messageQueue.setPaused(input,true)
       throw error
     } finally {

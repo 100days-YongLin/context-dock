@@ -1,7 +1,7 @@
 import {cancelCheck} from './direct-delivery-proof.mjs'
 import {assertAvailable,reviewSession,busy} from './delivery.mjs'
 import {claimDispatch} from './mindflow-lock.mjs'
-import {dispatchSource} from './parents.mjs'
+import {dispatchSource,dispatchQueueInput} from './parents.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy } from './handoff.mjs'
 import fs from 'node:fs'
@@ -15,12 +15,29 @@ const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('b
 const receiptKey=id=>digest(id.toLowerCase())
 const receiptOwner=({pageId,nodeId,itemId})=>digest([pageId,nodeId,itemId])
 
-// The queue entry protects a pending request. Once removed, keep just its
-// identity in the private graph, atomically with removal, even on withdrawal.
+// Check payload consistency only after an ID match. The generated role heading
+// can change on rename, and is never used to authenticate the sender.
+function delegationBody({text,dispatchedBy,targetWorkDir}) {
+  const prompt=String(text || '').trim().replace(/^【来自上级主控「.*?」委派】\n/,'')
+  return digest([dispatchedBy?.nodeId,dispatchedBy?.sessionId,prompt,targetWorkDir || ''])
+}
+
+function receipt(input,item,status) {
+  const owner=receiptOwner(input)
+  return item.dispatchedBy && input.itemId.startsWith('q_mcp_')
+    ? {owner,body:delegationBody(item),status} : owner
+}
+
 function duplicate(state,node,input) {
   const {itemId}=input
-  const owner=state.queueReceipts?.[receiptKey(itemId)]
-  if (owner===receiptOwner(input) || node.messageQueue?.some(q=>q.id===itemId)) return true
+  const record=state.queueReceipts?.[receiptKey(itemId)]
+  const owner=record?.owner || record
+  const pending=node.messageQueue?.find(q=>q.id===itemId)
+  if (owner===receiptOwner(input) || pending) {
+    const body=record?.body || (pending?.dispatchedBy && itemId.startsWith('q_mcp_') && delegationBody(pending))
+    if (body && body!==delegationBody(input)) throw Error('委派请求标识已用于另一条指令')
+    return pending?'queued':record.status || 'settled'
+  }
   if (owner || state.pages.some(p=>p.nodes.some(n=>n.messageQueue?.some(q=>q.id.toLowerCase()===itemId.toLowerCase()))))
     throw Error('排队消息标识已被占用')
   return false
@@ -117,6 +134,44 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     })
   }
 
+  // Reserve in the same graph transaction as enqueue/withdraw. A queue consumer
+  // already owns its item and must be allowed through exactly once.
+  function claimDelegation(input,source,queueId) {
+    if (!source || queueId || input.requestId===undefined || input.subagentLaunch || input.answerQuestion) return
+    const entry=dispatchQueueInput(input,source)
+    const key=receiptKey(entry.itemId)
+    const current=read()
+    let replay=duplicate(current,target(current,entry),entry)
+    if (replay) return {replay}
+    let attempted=false
+    save(state=>{
+      const node=target(state,entry)
+      dispatchSource(state.pages.find(p=>p.id===entry.pageId),node,source)
+      replay=duplicate(state,node,entry)
+      if (!replay) {
+        state.queueReceipts ??= {}
+        state.queueReceipts[key]=receipt(entry,entry,'unconfirmed')
+      }
+      return state
+    })
+    if (replay) return {replay}
+    return {
+      itemId:entry.itemId,
+      attempt(){ attempted=true },
+      finish(error) {
+        if (error && attempted && !error.notSent) return
+        save(state=>{
+          const record=state.queueReceipts?.[key]
+          if (record?.status==='unconfirmed' && record.owner===receiptOwner(entry)) {
+            if (error) delete state.queueReceipts[key]
+            else record.status='sent'
+          }
+          return state
+        })
+      }
+    }
+  }
+
   function queue(state,input,writing=false) {
     const node=target(state,input)
     if (writing) {
@@ -137,7 +192,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
       if (!items.length && !node.queueFailure && !node.sessionBlocked) delete node.queuePaused
       if (clientKey(removed.id)) {
         state.queueReceipts ??= {}
-        state.queueReceipts[receiptKey(removed.id)]=receiptOwner(input)
+        state.queueReceipts[receiptKey(removed.id)]=receipt(input,removed,input.op==='withdraw' || input.op==='remove'?'withdrawn':'sent')
       }
       return state
     })
@@ -283,5 +338,5 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     if (op!=='enqueue' || added) changed()
     return null
   }
-  return {mutate,deliver,setPaused,guardFailure}
+  return {mutate,deliver,setPaused,guardFailure,claimDelegation}
 }

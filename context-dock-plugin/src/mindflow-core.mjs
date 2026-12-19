@@ -821,10 +821,15 @@ export async function runOrSteerMindflowNode(
     if (source && live?.hasPendingQuestion) throw Error('请先答复子代理问题')
     if (!unlock) throw busy()
     assertAvailable(readMindflowRaw(root),node.orcaSessionId)
+    const claim=source && localQueue(root).claimDelegation(input,source,queueId)
+    if (claim?.replay) return {...await getMindflowSnapshot(root),dispatchReplay:claim.replay}
     try {
       const command=directNode(node) ? userCommand(input) : ''
-      return await runLocked(root,{...input,command,requestId:input.requestId || queueId},source,raw,page,node)
+      const result=await runLocked(root,{...input,command,requestId:claim?.itemId || input.requestId || queueId},source,raw,page,node,claim)
+      claim?.finish()
+      return result
     } catch (error) {
+      claim?.finish(error)
       recordDispatchError(fn=>saveMindflowRaw(root,fn),node.orcaSessionId,error)
       if (!node.orcaSessionId && node.extraParentIds?.length) localQueue(root).setPaused(input,true)
       throw error
@@ -840,7 +845,7 @@ export async function runOrSteerMindflowNode(
 }
 
 async function runLocked(root,
-  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId, questionId, requestId, command,subagentLaunch,questionRelay,workflow },source,raw,page,node
+  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId, questionId, requestId, command,subagentLaunch,questionRelay,workflow },source,raw,page,node,claim
 ) {
   if (images!==undefined && !Array.isArray(images)) throw Error('图片格式不正确')
   if (files!==undefined && !Array.isArray(files)) throw Error('文件格式不正确')
@@ -902,6 +907,7 @@ async function runLocked(root,
       taskDir,
       inputs
     )
+    claim?.attempt()
     if (direct) {
       await sendDirect(node,taskDir,prefix+instruction,{command,images:savedImages,signal:dispatch.signal,requestId,vaultDir:root,browserPrompt})
     } else {
@@ -943,6 +949,7 @@ async function runLocked(root,
   const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
   const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。${nodeIdentityHint(node,true)}）`,savedImages,savedFiles)
 
+  claim?.attempt()
   const launchRes=direct
     ? await sendDirect(node,taskDir,fullPrompt,{sid:'',command,images:savedImages,signal:dispatch.signal,requestId,vaultDir:root,browserPrompt})
     : await launchLocalOrca(node,taskDir,envSelector,fullPrompt,chatHandoff,dispatch.signal)

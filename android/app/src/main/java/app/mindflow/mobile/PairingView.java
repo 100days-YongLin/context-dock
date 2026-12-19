@@ -33,13 +33,15 @@ final class PairingView extends ScrollView {
     private LinearLayout nearby;
     private View hero;
     private final Predicate<String> probe;
+    private final Runnable account;
     private AlertDialog help;
     private String screen = "";
 
-    PairingView(Activity activity, WorkspaceWidgets widgets, Predicate<String> probe) {
+    PairingView(Activity activity, WorkspaceWidgets widgets, Predicate<String> probe, Runnable account) {
         super(activity);
         ui = widgets;
         this.probe = probe;
+        this.account = account;
         setBackgroundColor(ui.bg);
         setFillViewport(true);
         setSaveFromParentEnabled(false);
@@ -68,19 +70,25 @@ final class PairingView extends ScrollView {
         return label;
     }
 
-    private void reset(String title) {
+    private LinearLayout reset(String title) {
         dismissHelp();
         body.removeAllViews();
         nearby = null;
         scrollTo(0, 0);
+        LinearLayout header = header(ui, title);
+        add(body, header, 0);
+        return header;
+    }
+
+    static LinearLayout header(WorkspaceWidgets ui, String title) {
         LinearLayout header = ui.box(false);
-        ImageView logo = new ImageView(getContext());
+        ImageView logo = new ImageView(ui.activity);
         logo.setImageDrawable(ui.activity.getApplicationInfo().loadIcon(ui.activity.getPackageManager()));
         header.addView(logo, ui.dp(34), ui.dp(34));
         TextView brand = ui.text(title, 21, ui.fg, true);
         brand.setPadding(ui.dp(9), 0, 0, 0);
-        header.addView(brand);
-        add(body, header, 0);
+        header.addView(brand, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+        return header;
     }
 
     static String fingerprint(String fp) {
@@ -92,8 +100,8 @@ final class PairingView extends ScrollView {
         String key = "home:" + message;
         if (!screen.equals(key)) {
             screen = key;
-            reset("MindFlow");
-            add(body, hero = illustration(true), 20);
+            reset("MindFlow").addView(ui.button("返回账号", false, account));
+            add(body, hero = illustration(ui, true), 20);
             add(body, center("连接电脑", 28, ui.fg, true), 6);
             add(body, center("同一 Wi-Fi 下自动发现", 16, ui.muted, false), 5);
             if (!message.isEmpty()) {
@@ -122,7 +130,7 @@ final class PairingView extends ScrollView {
             LinearLayout card = ui.box(false);
             card.setBackground(ui.pill(ui.surface, 16));
             ui.pad(card, 14, 14);
-            card.addView(illustration(false), ui.dp(36), ui.dp(36));
+            card.addView(illustration(ui, false), ui.dp(36), ui.dp(36));
             LinearLayout labels = ui.box(true);
             ui.pad(labels, 10, 0);
             labels.addView(ui.text(peer.name, 17, ui.fg, true));
@@ -149,7 +157,7 @@ final class PairingView extends ScrollView {
         boolean confirmed = state.equals("confirmed");
         boolean retry = state.equals("reconnecting");
         reset(retry ? "MindFlow" : "首次配对");
-        add(body, hero = illustration(true), 16);
+        add(body, hero = illustration(ui, true), 16);
         add(body, center(pending ? "核对连接信息" : confirmed ? "已核对，等待电脑批准" : retry ? "正在重新连接" : "正在连接电脑", 24, ui.fg, true), 8);
         if (pending || confirmed) {
             LinearLayout check = ui.box(true);
@@ -242,8 +250,8 @@ final class PairingView extends ScrollView {
     }
 
     // Draw at the measured density rather than scaling a bitmap between phone and tablet.
-    private View illustration(boolean pair) {
-        return new View(getContext()) {
+    static View illustration(WorkspaceWidgets ui, boolean pair) {
+        return new View(ui.activity) {
             final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onMeasure(int w, int h) {
                 setMeasuredDimension(MeasureSpec.getSize(w), pair ? ui.dp(124) : MeasureSpec.getSize(h));

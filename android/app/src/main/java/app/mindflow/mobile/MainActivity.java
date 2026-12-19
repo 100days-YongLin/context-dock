@@ -21,6 +21,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
     private static final class Connection implements LanClient.Listener {
         final LanClient client;
         LanClient.Listener listener;
+        boolean lan;
 
         Connection(Activity activity) {
             client = new LanClient(activity.getApplicationContext(), this);
@@ -38,6 +39,9 @@ public final class MainActivity extends Activity implements LanClient.Listener {
     private Connection connection;
     private FrameLayout root;
     private PairingView pairing;
+    private CloudClient cloud;
+    private CloudView account;
+    private int workspaceGeneration;
     private WorkspaceView workspace;
     private boolean foreground, showingWorkspace;
     private String state = "idle", notice = "";
@@ -70,12 +74,17 @@ public final class MainActivity extends Activity implements LanClient.Listener {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
         pairing = new PairingView(this, ui, ip -> {
-            if (!foreground || !discovering() || !connection.client.probe(ip)) return false;
+            if (!foreground || !connection.lan || !discovering() || !connection.client.probe(ip)) return false;
             notice = "";
             pairing.discover(notice, peers, connection.client::connect);
             return true;
-        });
+        }, this::leaveLan);
+        cloud = new CloudClient(getApplicationContext());
+        account = new CloudView(ui, cloud, this::enterCloud, this::openLan);
+        root.addView(account);
         root.addView(pairing);
+        account.setVisibility(connection.lan ? View.GONE : View.VISIBLE);
+        pairing.setVisibility(connection.lan ? View.VISIBLE : View.GONE);
         setContentView(root);
     }
 
@@ -92,14 +101,17 @@ public final class MainActivity extends Activity implements LanClient.Listener {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
-        connection.listener = this;
-        connection.client.start();
+        if (connection.lan) openLan();
+        else if (workspace == null) account.resume();
+        else if (cloud.username().isEmpty()) leaveCloud();
+        else showWorkspace();
         root.setVisibility(View.VISIBLE);
     }
 
     @Override protected void onPause() {
         foreground = false;
         root.setVisibility(View.INVISIBLE);
+        account.pause();
         pairing.dismissHelp();
         maskWorkspace();
         root.removeCallbacks(checkExpiry);
@@ -111,12 +123,63 @@ public final class MainActivity extends Activity implements LanClient.Listener {
 
     @Override protected void onDestroy() {
         releaseWorkspace();
+        cloud.close();
         if (!isChangingConfigurations()) connection.client.close();
         super.onDestroy();
     }
 
+    private void openLan() {
+        if (!foreground || (!connection.lan && workspace != null)) return;
+        account.pause();
+        account.setVisibility(View.GONE);
+        pairing.setVisibility(View.VISIBLE);
+        connection.lan = true;
+        connection.listener = this;
+        connection.client.start();
+    }
+
+    private void leaveLan() {
+        if (!connection.lan || !discovering()) return;
+        connection.listener = null;
+        connection.client.stop();
+        connection.lan = false;
+        peers = Collections.emptyList();
+        pairing.clear();
+        pairing.setVisibility(View.GONE);
+        account.setVisibility(View.VISIBLE);
+        account.resume();
+    }
+
+    private void enterCloud(String deviceId) {
+        if (!foreground || connection.lan || workspace != null || cloud.username().isEmpty()) return;
+        account.pause();
+        account.setVisibility(View.GONE);
+        cloud.select(deviceId);
+        int generation = ++workspaceGeneration;
+        workspace = new WorkspaceView(this, cloud, () -> {
+            if (generation == workspaceGeneration) leaveCloud();
+        });
+        root.addView(workspace, 0);
+        showWorkspace();
+    }
+
+    private void leaveCloud() {
+        maskWorkspace();
+        releaseWorkspace();
+        cloud.select("");
+        account.setVisibility(View.VISIBLE);
+        if (foreground) account.resume();
+    }
+
+    private void showWorkspace() {
+        if (showingWorkspace) return;
+        showingWorkspace = true;
+        workspace.setVisibility(View.VISIBLE);
+        workspace.resume();
+    }
+
     @Override public void onPeers(List<LanClient.Peer> list) {
-        if (!foreground) return;
+        if (!foreground || !connection.lan) return;
         peers = list;
         if (discovering()) pairing.discover(notice, peers, connection.client::connect);
     }
@@ -126,7 +189,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
     }
 
     @Override public void onState(String next, String message, String code, String fp, long remainingMs) {
-        if (!foreground) return;
+        if (!foreground || !connection.lan) return;
         state = next;
         root.removeCallbacks(checkExpiry);
         if (message == null) message = "";
@@ -142,11 +205,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
                 workspace = new WorkspaceView(this, connection.client, connection.client::disconnect);
                 root.addView(workspace, 0);
             }
-            if (!showingWorkspace) {
-                showingWorkspace = true;
-                workspace.setVisibility(View.VISIBLE);
-                workspace.resume();
-            }
+            showWorkspace();
             return;
         }
         maskWorkspace();
@@ -190,11 +249,12 @@ public final class MainActivity extends Activity implements LanClient.Listener {
             workspace.setVisibility(View.INVISIBLE);
             workspace.pause();
         }
-        pairing.setVisibility(View.VISIBLE);
+        if (connection.lan) pairing.setVisibility(View.VISIBLE);
     }
 
     private void releaseWorkspace() {
         if (workspace == null) return;
+        workspaceGeneration++;
         workspace.close();
         root.removeView(workspace);
         workspace = null;
@@ -207,7 +267,10 @@ public final class MainActivity extends Activity implements LanClient.Listener {
 
     private void handleBack() {
         if (showingWorkspace && workspace.back()) return;
-        if (!discovering()) connection.client.disconnect();
+        if (connection.lan) {
+            if (discovering()) leaveLan();
+            else connection.client.disconnect();
+        } else if (workspace != null) leaveCloud();
         else finish();
     }
 

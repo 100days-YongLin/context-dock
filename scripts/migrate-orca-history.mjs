@@ -2,20 +2,23 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {execFileSync} from 'node:child_process'
-import {parseArgs} from 'node:util'
+import {isDeepStrictEqual,parseArgs} from 'node:util'
 import {journalPage,querySqliteJson} from '../mindflow-hub/history.mjs'
-import {archiveIndex,buildArchivedHandoff,checkedFile,digest,readArchivedHistory,validId} from '../mindflow-hub/direct-orca-archive.mjs'
+import {archiveIndex,archivedLaunchPrompt,buildArchivedHandoff,digest,inspectArchive,validId} from '../mindflow-hub/direct-orca-archive.mjs'
 
-const help=`仅处理当前用户的 Orca 本地可见会话。先停止写入并退出 Orca，保留完整原目录和资料库的加密备份。
+const help=`仅备份当前用户的 Orca 本地可见会话。备份前停止写入并退出 Orca，保留原目录和资料库的加密备份。
+已有归档可直接离线使用 list、export、verify、restore 和 handoff，无需安装 Orca。
   backup --source ORCA数据目录 (--session UUID | --all) --out 新备份目录 [--host WorkerID]
   verify --source 备份目录
   restore --source 备份目录 --out 新归档目录
-  handoff --source 归档目录 --session UUID --out 新文本文件
+  list --source 归档目录
+  export --source 归档目录 --session UUID --out 完整历史.json
+  handoff --source 归档目录 --session UUID --out 接力.txt [--instruction-file 新指令.txt]
 默认归档目录为 ~/.mindflow-orca-archive-v1，可用 MINDFLOW_ORCA_ARCHIVE 指定。
-备份和恢复均拒绝覆盖。先 verify 再 restore 到新目录，核对数量、附件缺失和分页，再切换目录；
+重复执行时核验后复用相同输出，不覆盖不同内容。先 verify 再 restore 到新目录，核对数量、附件缺失和分页，再切换目录；
 回退时改回旧目录并重启读取服务。只迁移当前档案可见标签的可见历史，未复制外部引用。
 默认限 local。只有明确需要共享时才指定所属 Worker ID。归档、接力文本含隐私，请勿上传。
-接力仅生成供新节点使用的背景，须核对后另发新指令。不会启动推理、重发消息或改写原绑定。`
+接力仅生成背景或附带新指令的文件，核对后供新直连节点使用。不会启动推理、重发消息或改写原绑定。`
 
 const write=(file,data)=>fs.writeFileSync(file,data,{flag:'wx',mode:0o600})
 const mkdir=dir=>fs.mkdirSync(dir,{mode:0o700})
@@ -155,64 +158,107 @@ async function backup(source,out,{session:sid,all,host='local'}) {
   } finally {fs.rmSync(temp,{recursive:true,force:true})}
 }
 
+const conflict='目标已存在且内容或权限不同，请改用新路径，原件已保留'
 function verify(root,out) {
-  const index=archiveIndex(root)
-  let entries=0,missing=0,attachments=0
-  for (const [id,session] of Object.entries(index.sessions)) {
-    if (!validId(id)) throw Error('归档会话标识无效')
-    const dir=path.join(root,id),dest=out && path.join(out,id)
-    if (out) {mkdir(dest);mkdir(path.join(dest,'attachments'))}
-    const seen=new Set()
-    let cursor,count=0
-    do {
-      const page=readArchivedHistory(id,cursor,root,index.host)
-      const key=cursor ? String(cursor.before) : 'latest'
-      if (seen.has(key) || !page.entries.length) throw Error('归档分页无效')
-      seen.add(key)
-      count+=page.entries.length
-      if (out) write(path.join(dest,key+'.json'),checkedFile(path.join(dir,key+'.json'),session.pages[key]))
-      cursor=page.cursor
-    } while (cursor)
-    if (count!==session.count || seen.size!==Object.keys(session.pages).length) throw Error('归档数量不符')
-    for (const file of session.files) {
-      if (!/^[a-f0-9]{64}(?:\.[a-zA-Z0-9]{1,12})?$/.test(file)) throw Error('归档附件标识无效')
-      const data=checkedFile(path.join(dir,'attachments',file),file.slice(0,64))
-      if (out) write(path.join(dest,'attachments',file),data)
-      attachments++
-    }
-    entries+=count
-    missing+=session.missing
+  const copy=out && ((id,file,data)=>{
+    const dir=path.join(out,id)
+    if (!fs.existsSync(dir)) {mkdir(dir);mkdir(path.join(dir,'attachments'))}
+    write(path.join(dir,file),data)
+  })
+  const {index,sessions}=inspectArchive(root,{copy})
+  if (out) {
+    // Preserve original manifest bytes while checking that the snapshot did not rotate.
+    const data=fs.readFileSync(path.join(root,'manifest.json'))
+    if (!isDeepStrictEqual(JSON.parse(data),index)) throw Error('来源归档有变化，请重试')
+    write(path.join(out,'manifest.json'),data)
+    write(path.join(out,'SHA256'),digest(data))
   }
-  if (out) for (const file of ['manifest.json','SHA256']) write(path.join(out,file),fs.readFileSync(path.join(root,file)))
-  return {sessions:Object.keys(index.sessions).length,entries,attachments,missing,host:index.host}
+  const sum=key=>sessions.reduce((total,s)=>total+s[key],0)
+  return {index,summary:{sessions:sessions.length,entries:sum('count'),attachments:sum('attachments'),
+    missing:sum('missing'),host:index.host}}
+}
+
+function outputFile(dest,text) {
+  if (fs.lstatSync(dest,{throwIfNoEntry:false})) {
+    if (owned(dest).mode & 0o077 || !fs.readFileSync(dest).equals(Buffer.from(text))) throw Error(conflict)
+    return console.log('已核验并复用原文件')
+  }
+  const tmp=fs.mkdtempSync(path.join(path.dirname(dest),'.orca-output-'))
+  try {
+    const file=path.join(tmp,'result')
+    write(file,text)
+    fs.linkSync(file,dest)
+  } finally {fs.rmSync(tmp,{recursive:true,force:true})}
+}
+
+async function publish(action,source,dest,opts) {
+  // Stage outside the active archive. Publish the checksum last, and never
+  // remove an existing target on failure, including competing restores.
+  if (action==='restore' && fs.lstatSync(dest,{throwIfNoEntry:false})) {
+    const {index,summary}=verify(source)
+    if (!isDeepStrictEqual(index,verify(dest).index)) throw Error(conflict)
+    return console.log({...summary,reused:true})
+  }
+  const temp=fs.mkdtempSync(path.join(path.dirname(dest),'.orca-stage-'))
+  try {
+    if (action==='backup') await backup(source,temp,opts)
+    else verify(source,temp)
+    const {index,summary}=verify(temp)
+    try {mkdir(dest)} catch (error) {
+      if (error.code!=='EEXIST') throw error
+      const existing=verify(dest).index
+      // Repeating a backup changes the capture clock, not the source identity.
+      if (action==='backup') index.createdAt=existing.createdAt
+      if (!isDeepStrictEqual(index,existing)) throw Error(conflict)
+      return console.log({...summary,reused:true})
+    }
+    const moved=[]
+    try {
+      for (const name of [...Object.keys(index.sessions),'manifest.json','SHA256']) {
+        fs.renameSync(path.join(temp,name),path.join(dest,name))
+        moved.push(name)
+      }
+    } catch (error) {
+      for (const name of moved.reverse()) fs.renameSync(path.join(dest,name),path.join(temp,name))
+      fs.rmdirSync(dest)
+      throw error
+    }
+    console.log(summary)
+  } finally {fs.rmSync(temp,{recursive:true,force:true})}
 }
 
 async function main() {
   const {values:opts,positionals:[action,...extra]}=parseArgs({allowPositionals:true,options:{
-    source:{type:'string'},out:{type:'string'},host:{type:'string'},session:{type:'string'},all:{type:'boolean'},help:{type:'boolean'}}})
+    source:{type:'string'},out:{type:'string'},host:{type:'string'},session:{type:'string'},all:{type:'boolean'},
+    'instruction-file':{type:'string'},help:{type:'boolean'}}})
   if (opts.help) return console.log(help)
-  if (!opts.source || extra.length || !['backup','verify','restore','handoff'].includes(action)) throw Error(help)
+  const allowed={
+    backup:['session','all','host','out'],verify:[],list:[],restore:['out'],
+    export:['session','out'],handoff:['session','out','instruction-file']
+  }
+  if (!opts.source || extra.length || !Object.hasOwn(allowed,action) ||
+      Object.keys(opts).some(key=>key!=='source' && !allowed[action].includes(key))) throw Error(help)
   const source=path.resolve(opts.source)
-  if (action!=='backup' && (opts.host!==undefined || opts.all || (action!=='handoff' && opts.session!==undefined))) throw Error(help)
-  if (action==='verify') return console.log(verify(source))
+  if (action==='verify') return console.log(verify(source).summary)
+  if (action==='list') return console.log(JSON.stringify(inspectArchive(source).sessions,null,2))
   if (!opts.out) throw Error(help)
   const dest=path.resolve(opts.out)
   const target=path.join(fs.realpathSync(path.dirname(dest)),path.basename(dest))
-  if (target.startsWith(fs.realpathSync(source)+path.sep)) throw Error('目标必须位于来源目录之外')
-  if (action==='handoff') {
-    verify(source)
-    const {sessions,host}=archiveIndex(source)
-    const model=sessions[opts.session]?.model
-    return write(dest,await buildArchivedHandoff({orcaSessionId:opts.session,launchedModel:model},source,host))
+  const origin=fs.realpathSync(source)
+  if (target===origin || target.startsWith(origin+path.sep)) throw Error('目标必须位于来源目录之外')
+  if (action==='backup' || action==='restore') return publish(action,source,dest,opts)
+  const sid=opts.session
+  if (!validId(sid)) throw Error('请用 list 核对会话 UUID')
+  if (action==='export') {
+    const {sessions}=inspectArchive(source,{sid,transcript:true})
+    return outputFile(dest,JSON.stringify(sessions[0],null,2)+'\n')
   }
-  mkdir(dest)
-  try {
-    if (action==='backup') await backup(source,dest,opts)
-    else verify(source,dest)
-    console.log(verify(dest))
-  } catch (error) {
-    fs.rmSync(dest,{recursive:true,force:true})
-    throw error
+  const {host}=archiveIndex(source)
+  const file=opts['instruction-file']
+  if (file!==undefined) {
+    owned(file)
+    return outputFile(dest,await archivedLaunchPrompt(sid,fs.readFileSync(file,'utf8'),source,host))
   }
+  outputFile(dest,await buildArchivedHandoff({orcaSessionId:sid},source,host))
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1})

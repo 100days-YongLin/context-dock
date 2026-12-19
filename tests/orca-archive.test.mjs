@@ -7,7 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import {readOrcaHistory} from '../mindflow-hub/history.mjs'
 import {readChatImageDataUrl} from '../mindflow-hub/images.mjs'
-import {archiveIndex,buildArchivedHandoff,buildLegacyHistory,readArchivedHistory} from '../mindflow-hub/direct-orca-archive.mjs'
+import {unpackPrompt} from '../mindflow-hub/prompt-decoder.mjs'
+import {archiveIndex,digest,buildArchivedHandoff,buildLegacyHistory,readArchivedHistory} from '../mindflow-hub/direct-orca-archive.mjs'
 
 const sqlite='/usr/bin/sqlite3'
 const fixture=(name,run)=>test(name,{skip:!fs.existsSync(sqlite)},async t=>{
@@ -71,7 +72,7 @@ fixture('private visible backup restores offline pagination, scoped images, atta
   fs.renameSync(source,source+'-offline')
   ok('verify','--source',backup)
   ok('restore','--source',backup,'--out',root)
-  assert.notEqual(cli('restore','--source',backup,'--out',root).status,0)
+  assert.match(ok('restore','--source',backup,'--out',root),/reused: true/)
   const read=cursor=>readOrcaHistory(null,sid,cursor,'',{archiveHost:'local'})
   const first=await read(),last=await read(first.cursor)
   assert.equal(first.archived,true)
@@ -169,4 +170,113 @@ fixture('legacy Worker relays verified source, rejects an archived launch receip
   assert.ok(prompt.includes(sid) && prompt.includes('reply-108'))
   assert.equal(node.orcaSessionId,sid)
   assert.ok(!JSON.stringify(state).includes('reply-108'))
+})
+
+fixture('standalone export reads every page, prepares a fresh direct prompt and reuses identical outputs',async ({home,source,backup,root,sid,sql,ok,cli})=>{
+  sql("UPDATE journal_items SET payload_json=json_set(payload_json,'$.body.blocks[0].text',printf('%060000d',42)) WHERE ordinal=52")
+  const args=['backup','--source',source,'--session',sid,'--out',backup]
+  ok(...args)
+  const stamp=fs.statSync(path.join(backup,'SHA256')).ino
+  assert.match(ok(...args),/reused: true/)
+  assert.equal(fs.statSync(path.join(backup,'SHA256')).ino,stamp)
+  sql("UPDATE journal_items SET hidden=1 WHERE ordinal=51")
+  assert.notEqual(cli(...args).status,0)
+  fs.rmSync(source,{recursive:true})
+  const offline=(...args)=>execFileSync(process.execPath,['scripts/migrate-orca-history.mjs',...args],
+    {env:{HOME:home,PATH:'',CONTEXT_DOCK_DISABLE_ORCA_DB:'1'},encoding:'utf8'})
+  offline('restore','--source',backup,'--out',root)
+  fs.rmSync(backup,{recursive:true})
+  const [item]=JSON.parse(offline('list','--source',root))
+  assert.equal(item.orcaSessionId,sid)
+  assert.equal(item.count,103)
+  assert.equal(item.entries,undefined)
+  const output=path.join(home,'full.json')
+  const select=['--source',root,'--session',sid,'--out']
+  offline('export',...select,output)
+  assert.match(offline('export',...select,output),/复用/)
+  const entries=JSON.parse(fs.readFileSync(output)).entries
+  assert.equal(entries.length,103)
+  assert.equal(entries.find(e=>e.ordinal===52).text.length,60000)
+  assert.ok(entries.every((entry,i)=>!i || entry.ordinal>entries[i-1].ordinal))
+  const instruction=path.join(home,'instruction.txt'),prompt=path.join(home,'prompt.txt')
+  fs.writeFileSync(instruction,'只检查当前任务')
+  const handoff=['handoff',...select,prompt,'--instruction-file',instruction]
+  offline(...handoff)
+  const text=fs.readFileSync(prompt,'utf8')
+  assert.equal(unpackPrompt(text),'只检查当前任务')
+  assert.match(text,/"truncated":true/)
+  assert.match(text,/reply-108/)
+  assert.doesNotMatch(text,/归档时可传 nodeId=/)
+  assert.match(offline(...handoff),/复用/)
+  fs.writeFileSync(instruction,'另一条指令')
+  assert.notEqual(cli(...handoff).status,0)
+  assert.equal(fs.readFileSync(prompt,'utf8'),text)
+  assert.equal(fs.existsSync(path.join(home,'.mindflow-direct-v1')),false)
+})
+
+fixture('rejects rehashed overlapping pages and preserves a different restore target',async ({source,backup,root,sid,ok,cli,sql})=>{
+  ok('backup','--source',source,'--all','--out',backup)
+  sql('UPDATE journal_items SET hidden=1 WHERE ordinal=90')
+  ok('backup','--source',source,'--all','--out',root)
+  const prior=archiveIndex(root)
+  assert.notEqual(cli('restore','--source',backup,'--out',root).status,0)
+  assert.deepEqual(archiveIndex(root),prior)
+  const index=archiveIndex(backup)
+  const key=readArchivedHistory(sid,null,backup).cursor.before
+  const file=path.join(backup,sid,key+'.json')
+  const page=JSON.parse(fs.readFileSync(file))
+  page.entries.at(-1).ordinal=key
+  const data=JSON.stringify(page)
+  fs.writeFileSync(file,data)
+  index.sessions[sid].pages[key]=digest(data)
+  fs.writeFileSync(path.join(backup,'manifest.json'),JSON.stringify(index))
+  fs.writeFileSync(path.join(backup,'SHA256'),digest(JSON.stringify(index)))
+  assert.notEqual(cli('verify','--source',backup).status,0)
+  await assert.rejects(buildArchivedHandoff({orcaSessionId:sid},backup))
+})
+
+fixture('handoff validates attachment bytes even when invoked without the CLI',async ({source,root,sid,ok})=>{
+  ok('backup','--source',source,'--all','--out',root)
+  const file=archiveIndex(root).sessions[sid].files[0]
+  fs.writeFileSync(path.join(root,sid,'attachments',file),'damaged')
+  await assert.rejects(buildArchivedHandoff({orcaSessionId:sid},root),/损坏/)
+})
+
+fixture('a restored handoff starts one fresh direct session with the same request on retry and no Orca executable',async ({home,source,backup,root,sid,ok})=>{
+  ok('backup','--source',source,'--session',sid,'--out',backup)
+  ok('restore','--source',backup,'--out',root)
+  fs.rmSync(source,{recursive:true})
+  const prompt=path.join(home,'prompt.txt')
+  const task=path.join(home,'task.txt')
+  fs.writeFileSync(task,'接着核对结果')
+  ok('handoff','--source',root,'--session',sid,'--instruction-file',task,'--out',prompt)
+  for (const file of ['direct-runtime','direct-store','mindflow-lock','direct-image-view'])
+    fs.copyFileSync(new URL('../mindflow-hub/'+file+'.mjs',import.meta.url),path.join(home,file+'.mjs'))
+  fs.writeFileSync(path.join(home,'images.mjs'),'export const saveIncomingImages=()=>[]')
+  fs.writeFileSync(path.join(home,'direct-provider.mjs'),`
+    export const directCapabilities=()=>({codex:true})
+    export const prompts=[]
+    export async function runProvider({prompt,onSession,onEvent}) {
+      prompts.push(prompt)
+      onSession('fixture')
+      onEvent({kind:'message',role:'assistant',text:'收到'})
+    }`)
+  execFileSync(process.execPath,['--input-type=module','-e',`
+    import fs from 'node:fs'
+    import assert from 'node:assert/strict'
+    import {setTimeout as delay} from 'node:timers/promises'
+    import {directSend,directHistory,isDirectSid} from './direct-runtime.mjs'
+    import {prompts} from './direct-provider.mjs'
+    const prompt=fs.readFileSync('prompt.txt','utf8')
+    const request={node:{runtime:'direct',agent:'codex',id:'fresh'},prompt,cwd:process.cwd(),requestId:'migration-01'}
+    const first=await directSend(request)
+    assert.ok(isDirectSid(first.orcaSessionId))
+    assert.notEqual(first.orcaSessionId,process.env.SOURCE_ID)
+    assert.equal((await directSend(request)).orcaSessionId,first.orcaSessionId)
+    for(let i=0;i<100 && (await directHistory(first.orcaSessionId)).state==='working';i++) await delay(10)
+    assert.deepEqual(prompts,[prompt])
+    assert.ok(prompt.includes('首条指令') && prompt.includes('reply-108') && prompt.includes('接着核对结果'))
+    assert.equal((await directHistory(first.orcaSessionId)).lastAssistantMessage,'收到')
+  `],{cwd:home,env:{HOME:home,PATH:'',SOURCE_ID:sid},timeout:10000})
+  assert.deepEqual(archiveIndex(backup),archiveIndex(root))
 })

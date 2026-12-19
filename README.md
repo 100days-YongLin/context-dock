@@ -1,6 +1,6 @@
 # ContextDock · MindFlow
 
-**macOS 内测版**　[内测路线](docs/beta.md) · [定制自己的客户端](docs/client.md) · [提交内测反馈](https://github.com/100days-YongLin/context-dock/issues/new?template=beta-feedback.md)
+**macOS 内测版**　[Android 连接指南](#在-android-手机上连接画布) · [内测路线](docs/beta.md) · [定制自己的客户端](docs/client.md) · [提交内测反馈](https://github.com/100days-YongLin/context-dock/issues/new?template=beta-feedback.md)
 
 **在一台 Mac 上，让多个 Agent 并行工作。** 把飞书需求文档和 GitHub 仓库连到主控任务，主控按职责分派工作。你可以在同一张 **MindFlow** 画布上切换各条对话，查看进度、回答问题、收取交付文件。**ContextDock** 负责把所选资料交给 Agent，并归档结果。
 
@@ -40,6 +40,16 @@ git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HO
 
 ![主控根据飞书需求和 GitHub 仓库分派任务，三个 Agent 并行推进版本发布](docs/images/mindflow.png)
 
+## 在 Android 手机上连接画布
+
+在 Android 8.0 或更新版本上安装独立的 MindFlow App。仓库提供[安卓工程](android/README.md)，可用 Android Studio 打开 `android/`，选择已连接的测试手机并运行 `app`，也可以[自行构建 APK](docs/setup.md#安装-android-app)。
+
+1. 在 Mac 上运行 MindFlow **Dashboard**，打开要共享的画布，在「连接手机」里选择 Android，打开「局域网发现」开关。只运行 Worker 的电脑没有手机入口。
+2. 两端连到同一受信任的局域网，保持手机 App 在前台。点手机上发现的电脑，或在 Mac 的「附近的手机」中点「邀请」，无需填写 IP。
+3. 本人核对两端的**六位码和证书指纹前 12 位**，都一致才在 Mac 上批准。每次只授权一张画布，有效期 15 分钟。期间短暂断线可自动重连，用完在 Mac 上撤销。
+
+Android 模式使用 HTTPS。也可选[网页扫码](docs/setup.md#手机浏览器扫码)，无需安装手机 App，默认 HTTP 未加密。两种入口一次只开一个。[断线排查与撤销授权](docs/setup.md#断线与撤销)
+
 ## 先试用，再开始自己的项目
 
 点「开始使用」→「示例画布 · 零 Token」。关掉引导后，可以从顶部「入门」（窄屏显示「?」）重新进入。
@@ -69,7 +79,7 @@ git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HO
 | 让 Agent 参考网页 | 从任务左侧拉线，粘贴网页链接，给它起个容易辨认的标题。Agent 会收到标题和链接，按需查阅。[查看用法](docs/workflows.md#把网页作为上游资料) |
 | 让 Agent 在后台处理网页 | 在本机 Orca 托管的 Codex 对话里点[「后台浏览器」](docs/workflows.md#后台浏览器)。首次使用自动安装、注册并自检，登录状态与日常 Chrome 分开。 |
 | 关联 HZPJ 事项 | 把项目连到任务上游做查询，连到下游并明确要求交付才会写入。需要另行配置个人 MCP。 |
-| 在手机上处理任务 | 在本机 App 选择画布，打开[连接手机](docs/setup.md#网页入口与手机访问)，扫码并核对六位码。默认 HTTP 未加密，只在受信任的 Wi-Fi 开启，用完关闭。 |
+| 在手机上处理任务 | 在 Mac 打开「连接手机」，选择 [Android 自动发现](docs/setup.md#局域网发现与配对)或[网页扫码](docs/setup.md#手机浏览器扫码)。 |
 | 查看直连引擎的能力 | 在直连任务中单独发送 `/help`，按当前引擎实际支持的[原生指令](docs/workflows.md#直连原生指令)操作。 |
 | 从另一台机器继续 | 可选部署 Hub 和 Worker。先准备好目标机上的目录和账号，文件不会随路径自动迁移。 |
 

@@ -1,3 +1,5 @@
+import {browserConfig} from './direct-browser.mjs'
+import {codexModels,modelMismatch,validModelId} from './direct-catalog.mjs'
 import {codexQuery,runCodexCommand} from './direct-command-codex.mjs'
 const tools=new Set(['commandExecution','fileChange','mcpToolCall','dynamicToolCall','webSearch','imageView','imageGeneration','collabAgentToolCall'])
 
@@ -62,6 +64,10 @@ export async function runCodex(rpc,options) {
     const item=p.item
     const done=method==='item/completed'
     if (item.type==='fileChange' && !done) changes.set(item.id,item.changes?.map(c=>c.path).join('\n'))
+    if (item.type==='imageView') {
+      if (done) emit({kind:'imageView',item})
+      return
+    }
     if (done && item.type==='agentMessage' && item.text && !streamed.has(item.id)) message(item.text)
     if (tools.has(item.type)) emit({kind:'tool',name:item.tool || item.type,state:done?item.status || 'completed':'running'})
   }
@@ -71,17 +77,33 @@ export async function runCodex(rpc,options) {
   await rpc.call('initialize',{clientInfo:{name:'mindflow',version:'1.0.0'}})
   rpc.notify('initialized',{})
   if (await codexQuery(rpc,options,message)) return
+  // Only the router's unwrapped user message may authorize browser access.
   const params={cwd,approvalPolicy:'on-request',approvalsReviewer:'user',
-    config:{mcp_servers:{context_dock:{...mcp,required:true}}}}
-  if (model) params.model=model
+    config:{mcp_servers:{context_dock:{...mcp,required:true},...browserConfig(command?'':options.browserPrompt)}}}
+  const level=effort && effort!=='default'?effort:''
+  const models=model || level?await codexModels(rpc):[]
+  if (model) {
+    const selected=models.find(m=>m.id===model)
+    if (!selected || (level && !selected.efforts.includes(level))) throw modelMismatch()
+    params.model=model
+  }
+  if (level) params.config.model_reasoning_effort=level
   if (providerId) params.threadId=providerId
   const result=await rpc.call(providerId?'thread/resume':'thread/start',params)
   threadId=result.thread.id
+  // An empty new thread is not resumable. Reject a substituted model before
+  // binding it locally or dispatching a prompt / auto-starting a goal.
+  const actual=result.model || result.thread.model
+  if (model && model!==actual) throw modelMismatch()
+  if (level && (!models.find(m=>m.id===actual)?.efforts.includes(level) ||
+      (result.reasoningEffort ?? result.thread.reasoningEffort)!==level)) throw modelMismatch()
   await save(threadId)
+  if (validModelId(actual)) await options.onModel?.(actual)
   if (command) return runCodexCommand(rpc,{command,threadId,message,answer:respond,render})
   const input=[{type:'text',text:prompt,text_elements:[]},...images.map(({path})=>({type:'localImage',path}))]
   const turnParams={threadId,input}
-  if (effort && effort!=='default') turnParams.effort=effort
+  if (model) turnParams.model=model
+  if (level) turnParams.effort=level
   startTurn=rpc.call('turn/start',turnParams).then(({turn})=>{
     if (!turn.id || turnId && turn.id!==turnId) throw Error('Codex 轮次不匹配')
     turnId=turn.id

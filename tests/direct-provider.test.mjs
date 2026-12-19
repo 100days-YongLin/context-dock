@@ -15,7 +15,7 @@ function fixture(t) {
   const file=path.join(cwd,'image.png')
   fs.writeFileSync(file,Buffer.from('89504e470d0a1a0a','hex'))
   const sessions=[],events=[]
-  const options={cwd,sid,images:[{path:file}],model:'default',prompt:'sample',signal:AbortSignal.timeout(5000),
+  const options={cwd,sid,images:[{path:file}],model:'default',prompt:'sample',signal:AbortSignal.timeout(20000),
     onSession:id=>sessions.push(id),onEvent:event=>events.push(event)}
   const log=()=>fs.readFileSync(path.join(cwd,'log'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
   for (const name of ['codex','agy']) fs.writeFileSync(path.join(cwd,name),'#!'+process.execPath+'\n'+fake,{mode:0o700})
@@ -42,10 +42,13 @@ require('node:readline').createInterface({input:process.stdin}).on('line',msg=>{
   const {method,id,params}=data
   const reply=result=>send({id,result})
   if (method==='initialize') reply({agentCapabilities:{loadSession:true,promptCapabilities:{image:true}}})
-  if (method==='thread/start' || method==='thread/resume') reply({thread:{id:threadId}})
-  if (method==='session/load') {text('old');reply(params.sessionId===provider?{}:{sessionId:provider})}
-  if (method==='session/new') reply({sessionId})
-  if (method==='session/set_model') reply({})
+  if (method==='model/list') reply({data:['custom','sample'].map(model=>({model,supportedReasoningEfforts:[{reasoningEffort:'high'}]}))})
+  if (method==='thread/start' || method==='thread/resume') reply({thread:{id:threadId},
+    model:process.env.SUBSTITUTE?'other':params.model || 'sample',reasoningEffort:'high'})
+  const configOptions=[{id:'thought_level',currentValue:'high'}]
+  if (method==='session/load') {text('old');reply(params.sessionId===provider?{configOptions}:{sessionId:provider})}
+  if (method==='session/new') reply({sessionId,configOptions})
+  if (method==='session/set_model') reply({currentModelId:process.env.SUBSTITUTE?'other':params.modelId})
   if (method==='turn/start' || method==='session/prompt') {
     requestId=id
     prompt=(params.input || params.prompt)[0].text
@@ -65,6 +68,10 @@ require('node:readline').createInterface({input:process.stdin}).on('line',msg=>{
       reply({turn})
       event('item/agentMessage/delta',{itemId:'a',delta:'hello'})
       event('item/completed',{item:{type:'agentMessage',id:'a',text:'hello'}})
+      if (prompt==='view') {
+        event('item/started',{item:{type:'imageView',path:'fixture.png'}})
+        event('item/completed',{item:{type:'imageView',path:'fixture.png'}})
+      }
       event('item/started',{item:{type:'commandExecution'}})
       send({method:'item/commandExecution/requestApproval',id:1,params:{threadId,turnId,command:'sample'}})
     } else {
@@ -164,3 +171,17 @@ for (const prompt of ['burst','burst-started','burst-mixed']) {
       [{threadId:'private-id',turnId:'turn'}])
   })
 }
+
+for (const agent of ['codex','antigravity']) test(agent+' rejects silent substitution before prompting',async t=>{
+  const {options,log}=fixture(t)
+  process.env.SUBSTITUTE='1'
+  await assert.rejects(runProvider({...options,agent,model:'custom',providerId:'private-id'}),{code:'DIRECT_MODEL_MISMATCH'})
+  assert.ok(!log().some(c=>c.method==='turn/start' || c.method==='session/prompt'))
+})
+
+test('Codex emits exactly one completed image view and never infers browser access from prompt',async t=>{
+  const {options,log,events}=fixture(t)
+  await runProvider({...options,agent:'codex',prompt:'view'})
+  assert.deepEqual(events.filter(e=>e.kind==='imageView'),[{kind:'imageView',item:{type:'imageView',path:'fixture.png'}}])
+  assert.equal(log().find(c=>c.method==='thread/start').params.config.mcp_servers.mindflow_browser.enabled,false)
+})

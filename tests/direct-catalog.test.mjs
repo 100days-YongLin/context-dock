@@ -1,0 +1,108 @@
+import test from 'node:test'
+import {execFileSync} from 'node:child_process'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import {directCatalog,refreshDirectCatalog,codexModels,agyModelRows} from '../mindflow-hub/direct-catalog.mjs'
+import {selectAgyModel} from '../mindflow-hub/direct-agy-model.mjs'
+
+function fixture(t) {
+  const env=process.env
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'direct-catalog-'))
+  process.env={HOME:dir,PATH:dir,MINDFLOW_TEST_DIRECT_CATALOG:'1'}
+  t.after(()=>{process.env=env;fs.rmSync(dir,{recursive:true,force:true})})
+  const cli=(name,code)=>fs.writeFileSync(path.join(dir,name),'#!'+process.execPath+'\n'+code,{mode:0o700})
+  return {dir,cli}
+}
+
+const codex=String.raw`
+const fs=require('node:fs')
+require('node:readline').createInterface({input:process.stdin}).on('line',s=>{
+  const {method,id,params}=JSON.parse(s)
+  fs.appendFileSync(process.env.HOME+'/calls',method+'\n')
+  const reply=result=>console.log(JSON.stringify({id,result}))
+  if (method==='initialize') reply({})
+  if (method==='account/read') reply({account:process.env.OUT?null:{email:'private@example.test'},requiresOpenaiAuth:true})
+  if (method==='model/list') {
+    if (params.cursor==='p2') return reply({data:[{id:'second'},{id:'hidden',hidden:true},{id:'first'}]})
+    reply({data:[{id:'alias',model:'first',displayName:'First',isDefault:true,defaultReasoningEffort:'ultra',
+      supportedReasoningEfforts:[{reasoningEffort:'ultra'},{reasoningEffort:'persistent'}]}],nextCursor:'p2'})
+  }
+})`
+const agy=String.raw`
+if (process.argv[2]!=='models') process.exit(1)
+if (process.env.OUT) {console.error('Please sign in to view available models.');process.exit(1)}
+console.log('a-medium\tModel A (Medium)\na-low\tModel A (Low)\nb\tModel B')`
+
+test('host discovery is synchronous, coalesces probes, pages and keeps identity private',async t=>{
+  const {dir,cli}=fixture(t)
+  assert.deepEqual(directCatalog().directStatus,{codex:'missing',antigravity:'missing'})
+  cli('codex',codex)
+  cli('agy',agy)
+  assert.deepEqual(directCatalog().directStatus,{codex:'unknown',antigravity:'unknown'})
+  const [result]=await Promise.all([refreshDirectCatalog(),refreshDirectCatalog()])
+  assert.deepEqual(result.directStatus,{codex:'ready',antigravity:'ready'})
+  assert.deepEqual(result.directModels.codex,[
+    {id:'first',label:'First',isDefault:true,defaultEffort:'ultra',efforts:['ultra','persistent']},
+    {id:'second',label:'second',efforts:[]}
+  ])
+  assert.deepEqual(result.directModels.antigravity,[
+    {id:'a',label:'Model A',efforts:['medium','low']},{id:'b',label:'Model B',efforts:[]}
+  ])
+  assert.doesNotMatch(JSON.stringify(result),/private/)
+  result.directModels.codex.length=0
+  assert.equal(directCatalog().directModels.codex.length,2)
+  assert.equal(fs.readFileSync(path.join(dir,'calls'),'utf8').trim(),'initialize\ninitialized\naccount/read\nmodel/list\nmodel/list')
+  process.env.OUT='1'
+  assert.deepEqual((await refreshDirectCatalog()).directStatus,{codex:'signed-out',antigravity:'signed-out'})
+})
+
+test('catalog rejects cycles and preserves non-variant model identifiers',async()=>{
+  await assert.rejects(codexModels({call:async()=>({data:[],nextCursor:'repeat'})}),/分页/)
+  assert.deepEqual(agyModelRows('notice\nexample-low\tExample\nbad id\tBad'),[{id:'example-low',label:'Example',efforts:[]}])
+})
+
+test('stalled probes time out without blocking snapshots', {timeout:22000},async t=>{
+  const {cli}=fixture(t)
+  for (const name of ['codex','agy']) cli(name,'setInterval(()=>{},5000)')
+  const result=refreshDirectCatalog()
+  assert.equal(directCatalog().directStatus.codex,'unknown')
+  assert.deepEqual((await result).directStatus,{codex:'error',antigravity:'error'})
+})
+
+test('ACP verifies base model and thought level after each change, including legacy IDs',async()=>{
+  const config=(model,level)=>[
+    {id:'model',currentValue:model,options:[{value:'a'},{value:'b'}]},
+    {id:'thought_level',currentValue:level,options:[{value:'medium'},{value:'low'}]}
+  ]
+  const session={configOptions:config('a','medium'),models:{currentModelId:'a-medium',availableModels:[{modelId:'b-low'}]}}
+  const calls=[],confirmed=[]
+  const rpc={call:async(method,p)=>{
+    calls.push([method,p.configId,p.value])
+    return {configOptions:config('b',p.configId==='model'?'medium':'low')}
+  }}
+  await selectAgyModel(rpc,session,'s','b-low','',id=>confirmed.push(id))
+  assert.deepEqual(calls,[['session/set_config_option','model','b'],['session/set_config_option','thought_level','low']])
+  assert.deepEqual(confirmed,['b'])
+  for (const [model,level] of [['b-low','high'],['a','high'],['missing','low'],['b','low']]) {
+    await assert.rejects(selectAgyModel({call:async()=>({configOptions:config('a','medium')})},session,'s',model,level),
+      {code:'DIRECT_MODEL_MISMATCH'})
+  }
+})
+
+test('test contexts and inherited child environments never launch catalog CLIs implicitly',async t=>{
+  const {dir,cli}=fixture(t)
+  const marker="require('node:fs').mkdirSync(process.env.HOME+'/.gemini',{recursive:true})"
+  cli('codex',marker)
+  cli('agy',marker)
+  delete process.env.MINDFLOW_TEST_DIRECT_CATALOG
+  process.env.NODE_TEST_CONTEXT='child-v8'
+  assert.deepEqual(directCatalog().directStatus,{codex:'unknown',antigravity:'unknown'})
+  await refreshDirectCatalog()
+  const url=new URL('../mindflow-hub/direct-catalog.mjs',import.meta.url)
+  execFileSync(process.execPath,['--input-type=module','-e',
+    "import {directCatalog,refreshDirectCatalog} from '"+url.href+"'; directCatalog(); await refreshDirectCatalog()"],
+    {env:process.env,timeout:5000})
+  assert.equal(fs.existsSync(path.join(dir,'.gemini')),false)
+})

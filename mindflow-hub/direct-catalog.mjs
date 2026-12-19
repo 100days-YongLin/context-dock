@@ -1,0 +1,125 @@
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {mkdtemp,rm} from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import {withRpc} from './direct-rpc.mjs'
+import {cliEnvironment,executable} from './direct-catalog-cli.mjs'
+
+// Test fixtures may replace process.env after import. Child processes inherit
+// NODE_TEST_CONTEXT too. Only catalog tests with isolated binaries opt in.
+const testContext=Boolean(process.env.NODE_TEST_CONTEXT)
+const run=promisify(execFile)
+const agents=['codex','antigravity']
+const timeout=12000
+const effortPattern=/^[a-z][a-z0-9_-]{0,31}$/
+const variants=/^(.+)-(minimal|low|medium|high|xhigh|max|ultra|persistent)$/
+export const validModelId=id=>typeof id==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,159}$/.test(id) && !id.includes('::')
+const label=(name,id)=>typeof name==='string' && name.trim() && !/[\x00-\x1f\x7f]/.test(name)?name.trim().slice(0,120):id
+
+export function modelMismatch() {
+  return Object.assign(Error('引擎未确认指定的模型或思考强度，已停止执行'),{code:'DIRECT_MODEL_MISMATCH'})
+}
+
+export async function codexModels(rpc) {
+  const rows=new Map(),seen=new Set()
+  let cursor
+  do {
+    const page=await rpc.call('model/list',{limit:100,includeHidden:false,...(cursor?{cursor}:{})},timeout)
+    for (const item of page.data) {
+      const id=item.model || item.id
+      if (item.hidden || !validModelId(id) || rows.has(id)) continue
+      const efforts=[...new Set((item.supportedReasoningEfforts || []).map(e=>e.reasoningEffort).filter(e=>typeof e==='string' && effortPattern.test(e)))]
+      const row={id,label:label(item.displayName,id),efforts}
+      if (efforts.includes(item.defaultReasoningEffort)) row.defaultEffort=item.defaultReasoningEffort
+      if (item.isDefault===true) row.isDefault=true
+      rows.set(id,row)
+    }
+    cursor=page.nextCursor
+    if (cursor && (typeof cursor!=='string' || seen.has(cursor) || seen.size>=50)) throw Error('模型目录分页异常')
+    seen.add(cursor)
+  } while (cursor)
+  return [...rows.values()]
+}
+
+// agy models prints one TSV row per model + thought level. Only merge a
+// suffix when the display label independently confirms the same level.
+export function agyModelRows(text) {
+  const rows=new Map()
+  for (const line of text.split(/\r?\n/)) {
+    const [raw,name]=line.split('\t')
+    if (!validModelId(raw) || !name?.trim()) continue
+    const match=variants.exec(raw)
+    const level=match && name.trim().toLowerCase().endsWith(' ('+match[2]+')')?match[2]:''
+    const id=level?match[1]:raw
+    if (!validModelId(id)) continue
+    if (!rows.has(id)) rows.set(id,{id,label:label(level?name.trim().slice(0,-level.length-3):name,id),efforts:[]})
+    const {efforts}=rows.get(id)
+    if (level && !efforts.includes(level)) efforts.push(level)
+  }
+  return [...rows.values()]
+}
+
+async function probe(agent,file) {
+  if (!file) return {status:'missing',models:[]}
+  let cwd
+  const env=cliEnvironment(os.tmpdir())
+  try {
+    cwd=await mkdtemp(path.join(os.tmpdir(),'mindflow-catalog-'))
+    env.PWD=cwd
+    let models=[],status='unknown'
+    if (agent==='codex') {
+      await withRpc({file,args:['app-server','--stdio'],cwd,env,signal:AbortSignal.timeout(timeout)},async rpc=>{
+        await rpc.call('initialize',{clientInfo:{name:'mindflow',version:'1.0.0'}})
+        rpc.notify('initialized',{})
+        const auth=await rpc.call('account/read',{refreshToken:false})
+        if (auth.account || auth.requiresOpenaiAuth===false) status='ready'
+        else if (auth.account===null && auth.requiresOpenaiAuth===true) status='signed-out'
+        models=await codexModels(rpc)
+      })
+    } else {
+      const {stdout}=await run(file,['models'],{cwd,env,timeout,killSignal:'SIGKILL',maxBuffer:512*1024})
+      models=agyModelRows(stdout)
+      status='ready'
+    }
+    return {models,status:!models.length && status==='ready'?'error':status}
+  } catch (e) {
+    const login=/please sign in|authentication required|not logged in|请先在本机登录引擎/i.test([e.message,e.stderr,e.stdout].join(' '))
+    return {status:login?'signed-out':'error',models:[]}
+  } finally {
+    if (cwd) await rm(cwd,{recursive:true,force:true}).catch(()=>{})
+  }
+}
+
+let state
+function current() {
+  const files=[executable('codex'),executable('agy')]
+  const disabled=(testContext || !!process.env.NODE_TEST_CONTEXT) && process.env.MINDFLOW_TEST_DIRECT_CATALOG!=='1'
+  const key=JSON.stringify([disabled,process.env.HOME,process.env.CODEX_HOME,...files])
+  if (state?.key!==key) state={key,files,disabled,directModels:{codex:[],antigravity:[]},
+    directStatus:Object.fromEntries(agents.map((agent,i)=>[agent,files[i]?'unknown':'missing'])),expires:0}
+  return state
+}
+const snapshot=({directModels,directStatus})=>structuredClone({directModels,directStatus})
+function refresh(cache) {
+  if (cache.disabled) return
+  if (!cache.pending) cache.pending=Promise.all(agents.map(async(agent,i)=>{
+    const {status,models}=await probe(agent,cache.files[i])
+    cache.directModels[agent]=models
+    cache.directStatus[agent]=status
+  })).finally(()=>{
+    cache.pending=null
+    cache.expires=Date.now()+(Object.values(cache.directStatus).every(s=>s==='ready' || s==='missing')?300000:30000)
+  })
+  return cache.pending
+}
+export function directCatalog() {
+  const cache=current()
+  if (cache.expires<=Date.now()) void refresh(cache)
+  return snapshot(cache)
+}
+export async function refreshDirectCatalog() {
+  const cache=current()
+  await refresh(cache)
+  return snapshot(cache)
+}

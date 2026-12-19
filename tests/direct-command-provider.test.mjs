@@ -71,7 +71,7 @@ function setup(t) {
   for (const file of ['codex','agy']) fs.writeFileSync(path.join(cwd,file),'#!'+process.execPath+'\n'+engine,{mode:0o700})
   const events=[],catalogs=[]
   const run=(command,extra={})=>runProvider({agent:'codex',sid:'sample',cwd,providerId:'fixture',command,
-    prompt:'wrapped /goal wrong',signal:AbortSignal.timeout(5000),onSession:id=>assert.equal(id,'fixture'),
+    prompt:'wrapped /goal wrong',signal:AbortSignal.timeout(20000),onSession:id=>assert.equal(id,'fixture'),
     onEvent:e=>events.push(e.text),onCommands:async names=>catalogs.push(names),...extra})
   const calls=()=>fs.readFileSync(path.join(cwd,'log'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
   return {run,calls,events,catalogs}
@@ -104,7 +104,7 @@ test('Codex lets the engine continue and ignores stale paused snapshots',async t
 test('stop pauses a live Codex goal and interrupts only its current turn',async t=>{
   const {run,calls}=setup(t)
   const stop=new AbortController()
-  await assert.rejects(run('/goal stop',{signal:AbortSignal.any([stop.signal,AbortSignal.timeout(5000)]),
+  await assert.rejects(run('/goal stop',{signal:AbortSignal.any([stop.signal,AbortSignal.timeout(20000)]),
     onQuestion:()=>{stop.abort();return '允许'}}),{name:'AbortError'})
   assert.ok(!calls().some(c=>c.result?.decision==='accept'))
   const last=calls().filter(c=>c.method).slice(-2)

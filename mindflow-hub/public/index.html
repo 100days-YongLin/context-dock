@@ -3156,6 +3156,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 #modal-panel:has(#mobile-pair) .mf-symbol svg { width:38px; height:38px; }
 #modal-panel:has(#mobile-pair) [data-action=close-modal] { background:none; border:0; align-self:flex-start; }
 #mobile-pair-btn[hidden],#mobile-error:empty,#mobile-actions:empty { display:none; }
+#phone-account { border:1px solid var(--dlg-line); border-radius:14px; overflow-wrap:anywhere; }
+#phone-account-toggle { display:flex; gap:10px; align-items:center; padding:12px; width:100%; background:var(--accent-soft); color:var(--pair-blue); border:0; border-radius:inherit; cursor:pointer; text-align:left; font:inherit; }
+#phone-account-toggle:hover { background:color-mix(in srgb,var(--pair-blue) 15%,transparent); }
+#phone-account-toggle span { flex:1; }
+#phone-account-toggle small { display:block; margin-top:3px; color:var(--fg-2); }
+#phone-account-toggle svg { width:20px; height:20px; flex:none; }
+#phone-account-toggle[aria-expanded=true] .chev { transform:rotate(180deg); }
+#phone-account-info { padding:12px; }
+#phone-account-content,.phone-account-scope { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+#phone-account-content input { margin-top:5px; }
+#phone-account-content :is(.phone-account-buttons,.phone-account-row) { display:flex; align-items:center; gap:10px; }
+.phone-account-buttons button { flex:1; }
+#phone-account-content > button { justify-content:center; }
+.phone-account-row { justify-content:space-between; }
+.phone-account-scope { gap:4px; border-left:3px solid var(--pair-blue); padding-left:10px; }
+.phone-account-scope[data-online=true] { border-color:light-dark(#279846,#72df42); }
+#phone-account-notice:not(:empty) { display:block; margin-top:8px; color:var(--danger); }
+#modal-panel:has(#phone-account-toggle[aria-expanded=true]):has(#mobile-pair[data-running=false]) :is(#mobile-pair,#mobile-actions) { display:none; }
 #mobile-pair { overflow-wrap:anywhere; gap:10px; }
 #mobile-pair :is(.pair-device,.pair-section,.pair-switch) { display:flex; align-items:center; gap:10px; }
 #mobile-pair :is(.pair-switch,.pair-section) { justify-content:space-between; }
@@ -17265,14 +17283,164 @@ SOFTWARE.
     return {open,sync};
   })();
 
+  // The account and LAN gateway have independent lifetimes. Only the local
+  // Dashboard owns the login session. Do not retain credentials in UI state.
+  function mobileAccountPanel(alive,current) {
+    const panel=byId('phone-account'),toggle=byId('phone-account-toggle');
+    const content=byId('phone-account-content'),info=byId('phone-account-info');
+    const notice=byId('phone-account-notice'),hint=byId('phone-account-hint');
+    const action=(op,label,style='')=>`<button type="button" class="icon-pill-btn ${style}" data-cloud="${op}">${label}</button>`;
+    const title=()=>current()?activePage().title || '未命名画布':'';
+    const privacy='<small>使用同一账号的手机可查看所选画布的对话、下发任务和确认审批。连接使用 HTTPS，内容经服务器中转，服务器可读取明文。</small>';
+    const loginHint='手机用同一账号，跨网络访问';
+    let state,busy=false,nextCheck=0,scope='',revision=0;
+    const statusText=()=>state?.running?(state.online?'正在分享':'等待连接'):'未分享';
+    function clearPassword() {
+      const field=content.querySelector('input[type=password]');
+      if (field) field.value='';
+    }
+    function render() {
+      const {username,running,online,label,pageId,error}=state;
+      scope=title();
+      notice.textContent=error || '';
+      hint.textContent=running?statusText()+' · '+label:username?'已登录 · '+username:loginHint;
+      if (!username) {
+        content.innerHTML=`<label>MindFlow 账号<input class="mf-input" id="phone-account-name" type="text" autocomplete="off"
+          autocapitalize="off" spellcheck="false" placeholder="3–32 位英文字母、数字或 _ . -"></label>
+          <label>密码<input class="mf-input" id="phone-account-password" type="password" autocomplete="off" placeholder="10–128 个字符"></label>
+          <div class="phone-account-buttons">${action('cloudRegister','注册账号')}${action('cloudLogin','登录','primary')}</div>
+          <small>本机保持登录，最长 30 天。登录后需单独开启分享。</small>`;
+        return;
+      }
+      const canvas=running?label || ui.snap.pages.find(p=>p.id===pageId)?.title || '已选画布':scope;
+      content.innerHTML=`<div class="phone-account-row"><strong>${esc(username)}</strong>
+        ${action('cloudLogout',running?'停止分享并退出':'退出登录','ghost')}</div>
+        <div class="phone-account-scope" data-online="${running && online}">
+          <small>${running?statusText():'将分享当前画布'}</small><strong>${esc(canvas || '请先打开要分享的画布')}</strong>
+        </div>${privacy}
+        <small>关闭此窗口后分享会继续。手动停止或重启本机 Dashboard 后分享结束。</small>
+        ${running?action('cloudStop','停止跨网分享','mf-danger-btn'):scope?action('cloudStart','分享当前画布','primary'):''}`;
+    }
+    async function request(op) {
+      if (busy || info.hidden || !alive() || !clientLocal(ui.snap)) return;
+      const auth=op==='cloudLogin' || op==='cloudRegister';
+      const input={op};
+      if (auth) {
+        const user=byId('phone-account-name'),password=byId('phone-account-password');
+        if (!user || !password || state?.username) return;
+        if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(user.value)) {
+          notice.textContent='账号限 3–32 位英文字母、数字、下划线、点或短横线，不区分大小写。';
+          user.focus();return;
+        }
+        const length=[...password.value].length;
+        if (length<10 || length>128) {
+          notice.textContent='密码需为 10–128 个字符，空格也计入长度。';
+          password.focus();return;
+        }
+        input.username=user.value;
+        input.password=password.value;
+        clearPassword();
+      } else if (op==='cloudStart') {
+        if (!state?.username || state.running || !current() || !scope || scope!==title()) {
+          render();notice.textContent='画布已变化，请重新核对后再分享。';return;
+        }
+        input.pageId=activePage().id;
+        input.label=scope;
+      }
+      const polling=op==='cloudStatus' && !!state?.running;
+      const token=++revision;
+      nextCheck=Infinity;
+      if (!polling) {
+        busy=true;
+        content.inert=true;
+        notice.textContent='';
+        panel.setAttribute('aria-busy','true');
+      }
+      try {
+        const response=callHub('mindflow.mobile',input);
+        delete input.password;
+        const result=await response;
+        if (revision!==token || !alive() || !clientLocal(ui.snap)) return;
+        if (typeof result?.username!=='string' || typeof result.running!=='boolean' || typeof result.online!=='boolean')
+          throw Error('账号服务不可用');
+        const {username,running,online,pageId,label,error}=result;
+        const updated={username,running,online,pageId,label,error};
+        if (!polling || JSON.stringify(state)!==JSON.stringify(updated) || notice.textContent!==(error || '')) {
+          state=updated;
+          render();
+        }
+      } catch (err) {
+        if (revision!==token || !alive()) return;
+        if (auth) {
+          // Never echo the request, transport error or a rejected credential.
+          const known=['无法注册，请检查账号是否已使用','账号已注册','账号或密码错误','当前请求过多，请稍后重试','无法连接账号服务，请检查网络'];
+          notice.textContent=known.includes(err.message)?err.message:'未能确认登录，请检查账号和网络，重新打开账号面板核对。';
+        } else {
+          state=null;
+          hint.textContent='分享状态未确认';
+          content.innerHTML=action('cloudStatus','重新检查');
+          notice.textContent='无法确认账号或分享状态，请检查本机 Dashboard 后刷新。';
+        }
+      } finally {
+        if (revision===token) {
+          nextCheck=Date.now()+3500;
+          busy=false;
+          content.inert=false;
+          panel.removeAttribute('aria-busy');
+        }
+      }
+    }
+    toggle.onclick=()=>{
+      if (busy) return;
+      clearPassword();
+      revision++;
+      info.hidden=!info.hidden;
+      toggle.setAttribute('aria-expanded',String(!info.hidden));
+      content.replaceChildren();
+      notice.textContent='';
+      if (!info.hidden) {
+        state=null;
+        content.textContent='正在检查账号…';
+        void request('cloudStatus');
+      }
+    };
+    content.onclick=e=>{
+      const b=e.target.closest('[data-cloud]');
+      if (b?.isConnected) void request(b.dataset.cloud);
+    };
+    content.onkeydown=e=>{
+      if (e.key!=='Enter' || e.isComposing || e.repeat || !e.target.matches('input')) return;
+      e.preventDefault();
+      if (e.target.id==='phone-account-name') byId('phone-account-password').focus();
+      else void request('cloudLogin');
+    };
+    hint.textContent=loginHint;
+    return {
+      tick() {
+        if (info.hidden || busy || document.hidden) return;
+        if (state?.running && Date.now()>=nextCheck) void request('cloudStatus');
+        else if (state?.username && !state.running && title()!==scope) render();
+      },
+      dispose() {clearPassword();state=null;content.replaceChildren();}
+    };
+  }
+
+
   // Pairing tickets live only in the open dialog. Opening it never starts discovery.
   byId('mobile-pair-btn').onclick=()=>{
     if (!clientLocal(ui.snap)) return;
     const page=ui.activeOverview?null:activePage();
     const phone=byId('mobile-pair-btn').querySelector('svg').outerHTML;
     const privacy='授权后可查看对话、下发任务和确认审批。';
-    openModal(formHead('连接手机','laptop','仅限当前画布 · '+(page?.title || '未选择'))+
-      '<div class="mf-body"><div id="mobile-pair" class="mf-section">正在检查连接…</div><small role="alert" id="mobile-error"></small></div>'+
+    openModal(formHead('连接手机','laptop','当前画布 · '+(page?.title || '未选择'))+
+      '<div class="mf-body">'+
+      `<section id="phone-account">
+        <button type="button" id="phone-account-toggle" aria-expanded="false" aria-controls="phone-account-info">
+          ${ICONS.globe}<span><strong>账号跨网</strong><small id="phone-account-hint"></small></span>${ICONS.chevDown}
+        </button>
+        <div id="phone-account-info" hidden><div id="phone-account-content"></div><small role="alert" id="phone-account-notice"></small></div>
+      </section>`+
+      '<div id="mobile-pair" class="mf-section">正在检查连接…</div><small role="alert" id="mobile-error"></small></div>'+
       '<footer class="mf-foot" id="mobile-actions"></footer>');
     const box=byId('mobile-pair'),foot=byId('mobile-actions'),error=byId('mobile-error');
     const head=byId('modal-panel').querySelector('.mf-head');
@@ -17280,6 +17448,7 @@ SOFTWARE.
     let state,mode='android',address='',signature='',busy=false,stopped=false,refreshAt=0,sequence=0,notice='';
     const alive=()=>!stopped && modal.open && box.isConnected;
     const current=()=>page && !ui.activeOverview && page.id===activePage()?.id;
+    const account=mobileAccountPanel(alive,current);
     const time=t=>new Date(t).getTime();
     const remaining=()=>Math.ceil((time(state.expiresAt)-Date.now())/1000);
     const button=(op,label,style='',id='',disabled=false)=>`<button type="button" class="icon-pill-btn ${style}" data-mobile="${op}" data-id="${esc(id)}" ${disabled?'disabled':''}>${label}</button>`;
@@ -17291,7 +17460,7 @@ SOFTWARE.
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 0 1 16-5l2 3m0-6v6h-6M21 13a9 9 0 0 1-16 5l-2-3m0 6v-6h6"/></svg></button>`;
 
     function discoverySwitch(running,available=true) {
-      const label=running?'关闭连接并撤销全部授权':'在受信任的 Wi-Fi 开启局域网发现';
+      const label=running?'关闭局域网连接并撤销局域网授权':'在受信任的 Wi-Fi 开启局域网发现';
       return `<div class="pair-switch" data-on="${running}"><span>局域网发现${running?'已开启':'已关闭'}</span>
         <button type="button" role="switch" aria-checked="${running}" aria-label="${label}" title="${label}"
           ${available?'data-mobile="'+(running?'stop':'start')+'"':'disabled'}></button></div>`;
@@ -17299,7 +17468,7 @@ SOFTWARE.
     function setup(addresses) {
       const android=mode==='android';
       let body=state.mode?`<div class="pair-modes" role="group" aria-label="连接方式">
-        <button type="button" aria-pressed="${android}" data-mobile="android">Android · 推荐</button>
+        <button type="button" aria-pressed="${android}" data-mobile="android">Android 局域网</button>
         <button type="button" aria-pressed="${!android}" data-mobile="web">网页扫码</button></div>`:'';
       if (notice) body+='<small role="status">'+notice+'</small>';
       if (android) body+=discoverySwitch(false,!!addresses.length);
@@ -17375,24 +17544,25 @@ SOFTWARE.
 
     function render() {
       const {running,url,pending,addresses=[],pageId}=state;
+      box.dataset.running=String(!!running);
       const left=remaining(),same=current() && (!running || pageId===page.id);
       const devices=(state.devices || []).filter(d=>time(d.expiresAt)>Date.now());
       const title=running?ui.snap.pages.find(p=>p.id===pageId)?.title:page?.title;
       const android=mode==='android';
       const next=JSON.stringify([state,mode,title,!!same,left>0,devices.length,notice]);
       if (signature!==next) {
-        head.querySelector('small').textContent=(running && !same?'连接画布':'仅限当前画布')+' · '+(title || '未选择');
+        head.querySelector('small').textContent=(running?'局域网画布':'当前画布')+' · '+(title || '未选择');
         let body='',actions='';
         if (!same) {
           body=running?'连接属于其他画布。请切回该画布，或先关闭连接。':'请先进入要连接的画布。';
-          actions=running?button('stop','关闭连接','mf-danger-btn'):button('status','刷新');
+          actions=running?button('stop','关闭局域网连接','mf-danger-btn'):button('status','刷新');
         } else if (!running) {
           body=setup(addresses);
           if (!android || !addresses.length) actions=button('status','刷新')+(addresses.length?button('start','在受信任的 Wi-Fi 开启','primary'):'');
         } else if (android) {
           body=discovery();
         } else {
-          actions=button('stop','关闭连接','mf-danger-btn');
+          actions=button('stop','关闭局域网连接','mf-danger-btn');
           if (pending) body=confirmation(false);
           else {
             if (url && left>0) {
@@ -17486,12 +17656,14 @@ SOFTWARE.
     };
     box.onclick=foot.onclick=click;
     function dispose() {
+      account.dispose();
       stopped=true;clearInterval(timer);state=null;signature='';
       box.replaceChildren();foot.replaceChildren();
       modal.removeEventListener('close',dispose);
     }
     const timer=setInterval(()=>{
       if (!alive() || !clientLocal(ui.snap)) return dispose();
+      account.tick();
       if (!state?.running || busy==='write') return;
       render();
       if (!document.hidden && Date.now()>=refreshAt) void request('status');

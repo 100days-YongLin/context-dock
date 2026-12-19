@@ -1,4 +1,4 @@
-import {spawnSettings,stopDirect,updateRuntime} from './direct-worker.mjs'
+import {runtimeOf,spawnSettings,stopDirect,updateRuntime} from './direct-worker.mjs'
 import {directAgents,directCapabilities,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {answerDirect,configureLocalNode,directDirectory,directNode,newRuntime,sendDirect,validateDirect} from './local-engines.mjs'
 import {assertAvailable,claimSession,busy,observeSession,recordDispatchError,sendVerified} from './delivery.mjs'
@@ -147,6 +147,7 @@ export async function discoverOrcaCatalog(force = false) {
       label: localHostName,
       kind: 'local',
       directEngines:directCapabilities(),
+      orcaAvailable:fs.existsSync(ORCA_BIN),
       canRename: true,
       online: true,
       environmentSelector: ''
@@ -610,13 +611,13 @@ async function dispatchLocalPlan(root,host,type,payload) {
   requireCurrentPrompt(node.prompt)
   if (!fs.existsSync(workDir)) throw Error('计划项目目录不可用')
   const dispatch=localDispatches.begin(node)
-  try { return await withLocalSession(root,node,()=>runPlanStep(node,workDir,dispatch.signal)) }
+  try { return await withLocalSession(root,node,()=>runPlanStep(node,workDir,dispatch.signal,payload.requestId)) }
   finally { dispatch.release() }
 }
 
-async function runPlanStep(node,workDir,signal) {
-  if (directNode(node) || (!node.orcaSessionId && newRuntime(node,null,'local')==='direct')) {
-    return {...await sendDirect({...node,runtime:'direct'},workDir,node.prompt,{signal}),execWorkDir:workDir}
+async function runPlanStep(node,workDir,signal,requestId) {
+  if (runtimeOf(node)==='direct') {
+    return {...await sendDirect(node,workDir,node.prompt,{signal,requestId}),execWorkDir:workDir}
   }
   const options={cwd:workDir,timeoutMs:25000,signal}
   if (node.orcaSessionId) {
@@ -647,14 +648,8 @@ function localScheduler(root) {
     changed:()=>queueMicrotask(schedule)})
   function update(catalog,index) {
     const projects=index.projects.filter(p=>!p.hostId || p.hostId==='local')
-    if (Object.values(catalog.hosts[0].directEngines).some(Boolean)) {
-      for (const page of readMindflowRaw(root).pages) {
-        if (page.projectHost && page.projectHost!=='local') continue
-        const workDir=expandHome(page.workDir)
-        if (path.isAbsolute(workDir) && !projects.some(p=>p.workDir===workDir)) projects.push({workDir})
-      }
-    }
-    target={models:catalog.models,agents:index.agents,projects}
+    const {directEngines,orcaAvailable}=catalog.hosts[0]
+    target={models:catalog.models,agents:index.agents,projects,directEngines,orcaAvailable}
   }
   async function refresh() {
     if (!refreshing) refreshing=(async()=>{
@@ -768,6 +763,7 @@ export async function runOrSteerMindflowNode(
     if (!node || node.kind==='resource') throw Error('未找到对应任务节点')
     requireManaged(node)
     requireManaged(input)
+    if (input.runtime!==undefined && input.runtime!==runtimeOf(node)) throw Error('运行方式已变化，请刷新')
     if (node.planId) throw Error('请在派活步骤中操作')
     const source=dispatchSource(page,node,input.dispatchedBy)
     assertAvailable(raw,node.orcaSessionId)
@@ -1167,7 +1163,7 @@ export async function spawnLocalMindflowSubagent(
 
   const snap = await runOrSteerMindflowNode(root, {
     pageId: targetPageId,
-    nodeId: childId,dispatchedBy,
+    nodeId: childId,dispatchedBy,runtime:resolved.runtime,requestId:input.requestId,
     promptOverride: prompt,
     forceNewLaunch: true
   })
@@ -1176,7 +1172,7 @@ export async function spawnLocalMindflowSubagent(
     ok: true,
     pageId: targetPageId,
     parentNodeId: parentId,
-    childNodeId: childId,
+    childNodeId: childId,runtime:created?.runtime || resolved.runtime,
     orcaSessionId: created?.orcaSessionId || '',
     agent: resolved.agent,
     model: resolved.model,

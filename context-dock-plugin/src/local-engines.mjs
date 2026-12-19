@@ -58,7 +58,7 @@ export async function answerDirect(sid,text,questionId) {
   if (!text?.trim()) throw Error('请提供明确答复')
   const chat=await directHistory(sid)
   const id=chat.pendingQuestion?.id
-  if (!id || (questionId && questionId!==id && questionId!==questionRef(sid,chat))) throw Error('问题已变化，请刷新后再答复')
+  if (!id || !questionId || (questionId!==id && questionId!==questionRef(sid,chat))) throw Error('问题已变化，请刷新后再答复')
   await directAnswer(sid,id,text.trim())
   return {orcaSessionId:sid,answerDelivery:'confirmed'}
 }

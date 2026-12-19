@@ -10,9 +10,22 @@ export function runOrSteerMindflowNode(
   opts?: {
     pageId: string
     nodeId: string
+    runtime?: 'direct' | 'orca'
+    requestId?: string
+    questionId?: string
+    answerQuestion?: boolean
+    expectedSessionId?: string
+    steer?: boolean
+    dispatchedBy?: { nodeId: string; sessionId: string }
+    images?: unknown[]
+    files?: unknown[]
     promptOverride?: string
     forceNewLaunch?: boolean
   }
+): Promise<unknown>
+export function runLocalMindflowPlan(
+  vaultDir: string,
+  input: { op: string; [key: string]: unknown }
 ): Promise<unknown>
 export function readMindflowNodeChat(
   vaultDir?: string,

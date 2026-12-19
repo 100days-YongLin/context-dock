@@ -440,7 +440,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
     }
 
     case 'mindflow.plan': {
-      const remote = await callRemoteHubIfEnabled(vaultDir,'mindflow.plan',payload || {})
+      const remote = await callRemoteHubIfEnabled(vaultDir,'mindflow.plan',payload || {},extra)
       return remote || runLocalMindflowPlan(vaultDir,payload || {})
     }
     case 'mindflow.readImage': {
@@ -541,6 +541,9 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         images: payload?.images,
         files: payload?.files,
         steer: Boolean(payload?.steer),
+        runtime: payload?.runtime,
+        requestId: payload?.requestId,
+        questionId: payload?.questionId,
         answerQuestion: payload?.answerQuestion===true,
         expectedSessionId: payload?.expectedSessionId,
         dispatchedBy: payload?.dispatchedBy,

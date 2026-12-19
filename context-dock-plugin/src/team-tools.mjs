@@ -20,7 +20,7 @@ export const teamTools = [
       highlights:{type:'array',items:{type:'string'},maxItems:3},botId:{type:'string'},botName:{type:'string'}},['conclusion'])},
   {name:'list_child_agents',description:'查看当前主控的直属角色、模型、设备、队列、进展和产出。',inputSchema:schema({})},
   {name:'dispatch_to_child_agent',description:'按角色委派给已有子卡片，普通任务忙时默认排队。回答子代理问题必须传 questionId，通过专用回执直达原会话，失败不得改为普通委派。',
-    inputSchema:schema({role,questionId:{type:'string',description:'回复直属子代理问题时传通知或 read_child_agent 中的 questionId。prompt 填明确答复，多题传 JSON 字符串数组。已授权且依据明确的常规工程问题可直接答，否则先询问用户，禁止盲目代选。'},prompt:{type:'string',minLength:1},steer:{type:'boolean',default:false,description:'立即插队'},
+    inputSchema:schema({role,requestId:{type:'string',maxLength:512,description:'直连指令的唯一标识，同一指令重试时保持一致。'},questionId:{type:'string',description:'回复直属子代理问题时传通知或 read_child_agent 中的 questionId。prompt 填明确答复，多题传 JSON 字符串数组。已授权且依据明确的常规工程问题可直接答，否则先询问用户，禁止盲目代选。'},prompt:{type:'string',minLength:1},steer:{type:'boolean',default:false,description:'立即插队'},
       targetWorkDir:{type:'string',description:'跨机首次启动时指定目标设备上已有的 Orca 项目目录'}},['role','prompt'])},
   {name:'read_child_agent',description:'按角色读取直属子节点近期对话、运行状态及产出。',
     inputSchema:schema({role,limit:{type:'integer',minimum:1,maximum:100,default:8}},['role'])}
@@ -111,6 +111,11 @@ async function currentTeam(dispatch,selector) {
   if (snapshot.remoteUnavailable) throw Error('MindFlow Hub 暂不可用')
   const team = resolveNodeTeam(snapshot,selector)
   if (!team) throw Error('无法唯一定位主控节点，请提供 parentSessionId 或 nodeId')
+  const nodes=new Map(team.page.nodes.map(n=>[n.id,n]))
+  for (const child of team.children) {
+    const node=nodes.get(child.nodeId)
+    if (node?.runtime || isDirectSid(child.orcaSessionId)) child.runtime=node?.runtime || 'direct'
+  }
   return team
 }
 
@@ -162,9 +167,11 @@ export async function callTeamTool(dispatch,name,args,selector) {
     return queued
   }
   const snapshot = await dispatch('mindflow.runNode',{pageId,nodeId,dispatchedBy,promptOverride:text,steer:Boolean(args.steer),
+    ...(child.runtime && {runtime:child.runtime}),
+    ...(child.runtime==='direct' && args.requestId && {requestId:args.requestId}),
     ...(args.targetWorkDir ? {targetWorkDir:args.targetWorkDir} : {})})
   if (snapshot.dispatchQueued) return queued
   const updated = resolveNodeTeam(snapshot,{pageId,nodeId:parent.id})?.children.find(c=>c.nodeId===nodeId)
   if (!updated?.orcaSessionId) throw Error('任务已派发，尚未确认绑定，请先刷新角色名册')
-  return {roleName,nodeId,orcaSessionId:updated.orcaSessionId,agent:updated.agent,model:updated.model,host:updated.host}
+  return {roleName,nodeId,orcaSessionId:updated.orcaSessionId,...(child.runtime && {runtime:child.runtime}),agent:updated.agent,model:updated.model,host:updated.host}
 }

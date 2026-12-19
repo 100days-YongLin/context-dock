@@ -9,10 +9,12 @@ import {setTimeout as delay} from 'node:timers/promises'
 
 // Exercise the real local scheduler, session store, MCP stdio and locks. Only
 // the CLI transport is replaced, in a temporary copy with an isolated HOME.
-test('standalone local dual-engine graph, approvals, MCP identity and legacy sessions',async t=>{
+async function standalone(t) {
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'mf-local-direct-')))
   const saved={...process.env}
+  let dashboard
   t.after(()=>{
+    dashboard?.stopDashboardServer()
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
     Object.assign(process.env,saved)
     fs.rmSync(home,{recursive:true,force:true})
@@ -28,15 +30,30 @@ test('standalone local dual-engine graph, approvals, MCP identity and legacy ses
     export async function runProvider({cwd,prompt,agent,providerId,model,onSession,onQuestion,onEvent,signal}) {
       fs.appendFileSync(cwd+'/calls',JSON.stringify([agent,providerId,model])+'\\n')
       onSession(providerId || 'private-id')
-      if (prompt==='hold') return new Promise(resolve=>signal.addEventListener('abort',resolve))
+      if (prompt==='hold' || prompt.includes('wait-until-stop')) return new Promise(resolve=>signal.addEventListener('abort',resolve))
       const text=prompt==='approve'?await onQuestion({title:'Continue?',options:['No','Yes']}):'ok'
-      onEvent({kind:'message',role:'assistant',text})
+      const receipt=prompt.match(/MF_[a-f0-9]+ PASS/)?.[0]
+      onEvent({kind:'message',role:'assistant',text:receipt?agent+' done\\n'+receipt:text})
     }`)
   Object.assign(process.env,{HOME:home,PATH:'/usr/bin:/bin',CONTEXT_DOCK_VAULT:root,ORCA_CLI_COMMAND:path.join(home,'missing'),
     CONTEXT_DOCK_DISABLE_ORCA_DB:'1',MINDFLOW_DIRECT_TIMEOUT_MS:'5000'})
   assert.equal(os.homedir(),home)
   const core=await import(pathToFileURL(path.join(src,'mindflow-core.mjs')))
-  const mutate=(op,payload)=>core.mutateMindflowGraph(root,{op,payload})
+  dashboard=await import(pathToFileURL(path.join(src,'dashboard-server.mjs')))
+  const {url}=await dashboard.ensureDashboardServer({preferredPort:0})
+  async function api(action,input) {
+    const response=await fetch(url+'/api/request',{method:'POST',headers:{origin:url,'content-type':'application/json'},
+      body:JSON.stringify({name:'mindflow.'+action,input})})
+    const result=await response.json()
+    if (!result.ok) throw Error(result.error)
+    return result.output
+  }
+  const mutate=(op,payload)=>api('mutate',{op,...payload})
+  return {home,src,root,cwd,core,mutate,api}
+}
+
+test('standalone local dual-engine graph, approvals, MCP identity and legacy sessions',async t=>{
+  const {home,src,root,cwd,core,mutate,api}=await standalone(t)
   const legacy={id:'old',host:'local',agent:'codex',orcaSessionId:'old-session',title:'legacy',outputs:[],inputs:[]}
   fs.writeFileSync(path.join(root,'mindflow.json'),JSON.stringify({activePageId:'old',pages:[{id:'old',nodes:[legacy]}]}))
   const initial=await mutate('addPage',{workDir:cwd})
@@ -44,8 +61,8 @@ test('standalone local dual-engine graph, approvals, MCP identity and legacy ses
   const page=initial.pages.at(-1)
   assert.equal(page.nodes[0].runtime,'direct')
   const ids={pageId:page.id,nodeId:page.nodes[0].id}
-  const run=(promptOverride,opts)=>core.runOrSteerMindflowNode(root,{...ids,promptOverride,...opts})
-  const chat=()=>core.readMindflowNodeChat(root,ids)
+  const run=(promptOverride,opts)=>api('runNode',{...ids,runtime:page.nodes[0].runtime,promptOverride,...opts})
+  const chat=()=>api('readChat',ids)
   async function wait(state) {
     for (let i=0;i<150;i++) {
       const data=await chat()
@@ -58,7 +75,9 @@ test('standalone local dual-engine graph, approvals, MCP identity and legacy ses
   const nodeId=bad.pages.at(-1).nodes.at(-1).id
   await assert.rejects(core.runOrSteerMindflowNode(root,{pageId:page.id,nodeId,promptOverride:'invalid'}),/目录不可用/)
   await mutate('deleteNode',{pageId:page.id,nodeId})
-  const first=await run('start')
+  await assert.rejects(run('wrong runtime',{runtime:'orca'}),/运行方式/)
+  await assert.rejects(api('runNode',{pageId:'old',nodeId:'old',runtime:'direct',promptOverride:'wrong'}),/运行方式/)
+  const first=await run('start',{requestId:'initial-launch'})
   const sid=first.pages.at(-1).nodes[0].orcaSessionId
   assert.match(sid,/^[a-f0-9]{8}-[a-f0-9]{4}-8/)
   assert.equal((await wait('done')).entries.at(-1).text,'ok')
@@ -66,6 +85,8 @@ test('standalone local dual-engine graph, approvals, MCP identity and legacy ses
   const pending=(await wait('waiting')).pendingQuestion
   const answer={answerQuestion:true,expectedSessionId:sid,questionId:pending.id}
   await assert.rejects(run('Yes',{...answer,questionId:'old'}),/刷新/)
+  await assert.rejects(run('Yes',{...answer,questionId:undefined}),/刷新/)
+  assert.equal((await chat()).pendingQuestion.id,pending.id)
   assert.equal((await run('No',answer)).answerDelivery,'confirmed')
   assert.equal((await wait('done')).entries.at(-1).text,'No')
   await run('approve',{requestId:'approval-turn'})
@@ -74,7 +95,7 @@ test('standalone local dual-engine graph, approvals, MCP identity and legacy ses
   await run('hold')
   await delay(30)
   await assert.rejects(run('duplicate'),/待发|忙|派发/)
-  await core.stopMindflowNode(root,{...ids,expectedSessionId:sid})
+  await api('stopNode',{...ids,expectedSessionId:sid})
   await wait('interrupted')
   const mcp=(name,args)=>JSON.parse(execFileSync(process.execPath,[path.join(src,'mcp-server.mjs')],{
     cwd,env:{HOME:home,PATH:process.env.PATH,CONTEXT_DOCK_VAULT:root,ORCA_CLI_COMMAND:process.env.ORCA_CLI_COMMAND,CONTEXT_DOCK_DISABLE_ORCA_DB:'1',CONTEXT_DOCK_SESSION_ID:sid,ORCA_AGENT_SESSION_ID:'11111111-1111-4111-8111-111111111111'},
@@ -85,16 +106,79 @@ test('standalone local dual-engine graph, approvals, MCP identity and legacy ses
   assert.ok(mcp('record_task_output',{title:'demo',summary:'done'}).result)
   const spawned=mcp('spawn_subagent_task',{title:'child',prompt:'continue',model:'antigravity'})
   assert.ok(spawned.result,spawned.error?.message)
-  const snapshot=await core.getMindflowSnapshot(root)
+  const snapshot=await api('getSnapshot',{})
   const [parent,child]=snapshot.pages.at(-1).nodes
   assert.equal(parent.outputs.at(-1).title,'demo')
   assert.equal(child.parentId,parent.id)
   assert.equal(child.runtime,'direct')
   assert.equal(child.agent,'antigravity')
   assert.equal(child.liveState,'done')
+  const delegate={role:child.id,prompt:'follow up',steer:true,requestId:'child-follow-up'}
+  for (let i=0;i<2;i++) {
+    const reply=mcp('dispatch_to_child_agent',delegate)
+    assert.ok(reply.result,reply.error?.message)
+    assert.equal(JSON.parse(reply.result.content[0].text).runtime,'direct')
+  }
+  const read=mcp('read_child_agent',{role:child.id})
+  assert.equal(JSON.parse(read.result.content[0].text).entries.filter(e=>e.role==='user').length,2)
   assert.doesNotMatch(JSON.stringify(snapshot),/private-id/)
   assert.deepEqual(core.readMindflowRaw(root).pages[0].nodes[0],legacy)
   assert.deepEqual(fs.readFileSync(path.join(cwd,'calls'),'utf8').trim().split('\n').map(s=>JSON.parse(s)),[
-    ['codex',null,''],['codex','private-id',''],['codex','private-id',''],['antigravity',null,'']
+    ['codex',null,''],['codex','private-id',''],['codex','private-id',''],['antigravity',null,''],['antigravity','private-id','']
   ])
+  const childIds={pageId:page.id,nodeId:child.id,runtime:child.runtime}
+  await api('runNode',{...childIds,promptOverride:'approve',requestId:'child-approval'})
+  const childHistory=()=>api('readChat',childIds)
+  for (let i=0;i<100 && !(await childHistory()).pendingQuestion;i++) await delay(15)
+  const question=JSON.parse(mcp('read_child_agent',{role:child.id}).result.content[0].text)
+  assert.ok(question.questionId)
+  assert.equal(question.runtime,'direct')
+  const reply=mcp('dispatch_to_child_agent',{role:child.id,questionId:question.questionId,prompt:'No'})
+  assert.equal(JSON.parse(reply.result.content[0].text).answerDelivery,'confirmed')
+  for (let i=0;i<100 && (await childHistory()).state!=='done';i++) await delay(15)
+  assert.equal((await childHistory()).entries.at(-1).text,'No')
+})
+
+test('local plans keep old runtimes and use direct engines for explicit steps, chat and stop',async t=>{
+  const {cwd,api,mutate}=await standalone(t)
+  const page=(await mutate('addPage',{workDir:cwd})).pages.at(-1)
+  const pageId=page.id
+  const plan=input=>api('plan',input)
+  const create=steps=>plan({op:'save',pageId,plan:{title:'plan',goal:'demo',mode:'auto',steps}})
+  const start=({id,rev})=>plan({op:'start',id,rev})
+  const step={id:'s1',kind:'task',title:'first',dir:cwd,host:'local',model:'codex::gpt-6-sol'}
+  const legacy=await create([step])
+  await assert.rejects(start(legacy),/Orca/)
+  assert.equal(fs.existsSync(path.join(cwd,'calls')),false)
+  const first={...step,runtime:'direct',model:'codex::default'}
+  const next={...first,id:'s2',title:'second',model:'antigravity::default',deps:[{id:first.id}],prompt:'wait-until-stop'}
+  const draft=await create([first,next])
+  await start(draft)
+  const id=draft.id
+  const until=async read=>{
+    for (let i=0;i<240;i++) {
+      const value=await read()
+      if (value) return value
+      await delay(50)
+    }
+    assert.fail('plan transition timed out')
+  }
+  const active=await until(async()=>{
+    const result=await plan({op:'get',id})
+    return result.steps[1].state==='running' && result
+  })
+  assert.equal(active.steps[0].result,'codex done')
+  const history=await plan({op:'chat',id,stepId:'s1'})
+  assert.equal(history.orcaSessionId,active.steps[0].sid)
+  assert.match(history.entries.at(-1).text,/codex done/)
+  const snapshot=await api('getSnapshot',{})
+  const child=snapshot.pages.find(p=>p.id===pageId).nodes.find(n=>n.parentPlanId===id)
+  assert.equal(child.runtime,'direct')
+  assert.equal(child.liveState,'working')
+  assert.equal(child.orcaSessionId,active.steps[1].sid)
+  assert.equal((await api('stopNode',{pageId,nodeId:draft.nodeId})).mode,'paused')
+  await until(async()=>(await plan({op:'chat',id,stepId:'s2'})).state==='interrupted')
+  assert.equal((await plan({op:'get',id})).state,'paused')
+  assert.deepEqual(fs.readFileSync(path.join(cwd,'calls'),'utf8').trim().split('\n').map(s=>JSON.parse(s)),
+    [['codex',null,''],['antigravity',null,'']])
 })

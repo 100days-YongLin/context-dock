@@ -32,7 +32,7 @@
 
   const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:value;
   function directMenu(host,node) {
-    const bound=!!node.orcaSessionId;
+    const bound=!!(node.orcaSessionId || node.handoffFrom);
     if (bound && !isDirectTask(node) || !host.directEngines && !bound) return '';
     const agents=bound?[node.agent]:['codex','antigravity'];
     const rows=agents.map(agent=>{

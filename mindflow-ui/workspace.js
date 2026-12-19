@@ -218,14 +218,20 @@
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(node.effort || model.defaultEffort || (direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" ${locked?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
-    const issue=directIssue(node,host);
+    const ref=node.handoffFrom;
+    const source=ref && page.nodes.find(n=>n.id===ref.nodeId);
+    const invalid=ref && (!direct || node.parentId!==ref.nodeId || node.orcaSessionId ||
+      handoffIssue(page,ref,ref.host || handoffOwner(source)));
+    const guard=!node.orcaSessionId && readDraft(draftKey(node.id,'handoff-check',page.id));
+    const missingRef=guard==='pending' || (guard && !ref);
+    const issue=invalid || missingRef?'服务未确认接力来源或设备。请核对上级会话、设备连接和服务版本后重新接力。':directIssue(node,host);
     const missing = !direct && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const auth=!direct && !node.orcaSessionId && ui.client?.login(host.id,node.agent+'::'+node.model);
     const signedOut=auth==='signed-out';
     const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    note.hidden = !issue && !relay && !missing && !signedOut && !unknown && !locked;
-    note.textContent = issue || (locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
+    note.hidden = !ref && !issue && !relay && !missing && !signedOut && !unknown && !locked;
+    note.textContent = issue || (ref?handoffNotice(source,host,node.agent):locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
       : missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
       : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
       : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
@@ -266,7 +272,7 @@
     steerBtn.dataset.available=String(isSessionActive && !carry && !node.sessionBlocked);
     updateSendAvailability();
     const label=node.sessionBlocked ? '派发已暂停' : launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
-      carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : '启动任务';
+      carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : node.handoffFrom?'发送并接力':'启动任务';
     send.title = node.sessionBlocked ? '请先核对会话并手动恢复派发' :
       isSessionActive && hasPausedBacklog(node) ? '队列已暂停 · Enter 加入队尾，核对后点「继续」恢复派发' :
       isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :

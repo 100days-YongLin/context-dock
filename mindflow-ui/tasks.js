@@ -26,6 +26,24 @@
 
   const firstTaskPrompt='调用 context_dock 的 get_active_context。只读查看项目 README，写三条上手建议。没有 README 时，只列出一级文件夹。用 record_task_output 将结果归档到当前节点，标题为「首次体验」。不要修改项目文件。如果工具不可用，请告诉我缺少哪个工具。';
 
+  function handoffOwner(node) {
+    return node?.sessionHost || node?.launchedHost || node?.host;
+  }
+
+  function handoffIssue(page,ref,owner) {
+    const source=page?.nodes.find(n=>n.id===ref.nodeId);
+    if (!source || source.planId || source.kind==='resource' || !ref.orcaSessionId ||
+        source.orcaSessionId!==ref.orcaSessionId || !owner || owner==='auto' ||
+        handoffOwner(source)!==owner || (ref.host && ref.host!==owner))
+      return '无法核对上级会话或来源设备，请刷新后重新接力。';
+    if (!findHostMeta(owner).online) return '来源设备离线，请先连接后再接力。';
+    return '';
+  }
+
+  function handoffNotice(source,host,engine) {
+    return '首次发送时，会将「'+source.title+'」的对话历史发给「'+host.label+'」上的 '+directAgentName(engine)+' 直连作为背景。原会话和草稿保留。';
+  }
+
   function openTaskModal(mode,source,offset) {
     const page=activePage();
     if (!page) return;
@@ -35,7 +53,9 @@
     const notify=resource && source.resourceType==='feishu-bot';
     const handoff=mode==='direct-handoff' || mode==='new-handoff';
     const parent=spawning || handoff || mode==='create-child' ? source : null;
-    const bound=Boolean(editing && source.orcaSessionId);
+    const ref=handoff?{nodeId:parent.id,orcaSessionId:parent.orcaSessionId}:null;
+    const owner=handoffOwner(parent);
+    const bound=Boolean(editing && (source.orcaSessionId || source.handoffFrom));
     const locked=bound && isDirectTask(source);
     const task=editing ? source : null;
     if (isLegacyCodex(source)) return showToast('旧节点仅可查看历史或移除');
@@ -50,7 +70,7 @@
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {hosts}=ui.snap.catalog;
     const models=(ui.snap.catalog.models || []).filter(m=>!isLegacyCodex(m) && !isLegacyCodex({agent:m.value}));
-    const preferredHost=(locked && origin) || (task && relayTargetHost(task)) || parent?.sessionHost || parent?.host || page.projectHost;
+    const preferredHost=(handoff && owner) || (locked && origin) || (task && relayTargetHost(task)) || parent?.sessionHost || parent?.host || page.projectHost;
     const initialHost=locked?findHostMeta(preferredHost):hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
     const modelKey=source && (!spawning || isDirectTask(source))?source.agent+'::'+(source.model || 'default'):'';
     function defaultEngine(host,preferred) {
@@ -71,7 +91,7 @@
         <section class="mf-section">
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
-          ${handoff?'<small>另建下游节点，继承已有产出。原会话和草稿保留，不会重发历史消息。</small>':''}
+          ${parent && !spawning && !handoff?'<small>子任务不继承上级对话历史。</small>':''}
           ${task?.orcaSessionId && !locked?renameOption(origin,'会话'):''}
           ${first?'<details class="first-duty"><summary>节点职责（可选）</summary>':''}
           <label for="task-duty">节点职责 <small>显示在连线上，供上级派活</small></label>
@@ -90,6 +110,9 @@
           <button class="mini-tool" type="button" id="refresh-models" hidden>刷新直连模型</button></div>
           ${locked?'<small>会话已绑定设备和引擎。模型与强度从下一条消息生效，换设备或引擎请新建接力任务。</small>':''}
           <label class="group-fields">运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
+          ${handoff?`<div id="handoff-path" hidden><label class="group-fields">目标设备目录（不会同步本机文件）<input id="handoff-dir" list="handoff-projects" placeholder="输入目标设备上的绝对路径"></label>
+          <datalist id="handoff-projects"></datalist></div>`:''}
+          ${handoff?'<small id="handoff-notice" role="status"></small>':''}
           <div id="task-engines" role="radiogroup" aria-label="运行方式" hidden></div>
           <label class="group-fields">AI 模型<select id="task-model"></select></label>
           <small id="task-login" role="status" hidden></small>
@@ -98,8 +121,8 @@
         </section>
       </div>
       <footer class="mf-foot">${formCancel}
-        <button class="icon-pill-btn ${editing?'primary':''}" id="save-task">${editing?'保存':spawning?'仅创建待命':'仅创建'}</button>
-        ${editing?'':`<button class="icon-pill-btn primary" id="run-task">${spawning?'立即派生执行':'创建并运行'} <kbd>⌘↵</kbd></button>`}
+        <button class="icon-pill-btn ${editing?'primary':''}" id="save-task">${editing?'保存':handoff?'仅创建接力':spawning?'仅创建待命':'仅创建'}</button>
+        ${editing?'':`<button class="icon-pill-btn primary" id="run-task">${handoff?'接力并运行':spawning?'立即派生执行':'创建并运行'} <kbd>⌘↵</kbd></button>`}
       </footer>`);
     const name=byId('task-name'), text=byId('task-text'), save=byId('save-task'), run=byId('run-task');
     const device=byId('task-host'), model=byId('task-model'), levels=byId('task-effort'), sync=byId('sync-orca');
@@ -127,6 +150,23 @@
       text.setSelectionRange(0,0);
       text.scrollTop=0;
     };
+    const dir=byId('handoff-dir'), notice=byId('handoff-notice');
+    let creating=false;
+    function checkHandoff() {
+      const cross=owner!==device.value;
+      byId('handoff-path').hidden=!cross;
+      if (cross && dir.dataset.host!==device.value) {
+        dir.dataset.host=device.value;
+        const projects=(ui.snap.catalog.projects || []).filter(p=>p.hostId===device.value && p.workDir);
+        byId('handoff-projects').replaceChildren(...projects.map(p=>new Option(p.title,p.workDir)));
+      }
+      const issue=handoffIssue(activePage(),ref,owner) ||
+        (!host().online?'请选择在线的目标设备。':/^\s*\//.test(text.value)?'接力首条消息不能以 / 开头，请输入普通任务说明。':
+          cross && !/^(?:\/|[A-Za-z]:[\\/])/.test(dir.value.trim())?'请填写目标设备的绝对目录。':'');
+      notice.textContent=handoffNotice(parent,host(),engine)+issue;
+      return issue;
+    }
+    if (dir) dir.oninput=updateActions;
     function updateActions() {
       const online=host().online;
       const auth=login();
@@ -146,7 +186,7 @@
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
           '登录状态未知，请先在 Orca 确认该模型能正常对话。';
       }
-      save.disabled=(!editing || configDirty) && (!model.value || !!mismatch || direct && (!host().directEngines?.[engine] || ['missing','signed-out'].includes(host().directStatus?.[engine])));
+      save.disabled=creating || (handoff && !!checkHandoff()) || (!editing || configDirty) && (!model.value || !!mismatch || direct && (!host().directEngines?.[engine] || ['missing','signed-out'].includes(host().directStatus?.[engine])));
       if (run) {
         run.disabled=save.disabled || run.hidden || Boolean(unavailable) || auth==='signed-out' || !text.value.trim() || !online || !model.value;
         run.title=unavailable || (auth==='signed-out'?'请先登录模型':!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter');
@@ -175,7 +215,7 @@
       const direct=engine!=='orca';
       byId('refresh-models').hidden=!deviceHost.directEngines;
       engines.hidden=bound || (!deviceHost.directEngines && !handoff && !direct);
-      const choices=mode==='direct-handoff'?['codex','antigravity']:['codex','antigravity','orca'];
+      const choices=handoff?['codex','antigravity']:['codex','antigravity','orca'];
       engines.innerHTML=engines.hidden?'':'<span aria-hidden="true">运行方式</span>'+choices.map(key=>{
         const orca=key==='orca';
         const state=orca?(deviceHost.orcaAvailable===false?'不可用':available.length?'选择模型':'暂无模型'):
@@ -240,6 +280,7 @@
       if (model.isConnected && modal.open) paintModels(model.value,first && !configDirty && !text.value.trim(),configDirty);
     },()=>{});
     device.onchange=()=>{
+      if (dir) dir.value='';
       const legacyDefault=!configDirty && !editing && !initialHost.directModels && !host().directModels && model.value===engine+'::default';
       if (legacyDefault) {
         const next=defaultEngine(host(),engine);
@@ -272,7 +313,7 @@
         ((e.metaKey || e.ctrlKey) && run && !run.hidden && !run.disabled ? run : save).click();
       }
     };
-    function submit(immediate) {
+    async function submit(immediate) {
       if (save.disabled || activePage()?.id!==page.id) return;
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
       const [agent,modelId]=model.value.split('::');
@@ -288,10 +329,36 @@
         const issue=browserDraftIssue(page,config,prompt);
         if (issue) return showToast(issue);
       }
+      if (handoff) {
+        if (engine==='orca' || checkHandoff()) return updateActions();
+        const label=immediate?'接力并运行':'仅创建接力';
+        if (!await askAction(immediate?'确认发送对话历史？':'确认创建接力任务？',
+          (immediate?'':'现在不会发送。')+notice.textContent+' 请确认接收方可以查看这些内容。',label)) return;
+        if (!model.isConnected || !modal.open || activePage()?.id!==page.id || creating) return;
+        updateActions();
+        if (save.disabled || (immediate && run.disabled) || config.host!==device.value || model.value!==agent+'::'+modelId || config.effort!==effort) return;
+        config.handoffFrom=ref;
+        if (owner!==device.value) config.workDir=dir.value.trim();
+        creating=true;
+        form.querySelector('.mf-body').inert=true;
+        updateActions();
+        try {
+          await createTask(page,parent,null,{...fields,...config,prompt,offset},immediate,owner);
+        } catch (err) {
+          if (!model.isConnected || !modal.open) return;
+          creating=false;
+          form.querySelector('.mf-body').inert=false;
+          updateActions();
+          notice.textContent=deliveryUnconfirmed(err)?'创建结果未确认，请先检查画布。未发送启动指令。':err.message;
+          notice.scrollIntoView({block:'nearest'});
+          void reloadSnapshot(true);
+        }
+        return;
+      }
       save.disabled=true;
       if (!editing) {
         closeModal();
-        return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate,handoff);
+        return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate);
       }
       return runUiTask(async()=>{
         try {
@@ -333,25 +400,53 @@
     };
   }
 
-  async function createTask(page,parent,resource,fields,immediate,handoff=false) {
+  async function createTask(page,parent,resource,fields,immediate,owner) {
     if (isLegacyCodex(fields) || isLegacyCodex(parent)) return;
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
     const direction=resource?.resourceType==='feishu-bot'?'downstream':'upstream';
+    const handoff=fields.handoffFrom;
+    const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
+    const add=()=>callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
+    let receipt;
+    if (handoff) {
+      // Keep the form and its draft until the service confirms the pinned source.
+      const form=byId('task-text');
+      await dependency;
+      if (!form.isConnected || !modal.open || activePage()?.id!==pageId) return;
+      const issue=handoffIssue(activePage(),handoff,owner);
+      if (issue) throw Error(issue);
+      const guard=draftKey(nodeId,'handoff-check',pageId);
+      storeDraft(guard,'pending');
+      receipt=await add();
+      const savedPage=receipt?.pages?.find(p=>p.id===pageId);
+      const saved=savedPage?.nodes.find(n=>n.id===nodeId);
+      if (!saved || saved.parentId!==parentId || saved.orcaSessionId || saved.host!==fields.host ||
+          !confirmedDirectSelection(saved,fields) || saved.handoffFrom?.nodeId!==parentId ||
+          saved.handoffFrom.orcaSessionId!==handoff.orcaSessionId || handoffIssue(savedPage,saved.handoffFrom,owner) ||
+          (fields.workDir && saved.workDir!==fields.workDir))
+        throw Error('服务未确认接力，未发送指令。请检查画布是否已有待命任务，并更新服务后重新接力。');
+      page=activePage();
+      if (!form.isConnected || !modal.open || page?.id!==pageId) {void reloadSnapshot(true);return;}
+      const changed=handoffIssue(page,handoff,owner);
+      if (changed) throw Error(changed);
+      storeDraft(guard,'confirmed');
+      fields.handoffFrom=saved.handoffFrom;
+      closeModal();
+    }
     const previous=page.selectedNodeId;
     const node={id:nodeId,parentId,...fields,liveState:'idle',createdAt:Date.now(),outputs:[],orcaSessionId:'',
       ...(immediate?{planStepState:'sending'}:{}),...(resource?{[direction+'Ids']:[resource.id]}:{}),
       inputs:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
         id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
       }))};
-    page.nodes.push(node);
+    if (!page.nodes.some(n=>n.id===nodeId)) page.nodes.push(node);
     page.selectedNodeId=ui.snap.selectedNodeId=nodeId;
     const finishDispatch=immediate && beginDispatch(nodeId);
     if (immediate) {
       storeDraft(draftKey(nodeId,'chat'),'');
     }
-    const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
-    let persisted=false,launched=false;
+    let persisted=!!receipt,launched=false;
     const pending={node,pageId,beforeLaunch:true};
     async function create() {
       if (parent && immediate && !handoff && !pending.cancelLaunch) {
@@ -361,7 +456,7 @@
           ...fields,...(fields.runtime==='direct' && {requestId:nodeId}),modelQuery:fields.agent+'::'+fields.model});
         return result.snapshot;
       }
-      let result=await callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
+      let result=receipt || await add();
       persisted=true;
       const created=result.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
       if (fields.runtime==='direct' && !confirmedDirectSelection(created,fields)) {
@@ -372,6 +467,7 @@
       pending.beforeLaunch=false;
 
       if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt,
+        ...(handoff && fields.workDir && {targetWorkDir:fields.workDir}),
         ...(fields.runtime && {runtime:fields.runtime}),...(fields.runtime==='direct' && {requestId:nodeId})});
       return result;
     }
@@ -391,6 +487,10 @@
       const live=current?.nodes.find(n=>n.id===nodeId);
       if (live) {
         delete live.planStepState;
+        if (handoff && saved.orcaSessionId && !saved.handoffFrom) {
+          delete live.handoffFrom;
+          storeDraft(draftKey(nodeId,'handoff-check',pageId),null);
+        }
         Object.assign(live,saved);
       } else current?.nodes.push(saved);
     } catch (err) {
@@ -401,8 +501,12 @@
         if (ui.snap.selectedNodeId===nodeId) ui.snap.selectedNodeId=previous;
         if (ui.inspectorNodeId===nodeId) closeInspector();
       }
-      showToast((persisted?'任务已创建，后续操作失败 · ':'')+err.message);
-      if (persisted && composer.dataset.key===draftKey(nodeId,'chat') && !composer.value) {
+      const uncertain=handoff && deliveryUnconfirmed(err);
+      if (uncertain) showToast('接力结果未确认，请先核对新任务的会话，勿重复发送。');
+      else showToast((persisted?'任务已创建，后续操作失败 · ':'')+err.message);
+      const key=draftKey(nodeId,'chat',pageId);
+      if (handoff && persisted && !uncertain && !readDraft(key)) storeDraft(key,fields.prompt);
+      if (persisted && !uncertain && composer.dataset.key===key && !composer.value) {
         composer.value=fields.prompt;
         composer.oninput();
       }

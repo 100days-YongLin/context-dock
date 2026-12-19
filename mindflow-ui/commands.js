@@ -14,6 +14,7 @@
     }
     function validate(node,text,attachments,busy) {
       if (!isDirectTask(node)) return '';
+      if (node.handoffFrom && text.startsWith('/')) return '接力首条消息不能以 / 开头，请输入普通任务说明。';
       const match=/^\/([a-zA-Z][\w-]*)(?=\s|$)/.exec(text);
       if (!match) return text==='/'?'请选择一条直连指令':'';
       if (!allowed(node).includes(match[1])) return '当前引擎未提供该指令。输入 / 查看可用项。';
@@ -44,7 +45,7 @@
       const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
       const value=composer.value;
       if (dismissed || document.activeElement!==composer || !ui.inspectorOpen || composer.readOnly ||
-          !isDirectTask(node) || node.planId || !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value)) return hide();
+          !isDirectTask(node) || node.handoffFrom || node.planId || !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value)) return hide();
       const names=allowed(node);
       const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names]);
       if (!menu.hidden && key===owner) return;

@@ -576,7 +576,7 @@
       const refresh=byId('pop-menu').querySelector('[data-action=refresh-models]');
       if (refresh && ui.menuOpen) watchDirectCatalog(refresh,()=>[findHostMeta(hostId)],()=>reopenModelMenu(nodeId));
     }
-    if (isDirectTask(node) && node.orcaSessionId) return openPicker(direct);
+    if (isDirectTask(node) && (node.orcaSessionId || node.handoffFrom)) return openPicker(direct);
     const models = (host.orcaAvailable===false?[]:ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -613,6 +613,7 @@
   function openHostPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
+    if (node?.handoffFrom) return showToast('接力已指定接收设备，换设备请重新创建接力。');
     if (!node || isLegacyCodex(node)) return;
     const hosts = ui.snap?.catalog?.hosts || [];
 

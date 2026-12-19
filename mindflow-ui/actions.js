@@ -62,14 +62,14 @@
       <div class="mf-body workspace-picker">
         <section class="mf-section">
           <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
-          ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。可在下方新建工作区并填写已有目录的完整路径。</small>':''}
+          ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。请在下方指定已有的项目目录。</small>':''}
           <small id="project-more" hidden></small>
           <div class="proj-grid">
             ${sorted.map((item,idx) => `
               <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
                 <span style="min-width:0;text-align:left">
                   <b>${esc(item.label)}</b><span class="host-chip">${esc(item.group)}</span>
-                  <small>${esc(item.project?.displayWorkDir || item.dir)}</small>
+                  <small>${esc(item.project?.displayWorkDir || item.dir || '未指定目录 · 将使用默认目录')}</small>
                 </span>
                 <span style="white-space:nowrap;color:var(--accent-fg)">${item===current ? '当前' : item.page ? '切换' : '打开'}</span>
               </button>`).join('')}
@@ -85,14 +85,18 @@
         <section class="mf-section">
           <strong>新建子项目工作区</strong>
           <div class="mf-compute">
+            <label>工作目录<input aria-describedby="ws-dir-hint" id="custom-ws-dir" class="field-input" placeholder="已有目录的完整路径"></label>
+            ${hostOptionsHtml ? `<label>运行设备<select id="custom-ws-host" class="field-input">${hostOptionsHtml}</select></label>` : ''}
+          </div>
+          <div class="client-bar">
+            <button type="button" class="icon-pill-btn" id="ws-pick-dir" hidden>选择文件夹…</button>
+            <label><input type="checkbox" id="ws-default-dir"> 使用默认目录</label>
+          </div>
+          <small id="ws-dir-hint" role="status"></small>
+          <div class="mf-compute">
             ${groupFields('custom-ws-group','custom-ws-new-group',selectedGroup)}
             <label>标签名称<input maxlength="100" id="custom-ws-title" class="field-input" placeholder="如：论文实验"></label>
           </div>
-          <div class="mf-compute">
-            <label>工作目录（可选）<input id="custom-ws-dir" class="field-input" placeholder="已有目录的完整路径"></label>
-            ${hostOptionsHtml ? `<label>运行设备<select id="custom-ws-host" class="field-input">${hostOptionsHtml}</select></label>` : ''}
-          </div>
-          <small>留空会使用默认目录。要读取项目文件，请填写项目所在目录。</small>
         </section>
       </div>
       <footer class="mf-foot">
@@ -101,6 +105,61 @@
     `);
 
     bindGroupFields('custom-ws-group','custom-ws-new-group');
+    const dir=byId('custom-ws-dir'), host=byId('custom-ws-host'), title=byId('custom-ws-title');
+    const pick=byId('ws-pick-dir'), fallback=byId('ws-default-dir'), hint=byId('ws-dir-hint');
+    const create=byId('modal-panel').querySelector('[data-action="create-custom-page"]');
+    const localTarget=()=>attachmentTarget({projectHost:host?.value}).native &&
+      (ui.snap.hubMode!=='remote-bridged' || host?.value===ui.snap.hubConfig?.workerId);
+    let suggestedTitle='';
+    function updateDirectory() {
+      const path=directoryKey(dir.value);
+      const native=localTarget();
+      pick.hidden=!native;
+      if (dir.value.trim()) fallback.checked=false;
+      fallback.disabled=pick.disabled || Boolean(dir.value.trim());
+      hint.textContent=fallback.checked?'任务将在默认目录运行，可能读不到项目文件。':
+        path?'请确认该目录在运行设备上存在，且包含要处理的项目文件。':
+        native?'选择包含项目文件的文件夹，或粘贴完整路径。':'填写运行设备上的完整路径。项目文件不会自动同步。';
+    }
+    create.onclick=event=>{
+      if (!pick.disabled && (directoryKey(dir.value) || fallback.checked)) return;
+      event.stopPropagation();
+      dir.focus();
+      hint.textContent='请先指定项目目录，或勾选「使用默认目录」。';
+    };
+    dir.oninput=fallback.onchange=updateDirectory;
+    if (host) host.onchange=()=>{
+      dir.value='';
+      if (title.value===suggestedTitle) title.value='';
+      fallback.checked=false;
+      updateDirectory();
+    };
+    pick.onclick=async()=>{
+      if (!localTarget() || pick.disabled || create.disabled) return;
+      pick.disabled=dir.disabled=fallback.disabled=true;
+      updateDirectory();
+      if (host) host.disabled=true;
+      hint.textContent='请在本机选择项目文件夹…';
+      let failed=false;
+      try {
+        const result=await callHub('vault.pickFolder',{mode:'folder',prompt:'选择包含项目文件的工作目录'});
+        if (!pick.isConnected || !localTarget() || result?.cancelled || !result?.path) return;
+        dir.value=result.path;
+        if (!title.value.trim() || title.value===suggestedTitle) {
+          suggestedTitle=directoryKey(result.path).split('/').pop().slice(0,title.maxLength);
+          title.value=suggestedTitle;
+        }
+      } catch { failed=true; }
+      finally {
+        if (pick.isConnected) {
+          pick.disabled=dir.disabled=false;
+          if (host) host.disabled=false;
+          updateDirectory();
+          if (failed) hint.textContent='未能获取目录，请重试或手动粘贴完整路径。';
+        }
+      }
+    };
+    updateDirectory();
     const query = byId('project-query');
     const grid=byId('modal-panel').querySelector('.proj-grid'), more=byId('project-more');
     function updateHint() {
@@ -121,7 +180,7 @@
       el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !ev.isComposing) {
           ev.preventDefault();
-          void runUiTask(createCustomPage);
+          create.click();
         }
       });
     });

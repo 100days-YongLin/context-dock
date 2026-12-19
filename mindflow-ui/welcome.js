@@ -154,15 +154,20 @@
       stage=value;
       try {localStorage.setItem(key,value);} catch {}
     }
+    function openTeam() {
+      if (ui.activeOverview || !directoryKey(activePage()?.workDir)) return openAddWorkspaceModal();
+      closeModal();
+      void runUiTask(()=>openPlans(null,true));
+    }
     function open() {
       const local=clientLocal(ui.snap);
-      const page=activePage(), ready=page?.workDir && !ui.activeOverview;
+      const page=activePage(), ready=!ui.activeOverview && directoryKey(page?.workDir);
       const hosts=ui.snap.catalog?.hosts || [];
       const device=hosts.find(h=>h.id===(page?.projectHost || 'local')) || hosts.find(h=>h.online) || hosts[0];
       const suggested=!ready && projectGroups(ui.snap).flatMap(g=>g.items)
         .find(item=>item.dir && item.host==='local' && item.project);
       const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
-        page?.workDir || '尚未指定目录。直接运行会使用默认目录，无法保证读到你的项目文件。';
+        ready || '请先选择包含项目文件的工作目录。未指定时，Agent 可能读不到项目。';
       openModal(formHead('欢迎使用 MindFlow','flow','连接飞书、GitHub 与本地文件，让多个 Agent 并行协作。')+`
         <div class="mf-body">
           <button id="guide-demo" type="button"><span>示例画布 · 零 Token</span><b>看研发、测试和文档如何并行准备发布</b>${ICONS.chevRight}</button>
@@ -171,17 +176,24 @@
             ${suggested?`<button class="proj-item guide-project" id="guide-project">
               <span><b>${esc(suggested.label)}</b><small>${esc(suggested.dir)}</small></span><span>使用此工作区</span></button>`:''}
             <div class="client-bar"><button class="icon-pill-btn ${ready || suggested?'':'primary'}" id="guide-workspace">打开工作区</button>
-              ${page && !ui.activeOverview?`<button class="icon-pill-btn ${ready?'primary':''}" id="guide-task">新建任务</button>`:''}</div></section>
+              ${ready?'<button class="icon-pill-btn" id="guide-task">新建任务</button>':''}</div></section>
+          <section class="mf-section"><strong>让多个 Agent 接力完成任务</strong>
+            <small>在「派活」选「开发需求」，写下目标，分别给规划、实施和验收选模型。每一步会收到前面的结果。</small>
+            <small>核对设备和目录后再点「派发」。运行会消耗模型额度，实施步骤可能修改项目文件。</small>
+            ${ready?'<div class="client-bar"><button class="icon-pill-btn primary" id="guide-team">打开派活草稿</button></div>':''}
+          </section>
           <section class="mf-section"><strong>${device?.directEngines?esc(device.label || device.id)+' · 直连引擎':local?'本机 Agent 与模型':'Agent 与模型'}</strong>
             <div id="guide-agents" role="status">正在检查…</div>
             <small id="guide-login"></small></section>
-          <section class="mf-section"><strong>找回任务结果</strong>
+          <section class="mf-section"><strong>添加资料与查看结果</strong>
+            <small>从任务左侧连接上游资料。飞书和私有 GitHub 仓库需在运行设备上用有读取权限的账号授权。链接本身不授予访问权限，请勿粘贴令牌。</small>
             <small>点任务卡看对话，点「产出」看本轮文件或历史归档。</small></section>
         </div>
         ${local?'<footer class="mf-foot"><button class="icon-pill-btn" id="guide-client">客户端与版本</button></footer>':''}`);
       if (suggested) byId('guide-project').onclick=()=>{closeModal();void runUiTask(()=>openProject(suggested));};
       byId('guide-workspace').onclick=()=>openAddWorkspaceModal();
-      if (byId('guide-task')) byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
+      if (ready) byId('guide-team').onclick=openTeam;
+      if (ready) byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
       byId('guide-demo').onclick=openExample;
       if (local) byId('guide-client').onclick=()=>clientUI.open();
       const list=byId('guide-agents');
@@ -190,15 +202,23 @@
         const agents=s?.agents?.length?s.agents:ui.snap?.catalog?.models || [];
         list.innerHTML=agents.map(a=>`<div class="client-bar"><span>${esc(a.label || a.model)}</span>
           <small>${clientLogin(s?.agents?.length?a.login:null)}</small></div>`).join('') || '<small>暂无可用模型</small>';
-        byId('guide-login').textContent=s?.agents?.some(a=>a.login==='signed-in')?'':'请先在 Orca 登录，确认模型能正常对话。';
+        byId('guide-login').textContent=s?.agents?.length && agents.every(a=>a.login==='signed-in')?
+          '新建任务时可选择已登录的模型。':
+          '请在运行设备打开 Orca，登录所选模型的账号并确认能对话，再刷新画布。状态未知时请到 Orca 核对。';
       }
       if (device?.directEngines) {
-        list.innerHTML=['codex','antigravity'].map(key=>`<div class="client-bar"><span>${directAgentName(key)} CLI</span>
-          <small>${!device.online?'设备离线':device.directEngines[key]===true?'已检测':'未检测到'}</small></div>`).join('');
-        byId('guide-login').textContent=!device.online?'设备上线后可检查直连引擎。':directAgentsOn(device).length?
-          '无需安装 Orca。检测到 CLI 不代表已登录，请先在运行设备登录，再新建任务。':
-          '直连无需 Orca。请在运行设备安装并登录 Codex 或 Antigravity CLI 后刷新。';
-      } else if (local) clientUI.read(true).then(show,()=>show(null)); else show(null);
+        const detected=directAgentsOn(device).filter(key=>device.directStatus?.[key]!=='missing');
+        list.innerHTML=['codex','antigravity'].map(key=>{
+          const label=typeof directStatusLabel==='function'?directStatusLabel(device,key):
+            !device.online?'设备离线':!detected.includes(key)?'未检测到':
+            device.directStatus?.[key]==='signed-out'?'未登录':'已检测 · 登录状态未知';
+          return `<div class="client-bar"><span>${directAgentName(key)} CLI</span><small>${label}</small></div>`;
+        }).join('');
+        const login=byId('guide-login');
+        if (!device.online) login.textContent='请先在运行设备启动 MindFlow 服务，设备上线后刷新画布。';
+        else if (!detected.length) login.textContent='请在运行设备安装并登录 Codex 或 Antigravity CLI。若终端能找到 codex 或 agy，请检查服务的 PATH 后刷新。';
+        else login.textContent='模型列表可用不代表已登录。在运行设备的终端打开 codex 或 agy，按提示登录后刷新画布。若仍失败，请核对服务和终端是否使用同一系统账号。';
+      } else if (local && ui.snap.hubMode==='local') clientUI.read(true).then(show,()=>show(null)); else show(null);
     }
     function sync() {
       if (!ui.snap?.pages || ui.connecting) return;
@@ -215,7 +235,7 @@
       const nodes=activePage()?.nodes || [];
       if (stage!=='derive' && nodes.some(n=>n.parentId || n.upstreamIds?.length || n.downstreamIds?.length)) setStage('derive');
       else if (stage==='welcome' && hasGuideTask(activePage())) setStage('link');
-      const ready=stage==='welcome' && !ui.activeOverview && activePage()?.workDir;
+      const ready=stage==='welcome' && !ui.activeOverview && activePage()?.workDir?.trim();
       const result=stage==='link' && nodes.find(n=>n.outputs?.length);
       tip.hidden=ui.activeOverview && stage!=='welcome';
       const signature=JSON.stringify([stage,ready,activePage()?.id,result?.id,ui.activeOverview]);
@@ -227,8 +247,10 @@
         derive:'给子任务指定职责，让主控按角色派发。'};
       const action=ready?'新建任务':stage==='welcome'?'开始使用':result?'查看任务':stage==='link'?'下一步':'知道了';
       tip.innerHTML=`<span>${esc(copy[stage])}</span><button class="icon-pill-btn primary" id="tip-next">${action}</button>
+        ${ready?'<button class="icon-pill-btn" id="tip-team">多 Agent 派活</button>':''}
         ${stage==='welcome'?'<button class="icon-pill-btn" id="tip-demo">示例画布</button>':''}
         <button class="mini-tool" aria-label="跳过引导" id="tip-close">${ICONS.close}</button>`;
+      if (ready) byId('tip-team').onclick=open;
       if (stage==='welcome') byId('tip-demo').onclick=openExample;
       byId('tip-close').onclick=()=>{setStage('done');tip.hidden=true;};
       byId('tip-next').onclick=()=>{

@@ -23,7 +23,7 @@ import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, configureNewTask, updateEffort } from './subagent.mjs'
 import {agentSignature,capabilities,isDirectSid,preserveProjectGroups,receiveHeartbeat,runtimeOf,
-  spawnSettings,taskSettings,updateRuntime,wireJob} from './direct-worker.mjs'
+  spawnSettings,taskSettings,updateRuntime,userCommand,wireJob} from './direct-worker.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -327,7 +327,7 @@ export function createStandaloneHub({
       }, timeoutMs)
 
       pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type, target,
-        directRun:job.type==='direct:runNode', expectedWorker:(strict || job.type!==type) && target.id })
+        directRun:type==='runNode' && job.type!==type, expectedWorker:(strict || job.type!==type) && target.id })
 
       if (target.pollRes) {
         const res = target.pollRes
@@ -1718,7 +1718,7 @@ export function createStandaloneHub({
   const dispatchHosts=new Map()
   function cancelQueuedRun(host,nodeId,planId) {
     const queue=workers.get(host)?.queue
-    const index=queue?.findIndex(job=>['runNode','direct:runNode'].includes(job.type) &&
+    const index=queue?.findIndex(job=>['runNode','direct:runNode','direct:command'].includes(job.type) &&
       job.payload.node.id===nodeId && job.payload.planId===planId)
     if (!(index>=0)) return false
     const [job]=queue.splice(index,1)
@@ -1766,6 +1766,7 @@ export function createStandaloneHub({
     const hasImages = validateIncomingImages(input.images).length > 0
     const hasFiles = validateIncomingFiles(input.files).length > 0
     const attached = hasImages || hasFiles
+    const command=direct ? userCommand(input) : ''
     const instruction = String(input.promptOverride || (attached ? '' : node.prompt) || '').trim()
     if (!instruction && !attached) throw new Error('请填写任务指令')
 
@@ -1845,6 +1846,7 @@ export function createStandaloneHub({
         workDir,
         pageTitle: page.title,
         ...(direct && {requestId:queueId || input.requestId}),
+        ...(command && {command}),
         images: input.images,
         files: input.files,
         steer: Boolean(input.steer),
@@ -1853,7 +1855,7 @@ export function createStandaloneHub({
           inputs: target?.managedInputs ? inputs : compactInputs(inputs),
           previousInputs: st.contextUpdates?.[JSON.stringify([target?.id,node.orcaSessionId])]?.previousInputs,
           teamRoster: launching ? prefix : '',
-          prompt: launching || !prefix ? instruction : prefix + body,
+          prompt: command || launching || !prefix ? instruction : prefix + body,
           lastAssistantMessage: latestLiveMsg
         },
         modelChanged, chatHandoff,

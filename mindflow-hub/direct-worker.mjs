@@ -67,6 +67,27 @@ export function capabilities(value) {
   return {codex:value?.codex===true,antigravity:value?.antigravity===true}
 }
 
+// Only the explicit composer/queue text is eligible. Never scan stored node
+// prompts, decoded messages, roster prefixes, history or attached context.
+export function userCommand(input) {
+  if (input.subagentLaunch || input.dispatchedBy || input.workflow || input.questionRelay || input.answerQuestion ||
+      input.questionId!=null || typeof input.promptOverride!=='string') return ''
+  const raw=input.promptOverride.trim()
+  const match=/^\/(goal|status|compact|skills|model|usage|help)(?=\s|$)/.exec(raw)
+  if (!match) return ''
+  if (/[\r\n\0]/.test(raw)) throw refuse('原生指令仅支持单行输入')
+  if (match[1]!=='goal' && raw!==match[0]) throw refuse('此原生指令不接受参数，请单独发送')
+  if (input.images?.length || input.files?.length) throw refuse('原生指令不能携带附件，请单独发送')
+  return raw
+}
+
+function checkCommand(payload) {
+  const {node,command}=payload
+  if (!command || runtimeOf(node)!=='direct' || command!==node.prompt ||
+      userCommand({...payload,promptOverride:command})!==command)
+    throw refuse('原生指令与任务不匹配，未执行')
+}
+
 // A previous Worker can reconnect under the same id between heartbeat and poll.
 // Distinct wire types make old executors reject these jobs before invoking Orca.
 export function wireJob(job,target) {
@@ -80,6 +101,11 @@ export function wireJob(job,target) {
   if (type==='focusNative') throw refuse('直连会话无法在 Orca 中打开')
   if (!target.directEngines) throw refuse('目标设备需要更新直连 Worker')
   if (type==='runNode' && !payload.answerQuestion) requireEngine(target,payload.node.agent)
+  if (type==='runNode' && payload.command) {
+    checkCommand(payload)
+    if (!target.directCommands) throw refuse('目标设备不支持原生指令，请更新 Worker')
+    return {...job,type:'direct:command'}
+  }
   return {...job,type:'direct:'+type}
 }
 
@@ -88,6 +114,11 @@ export function workerJob(job) {
   if (type==='renameOrca' && isDirectSid(payload.id)) throw refuse('直连会话不支持 Orca 改名')
   const direct=runtimeOf(payload.node || payload)==='direct'
   if (direct && type==='focusNative') throw refuse('直连会话无法在 Orca 中打开')
+  if (type==='direct:command') {
+    checkCommand(payload)
+    return 'runNode'
+  }
+  if (payload.command) throw refuse('原生指令需要专用任务，未执行')
   if (!type.startsWith('direct:')) return type
   if (!direct) throw refuse('直连任务缺少有效绑定')
   return type.slice(7)
@@ -102,7 +133,8 @@ export async function stopDirect(registry,{nodeId,orcaSessionId:sid}) {
 
 export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId}) {
   const {directHistory,directAnswer,directSend}=await import('./direct-runtime.mjs')
-  const {node,modelChanged,forceNewLaunch}=payload
+  const {node,modelChanged,forceNewLaunch,command}=payload
+  if (command) checkCommand(payload)
   const old=node.orcaSessionId
   if (payload.answerQuestion) {
     if (!old || old!==payload.expectedSessionId) throw refuse('提问会话已切换')
@@ -127,11 +159,12 @@ export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId}) {
   const files=saveIncomingFiles(payload.files,options)
   if (!node.prompt?.trim() && !images.length && !files.length) throw refuse('请填写直连任务指令')
   const text=node.prompt.trim() || (images.length && !files.length?'请查看附图。':'请查看并处理所附文件。')
-  const body=sid || payload.workflow ? text : workerPrompt({...node,prompt:text},modelChanged,history)
-  const prompt=formatPromptWithAttachments(body,images,files)
+  // An older runtime that ignores command must fail on an empty prompt.
+  const prompt=command?'':formatPromptWithAttachments(
+    sid || payload.workflow ? text : workerPrompt({...node,prompt:text},modelChanged,history),images,files)
   if (sid && !payload.questionRelay) await sync(sid,node,cwd)
   signal.throwIfAborted()
-  const result=await directSend({node,prompt,cwd,sid,images,signal,requestId:payload.requestId || jobId})
+  const result=await directSend({node,prompt,command,cwd,sid,images,signal,requestId:payload.requestId || jobId})
   const id=result.orcaSessionId
   if (!isDirectSid(id) || (sid && sid!==id) || (!sid && id===old)) throw Error('直连回执不匹配，请核对会话')
   if (!sid) await sync(id,node,cwd)
@@ -163,6 +196,7 @@ export function receiveHeartbeat(entry,body,wid) {
   entry.heartbeatAt = entry.lastSeenAt = Date.now()
   const direct=body.capabilities?.directEngines ?? body.directEngines
   entry.directEngines=direct ? capabilities(direct) : null
+  entry.directCommands=body.capabilities?.directCommands===true
   entry.chatHandoff = body.capabilities?.chatHandoff === true
   entry.legacyHandoff = !Object.hasOwn(body.capabilities || {},'chatHandoff')
   entry.pasteImages = body.capabilities?.pasteImages === true

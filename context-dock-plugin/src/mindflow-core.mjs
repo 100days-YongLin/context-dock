@@ -1,4 +1,4 @@
-import {runtimeOf,spawnSettings,stopDirect,updateRuntime} from './direct-worker.mjs'
+import {runtimeOf,spawnSettings,stopDirect,updateRuntime,userCommand} from './direct-worker.mjs'
 import {directAgents,directCapabilities,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {answerDirect,configureLocalNode,directDirectory,directNode,newRuntime,sendDirect,validateDirect} from './local-engines.mjs'
 import {assertAvailable,claimSession,busy,observeSession,recordDispatchError,sendVerified} from './delivery.mjs'
@@ -779,7 +779,8 @@ export async function runOrSteerMindflowNode(
     if (!unlock) throw busy()
     assertAvailable(readMindflowRaw(root),node.orcaSessionId)
     try {
-      return await runLocked(root,{...input,requestId:input.requestId || queueId},source,raw,page,node)
+      const command=directNode(node) ? userCommand(input) : ''
+      return await runLocked(root,{...input,command,requestId:input.requestId || queueId},source,raw,page,node)
     } catch (error) {
       recordDispatchError(fn=>saveMindflowRaw(root,fn),node.orcaSessionId,error)
       if (!node.orcaSessionId && node.extraParentIds?.length) localQueue(root).setPaused(input,true)
@@ -796,7 +797,7 @@ export async function runOrSteerMindflowNode(
 }
 
 async function runLocked(root,
-  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId, questionId, requestId },source,raw,page,node
+  { pageId, nodeId, promptOverride = '', images, files, steer = false, forceNewLaunch = false, answerQuestion, expectedSessionId, questionId, requestId, command },source,raw,page,node
 ) {
   if (images!==undefined && !Array.isArray(images)) throw Error('图片格式不正确')
   if (files!==undefined && !Array.isArray(files)) throw Error('文件格式不正确')
@@ -856,7 +857,7 @@ async function runLocked(root,
       inputs
     )
     if (direct) {
-      await sendDirect(node,taskDir,prefix+instruction,{images:savedImages,signal:dispatch.signal,requestId})
+      await sendDirect(node,taskDir,prefix+instruction,{command,images:savedImages,signal:dispatch.signal,requestId})
     } else {
       const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
       if (steer) sendArgs.push('--now')
@@ -892,7 +893,7 @@ async function runLocked(root,
   const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。${nodeIdentityHint(node,true)}）`,savedImages,savedFiles)
 
   const launchRes=direct
-    ? await sendDirect(node,taskDir,fullPrompt,{sid:'',images:savedImages,signal:dispatch.signal,requestId})
+    ? await sendDirect(node,taskDir,fullPrompt,{sid:'',command,images:savedImages,signal:dispatch.signal,requestId})
     : await launchLocalOrca(node,taskDir,envSelector,fullPrompt,chatHandoff,dispatch.signal)
   const newSessionId=launchRes.orcaSessionId
   if (newSessionId) {
@@ -1163,7 +1164,7 @@ export async function spawnLocalMindflowSubagent(
 
   const snap = await runOrSteerMindflowNode(root, {
     pageId: targetPageId,
-    nodeId: childId,dispatchedBy,runtime:resolved.runtime,requestId:input.requestId,
+    nodeId: childId,dispatchedBy,subagentLaunch:true,runtime:resolved.runtime,requestId:input.requestId,
     promptOverride: prompt,
     forceNewLaunch: true
   })

@@ -571,7 +571,7 @@ export function startMindflowWorkerConnector({
           workerId: finalWorkerId,
           label: defaultLabel,
           selectionAck,
-          capabilities: { directEngines:directCapabilities(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          capabilities: { directCommands:true, directEngines:directCapabilities(), orcaAvailable:!agentRes.offline, chatHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
           agents: (index?.agents || agentRes.agents || [])

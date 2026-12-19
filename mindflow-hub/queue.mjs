@@ -176,7 +176,11 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   async function mutate(input) {
     requireManaged(input)
-    if (input.op==='enqueue') requireCurrentPrompt(input.text)
+    if (input.op==='enqueue') {
+      if (input.workflow || input.questionRelay || input.subagentLaunch) throw Error('系统派发不能加入用户待发队列')
+      if (input.text!=null && typeof input.text!=='string') throw Error('待发消息必须是文本')
+      requireCurrentPrompt(input.text)
+    }
     const {op,itemId}=input
     if (op==='enqueue' && (input.answerQuestion || input.questionId!=null)) throw Error('问题答复不能排队，请直接回复原会话')
     const clientId=op==='enqueue' && typeof itemId==='string' && /^q_[a-z0-9_]{6,48}$/i.test(itemId)

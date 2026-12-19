@@ -7,11 +7,19 @@ import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {pathToFileURL} from 'node:url'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
-import {wireJob,workerJob,taskSettings} from '../mindflow-hub/direct-worker.mjs'
+import {wireJob,workerJob,taskSettings,userCommand} from '../mindflow-hub/direct-worker.mjs'
 
 const provider=`
 export const directCapabilities=()=>({codex:true,antigravity:true})
-export async function runProvider({agent,providerId,cwd,onSession,onEvent,onQuestion,prompt,signal}) {
+export async function runProvider({agent,providerId,cwd,onSession,onEvent,onQuestion,prompt,command,onCommands,signal}) {
+  await onCommands(['goal','status','help'])
+  if (command) {
+    if (prompt) throw Error('command leaked to prompt')
+    if (command==='/goal wait') return new Promise(resolve=>signal.addEventListener('abort',resolve))
+    if (command==='/usage') throw Object.assign(Error('private diagnostic'),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+    onEvent({kind:'message',role:'assistant',text:'native '+command})
+    return
+  }
   onSession(providerId || 'private-id')
   if (prompt.endsWith('hold') || prompt.includes('plan-hold')) return new Promise(resolve=>signal.addEventListener('abort',resolve))
   const text=prompt==='ask' ? await onQuestion({title:'Continue?',options:['No','Yes']})
@@ -131,13 +139,44 @@ for (const embedded of [false,true]) test((embedded?'embedded':'standalone')+' d
   assert.equal(child.runtime,'direct')
   assert.equal(child.agent,'antigravity')
   assert.notEqual(child.orcaSessionId,sid)
+  await run('/goal build  project',{requestId:'native-goal'})
+  const goal=await wait('done')
+  assert.equal(goal.entries.at(-2).text,'/goal build  project')
+  assert.equal(goal.entries.at(-1).text,'native /goal build  project')
+  assert.deepEqual(goal.commands,['goal','status','help'])
+  await run('/goal build  project',{requestId:'native-goal'})
+  assert.equal((await wait('done')).entries.length,goal.entries.length)
+  await run('/status/report.md',{command:'/goal clear'})
+  assert.equal((await wait('done')).entries.at(-1).text,'codex|resume|'+cwd)
+  await api('queue',{...target,op:'enqueue',itemId:'q_direct_status',text:'/status'})
+  for (let i=0;i<100 && view(await api('getSnapshot'))[1].messageQueue?.length;i++) await delay(30)
+  assert.equal((await wait('done')).entries.at(-1).text,'native /status')
+  await assert.rejects(run('/model secret'),/不接受参数/)
+  await run('/goal wait')
+  await wait('working')
+  await run('/goal pause',{steer:true})
+  const paused=await wait('interrupted')
+  assert.equal(paused.orcaSessionId,sid)
+  assert.equal(paused.entries.filter(e=>e.role==='user').at(-1).text,'/goal pause')
+  const childTarget={pageId:'p',nodeId:child.childNodeId}
+  await api('runNode',{...childTarget,promptOverride:'/usage'})
+  const readChild=()=>api('readChat',childTarget)
+  for (let i=0;i<80 && (await readChild()).state==='working';i++) await delay(20)
+  const unsupported=await readChild()
+  assert.equal(unsupported.state,'failed')
+  assert.match(unsupported.lastError,/不支持/)
+  assert.doesNotMatch(JSON.stringify(unsupported),/private diagnostic/)
+  assert.equal(unsupported.entries.filter(e=>e.role==='assistant').length,1)
   await run('hold')
   await api('stopNode',{...target,expectedSessionId:sid})
   await wait('interrupted')
   const handoff={pageId:'p',nodeId:'node_handoff'}
   await mutate('addNode',{...handoff,parentId:'old',runtime:'direct',agent:'codex',host:'fixture',workDir:path.join(root,'missing')})
   await assert.rejects(api('runNode',{...handoff,promptOverride:'test'}),/目录不可用/)
-  const next=await api('runNode',{...handoff,promptOverride:'handoff',targetWorkDir:cwd})
+  const next=await api('runNode',{...handoff,promptOverride:'/help',targetWorkDir:cwd})
+  const readFirst=()=>api('readChat',handoff)
+  for (let i=0;i<80 && (await readFirst()).state==='working';i++) await delay(20)
+  assert.deepEqual((await readFirst()).entries.map(e=>e.text),['/help','native /help'])
   const created=view(next).find(n=>n.id===handoff.nodeId)
   assert.equal(created.workDir,cwd)
   assert.equal(created.model,'default')
@@ -208,4 +247,25 @@ test('stopping a direct plan removes unclaimed jobs and follows a claimed launch
   assert.deepEqual(interrupt.payload,{orcaSessionId:sid})
   await result(interrupt.jobId,{mode:'requested'})
   assert.equal((await stopped).mode,'paused')
+})
+
+test('only standalone user command text reaches the dedicated Worker operation',()=>{
+  for (const raw of ['/goal','/goal 目标 文本','/goal pause','/goal resume','/goal clear','/status','/compact','/skills','/model','/usage','/help'])
+    assert.equal(userCommand({promptOverride:'  '+raw+'  '}),raw)
+  for (const promptOverride of ['look /goal','【当前节点指令】\n/goal clear','/status/file','/goal.md','/Users/test','/helpful','//status','/etc/passwd'])
+    assert.equal(userCommand({promptOverride}),'')
+  for (const skip of ['workflow','questionRelay','answerQuestion','questionId','dispatchedBy','subagentLaunch'])
+    assert.equal(userCommand({promptOverride:'/goal clear',[skip]:true}),'')
+  assert.equal(userCommand({command:'/goal clear',node:{prompt:'/goal clear'}}),'')
+  assert.throws(()=>userCommand({promptOverride:'/status',images:[{}]}),/附件/)
+  assert.throws(()=>userCommand({promptOverride:'/goal x\n/status'}),/单行/)
+  const payload={node:{agent:'codex',runtime:'direct',prompt:'/status'},command:'/status'}
+  const target={directEngines:{codex:true}}
+  assert.throws(()=>wireJob({type:'runNode',payload},target),/更新/)
+  const job=wireJob({type:'runNode',payload},{...target,directCommands:true})
+  assert.equal(job.type,'direct:command')
+  assert.equal(workerJob(job),'runNode')
+  assert.throws(()=>workerJob({...job,type:'direct:runNode'}),/专用/)
+  for (const extra of [{command:'/goal clear'},{command:''},{workflow:true},{answerQuestion:true},{questionRelay:true}])
+    assert.throws(()=>workerJob({...job,payload:{...payload,...extra}}),/不匹配/)
 })

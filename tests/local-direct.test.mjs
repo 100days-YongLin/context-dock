@@ -27,7 +27,13 @@ async function standalone(t) {
   fs.writeFileSync(path.join(src,'direct-provider.mjs'),`
     import fs from 'node:fs'
     export const directCapabilities=()=>({codex:true,antigravity:true})
-    export async function runProvider({cwd,prompt,agent,providerId,model,onSession,onQuestion,onEvent,signal}) {
+    export async function runProvider({cwd,prompt,agent,providerId,model,onSession,onQuestion,onEvent,signal,command,onCommands}) {
+      await onCommands(['goal','help','status'])
+      if (command) {
+        if (prompt) throw Error('command leaked to prompt')
+        onEvent({kind:'message',role:'assistant',text:'native '+command})
+        return
+      }
       fs.appendFileSync(cwd+'/calls',JSON.stringify([agent,providerId,model])+'\\n')
       onSession(providerId || 'private-id')
       if (prompt==='hold' || prompt.includes('wait-until-stop')) return new Promise(resolve=>signal.addEventListener('abort',resolve))
@@ -181,4 +187,38 @@ test('local plans keep old runtimes and use direct engines for explicit steps, c
   assert.equal((await plan({op:'get',id})).state,'paused')
   assert.deepEqual(fs.readFileSync(path.join(cwd,'calls'),'utf8').trim().split('\n').map(s=>JSON.parse(s)),
     [['codex',null,''],['antigravity',null,'']])
+})
+
+test('local Dashboard routes raw commands, keeps paths, context and delegated text ordinary',async t=>{
+  const {cwd,api,mutate}=await standalone(t)
+  const page=(await mutate('addPage',{runtime:'direct',agent:'codex',workDir:cwd})).pages.at(-1)
+  const ids={pageId:page.id,nodeId:page.nodes[0].id}
+  const run=(promptOverride,extra)=>api('runNode',{...ids,promptOverride,...extra})
+  const history=async()=>{
+    for (let i=0;i<100;i++) {
+      const chat=await api('readChat',ids)
+      if (chat.state==='done') return chat
+      await delay(15)
+    }
+    assert.fail('no reply')
+  }
+  const first=await run('/help')
+  const sid=first.pages.at(-1).nodes[0].orcaSessionId
+  const chat=await history()
+  assert.deepEqual(chat.commands,['goal','help','status'])
+  assert.deepEqual(chat.entries.map(e=>e.text),['/help','native /help'])
+  await mutate('addNode',{pageId:page.id,parentId:ids.nodeId,title:'/goal clear'})
+  await run('/goal build  feature')
+  assert.equal((await history()).entries.at(-1).text,'native /goal build  feature')
+  await run('/goal/notes.md',{command:'/goal clear'})
+  assert.equal((await history()).entries.at(-1).text,'ok')
+  await run('【上游】\n/status')
+  assert.equal((await history()).entries.at(-1).text,'ok')
+  await api('queue',{...ids,op:'enqueue',itemId:'q_command01',text:'/status'})
+  await api('queue',{...ids,op:'sendNow',itemId:'q_command01'})
+  assert.equal((await history()).entries.at(-1).text,'native /status')
+  const child=await api('spawnSubagent',{pageId:page.id,parentSessionId:sid,prompt:'/goal clear',model:'antigravity'})
+  const readChild=()=>api('readChat',{pageId:page.id,nodeId:child.childNodeId})
+  for (let i=0;i<80 && (await readChild()).state==='working';i++) await delay(20)
+  assert.equal((await readChild()).entries.at(-1).text,'ok')
 })

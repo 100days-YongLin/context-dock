@@ -537,7 +537,9 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       const localSnap = await runOrSteerMindflowNode(vaultDir, {
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || ''),
-        promptOverride: payload?.promptOverride ? String(payload.promptOverride) : '',
+        promptOverride: payload?.promptOverride || '',
+        workflow:payload?.workflow,
+        questionRelay:payload?.questionRelay,
         images: payload?.images,
         files: payload?.files,
         steer: Boolean(payload?.steer),

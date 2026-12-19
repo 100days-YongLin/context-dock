@@ -133,6 +133,8 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
       const idx=items.findIndex(q=>q.id===input.itemId)
       if (idx<0) throw Error('该排队消息已发送或不存在')
       removed=items.splice(idx,1)[0]
+      const node=target(state,input)
+      if (!items.length && !node.queueFailure && !node.sessionBlocked) delete node.queuePaused
       if (clientKey(removed.id)) {
         state.queueReceipts ??= {}
         state.queueReceipts[receiptKey(removed.id)]=receiptOwner(input)
@@ -181,7 +183,6 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
         return s
       })
       marked=true
-      if (steer) setPaused(input,false)
       await send({pageId,nodeId,promptOverride:item.text,...payload,steer,
         ...(item.dispatchedBy && {dispatchedBy:item.dispatchedBy}),
         ...(item.targetWorkDir && {targetWorkDir:item.targetWorkDir})},item.id)
@@ -240,6 +241,8 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
         // Dashboard and MCP can both pass the optimistic read before either
         // obtains the graph lock. Recheck before revision, pause or sidecar edits.
         if (clientId && duplicate(state,node,input)) return state
+        if (op==='enqueue' && node.handoffFrom && (input.dispatchedBy || /^\s*\//.test(input.text || '')))
+          throw Error('接力首发请先发送普通任务消息')
         const items=queue(state,input,true)
         if (op==='resume' && reviewSession(state,node,input)) return state
         if (op==='enqueue' && input.dispatchedBy) assertAvailable(state,node.orcaSessionId)
@@ -247,8 +250,11 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
           node.queueResumeKey=node.queueFailure
           delete node.queueFailure
         }
-        if (op==='resume' || (op==='enqueue' && !node.sessionBlocked && !node.queueFailure && !input.dispatchedBy)) delete node.queuePaused
-        if (op==='resume') return state
+        // Enqueue and sendNow affect one message, never permission to drain the rest.
+        if (op==='resume') {
+          delete node.queuePaused
+          return state
+        }
         if (op==='reorder') reorderMessageQueue(items,input)
         else if (op==='enqueue') {
           if (items.length>=20) throw Error('单节点待发队列最多 20 条消息')

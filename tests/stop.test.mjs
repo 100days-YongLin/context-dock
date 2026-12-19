@@ -61,20 +61,22 @@ test('plan pauses at current revision before interrupting live steps on their ow
     (host,payload)=>calls.push([host,payload.orcaSessionId]))
   assert.deepEqual(calls,[{op:'get',id:'p'},{op:'pause',id:'p',rev:3},['w0','s0'],['w1','s1']])
 })
-test('paused queue rejects stale auto-delivery and resumes on manual queue actions',async()=>{
+test('paused queue allows one explicit send without releasing other messages',async()=>{
   const node={id:'n'},state={pages:[{id:'p',nodes:[node]}]},calls=[]
-  const queue=createMessageQueue({read:()=>state,save:fn=>fn(state),send:async args=>calls.push(args)})
-  const input={pageId:'p',nodeId:'n',text:'next'}
-  await queue.mutate({...input,op:'enqueue'})
-  input.itemId=node.messageQueue[0].id
-  for (const op of ['resume','enqueue','sendNow']) {
-    queue.setPaused(input,true)
-    await queue.deliver(input)
-    assert.equal(calls.length,0)
-    await queue.mutate({...input,op,itemId:op==='enqueue'?undefined:input.itemId})
-    assert.equal(node.queuePaused,undefined)
-  }
-  assert.equal(calls.length,1)
+  const queue=createMessageQueue({read:()=>state,save:fn=>fn(state),send:async args=>calls.push(args.promptOverride)})
+  const input={pageId:'p',nodeId:'n'}
+  await queue.mutate({...input,op:'enqueue',text:'old'})
+  const old={...input,itemId:node.messageQueue[0].id}
+  queue.setPaused(input,true)
+  await queue.mutate({...input,op:'enqueue',text:'new'})
+  assert.equal(node.queuePaused,true)
+  await queue.mutate({...input,op:'sendNow',itemId:node.messageQueue[1].id})
+  await queue.deliver(old)
+  assert.equal(node.queuePaused,true)
+  assert.deepEqual(calls,['new'])
+  await queue.mutate({...input,op:'resume'})
+  await queue.deliver(old)
+  assert.deepEqual(calls,['new','old'])
 })
 
 test('failed turns pause queued commands until explicit resume, one acknowledgement per dispatch',async()=>{

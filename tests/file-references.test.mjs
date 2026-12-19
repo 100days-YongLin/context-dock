@@ -67,8 +67,9 @@ test('send, withdraw, remove and auto-drain only dispose of queue sidecars, neve
       assert.equal(formatPromptWithAttachments('检查',[],saved),'检查\n\n【附件文件】\n- [附件 1: '+name+'] '+filePath)
       sent++
     }})
-  const ids={pageId:'p',nodeId:'n',itemId:'q_test123'}
+  const target={pageId:'p',nodeId:'n'}
   for (const op of ['withdraw','remove','sendNow','drain']) {
+    const ids={...target,itemId:'q_test_'+op}
     await create().mutate({...ids,op:'enqueue',files:[file]})
     assert.ok(fs.statSync(path.join(queueDir,ids.itemId+'.json')).size<1024)
     const restarted=create()
@@ -85,6 +86,7 @@ test('send, withdraw, remove and auto-drain only dispose of queue sidecars, neve
     assert.equal(head.toString(),'original')
   }
   assert.equal(sent,2)
+  const ids={...target,itemId:'q_test_collision'}
   const collision=path.join(queueDir,ids.itemId+'.json')
   fs.writeFileSync(collision,'keep')
   await assert.rejects(create().mutate({...ids,op:'enqueue',files:[file]}))

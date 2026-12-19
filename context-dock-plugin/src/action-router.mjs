@@ -541,10 +541,13 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       requireManaged(payload)
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.runNode', payload || {}, extra)
       if (remote) return remote
+      if (extra.localDashboard && payload?.answerQuestion && !payload.questionId)
+        throw Error('缺少原问题标识，请刷新后再答复')
       const localSnap = await runOrSteerMindflowNode(vaultDir, {
         pageId: String(payload?.pageId || ''),
         nodeId: String(payload?.nodeId || ''),
         promptOverride: payload?.promptOverride || '',
+        subagentLaunch:payload?.subagentLaunch,
         workflow:payload?.workflow,
         questionRelay:payload?.questionRelay,
         images: payload?.images,

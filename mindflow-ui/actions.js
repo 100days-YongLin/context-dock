@@ -321,9 +321,10 @@
       if (act === 'zoom-in') return stepZoom(0.12);
       if (act === 'zoom-reset') return resetViewport();
       if (act === 'close-inspector') return closeInspector();
-      if (act==='direct-handoff') {
+      if (act==='direct-handoff' || act==='new-handoff') {
+        closePopMenu();
         const source=activePage()?.nodes.find(n=>n.id===actionEl.dataset.nodeId);
-        if (source?.orcaSessionId && !isDirectTask(source)) openTaskModal('direct-handoff',source);
+        if (source?.orcaSessionId) openTaskModal(isDirectTask(source)?'new-handoff':'direct-handoff',source);
         return;
       }
       if (act === 'copy-orca-id') {
@@ -446,7 +447,23 @@
       if (act === 'pick-node-effort') {
         const {nodeId,effort}=actionEl.dataset;
         closePopMenu();
+        const node=activePage()?.nodes.find(n=>n.id===nodeId);
+        if (isDirectTask(node)) {
+          const issue=directIssue({...node,effort},taskHost(node,activePage()));
+          if (issue) return showToast(issue);
+          return updateTaskOptimistically(activePage(),nodeId,{runtime:'direct',agent:node.agent,model:node.model || 'default',effort});
+        }
         return updateTaskOptimistically(activePage(),nodeId,{effort});
+      }
+      if (act==='refresh-models') {
+        const id=actionEl.dataset.nodeId;
+        actionEl.disabled=true;
+        actionEl.textContent='正在刷新…';
+        try {
+          await refreshModelCatalog(actionEl.dataset.host);
+          if (actionEl.isConnected) reopenModelMenu(id);
+        } catch {actionEl.disabled=false;actionEl.textContent='刷新失败，点击重试';}
+        return;
       }
       if (act === 'open-model-popover') {
         ev.stopPropagation();
@@ -461,12 +478,18 @@
         closePopMenu();
         const page = activePage();
         const node=page?.nodes.find(n=>n.id===nodeId);
-        if (!node || (node.orcaSessionId && isDirectTask(node))) return;
+        if (!node) return;
         const runtime=actionEl.dataset.runtime;
         if (runtime==='direct') {
-          if (node.orcaSessionId || !directAgentsOn(taskHost(node,page)).includes(agent)) return;
-          return updateTaskOptimistically(page,nodeId,{runtime,agent,model:'default',effort:''});
+          if (node.orcaSessionId && (!isDirectTask(node) || node.agent!==agent)) return;
+          const host=taskHost(node,page);
+          const issue=directIssue({runtime,agent,model},host);
+          if (issue) return showToast(issue);
+          const meta=directMeta(host,agent,model);
+          const effort=taskEffortOptions(meta,isDirectTask(node) && node.agent===agent?node.effort:'').selected;
+          return updateTaskOptimistically(page,nodeId,{runtime,agent,model,effort});
         }
+        if (node.orcaSessionId && isDirectTask(node)) return;
         // Serialize rapid model/effort edits with the next send, including queued sends.
         const meta=findModelMeta(agent,model);
         const effort=node.effort ? taskEffortOptions(meta,node.effort).selected : '';
@@ -540,6 +563,7 @@
     trackChanges();
     renderChrome();
     renderWorkflowTrees(forceTree);
+    syncDirectCatalogs();
     welcomeUI.sync();
     if (!document.hidden && document.querySelector('[data-hzpj-scope]')) void refreshHzpj();
   }

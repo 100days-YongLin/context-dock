@@ -64,7 +64,12 @@
     }
     if (!host?.online) return '设备离线，连接后可继续。';
     if (!host.directEngines) return '此设备未提供直连能力信息，请检查设备版本。';
-    return host.directEngines[node.agent]===true?'':'未检测到 '+directAgentName(node.agent)+' CLI，请在运行设备安装后刷新。';
+    const status=host.directStatus?.[node.agent];
+    if (host.directEngines[node.agent]!==true || status==='missing') return '未检测到 '+directAgentName(node.agent)+' CLI，请在运行设备安装后刷新。';
+    if (status==='signed-out') return '未登录。'+directLoginHint(host,node.agent);
+    // Legacy workers cannot advertise a catalog. Keep existing sessions usable without changing their binding.
+    if (node.orcaSessionId && !host.directModels && !host.directStatus) return '';
+    return directMismatch(host,node.agent,node.model,node.effort);
   }
 
   // Recognize both the Dashboard's normalized reasons and older raw Codex errors.

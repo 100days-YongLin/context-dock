@@ -1,16 +1,41 @@
   const planKinds={task:'任务',plan:'规划',work:'实施',review:'验收',human:'人工审批',condition:'条件判断',summary:'汇总'};
   const planStates={draft:'草稿',pending:'等待上游',manual:'待启动',approval:'待确认',sending:'派发中',running:'执行中',paused:'已暂停',done:'已完成',failed:'需处理',skipped:'已跳过',cancelled:'已取消'};
-  const directPlanModel=key=>/^(codex|antigravity)::default$/.test(key);
-  // Keep legacy Orca keys distinct even if the catalog calls a model "default".
-  const planValue=s=>s.runtime!=='direct' && directPlanModel(s.model)?'orca:'+s.model:s.model;
-  const planModel=(key,runtime)=>runtime==='direct'?directAgentName(key.split('::')[0])+' 直连 · CLI 默认':
+  // Preserve the runtime discriminator even when the destination only lists an Orca namesake.
+  const directPlanModel=(key,host)=>/^(codex|antigravity)::/.test(key) &&
+    (key.endsWith('::default') || !!findHostMeta(host).directModels);
+  const planValue=s=>s.runtime!=='direct' && directPlanModel(s.model,s.host)?'orca:'+s.model:s.model;
+  const planModel=(key,runtime)=>runtime==='direct'?directAgentName(key.split('::')[0])+' 直连 · '+(key.split('::')[1]==='default'?'CLI 默认':key.split('::')[1]):
     ui.snap.catalog.models?.find(m=>m.value===key)?.label || key?.split('::').pop() || '选择模型';
+  function planEffort(s) {
+    if (s.runtime!=='direct') return '';
+    const [agent,id]=s.model.split('::');
+    const host=findHostMeta(s.host);
+    if (host.directStatus?.[agent]==='signed-out')
+      return '<small class="direct-login-hint">'+esc(directLoginHint(host,agent))+'</small>';
+    const meta=directMeta(host,agent,id);
+    const levels=meta.efforts || [];
+    if (!levels.length && !s.effort) return '';
+    const options=[['','跟随模型'],...levels.map(v=>[v,effortName(v)+(v===meta.defaultEffort?' · 默认':'')])];
+    if (s.effort && !levels.includes(s.effort)) options.push([s.effort,'暂不可用 · '+s.effort]);
+    return `<select aria-label="思考强度" data-step="${esc(s.id)}" data-field="effort">${planOptions(options,s.effort || '')}</select>`;
+  }
   const planRequest=input=>callHub('mindflow.plan',input);
   const planDialog=document.createElement('dialog');
   planDialog.id='plan-dialog';
   document.body.append(planDialog);
   const planBtn=(key,label,cls='')=>`<button type="button" data-p="${esc(key)}" class="plan-btn ${cls}">${esc(label)}</button>`;
-  const planOptions=(rows,value)=>rows.map(([k,label])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(label)}</option>`).join('');
+  function planOptions(rows,value) {
+    let group='',html='';
+    for (const [key,label,section='',runtime=''] of rows) {
+      if (section!==group) {
+        if (group) html+='</optgroup>';
+        if (section) html+='<optgroup label="'+esc(section)+'">';
+        group=section;
+      }
+      html+=`<option value="${esc(key)}" ${runtime==='direct'?'data-direct ':''}${key===value?'selected':''}>${esc(label)}</option>`;
+    }
+    return html+(group?'</optgroup>':'');
+  }
   const planId=()=> 's'+Math.random().toString(36).slice(2,11);
   const planDefaults={task:'',plan:'分析需求，列出实施步骤和可验证的验收标准。',work:'按上游计划完成实现，说明修改、测试和交付路径。',review:'独立检查实际文件和测试结果，逐项对照需求验收。',human:'确认上游成果是否符合预期。',condition:'判断上游结果是否满足条件。',summary:'汇总交付物、验证证据和未解决问题。'};
   const waitOptions=[['manual','手动 · 全部结束后确认'],['all','等待全部'],['any','等待任一 · 只采用首个匹配结果']];
@@ -30,7 +55,7 @@
   }
   function resetPlanTarget(step) {
     const target=planTarget(step.host,step.model?.split('::')[0]);
-    delete step.runtime;
+    delete step.runtime;delete step.effort;
     Object.assign(step,target);
   }
   function planStep(kind,prev,host,dir) {
@@ -59,19 +84,29 @@
     const dirs=h=>ui.snap.catalog.projects.filter(p=>p.hostId===h).map(p=>[p.workDir,p.title+' · '+p.workDir]);
     function models(s) {
       const device=findHostMeta(s.host);
-      const rows=(device.orcaAvailable===false?[]:device.modelKeys || []).map(model=>[planValue({model}),(device.directEngines?'Orca · ':'')+planModel(model)]);
+      const rows=[];
       for (const agent of directAgentsOn(device)) {
-        const key=agent+'::default';
-        rows.push([key,planModel(key,'direct')+(device.online?'':' · 离线')]);
+        const title=directAgentName(agent)+' 直连 · '+directStatusLabel(device,agent);
+        for (const m of directChoices(device,agent)) rows.push([agent+'::'+m.id,directAgentName(agent)+' 直连 · '+m.label,title,'direct']);
+      }
+      if (device.orcaAvailable!==false) for (const model of device.modelKeys || []) {
+        rows.push([s.runtime==='direct' && s.model===model?'orca:'+model:planValue({model,host:s.host}),(device.directEngines?'Orca · ':'')+planModel(model),device.directEngines?'Orca':'']);
       }
       if (!s.model) rows.unshift(['','请选择模型']);
       if (s.model && !rows.some(([key])=>key===planValue(s)))
-        rows.unshift([planValue(s),'暂不可用 · '+planModel(s.model,s.runtime)]);
+        rows.unshift([planValue(s),'暂不可用 · '+planModel(s.model,s.runtime),'',s.runtime]);
       return rows;
     }
-    function setModel(s,value) {
+    function setModel(s,el) {
+      const value=el.value;
       s.model=value.replace(/^orca:/,'');
-      if (directPlanModel(value)) s.runtime='direct';
+      delete s.effort;
+      if (el.selectedOptions[0]?.hasAttribute('data-direct')) {
+        s.runtime='direct';
+        const [agent,id]=value.split('::');
+        const effort=directMeta(findHostMeta(s.host),agent,id).defaultEffort;
+        if (effort) s.effort=effort;
+      }
       else if (s.runtime==='direct') {
         s.runtime='orca';
         if (!dirs(s.host).some(([path])=>path===s.dir)) s.dir='';
@@ -79,7 +114,8 @@
     }
     function checkDirect(steps) {
       for (const s of steps) if (s.runtime==='direct' && s.kind!=='human') {
-        const issue=directIssue({runtime:'direct',agent:s.model.split('::')[0]},findHostMeta(s.host));
+        const [agent,model]=s.model.split('::');
+        const issue=directIssue({runtime:'direct',agent,model,effort:s.effort},findHostMeta(s.host));
         if (issue) throw Error(s.title+' · '+issue);
         if (!s.dir?.startsWith('/')) throw Error(s.title+' · 请填写运行设备上的绝对目录');
       }
@@ -137,6 +173,7 @@
     function target(n) {
       return field('host','执行设备',n.host,hosts())+
         field('model','模型',planValue(n),models(n))+
+        planEffort(n)+(findHostMeta(n.host).directEngines?button('refresh-models','刷新直连模型'):'')+
         (n.runtime==='direct'?field('dir','直连工作目录（运行设备上的绝对路径）',n.dir):
           field('dir','Orca 项目目录',n.dir,[['','请选择项目'],...dirs(n.host)]));
     }
@@ -248,6 +285,17 @@
         area.scrollTop=Math.max(0,(n.y+54)*scale-area.clientHeight/2);
       }
     }
+    function syncPlanModels() {
+      for (const el of planDialog.querySelectorAll('[data-field=model]')) {
+        const s=el.dataset.step?plan.steps.find(n=>n.id===el.dataset.step):
+          tab==='settings'?plan.steps.find(n=>n.kind==='plan') || plan.steps[0]:step();
+        if (!s) continue;
+        el.innerHTML=planOptions(models(s),planValue(s));
+        const container=simple?el.parentElement:el.closest('aside');
+        container.querySelector('[data-field=effort],.direct-login-hint')?.remove();
+        (simple?el:el.parentElement).insertAdjacentHTML('afterend',planEffort(s));
+      }
+    }
     function render() {
       planDialog.classList.toggle('dispatch',simple);
       if(simple) {
@@ -288,11 +336,13 @@
           dirty=true;msg('');
           if(key==='p.goal')plan.goal=el.value;
           if(key==='attach')attach=el.checked;
-          if(['model','prompt','dir'].includes(key)) {
+          if(['model','prompt','dir','effort'].includes(key)) {
             const target=plan.steps.find(s=>s.id===el.dataset.step);
             if(target) {
               if (key==='model') {
-                setModel(target,el.value);
+                setModel(target,el);
+                el.parentElement.querySelector('[data-field=effort],.direct-login-hint')?.remove();
+                el.insertAdjacentHTML('afterend',planEffort(target));
                 const directory=el.parentElement.querySelector('[data-field=dir]');
                 directory.hidden=target.runtime!=='direct';
                 directory.value=target.dir || '';
@@ -321,11 +371,17 @@
       } else if (el.dataset.edge) n.deps.find(d=>d.id===el.dataset.edge).on=el.value;
       else if(key) {
         const obj=key.startsWith('p.')?plan:tab==='settings'?plan.steps.find(s=>s.kind==='plan') || plan.steps[0]:n;
-        if (key==='model') {setModel(obj,el.value);side();}
+        if (key==='model') {setModel(obj,el);side();}
         else obj[key.split('.').pop()]=el.type==='number'?Number(el.value):el.type==='checkbox'?el.checked:el.value;
         if(key==='host') {
           obj.dir='';
-          resetPlanTarget(obj);
+          const legacyDefault=!plan.id && obj.runtime==='direct' && obj.model.endsWith('::default') &&
+            !obj.effort && !findHostMeta(obj.host).directModels;
+          if (!obj.model || legacyDefault) {
+            const previous=obj.model;
+            resetPlanTarget(obj);
+            if (legacyDefault && previous!==obj.model) showToast('旧设备仅支持默认模型，请核对新设备的引擎。');
+          }
           side();
         }
         if(key==='kind') {
@@ -363,7 +419,7 @@
       const clean=p.steps.map(n=>{
         const {state,sid,token,attempts,verdict,result,error,feedback,started,lastRead,ended,approved,selectedParent,...rest}=n;
         const device=findHostMeta(rest.host);
-        if (rest.kind!=='human' && (directAgentsOn(device).length || device.orcaAvailable===false))
+        if (rest.kind!=='human' && rest.runtime!=='direct' && (directAgentsOn(device).length || device.orcaAvailable===false))
           resetPlanTarget(rest);
         return rest;
       });
@@ -371,6 +427,14 @@
       dirty=true;
     }
     async function action(key) {
+      if (key==='refresh-models') {
+        msg('正在刷新模型…');
+        const target=tab==='settings'?plan.steps.find(s=>s.kind==='plan') || plan.steps[0]:step();
+        const ids=simple?[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>s.host))]:[target.host];
+        await Promise.all(ids.map(id=>refreshModelCatalog(findHostMeta(id).id)));
+        if (planDialog.open) {render();msg('已刷新设备模型，保留原选择。');}
+        return;
+      }
       if(key==='history'||key==='back') {history=key==='history';render();return;}
       if(key==='graph'||key==='simple') {
         if(key==='graph' && quick && (attach || plan.goal.trim() || plan.steps[0].prompt.trim()))prepare();
@@ -455,7 +519,7 @@
         const creating=!plan.id;
         prepare();
         const work=plan.steps.find(x=>x.kind==='work');
-        const p=await planRequest({op:'generate',id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source,implementModel:work?.model,implementRuntime:work?(work.runtime || 'orca'):planner.runtime,
+        const p=await planRequest({op:'generate',id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source,implementModel:work?.model,implementEffort:work?work.effort:planner.effort,implementRuntime:work?(work.runtime || 'orca'):planner.runtime,
           plan:{...plan,title:plan.title+' · AI',steps:[{...planner,kind:'plan',deps:[],repair:''}]}});
         choose(p);if(creating)await reveal(p);await fetchList();
       } else if(op==='save') {
@@ -517,6 +581,8 @@
       choose(pick?await planRequest({op:'get',id:pick.id}):fresh(),!pick);
       if(!planDialog.open)return;
       if(pick && !editable()) simple=false;
-      render();runTimer=setInterval(poll,3500);
+      render();
+      watchDirectCatalog(planDialog,()=>[...new Set(plan.steps.map(s=>s.host))].map(findHostMeta),syncPlanModels);
+      runTimer=setInterval(poll,3500);
     } catch(e){planDialog.close();showToast(e.message);}
   }

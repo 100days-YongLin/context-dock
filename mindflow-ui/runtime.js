@@ -105,7 +105,7 @@ SOFTWARE.
     // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
     const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
     const timeoutMs=dispatch ? dispatchTimeout : nativePicker ? 125000 :
-      isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && !ui.snap ? 45000 :
+      isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
       ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
     function checked(output) {

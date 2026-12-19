@@ -101,7 +101,7 @@
     const id = esc(node.id);
     const direct=isDirectTask(node), locked=direct && node.orcaSessionId;
     const host = locked?taskHost(node,page):findHostMeta(relayTargetHost(node));
-    const model = direct?{cleanLabel:directAgentName(node.agent)+' 直连'}:findModelMeta(node.agent,node.model);
+    const model = direct?directMeta(host,node.agent,node.model):findModelMeta(node.agent,node.model);
     const parents=taskParentIds(node);
     const parent = page.nodes.find(n => n.id === node.parentId);
     const relay=sessionRelay(node);
@@ -193,6 +193,7 @@
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && status.state==='done'?'本任务已完成':status.label)}</span>
       ${node.orcaSessionId && !node.planId && !direct && ui.snap.catalog.hosts.some(h=>h.directEngines)?
         `<button class="mini-tool" data-node-id="${id}" data-action="direct-handoff" title="保留 Orca 会话，另建直连下游任务">Orca 会话 · 直连接力</button>`:''}
+      ${locked && !node.planId?`<span id="direct-actual" data-node-id="${id}" data-sid="${esc(node.orcaSessionId)}" hidden></span><button class="mini-tool" data-action="new-handoff" data-node-id="${id}" title="保留当前会话，另建下游任务">新建接力</button>`:''}
       ${ui.client?.button(page,node) || ''}
       ${parents.length>1 ? `<button class="mini-tool" data-action="task-parents" data-node-id="${id}">↑ 上游任务 ${parents.length} ▾</button>` :
         parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" data-parent-id="${esc(parent.id)}" title="断开与上级任务的连线">断开</button>` : ''}
@@ -208,9 +209,11 @@
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
-    const controls = `<button class="tactile-pill" ${locked?'disabled':'data-action="open-model-popover"'} data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
-      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
-      <button class="tactile-pill" ${locked?'disabled':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>
+    const historyBox=byId('ins-messages');
+    if (locked && historyBox?.ownerKey===queueKey(page.id,node.id)) refreshDirectModelLabel(node,historyBox.history);
+    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
+      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(node.effort || model.defaultEffort || (direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
+      <button class="tactile-pill" ${locked?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
     const issue=directIssue(node,host);
     const missing = !direct && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
@@ -218,8 +221,9 @@
     const signedOut=auth==='signed-out';
     const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    note.hidden = !issue && !relay && !missing && !signedOut && !unknown;
-    note.textContent = issue || (missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
+    note.hidden = !issue && !relay && !missing && !signedOut && !unknown && !locked;
+    note.textContent = issue || (locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
+      : missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
       : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
       : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
       : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。');

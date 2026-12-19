@@ -15,7 +15,7 @@
         ${tool('drop','移除','×')}</span>`:'';
       const available=editing?models(s):[];
       const fields=editing?`<select data-step="${esc(s.id)}" data-field="model" aria-label="${label}模型">
-        ${planOptions(available,planValue(s))}</select>
+        ${planOptions(available,planValue(s))}</select>${planEffort(s)}
         <input data-field="dir" data-step="${esc(s.id)}" aria-label="${label}直连工作目录" placeholder="运行设备上的绝对目录" value="${esc(s.dir || '')}" ${s.runtime==='direct'?'':'hidden'}>
         <textarea rows="3" maxlength="6000" data-step="${esc(s.id)}" data-field="prompt" aria-label="${label}要求" placeholder="这一步要做什么？">${esc(s.prompt)}</textarea>`:
         `<span>${esc(planModel(s.model,s.runtime))}</span><small>${planStates[s.state]||''}</small>`;
@@ -27,6 +27,7 @@
     const button=planBtn, primary=(key,label)=>button(key,label,'cta');
     const heading=history?'派活记录':draft?'派活':plan.title;
     const header=`<header><strong>${esc(heading)}</strong>
+      ${draft&&!history&&plan.steps.some(s=>findHostMeta(s.host).directEngines)?button('refresh-models','刷新直连模型'):''}
       ${history?button('back','返回'):records.length?button('history','记录'):''}
       ${!history&&!draft?button('new','＋ 派活'):''}${button('close','关闭')}</header>`;
     const frame=body=>header+body+'<div class="plan-foot" role="status"></div>';

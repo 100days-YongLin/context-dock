@@ -98,6 +98,7 @@
     }
     function show(page,node,chat) {
       if (!ui.inspectorOpen || activePage()?.id!==page.id || ui.inspectorNodeId!==node.id) return;
+      if (isDirectTask(node)) refreshDirectModelLabel(node,chat);
       if (!eligible(page,node) || chat.state!=='done' || chat.pendingQuestion) return clear();
       check(page,node);
       const user=chat.entries.findLast(e=>e.role==='user');

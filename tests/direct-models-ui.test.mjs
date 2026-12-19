@@ -1,0 +1,179 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {launchChromium,sampleSnapshot} from '../scripts/check-mindflow-dialogs.mjs'
+
+const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
+const sid='12345678-1234-8abc-8abc-123456789012'
+const selected='codex::demo/v2'
+test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
+  const browser=await launchChromium()
+  t.after(()=>browser.close())
+  async function fixture(t,{width=1440,bound=false,cold=false}={}) {
+    const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?740:920},colorScheme:width===375?'light':'dark'})
+    t.after(()=>context.close())
+    const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
+    snap.hubMode='local'
+    snap.pages=[page];page.nodes=[node];page.projectHost='local';page.workDir='/demo';page.title='发布准备'
+    Object.assign(node,{agent:'codex',runtime:'direct',model:'default',title:'验收离线编辑',host:'local',
+      orcaSessionId:bound?sid:'',sessionHost:bound?'local':'',liveState:bound?'working':'idle',parentId:null})
+    const host={id:'local',label:'开发机',online:true,directEngines:{codex:true,antigravity:true},
+      directStatus:{codex:'ready',antigravity:'signed-out'},modelKeys:[selected],
+      directModels:{codex:[{id:'demo/v1',label:'Demo V1',efforts:[],isDefault:true},
+        {id:'demo/v2',label:'Demo V2',efforts:['medium','high','ultra'],defaultEffort:'medium'}],antigravity:[]}}
+    snap.catalog.hosts=[host,{...host,id:'remote',label:'第二台设备',directModels:{codex:[],antigravity:[]}}]
+    snap.catalog.models=[{agent:'codex',value:selected,model:'demo/v2',label:'Orca Demo V2'}]
+    const calls=[],errors=[],refreshes=[]
+    if(cold)host.directStatus.codex='unknown'
+    await context.route('**/*',r=>{
+      const req=r.request()
+      if(req.url()==='http://localhost:31234/')return r.fulfill({contentType:'text/html',body:html})
+      if(!req.url().endsWith('/api/request'))return r.abort()
+      const {name,input}=req.postDataJSON()
+      const reply=output=>r.fulfill({json:{ok:true,output}})
+      if(name==='mindflow.client')return reply({agents:[],bindings:[]})
+      if(name==='mindflow.getSnapshot'){
+        if(input.forceCatalog) {
+          refreshes.push(input.host)
+          if(input.host==='local'){
+            host.directStatus.antigravity='ready'
+            host.directModels.antigravity=[{id:'demo-agy',label:'Demo A',efforts:['low','max']}]
+          }
+        }
+        return reply(snap)
+      }
+      if(name==='mindflow.readChat')return reply({orcaSessionId:sid,actualModel:'demo/v1',state:node.liveState,entries:[{ordinal:1,role:'assistant',text:'已开始验收'}]})
+      if(name==='mindflow.plan' && input.op==='list')return reply({plans:[],templates:[]})
+      if(input.op==='selectNode')return reply(snap)
+      calls.push({name,...input})
+      if(input.op==='save' || input.op==='generate')return reply({...input.plan,id:'draft',rev:1})
+      if(input.op==='updateNode')Object.assign(node,input)
+      if(input.op==='addNode'||name==='mindflow.spawnSubagent')page.nodes.push({...input,id:input.nodeId || input.childNodeId,inputs:[],outputs:[],liveState:'idle'})
+      return reply(name==='mindflow.spawnSubagent'?{snapshot:snap}:snap)
+    })
+    const p=await context.newPage()
+    p.setDefaultTimeout(4500)
+    p.on('pageerror',e=>errors.push(e.message))
+    t.after(()=>assert.deepEqual(errors,[]))
+    await p.goto('http://localhost:31234/')
+    await p.waitForSelector('.wf-node .task-row')
+    const shot=async name=>{
+      if(process.env.MF_DIRECT_SHOTS)await p.screenshot({path:process.env.MF_DIRECT_SHOTS+'/'+name+'.png',animations:'disabled'})
+    }
+    return {p,calls,shot,refreshes,host}
+  }
+  for(const width of [1440,375])await t.test('create, refresh and preserve on device change '+width,async t=>{
+    const {p,calls,shot}=await fixture(t,{width})
+    await p.click('.zoom-btn[data-action=add-root-task]')
+    await p.fill('#task-text','只读检查')
+    await p.check('#task-engines [value=antigravity]')
+    assert.ok(await p.isDisabled('#run-task'))
+    assert.match(await p.innerText('#task-login'),/未登录.*agy/)
+    await p.check('#task-engines [value=codex]')
+    await p.selectOption('#task-model',selected)
+    await p.click('#task-effort label:has([value=ultra])')
+    await p.locator('#task-effort').scrollIntoViewIfNeeded()
+    assert.ok(await p.locator('#modal-panel').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    await shot('direct-form-'+width)
+    await p.click('#refresh-models')
+    await p.locator('#task-engines label').filter({hasText:/Antigravity.*就绪/}).waitFor()
+    await p.selectOption('#task-host','remote')
+    assert.equal(await p.inputValue('#task-model'),selected)
+    assert.ok(await p.isDisabled('#save-task'))
+    await p.selectOption('#task-host','local')
+    assert.equal(await p.inputValue('#task-effort :checked'),'ultra')
+    await p.click('#save-task')
+    await p.waitForSelector('#ins-input')
+    const saved=calls.find(c=>c.op==='addNode')
+    assert.deepEqual([saved.runtime,saved.agent,saved.model,saved.effort],['direct','codex','demo/v2','ultra'])
+  })
+  await t.test('a cold catalog fills the open menu and manual refresh targets its host',async t=>{
+    const {p,host,refreshes,calls}=await fixture(t,{cold:true})
+    await p.click('.wf-node .task-row')
+    await p.click('#ins-meta [data-action=open-model-popover]')
+    const option=p.locator('#pop-menu [data-runtime=direct][data-model="demo/v2"]')
+    assert.equal(await option.count(),0)
+    host.directStatus.codex='ready'
+    await option.waitFor()
+    await p.click('#pop-menu [data-action=refresh-models]')
+    await p.locator('#pop-menu .pop-group-label').filter({hasText:/Antigravity.*就绪/}).waitFor()
+    await p.locator('#pop-menu [data-model=demo-agy]').waitFor()
+    assert.deepEqual(refreshes,['local'])
+    assert.deepEqual(calls,[])
+  })
+  await t.test('edit a bound task without changing device or starting another turn',async t=>{
+    const {p,calls}=await fixture(t,{bound:true})
+    await p.hover('.wf-node')
+    await p.click('.wf-node [data-action=edit-task]')
+    assert.ok(await p.isDisabled('#task-host'))
+    await p.selectOption('#task-model',selected)
+    const ack=p.waitForResponse(r=>r.request().postDataJSON()?.input?.op==='updateNode')
+    await p.click('#save-task')
+    await ack
+    assert.deepEqual(calls.map(c=>[c.op,c.runtime,c.agent,c.model]),[['updateNode','direct','codex','demo/v2']])
+  })
+  await t.test('busy session keeps its engine and actual model, changing next turn never dispatches',async t=>{
+    const {p,calls,shot}=await fixture(t,{bound:true})
+    await p.click('.wf-node .task-row')
+    await p.waitForSelector('#ins-messages article.assistant')
+    await p.getByText('实际模型 · demo/v1',{exact:true}).waitFor()
+    await p.fill('#ins-input','保留草稿')
+    await p.click('#ins-meta [data-action=open-model-popover]')
+    assert.equal(await p.locator('#pop-menu [data-agent=antigravity]').count(),0)
+    await shot('direct-picker')
+    await p.click('#pop-menu [data-model="demo/v2"]')
+    await p.click('#ins-meta .effort-pill')
+    await p.click('#pop-menu [data-effort=high]')
+    await p.getByText('实际模型 · demo/v1',{exact:true}).waitFor()
+    assert.equal(await p.inputValue('#ins-input'),'保留草稿')
+    assert.deepEqual(calls.map(c=>[c.op,c.model,c.effort]),[['updateNode','demo/v2','medium'],['updateNode','demo/v2','high']])
+    await p.click('#task-details [data-action=new-handoff]')
+    assert.equal(await p.inputValue('#task-text'),'')
+    assert.ok(await p.isEnabled('#task-host'))
+  })
+  await t.test('spawn uses the selected CLI id, not the matching Orca id',async t=>{
+    const {p,calls}=await fixture(t,{bound:true})
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=open-spawn-subagent]')
+    await p.selectOption('#task-model',selected)
+    await p.click('#run-task')
+    await p.waitForSelector('#run-task',{state:'hidden'})
+    const spawn=calls.find(c=>c.name==='mindflow.spawnSubagent')
+    assert.deepEqual([spawn.runtime,spawn.modelQuery,spawn.effort],['direct',selected,'medium'])
+  })
+  await t.test('plan generation retains the planner and implementation effort',async t=>{
+    const {p,calls}=await fixture(t)
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=edit-plan]')
+    await p.fill('[data-field="p.goal"]','验证分步计划')
+    await p.click('[data-p=graph]')
+    await p.click('[data-p=quick-generate]')
+    await p.selectOption('aside [data-field=model]',selected)
+    await p.selectOption('aside [data-field=effort]','high')
+    await p.click('[data-p=generate]')
+    const response=p.waitForResponse(r=>r.request().postDataJSON()?.input?.op==='generate')
+    await p.click('#action-confirm [value=accept]')
+    await response
+    const generated=calls.find(c=>c.op==='generate')
+    assert.equal(generated.plan.steps[0].effort,'high')
+    assert.equal(generated.implementEffort,'high')
+    assert.equal(generated.implementRuntime,'direct')
+  })
+  await t.test('quick plan persists effort, graph never replaces unavailable selection',async t=>{
+    const {p,calls,shot}=await fixture(t)
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=edit-plan]')
+    await p.fill('.dispatch-node textarea','只读验收')
+    await p.selectOption('.dispatch-node [data-field=model]',selected)
+    await p.selectOption('.dispatch-node [data-field=effort]','high')
+    await shot('direct-plan')
+    await p.click('[data-p=save]')
+    await p.getByText('已保存草稿',{exact:true}).waitFor()
+    const step=calls.find(c=>c.op==='save').plan.steps[0]
+    assert.deepEqual([step.runtime,step.model,step.effort],['direct',selected,'high'])
+    await p.click('[data-p=graph]')
+    await p.selectOption('aside [data-field=host]','remote')
+    assert.equal(await p.inputValue('aside [data-field=model]'),selected)
+    assert.match(await p.innerText('aside [data-field=model] option:checked'),/暂不可用/)
+  })
+})

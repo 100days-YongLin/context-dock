@@ -48,7 +48,10 @@
       const prev=steps.at(-1);
       const next=sequenceNode(prev.host,prev.dir);
       if (next.runtime==='direct') {
-        if (prev.runtime==='direct' && findHostMeta(prev.host).directEngines?.[prev.model.split('::')[0]]) next.model=prev.model;
+        if (prev.runtime==='direct' && findHostMeta(prev.host).directEngines?.[prev.model.split('::')[0]]) {
+          next.model=prev.model;
+          if (prev.effort) next.effort=prev.effort;
+        }
       } else if (findHostMeta(prev.host).orcaAvailable!==false && prev.runtime!=='direct') {
         next.model=prev.model;
         if (prev.runtime) next.runtime=prev.runtime;

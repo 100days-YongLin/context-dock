@@ -141,7 +141,7 @@
   }
 
   function shortNodeModel(node) {
-    if (isDirectTask(node)) return directAgentName(node.agent)+' 直连';
+    if (isDirectTask(node)) return directMeta(taskHost(node,activePage()),node.agent,node.model).cleanLabel;
     const agent = node.launchedAgent || node.agent || 'antigravity';
     const model = node.launchedModel || node.model || '';
     const meta = findModelMeta(agent, model);
@@ -551,14 +551,14 @@
   function openEffortPopover(anchor,nodeId) {
     const node=activePage()?.nodes.find(n=>n.id===nodeId);
     if (!node || isLegacyCodex(node)) return;
-    const model=findModelMeta(node.agent,node.model);
-    const current=node.effort || model.defaultEffort || 'medium';
+    const model=isDirectTask(node)?directMeta(taskHost(node,activePage()),node.agent,node.model):findModelMeta(node.agent,node.model);
+    const current=node.effort || model.defaultEffort || (model.direct?'':'medium');
     const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
     const rows=(model.efforts || []).map(option=>{
       const value=option.value || option;
-      if (!Object.hasOwn(effortLabels,value)) return '';
-      return `<button class="pop-item ${value===current?'active':''}" data-action="pick-node-effort" data-node-id="${esc(nodeId)}" data-effort="${value}">
-        <span>${effortLabels[value]} · ${tips[value]}${model.defaultEffort===value?' <small>默认</small>':''}</span>
+      if (!model.direct && !Object.hasOwn(effortLabels,value)) return '';
+      return `<button class="pop-item ${value===current?'active':''}" data-action="pick-node-effort" data-node-id="${esc(nodeId)}" data-effort="${esc(value)}">
+        <span>${esc(effortName(value))}${Object.hasOwn(tips,value)?' · '+tips[value]:''}${model.defaultEffort===value?' <small>默认</small>':''}</span>
         ${value===current?ICONS.check:''}</button>`;
     }).join('');
     openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+rows);
@@ -568,17 +568,15 @@
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node || isLegacyCodex(node)) return;
-    if (node.orcaSessionId && isDirectTask(node)) return;
-    const host=findHostMeta(relayTargetHost(node));
+    const host=isDirectTask(node)?taskHost(node,page):findHostMeta(relayTargetHost(node));
     const {id:hostId,modelKeys:keys}=host;
-    const direct=!node.orcaSessionId && host.directEngines ? '<div class="pop-group-label">直连 · CLI 默认模型</div>'+
-      ['codex','antigravity'].map(agent=>{
-        const detected=host.online && host.directEngines[agent]===true;
-        const selected=isDirectTask(node) && node.agent===agent;
-        return `<button class="pop-item ${selected?'active':''}" data-action="pick-node-model" data-runtime="direct"
-          data-node-id="${esc(nodeId)}" data-agent="${agent}" data-model="default" ${detected?'':'disabled'}>
-          <span>${directAgentName(agent)} · ${!host.online?'设备离线':detected?'已检测':'未检测到'}</span>${selected?ICONS.check:''}</button>`;
-      }).join('') + (host.orcaAvailable!==false && ui.snap.catalog.models?.length?'<div class="pop-group-label">Orca 模型</div>':'') : '';
+    const direct=directMenu(host,node);
+    function openPicker(html) {
+      openPopMenuAt(anchorEl,'model:'+nodeId,html);
+      const refresh=byId('pop-menu').querySelector('[data-action=refresh-models]');
+      if (refresh && ui.menuOpen) watchDirectCatalog(refresh,()=>[findHostMeta(hostId)],()=>reopenModelMenu(nodeId));
+    }
+    if (isDirectTask(node) && node.orcaSessionId) return openPicker(direct);
     const models = (host.orcaAvailable===false?[]:ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -606,10 +604,7 @@
       }).join('')}
     `;
 
-    openPopMenuAt(
-      anchorEl,
-      `model:${nodeId}`,
-      direct + renderGroup('Antigravity · Gemini & Claude', agModels, ICONS.spark) +
+    openPicker(direct + renderGroup('Antigravity · Gemini & Claude', agModels, ICONS.spark) +
       (agModels.length && cxModels.length ? '<div class="pop-divider"></div>' : '') +
       renderGroup('Codex · OpenAI', cxModels, ICONS.bolt)
     );
@@ -624,7 +619,7 @@
     const itemsHtml = hosts.map((h) => {
       const active = h.id === relayTargetHost(node);
       const online = h.online !== false && h.kind !== 'placeholder';
-      const unsupported=isDirectTask(node) && h.directEngines?.[node.agent]!==true;
+      const unsupported=isDirectTask(node) && online && directIssue(node,h);
       return `
         <button class="pop-item ${active ? 'active' : ''}"
                 data-action="pick-node-host" ${online && !unsupported ? '' : 'disabled'}
@@ -634,7 +629,7 @@
             <span class="dot ${online ? 'online' : 'offline'}"></span>
             <span>${esc(stripLeadingEmoji(h.label))}</span>
           </span>
-          <span class="pop-item-sub">${!online?'离线':unsupported?'直连未就绪':'在线'}</span>
+          <span class="pop-item-sub">${!online?'离线':unsupported?esc(unsupported):'在线'}</span>
         </button>
       `;
     }).join('');
@@ -695,7 +690,7 @@
         if (before) await before;
         const result=await requestHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,...patch});
         const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
-        if (patch.runtime==='direct' && (!isDirectTask(saved) || saved.agent!==patch.agent))
+        if (patch.runtime==='direct' && !confirmedDirectSelection(saved,patch))
           throw Error('设备未确认直连配置，已保留原设置');
         if (saved && 'model' in patch) {
           const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);

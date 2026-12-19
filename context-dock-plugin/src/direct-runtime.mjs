@@ -21,7 +21,17 @@ function providerFailure(error) {
     return loginHint
   return failed
 }
-const noSession='直连引擎未返回会话标识，请核对原任务后新建会话'
+const noSession='直连引擎未返回会话标识，请核对原任务。下一条新指令将建立引擎会话，旧指令不会重发'
+const supported=new Set(['goal','status','compact','skills','model','usage','help'])
+const commands=values=>Array.isArray(values)?[...new Set(values.filter(name=>supported.has(name)))]:[]
+const unsupported='当前引擎不支持该原生指令，请查看可用指令'
+const commandFailed='原生指令执行失败，请核对引擎状态和指令支持情况'
+function validateCommand(command) {
+  if (typeof command!=='string' || /[\r\n\0]/.test(command)) throw Error(unsupported)
+  const name=command.split(/\s/,1)[0]
+  if (!name.startsWith('/') || !supported.has(name.slice(1)) || (name!=='/goal' && command!==name))
+    throw Error(unsupported)
+}
 const timeoutMs=()=> {
   const ms=Number(process.env.MINDFLOW_DIRECT_TIMEOUT_MS)
   return Number.isSafeInteger(ms) && ms>0 && ms<=2147483647 ? ms : 60*60*1000
@@ -45,7 +55,8 @@ export async function directHistory(sid,cursor) {
         cursor.before<1 || cursor.before>d.entries.length+1)) throw Error('直连历史位置已变更，请刷新')
     const end=cursor?cursor.before-1:d.entries.length
     const start=Math.max(0,end-100)
-    return {...summary(d),epoch:d.epoch,entries:d.entries.slice(start,end),
+    return {...summary(d),epoch:d.epoch,commands:commands(d.commands),commandsKnown:Array.isArray(d.commands),
+      entries:d.entries.slice(start,end),
       pendingQuestion:cursor?null:d.pendingQuestion,cursor:start?{epoch:d.epoch,before:start+1}:null}
   })
 }
@@ -57,32 +68,49 @@ function newSid(key) {
   return [raw.slice(0,8),raw.slice(8,12),'8'+raw.slice(13,16),'a'+raw.slice(17,20),raw.slice(20,32)].join('-')
 }
 
-export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId}) {
+export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId,command}) {
+  // Only the router knows which text is an explicit user command. Context,
+  // prompts, queued payloads and approval answers are never scanned here.
+  if (command!=null && command!=='') validateCommand(command)
+  // Advertising agy's goal command does not imply Codex lifecycle controls.
+  if (node?.agent==='antigravity' && command && /^\/goal(?:\s+(?:pause|resume|clear))?\s*$/i.test(command))
+    throw Object.assign(Error('Antigravity 仅支持 /goal 目标文本，不支持目标控制指令'),{code:'DIRECT_COMMAND_UNSUPPORTED',notSent:true})
+  const text=command || prompt
   if (!['codex','antigravity'].includes(node?.agent) || node.runtime && node.runtime!=='direct')
     throw Error('不支持的直连引擎')
-  if (typeof prompt!=='string' || !prompt.trim() || !path.isAbsolute(cwd) || !fs.statSync(cwd).isDirectory())
+  if (typeof text!=='string' || !text.trim() || !path.isAbsolute(cwd) || !fs.statSync(cwd).isDirectory())
     throw Error('请检查任务指令和本机工作目录')
   if (!Array.isArray(images) || images.some(i=>!i || !path.isAbsolute(i.path))) throw Error('无效的图片附件')
+  if (command && images.length) throw Error('原生指令不能携带附件')
   if (sid && node.orcaSessionId && node.orcaSessionId!==sid) throw Error('直连会话不匹配，请刷新后重试')
   if (signal?.aborted) throw Error(stopped)
   if (requestId!=null && (typeof requestId!=='string' || requestId.length>512)) throw Error('请求标识无效')
   const agent=node.agent, model=node.model==='default'?'':node.model || '', effort=node.effort || ''
   const files=images.map(({path})=>({path}))
   const key=requestId ? hash(['direct',requestId]) : ''
-  const fingerprint=hash([node.id,agent,model,effort,cwd,prompt,files])
+  const fingerprint=hash([node.id,agent,model,effort,cwd,command?{command}:prompt,files])
   const create=!sid
   sid ||= newSid(key)
   const token=randomUUID()
-  return transaction(sid,(existing,save,dir)=>{
+  const result=transaction(sid,(existing,save,dir)=>{
     const d=existing || {version:1,sid,agent,cwd,epoch:randomUUID(),requests:{},entries:[]}
     if (key && d.requests[key]) {
       if (d.requests[key]!==fingerprint) throw Error('请求标识已用于另一条指令')
       return {orcaSessionId:sid,state:d.state}
     }
     if (existing && create) throw Error('直连会话标识冲突')
-    if (d.active) throw busy()
     if (existing && (agent!==d.agent || cwd!==d.cwd)) throw Error('直连引擎或目录已变更，请新建会话')
-    if (existing && !d.providerId) throw Error(noSession)
+    if (d.active) {
+      // Never open a second writer to pause a live goal. Signal its owner,
+      // which retains the lease through provider cancellation and cleanup.
+      if (d.agent!=='codex' || command!=='/goal pause' || !d.active.goal || d.active.stop) throw busy()
+      if (key) d.requests[key]=fingerprint
+      append(d,{kind:'message',role:'user',text})
+      requestStop(d,save)
+      return {orcaSessionId:sid,state:d.state,mode:'requested'}
+    }
+    // A failed initialization or a sessionless native command can leave only
+    // local history. Start the next explicit request without replaying it.
     if (!directCapabilities()[agent]) throw Error('目标设备未安装对应直连 CLI')
     const release=acquire(dir,sid)
     if (!release) throw busy()
@@ -92,20 +120,24 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
       delete d.lastErrorCode
       delete d.failureKey
       const deadline=Date.now()+timeoutMs()
-      Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid}})
-      append(d,{kind:'message',role:'user',text:prompt,...(files.length && {images:files})})
+      const goal=Boolean(command && /^\/goal(?:\s|$)/.test(command) && !['/goal pause','/goal clear'].includes(command))
+      Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid,goal}})
+      append(d,{kind:'message',role:'user',text,...(files.length && {images:files})})
       save(d)
-      const params={sid,agent,model,effort,cwd,prompt,images:files,providerId:d.providerId}
+      const params={sid,agent,model,effort,cwd,images:files,providerId:d.providerId,
+        ...(command?{command,prompt:''}:{prompt})}
       execute(params,token,signal,deadline,release)
       return {orcaSessionId:sid,state:'working'}
     } catch (error) { release(); throw error }
   },{create})
+  if (result.mode==='requested') running.get(sid)?.()
+  return result
 }
 
 function execute(params,token,signal,deadline,release) {
   const {sid}=params
   const controller=new AbortController()
-  let wait,ended=false,reason,stamp,events=[]
+  let wait,ended=false,reason,stamp,events=[],hasReply=false
   function cancel(message) {
     reason ||= message
     controller.abort()
@@ -149,6 +181,9 @@ function execute(params,token,signal,deadline,release) {
   const interval=setInterval(poll,150)
   const timer=setTimeout(()=>cancel(timedOut),Math.max(1,deadline-Date.now()))
   const callbacks={
+    onCommands(names) {
+      if (!reason && Array.isArray(names)) sync(d=>{ d.commands=commands(names) })
+    },
     onSession(id) {
       if (typeof id!=='string' || !id.trim() || id.length>1024 || /[\x00-\x1f]/.test(id)) throw Error(noSession)
       sync(d=>{
@@ -158,8 +193,10 @@ function execute(params,token,signal,deadline,release) {
     },
     onEvent(e) {
       if (ended || reason) return
-      if (e.kind==='message' && e.role==='assistant' && typeof e.text==='string' && e.text)
+      if (e.kind==='message' && e.role==='assistant' && typeof e.text==='string' && e.text) {
+        if (e.text.trim()) hasReply=true
         events.push({kind:'message',role:'assistant',text:e.text})
+      }
       if (e.kind==='tool') events.push({kind:'tool',name:String(e.name || '').slice(0,160),state:String(e.state || '').slice(0,40)})
     },
     async onQuestion({title,options}) {
@@ -183,11 +220,18 @@ function execute(params,token,signal,deadline,release) {
       sync()
       if (!reason) await runProvider({...params,...callbacks,signal:controller.signal})
       if (wait) error='审批未完成，未授权'
-    } catch (cause) { error=providerFailure(cause) }
+      else if (params.command && !hasReply) error=commandFailed
+    } catch (cause) {
+      error=providerFailure(cause)
+      if (params.command && error!==loginHint)
+        error=cause?.code==='DIRECT_COMMAND_UNSUPPORTED'?unsupported:commandFailed
+    }
     try {
       sync(d=>{
-        const message=reason || error || (!d.providerId && noSession)
-        finish(d,message ? (reason===stopped?'interrupted':'failed') : 'done',message,message===loginHint?loginCode:undefined)
+        const message=reason || error || (!params.command && !d.providerId && noSession)
+        const code=message===loginHint?loginCode:message===unsupported?'DIRECT_COMMAND_UNSUPPORTED':
+          message===commandFailed?'DIRECT_COMMAND_FAILED':undefined
+        finish(d,message ? (reason===stopped?'interrupted':'failed') : 'done',message,code)
       })
     } catch { /* A later reader recovers an abandoned turn under its lease. */ }
     finally {
@@ -221,12 +265,17 @@ export async function directAnswer(sid,questionId,answer) {
   return {orcaSessionId:sid,mode:'steered',answerDelivery:'confirmed',delivery:'confirmed'}
 }
 
+function requestStop(d,save) {
+  d.active.stop=true
+  d.pendingQuestion=null
+  d.state='working'
+  save(d)
+}
+
 export async function directStop(sid) {
   const mode=transaction(sid,(d,save)=>{
     if (!d.active) return 'already_done'
-    d.active.stop=true
-    d.pendingQuestion=null
-    save(d)
+    requestStop(d,save)
     return 'requested'
   })
   running.get(sid)?.()

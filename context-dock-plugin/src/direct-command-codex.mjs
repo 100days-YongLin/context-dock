@@ -1,0 +1,124 @@
+import {nativeCommands,unsupported} from './direct-command.mjs'
+
+const statuses={active:'激活',paused:'暂停',blocked:'受阻',usageLimited:'用量受限',budgetLimited:'预算已用完',complete:'已完成'}
+function goalText(goal) {
+  if (!goal) return '当前会话没有目标。'
+  return ['目标状态 · '+(statuses[goal.status] || '未知'),goal.objective,
+    Number.isFinite(goal.tokensUsed)?'已用 '+goal.tokensUsed+' tokens':''].filter(Boolean).join('\n')
+}
+
+// Metadata operations must not resume an active goal or create an empty,
+// non-resumable Codex thread on the first command.
+export async function codexQuery(rpc,{command,cwd,providerId:threadId,model,onCommands},message) {
+  await onCommands?.([...nativeCommands])
+  if (!command) return false
+  const {name,arg}=command
+  if (name==='help') message('/goal [目标文本] · 查看或执行目标\n/goal pause · 暂停，执行中也可点停止\n/goal resume · 恢复\n/goal clear · 清除\n/status · 会话状态\n/compact · 压缩上下文\n/skills · 技能\n/model · 模型\n/usage · 用量')
+  else if (name==='skills') {
+    const {data}=await rpc.call('skills/list',{cwds:[cwd]})
+    const names=data.flatMap(row=>row.skills.filter(s=>s.enabled).map(s=>s.name))
+    message(names.length?'可用技能（'+names.length+'）\n'+names.join('、'):'未发现已启用的技能。')
+  } else if (name==='model') {
+    const {data,nextCursor}=await rpc.call('model/list',{})
+    const current=threadId?(await rpc.call('thread/read',{threadId,includeTurns:false})).thread.model:null
+    const names=data.filter(m=>!m.hidden).map(m=>m.model || m.id)
+    message('当前模型 · '+(current || model || data.find(m=>m.isDefault)?.model || 'CLI 默认')+
+      (names.length?'\n可用模型'+(nextCursor?'（首批）':'')+' · '+names.join('、'):''))
+  } else if (name==='status') {
+    if (!threadId) message('Codex 已连接，尚未建立引擎会话。')
+    else {
+      const {thread}=await rpc.call('thread/read',{threadId,includeTurns:false})
+      const labels={notLoaded:'当前进程未加载',idle:'空闲',systemError:'异常',active:'运行中'}
+      const flags=thread.status.activeFlags || []
+      message(['Codex · '+(labels[thread.status.type] || '未知状态'),thread.model,
+        flags.includes('waitingOnApproval')?'等待审批':'',flags.includes('waitingOnUserInput')?'等待输入':''].filter(Boolean).join(' · '))
+    }
+  } else if (name==='usage') {
+    const {summary,threadUsage}=await rpc.call('account/usage/read',threadId?{threadId}:{})
+    if (!threadId) message(summary?.lifetimeTokens!=null?'账号累计 '+summary.lifetimeTokens+' tokens':'当前账号未提供用量。')
+    else {
+      const groups=threadUsage?.groups || []
+      const total=groups.length && groups.every(g=>Number.isFinite(g.totalTokens))?groups.reduce((n,g)=>n+g.totalTokens,0):null
+      message(total!=null?'会话累计 '+total+' tokens':'当前引擎未提供该会话的 token 用量。')
+    }
+  } else if (name==='goal' && !arg) {
+    message(goalText(threadId?(await rpc.call('thread/goal/get',{threadId})).goal:null))
+  } else if (name==='goal' && (arg==='pause' || arg==='clear')) {
+    if (!threadId) message(goalText(null))
+    else if (arg==='clear') {
+      const {cleared}=await rpc.call('thread/goal/clear',{threadId,origin:'user'})
+      message(cleared?'目标已清除。':goalText(null))
+    } else {
+      const {goal}=await rpc.call('thread/goal/set',{threadId,origin:'user',status:'paused'})
+      if (goal?.status!=='paused') throw Error('暂停未确认')
+      message(goalText(goal))
+    }
+  } else {
+    if (!threadId && (name==='compact' || arg==='resume')) throw unsupported()
+    if (name==='goal' && [...arg].length>4000) throw unsupported()
+    return false
+  }
+  return true
+}
+
+// Both operations launch turns themselves. Never follow a goal mutation with
+// turn/start: the engine owns the continuation loop and may start many turns.
+export async function runCodexCommand(rpc,{command,threadId,message,answer,render}) {
+  const compact=command.name==='compact'
+  const done=Promise.withResolvers()
+  let turnId,goal,started=false,compacted=false,timer,stopping=false
+  function waitForTurn() {
+    clearTimeout(timer)
+    timer=setTimeout(()=>done.resolve(false),15000)
+    timer.unref()
+  }
+  rpc.request=(method,p)=>{
+    if (!stopping && turnId && p.threadId===threadId && p.turnId===turnId) return answer(method,p)
+  }
+  rpc.event=(method,p)=>{
+    if (p.threadId!==threadId || stopping) return
+    // Resume replays the previous paused goal before the new active update.
+    // Never finish a command from a snapshot that predates its first turn.
+    if (method==='thread/goal/updated' && !compact && started) {
+      goal=p.goal
+      if (!turnId && goal.status!=='active') done.resolve(true)
+      return
+    }
+    if (method==='thread/goal/cleared' && !compact && started) { done.resolve(false);return }
+    if (method==='turn/started' && p.turn?.id && !turnId) {
+      clearTimeout(timer)
+      started=true
+      turnId=p.turn.id
+    }
+    if (!turnId || (p.turnId || p.turn?.id)!==turnId) return
+    if (method==='item/completed' && p.item.type==='contextCompaction') compacted=true
+    if (method==='turn/completed') {
+      turnId=null
+      if (p.turn.status!=='completed') done.resolve(false)
+      else if (compact) done.resolve(compacted)
+      else if (goal && goal.status!=='active') done.resolve(true)
+      else waitForTurn()
+    } else render(method,p)
+  }
+  rpc.cancel=async()=>{
+    stopping=true
+    const id=turnId
+    if (!compact && (!goal || goal.status==='active')) {
+      await rpc.call('thread/goal/set',{threadId,status:'paused',origin:'user'},1200).catch(()=>{})
+    }
+    if (id) rpc.call('turn/interrupt',{threadId,turnId:id}).catch(()=>{})
+  }
+  try {
+    if (compact) await rpc.call('thread/compact/start',{threadId})
+    else {
+      const params={threadId,status:'active',origin:'user'}
+      if (command.arg!=='resume') params.objective=command.arg
+      const result=await rpc.call('thread/goal/set',params)
+      goal ??= result.goal
+      if (!goal || result.goal?.status!=='active') throw Error('目标未激活')
+    }
+    if (!turnId) waitForTurn()
+    if (!await done.promise) throw Error('未确认指令完成')
+    message(compact?'上下文已压缩。':'\n'+goalText(goal))
+  } finally { clearTimeout(timer) }
+}

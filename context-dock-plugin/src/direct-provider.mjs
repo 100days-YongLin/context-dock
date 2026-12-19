@@ -4,6 +4,7 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {withRpc} from './direct-rpc.mjs'
 import {runCodex} from './direct-codex.mjs'
+import {parseCommand} from './direct-command.mjs'
 import {runAgy} from './direct-agy.mjs'
 
 function searchPath() {
@@ -49,6 +50,20 @@ function environment({sid,cwd,agent}) {
 }
 
 export async function runProvider(options) {
+  try {
+    return await execute({...options,command:parseCommand(options.command)})
+  } catch (error) {
+    if (options.signal?.aborted || options.command==null || options.command==='') throw error
+    const unsupported=error?.code==='DIRECT_COMMAND_UNSUPPORTED'
+    const login=/请先在本机登录引擎$/.test(error?.message)
+    const text=unsupported?'当前引擎不支持该原生指令或参数，未发送给模型。':
+      login?'请先在本机登录引擎。':'原生指令未能完成，请检查引擎状态后再操作。'
+    await options.onEvent({kind:'message',role:'assistant',text})
+    throw Object.assign(Error(text),{code:unsupported?'DIRECT_COMMAND_UNSUPPORTED':login?'DIRECT_LOGIN_REQUIRED':'DIRECT_COMMAND_FAILED'})
+  }
+}
+
+async function execute(options) {
   const {agent,signal,cwd,sid,onSession,onQuestion,onEvent,providerId}=options
   signal?.throwIfAborted()
   const codex=agent==='codex'

@@ -102,7 +102,9 @@ SOFTWARE.
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     const dispatch=name==='mindflow.runNode' || name==='mindflow.queue';
-    const timeoutMs=dispatch ? dispatchTimeout : name==='vault.pickFiles' ? 125000 :
+    // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
+    const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
+    const timeoutMs=dispatch ? dispatchTimeout : nativePicker ? 125000 :
       isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && !ui.snap ? 45000 :
       ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;

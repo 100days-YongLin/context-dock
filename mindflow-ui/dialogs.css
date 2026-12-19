@@ -486,14 +486,58 @@
   #task-engines small { grid-column:2; margin:0; }
 }
 
-#mobile-pair-btn[hidden],#mobile-error:empty { display:none; }
-#mobile-pair { overflow-wrap:anywhere; gap:12px; }
-#mobile-pair .mobile-check { display:grid; justify-items:center; gap:10px; padding:6px 0; }
+/* Desktop phone pairing. The mode selector is only available while disconnected. */
+#modal-backdrop:has(#mobile-pair) { width:min(464px,calc(100vw - 28px)); background:light-dark(#fafbfd,#1e2027); }
+#modal-panel:has(#mobile-pair) { gap:12px; --pair-blue:light-dark(#005bd8,#82baff); }
+#modal-panel:has(#mobile-pair) .mf-symbol { background:none; color:var(--pair-blue); }
+#modal-panel:has(#mobile-pair) .mf-symbol svg { width:38px; height:38px; }
+#modal-panel:has(#mobile-pair) [data-action=close-modal] { background:none; border:0; align-self:flex-start; }
+#mobile-pair-btn[hidden],#mobile-error:empty,#mobile-actions:empty { display:none; }
+#mobile-pair { overflow-wrap:anywhere; gap:10px; }
+#mobile-pair :is(.pair-device,.pair-section,.pair-switch) { display:flex; align-items:center; gap:10px; }
+#mobile-pair :is(.pair-switch,.pair-section) { justify-content:space-between; }
+#mobile-pair .pair-switch { border-block:1px solid var(--line); padding:12px 2px; font-weight:500; }
+#mobile-pair .pair-switch span::before { content:''; display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--muted); margin-right:10px; }
+#mobile-pair [data-on=true] span::before { background:light-dark(#279846,#72df42); }
+#mobile-pair [role=switch] { cursor:pointer; border:0; border-radius:20px; background:light-dark(#abb1be,#676975); width:40px; padding:2px; flex:none; }
+#mobile-pair [role=switch]::after { content:''; display:block; background:white; width:18px; height:18px; border-radius:50%; box-shadow:0 1px 3px #0002; }
+#mobile-pair [aria-checked=true] { background:#1062ff; }
+#mobile-pair [aria-checked=true]::after { margin-left:auto; }
+#mobile-pair .pair-modes { display:grid; grid-template-columns:1.2fr 1fr; padding:3px; background:var(--recessed); border-radius:10px; }
+#mobile-pair .pair-modes button { background:none; border:none; color:var(--fg-2); font:inherit; padding:7px 2px; cursor:pointer; }
+#mobile-pair .pair-modes [aria-pressed=true] { border-radius:8px; background:var(--control); color:var(--pair-blue); box-shadow:0 1px 4px #0002; font-weight:600; }
+#mobile-pair .pair-card { background:light-dark(#fff,#2b2e36); padding:8px 12px; border:1px solid var(--line); border-radius:12px; }
+#mobile-pair .pair-device>svg { width:23px; height:23px; flex:none; }
+#mobile-pair .pair-device>:nth-child(2) { flex:1; min-width:0; }
+#mobile-pair .pair-device small { display:block; }
+#mobile-pair .pair-device .pair-link { padding:5px; border:none; background:none; box-shadow:none; color:var(--pair-blue); flex:none; font-size:14px; }
+#mobile-pair .pair-device [data-mobile=revoke] { color:var(--fg); }
+#mobile-pair .pair-authorized { border-top:1px solid var(--line); padding-top:12px; margin-top:5px; }
+#mobile-pair button:disabled { cursor:default; opacity:.55; }
+#mobile-pair .mobile-check { display:grid; justify-items:center; gap:8px; padding:12px 16px; text-align:center; }
+#mobile-pair .mobile-check .pair-device { justify-self:stretch; text-align:left; }
+#mobile-pair .mobile-check .pair-device small,#mobile-pair .pair-fp code { color:var(--pair-blue); font-weight:600; }
+#mobile-pair .pair-fp { color:var(--fg-2); font-size:13px; }
+#mobile-pair .pair-fp code { font:600 15px var(--mono); letter-spacing:.045em; white-space:nowrap; }
+#mobile-pair .mobile-check>small { border-top:1px solid var(--line); padding-top:9px; width:100%; }
 #mobile-pair .mobile-qr { width:min(205px,56vw,32dvh); background:white; border-radius:10px; overflow:hidden; }
 #mobile-pair .mobile-qr svg { width:100%; height:auto; display:block; }
-#mobile-pair .mobile-check b { font:600 34px var(--mono); letter-spacing:.15em; }
+#mobile-pair .mobile-check b { font:700 clamp(26px,9vw,36px)/1.1 var(--mono); letter-spacing:.09em; }
+#mobile-pair .pair-confirm { width:100%; display:grid; grid-template-columns:1fr 1.2fr; gap:12px; }
+#mobile-pair .pair-confirm button { justify-content:center; font-size:14px; padding:6px; border-radius:9px; min-height:34px; }
+#mobile-pair .pair-confirm [data-mobile=reject] { border-color:var(--muted); background:none; }
+#mobile-pair .pair-confirm .primary { background:#075ef7; }
+#mobile-pair .mf-disclosure>summary { color:var(--pair-blue); font-size:13px; }
+#mobile-pair .mf-disclosure> :not(summary) { display:block; margin-top:8px; }
+#mobile-pair .mf-disclosure>.pair-section { display:flex; }
+#mobile-pair .mf-disclosure select { width:100%; }
 #mobile-actions { flex-wrap:wrap; }
-#mobile-error { color:var(--danger); }
+#mobile-error,#mobile-pair [role=alert] { color:var(--danger); }
+@media (max-width:480px) {
+  #mobile-pair .mobile-check { padding:10px; }
+  #mobile-pair .pair-confirm { grid-template-columns:1fr 1.65fr; gap:8px; }
+  #mobile-pair :is(.pair-confirm button,.pair-link,.pair-modes button) { min-height:40px; }
+}
 
 .model-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .direct-choice span { min-width:0; overflow-wrap:anywhere; white-space:normal; text-align:left; }

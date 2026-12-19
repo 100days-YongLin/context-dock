@@ -244,3 +244,17 @@ test('a new share fences late polls and unshare replies even for the same accoun
   assert.equal(third.data.label,'Demo')
   assert.equal((await f.status()).pageId,'other')
 })
+
+test('a retired poll ends only that share without retrying or losing the login',async t=>{
+  const f=fixture(t)
+  f.reply=route=>route==='poll'?response({ok:false,error:token},409):null
+  await f.start()
+  await until(()=>f.calls.some(c=>c.route==='unshare'))
+  const state=await f.status()
+  assert.equal(state.username,'owner-1')
+  assert.equal(state.running,false)
+  assert.equal(state.online,false)
+  assert.match(state.error,/分享已结束/)
+  assert.equal(f.calls.filter(c=>c.route==='poll').length,1)
+  assert.deepEqual(f.calls.at(-1).data,{shareId:f.calls.find(c=>c.route==='poll').data.shareId})
+})

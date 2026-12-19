@@ -62,6 +62,7 @@ async function post(route,payload,account,signal) {
   if (!res.ok) {
     await res.body?.cancel().catch(()=>{})
     if (account && res.status===401) fail(invalid,401)
+    if (route==='poll' && res.status===409) fail('分享已结束，请重新开启',409)
     if (res.status===429) fail('请求过于频繁，请稍后重试')
     if (!account && res.status<500) fail(route==='login'?'账号或密码错误':'无法注册，请检查账号是否已使用')
     fail(disconnected)
@@ -204,6 +205,7 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
       } catch (e) {
         if (!guard(s)) return
         if (e?.status===401) { stop();forget(invalid);return }
+        if (e?.status===409) { stop();error=safe(e);return }
         s.online=false
         error=safe(e)
         await pause(backoff,null,{signal,ref:false}).catch(()=>{})

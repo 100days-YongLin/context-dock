@@ -94,7 +94,7 @@ SOFTWARE.
     const client=name==='mindflow.client', browser=name==='mindflow.browser';
     if (browser) {
       if (!clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
-      if (!['ensure','status','login'].includes(input?.op) || Object.keys(input).length!==1) throw Error('无效的浏览器操作');
+      if (!['ensure','ensureDirect','status','login'].includes(input?.op) || Object.keys(input).length!==1) throw Error('无效的浏览器操作');
       input={op:input.op};
     }
     if ((client || name==='mindflow.mobile') && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');

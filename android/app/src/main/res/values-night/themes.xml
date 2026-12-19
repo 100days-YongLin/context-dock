@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.MindFlow" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#86BCFF</item>
+        <item name="android:windowBackground">#101521</item>
+        <item name="android:statusBarColor">#101521</item>
+    </style>
+</resources>

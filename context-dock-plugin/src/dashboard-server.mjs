@@ -42,7 +42,7 @@ export const READ_ONLY_ACTIONS = new Set([
   'clipboard.copy'
 ])
 
-let activeMobile = null
+let closeMobile = null
 let activeServer = null
 let activePort = null
 const sseClients = new Set()
@@ -105,7 +105,9 @@ async function readJsonBodyBounded(req) {
     }
     chunks.push(chunk)
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+  // A SyntaxError from JSON.parse can include a fragment of a password.
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
+  catch { throw Error('请求 JSON 格式无效') }
 }
 
 // Only the gateway selects an interface, issues credentials and sets expiry.
@@ -125,12 +127,26 @@ function mobileInput(input) {
   throw Error('无效的手机配对操作或参数')
 }
 
+function cloudInput(input) {
+  const {op,username,password,pageId,label}=input
+  const only=(...fields)=>Object.keys(input).every(k=>k==='op' || fields.includes(k))
+  if (['cloudStatus','cloudStop','cloudLogout'].includes(op) && only()) return input
+  if (['cloudLogin','cloudRegister'].includes(op) && only('username','password')) {
+    if (typeof username!=='string' || !/^[a-z0-9_.-]{3,32}$/i.test(username)) throw Error('账号需为 3 至 32 位英文字母、数字、下划线、点或短横线')
+    if (typeof password!=='string' || password.length>256 || !/^.{10,128}$/su.test(password)) throw Error('密码需为 10 至 128 个字符')
+    return input
+  }
+  if (op==='cloudStart' && only('pageId','label') && typeof pageId==='string' &&
+      pageId.trim() && pageId.length<=256 && (label===undefined || typeof label==='string')) return input
+  throw Error('无效的跨网手机操作或参数')
+}
+
 export async function ensureDashboardServer({ preferredPort = 18960, onVaultChange, onMountChange } = {}) {
   if (activeServer && activePort) {
     return { port: activePort, url: `http://127.0.0.1:${activePort}` }
   }
 
-  const mobile=createMobileGateway({
+  const mobileOptions={
     scope() {
       const vault=getMountedVaultDir()
       const config=readRemoteHubConfig(vault)
@@ -138,7 +154,42 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     },
     dispatch:(name,input)=>dispatchHubAction(name,input,{localDashboard:false}),
     changed() { broadcastVaultSnapshot(); onVaultChange?.() }
-  })
+  }
+  const mobile=createMobileGateway(mobileOptions)
+  let cloud,revision=0,closed=false
+  function stopSharing() {
+    revision++
+    mobile.stop()
+    cloud?.stop()
+  }
+  function closeSharing() {
+    if (closed) return
+    closed=true
+    stopSharing()
+  }
+  async function manageCloud(input) {
+    const current=revision
+    const check=()=>{
+      if (closed || revision!==current) throw Error('分享环境已切换，请刷新')
+    }
+    // Keep LAN pairing available during a partial update. A late module load
+    // must never start sharing after the Dashboard or its scope has changed.
+    if (!cloud) {
+      const {createMobileCloud}=await import('./mobile-cloud.mjs').catch(()=>{ throw Error('跨网服务不可用，请更新本机 Dashboard') })
+      check()
+      cloud ??= createMobileCloud(mobileOptions)
+    }
+    check()
+    let state
+    try { state=await cloud.manage(input) }
+    catch (err) {
+      if (err?.cloudSafe && (!input.password || !err.message.includes(input.password))) throw err
+      throw Error('跨网操作失败，请重试')
+    }
+    const {username,running,online,pageId,label,error}=state
+    check()
+    return {username,running,online,pageId,label,error}
+  }
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
 
@@ -218,7 +269,10 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/.test(ctype)) {
               throw Object.assign(Error('仅支持 JSON'),{statusCode:415})
             }
-            output=await mobile.manage(mobileInput(body.input))
+            const op=body.input?.op
+            output=typeof op==='string' && op.startsWith('cloud')
+              ? await manageCloud(cloudInput(body.input))
+              : await mobile.manage(mobileInput(body.input))
           } else if (actionName===browserAction) {
             if (!localDashboard || body.name!==browserAction) {
               throw Object.assign(Error('仅限本机 Dashboard 操作后台浏览器'),{statusCode:403})
@@ -226,7 +280,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             output=browserDashboard(body.input)
           } else output=await dispatchHubAction(actionName,body.input || {},{localDashboard})
         }
-        if (actionName==='vault.switchMount' || actionName==='mindflow.setHubConfig') mobile.stop()
+        if (actionName==='vault.switchMount' || actionName==='mindflow.setHubConfig') stopSharing()
         if (actionName === 'vault.switchMount') {
           if (onMountChange) onMountChange()
           else attachVaultWatch(onVaultChange)
@@ -275,8 +329,8 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
   const onCatalog=()=>broadcastVaultSnapshot()
   catalogEvents.addEventListener('ready',onCatalog,{once:true})
   server.once('close',()=>catalogEvents.removeEventListener('ready',onCatalog))
-  server.once('close',mobile.stop)
-  activeMobile = mobile
+  server.once('close',closeSharing)
+  closeMobile = closeSharing
   activeServer = server
   activePort = port
   try {
@@ -287,8 +341,8 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
 }
 
 export function stopDashboardServer() {
-  activeMobile?.stop()
-  activeMobile=null
+  closeMobile?.()
+  closeMobile=null
   clearTimeout(watchTimer)
   if (vaultWatcher) {
     try {

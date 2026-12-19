@@ -1,0 +1,122 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {pathToFileURL} from 'node:url'
+
+async function fixture(t) {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cloud-dashboard-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const source=new URL('../context-dock-plugin/src/',import.meta.url)
+  fs.copyFileSync(new URL('dashboard-server.mjs',source),path.join(dir,'dashboard-server.mjs'))
+  const mock=(file,code)=>fs.writeFileSync(path.join(dir,file+'.mjs'),code)
+  // Exercise the real loopback request handler. Replace every service that
+  // could write preferences, start discovery or reach another computer.
+  mock('direct-device',"export const catalogEvents=new EventTarget()")
+  mock('browser-dashboard',"export const browserAction='browser',browserDashboard=()=>{}")
+  mock('client-dashboard',"export const clientAction='client',clientDashboard=()=>{}")
+  mock('hzpj-overview',"export const overviewAction='overview',hzpjOverview=()=>{}")
+  mock('vault-core',`
+    export const getMountedVaultDir=()=>'/fixture'
+    export const getFullSnapshot=()=>({})
+    export const readVaultState=()=>({})
+    export function saveVaultState() {}
+  `)
+  mock('mindflow-core','export async function pollLocalDashboard() {}')
+  mock('remote-hub-bridge',`
+    export const readRemoteHubConfig=()=>({enabled:true,workerId:'fixture',hubUrl:'https://hub.invalid',token:'private-token'})
+    export function syncEmbeddedRemoteWorker() {}
+  `)
+  mock('action-router',`
+    export const dispatched=[]
+    export async function dispatchHubAction(...args) { dispatched.push(args); return {} }
+  `)
+  mock('mobile-gateway',`
+    export const mobileName='mindflow.mobile'
+    export const lan=[]
+    export function createMobileGateway() {
+      return {manage({op}){lan.push(op);return {op}},stop(){lan.push('closed')}}
+    }
+  `)
+  mock('mobile-cloud',`
+    export const calls=[]
+    export let options,stops=0,release
+    export function createMobileCloud(deps) {
+      options=deps
+      return {
+        async manage(input) {
+          calls.push(input)
+          if (input.username==='fail') throw Error(input.password)
+          if (input.label==='slow') await new Promise(resolve=>release=resolve)
+          return {username:'User',running:false,online:false,pageId:'',label:'',error:'',token:'private-token'}
+        },
+        stop(){stops++}
+      }
+    }
+  `)
+  const load=file=>import(pathToFileURL(path.join(dir,file+'.mjs')))
+  const dashboard=await load('dashboard-server')
+  const {url}=await dashboard.ensureDashboardServer({preferredPort:0,onMountChange(){}})
+  t.after(()=>dashboard.stopDashboardServer())
+  async function post(input,headers={},name='mindflow.mobile',raw) {
+    const response=await fetch(url+'/api/request',{method:'POST',headers:{origin:url,'content-type':'application/json',...headers},
+      body:raw || JSON.stringify({name,input})})
+    const text=await response.text()
+    assert.doesNotMatch(text,/private-token|test-password/)
+    return {status:response.status,cache:response.headers.get('cache-control'),...JSON.parse(text)}
+  }
+  return {dashboard,post,cloud:await load('mobile-cloud'),...await load('mobile-gateway'),...await load('action-router')}
+}
+
+const auth={username:'User_1.-',password:' test-password '}
+test('cloud management requires local same-origin JSON and never reaches LAN or the Hub',async t=>{
+  const {post,cloud,lan,dispatched}=await fixture(t)
+  const login={op:'cloudLogin',...auth}
+  for (const headers of [{origin:''},{origin:'https://example.invalid'},{origin:'http://localhost:1'},
+    {'sec-fetch-site':'cross-site'},{forwarded:'for=127.0.0.1'},{'x-forwarded-host':'localhost'}])
+    assert.equal((await post(login,headers)).status,403)
+  assert.equal((await post(login,{'content-type':'text/plain; application/json'})).status,415)
+  for (const input of [{op:'cloudRequest'},{op:'cloudStart',pageId:' '},{...login,url:'https://example.invalid'},
+    {...login,password:'123456789'},{...login,username:'用户'},{op:'cloudStop',password:auth.password},
+    {op:'cloudStatus',token:'private-token'},{op:'cloudStart',pageId:'p',label:1}])
+    assert.equal((await post(input)).status,400)
+  assert.equal((await post(null,{},undefined,'{"password":"test-password",bad}')).status,400)
+  assert.deepEqual(cloud.calls,[])
+  const commands=[{op:'cloudStatus'},{op:'cloudRegister',...auth},login,
+    {op:'cloudStart',pageId:'p',label:'测试画布'},{op:'cloudStop'},{op:'cloudLogout'}]
+  for (const input of commands) {
+    const result=await post(input)
+    assert.equal(result.cache,'no-store')
+    assert.deepEqual(result.output,{username:'User',running:false,online:false,pageId:'',label:'',error:''})
+  }
+  assert.deepEqual(cloud.calls,commands)
+  assert.equal((await post({...login,username:'fail'})).status,400)
+  assert.deepEqual(lan,[])
+  assert.deepEqual(dispatched,[])
+  assert.equal(cloud.options.scope().workerId,'fixture')
+  await cloud.options.dispatch('mindflow.getSnapshot',{})
+  assert.deepEqual(dispatched,[['mindflow.getSnapshot',{},{localDashboard:false}]])
+})
+
+test('LAN and cloud stops are independent, mount changes, Hub changes and shutdown stop both',async t=>{
+  const {post,cloud,lan,dashboard}=await fixture(t)
+  await post({op:'cloudStart',pageId:'p'})
+  await post({op:'stop'})
+  assert.equal(cloud.stops,0)
+  await post({op:'cloudStop'})
+  assert.deepEqual(lan,['stop'])
+  const pending=post({op:'cloudStart',pageId:'p',label:'slow'})
+  for (let n=0;n<200 && !cloud.release;n++) await new Promise(resolve=>setTimeout(resolve,5))
+  assert.equal(typeof cloud.release,'function')
+  assert.equal((await post({}, {},'vault.switchMount')).status,200)
+  cloud.release()
+  assert.equal((await pending).status,400)
+  assert.equal(cloud.stops,1)
+  await post({op:'cloudStart',pageId:'p'})
+  assert.equal((await post({}, {},'mindflow.setHubConfig')).status,200)
+  assert.equal(cloud.stops,2)
+  dashboard.stopDashboardServer()
+  assert.equal(cloud.stops,3)
+  assert.deepEqual(lan,['stop','closed','closed','closed'])
+})

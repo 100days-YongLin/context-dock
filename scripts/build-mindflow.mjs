@@ -7,6 +7,9 @@ const read = name => fs.readFileSync(new URL('mindflow-ui/' + name, root), 'utf8
 // Bundle markdown-it 15.0.3 from the npm browser distribution for offline Orca frames.
 const markdown = '/*! markdown-it 15.0.3\n'+read('vendor/markdown-it.LICENSE')+'\n*/\n' +
   read('vendor/markdown-it.js').replace(/\n\/\/# sourceMappingURL=.*$/, '') + '\n'
+// qrcode-generator 2.0.4 (npm dist/qrcode.js), bundled for offline pairing.
+const qr = '/*! qrcode-generator 2.0.4\n'+read('vendor/qrcode-generator.LICENSE')+'\n*/\n' +
+  read('vendor/mobile-qr.js').replace('/* qrcode-generator */', () => read('vendor/qrcode-generator.js')) + ';\n'
 // Google Fonts Latin variable faces. Keep both standalone entry points usable offline.
 function fontFace(file,family,axes) {
   const base = 'vendor/fonts/google-sans-'+file
@@ -21,10 +24,13 @@ const styles = [
 ].join('\n')
 const context = fs.readFileSync(new URL('../mindflow-hub/context.mjs',import.meta.url),'utf8').split('export function workerPrompt')[0].replaceAll('export function ','function ')
 const parts = ['runtime', 'desk', 'navigation', 'workspace', 'tasks', 'sessions', 'projects', 'deploy', 'bots', 'file-references', 'resources', 'hzpj', 'endpoints', 'overview', 'edges', 'canvas', 'messages', 'chat-images', 'questions', 'browser-draft', 'deliverables', 'turn-files', 'chat', 'plan-map','sequence','dispatch','plans','plan-inspector','dialogs','client','welcome','actions']
+for (const name of ['mobile','commands']) {
+  if (fs.existsSync(new URL('mindflow-ui/'+name+'.js', root))) parts.splice(parts.indexOf('actions'),0,name)
+}
 const html = read('shell.html')
   .replace('<head>', '<head>\n<!-- Generated from mindflow-ui by scripts/build-mindflow.mjs. -->')
   .replace('/* styles */', () => styles)
-  .replace('/* modules */', () => markdown + context + parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
+  .replace('/* modules */', () => markdown + qr + context + parts.map(p => read(p + '.js')).join('\n\n')) + '\n'
 // Parse the final inline bundles before writing either target, including on --check.
 // Script rejects top-level return, while strict mode catches invalid module bindings.
 const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]

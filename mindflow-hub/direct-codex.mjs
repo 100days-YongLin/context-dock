@@ -29,16 +29,20 @@ export async function runCodex(rpc,{mcp,cwd,prompt,model,effort,images,providerI
   const completed=Promise.withResolvers()
   const streamed=new Set()
   const message=text=>emit({kind:'message',role:'assistant',text})
-  let threadId,turnId,starting=false
+  let threadId,turnId,startTurn
   const changes=new Map()
-  rpc.request=(method,p)=>{
-    if (!starting || p.threadId!==threadId || (turnId && p.turnId && p.turnId!==turnId)) return
+  rpc.request=async(method,p)=>{
+    if (!startTurn || p.threadId!==threadId || !p.turnId) return
+    // readline can deliver an approval in the same chunk as the start response.
+    // Bind cancellation to the confirmed turn before exposing the question.
+    await startTurn
+    if (p.turnId!==turnId) return
     return answer(method,p,ask,changes.get(p.itemId))
   }
   rpc.event=(method,p)=>{
     if (method==='mcpServer/startupStatus/updated' && p.name==='context_dock' && p.status==='failed')
       throw Error('ContextDock MCP 启动失败')
-    if (!starting || p.threadId!==threadId) return
+    if (!startTurn || p.threadId!==threadId) return
     const id=p.turnId || p.turn?.id
     if (turnId && id && id!==turnId) return
     if (method==='turn/started') turnId=p.turn.id
@@ -68,12 +72,14 @@ export async function runCodex(rpc,{mcp,cwd,prompt,model,effort,images,providerI
   threadId=result.thread.id
   await save(threadId)
   const input=[{type:'text',text:prompt,text_elements:[]},...images.map(({path})=>({type:'localImage',path}))]
-  starting=true
   const turnParams={threadId,input}
   if (effort && effort!=='default') turnParams.effort=effort
-  const {turn}=await rpc.call('turn/start',turnParams)
-  if (!turn.id || turnId && turn.id!==turnId) throw Error('Codex 轮次不匹配')
-  turnId=turn.id
+  startTurn=rpc.call('turn/start',turnParams).then(({turn})=>{
+    if (!turn.id || turnId && turn.id!==turnId) throw Error('Codex 轮次不匹配')
+    turnId=turn.id
+    return turn
+  })
+  const turn=await startTurn
   const final=turn.status && turn.status!=='inProgress'?turn:await completed.promise
   if (!turnId || final.id!==turnId || final.status!=='completed') throw Error('Codex 本轮未正常完成')
 }

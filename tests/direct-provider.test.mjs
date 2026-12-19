@@ -52,7 +52,17 @@ require('node:readline').createInterface({input:process.stdin}).on('line',msg=>{
     if (prompt==='crash') process.exit(2)
     if (prompt==='error') return send({id,error:{code:-32000,message:'Authentication required, private-id'}})
     if (codex) {
-      reply({turn:{id:turnId,status:'inProgress'}})
+      const turn={id:turnId,status:'inProgress'}
+      if (prompt.startsWith('burst')) {
+        const approval=(id,threadId,turnId,command)=>({id,method:'item/commandExecution/requestApproval',params:{threadId,turnId,command}})
+        const batch=[{id,result:{turn}}]
+        if (prompt==='burst-started') batch.push({method:'turn/started',params:{threadId,turn}})
+        if (prompt==='burst-mixed') batch.push(approval(2,'other',turnId,'wrong thread'),
+          approval(3,threadId,'stale','wrong turn'),approval(4,threadId,undefined,'missing turn'))
+        batch.push(approval(1,threadId,turnId,'current'))
+        return process.stdout.write(batch.map(m=>JSON.stringify(m)).join('\n')+'\n')
+      }
+      reply({turn})
       event('item/agentMessage/delta',{itemId:'a',delta:'hello'})
       event('item/completed',{item:{type:'agentMessage',id:'a',text:'hello'}})
       event('item/started',{item:{type:'commandExecution'}})
@@ -133,5 +143,24 @@ for (const agent of ['codex','antigravity']) {
     await assert.rejects(runProvider({...options,agent,providerId:'different'}),/不匹配/)
     for (const prompt of ['fail','crash','error']) await assert.rejects(
       runProvider({...options,agent,prompt}),e=>!e.message.includes('private-id') && /未正常完成|中断|登录/.test(e.message))
+  })
+}
+
+for (const prompt of ['burst','burst-started','burst-mixed']) {
+  test('Codex approval and start response in one write interrupt only the confirmed turn: '+prompt,async t=>{
+    const {options,log}=fixture(t)
+    const controller=new AbortController()
+    const questions=[]
+    await assert.rejects(runProvider({...options,agent:'codex',prompt,
+      signal:AbortSignal.any([options.signal,controller.signal]),
+      onQuestion:({title})=>{
+        questions.push(title)
+        controller.abort()
+        return new Promise(()=>{})
+      }}),{name:'AbortError'})
+    assert.equal(questions.length,1)
+    assert.match(questions[0],/current$/)
+    assert.deepEqual(log().filter(c=>c.method==='turn/interrupt').map(c=>c.params),
+      [{threadId:'private-id',turnId:'turn'}])
   })
 }

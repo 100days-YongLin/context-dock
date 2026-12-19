@@ -42,8 +42,11 @@
       return;
     }
     const direct=isDirectTask(node);
+    // Direct approvals accept one exact option label. Orca suggestions still
+    // allow free text, even when the list of suggested answers is nonempty.
+    const choicesOnly=q=>direct && q.options.length>0;
     const questionId=typeof question.id==='string'?question.id:'';
-    const ownerKey=JSON.stringify([page.id,node.id,host,key,questionId]);
+    const ownerKey=JSON.stringify([page.id,node.id,host,key,questionId,direct]);
     if (!card.hidden && card.dataset.questionOwner===ownerKey) return;
     card.dataset.questionOwner=ownerKey;
     card.dataset.key=key;
@@ -51,7 +54,7 @@
       ${question.questions.map(q=>`<section>
         <h3><i>?</i><span>${markdown.renderInline(String(q.title || ''))}</span></h3>
         ${q.options.map((o,i)=>`<button class="question-option" aria-pressed="false"><i>${i+1}</i>${esc(o.label)}</button>`).join('')}
-        <label class="question-option"><i>${q.options.length+1}</i><input aria-label="自定义回复" placeholder="自定义回复或直接提要求…"></label>
+        ${choicesOnly(q)?'':`<label class="question-option"><i>${q.options.length+1}</i><input aria-label="自定义回复" placeholder="自定义回复或直接提要求…"></label>`}
       </section>`).join('')}
       <button class="icon-pill-btn primary question-submit" disabled>提交 ↵</button>`;
     card.hidden=false;
@@ -63,12 +66,12 @@
     if (restore && draft.uncertain) submit.textContent='核对答复状态';
     const fields=[];
     card.querySelectorAll('section').forEach((section,i)=>{
-      const q=question.questions[i], field=section.querySelector('input');
+      const q=question.questions[i], field=choicesOnly(q)?null:section.querySelector('input');
       const rows=[...section.querySelectorAll('.question-option')];
       const selected=new Set();
       fields.push({field,selected});
       function select(index,custom=false) {
-        if (!q.multiSelect) selected.clear();
+        if (!field || !q.multiSelect) selected.clear();
         if (custom && !field.value.trim() || !custom && selected.has(index)) selected.delete(index);
         else selected.add(index);
         rows.forEach((row,j)=>{
@@ -80,11 +83,14 @@
         answers[i]=[...selected].map(j=>q.options[j]?.label ?? field.value.trim()).filter(Boolean);
         submit.disabled=!answers.every(a=>a.length);
       }
-      rows.slice(0,-1).forEach((row,j)=>row.onclick=()=>select(j));
+      rows.slice(0,q.options.length).forEach((row,j)=>row.onclick=()=>select(j));
       if (restore && draft.fields[i]) {
-        field.value=draft.fields[i].value;
-        for (const index of draft.fields[i].indexes) select(index,index===q.options.length);
+        if (field) field.value=draft.fields[i].value;
+        for (const index of draft.fields[i].indexes) {
+          if (index<q.options.length || field && index===q.options.length) select(index,index===q.options.length);
+        }
       }
+      if (!field) return;
       field.oninput=field.onfocus=()=>select(q.options.length,true);
       field.onkeydown=e=>{
         if (e.key==='Enter' && !e.isComposing) { e.preventDefault(); submit.click(); }
@@ -157,7 +163,7 @@
     // Restore only this form. A generic "撤回修改" would turn the answer
     // into a regular queued message and mix it with the composer's draft.
     failedQuestionDrafts.set(key,{uncertain:Boolean(entry.uncertainAt),id:chat.pendingQuestion.id,pageId:page.id,nodeId:node.id,host,fields:fields.map(({field,selected})=>({
-      value:field.value,indexes:[...selected]
+      value:field?.value || '',indexes:[...selected]
     }))});
     if (failedQuestionDrafts.size>32) failedQuestionDrafts.delete(failedQuestionDrafts.keys().next().value);
     const rest=getNodeOptimisticSends(node.id).filter(item=>item!==entry);

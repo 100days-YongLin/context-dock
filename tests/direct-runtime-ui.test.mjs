@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {setTimeout as delay} from 'node:timers/promises'
+import {DEFAULT_MODELS} from '../mindflow-hub/subagent.mjs'
 import {addWorkspacePage} from '../mindflow-hub/labels.mjs'
 import {launchChromium} from '../scripts/check-mindflow-dialogs.mjs'
 
@@ -12,18 +14,22 @@ const models=[{value:'codex::sample',label:'Codex · Sample',agent:'codex',model
 test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
   const browser=await launchChromium()
   t.after(()=>browser.close())
-  async function fixture(t,{width=1440,engines=cli,orca=false,session='',questionId,rejectFirst=false,gate}={}) {
+  async function fixture(t,{width=1440,engines=cli,orca=false,fallback=false,orcaAvailable,session='',questionId,rejectFirst=false,queued=false,gate}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?667:920}})
     t.after(()=>context.close())
     const host={id:'local',label:'演示设备',online:true,...(engines && {directEngines:engines})}
-    if (orca) host.modelKeys=models.map(m=>m.value)
+    const catalogModels=fallback?DEFAULT_MODELS:orca?models:[]
+    if (catalogModels.length) host.modelKeys=catalogModels.map(m=>m.value)
+    if (orcaAvailable!==undefined) host.orcaAvailable=orcaAvailable
     const snap={pages:[],plans:[],hubMode:'local',orcaSessions:[],shelf:[],
-      catalog:{projects:[],models:orca?models:[],hosts:[host,{...host,id:'offline',online:false,label:'备用设备'}]}}
+      catalog:{projects:[],models:catalogModels,hosts:[host,{...host,id:'offline',online:false,label:'备用设备'}]}}
+    if (fallback) snap.catalog.hosts.push({...host,id:'second',label:'第二台',directEngines:{codex:false,antigravity:true},orcaAvailable:false})
     let index=0
     const seed=(title,workDir='')=>addWorkspacePage(snap,{workDir},{uid:key=>key+(++index),title,host:'local'})
     seed('默认工作区')
     const original=snap.pages[0].nodes[0]
     if (session) Object.assign(original,{orcaSessionId:session,agent:'codex',model:'sample',sessionHost:'local',liveState:'done',prompt:'不能重发的旧指令'})
+    if (queued) Object.assign(original,{liveState:'working',queueRevision:1,messageQueue:[{id:'first',text:'先前待发'}]})
     const pendingQuestion=questionId===undefined?null:{id:questionId,ordinal:7,questions:[{title:'是否允许？',options:[{label:'允许'}]}]}
     if (pendingQuestion) Object.assign(original,{liveState:'waiting',hasPendingQuestion:true,pendingQuestionKey:session+':7',pendingQuestion})
     const calls=[],errors=[]
@@ -36,7 +42,10 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
       const {name,input}=req.postDataJSON()
       const reply=output=>route.fulfill({json:{ok:true,output}})
       if (name==='mindflow.getSnapshot') {await gate;return reply(snap)}
-      if (name==='mindflow.plan' && input.op==='list') return reply({plans:[oldPlan],templates:[]})
+      if (name==='mindflow.plan' && input.op==='list') {
+        if (fallback) await delay(120) // The dialog opens before its step controls are mounted.
+        return reply({plans:[oldPlan],templates:[{plan:oldPlan}]})
+      }
       if (name==='mindflow.plan' && input.op==='get') return reply(oldPlan)
       if (name==='mindflow.client') return reply({agents:models.map(m=>({...m,login:'signed-out'})),bindings:[]})
       if (name==='mindflow.readChat') return reply({state:original.liveState,pendingQuestion,entries:[{ordinal:1,role:'assistant',text:'历史可见'}]})
@@ -48,6 +57,11 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
         return route.fulfill({json:{ok:false,error:'消息未发送，测试拒绝'}})
       }
       const page=snap.pages.find(p=>p.id===input.pageId)
+      if (name==='mindflow.queue' && input.op==='enqueue' && queued) {
+        original.messageQueue.push({id:input.itemId,text:input.text})
+        original.queueRevision++
+        return reply({snapshot:snap})
+      }
       if (input.op==='addPage') seed(input.title,input.workDir)
       if (input.op==='addNode') page.nodes.push({...input,id:input.nodeId,inputs:[],outputs:[],orcaSessionId:'',liveState:'idle'})
       if (input.op==='updateNode') Object.assign(page.nodes.find(n=>n.id===input.nodeId),input)
@@ -65,6 +79,73 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
     return {p,calls,original,shot}
   }
 
+  await t.test('real fallback model keys cannot displace detected CLI defaults in plans',async t=>{
+    const {p,calls}=await fixture(t,{fallback:true,orcaAvailable:false})
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=edit-plan]')
+    const steps=p.locator('#plan-dialog .dispatch-node select[data-field=model]')
+    async function checkDefaults(count) {
+      await steps.nth(count-1).waitFor({state:'visible'})
+      assert.deepEqual(await steps.evaluateAll(rows=>rows.map(row=>row.value)),Array(count).fill('codex::default'))
+    }
+    await checkDefaults(1)
+    await p.click('[data-p="sequence:dev"]')
+    await checkDefaults(3)
+    await p.click('[data-p=graph]')
+    await p.click('[data-p="tab:library"]')
+    await p.click('[data-p="use:0"]')
+    await p.click('#action-confirm [value=accept]')
+    const field=key=>p.locator('aside [data-field='+key+']')
+    assert.equal(await field('model').inputValue(),'codex::default')
+    await field('host').selectOption('second')
+    assert.equal(await field('model').inputValue(),'antigravity::default')
+    await field('dir').fill('/demo/second')
+    await p.click('[data-p=save]')
+    await p.getByText('已保存草稿',{exact:true}).waitFor()
+    assert.deepEqual(calls[0].plan.steps.map(s=>[s.runtime,s.model]),[['direct','antigravity::default']])
+  })
+  await t.test('new and derived tasks prefer detected engines even with Orca fallback keys',async t=>{
+    const {p,calls}=await fixture(t,{fallback:true,orcaAvailable:false,session:'old-session'})
+    await p.click('.zoom-btn[data-action=add-root-task]')
+    assert.equal(await p.inputValue('#task-model'),'codex::default')
+    assert.ok(await p.isDisabled('#task-engines [value=orca]'))
+    await p.selectOption('#task-host','second')
+    assert.equal(await p.inputValue('#task-model'),'antigravity::default')
+    await p.keyboard.press('Escape')
+    await p.click('.wf-node .task-row')
+    for (const action of ['open-spawn-subagent','spawn-child-branch','direct-handoff']) {
+      await p.click('#task-details [data-action='+action+']')
+      assert.equal(await p.inputValue('#task-model'),'codex::default')
+      await p.keyboard.press('Escape')
+    }
+    assert.deepEqual(calls,[])
+  })
+  await t.test('Orca remains selectable when available but direct wins new plan defaults',async t=>{
+    const {p}=await fixture(t,{fallback:true,orcaAvailable:true,engines:{codex:false,antigravity:true}})
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=edit-plan]')
+    const model=p.locator('.dispatch-node select')
+    assert.equal(await model.inputValue(),'antigravity::default')
+    await model.selectOption(DEFAULT_MODELS[0].value)
+    assert.equal(await model.inputValue(),DEFAULT_MODELS[0].value)
+  })
+  await t.test('an unavailable Orca and no CLI leave the plan unconfigured without migrating older steps',async t=>{
+    const {p,calls}=await fixture(t,{fallback:true,orcaAvailable:false,engines:{codex:false,antigravity:false}})
+    await p.click('.zoom-btn[data-action=add-root-task]')
+    await p.fill('#task-text','检查项目')
+    assert.ok(await p.isDisabled('#run-task'))
+    assert.ok(await p.isDisabled('#task-engines [value=orca]'))
+    await p.keyboard.press('Escape')
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=edit-plan]')
+    assert.equal(await p.inputValue('.dispatch-node select'),'')
+    await p.click('[data-p=history]')
+    await p.click('[data-p="switch:old"]')
+    assert.equal(await p.inputValue('.dispatch-node select'),'codex::sample')
+    await p.click('[data-p=save]')
+    await p.getByText('已保存草稿',{exact:true}).waitFor()
+    assert.equal('runtime' in calls[0].plan.steps[0],false)
+  })
   await t.test('workspace picker waits for the first snapshot',async t=>{
     const gate=Promise.withResolvers()
     const {p,calls}=await fixture(t,{gate:gate.promise})
@@ -229,21 +310,46 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
     await p.getByText(/缺少标识/).first().waitFor()
     assert.equal(calls.length,0)
   })
+  await t.test('plain Enter on a running direct task appends exactly once after existing queued items',async t=>{
+    const {p,calls,original}=await fixture(t,{session:sid,queued:true})
+    await p.click('.wf-node .task-row')
+    const rows=p.locator('#compose-queue .queue-text')
+    await rows.first().waitFor()
+    await p.fill('#ins-input','继续核对')
+    const ack=p.waitForResponse(r=>r.request().postDataJSON()?.name==='mindflow.queue')
+    await p.press('#ins-input','Enter')
+    await ack
+    await rows.nth(1).waitFor()
+    assert.equal(await p.inputValue('#ins-input'),'')
+    assert.deepEqual(calls.map(c=>[c.name,c.op,c.nodeId,c.text]),[['mindflow.queue','enqueue',original.id,'继续核对']])
+    assert.ok(calls[0].itemId)
+    assert.notEqual(calls[0].itemId,'first')
+    assert.deepEqual(await rows.allTextContents(),['先前待发','继续核对'])
+    assert.equal(await p.locator('#ins-messages article.user').count(),0)
+    await p.reload()
+    if (!await p.isVisible('#ins-input')) await p.click('.wf-node .task-row')
+    await rows.nth(1).waitFor()
+    assert.deepEqual(await rows.allTextContents(),['先前待发','继续核对'])
+    assert.equal(calls.length,1)
+  })
   await t.test('retry retains the request ID and a new identical message gets a new ID',async t=>{
     const {p,calls}=await fixture(t,{session:sid,rejectFirst:true})
     await p.click('.wf-node .task-row')
     await p.fill('#ins-input','重复文本')
     await p.click('#ins-send-btn')
-    const retry=p.waitForResponse(r=>r.request().postDataJSON()?.name==='mindflow.runNode')
     await p.click('[data-opt-op=retry]')
-    await retry
+    // Response headers arrive before the UI consumes the receipt and releases the send lock.
+    await p.waitForSelector('#ins-messages article.user.state-sent')
     await p.fill('#ins-input','重复文本')
     const response=p.waitForResponse(r=>r.request().postDataJSON()?.name==='mindflow.runNode')
-    await p.click('#ins-send-btn')
+    // The fixture has no history echo, so a plain Enter may correctly enqueue this turn.
+    await p.press('#ins-input','Control+Enter')
     await response
     assert.equal(calls.length,3)
+    assert.equal(calls[2].steer,true)
     assert.ok(calls[0].requestId)
     assert.equal(calls[0].requestId,calls[1].requestId)
+    assert.ok(calls[2].requestId)
     assert.notEqual(calls[1].requestId,calls[2].requestId)
   })
   await t.test('legacy worker retains its model list',async t=>{

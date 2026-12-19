@@ -15,7 +15,7 @@
   }
 
   function taskModelOptions(host,models,preferred) {
-    const available=models.filter(m=>!host.modelKeys?.length || host.modelKeys.includes(m.value));
+    const available=host.orcaAvailable===false?[]:models.filter(m=>!host.modelKeys?.length || host.modelKeys.includes(m.value));
     return {available,selected:available.find(m=>m.value===preferred) || available[0]};
   }
 
@@ -53,12 +53,14 @@
     const preferredHost=(task && relayTargetHost(task)) || parent?.host || page.projectHost;
     const initialHost=hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
     const modelKey=source?.model && !spawning?source.agent+'::'+source.model:'';
-    let engine=isDirectTask(source)?source.agent:'orca';
-    const initialDirect=directAgentsOn(initialHost);
-    if (!editing && (handoff || !source || resource || !models.length) && initialHost?.directEngines) {
-      engine=initialDirect.find(a=>a===source?.agent) || initialDirect[0] || (handoff || !models.length?'codex':'orca');
+    function defaultEngine(host,preferred) {
+      const detected=preferredDirectAgent(host,preferred);
+      if (detected) return detected;
+      if (handoff || host?.orcaAvailable===false || (host?.directEngines && !models.length))
+        return preferred==='antigravity'?'antigravity':'codex';
+      return 'orca';
     }
-    if (handoff && engine==='orca') engine='codex';
+    let engine=editing?(isDirectTask(source)?source.agent:'orca'):defaultEngine(initialHost,source?.agent);
     let effort=spawning?'':source?.effort || '';
     const destination=first ? page.title+' · '+(page.workDir || '未指定项目目录，将使用默认目录') : '';
     openModal(`${formHead(heading,spawning?'bolt':'spark',destination)}
@@ -165,9 +167,9 @@
       const choices=handoff?['codex','antigravity']:['codex','antigravity','orca'];
       engines.innerHTML=engines.hidden?'':choices.map(key=>{
         const orca=key==='orca';
-        const state=orca?(available.length?'选择模型':'暂无模型'):
+        const state=orca?(deviceHost.orcaAvailable===false?'不可用':available.length?'选择模型':'暂无模型'):
           !deviceHost.online?'设备离线':!deviceHost.directEngines?'未提供信息':deviceHost.directEngines[key]===true?'已检测':'未检测到';
-        return `<label><input type="radio" name="task-engine" value="${key}" ${engine===key?'checked':''}>
+        return `<label><input type="radio" name="task-engine" value="${key}" ${orca && deviceHost.orcaAvailable===false?'disabled':''} ${engine===key?'checked':''}>
           <span>${orca?'Orca':directAgentName(key)+' 直连'}</span><small>${state}</small></label>`;
       }).join('');
       model.replaceChildren();
@@ -206,7 +208,7 @@
     },()=>{});
     device.onchange=()=>{
       configDirty=true;
-      if (!editing && !models.length && host().directEngines && engine==='orca') engine=directAgentsOn(host())[0] || 'codex';
+      if (!editing) engine=defaultEngine(host(),engine);
       paintModels(model.value);
     };
     model.onchange=()=>{configDirty=true;paintEfforts();};
@@ -258,7 +260,7 @@
           const modeChanged=config.agent!==task.agent || isDirectTask(config)!==isDirectTask(task);
           const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
             effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
-          const changed=!locked && configDirty && (modeChanged || (model.value && settingsChanged));
+          const changed=!locked && configDirty && model.value && (modeChanged || settingsChanged);
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=sync?.checked && fields.title!==task.title;
           let id=task.id;

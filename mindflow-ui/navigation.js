@@ -50,8 +50,14 @@
     return ['codex','antigravity'].filter(agent=>host?.directEngines?.[agent]===true);
   }
 
+  function preferredDirectAgent(host,preferred) {
+    const available=directAgentsOn(host);
+    return available.includes(preferred)?preferred:available[0];
+  }
+
   function directIssue(node,host) {
     if (!isDirectTask(node)) {
+      if (host?.orcaAvailable===false) return node.orcaSessionId?'此设备的 Orca 不可用，原会话已保留。':'此设备的 Orca 不可用，请选择直连引擎。';
       if (!node.orcaSessionId && host?.directEngines && !ui.snap.catalog.models?.length)
         return '暂无 Orca 模型，点击下方模型选择直连引擎。';
       return '';

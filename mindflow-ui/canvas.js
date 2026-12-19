@@ -577,8 +577,8 @@
         return `<button class="pop-item ${selected?'active':''}" data-action="pick-node-model" data-runtime="direct"
           data-node-id="${esc(nodeId)}" data-agent="${agent}" data-model="default" ${detected?'':'disabled'}>
           <span>${directAgentName(agent)} · ${!host.online?'设备离线':detected?'已检测':'未检测到'}</span>${selected?ICONS.check:''}</button>`;
-      }).join('') + (ui.snap.catalog.models?.length?'<div class="pop-group-label">Orca 模型</div>':'') : '';
-    const models = (ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
+      }).join('') + (host.orcaAvailable!==false && ui.snap.catalog.models?.length?'<div class="pop-group-label">Orca 模型</div>':'') : '';
+    const models = (host.orcaAvailable===false?[]:ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
     });

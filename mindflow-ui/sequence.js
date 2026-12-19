@@ -13,10 +13,11 @@
   };
   function sequenceNode(host,dir,prompt='',agent='codex') {
     const s=planStep('task',null,host,dir);
+    const device=findHostMeta(host);
     const prefix=agent==='antigravity'?'antigravity::gemini':agent+'::';
     if (s.runtime==='direct') {
-      if (findHostMeta(host).directEngines?.[agent]) s.model=agent+'::default';
-    } else s.model=findHostMeta(host).modelKeys?.find(k=>k.startsWith(prefix))||s.model;
+      if (device.directEngines?.[agent]===true) s.model=agent+'::default';
+    } else if (device.orcaAvailable!==false) s.model=device.modelKeys?.find(k=>k.startsWith(prefix))||s.model;
     s.prompt=prompt;
     return s;
   }
@@ -46,9 +47,12 @@
       if(steps.length>=32)throw Error('最多 32 步');
       const prev=steps.at(-1);
       const next=sequenceNode(prev.host,prev.dir);
-      next.model=prev.model;
-      if (prev.runtime) next.runtime=prev.runtime;
-      else delete next.runtime;
+      if (next.runtime==='direct') {
+        if (prev.runtime==='direct' && findHostMeta(prev.host).directEngines?.[prev.model.split('::')[0]]) next.model=prev.model;
+      } else if (findHostMeta(prev.host).orcaAvailable!==false && prev.runtime!=='direct') {
+        next.model=prev.model;
+        if (prev.runtime) next.runtime=prev.runtime;
+      }
       steps.push(next);
     } else if(i<0) return;
     else if(action==='drop') {

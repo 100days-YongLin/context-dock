@@ -13,13 +13,21 @@
   const planOptions=(rows,value)=>rows.map(([k,label])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(label)}</option>`).join('');
   const planId=()=> 's'+Math.random().toString(36).slice(2,11);
   const planDefaults={task:'',plan:'分析需求，列出实施步骤和可验证的验收标准。',work:'按上游计划完成实现，说明修改、测试和交付路径。',review:'独立检查实际文件和测试结果，逐项对照需求验收。',human:'确认上游成果是否符合预期。',condition:'判断上游结果是否满足条件。',summary:'汇总交付物、验证证据和未解决问题。'};
-  function planStep(kind,prev,host,dir) {
+  function planTarget(host,agent) {
     const device=findHostMeta(host);
-    const keys=device.modelKeys || [];
-    const agent=kind==='work'?'codex':'antigravity';
-    const direct=kind!=='human' && !keys.length && directAgentsOn(device)[0];
-    const model=direct?direct+'::default':keys.find(k=>k.startsWith(agent+'::')) || keys[0] || '';
-    return {kind,id:planId(),title:planKinds[kind],prompt:planDefaults[kind],criteria:'',output:'',host,dir,model,...(direct && {runtime:'direct'}),
+    const direct=preferredDirectAgent(device,agent);
+    if (direct) return {runtime:'direct',model:direct+'::default'};
+    const keys=device.orcaAvailable===false?[]:device.modelKeys || [];
+    return {model:keys.find(k=>k.startsWith(agent+'::')) || keys[0] || ''};
+  }
+  function resetPlanTarget(step) {
+    const target=planTarget(step.host,step.model?.split('::')[0]);
+    delete step.runtime;
+    Object.assign(step,target);
+  }
+  function planStep(kind,prev,host,dir) {
+    const target=kind==='human'?{model:''}:planTarget(host,kind==='work'?'codex':'antigravity');
+    return {kind,id:planId(),title:planKinds[kind],prompt:planDefaults[kind],criteria:'',output:'',host,dir,...target,
       deps:prev?[{id:prev.id,on:'always'}]:[],repair:'',confirm:false};
   }
 
@@ -43,7 +51,7 @@
     const dirs=h=>ui.snap.catalog.projects.filter(p=>p.hostId===h).map(p=>[p.workDir,p.title+' · '+p.workDir]);
     function models(s) {
       const device=findHostMeta(s.host);
-      const rows=(device.modelKeys || []).map(model=>[planValue({model}),(device.directEngines?'Orca · ':'')+planModel(model)]);
+      const rows=(device.orcaAvailable===false?[]:device.modelKeys || []).map(model=>[planValue({model}),(device.directEngines?'Orca · ':'')+planModel(model)]);
       for (const agent of directAgentsOn(device)) {
         const key=agent+'::default';
         rows.push([key,planModel(key,'direct')+(device.online?'':' · 离线')]);
@@ -308,10 +316,11 @@
         else obj[key.split('.').pop()]=el.type==='number'?Number(el.value):el.type==='checkbox'?el.checked:el.value;
         if(key==='host') {
           obj.dir='';
-          if (obj.runtime!=='direct') obj.model=findHostMeta(obj.host).modelKeys?.[0] || '';
+          resetPlanTarget(obj);
           side();
         }
         if(key==='kind') {
+          if (obj.kind!=='human' && !obj.model) resetPlanTarget(obj);
           obj.repair='';
           for(const s of plan.steps) for(const d of s.deps) if(d.id===obj.id)d.on='always';
           side();
@@ -344,6 +353,9 @@
       const p=structuredClone(def);
       const clean=p.steps.map(n=>{
         const {state,sid,token,attempts,verdict,result,error,feedback,started,lastRead,ended,approved,...rest}=n;
+        const device=findHostMeta(rest.host);
+        if (rest.kind!=='human' && (directAgentsOn(device).length || device.orcaAvailable===false))
+          resetPlanTarget(rest);
         return rest;
       });
       choose({...fresh(),title:p.title+' · 副本',goal:p.goal,mode:p.mode,maxFix:p.maxFix,budget:p.budget,parallel:p.parallel,timeout:p.timeout,steps:clean});

@@ -12,7 +12,8 @@ const service='local.context-dock.dashboard'
 
 function sandbox(t) {
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'首次 安装-')))
-  t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
+  // Allow transient directory entries to settle, but surface persistent failures.
+  t.after(()=>fs.promises.rm(home,{recursive:true,force:true,maxRetries:5,retryDelay:50}))
   const dir=path.join(home,'Applications/context-dock')
   const bin=path.join(home,'bin')
   const plugin=path.join(dir,'context-dock-plugin')
@@ -106,7 +107,8 @@ esac`)
   exec(process.execPath,['scripts/build-mindflow.mjs'])
   git('init','-q','-b','main')
   git('add','.')
-  git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','fixture')
+  // A throwaway checkout must not start background maintenance after commit.
+  git('-c','maintenance.auto=false','-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','fixture')
   git('remote','add','origin','https://github.com/100days-YongLin/context-dock.git')
   git('update-ref','refs/remotes/origin/main','HEAD')
   function run(action,status=0,fault='') {
@@ -244,6 +246,9 @@ test('Dashboard starts without Orca on isolated loopback and initializes a fresh
   fs.unlinkSync(env.ORCA_CLI_COMMAND)
   const child=spawn(process.execPath,['context-dock-plugin/src/dashboard-server.mjs'],{
     cwd:dir,env:{...env,PORT:'0',MINDFLOW_FIXED_PORT:'1'},stdio:['ignore','pipe','pipe'],timeout:15000})
+  // Subscribe before reading stdout so even an early exit drains both pipes
+  // before the sandbox cleanup hook runs.
+  const closed=once(child,'close')
   try {
     let log=''
     for await (const chunk of child.stdout) {
@@ -259,10 +264,7 @@ test('Dashboard starts without Orca on isolated loopback and initializes a fresh
     }
     assert.fail('Dashboard exited before reporting the loopback URL')
   } finally {
-    if (child.exitCode===null && !child.signalCode) {
-      const exit=once(child,'exit')
-      child.kill()
-      await exit
-    }
+    if (child.exitCode===null && !child.signalCode) child.kill()
+    await closed
   }
 })

@@ -1,4 +1,4 @@
-// Correlate one Orca admission with its journal dispatch. Never persist the
+// Correlate a direct request or Orca admission with its original receipt. Never persist the
 // message, attachments, raw CLI output or provider credentials.
 import {createHash} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
@@ -9,7 +9,12 @@ const token=v=>typeof v==='string' && /^[a-z0-9._:-]{1,256}$/i.test(v)
 export const mutationId=v=>typeof v==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v)
 
 export function correlation(sid,chat,requestId) {
-  if (!token(sid) || isDirectSid(sid) || sid.startsWith('codex-native:')) return
+  if (isDirectSid(sid)) {
+    if (chat || !token(requestId)) return
+    const directKey=digest(['direct',requestId])
+    return {directKey,id:digest([sid,directKey])}
+  }
+  if (!token(sid) || sid.startsWith('codex-native:')) return
   if (chat && chat.sessionId!==sid) return
   const key=token(chat?.operationId) && token(chat?.epoch)
     ? {operationId:chat.operationId,epoch:chat.epoch}
@@ -19,6 +24,12 @@ export function correlation(sid,chat,requestId) {
 
 export function checkedProof(sid,raw) {
   if (!raw?.id) return
+  if (isDirectSid(sid)) {
+    const {directKey,id}=raw
+    if (typeof directKey==='string' && /^[a-f0-9]{64}$/.test(directKey) &&
+        digest([sid,directKey])===id) return {directKey,id}
+    return
+  }
   const proof=correlation(sid,{sessionId:sid,operationId:raw.operationId,epoch:raw.epoch},raw.requestId)
   if (proof?.id===raw.id) return proof
 }
@@ -45,6 +56,8 @@ export async function retryUnsent(send,signal) {
 
 const index=sid=>digest(['orca',sid])
 const version=group=>digest(group.map(n=>[n.id,n.host,n.launchedHost,n.sessionHost,n.sessionBlockedAt,n.queueRevision,n.sessionBlockCause]))
+const checkVersion=(group,proof)=>proof.directKey
+  ? digest([version(group),proof.host,proof.id]) : version(group)
 const notice=state=>({state,reason:'receipt'})
 export function discardCheck(state,sid) {
   if (!state.deliveryChecks) return
@@ -60,13 +73,19 @@ export function cancelCheck(state,sid) {
   }
 }
 
+function matchesRuntime(n,sid,host) {
+  if (!isDirectSid(sid)) return n.runtime!=='direct'
+  return (!n.runtime || n.runtime==='direct') && host && host!=='auto' &&
+    [n.host,n.sessionHost,n.launchedHost].every(value=>!value || value==='auto' || value===host)
+}
+
 export function scheduleCheck(state,sid,group,proof) {
   discardCheck(state,sid)
-  const safe=proof && group.length && group.every(n=>!n.queueFailure && !n.messageQueue?.length &&
+  const safe=proof && group.length && group.every(n=>matchesRuntime(n,sid,proof.host) && !n.queueFailure && !n.messageQueue?.length &&
     (!n.launchedHost || n.launchedHost==='auto' || n.launchedHost===proof.host))
   if (safe) {
     state.deliveryChecks ??= {}
-    state.deliveryChecks[index(sid)]={...proof,version:version(group)}
+    state.deliveryChecks[index(sid)]={...proof,version:checkVersion(group,proof)}
   }
   for (const n of group) n.recovery=notice(safe?'checking':'failed')
 }
@@ -80,8 +99,8 @@ function eligible(state,sid) {
   const proof=checkedProof(sid,stored)
   if (!proof || !stored.host) return
   const group=state.pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId===sid)
-  if (!group.length || version(group)!==stored.version || group.some(n=>!n.sessionBlocked ||
-      !n.queuePaused || n.queueFailure || n.runtime==='direct' || n.messageQueue?.length ||
+  if (!group.length || checkVersion(group,stored)!==stored.version || group.some(n=>!n.sessionBlocked ||
+      !n.queuePaused || n.queueFailure || !matchesRuntime(n,sid,stored.host) || n.messageQueue?.length ||
       n.recovery?.reason!=='receipt')) return
   return {group,proof,host:stored.host,version:stored.version}
 }
@@ -133,7 +152,9 @@ export async function reconcile({read,save,agents,probe,changed}) {
       if (checking.has(key)) continue
       const available=()=>{
         const live=agents.get(sid)
-        return !blocked(live) && live.orcaSessionId===sid && (live._workerId || live._hostKey)===host
+        return !blocked(live) && live.orcaSessionId===sid && (isDirectSid(sid)
+          ? live._workerId===host && (!live.runtime || live.runtime==='direct')
+          : (live._workerId || live._hostKey)===host)
       }
       if (!available()) {
         if (candidate.group.some(n=>n.recovery.state==='checking')) update(save,sid,candidate,undefined,changed)
@@ -142,9 +163,12 @@ export async function reconcile({read,save,agents,probe,changed}) {
       checking.add(key)
       let delivery
       try {
+        // Hub probes require the original workerId on the transport envelope.
+        // Older workers omit the redundant id inside the result.
         const result=await probe(host,{orcaSessionId:sid,proof})
         if (result?.orcaSessionId===sid && result.proofId===proof.id &&
-            (!result.workerId || result.workerId===host) && available()) delivery=result.delivery
+            (result.workerId===undefined || result.workerId===host) && available() &&
+            (!isDirectSid(sid) || result.delivery==='confirmed')) delivery=result.delivery
       } catch { /* Offline or incompatible worker. Keep protection. */ }
       finally { setTimeout(()=>checking.delete(key),5000).unref() }
       if (['confirmed','returned','occupied'].includes(delivery) ||

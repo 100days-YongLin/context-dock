@@ -17,7 +17,7 @@ export function contextGroups(inputs = []) {
 export function compactInputs(inputs) {
   return contextGroups(inputs).map(({input,members}) => {
     if (input.kind !== 'output' || !input.content) return input
-    const refs = [...new Set(members.map(m => m.filePath || m.url).filter(Boolean))]
+    const refs = outputReferences(members)
     return {...input,title:members.length > 1 ? '上游成果 · '+members.length+' 项' : input.title,
       content:[input.content.trim(),...refs.map(ref=>'参考文件：'+ref)].join('\n')}
   })
@@ -181,6 +181,21 @@ function archivedResult(path) {
   return /(?:^|\/)outputs\/[^/]+\/result\.md$/.test(path)
 }
 
+function outputUrl(value) {
+  if (!value) return ''
+  try { return webLink(value).url } catch { return '' }
+}
+
+export function outputReferences(members) {
+  return [...new Set(members.flatMap(m=>[m.filePath,outputUrl(m.url)]).filter(Boolean))]
+}
+
+export function outputInput(output) {
+  const url=outputUrl(output.url)
+  return {kind:'output',title:output.title,filePath:output.filePath || '',
+    content:output.summary || '',...(url && {url})}
+}
+
 // Older workers flattened the archive wrapper into the same list as deliverables.
 export function cleanNodeOutputs(rawOutputs) {
   const outputs = Array.isArray(rawOutputs) ? rawOutputs : []
@@ -188,7 +203,7 @@ export function cleanNodeOutputs(rawOutputs) {
   const seen = new Set(), summaries = new Set(), result = []
   for (const out of outputs) {
     const path = outputPathKey(out.filePath)
-    const key = path || outputPathKey(out.title)
+    const key = path || outputUrl(out.url) || outputPathKey(out.title)
     if (seen.has(key)) continue
     if (out.title==='result.md' && archivedResult(path)) {
       const summary = String(out.summary || '').replace(/\s+/g,' ').trim()
@@ -208,12 +223,10 @@ export function parentMaterials(page,task) {
   const materials=[]
   for (const parent of page.nodes) {
     if (!parent.id || parent.kind==='resource' || parent.id===task?.id || !ids.has(parent.id)) continue
-    const outputs=cleanNodeOutputs(parent.outputs).map(o=>({
-      kind:'output',title:o.title,content:o.summary || '',filePath:o.filePath || ''
-    }))
+    const outputs=cleanNodeOutputs(parent.outputs).map(outputInput)
     for (const item of compactInputs(outputs)) {
-      if (!item.content && !item.filePath) continue
-      materials.push({title:parent.title+' · '+item.title,content:item.content || item.filePath})
+      const content=item.content || [item.filePath,item.url].filter(Boolean).join('\n')
+      if (content) materials.push({title:parent.title+' · '+item.title,content})
     }
   }
   return materials

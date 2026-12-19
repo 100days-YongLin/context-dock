@@ -1,3 +1,4 @@
+import {contextGroups,outputInput,outputReferences} from './context.mjs'
 import {validateDirectModel} from './direct-models.mjs'
 import { isCodexThread, requireManaged } from './codex-native.mjs'
 import fs from 'node:fs'
@@ -18,7 +19,47 @@ function checkBinding(step,sid) {
   return runtime
 }
 
-const conclusion=p=>p.steps.filter(s=>s.state==='done' && s.result).at(-1)?.result || ''
+// A late upstream is still a valid step result, but cannot replace its downstream delivery.
+function conclusion(p) {
+  const upstream=new Set()
+  let latest
+  for (const s of p.steps.slice().reverse()) {
+    const completed=s.state==='done' && s.result
+    if (completed && !upstream.has(s.id) && (!latest || s.ended>latest.ended ||
+        (s.ended===latest.ended && s.finishRev>latest.finishRev))) latest=s
+    if (completed || upstream.has(s.id)) for (const d of s.deps) upstream.add(d.id)
+  }
+  return latest?.result || ''
+}
+
+function resetAttempt(s) {
+  Object.assign(s,{state:'pending',result:'',verdict:'',error:'',token:''})
+  for (const field of ['started','ended','finishRev','lastRead','unconfirmed']) delete s[field]
+}
+
+function directoryKey(dir) {
+  return path.resolve('/',dir).normalize('NFC')
+}
+
+// Keep file references together when several outputs share a summary. Never
+// produce a truncated file path when the remaining material budget is small.
+function attachOutputs(first,inputs,goal) {
+  let left=24000-first.materials.reduce((sum,i)=>sum+i.body.length,0)
+  const existing=new Set([...goal.split('\n\n'),...first.materials.map(i=>i.body)])
+  for (const {input,members} of contextGroups(inputs.filter(i=>i.kind==='output'))) {
+    if (!left) break
+    const limit=Math.min(left,16000)
+    let body=String(input.content || '').trim().slice(0,Math.min(limit,2000))
+    for (const ref of outputReferences(members)) {
+      const line=(body?'\n':'')+'参考文件：'+ref
+      if (body.length+line.length<=limit) body+=line
+    }
+    if (!body || existing.has(body)) continue
+    first.materials.push({title:String(input.title || '上级产出').slice(0,200),body})
+    existing.add(body)
+    left-=body.length
+  }
+}
 
 // Tree membership never depends on the execution graph.
 export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
@@ -39,26 +80,16 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
         node={id:'node_'+uid(),parentId:source?.id || null,usePlanTitle:true,
           workDir:source?.workDir || '',workDirHost:source?.workDirHost || source?.launchedHost || page.projectHost,
           host:source?.host || page.projectHost || 'local',agent:source?.agent || 'antigravity',model:source?.model || '',
-          inputs:source?outputs(source).map(o=>({id:'in_'+uid(),kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''})):[],
+          inputs:source?outputs(source).map(o=>({id:'in_'+uid(),...outputInput(o)})):[],
           outputs:[],orcaSessionId:'',prompt:'',createdAt:Date.now()}
         page.nodes.push(node)
       }
+      if (quick) attachOutputs(p.steps[0],node.inputs || [],p.goal)
       node.planId=p.id
       p.nodeId=node.id
       p.parentId=node.parentId || null
       page.selectedNodeId=node.id
       if (st.activePageId===page.id) st.selectedNodeId=node.id
-      if (quick) {
-        const first=p.steps[0]
-        let left=24000-first.materials.reduce((sum,i)=>sum+i.body.length,0)
-        for (const i of node.inputs || []) {
-          if (!left || i.kind!=='output') continue
-          const body=String(i.content || '').trim().slice(0,Math.min(left,2000))
-          if (!body || p.goal.includes(body) || first.materials.some(m=>m.body.includes(body))) continue
-          first.materials.push({title:String(i.title || '上级产出').slice(0,200),body})
-          left-=body.length
-        }
-      }
     }
     if (!node) return st
     if (node.usePlanTitle) node.title=p.title
@@ -69,20 +100,18 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
       const [agent,model]=first.model.split('::')
       Object.assign(node,{agent,model,effort:first.effort || ''})
     }
-    // Independent branches may finish in a different order from the step list.
-    const latest=p.steps.reduce((prev,s)=>s.state==='done' && s.result &&
-      (!prev || s.ended>=prev.ended) ? s : prev,null)
-    const result=latest?.result || ''
+    const result=conclusion(p)
     node.lastAssistantMessage=result
     node.outputs=(node.outputs || []).filter(o=>o.id!==p.id)
     if (result) node.outputs.push({id:p.id,title:p.title+' · 派活结论',summary:result.slice(0,2000)})
     if (!p.generating && p.steps.length > 1) {
       for (let idx = 1; idx < p.steps.length; idx++) {
         const s = p.steps[idx]
-        if (s.kind === 'human' || !['sending','running','done','failed'].includes(s.state)) continue
+        if (s.kind === 'human') continue
         const [sAgent, sModel] = String(s.model || '').split('::')
         let stepNode = page.nodes.find(n => n.parentPlanId === p.id && n.planStepId === s.id)
         if (!stepNode) {
+          if (!active(s) && !['done','failed'].includes(s.state)) continue
           stepNode = {
             id: 'node_' + uid(),
             parentId: node.id,
@@ -114,20 +143,18 @@ export function planTree(saveGraph,locks,outputs=n=>n.outputs || []) {
         stepNode.model = sModel || stepNode.model
         stepNode.effort = s.effort || ''
         stepNode.planStepState = s.state
+        stepNode.orcaSessionId = s.sid || ''
         if (s.sid) {
-          stepNode.orcaSessionId = s.sid
           stepNode.launchedAgent = sAgent || stepNode.agent
           stepNode.launchedModel = sModel || stepNode.model
           stepNode.launchedEffort = stepNode.effort
           stepNode.launchedHost = s.host || stepNode.host
         }
-        if (s.result) {
-          stepNode.lastAssistantMessage = s.result
-          const outId = p.id + ':' + s.id
-          stepNode.outputs = (stepNode.outputs || []).filter(o => o.id !== outId)
+        const outId = p.id + ':' + s.id
+        stepNode.outputs = (stepNode.outputs || []).filter(o => o.id !== outId)
+        stepNode.lastAssistantMessage = s.result || s.error || ''
+        if (s.state==='done' && s.result) {
           stepNode.outputs.push({ id: outId, title: s.title + ' · 结果', summary: s.result.slice(0, 2000) })
-        } else if (s.error) {
-          stepNode.lastAssistantMessage = s.error
         }
       }
     }
@@ -168,10 +195,24 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
   function log(p,s,message) {
     p.events.push({at:Date.now(),step:s?.title || '',message,sid:s?.sid || '',host:s?.host || ''})
   }
-  function stop(p,s,why) {
+  function stop(p,s,why,dispatchError) {
+    // An unclaimed job removed by the Hub never acquired the directory.
+    // A lost receipt or restart still needs reconciliation before another write.
+    if (s.state==='sending' && dispatchError?.notSent!==true) s.unconfirmed=true
     s.state='failed'
     s.error=why
     log(p,s,why)
+  }
+  function checkPreviousSession(s) {
+    const matches=s.sid ? worker(s.host)?.agents?.filter(a=>a.orcaSessionId===s.sid) || [] : []
+    assert(!matches.some(a=>a.sessionOccupied || ['working','waiting','blocked'].includes(a.state)),
+      '原会话仍在执行，请先等待结束或停止后再操作')
+    // A missing heartbeat cannot resolve an uncertain launch. An interruption
+    // already observed by inspect remains definitive after the agent disappears.
+    if (s.unconfirmed || s.state==='running') {
+      assert(matches.length===1 && ['done','failed','interrupted'].includes(matches[0].state),
+        '尚未确认原会话已结束，请核对执行设备和会话状态后再操作')
+    }
   }
   function summary(p) {
     return {nodeId:p.nodeId || '',parentId:p.parentId || null,failed:p.steps.filter(s=>s.state==='failed').length,
@@ -199,9 +240,11 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     return w
   }
   function settle(p,s,verdict,result) {
+    delete s.unconfirmed
     s.result=result
     s.verdict=verdict
     s.ended=Date.now()
+    s.finishRev=p.rev+1
     s.state='done'
     s.attempts.push({at:s.ended,sid:s.sid,verdict,result})
     log(p,s,verdict==='pass'?'已通过':'未通过')
@@ -223,11 +266,13 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       const target=findStep(p,s.repair)
       const reset=repairBranch(p,target.id)
       if (!reset.has(s.id)) return stop(p,s,'返工目标不在本次采用的分支，请人工核对')
-      if(p.steps.some(n=>reset.has(n.id)&&active(n)&&n!==s)) return stop(p,s,'相关分支仍在执行，请结束后手动退回')
+      if(p.steps.some(n=>reset.has(n.id)&&(active(n)||n.unconfirmed)&&n!==s)) return stop(p,s,'相关分支仍在执行，请结束后手动退回')
       p.fixes++
       for(const n of p.steps.filter(n=>reset.has(n.id))) {
-        Object.assign(n,{state:'pending',approved:false,result:'',verdict:'',error:'',feedback:'',token:''})
-        delete n.selectedParent
+        // Keep the chosen input pinned while its replacement is being produced.
+        resetAttempt(n)
+        n.approved=false
+        n.feedback=''
         if(n!==target) n.sid=''
       }
       target.feedback=result
@@ -265,7 +310,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       stamp(p)
       await dispatchStep(p,s,prompt,32000)
       log(p,s,'等待本轮结果')
-    } catch(e) {stop(p,s,e.message)}
+    } catch(e) {stop(p,s,e.message,e)}
     stamp(p)
   }
   async function supplement(p,s,message) {
@@ -281,19 +326,20 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       const prompt=message+'\n请用新标记结束本轮，最后单独一行写 MF_'+s.token+' PASS 或 MF_'+s.token+' FAIL。'
       await dispatchStep(p,s,prompt,20000)
       s.started=Date.now()
-    } catch(e){stop(p,s,e.message)}
+    } catch(e) {stop(p,s,e.message,e)}
     stamp(p)
   }
   async function inspect(p,s) {
     try { checkBinding(s,s.sid) } catch (e) { stop(p,s,e.message);stamp(p);return }
     const w=worker(s.host)
     if(Date.now()-s.started>p.timeout*60000) {
+      s.unconfirmed=true
       stop(p,s,'等待结果超时，请检查会话，原会话可能仍在运行')
       stamp(p)
       return
     }
     if(!w) return
-    const agent=w.agents.find(a=>a.orcaSessionId===s.sid)
+    const agent=w.agents?.find(a=>a.orcaSessionId===s.sid)
     if(!agent || ['working','waiting','blocked'].includes(agent.state)) return
     if (agent.state==='interrupted') { stop(p,s,'步骤已停止，请核对会话后重试'); stamp(p); return }
     if (agent.state==='failed') { stop(p,s,agent.lastError || '执行失败'); stamp(p); return }
@@ -301,10 +347,11 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     if(!receipt) {
       // Some versions truncate the heartbeat preview. Read the actual final message.
       if(Date.now()-s.started<5000 || Date.now()-(s.lastRead||0)<12000) return
+      const token=s.token
       s.lastRead=Date.now()
       try {
         const chat=await dispatch(s.host,'readChat',{orcaSessionId:s.sid},12000)
-        if(s.state!=='running' || p.state==='cancelled' || chat.state==='working') return
+        if(s.token!==token || s.state!=='running' || p.state==='cancelled' || chat.state==='working') return
         if (chat.orcaSessionId && chat.orcaSessionId!==s.sid) return
         if (['waiting','blocked'].includes(chat.state)) return
         if (chat.state==='interrupted') { stop(p,s,'步骤已停止，请核对会话后重试'); stamp(p); return }
@@ -335,7 +382,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     for(const p of db.plans) {
       if(!['running','paused'].includes(p.state)) continue
       for(const s of p.steps) if(s.state==='running') track(p,s,inspect)
-      if(p.state!=='running' || p.steps.some(s=>s.state==='failed')) continue
+      if(p.state!=='running') continue
       let dirty=false
       for(const s of p.steps) {
         if(s.state!=='pending') continue
@@ -350,11 +397,11 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
           s.state='approval';log(p,s,'等待人工确认');dirty=true;continue
         }
         if(p.mode==='manual' && !s.approved) {s.state='manual';dirty=true;continue}
-        if(p.steps.filter(active).length>=p.parallel) break
+        if(p.steps.filter(active).length>=p.parallel) continue
         if(db.plans.some(other=>['paused','running'].includes(other.state) && other.steps.some(n=>
-          active(n)&&n.host===s.host&&n.dir===s.dir&&(canModify(n)||canModify(s))))) continue
+          (active(n)||n.unconfirmed) && n.host===s.host && (canModify(n)||canModify(s)) &&
+          directoryKey(n.dir)===directoryKey(s.dir)))) continue
         track(p,s,launch)
-        if(s.state==='failed') break
       }
       if(p.steps.every(done)) {p.state='done';log(p,null,'流程结束');dirty=true}
       if(dirty) stamp(p)
@@ -467,8 +514,10 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
         assert(s.state==='approval' && note,'请填写修改意见')
         settle(p,s,'fail',note)
       } else if(op==='retry') {
-        assert(s.state==='failed' && p.used<p.budget,'当前无法重试，请检查状态与额度')
-        s.state='pending';s.error='';s.approved=s.kind!=='human';s.feedback=note || s.result || s.feedback
+        assert(s.state==='failed' && (s.kind==='human' || p.used<p.budget),'当前无法重试，请检查状态与额度')
+        checkPreviousSession(s)
+        s.feedback=note || s.result || s.feedback
+        resetAttempt(s)
         if (s.supplements?.length) {
           s.feedback=[s.feedback,...s.supplements].filter(Boolean).join('\n\n')
           delete s.supplements
@@ -477,6 +526,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
         log(p,s,'手动重试')
       } else if(op==='override') {
         assert(['failed','running'].includes(s.state) && !p.generating && note,'请填写人工验收结论')
+        checkPreviousSession(s)
         settle(p,s,'pass',note)
         log(p,s,'人工标记完成')
       } else throw Error('未知计划操作')

@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto'
+
 // parentId still defines the layout tree. Delegation follows the full DAG.
 export const parentIds = node => [node?.parentId,...(Array.isArray(node?.extraParentIds) ? node.extraParentIds : [])].filter(Boolean)
 export const hasParent = (node,id) => parentIds(node).includes(id)
@@ -120,7 +122,22 @@ export function shouldQueue(node,live,locked) {
     live?.hasPendingQueue || ['working','waiting','blocked'].includes(live?.state)
 }
 
+export function validateDispatchRequestId(id) {
+  if (id!==undefined && (typeof id!=='string' || !id.trim() || id.length>512)) throw Error('委派请求标识无效')
+}
+
+// The MCP snapshot and the execution lock can observe different busy states.
+// Both enqueue paths must identify the same retry, even before the child binds.
+export function dispatchQueueInput({pageId,nodeId,requestId,promptOverride,images=[],files=[],targetWorkDir},dispatchedBy) {
+  const entry={op:'enqueue',pageId,nodeId,text:promptOverride,dispatchedBy,images,files,targetWorkDir}
+  if (requestId!==undefined) {
+    validateDispatchRequestId(requestId)
+    const scope=[pageId,nodeId,dispatchedBy.nodeId,dispatchedBy.sessionId,requestId]
+    entry.itemId='q_mcp_'+createHash('sha256').update(JSON.stringify(scope)).digest('hex').slice(0,44)
+  }
+  return entry
+}
+
 export function enqueueDispatch(queue,input,dispatchedBy) {
-  return queue.mutate({op:'enqueue',pageId:input.pageId,nodeId:input.nodeId,text:input.promptOverride,
-    dispatchedBy,images:input.images,files:input.files,targetWorkDir:input.targetWorkDir})
+  return queue.mutate(dispatchQueueInput(input,dispatchedBy))
 }

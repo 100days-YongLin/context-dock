@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {isDirectSid} from './direct-store.mjs'
 import {cleanWorkDirInput} from './labels.mjs'
-import {buildHandoff} from './handoff.mjs'
+import {buildHandoff,prepareTaskHandoff} from './handoff.mjs'
 import {workerPrompt} from './context.mjs'
 import {questionRef} from './question-relay.mjs'
 import {formatPromptWithAttachments,saveIncomingFiles,saveIncomingImages} from './images.mjs'
@@ -88,11 +88,30 @@ function checkCommand(payload) {
     throw refuse('原生指令与任务不匹配，未执行')
 }
 
+// A parent edge alone never authorizes history access. The Hub resolves the
+// pinned source; a destination must receive both the pin and its transcript.
+function checkTaskHandoff(payload) {
+  const {node,taskHandoff}=payload
+  const pin=node?.handoffFrom
+  if (!taskHandoff || ![pin?.nodeId,pin?.orcaSessionId].every(id=>typeof id==='string' && id.trim()) ||
+      node.parentId!==pin.nodeId || node.planId || payload.questionId!=null || payload.dispatchedBy ||
+      node.id===pin.nodeId || runtimeOf(node)!=='direct' || node.orcaSessionId ||
+      payload.answerQuestion || payload.workflow || payload.questionRelay || payload.subagentLaunch ||
+      payload.chatHandoff || payload.command || /^\s*\//.test(node.prompt))
+    throw refuse('接力仅支持明确来源的新直连任务，请先发送普通指令')
+}
+
 // A previous Worker can reconnect under the same id between heartbeat and poll.
 // Distinct wire types make old executors reject these jobs before invoking Orca.
 export function wireJob(job,target) {
   const {type,payload}=job
   const sid=payload.node?.orcaSessionId || payload.orcaSessionId
+  if (type==='runNode' && (payload.taskHandoff || payload.node?.handoffFrom)) {
+    checkTaskHandoff(payload)
+    if (target.taskHandoff!==true) throw refuse('目标设备不支持完整对话接力，请更新 Worker')
+    validateDirectModel(target,payload.node)
+    return {...job,type:'direct:handoff'}
+  }
   if (type==='renameOrca' && isDirectSid(payload.id)) throw refuse('直连会话仅支持在 MindFlow 改名')
   if (runtimeOf(payload.node || {orcaSessionId:sid})!=='direct') {
     if (type==='runNode' && target.orcaAvailable===false) throw refuse('目标设备的 Orca 不可用，原任务已保留')
@@ -114,6 +133,12 @@ export function workerJob(job) {
   if (type==='renameOrca' && isDirectSid(payload.id)) throw refuse('直连会话不支持 Orca 改名')
   const direct=runtimeOf(payload.node || payload)==='direct'
   if (direct && type==='focusNative') throw refuse('直连会话无法在 Orca 中打开')
+  if (type==='direct:handoff') {
+    checkTaskHandoff(payload)
+    return 'runNode'
+  }
+  if (payload.taskHandoff || (['runNode','direct:runNode','direct:command'].includes(type) && payload.node?.handoffFrom))
+    throw refuse('接力任务需要专用派发，未执行')
   if (type==='direct:command') {
     checkCommand(payload)
     return 'runNode'
@@ -134,6 +159,7 @@ export async function stopDirect(registry,{nodeId,orcaSessionId:sid}) {
 export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId}) {
   const {directHistory,directAnswer,directSend}=await import('./direct-runtime.mjs')
   const {node,modelChanged,forceNewLaunch,command}=payload
+  if (payload.taskHandoff || node.handoffFrom) checkTaskHandoff(payload)
   if (command) checkCommand(payload)
   const old=node.orcaSessionId
   if (payload.answerQuestion) {
@@ -149,13 +175,15 @@ export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId}) {
   const {deviceForChoice}=await import('./direct-device.mjs')
   validateDirectModel(await deviceForChoice(node),node)
   const sid=modelChanged || forceNewLaunch ? '' : old || ''
-  const history=payload.chatHandoff ? await buildHandoff(node,null,'',(_,id,cursor)=>directHistory(id,cursor)) : ''
   const raw=cleanWorkDirInput(payload.workDir)
   const home=os.homedir()
   const cwd=raw.replace(/^~(?=\/|$)/,()=>home) || path.join(home,'.mindflow','workspace')
   if (!raw) fs.mkdirSync(cwd,{recursive:true,mode:0o700})
   if (!path.isAbsolute(cwd) || !fs.statSync(cwd,{throwIfNoEntry:false})?.isDirectory())
     throw refuse('直连工作目录不可用，请选择执行设备上的已有目录')
+  signal.throwIfAborted()
+  const history=payload.taskHandoff ? await prepareTaskHandoff(payload.taskHandoff,{vaultDir})
+    : payload.chatHandoff ? await buildHandoff(node,null,'',(_,id,cursor)=>directHistory(id,cursor)) : ''
   const options={vaultDir,attachmentDir:path.join(vaultDir || os.tmpdir(),'attachments')}
   const images=saveIncomingImages(payload.images,options)
   const files=saveIncomingFiles(payload.files,options)
@@ -203,6 +231,7 @@ export function receiveHeartbeat(entry,body,wid) {
     directStatus:body.capabilities?.directStatus ?? body.directStatus}))
   entry.refreshDirect=body.capabilities?.refreshDirect===true
   entry.directCommands=body.capabilities?.directCommands===true
+  entry.taskHandoff=body.capabilities?.taskHandoff===true
   entry.chatHandoff = body.capabilities?.chatHandoff === true
   entry.legacyHandoff = !Object.hasOwn(body.capabilities || {},'chatHandoff')
   entry.pasteImages = body.capabilities?.pasteImages === true

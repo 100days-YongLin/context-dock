@@ -5880,7 +5880,7 @@ function contextGroups(inputs = []) {
 function compactInputs(inputs) {
   return contextGroups(inputs).map(({input,members}) => {
     if (input.kind !== 'output' || !input.content) return input
-    const refs = [...new Set(members.map(m => m.filePath || m.url).filter(Boolean))]
+    const refs = outputReferences(members)
     return {...input,title:members.length > 1 ? '上游成果 · '+members.length+' 项' : input.title,
       content:[input.content.trim(),...refs.map(ref=>'参考文件：'+ref)].join('\n')}
   })
@@ -6044,6 +6044,21 @@ function archivedResult(path) {
   return /(?:^|\/)outputs\/[^/]+\/result\.md$/.test(path)
 }
 
+function outputUrl(value) {
+  if (!value) return ''
+  try { return webLink(value).url } catch { return '' }
+}
+
+function outputReferences(members) {
+  return [...new Set(members.flatMap(m=>[m.filePath,outputUrl(m.url)]).filter(Boolean))]
+}
+
+function outputInput(output) {
+  const url=outputUrl(output.url)
+  return {kind:'output',title:output.title,filePath:output.filePath || '',
+    content:output.summary || '',...(url && {url})}
+}
+
 // Older workers flattened the archive wrapper into the same list as deliverables.
 function cleanNodeOutputs(rawOutputs) {
   const outputs = Array.isArray(rawOutputs) ? rawOutputs : []
@@ -6051,7 +6066,7 @@ function cleanNodeOutputs(rawOutputs) {
   const seen = new Set(), summaries = new Set(), result = []
   for (const out of outputs) {
     const path = outputPathKey(out.filePath)
-    const key = path || outputPathKey(out.title)
+    const key = path || outputUrl(out.url) || outputPathKey(out.title)
     if (seen.has(key)) continue
     if (out.title==='result.md' && archivedResult(path)) {
       const summary = String(out.summary || '').replace(/\s+/g,' ').trim()
@@ -6071,12 +6086,10 @@ function parentMaterials(page,task) {
   const materials=[]
   for (const parent of page.nodes) {
     if (!parent.id || parent.kind==='resource' || parent.id===task?.id || !ids.has(parent.id)) continue
-    const outputs=cleanNodeOutputs(parent.outputs).map(o=>({
-      kind:'output',title:o.title,content:o.summary || '',filePath:o.filePath || ''
-    }))
+    const outputs=cleanNodeOutputs(parent.outputs).map(outputInput)
     for (const item of compactInputs(outputs)) {
-      if (!item.content && !item.filePath) continue
-      materials.push({title:parent.title+' · '+item.title,content:item.content || item.filePath})
+      const content=item.content || [item.filePath,item.url].filter(Boolean).join('\n')
+      if (content) materials.push({title:parent.title+' · '+item.title,content})
     }
   }
   return materials
@@ -7432,8 +7445,14 @@ SOFTWARE.
     return node.host;
   }
 
+  function hasPausedBacklog(node) {
+    return Boolean(node.queuePaused && node.messageQueue?.length);
+  }
+
   function queueNextMessage(node,relay) {
-    if (isLegacyCodex(node) || !node.orcaSessionId || relay==='device') return false;
+    if (isLegacyCodex(node)) return false;
+    if (hasPausedBacklog(node)) return true;
+    if (!node.orcaSessionId || relay==='device') return false;
     return ['working','waiting','blocked'].includes(node.liveState) || ui.busyNodes.has(node.id) ||
       (relay==='conversation' && Boolean(node.messageQueue?.length || node.hasPendingQuestion));
   }
@@ -7764,7 +7783,7 @@ SOFTWARE.
     const status=host.directStatus?.[agent];
     if (status==='missing' || host.directEngines?.[agent]===false) return '未检测到';
     if (!host.directEngines?.[agent]) return '未提供信息';
-    return ({ready:'目录就绪', 'signed-out':'未登录',error:'探测失败',unknown:'登录未知'})[status] || '已检测';
+    return ({ready:'目录就绪', 'signed-out':'未登录',error:'探测失败',unknown:'登录未确认'})[status] || '已检测';
   }
 
   function directLoginHint(host,agent) {
@@ -7773,7 +7792,9 @@ SOFTWARE.
   }
 
   function directChoices(host,agent) {
-    const rows=host?.directStatus?.[agent]==='ready'?host.directModels?.[agent] || []:[];
+    // A usable CLI catalog and a verified login are independent observations.
+    const models=host?.directModels?.[agent];
+    const rows=['ready','unknown'].includes(host?.directStatus?.[agent]) && Array.isArray(models)?models:[];
     const current=rows.find(m=>m.isDefault);
     return [{...current,id:'default',label:'CLI 默认'+(current?' · '+current.label:'')},...rows];
   }
@@ -7792,7 +7813,7 @@ SOFTWARE.
 
   const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:value;
   function directMenu(host,node) {
-    const bound=!!node.orcaSessionId;
+    const bound=!!(node.orcaSessionId || node.handoffFrom);
     if (bound && !isDirectTask(node) || !host.directEngines && !bound) return '';
     const agents=bound?[node.agent]:['codex','antigravity'];
     const rows=agents.map(agent=>{
@@ -8092,14 +8113,22 @@ SOFTWARE.
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(node.effort || model.defaultEffort || (direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" ${locked?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
-    const issue=directIssue(node,host);
+    const ref=node.handoffFrom;
+    const source=ref && page.nodes.find(n=>n.id===ref.nodeId);
+    const invalid=ref && (!direct || node.parentId!==ref.nodeId || node.orcaSessionId ||
+      handoffIssue(page,ref,ref.host || handoffOwner(source)));
+    const guard=!node.orcaSessionId && readDraft(draftKey(node.id,'handoff-check',page.id));
+    const missingRef=guard==='pending' || (guard && !ref);
+    const issue=invalid || missingRef?'服务未确认接力来源或设备。请核对上级会话、设备连接和服务版本后重新接力。':directIssue(node,host);
     const missing = !direct && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const auth=!direct && !node.orcaSessionId && ui.client?.login(host.id,node.agent+'::'+node.model);
     const signedOut=auth==='signed-out';
     const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    note.hidden = !issue && !relay && !missing && !signedOut && !unknown && !locked;
-    note.textContent = issue || (locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
+    const loginUnknown=direct && host.directStatus?.[node.agent]==='unknown';
+    note.hidden = !loginUnknown && !ref && !issue && !relay && !missing && !signedOut && !unknown && !locked;
+    note.textContent = issue || (loginUnknown?'登录未确认。':'')+(ref?handoffNotice(source,host,node.agent):locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
+      : loginUnknown?'请在运行设备确认 CLI 登录状态。'
       : missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
       : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
       : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
@@ -8140,8 +8169,10 @@ SOFTWARE.
     steerBtn.dataset.available=String(isSessionActive && !carry && !node.sessionBlocked);
     updateSendAvailability();
     const label=node.sessionBlocked ? '派发已暂停' : launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
-      carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : '启动任务';
-    send.title = node.sessionBlocked ? '请先核对会话并手动恢复派发' : isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :
+      carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : node.handoffFrom?'发送并接力':'启动任务';
+    send.title = node.sessionBlocked ? '请先核对会话并手动恢复派发' :
+      isSessionActive && hasPausedBacklog(node) ? '队列已暂停 · Enter 加入队尾，核对后点「继续」恢复派发' :
+      isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :
       isSessionActive
       ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
       : label + ' · Enter 发送，Shift + Enter 换行';
@@ -8237,6 +8268,24 @@ SOFTWARE.
 
   const firstTaskPrompt='调用 context_dock 的 get_active_context。只读查看项目 README，写三条上手建议。没有 README 时，只列出一级文件夹。用 record_task_output 将结果归档到当前节点，标题为「首次体验」。不要修改项目文件。如果工具不可用，请告诉我缺少哪个工具。';
 
+  function handoffOwner(node) {
+    return node?.sessionHost || node?.launchedHost || node?.host;
+  }
+
+  function handoffIssue(page,ref,owner) {
+    const source=page?.nodes.find(n=>n.id===ref.nodeId);
+    if (!source || source.planId || source.kind==='resource' || !ref.orcaSessionId ||
+        source.orcaSessionId!==ref.orcaSessionId || !owner || owner==='auto' ||
+        handoffOwner(source)!==owner || (ref.host && ref.host!==owner))
+      return '无法核对上级会话或来源设备，请刷新后重新接力。';
+    if (!findHostMeta(owner).online) return '来源设备离线，请先连接后再接力。';
+    return '';
+  }
+
+  function handoffNotice(source,host,engine) {
+    return '首次发送时，会将「'+source.title+'」的对话历史发给「'+host.label+'」上的 '+directAgentName(engine)+' 直连作为背景。原会话和草稿保留。';
+  }
+
   function openTaskModal(mode,source,offset) {
     const page=activePage();
     if (!page) return;
@@ -8246,7 +8295,9 @@ SOFTWARE.
     const notify=resource && source.resourceType==='feishu-bot';
     const handoff=mode==='direct-handoff' || mode==='new-handoff';
     const parent=spawning || handoff || mode==='create-child' ? source : null;
-    const bound=Boolean(editing && source.orcaSessionId);
+    const ref=handoff?{nodeId:parent.id,orcaSessionId:parent.orcaSessionId}:null;
+    const owner=handoffOwner(parent);
+    const bound=Boolean(editing && (source.orcaSessionId || source.handoffFrom));
     const locked=bound && isDirectTask(source);
     const task=editing ? source : null;
     if (isLegacyCodex(source)) return showToast('旧节点仅可查看历史或移除');
@@ -8261,7 +8312,7 @@ SOFTWARE.
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {hosts}=ui.snap.catalog;
     const models=(ui.snap.catalog.models || []).filter(m=>!isLegacyCodex(m) && !isLegacyCodex({agent:m.value}));
-    const preferredHost=(locked && origin) || (task && relayTargetHost(task)) || parent?.sessionHost || parent?.host || page.projectHost;
+    const preferredHost=(handoff && owner) || (locked && origin) || (task && relayTargetHost(task)) || parent?.sessionHost || parent?.host || page.projectHost;
     const initialHost=locked?findHostMeta(preferredHost):hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
     const modelKey=source && (!spawning || isDirectTask(source))?source.agent+'::'+(source.model || 'default'):'';
     function defaultEngine(host,preferred) {
@@ -8282,7 +8333,7 @@ SOFTWARE.
         <section class="mf-section">
           <label for="task-name">任务名称</label>
           <input data-autofocus id="task-name" maxlength="100" value="${esc(title.slice(0,100))}">
-          ${handoff?'<small>另建下游节点，继承已有产出。原会话和草稿保留，不会重发历史消息。</small>':''}
+          ${parent && !spawning && !handoff?'<small>子任务不继承上级对话历史。</small>':''}
           ${task?.orcaSessionId && !locked?renameOption(origin,'会话'):''}
           ${first?'<details class="first-duty"><summary>节点职责（可选）</summary>':''}
           <label for="task-duty">节点职责 <small>显示在连线上，供上级派活</small></label>
@@ -8301,6 +8352,9 @@ SOFTWARE.
           <button class="mini-tool" type="button" id="refresh-models" hidden>刷新直连模型</button></div>
           ${locked?'<small>会话已绑定设备和引擎。模型与强度从下一条消息生效，换设备或引擎请新建接力任务。</small>':''}
           <label class="group-fields">运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
+          ${handoff?`<div id="handoff-path" hidden><label class="group-fields">目标设备目录（不会同步本机文件）<input id="handoff-dir" list="handoff-projects" placeholder="输入目标设备上的绝对路径"></label>
+          <datalist id="handoff-projects"></datalist></div>`:''}
+          ${handoff?'<small id="handoff-notice" role="status"></small>':''}
           <div id="task-engines" role="radiogroup" aria-label="运行方式" hidden></div>
           <label class="group-fields">AI 模型<select id="task-model"></select></label>
           <small id="task-login" role="status" hidden></small>
@@ -8309,8 +8363,8 @@ SOFTWARE.
         </section>
       </div>
       <footer class="mf-foot">${formCancel}
-        <button class="icon-pill-btn ${editing?'primary':''}" id="save-task">${editing?'保存':spawning?'仅创建待命':'仅创建'}</button>
-        ${editing?'':`<button class="icon-pill-btn primary" id="run-task">${spawning?'立即派生执行':'创建并运行'} <kbd>⌘↵</kbd></button>`}
+        <button class="icon-pill-btn ${editing?'primary':''}" id="save-task">${editing?'保存':handoff?'仅创建接力':spawning?'仅创建待命':'仅创建'}</button>
+        ${editing?'':`<button class="icon-pill-btn primary" id="run-task">${handoff?'接力并运行':spawning?'立即派生执行':'创建并运行'} <kbd>⌘↵</kbd></button>`}
       </footer>`);
     const name=byId('task-name'), text=byId('task-text'), save=byId('save-task'), run=byId('run-task');
     const device=byId('task-host'), model=byId('task-model'), levels=byId('task-effort'), sync=byId('sync-orca');
@@ -8338,6 +8392,23 @@ SOFTWARE.
       text.setSelectionRange(0,0);
       text.scrollTop=0;
     };
+    const dir=byId('handoff-dir'), notice=byId('handoff-notice');
+    let creating=false;
+    function checkHandoff() {
+      const cross=owner!==device.value;
+      byId('handoff-path').hidden=!cross;
+      if (cross && dir.dataset.host!==device.value) {
+        dir.dataset.host=device.value;
+        const projects=(ui.snap.catalog.projects || []).filter(p=>p.hostId===device.value && p.workDir);
+        byId('handoff-projects').replaceChildren(...projects.map(p=>new Option(p.title,p.workDir)));
+      }
+      const issue=handoffIssue(activePage(),ref,owner) ||
+        (!host().online?'请选择在线的目标设备。':/^\s*\//.test(text.value)?'接力首条消息不能以 / 开头，请输入普通任务说明。':
+          cross && !/^(?:\/|[A-Za-z]:[\\/])/.test(dir.value.trim())?'请填写目标设备的绝对目录。':'');
+      notice.textContent=handoffNotice(parent,host(),engine)+issue;
+      return issue;
+    }
+    if (dir) dir.oninput=updateActions;
     function updateActions() {
       const online=host().online;
       const auth=login();
@@ -8351,13 +8422,13 @@ SOFTWARE.
       if (direct) {
         note.textContent=unavailable || (host().directStatus?.[engine]==='ready'?
           directAgentName(engine)+' · '+(id==='default'?'跟随 CLI 默认模型':id):
-          directStatusLabel(host(),engine)+' · CLI 登录状态未验证，请先在运行设备确认。');
+          directStatusLabel(host(),engine)+' · 请先在运行设备确认 CLI 登录状态。');
       } else if (root) {
         note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
           '登录状态未知，请先在 Orca 确认该模型能正常对话。';
       }
-      save.disabled=(!editing || configDirty) && (!model.value || !!mismatch || direct && (!host().directEngines?.[engine] || ['missing','signed-out'].includes(host().directStatus?.[engine])));
+      save.disabled=creating || (handoff && !!checkHandoff()) || (!editing || configDirty) && (!model.value || !!mismatch || direct && (!host().directEngines?.[engine] || ['missing','signed-out'].includes(host().directStatus?.[engine])));
       if (run) {
         run.disabled=save.disabled || run.hidden || Boolean(unavailable) || auth==='signed-out' || !text.value.trim() || !online || !model.value;
         run.title=unavailable || (auth==='signed-out'?'请先登录模型':!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter');
@@ -8386,7 +8457,7 @@ SOFTWARE.
       const direct=engine!=='orca';
       byId('refresh-models').hidden=!deviceHost.directEngines;
       engines.hidden=bound || (!deviceHost.directEngines && !handoff && !direct);
-      const choices=mode==='direct-handoff'?['codex','antigravity']:['codex','antigravity','orca'];
+      const choices=handoff?['codex','antigravity']:['codex','antigravity','orca'];
       engines.innerHTML=engines.hidden?'':'<span aria-hidden="true">运行方式</span>'+choices.map(key=>{
         const orca=key==='orca';
         const state=orca?(deviceHost.orcaAvailable===false?'不可用':available.length?'选择模型':'暂无模型'):
@@ -8451,6 +8522,7 @@ SOFTWARE.
       if (model.isConnected && modal.open) paintModels(model.value,first && !configDirty && !text.value.trim(),configDirty);
     },()=>{});
     device.onchange=()=>{
+      if (dir) dir.value='';
       const legacyDefault=!configDirty && !editing && !initialHost.directModels && !host().directModels && model.value===engine+'::default';
       if (legacyDefault) {
         const next=defaultEngine(host(),engine);
@@ -8483,7 +8555,7 @@ SOFTWARE.
         ((e.metaKey || e.ctrlKey) && run && !run.hidden && !run.disabled ? run : save).click();
       }
     };
-    function submit(immediate) {
+    async function submit(immediate) {
       if (save.disabled || activePage()?.id!==page.id) return;
       if (!name.value.trim()) { name.focus(); return showToast('请填写任务名称'); }
       const [agent,modelId]=model.value.split('::');
@@ -8499,10 +8571,36 @@ SOFTWARE.
         const issue=browserDraftIssue(page,config,prompt);
         if (issue) return showToast(issue);
       }
+      if (handoff) {
+        if (engine==='orca' || checkHandoff()) return updateActions();
+        const label=immediate?'接力并运行':'仅创建接力';
+        if (!await askAction(immediate?'确认发送对话历史？':'确认创建接力任务？',
+          (immediate?'':'现在不会发送。')+notice.textContent+' 请确认接收方可以查看这些内容。',label)) return;
+        if (!model.isConnected || !modal.open || activePage()?.id!==page.id || creating) return;
+        updateActions();
+        if (save.disabled || (immediate && run.disabled) || config.host!==device.value || model.value!==agent+'::'+modelId || config.effort!==effort) return;
+        config.handoffFrom=ref;
+        if (owner!==device.value) config.workDir=dir.value.trim();
+        creating=true;
+        form.querySelector('.mf-body').inert=true;
+        updateActions();
+        try {
+          await createTask(page,parent,null,{...fields,...config,prompt,offset},immediate,owner);
+        } catch (err) {
+          if (!model.isConnected || !modal.open) return;
+          creating=false;
+          form.querySelector('.mf-body').inert=false;
+          updateActions();
+          notice.textContent=deliveryUnconfirmed(err)?'创建结果未确认，请先检查画布。未发送启动指令。':err.message;
+          notice.scrollIntoView({block:'nearest'});
+          void reloadSnapshot(true);
+        }
+        return;
+      }
       save.disabled=true;
       if (!editing) {
         closeModal();
-        return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate,handoff);
+        return createTask(page,parent,resource?source:null,{...fields,...config,prompt,offset},immediate);
       }
       return runUiTask(async()=>{
         try {
@@ -8544,25 +8642,53 @@ SOFTWARE.
     };
   }
 
-  async function createTask(page,parent,resource,fields,immediate,handoff=false) {
+  async function createTask(page,parent,resource,fields,immediate,owner) {
     if (isLegacyCodex(fields) || isLegacyCodex(parent)) return;
     const pageId=page.id, parentId=parent?.id || null;
     const nodeId='node_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
     const direction=resource?.resourceType==='feishu-bot'?'downstream':'upstream';
+    const handoff=fields.handoffFrom;
+    const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
+    const add=()=>callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
+    let receipt;
+    if (handoff) {
+      // Keep the form and its draft until the service confirms the pinned source.
+      const form=byId('task-text');
+      await dependency;
+      if (!form.isConnected || !modal.open || activePage()?.id!==pageId) return;
+      const issue=handoffIssue(activePage(),handoff,owner);
+      if (issue) throw Error(issue);
+      const guard=draftKey(nodeId,'handoff-check',pageId);
+      storeDraft(guard,'pending');
+      receipt=await add();
+      const savedPage=receipt?.pages?.find(p=>p.id===pageId);
+      const saved=savedPage?.nodes.find(n=>n.id===nodeId);
+      if (!saved || saved.parentId!==parentId || saved.orcaSessionId || saved.host!==fields.host ||
+          !confirmedDirectSelection(saved,fields) || saved.handoffFrom?.nodeId!==parentId ||
+          saved.handoffFrom.orcaSessionId!==handoff.orcaSessionId || handoffIssue(savedPage,saved.handoffFrom,owner) ||
+          (fields.workDir && saved.workDir!==fields.workDir))
+        throw Error('服务未确认接力，未发送指令。请检查画布是否已有待命任务，并更新服务后重新接力。');
+      page=activePage();
+      if (!form.isConnected || !modal.open || page?.id!==pageId) {void reloadSnapshot(true);return;}
+      const changed=handoffIssue(page,handoff,owner);
+      if (changed) throw Error(changed);
+      storeDraft(guard,'confirmed');
+      fields.handoffFrom=saved.handoffFrom;
+      closeModal();
+    }
     const previous=page.selectedNodeId;
     const node={id:nodeId,parentId,...fields,liveState:'idle',createdAt:Date.now(),outputs:[],orcaSessionId:'',
       ...(immediate?{planStepState:'sending'}:{}),...(resource?{[direction+'Ids']:[resource.id]}:{}),
       inputs:cleanNodeOutputs(parent?.outputs).map((o,i)=>({
         id:nodeId+'_'+i,kind:'output',title:o.title,filePath:o.filePath || '',content:o.summary || ''
       }))};
-    page.nodes.push(node);
+    if (!page.nodes.some(n=>n.id===nodeId)) page.nodes.push(node);
     page.selectedNodeId=ui.snap.selectedNodeId=nodeId;
     const finishDispatch=immediate && beginDispatch(nodeId);
     if (immediate) {
       storeDraft(draftKey(nodeId,'chat'),'');
     }
-    const dependency=pendingNodeEdits.get(parentId)?.tail || pendingNodeCreates.get(parentId)?.promise;
-    let persisted=false,launched=false;
+    let persisted=!!receipt,launched=false;
     const pending={node,pageId,beforeLaunch:true};
     async function create() {
       if (parent && immediate && !handoff && !pending.cancelLaunch) {
@@ -8572,7 +8698,7 @@ SOFTWARE.
           ...fields,...(fields.runtime==='direct' && {requestId:nodeId}),modelQuery:fields.agent+'::'+fields.model});
         return result.snapshot;
       }
-      let result=await callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
+      let result=receipt || await add();
       persisted=true;
       const created=result.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
       if (fields.runtime==='direct' && !confirmedDirectSelection(created,fields)) {
@@ -8583,6 +8709,7 @@ SOFTWARE.
       pending.beforeLaunch=false;
 
       if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt,
+        ...(handoff && fields.workDir && {targetWorkDir:fields.workDir}),
         ...(fields.runtime && {runtime:fields.runtime}),...(fields.runtime==='direct' && {requestId:nodeId})});
       return result;
     }
@@ -8602,6 +8729,10 @@ SOFTWARE.
       const live=current?.nodes.find(n=>n.id===nodeId);
       if (live) {
         delete live.planStepState;
+        if (handoff && saved.orcaSessionId && !saved.handoffFrom) {
+          delete live.handoffFrom;
+          storeDraft(draftKey(nodeId,'handoff-check',pageId),null);
+        }
         Object.assign(live,saved);
       } else current?.nodes.push(saved);
     } catch (err) {
@@ -8612,8 +8743,12 @@ SOFTWARE.
         if (ui.snap.selectedNodeId===nodeId) ui.snap.selectedNodeId=previous;
         if (ui.inspectorNodeId===nodeId) closeInspector();
       }
-      showToast((persisted?'任务已创建，后续操作失败 · ':'')+err.message);
-      if (persisted && composer.dataset.key===draftKey(nodeId,'chat') && !composer.value) {
+      const uncertain=handoff && deliveryUnconfirmed(err);
+      if (uncertain) showToast('接力结果未确认，请先核对新任务的会话，勿重复发送。');
+      else showToast((persisted?'任务已创建，后续操作失败 · ':'')+err.message);
+      const key=draftKey(nodeId,'chat',pageId);
+      if (handoff && persisted && !uncertain && !readDraft(key)) storeDraft(key,fields.prompt);
+      if (persisted && !uncertain && composer.dataset.key===key && !composer.value) {
         composer.value=fields.prompt;
         composer.oninput();
       }
@@ -11636,7 +11771,7 @@ SOFTWARE.
       const refresh=byId('pop-menu').querySelector('[data-action=refresh-models]');
       if (refresh && ui.menuOpen) watchDirectCatalog(refresh,()=>[findHostMeta(hostId)],()=>reopenModelMenu(nodeId));
     }
-    if (isDirectTask(node) && node.orcaSessionId) return openPicker(direct);
+    if (isDirectTask(node) && (node.orcaSessionId || node.handoffFrom)) return openPicker(direct);
     const models = (host.orcaAvailable===false?[]:ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -11673,6 +11808,7 @@ SOFTWARE.
   function openHostPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
+    if (node?.handoffFrom) return showToast('接力已指定接收设备，换设备请重新创建接力。');
     if (!node || isLegacyCodex(node)) return;
     const hosts = ui.snap?.catalog?.hosts || [];
 
@@ -12663,15 +12799,19 @@ SOFTWARE.
       return;
     }
     const direct=isDirectTask(node);
-    const questionId=direct?question.id:'';
-    if (!card.hidden && card.dataset.key===key && (!direct || card.dataset.questionId===questionId)) return;
-    card.dataset.questionId=questionId || '';
+    // Direct approvals accept one exact option label. Orca suggestions still
+    // allow free text, even when the list of suggested answers is nonempty.
+    const choicesOnly=q=>direct && q.options.length>0;
+    const questionId=typeof question.id==='string'?question.id:'';
+    const ownerKey=JSON.stringify([page.id,node.id,host,key,questionId,direct]);
+    if (!card.hidden && card.dataset.questionOwner===ownerKey) return;
+    card.dataset.questionOwner=ownerKey;
     card.dataset.key=key;
     card.innerHTML=`<button class="question-close" aria-label="忽略本次提问" title="忽略本次提问">×</button>
       ${question.questions.map(q=>`<section>
         <h3><i>?</i><span>${markdown.renderInline(String(q.title || ''))}</span></h3>
         ${q.options.map((o,i)=>`<button class="question-option" aria-pressed="false"><i>${i+1}</i>${esc(o.label)}</button>`).join('')}
-        <label class="question-option"><i>${q.options.length+1}</i><input aria-label="自定义回复" placeholder="自定义回复或直接提要求…"></label>
+        ${choicesOnly(q)?'':`<label class="question-option"><i>${q.options.length+1}</i><input aria-label="自定义回复" placeholder="自定义回复或直接提要求…"></label>`}
       </section>`).join('')}
       <button class="icon-pill-btn primary question-submit" disabled>提交 ↵</button>`;
     card.hidden=false;
@@ -12683,12 +12823,12 @@ SOFTWARE.
     if (restore && draft.uncertain) submit.textContent='核对答复状态';
     const fields=[];
     card.querySelectorAll('section').forEach((section,i)=>{
-      const q=question.questions[i], field=section.querySelector('input');
+      const q=question.questions[i], field=choicesOnly(q)?null:section.querySelector('input');
       const rows=[...section.querySelectorAll('.question-option')];
       const selected=new Set();
       fields.push({field,selected});
       function select(index,custom=false) {
-        if (!q.multiSelect) selected.clear();
+        if (!field || !q.multiSelect) selected.clear();
         if (custom && !field.value.trim() || !custom && selected.has(index)) selected.delete(index);
         else selected.add(index);
         rows.forEach((row,j)=>{
@@ -12700,11 +12840,14 @@ SOFTWARE.
         answers[i]=[...selected].map(j=>q.options[j]?.label ?? field.value.trim()).filter(Boolean);
         submit.disabled=!answers.every(a=>a.length);
       }
-      rows.slice(0,-1).forEach((row,j)=>row.onclick=()=>select(j));
+      rows.slice(0,q.options.length).forEach((row,j)=>row.onclick=()=>select(j));
       if (restore && draft.fields[i]) {
-        field.value=draft.fields[i].value;
-        for (const index of draft.fields[i].indexes) select(index,index===q.options.length);
+        if (field) field.value=draft.fields[i].value;
+        for (const index of draft.fields[i].indexes) {
+          if (index<q.options.length || field && index===q.options.length) select(index,index===q.options.length);
+        }
       }
+      if (!field) return;
       field.oninput=field.onfocus=()=>select(q.options.length,true);
       field.onkeydown=e=>{
         if (e.key==='Enter' && !e.isComposing) { e.preventDefault(); submit.click(); }
@@ -12712,13 +12855,16 @@ SOFTWARE.
     });
     card.querySelector('.question-close').onclick=()=>hideQuestion(card,question,key);
     submit.onclick=async ()=>{
-      if (card.hidden || card.dataset.key!==key || submit.disabled || dismissedQuestions.has(key) || sendingQuestions.has(key)) return;
+      if (card.hidden || card.isConnected===false || card.dataset.questionOwner!==ownerKey || card.dataset.key!==key || submit.disabled || dismissedQuestions.has(key) || sendingQuestions.has(key)) return;
       const owner=canvasCard ? ui.snap.pages.find(p=>p.id===page.id) : activePage();
       const current=owner?.nodes.find(n=>n.id===node.id);
       if (!current || isLegacyCodex(current) || owner.id!==page.id || current.orcaSessionId!==sid ||
-          (current.sessionHost || current.host)!==host || (current.pendingQuestionKey && current.pendingQuestionKey!==key)) return;
-      if (direct && (!questionId || card.dataset.questionId!==questionId ||
-          (current.pendingQuestion?.id && current.pendingQuestion.id!==questionId)))
+          (current.sessionHost || current.host)!==host || isDirectTask(current)!==direct) return;
+      const live=current.pendingQuestion;
+      if (!sid || !questionId.trim() || question.id!==questionId || (chat.orcaSessionId && chat.orcaSessionId!==sid) ||
+          current.hasPendingQuestion===false || (current.pendingQuestionKey && current.pendingQuestionKey!==key) ||
+          (live && (live.id!==questionId || live.ordinal!==question.ordinal)) ||
+          ['offline','failed','interrupted','cancelled'].includes(current.liveState))
         return showToast('审批问题已变化或缺少标识，请刷新后重新核对');
       if (current.sessionBlocked) return showToast(sessionPauseLabel(current)+'，请打开对话核对并恢复派发');
       // A lost response may already have granted permission. Recheck only,
@@ -12745,8 +12891,9 @@ SOFTWARE.
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;
       } else if (ui.inspectorNodeId!==node.id) return;
       const history=canvasCard ? chat.entries : byId('ins-messages').messages;
-      const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
-        ...(direct?{runtime:'direct',questionId}:{}),
+      // Both surfaces and explicit retries share one request per original question.
+      const entry={id:'opt_'+key+':'+questionId,questionId,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
+        ...(direct?{runtime:'direct'}:{}),
         answerQuestion:true,expectedSessionId:sid,steer:true,images:[],files:[],totalBytes:0,createdAt:Date.now(),
         afterOrdinal:Math.max(history?.at(-1)?.ordinal ?? -1,question.ordinal ?? -1),
         baselineUserCount:(history || []).filter(m=>m.role==='user').length};
@@ -12773,7 +12920,7 @@ SOFTWARE.
     // Restore only this form. A generic "撤回修改" would turn the answer
     // into a regular queued message and mix it with the composer's draft.
     failedQuestionDrafts.set(key,{uncertain:Boolean(entry.uncertainAt),id:chat.pendingQuestion.id,pageId:page.id,nodeId:node.id,host,fields:fields.map(({field,selected})=>({
-      value:field.value,indexes:[...selected]
+      value:field?.value || '',indexes:[...selected]
     }))});
     if (failedQuestionDrafts.size>32) failedQuestionDrafts.delete(failedQuestionDrafts.keys().next().value);
     const rest=getNodeOptimisticSends(node.id).filter(item=>item!==entry);
@@ -12859,7 +13006,7 @@ SOFTWARE.
       stack.append(card);
       if (queue) stack.append(canvasQueueBubble(page,node,queue));
       if (!key) return;
-      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key]);
+      const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key,node.pendingQuestion?.id]);
       let bubble=previous.get(owner);
       if (bubble) {
         stack.prepend(bubble);
@@ -14902,8 +15049,8 @@ SOFTWARE.
         images: optEntry.images,
         files: optEntry.files,
         ...(optEntry.runtime && {runtime:optEntry.runtime}),
-        ...(optEntry.runtime==='direct' && {requestId:optEntry.id,...(optEntry.answerQuestion && {questionId:optEntry.questionId})}),
-        ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
+        ...((optEntry.runtime==='direct' || optEntry.answerQuestion) && {requestId:optEntry.id}),
+        ...(optEntry.answerQuestion && {answerQuestion:true,questionId:optEntry.questionId,expectedSessionId:optEntry.expectedSessionId}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
         promptOverride: optEntry.browserTarget ? browserPrefix+optEntry.text : optEntry.text
       });
@@ -17206,6 +17353,7 @@ SOFTWARE.
     }
     function validate(node,text,attachments,busy) {
       if (!isDirectTask(node)) return '';
+      if (node.handoffFrom && text.startsWith('/')) return '接力首条消息不能以 / 开头，请输入普通任务说明。';
       const match=/^\/([a-zA-Z][\w-]*)(?=\s|$)/.exec(text);
       if (!match) return text==='/'?'请选择一条直连指令':'';
       if (!allowed(node).includes(match[1])) return '当前引擎未提供该指令。输入 / 查看可用项。';
@@ -17236,7 +17384,7 @@ SOFTWARE.
       const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
       const value=composer.value;
       if (dismissed || document.activeElement!==composer || !ui.inspectorOpen || composer.readOnly ||
-          !isDirectTask(node) || node.planId || !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value)) return hide();
+          !isDirectTask(node) || node.handoffFrom || node.planId || !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value)) return hide();
       const names=allowed(node);
       const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names]);
       if (!menu.hidden && key===owner) return;

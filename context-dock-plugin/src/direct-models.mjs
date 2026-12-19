@@ -33,13 +33,17 @@ export function validateDirectModel(worker,{agent,model,effort}) {
     fail('目标设备不支持该直连引擎，请更新 Worker 并检查 CLI')
   const status=worker.directStatus?.[agent]
   if (status==='signed-out') fail('请先在目标设备登录直连引擎')
+  if (status==='missing') fail('目标设备未检测到直连引擎，请检查 CLI')
   const useDefault=model==null || model==='' || model==='default'
   const hasEffort=effort!==undefined && effort!==''
   // Older workers advertise only CLI presence. Allow the original default
   // path, but never turn a specific model or effort into a default.
   if (useDefault && !hasEffort) return
-  if (status!=='ready') fail('目标设备的直连模型目录尚不可用，请刷新或更新 Worker')
-  const rows=worker.directModels?.[agent] || []
+  // A local login check can time out independently of model/list. An exact
+  // catalog match allows the CLI to authenticate, never a default fallback.
+  const rows=modelCatalog(worker).directModels[agent]
+  if (status!=='ready' && !(status==='unknown' && rows.length))
+    fail('目标设备的直连模型目录尚不可用，请刷新或更新 Worker')
   const selected=rows.find(m=>useDefault?m.isDefault:m.id===model)
   if (!selected) fail('目标设备未列出该直连模型，请重新选择')
   if (hasEffort && !selected.efforts.includes(effort)) fail('目标设备的直连模型不支持该思考强度')

@@ -173,11 +173,12 @@
     ['history_unconfirmed','会话记录未确认']
   ]);
 
-  function downstreamFailure(reason) {
+  function downstreamFailure(reason,code) {
     const issue=deliveryIssue(reason);
     if (issue) return issue;
+    if (code==='DIRECT_LOGIN_REQUIRED' || /未登录|登录(?:已)?(?:失效|过期)|需要身份验证|请重新登录|not logged in|authentication required|session expired/i.test(reason)) return '需要登录';
+    if (/网络重试失败|网络.{0,16}重试(?:后仍失败|次数已耗尽)|network retries exhausted/i.test(reason)) return '网络重试失败';
     if (/network (?:issue|request failed)|network\s*error|fetch failed|failed to fetch|\b(?:ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)\b|网络连接异常/i.test(reason)) return '网络连接异常';
-    if (/未登录|登录已过期|not logged in|authentication required/i.test(reason)) return '需要登录';
     if (/额度不足|配额已用尽|insufficient_quota/i.test(reason)) return '额度不足';
     if (/rate.limit|请求过于频繁/i.test(reason)) return '请求限流';
     if (/超时|timed? ?out/i.test(reason)) return '请求超时';
@@ -186,8 +187,36 @@
     return '';
   }
 
+  // Only the scheduler can establish that reconciliation is in progress.
+  // A missing marker falls through to the live failure, queue or session hold.
+  function recoveryNotice(node) {
+    if (!node?.recovery || ['interrupted','cancelled','stopped'].includes(node.liveState) ||
+        ui.stoppingNodes?.has(node.id) || findNodePlan(node)?.state==='cancelled') return null;
+    const {state,reason}=node.recovery;
+    if (!['checking','failed'].includes(state)) return null;
+    // A terminal receipt can carry a failed reconciliation marker as well.
+    if (reason==='receipt' && node.sessionBlocked && ['occupied','returned'].includes(node.sessionBlockCause)) return null;
+    const checking=state==='checking';
+    let label,action;
+    if (reason==='auth') {
+      label=checking?'登录异常':'登录失效';
+      action='在运行设备重新登录后刷新';
+    } else if (reason==='network') {
+      label=checking?'网络异常':'网络重试失败';
+      action='检查网络和当前任务记录';
+    } else if (reason==='receipt') {
+      label='回执未确认';
+      action='核对原会话，勿重复发送';
+    } else return null;
+    const kind=node.liveState==='failed' || (!checking && reason!=='receipt')?'failed':'blocked';
+    const status=checking?'自动核对中':node.liveState==='failed'?'执行失败':reason==='receipt'?'待核对':'需处理';
+    return {kind,checking,reason:label+' · '+status,action:checking?'请稍候，勿重复发送':action};
+  }
+
   function downstreamBlockerInfo(page,node) {
     if (node.kind==='resource' || isLegacyCodex(node)) return null;
+    const recovery=recoveryNotice(node);
+    if (recovery) return recovery;
     const blocked=reason=>({kind:'blocked',reason});
     if (node.sessionBlocked) {
       const cause=downstreamPauseCauses.get(node.sessionBlockCause) ||
@@ -204,7 +233,7 @@
       }
     }
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) {
-      const why=downstreamFailure(node.lastError);
+      const why=downstreamFailure(node.lastError,node.lastErrorCode);
       return {kind:'failed',reason:['执行失败',why,queue?.length && node.queuePaused && '队列已暂停'].filter(Boolean).join(' · ')};
     }
     if (queue?.length && node.queuePaused) return blocked(node.queueFailure?'执行失败 · 队列已暂停':'队列已暂停');
@@ -255,9 +284,12 @@
 
   function cardStatus(node,host,plan,page=activePage(),children) {
     if (isLegacyCodex(node)) return {state:'idle',label:'只读历史',dot:'idle'};
+    const recovery=node.recovery && recoveryNotice(node);
+    if (recovery) return {state:recovery.kind,label:recovery.reason,dot:recovery.kind};
     if (node.sessionBlocked) return {state:'blocked',label:sessionPauseLabel(node),dot:'blocked'};
     if (ui.hasUnconfirmedSend?.(page,node)) return {state:'blocked',label:'送达未确认',dot:'blocked'};
-    if (node.liveState==='interrupted') return {state:'interrupted',label:'已中断',dot:'idle'};
+    if (['interrupted','stopped','cancelled'].includes(node.liveState))
+      return {state:'interrupted',label:node.liveState==='cancelled'?'已取消':'已中断',dot:'idle'};
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
     const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));

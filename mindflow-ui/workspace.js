@@ -174,13 +174,16 @@
       }).join('')}
     </div>` : '';
     const blockers = downstreamBlockers(page,node,relations);
+    const checking=blockers.filter(item=>item.checking).length;
+    const blockerTitle=checking===blockers.length?'下游自动核对中 · '+checking:
+      '下游需处理 · '+(blockers.length-checking)+(checking?'　自动核对中 · '+checking:'');
     const blockersHtml = blockers.length ? `<section class="downstream-blockers" aria-label="下游卡点">
-      <div class="downstream-blockers-head"><span>下游需处理 · ${blockers.length}</span><small>点击直达</small></div>
+      <div class="downstream-blockers-head"><span>${blockerTitle}</span><small>点击直达</small></div>
       <div class="downstream-blocker-list">${blockers.map(item=>{
         const c=item.node, duty=resolveNodeDuty(c);
         const label=(duty && duty!==c.title ? duty+' · ' : '')+(c.title || '子任务');
         const path=item.depth>1 && item.via ? item.via+' → '+(c.title || '子任务') : label;
-        const tip=path+' · '+item.reason;
+        const tip=[path,item.reason,item.action].filter(Boolean).join(' · ');
         return `<button type="button" class="downstream-blocker-row ${item.kind}" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(tip)}">
           <span class="dot ${item.kind}"></span>
           <span class="blocker-copy"><span class="blocker-name">${esc(label)}</span><span class="blocker-reason">${esc(item.reason)}</span></span>

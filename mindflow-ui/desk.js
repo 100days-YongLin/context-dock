@@ -151,7 +151,7 @@
   function memberCompletion({node:n,session,updated,plan}) {
     if (plan) return plan.state==='done' || (plan.failed>0 && !['draft','cancelled'].includes(plan.state))
       ? 'plan-done:'+plan.id+':'+plan.rev+':'+plan.state : '';
-    if (!n.orcaSessionId || ['offline','idle','interrupted'].includes(n.liveState)) return '';
+    if (!n.orcaSessionId || ['offline','idle','interrupted','cancelled','stopped'].includes(n.liveState) || (n.recovery && recoveryNotice(n))) return '';
     const msg=n.lastAssistantMessage || '';
     const sig=session?.messageVersion || (msg ? msg.length+':'+msg.slice(-120) : updated || n.liveState);
     return sig ? 'done:'+n.orcaSessionId+':'+sig : '';
@@ -347,9 +347,9 @@
       const issue=downstreamBlockerInfo(page,node);
       const reason=issue?.reason || (needsAnswer(node)?'等你答复':'');
       if (!reason) continue;
-      const action=node.sessionBlocked?'核对并恢复派发':ui.hasUnconfirmedSend?.(page,node)?'核对会话，勿重复发送':
-        needsAnswer(node)?'打开对话确认':node.messageQueue?.length?'检查 '+node.messageQueue.length+' 条待发':'查看对话';
-      rows.push({page,node,reason,action,key:'hold:'+JSON.stringify([page.id,node.id])});
+      const action=issue?.action || (node.sessionBlocked?'核对并恢复派发':ui.hasUnconfirmedSend?.(page,node)?'核对会话，勿重复发送':
+        needsAnswer(node)?'打开对话确认':node.messageQueue?.length?'检查 '+node.messageQueue.length+' 条待发':'查看对话');
+      rows.push({page,node,reason,action,checking:issue?.checking,key:'hold:'+JSON.stringify([page.id,node.id])});
     }
     return rows;
   }
@@ -475,10 +475,11 @@
     const holds=blockedTasks();
     const held=new Set(holds.map(row=>row.node));
     const failures=items.filter(x=>x.kind==='failed' && !x.members.some(m=>held.has(m.node)));
-    const attention=holds.length+failures.length;
+    const checking=holds.filter(row=>row.checking).length;
+    const attention=holds.length+failures.length-checking;
     const totalActive = runningList.length + finishedList.length + attention;
 
-    btn.setAttribute('aria-label',attention?'任务通知，需处理 '+attention+' 项':'任务通知');
+    btn.setAttribute('aria-label','任务通知'+(attention?'，需处理 '+attention+' 项':'')+(checking?'，自动核对中 '+checking+' 项':''));
     btn.title=attention?'查看阻塞任务与通知':'任务通知';
     btn.classList.toggle('has-active', totalActive > 0);
     btn.setAttribute('aria-expanded', String(Boolean(ui.notifOpen)));
@@ -487,6 +488,8 @@
         (attention ? `<span class="notif-pill failed">需处理 ${attention}</span>` : '') +
         (runningList.length ? `<span class="notif-pill running"><span class="dot working"></span><span>运行中 ${runningList.length}</span></span>` : '') +
         (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>已完成 ${finishedList.length}</span></span>` : '');
+    } else if (checking) {
+      btn.innerHTML=`${ICONS.bell}<span class="hide-mobile-text">核对中 ${checking}</span>`;
     } else if (mutedRunning.length > 0) {
       btn.innerHTML = `${ICONS.bell}<span class="hide-mobile-text">通知</span><span class="dot working" title="后台运行中 ${mutedRunning.length}"></span>`;
     } else {

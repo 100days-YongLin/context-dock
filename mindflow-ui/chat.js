@@ -897,6 +897,7 @@
   }
 
   async function resumeMessageQueue(page,node) {
+    if (node.recovery && recoveryNotice(node)?.checking) return showToast('自动核对中，请稍候');
     if (!node.sessionBlocked) return writeQueue(page,node,{op:'resume'});
     const expectedSessionId=node.orcaSessionId;
     if (!expectedSessionId) return showToast('请先刷新并核对会话绑定');
@@ -908,7 +909,7 @@
     if (!await askAction('已核对会话和待发项？',detail,'已核对，恢复派发')) return;
     const current=activePage(), live=current?.nodes.find(n=>n.id===node.id);
     if (current?.id!==page.id || ui.inspectorNodeId!==node.id || !live?.sessionBlocked ||
-        live.orcaSessionId!==expectedSessionId || live.sessionBlockedAt!==at || live.sessionBlockReason!==node.sessionBlockReason ||
+        (live.recovery && recoveryNotice(live)?.checking) || live.orcaSessionId!==expectedSessionId || live.sessionBlockedAt!==at || live.sessionBlockReason!==node.sessionBlockReason ||
         live.queueRevision!==node.queueRevision) return showToast('会话或待发项已变化，请重新核对');
     return writeQueue(current,live,{op:'resume',expectedSessionId,reviewed:true});
   }
@@ -1117,8 +1118,9 @@
     const reviewing=ledger.writes.some(w=>w.input.op==='resume');
     const wait=node.hasPendingQuestion?'等你答复后继续':node.liveState==='offline'?'等待设备上线':
       ['working','waiting','blocked'].includes(node.liveState)?'等待当前轮结束':'等待派发';
-    const hideNow=carry || blocked;
-    const sig = JSON.stringify([key,wait,hideNow,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const recovery=node.recovery && recoveryNotice(node);
+    const hideNow=carry || blocked || recovery?.checking;
+    const sig = JSON.stringify([key,wait,hideNow,recovery?.reason,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (blocked && !reviewing) tray.scrollTop=0;
@@ -1128,7 +1130,7 @@
       if (getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && ['failed','unconfirmed'].includes(o.state)))
         repaintOptimisticInPlace(node.id);
     }
-    if (!queue.length && !blocked) {
+    if (!queue.length && !blocked && !recovery) {
       tray.hidden = true;
       tray.innerHTML = '';
       return;
@@ -1142,7 +1144,8 @@
       <header><strong>${issue} · 已暂停派发</strong>
       <button type="button" class="mini-tool" data-action="resume-message-queue" ${reviewing?'disabled':''}>${reviewing?'恢复中…':'核对并恢复派发'}</button></header>
       <p role="status">${sessionPauseHint(issue,chatRuntime(node))}${queue.length?'':' 当前没有待发项，恢复不会重发消息。'}</p></div>` : '';
-    let header=pause;
+    const notice=recovery?`<div class="queue-head" role="status">${esc(recovery.reason)} · ${esc(recovery.action)}</div>`:'';
+    let header=recovery?.checking?notice:pause;
     if (!header && node.queuePaused) {
       header='<button class="mini-tool" data-action="resume-message-queue">'+
         (node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>';
@@ -1151,7 +1154,7 @@
     } else if (!header && queue.some(q=>q.sendError)) {
       header='<div class="queue-head">发送失败 · 核对后插队或撤回修改</div>';
     } else if (!header && movable) header=`<div class="queue-head">排队 · ${queue.length} 条待发 · ${wait}</div>`;
-    tray.innerHTML = header +
+    tray.innerHTML = (recovery?.checking?'':notice) + header +
       queue.map((q, idx) => {
         const text=browserText(q.text || '');
         const visible=text.includes('【') ? queueDisplayText(q) : text;
@@ -1190,7 +1193,7 @@
     const itemId = btn.dataset.qid;
     let node = page.nodes.find(n=>n.id===nodeId);
     if (!node || queueTray.dataset.key!==queueKey(page.id,nodeId)) return;
-    if (op==='sendNow' && (node.sessionBlocked || sessionRelay(node)==='conversation')) return;
+    if (op==='sendNow' && ((node.recovery && recoveryNotice(node)?.checking) || node.sessionBlocked || sessionRelay(node)==='conversation')) return;
     const ledger = reconcileNodeQueue(page.id,node);
     const q = node.messageQueue.find(item=>item.id===itemId);
     if (!q) return;
@@ -1199,7 +1202,7 @@
       if (!await askAction('确认这条消息尚未送达？','请先核对 '+chatRuntime(node)+' 历史。已收到请移除待发项，确认未收到才插队发送。','确认未收到，插队发送')) return;
       const live=activePage()?.nodes.find(n=>n.id===nodeId);
       if (activePage()?.id!==page.id || ui.inspectorNodeId!==nodeId || !live || live.sessionBlocked ||
-          sessionRelay(live)==='conversation' || live.orcaSessionId!==node.orcaSessionId || live.queueRevision!==node.queueRevision ||
+          (live.recovery && recoveryNotice(live)?.checking) || sessionRelay(live)==='conversation' || live.orcaSessionId!==node.orcaSessionId || live.queueRevision!==node.queueRevision ||
           !live.messageQueue?.some(item=>item.id===itemId && item.sendError===q.sendError)) return showToast('待发项已变化，请重新核对');
       page=activePage();
       node=live;
@@ -1728,6 +1731,8 @@
   async function recoverFailedTurn(op) {
     const box=byId('ins-messages'),chat=box.history,inp=byId('ins-input');
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const recovery=node?.recovery && recoveryNotice(node);
+    if (op==='retry' && recovery && (recovery.checking || node.recovery.reason==='receipt')) return showToast(recovery.action);
     if (node?.sessionBlocked && op==='retry') return showToast('请先核对会话并恢复派发');
     if (ui.hasUnconfirmedSend?.(activePage(),node) && op==='retry') return showToast('仍有未确认的发送，请先核对会话');
     if (!node || isLegacyCodex(node) || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
@@ -1769,6 +1774,9 @@
       let op=optBtn.dataset.optOp;
       let node=activePage()?.nodes.find(n=>n.id===nodeId);
       if (!node || opt.checking) return;
+      const recovery=node.recovery && recoveryNotice(node);
+      if (op!=='restore' && recovery?.checking) return showToast(recovery.action);
+      if (op==='retry' && recovery && node.recovery.reason==='receipt') op='review';
       if (op==='review' || (op==='retry' && (node.sessionBlocked || opt.manualReview))) {
         // Reviewing a hold never authorizes a second runNode, even on an old Dashboard.
         if (opt.originSid && node.orcaSessionId!==opt.originSid) return showToast('会话已变化，请核对原会话');

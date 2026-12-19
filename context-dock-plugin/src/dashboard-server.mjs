@@ -1,3 +1,4 @@
+import {createMobileGateway,mobileName} from './mobile-gateway.mjs'
 import { browserAction, browserDashboard } from './browser-dashboard.mjs'
 import {pollLocalQuestions} from './mindflow-core.mjs'
 import { readRemoteHubConfig, syncEmbeddedRemoteWorker } from './remote-hub-bridge.mjs'
@@ -17,7 +18,7 @@ const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
 export const READ_ONLY_ACTIONS = new Set([
-  overviewAction, clientAction, browserAction,
+  overviewAction, clientAction, browserAction, mobileName,
   'vault.getSnapshot',
   'mindflow.getSnapshot',
   'mindflow.readChat',
@@ -38,6 +39,7 @@ export const READ_ONLY_ACTIONS = new Set([
   'clipboard.copy'
 ])
 
+let activeMobile = null
 let activeServer = null
 let activePort = null
 const sseClients = new Set()
@@ -108,6 +110,15 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     return { port: activePort, url: `http://127.0.0.1:${activePort}` }
   }
 
+  const mobile=createMobileGateway({
+    scope() {
+      const vault=getMountedVaultDir()
+      const config=readRemoteHubConfig(vault)
+      return {vault,enabled:config.enabled,hubUrl:config.hubUrl,workerId:config.workerId,token:config.token}
+    },
+    dispatch:(name,input)=>dispatchHubAction(name,input,{localDashboard:false}),
+    changed() { broadcastVaultSnapshot(); onVaultChange?.() }
+  })
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
 
@@ -165,7 +176,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
       try {
         const body = await readJsonBodyBounded(req)
         const actionName = String(body.name || '')
-        if ([overviewAction,clientAction,browserAction].includes(actionName)) res.setHeader('Cache-Control','no-store')
+        if ([overviewAction,clientAction,browserAction,mobileName].includes(actionName)) res.setHeader('Cache-Control','no-store')
         let output
         if (actionName===clientAction) {
           output=await clientDashboard(req,body.input || {},()=>{
@@ -180,13 +191,19 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             ['127.0.0.1:'+req.socket.localPort,'localhost:'+req.socket.localPort].includes(host) &&
             origin==='http://'+host && (!site || site==='same-origin') &&
             !Object.keys(req.headers).some(k=>k==='forwarded' || k.startsWith('x-forwarded-'))
-          if (actionName===browserAction) {
+          if (actionName===mobileName) {
+            if (!localDashboard || body.name!==mobileName) {
+              throw Object.assign(Error('仅限本机 Dashboard 管理手机配对'),{statusCode:403})
+            }
+            output=await mobile.manage(body.input)
+          } else if (actionName===browserAction) {
             if (!localDashboard || body.name!==browserAction) {
               throw Object.assign(Error('仅限本机 Dashboard 操作后台浏览器'),{statusCode:403})
             }
             output=browserDashboard(body.input)
           } else output=await dispatchHubAction(actionName,body.input || {},{localDashboard})
         }
+        if (actionName==='vault.switchMount' || actionName==='mindflow.setHubConfig') mobile.stop()
         if (actionName === 'vault.switchMount') {
           if (onMountChange) onMountChange()
           else attachVaultWatch(onVaultChange)
@@ -232,6 +249,8 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
   },4500)
   botPoll.unref()
   server.once('close',()=>clearInterval(botPoll))
+  server.once('close',mobile.stop)
+  activeMobile = mobile
   activeServer = server
   activePort = port
   try {
@@ -242,6 +261,8 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
 }
 
 export function stopDashboardServer() {
+  activeMobile?.stop()
+  activeMobile=null
   clearTimeout(watchTimer)
   if (vaultWatcher) {
     try {

@@ -11,6 +11,7 @@ import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-nat
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
+import {downloadDelivery} from './direct-delivery-files.mjs'
 import { buildHandoff, sendQuestionAnswer } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
@@ -489,6 +490,10 @@ export function startMindflowWorkerConnector({
       } else if (type === 'listWorkspaceFiles') {
         const { workDir: execDir } = await resolveExecutableWorkDir(payload.workDir || '')
         result = await listWorkspaceFilesLocal({ workDir: execDir })
+      } else if (type === 'downloadTaskFile') {
+        const root=vaultDir || (await helpersPromise).vault?.getMountedVaultDir()
+        result=await downloadDelivery(payload,root,finalWorkerId,token,
+          sid=>isDirectSid(sid)?directHistory(sid):readOrcaHistory(runOrcaJson,sid))
       } else if (type === 'readTaskFile') {
         result = await readWorkerTaskFile(payload,sid=>isDirectSid(sid)?directHistory(sid,payload.cursor):readOrcaHistory(runOrcaJson,sid,payload.cursor))
       } else if (type === 'readImage') {

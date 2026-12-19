@@ -128,40 +128,37 @@
         const image=/^(PNG|JPEG|JPG|GIF|WEBP)$/.test(item.type);
         const binary=/^(PDF|DOCX?|XLS[XM]?|PPTX?|ZIP|7Z|RAR|TAR|T?GZ|BZ2|XZ|MP[34]|MOV|M4[AV]|WAV|FLAC|AAC|OGG|WEBM|AVI|MKV|KEY|PAGES|NUMBERS|OD[STP]|EPUB|PSD|HEIC|TIFF?|BMP|ICO|AVIF)$/.test(item.type);
         if (binary && action==='preview') throw Error('此格式不支持在线预览，请下载后查看');
-        let blob;
-        if (image) {
-          const {dataUrl}=await callHub('mindflow.readImage',{...input,path:chatFilePath(item.link,input.workDir) || input.filePath});
-          check();
-          if (!/^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/]+=*$/.test(dataUrl)) throw Error('无法确认图片格式');
-          if (action==='preview') {
+        if (action==='preview') {
+          if (image) {
+            const {dataUrl}=await callHub('mindflow.readImage',{...input,path:chatFilePath(item.link,input.workDir) || input.filePath});
+            check();
+            if (!/^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/]+=*$/.test(dataUrl)) throw Error('无法确认图片格式');
             const img=document.createElement('img');
             img.alt=item.title;
             img.src=dataUrl;
             content.replaceChildren(img);
-          } else blob=decode(dataUrl.split(',')[1]);
-        } else if (!binary) {
-          const {text,truncated,directory}=await callHub('mindflow.readTaskFile',input);
-          check();
-          if (directory || typeof text!=='string') throw Error('未获取到文件内容');
-          if (action==='preview') {
+          } else {
+            const {text,truncated,directory}=await callHub('mindflow.readTaskFile',input);
+            check();
+            if (directory || typeof text!=='string') throw Error('未获取到文件内容');
             const pre=document.createElement('pre');
             pre.textContent=text || '空文件';
             content.replaceChildren(pre);
             if (truncated) content.append('仅显示前 64 KB');
-          } else if (!truncated && !text.includes('\uFFFD')) blob=new Blob([text],{type:'application/octet-stream'});
-        }
-        if (action==='preview') {
+          }
           bar.firstElementChild.textContent='收起预览';
           return;
         }
-        if (!blob) {
-          try {
-            const result=await callHub('mindflow.downloadTaskFile',input);
-            check();
-            blob=decode(result.base64);
-          } catch { throw Error('无法下载完整文件，请确认设备支持原文件下载且有权访问'); }
-        }
+        // Preview text may be truncated or re-encoded. Always download original bytes.
+        const result=await callHub('mindflow.downloadTaskFile',{pageId:page.id,nodeId:node.id,
+          expectedSessionId:node.orcaSessionId,filePath:item.link.filePath,cursor:input.cursor});
         check();
+        if (!result || result.name!==item.title || !Number.isSafeInteger(result.size) ||
+            result.size<0 || result.size>16*1024*1024 || result.directory || result.truncated ||
+            result.base64?.length!==4*Math.ceil(result.size/3))
+          throw Error('无法下载完整文件，请检查设备版本和归档权限');
+        const blob=decode(result.base64);
+        if (blob.size!==result.size) throw Error('文件不完整，请重试');
         const a=document.createElement('a');
         a.download=item.title;
         a.href=URL.createObjectURL(blob);

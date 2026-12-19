@@ -6,6 +6,7 @@ import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {answerDirect,configureLocalNode,directDirectory,directNode,newRuntime,sendDirect,validateDirect} from './local-engines.mjs'
 import {assertAvailable,claimSession,busy,observeSession,recordDispatchError,sendVerified,recheckSessions} from './delivery.mjs'
 import {claimDispatch,graphTransaction} from './mindflow-lock.mjs'
+import {serveDelivery,downloadDelivery} from './direct-delivery-files.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy, launchPolicy, questionReply, sendQuestionAnswer, buildHandoff } from './handoff.mjs'
 import {createQuestionRelay} from './question-relay.mjs'
@@ -697,6 +698,15 @@ export function localFileRoute(vaultDir,{pageId,nodeId,expectedSessionId}) {
   }
   if ((node.orcaSessionId || '')!==(expectedSessionId || '')) throw Error('会话已切换，请刷新')
   return {host:node.sessionHost || node.launchedHost || node.host || page.projectHost || 'local',workDir}
+}
+
+export function downloadMindflowFile(vaultDir,input) {
+  return serveDelivery(input,()=>{
+    const page=readMindflowRaw(vaultDir).pages.find(p=>p.id===input.pageId)
+    const node=page?.nodes.find(n=>n.id===input.nodeId)
+    if (!node || !['local','auto'].includes(node.sessionHost || node.launchedHost || node.host || 'local')) return
+    return {page,node:{...node,outputs:collectNodeOutputs(node,getFullSnapshot(vaultDir))},host:'local'}
+  },payload=>downloadDelivery(payload,vaultDir,null,null,sid=>readLocalHistory(runOrcaJson,sid)))
 }
 
 export async function readMindflowImage(vaultDir,input) {

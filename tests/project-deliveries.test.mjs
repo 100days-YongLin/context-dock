@@ -52,7 +52,11 @@ test('project center scopes, verifies owning sessions and renders inert previews
         calls.push(input)
         output={text:'<script>throw Error("unsafe")</script>',truncated}
       }
-      if (name==='mindflow.downloadTaskFile') output=truncated?{}:{base64:'YWJj'}
+      if (name==='mindflow.downloadTaskFile') {
+        const name=input.filePath.split('/').pop()
+        const bytes=Buffer.from(name==='map.html'?'<script>original</script>':'abc')
+        output=truncated?{}:{name,size:bytes.length,base64:bytes.toString('base64')}
+      }
       return route.fulfill({json:{ok:true,output}})
     })
     const p=await ctx.newPage()
@@ -80,11 +84,11 @@ test('project center scopes, verifies owning sessions and renders inert previews
       await d.getByText('下载',{exact:true}).click()
       return readFileSync(await (await download).path(),'utf8')
     }
-    assert.match(await save(),/^<script>/)
+    assert.equal(await save(),'<script>original</script>')
     stale=true
     await d.getByText('只读预览').click()
     await d.getByText(/无法确认该交付/).waitFor()
-    assert.equal(calls.length,2)
+    assert.equal(calls.length,1)
     stale=false
     truncated=true
     await d.getByText('只读预览').click()

@@ -9,6 +9,7 @@ import {mergePage, mergedDestination, openWorkspace, visibleProjects} from './me
 import { legacyHandoffs } from './legacy-handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
+import {serveDelivery} from './direct-delivery-files.mjs'
 import { journalState } from './history.mjs'
 import { stopTarget, stopPlan } from './stop.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
@@ -1572,6 +1573,12 @@ export function createStandaloneHub({
             runningNodeLocks.delete(childKey)
             dispatchHosts.delete(childKey)
           }
+        } else if (name === 'mindflow.downloadTaskFile') {
+          output=await serveDelivery(input,()=>{
+            const page=readState().pages.find(p=>p.id===input.pageId)
+            const node=page?.nodes.find(n=>n.id===input.nodeId)
+            if (node) return {page,node,host:resolveSessionOwnerHost(node,collectLiveSessionMap())}
+          },payload=>dispatchJobToWorker(payload.host,'downloadTaskFile',payload,11000,true))
         } else if (name === 'mindflow.readImage' || name === 'mindflow.readTaskFile') {
           const page=readState().pages.find(p=>p.id===input.pageId)
           const node=page?.nodes.find(n=>n.id===input.nodeId)

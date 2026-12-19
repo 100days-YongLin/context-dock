@@ -4,6 +4,7 @@ import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {busy,claimSession,sendVerified,verifyDelivery} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
+import {downloadDelivery} from './direct-delivery-files.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory, journalState, querySqliteJson } from './history.mjs'
@@ -499,6 +500,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
       } else if (type === 'listWorkspaceFiles') {
         const { workDir: execDir } = await resolveExecutableWorkDir(payload.workDir || '')
         result = await listWorkspaceFilesLocal({ workDir: execDir })
+      } else if (type === 'downloadTaskFile') {
+        result=await downloadDelivery(payload,vaultDir,cfg.workerId,cfg.token,
+          sid=>isDirectSid(sid)?directHistory(sid):readOrcaHistory(runOrcaJson,sid))
       } else if (sessionJobs.has(type)) {
         result = await runSessionJob(type,payload,vaultDir,cfg.workerId)
       } else if (type === 'bindFeishuUrl') {

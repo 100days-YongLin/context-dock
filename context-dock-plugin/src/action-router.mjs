@@ -24,7 +24,7 @@ import {
   manageLocalMindflowQueue,
   mutateMindflowGraph,
   readMindflowNodeChat,
-  readMindflowImage,
+  readMindflowImage, downloadMindflowFile,
   runLocalMindflowPlan,
   stopMindflowNode,
   pollLocalQuestions, runOrSteerMindflowNode,
@@ -301,6 +301,12 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return { ok: true }
     }
 
+    case 'mindflow.downloadTaskFile': {
+      const remote=await callRemoteHubIfEnabled(vaultDir,action,payload,extra)
+      if (remote) return remote
+      if (getHubConfig(vaultDir).enabled) throw Error('远端未返回交付文件')
+      return downloadMindflowFile(vaultDir,payload)
+    }
     case 'mindflow.readTaskFile': {
       const remote=await callRemoteHubIfEnabled(vaultDir,action,payload,{clientOnly:true})
       if (remote) return remote

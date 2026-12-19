@@ -18,12 +18,18 @@ function fixture(t) {
 
 const codex=String.raw`
 const fs=require('node:fs')
+if (process.argv.slice(2).join(' ')==='login status') {
+  if (process.env.HANG_LOGIN) return setInterval(()=>{},1000)
+  if (process.env.OUT) {console.error('Not logged in');process.exit(1)}
+  console.error('Logged in as private@example.test')
+  process.exit(0)
+}
 require('node:readline').createInterface({input:process.stdin}).on('line',s=>{
   const {method,id,params}=JSON.parse(s)
   fs.appendFileSync(process.env.HOME+'/calls',method+'\n')
   const reply=result=>console.log(JSON.stringify({id,result}))
   if (method==='initialize') reply({})
-  if (method==='account/read') reply({account:process.env.OUT?null:{email:'private@example.test'},requiresOpenaiAuth:true})
+  if (method==='account/read') return setTimeout(()=>console.log(JSON.stringify({id,error:{code:-32603,message:'Workspace lookup timed out'}})),15000)
   if (method==='model/list') {
     if (params.cursor==='p2') return reply({data:[{id:'second'},{id:'hidden',hidden:true},{id:'first'}]})
     reply({data:[{id:'alias',model:'first',displayName:'First',isDefault:true,defaultReasoningEffort:'ultra',
@@ -53,9 +59,21 @@ test('host discovery is synchronous, coalesces probes, pages and keeps identity 
   assert.doesNotMatch(JSON.stringify(result),/private/)
   result.directModels.codex.length=0
   assert.equal(directCatalog().directModels.codex.length,2)
-  assert.equal(fs.readFileSync(path.join(dir,'calls'),'utf8').trim(),'initialize\ninitialized\naccount/read\nmodel/list\nmodel/list')
+  assert.equal(fs.readFileSync(path.join(dir,'calls'),'utf8').trim(),'initialize\ninitialized\nmodel/list\nmodel/list')
   process.env.OUT='1'
-  assert.deepEqual((await refreshDirectCatalog()).directStatus,{codex:'signed-out',antigravity:'signed-out'})
+  const signedOut=await refreshDirectCatalog()
+  assert.deepEqual(signedOut.directStatus,{codex:'signed-out',antigravity:'signed-out'})
+  assert.equal(signedOut.directModels.codex.length,2)
+})
+
+test('Codex local login timeout preserves the paged list without a remote account lookup',async t=>{
+  const {dir,cli}=fixture(t)
+  cli('codex',codex)
+  process.env.HANG_LOGIN='1'
+  const result=await refreshDirectCatalog()
+  assert.equal(result.directStatus.codex,'unknown')
+  assert.deepEqual(result.directModels.codex.map(row=>row.id),['first','second'])
+  assert.doesNotMatch(fs.readFileSync(path.join(dir,'calls'),'utf8'),/account\/read/)
 })
 
 test('catalog rejects cycles and preserves non-variant model identifiers',async()=>{

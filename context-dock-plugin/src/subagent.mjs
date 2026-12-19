@@ -217,6 +217,6 @@ export function configureNewTask(node,input,models) {
   if (point && [point.x,point.y].every(v=>Number.isFinite(v) && Math.abs(v)<=100000)) {
     node.offset={x:point.x,y:point.y}
   }
-  updateEffort(node,{model:node.model,effort:input.effort},models)
+  if (node.runtime!=='direct') updateEffort(node,{model:node.model,effort:input.effort},models)
   return node
 }

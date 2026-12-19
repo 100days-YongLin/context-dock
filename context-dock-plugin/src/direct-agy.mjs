@@ -1,3 +1,4 @@
+import {selectAgyModel} from './direct-agy-model.mjs'
 import {nativeCommands,unsupported} from './direct-command.mjs'
 import {setTimeout as delay} from 'node:timers/promises'
 import {readFile} from 'node:fs/promises'
@@ -20,7 +21,7 @@ async function permission({options,toolCall},ask) {
   return {outcome:choice?{outcome:'selected',optionId:choice.optionId}:{outcome:'cancelled'}}
 }
 
-export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands}) {
+export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands,onModel}) {
   const {agentCapabilities:caps}=await rpc.call('initialize',{
     protocolVersion:1,clientCapabilities:{},clientInfo:{name:'mindflow',version:'1.0.0'}
   })
@@ -67,15 +68,7 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   // ACP advertises a goal objective, not Codex goal-management verbs.
   if (command?.name==='goal' && (!command.arg || /^(pause|resume|clear)$/i.test(command.arg))) throw unsupported()
   if (command && !catalogs.get(sessionId)?.includes(command.name)) throw unsupported()
-  const config=session.configOptions || []
-  if (model && model!==session.models?.currentModelId) {
-    const option=config.find(o=>o.category==='model' || o.id==='model')
-    if (option) await rpc.call('session/set_config_option',{sessionId,configId:option.id,value:model})
-    else await rpc.call('session/set_model',{sessionId,modelId:model})
-  }
-  const reasoning=config.find(o=>o.category==='thought_level' || o.id==='reasoning_effort')
-  if (reasoning && effort && effort!=='default')
-    await rpc.call('session/set_config_option',{sessionId,configId:reasoning.id,value:effort})
+  await selectAgyModel(rpc,session,sessionId,model,effort,onModel)
   const blocks=command?[{type:'text',text:command.raw}]:[{type:'text',text:prompt},...await Promise.all(images.map(imageBlock))]
   rpc.request=(method,p)=>{
     if (method==='session/request_permission')

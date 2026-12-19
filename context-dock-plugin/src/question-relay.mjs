@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { answerDelivery } from './handoff.mjs'
+import { isDirectSid } from './direct-store.mjs'
 import { taskInputs } from './team.mjs'
 
 const hash = parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -74,7 +75,20 @@ export function createQuestionRelay({dir,read,history,send,dispatching=()=>false
   }
   const keyOf=a=>a?.hasPendingQuestion && a.pendingQuestionKey ?
     JSON.stringify([a.pendingQuestionKey,a.questionEpoch || '']) : ''
-  async function forward(r,key,file) {
+  // Orca can steer a working parent. Direct sessions have a single writer.
+  function unavailable(r,parent) {
+    return !owner(parent) || parent.hasPendingQuestion ||
+      ((r.parent.runtime==='direct' || isDirectSid(r.parentSid)) &&
+        (active(parent.state) || dispatching(r.page.id,r.parent.id)))
+  }
+  async function forward(r,key,file,edge) {
+    // Persist eligibility across restarts only for this exact route and question.
+    const pending=marker('pending',[edge,key])
+    if (!fs.existsSync(pending)) {
+      if (baseline.get(edge)===key) return
+      claim(pending)
+    }
+    if (!owner(live.get(r.sid)) || unavailable(r,live.get(r.parentSid))) return
     reading.add(file)
     try {
       const host=owner(live.get(r.sid))
@@ -84,10 +98,22 @@ export function createQuestionRelay({dir,read,history,send,dispatching=()=>false
       if (!ref || (chat.orcaSessionId && chat.orcaSessionId!==r.sid) ||
           child?.pendingQuestionKey!==r.sid+':'+q.ordinal || keyOf(child)!==key ||
           (child.questionEpoch && child.questionEpoch!==chat.epoch) || owner(child)!==host ||
-          !owner(parent) || parent.hasPendingQuestion) return
+          unavailable(r,parent)) return
       const fresh=current(r)
-      if (!fresh || !claim(file) || !claim(marker('notice',ref))) return
-      await send(owner(parent),fresh.page,fresh.parent,notice(fresh,chat,ref),active(parent.state))
+      if (!fresh || !claim(file)) return
+      const receipt=marker('notice',ref)
+      if (!claim(receipt)) return
+      try {
+        await send(owner(parent),fresh.page,fresh.parent,notice(fresh,chat,ref),active(parent.state))
+      } catch (error) {
+        // A busy race or an unclaimed job is safe to retry on a later heartbeat.
+        // Keep both claims for a lost acknowledgement after possible delivery.
+        if (error?.notSent!==true) throw error
+        fs.rmSync(receipt,{force:true})
+        fs.rmSync(file,{force:true})
+        return
+      }
+      fs.rmSync(pending,{force:true})
     } finally { reading.delete(file) }
   }
   function observe(pages,agents) {
@@ -108,11 +134,10 @@ export function createQuestionRelay({dir,read,history,send,dispatching=()=>false
           (node.autoDiscovered && Number(child.sessionCreatedAt || child.createdAt)>=startedAt)
         baseline.set(edge,fresh?'':key)
       }
-      if (!key || baseline.get(edge)===key) continue
-      const parent=agents.get(r.parentSid)
-      if (!owner(child) || !owner(parent) || parent.hasPendingQuestion) continue
+      if (!key) continue
       const file=marker('sent',[r.sid,key])
-      if (!reading.has(file) && !fs.existsSync(file)) tasks.push(forward(r,key,file))
+      if (reading.has(file) || fs.existsSync(file)) continue
+      tasks.push(forward(r,key,file,edge))
     }
     return Promise.allSettled(tasks).then(results=>{
       if (results.some(x=>x.status==='rejected')) console.warn('子代理问题转发未确认，请在画布核对')
@@ -166,6 +191,7 @@ export function hubQuestionRelay(dataDir,read,dispatch,dispatching) {
       ? dispatchQuestionAnswer(dispatch,host,page,n,prompt,questionId)
       : dispatch(host,'runNode',{steer,questionRelay:true,
       workDir:n.workDir || page.workDir,node:{id:n.id,title:n.title,agent:n.agent,
+        ...(isDirectSid(n.orcaSessionId) && {runtime:'direct',model:n.model,effort:n.effort}),
         orcaSessionId:n.orcaSessionId,inputs:taskInputs(page,n),prompt}})
   })
 }

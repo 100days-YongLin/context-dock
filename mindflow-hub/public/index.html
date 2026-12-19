@@ -2497,6 +2497,41 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   @media(max-width:768px) and (max-height:525px) {
     #turn-files-list { max-height:45px; }
   }
+
+  #delivery-center {
+    margin:auto; width:min(660px,96vw); max-width:none; max-height:min(780px,92dvh); padding:18px;
+    border:1px solid var(--border-strong); border-radius:18px; background:var(--card);
+    color:var(--fg); font:14px/1.5 var(--font); overflow-wrap:anywhere;
+  }
+  #delivery-center[open] { display:flex; flex-direction:column; gap:12px; }
+  #delivery-center::backdrop { background:rgb(0 0 0 / 42%); }
+  #delivery-center :is(header,nav,.delivery-actions,.delivery-name) { display:flex; gap:8px; align-items:center; }
+  #delivery-center header { justify-content:space-between; }
+  #delivery-center h2 { margin:0; font-size:19px; max-height:3em; overflow:auto; }
+  #delivery-center small { display:block; color:var(--muted); font-size:12px; }
+  #delivery-center :is(button,input) {
+    background:var(--chrome); color:inherit; border:1px solid var(--border); border-radius:10px;
+    font:inherit; font-size:13px; padding:7px 11px; min-height:36px; min-width:0;
+  }
+  #delivery-center button { cursor:pointer; }
+  #delivery-center .ico { width:15px; height:15px; vertical-align:middle; }
+  #delivery-center button:is([aria-pressed=true],:hover),#delivery-center b {
+    background:var(--accent-soft); color:var(--accent-fg);
+  }
+  #delivery-center button:disabled { opacity:.6; cursor:wait; }
+  #delivery-center nav button { flex:1; }
+  #delivery-center input { width:100%; flex:none; }
+  .delivery-results { overflow:auto; overscroll-behavior:contain; padding:2px 6px 2px 2px; }
+  #delivery-center article { margin-top:12px; border-top:1px solid var(--border); padding-top:12px; }
+  .delivery-name { margin-block:6px; font-size:15px; }
+  .delivery-name b { flex:none; font-size:11px; padding:3px 6px; border-radius:6px; }
+  .delivery-actions,.delivery-content:not(:empty) { margin-top:9px; }
+  .delivery-content pre { white-space:pre-wrap; max-height:34dvh; overflow:auto; background:var(--chrome); padding:10px; }
+  .delivery-content img { max-width:100%; max-height:40dvh; }
+  @media(max-width:480px) {
+    #delivery-center { padding:12px; gap:8px; }
+    #delivery-center button { padding-inline:6px; min-height:40px; }
+  }
   #plan-dialog { padding:0; width:calc(100vw - 38px); height:calc(100dvh - 38px); max-width:none; max-height:none; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-pop); }
   #plan-dialog::backdrop { background:var(--modal-mask); backdrop-filter:blur(5px); }
   #plan-dialog[open] { display:flex; flex-direction:column; }
@@ -2560,6 +2595,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #plan-dialog #plan-switch { min-width:160px; }
   .plan-bar .grow { max-width:55%; }
   .plan-main .plan-actions { position:sticky; bottom:0; background:var(--card); padding:8px 0; }
+  .plan-main aside:has([data-dep]) .plan-actions { position:static; }
   @media(max-width:768px) {
     #plan-dialog #plan-switch { flex-basis:calc(100% - 90px); }
     .plan-sub small { display:none; }
@@ -3099,6 +3135,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .file-menu-label { color:var(--muted); font-size:12px; padding:5px 9px; }
 
 #task-engines:not([hidden]) { display:grid; gap:5px; }
+#task-engines>span { grid-column:1/-1; color:var(--fg-2); font-size:14px; font-weight:550; }
 #task-engines label {
   display:flex; align-items:center; gap:9px; padding:8px 11px; border-radius:9px;
   border:1px solid var(--dlg-line); cursor:pointer;
@@ -3106,6 +3143,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 #task-engines label:has(:checked) { background:var(--accent-soft); border-color:var(--accent); }
 #task-engines input { width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--accent); }
 #task-engines small { margin-left:auto; font-weight:400; }
+@media (min-width:640px) {
+  #task-engines:not([hidden]) { grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); }
+  #task-engines label { display:grid; grid-template-columns:16px minmax(0,1fr); gap:2px 7px; }
+  #task-engines small { grid-column:2; margin:0; }
+}
 
 #mobile-pair-btn[hidden],#mobile-error:empty { display:none; }
 #mobile-pair { overflow-wrap:anywhere; gap:12px; }
@@ -3115,6 +3157,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 #mobile-pair .mobile-check b { font:600 34px var(--mono); letter-spacing:.15em; }
 #mobile-actions { flex-wrap:wrap; }
 #mobile-error { color:var(--danger); }
+
+.model-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.direct-choice span { min-width:0; overflow-wrap:anywhere; white-space:normal; text-align:left; }
+.direct-choice small { display:block; color:var(--muted); font-size:12px; }
+#direct-actual { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--muted); }
+#task-login { overflow-wrap:anywhere; }
+.direct-login-hint { padding:3px 10px 7px; font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
   .resource-node.kind-client {
     background:linear-gradient(132deg,light-dark(#f4f7ff,#232d46),light-dark(#dee8ff,#192238));
     --glass-edge:rgb(98 136 241 / 32%); --mark-opacity:.11; --mark-hover:.17;
@@ -6015,6 +6064,24 @@ function cleanNodeOutputs(rawOutputs) {
   return result
 }
 
+// Offer snapshots for explicit attachment only. A delegation edge does not grant
+// other parents access to a conversation, its prompts or its mounted inputs.
+function parentMaterials(page,task) {
+  const ids=new Set([task?.parentId,...(task?.extraParentIds || [])])
+  const materials=[]
+  for (const parent of page.nodes) {
+    if (!parent.id || parent.kind==='resource' || parent.id===task?.id || !ids.has(parent.id)) continue
+    const outputs=cleanNodeOutputs(parent.outputs).map(o=>({
+      kind:'output',title:o.title,content:o.summary || '',filePath:o.filePath || ''
+    }))
+    for (const item of compactInputs(outputs)) {
+      if (!item.content && !item.filePath) continue
+      materials.push({title:parent.title+' · '+item.title,content:item.content || item.filePath})
+    }
+  }
+  return materials
+}
+
 // Bundled into the canvas as well as imported by the team roster.
 function resolveNodeDuty(node) {
   const duty=String(node.duty || '').trim()
@@ -6136,7 +6203,7 @@ SOFTWARE.
     const client=name==='mindflow.client', browser=name==='mindflow.browser';
     if (browser) {
       if (!clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
-      if (!['ensure','status','login'].includes(input?.op) || Object.keys(input).length!==1) throw Error('无效的浏览器操作');
+      if (!['ensure','ensureDirect','status','login'].includes(input?.op) || Object.keys(input).length!==1) throw Error('无效的浏览器操作');
       input={op:input.op};
     }
     if ((client || name==='mindflow.mobile') && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
@@ -6144,8 +6211,10 @@ SOFTWARE.
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     const dispatch=name==='mindflow.runNode' || name==='mindflow.queue';
-    const timeoutMs=dispatch ? dispatchTimeout : name==='vault.pickFiles' ? 125000 :
-      isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && !ui.snap ? 45000 :
+    // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
+    const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
+    const timeoutMs=dispatch ? dispatchTimeout : nativePicker ? 125000 :
+      isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
       ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
     function checked(output) {
@@ -6711,7 +6780,7 @@ SOFTWARE.
   function memberCompletion({node:n,session,updated,plan}) {
     if (plan) return plan.state==='done' || (plan.failed>0 && !['draft','cancelled'].includes(plan.state))
       ? 'plan-done:'+plan.id+':'+plan.rev+':'+plan.state : '';
-    if (!n.orcaSessionId || ['offline','idle','interrupted'].includes(n.liveState)) return '';
+    if (!n.orcaSessionId || ['offline','idle','interrupted','cancelled','stopped'].includes(n.liveState) || (n.recovery && recoveryNotice(n))) return '';
     const msg=n.lastAssistantMessage || '';
     const sig=session?.messageVersion || (msg ? msg.length+':'+msg.slice(-120) : updated || n.liveState);
     return sig ? 'done:'+n.orcaSessionId+':'+sig : '';
@@ -6898,7 +6967,29 @@ SOFTWARE.
     if (typeof renderWorkflowTrees === 'function') renderWorkflowTrees(false);
   }
 
+  // Current holds are independent of dismissible tree notifications. Never
+  // store prompts/errors, or collapse two tasks that share a session.
+  function blockedTasks() {
+    const rows=[];
+    for (const page of ui.snap?.pages || []) for (const node of page.nodes || []) {
+      if (node.kind==='resource' || isLegacyCodex(node)) continue;
+      const issue=downstreamBlockerInfo(page,node);
+      const reason=issue?.reason || (needsAnswer(node)?'等你答复':'');
+      if (!reason) continue;
+      const action=issue?.action || (node.sessionBlocked?'核对并恢复派发':ui.hasUnconfirmedSend?.(page,node)?'核对会话，勿重复发送':
+        needsAnswer(node)?'打开对话确认':node.messageQueue?.length?'检查 '+node.messageQueue.length+' 条待发':'查看对话');
+      rows.push({page,node,reason,action,checking:issue?.checking,key:'hold:'+JSON.stringify([page.id,node.id])});
+    }
+    return rows;
+  }
+
   async function jumpToNotification(key,memberId) {
+    if (key?.startsWith('hold:')) {
+      const row=blockedTasks().find(item=>item.key===key);
+      closeNotifPopover();
+      if (row) await openDeskRow(row);
+      return;
+    }
     const hit = currentNotifItems.find(x => x.key === key);
     if (!hit) return;
     const row = memberId ? hit.members.find(m=>(m.node.id || m.key)===memberId) : hit.row;
@@ -7010,16 +7101,24 @@ SOFTWARE.
     const runningList = items.filter(x => x.kind === 'running' && !x.muted);
     const mutedRunning = items.filter(x => x.kind === 'running' && x.muted);
     const finishedList = items.filter(x => x.kind === 'finished');
-    const failures=items.filter(x=>x.kind==='failed');
-    const totalActive = runningList.length + finishedList.length + failures.length;
+    const holds=blockedTasks();
+    const held=new Set(holds.map(row=>row.node));
+    const failures=items.filter(x=>x.kind==='failed' && !x.members.some(m=>held.has(m.node)));
+    const checking=holds.filter(row=>row.checking).length;
+    const attention=holds.length+failures.length-checking;
+    const totalActive = runningList.length + finishedList.length + attention;
 
+    btn.setAttribute('aria-label','任务通知'+(attention?'，需处理 '+attention+' 项':'')+(checking?'，自动核对中 '+checking+' 项':''));
+    btn.title=attention?'查看阻塞任务与通知':'任务通知';
     btn.classList.toggle('has-active', totalActive > 0);
     btn.setAttribute('aria-expanded', String(Boolean(ui.notifOpen)));
     if (totalActive > 0) {
       btn.innerHTML = `${ICONS.bell}` +
-        (failures.length ? `<span class="notif-pill failed">需处理 ${failures.length}</span>` : '') +
+        (attention ? `<span class="notif-pill failed">需处理 ${attention}</span>` : '') +
         (runningList.length ? `<span class="notif-pill running"><span class="dot working"></span><span>运行中 ${runningList.length}</span></span>` : '') +
         (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>已完成 ${finishedList.length}</span></span>` : '');
+    } else if (checking) {
+      btn.innerHTML=`${ICONS.bell}<span class="hide-mobile-text">核对中 ${checking}</span>`;
     } else if (mutedRunning.length > 0) {
       btn.innerHTML = `${ICONS.bell}<span class="hide-mobile-text">通知</span><span class="dot working" title="后台运行中 ${mutedRunning.length}"></span>`;
     } else {
@@ -7028,21 +7127,26 @@ SOFTWARE.
 
     const pop = domNotifEl('notif-popover');
     if (pop && ui.notifOpen) {
-      paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures);
+      paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures, holds);
       positionNotifPopover(btn, pop);
     }
   }
 
-  function paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures=[]) {
+  function paintNotifPopover(pop, runningList, finishedList, mutedRunning, failures=[], holds=[]) {
     const totalActive = runningList.length + finishedList.length + failures.length;
-    let body = failures.length ? `<div class="notif-sec-label">需处理 · ${failures.length}</div>`+failures.map(renderNotifRowHtml).join('') : '';
+    let body=holds.length?`<div class="notif-sec-label">阻塞任务 · ${holds.length}</div>`+holds.map(({page,node,key,reason,action})=>
+      `<div class="notif-item failed"><button type="button" class="notif-main" data-action="jump-notif" data-notif-key="${esc(key)}">
+        <span class="notif-title-line"><b>${esc(node.title || '未命名任务')}</b></span>
+        <span class="notif-meta-line">${esc(page.title || '工作区')}</span>
+        <span class="notif-sum-line">${esc(reason)} · ${esc(action)}</span></button></div>`).join(''):'';
+    body += failures.length ? `<div class="notif-sec-label">需处理 · ${failures.length}</div>`+failures.map(renderNotifRowHtml).join('') : '';
     if (runningList.length > 0) {
       body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
     }
     if (finishedList.length > 0) {
       body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
     }
-    if (!totalActive) {
+    if (!totalActive && !holds.length) {
       body += `<div class="notif-empty">暂无新的运行或完成通知</div>`;
     }
     if (mutedRunning.length > 0) {
@@ -7275,7 +7379,12 @@ SOFTWARE.
     }
     if (!host?.online) return '设备离线，连接后可继续。';
     if (!host.directEngines) return '此设备未提供直连能力信息，请检查设备版本。';
-    return host.directEngines[node.agent]===true?'':'未检测到 '+directAgentName(node.agent)+' CLI，请在运行设备安装后刷新。';
+    const status=host.directStatus?.[node.agent];
+    if (host.directEngines[node.agent]!==true || status==='missing') return '未检测到 '+directAgentName(node.agent)+' CLI，请在运行设备安装后刷新。';
+    if (status==='signed-out') return '未登录。'+directLoginHint(host,node.agent);
+    // Legacy workers cannot advertise a catalog. Keep existing sessions usable without changing their binding.
+    if (node.orcaSessionId && !host.directModels && !host.directStatus) return '';
+    return directMismatch(host,node.agent,node.model,node.effort);
   }
 
   // Recognize both the Dashboard's normalized reasons and older raw Codex errors.
@@ -7285,7 +7394,7 @@ SOFTWARE.
     if (/Orca 已排队|回执显示答复已排队/.test(reason)) return 'Orca 已排队';
     if (/Orca 已退回/.test(reason)) return 'Orca 已退回';
     if (!/消息未发送/.test(reason) && /等待\s*Hub\s*回执超时|Hub\s*回执异常|已领取任务，结果尚未确认/i.test(reason)) return '送达未确认';
-    if (/投递结果未知|尚未确认送达|operation_unknown|ownership_unknown/.test(reason)) return '送达未确认';
+    if (/投递结果未知|结果未确认|结果不确定|尚未确认送达|operation_unknown|ownership_unknown/.test(reason)) return '送达未确认';
     return '';
   }
 
@@ -7297,11 +7406,11 @@ SOFTWARE.
     return deliveryIssue(node.sessionBlockReason || node.lastError) || '送达未确认';
   }
 
-  function sessionPauseHint(issue) {
+  function sessionPauseHint(issue,runtime='Orca') {
     const hint=issue==='会话被占用'?'先关闭另一窗口、终端或聊天中的对应会话。'
       :issue==='Orca 已排队'?'尚未确认送达，请勿重复发送。'
       :issue==='Orca 已退回'?'这条消息未送达。':'';
-    return hint+'核对 Orca 历史和待发项，避免重复发送。';
+    return hint+'核对 '+runtime+' 历史和待发项，避免重复发送。';
   }
 
   function sessionRelay(node) {
@@ -7379,11 +7488,12 @@ SOFTWARE.
     ['history_unconfirmed','会话记录未确认']
   ]);
 
-  function downstreamFailure(reason) {
+  function downstreamFailure(reason,code) {
     const issue=deliveryIssue(reason);
     if (issue) return issue;
+    if (code==='DIRECT_LOGIN_REQUIRED' || /未登录|登录(?:已)?(?:失效|过期)|需要身份验证|请重新登录|not logged in|authentication required|session expired/i.test(reason)) return '需要登录';
+    if (/网络重试失败|网络.{0,16}重试(?:后仍失败|次数已耗尽)|network retries exhausted/i.test(reason)) return '网络重试失败';
     if (/network (?:issue|request failed)|network\s*error|fetch failed|failed to fetch|\b(?:ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)\b|网络连接异常/i.test(reason)) return '网络连接异常';
-    if (/未登录|登录已过期|not logged in|authentication required/i.test(reason)) return '需要登录';
     if (/额度不足|配额已用尽|insufficient_quota/i.test(reason)) return '额度不足';
     if (/rate.limit|请求过于频繁/i.test(reason)) return '请求限流';
     if (/超时|timed? ?out/i.test(reason)) return '请求超时';
@@ -7392,8 +7502,36 @@ SOFTWARE.
     return '';
   }
 
+  // Only the scheduler can establish that reconciliation is in progress.
+  // A missing marker falls through to the live failure, queue or session hold.
+  function recoveryNotice(node) {
+    if (!node?.recovery || ['interrupted','cancelled','stopped'].includes(node.liveState) ||
+        ui.stoppingNodes?.has(node.id) || findNodePlan(node)?.state==='cancelled') return null;
+    const {state,reason}=node.recovery;
+    if (!['checking','failed'].includes(state)) return null;
+    // A terminal receipt can carry a failed reconciliation marker as well.
+    if (reason==='receipt' && node.sessionBlocked && ['occupied','returned'].includes(node.sessionBlockCause)) return null;
+    const checking=state==='checking';
+    let label,action;
+    if (reason==='auth') {
+      label=checking?'登录异常':'登录失效';
+      action='在运行设备重新登录后刷新';
+    } else if (reason==='network') {
+      label=checking?'网络异常':'网络重试失败';
+      action='检查网络和当前任务记录';
+    } else if (reason==='receipt') {
+      label='回执未确认';
+      action='核对原会话，勿重复发送';
+    } else return null;
+    const kind=node.liveState==='failed' || (!checking && reason!=='receipt')?'failed':'blocked';
+    const status=checking?'自动核对中':node.liveState==='failed'?'执行失败':reason==='receipt'?'待核对':'需处理';
+    return {kind,checking,reason:label+' · '+status,action:checking?'请稍候，勿重复发送':action};
+  }
+
   function downstreamBlockerInfo(page,node) {
     if (node.kind==='resource' || isLegacyCodex(node)) return null;
+    const recovery=recoveryNotice(node);
+    if (recovery) return recovery;
     const blocked=reason=>({kind:'blocked',reason});
     if (node.sessionBlocked) {
       const cause=downstreamPauseCauses.get(node.sessionBlockCause) ||
@@ -7410,7 +7548,7 @@ SOFTWARE.
       }
     }
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) {
-      const why=downstreamFailure(node.lastError);
+      const why=downstreamFailure(node.lastError,node.lastErrorCode);
       return {kind:'failed',reason:['执行失败',why,queue?.length && node.queuePaused && '队列已暂停'].filter(Boolean).join(' · ')};
     }
     if (queue?.length && node.queuePaused) return blocked(node.queueFailure?'执行失败 · 队列已暂停':'队列已暂停');
@@ -7461,9 +7599,12 @@ SOFTWARE.
 
   function cardStatus(node,host,plan,page=activePage(),children) {
     if (isLegacyCodex(node)) return {state:'idle',label:'只读历史',dot:'idle'};
+    const recovery=node.recovery && recoveryNotice(node);
+    if (recovery) return {state:recovery.kind,label:recovery.reason,dot:recovery.kind};
     if (node.sessionBlocked) return {state:'blocked',label:sessionPauseLabel(node),dot:'blocked'};
     if (ui.hasUnconfirmedSend?.(page,node)) return {state:'blocked',label:'送达未确认',dot:'blocked'};
-    if (node.liveState==='interrupted') return {state:'interrupted',label:'已中断',dot:'idle'};
+    if (['interrupted','stopped','cancelled'].includes(node.liveState))
+      return {state:'interrupted',label:node.liveState==='cancelled'?'已取消':'已中断',dot:'idle'};
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
     if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
     const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));
@@ -7617,6 +7758,120 @@ SOFTWARE.
     return false;
   }
 
+  // CLI catalog entries belong to one device. An Orca key can have the same spelling.
+  function directStatusLabel(host,agent) {
+    if (!host?.online) return '设备离线';
+    const status=host.directStatus?.[agent];
+    if (status==='missing' || host.directEngines?.[agent]===false) return '未检测到';
+    if (!host.directEngines?.[agent]) return '未提供信息';
+    return ({ready:'目录就绪', 'signed-out':'未登录',error:'探测失败',unknown:'登录未知'})[status] || '已检测';
+  }
+
+  function directLoginHint(host,agent) {
+    const command=agent==='codex'?'codex login':'agy';
+    return '请在「'+host.label+'」的终端运行 '+command+'，按提示登录后刷新模型。';
+  }
+
+  function directChoices(host,agent) {
+    const rows=host?.directStatus?.[agent]==='ready'?host.directModels?.[agent] || []:[];
+    const current=rows.find(m=>m.isDefault);
+    return [{...current,id:'default',label:'CLI 默认'+(current?' · '+current.label:'')},...rows];
+  }
+
+  function directMeta(host,agent,id='default') {
+    const row=directChoices(host,agent).find(m=>m.id===(id || 'default'));
+    return {...row,direct:true,cleanLabel:directAgentName(agent)+' 直连 · '+(row?.label || id)};
+  }
+
+  function directMismatch(host,agent,id,effort) {
+    const row=directChoices(host,agent).find(m=>m.id===(id || 'default'));
+    if (!row) return '此设备未列出模型 '+id+'，请刷新或重新选择。';
+    if (effort && !row.efforts?.includes(effort)) return '此设备不支持已选强度 '+effort+'，请重新选择。';
+    return '';
+  }
+
+  const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:value;
+  function directMenu(host,node) {
+    const bound=!!node.orcaSessionId;
+    if (bound && !isDirectTask(node) || !host.directEngines && !bound) return '';
+    const agents=bound?[node.agent]:['codex','antigravity'];
+    const rows=agents.map(agent=>{
+      const enabled=host.online && host.directEngines?.[agent] && !['signed-out','missing'].includes(host.directStatus?.[agent]);
+      const title=directAgentName(agent)+' 直连 · '+directStatusLabel(host,agent);
+      const hint=host.directStatus?.[agent]==='signed-out'?directLoginHint(host,agent):'';
+      return '<div class="pop-group-label">'+esc(title)+'</div>'+
+        (hint?'<div class="direct-login-hint">'+esc(hint)+'</div>':'')+directChoices(host,agent).map(m=>{
+        const selected=isDirectTask(node) && node.agent===agent && (node.model || 'default')===m.id;
+        const info=m.efforts?.map(effortName).join(' / ');
+        return `<button class="pop-item direct-choice ${selected?'active':''}" data-action="pick-node-model" data-runtime="direct"
+          data-node-id="${esc(node.id)}" data-agent="${esc(agent)}" data-model="${esc(m.id)}" ${enabled?'':'disabled'}>
+          <span>${esc(m.label)}${info?'<small>'+esc(info)+'</small>':''}</span>${selected?ICONS.check:''}</button>`;
+      }).join('');
+    }).join('');
+    const id=esc(node.id);
+    return '<button class="pop-item" data-action="refresh-models" data-host="'+esc(host.id)+'" data-node-id="'+id+'">刷新直连模型</button>'+rows+
+      (bound?'<button class="pop-item" data-action="new-handoff" data-node-id="'+id+'">换引擎或设备 · 新建接力任务</button>':
+        host.orcaAvailable!==false && ui.snap.catalog.models?.length?'<div class="pop-group-label">Orca 模型</div>':'');
+  }
+
+  async function refreshModelCatalog(host) {
+    // Merge only the requested device. Never replace in-flight edits with a refresh snapshot.
+    const result=await callHub('mindflow.getSnapshot',{forceCatalog:true,host});
+    const fresh=result.catalog?.hosts?.find(h=>h.id===host);
+    const current=ui.snap.catalog.hosts.find(h=>h.id===host);
+    if (result.remoteUnavailable || !fresh || !current) throw Error('无法刷新模型，请检查设备连接');
+    for (const key of ['directModels','directStatus','directEngines','online']) current[key]=fresh[key];
+  }
+
+  // React to the first asynchronous catalog and later worker heartbeats while a picker is open.
+  function watchDirectCatalog(el,devices,update) {
+    const signature=()=>JSON.stringify(devices().map(h=>[h.id,h.online,h.directEngines,h.directStatus,h.directModels]));
+    let previous=signature();
+    const initial=previous;
+    el.syncDirectCatalog=()=>{
+      const next=signature();
+      if (next===previous) return;
+      previous=next;
+      update();
+    };
+    if (devices().some(h=>h.online && directAgentsOn(h).some(a=>h.directStatus?.[a]==='unknown'))) {
+      setTimeout(()=>{
+        if (el.isConnected && el.getClientRects().length && !document.hidden && signature()===initial)
+          void reloadSnapshot();
+      },1800);
+    }
+  }
+
+  function syncDirectCatalogs() {
+    for (const el of document.querySelectorAll('#modal-backdrop[open] #task-model,#plan-dialog[open],#pop-menu.open [data-action=refresh-models]'))
+      el.syncDirectCatalog?.();
+  }
+
+  function reopenModelMenu(id) {
+    if (!ui.menuOpen || ui.menuKey!=='model:'+id) return;
+    const anchor=menuAnchor;
+    closePopMenu();
+    const node=activePage()?.nodes.find(n=>n.id===id);
+    if (node && ui.inspectorNodeId===id) showTaskDetails(activePage(),node);
+    const trigger=anchor?.isConnected?anchor:byId('ins-meta').querySelector('[data-action=open-model-popover]');
+    if (trigger?.dataset.nodeId===id) openModelPopover(trigger,id);
+  }
+
+  function refreshDirectModelLabel(node,chat) {
+    const target=byId('direct-actual');
+    if (!target || target.dataset.nodeId!==node.id || target.dataset.sid!==node.orcaSessionId ||
+        chat?.orcaSessionId && chat.orcaSessionId!==node.orcaSessionId) return;
+    const actual=typeof chat?.actualModel==='string'?chat.actualModel:'';
+    target.textContent=actual?'实际模型 · '+actual:'';
+    target.hidden=!actual;
+  }
+
+  function confirmedDirectSelection(saved,patch) {
+    return isDirectTask(saved) && (!patch.agent || saved.agent===patch.agent) &&
+      (patch.model===undefined || (saved.model || 'default')===patch.model) &&
+      (patch.effort===undefined || (saved.effort || '')===patch.effort);
+  }
+
   let draggingTask = false;
 
   function syncWorkspace(page) {
@@ -7720,7 +7975,7 @@ SOFTWARE.
     const id = esc(node.id);
     const direct=isDirectTask(node), locked=direct && node.orcaSessionId;
     const host = locked?taskHost(node,page):findHostMeta(relayTargetHost(node));
-    const model = direct?{cleanLabel:directAgentName(node.agent)+' 直连'}:findModelMeta(node.agent,node.model);
+    const model = direct?directMeta(host,node.agent,node.model):findModelMeta(node.agent,node.model);
     const parents=taskParentIds(node);
     const parent = page.nodes.find(n => n.id === node.parentId);
     const relay=sessionRelay(node);
@@ -7793,13 +8048,16 @@ SOFTWARE.
       }).join('')}
     </div>` : '';
     const blockers = downstreamBlockers(page,node,relations);
+    const checking=blockers.filter(item=>item.checking).length;
+    const blockerTitle=checking===blockers.length?'下游自动核对中 · '+checking:
+      '下游需处理 · '+(blockers.length-checking)+(checking?'　自动核对中 · '+checking:'');
     const blockersHtml = blockers.length ? `<section class="downstream-blockers" aria-label="下游卡点">
-      <div class="downstream-blockers-head"><span>下游需处理 · ${blockers.length}</span><small>点击直达</small></div>
+      <div class="downstream-blockers-head"><span>${blockerTitle}</span><small>点击直达</small></div>
       <div class="downstream-blocker-list">${blockers.map(item=>{
         const c=item.node, duty=resolveNodeDuty(c);
         const label=(duty && duty!==c.title ? duty+' · ' : '')+(c.title || '子任务');
         const path=item.depth>1 && item.via ? item.via+' → '+(c.title || '子任务') : label;
-        const tip=path+' · '+item.reason;
+        const tip=[path,item.reason,item.action].filter(Boolean).join(' · ');
         return `<button type="button" class="downstream-blocker-row ${item.kind}" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(tip)}">
           <span class="dot ${item.kind}"></span>
           <span class="blocker-copy"><span class="blocker-name">${esc(label)}</span><span class="blocker-reason">${esc(item.reason)}</span></span>
@@ -7812,6 +8070,7 @@ SOFTWARE.
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && status.state==='done'?'本任务已完成':status.label)}</span>
       ${node.orcaSessionId && !node.planId && !direct && ui.snap.catalog.hosts.some(h=>h.directEngines)?
         `<button class="mini-tool" data-node-id="${id}" data-action="direct-handoff" title="保留 Orca 会话，另建直连下游任务">Orca 会话 · 直连接力</button>`:''}
+      ${locked && !node.planId?`<span id="direct-actual" data-node-id="${id}" data-sid="${esc(node.orcaSessionId)}" hidden></span><button class="mini-tool" data-action="new-handoff" data-node-id="${id}" title="保留当前会话，另建下游任务">新建接力</button>`:''}
       ${ui.client?.button(page,node) || ''}
       ${parents.length>1 ? `<button class="mini-tool" data-action="task-parents" data-node-id="${id}">↑ 上游任务 ${parents.length} ▾</button>` :
         parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" data-parent-id="${esc(parent.id)}" title="断开与上级任务的连线">断开</button>` : ''}
@@ -7827,9 +8086,11 @@ SOFTWARE.
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }
-    const controls = `<button class="tactile-pill" ${locked?'disabled':'data-action="open-model-popover"'} data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
-      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${effortLabels[node.effort || model.defaultEffort] || 'Medium'}</span>${ICONS.chevDown}</button>`:''}
-      <button class="tactile-pill" ${locked?'disabled':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? '' : ' · 离线'}</span>${ICONS.chevDown}</button>
+    const historyBox=byId('ins-messages');
+    if (locked && historyBox?.ownerKey===queueKey(page.id,node.id)) refreshDirectModelLabel(node,historyBox.history);
+    const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
+      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(node.effort || model.defaultEffort || (direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
+      <button class="tactile-pill" ${locked?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
     const issue=directIssue(node,host);
     const missing = !direct && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
@@ -7837,8 +8098,9 @@ SOFTWARE.
     const signedOut=auth==='signed-out';
     const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    note.hidden = !issue && !relay && !missing && !signedOut && !unknown;
-    note.textContent = issue || (missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
+    note.hidden = !issue && !relay && !missing && !signedOut && !unknown && !locked;
+    note.textContent = issue || (locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
+      : missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
       : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
       : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
       : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。');
@@ -7969,8 +8231,8 @@ SOFTWARE.
   }
 
   function taskEffortOptions(model,previous) {
-    const levels=(model?.efforts || []).map(e=>e.value || e).filter(v=>Object.hasOwn(effortLabels,v));
-    return {levels,selected:[previous,model?.defaultEffort,...levels].find(v=>levels.includes(v)) || ''};
+    const levels=(model?.efforts || []).map(e=>e.value || e).filter(v=>model.direct || Object.hasOwn(effortLabels,v));
+    return {levels,selected:[previous,model?.defaultEffort,...(model?.direct?[]:levels)].find(v=>levels.includes(v)) || ''};
   }
 
   const firstTaskPrompt='调用 context_dock 的 get_active_context。只读查看项目 README，写三条上手建议。没有 README 时，只列出一级文件夹。用 record_task_output 将结果归档到当前节点，标题为「首次体验」。不要修改项目文件。如果工具不可用，请告诉我缺少哪个工具。';
@@ -7982,7 +8244,7 @@ SOFTWARE.
     const importing=mode==='import-session', editing=mode==='edit' || importing;
     const spawning=mode==='spawn-subagent', resource=mode==='create-from-resource';
     const notify=resource && source.resourceType==='feishu-bot';
-    const handoff=mode==='direct-handoff';
+    const handoff=mode==='direct-handoff' || mode==='new-handoff';
     const parent=spawning || handoff || mode==='create-child' ? source : null;
     const bound=Boolean(editing && source.orcaSessionId);
     const locked=bound && isDirectTask(source);
@@ -7994,14 +8256,14 @@ SOFTWARE.
     const draft=browserText(savedDraft);
     let reuseBrowser=hasBrowserRule(savedDraft);
     const title=handoff?'接力 · '+parent.title:editing?task.title:notify?'新任务':resource?'分析 · '+resourceCaption(source).title:spawning?'执行 · '+parent.title:parent?'新子任务':'新任务';
-    const heading=handoff?'新建直连接力任务':editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
+    const heading=handoff?(mode==='new-handoff'?'新建接力任务':'新建直连接力任务'):editing?'编辑任务':notify?'新建任务并绑定通知':resource?'基于资料新建任务':spawning?'派生子代理执行':parent?'新建下游子任务':'新建 AI 任务';
     const inherited=cleanNodeOutputs(parent?.outputs).length;
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {hosts}=ui.snap.catalog;
     const models=(ui.snap.catalog.models || []).filter(m=>!isLegacyCodex(m) && !isLegacyCodex({agent:m.value}));
-    const preferredHost=(task && relayTargetHost(task)) || parent?.host || page.projectHost;
-    const initialHost=hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
-    const modelKey=source?.model && !spawning?source.agent+'::'+source.model:'';
+    const preferredHost=(locked && origin) || (task && relayTargetHost(task)) || parent?.sessionHost || parent?.host || page.projectHost;
+    const initialHost=locked?findHostMeta(preferredHost):hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
+    const modelKey=source && (!spawning || isDirectTask(source))?source.agent+'::'+(source.model || 'default'):'';
     function defaultEngine(host,preferred) {
       const detected=preferredDirectAgent(host,preferred);
       if (detected) return detected;
@@ -8010,7 +8272,8 @@ SOFTWARE.
       return 'orca';
     }
     let engine=editing?(isDirectTask(source)?source.agent:'orca'):defaultEngine(initialHost,source?.agent);
-    let effort=spawning?'':source?.effort || '';
+    const initialKey=(engine!=='orca')===isDirectTask(source)?modelKey:'';
+    let effort=initialKey && source?.effort || '';
     const destination=first ? page.title+' · '+(page.workDir || '未指定项目目录，将使用默认目录') : '';
     openModal(`${formHead(heading,spawning?'bolt':'spark',destination)}
       <div class="mf-body">
@@ -8034,10 +8297,12 @@ SOFTWARE.
             <textarea rows="2" id="task-note" aria-label="任务备注" maxlength="500">${esc(task?.note || '')}</textarea></details>
         </section>
         <section class="mf-section">
-          <div id="orca-options"><strong>运行设置</strong>
-          <div class="mf-compute"><label>运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
-          <label>AI 模型<select id="task-model"></select></label></div>
+          <div id="orca-options"><div class="model-heading"><strong>运行设置</strong>
+          <button class="mini-tool" type="button" id="refresh-models" hidden>刷新直连模型</button></div>
+          ${locked?'<small>会话已绑定设备和引擎。模型与强度从下一条消息生效，换设备或引擎请新建接力任务。</small>':''}
+          <label class="group-fields">运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
           <div id="task-engines" role="radiogroup" aria-label="运行方式" hidden></div>
+          <label class="group-fields">AI 模型<select id="task-model"></select></label>
           <small id="task-login" role="status" hidden></small>
           <div id="task-effort" role="radiogroup" aria-label="思考强度"></div>
           <small id="task-relay" hidden>将在下次发送消息时以新配置接力。</small></div>
@@ -8059,6 +8324,7 @@ SOFTWARE.
       duty.oninput();
     };
     duty.oninput();
+    if (locked && !hosts.includes(initialHost)) device.add(new Option(initialHost.label+' (离线)',initialHost.id));
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
     const engines=byId('task-engines');
@@ -8077,19 +8343,23 @@ SOFTWARE.
       const auth=login();
       if (example) example.hidden=Boolean(text.value.trim());
       const direct=engine!=='orca';
-      const unavailable=direct && directIssue({runtime:'direct',agent:engine},host());
+      const id=model.value.split('::')[1];
+      const unavailable=direct && directIssue({runtime:'direct',agent:engine,model:id,effort},host());
+      const mismatch=direct && directMismatch(host(),engine,id,effort);
       const note=byId('task-login');
       note.hidden=!direct && !root;
       if (direct) {
-        note.textContent=unavailable || 'CLI 登录状态未验证，请先在运行设备登录。';
+        note.textContent=unavailable || (host().directStatus?.[engine]==='ready'?
+          directAgentName(engine)+' · '+(id==='default'?'跟随 CLI 默认模型':id):
+          directStatusLabel(host(),engine)+' · CLI 登录状态未验证，请先在运行设备确认。');
       } else if (root) {
         note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
           '登录状态未知，请先在 Orca 确认该模型能正常对话。';
       }
-      save.disabled=(!model.value || (direct && !host().directEngines)) && !editing;
+      save.disabled=(!editing || configDirty) && (!model.value || !!mismatch || direct && (!host().directEngines?.[engine] || ['missing','signed-out'].includes(host().directStatus?.[engine])));
       if (run) {
-        run.disabled=run.hidden || Boolean(unavailable) || auth==='signed-out' || !text.value.trim() || !online || !model.value;
+        run.disabled=save.disabled || run.hidden || Boolean(unavailable) || auth==='signed-out' || !text.value.trim() || !online || !model.value;
         run.title=unavailable || (auth==='signed-out'?'请先登录模型':!online?'目标设备离线':!text.value.trim()?'填写启动指令后可立即运行':'Ctrl / ⌘ + Enter');
         save.classList.toggle('primary',run.disabled);
       }
@@ -8100,32 +8370,43 @@ SOFTWARE.
       relayNote.hidden=!relay;
       if (relay) relayNote.textContent=relay==='conversation' ? conversationRelayNote(task) : '将在下次发送消息时切换设备。';
     }
-    function paintEfforts() {
-      const meta=engine==='orca' && models.find(m=>m.value===model.value);
+    function paintEfforts(preserve=false) {
+      const meta=engine==='orca'?models.find(m=>m.value===model.value):directMeta(host(),engine,model.value.split('::')[1]);
       const {levels:values,selected}=taskEffortOptions(meta,effort);
-      effort=selected;
+      const invalid=meta?.direct && effort && !values.includes(effort);
+      if (!invalid && !(preserve && meta?.direct)) effort=selected;
+      if (meta?.direct && (values.length || invalid)) values.unshift('');
       levels.hidden=!values.length;
-      levels.innerHTML=values.length?`<span>思考强度</span><div>${values.map(v=>`<label><input type="radio" name="effort" value="${v}" ${effort===v?'checked':''}><span>${effortLabels[v]}${v===meta.defaultEffort?' · 默认':''}</span></label>`).join('')}</div>`:'';
+      levels.innerHTML=values.length?`<span>思考强度</span><div>${values.map(v=>`<label><input type="radio" name="effort" value="${esc(v)}" ${effort===v?'checked':''}><span>${v?esc(effortName(v)):'跟随模型'}${v && v===meta.defaultEffort?' · 默认':''}</span></label>`).join('')}</div>`:'';
       updateActions();
     }
-    function paintModels(preferred,preferLogin=false) {
+    function paintModels(preferred,preferLogin=false,preserve=false) {
       const deviceHost=host();
       const {available,selected}=taskModelOptions(deviceHost,models,preferred);
       const direct=engine!=='orca';
+      byId('refresh-models').hidden=!deviceHost.directEngines;
       engines.hidden=bound || (!deviceHost.directEngines && !handoff && !direct);
-      const choices=handoff?['codex','antigravity']:['codex','antigravity','orca'];
-      engines.innerHTML=engines.hidden?'':choices.map(key=>{
+      const choices=mode==='direct-handoff'?['codex','antigravity']:['codex','antigravity','orca'];
+      engines.innerHTML=engines.hidden?'':'<span aria-hidden="true">运行方式</span>'+choices.map(key=>{
         const orca=key==='orca';
         const state=orca?(deviceHost.orcaAvailable===false?'不可用':available.length?'选择模型':'暂无模型'):
-          !deviceHost.online?'设备离线':!deviceHost.directEngines?'未提供信息':deviceHost.directEngines[key]===true?'已检测':'未检测到';
+          directStatusLabel(deviceHost,key);
         return `<label><input type="radio" name="task-engine" value="${key}" ${orca && deviceHost.orcaAvailable===false?'disabled':''} ${engine===key?'checked':''}>
           <span>${orca?'Orca':directAgentName(key)+' 直连'}</span><small>${state}</small></label>`;
       }).join('');
       model.replaceChildren();
-      model.disabled=direct;
+      model.disabled=false;
       if (direct) {
-        model.add(new Option(directAgentName(engine)+' · CLI 默认',engine+'::default'));
-        return paintEfforts();
+        const group=document.createElement('optgroup');
+        group.label=directAgentName(engine)+' 直连 · '+directStatusLabel(deviceHost,engine);
+        for (const m of directChoices(deviceHost,engine)) group.append(new Option(m.label,engine+'::'+m.id));
+        model.append(group);
+        if (preferred?.startsWith(engine+'::')) {
+          if (![...model.options].some(o=>o.value===preferred))
+            model.add(new Option('暂不可用 · '+preferred.slice(engine.length+2),preferred));
+          model.value=preferred;
+        }
+        return paintEfforts(preserve);
       }
       for (const [agent,label] of [['antigravity','Antigravity · Gemini & Claude'],['codex','Codex · OpenAI']]) {
         const group=document.createElement('optgroup');
@@ -8137,7 +8418,10 @@ SOFTWARE.
         }
         if (group.children.length) model.append(group);
       }
-      if (selected) model.value=selected.value;
+      if (preserve && preferred && selected?.value!==preferred) {
+        model.add(new Option('请重新选择 · '+preferred,''));
+        model.value='';
+      } else if (selected) model.value=selected.value;
       if (preferLogin && login()!=='signed-in') {
         const signed=available.find(m=>clientUI.login(device.value,m.value)==='signed-in');
         if (signed) model.value=signed.value;
@@ -8148,19 +8432,35 @@ SOFTWARE.
     engines.onchange=e=>{
       configDirty=true;
       engine=e.target.value;
-      paintModels(modelKey,first);
+      effort='';
+      paintModels('',first);
       engines.querySelector('input:checked')?.focus();
     };
-    paintModels(modelKey,first);
+    paintModels(initialKey,first);
+    watchDirectCatalog(model,()=>[host()],()=>paintModels(model.value,false,true));
+    byId('refresh-models').onclick=async e=>{
+      const btn=e.currentTarget;
+      btn.disabled=true;btn.textContent='正在刷新…';
+      try {
+        await refreshModelCatalog(device.value);
+        if (model.isConnected && modal.open) paintModels(model.value,false,true);
+      } catch {showToast('刷新失败，请检查设备连接');}
+      finally {btn.disabled=false;btn.textContent='刷新直连模型';}
+    };
     if (root && models.length && clientLocal(ui.snap)) clientUI.read().then(()=>{
-      if (model.isConnected && modal.open) paintModels(model.value,first && !configDirty && !text.value.trim());
+      if (model.isConnected && modal.open) paintModels(model.value,first && !configDirty && !text.value.trim(),configDirty);
     },()=>{});
     device.onchange=()=>{
+      const legacyDefault=!configDirty && !editing && !initialHost.directModels && !host().directModels && model.value===engine+'::default';
+      if (legacyDefault) {
+        const next=defaultEngine(host(),engine);
+        if (next!==engine) showToast('此设备使用 '+(next==='orca'?'Orca':directAgentName(next)+' 直连')+'，请核对选择。');
+        engine=next;
+      }
       configDirty=true;
-      if (!editing) engine=defaultEngine(host(),engine);
-      paintModels(model.value);
+      paintModels(model.value,false,!legacyDefault);
     };
-    model.onchange=()=>{configDirty=true;paintEfforts();};
+    model.onchange=()=>{configDirty=true;effort='';paintEfforts();};
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
     if (text) text.oninput=updateActions;
     if (sync) {
@@ -8191,8 +8491,8 @@ SOFTWARE.
       const config={host:device.value,agent,model:modelId,effort};
       if (engine!=='orca') {
         config.runtime='direct';
-        if (!editing && !host().directEngines) return showToast('此设备未提供直连能力信息');
-        if (immediate && directIssue(config,host())) return updateActions();
+        if (!editing && !host().directEngines?.[agent]) return showToast('此设备未提供直连能力信息');
+        if ((!editing || configDirty) && (directMismatch(host(),agent,modelId,effort) || immediate && directIssue(config,host()))) return updateActions();
       } else if (host().directEngines || isDirectTask(task)) config.runtime='orca';
       const prompt=text?.value || '';
       if (!editing && immediate) {
@@ -8209,7 +8509,7 @@ SOFTWARE.
           const modeChanged=config.agent!==task.agent || isDirectTask(config)!==isDirectTask(task);
           const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
             effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
-          const changed=!locked && configDirty && model.value && (modeChanged || settingsChanged);
+          const changed=configDirty && model.value && (modeChanged || settingsChanged);
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=sync?.checked && fields.title!==task.title;
           let id=task.id;
@@ -8275,7 +8575,7 @@ SOFTWARE.
       let result=await callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
       persisted=true;
       const created=result.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
-      if (fields.runtime==='direct' && (!isDirectTask(created) || created.agent!==fields.agent)) {
+      if (fields.runtime==='direct' && !confirmedDirectSelection(created,fields)) {
         throw Error('设备未确认直连配置，未发送指令');
       }
       if (resource) result=await callHub('mindflow.mutate',{op:'linkResource',pageId,taskId:nodeId,resourceId:resource.id,direction});
@@ -9639,8 +9939,8 @@ SOFTWARE.
     if (r.resourceType==='hzpj') return input?'HZPJ 只读':'HZPJ 按指令更新';
     if (r.resourceType==='feishu-bot') return '通知 → '+r.title.slice(0,14);
     if (r.resourceType==='server') return (input?'服务器 · ':'部署 → ')+r.title.slice(0,14);
-    if (r.repoSlug) return input?'GitHub 仓库':'输出 → GitHub 仓库';
-    return input?(r.url?'飞书输入':'文件输入'):'输出 → 飞书文档';
+    if (r.repoSlug) return input?'资料 · GitHub':'交付 → GitHub';
+    return input?(r.url?'资料 · 飞书':'资料 · 文件'):'交付 → 飞书';
   }
 
   function disconnectAttrs({task,r,direction},pageId) {
@@ -9734,7 +10034,7 @@ SOFTWARE.
     return ['upstream','downstream'].map(direction=>{
       const refs = page.nodes.filter(r=>r.kind==='resource' && node[direction+'Ids']?.includes(r.id));
       if (!refs.length) return '';
-      return `<span class="ins-meta-key">${direction==='upstream'?'输入':'输出'} · ${refs.length}</span>
+      return `<span class="ins-meta-key">${direction==='upstream'?'提供资料':'交付目标'} · ${refs.length}</span>
         <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
           ${r.url?`<a${r.resourceType==='web'?' data-web-link':''} href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.resourceType==='web'?'网页 · ':r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
             `<button data-action="resource-details" data-node-id="${esc(r.id)}">${r.resourceType==='hzpj'?esc(resourceEdgeLabel(r,direction==='upstream')+' · '+resourceCaption(r).title):esc(r.title)}</button>`}
@@ -10687,14 +10987,16 @@ SOFTWARE.
         const style=n.direction?'data-flow '+n.direction:working?'working':selected?'selected':n.subagent || n.planStepId?'subagent':'';
         const marker=n.direction?` marker-end="url(#mf-arrow-${n.direction})"`:'';
         const duty=n.direction?n.label:resolveNodeDuty(n);
-        const label=number?number+' '+(duty || '上游'):duty;
-        markup.push(`<path data-edge-parent="${esc(parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
+        const relation=n.client?'':n.direction==='upstream'?'提供资料':n.direction==='downstream'?'交付':n.planStepId?'计划步骤':'派发';
+        const label=number?number+' 派发':duty || relation;
+        const hint=[relation,duty,titles.get(parentId),titles.get(n.id)].filter(Boolean).join(' · ');
+        markup.push(`<path data-relation="${relation}" data-edge-parent="${esc(parentId)}" data-edge-child="${esc(n.id)}" class="edge-curve ${style}"${marker} d="${d}"/>`);
         if (label) {
           const top=number?captionLane(x,y,captions,cards):y;
           captions.push({x,y:top});
           const unlink=n.client?'':n.direction?disconnectButton(n,'edge-unlink',page.id,label):n.planStepId?'':
             `<button type="button" class="edge-unlink" data-action="unlink-parent" data-page-id="${esc(page.id)}" data-node-id="${esc(n.id)}" data-parent-id="${esc(parentId)}" title="断开上游：${esc(titles.get(parentId) || label)}" aria-label="断开连线：${esc(label)}">×</button>`;
-          markup.push(`<foreignObject data-label-parent="${esc(parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${top}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${number?'shared-edge ':''}${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
+          markup.push(`<foreignObject data-label-parent="${esc(parentId)}" data-label-child="${esc(n.id)}" x="${x}" y="${top}" width="196" height="20" class="edge-fo"><div xmlns="http://www.w3.org/1999/xhtml" class="edge-above-label ${number?'shared-edge ':''}${working?'working':''} ${n.direction || 'duty'}${unlink?' unlinkable':''}${selected?' selected':''}"><span title="${esc(hint || label)}">${esc(label)}</span>${unlink}</div></foreignObject>`);
         }
         records.push({parent,child,label});
       }
@@ -10899,7 +11201,7 @@ SOFTWARE.
   }
 
   function shortNodeModel(node) {
-    if (isDirectTask(node)) return directAgentName(node.agent)+' 直连';
+    if (isDirectTask(node)) return directMeta(taskHost(node,activePage()),node.agent,node.model).cleanLabel;
     const agent = node.launchedAgent || node.agent || 'antigravity';
     const model = node.launchedModel || node.model || '';
     const meta = findModelMeta(agent, model);
@@ -11309,14 +11611,14 @@ SOFTWARE.
   function openEffortPopover(anchor,nodeId) {
     const node=activePage()?.nodes.find(n=>n.id===nodeId);
     if (!node || isLegacyCodex(node)) return;
-    const model=findModelMeta(node.agent,node.model);
-    const current=node.effort || model.defaultEffort || 'medium';
+    const model=isDirectTask(node)?directMeta(taskHost(node,activePage()),node.agent,node.model):findModelMeta(node.agent,node.model);
+    const current=node.effort || model.defaultEffort || (model.direct?'':'medium');
     const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
     const rows=(model.efforts || []).map(option=>{
       const value=option.value || option;
-      if (!Object.hasOwn(effortLabels,value)) return '';
-      return `<button class="pop-item ${value===current?'active':''}" data-action="pick-node-effort" data-node-id="${esc(nodeId)}" data-effort="${value}">
-        <span>${effortLabels[value]} · ${tips[value]}${model.defaultEffort===value?' <small>默认</small>':''}</span>
+      if (!model.direct && !Object.hasOwn(effortLabels,value)) return '';
+      return `<button class="pop-item ${value===current?'active':''}" data-action="pick-node-effort" data-node-id="${esc(nodeId)}" data-effort="${esc(value)}">
+        <span>${esc(effortName(value))}${Object.hasOwn(tips,value)?' · '+tips[value]:''}${model.defaultEffort===value?' <small>默认</small>':''}</span>
         ${value===current?ICONS.check:''}</button>`;
     }).join('');
     openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+rows);
@@ -11326,17 +11628,15 @@ SOFTWARE.
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node || isLegacyCodex(node)) return;
-    if (node.orcaSessionId && isDirectTask(node)) return;
-    const host=findHostMeta(relayTargetHost(node));
+    const host=isDirectTask(node)?taskHost(node,page):findHostMeta(relayTargetHost(node));
     const {id:hostId,modelKeys:keys}=host;
-    const direct=!node.orcaSessionId && host.directEngines ? '<div class="pop-group-label">直连 · CLI 默认模型</div>'+
-      ['codex','antigravity'].map(agent=>{
-        const detected=host.online && host.directEngines[agent]===true;
-        const selected=isDirectTask(node) && node.agent===agent;
-        return `<button class="pop-item ${selected?'active':''}" data-action="pick-node-model" data-runtime="direct"
-          data-node-id="${esc(nodeId)}" data-agent="${agent}" data-model="default" ${detected?'':'disabled'}>
-          <span>${directAgentName(agent)} · ${!host.online?'设备离线':detected?'已检测':'未检测到'}</span>${selected?ICONS.check:''}</button>`;
-      }).join('') + (host.orcaAvailable!==false && ui.snap.catalog.models?.length?'<div class="pop-group-label">Orca 模型</div>':'') : '';
+    const direct=directMenu(host,node);
+    function openPicker(html) {
+      openPopMenuAt(anchorEl,'model:'+nodeId,html);
+      const refresh=byId('pop-menu').querySelector('[data-action=refresh-models]');
+      if (refresh && ui.menuOpen) watchDirectCatalog(refresh,()=>[findHostMeta(hostId)],()=>reopenModelMenu(nodeId));
+    }
+    if (isDirectTask(node) && node.orcaSessionId) return openPicker(direct);
     const models = (host.orcaAvailable===false?[]:ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};
@@ -11364,10 +11664,7 @@ SOFTWARE.
       }).join('')}
     `;
 
-    openPopMenuAt(
-      anchorEl,
-      `model:${nodeId}`,
-      direct + renderGroup('Antigravity · Gemini & Claude', agModels, ICONS.spark) +
+    openPicker(direct + renderGroup('Antigravity · Gemini & Claude', agModels, ICONS.spark) +
       (agModels.length && cxModels.length ? '<div class="pop-divider"></div>' : '') +
       renderGroup('Codex · OpenAI', cxModels, ICONS.bolt)
     );
@@ -11382,7 +11679,7 @@ SOFTWARE.
     const itemsHtml = hosts.map((h) => {
       const active = h.id === relayTargetHost(node);
       const online = h.online !== false && h.kind !== 'placeholder';
-      const unsupported=isDirectTask(node) && h.directEngines?.[node.agent]!==true;
+      const unsupported=isDirectTask(node) && online && directIssue(node,h);
       return `
         <button class="pop-item ${active ? 'active' : ''}"
                 data-action="pick-node-host" ${online && !unsupported ? '' : 'disabled'}
@@ -11392,7 +11689,7 @@ SOFTWARE.
             <span class="dot ${online ? 'online' : 'offline'}"></span>
             <span>${esc(stripLeadingEmoji(h.label))}</span>
           </span>
-          <span class="pop-item-sub">${!online?'离线':unsupported?'直连未就绪':'在线'}</span>
+          <span class="pop-item-sub">${!online?'离线':unsupported?esc(unsupported):'在线'}</span>
         </button>
       `;
     }).join('');
@@ -11453,7 +11750,7 @@ SOFTWARE.
         if (before) await before;
         const result=await requestHub('mindflow.mutate',{op:'updateNode',pageId:page.id,nodeId:id,...patch});
         const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
-        if (patch.runtime==='direct' && (!isDirectTask(saved) || saved.agent!==patch.agent))
+        if (patch.runtime==='direct' && !confirmedDirectSelection(saved,patch))
           throw Error('设备未确认直连配置，已保留原设置');
         if (saved && 'model' in patch) {
           const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
@@ -12383,6 +12680,7 @@ SOFTWARE.
     const answers=question.questions.map(()=>[]);
     const draft=failedQuestionDrafts.get(key);
     const restore=draft && draft.id===question.id && draft.host===host && draft.pageId===page.id && draft.nodeId===node.id;
+    if (restore && draft.uncertain) submit.textContent='核对答复状态';
     const fields=[];
     card.querySelectorAll('section').forEach((section,i)=>{
       const q=question.questions[i], field=section.querySelector('input');
@@ -12423,6 +12721,26 @@ SOFTWARE.
           (current.pendingQuestion?.id && current.pendingQuestion.id!==questionId)))
         return showToast('审批问题已变化或缺少标识，请刷新后重新核对');
       if (current.sessionBlocked) return showToast(sessionPauseLabel(current)+'，请打开对话核对并恢复派发');
+      // A lost response may already have granted permission. Recheck only,
+      // never post a second answer as a side effect of this click.
+      const pending=failedQuestionDrafts.get(key);
+      if (pending?.uncertain && pending.id===question.id) {
+        submit.disabled=true;
+        try {
+          const fresh=await callHub('mindflow.readChat',{pageId:page.id,nodeId:node.id,sessionHost:host,expectedSessionId:sid});
+          if (fresh.orcaSessionId!==sid || fresh.state==='offline') throw Error();
+          if (fresh.pendingQuestion?.id===question.id && fresh.pendingQuestion.ordinal===question.ordinal) {
+            showToast('答复送达未确认，请核对原会话。未重复提交');
+          } else {
+            failedQuestionDrafts.delete(key);
+            card.hidden=true;
+            void reloadSnapshot(true);
+            showToast('原问题已不再待答，未重复提交');
+          }
+        } catch { showToast('暂时无法核对答复，未重复提交'); }
+        finally { submit.disabled=false; }
+        return;
+      }
       if (canvasCard) {
         if (!card.isConnected || canvasQuestionKey(current)!==key) return;
       } else if (ui.inspectorNodeId!==node.id) return;
@@ -12454,7 +12772,7 @@ SOFTWARE.
   function restoreFailedAnswer(page,node,chat,entry,key,host,fields) {
     // Restore only this form. A generic "撤回修改" would turn the answer
     // into a regular queued message and mix it with the composer's draft.
-    failedQuestionDrafts.set(key,{id:chat.pendingQuestion.id,pageId:page.id,nodeId:node.id,host,fields:fields.map(({field,selected})=>({
+    failedQuestionDrafts.set(key,{uncertain:Boolean(entry.uncertainAt),id:chat.pendingQuestion.id,pageId:page.id,nodeId:node.id,host,fields:fields.map(({field,selected})=>({
       value:field.value,indexes:[...selected]
     }))});
     if (failedQuestionDrafts.size>32) failedQuestionDrafts.delete(failedQuestionDrafts.keys().next().value);
@@ -12629,9 +12947,10 @@ SOFTWARE.
 
   function browserTarget(page,node) {
     const snap=ui.snap;
-    if (!page || node?.agent!=='codex' || isDirectTask(node) || changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
+    if (!page || node?.agent!=='codex' || changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
         snap?.remoteUnavailable || !['local','remote-bridged'].includes(snap?.hubMode) ||
         (!isOrcaFrame && !clientLocal(snap))) return '';
+    if (isDirectTask(node) && isOrcaFrame) return '';
     const bridged=snap.hubMode==='remote-bridged';
     const local=bridged ? snap.hubConfig?.workerId : 'local';
     const host=relayTargetHost(node) || page.projectHost || 'auto';
@@ -12641,13 +12960,13 @@ SOFTWARE.
         !(host===local || (!bridged && host==='auto')) ||
         (node.orcaSessionId && owner && owner!==local) ||
         !snap.catalog?.hosts?.some(h=>h.id===local && h.online)) return '';
-    return JSON.stringify([page.id,node.id,node.orcaSessionId,local]);
+    return JSON.stringify([page.id,node.id,node.orcaSessionId,local,isDirectTask(node)]);
   }
 
   function browserDraftIssue(page,node,text,enabled=false) {
     if (!enabled && !hasBrowserRule(text)) return '';
     if (emptyBrowserDraft(text)) return '请填写本轮浏览器任务';
-    if (!browserTarget(page,node) || isOrcaFrame) return '后台浏览器仅适用于本机 Dashboard 的托管 Codex，草稿已保留';
+    if (!browserTarget(page,node) || isOrcaFrame) return '后台浏览器仅适用于本机 Dashboard 的 Codex，草稿已保留';
     if (browserService.state!=='ready') return '请先完成浏览器准备并关闭登录窗口';
     return '';
   }
@@ -12658,7 +12977,7 @@ SOFTWARE.
     if (isOrcaFrame) return `<button type="button" class="tactile-pill" data-action="open-external-url"
       data-url="http://127.0.0.1:18960/" title="请在本机 Dashboard 使用后台浏览器">本机 Dashboard ↗</button>`;
     return `<button type="button" class="tactile-pill" data-action="background-browser"
-      data-target="${esc(target)}" title="按需下载 Chromium 并注册 MCP，仅发送时附加本轮说明，不会发送">后台浏览器</button>`;
+      data-target="${esc(target)}" title="${isDirectTask(node)?'准备专用 Chromium，仅本轮启用，不修改全局注册':'按需下载 Chromium 并注册 MCP，仅发送时附加本轮说明，不会发送'}">后台浏览器</button>`;
   }
 
   // The local profile is shared. Only an explicit button click can start login.
@@ -12705,12 +13024,14 @@ SOFTWARE.
       updateSendAvailability();
     }
     try {
-      const result=await requestHub('mindflow.browser',{op});
+      const direct=isDirectTask(browserContext()?.node);
+      const result=await requestHub('mindflow.browser',{op:direct && op==='ensure'?'ensureDirect':op});
+      if (result?.directOnly && !isDirectTask(browserContext()?.node)) throw Error('请重新准备本机 Codex 浏览器');
       if (!Object.hasOwn(browserStates,result?.state)) throw Error('无法读取浏览器状态');
       if (result.state==='idle') throw Error('服务已重启，请重新准备');
       service.state=result.state;
       service.message=result.message || '';
-      service.registeredNow ||= result.registeredNow===true;
+      service.registeredNow = !result.directOnly && (service.registeredNow || result.registeredNow===true);
     } catch (err) {
       service.state='error';
       service.message=err.message || '请检查本机服务后重试';
@@ -12780,13 +13101,13 @@ SOFTWARE.
     panel.hidden=!ctx || (!marked && !remember);
     if (panel.hidden) return;
     const state=!local?'away':!marked?'paused':service.state;
-    const label=state==='away'?'请切回本机托管 Codex':state==='paused'?'本轮已取消':browserStates[state];
+    const label=state==='away'?'请切回本机 Codex':state==='paused'?'本轮已取消':browserStates[state];
     const pending=['preparing','opening','login'].includes(state);
     const hint=state==='ready'?'':state==='login'?'请在独立空白窗口自行输入网址并登录。关窗后自动恢复。':
       state==='away'?'可取消本轮后继续普通聊天。':state==='paused'?'下轮将恢复默认设置。':service.message;
     const html=`<div role="status"><strong>${pending?ICONS.spinner:''}后台浏览器 · ${label}</strong>
       ${hint?`<span>${esc(hint)}</span>`:''}</div>
-      ${local && marked && service.registeredNow?'<small>首次注册完成，已有会话可能需要新开才能使用。</small>':''}
+      ${local && marked && !isDirectTask(ctx.node) && service.registeredNow?'<small>首次注册完成，已有会话可能需要新开才能使用。</small>':''}
       <div class="browser-actions">
         ${local?`<label><input type="checkbox" ${remember?'checked':''}>此任务默认使用</label>`:''}
         ${state==='ready'?'<button type="button" data-browser="login">打开登录窗口</button>':''}
@@ -12823,6 +13144,185 @@ SOFTWARE.
       }
     };
   }
+
+  // The selected project includes every mapped workspace, even those outside
+  // the recent activity overview. Opening the list performs no file requests.
+  ;(()=>{
+    const trigger=document.createElement('button');
+    trigger.className='icon-pill-btn';
+    trigger.id='project-deliveries';
+    trigger.title='项目交付中心';
+    trigger.setAttribute('aria-label',trigger.title);
+    trigger.setAttribute('aria-haspopup','dialog');
+    trigger.innerHTML=ICONS.file+'<span class="hide-mobile-text">交付</span>';
+    byId('mf-guide').before(trigger);
+
+    const dialog=document.createElement('dialog');
+    dialog.id='delivery-center';
+    dialog.setAttribute('aria-labelledby','delivery-heading');
+    dialog.innerHTML=`
+      <header><div><small>项目交付中心</small><h2 id="delivery-heading"></h2></div>
+        <button type="button" aria-label="关闭交付中心" autofocus>${ICONS.close}</button></header>
+      <nav aria-label="交付范围"></nav>
+      <input type="search" placeholder="搜索任务、文件、类型或网址" aria-label="搜索项目交付">
+      <div class="delivery-results"></div>`;
+    document.body.append(dialog);
+    const results=dialog.querySelector('.delivery-results'),search=dialog.querySelector('input');
+    const nav=dialog.querySelector('nav');
+    dialog.querySelector('button').onclick=()=>dialog.close();
+    dialog.addEventListener('keydown',event=>event.stopPropagation());
+    let rows=[],scope=0,revision=0;
+    dialog.onclose=()=>{ revision++; rows=[]; results.onclick=null; results.replaceChildren(); search.value=''; };
+
+    trigger.onclick=()=>{
+      const page=activePage();
+      if (!page || pendingProject || ui.activeOverview) return showToast('请先选择一个项目下的子项目');
+      const group=projectGroups(ui.snap).find(g=>g.items.some(i=>i.page===page));
+      if (!group) return showToast('项目尚未加载');
+      byId('delivery-heading').textContent=group.label;
+      rows=[];
+      for (const {page,label} of group.items) {
+        if (!page) continue;
+        for (const node of page.nodes) {
+          if (isLegacyCodex(node)) continue;
+          const items=taskDeliveries(page,node,turnFiles.items(page,node));
+          for (const item of items) rows.push({item,page,node,label});
+        }
+      }
+      rows.sort((a,b)=>Number(a.item.history)-Number(b.item.history));
+      scope=0;
+      render();
+      dialog.showModal();
+    };
+    nav.onclick=event=>{
+      const button=event.target.closest('button');
+      if (!button) return;
+      scope=Number(button.dataset.scope);
+      render();
+      nav.children[scope].focus();
+    };
+    search.oninput=render;
+
+    function render() {
+      revision++;
+      const query=search.value.trim().toLowerCase();
+      const matches=rows.filter(({item,node,label})=>
+        [item.title,item.type,item.target,node.title,label].some(s=>s?.toLowerCase().includes(query)));
+      const current=matches.filter(r=>!r.item.history).length;
+      const counts=[matches.length,current,matches.length-current];
+      nav.innerHTML=['全部','本轮','历史归档'].map((label,i)=>
+        `<button data-scope="${i}" aria-pressed="${scope===i}">${label} ${counts[i]}</button>`).join('');
+      const selected=matches.filter(r=>!scope || r.item.history===(scope===2));
+      const tasks=new Set(selected.map(r=>r.node)).size;
+      results.innerHTML=`<small role="status">${tasks} 个任务 · ${selected.length} 项${scope===1?' · 各任务最近完成的一轮':' · 同路径仅列当前文件'}</small>`+
+        (selected.map(({item,node,label},i)=>{
+          const web=item.kind==='url';
+          return `<article>
+            <small>${item.history?'历史归档':'本轮'} · ${esc(label)} / ${esc(node.title || '未命名任务')}</small>
+            <div class="delivery-name"><b>${esc(item.type)}</b><strong>${esc(item.title)}</strong></div>
+            <small dir="ltr">${esc(web?item.target:item.key)}</small>
+            <div class="delivery-actions" data-index="${i}">${web?
+              `<button value="web">打开网站 · ${esc(new URL(item.target).hostname)} ${ICONS.external}</button>`:
+              '<button value="preview">只读预览</button><button value="save">下载</button>'}</div>
+            <div class="delivery-content" role="status"></div>
+          </article>`;
+        }).join('') || '<p>暂无匹配的交付</p>');
+      results.scrollTop=0;
+      results.onclick=event=>{
+        const button=event.target.closest('button');
+        if (!button) return;
+        const bar=button.parentElement;
+        const row=selected[Number(bar.dataset.index)];
+        if (button.value==='web') return openExternalUrl(row.item.target);
+        void access(row,button.value,bar,revision);
+      };
+    }
+
+    async function access({page,node,item},action,bar,version) {
+      const content=bar.nextElementSibling;
+      if (action==='preview' && content.querySelector('pre,img')) {
+        content.replaceChildren();
+        bar.firstElementChild.textContent='只读预览';
+        return;
+      }
+      const fresh=()=>dialog.open && version===revision && bar.isConnected;
+      const check=()=>{
+        if (ui.snap.remoteUnavailable) throw Error('Hub 连接中断，请恢复后重试');
+        const owner=ui.snap.pages.find(p=>p.id===page.id);
+        const task=owner?.nodes.find(n=>n.id===node.id);
+        if (!fresh() || !task || task.orcaSessionId!==node.orcaSessionId ||
+          (task.workDir || owner.workDir)!==(node.workDir || page.workDir) ||
+          !taskDeliveries(owner,task,turnFiles.items(owner,task)).some(f=>f.key===item.key && f.history===item.history))
+          throw Error('交付已变化，请重新打开交付中心');
+      };
+      for (const b of bar.children) b.disabled=true;
+      bar.firstElementChild.textContent='只读预览';
+      content.textContent='正在核对文件…';
+      try {
+        check();
+        const host=node.sessionHost || node.launchedHost || (node.host!=='auto' && node.host) || page.projectHost || 'local';
+        const input={host,pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId,
+          workDir:node.workDir || page.workDir || '',filePath:item.link.path};
+        if (!item.history) {
+          const chat=await callHub('mindflow.readChat',{pageId:page.id,nodeId:node.id,sessionHost:host,expectedSessionId:node.orcaSessionId});
+          const confirmed=chat.state==='done' && !chat.pendingQuestion &&
+            (!chat.orcaSessionId || chat.orcaSessionId===node.orcaSessionId) &&
+            collectTurnDeliverables({...chat,page,node}).find(f=>f.target===item.target);
+          if (!confirmed) throw Error('当前会话无法确认该交付，请打开任务核对');
+          if (chat.epoch && Number.isSafeInteger(confirmed.ordinal)) input.cursor={epoch:chat.epoch,before:confirmed.ordinal+1};
+          check();
+        }
+        const image=/^(PNG|JPEG|JPG|GIF|WEBP)$/.test(item.type);
+        const binary=/^(PDF|DOCX?|XLS[XM]?|PPTX?|ZIP|7Z|RAR|TAR|T?GZ|BZ2|XZ|MP[34]|MOV|M4[AV]|WAV|FLAC|AAC|OGG|WEBM|AVI|MKV|KEY|PAGES|NUMBERS|OD[STP]|EPUB|PSD|HEIC|TIFF?|BMP|ICO|AVIF)$/.test(item.type);
+        if (binary && action==='preview') throw Error('此格式不支持在线预览，请下载后查看');
+        if (action==='preview') {
+          if (image) {
+            const {dataUrl}=await callHub('mindflow.readImage',{...input,path:chatFilePath(item.link,input.workDir) || input.filePath});
+            check();
+            if (!/^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/]+=*$/.test(dataUrl)) throw Error('无法确认图片格式');
+            const img=document.createElement('img');
+            img.alt=item.title;
+            img.src=dataUrl;
+            content.replaceChildren(img);
+          } else {
+            const {text,truncated,directory}=await callHub('mindflow.readTaskFile',input);
+            check();
+            if (directory || typeof text!=='string') throw Error('未获取到文件内容');
+            const pre=document.createElement('pre');
+            pre.textContent=text || '空文件';
+            content.replaceChildren(pre);
+            if (truncated) content.append('仅显示前 64 KB');
+          }
+          bar.firstElementChild.textContent='收起预览';
+          return;
+        }
+        // Preview text may be truncated or re-encoded. Always download original bytes.
+        const result=await callHub('mindflow.downloadTaskFile',{pageId:page.id,nodeId:node.id,
+          expectedSessionId:node.orcaSessionId,filePath:item.link.filePath,cursor:input.cursor});
+        check();
+        if (!result || result.name!==item.title || !Number.isSafeInteger(result.size) ||
+            result.size<0 || result.size>16*1024*1024 || result.directory || result.truncated ||
+            result.base64?.length!==4*Math.ceil(result.size/3))
+          throw Error('无法下载完整文件，请检查设备版本和归档权限');
+        const blob=decode(result.base64);
+        if (blob.size!==result.size) throw Error('文件不完整，请重试');
+        const a=document.createElement('a');
+        a.download=item.title;
+        a.href=URL.createObjectURL(blob);
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+        content.textContent='已请求下载';
+      } catch(error) {
+        if (fresh()) content.textContent=error.message || '文件不可用';
+      } finally {
+        for (const b of bar.children) b.disabled=false;
+      }
+    }
+    function decode(base64) {
+      if (typeof base64!=='string') throw Error('原文件不可用');
+      return new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'application/octet-stream'});
+    }
+  })();
 
   // Parse only, never render. Linkification would turn filenames such as notes.md
   // into websites. Keep original targets for the chat opener and its access checks.
@@ -12907,6 +13407,18 @@ SOFTWARE.
     }
   }
 
+  function deliveryWebsite(target,label='') {
+    let url,path;
+    try {
+      url=new URL(target);
+      path=decodeURIComponent(url.pathname);
+    } catch { return; }
+    if (url.username || url.password || !url.hostname || unsafeDeliveryText.test(path) || internalDeliveryPath(path)) return;
+    const title=label.trim() || url.hostname;
+    const type=deliveryFile(path)?.type || (/\/(?:docx?|wiki|sheets?|document|spreadsheets|presentation)\//i.test(url.pathname)?'云文档':'网页');
+    return {key:url.href,title,type,kind:'url'};
+  }
+
   function collectTurnDeliverables({entries,node={},page={},cursor}={}) {
     if (!Array.isArray(entries) || node.hasPendingQuestion || (node.liveState && node.liveState!=='done')) return [];
     const start=entries.findLastIndex(e=>e?.role==='user');
@@ -12943,15 +13455,8 @@ SOFTWARE.
       if (!link || unsafeDeliveryText.test(link.path || target) || unsafeDeliveryText.test(label)) return;
       if (link.kind==='external') {
         if (!explicit) return;
-        let url,path;
-        try {
-          url=new URL(target);
-          path=decodeURIComponent(url.pathname);
-        } catch { return; }
-        if (url.username || url.password || !url.hostname || unsafeDeliveryText.test(path) || internalDeliveryPath(path)) return;
-        const title=label.trim() || url.hostname;
-        const type=deliveryFile(path)?.type || (/\/(?:docx?|wiki|sheets?|document|spreadsheets|presentation)\//i.test(url.pathname)?'云文档':'网页');
-        if (!items.has(url.href)) items.set(url.href,{kind:'url',target,title,type,ordinal:reply.ordinal});
+        const web=deliveryWebsite(target,label);
+        if (web && !items.has(web.key)) items.set(web.key,{kind:'url',target,title:web.title,type:web.type,ordinal:reply.ordinal});
         return;
       }
       if (!linked && !link.filePath.includes('/') && recorded.has(link.filePath)) {
@@ -12970,13 +13475,48 @@ SOFTWARE.
     return [...items.values()];
   }
 
+  // Deduplicate within a task only. The same path on two workers can refer to
+  // entirely different files. Archives describe paths, not immutable versions.
+  function taskDeliveries(page,node,current) {
+    const result=new Map(),dir=node.workDir || page.workDir;
+    const resolve=path=>outputPathKey(!dir || /^(?:\/|~\/)/.test(path)?path:dir+'/'+path);
+    const inputs=new Set();
+    for (const input of node.inputs || []) {
+      const path=input?.filePath || input?.path || input?.url;
+      if (typeof path!=='string') continue;
+      const link=classifyChatLink(path);
+      if (link?.kind==='file') inputs.add(resolve(link.filePath));
+      if (link?.kind==='external') inputs.add(deliveryWebsite(path)?.key);
+    }
+    function add(item,history) {
+      if (typeof item.target!=='string' || unsafeDeliveryText.test(item.target)) return;
+      const link=classifyChatLink(item.target);
+      if (!link) return;
+      let key,info;
+      if (link.kind==='external') {
+        info=deliveryWebsite(link.url);
+        if (!info) return;
+        key=info.key;
+      } else {
+        if (unsafeDeliveryText.test(link.path) || internalDeliveryPath(link.filePath)) return;
+        key=resolve(link.filePath);
+        info={kind:'file',...deliveryFile(link.filePath)};
+        if (!info.title) return;
+      }
+      if (!inputs.has(key) && !result.has(key)) result.set(key,{...info,...item,key,history,link});
+    }
+    for (const file of current) add(file,false);
+    for (const output of cleanNodeOutputs(node.outputs)) add({target:output.filePath || output.url},true);
+    return [...result.values()];
+  }
+
   // This list belongs to a single transcript. The node's archived output rail is independent.
   const turnFiles=ui.turnFiles=(()=>{
     const panel=byId('turn-files');
     const toggle=byId('turn-files-toggle'), list=byId('turn-files-list'), more=byId('turn-files-more');
     const hint=byId('turn-files-hint');
     const limit=3;
-    const counts=new Map();
+    const deliveries=new Map();
     let owner='',requested=false,signature='',count=0,loaded=false,turn='';
     const key=(page,node)=>JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId]);
     function eligible(page,node) {
@@ -12984,18 +13524,21 @@ SOFTWARE.
         node.liveState==='done' && !node.hasPendingQuestion && !ui.busyNodes.has(node.id) &&
         !getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && !o.stopped && (o.state==='sending' || o.state==='sent'));
     }
-    // A snapshot is a hint for the card only. Never open a file until the
+    // A snapshot is a hint for lists and counts. Never open a file until the
     // current transcript confirms the link and its message ordinal.
-    function size(page,node) {
-      if (!eligible(page,node)) return 0;
+    function items(page,node) {
+      if (!eligible(page,node)) return [];
       const id=key(page,node), text=node.lastAssistantMessage || '';
-      const cached=counts.get(id);
-      if (cached?.text===text) return cached.count;
-      if (!text) return 0;
+      const cached=deliveries.get(id);
+      if (cached?.text===text) return cached.files;
+      if (!text) return [];
       const entries=[{role:'user',text:node.prompt},{role:'assistant',text}];
-      const count=collectTurnDeliverables({entries,node,page}).length;
-      counts.set(id,{text,count});
-      return count;
+      const files=collectTurnDeliverables({entries,node,page});
+      deliveries.set(id,{text,files});
+      return files;
+    }
+    function size(page,node) {
+      return items(page,node).length;
     }
     function active(page,node) {
       return requested && owner===key(page,node);
@@ -13067,6 +13610,7 @@ SOFTWARE.
     }
     function show(page,node,chat) {
       if (!ui.inspectorOpen || activePage()?.id!==page.id || ui.inspectorNodeId!==node.id) return;
+      if (isDirectTask(node)) refreshDirectModelLabel(node,chat);
       if (!eligible(page,node) || chat.state!=='done' || chat.pendingQuestion) return clear();
       check(page,node);
       const user=chat.entries.findLast(e=>e.role==='user');
@@ -13076,12 +13620,12 @@ SOFTWARE.
       const files=collectTurnDeliverables({entries:chat.entries,node,page,cursor:chat.cursor});
       const rows=files.map(row).filter(Boolean);
       const html=rows.join('');
-      if (loaded && signature===html && counts.get(owner)?.text===(node.lastAssistantMessage || '')) return;
+      if (loaded && signature===html && deliveries.get(owner)?.text===(node.lastAssistantMessage || '')) return;
       owner=key(page,node);
       loaded=true;
       signature=html;
       count=rows.length;
-      counts.set(owner,{text:node.lastAssistantMessage || '',count});
+      deliveries.set(owner,{text:node.lastAssistantMessage || '',files});
       if (!count && requested) {
         requested=false;
         if (cleanNodeOutputs(node.outputs).length) saveInsMetaOpen(true);
@@ -13102,10 +13646,10 @@ SOFTWARE.
         showTaskDetails(page,node);
       }
     }
-    return {show,check,clear,size,active,flip,fallback};
+    return {show,check,clear,size,items,active,flip,fallback};
   })();
 
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,atStart=true,modelId='',models=[],previewImages=true,epoch=''}={}) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,atStart=true,modelId='',models=[],previewImages=true,epoch='',runtime='Orca'}={}) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -13113,8 +13657,11 @@ SOFTWARE.
         </div>`;
     }
 
+    const stopNote='<div class="sys-note-pill">当前轮已停止</div>';
+    const stopped=e=>e?.kind==='error' && (e.text==='直连任务已停止' || e.state==='interrupted');
     const progress=!readOnly && ['working','waiting'].includes(chatState);
     if (!Array.isArray(entries) || (!entries.length && !progress)) {
+      if (chatState==='interrupted') return stopNote;
       if (readOnly) return '<div class="history-empty">暂无历史消息。</div>';
       return `<div style="margin:auto;color:var(--muted);font-size:12px">暂无消息，可在下方输入指令。</div>`;
     }
@@ -13160,10 +13707,11 @@ SOFTWARE.
 
     const latestFailure=chatState==='failed' ? entries.findLast(e=>e.kind==='error') : null;
     function errorCard(e) {
+      if (stopped(e)) return stopNote;
       const issue=deliveryIssue(e.text) || deliveryIssue(e.detail);
       if (issue) {
         return `<div class="turn-error" role="group" aria-label="${issue}">
-          <strong>${issue}</strong><div>${sessionPauseHint(issue)}</div></div>`;
+          <strong>${issue}</strong><div>${sessionPauseHint(issue,runtime)}</div></div>`;
       }
       const seconds=Math.round((e.durationMs || 0)/1000);
       const duration=seconds ? (seconds>=60?Math.floor(seconds/60)+' 分 ':'')+seconds%60+' 秒' : '';
@@ -13234,13 +13782,14 @@ SOFTWARE.
         ${relayEnvelope || text !== decoded || text === unpacked.text || images.length || files.length ? '' : '<details class="prompt-source"><summary>附加上下文 · 查看原文</summary><pre>'+esc(rawText)+'</pre></details>'}
         <div class="msg-actions">
           <button class="mini-tool" data-chat="copy" title="复制消息" aria-label="复制消息">${ICONS.copy}</button>
-          ${isUser && !readOnly ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
+          ${isUser && !e.answerQuestion && !readOnly ? '<button class="mini-tool" data-chat="reuse">重新编辑</button>' : ''}
         </div>
       </article>`);
     }
     flushTools();
 
     if (latestFailure) blocks.push(errorCard(latestFailure));
+    if (chatState==='interrupted' && !stopped(entries.at(-1))) blocks.push(stopNote);
     if (blocks.length === 0) {
       return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
     }
@@ -13377,6 +13926,7 @@ SOFTWARE.
         if (Number.isSafeInteger(prior.ordinal)) opt.afterOrdinal=Math.max(opt.afterOrdinal ?? -1,prior.ordinal);
       }
       const index=users.findIndex((entry,i)=>{
+        if (entry.answerQuestion && !opt.answerQuestion) return false;
         if (Number.isSafeInteger(opt.afterOrdinal) && Number.isSafeInteger(entry.ordinal)
           ? entry.ordinal<=opt.afterOrdinal : i<(opt.baselineUserCount || 0)) return false;
         const raw=String(entry.text || entry.content || entry.summary || '').trim();
@@ -13867,7 +14417,8 @@ SOFTWARE.
         chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state,next);
         renderPendingQuestion(owner,current,chat);
       }
-      if (chat.state==='failed' && !chat.entries.some(e=>e.kind==='error' && e.ordinal===chat.journal?.errorEntry?.ordinal)) {
+      if (chat.state==='failed' && !(isDirectTask(current) && chat.entries.at(-1)?.kind==='error') &&
+          !chat.entries.some(e=>e.kind==='error' && e.ordinal===chat.journal?.errorEntry?.ordinal)) {
         chat.entries.push(chat.journal?.errorEntry || {kind:'error',text:chat.lastError || current.lastError || '未能完成此回复'});
       }
       if (chat.state!=='offline') box.history=chat;
@@ -13896,7 +14447,7 @@ SOFTWARE.
         modelMeta.cleanLabel,
         chat.state,
         chat.offlineHostLabel,!box.stepSid && !isLegacyCodex(current),
-        {readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
+        {runtime,readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
       const messages = chat.entries || [];
       paintChat(box,html,messages,older?'older':undefined);
@@ -13952,6 +14503,7 @@ SOFTWARE.
         if (!next.some(x=>x.id===q.id)) localQueuedAttachments.delete(q.id);
       }
       for (const q of next) ledger.enqueuing.delete(q.id);
+      for (const id of ledger.unconfirmed || []) if (!next.some(q=>q.id===id)) ledger.unconfirmed.delete(id);
       ledger.base = next;
       ledger.revision = revision;
       ledger.paused=Boolean(node.queuePaused);
@@ -13963,7 +14515,8 @@ SOFTWARE.
       node.sessionBlockReason=ledger.session.reason;
       node.queueFailure=ledger.session.failure;
     }
-    const items = ledger.base.slice();
+    const items = ledger.base.map(q=>ledger.unconfirmed?.has(q.id) && !q.sendError
+      ? {...q,sendError:'插队结果未确认，请核对原会话'} : q);
     for (const {input} of ledger.writes) applyQueueOp(items,input,ledger.enqueuing.get(input.itemId));
     for (const [id,until] of ledger.suppressed) if (until<=Date.now()) ledger.suppressed.delete(id);
     ledger.view = node.messageQueue = items.filter(q=>!ledger.suppressed.has(q.id));
@@ -13995,18 +14548,19 @@ SOFTWARE.
   }
 
   async function resumeMessageQueue(page,node) {
+    if (node.recovery && recoveryNotice(node)?.checking) return showToast('自动核对中，请稍候');
     if (!node.sessionBlocked) return writeQueue(page,node,{op:'resume'});
     const expectedSessionId=node.orcaSessionId;
     if (!expectedSessionId) return showToast('请先刷新并核对会话绑定');
     const at=node.sessionBlockedAt;
     const time=Number.isFinite(at) && at>0 ? '暂停时间 '+new Date(at).toLocaleString()+'。' : '';
-    const detail=time+sessionPauseHint(sessionPauseLabel(node))+' 恢复不会自动重发。'+
-      (node.messageQueue?.length?'原有待发项请逐条核对，已收到或已在 Orca 排队的请移除，确认未收到再手动插队。':
+    const detail=time+sessionPauseHint(sessionPauseLabel(node),chatRuntime(node))+' 恢复不会自动重发。'+
+      (node.messageQueue?.length?'原有待发项请逐条核对，已收到或已在排队的请移除，确认未收到再手动插队。':
         '当前没有待发项。请逐条核对原会话，确认未收到后再恢复草稿、手动发送。');
     if (!await askAction('已核对会话和待发项？',detail,'已核对，恢复派发')) return;
     const current=activePage(), live=current?.nodes.find(n=>n.id===node.id);
     if (current?.id!==page.id || ui.inspectorNodeId!==node.id || !live?.sessionBlocked ||
-        live.orcaSessionId!==expectedSessionId || live.sessionBlockedAt!==at || live.sessionBlockReason!==node.sessionBlockReason ||
+        (live.recovery && recoveryNotice(live)?.checking) || live.orcaSessionId!==expectedSessionId || live.sessionBlockedAt!==at || live.sessionBlockReason!==node.sessionBlockReason ||
         live.queueRevision!==node.queueRevision) return showToast('会话或待发项已变化，请重新核对');
     return writeQueue(current,live,{op:'resume',expectedSessionId,reviewed:true});
   }
@@ -14054,6 +14608,7 @@ SOFTWARE.
         if (saved?.queueRevision && (!input.reviewed || saved.orcaSessionId===ledger.session?.sid)) reconcileNodeQueue(pageId,saved);
         else applyQueueOp(ledger.base,input,ledger.enqueuing.get(itemId));
         if (removing && !snapshot.dispatchQueued) {
+          ledger.unconfirmed?.delete(itemId);
           ledger.suppressed.set(itemId,Date.now()+10000);
           localQueuedAttachments.delete(itemId);
           if (withdrawn && origin?.needsAttachments) restoreQueueDraft(origin,'',withdrawn);
@@ -14062,6 +14617,7 @@ SOFTWARE.
         // The enqueue POST can have succeeded even though its response was lost.
         // Read the server's queue by item ID before putting a second copy in the draft.
         const ambiguous=(op==='enqueue' || op==='sendNow') && deliveryUnconfirmed(err);
+        if (ambiguous && op==='sendNow') (ledger.unconfirmed ||= new Set()).add(itemId);
         if (ambiguous && op==='enqueue') await reloadSnapshot();
         if (op==='enqueue') {
           const cancelled = ledger.writes.some(w=>w.input.itemId===itemId && w.input.op==='remove');
@@ -14087,7 +14643,7 @@ SOFTWARE.
         if (ambiguous && op==='enqueue' && ledger.base.some(q=>q.id===itemId)) {
           showToast('已在待发队列中找到这条消息，无需重复添加');
         } else if (issue || ambiguous) {
-          showToast(issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue) :
+          showToast(issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue,chatRuntime(node)) :
             '发送结果未确认。请先核对待发队列和原会话，避免重复发送。');
         } else showToast((op==='reorder'?'队列顺序保存失败 · ':'')+err.message);
       }
@@ -14211,8 +14767,11 @@ SOFTWARE.
     const carry=Boolean(node.orcaSessionId && sessionRelay(node)==='conversation');
     const blocked=Boolean(node.sessionBlocked);
     const reviewing=ledger.writes.some(w=>w.input.op==='resume');
-    const hideNow=carry || blocked;
-    const sig = JSON.stringify([key,hideNow,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const wait=node.hasPendingQuestion?'等你答复后继续':node.liveState==='offline'?'等待设备上线':
+      ['working','waiting','blocked'].includes(node.liveState)?'等待当前轮结束':'等待派发';
+    const recovery=node.recovery && recoveryNotice(node);
+    const hideNow=carry || blocked || recovery?.checking;
+    const sig = JSON.stringify([key,wait,hideNow,recovery?.reason,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (blocked && !reviewing) tray.scrollTop=0;
@@ -14222,7 +14781,7 @@ SOFTWARE.
       if (getNodeOptimisticSends(node.id).some(o=>o.pageId===page.id && ['failed','unconfirmed'].includes(o.state)))
         repaintOptimisticInPlace(node.id);
     }
-    if (!queue.length && !blocked) {
+    if (!queue.length && !blocked && !recovery) {
       tray.hidden = true;
       tray.innerHTML = '';
       return;
@@ -14235,21 +14794,24 @@ SOFTWARE.
     const pause=blocked ? `<div class="session-pause">
       <header><strong>${issue} · 已暂停派发</strong>
       <button type="button" class="mini-tool" data-action="resume-message-queue" ${reviewing?'disabled':''}>${reviewing?'恢复中…':'核对并恢复派发'}</button></header>
-      <p role="status">${sessionPauseHint(issue)}${queue.length?'':' 当前没有待发项，恢复不会重发消息。'}</p></div>` : '';
-    let header=pause;
+      <p role="status">${sessionPauseHint(issue,chatRuntime(node))}${queue.length?'':' 当前没有待发项，恢复不会重发消息。'}</p></div>` : '';
+    const notice=recovery?`<div class="queue-head" role="status">${esc(recovery.reason)} · ${esc(recovery.action)}</div>`:'';
+    let header=recovery?.checking?notice:pause;
     if (!header && node.queuePaused) {
       header='<button class="mini-tool" data-action="resume-message-queue">'+
         (node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>';
     } else if (!header && queue.some(q=>q.sendError && queueErrorLabel(q.sendError)==='待核对')) {
       header='<div class="queue-head">待核对项不会自动发送。已收到请移除，确认未收到再'+(carry?'撤回修改':'插队')+'。</div>';
-    } else if (!header && movable) header=`<div class="queue-head">排队 · ${queue.length}</div>`;
-    tray.innerHTML = header +
+    } else if (!header && queue.some(q=>q.sendError)) {
+      header='<div class="queue-head">发送失败 · 核对后插队或撤回修改</div>';
+    } else if (!header && movable) header=`<div class="queue-head">排队 · ${queue.length} 条待发 · ${wait}</div>`;
+    tray.innerHTML = (recovery?.checking?'':notice) + header +
       queue.map((q, idx) => {
         const text=browserText(q.text || '');
         const visible=text.includes('【') ? queueDisplayText(q) : text;
         const pending=ledger.enqueuing.has(q.id);
         const state=q.sendError ? (blocked?'待核对':queueErrorLabel(q.sendError))
-          : pending?'正在加入队列…':node.queuePaused?'已暂停':'排队中';
+          : pending?'正在加入队列…':node.queuePaused?'已暂停':movable?'排队中':'待发 · '+wait;
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
         return `<div class="queue-card${q.sendError?' review':''}${movable?' movable':''}" data-qid="${esc(q.id)}" tabindex="0"
@@ -14282,16 +14844,16 @@ SOFTWARE.
     const itemId = btn.dataset.qid;
     let node = page.nodes.find(n=>n.id===nodeId);
     if (!node || queueTray.dataset.key!==queueKey(page.id,nodeId)) return;
-    if (op==='sendNow' && (node.sessionBlocked || sessionRelay(node)==='conversation')) return;
+    if (op==='sendNow' && ((node.recovery && recoveryNotice(node)?.checking) || node.sessionBlocked || sessionRelay(node)==='conversation')) return;
     const ledger = reconcileNodeQueue(page.id,node);
     const q = node.messageQueue.find(item=>item.id===itemId);
     if (!q) return;
     if (op==='sendNow' && hasBrowserRule(q.text)) return showToast('请先撤回修改，确认后台浏览器状态后再发送');
     if (op==='sendNow' && q.sendError) {
-      if (!await askAction('确认这条消息尚未送达？','请先核对 Orca 历史。已收到请移除待发项，确认未收到才插队发送。','确认未收到，插队发送')) return;
+      if (!await askAction('确认这条消息尚未送达？','请先核对 '+chatRuntime(node)+' 历史。已收到请移除待发项，确认未收到才插队发送。','确认未收到，插队发送')) return;
       const live=activePage()?.nodes.find(n=>n.id===nodeId);
       if (activePage()?.id!==page.id || ui.inspectorNodeId!==nodeId || !live || live.sessionBlocked ||
-          sessionRelay(live)==='conversation' || live.orcaSessionId!==node.orcaSessionId || live.queueRevision!==node.queueRevision ||
+          (live.recovery && recoveryNotice(live)?.checking) || sessionRelay(live)==='conversation' || live.orcaSessionId!==node.orcaSessionId || live.queueRevision!==node.queueRevision ||
           !live.messageQueue?.some(item=>item.id===itemId && item.sendError===q.sendError)) return showToast('待发项已变化，请重新核对');
       page=activePage();
       node=live;
@@ -14370,8 +14932,8 @@ SOFTWARE.
       const reason=err?.message || String(err);
       const issue=deliveryIssue(reason);
       const uncertain=issue ? issue!=='Orca 已退回' : deliveryUnconfirmed(err);
-      const hint=issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue)
-        :uncertain?unconfirmedHint(err):reason;
+      const hint=issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue,chatRuntime(curNode || optEntry))
+        :uncertain?unconfirmedHint(err,chatRuntime(curNode || optEntry)):reason;
       if (issue || uncertain) void reloadSnapshot();
       if (optEntry.state==='sent' || optEntry.persisted) {
         if (issue || uncertain) {
@@ -14388,7 +14950,7 @@ SOFTWARE.
       optEntry.state=uncertain && !optEntry.answerQuestion?'unconfirmed':'failed';
       if (uncertain) optEntry.uncertainAt=Date.now();
       optEntry.deliveryIssue=issue;
-      optEntry.manualReview=/投递结果未知|手动恢复|operation_unknown|ownership_unknown/i.test(reason);
+      optEntry.manualReview=(uncertain && optEntry.runtime==='direct') || /投递结果未知|手动恢复|operation_unknown|ownership_unknown/i.test(reason);
       optEntry.error=hint;
       if (!optEntry.answerQuestion) repaintOptimisticInPlace(targetNodeId);
       const visible=ui.inspectorOpen && ui.inspectorNodeId===targetNodeId && activePage()?.id===pageId;
@@ -14402,11 +14964,14 @@ SOFTWARE.
     }
   }
 
-  function unconfirmedHint(err) {
+  function unconfirmedHint(err,runtime) {
     const reason=err?.message || String(err);
     if (err?.name==='TimeoutError' || /超时|timed? ?out/i.test(reason))
       return '等待回执超时，送达未确认。请核对原会话和待发项，避免重复发送。';
-    if (deliveryIssue(reason)==='送达未确认') return '送达未确认。'+sessionPauseHint('送达未确认');
+    if (deliveryIssue(reason)==='送达未确认') {
+      const label=/发送结果未确认/.test(reason)?'未确认是否送达':'送达未确认';
+      return label+'。'+sessionPauseHint('送达未确认',runtime);
+    }
     return '连接中断，未确认是否送达。请先核对会话再重试。';
   }
 
@@ -14432,7 +14997,9 @@ SOFTWARE.
         pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId
       });
       clearDispatch(node.id);
-      for (const opt of getNodeOptimisticSends(node.id)) opt.stopped=true;
+      for (const opt of getNodeOptimisticSends(node.id)) {
+        if (opt.pageId===page.id && opt.state==='sent') opt.stopped=true;
+      }
       acceptChatSnapshot(snapshot);
       renderAll(true);
       showToast(({paused:'计划已暂停',already_done:'当前会话已结束',aborted:'已取消派发'})[mode] || '已请求停止当前对话');
@@ -14815,11 +15382,22 @@ SOFTWARE.
   async function recoverFailedTurn(op) {
     const box=byId('ins-messages'),chat=box.history,inp=byId('ins-input');
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const recovery=node?.recovery && recoveryNotice(node);
+    if (op==='retry' && recovery && (recovery.checking || node.recovery.reason==='receipt')) return showToast(recovery.action);
     if (node?.sessionBlocked && op==='retry') return showToast('请先核对会话并恢复派发');
+    if (ui.hasUnconfirmedSend?.(activePage(),node) && op==='retry') return showToast('仍有未确认的发送，请先核对会话');
     if (!node || isLegacyCodex(node) || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
         chat.orcaSessionId!==node.orcaSessionId || (node.failureKey && chat.failureKey!==node.failureKey) || ui.busyNodes.has(node.id)) return;
-    const user=chat.entries.findLast(e=>e.role==='user' && (!chat.journal?.errorEntry || e.ordinal<chat.journal.errorEntry.ordinal));
+    const failure=chat.journal?.errorEntry || chat.entries.findLast(e=>e.kind==='error');
+    if (failure && (deliveryIssue(failure.text) || deliveryIssue(failure.detail) || failure.text==='直连任务已停止'))
+      return showToast('请先核对原会话，未重发');
+    // An approval is a response to a specific question, never a new prompt.
+    const turns=chat.entries.filter(e=>e.role==='user' && (failure?.ordinal==null || e.ordinal==null || e.ordinal<failure.ordinal));
+    const user=turns.findLast(e=>!e.answerQuestion);
+    if (!user && turns.length) return showToast('请加载更早的记录，审批答复不能重发');
     const raw=user?.text || user?.content || chat.retryText || '';
+    // Older Orca journals store quoted answers without the structured marker.
+    if (op==='retry' && /^> [^\n]+\n\n/.test(raw)) return showToast('这条记录可能是答复，请核对后手动编辑');
     const decoded=unpackPrompt(raw);
     const text=browserText(decoded).trim();
     if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
@@ -14842,11 +15420,14 @@ SOFTWARE.
       const nodeId = ui.inspectorNodeId;
       const list = getNodeOptimisticSends(nodeId);
       const opt = list.find(x => x.id === optBtn.dataset.optId);
-      if (!opt || !['failed','unconfirmed'].includes(opt.state) || opt.pageId!==activePage()?.id) return;
+      if (!opt || opt.answerQuestion || !['failed','unconfirmed'].includes(opt.state) || opt.pageId!==activePage()?.id) return;
       const initialState=opt.state;
       let op=optBtn.dataset.optOp;
       let node=activePage()?.nodes.find(n=>n.id===nodeId);
       if (!node || opt.checking) return;
+      const recovery=node.recovery && recoveryNotice(node);
+      if (op!=='restore' && recovery?.checking) return showToast(recovery.action);
+      if (op==='retry' && recovery && node.recovery.reason==='receipt') op='review';
       if (op==='review' || (op==='retry' && (node.sessionBlocked || opt.manualReview))) {
         // Reviewing a hold never authorizes a second runNode, even on an old Dashboard.
         if (opt.originSid && node.orcaSessionId!==opt.originSid) return showToast('会话已变化，请核对原会话');
@@ -14863,14 +15444,14 @@ SOFTWARE.
           if (!live) return;
           if (live.sessionBlocked) return resumeMessageQueue(activePage(),live);
           if (opt.persisted) return showToast('会话中已有这条消息，未重复发送');
-          if (!await askAction('仍未确认送达','请核对 Orca 历史和待发项。若已收到或已在排队，请取消。恢复草稿不会发送消息。','恢复草稿')) return;
+          if (!await askAction('仍未确认送达','请核对 '+chatRuntime(node)+' 历史和待发项。若已收到或已在排队，请取消。恢复草稿不会发送消息。','恢复草稿')) return;
           if (!current() || !getNodeOptimisticSends(nodeId).includes(opt)) return;
           op='restore';
         } finally { opt.checking=false; }
       }
       if (op==='retry') {
         if (initialState==='unconfirmed') {
-          if (!await askAction('确认重试这条消息？','请核对 Orca 历史和待发项。若已收到或正在排队，请取消重试。','确认未收到，重试')) return;
+          if (!await askAction('确认重试这条消息？','请核对 '+chatRuntime(node)+' 历史和待发项。若已收到或正在排队，请取消重试。','确认未收到，重试')) return;
           // The user may have received a late echo while reviewing the dialog.
           // A cached or failed read cannot authorize a second POST.
           if (nodeId!==ui.inspectorNodeId || opt.pageId!==activePage()?.id ||
@@ -14883,7 +15464,7 @@ SOFTWARE.
               if (nodeId!==ui.inspectorNodeId || opt.pageId!==activePage()?.id) return;
               node=activePage().nodes.find(n=>n.id===nodeId);
               if (!node?.orcaSessionId || node.orcaSessionId===opt.previousSid)
-                return showToast('暂时无法核对新会话，未重试。请先检查 Orca 历史');
+                return showToast('暂时无法核对新会话，未重试。请先检查原会话历史');
             }
             if (!opt.persisted) fresh=await refreshInspectorChat(true);
           }
@@ -14891,7 +15472,7 @@ SOFTWARE.
           if (opt.persisted) return showToast('会话中已有这条消息，未重复发送');
           if (!fresh) return showToast('暂时无法核对最新记录，未重试。请先检查原会话');
           const journal=byId('ins-messages').history?.journal;
-          if (journal?.hasPendingQueue) return showToast('Orca 仍有待发消息，请先核对，未重试');
+          if (journal?.hasPendingQueue) return showToast(chatRuntime(node)+' 仍有待发消息，请先核对，未重试');
           const current=activePage()?.nodes.find(n=>n.id===nodeId);
           if (opt.pageId!==activePage()?.id || ui.inspectorNodeId!==nodeId || !current || current.sessionBlocked ||
               current.orcaSessionId!==node?.orcaSessionId || (opt.originSid && (opt.originSid!==current.orcaSessionId ||
@@ -14956,7 +15537,7 @@ SOFTWARE.
     const raw = String(entry.text || entry.content || entry.summary || '').trim();
     const text = entry.role === 'user' ? unpackPrompt(raw) : raw;
     if (action === 'copy') return void copyText(entry.role==='user'?browserText(text):text,'消息已复制');
-    if (action === 'reuse' && !composer.readOnly && !ev.target.closest('#ins-messages').stepSid) {
+    if (action === 'reuse' && !entry.answerQuestion && !composer.readOnly && !ev.target.closest('#ins-messages').stepSid) {
       if (composer.value.trim() && !await askAction('替换当前草稿？','输入框中未发送的内容将被这条消息替换。','替换草稿',true)) return;
       composer.value = restoreBrowserText(composer.dataset.key,text);
       composer.oninput();
@@ -15083,7 +15664,10 @@ SOFTWARE.
       const prev=steps.at(-1);
       const next=sequenceNode(prev.host,prev.dir);
       if (next.runtime==='direct') {
-        if (prev.runtime==='direct' && findHostMeta(prev.host).directEngines?.[prev.model.split('::')[0]]) next.model=prev.model;
+        if (prev.runtime==='direct' && findHostMeta(prev.host).directEngines?.[prev.model.split('::')[0]]) {
+          next.model=prev.model;
+          if (prev.effort) next.effort=prev.effort;
+        }
       } else if (findHostMeta(prev.host).orcaAvailable!==false && prev.runtime!=='direct') {
         next.model=prev.model;
         if (prev.runtime) next.runtime=prev.runtime;
@@ -15119,7 +15703,7 @@ SOFTWARE.
         ${tool('drop','移除','×')}</span>`:'';
       const available=editing?models(s):[];
       const fields=editing?`<select data-step="${esc(s.id)}" data-field="model" aria-label="${label}模型">
-        ${planOptions(available,planValue(s))}</select>
+        ${planOptions(available,planValue(s))}</select>${planEffort(s)}
         <input data-field="dir" data-step="${esc(s.id)}" aria-label="${label}直连工作目录" placeholder="运行设备上的绝对目录" value="${esc(s.dir || '')}" ${s.runtime==='direct'?'':'hidden'}>
         <textarea rows="3" maxlength="6000" data-step="${esc(s.id)}" data-field="prompt" aria-label="${label}要求" placeholder="这一步要做什么？">${esc(s.prompt)}</textarea>`:
         `<span>${esc(planModel(s.model,s.runtime))}</span><small>${planStates[s.state]||''}</small>`;
@@ -15131,6 +15715,7 @@ SOFTWARE.
     const button=planBtn, primary=(key,label)=>button(key,label,'cta');
     const heading=history?'派活记录':draft?'派活':plan.title;
     const header=`<header><strong>${esc(heading)}</strong>
+      ${draft&&!history&&plan.steps.some(s=>findHostMeta(s.host).directEngines)?button('refresh-models','刷新直连模型'):''}
       ${history?button('back','返回'):records.length?button('history','记录'):''}
       ${!history&&!draft?button('new','＋ 派活'):''}${button('close','关闭')}</header>`;
     const frame=body=>header+body+'<div class="plan-foot" role="status"></div>';
@@ -15152,7 +15737,7 @@ SOFTWARE.
       ${primary('dispatch',chain&&plan.steps.length>1?'派发 '+plan.steps.length+' 步':'派发')}</footer>`);
     }
     const approval=running&&['approval','manual'].includes(n.state);
-    const upstream=approval?n.deps.map(d=>plan.steps.find(s=>s.id===d.id)?.result).filter(Boolean):[];
+    const upstream=approval?n.deps.filter(d=>!n.selectedParent || d.id===n.selectedParent).map(d=>plan.steps.find(s=>s.id===d.id)?.result).filter(Boolean):[];
     const result=[...upstream,n.feedback,n.result].filter(Boolean).join('\n\n');
     const next=approval?primary('approve',n.kind==='work'?'确认实施':'确认继续'):
       running&&n.state==='failed'?primary('retry','重试'):plan.state==='paused'?primary('resume','继续'):'';
@@ -15169,19 +15754,52 @@ SOFTWARE.
 
   const planKinds={task:'任务',plan:'规划',work:'实施',review:'验收',human:'人工审批',condition:'条件判断',summary:'汇总'};
   const planStates={draft:'草稿',pending:'等待上游',manual:'待启动',approval:'待确认',sending:'派发中',running:'执行中',paused:'已暂停',done:'已完成',failed:'需处理',skipped:'已跳过',cancelled:'已取消'};
-  const directPlanModel=key=>/^(codex|antigravity)::default$/.test(key);
-  // Keep legacy Orca keys distinct even if the catalog calls a model "default".
-  const planValue=s=>s.runtime!=='direct' && directPlanModel(s.model)?'orca:'+s.model:s.model;
-  const planModel=(key,runtime)=>runtime==='direct'?directAgentName(key.split('::')[0])+' 直连 · CLI 默认':
+  // Preserve the runtime discriminator even when the destination only lists an Orca namesake.
+  const directPlanModel=(key,host)=>/^(codex|antigravity)::/.test(key) &&
+    (key.endsWith('::default') || !!findHostMeta(host).directModels);
+  const planValue=s=>s.runtime!=='direct' && directPlanModel(s.model,s.host)?'orca:'+s.model:s.model;
+  const planModel=(key,runtime)=>runtime==='direct'?directAgentName(key.split('::')[0])+' 直连 · '+(key.split('::')[1]==='default'?'CLI 默认':key.split('::')[1]):
     ui.snap.catalog.models?.find(m=>m.value===key)?.label || key?.split('::').pop() || '选择模型';
+  function planEffort(s) {
+    if (s.runtime!=='direct') return '';
+    const [agent,id]=s.model.split('::');
+    const host=findHostMeta(s.host);
+    if (host.directStatus?.[agent]==='signed-out')
+      return '<small class="direct-login-hint">'+esc(directLoginHint(host,agent))+'</small>';
+    const meta=directMeta(host,agent,id);
+    const levels=meta.efforts || [];
+    if (!levels.length && !s.effort) return '';
+    const options=[['','跟随模型'],...levels.map(v=>[v,effortName(v)+(v===meta.defaultEffort?' · 默认':'')])];
+    if (s.effort && !levels.includes(s.effort)) options.push([s.effort,'暂不可用 · '+s.effort]);
+    return `<select aria-label="思考强度" data-step="${esc(s.id)}" data-field="effort">${planOptions(options,s.effort || '')}</select>`;
+  }
   const planRequest=input=>callHub('mindflow.plan',input);
   const planDialog=document.createElement('dialog');
   planDialog.id='plan-dialog';
   document.body.append(planDialog);
   const planBtn=(key,label,cls='')=>`<button type="button" data-p="${esc(key)}" class="plan-btn ${cls}">${esc(label)}</button>`;
-  const planOptions=(rows,value)=>rows.map(([k,label])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(label)}</option>`).join('');
+  function planOptions(rows,value) {
+    let group='',html='';
+    for (const [key,label,section='',runtime=''] of rows) {
+      if (section!==group) {
+        if (group) html+='</optgroup>';
+        if (section) html+='<optgroup label="'+esc(section)+'">';
+        group=section;
+      }
+      html+=`<option value="${esc(key)}" ${runtime==='direct'?'data-direct ':''}${key===value?'selected':''}>${esc(label)}</option>`;
+    }
+    return html+(group?'</optgroup>':'');
+  }
   const planId=()=> 's'+Math.random().toString(36).slice(2,11);
   const planDefaults={task:'',plan:'分析需求，列出实施步骤和可验证的验收标准。',work:'按上游计划完成实现，说明修改、测试和交付路径。',review:'独立检查实际文件和测试结果，逐项对照需求验收。',human:'确认上游成果是否符合预期。',condition:'判断上游结果是否满足条件。',summary:'汇总交付物、验证证据和未解决问题。'};
+  const waitOptions=[['manual','手动 · 全部结束后确认'],['all','等待全部'],['any','等待任一 · 只采用首个匹配结果']];
+  function toggleDependency(n,id,checked) {
+    n.deps=n.deps.filter(d=>d.id!==id);
+    if (!checked) return;
+    n.deps.push({id,on:'always'});
+    if (n.deps.length===2 && !n.waitFor) n.waitFor='manual';
+  }
+
   function planTarget(host,agent) {
     const device=findHostMeta(host);
     const direct=preferredDirectAgent(device,agent);
@@ -15191,7 +15809,7 @@ SOFTWARE.
   }
   function resetPlanTarget(step) {
     const target=planTarget(step.host,step.model?.split('::')[0]);
-    delete step.runtime;
+    delete step.runtime;delete step.effort;
     Object.assign(step,target);
   }
   function planStep(kind,prev,host,dir) {
@@ -15220,19 +15838,29 @@ SOFTWARE.
     const dirs=h=>ui.snap.catalog.projects.filter(p=>p.hostId===h).map(p=>[p.workDir,p.title+' · '+p.workDir]);
     function models(s) {
       const device=findHostMeta(s.host);
-      const rows=(device.orcaAvailable===false?[]:device.modelKeys || []).map(model=>[planValue({model}),(device.directEngines?'Orca · ':'')+planModel(model)]);
+      const rows=[];
       for (const agent of directAgentsOn(device)) {
-        const key=agent+'::default';
-        rows.push([key,planModel(key,'direct')+(device.online?'':' · 离线')]);
+        const title=directAgentName(agent)+' 直连 · '+directStatusLabel(device,agent);
+        for (const m of directChoices(device,agent)) rows.push([agent+'::'+m.id,directAgentName(agent)+' 直连 · '+m.label,title,'direct']);
+      }
+      if (device.orcaAvailable!==false) for (const model of device.modelKeys || []) {
+        rows.push([s.runtime==='direct' && s.model===model?'orca:'+model:planValue({model,host:s.host}),(device.directEngines?'Orca · ':'')+planModel(model),device.directEngines?'Orca':'']);
       }
       if (!s.model) rows.unshift(['','请选择模型']);
       if (s.model && !rows.some(([key])=>key===planValue(s)))
-        rows.unshift([planValue(s),'暂不可用 · '+planModel(s.model,s.runtime)]);
+        rows.unshift([planValue(s),'暂不可用 · '+planModel(s.model,s.runtime),'',s.runtime]);
       return rows;
     }
-    function setModel(s,value) {
+    function setModel(s,el) {
+      const value=el.value;
       s.model=value.replace(/^orca:/,'');
-      if (directPlanModel(value)) s.runtime='direct';
+      delete s.effort;
+      if (el.selectedOptions[0]?.hasAttribute('data-direct')) {
+        s.runtime='direct';
+        const [agent,id]=value.split('::');
+        const effort=directMeta(findHostMeta(s.host),agent,id).defaultEffort;
+        if (effort) s.effort=effort;
+      }
       else if (s.runtime==='direct') {
         s.runtime='orca';
         if (!dirs(s.host).some(([path])=>path===s.dir)) s.dir='';
@@ -15240,7 +15868,8 @@ SOFTWARE.
     }
     function checkDirect(steps) {
       for (const s of steps) if (s.runtime==='direct' && s.kind!=='human') {
-        const issue=directIssue({runtime:'direct',agent:s.model.split('::')[0]},findHostMeta(s.host));
+        const [agent,model]=s.model.split('::');
+        const issue=directIssue({runtime:'direct',agent,model,effort:s.effort},findHostMeta(s.host));
         if (issue) throw Error(s.title+' · '+issue);
         if (!s.dir?.startsWith('/')) throw Error(s.title+' · 请填写运行设备上的绝对目录');
       }
@@ -15298,6 +15927,7 @@ SOFTWARE.
     function target(n) {
       return field('host','执行设备',n.host,hosts())+
         field('model','模型',planValue(n),models(n))+
+        planEffort(n)+(findHostMeta(n.host).directEngines?button('refresh-models','刷新直连模型'):'')+
         (n.runtime==='direct'?field('dir','直连工作目录（运行设备上的绝对路径）',n.dir):
           field('dir','Orca 项目目录',n.dir,[['','请选择项目'],...dirs(n.host)]));
     }
@@ -15313,32 +15943,36 @@ SOFTWARE.
         '<h4>AI 生成可编辑草稿</h4>'+target(plan.steps.find(s=>s.kind==='plan') || plan.steps[0])+
         button('generate','生成计划 · 调用 1 次')+'<p class="plan-note">只创建方案，检查草稿后再启动。以上设备与模型沿用规划节点设置。</p>';
     }
+    let displayedMaterials=[];
     const materialShelf=()=>{
-      const bound=activePage()?.nodes.find(n=>n.id===plan.nodeId);
-      const inputs=(bound || (plan.source===source?.id && source))?.inputs || [];
-      return [...inputs,...(ui.snap.shelf || [])];
+      const owner=ui.snap.pages.find(p=>p.id===(plan.pageId || page.id));
+      const bound=owner?.nodes.find(n=>n.id===(plan.nodeId || plan.source));
+      const upstream=bound?parentMaterials(owner,bound):[];
+      return [...(bound?.inputs || []),...upstream,...(ui.snap.shelf || [])];
     };
     function nodeEditor(n) {
       const deps=plan.steps.filter(x=>x!==n);
       const materials=n.materials || [];
-      const shelf=materialShelf();
+      displayedMaterials=materialShelf();
       return field('title','步骤名称',n.title)+field('kind','节点类型',n.kind,Object.entries(planKinds))+
         (n.kind==='human'?'':target(n))+field('prompt','执行指令',n.prompt,null,'area')+
         field('output','预期交付物',n.output)+field('criteria','验收标准',n.criteria,null,'area')+
         (n.kind==='human'?'':'<h4>输入资料 · 保存当前内容或路径</h4>'+materials.map((i,j)=>'<details><summary>'+esc(i.title)+'</summary><div class="plan-result">'+esc(i.body)+'</div>'+button('remove:'+j,'移除')+'</details>').join('')+
-          '<select aria-label="添加资料" id="plan-material">'+planOptions([['','＋ 从任务或资料库添加'],...shelf.map((i,j)=>[String(j),i.title])],'')+'</select>')+
+          '<select aria-label="添加资料" id="plan-material">'+planOptions([['','＋ 从任务或资料库添加'],...displayedMaterials.map((i,j)=>[String(j),i.title])],'')+'</select>')+
         (n.kind==='human'?'':`<label class="pc-check"><input type="checkbox" data-field="confirm" ${n.confirm?'checked':''}>启动前由我确认</label>`)+
-        '<h4>前置步骤 · 等待全部上游</h4>'+deps.map(x=>{
+        '<h4>前置步骤</h4>'+
+        (n.deps.length || n.waitFor?field('waitFor','上游条件',n.waitFor || 'all',waitOptions):'')+deps.map(x=>{
           const d=n.deps.find(y=>y.id===x.id);
           return `<div class="pc-check"><input type="checkbox" aria-label="依赖 ${esc(x.title)}" data-dep="${x.id}" ${d?'checked':''}><span>${esc(x.title)}</span>${d && ['condition','human','review'].includes(x.kind)?`<select data-edge="${x.id}">${planOptions([['always','始终'],['pass','通过时'],['fail','未通过时']],d.on)}</select>`:''}</div>`;
         }).join('')+(['review','human'].includes(n.kind)?field('repair','不通过时优先退回',n.repair,[['','不返工，按分支处理'],...deps.map(x=>[x.id,x.title])]):'')+
         '<div class="plan-actions">'+button('child','＋ 后续步骤')+button('delete','移除步骤','danger')+'</div>';
     }
     function runtime(n) {
-      const up=n.deps.map(d=>plan.steps.find(x=>x.id===d.id)).filter(Boolean);
+      const up=n.deps.filter(d=>!n.selectedParent || d.id===n.selectedParent).map(d=>plan.steps.find(x=>x.id===d.id)).filter(Boolean);
       const state=planStates[n.state] || '';
       return `<strong>${esc(n.title)} · ${state}</strong><p class="plan-note">${esc(n.kind==='human'?'人工':planModel(n.model,n.runtime)+' · '+findHostMeta(n.host).label)}<br>${esc(n.dir)}</p>
         <div class="plan-result">${esc([n.prompt,n.output,n.criteria].filter(Boolean).join('\n'))}</div>
+        ${up.length?'<small>'+waitOptions.find(([key])=>key===(n.waitFor || 'all'))?.[1]+'</small>':''}
         ${up.map(x=>`<details ${n.state==='approval'?'open':''}><summary>上游 · ${esc(x.title)}</summary><div class="plan-result">${esc(x.result || planStates[x.state])}</div></details>`).join('')}
         ${n.feedback?'<div class="plan-result">返工意见\n'+esc(n.feedback)+'</div>':''}
         ${n.result?'<div class="plan-result">'+esc(n.result)+'</div>':''}
@@ -15393,9 +16027,7 @@ SOFTWARE.
           link=link===n.id?'':n.id;map();msg(link?'点击目标步骤建立依赖，再点箭头取消。':'已取消连线');return;
         }
         if(link && link!==n.id) {
-          const d=n.deps.findIndex(x=>x.id===link);
-          if (d>=0) n.deps.splice(d,1);
-          else n.deps.push({id:link,on:'always'});
+          toggleDependency(n,link,!n.deps.some(d=>d.id===link));
           changed();
         }
         link='';current=n.id;note='';tab='node';map();side();
@@ -15405,6 +16037,17 @@ SOFTWARE.
         const n=step();
         area.scrollLeft=Math.max(0,(n.x+104)*scale-area.clientWidth/2);
         area.scrollTop=Math.max(0,(n.y+54)*scale-area.clientHeight/2);
+      }
+    }
+    function syncPlanModels() {
+      for (const el of planDialog.querySelectorAll('[data-field=model]')) {
+        const s=el.dataset.step?plan.steps.find(n=>n.id===el.dataset.step):
+          tab==='settings'?plan.steps.find(n=>n.kind==='plan') || plan.steps[0]:step();
+        if (!s) continue;
+        el.innerHTML=planOptions(models(s),planValue(s));
+        const container=simple?el.parentElement:el.closest('aside');
+        container.querySelector('[data-field=effort],.direct-login-hint')?.remove();
+        (simple?el:el.parentElement).insertAdjacentHTML('afterend',planEffort(s));
       }
     }
     function render() {
@@ -15447,11 +16090,13 @@ SOFTWARE.
           dirty=true;msg('');
           if(key==='p.goal')plan.goal=el.value;
           if(key==='attach')attach=el.checked;
-          if(['model','prompt','dir'].includes(key)) {
+          if(['model','prompt','dir','effort'].includes(key)) {
             const target=plan.steps.find(s=>s.id===el.dataset.step);
             if(target) {
               if (key==='model') {
-                setModel(target,el.value);
+                setModel(target,el);
+                el.parentElement.querySelector('[data-field=effort],.direct-login-hint')?.remove();
+                el.insertAdjacentHTML('afterend',planEffort(target));
                 const directory=el.parentElement.querySelector('[data-field=dir]');
                 directory.hidden=target.runtime!=='direct';
                 directory.value=target.dir || '';
@@ -15464,7 +16109,7 @@ SOFTWARE.
         return;
       }
       if(el.id==='plan-material' && el.value!=='' && editable()) {
-        const item=materialShelf()[Number(el.value)];
+        const item=displayedMaterials[Number(el.value)];
         if(!item) return;
         const body=[item.content,item.url,item.filePath].filter(Boolean).join('\n');
         if (!body || body.length>16000) return msg('资料为空或超过 16000 字，请选择较小的资料',true);
@@ -15475,17 +16120,22 @@ SOFTWARE.
       if (key==='note') {note=el.value;return;}
       if (!editable()) return;
       if (el.dataset.dep) {
-        n.deps=n.deps.filter(x=>x.id!==el.dataset.dep);
-        if(el.checked)n.deps.push({id:el.dataset.dep,on:'always'});
+        toggleDependency(n,el.dataset.dep,el.checked);
         side();
       } else if (el.dataset.edge) n.deps.find(d=>d.id===el.dataset.edge).on=el.value;
       else if(key) {
         const obj=key.startsWith('p.')?plan:tab==='settings'?plan.steps.find(s=>s.kind==='plan') || plan.steps[0]:n;
-        if (key==='model') {setModel(obj,el.value);side();}
+        if (key==='model') {setModel(obj,el);side();}
         else obj[key.split('.').pop()]=el.type==='number'?Number(el.value):el.type==='checkbox'?el.checked:el.value;
         if(key==='host') {
           obj.dir='';
-          resetPlanTarget(obj);
+          const legacyDefault=!plan.id && obj.runtime==='direct' && obj.model.endsWith('::default') &&
+            !obj.effort && !findHostMeta(obj.host).directModels;
+          if (!obj.model || legacyDefault) {
+            const previous=obj.model;
+            resetPlanTarget(obj);
+            if (legacyDefault && previous!==obj.model) showToast('旧设备仅支持默认模型，请核对新设备的引擎。');
+          }
           side();
         }
         if(key==='kind') {
@@ -15521,9 +16171,9 @@ SOFTWARE.
     function makeCopy(def) {
       const p=structuredClone(def);
       const clean=p.steps.map(n=>{
-        const {state,sid,token,attempts,verdict,result,error,feedback,started,lastRead,ended,approved,...rest}=n;
+        const {state,sid,token,attempts,verdict,result,error,feedback,started,lastRead,ended,approved,selectedParent,...rest}=n;
         const device=findHostMeta(rest.host);
-        if (rest.kind!=='human' && (directAgentsOn(device).length || device.orcaAvailable===false))
+        if (rest.kind!=='human' && rest.runtime!=='direct' && (directAgentsOn(device).length || device.orcaAvailable===false))
           resetPlanTarget(rest);
         return rest;
       });
@@ -15531,6 +16181,14 @@ SOFTWARE.
       dirty=true;
     }
     async function action(key) {
+      if (key==='refresh-models') {
+        msg('正在刷新模型…');
+        const target=tab==='settings'?plan.steps.find(s=>s.kind==='plan') || plan.steps[0]:step();
+        const ids=simple?[...new Set(plan.steps.filter(s=>s.kind!=='human').map(s=>s.host))]:[target.host];
+        await Promise.all(ids.map(id=>refreshModelCatalog(findHostMeta(id).id)));
+        if (planDialog.open) {render();msg('已刷新设备模型，保留原选择。');}
+        return;
+      }
       if(key==='history'||key==='back') {history=key==='history';render();return;}
       if(key==='graph'||key==='simple') {
         if(key==='graph' && quick && (attach || plan.goal.trim() || plan.steps[0].prompt.trim()))prepare();
@@ -15615,7 +16273,7 @@ SOFTWARE.
         const creating=!plan.id;
         prepare();
         const work=plan.steps.find(x=>x.kind==='work');
-        const p=await planRequest({op:'generate',id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source,implementModel:work?.model,implementRuntime:work?(work.runtime || 'orca'):planner.runtime,
+        const p=await planRequest({op:'generate',id:plan.id,rev:plan.rev,pageId:plan.pageId,source:plan.source,implementModel:work?.model,implementEffort:work?work.effort:planner.effort,implementRuntime:work?(work.runtime || 'orca'):planner.runtime,
           plan:{...plan,title:plan.title+' · AI',steps:[{...planner,kind:'plan',deps:[],repair:''}]}});
         choose(p);if(creating)await reveal(p);await fetchList();
       } else if(op==='save') {
@@ -15677,7 +16335,9 @@ SOFTWARE.
       choose(pick?await planRequest({op:'get',id:pick.id}):fresh(),!pick);
       if(!planDialog.open)return;
       if(pick && !editable()) simple=false;
-      render();runTimer=setInterval(poll,3500);
+      render();
+      watchDirectCatalog(planDialog,()=>[...new Set(plan.steps.map(s=>s.host))].map(findHostMeta),syncPlanModels);
+      runTimer=setInterval(poll,3500);
     } catch(e){planDialog.close();showToast(e.message);}
   }
 
@@ -15863,7 +16523,23 @@ SOFTWARE.
     return login==='signed-in'?'已登录':login==='signed-out'?'未登录':'登录状态未知';
   }
 
+  // Only use the local Dashboard's catalog, even when viewing a remote Hub.
+  function clientChoices(host) {
+    const choices=(host.agents || []).map(a=>({...a,runtime:'orca'}));
+    for (const agent of ['codex','antigravity']) {
+      const status=host.directStatus?.[agent];
+      if (!host.directEngines?.[agent] || status==='missing') continue;
+      const models=status==='ready'?host.directModels?.[agent] || []:[];
+      const login=status==='ready'?'signed-in':status==='signed-out'?'signed-out':'unknown';
+      choices.push({runtime:'direct',agent,model:'default',label:'引擎默认',login,
+        efforts:models.find(m=>m.isDefault)?.efforts || []});
+      for (const row of models) choices.push({runtime:'direct',agent,model:row.id,label:row.label,login,efforts:row.efforts});
+    }
+    return choices;
+  }
+
   function clientState(binding) {
+    if (binding?.question) return '待确认';
     if (!binding?.id && !binding?.state) return '已连接';
     return ({working:'定制中',done:'已完成',failed:'定制失败'})[binding.state] || '状态未知';
   }
@@ -15945,17 +16621,23 @@ SOFTWARE.
           <button type="button" class="icon-pill-btn" data-action="close-modal">关闭</button></footer>`);
       const body=byId('client-body'),feedback=byId('client-feedback');
       const live=()=>body.isConnected && modal.open && local();
-      let change=null,verification=null,upgrade=null,selected='',started=null;
+      let change=null,verification=null,upgrade=null,selected='',effort='',started=null;
+      let choices=[],question;
+      const choiceKey=a=>JSON.stringify([a.runtime,a.agent,a.model]);
       const action=(op,label,disabled=false,primary=false)=>`<button type="button" class="icon-pill-btn${primary?' primary':''}" data-client-op="${op}" ${disabled?'disabled':''}>${label}</button>`;
       function render() {
         if (!live()) return;
         const s=status || {};
         const b=find(pageId,nodeId);
-        const agents=s.agents || [];
+        choices=clientChoices(s);
+        const agents=choices;
         const job=started || b;
         const ready=!!job?.id && job.state!=='working';
-        const current=agents.findIndex(a=>a.agent===node.agent && a.model===node.model && a.login!=='signed-out');
-        if (!selected) selected=String(current>=0?current:Math.max(0,agents.findIndex(a=>a.login==='signed-in')));
+        question=job?.question;
+        const current=agents.find(a=>a.runtime===(node.runtime || 'orca') && a.agent===node.agent &&
+          a.model===(node.model || 'default') && a.login!=='signed-out');
+        if (!selected && agents.length) selected=choiceKey(current || agents.find(a=>a.runtime===node.runtime && a.agent===node.agent && a.login!=='signed-out') || agents.find(a=>a.login==='signed-in') || agents.find(a=>a.login!=='signed-out') || agents[0]);
+        const selectedIndex=agents.findIndex(a=>choiceKey(a)===selected);
         const files=change?.files || [];
         body.innerHTML=`<div class="client-bar"><strong>${esc(s.version?.slice(0,12) || '版本未知')} · ${esc(s.branch || '分支未知')}</strong>
           <span>${b?clientState(job):s.ready?'已就绪':'未就绪'}</span>${action('refresh','刷新')}</div>
@@ -15965,7 +16647,11 @@ SOFTWARE.
             <label for="client-prompt">定制指令</label>
             <textarea class="mf-textarea" id="client-prompt" maxlength="32000" rows="3" placeholder="例如，将画布任务卡片的圆角调小，保留深浅主题"></textarea>
             <label for="client-model">本机 Agent 与模型</label>
-            <select class="mf-select" id="client-model">${agents.map((a,i)=>`<option value="${i}" ${i===Number(selected)?'selected':''} ${a.login==='signed-out'?'disabled':''}>${esc([a.agent,a.label || a.model,clientLogin(a.login)].join(' · '))}</option>`).join('') || '<option>暂无可用模型</option>'}</select>
+            <select class="mf-select" id="client-model">${agents.length && selectedIndex<0?'<option value="" selected disabled>请重新选择模型</option>':''}${agents.map((a,i)=>`<option value="${i}" ${i===selectedIndex?'selected':''} ${a.login==='signed-out'?'disabled':''}>${esc([a.runtime==='direct'?'直连':'Orca',a.agent,a.label || a.model,a.runtime==='direct' && a.login==='signed-in'?'可用':clientLogin(a.login)].join(' · '))}</option>`).join('') || '<option>暂无可用模型</option>'}</select>
+            <label id="client-effort-label" for="client-effort" hidden>思考强度</label>
+            <select class="mf-select" id="client-effort" hidden></select>
+            ${question?`<pre class="client-diff">${esc(question.title)}</pre><div class="client-bar">${question.options.map((label,i)=>action('answer-'+i,esc(label))).join('')}</div>`:''}
+            ${job?.runtime==='direct' && job.state==='working'?action('stop','停止定制'):''}
             <small>仅发送上方指令，不附带普通聊天或附件。先生成变更，确认后才应用。</small>
             <div class="client-bar">${action('unbind','解除连接',job?.state==='working')}${action('start','开始定制',true,true)}</div>
           </section>
@@ -15983,14 +16669,25 @@ SOFTWARE.
         const input=byId('client-prompt'),model=byId('client-model');
         if (input) {
           input.value=drafts.get(key) || '';
-          input.oninput=model.onchange=()=>{
-            selected=model.value;
+          const strength=byId('client-effort');
+          model.onchange=()=>{
+            const a=agents[model.value];
+            if (a && selected!==choiceKey(a)) {selected=choiceKey(a);effort='';}
+            const levels=a?.efforts || [];
+            if (!levels.includes(effort)) effort='';
+            strength.hidden=byId('client-effort-label').hidden=!levels.length;
+            strength.innerHTML='<option value="">引擎默认</option>'+levels.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');
+            strength.value=effort;
+            strength.onchange=()=>{effort=strength.value;};
+            input.oninput();
+          };
+          input.oninput=()=>{
             if (input.value) drafts.set(key,input.value); else drafts.delete(key);
-            const a=agents[Number(selected)];
+            const a=agents[model.value];
             body.querySelector('[data-client-op=start]').disabled=!s.ready || !a || a.login==='signed-out' ||
               job?.state==='working' || !input.value.trim();
           };
-          input.oninput();
+          model.onchange();
         }
       }
       async function execute(op) {
@@ -16006,10 +16703,19 @@ SOFTWARE.
           change=verification=upgrade=null;
           return;
         }
-        if (op==='start') {
-          const a=status.agents[Number(selected)],prompt=drafts.get(key)?.trim();
+        if (op.startsWith('answer-') || op==='stop') {
+          if (op==='stop') {
+            if (!await askAction('停止本次定制？','已写入隔离工作区的改动会保留。','停止定制',true) || !live()) return;
+            await request('stop',target);
+          } else if (question) {
+            await request('answer',{...target,questionId:question.id,index:Number(op.slice(7))});
+          }
+          started=null;
+        } else if (op==='start') {
+          const a=choices.find(item=>choiceKey(item)===selected),prompt=drafts.get(key)?.trim();
           if (!a || a.login==='signed-out' || !prompt || !status.ready || job?.state==='working') return;
-          const next=await request(op,{...scope,prompt,agent:a.agent,model:a.model});
+          const next=await request(op,{...scope,prompt,agent:a.agent,model:a.model,
+            ...(a.runtime==='direct' && {runtime:'direct',effort})});
           if (!next?.id) throw Error('未收到定制任务标识，请刷新');
           started={...next,state:next.state || 'working'};
           drafts.delete(key);
@@ -16252,15 +16958,20 @@ SOFTWARE.
       stage=value;
       try {localStorage.setItem(key,value);} catch {}
     }
+    function openTeam() {
+      if (ui.activeOverview || !directoryKey(activePage()?.workDir)) return openAddWorkspaceModal();
+      closeModal();
+      void runUiTask(()=>openPlans(null,true));
+    }
     function open() {
       const local=clientLocal(ui.snap);
-      const page=activePage(), ready=page?.workDir && !ui.activeOverview;
+      const page=activePage(), ready=!ui.activeOverview && directoryKey(page?.workDir);
       const hosts=ui.snap.catalog?.hosts || [];
       const device=hosts.find(h=>h.id===(page?.projectHost || 'local')) || hosts.find(h=>h.online) || hosts[0];
       const suggested=!ready && projectGroups(ui.snap).flatMap(g=>g.items)
         .find(item=>item.dir && item.host==='local' && item.project);
       const description=ui.activeOverview?'总览只展示活跃任务，请先打开具体工作区。':
-        page?.workDir || '尚未指定目录。直接运行会使用默认目录，无法保证读到你的项目文件。';
+        ready || '请先选择包含项目文件的工作目录。未指定时，Agent 可能读不到项目。';
       openModal(formHead('欢迎使用 MindFlow','flow','连接飞书、GitHub 与本地文件，让多个 Agent 并行协作。')+`
         <div class="mf-body">
           <button id="guide-demo" type="button"><span>示例画布 · 零 Token</span><b>看研发、测试和文档如何并行准备发布</b>${ICONS.chevRight}</button>
@@ -16269,17 +16980,24 @@ SOFTWARE.
             ${suggested?`<button class="proj-item guide-project" id="guide-project">
               <span><b>${esc(suggested.label)}</b><small>${esc(suggested.dir)}</small></span><span>使用此工作区</span></button>`:''}
             <div class="client-bar"><button class="icon-pill-btn ${ready || suggested?'':'primary'}" id="guide-workspace">打开工作区</button>
-              ${page && !ui.activeOverview?`<button class="icon-pill-btn ${ready?'primary':''}" id="guide-task">新建任务</button>`:''}</div></section>
+              ${ready?'<button class="icon-pill-btn" id="guide-task">新建任务</button>':''}</div></section>
+          <section class="mf-section"><strong>让多个 Agent 接力完成任务</strong>
+            <small>在「派活」选「开发需求」，写下目标，分别给规划、实施和验收选模型。每一步会收到前面的结果。</small>
+            <small>核对设备和目录后再点「派发」。运行会消耗模型额度，实施步骤可能修改项目文件。</small>
+            ${ready?'<div class="client-bar"><button class="icon-pill-btn primary" id="guide-team">打开派活草稿</button></div>':''}
+          </section>
           <section class="mf-section"><strong>${device?.directEngines?esc(device.label || device.id)+' · 直连引擎':local?'本机 Agent 与模型':'Agent 与模型'}</strong>
             <div id="guide-agents" role="status">正在检查…</div>
             <small id="guide-login"></small></section>
-          <section class="mf-section"><strong>找回任务结果</strong>
+          <section class="mf-section"><strong>添加资料与查看结果</strong>
+            <small>从任务左侧连接上游资料。飞书和私有 GitHub 仓库需在运行设备上用有读取权限的账号授权。链接本身不授予访问权限，请勿粘贴令牌。</small>
             <small>点任务卡看对话，点「产出」看本轮文件或历史归档。</small></section>
         </div>
         ${local?'<footer class="mf-foot"><button class="icon-pill-btn" id="guide-client">客户端与版本</button></footer>':''}`);
       if (suggested) byId('guide-project').onclick=()=>{closeModal();void runUiTask(()=>openProject(suggested));};
       byId('guide-workspace').onclick=()=>openAddWorkspaceModal();
-      if (byId('guide-task')) byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
+      if (ready) byId('guide-team').onclick=openTeam;
+      if (ready) byId('guide-task').onclick=()=>{closeModal();void runUiTask(addRootTask);};
       byId('guide-demo').onclick=openExample;
       if (local) byId('guide-client').onclick=()=>clientUI.open();
       const list=byId('guide-agents');
@@ -16288,15 +17006,23 @@ SOFTWARE.
         const agents=s?.agents?.length?s.agents:ui.snap?.catalog?.models || [];
         list.innerHTML=agents.map(a=>`<div class="client-bar"><span>${esc(a.label || a.model)}</span>
           <small>${clientLogin(s?.agents?.length?a.login:null)}</small></div>`).join('') || '<small>暂无可用模型</small>';
-        byId('guide-login').textContent=s?.agents?.some(a=>a.login==='signed-in')?'':'请先在 Orca 登录，确认模型能正常对话。';
+        byId('guide-login').textContent=s?.agents?.length && agents.every(a=>a.login==='signed-in')?
+          '新建任务时可选择已登录的模型。':
+          '请在运行设备打开 Orca，登录所选模型的账号并确认能对话，再刷新画布。状态未知时请到 Orca 核对。';
       }
       if (device?.directEngines) {
-        list.innerHTML=['codex','antigravity'].map(key=>`<div class="client-bar"><span>${directAgentName(key)} CLI</span>
-          <small>${!device.online?'设备离线':device.directEngines[key]===true?'已检测':'未检测到'}</small></div>`).join('');
-        byId('guide-login').textContent=!device.online?'设备上线后可检查直连引擎。':directAgentsOn(device).length?
-          '无需安装 Orca。检测到 CLI 不代表已登录，请先在运行设备登录，再新建任务。':
-          '直连无需 Orca。请在运行设备安装并登录 Codex 或 Antigravity CLI 后刷新。';
-      } else if (local) clientUI.read(true).then(show,()=>show(null)); else show(null);
+        const detected=directAgentsOn(device).filter(key=>device.directStatus?.[key]!=='missing');
+        list.innerHTML=['codex','antigravity'].map(key=>{
+          const label=typeof directStatusLabel==='function'?directStatusLabel(device,key):
+            !device.online?'设备离线':!detected.includes(key)?'未检测到':
+            device.directStatus?.[key]==='signed-out'?'未登录':'已检测 · 登录状态未知';
+          return `<div class="client-bar"><span>${directAgentName(key)} CLI</span><small>${label}</small></div>`;
+        }).join('');
+        const login=byId('guide-login');
+        if (!device.online) login.textContent='请先在运行设备启动 MindFlow 服务，设备上线后刷新画布。';
+        else if (!detected.length) login.textContent='请在运行设备安装并登录 Codex 或 Antigravity CLI。若终端能找到 codex 或 agy，请检查服务的 PATH 后刷新。';
+        else login.textContent='模型列表可用不代表已登录。在运行设备的终端打开 codex 或 agy，按提示登录后刷新画布。若仍失败，请核对服务和终端是否使用同一系统账号。';
+      } else if (local && ui.snap.hubMode==='local') clientUI.read(true).then(show,()=>show(null)); else show(null);
     }
     function sync() {
       if (!ui.snap?.pages || ui.connecting) return;
@@ -16313,7 +17039,7 @@ SOFTWARE.
       const nodes=activePage()?.nodes || [];
       if (stage!=='derive' && nodes.some(n=>n.parentId || n.upstreamIds?.length || n.downstreamIds?.length)) setStage('derive');
       else if (stage==='welcome' && hasGuideTask(activePage())) setStage('link');
-      const ready=stage==='welcome' && !ui.activeOverview && activePage()?.workDir;
+      const ready=stage==='welcome' && !ui.activeOverview && activePage()?.workDir?.trim();
       const result=stage==='link' && nodes.find(n=>n.outputs?.length);
       tip.hidden=ui.activeOverview && stage!=='welcome';
       const signature=JSON.stringify([stage,ready,activePage()?.id,result?.id,ui.activeOverview]);
@@ -16325,8 +17051,10 @@ SOFTWARE.
         derive:'给子任务指定职责，让主控按角色派发。'};
       const action=ready?'新建任务':stage==='welcome'?'开始使用':result?'查看任务':stage==='link'?'下一步':'知道了';
       tip.innerHTML=`<span>${esc(copy[stage])}</span><button class="icon-pill-btn primary" id="tip-next">${action}</button>
+        ${ready?'<button class="icon-pill-btn" id="tip-team">多 Agent 派活</button>':''}
         ${stage==='welcome'?'<button class="icon-pill-btn" id="tip-demo">示例画布</button>':''}
         <button class="mini-tool" aria-label="跳过引导" id="tip-close">${ICONS.close}</button>`;
+      if (ready) byId('tip-team').onclick=open;
       if (stage==='welcome') byId('tip-demo').onclick=openExample;
       byId('tip-close').onclick=()=>{setStage('done');tip.hidden=true;};
       byId('tip-next').onclick=()=>{
@@ -16616,14 +17344,14 @@ SOFTWARE.
       <div class="mf-body workspace-picker">
         <section class="mf-section">
           <input data-autofocus id="project-query" class="finder" placeholder="搜索项目、子项目或路径" aria-label="搜索项目" />
-          ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。可在下方新建工作区并填写已有目录的完整路径。</small>':''}
+          ${!sorted.some(item=>item.dir)?'<small>暂无项目目录。请在下方指定已有的项目目录。</small>':''}
           <small id="project-more" hidden></small>
           <div class="proj-grid">
             ${sorted.map((item,idx) => `
               <button class="proj-item" data-action="create-page-from-project" data-proj-idx="${idx}">
                 <span style="min-width:0;text-align:left">
                   <b>${esc(item.label)}</b><span class="host-chip">${esc(item.group)}</span>
-                  <small>${esc(item.project?.displayWorkDir || item.dir)}</small>
+                  <small>${esc(item.project?.displayWorkDir || item.dir || '未指定目录 · 将使用默认目录')}</small>
                 </span>
                 <span style="white-space:nowrap;color:var(--accent-fg)">${item===current ? '当前' : item.page ? '切换' : '打开'}</span>
               </button>`).join('')}
@@ -16639,14 +17367,18 @@ SOFTWARE.
         <section class="mf-section">
           <strong>新建子项目工作区</strong>
           <div class="mf-compute">
+            <label>工作目录<input aria-describedby="ws-dir-hint" id="custom-ws-dir" class="field-input" placeholder="已有目录的完整路径"></label>
+            ${hostOptionsHtml ? `<label>运行设备<select id="custom-ws-host" class="field-input">${hostOptionsHtml}</select></label>` : ''}
+          </div>
+          <div class="client-bar">
+            <button type="button" class="icon-pill-btn" id="ws-pick-dir" hidden>选择文件夹…</button>
+            <label><input type="checkbox" id="ws-default-dir"> 使用默认目录</label>
+          </div>
+          <small id="ws-dir-hint" role="status"></small>
+          <div class="mf-compute">
             ${groupFields('custom-ws-group','custom-ws-new-group',selectedGroup)}
             <label>标签名称<input maxlength="100" id="custom-ws-title" class="field-input" placeholder="如：论文实验"></label>
           </div>
-          <div class="mf-compute">
-            <label>工作目录（可选）<input id="custom-ws-dir" class="field-input" placeholder="已有目录的完整路径"></label>
-            ${hostOptionsHtml ? `<label>运行设备<select id="custom-ws-host" class="field-input">${hostOptionsHtml}</select></label>` : ''}
-          </div>
-          <small>留空会使用默认目录。要读取项目文件，请填写项目所在目录。</small>
         </section>
       </div>
       <footer class="mf-foot">
@@ -16655,6 +17387,61 @@ SOFTWARE.
     `);
 
     bindGroupFields('custom-ws-group','custom-ws-new-group');
+    const dir=byId('custom-ws-dir'), host=byId('custom-ws-host'), title=byId('custom-ws-title');
+    const pick=byId('ws-pick-dir'), fallback=byId('ws-default-dir'), hint=byId('ws-dir-hint');
+    const create=byId('modal-panel').querySelector('[data-action="create-custom-page"]');
+    const localTarget=()=>attachmentTarget({projectHost:host?.value}).native &&
+      (ui.snap.hubMode!=='remote-bridged' || host?.value===ui.snap.hubConfig?.workerId);
+    let suggestedTitle='';
+    function updateDirectory() {
+      const path=directoryKey(dir.value);
+      const native=localTarget();
+      pick.hidden=!native;
+      if (dir.value.trim()) fallback.checked=false;
+      fallback.disabled=pick.disabled || Boolean(dir.value.trim());
+      hint.textContent=fallback.checked?'任务将在默认目录运行，可能读不到项目文件。':
+        path?'请确认该目录在运行设备上存在，且包含要处理的项目文件。':
+        native?'选择包含项目文件的文件夹，或粘贴完整路径。':'填写运行设备上的完整路径。项目文件不会自动同步。';
+    }
+    create.onclick=event=>{
+      if (!pick.disabled && (directoryKey(dir.value) || fallback.checked)) return;
+      event.stopPropagation();
+      dir.focus();
+      hint.textContent='请先指定项目目录，或勾选「使用默认目录」。';
+    };
+    dir.oninput=fallback.onchange=updateDirectory;
+    if (host) host.onchange=()=>{
+      dir.value='';
+      if (title.value===suggestedTitle) title.value='';
+      fallback.checked=false;
+      updateDirectory();
+    };
+    pick.onclick=async()=>{
+      if (!localTarget() || pick.disabled || create.disabled) return;
+      pick.disabled=dir.disabled=fallback.disabled=true;
+      updateDirectory();
+      if (host) host.disabled=true;
+      hint.textContent='请在本机选择项目文件夹…';
+      let failed=false;
+      try {
+        const result=await callHub('vault.pickFolder',{mode:'folder',prompt:'选择包含项目文件的工作目录'});
+        if (!pick.isConnected || !localTarget() || result?.cancelled || !result?.path) return;
+        dir.value=result.path;
+        if (!title.value.trim() || title.value===suggestedTitle) {
+          suggestedTitle=directoryKey(result.path).split('/').pop().slice(0,title.maxLength);
+          title.value=suggestedTitle;
+        }
+      } catch { failed=true; }
+      finally {
+        if (pick.isConnected) {
+          pick.disabled=dir.disabled=false;
+          if (host) host.disabled=false;
+          updateDirectory();
+          if (failed) hint.textContent='未能获取目录，请重试或手动粘贴完整路径。';
+        }
+      }
+    };
+    updateDirectory();
     const query = byId('project-query');
     const grid=byId('modal-panel').querySelector('.proj-grid'), more=byId('project-more');
     function updateHint() {
@@ -16675,7 +17462,7 @@ SOFTWARE.
       el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !ev.isComposing) {
           ev.preventDefault();
-          void runUiTask(createCustomPage);
+          create.click();
         }
       });
     });
@@ -16816,9 +17603,10 @@ SOFTWARE.
       if (act === 'zoom-in') return stepZoom(0.12);
       if (act === 'zoom-reset') return resetViewport();
       if (act === 'close-inspector') return closeInspector();
-      if (act==='direct-handoff') {
+      if (act==='direct-handoff' || act==='new-handoff') {
+        closePopMenu();
         const source=activePage()?.nodes.find(n=>n.id===actionEl.dataset.nodeId);
-        if (source?.orcaSessionId && !isDirectTask(source)) openTaskModal('direct-handoff',source);
+        if (source?.orcaSessionId) openTaskModal(isDirectTask(source)?'new-handoff':'direct-handoff',source);
         return;
       }
       if (act === 'copy-orca-id') {
@@ -16941,7 +17729,23 @@ SOFTWARE.
       if (act === 'pick-node-effort') {
         const {nodeId,effort}=actionEl.dataset;
         closePopMenu();
+        const node=activePage()?.nodes.find(n=>n.id===nodeId);
+        if (isDirectTask(node)) {
+          const issue=directIssue({...node,effort},taskHost(node,activePage()));
+          if (issue) return showToast(issue);
+          return updateTaskOptimistically(activePage(),nodeId,{runtime:'direct',agent:node.agent,model:node.model || 'default',effort});
+        }
         return updateTaskOptimistically(activePage(),nodeId,{effort});
+      }
+      if (act==='refresh-models') {
+        const id=actionEl.dataset.nodeId;
+        actionEl.disabled=true;
+        actionEl.textContent='正在刷新…';
+        try {
+          await refreshModelCatalog(actionEl.dataset.host);
+          if (actionEl.isConnected) reopenModelMenu(id);
+        } catch {actionEl.disabled=false;actionEl.textContent='刷新失败，点击重试';}
+        return;
       }
       if (act === 'open-model-popover') {
         ev.stopPropagation();
@@ -16956,12 +17760,18 @@ SOFTWARE.
         closePopMenu();
         const page = activePage();
         const node=page?.nodes.find(n=>n.id===nodeId);
-        if (!node || (node.orcaSessionId && isDirectTask(node))) return;
+        if (!node) return;
         const runtime=actionEl.dataset.runtime;
         if (runtime==='direct') {
-          if (node.orcaSessionId || !directAgentsOn(taskHost(node,page)).includes(agent)) return;
-          return updateTaskOptimistically(page,nodeId,{runtime,agent,model:'default',effort:''});
+          if (node.orcaSessionId && (!isDirectTask(node) || node.agent!==agent)) return;
+          const host=taskHost(node,page);
+          const issue=directIssue({runtime,agent,model},host);
+          if (issue) return showToast(issue);
+          const meta=directMeta(host,agent,model);
+          const effort=taskEffortOptions(meta,isDirectTask(node) && node.agent===agent?node.effort:'').selected;
+          return updateTaskOptimistically(page,nodeId,{runtime,agent,model,effort});
         }
+        if (node.orcaSessionId && isDirectTask(node)) return;
         // Serialize rapid model/effort edits with the next send, including queued sends.
         const meta=findModelMeta(agent,model);
         const effort=node.effort ? taskEffortOptions(meta,node.effort).selected : '';
@@ -17035,6 +17845,7 @@ SOFTWARE.
     trackChanges();
     renderChrome();
     renderWorkflowTrees(forceTree);
+    syncDirectCatalogs();
     welcomeUI.sync();
     if (!document.hidden && document.querySelector('[data-hzpj-scope]')) void refreshHzpj();
   }

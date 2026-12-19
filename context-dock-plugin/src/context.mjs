@@ -201,6 +201,24 @@ export function cleanNodeOutputs(rawOutputs) {
   return result
 }
 
+// Offer snapshots for explicit attachment only. A delegation edge does not grant
+// other parents access to a conversation, its prompts or its mounted inputs.
+export function parentMaterials(page,task) {
+  const ids=new Set([task?.parentId,...(task?.extraParentIds || [])])
+  const materials=[]
+  for (const parent of page.nodes) {
+    if (!parent.id || parent.kind==='resource' || parent.id===task?.id || !ids.has(parent.id)) continue
+    const outputs=cleanNodeOutputs(parent.outputs).map(o=>({
+      kind:'output',title:o.title,content:o.summary || '',filePath:o.filePath || ''
+    }))
+    for (const item of compactInputs(outputs)) {
+      if (!item.content && !item.filePath) continue
+      materials.push({title:parent.title+' · '+item.title,content:item.content || item.filePath})
+    }
+  }
+  return materials
+}
+
 // Bundled into the canvas as well as imported by the team roster.
 export function resolveNodeDuty(node) {
   const duty=String(node.duty || '').trim()

@@ -1,3 +1,4 @@
+import {codexModels} from './direct-catalog.mjs'
 import {nativeCommands,unsupported} from './direct-command.mjs'
 
 const statuses={active:'激活',paused:'暂停',blocked:'受阻',usageLimited:'用量受限',budgetLimited:'预算已用完',complete:'已完成'}
@@ -19,11 +20,11 @@ export async function codexQuery(rpc,{command,cwd,providerId:threadId,model,onCo
     const names=data.flatMap(row=>row.skills.filter(s=>s.enabled).map(s=>s.name))
     message(names.length?'可用技能（'+names.length+'）\n'+names.join('、'):'未发现已启用的技能。')
   } else if (name==='model') {
-    const {data,nextCursor}=await rpc.call('model/list',{})
+    const data=await codexModels(rpc)
     const current=threadId?(await rpc.call('thread/read',{threadId,includeTurns:false})).thread.model:null
-    const names=data.filter(m=>!m.hidden).map(m=>m.model || m.id)
-    message('当前模型 · '+(current || model || data.find(m=>m.isDefault)?.model || 'CLI 默认')+
-      (names.length?'\n可用模型'+(nextCursor?'（首批）':'')+' · '+names.join('、'):''))
+    const names=data.map(m=>m.id)
+    message('当前模型 · '+(current || model || data.find(m=>m.isDefault)?.id || 'CLI 默认')+
+      (names.length?'\n可用模型 · '+names.join('、'):''))
   } else if (name==='status') {
     if (!threadId) message('Codex 已连接，尚未建立引擎会话。')
     else {

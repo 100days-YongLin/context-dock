@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import os from 'node:os'
+import {executable,cliEnvironment} from './direct-catalog-cli.mjs'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {withRpc} from './direct-rpc.mjs'
@@ -7,34 +7,12 @@ import {runCodex} from './direct-codex.mjs'
 import {parseCommand} from './direct-command.mjs'
 import {runAgy} from './direct-agy.mjs'
 
-function searchPath() {
-  const dirs=(process.env.PATH || '').split(path.delimiter)
-  if (process.platform==='darwin') {
-    for (const bin of ['.local/bin','.npm-global/bin']) dirs.push(path.join(process.env.HOME || os.homedir(),bin))
-  }
-  return [...new Set(dirs.filter(dir=>path.isAbsolute(dir)))]
-}
-
-function executable(name) {
-  for (const dir of searchPath()) {
-    const file=path.join(dir,name)
-    try {
-      fs.accessSync(file,fs.constants.X_OK)
-      if (fs.statSync(file).isFile()) return file
-    } catch {}
-  }
-}
-
 export function directCapabilities() {
   return {codex:!!executable('codex'),antigravity:!!executable('agy')}
 }
 
 function environment({sid,cwd,agent}) {
-  // A Worker can itself be running inside an unrelated provider session.
-  const env={...process.env,PWD:cwd,PATH:[...searchPath(),path.dirname(process.execPath)].join(path.delimiter)}
-  for (const key of Object.keys(env)) {
-    if (/^(ORCA_|CODEX_(THREAD|TURN|SESSION|INTERNAL|MANAGED|SANDBOX|SHELL|APP_SERVER|ORIGINATOR)|ANTIGRAVITY_(SOURCE|CONVERSATION|SESSION)|CONTEXT_DOCK_(NODE|WORKSPACE|TAB|SESSION))/.test(key)) delete env[key]
-  }
+  const env=cliEnvironment(cwd)
   const identity={
     CONTEXT_DOCK_SESSION_ID:sid, CONTEXT_DOCK_WORKDIR:cwd,
     CONTEXT_DOCK_TAB_ID:'structured-agent-session-'+sid,
@@ -53,6 +31,10 @@ export async function runProvider(options) {
   try {
     return await execute({...options,command:parseCommand(options.command)})
   } catch (error) {
+    if (error?.code==='DIRECT_MODEL_MISMATCH' && options.command) {
+      await options.onEvent({kind:'message',role:'assistant',text:'引擎未确认指定的模型或思考强度，已停止执行。'})
+      throw error
+    }
     if (options.signal?.aborted || options.command==null || options.command==='') throw error
     const unsupported=error?.code==='DIRECT_COMMAND_UNSUPPORTED'
     const login=/请先在本机登录引擎$/.test(error?.message)

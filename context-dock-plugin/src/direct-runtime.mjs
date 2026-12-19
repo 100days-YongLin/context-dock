@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {acquire,append,finish,isDirectSid,listSessions,revision,transaction} from './direct-store.mjs'
+import {imageViewEntry} from './direct-image-view.mjs'
 import {directCapabilities,runProvider} from './direct-provider.mjs'
 
 export {isDirectSid,directCapabilities}
@@ -12,12 +13,15 @@ const busy=()=>Object.assign(Error('直连会话正在执行，请加入待发�
 const stopped='直连任务已停止'
 const timedOut='直连任务超时，请核对本轮记录，未自动重试'
 const failed='直连引擎执行失败，请检查本机 CLI、授权和工作目录'
+const mismatchCode='DIRECT_MODEL_MISMATCH'
+const mismatchHint='引擎未确认指定的模型或思考强度，已停止执行'
 const loginCode='DIRECT_LOGIN_REQUIRED'
 const loginHint='直连引擎需要身份验证，请先在本机登录引擎'
 function providerFailure(error) {
   // Older RPC adapters only return a formatted hint. Never store the supplied
   // message, method, numeric RPC code or arbitrary provider error fields.
-  if (error?.code===loginCode || /^(?:initialize|thread\/(?:start|resume)|turn\/start|session\/(?:new|load|resume|set_config_option|set_model|prompt)) 失败(?: \(-?\d+\))?，请先在本机登录引擎$/.test(error?.message))
+  if (error?.code===mismatchCode) return mismatchHint
+  if (error?.code===loginCode || /^(?:initialize|model\/list|thread\/(?:start|resume)|turn\/start|session\/(?:new|load|resume|set_config_option|set_model|prompt)) 失败(?: \(-?\d+\))?，请先在本机登录引擎$/.test(error?.message))
     return loginHint
   return failed
 }
@@ -40,7 +44,7 @@ const timeoutMs=()=> {
 function summary(d) {
   const {sid,agent,model,effort,state,updatedAt,lastError,failureKey,pendingQuestion:q}=d
   const last=d.entries.findLast(e=>e.role==='assistant')
-  return {orcaSessionId:sid,runtime:'direct',kind:'chat',state,agent,model,effort,updatedAt,lastActivityAt:updatedAt,
+  return {orcaSessionId:sid,runtime:'direct',kind:'chat',state,agent,model,actualModel:d.actualModel || '',effort,updatedAt,lastActivityAt:updatedAt,
     lastAssistantMessage:last?.text || '',lastError,lastErrorCode:d.lastErrorCode,failureKey,hasPendingQuestion:Boolean(q),
     ...(q && {pendingQuestionKey:sid+':'+q.ordinal,questionEpoch:d.epoch,pendingQuestion:q})}
 }
@@ -68,7 +72,7 @@ function newSid(key) {
   return [raw.slice(0,8),raw.slice(8,12),'8'+raw.slice(13,16),'a'+raw.slice(17,20),raw.slice(20,32)].join('-')
 }
 
-export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId,command}) {
+export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId,command,vaultDir,browserPrompt=''}) {
   // Only the router knows which text is an explicit user command. Context,
   // prompts, queued payloads and approval answers are never scanned here.
   if (command!=null && command!=='') validateCommand(command)
@@ -116,15 +120,17 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
     if (!release) throw busy()
     try {
       if (key) d.requests[key]=fingerprint
+      delete d.actualModel
       delete d.lastError
       delete d.lastErrorCode
       delete d.failureKey
       const deadline=Date.now()+timeoutMs()
       const goal=Boolean(command && /^\/goal(?:\s|$)/.test(command) && !['/goal pause','/goal clear'].includes(command))
-      Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid,goal}})
+      Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid,goal,start:d.entries.length}})
       append(d,{kind:'message',role:'user',text,...(files.length && {images:files})})
       save(d)
-      const params={sid,agent,model,effort,cwd,images:files,providerId:d.providerId,
+      const params={sid,agent,model,effort,cwd,images:files,providerId:d.providerId,vaultDir,
+        browserPrompt:!command && typeof browserPrompt==='string'?browserPrompt:'',
         ...(command?{command,prompt:''}:{prompt})}
       execute(params,token,signal,deadline,release)
       return {orcaSessionId:sid,state:'working'}
@@ -154,7 +160,7 @@ function execute(params,token,signal,deadline,release) {
       let dirty=events.length || change
       for (const e of events) {
         const last=d.entries.at(-1)
-        if (e.role==='assistant' && last?.role==='assistant') last.text+=e.text
+        if (e.role==='assistant' && last?.role==='assistant' && !e.imageOperation && !last.imageOperation) last.text+=e.text
         else append(d,e)
       }
       events=[]
@@ -181,6 +187,11 @@ function execute(params,token,signal,deadline,release) {
   const interval=setInterval(poll,150)
   const timer=setTimeout(()=>cancel(timedOut),Math.max(1,deadline-Date.now()))
   const callbacks={
+    onModel(id) {
+      if (reason || typeof id!=='string' || !id.trim() || id.trim()==='default' ||
+          id.length>512 || /[\x00-\x1f\x7f]/.test(id)) return
+      sync(d=>{ if (!reason) d.actualModel=id.trim() })
+    },
     onCommands(names) {
       if (!reason && Array.isArray(names)) sync(d=>{ d.commands=commands(names) })
     },
@@ -193,6 +204,7 @@ function execute(params,token,signal,deadline,release) {
     },
     onEvent(e) {
       if (ended || reason) return
+      if (e.kind==='imageView') events.push(imageViewEntry(e.item,params))
       if (e.kind==='message' && e.role==='assistant' && typeof e.text==='string' && e.text) {
         if (e.text.trim()) hasReply=true
         events.push({kind:'message',role:'assistant',text:e.text})
@@ -223,13 +235,14 @@ function execute(params,token,signal,deadline,release) {
       else if (params.command && !hasReply) error=commandFailed
     } catch (cause) {
       error=providerFailure(cause)
-      if (params.command && error!==loginHint)
+      if (params.command && error!==loginHint && error!==mismatchHint)
         error=cause?.code==='DIRECT_COMMAND_UNSUPPORTED'?unsupported:commandFailed
     }
     try {
       sync(d=>{
         const message=reason || error || (!params.command && !d.providerId && noSession)
-        const code=message===loginHint?loginCode:message===unsupported?'DIRECT_COMMAND_UNSUPPORTED':
+        const code=message===loginHint?loginCode:message===mismatchHint?mismatchCode:
+          message===unsupported?'DIRECT_COMMAND_UNSUPPORTED':
           message===commandFailed?'DIRECT_COMMAND_FAILED':undefined
         finish(d,message ? (reason===stopped?'interrupted':'failed') : 'done',message,code)
       })

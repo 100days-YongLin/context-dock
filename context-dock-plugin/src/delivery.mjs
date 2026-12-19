@@ -1,3 +1,4 @@
+import {bindProof,checkedProof,correlation,discardCheck,mutationId,reconcile,retryUnsent,scheduleCheck} from './direct-delivery-proof.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -26,13 +27,17 @@ export function assertAvailable(state,sid) {
   if (blocked) throw Object.assign(Error(blocked.sessionBlockReason || occupied),{notSent:true})
 }
 
-// Keep only the time and a fixed classification. Worker errors can contain prompts.
-function pauseSession(state,sid,reason,key,stage) {
+// Only fixed classifications and validated receipt identifiers may survive a Worker error.
+function pauseSession(state,sid,reason,key,stage,proof) {
+  const group=aliases(state,sid)
+  const eligible=group.every(n=>!n.sessionBlocked && !n.queuePaused && !n.queueFailure)
+  let changed=false
   const at=Date.now()
   const cause=reason===occupied?'occupied':reason===queued?'queued':reason===returned?'returned':stage
-  for (const n of aliases(state,sid)) {
+  for (const n of group) {
     if (key && n.sessionReviewed===key && !n.sessionBlocked) continue
     if (n.sessionBlocked && n.sessionBlockKey===key && n.sessionBlockReason===reason) continue
+    changed=true
     n.sessionBlockedAt=at
     n.sessionBlockCause=cause
     n.sessionBlocked=true
@@ -40,6 +45,13 @@ function pauseSession(state,sid,reason,key,stage) {
     n.sessionBlockKey=key
     n.queuePaused=true
     n.queueRevision=(n.queueRevision || 0)+1
+  }
+  if (changed) {
+    if (reason===unknown || reason===queued) scheduleCheck(state,sid,group,eligible && proof)
+    else {
+      discardCheck(state,sid)
+      for (const n of group) if (n.recovery?.reason==='receipt') delete n.recovery
+    }
   }
   return state
 }
@@ -58,7 +70,9 @@ export function reviewSession(state,node,input) {
     return false
   }
   if (input.reviewed!==true || input.expectedSessionId!==sid) throw Error('请先核对占用端、原会话和待发消息，再手动恢复')
+  discardCheck(state,sid)
   for (const n of group) {
+    if (n.recovery?.reason==='receipt') delete n.recovery
     if (n.sessionBlockKey) n.sessionReviewed=n.queueResumeKey=n.sessionBlockKey
     delete n.sessionBlocked
     delete n.sessionBlockedAt
@@ -79,21 +93,24 @@ export function recordDispatchError(save,sid,error) {
 }
 
 const proofFailures=new Set(['cli_unknown','receipt_missing','journal_pending','journal_unavailable','history_unconfirmed'])
-function recordFailure(save,sid,error,stage) {
+function recordFailure(save,sid,error,stage,host='local') {
+  const proof=stage==='receipt_mismatch'?undefined:bindProof(sid,error.deliveryProof,host)
   if (proofFailures.has(error.proofFailure)) stage=error.proofFailure
   const reason=[occupied,unknown,returned,queued].find(r=>error.sessionBlockReason===r || error.message?.includes(r)) ||
     (isOccupied(error.code) || isOccupied(error.message) ? occupied :
       !error.notSent && /已领取任务|结果未知|回执显示答复已排队|operation_unknown|ownership_unknown|may already have reached/i.test(error.message) ? unknown : '')
   if (reason && sid) {
-    save(state=>pauseSession(state,sid,reason,error.failureKey,stage))
+    save(state=>pauseSession(state,sid,reason,error.failureKey,stage,proof))
     error.message=reason
     error.sessionBlockReason=reason
   }
 }
 
 // Follow just this command in its original epoch, never the newest queue card.
+const database=()=>path.join(process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca'),'agent-session-domain.db')
+const enabled=db=>process.env.CONTEXT_DOCK_DISABLE_ORCA_DB!=='1' && !process.env.ORCA_PLUGIN_CHECK && fs.existsSync(db)
 const literal=value=>"'"+value.replaceAll("'","''")+"'"
-export async function journalDelivery(db,chat) {
+export async function journalDelivery(db,chat,{recheck=false}={}) {
   const {operationId,sessionId,epoch}=chat
   if (![operationId,sessionId,epoch].every(v=>typeof v==='string' && v.length && v.length<=256 && !v.includes('\0'))) return
   const [row,...rest]=await querySqliteJson(db,`
@@ -104,6 +121,8 @@ export async function journalDelivery(db,chat) {
       FROM agent_session_command_receipts WHERE status='accepted' AND operation_id=${literal(operationId)}
         AND session_id=${literal(sessionId)})
     SELECT r.kind,a.dispatch_state AS dispatch,q.state AS card,
+      EXISTS(SELECT 1 FROM journal_queue_cards pending WHERE pending.session_id=r.session_id AND pending.epoch=s.epoch
+        AND pending.state NOT IN ('dispatched','withdrawn','cleared','cancelled','failed')) AS has_pending,
       (SELECT j.ordinal FROM journal_items j WHERE j.session_id=r.session_id AND j.epoch=s.epoch
        AND j.kind='status' AND j.sequence>a.submitted_sequence
        AND (a.dispatch_state='rejected' OR q.state='returned')
@@ -116,11 +135,11 @@ export async function journalDelivery(db,chat) {
       AND ((r.kind='journal-row' AND r.receipt_epoch=s.epoch AND a.submitted_sequence=r.seq)
         OR (r.kind='queued-draft' AND a.message_id=r.mid))
     LEFT JOIN journal_queue_cards q ON q.session_id=r.session_id AND q.epoch=s.epoch AND q.message_id=coalesce(a.message_id,r.mid)
-    WHERE (r.kind='journal-row' AND r.receipt_epoch=s.epoch) OR r.kind='queued-draft'`,{timeout:800})
+    WHERE (r.kind='journal-row' AND r.receipt_epoch=s.epoch) OR (r.kind='queued-draft' AND (r.receipt_epoch IS NULL OR r.receipt_epoch=s.epoch))`,{timeout:800,liveOnly:true})
   if (!row || rest.length) return
   if (row.conflict!=null) throw hold(occupied,sessionId+':'+epoch+':'+row.conflict)
   if (['returned','withdrawn','cancelled','failed'].includes(row.card) || row.dispatch==='rejected') throw hold(returned)
-  if (row.card && row.card!=='dispatched') return 'queued'
+  if ((row.card && row.card!=='dispatched') || (recheck && row.has_pending)) return 'queued'
   if (row.dispatch==='accepted' || (!row.dispatch && row.kind==='queued-draft' && row.card==='dispatched')) return 'confirmed'
   return 'pending'
 }
@@ -150,8 +169,29 @@ async function admittedChat(db,sid,requestId) {
       AND json_extract(receipt,'$.receipt.requestId')=request_id
       AND json_extract(receipt,'$.receipt.orcaSessionId')=${literal(sid)}
       AND json_extract(receipt,'$.receipt.chat.sessionId')=${literal(sid)}
-    LIMIT 2`,{timeout:800})
+    LIMIT 2`,{timeout:800,liveOnly:true})
   if (rows.length===1) return JSON.parse(rows[0].chat)
+}
+
+// Workers only read their own databases. No CLI mutation, transcript matching
+// or inference from a later successful turn is permitted during recovery.
+export async function verifyDelivery({orcaSessionId:sid,proof:raw}) {
+  const proof=checkedProof(sid,raw),db=database()
+  if (!proof || !enabled(db)) return {delivery:'unknown'}
+  let delivery
+  try {
+    const chat=proof.requestId ? await admittedChat(db,sid,proof.requestId)
+      : {sessionId:sid,operationId:proof.operationId,epoch:proof.epoch}
+    if (chat?.sessionId===sid) delivery=await journalDelivery(db,chat,{recheck:true})
+  } catch (e) {
+    if (e.sessionBlockReason===returned) delivery='returned'
+    if (e.sessionBlockReason===occupied) delivery='occupied'
+  }
+  return {orcaSessionId:sid,proofId:proof.id,delivery:delivery || 'unknown'}
+}
+
+export function recheckSessions(options) {
+  return reconcile({...options,probe:options.probe || ((host,payload)=>host==='local' && verifyDelivery(payload))})
 }
 
 const uncertain=proofFailure=>Object.assign(hold(unknown),{proofFailure})
@@ -169,23 +209,33 @@ export async function sendVerified(run,args,options={},reviewed) {
   }
   check(before)
   if (options.signal?.aborted) throw Error('已取消派发')
-  const db=path.join(process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca'),'agent-session-domain.db')
-  const local=!env && process.env.CONTEXT_DOCK_DISABLE_ORCA_DB!=='1' && !process.env.ORCA_PLUGIN_CHECK && fs.existsSync(db)
+  const db=database()
+  const local=!env && enabled(db)
   let result,requestId
-  try { result=await run(args,options) }
+  try { result=await retryUnsent(()=>run(args,options),options.signal) }
   catch (e) {
     if (isOccupied(e.code) || isOccupied(e.message)) throw hold(occupied)
     if (/Nothing was sent|未找到 Orca CLI/.test(e.message)) e.notSent=true
     if (e.notSent) throw e
-    if (local && ['operation_unknown','runtime_timeout','runtime_unavailable'].includes(e.code) &&
-        typeof e.orchestrationRequestId==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(e.orchestrationRequestId)) {
+    if (!env && mutationId(e.orchestrationRequestId) &&
+        ['operation_unknown','runtime_timeout','runtime_unavailable','ETIMEDOUT','ECONNRESET','EPIPE'].includes(e.code)) {
+      if (!local) throw Object.assign(uncertain('receipt_missing'),{deliveryProof:correlation(sid,null,e.orchestrationRequestId)})
       requestId=e.orchestrationRequestId
     } else if (e instanceof SyntaxError || /timed? ?out|ETIMEDOUT|operation_unknown|ownership_unknown|may already have reached|may have been accepted|结果未知|Orca 命令执行失败|ECONNRESET|EPIPE|socket hang up|fetch failed/i.test([e.code,e.message].join(' '))) throw uncertain('cli_unknown')
     else throw e
   }
-  let status=receiptStatus(result,sid)
-  let chat=(result?.receipt || result?.outcome?.receipt || result)?.chat
-  if (chat?.sessionId && chat.sessionId!==sid) throw uncertain('receipt_missing')
+  const receipt=result?.receipt || result?.outcome?.receipt || result
+  let chat=receipt?.chat
+  if (!requestId && receipt?.orcaSessionId===sid && mutationId(receipt.requestId)) requestId=receipt.requestId
+  const proof=!env && correlation(sid,chat,requestId)
+  let status
+  if ([result,result?.outcome,result?.receipt,result?.outcome?.receipt].some(r=>
+      (r?.orcaSessionId && r.orcaSessionId!==sid) || (r?.chat?.sessionId && r.chat.sessionId!==sid))) throw uncertain('receipt_missing')
+  try { status=receiptStatus(result,sid) }
+  catch (e) {
+    if (proof && e.sessionBlockReason===unknown) e.deliveryProof=proof
+    throw e
+  }
   const exact=local && (chat?.operationId || requestId)
   if (status==='confirmed' && !exact) return result
   // Cold starts can take over 10s to hand off. Only extend the wait for a
@@ -196,7 +246,7 @@ export async function sendVerified(run,args,options={},reviewed) {
     if (options.signal?.aborted) throw hold(unknown)
     if (exact) {
       try {
-        if (!chat && requestId) chat=await admittedChat(db,sid,requestId)
+        if (!chat?.operationId && requestId) chat=await admittedChat(db,sid,requestId)
         const proof=chat && await journalDelivery(db,chat)
         if (proof==='confirmed') return result ?? {orcaSessionId:sid,delivery:'confirmed'}
         if (proof==='queued') status=proof
@@ -221,7 +271,9 @@ export async function sendVerified(run,args,options={},reviewed) {
     }
     await wait(300)
   } while (Date.now()<deadline)
-  throw status==='queued'?hold(queued):uncertain(failure)
+  const error=status==='queued'?hold(queued):uncertain(failure)
+  if (proof) error.deliveryProof=proof
+  throw error
 }
 
 export function hubDispatch({read,save,dispatch,changed}) {
@@ -233,13 +285,19 @@ export function hubDispatch({read,save,dispatch,changed}) {
     const state=read()
     assertAvailable(state,sid)
     active.add(sid)
-    let stage='worker_unconfirmed'
+    let stage='worker_unconfirmed',proof
     try {
       const reviewed=aliases(state,sid).find(n=>n.sessionReviewed)?.sessionReviewed
-      const result=await dispatch(host,type,{...payload,sessionReviewed:reviewed},...args)
+      const submit=()=>dispatch(host,type,{...payload,sessionReviewed:reviewed},...args)
+      const result=await retryUnsent(submit)
       const mismatch=result?.orcaSessionId && result.orcaSessionId!==sid ||
         result?.workerId && host!=='auto' && result.workerId!==host
       stage=mismatch?'receipt_mismatch':'receipt_unverified'
+      if (!mismatch && result?.orcaSessionId===sid && !payload.modelChanged && !payload.forceNewLaunch) {
+        const receipt=result.receipt || result.outcome?.receipt
+        if (receipt?.orcaSessionId===sid) proof=correlation(sid,receipt.chat,receipt.requestId)
+        else if (!receipt) proof=checkedProof(sid,result.deliveryProof)
+      }
       if (payload.answerQuestion) {
         const status=receiptStatus(result,sid,true)
         if (status==='queued') throw hold(queued)
@@ -253,7 +311,8 @@ export function hubDispatch({read,save,dispatch,changed}) {
       assertAvailable(read(),sid)
       return result
     } catch (e) {
-      recordFailure(save,sid,e,e.code==='HUB_CLAIM_TIMEOUT'?'hub_claim_timeout':stage)
+      if (proof && [unknown,queued].includes(e.sessionBlockReason)) e.deliveryProof=proof
+      recordFailure(save,sid,e,e.code==='HUB_CLAIM_TIMEOUT'?'hub_claim_timeout':stage,host)
       if (e.sessionBlockReason) changed()
       throw e
     } finally { active.delete(sid) }

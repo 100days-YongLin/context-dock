@@ -1,3 +1,4 @@
+import {cancelCheck} from './direct-delivery-proof.mjs'
 import {assertAvailable,reviewSession,busy} from './delivery.mjs'
 import {claimDispatch} from './mindflow-lock.mjs'
 import {dispatchSource} from './parents.mjs'
@@ -76,7 +77,19 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   function setPaused(input,paused) {
     const node=target(read(),input)
-    if (node.sessionBlocked || Boolean(node.queuePaused)===paused || (paused && !node.messageQueue?.length)) return
+    if (node.sessionBlocked) {
+      // Stop can arrive while an asynchronous receipt check is in flight.
+      if (paused && node.recovery?.reason==='receipt') save(state=>{
+        const current=target(state,input)
+        if (current.orcaSessionId===node.orcaSessionId && current.sessionBlocked) {
+          cancelCheck(state,current.orcaSessionId)
+          current.queueRevision=(current.queueRevision || 0)+1
+        }
+        return state
+      })
+      return
+    }
+    if (Boolean(node.queuePaused)===paused || (paused && !node.messageQueue?.length)) return
     save(state=>{
       queue(state,input,true)
       if (paused) target(state,input).queuePaused=true
@@ -90,7 +103,10 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
 
   function queue(state,input,writing=false) {
     const node=target(state,input)
-    if (writing) node.queueRevision=(node.queueRevision || 0)+1
+    if (writing) {
+      if (node.sessionBlocked) cancelCheck(state,node.orcaSessionId)
+      node.queueRevision=(node.queueRevision || 0)+1
+    }
     return node.messageQueue ??= []
   }
 

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -27,13 +28,14 @@ function readTargets(file) {
   return fs.existsSync(file+'-wal') || fs.existsSync(file+'-shm') ? [file,immutable] : [immutable]
 }
 
-export async function querySqliteJson(file,sql,{timeout=3000,maxBuffer=defaultBuffer}={}) {
+export async function querySqliteJson(file,sql,{timeout=3000,maxBuffer=defaultBuffer,liveOnly=false}={}) {
   const read = async target=>{
     const {stdout} = await exec(sqlite,['-readonly','-json',target,sql],{timeout,maxBuffer})
     const rows = JSON.parse(stdout.trim() || '[]')
     if (!Array.isArray(rows)) throw Error('SQLite 查询结果格式错误')
     return rows
   }
+  if (liveOnly) return read(file)
   const [first,retry] = readTargets(file)
   if (!retry) return read(first)
   return read(first).catch(()=>read(retry))
@@ -206,7 +208,7 @@ function listedImage(blocks,source,dir) {
   return false
 }
 
-async function restoreViews(db,sid,epoch,views) {
+async function restoreViews(db,sid,epoch,views,attachmentDir) {
   if (!views.size) return
   const ordinals=[...views.keys()].filter(Number.isSafeInteger)
   if (!ordinals.length) return
@@ -231,7 +233,7 @@ async function restoreViews(db,sid,epoch,views) {
       AND v.kind='message' AND v.message_role='assistant' AND ${visible('v')}
       AND json_type(v.payload_json,'$.turnScope.turnItemId')='text' AND ${turn('v')}!=''
       AND ${turn('v')}=${turn('u')}`).catch(()=>[])
-  const dir=path.join(path.dirname(db),'agent-session-attachments')
+  const dir=attachmentDir || path.join(path.dirname(db),'agent-session-attachments')
   for (const {ordinal,output,command,inputs} of rows) {
     const view=views.get(ordinal)
     if (!view || output!==view.output) continue
@@ -254,7 +256,7 @@ function unavailableView(entry) {
 
 // Orca CLI exposes only the newest 100 entries. Read older visible rows from
 // the current local journal epoch. Never return raw tool input, output or reasoning.
-export async function journalPage(sid, cursor, db) {
+export async function journalPage(sid, cursor, db, attachmentDir) {
   if (!uuid.test(sid) || !fs.existsSync(db)) return null
   if (cursor && (!Number.isSafeInteger(cursor.before) || cursor.before<1 || !uuid.test(cursor.epoch))) {
     throw Error('历史记录位置无效，请重新打开会话')
@@ -307,7 +309,7 @@ export async function journalPage(sid, cursor, db) {
     }
     return {ordinal,kind,role,text,...images.length?{images}:{}}
   })
-  await restoreViews(db,sid,epoch,views)
+  await restoreViews(db,sid,epoch,views,attachmentDir)
   const journal=cursor?null:{...parseJournalFacts(rows[0].facts),fetchedAt}
   // Long tool-heavy runs can push both the turn marker and its prompt off page one.
   let retryText
@@ -323,7 +325,7 @@ export async function journalPage(sid, cursor, db) {
     cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
 
-export async function readOrcaHistory(run,sid,cursor,environment='') {
+export async function readOrcaHistory(run,sid,cursor,environment='',{archiveHost}={}) {
   if (String(sid).startsWith('codex-native:')) return (await import('./codex-native.mjs')).nativeHistory(sid,cursor)
   if (!sid) return {orcaSessionId:'',state:'idle',entries:[]}
   const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
@@ -332,12 +334,31 @@ export async function readOrcaHistory(run,sid,cursor,environment='') {
     try { page=await journalPage(sid,cursor,path.join(root,'agent-session-domain.db')) }
     catch { if (cursor) throw Error('无法读取更早记录，请刷新后重试') }
   }
+  // A snapshot cannot establish live delivery or replace a reset/hidden journal.
+  if (archiveHost && !page && !environment && uuid.test(sid) && !process.env.ORCA_PLUGIN_CHECK &&
+      !fs.existsSync(path.join(root,'agent-session-domain.db'))) {
+    const {readArchivedHistory}=await import('./direct-orca-archive.mjs')
+    const archived=readArchivedHistory(sid,cursor,undefined,archiveHost,root)
+    if (archived) return archived
+  }
   if (cursor && !page) throw Error('当前设备暂不支持加载更早记录')
   if (page) return {orcaSessionId:sid,...page}
   const args=['agent','read','orca_session_id:'+sid,'--limit','100']
   if (environment) args.push('--environment',environment)
   const data=await run(args,{timeoutMs:8000})
-  return {orcaSessionId:sid,agent:data.agent,lastError:data.lastError,failureKey:data.failureKey,pendingQuestion:null,state:data.state || 'done',entries:(data.entries || []).map(entry=>
+  if (data.orcaSessionId && data.orcaSessionId!==sid) throw Error('读取到其他会话，请核对绑定')
+  const entries=(data.entries || []).map(entry=>
     entry.role==='assistant' && (entry.imageOperation==='view' || entry.text==='Viewed image' && entry.images?.length)
-      ? unavailableView(entry) : entry)}
+      ? unavailableView(entry) : entry)
+  const result={orcaSessionId:sid,agent:data.agent,lastError:data.lastError,failureKey:data.failureKey,
+    pendingQuestion:null,state:data.state || 'done',entries}
+  // Orca agent read may report done while the final entry is a roleless error.
+  const last=entries.at(-1)
+  if (last?.kind==='error' && !last.role && ['idle','done','failed'].includes(result.state)) {
+    const errorEntry=failureEntry({ordinal:last.ordinal,status:{text:last.text || last.message,detail:last.detail},durationMs:last.durationMs})
+    const key=createHash('sha256').update(JSON.stringify([sid,data.epoch,last.id,last.ordinal,last.timestamp,entries.at(-2),errorEntry])).digest('hex')
+    entries[entries.length-1]=errorEntry
+    Object.assign(result,{state:'failed',lastError:errorEntry.text,failureKey:data.failureKey || 'cli:'+key,journal:{errorEntry}})
+  }
+  return result
 }

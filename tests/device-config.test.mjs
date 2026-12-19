@@ -55,11 +55,16 @@ function installer(t,platform) {
   fs.writeFileSync(path.join(bin,'orca'),'#!/bin/sh\nexit 1\n',{mode:0o700})
   const script=fs.readFileSync(new URL('../mindflow-hub/deploy/install-'+platform+'.sh',import.meta.url),'utf8')
     .replaceAll('/etc/',home+'/').replaceAll('/Applications/Orca.app',home+'/mock.app')
-    .replace(/^launchctl .+|^sudo systemctl .+/gm,':')
+    .replace(/^[ \t]*launchctl .+|^sudo systemctl .+/gm,':')
     .replaceAll('sudo sed','sed').replaceAll('sudo tee','tee')
     .replace('sudo install -m 600 /dev/stdin "$SECRET_FILE"','(umask 077; tee "$SECRET_FILE" >/dev/null)')
   assert.doesNotMatch(script,/^\s*(?:sudo|systemctl|launchctl)\s|\/etc\//m)
-  const file=path.join(home,'install.sh')
+  const file=path.join(home,'deploy','install.sh')
+  fs.mkdirSync(path.dirname(file))
+  if (platform==='mac-worker') {
+    fs.copyFileSync(new URL('../mindflow-hub/direct-catalog-cli.mjs',import.meta.url),path.join(home,'direct-catalog-cli.mjs'))
+    fs.writeFileSync(path.join(home,'worker-agent.mjs'),'')
+  }
   fs.writeFileSync(file,script)
   const run=(env={},status=0)=>{
     const r=spawnSync('/bin/bash',[file],{env:{HOME:home,PATH:bin,...env},encoding:'utf8',cwd:home})
@@ -98,7 +103,7 @@ test('macOS example preserves old device identity without putting credentials in
   assert.doesNotMatch(run({...env,MINDFLOW_TOKEN:'fake-key'}),/fake-key/)
   const initial=read()
   assert.equal(initial.ProgramArguments.at(-1),os.hostname().replace(/\.local$/i,'') || 'Worker')
-  fs.writeFileSync(file,JSON.stringify({ProgramArguments:['node','worker','--hub',hub,'--token','old-key','--id','custom','--name','编辑 & 设计']}))
+  fs.writeFileSync(file,JSON.stringify({ProgramArguments:[...initial.ProgramArguments.slice(0,2),'--hub',hub,'--token','old-key','--id','custom','--name','编辑 & 设计']}))
   assert.doesNotMatch(run(env),/old-key/)
   const cfg=read()
   assert.equal(cfg.EnvironmentVariables.MINDFLOW_TOKEN,'old-key')

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Optional macOS launchd installation for a dedicated Orca worker.
+# Optional macOS launchd installation for a dedicated MindFlow worker.
 umask 077
 set -euo pipefail
 
@@ -7,89 +7,142 @@ HUB_URL="${MINDFLOW_HUB_URL:-}"
 TOKEN="${MINDFLOW_TOKEN:-}"
 WORKER_ID="${MINDFLOW_WORKER_ID:-}"
 WORKER_NAME="${MINDFLOW_WORKER_NAME:-}"
+STANDALONE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --standalone) STANDALONE=1; shift ;;
     --hub) HUB_URL="$2"; shift 2 ;;
     --token) TOKEN="$2"; shift 2 ;;
     --id) WORKER_ID="$2"; shift 2 ;;
     --name) WORKER_NAME="$2"; shift 2 ;;
-    *) shift ;;
+    *) echo "Unknown Worker installation option" >&2; exit 2 ;;
   esac
 done
 
 if [[ -z "$HUB_URL" ]]; then
-  echo "Usage: bash install-mac-worker.sh --hub https://hub.example.org [--id unique-id] [--name display-name] (set MINDFLOW_TOKEN in the environment)"
+  echo "Usage: bash install-mac-worker.sh [--standalone] --hub https://hub.example.org [--id unique-id] [--name display-name] (set MINDFLOW_TOKEN in the environment)"
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HUB_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-NODE_BIN="$(command -v node)"
-ORCA_BIN="/Applications/Orca.app/Contents/Resources/bin/orca"
-
-if [[ ! -x "$ORCA_BIN" ]]; then
-  ORCA_BIN="$(command -v orca || true)"
-fi
-if [[ -z "$ORCA_BIN" ]]; then
-  echo "Error: Orca CLI not found. Please install Orca.app in /Applications/Orca.app first."
+HUB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+NODE_BIN="$(command -v node || true)"
+if [[ ! -x "$NODE_BIN" ]]; then
+  echo "Node.js 22 or newer is required." >&2
   exit 1
+fi
+ORCA_BIN=""
+if [[ "$STANDALONE" == 0 ]]; then
+  ORCA_BIN="${ORCA_CLI_COMMAND:-/Applications/Orca.app/Contents/Resources/bin/orca}"
+  if [[ ! -f "$ORCA_BIN" || ! -x "$ORCA_BIN" ]]; then
+    ORCA_BIN="$(type -P orca || true)"
+  fi
 fi
 
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
-mkdir -p "$LAUNCH_AGENTS_DIR" "$HOME/.mindflow-worker/logs"
-
 ORCA_PLIST="$LAUNCH_AGENTS_DIR/com.contextdock.orca-headless.plist"
 WORKER_PLIST="$LAUNCH_AGENTS_DIR/com.contextdock.mindflow-worker.plist"
 
-# Retain the identity of an installed worker even after a display-name change.
-# Read legacy --token values only for the same Hub. Do not put secrets in argv.
+# Never include tokens in new worker argv, child diagnostics or launchctl calls.
 export HUB_URL TOKEN WORKER_ID WORKER_NAME ORCA_BIN HUB_DIR ORCA_PLIST WORKER_PLIST
-"$NODE_BIN" --input-type=commonjs <<'NODE'
-const {execFileSync}=require('node:child_process')
-const fs=require('node:fs')
-const os=require('node:os')
+cd "$HUB_DIR"
+"$NODE_BIN" --input-type=module <<'NODE'
+import {execFileSync} from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {randomBytes} from 'node:crypto'
+import {executable} from './direct-catalog-cli.mjs'
+
 const {HUB_URL,TOKEN,WORKER_ID,WORKER_NAME,ORCA_BIN,HUB_DIR,ORCA_PLIST,WORKER_PLIST,HOME}=process.env
-const endpoint=new URL(HUB_URL)
-if (!['https:','http:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+delete process.env.TOKEN
+delete process.env.MINDFLOW_TOKEN
+if (Number(process.versions.node.split('.')[0])<22) throw Error('Node.js 22 or newer is required')
+let endpoint
+try { endpoint=new URL(HUB_URL) } catch { /* Do not echo malformed credentials. */ }
+if (!endpoint || !['https:','http:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
   throw Error('Provide a Hub address without embedded credentials or query parameters')
-const old=fs.existsSync(WORKER_PLIST)
-  ? JSON.parse(execFileSync('plutil',['-convert','json','-o','-',WORKER_PLIST],{encoding:'utf8'})) : {}
+
+function plist(file,label) {
+  const stat=fs.lstatSync(file,{throwIfNoEntry:false})
+  if (!stat) return {}
+  if (!stat.isFile() || stat.uid!==process.getuid()) throw Error('Unexpected LaunchAgent file')
+  let data
+  try { data=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',file],{encoding:'utf8',stdio:'pipe'})) }
+  catch { throw Error('Cannot read existing LaunchAgent. Check the original file before retrying.') }
+  if ((data?.Label!==label && !(label==='com.contextdock.mindflow-worker' && data?.Label===undefined)) ||
+      data?.Program || !Array.isArray(data?.ProgramArguments) || data.ProgramArguments.length<2 ||
+      !data.ProgramArguments.every(arg=>typeof arg==='string')) throw Error('Unrecognized LaunchAgent. Original configuration retained.')
+  return data
+}
+const label='com.contextdock.mindflow-worker',orcaLabel='com.contextdock.orca-headless'
+const old=plist(WORKER_PLIST,label)
 const args=old.ProgramArguments || []
+const prior=old.EnvironmentVariables || {}
+const worker=path.join(HUB_DIR,'worker-agent.mjs')
+if (!fs.existsSync(worker) || (args.length && args[1]!==worker))
+  throw Error('Check the original Worker checkout before installing')
 const previous=flag=>args.includes(flag)?args[args.indexOf(flag)+1]:''
 const clean=url=>(url || '').replace(/\/+$/,'')
-const same=clean(previous('--hub'))===clean(HUB_URL)
-const saved=old.EnvironmentVariables?.MINDFLOW_TOKEN || previous('--token')
+const same=clean(previous('--hub') || prior.MINDFLOW_HUB_URL)===clean(HUB_URL)
+const saved=prior.MINDFLOW_TOKEN || previous('--token')
 if (saved && !same && (!TOKEN || TOKEN===saved)) throw Error('Supply the new Hub credential before changing the Hub address')
 const token=TOKEN || (same?saved:'')
 const host=os.hostname().replace(/\.local$/i,'')
-const name=WORKER_NAME || previous('--name') || host || 'Worker'
-const id=WORKER_ID || previous('--id') || host.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32) ||
-  'worker-'+require('node:crypto').randomBytes(6).toString('hex')
-function write(file,Label,ProgramArguments,env,log) {
+const name=WORKER_NAME || previous('--name') || prior.MINDFLOW_WORKER_NAME || host || 'Worker'
+const id=WORKER_ID || previous('--id') || prior.MINDFLOW_WORKER_ID || host.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32) ||
+  'worker-'+randomBytes(6).toString('hex')
+
+// Resolve CLIs exactly as the Worker does, including user-local Mac installs.
+// Do not persist unrelated shell directories, credentials or relative paths.
+const original=process.env.PATH
+const existing=(prior.PATH || '').split(':').filter(p=>path.isAbsolute(p))
+process.env.PATH=[original,...existing,path.join(HOME,'.local/bin'),path.join(HOME,'.npm-global/bin')].join(':')
+const engines=['codex','agy'].map(executable).filter(Boolean)
+const engineDirs=engines.map(file=>path.dirname(file))
+const preferred=process.env.PATH.split(':').filter(dir=>engineDirs.includes(dir))
+process.env.PATH=original
+if (!ORCA_BIN && !engines.length) throw Error('Install codex or agy for direct execution, or install Orca')
+if (engines.length && !ORCA_BIN && !fs.existsSync('../context-dock-plugin/src/mcp-server.mjs') && !fs.existsSync('mcp-server.mjs'))
+  throw Error('Direct execution requires the full checkout including context-dock-plugin/src/mcp-server.mjs')
+const standard=['/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin']
+const PATH=[...new Set([...preferred,path.dirname(process.execPath),...existing,...standard])].join(':')
+const env={...prior,PATH,MINDFLOW_TOKEN:token || ''}
+if (ORCA_BIN) env.ORCA_CLI_COMMAND=ORCA_BIN
+else delete env.ORCA_CLI_COMMAND
+for (const key of ['CONTEXT_DOCK_VAULT','ORCA_USER_DATA_PATH']) {
+  if (!args.length && process.env[key]) env[key]=process.env[key]
+}
+const cli=[process.execPath,worker,'--hub',HUB_URL,'--id',id,'--name',name]
+if (previous('--vault')) cli.push('--vault',previous('--vault'))
+const orca=ORCA_BIN && plist(ORCA_PLIST,orcaLabel)
+if (orca?.Label && orca.ProgramArguments[1]!=='serve') throw Error('Unrecognized Orca LaunchAgent')
+
+function write(file,previous,Label,ProgramArguments,env,log) {
   const base=HOME+'/.mindflow-worker/logs/'+log
-  const data={Label,ProgramArguments,RunAtLoad:true,KeepAlive:true,
-    EnvironmentVariables:{...env,PATH:'/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'},
-    StandardOutPath:base+'.log',StandardErrorPath:base+'.err.log'}
-  const xml=execFileSync('plutil',['-convert','xml1','-o','-','-'],{input:JSON.stringify(data)})
+  const data={StandardOutPath:base+'.log',StandardErrorPath:base+'.err.log',...previous,
+    Label,ProgramArguments,RunAtLoad:true,KeepAlive:true,EnvironmentVariables:env}
+  const xml=execFileSync('plutil',['-convert','xml1','-o','-','-'],{input:JSON.stringify(data),stdio:'pipe'})
   const tmp=file+'.tmp-'+process.pid
   fs.writeFileSync(tmp,xml,{flag:'wx',mode:0o600})
-  fs.renameSync(tmp,file)
+  try {fs.renameSync(tmp,file)} finally {fs.rmSync(tmp,{force:true})}
 }
-write(ORCA_PLIST,'com.contextdock.orca-headless',[ORCA_BIN,'serve','--supervise'],{ORCA_SERVE_RUNTIME:'orcad'},'orca-serve')
-write(WORKER_PLIST,'com.contextdock.mindflow-worker',[process.execPath,HUB_DIR+'/worker-agent.mjs','--hub',HUB_URL,'--id',id,'--name',name],
-  {ORCA_CLI_COMMAND:ORCA_BIN,MINDFLOW_TOKEN:token || ''},'worker')
+fs.mkdirSync(path.dirname(WORKER_PLIST),{recursive:true})
+fs.mkdirSync(HOME+'/.mindflow-worker/logs',{recursive:true})
+if (ORCA_BIN) write(ORCA_PLIST,orca,orcaLabel,[ORCA_BIN,'serve','--supervise'],
+  {PATH:standard.join(':'),...orca.EnvironmentVariables,ORCA_SERVE_RUNTIME:'orcad'},'orca-serve')
+write(WORKER_PLIST,old,label,cli,env,'worker')
 NODE
 unset TOKEN MINDFLOW_TOKEN
 
-launchctl unload "$ORCA_PLIST" 2>/dev/null || true
+if [[ -n "$ORCA_BIN" ]]; then
+  launchctl unload "$ORCA_PLIST" 2>/dev/null || true
+fi
 launchctl unload "$WORKER_PLIST" 2>/dev/null || true
-launchctl load -w "$ORCA_PLIST"
+if [[ -n "$ORCA_BIN" ]]; then
+  launchctl load -w "$ORCA_PLIST"
+fi
 launchctl load -w "$WORKER_PLIST"
 
-echo ""
-echo "=================================================================="
 echo "macOS Worker installed via launchd. Check its status in MindFlow."
-echo "Hub address   : ${HUB_URL}"
 echo "Logs          : ~/.mindflow-worker/logs/worker.log"
-echo "=================================================================="

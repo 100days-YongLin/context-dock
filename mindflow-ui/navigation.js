@@ -74,7 +74,7 @@
     if (/Orca 已排队|回执显示答复已排队/.test(reason)) return 'Orca 已排队';
     if (/Orca 已退回/.test(reason)) return 'Orca 已退回';
     if (!/消息未发送/.test(reason) && /等待\s*Hub\s*回执超时|Hub\s*回执异常|已领取任务，结果尚未确认/i.test(reason)) return '送达未确认';
-    if (/投递结果未知|尚未确认送达|operation_unknown|ownership_unknown/.test(reason)) return '送达未确认';
+    if (/投递结果未知|结果未确认|结果不确定|尚未确认送达|operation_unknown|ownership_unknown/.test(reason)) return '送达未确认';
     return '';
   }
 
@@ -86,11 +86,11 @@
     return deliveryIssue(node.sessionBlockReason || node.lastError) || '送达未确认';
   }
 
-  function sessionPauseHint(issue) {
+  function sessionPauseHint(issue,runtime='Orca') {
     const hint=issue==='会话被占用'?'先关闭另一窗口、终端或聊天中的对应会话。'
       :issue==='Orca 已排队'?'尚未确认送达，请勿重复发送。'
       :issue==='Orca 已退回'?'这条消息未送达。':'';
-    return hint+'核对 Orca 历史和待发项，避免重复发送。';
+    return hint+'核对 '+runtime+' 历史和待发项，避免重复发送。';
   }
 
   function sessionRelay(node) {

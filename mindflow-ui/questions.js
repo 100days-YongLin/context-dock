@@ -98,6 +98,7 @@
       } else if (ui.inspectorNodeId!==node.id) return;
       const history=canvasCard ? chat.entries : byId('ins-messages').messages;
       const entry={id:'opt_'+key,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
+        ...(node.runtime==='direct' && {runtime:'direct',questionId:question.id}),
         answerQuestion:true,expectedSessionId:sid,steer:true,images:[],files:[],totalBytes:0,createdAt:Date.now(),
         afterOrdinal:Math.max(history?.at(-1)?.ordinal ?? -1,question.ordinal ?? -1),
         baselineUserCount:(history || []).filter(m=>m.role==='user').length};

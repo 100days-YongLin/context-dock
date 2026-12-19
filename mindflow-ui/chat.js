@@ -1230,6 +1230,8 @@
         ...(optEntry.targetWorkDir ? { targetWorkDir: optEntry.targetWorkDir } : {}),
         images: optEntry.images,
         files: optEntry.files,
+        ...(optEntry.runtime && {runtime:optEntry.runtime}),
+        ...(optEntry.runtime==='direct' && (optEntry.answerQuestion ? {questionId:optEntry.questionId} : {requestId:optEntry.id})),
         ...(optEntry.answerQuestion ? {answerQuestion:true,expectedSessionId:optEntry.expectedSessionId} : {}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
         promptOverride: optEntry.browserTarget ? browserPrefix+optEntry.text : optEntry.text
@@ -1406,6 +1408,7 @@
     const totalBytes = [...rawImages, ...rawFiles].filter(a=>!a.localPath).reduce((s, a) => s + (Number(a.size) || 0), 0);
     const optEntry = {
       id: 'opt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      runtime:node.runtime,
       pageId: page.id,
       nodeId: targetNodeId,
       targetWorkDir: !project.hidden ? project.value : '',

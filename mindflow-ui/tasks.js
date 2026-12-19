@@ -270,7 +270,7 @@
         pending.beforeLaunch=false;
         const result=await callHub('mindflow.spawnSubagent',{pageId,childNodeId:nodeId,parentNodeId:parentId,
           parentSessionId:parent.orcaSessionId || '',workDir:parent.workDir || page.workDir || '',
-          ...fields,modelQuery:fields.agent+'::'+fields.model});
+          ...fields,...(fields.runtime==='direct' && {requestId:nodeId}),modelQuery:fields.agent+'::'+fields.model});
         return result.snapshot;
       }
       let result=await callHub('mindflow.mutate',{op:'addNode',pageId,nodeId,parentId,...fields});
@@ -279,7 +279,8 @@
       // This is the creation transaction itself. Waiting on callHub(nodeId) here would deadlock.
       pending.beforeLaunch=false;
 
-      if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt});
+      if (immediate && !pending.cancelLaunch) result=await requestHub('mindflow.runNode',{pageId,nodeId,promptOverride:fields.prompt,
+        ...(fields.runtime && {runtime:fields.runtime}),...(fields.runtime==='direct' && {requestId:nodeId})});
       return result;
     }
     const promise=Promise.resolve(dependency).then(create);

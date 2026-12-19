@@ -60,6 +60,18 @@ export function agyModelRows(text) {
   return [...rows.values()]
 }
 
+// account/read may wait for a remote workspace lookup. The CLI's local
+// status check never grants access: the engine authenticates every request.
+async function codexLogin(file,cwd,env) {
+  const signedOut=/not logged in|not signed in|please (?:sign|log) in|authentication required|未登录/i
+  try {
+    const {stdout,stderr}=await run(file,['login','status'],{cwd,env,timeout:6000,killSignal:'SIGKILL',maxBuffer:65536})
+    return signedOut.test(stdout+'\n'+stderr)?'signed-out':'ready'
+  } catch (e) {
+    return signedOut.test([e.stdout,e.stderr].join('\n'))?'signed-out':'unknown'
+  }
+}
+
 async function probe(agent,file) {
   if (!file) return {status:'missing',models:[]}
   let cwd
@@ -69,14 +81,15 @@ async function probe(agent,file) {
     env.PWD=cwd
     let models=[],status='unknown'
     if (agent==='codex') {
-      await withRpc({file,args:['app-server','--stdio'],cwd,env,signal:AbortSignal.timeout(timeout)},async rpc=>{
+      const list=withRpc({file,args:['app-server','--stdio'],cwd,env,signal:AbortSignal.timeout(timeout)},async rpc=>{
         await rpc.call('initialize',{clientInfo:{name:'mindflow',version:'1.0.0'}})
         rpc.notify('initialized',{})
-        const auth=await rpc.call('account/read',{refreshToken:false})
-        if (auth.account || auth.requiresOpenaiAuth===false) status='ready'
-        else if (auth.account===null && auth.requiresOpenaiAuth===true) status='signed-out'
         models=await codexModels(rpc)
       })
+      // Keep successful pages even if the separate login check times out.
+      const [login,catalog]=await Promise.allSettled([codexLogin(file,cwd,env),list])
+      status=login.status==='fulfilled'?login.value:'unknown'
+      if (catalog.status==='rejected' && status!=='signed-out') throw catalog.reason
     } else {
       const {stdout}=await run(file,['models'],{cwd,env,timeout,killSignal:'SIGKILL',maxBuffer:512*1024})
       models=agyModelRows(stdout)

@@ -9,7 +9,7 @@ export async function withRpc({file,args,cwd,env,signal},run) {
   const pending=new Map()
   const failed=Promise.withResolvers()
   const exited=new Promise(resolve=>child.once('close',resolve))
-  let sequence=0,closed=false
+  let sequence=0,closed=false,cancelling
   const fail=error=>failed.reject(error)
   const disconnected=()=>fail(Error('直连引擎连接中断，请检查安装与登录状态'))
   child.on('error',disconnected)
@@ -53,7 +53,7 @@ export async function withRpc({file,args,cwd,env,signal},run) {
   }
   lines.on('line',line=>receive(line).catch(fail))
   function abort() {
-    rpc.cancel?.()
+    cancelling=rpc.cancel?.()
     fail(signal.reason || Error('已停止'))
   }
   signal?.addEventListener('abort',abort,{once:true})
@@ -61,6 +61,8 @@ export async function withRpc({file,args,cwd,env,signal},run) {
     await Promise.race([run(rpc),failed.promise])
   } finally {
     signal?.removeEventListener('abort',abort)
+    // A native goal needs a bounded pause acknowledgement before interrupt.
+    if (cancelling) await cancelling.catch(()=>{})
     closed=true
     for (const request of pending.values()) request.reject(Error('引擎已关闭'))
     child.stdin.end()

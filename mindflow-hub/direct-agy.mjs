@@ -1,3 +1,5 @@
+import {nativeCommands,unsupported} from './direct-command.mjs'
+import {setTimeout as delay} from 'node:timers/promises'
 import {readFile} from 'node:fs/promises'
 
 async function imageBlock({path}) {
@@ -18,7 +20,7 @@ async function permission({options,toolCall},ask) {
   return {outcome:choice?{outcome:'selected',optionId:choice.optionId}:{outcome:'cancelled'}}
 }
 
-export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask}) {
+export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands}) {
   const {agentCapabilities:caps}=await rpc.call('initialize',{
     protocolVersion:1,clientCapabilities:{},clientInfo:{name:'mindflow',version:'1.0.0'}
   })
@@ -28,10 +30,43 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   if (providerId) params.sessionId=providerId
   const resume=caps?.loadSession?'session/load':caps?.sessionCapabilities?.resume?'session/resume':''
   if (providerId && !resume) throw Error('当前 agy 不支持续接')
-  // session/load replays previous messages. Only consume updates during this prompt.
+  // ACP can advertise commands before session/new returns, or during replay.
+  // Cache only allowlisted names, never descriptions or private workflow names.
+  const catalogs=new Map()
+  const ready=Promise.withResolvers()
+  let sessionId,updates=Promise.resolve()
+  function publish(names) {
+    updates=updates.then(()=>onCommands?.([...names]))
+    updates.catch(()=>{})
+  }
+  function discover(method,p) {
+    if (method!=='session/update' || p.update?.sessionUpdate!=='available_commands_update') return
+    if (sessionId && p.sessionId!==sessionId) return
+    const names=nativeCommands.filter(name=>p.update.availableCommands?.some(c=>c.name===name))
+    catalogs.set(p.sessionId,names)
+    if (sessionId) {
+      publish(names)
+      ready.resolve()
+    }
+  }
+  rpc.event=discover
   const session=await rpc.call(providerId?resume:'session/new',params)
-  const sessionId=session.sessionId ?? providerId
+  sessionId=session.sessionId ?? providerId
   await save(sessionId)
+  if (catalogs.has(sessionId)) publish(catalogs.get(sessionId))
+  else if (command) await Promise.race([ready.promise,delay(3000,undefined,{ref:false})])
+  if (!catalogs.has(sessionId)) publish([])
+  await updates
+  // Help is also the local discovery entry point before the first prompt.
+  if (command?.name==='help' && !catalogs.get(sessionId)?.includes('help')) {
+    const names=catalogs.get(sessionId) || []
+    const list=names.length?'当前可用指令 · '+names.map(n=>n==='goal'?'/goal 目标文本':'/'+n).join('、'):'尚未收到可用指令。'
+    emit({kind:'message',role:'assistant',text:'Antigravity 未公布原生 /help。'+list})
+    return
+  }
+  // ACP advertises a goal objective, not Codex goal-management verbs.
+  if (command?.name==='goal' && (!command.arg || /^(pause|resume|clear)$/i.test(command.arg))) throw unsupported()
+  if (command && !catalogs.get(sessionId)?.includes(command.name)) throw unsupported()
   const config=session.configOptions || []
   if (model && model!==session.models?.currentModelId) {
     const option=config.find(o=>o.category==='model' || o.id==='model')
@@ -41,23 +76,30 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   const reasoning=config.find(o=>o.category==='thought_level' || o.id==='reasoning_effort')
   if (reasoning && effort && effort!=='default')
     await rpc.call('session/set_config_option',{sessionId,configId:reasoning.id,value:effort})
-  const blocks=[{type:'text',text:prompt},...await Promise.all(images.map(imageBlock))]
+  const blocks=command?[{type:'text',text:command.raw}]:[{type:'text',text:prompt},...await Promise.all(images.map(imageBlock))]
   rpc.request=(method,p)=>{
     if (method==='session/request_permission')
       return p.sessionId===sessionId?permission(p,ask):{outcome:{outcome:'cancelled'}}
   }
   rpc.cancel=()=>rpc.notify('session/cancel',{sessionId})
+  let received=false
   const names=new Map()
   rpc.event=(method,p)=>{
+    discover(method,p)
     if (method!=='session/update' || p.sessionId!==sessionId) return
     const u=p.update
-    if (u.sessionUpdate==='agent_message_chunk' && u.content?.type==='text')
+    if (u.sessionUpdate==='agent_message_chunk' && u.content?.type==='text' && u.content.text) {
+      received=true
       emit({kind:'message',role:'assistant',text:u.content.text})
+    }
     if (u.sessionUpdate==='tool_call' || u.sessionUpdate==='tool_call_update') {
       if (u.title) names.set(u.toolCallId,u.title)
       emit({kind:'tool',name:names.get(u.toolCallId) || u.kind || 'tool',state:u.status || 'running'})
     }
   }
+  if (command && !catalogs.get(sessionId)?.includes(command.name)) throw unsupported()
   const result=await rpc.call('session/prompt',{sessionId,prompt:blocks},0)
+  await updates
   if (result.stopReason!=='end_turn') throw Error('Antigravity 本轮未正常完成')
+  if (command && !received) emit({kind:'message',role:'assistant',text:'Antigravity 已结束 /'+command.name+' 指令，未返回文本。'})
 }

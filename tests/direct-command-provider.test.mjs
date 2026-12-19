@@ -1,0 +1,148 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {runProvider} from '../mindflow-hub/direct-provider.mjs'
+
+const engine=String.raw`
+const fs=require('node:fs')
+const send=data=>console.log(JSON.stringify(data))
+const threadId='fixture',sessionId=threadId
+const event=(method,params)=>send({method,params:{threadId,...params}})
+const goal=status=>({threadId,objective:'sample',status,tokensUsed:42})
+const turn=(id,status)=>event(status==='inProgress'?'turn/started':'turn/completed',{turn:{id,status}})
+const catalog=(id,names)=>event('session/update',{sessionId:id,update:{sessionUpdate:'available_commands_update',availableCommands:names.map(name=>({name}))}})
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  fs.appendFileSync('log',line+'\n')
+  const {method,id,params:p}=JSON.parse(line)
+  const reply=result=>send({id,result})
+  if (method==='initialize') reply({agentCapabilities:{loadSession:true}})
+  if (method==='thread/start' || method==='thread/resume') reply({thread:{id:threadId}})
+  if (method==='thread/read') reply({thread:{id:threadId,model:'example',status:{type:'idle'}}})
+  if (method==='thread/goal/get') reply({goal:goal('paused')})
+  if (method==='thread/goal/clear') reply({cleared:true})
+  if (method==='thread/goal/set') {
+    if (p.status==='paused') return reply({goal:goal('paused')})
+    event('thread/goal/updated',{goal:goal('paused')})
+    reply({goal:goal('active')})
+    turn('one','inProgress')
+    event('item/agentMessage/delta',{turnId:'one',itemId:'a',delta:'first'})
+    event('thread/goal/updated',{goal:goal('active')})
+    turn('one','completed')
+    turn('two','inProgress')
+    if (p.objective==='stop') return send({id:99,method:'item/commandExecution/requestApproval',params:{threadId,turnId:'two',command:'sample'}})
+    setTimeout(()=>{
+      event('item/agentMessage/delta',{turnId:'two',itemId:'b',delta:'second'})
+      event('thread/goal/updated',{goal:goal('complete')})
+      turn('two','completed')
+    },30)
+  }
+  if (method==='thread/compact/start') {
+    reply({})
+    turn('compact','inProgress')
+    setTimeout(()=>{
+      if (!process.env.NO_ITEM) event('item/completed',{turnId:'compact',item:{type:'contextCompaction'}})
+      turn('compact','completed')
+    },35)
+  }
+  if (method==='skills/list') reply({data:[{skills:[{enabled:true,name:'visible',path:'private-path'},{enabled:false,name:'hidden'}]}]})
+  if (method==='model/list') reply({data:[{model:'example',isDefault:true}]})
+  if (method==='account/usage/read') reply({threadUsage:{groups:[{totalTokens:32},{totalTokens:10}]}})
+  if (method==='turn/start') {reply({turn:{id:'normal',status:'completed'}})}
+  if (method==='session/new' || method==='session/load') {
+    catalog('other',['usage'])
+    if (method==='session/load') catalog(sessionId,['goal','private-workflow','compact'])
+    reply({sessionId})
+    if (method==='session/new') setTimeout(()=>catalog(sessionId,['goal','private-workflow','compact']),20)
+  }
+  if (method==='session/prompt') {
+    if (process.env.FAIL) return send({id,error:{code:-1,message:'private-path'}})
+    reply({stopReason:'end_turn'})
+  }
+})
+`
+
+function setup(t) {
+  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'direct-commands-'))
+  const old=process.env
+  process.env={HOME:cwd,PATH:cwd}
+  t.after(()=>{process.env=old;fs.rmSync(cwd,{recursive:true,force:true})})
+  for (const file of ['codex','agy']) fs.writeFileSync(path.join(cwd,file),'#!'+process.execPath+'\n'+engine,{mode:0o700})
+  const events=[],catalogs=[]
+  const run=(command,extra={})=>runProvider({agent:'codex',sid:'sample',cwd,providerId:'fixture',command,
+    prompt:'wrapped /goal wrong',signal:AbortSignal.timeout(5000),onSession:id=>assert.equal(id,'fixture'),
+    onEvent:e=>events.push(e.text),onCommands:async names=>catalogs.push(names),...extra})
+  const calls=()=>fs.readFileSync(path.join(cwd,'log'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
+  return {run,calls,events,catalogs}
+}
+
+test('Codex metadata commands never start, load or prompt a thread',async t=>{
+  const {run,calls,events,catalogs}=setup(t)
+  for (const [cmd,expected] of [['/help',/goal/],['/status',/空闲/],['/skills',/visible/],
+    ['/model',/example/],['/usage',/42/],['/goal',/暂停/],['/goal pause',/暂停/],['/goal clear',/清除/]]) {
+    await run(cmd)
+    assert.match(events.at(-1),expected)
+  }
+  assert.deepEqual(catalogs[0],['goal','status','compact','skills','model','usage','help'])
+  assert.doesNotMatch(events.join(''),/hidden|private-path/)
+  assert.ok(!calls().some(c=>['thread/start','thread/resume','turn/start'].includes(c.method)))
+})
+
+test('Codex lets the engine continue and ignores stale paused snapshots',async t=>{
+  const {run,calls,events}=setup(t)
+  await run('/goal sample',{providerId:''})
+  await run('/goal resume')
+  const params=calls().filter(c=>c.method==='thread/goal/set').map(c=>c.params)
+  assert.deepEqual(params,[{threadId:'fixture',objective:'sample',status:'active',origin:'user'},
+    {threadId:'fixture',status:'active',origin:'user'}])
+  assert.ok(!calls().some(c=>c.method==='turn/start'))
+  assert.equal(events.filter(e=>e==='second').length,2)
+  assert.match(events.at(-1),/已完成/)
+})
+
+test('stop pauses a live Codex goal and interrupts only its current turn',async t=>{
+  const {run,calls}=setup(t)
+  const stop=new AbortController()
+  await assert.rejects(run('/goal stop',{signal:AbortSignal.any([stop.signal,AbortSignal.timeout(5000)]),
+    onQuestion:()=>{stop.abort();return '允许'}}),{name:'AbortError'})
+  assert.ok(!calls().some(c=>c.result?.decision==='accept'))
+  const last=calls().filter(c=>c.method).slice(-2)
+  assert.deepEqual(last.map(c=>c.method),['thread/goal/set','turn/interrupt'])
+  assert.equal(last[0].params.status,'paused')
+  assert.deepEqual(last[1].params,{threadId:'fixture',turnId:'two'})
+})
+
+test('compact requires an actual completed compaction item and successful turn',async t=>{
+  const {run,events}=setup(t)
+  await run('/compact')
+  assert.match(events.at(-1),/已压缩/)
+  process.env.NO_ITEM='1'
+  await assert.rejects(run('/compact'),{code:'DIRECT_COMMAND_FAILED'})
+})
+
+test('explicit commands only, no parsing prompts or additional lines',async t=>{
+  const {run,calls}=setup(t)
+  for (const cmd of ['/unknown','/help extra','/goal text\n/compact','/skills reload']) {
+    await assert.rejects(run(cmd),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+  }
+  await run(undefined,{prompt:'/goal sample'})
+  assert.equal(calls().find(c=>c.method==='turn/start').params.input[0].text,'/goal sample')
+  assert.ok(!calls().some(c=>c.method==='thread/goal/set'))
+})
+
+test('ACP filters early and late catalogs, sends raw advertised commands, and never falls back',async t=>{
+  const {run,calls,events,catalogs}=setup(t)
+  const agy={agent:'antigravity'}
+  await run('/goal sample',{...agy,providerId:''})
+  await run('/compact',agy)
+  await run('/help',agy)
+  assert.match(events.at(-1),/未公布原生.*goal.*compact/)
+  for (const cmd of ['/goal pause','/goal','/usage']) await assert.rejects(run(cmd,agy),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+  for (const names of catalogs) assert.deepEqual(names,['goal','compact'])
+  assert.deepEqual(calls().filter(c=>c.method==='session/prompt').map(c=>c.params.prompt),[
+    [{type:'text',text:'/goal sample'}],[{type:'text',text:'/compact'}]])
+  process.env.FAIL='1'
+  await assert.rejects(run('/compact',agy),{code:'DIRECT_COMMAND_FAILED'})
+  assert.doesNotMatch(events.join(''),/private-path|private-workflow/)
+})

@@ -1,3 +1,4 @@
+import {codexQuery,runCodexCommand} from './direct-command-codex.mjs'
 const tools=new Set(['commandExecution','fileChange','mcpToolCall','dynamicToolCall','webSearch','imageView','imageGeneration','collabAgentToolCall'])
 
 async function answer(method,p,ask,paths) {
@@ -25,19 +26,21 @@ async function answer(method,p,ask,paths) {
   return {decision:allowed?'accept':'decline'}
 }
 
-export async function runCodex(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask}) {
+export async function runCodex(rpc,options) {
+  const {mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command}=options
   const completed=Promise.withResolvers()
   const streamed=new Set()
   const message=text=>emit({kind:'message',role:'assistant',text})
   let threadId,turnId,startTurn
   const changes=new Map()
+  const respond=(method,p)=>answer(method,p,ask,changes.get(p.itemId))
   rpc.request=async(method,p)=>{
     if (!startTurn || p.threadId!==threadId || !p.turnId) return
     // readline can deliver an approval in the same chunk as the start response.
     // Bind cancellation to the confirmed turn before exposing the question.
     await startTurn
     if (p.turnId!==turnId) return
-    return answer(method,p,ask,changes.get(p.itemId))
+    return respond(method,p)
   }
   rpc.event=(method,p)=>{
     if (method==='mcpServer/startupStatus/updated' && p.name==='context_dock' && p.status==='failed')
@@ -47,6 +50,9 @@ export async function runCodex(rpc,{mcp,cwd,prompt,model,effort,images,providerI
     if (turnId && id && id!==turnId) return
     if (method==='turn/started') turnId=p.turn.id
     if (method==='turn/completed') completed.resolve(p.turn)
+    render(method,p)
+  }
+  function render(method,p) {
     if (method==='error' && !p.willRetry) throw Error('Codex 本轮执行失败')
     if (method==='item/agentMessage/delta' && p.delta) {
       streamed.add(p.itemId)
@@ -64,6 +70,7 @@ export async function runCodex(rpc,{mcp,cwd,prompt,model,effort,images,providerI
   }
   await rpc.call('initialize',{clientInfo:{name:'mindflow',version:'1.0.0'}})
   rpc.notify('initialized',{})
+  if (await codexQuery(rpc,options,message)) return
   const params={cwd,approvalPolicy:'on-request',approvalsReviewer:'user',
     config:{mcp_servers:{context_dock:{...mcp,required:true}}}}
   if (model) params.model=model
@@ -71,6 +78,7 @@ export async function runCodex(rpc,{mcp,cwd,prompt,model,effort,images,providerI
   const result=await rpc.call(providerId?'thread/resume':'thread/start',params)
   threadId=result.thread.id
   await save(threadId)
+  if (command) return runCodexCommand(rpc,{command,threadId,message,answer:respond,render})
   const input=[{type:'text',text:prompt,text_elements:[]},...images.map(({path})=>({type:'localImage',path}))]
   const turnParams={threadId,input}
   if (effort && effort!=='default') turnParams.effort=effort

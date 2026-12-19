@@ -10,8 +10,27 @@ import {once} from 'node:events'
 const provider=`
 import fs from 'node:fs'
 export const directCapabilities=()=>({codex:true,antigravity:true})
-export async function runProvider({agent,model,prompt,providerId,onSession,onEvent,onQuestion,signal}) {
+export async function runProvider({agent,model,prompt,providerId,onSession,onEvent,onQuestion,signal,command,onCommands}) {
   fs.appendFileSync('calls',JSON.stringify([agent,model,providerId])+'\\n')
+  if (command) {
+    if (prompt) throw Error('command received wrapped prompt')
+    const emit=text=>onEvent({kind:'message',role:'assistant',text})
+    await onCommands(['goal','help','status','goal','unsafe','/compact',null])
+    if (command==='/help') return emit('native help')
+    if (command==='/usage') throw Object.assign(Error('raw Bearer private'),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+    if (command==='/model') throw Error('sensitive model diagnostics')
+    if (command==='/skills') { await onCommands([]); return }
+    onSession(providerId || 'provider-private')
+    if (command==='/goal running') {
+      emit('started')
+      await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
+      await new Promise(resolve=>setTimeout(resolve,120))
+      emit('late event')
+      return
+    }
+    if (command==='/compact') return emit(await onQuestion({title:'Compact?',options:['Yes','No']}))
+    return emit('native '+command)
+  }
   if (prompt==='missing') return
   onSession(providerId || 'provider-private')
   if (prompt==='fail') throw Error('sensitive diagnostic')
@@ -61,6 +80,8 @@ test('direct sessions persist, resume only the saved engine and deduplicate acro
     assert.ok(isDirectSid(sid))
     assert.equal(state,'working')
     const h=await until(sid,'done')
+    assert.equal(h.commandsKnown,false)
+    assert.deepEqual(h.commands,[])
     assert.equal(h.entries.length,100)
     assert.equal(h.entries.at(-1).text,'onetwo')
     const older=await directHistory(sid,h.cursor)
@@ -140,7 +161,11 @@ test('deadline, adapter failure and missing provider ID fail closed',async t=>{
       assert.doesNotMatch(JSON.stringify(h),/sensitive diagnostic/)
       assert.ok(h.failureKey)
       if(prompt==='block') assert.match(h.lastError,/超时/)
-      if(prompt==='missing') await assert.rejects(send('again',{sid}))
+      if(prompt==='missing') {
+        await send('again',{sid})
+        const next=await until(sid,'done')
+        assert.deepEqual(next.entries.filter(e=>e.role==='user').map(e=>e.text),['missing','again'])
+      }
     }
   `)
 })
@@ -217,4 +242,94 @@ test('real RPC and runtime reduce CLI authentication failures to a safe login pr
       assert.doesNotMatch(JSON.stringify([history,directAgents()]),/private-id|Bearer|Authentication required/)
     }
   `)
+})
+
+test('native commands preserve user input and capabilities across reload without parsing prompts',async t=>{
+  const {run,calls}=fixture(t)
+  await run(`
+    const {orcaSessionId:sid}=await send('hidden wrapper',{command:'/help',requestId:'help'})
+    const h=await until(sid,'done')
+    assert.deepEqual(h.entries.map(e=>e.text),['/help','native help'])
+    assert.deepEqual(h.commands,['goal','help','status'])
+    assert.equal(h.commandsKnown,true)
+    await send('different wrapper',{command:'/help',requestId:'help'})
+    await assert.rejects(send('/help',{requestId:'help'}),/请求标识/)
+    for (const command of ['/unsafe','/goalie','/model x','/status\\n/goal clear','/goal x\\n/status','/tmp/a'])
+      await assert.rejects(send('wrapper',{sid,command}),/不支持/)
+  `)
+  await run(`
+    const [{orcaSessionId:sid}]=directAgents()
+    assert.deepEqual((await directHistory(sid)).commands,['goal','help','status'])
+    for (const command of ['/goal hello world','/goal pause','/goal resume','/goal clear','/status']) {
+      await send('hidden wrapper',{sid,command})
+      const h=await until(sid,'done')
+      assert.deepEqual(h.entries.slice(-2).map(e=>e.text),[command,'native '+command])
+    }
+    for (const prompt of ['/status','/tmp/a','context\\n/goal clear']) {
+      await send(prompt,{sid})
+      const h=await until(sid,'done')
+      assert.deepEqual(h.entries.slice(-2).map(e=>e.text),[prompt,'onetwo'])
+    }
+    await send('wrapper',{sid,command:'/compact'})
+    const {pendingQuestion:q}=await until(sid,'waiting')
+    await assert.rejects(send('wrapper',{sid,command:'/status'}),{sessionBusy:true})
+    await assert.rejects(directAnswer(sid,q.id,'/goal clear'))
+    await directAnswer(sid,q.id,'No')
+    assert.equal((await until(sid,'done')).entries.at(-1).text,'No')
+  `)
+  assert.deepEqual(calls().map(row=>row[2]),[null,null,...Array(8).fill('provider-private')])
+})
+
+test('unbound native failures are sanitized and only a new request starts the engine',async t=>{
+  const {run,calls}=fixture(t)
+  await run(`
+    const node={id:'a',agent:'antigravity',runtime:'direct'}
+    const opts={node,command:'/usage',requestId:'unsupported'}
+    const {orcaSessionId:sid}=await send('wrapper',opts)
+    const h=await until(sid,'failed')
+    assert.equal(h.lastErrorCode,'DIRECT_COMMAND_UNSUPPORTED')
+    assert.match(h.lastError,/不支持/)
+    assert.equal((await send('wrapper',opts)).state,'failed')
+    for (const command of ['/model','/skills']) {
+      await send('wrapped',{node,sid,command})
+      assert.equal((await until(sid,'failed')).lastErrorCode,'DIRECT_COMMAND_FAILED')
+    }
+    await send('explicit new turn',{node,sid})
+    const recovered=await until(sid,'done')
+    assert.equal(recovered.lastError,undefined)
+    assert.equal(recovered.commandsKnown,true)
+    assert.deepEqual(recovered.commands,[])
+    assert.deepEqual(recovered.entries.filter(e=>e.role==='user').map(e=>e.text),['/usage','/model','/skills','explicit new turn'])
+    assert.doesNotMatch(JSON.stringify(recovered),/wrapped|wrapper|sensitive|Bearer|private/)
+  `)
+  assert.equal(calls().length,4)
+})
+
+for (const pause of [true,false]) test('live goal '+(pause?'pause':'stop')+' cancels only the owner and requires explicit resume',async t=>{
+  const {run,calls}=fixture(t)
+  await run(`
+    const {orcaSessionId:sid}=await send('wrapper',{command:'/goal running'})
+    for(let i=0;i<100 && !(await directHistory(sid)).commandsKnown;i++) await delay(15)
+    assert.equal((await directHistory(sid)).commandsKnown,true)
+    const stop=${pause} ? await send('wrapper',{sid,command:'/goal pause',requestId:'pause'}) : await directStop(sid)
+    assert.equal(stop.mode,'requested')
+    await assert.rejects(send('wrapper',{sid,command:'/goal resume'}),{sessionBusy:true})
+    await until(sid,'interrupted')
+    if (${pause}) await send('wrapper',{sid,command:'/goal pause',requestId:'pause'})
+    await delay(250)
+    const stopped=await directHistory(sid)
+    assert.equal(stopped.state,'interrupted')
+    assert.equal(stopped.entries.filter(e=>e.text==='/goal pause').length,${pause?1:0})
+    assert.doesNotMatch(JSON.stringify(stopped),/late event/)
+  `)
+  assert.equal(calls().length,1)
+  await run(`
+    const [{orcaSessionId:sid}]=directAgents()
+    await send('wrapper',{sid,command:'/goal resume'})
+    const h=await until(sid,'done')
+    assert.equal(h.entries.at(-1).text,'native /goal resume')
+    await send('wrapper',{sid,command:'/goal resume'})
+    await until(sid,'done')
+  `)
+  assert.deepEqual(calls().map(row=>row[2]),[null,'provider-private','provider-private'])
 })

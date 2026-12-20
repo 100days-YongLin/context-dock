@@ -26,7 +26,7 @@ import java.util.Set;
 import static app.mindflow.mobile.WorkspaceProtocol.*;
 import static app.mindflow.mobile.WorkspaceWidgets.*;
 
-/** One approved canvas. The activity owns the connection and its grant lifetime. */
+/** One approved canvas at a time. The activity owns the connection and its grant lifetime. */
 public final class WorkspaceView extends FrameLayout {
     private static final int SAVE_FILE=0x4d46;
     private static final String UNCERTAIN="操作结果未确认，请先核对会话，勿重复发送。";
@@ -36,7 +36,7 @@ public final class WorkspaceView extends FrameLayout {
     private final Runnable exit;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final WorkspaceWidgets w;
-    private final LinearLayout content, cover, bar, commands;
+    private final LinearLayout content, cover, bar, commands, titles;
     private final ScrollView approval;
     private final HorizontalScrollView suggestions;
     private final TextView title, subtitle, guidance, notice, coverText;
@@ -47,6 +47,8 @@ public final class WorkspaceView extends FrameLayout {
     private final Set<String> uncertain=new HashSet<>(), answered=new HashSet<>();
     private final Runnable poll=this::refresh;
     private JSONObject page,node,chat;
+    private JSONArray canvasIndex;
+    private CanvasPicker picker;
     private boolean paused=true, closed, reading, writing, downloading, follow, changing;
     private volatile int generation;
     private String formKey="", pendingFile="", pendingOwner="";
@@ -77,7 +79,7 @@ public final class WorkspaceView extends FrameLayout {
         w.pad(header,12,10);
         back=w.button(exitLabel(),false,()->{ if (!back()) leave(); });
         header.addView(back);
-        LinearLayout titles=w.box(true);
+        titles=w.box(true);
         w.pad(titles,10,0);
         title=w.text("",17,w.fg,true);
         title.setMaxLines(2);
@@ -163,6 +165,7 @@ public final class WorkspaceView extends FrameLayout {
     private void mask(String text) {
         hideKeyboard();
         if (dialog!=null) dialog.dismiss();
+        dismissPicker();
         coverText.setText(text);
         content.setVisibility(GONE);
         cover.setVisibility(VISIBLE);
@@ -179,6 +182,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     public boolean back() {
+        if (picker!=null) { dismissPicker(); return true; }
         if (closed || node==null || cover.getVisibility()==VISIBLE) return false;
         if (writing || downloading) { status("操作处理中，请稍候。"); return true; }
         open(null);
@@ -217,18 +221,61 @@ public final class WorkspaceView extends FrameLayout {
         answered.clear();
         clearFile();
         node=chat=page=null;
+        canvasIndex=null;
         feed.clear();
         editor.setText("");
         approval.removeAllViews();
         removeAllViews();
     }
 
+    private static String scope(String pageId) {
+        return pageId.length()+":"+pageId+":";
+    }
+
     private String owner() {
-        return str(node,"id")+"\n"+str(node,"orcaSessionId");
+        return scope(str(page,"id"))+str(node,"id")+"\n"+str(node,"orcaSessionId");
+    }
+
+    private void showPicker() {
+        if (picker!=null || closed || paused || node!=null || canvasIndex==null ||
+                writing || downloading || !pendingFile.isEmpty() || content.getVisibility()!=VISIBLE) return;
+        picker=new CanvasPicker(w,this::dismissPicker,this::switchCanvas);
+        picker.update(canvasIndex,str(page,"id"));
+        content.setVisibility(GONE);
+        addView(picker,-1,-1);
+        picker.requestFocus();
+    }
+
+    private void dismissPicker() {
+        if (picker==null) return;
+        hideKeyboard();
+        removeView(picker);
+        picker=null;
+        content.setVisibility(VISIBLE);
+    }
+
+    private void switchCanvas(String id) {
+        if (picker==null || closed || paused || node!=null || cloud==null || writing || downloading ||
+                !pendingFile.isEmpty() || find(canvasIndex,id)==null) return;
+        if (id.equals(str(page,"id"))) { dismissPicker(); return; }
+        int token=++generation;
+        handler.removeCallbacks(poll);
+        reading=true;
+        mask("正在切换画布…");
+        cloud.switchCanvas(id,cloudReply((snap,error)->{
+            if (token!=generation) return;
+            if (error!=null || snap==null) {
+                reading=false;
+                Toast.makeText(activity,error!=null?error:"未能切换画布，正在核对原连接。",Toast.LENGTH_LONG).show();
+                refresh();
+                return;
+            }
+            applySnapshot(snap,id);
+        }));
     }
 
     private void open(JSONObject next) {
-        if (paused || closed || writing || downloading) return;
+        if (paused || closed || writing || downloading || picker!=null) return;
         generation++;
         reading=false;
         hideKeyboard();
@@ -261,8 +308,9 @@ public final class WorkspaceView extends FrameLayout {
     // CloudClient clears credentials before delivering a 401. Check the account
     // before treating an error as a transient outage or an uncertain write.
     private <T> LanClient.Callback<T> cloudReply(LanClient.Callback<T> callback) {
+        int expected=generation;
         return (value,error)->{
-            if (closed || paused) return;
+            if (closed || paused || generation!=expected) return;
             if (cloud.username().isEmpty() || !cloud.hasSelection()) {
                 if (error!=null) Toast.makeText(activity,error,Toast.LENGTH_LONG).show();
                 leave();
@@ -305,39 +353,81 @@ public final class WorkspaceView extends FrameLayout {
         api("mindflow.getSnapshot",new JSONObject(),(snap,error)->{
             if (token!=generation) return;
             if (error!=null || snap==null) { disconnected(); return; }
-            JSONArray pages=array(snap,"pages");
-            JSONObject current=pages.optJSONObject(0);
-            if (pages.length()!=1 || str(current,"id").isEmpty() ||
-                    (page!=null && !str(page,"id").equals(str(current,"id")))) { leave(); return; }
-            page=current;
-            if (node==null) { completeRead(null,null); return; }
-            JSONObject next=find(array(page,"nodes"),str(node,"id"));
-            String sid=str(node,"orcaSessionId");
-            if (next==null || (!sid.isEmpty() && !sid.equals(str(next,"orcaSessionId"))) ||
-                    !str(node,"runtime").equals(str(next,"runtime"))) {
-                drafts.remove(owner());
-                clearFile();
-                open(null);
-                status("任务或会话已变化，请重新选择。");
+            applySnapshot(snap,"");
+        });
+    }
+
+    private void applySnapshot(JSONObject snap,String requested) {
+        JSONArray pages=array(snap,"pages");
+        JSONObject current=pages.optJSONObject(0);
+        String id=str(current,"id"), previous=str(page,"id");
+        boolean all=cloud!=null && Boolean.TRUE.equals(snap.opt("allPages"));
+        JSONArray index=all?snap.optJSONArray("canvasIndex"):null;
+        boolean switched=!requested.isEmpty();
+        String expected=switched?requested:previous;
+        // A deleted selection must never silently redirect an open conversation.
+        if (pages.length()!=1 || id.isEmpty() || (page!=null && all!=(canvasIndex!=null)) ||
+                (all && (index==null || !id.equals(str(snap,"activePageId")) || find(index,id)==null)) ||
+                (!expected.isEmpty() && !expected.equals(id))) {
+            leave();
+            return;
+        }
+        if (canvasIndex!=null) pruneRemoved(index);
+        canvasIndex=index;
+        page=current;
+        if (switched) {
+            generation++;
+            dismissPicker();
+            clearFile();
+            node=chat=null;
+            formKey="";
+            editor.setText("");
+            approval.removeAllViews();
+            commands.removeAllViews();
+            feed.clear();
+            status("");
+        }
+        int token=generation;
+        if (node==null) { completeRead(null,null); return; }
+        JSONObject next=find(array(page,"nodes"),str(node,"id"));
+        String sid=str(node,"orcaSessionId");
+        if (next==null || (!sid.isEmpty() && !sid.equals(str(next,"orcaSessionId"))) ||
+                !str(node,"runtime").equals(str(next,"runtime"))) {
+            drafts.remove(owner());
+            clearFile();
+            open(null);
+            status("任务或会话已变化，请重新选择。");
+            return;
+        }
+        String session=str(next,"orcaSessionId");
+        if (session.isEmpty() || !str(next,"planId").isEmpty()) { completeRead(next,null); return; }
+        api("mindflow.readChat",target(page,next),(history,problem)->{
+            if (token!=generation) return;
+            if ((problem!=null || history==null) && !guidance(next,str(next,"liveState")).isEmpty()) {
+                try {
+                    completeRead(next,new JSONObject().put("unavailable",true).put("state",str(next,"liveState")));
+                } catch (JSONException e) { disconnected(); }
                 return;
             }
-            String session=str(next,"orcaSessionId");
-            if (session.isEmpty() || !str(next,"planId").isEmpty()) { completeRead(next,null); return; }
-            api("mindflow.readChat",target(page,next),(history,problem)->{
-                if (token!=generation) return;
-                if ((problem!=null || history==null) && !guidance(next,str(next,"liveState")).isEmpty()) {
-                    try {
-                        completeRead(next,new JSONObject().put("unavailable",true).put("state",str(next,"liveState")));
-                    } catch (JSONException e) { disconnected(); }
-                    return;
-                }
-                if (problem!=null || history==null || !session.equals(str(history,"orcaSessionId"))) {
-                    disconnected();
-                    return;
-                }
-                completeRead(next,history);
-            });
+            if (problem!=null || history==null || !session.equals(str(history,"orcaSessionId"))) {
+                disconnected();
+                return;
+            }
+            completeRead(next,history);
         });
+    }
+
+    private void pruneRemoved(JSONArray index) {
+        Set<String> kept=new HashSet<>();
+        for (int i=0;i<index.length();i++) kept.add(str(index.optJSONObject(i),"id"));
+        for (int i=0;i<canvasIndex.length();i++) {
+            String old=str(canvasIndex.optJSONObject(i),"id");
+            if (kept.contains(old)) continue;
+            String prefix=scope(old);
+            drafts.keySet().removeIf(key->key.startsWith(prefix));
+            uncertain.removeIf(key->key.startsWith(prefix));
+            answered.removeIf(key->key.startsWith(prefix));
+        }
     }
 
     private void completeRead(JSONObject next,JSONObject history) {
@@ -364,15 +454,21 @@ public final class WorkspaceView extends FrameLayout {
 
     private void paint() {
         cover.setVisibility(GONE);
-        content.setVisibility(VISIBLE);
+        content.setVisibility(picker==null?VISIBLE:GONE);
         boolean tasks=node==null;
+        boolean selectable=tasks && canvasIndex!=null;
+        titles.setOnClickListener(selectable?v->showPicker():null);
+        titles.setClickable(selectable);
+        titles.setFocusable(selectable);
+        subtitle.setTextColor(selectable?w.accent:w.muted);
+        if (picker!=null) picker.update(canvasIndex,str(page,"id"));
         back.setText(tasks?exitLabel():"返回");
         title.setText(str(tasks?page:node,"title"));
         feed.show(page,node,chat,follow);
         follow=false;
         updateJump();
         if (tasks) {
-            subtitle.setText("当前画布  ·  "+array(page,"nodes").length()+" 个任务");
+            subtitle.setText((selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
             for (View v : new View[]{bar,stop,suggestions,approval,guidance}) v.setVisibility(GONE);
             return;
         }

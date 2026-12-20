@@ -294,7 +294,7 @@ final class CloudView extends ScrollView {
                     message("正在等待电脑上线。请在 Mac 打开 MindFlow 并登录同一账号。"
                         + (autoEnter ? "仅一台上线时会自动进入。" : "列表会自动刷新。"), false);
                 } else {
-                    message("请选择要进入的画布。", false);
+                    message("请选择要连接的电脑。", false);
                 }
             }
             postDelayed(poll, 5000);

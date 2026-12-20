@@ -128,16 +128,22 @@ function mobileInput(input) {
 }
 
 function cloudInput(input) {
-  const {op,username,password,pageId,label}=input
+  const {op,username,password,pageId,label,remember}=input
+  const validPage=typeof pageId==='string' && pageId.trim() && pageId.length<=256
   const only=(...fields)=>Object.keys(input).every(k=>k==='op' || fields.includes(k))
   if (['cloudStatus','cloudStop','cloudLogout'].includes(op) && only()) return input
-  if (['cloudLogin','cloudRegister'].includes(op) && only('username','password')) {
+  if (['cloudLogin','cloudRegister'].includes(op) && only('username','password','pageId')) {
+    if (pageId!==undefined && !validPage) throw Error('请明确选择分享画布')
     if (typeof username!=='string' || !/^[a-z0-9_.-]{3,32}$/i.test(username)) throw Error('账号需为 3 至 32 位英文字母、数字、下划线、点或短横线')
     if (typeof password!=='string' || password.length>256 || !password.isWellFormed() || !/^.{6,128}$/su.test(password)) throw Error('密码需为 6 至 128 个字符')
     return input
   }
-  if (op==='cloudStart' && only('pageId','label') && typeof pageId==='string' &&
-      pageId.trim() && pageId.length<=256 && (label===undefined || typeof label==='string')) return input
+  if (op==='cloudStart' && only('pageId','label','remember') && validPage &&
+      (label===undefined || typeof label==='string') && (remember===undefined || typeof remember==='boolean')) {
+    // A one-off share also works with clients predating the remember option.
+    if (remember===false) return {op,pageId,...(label!==undefined && {label})}
+    return input
+  }
   throw Error('无效的跨网手机操作或参数')
 }
 
@@ -156,30 +162,44 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     changed() { broadcastVaultSnapshot(); onVaultChange?.() }
   }
   const mobile=createMobileGateway(mobileOptions)
-  let cloud,revision=0,closed=false
-  function stopSharing() {
+  let cloud,revision=0,closed=false,forgetOnLoad=false
+  function stopSharing(forget=false) {
     revision++
     mobile.stop()
-    cloud?.stop()
+    if (!cloud) {
+      forgetOnLoad ||= forget
+      return
+    }
+    if (forget) cloud.stop({forget:true})
+    else cloud.stop()
   }
   function closeSharing() {
     if (closed) return
     closed=true
     stopSharing()
   }
+  // A scope change can win the race with import. Clear the old preference
+  // without restoring it. Closing alone must leave it for the next launch.
+  async function loadCloud() {
+    try {
+      const {createMobileCloud}=await import('./mobile-cloud.mjs')
+      if (closed && !forgetOnLoad) return
+      cloud=createMobileCloud(mobileOptions)
+      // A slow restore must not hold up status, pause or logout requests.
+      const task=forgetOnLoad ? cloud.stop({forget:true}) : cloud.restore?.()
+      void Promise.resolve(task).catch(()=>{})
+    } catch {
+      // Optional on older installations. Never log account or network errors.
+    }
+  }
   async function manageCloud(input) {
     const current=revision
     const check=()=>{
       if (closed || revision!==current) throw Error('分享环境已切换，请刷新')
     }
-    // Keep LAN pairing available during a partial update. A late module load
-    // must never start sharing after the Dashboard or its scope has changed.
-    if (!cloud) {
-      const {createMobileCloud}=await import('./mobile-cloud.mjs').catch(()=>{ throw Error('跨网服务不可用，请更新本机 Dashboard') })
-      check()
-      cloud ??= createMobileCloud(mobileOptions)
-    }
+    if (!cloud) await loading
     check()
+    if (!cloud) throw Error('跨网服务不可用，请更新本机 Dashboard')
     let state
     try { state=await cloud.manage(input) }
     catch (err) {
@@ -188,7 +208,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     }
     const {username,running,online,pageId,label,error}=state
     check()
-    return {username,running,online,pageId,label,error}
+    return {username,running,online,pageId,label,error,...(state.autoConnect===true && {autoConnect:true})}
   }
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
@@ -280,7 +300,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             output=browserDashboard(body.input)
           } else output=await dispatchHubAction(actionName,body.input || {},{localDashboard})
         }
-        if (actionName==='vault.switchMount' || actionName==='mindflow.setHubConfig') stopSharing()
+        if (actionName==='vault.switchMount' || actionName==='mindflow.setHubConfig') stopSharing(true)
         if (actionName === 'vault.switchMount') {
           if (onMountChange) onMountChange()
           else attachVaultWatch(onVaultChange)
@@ -337,6 +357,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     if (readVaultState().dashboardPort !== port) saveVaultState(getMountedVaultDir(), { dashboardPort: port })
   } catch {}
   if (!onMountChange) attachVaultWatch(onVaultChange)
+  const loading=loadCloud()
   return { port, url: `http://127.0.0.1:${port}` }
 }
 

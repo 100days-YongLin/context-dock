@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
-async function fixture(t) {
+async function fixture(t,{modern=false,delayImport=false}={}) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cloud-dashboard-'))
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
   const source=new URL('../context-dock-plugin/src/',import.meta.url)
@@ -39,26 +39,36 @@ async function fixture(t) {
       return {manage({op}){lan.push(op);return {op}},stop(){lan.push('closed')}}
     }
   `)
+  mock('cloud-control',`
+    export const control={calls:[],stops:0,stopOptions:[],restores:0}
+    export const gate=Promise.withResolvers()
+    export const restoring=Promise.withResolvers()
+  `)
   mock('mobile-cloud',`
-    export const calls=[]
-    export let options,stops=0,release
+    import {control,gate,restoring} from './cloud-control.mjs'
+    if (${delayImport}) await gate.promise
     export function createMobileCloud(deps) {
-      options=deps
+      control.options=deps
       return {
+        ...(${modern} && {async restore(){
+          control.restores++
+          return restoring.promise
+        }}),
         async manage(input) {
-          calls.push(input)
+          control.calls.push(input)
           if (input.username==='fail') throw Error(input.password)
-          if (input.label==='slow') await new Promise(resolve=>release=resolve)
-          return {username:'User',running:false,online:false,pageId:'',label:'',error:'',token:'private-token'}
+          if (input.label==='slow') await new Promise(resolve=>control.release=resolve)
+          return {username:'User',running:false,online:false,pageId:'',label:'',error:'',token:'private-token',autoConnect:control.autoConnect}
         },
-        stop(){stops++}
+        stop(options){control.stops++;control.stopOptions.push(options)}
       }
     }
   `)
   const load=file=>import(pathToFileURL(path.join(dir,file+'.mjs')))
+  const {control:cloud,gate,restoring}=await load('cloud-control')
   const dashboard=await load('dashboard-server')
   const {url}=await dashboard.ensureDashboardServer({preferredPort:0,onMountChange(){}})
-  t.after(()=>dashboard.stopDashboardServer())
+  t.after(()=>{dashboard.stopDashboardServer();gate.resolve();restoring.resolve()})
   async function post(input,headers={},name='mindflow.mobile',raw) {
     const response=await fetch(url+'/api/request',{method:'POST',headers:{origin:url,'content-type':'application/json',...headers},
       body:raw || JSON.stringify({name,input})})
@@ -66,7 +76,7 @@ async function fixture(t) {
     assert.doesNotMatch(text,/private-token|test-password/)
     return {status:response.status,cache:response.headers.get('cache-control'),...JSON.parse(text)}
   }
-  return {dashboard,post,cloud:await load('mobile-cloud'),...await load('mobile-gateway'),...await load('action-router')}
+  return {dashboard,post,cloud,gate,restoring,loaded:()=>load('mobile-cloud'),...await load('mobile-gateway'),...await load('action-router')}
 }
 
 const auth={username:'User_1.-',password:' test-password '}
@@ -118,6 +128,7 @@ test('LAN and cloud stops are independent, mount changes, Hub changes and shutdo
   assert.equal(cloud.stops,2)
   dashboard.stopDashboardServer()
   assert.equal(cloud.stops,3)
+  assert.deepEqual(cloud.stopOptions,[{forget:true},{forget:true},undefined])
   assert.deepEqual(lan,['stop','closed','closed','closed'])
 })
 
@@ -136,5 +147,60 @@ test('Dashboard counts Unicode code points and forwards passwords unchanged',asy
       assert.equal((await post(input)).status,200)
       assert.deepEqual(cloud.calls.at(-1),input)
     }
+  }
+})
+
+test('only valid page IDs and boolean sharing preferences pass the local boundary',async t=>{
+  const {cloud,post}=await fixture(t)
+  const start={op:'cloudStart',pageId:'canvas',label:'演示'}
+  const login={op:'cloudLogin',...auth,pageId:'canvas'}
+  for (const op of ['cloudLogin','cloudRegister']) {
+    for (const pageId of ['',null,[],1,'  ','a'.repeat(257)])
+      assert.equal((await post({...login,op,pageId})).status,400)
+    for (const extra of [{remember:true},{label:'ignored'},{autoConnect:true}])
+      assert.equal((await post({...login,op,...extra})).status,400)
+  }
+  for (const remember of [null,1,'false',[],{}]) assert.equal((await post({...start,remember})).status,400)
+  assert.equal((await post({...start,remember:true},{origin:''})).status,403)
+  assert.deepEqual(cloud.calls,[])
+  cloud.autoConnect=true
+  const commands=[login,{...login,op:'cloudRegister'},{...start,remember:true}]
+  for (const input of commands) {
+    const result=await post(input)
+    assert.equal(result.output.autoConnect,true)
+    assert.deepEqual(cloud.calls.at(-1),input)
+  }
+  cloud.autoConnect='true'
+  assert.equal('autoConnect' in (await post({...start,remember:false})).output,false)
+  assert.deepEqual(cloud.calls.at(-1),start)
+})
+
+test('Dashboard restores once without blocking status, LAN or pause, and tolerates failure',async t=>{
+  const {cloud,post,dashboard,restoring,loaded}=await fixture(t,{modern:true})
+  await loaded()
+  await dashboard.ensureDashboardServer()
+  assert.equal(cloud.restores,1)
+  assert.equal((await post({op:'cloudStatus'})).status,200)
+  assert.equal((await post({op:'status'})).status,200)
+  assert.equal((await post({op:'cloudStop'})).status,200)
+  restoring.reject(Error('test-password'))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal((await post({op:'cloudStatus'})).status,200)
+  assert.equal(cloud.restores,1)
+  dashboard.stopDashboardServer()
+  assert.deepEqual(cloud.stopOptions,[undefined])
+})
+
+test('late cloud imports cannot restore after shutdown or a scope change',async t=>{
+  for (const action of ['vault.switchMount','mindflow.setHubConfig',null]) {
+    const {dashboard,cloud,gate,loaded,post}=await fixture(t,{modern:true,delayImport:true})
+    if (action) assert.equal((await post({}, {},action)).status,200)
+    else dashboard.stopDashboardServer()
+    gate.resolve()
+    await loaded()
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(cloud.restores,0)
+    assert.deepEqual(cloud.stopOptions,action?[{forget:true}]:[])
+    if (!action) assert.equal(cloud.options,undefined)
   }
 })

@@ -13,11 +13,12 @@ import java.util.function.Predicate;
 
 public final class LiveTest extends Instrumentation {
     private Activity activity;
-    private boolean old, stale, hint, visual;
+    private boolean old, stale, hint, visual, verifyProgress;
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
-        visual="visual".equals(b.getString("phase"));
+        verifyProgress="visual-progress".equals(b.getString("phase"));
+        visual=verifyProgress || "visual".equals(b.getString("phase"));
         old="old".equals(b.getString("phase"));
         start();
     }
@@ -112,6 +113,13 @@ public final class LiveTest extends Instrumentation {
         runOnMainSync(()->field.setText(message));
         waitForIdleSync();
     }
+    private void toggleProgress(String action) {
+        View row=await(action,v->v.isClickable() && v.getContentDescription()!=null
+            && v.getContentDescription().toString().startsWith("读取文件")
+            && v.getContentDescription().toString().endsWith(action));
+        runOnMainSync(row::performClick);
+        waitForIdleSync();
+    }
     private void retry() throws Exception {
         click("发送");
         android.view.accessibility.AccessibilityNodeInfo action=null;
@@ -137,6 +145,14 @@ public final class LiveTest extends Instrumentation {
         if (!old) check(!shown("普通消息将排队"),"queue capability shown as warning");
         refresh("progress");
         shot("03-progress");
+        if (verifyProgress) {
+            toggleProgress("展开");
+            visible("第 1 步");
+            shot("03-expanded");
+            toggleProgress("收起");
+            await("collapsed",v->v.isClickable() && String.valueOf(v.getContentDescription()).endsWith("已收起，展开"));
+            check(!shown("第 1 步"),"progress remained expanded");
+        }
         if (old) {
             check(!shown("排队发送"),"baseline changed");
             refresh("queued");

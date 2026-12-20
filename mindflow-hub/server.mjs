@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress} from './hub-progress.mjs'
 import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
 import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
@@ -250,6 +251,7 @@ export function createStandaloneHub({
   function saveState(updater) {
     const cur = readState(false)
     const next = typeof updater === 'function' ? updater(cur) : { ...cur, ...updater }
+    pruneProgress(next)
     next.shelf = rebuildMergedShelf(next)
     next.updatedAt = Date.now()
     writeJsonAtomic(stateFile, next)
@@ -495,7 +497,9 @@ export function createStandaloneHub({
         const ownerHostEntry = hosts.find((h) => h.id === ownerHost)
         const live = n.orcaSessionId ? liveSessionMap.get(n.orcaSessionId) : null
 
-        const execution=taskExecution(n,live,planStates,ownerHostEntry?.online,dispatchHosts.has(p.id+'::'+n.id))
+        const lastProgress=progressFor(raw,n)
+        const missing=!live && ['working','waiting','blocked'].includes(lastProgress?.state)
+        const execution=taskExecution(n,live,planStates,missing?false:ownerHostEntry?.online,dispatchHosts.has(p.id+'::'+n.id))
         const {liveState}=execution
         if (liveState === 'working' || liveState === 'blocked' || liveState === 'waiting') {
           pageRunning++
@@ -516,7 +520,7 @@ export function createStandaloneHub({
           launchOptions: {...launchOptions(p,n,ownerHost,workers.get(effectiveHost),isWorkerOnline),...(runtimeOf(n)==='direct' && {modelMissing:false})},
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
-          ...execution,
+          ...execution,...(lastProgress && {lastProgress}),
           pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
           lastAssistantMessage: live?.lastAssistantMessage || n.lastAssistantMessage || ''
         }
@@ -1051,23 +1055,11 @@ export function createStandaloneHub({
         routing.observeQueue(entry,body.agents)
         entry.activity=reportedActivity(body.activity)
         workers.set(wid, entry)
-        const nextStatesSig = agentSignature(entry.agents)
-
-        const agentMsgBySid = new Map()
-        const agentBySid = new Map()
-        for (const a of entry.agents) {
-          if (a?.orcaSessionId) {
-            agentBySid.set(a.orcaSessionId, a)
-            if (a.lastAssistantMessage) {
-              agentMsgBySid.set(a.orcaSessionId, a.lastAssistantMessage)
-            }
-          }
-        }
-
         const selections = []
         let shelfChanged = false
         let graphChanged = false
         const updatedState = saveState((st) => {
+          const agentBySid=currentAgents(st,entry)
           for (const [sid,agent] of agentBySid) observeSession(st,sid,agent)
           if (entry.managedInputs) {
             const ack = new Set(Array.isArray(body.selectionAck) ? body.selectionAck : [])
@@ -1125,8 +1117,8 @@ export function createStandaloneHub({
                   n.outputs = after
                 }
                 // 持续同步最新回复摘要，确保切模型接力时始终能带上上一轮真实结论
-                if (agentMsgBySid.has(n.orcaSessionId)) {
-                  n.lastAssistantMessage = agentMsgBySid.get(n.orcaSessionId)
+                if (liveA?.lastAssistantMessage) {
+                  n.lastAssistantMessage = liveA.lastAssistantMessage
                 }
               }
             }
@@ -1198,10 +1190,11 @@ export function createStandaloneHub({
               st.pages[0].nodes[0].host = wid
             }
           }
+          if (Array.isArray(body.agents)) observeProgress(st,wid,agentBySid)
           return st
         })
 
-        if (!wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== nextStatesSig || shelfChanged || graphChanged) broadcastChanged()
+        if (!wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
         else if (updatedState.botTargets?.length) broadcastChanged(true)
         const agents=collectLiveSessionMap()
         if (updatedState.deliveryChecks) void recheckSessions({read:readState,save:saveState,agents,
@@ -1628,7 +1621,7 @@ export function createStandaloneHub({
               output = {
                 orcaSessionId: node.orcaSessionId,
                 state: 'offline',
-                offlineHostLabel: offlineLabel,
+                offlineHostLabel: offlineLabel,lastProgress:progressFor(st,node),
                 entries: []
               }
             } else {
@@ -1653,6 +1646,7 @@ export function createStandaloneHub({
                     output.state=journalState(agent,output.journal,output.pendingQuestion)
                   }
                   else if (!isDirectSid(node.orcaSessionId) && output.state!=='failed' && agent.lastActivityAt && agent.state) output.state=agent.state
+                  observeChatProgress(st,saveState,hostWorker.id,node,output)
                   const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
                   if (agent.state !== output.state || agent.failureKey!==output.failureKey || agent.lastError!==output.lastError || (agent.pendingQuestionKey || '') !== key) {
                     agent.pendingQuestionTitle=output.pendingQuestion?.questions?.[0]?.title || ''
@@ -1778,6 +1772,9 @@ export function createStandaloneHub({
     if (!page || !node || node.kind==='resource') throw new Error('未找到目标节点')
     requireManaged(node)
     requireManaged(input)
+    if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId ?? '')) {
+      throw Error('会话已切换，请刷新')
+    }
     const direct=runtimeOf(node)==='direct'
     if (input.runtime!==undefined && input.runtime!==runtimeOf(node)) throw Error('运行方式已变化，请刷新')
     if (node.planId) throw Error('请在派活步骤中操作')
@@ -1920,6 +1917,7 @@ export function createStandaloneHub({
             n.launchedEffort = execRes?.launchedEffort ?? node.effort ?? ''
             if (n.effort===node.effort) n.effort=n.launchedEffort
           }
+          if (activeSid && activeSid===n.orcaSessionId) dispatchedProgress(s,n,target?.id)
         }
         if (p) p.selectedNodeId = node.id
         if (s.activePageId === input.pageId) {

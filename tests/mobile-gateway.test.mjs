@@ -148,19 +148,25 @@ test('one-time grant, safe chat commands, scoped read, send, answer, stop and de
   assert.equal(f.server.listening,false)
 })
 
-test('working blocks ordinary sends while approval and stop retain the original device expiry',async t=>{
+test('busy mobile sends require a stable ID and queue once while approval and stop retain device expiry',async t=>{
   const busy={pages:[{id:pageId,nodes:[{...snap.pages[0].nodes[0],liveState:'working'}]}]}
   const calls=[]
   const f=fixture(t,{dispatch:async name=>{
     calls.push(name)
     if (name==='mindflow.readChat') return history
     if (name==='mindflow.stopNode') return {snapshot:busy,mode:'requested'}
+    if (name==='mindflow.queue') return {snapshot:busy}
     return busy
   }})
   await f.open()
   const {cookie}=await f.authorize()
   const api=(op,extra={})=>f.send('/api/request',{name:'mindflow.'+op,input:{...target,...extra}},{cookie})
   assert.equal((await api('runNode',{promptOverride:'hello'})).status,409)
+  const message={promptOverride:'hello',requestId:'queue-me'}
+  const queued=await api('runNode',message)
+  assert.equal(queued.body.output.dispatchQueued,true)
+  assert.equal((await api('runNode',message)).status,409)
+  assert.equal(calls.filter(name=>name==='mindflow.queue').length,1)
   assert.ok(!calls.includes('mindflow.runNode'))
   f.advance(7000)
   const reply=await api('runNode',{answerQuestion:true,steer:true,questionId:'question',promptOverride:'yes'})

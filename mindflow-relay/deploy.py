@@ -1,4 +1,6 @@
-"""Send only the relay sources and deployment recipe to a trusted SSH alias."""
+"""Build a source-only relay closure and send it over SSH on explicit deployment."""
+import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -6,31 +8,64 @@ import sys
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-SOURCES = ('server.mjs', 'auth.mjs', 'broker.mjs')
+SOURCES = ('server.mjs', 'auth.mjs', 'broker.mjs', 'hub-device.mjs', 'mobile/mobile-cloud.mjs',
+           'mobile/mobile-actions.mjs')
 
 
-def main(host, base):
+def bundle():
+    with subprocess.Popen(['node', '--no-warnings', '--experimental-vm-modules',
+                           ROOT / 'bundle.mjs', ROOT.parent], stdout=subprocess.PIPE) as proc:
+        raw, _ = proc.communicate()
+        if proc.returncode:
+            raise SystemExit('中继依赖闭包构建失败')
+    sources = json.loads(raw)
+    if not set(SOURCES).issubset(sources):
+        raise SystemExit('缺少移动投影模块')
+    return sources
+
+
+def main(host, base, bind=False, commit=None, check_only=False):
     url = urlsplit(base)
     if not (re.fullmatch(r'[a-zA-Z0-9][\w.-]*', host) and
             re.fullmatch(r'https://[a-zA-Z0-9.-]+/mindflow/', base) and url.hostname):
         sys.exit('请提供 SSH 别名和 https://域名/mindflow/')
-    sources = {}
-    for name in SOURCES:
-        path = ROOT / name
-        if path.is_symlink() or not path.is_file():
-            sys.exit('缺少常规文件 ' + name)
-        subprocess.run(['node', '--check', path], check=True)
-        sources[name] = path.read_text()
-    args = [f'https://{url.hostname}', sources, (ROOT / 'gateway.conf').read_text()]
-    script = (ROOT / 'remote.py').read_text() + '\ndeploy(*' + repr(args) + ')\n'
-    # Python parses the entire input before executing it. Never pass payloads in argv.
+    sources = bundle()
+    gateway = (ROOT / 'gateway.conf').read_text()
+    helper = (ROOT / 'remote.py').read_text()
+    if bind:
+        # Match every byte being deployed, including the projection and upgrade logic.
+        if not commit or not re.fullmatch('[a-f0-9]{40}', commit):
+            sys.exit('授权映射必须提供完整提交号')
+        controls = {name: (ROOT / name).read_text() for name in
+                    ('binding.py', 'upgrade.py', 'deploy.py', 'bundle.mjs', 'remote.py', 'gateway.conf')}
+        for name, text in {**sources, **controls}.items():
+            path = ('context-dock-plugin/src/' + name[7:] if name.startswith('mobile/')
+                    else 'mindflow-relay/' + name)
+            if subprocess.check_output(['git', 'show', commit + ':' + path], cwd=ROOT) != text.encode():
+                sys.exit('部署文件与指定提交不符')
+        helper += '\n' + controls['binding.py'] + '\n' + controls['upgrade.py']
+    compile(helper, 'relay', 'exec')
+    if check_only:
+        print('本机打包检查通过，模块数', len(sources))
+        return 0
+    args = [f'https://{url.hostname}', sources, gateway]
+    if bind:
+        from binding import current_binding
+        args.append(current_binding(ROOT.parent, base, commit))
+    script = helper + '\ndeploy(*' + repr(args) + ')\n'
     result = subprocess.run(['ssh', '-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
-                             '-oUpdateHostKeys=no', host, 'python3 -I -'],
-                            input=script.encode())
+                             '-oUpdateHostKeys=no', host, 'python3 -I -'], input=script.encode())
     return result.returncode
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
-        sys.exit('deploy.py SSH_ALIAS https://HOST/mindflow/')
-    sys.exit(main(*sys.argv[1:]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument('host')
+    parser.add_argument('base')
+    parser.add_argument('--bind-current-pc', action='store_true')
+    parser.add_argument('--commit')
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    if args.commit and not args.bind_current_pc:
+        parser.error('--commit 需搭配 --bind-current-pc')
+    sys.exit(main(args.host, args.base, args.bind_current_pc, args.commit, args.check))

@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 import {createAuth} from './auth.mjs'
 import {createBroker,fail} from './broker.mjs'
+import {hubDevices} from './hub-device.mjs'
 
 const MiB=1024*1024
 const routes=new Set(['/register','/login','/logout','/devices','/poll','/request','/result','/unshare'])
@@ -120,8 +121,10 @@ function writeJson(res,status,bytes,encoding) {
   res.end(bytes)
 }
 
-export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000,...timing}={}) {
+export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000,
+    hubConfig=process.env.MINDFLOW_RELAY_HUB_CONFIG,...timing}={}) {
   const auth=createAuth({dir})
+  const hubs=hubDevices(hubConfig,auth)
   const broker=createBroker(timing)
   let sequence=0
   let compressing=0
@@ -129,7 +132,8 @@ export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000
   function currentDevices(owner,token) {
     auth.verify(token)
     broker.sweep()
-    return broker.devices(owner)
+    const hub=hubs.get(owner.username)
+    return hub?{ok:true,devices:[hub.info]}:broker.devices(owner)
   }
   const server=http.createServer({headersTimeout:10000,requestTimeout:45000,maxHeaderSize:8192},async(req,res)=>{
     const controller=new AbortController()
@@ -181,12 +185,22 @@ export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000
       }
       auth.verify(token) // Logout or expiry may have occurred during upload.
       broker.sweep()
+      const request=(payload,signal)=>{
+        const hub=hubs.get(owner.username)
+        if (!hub || payload.deviceId!==hub.info.id) return broker.request(owner,payload,signal,flushed,order)
+        if (payload.body?.name==='mindflow.claimDelivery') {
+          uploading=take('large',1)
+          rate('large:'+owner.username,12)
+        }
+        // The virtual device is an explicit target, never a retry destination.
+        return hub.request(payload.body,token,AbortSignal.any([signal,AbortSignal.timeout(timing.requestMs ?? 45000)]))
+      }
       let response={ok:true}
       switch (route) {
         case '/logout': auth.logout(token); broker.logout(owner); break
         case '/unshare': broker.unshare(owner,body); break
         case '/devices': {
-          response=broker.devices(owner)
+          response=currentDevices(owner,token)
           if (body.initialSnapshot!==true || response.devices.length!==1) break
           const deviceId=response.devices[0].id
           let result
@@ -197,8 +211,7 @@ export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000
             release()
             release=done
             const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(initialMs)])
-            result=await broker.request(owner,{deviceId,body:{name:'mindflow.getSnapshot',input:{}}},
-              signal,flushed,order)
+            result=await request({deviceId,body:{name:'mindflow.getSnapshot',input:{}}},signal)
           } catch (error) {
             if (!error?.mobileSafe) throw error
           }
@@ -211,7 +224,7 @@ export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000
           break
         }
         case '/poll': response=await broker.poll(owner,body,controller.signal,order); break
-        case '/request': response=await broker.request(owner,body,controller.signal,flushed,order); break
+        case '/request': response=await request(body,controller.signal); break
         case '/result': recipient=broker.result(owner,body); break
       }
       if (controller.signal.aborted) return

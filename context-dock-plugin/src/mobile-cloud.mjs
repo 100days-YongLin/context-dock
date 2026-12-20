@@ -97,9 +97,9 @@ function canvasSelection(snap,preferred) {
   return {page,canvasIndex:pages.map(({id,title})=>({id,title:typeof title==='string'?title.slice(0,256):''}))}
 }
 
-async function cloudAction(s,body,call,scope) {
+async function projectCloud(s,body,call,scope) {
   const {name,input={}}=body
-  if (!s.allPages) return mobileAction(body,s.pageId,call,s.device,scope)
+  if (s.allPages!==true) return mobileAction(body,s.pageId,call,s.device,scope)
   if (name!=='mindflow.getSnapshot') return mobileAction(body,input.pageId,call,s.device,scope)
   if (Object.keys(input).some(k=>k!=='pageId')) fail('请求无效，请刷新当前画布')
   const snap=await call(name,{})
@@ -107,16 +107,24 @@ async function cloudAction(s,body,call,scope) {
   if (input.pageId && input.pageId!==page.id && snap.pages.some(p=>p?.id===input.pageId))
     fail('画布标识不唯一或画布不可用，请在 Mac 核对')
   // Use the same revision for the directory and the single-page projection.
-  const view=await mobileAction({name,input:{pageId:page.id}},page.id,()=>({pages:[page]}),s.device,scope)
+  const view=await mobileAction({name,input:{pageId:page.id}},page.id,()=>snap,s.device,scope)
   return {...view,allPages:true,canvasIndex}
 }
 
-async function execute(s,body,call,scope,changed) {
+// Shared by the local cloud connector and the Ubuntu relay. The caller owns
+// authentication, revocation checks around each call and final secret redaction.
+export async function cloudAction(s,body,call,scope={}) {
+  if (!record(body) || !pageKey(s.pageId)) fail('请求无效，请刷新当前画布')
   const {name,input={}}=body
   if (!actions.has(name) || !record(input) || Object.keys(body).some(k=>!['name','input'].includes(k)) ||
       (('pageId' in input || name!=='mindflow.getSnapshot') && !pageKey(input.pageId)) ||
       (name!=='mindflow.getSnapshot' && typeof input.expectedSessionId!=='string') ||
       (name==='mindflow.runNode' && !valid(input.requestId))) fail('请求无效，请刷新当前画布')
+  return projectCloud(s,body,call,scope)
+}
+
+async function execute(s,body,call,scope,changed) {
+  const {name}=body
   const write=name==='mindflow.runNode' || name==='mindflow.stopNode'
   if (write && s.writing) fail('正在处理上一条指令，请稍后核对')
   if (write) s.writing=true

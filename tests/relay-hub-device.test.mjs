@@ -1,0 +1,230 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {once} from 'node:events'
+import {randomUUID} from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import {createAuth} from '../mindflow-relay/auth.mjs'
+import {createServer} from '../mindflow-relay/server.mjs'
+
+const target={pageId:'p',nodeId:'n',expectedSessionId:'session'}
+const write={...target,promptOverride:'hello',requestId:'write-1'}
+const hubToken='fixture-private-hub-token'
+const share={shareId:randomUUID(),name:'Legacy Mac',label:'Board'}
+const account={username:'OWNER',pageId:'p',label:'Board'}
+async function listen(t,server) {
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(async()=>{server.closeAllConnections();await new Promise(done=>server.close(done))})
+  return 'http://127.0.0.1:'+server.address().port
+}
+
+async function fixture(t,allPages=false) {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay-hub-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const auth=createAuth({dir})
+  const {token}=await auth.register('owner','fixture-pass')
+  const other=(await auth.register('other','different-pass')).token
+  const mac=(await auth.login('owner','fixture-pass')).token
+  const node={id:'n',title:'Node',orcaSessionId:'session',host:'worker',sessionHost:'worker',liveState:'done',
+    prompt:'private-prompt',lastAssistantMessage:hubToken,runtime:'direct',agent:'codex'}
+  const snapshot={hubConfig:{token:hubToken},pages:[{id:'p',title:'First',nodes:[node]},
+    {id:'second',title:'Other',nodes:[{...node,title:'second-page-only'}]}],
+    catalog:{hosts:[{id:'worker',label:'Test Mac',online:true}]}}
+  const calls=[]
+  const f={node,calls,token,other,mac,snapshot}
+  const url=await listen(t,http.createServer(async(req,res)=>{
+    if (req.headers.authorization!=='Bearer '+hubToken || req.url!=='/api/request' || req.method!=='POST') {
+      res.writeHead(401);res.end();return
+    }
+    let raw=''
+    for await (const part of req) raw+=part
+    const {name,input}=JSON.parse(raw)
+    calls.push({name,input})
+    if (await f.override?.(name,res)) return
+    let output=snapshot
+    if (name==='mindflow.readChat') output={orcaSessionId:'session',state:'done',
+      entries:[{ordinal:1,role:'assistant',text:'mock reply'}]}
+    if (name==='mindflow.stopNode' || name==='mindflow.queue') output={snapshot,mode:'stopped'}
+    res.end(JSON.stringify({ok:true,output}))
+  }))
+  const hubConfig=path.join(dir,'config.json')
+  const config={url,token:hubToken,accounts:[{...account,allPages}]}
+  fs.writeFileSync(hubConfig,JSON.stringify(config),{mode:0o600})
+  const start=async()=>{
+    const root=await listen(t,createServer({dir,hubConfig,pollMs:30}))
+    return async(route,body={},owner=token)=>{
+      const res=await fetch(root+'/'+route,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+        headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json'},body:JSON.stringify(body)})
+      assert.equal(res.headers.get('cache-control'),'no-store')
+      const raw=await res.text()
+      assert.ok(!raw.includes(hubToken) && !raw.includes(token))
+      assert.doesNotMatch(raw,/private-prompt|private-error/)
+      return {...JSON.parse(raw),status:res.status}
+    }
+  }
+  const post=await start()
+  const {devices:[{id}]}=await post('devices')
+  const request=(name,input={},owner=token,deviceId=id)=>post('request',{deviceId,body:{name:'mindflow.'+name,input}},owner)
+  return Object.assign(f,{post,start,request,id,dir,hubConfig,config,overrideHook:fn=>{f.override=fn}})
+}
+
+test('trusted account gets one stable Hub with projected cold start, old tokens and other accounts stay scoped',async t=>{
+  const {post,request,id,other,mac,start,calls}=await fixture(t)
+  assert.match(id,/^[a-f0-9]{32}$/)
+  assert.deepEqual((await post('devices',{initialSnapshot:true},other)).devices,[])
+  assert.equal((await request('getSnapshot',{},other)).status,404)
+  assert.equal(calls.length,0)
+  await post('poll',share,mac)
+  const view=await post('devices',{initialSnapshot:true})
+  assert.deepEqual(view.devices,[{id,name:'MindFlow Hub',label:'Board'}])
+  assert.equal(view.initialSnapshot.deviceId,id)
+  const {output}=view.initialSnapshot
+  assert.match(output.connectionId,/^[a-f0-9]{64}$/)
+  assert.deepEqual(output.pages.map(p=>p.id),['p'])
+  assert.deepEqual(calls,[{name:'mindflow.getSnapshot',input:{}}])
+  assert.deepEqual((await request('getSnapshot')).output,output)
+  assert.equal((await post('poll',share,mac)).job,null)
+  await post('poll',share,other)
+  assert.equal((await post('devices',{},other)).devices[0].name,share.name)
+  const restarted=await start()
+  assert.deepEqual((await restarted('devices',{initialSnapshot:true},mac)).initialSnapshot,view.initialSnapshot)
+})
+
+test('fixed read, send and stop revalidate target, reject injected RPC and never replay writes',async t=>{
+  const {request,calls,overrideHook}=await fixture(t)
+  for (const [op,input] of [['queue',{...target,op:'resume'}],['getSnapshot',{pageId:'second'}],
+      ['runNode',{...write,pageId:'second'}],['runNode',{...write,host:'other'}],
+      ['stopNode',{pageId:'p',nodeId:'n'}],['readChat',{...target,expectedSessionId:'old'}]]) {
+    assert.equal((await request(op,input)).ok,false)
+  }
+  assert.ok(calls.every(x=>x.name==='mindflow.getSnapshot'))
+  assert.equal((await request('readChat',target)).output.entries[0].text,'mock reply')
+  assert.equal((await request('runNode',write)).output.dispatchQueued,false)
+  assert.equal((await request('runNode',write)).ok,false)
+  const sent=calls.filter(c=>c.name==='mindflow.runNode')
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].input.expectedSessionId,target.expectedSessionId)
+  assert.match(sent[0].input.requestId,/:write-1$/)
+  assert.equal((await request('stopNode',target)).output.mode,'stopped')
+  overrideHook((name,res)=>{
+    if (name!=='mindflow.runNode') return
+    res.writeHead(307,{Location:'/private-error'});res.end('private-error');return true
+  })
+  const second={...write,requestId:'write-2'}
+  assert.equal((await request('runNode',second)).status,504)
+  assert.equal((await request('runNode',second)).ok,false)
+  assert.equal(calls.filter(c=>c.name==='mindflow.runNode').length,2)
+})
+
+test('revoke while preflighting prevents write, and unsafe mappings cannot grant access',async t=>{
+  const {post,request,calls,overrideHook,dir,hubConfig,config}=await fixture(t)
+  overrideHook(async()=>{await post('logout')})
+  assert.equal((await request('runNode',write)).status,401)
+  assert.deepEqual(calls.map(c=>c.name),['mindflow.getSnapshot'])
+  for (const bad of [{accounts:[{...account,username:'unregistered'}]},{accounts:[account,account]},
+      {url:'https://public.invalid'},{accounts:[{...account,allPages:'true'}]}]) {
+    fs.writeFileSync(hubConfig,JSON.stringify({...config,...bad}))
+    assert.throws(()=>createServer({dir,hubConfig}),/配置无效/)
+  }
+  fs.writeFileSync(hubConfig,JSON.stringify(config))
+  fs.chmodSync(hubConfig,0o644)
+  assert.throws(()=>createServer({dir,hubConfig}),/配置无效/)
+})
+
+test('only an explicit all-pages grant can change boards, returning one graph at a time',async t=>{
+  const {request}=await fixture(t,true)
+  const first=(await request('getSnapshot')).output
+  assert.equal(first.allPages,true)
+  assert.deepEqual(first.canvasIndex.map(p=>p.id),['p','second'])
+  assert.deepEqual(first.pages.map(p=>p.id),['p'])
+  const second=(await request('getSnapshot',{pageId:'second'})).output
+  assert.equal(second.connectionId,first.connectionId)
+  assert.deepEqual(second.pages.map(p=>p.id),['second'])
+  assert.equal((await request('readChat',{...target,pageId:'second'})).ok,true)
+})
+
+test('working sends only admit a server-derived queue item; blocked, stale and forged operations stay out',async t=>{
+  const {request,node,calls}=await fixture(t)
+  Object.assign(node,{liveState:'working',lastActivityAt:1700000000000,messageQueue:[
+    {text:'next'},{text:'private-prompt',dispatchedBy:{nodeId:'x'}}
+  ]})
+  const view=(await request('getSnapshot')).output.pages[0].nodes[0]
+  assert.equal(view.host,'Test Mac')
+  assert.equal(view.lastActivityAt,new Date(node.lastActivityAt).toISOString())
+  assert.equal(view.canQueue,true)
+  assert.equal(view.queueCount,2)
+  assert.deepEqual(view.queuePreview,['next'])
+  assert.equal((await request('runNode',write)).output.dispatchQueued,true)
+  assert.equal((await request('runNode',write)).status,409)
+  for (const extra of [{itemId:'q_injected'},{expectedSessionId:'other'},{steer:true},{promptOverride:'/goal'}]) {
+    assert.equal((await request('runNode',{...write,requestId:randomUUID(),...extra})).ok,false)
+  }
+  for (const field of ['queuePaused','hasPendingQuestion','sessionBlocked','queueFailure']) {
+    node[field]=true
+    assert.equal((await request('runNode',{...write,requestId:randomUUID()})).ok,false)
+    delete node[field]
+  }
+  const writes=calls.filter(c=>c.name!=='mindflow.getSnapshot')
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].name,'mindflow.queue')
+  const {itemId,...item}=writes[0].input
+  assert.match(itemId,/^q_mobile_[a-f0-9]{40}$/)
+  assert.deepEqual(item,{...target,op:'enqueue',text:'hello'})
+})
+
+test('direct chat projects safe progress and strips raw tool results and reasoning',async t=>{
+  const {request,overrideHook}=await fixture(t)
+  overrideHook((name,res)=>{
+    if (name!=='mindflow.readChat') return
+    res.end(JSON.stringify({ok:true,output:{orcaSessionId:'session',state:'working',entries:[
+      {ordinal:1,role:'assistant',kind:'message',text:'visible'},
+      {ordinal:2,role:'assistant',type:'reasoning',text:'private-error'},
+      {ordinal:3,role:'tool',kind:'tool',state:'running',name:'shell',text:'private-error',args:'/private-error'}
+    ]}}))
+    return true
+  })
+  const {output}=await request('readChat',target)
+  assert.deepEqual(output.entries.map(e=>[e.ordinal,e.role,e.kind]),[[1,'assistant','message'],[3,'assistant','progress']])
+})
+
+test('approvals validate the latest question and bypass the busy-message queue',async t=>{
+  const {request,node,overrideHook,calls}=await fixture(t)
+  Object.assign(node,{liveState:'working',hasPendingQuestion:true})
+  overrideHook((name,res)=>{
+    if (name!=='mindflow.readChat') return
+    res.end(JSON.stringify({ok:true,output:{orcaSessionId:'session',state:'waiting',entries:[],
+      pendingQuestion:{id:'question',ordinal:7,questions:[]}}}))
+    return true
+  })
+  const answer={...write,answerQuestion:true,steer:true,questionId:'question'}
+  assert.equal((await request('runNode',{...answer,questionId:'stale'})).ok,false)
+  assert.equal((await request('runNode',answer)).ok,true)
+  const writes=calls.filter(c=>['mindflow.queue','mindflow.runNode'].includes(c.name))
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].name,'mindflow.runNode')
+  assert.equal(writes[0].input.questionId,'question')
+  assert.equal(writes[0].input.expectedSessionId,'session')
+})
+
+test('direct download requires a current file handle and filters server secrets',async t=>{
+  const {request,node,overrideHook}=await fixture(t)
+  node.workDir='/demo'
+  let base64='AQD/'
+  overrideHook((name,res)=>{
+    if (name==='mindflow.readChat') res.end(JSON.stringify({ok:true,output:{
+      orcaSessionId:'session',state:'done',entries:[{role:'user',ordinal:1,text:'报告'},
+        {role:'assistant',ordinal:2,text:'已交付 [报告](./report.pdf)'}]}}))
+    else if (name==='mindflow.downloadTaskFile') res.end(JSON.stringify({ok:true,output:{base64}}))
+    else return
+    return true
+  })
+  const {output}=await request('readChat',target)
+  const input={...target,fileId:output.files[0].id}
+  assert.equal((await request('claimDelivery',{...input,filePath:'/etc/other'})).ok,false)
+  assert.equal((await request('claimDelivery',input)).base64,base64)
+  base64=Buffer.from(hubToken).toString('base64')
+  assert.equal((await request('claimDelivery',input)).ok,false)
+})

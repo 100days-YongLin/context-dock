@@ -16,7 +16,7 @@ function display(value) {
   return [...text].slice(0,128).join('')
 }
 
-function checkBody(body) {
+export function checkBody(body) {
   if (!object(body) || !actions.has(body.name) || !object(body.input) ||
       Object.keys(body).some(k=>k!=='name' && k!=='input')) fail(403,'手机端不支持该操作')
   const keys=body.name==='mindflow.getSnapshot'?['pageId']:['pageId','nodeId','expectedSessionId']

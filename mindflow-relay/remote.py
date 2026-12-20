@@ -131,8 +131,12 @@ def stage(root, gateway, original, fragment, sources):
     candidate.write_bytes(updated)
     app = release / 'app'
     app.mkdir()
+    mobile = release / 'mobile'
     for name, source in sources.items():
-        (app / name).write_text(source)
+        check(re.fullmatch(r'(?:mobile/)?[a-zA-Z0-9_-]+[.]mjs', name), '非法中继模块路径')
+        file = mobile / name[7:] if name.startswith('mobile/') else app / name
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(source)
     user = f'{os.getuid()}:{os.getgid()}'
     common = ['--user', user, '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
               '--log-driver=none']
@@ -140,8 +144,16 @@ def stage(root, gateway, original, fragment, sources):
            '-v', f'{candidate}:/etc/nginx/nginx.conf:ro', '--entrypoint', 'nginx',
            inspect(gateway, '{{.Image}}'), '-t')
     options = [*common, '-v', f'{app}:/app:ro', '-w', '/app']
+    if mobile.is_dir():
+        check((mobile / 'mobile-cloud.mjs').is_file(), '缺少移动端投影入口')
+        (app / 'mobile').mkdir()
+        options.extend(['-v', f'{mobile}:/app/mobile:ro'])
     docker('run', '--rm', '--network=none', *options, IMAGE, 'node', '--check', 'server.mjs',
            timeout=240)
+    if 'hub-device.mjs' in sources:
+        docker('run', '--rm', '--network=none', *options, IMAGE, 'node', '--input-type=module', '-e',
+               "await import('./server.mjs'); const m=await import('./mobile/mobile-cloud.mjs');"
+               "if(typeof m.cloudAction!=='function') process.exit(1)")
     return release, updated, options
 
 
@@ -207,7 +219,7 @@ def switch(root, gateway, config, release, original, updated, options, origin, o
     print('三个公网健康检查均通过', flush=True)
 
 
-def install(root, directory, origin, sources, fragment):
+def install(root, directory, origin, sources, fragment, binding=None):
     gateway = docker('compose', 'ps', '-q', 'gateway', cwd=directory)
     check(re.fullmatch('[a-f0-9]{12,64}', gateway), '需要一个运行中的网关')
     config = directory / 'nginx.conf'
@@ -218,6 +230,8 @@ def install(root, directory, origin, sources, fragment):
     docker('exec', gateway, 'nginx', '-t')
     old = docker('ps', '-aq', '--no-trunc', '--filter', 'name=^/' + NAME + '$')
     if old:
+        check(inspect(old, '{{range .Config.Env}}{{println .}}{{end}}').find('MINDFLOW_RELAY_HUB_CONFIG=') < 0,
+              '已存在 Hub 授权，禁止隐式替换')
         check(inspect(old, '{{index .Config.Labels "mindflow.relay.managed"}}') == '1'
               and inspect(old, '{{.State.Running}}') == 'true'
               and inspect(old, '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}')
@@ -230,10 +244,14 @@ def install(root, directory, origin, sources, fragment):
     health(origin, paths)
     release, updated, options = stage(root, gateway, original, fragment, sources)
     check(config.read_bytes() == original, '准备期间网关已变化')
-    switch(root, gateway, config, release, original, updated, options, origin, old)
+    if binding is not None:
+        check(old and original == updated, '授权升级要求已有中继且网关路由不变')
+        upgrade(root, gateway, config, release, original, options, origin, old, fragment, binding)
+    else:
+        switch(root, gateway, config, release, original, updated, options, origin, old)
 
 
-def deploy(origin, sources, fragment):
+def deploy(origin, sources, fragment, binding=None):
     def abort(*_):
         raise RuntimeError('部署被中断')
 
@@ -251,7 +269,7 @@ def deploy(origin, sources, fragment):
                   '服务目录必须归当前用户所有且权限为 0700')
         with (root / 'deploy.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            install(root, apps / 'syncnote-gateway', origin, sources, fragment)
+            install(root, apps / 'syncnote-gateway', origin, sources, fragment, binding)
     except Exception as error:
         reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
         raise SystemExit('部署未完成 ' + reason) from None

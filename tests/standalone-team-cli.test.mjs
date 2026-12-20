@@ -45,7 +45,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     if (!acp) reply({turn:{id:turnId,status:'inProgress'}})
     if (tag==='PROBE_HOLD') return
     if (tag==='PROBE_ASK' && acp) return send({id:502,method:'session/request_permission',
-      params:{sessionId:threadId,toolCall:{title:'Permit fixture?'},options:[
+      params:{sessionId:threadId,toolCall:{title:'Permit fixture?',rawInput:{command:'echo PRIVATE_FIXTURE'}},options:[
         {kind:'allow_once',optionId:'once'},{kind:'reject_once',optionId:'reject'}]}})
     if (tag==='PROBE_ASK') return send({id:501,method:'item/tool/requestUserInput',
       params:{threadId,turnId,questions:[{id:'choice',question:'Choose a color',options:[{label:'Blue'},{label:'Red'}]}]}})
@@ -58,7 +58,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 
 async function scenario(binary) {
   const codex=binary==='codex'
-  const title=codex?'Choose a color':'Permit fixture?'
+  const title=codex?'Choose a color':'Permit fixture?\n{"command":"echo PRIVATE_FIXTURE"}'
   const answer=codex?'Blue':'拒绝'
   const reply=codex?'chosen Blue':'chosen reject'
   const home=process.cwd()
@@ -124,8 +124,15 @@ async function scenario(binary) {
     assert.equal(question.pendingQuestion.questions[0].title,title)
     const {questionId}=question
     const notices=async()=> (await api('readChat',root)).entries.filter(e=>
-      e.role==='user' && e.text.includes(questionId) && e.text.includes(title))
+      e.role==='user' && e.text.includes('【MindFlow 直属子代理待确认】'))
     await until('question forwarded to parent',async()=> (await notices()).length===1)
+    const [{text}]=await notices()
+    assert.ok(text.includes('"questionId":'+JSON.stringify(questionId)))
+    if (codex) assert.ok(text.includes(title))
+    else {
+      assert.match(text,/【MindFlow 直属子代理待确认】单次工具调用待审批。/)
+      assert.doesNotMatch(text,/Permit fixture|PRIVATE_FIXTURE|"command"/)
+    }
     await assert.rejects(send('Red',{questionId:'stale'}),/问题/)
     await assert.rejects(send('invalid choice',{questionId}),/审批选项/)
     assert.equal((await read()).questionId,questionId)

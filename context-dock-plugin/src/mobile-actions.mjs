@@ -1,6 +1,6 @@
 import {hubDeliveries,hubBytes} from './mobile-hub-files.mjs'
 import {mobileFiles} from './mobile-files.mjs'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {unpackPrompt} from './prompt-decoder.mjs'
 import {isCodexThread} from './codex-native.mjs'
 
@@ -17,15 +17,85 @@ const text=(x,max=32000)=>value(x).slice(0,max)
 const allowed=n=>n.kind!=='resource' && !isCodexThread(n) && !n.readOnly
 const runtime=n=>n.runtime==='direct'?'direct':'orca'
 
-// Never forward worker errors, paths or queue contents to the phone.
+const pending=n=>!!(n.hasPendingQuestion || n.pendingQuestionKey || n.pendingQuestion)
+const blocked=n=>!!(n.sessionBlocked || n.sessionOccupied || n.blocked)
+const backlog=n=>Array.isArray(n.messageQueue)?n.messageQueue:[]
+const failedQueue=n=>!!n.queueFailure || backlog(n).some(item=>item?.sendError)
+const needsQueue=n=>n.liveState==='working' || backlog(n).length>0
+
+// Index once per snapshot. A duplicated session identifier cannot prove
+// which device owns a write, even if both workers report the same label.
+function lookup(snap) {
+  const hosts=new Map((snap.catalog?.hosts || []).map(h=>[h.id,h]))
+  const sessions=new Map()
+  for (const a of snap.orcaSessions || []) {
+    if (a?.orcaSessionId) sessions.set(a.orcaSessionId,sessions.has(a.orcaSessionId)?null:a)
+  }
+  return n=>{
+    const host=n.sessionHost || n.launchedHost || n.host
+    const live=sessions.get(n.orcaSessionId)
+    const device=hosts.get(host)
+    const mismatch=live===null || (live && host && live.host && live.host!==host)
+    return {host,device,session:mismatch?undefined:live,uncertain:mismatch ||
+      (Array.isArray(snap.orcaSessions) && !live) || device?.online===false}
+  }
+}
+
+function canQueue(n,{host,session,uncertain}) {
+  if (uncertain || host && n.host && n.host!==host && !['local','auto'].includes(n.host)) return false
+  if (session && (pending(session) || blocked(session) ||
+      (session.runtime && session.runtime!==runtime(n)) ||
+      (session.agent && n.agent && session.agent!==n.agent) ||
+      !['working','idle','done',undefined].includes(session.state))) return false
+  return !!n.orcaSessionId && needsQueue(n) && ['working','idle','done'].includes(n.liveState) &&
+    !n.planId && !pending(n) && !blocked(n) && !n.queuePaused && !failedQueue(n) &&
+    !n.handoffFrom && backlog(n).length<20
+}
+
+// Queue cards may be delegations, attachment wrappers or generated context.
+// Never use an error, attachment name, prompt fallback or sender as a preview.
+function queuePreview(n) {
+  const result=[]
+  for (const q of backlog(n)) {
+    if (!q || q.dispatchedBy || q.workflow || q.subagentLaunch || q.questionRelay || q.answerQuestion ||
+        q.role && q.role!=='user' || q.kind && q.kind!=='message' ||
+        [q.images,q.files,q.fileMeta,q.imageMeta].some(a=>a?.length)) continue
+    const message=value(q.text).trim()
+    if (!message || /^【|^────|【(?:附件文件|附图|上游|本节点|当前节点)|orca_session_id:|[\\/]|\b(?:bearer|token|password|secret|api[_-]?key)\b/i.test(message)) continue
+    result.push([...message.replace(/[\p{C}\s]+/gu,' ').slice(0,160)].slice(0,80).join(''))
+    if (result.length===3) break
+  }
+  return result
+}
+
+function isoTime(...values) {
+  for (const v of values) {
+    const ms=typeof v==='number'?v:typeof v==='string' && /^\d{4}-\d\d-\d\dT/.test(v)?Date.parse(v):0
+    if (ms>0 && ms<=8640000000000000) return new Date(ms).toISOString()
+  }
+  return ''
+}
+
+function nodeInfo(n,owner) {
+  const {host,session,device}=owner
+  const label=text(device?.label || session?.hostLabel || n.hostLabel,96).trim()
+  return {
+    host:label && !/[\\/\p{C}]/u.test(label)?label:host==='local'?'本机':host==='auto'?'自动选择':'',
+    lastActivityAt:isoTime(session?.lastActivityAt,n.lastActivityAt,n.lastProgress?.lastActivityAt,session?.updatedAt,n.updatedAt),
+    queueCount:backlog(n).length,queuePaused:!!n.queuePaused,queueFailed:failedQueue(n),
+    queuePreview:queuePreview(n),canQueue:canQueue(n,owner)
+  }
+}
+
+// Never forward raw errors or queue metadata to the phone.
 function guidance(n) {
-  if (n.sessionBlocked) {
+  if (blocked(n)) {
     if (n.sessionBlockCause==='occupied') return '会话被占用。请在 Mac 退出占用窗口，核对待发消息后恢复。'
     if (n.sessionBlockCause==='returned') return '消息已退回。请在 Mac 核对原会话和待发消息后恢复。'
     return '投递未确认。请在 Mac 核对原会话后恢复，勿重复发送。'
   }
   if (n.liveState==='offline') return '设备离线。请唤醒执行电脑并检查网络，再刷新。'
-  if (n.queueFailure || n.queuePaused) return '待发队列已暂停，请在 Mac 核对并恢复。'
+  if (failedQueue(n) || n.queuePaused) return '待发队列已暂停，请在 Mac 核对并恢复。'
   if (n.messageQueue?.length) return '消息正在排队，请等待送达，勿重复发送。'
   if (n.liveState==='failed') {
     const error=value(n.lastError)
@@ -66,30 +136,112 @@ function taskLayout(n,visibleIds) {
 // configuration, tools, file paths, upstream inputs or unrelated sessions.
 function view(snap,pageId) {
   const page=findMobilePage(snap,pageId)
+  const owner=lookup(snap)
   const visible=page.nodes.filter(allowed)
   const visibleIds=new Set(visible.map(n=>n.id).filter(id=>valid(id)))
   const nodes=visible.map(n=>({
-    id:value(n.id),...taskLayout(n,visibleIds),title:text(n.title,256),
+    id:value(n.id),...nodeInfo(n,owner(n)),...taskLayout(n,visibleIds),title:text(n.title,256),
     agent:value(n.agent),model:value(n.model),runtime:runtime(n),liveState:state(n.liveState),
-    orcaSessionId:value(n.orcaSessionId),hasPendingQuestion:!!n.hasPendingQuestion,
+    orcaSessionId:value(n.orcaSessionId),hasPendingQuestion:pending(n),
     pendingQuestionKey:value(n.pendingQuestionKey),pendingQuestionTitle:text(n.pendingQuestionTitle,300),
-    guidance:guidance(n),sessionBlocked:!!n.sessionBlocked,planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200)
+    guidance:guidance(n),sessionBlocked:blocked(n),blocked:blocked(n) || n.liveState==='blocked',planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200)
   }))
   return {activePageId:pageId,pages:[{id:pageId,title:text(page.title,256),nodes}]}
 }
 
 const commands=new Set(['goal','status','compact','skills','model','usage','help'])
+// Tool labels can contain commands (including ACP titles). Only emit fixed
+// descriptions derived from known event kinds, names and lifecycle states.
+const tools=new Map([
+  ['ask_question','提问'],['request_user_input','提问'],['request_user_input_async','提问'],
+  ['shell','命令'],['commandExecution','命令'],['execute','命令'],
+  ['read','读取文件'],['read_file','读取文件'],['edit','编辑文件'],['write','写入文件'],
+  ['fileChange','修改文件'],['webSearch','搜索'],['search','搜索'],['mcpToolCall','工具']
+])
+function progress(e,running) {
+  if (e.role && !['assistant','tool','system'].includes(e.role)) return
+  if (e.kind==='error') return e.state==='interrupted' || e.text==='直连任务已停止'?'本轮已停止':'本轮执行失败'
+  if (e.kind==='question') return '引擎发起提问'
+  if (e.kind==='imageView' || e.imageOperation==='view') return '查看图片'
+  if (!['tool','tool-call','stage','phase','status','progress','turn'].includes(e.kind)) return
+  const tool=e.kind==='tool' || e.kind==='tool-call'
+  if (tool && !e.name && !e.state) return
+  const label=tool?tools.get(e.name) || '工具':e.kind==='turn'?'本轮任务':'任务阶段'
+  const status=['running','in_progress','started'].includes(e.state)?(running?'执行中':'记录'):
+    ['done','completed','success','succeeded'].includes(e.state)?'已完成':
+    ['error','failed','failure'].includes(e.state)?'失败':
+    ['cancelled','interrupted','ended'].includes(e.state)?'已结束':
+    ['waiting','pending','blocked'].includes(e.state)?'等待中':'记录'
+  return label+' · '+status
+}
+
+function publicEntry(e) {
+  return e && !e.hidden && !e.private && !e.reasoning && !e.subagentRow && !e.subagent_row &&
+    (!e.channel || e.channel==='final' || e.channel==='commentary') &&
+    (!e.type || ['text','message','input_text','output_text','tool','tool-call','status','error','progress','stage','phase','turn','question','imageView'].includes(e.type))
+}
+
+// question-relay sends these envelopes as user turns. Match the complete
+// envelope after unpacking, never the heading alone or a quoted fragment.
+const relayHeading='【MindFlow 直属子代理待确认】'
+// The prose changes across relay versions. Identify tool calls and their
+// routing payloads, keeping the match anchored to one whole user turn.
+function relayNotice(body) {
+  if (!body.startsWith(relayHeading)) return false
+  const lines=body.slice(relayHeading.length).split(/\r?\n/)
+  try {
+    let args,childId
+    if (lines.length===1) {
+      const prefix=lines[0].split('{',1)[0]
+      if (!prefix.includes('read_child_agent') || !prefix.includes('questionId')) return false
+      args=/\bdispatch_to_child_agent\s+(\{.*\})$/u.exec(lines[0])?.[1]
+    } else {
+      if (lines.length!==5 || !lines[0] || !lines[3].includes('request_user_input_async')) return false
+      const sourceJson=/^来源\s+(\{.*\})$/u.exec(lines[1])?.[1]
+      const dispatch=lines[4]
+      if (!sourceJson || !dispatch.includes('context_dock')) return false
+      const start=dispatch.indexOf('{'),end=dispatch.lastIndexOf('}')
+      if (start<0 || end<=start || !dispatch.slice(0,start).includes('dispatch_to_child_agent')) return false
+      const suffix=dispatch.slice(end+1)
+      if (!suffix.includes('prompt') || !/\bread_child_agent\b[^。]*。$/u.test(suffix)) return false
+      args=dispatch.slice(start,end+1)
+      const source=JSON.parse(sourceJson),questions=JSON.parse(lines[2])
+      childId=source.nodeId
+      if (!valid(source.sessionId) || !valid(childId) ||
+          !Array.isArray(questions) || !questions.length ||
+          !questions.every(q=>typeof q.题干==='string' && ['单选','多选','自由回答'].includes(q.类型) && Array.isArray(q.选项))) return false
+    }
+    if (!args) return false
+    const {nodeId,parentSessionId,role,questionId}=JSON.parse(args)
+    return valid(nodeId) && valid(parentSessionId) && valid(role) && (!childId || childId===role) && /^[a-f0-9]{32}$/.test(questionId) &&
+      args===JSON.stringify({nodeId,parentSessionId,role,questionId})
+  } catch { return false }
+}
+
+function chatEntry(e,running) {
+  if (!publicEntry(e)) return
+  const ordinal=Number.isSafeInteger(e.ordinal)?e.ordinal:null
+  const summary=progress(!e.kind && e.type?{...e,kind:e.type}:e,running)
+  if (summary) return {ordinal,kind:'progress',role:'assistant',text:summary}
+  if (!['user','assistant'].includes(e.role) || (e.kind && e.kind!=='message') ||
+      (e.type && !['text','message','input_text','output_text'].includes(e.type))) return
+  let body=value(e.text)
+  if (e.role==='user') {
+    body=unpackPrompt(body)
+    if (relayNotice(body)) return
+    if (/^【(?:本节点挂载的输入上下文|当前节点团队拓扑|上游\/前序节点接力背景)】/.test(body)) body='[已隐藏挂载上下文]'
+  }
+  return {ordinal,kind:'message',role:e.role,text:text(body)}
+}
+
 function chatView(chat,sid) {
   if (!chat || (chat.orcaSessionId && chat.orcaSessionId!==sid)) deny('会话已切换，请刷新')
-  const entries=(chat.entries || []).filter(e=>['user','assistant'].includes(e.role) && (!e.kind || e.kind==='message'))
-    .slice(-100).map(e=>{
-      let body=value(e.text)
-      if (e.role==='user') {
-        body=unpackPrompt(body)
-        if (/^【(?:本节点挂载的输入上下文|当前节点团队拓扑|上游\/前序节点接力背景)】/.test(body)) body='[已隐藏挂载上下文]'
-      }
-      return {ordinal:Number(e.ordinal),kind:'message',role:e.role,text:text(body)}
-    })
+  const raw=Array.isArray(chat.entries)?chat.entries:[]
+  const lastUser=raw.findLastIndex(e=>e?.role==='user')
+  const running=chat.state==='working' && !chat.pendingQuestion
+  const entries=raw.map((e,i)=>chatEntry(e,running && i>lastUser)).filter(Boolean).slice(-100)
+  if (chat.state==='failed' && !raw.some(e=>e?.kind==='error'))
+    entries.push({ordinal:Number.isSafeInteger(chat.journal?.errorEntry?.ordinal)?chat.journal.errorEntry.ordinal:null,kind:'progress',role:'assistant',text:'本轮执行失败'})
   return {orcaSessionId:sid,state:state(chat.state),entries,pendingQuestion:visibleQuestion(chat.pendingQuestion),
     commandsKnown:Array.isArray(chat.commands) && chat.commandsKnown!==false,
     commands:Array.isArray(chat.commands)?[...new Set(chat.commands.filter(c=>commands.has(c)))]:[]}
@@ -101,11 +253,21 @@ function findTask(page,id) {
   return matches[0]
 }
 
+// Apply the same public-message boundary when issuing and redeeming handles.
+// Never fall back to an earlier turn by filtering hidden rows out of the chat.
+function currentFiles(page,node,chat,device) {
+  if (!Array.isArray(chat?.entries) || blocked(node) || pending(node)) return []
+  const last=chat.entries.findLast(e=>e?.kind!=='tool' || e.state==='running')
+  if (!publicEntry(last) || last.role!=='assistant' || last.imageOperation ||
+      (last.type && !['text','message','output_text'].includes(last.type))) return []
+  return hubDeliveries(page,node,chat,device)
+}
+
 async function claimHubFile(page,node,target,id,device,scope,call) {
   if (!scope.enabled || !/^hub\.[\w-]{43}$/.test(id)) deny()
   const unavailable='交付已变化或无法下载，请到执行任务的原设备领取。'
   try {
-    const match=(owner,task,chat)=>hubDeliveries(owner,task,chat,device).find(f=>f.id===id)
+    const match=(owner,task,chat)=>currentFiles(owner,task,chat,device).find(f=>f.id===id)
     const item=match(page,node,await call(read,target))
     if (!item) deny(unavailable,409)
     const result=await call('mindflow.downloadTaskFile',item.input)
@@ -122,7 +284,22 @@ async function claimHubFile(page,node,target,id,device,scope,call) {
   }
 }
 
-export async function mobileAction({name,input={}},pageId,call,device,scope={}) {
+// Only the projection can construct this restricted queue mutation. The Hub
+// accepts q_ plus 6–48 alphanumeric/underscore characters as a durable receipt.
+async function enqueue(call,target,prompt,requestId) {
+  const itemId='q_mobile_'+createHash('sha256').update(requestId).digest('hex').slice(0,40)
+  const result=await call('mindflow.queue',{...target,op:'enqueue',itemId,text:prompt})
+  const snap=result?.snapshot
+  const node=findTask(findMobilePage(snap,target.pageId),target.nodeId)
+  if (node.orcaSessionId!==target.expectedSessionId)
+    deny('会话已变化，请核对原待发队列，勿重复发送',409)
+  return {...view(snap,target.pageId),dispatchQueued:true}
+}
+
+export async function mobileAction(body,pageId,call,device,scope={}) {
+  if (!body || typeof body!=='object' || Array.isArray(body) ||
+      Object.keys(body).some(k=>!['name','input'].includes(k))) deny()
+  const {name,input={}}=body
   if (![snapshot,read,send,stop,claim].includes(name) || !input || typeof input!=='object' || Array.isArray(input)) deny()
   if (input.pageId!==undefined && input.pageId!==pageId) deny()
   const keys=name===snapshot?['pageId']:['pageId','nodeId','expectedSessionId']
@@ -147,13 +324,8 @@ export async function mobileAction({name,input={}},pageId,call,device,scope={}) 
     const raw=await call(read,target)
     const chat=chatView(raw,sid)
     const archive=await mobileFiles(page,node,scope,device)
-    const current=scope.enabled?hubDeliveries(page,node,raw,device):[]
-    if (!current.length) {
-      if (scope.enabled && !archive.files.length && !archive.fileHint &&
-          /\]\((?!https?:)[^)]*\.[a-z0-9]{1,8}\)/i.test(chat.entries.findLast(e=>e.role==='assistant')?.text || ''))
-        archive.fileHint='未能确认本轮可下载文件，请到执行任务的原设备领取。'
-      return {...chat,...archive}
-    }
+    const current=scope.enabled?currentFiles(page,node,raw,device):[]
+    if (!current.length) return {...chat,...archive}
     const files=current.map(({id,name})=>({id,name,source:'hub'}))
     return {...chat,files:[...files,...archive.files]}
   }
@@ -164,19 +336,31 @@ export async function mobileAction({name,input={}},pageId,call,device,scope={}) 
   }
   const prompt=value(input.promptOverride).trim()
   if (!valid(prompt,12000)) deny('请输入 1 至 12000 字的消息',400)
-  if (node.planId || node.sessionBlocked || (input.runtime!==undefined && input.runtime!==runtime(node))) deny('请先在 Mac 核对任务状态')
+  if (node.planId || blocked(node) || node.liveState==='offline' ||
+      (input.runtime!==undefined && input.runtime!==runtime(node))) deny('请先在 Mac 核对任务状态')
+  if (sid && input.expectedSessionId!==sid) deny('请先核对原会话')
+  if (['answerQuestion','steer'].some(k=>input[k]!==undefined && typeof input[k]!=='boolean')) deny()
   const answer=input.answerQuestion===true
   if (answer) {
     if (!sid || input.expectedSessionId!==sid || !valid(input.questionId,512)) deny('请刷新后重新确认提问')
     const q=chatView(await call(read,target),sid).pendingQuestion
-    if (q?.id!==input.questionId) deny('提问已变化，请刷新')
-  } else if (input.steer || input.questionId || node.hasPendingQuestion) deny('请先处理当前提问')
-  else if (node.liveState==='working') deny('任务正在运行，请结束后再发送',409)
+    if (q?.id!==input.questionId || (node.pendingQuestionKey && node.pendingQuestionKey!==sid+':'+q.ordinal)) deny('提问已变化，请刷新')
+  } else {
+    if (input.steer || input.questionId!==undefined || pending(node)) deny('请先处理当前提问')
+    if (['waiting','blocked','paused'].includes(node.liveState) || node.queuePaused || failedQueue(node))
+      deny('请先在电脑核对任务和队列状态',409)
+    if (needsQueue(node) && (!canQueue(node,lookup(snap)(node)) || !input.requestId || /^\/|^【后台浏览器/.test(prompt)))
+      deny('当前仅可向原会话排队发送普通消息，请刷新核对',409)
+  }
   const id=input.requestId ?? randomUUID()
-  if (!valid(id,128) || device.sent.has(id)) deny('请求已处理或标识无效，请刷新核对',409)
+  if (!valid(id,128) || !id.trim() || /[\x00-\x1f\x7f]/.test(id) || device.sent.has(id))
+    deny('请求已处理或标识无效，请刷新核对',409)
+  // Reserve before the only write. Never retry a missing receipt as a direct send.
   device.sent.add(id)
+  const requestId='mobile:'+device.id+':'+id
+  if (!answer && needsQueue(node)) return enqueue(call,target,prompt,requestId)
   const result=await call(send,{...target,runtime:runtime(node),promptOverride:prompt,
-    requestId:'mobile:'+device.id+':'+id,...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
+    requestId,...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
   return {...view(result,pageId),dispatchQueued:result.dispatchQueued===true,
     ...(answer && {answerDelivery:result.answerDelivery==='confirmed'?'confirmed':'requested'})}
 }

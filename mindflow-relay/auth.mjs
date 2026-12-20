@@ -122,6 +122,6 @@ export function createAuth({dir}) {
     verify(token)
     commit(null,null,digest(token))
   }
-  return {register:(name,password)=>authenticate(name,password,true),
+  return {hasAccount:name=>users.has(name),register:(name,password)=>authenticate(name,password,true),
     login:(name,password)=>authenticate(name,password,false),verify,logout}
 }

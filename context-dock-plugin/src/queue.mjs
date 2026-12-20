@@ -266,6 +266,14 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     } finally { sending.delete(itemId) }
   }
 
+  function mutationTarget(state,input) {
+    const node=target(state,input)
+    // Omitted by legacy clients. An explicit empty ID pins an unbound node.
+    if (input.op==='enqueue' && input.expectedSessionId!==undefined &&
+        input.expectedSessionId!==(node.orcaSessionId ?? '')) throw Error('会话已切换，请刷新')
+    return node
+  }
+
   async function mutate(input) {
     requireManaged(input)
     if (input.op==='enqueue') {
@@ -278,7 +286,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     const clientId=op==='enqueue' && clientKey(itemId)
     if (clientId) {
       const state=read()
-      if (duplicate(state,target(state,input),input)) return null
+      if (duplicate(state,mutationTarget(state,input),input)) return null
     }
     if (sending.has(itemId)) throw Error('该消息正在发送')
     if (op==='sendNow') { await deliver(input,true); return null }
@@ -292,7 +300,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     let added
     try {
       save(state=>{
-        const node=target(state,input)
+        const node=mutationTarget(state,input)
         // Dashboard and MCP can both pass the optimistic read before either
         // obtains the graph lock. Recheck before revision, pause or sidecar edits.
         if (clientId && duplicate(state,node,input)) return state

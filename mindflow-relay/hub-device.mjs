@@ -1,0 +1,137 @@
+import fs from 'node:fs'
+import {createHmac} from 'node:crypto'
+import {checkBody,fail} from './broker.mjs'
+
+const snapshot='mindflow.getSnapshot',read='mindflow.readChat',send='mindflow.runNode'
+const stop='mindflow.stopNode',claim='mindflow.claimDelivery',queue='mindflow.queue'
+const maxBody=48*1024*1024
+const configError=()=>{throw Error('中继 Hub 授权配置无效')}
+const valid=(s,n=256)=>typeof s==='string' && s.trim() && s.length<=n && !/[\x00-\x1f\x7f]/.test(s)
+const record=x=>!!x && typeof x==='object' && !Array.isArray(x)
+const forbidden=()=>fail(403,'请核对设备、画布和会话')
+const unavailable=()=>fail(503,'Hub 暂不可用，请核对连接')
+const packaged=new URL('./mobile/',import.meta.url)
+const projection=fs.existsSync(packaged)?packaged:new URL('../context-dock-plugin/src/',import.meta.url)
+
+function settings(file) {
+  try {
+    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW)
+    try {
+      const stat=fs.fstatSync(fd)
+      if (!stat.isFile() || stat.size>65536 || stat.mode&0o077 ||
+          (process.getuid && stat.uid!==process.getuid())) configError()
+      const {url,token,accounts}=JSON.parse(fs.readFileSync(fd,'utf8'))
+      const u=new URL(url)
+      const local=/^(?:localhost|[a-z][a-z0-9_-]*|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1\])$/i
+      if (!['http:','https:'].includes(u.protocol) || !local.test(u.hostname) ||
+          u.username || u.password || u.search || u.hash || u.pathname!=='/' ||
+          !valid(token,4096) || /\s/.test(token) || !Array.isArray(accounts)) configError()
+      return {endpoint:u.origin+'/api/request',token,accounts}
+    } finally { fs.closeSync(fd) }
+  } catch { configError() }
+}
+
+// Only the trusted projection can construct a queue item or file request.
+function authorize(body,name,input) {
+  if (name===snapshot && !Object.keys(input).length) return
+  const target=body.input
+  if (body.name===snapshot || input.pageId!==target.pageId || input.nodeId!==target.nodeId ||
+      input.expectedSessionId!==target.expectedSessionId) forbidden()
+  if (name===read && [read,claim,send].includes(body.name)) return
+  if (name==='mindflow.downloadTaskFile' && body.name===claim) return
+  if (name===queue && body.name===send && !target.answerQuestion && !target.steer &&
+      input.op==='enqueue' && typeof target.promptOverride==='string' &&
+      input.text===target.promptOverride.trim() && /^q_[a-z0-9_]{6,48}$/i.test(input.itemId) &&
+      Object.keys(input).every(k=>['pageId','nodeId','expectedSessionId','op','text','itemId'].includes(k))) return
+  if ((name===send || name===stop) && name===body.name) return
+  forbidden()
+}
+
+async function rpc(settings,name,input,signal) {
+  const res=await fetch(settings.endpoint,{method:'POST',redirect:'error',cache:'no-store',signal,
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+settings.token},
+    body:JSON.stringify({name,input})})
+  if (!res.ok || Number(res.headers.get('content-length'))>maxBody) {
+    await res.body?.cancel()
+    throw Error()
+  }
+  let size=0
+  const chunks=[]
+  for await (const chunk of res.body) {
+    if ((size+=chunk.length)>maxBody) throw Error()
+    chunks.push(chunk)
+  }
+  const result=JSON.parse(Buffer.concat(chunks,size).toString('utf8'))
+  if (result?.ok!==true || !record(result.output)) throw Error()
+  return result.output
+}
+
+export function hubDevices(file,auth) {
+  const mapped=new Map()
+  if (!file) return mapped
+  const config=settings(file)
+  for (const item of config.accounts) {
+    const {username:raw,pageId,allPages=false,name='MindFlow Hub',label='授权画布'}=item || {}
+    const username=typeof raw==='string'?raw.toLowerCase():''
+    // Resolve once against accounts already present at startup. A later
+    // registration cannot take over a misspelled or missing mapping.
+    if (!auth.hasAccount(username) || mapped.has(username) || !valid(pageId) ||
+        typeof allPages!=='boolean' || !valid(name,128) || !valid(label,128) ||
+        name.includes(config.token) || label.includes(config.token)) configError()
+    const key=purpose=>createHmac('sha256',config.token)
+      .update(JSON.stringify([purpose,config.endpoint,username,pageId,allPages])).digest('hex')
+    const id=key('device').slice(0,32)
+    const device={id,hash:key('files'),sent:new Set()}
+    const share={device,pageId,allPages}
+    const scope={enabled:true,token:config.token}
+    let active=0,writing=false
+    async function request(body,token,signal) {
+      checkBody(body)
+      const {name,input}=body
+      if ((!allPages && input.pageId!==undefined && input.pageId!==pageId) ||
+          (input.pageId!==undefined && !valid(input.pageId)) ||
+          (name!==snapshot && (!valid(input.pageId) || !valid(input.nodeId) ||
+            typeof input.expectedSessionId!=='string')) ||
+          (name===send && !valid(input.requestId,128))) forbidden()
+      const write=name===send || name===stop
+      if (active>=8 || (name===send && (writing || device.sent.size>=65536))) fail(429,'当前请求过多，请稍后核对')
+      active++
+      if (name===send) writing=true
+      const guard=()=>{
+        signal.throwIfAborted()
+        if (auth.verify(token).username!==username) forbidden()
+      }
+      try {
+        const call=async(action,args)=>{
+          guard()
+          authorize(body,action,args)
+          const result=await rpc(config,action,args,signal)
+          guard()
+          return result
+        }
+        const {cloudAction}=await import(new URL('mobile-cloud.mjs',projection))
+        const output=await cloudAction(share,body,call,scope)
+        guard()
+        const secrets=[config.token,token]
+        if (name===claim) {
+          if (!Buffer.isBuffer(output?.buffer) || secrets.some(k=>output.buffer.includes(k))) forbidden()
+          return {ok:true,base64:output.buffer.toString('base64')}
+        }
+        if (!record(output)) unavailable()
+        if (name===snapshot) output.connectionId=key('connection')
+        const json=JSON.stringify(output,(_,v)=>typeof v==='string' && secrets.some(k=>v.includes(k))?'[已隐藏]':v)
+        if (Buffer.byteLength(json)>maxBody-64) unavailable()
+        return {ok:true,output:JSON.parse(json)}
+      } catch (e) {
+        if (e?.mobileSafe && ![token,config.token].some(k=>e.message.includes(k))) throw e
+        if (write) fail(504,'操作未确认，请核对原会话，勿重复发送')
+        unavailable()
+      } finally {
+        active--
+        if (name===send) writing=false
+      }
+    }
+    mapped.set(username,{info:{id,name,label},request})
+  }
+  return mapped
+}

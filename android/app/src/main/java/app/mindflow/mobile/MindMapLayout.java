@@ -14,11 +14,12 @@ import static app.mindflow.mobile.WorkspaceProtocol.*;
 
 /** Logical dp coordinates. Only primary edges participate in the ordered forest. */
 final class MindMapLayout {
-    static final int WIDTH=184, HEIGHT=100, DX=228, DY=120;
+    static final int WIDTH=120, HEIGHT=40, DX=138, DY=56;
     final Map<String,Card> cards=new LinkedHashMap<>();
     final List<Card> roots=new ArrayList<>();
     float left,top,width,height;
     int questions;
+    Card lastColumn;
 
     static final class Card {
         final JSONObject node;
@@ -142,6 +143,8 @@ final class MindMapLayout {
             }
             left=Math.min(left,c.x);
             top=Math.min(top,c.y);
+            if (lastColumn==null || c.x>lastColumn.x ||
+                    (c.x==lastColumn.x && c.y<lastColumn.y)) lastColumn=c;
             right=Math.max(right,c.x+WIDTH);
             bottom=Math.max(bottom,c.y+HEIGHT);
         }
@@ -164,6 +167,29 @@ final class MindMapLayout {
             parent.activeBelow=true;
             queue.add(parent);
         }
+    }
+
+    // Three columns need 396dp plus the outer ports. Keep narrow screens readable.
+    float initialSpan(float viewport) {
+        if (roots.isEmpty() || roots.get(0).children.isEmpty()) return WIDTH;
+        if (viewport>=2*DX+WIDTH) {
+            for (Card child:roots.get(0).children) if (!child.children.isEmpty()) return 2*DX+WIDTH;
+        }
+        return DX+WIDTH;
+    }
+
+    boolean needsLastColumn(float viewport) {
+        return lastColumn!=null && lastColumn.x+WIDTH>roots.get(0).x+initialSpan(viewport);
+    }
+
+    // Match the precedence of task edges in mindflow-ui/edges.js, including extra parents.
+    enum Wire { WORKING, SELECTED, SUBAGENT, IDLE }
+
+    static Wire wire(Card from,Card to,String selected) {
+        if ("working".equals(to.state)) return Wire.WORKING;
+        if (selected.equals(from.id) || selected.equals(to.id)) return Wire.SELECTED;
+        if (to.node.optBoolean("subagent") || !str(to.node,"planStepId").isEmpty()) return Wire.SUBAGENT;
+        return Wire.IDLE;
     }
 
     Card hit(float x,float y) {

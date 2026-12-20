@@ -18,7 +18,7 @@ final class WorkspaceOverview extends LinearLayout {
     private final Button mapTab, listTab;
     private final MindMapView map;
     private final FrameLayout body;
-    private WorkspaceFeed tasks;
+    private WorkspaceTaskList tasks;
     private JSONObject page, mapped;
     private boolean listing;
     private String anchor="";
@@ -37,7 +37,7 @@ final class WorkspaceOverview extends LinearLayout {
         Button update=ui.button("检查更新",false,()->AppUpdate.check(ui.activity));
         update.setBackgroundColor(ui.surface);
         LinearLayout modes=ui.box(false);
-        modes.setBackground(ui.pill(ui.bg,14));
+        modes.setBackground(ui.pill(ui.recessed,10));
         ui.pad(modes,3,3);
         tools.addView(modes,new LayoutParams(0,-2,1));
         for (Button button:new Button[]{mapTab,listTab}) {
@@ -84,8 +84,9 @@ final class WorkspaceOverview extends LinearLayout {
     private void styleModes() {
         for (Button button:new Button[]{mapTab,listTab}) {
             boolean active=(button==listTab)==listing;
-            button.setBackground(ui.pill(active?ui.surface:ui.bg,11));
-            button.setTextColor(active?ui.accent:ui.muted);
+            button.setBackground(ui.pill(active?ui.surface:ui.recessed,8));
+            button.setTextColor(active?ui.fg:ui.muted);
+            button.setTextSize(14);
             button.setMinHeight(ui.dp(42));
             button.setTypeface(active?android.graphics.Typeface.DEFAULT_BOLD:android.graphics.Typeface.DEFAULT);
             ui.pad(button,4,2);
@@ -98,7 +99,7 @@ final class WorkspaceOverview extends LinearLayout {
         if (list.getChildCount()==0) return;
         first=list.getFirstVisiblePosition();
         offset=list.getChildAt(0).getTop()-list.getPaddingTop();
-        anchor=str((JSONObject)tasks.getItem(first),"id");
+        anchor=str(tasks.getItem(first),"id");
     }
 
     void submit(JSONObject current) {
@@ -118,15 +119,15 @@ final class WorkspaceOverview extends LinearLayout {
         mapped=page;
         if (!listing) return;
         if (tasks==null) {
-            tasks=new WorkspaceFeed(ui,this::choose,file->{});
+            tasks=new WorkspaceTaskList(ui,this::choose);
             body.addView(tasks.list,-1,-1);
         }
-        tasks.showTasks(page,map.layoutSnapshot());
+        tasks.showTasks(map.layoutSnapshot());
         // Restore once on return. Never interrupt a fling on an ordinary poll.
         if (anchor.isEmpty()) return;
         int position=Math.min(first,tasks.getCount()-1);
         for (int i=0;i<tasks.getCount();i++) {
-            if (anchor.equals(str((JSONObject)tasks.getItem(i),"id"))) {
+            if (anchor.equals(str(tasks.getItem(i),"id"))) {
                 position=i;
                 break;
             }

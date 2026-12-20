@@ -2,8 +2,6 @@ package app.mindflow.mobile;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.text.InputFilter;
@@ -14,7 +12,6 @@ import android.widget.EditText;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -31,7 +28,7 @@ final class PairingView extends ScrollView {
     private final WorkspaceWidgets ui;
     private final LinearLayout body;
     private LinearLayout nearby;
-    private View hero;
+    private final ConnectionStyle style;
     private final Predicate<String> probe;
     private final Runnable account;
     private AlertDialog help;
@@ -42,19 +39,18 @@ final class PairingView extends ScrollView {
         ui = widgets;
         this.probe = probe;
         this.account = account;
-        setBackgroundColor(ui.bg);
+        style = new ConnectionStyle(ui);
+        setBackgroundColor(style.background);
         setFillViewport(true);
         setSaveFromParentEnabled(false);
         body = ui.box(true);
-        ui.pad(body, 18, 18);
+        ui.pad(body, 16, 10);
         addView(body, new FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
     }
 
     @Override protected void onMeasure(int width, int height) {
-        int margin = Math.max(0, (MeasureSpec.getSize(width) - ui.dp(520)) / 2);
+        int margin = Math.max(0, (MeasureSpec.getSize(width) - ui.dp(464)) / 2);
         if (getPaddingLeft() != margin) setPadding(margin, 0, margin, 0);
-        // On a short landscape display, keep both verification fields above the fold.
-        if (hero != null) hero.setVisibility(MeasureSpec.getSize(height) < ui.dp(480) ? GONE : VISIBLE);
         super.onMeasure(width, height);
     }
 
@@ -70,24 +66,13 @@ final class PairingView extends ScrollView {
         return label;
     }
 
-    private LinearLayout reset(String title) {
+    private LinearLayout reset() {
         dismissHelp();
         body.removeAllViews();
         nearby = null;
         scrollTo(0, 0);
-        LinearLayout header = header(ui, title);
+        LinearLayout header = style.header();
         add(body, header, 0);
-        return header;
-    }
-
-    static LinearLayout header(WorkspaceWidgets ui, String title) {
-        LinearLayout header = ui.box(false);
-        ImageView logo = new ImageView(ui.activity);
-        logo.setImageDrawable(ui.activity.getApplicationInfo().loadIcon(ui.activity.getPackageManager()));
-        header.addView(logo, ui.dp(34), ui.dp(34));
-        TextView brand = ui.text(title, 21, ui.fg, true);
-        brand.setPadding(ui.dp(9), 0, 0, 0);
-        header.addView(brand, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
         return header;
     }
 
@@ -100,49 +85,39 @@ final class PairingView extends ScrollView {
         String key = "home:" + message;
         if (!screen.equals(key)) {
             screen = key;
-            reset("MindFlow").addView(ui.button("返回账号", false, account));
-            add(body, hero = illustration(ui, true), 20);
-            add(body, center("连接电脑", 28, ui.fg, true), 6);
-            add(body, center("同一 Wi-Fi 下自动发现", 16, ui.muted, false), 5);
+            reset().addView(style.link("返回账号", account));
+            add(body, style.title("连接电脑", "同一 Wi-Fi 下自动发现"), 18);
             if (!message.isEmpty()) {
                 TextView warning = center(message, 15, ui.warning, false);
                 warning.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
                 add(body, warning, 12);
             }
-            add(body, ui.text("附近的电脑", 18, ui.fg, true), 26);
+            add(body, ui.text("附近的电脑", 15, style.ink, true), 26);
             nearby = ui.box(true);
             add(body, nearby, 0);
-            add(body, center("本机 · " + Build.MODEL, 15, ui.fg, true), 26);
-            add(body, center("此页打开时，电脑也可以邀请这台手机", 14, ui.muted, false), 4);
-            Button button = ui.button("找不到设备？", false, this::showHelp);
-            button.setBackgroundResource(android.R.drawable.list_selector_background);
-            button.setMinHeight(ui.dp(48));
+            add(body, center("本机 · " + Build.MODEL, 15, style.ink, true), 26);
+            add(body, center("此页打开时，电脑也可以邀请这台手机", 14, style.muted, false), 4);
+            Button button = style.link("找不到设备？", this::showHelp);
             add(body, button, 8);
         }
         nearby.removeAllViews();
         if (peers.isEmpty()) {
-            TextView hint = center("正在查找…\n请在电脑端打开「连接手机」并开启局域网发现", 15, ui.muted, false);
-            hint.setBackground(ui.pill(ui.surface, 16));
+            TextView hint = center("正在查找…\n在电脑上打开「账号和设备」\n选择「Android 局域网」并开启发现", 14, style.muted, false);
+            style.card(hint);
             ui.pad(hint, 12, 22);
             add(nearby, hint, 10);
         }
         for (LanClient.Peer peer : peers) {
-            LinearLayout card = ui.box(false);
-            card.setBackground(ui.pill(ui.surface, 16));
-            ui.pad(card, 14, 14);
-            card.addView(illustration(ui, false), ui.dp(36), ui.dp(36));
             LinearLayout labels = ui.box(true);
-            ui.pad(labels, 10, 0);
-            labels.addView(ui.text(peer.name, 17, ui.fg, true));
+            labels.addView(ui.text(peer.name, 15, style.ink, true));
             String shortId = fingerprint(peer.fp);
             if (shortId.isEmpty()) continue;
             shortId = shortId.substring(0, 6);
-            TextView fp = ui.text("指纹 " + shortId, 14, ui.muted, false);
+            TextView fp = ui.text("指纹 " + shortId, 14, style.muted, false);
             fp.setTypeface(Typeface.MONOSPACE);
             add(labels, fp, 3);
-            card.addView(labels, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-            Button button = ui.button("连接", true, () -> connect.accept(peer));
-            button.setMinHeight(ui.dp(48));
+            LinearLayout card = style.device(labels);
+            Button button = style.link("连接", () -> connect.accept(peer));
             button.setContentDescription("连接 " + peer.name + " " + shortId);
             card.addView(button);
             add(nearby, card, 10);
@@ -156,40 +131,41 @@ final class PairingView extends ScrollView {
         boolean pending = state.equals("pending");
         boolean confirmed = state.equals("confirmed");
         boolean retry = state.equals("reconnecting");
-        reset(retry ? "MindFlow" : "首次配对");
-        add(body, hero = illustration(ui, true), 16);
-        add(body, center(pending ? "核对连接信息" : confirmed ? "已核对，等待电脑批准" : retry ? "正在重新连接" : "正在连接电脑", 24, ui.fg, true), 8);
+        reset();
+        add(body, center(pending ? "首次配对 · 核对连接信息" : confirmed ? "已核对，等待电脑批准" : retry ? "正在重新连接" : "正在连接电脑", 19, style.ink, true), 20);
         if (pending || confirmed) {
             LinearLayout check = ui.box(true);
-            check.setBackground(ui.pill(ui.surface, 20));
+            style.card(check);
             ui.pad(check, 14, 20);
-            add(check, center("核对六位码", 16, ui.muted, true), 0);
-            TextView digits = center(code.substring(0,3) + " " + code.substring(3), 40, ui.fg, true);
+            add(check, center("核对六位码", 16, style.muted, true), 0);
+            TextView digits = center(code.substring(0,3) + " " + code.substring(3), 36, style.ink, true);
             digits.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            digits.setAutoSizeTextTypeUniformWithConfiguration(18, 40, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            digits.setAutoSizeTextTypeUniformWithConfiguration(18, 36, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            digits.setLetterSpacing(.09f);
             digits.setMaxLines(1);
             add(check, digits, 5);
-            add(check, center("证书指纹前 12 位", 14, ui.muted, false), 14);
-            TextView hash = center(fingerprint(fp), 20, ui.accent, true);
+            add(check, center("证书指纹前 12 位", 14, style.muted, false), 14);
+            TextView hash = center(fingerprint(fp), 16, style.blue, true);
             hash.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            hash.setLetterSpacing(.045f);
+            hash.setAutoSizeTextTypeUniformWithConfiguration(12, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            hash.setMaxLines(1);
             add(check, hash, 3);
             add(body, check, 18);
             add(body, center(confirmed ? "请在电脑上核对以上两项并允许连接。"
-                : "请与电脑核对六位码和指纹。\n有任何不同，请取消。", 15, ui.fg, false), 16);
-            add(body, center("仅限所选画布 · 授权 15 分钟内自动重连", 14, ui.muted, false), 12);
+                : "请与电脑核对六位码和指纹。\n有任何不同，请取消。", 15, style.ink, false), 16);
+            add(body, center("仅限所选画布 · 授权 15 分钟内自动重连", 14, style.muted, false), 12);
         } else {
-            add(body, center(message.isEmpty() ? "请保持手机与电脑在同一 Wi-Fi" : message, 16, ui.muted, false), 16);
+            add(body, center(message.isEmpty() ? "请保持手机与电脑在同一 Wi-Fi" : message, 16, style.muted, false), 16);
         }
         body.addView(new View(getContext()), new LinearLayout.LayoutParams(1, ui.dp(22), 1));
         if (pending) {
-            Button accept = ui.button("一致，确认连接", true, confirm);
+            Button accept = style.button("一致，确认连接", true, confirm);
             accept.setMinHeight(ui.dp(50));
             accept.setFilterTouchesWhenObscured(true);
             add(body, accept, 0);
         }
-        Button button = ui.button(retry ? "断开连接" : "取消连接", false, cancel);
-        button.setStateListAnimator(null);
-        button.setElevation(0);
+        Button button = style.button(retry ? "断开连接" : "取消连接", false, cancel);
         button.setMinHeight(ui.dp(50));
         add(body, button, pending ? 10 : 0);
     }
@@ -197,7 +173,6 @@ final class PairingView extends ScrollView {
     void clear() {
         dismissHelp();
         screen = "";
-        hero = null;
         nearby = null;
         body.removeAllViews();
     }
@@ -213,11 +188,12 @@ final class PairingView extends ScrollView {
         scroll.addView(panel);
         ui.pad(panel, 24, 12);
         add(panel, ui.text("1. 手机与电脑连接同一受信任的 Wi-Fi。\n\n"
-            + "2. 在电脑上进入画布，打开「连接手机」，选择 Android 并开启「局域网发现」。\n\n"
-            + "3. 保持此页打开，或在电脑上邀请这台手机。仍找不到时，请检查访客网络隔离、VPN 和防火墙。", 15, ui.fg, false), 0);
-        add(panel, ui.text("电脑局域网 IP（可选）", 15, ui.fg, true), 18);
+            + "2. 在电脑上进入画布，打开「账号和设备」，选择「Android 局域网」并开启「局域网发现」。\n\n"
+            + "3. 保持此页打开，或在电脑上邀请这台手机。仍找不到时，请检查访客网络隔离、VPN 和防火墙。", 15, style.ink, false), 0);
+        add(panel, ui.text("电脑局域网 IP（可选）", 15, style.ink, true), 18);
         EditText input = new EditText(getContext());
         input.setSingleLine();
+        style.field(input);
         input.setHint("例如 192.168.1.10");
         input.setKeyListener(DigitsKeyListener.getInstance("0123456789."));
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(15)});
@@ -247,48 +223,5 @@ final class PairingView extends ScrollView {
             find.performClick();
             return true;
         });
-    }
-
-    // Draw at the measured density rather than scaling a bitmap between phone and tablet.
-    static View illustration(WorkspaceWidgets ui, boolean pair) {
-        return new View(ui.activity) {
-            final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onMeasure(int w, int h) {
-                setMeasuredDimension(MeasureSpec.getSize(w), pair ? ui.dp(124) : MeasureSpec.getSize(h));
-            }
-            @Override protected void onDraw(Canvas c) {
-                c.translate(getWidth()/2f, getHeight()/2f);
-                float scale = Math.min(getHeight()/124f, getWidth()/200f);
-                if (!pair) scale = getWidth()/102f;
-                c.scale(scale, scale);
-                pen.setStyle(Paint.Style.FILL);
-                pen.setColor(ui.soft);
-                if (pair) c.drawCircle(0, 0, 62, pen);
-                c.translate(pair ? -46 : 0, 0);
-                pen.setColor(ui.surface);
-                c.drawRoundRect(-38,-25,38,23,5,5,pen);
-                pen.setColor(pair ? ui.accent : ui.fg);
-                pen.setStyle(Paint.Style.STROKE);
-                pen.setStrokeCap(Paint.Cap.ROUND);
-                pen.setStrokeWidth(pair ? 3.2f : 5);
-                c.drawRoundRect(-38,-25,38,23,5,5,pen);
-                c.drawLine(-46,29,46,29,pen);
-                if (!pair) return;
-                c.drawLine(-10,0,9,-9,pen);
-                c.drawLine(-10,0,9,9,pen);
-                pen.setStyle(Paint.Style.FILL);
-                c.drawCircle(-10,0,5,pen);
-                c.drawCircle(9,-9,4,pen);
-                c.drawCircle(9,9,4,pen);
-                for (int x=50; x<=80; x+=10) c.drawCircle(x,0,2.3f,pen);
-                c.translate(110,0);
-                pen.setColor(ui.surface);
-                c.drawRoundRect(-19,-33,19,33,6,6,pen);
-                pen.setStyle(Paint.Style.STROKE);
-                pen.setColor(ui.accent);
-                c.drawRoundRect(-19,-33,19,33,6,6,pen);
-                c.drawLine(-5,26,5,26,pen);
-            }
-        };
     }
 }

@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 import android.window.OnBackInvokedDispatcher;
@@ -82,6 +83,30 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         root.addView(account);
         account.setVisibility(connection.lan ? View.GONE : View.VISIBLE);
         setContentView(root);
+        applySystemBars(ui);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applySystemBars(WorkspaceWidgets ui) {
+        // Match the actual root surface even when the window inherited a light theme.
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(ui.bg);
+            getWindow().setNavigationBarColor(ui.bg);
+        } else {
+            // The root already paints the inset. A theme-derived three-button
+            // scrim can otherwise put pale navigation icons on pale gray.
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(ui.dark ? 0 : mask, mask);
+        } else {
+            View decor = getWindow().getDecorView();
+            int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(ui.dark ? flags & ~mask : flags | mask);
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {

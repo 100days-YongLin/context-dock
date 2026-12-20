@@ -13,10 +13,11 @@ import java.util.function.Predicate;
 
 public final class LiveTest extends Instrumentation {
     private Activity activity;
-    private boolean old, stale, hint;
+    private boolean old, stale, hint, visual;
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        visual="visual".equals(b.getString("phase"));
         old="old".equals(b.getString("phase"));
         start();
     }
@@ -66,8 +67,10 @@ public final class LiveTest extends Instrumentation {
         shot("01-devices");
         click("进入");
         text("公交调研");
+        if (visual) shot("01-canvas");
         click("列表");
         View row=text("站点核对");
+        if (visual) shot("01-tasks");
         runOnMainSync(()->{
             for(View v=row;v!=null;v=v.getParent() instanceof View parent?parent:null) {
                 if (v.isClickable()) {v.performClick();return;}
@@ -109,6 +112,24 @@ public final class LiveTest extends Instrumentation {
         runOnMainSync(()->field.setText(message));
         waitForIdleSync();
     }
+    private void retry() throws Exception {
+        click("发送");
+        android.view.accessibility.AccessibilityNodeInfo action=null;
+        for (int i=0;i<50 && action==null;i++) {
+            var root=getUiAutomation().getRootInActiveWindow();
+            if (root!=null) for (var item:root.findAccessibilityNodeInfosByText("确认发送"))
+                if (item.isClickable() && "确认发送".contentEquals(item.getText())) action=item;
+            if (action==null) SystemClock.sleep(100);
+        }
+        check(action!=null,"retry confirmation missing");
+        shot("10-confirm");
+        check(Fixture.failures==1 && Fixture.retries==0,"sent before confirmation");
+        Fixture.confirmed=true;
+        check(action.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK),"confirm retry");
+        await("cleared after retry",v->Fixture.retries==1 && v instanceof EditText t && t.length()==0);
+        shot("11-retry");
+        check(Fixture.retries==1 && Fixture.failures==1 && Fixture.queued==1,"duplicate write");
+    }
     private void verify() throws Exception {
         login();
         visible("正在比对站点");
@@ -136,6 +157,7 @@ public final class LiveTest extends Instrumentation {
         refresh("waiting");
         shot("05-waiting");
         visible("选择核对范围");
+        if (visual) visible("请补充夜间班次");
         visible("提交答复");
         check(!shown("排队发送"),"pending queue enabled");
         refresh("done");
@@ -174,6 +196,7 @@ public final class LiveTest extends Instrumentation {
         visible("保留这条草稿");
         if (!old) visible("操作结果未确认");
         check(Fixture.drops>0 && Fixture.failures==1 && Fixture.queued==(old?0:1),"replay");
+        if (visual) retry();
     }
     @Override public void onStart() {
         Bundle result=new Bundle();
@@ -186,7 +209,7 @@ public final class LiveTest extends Instrumentation {
             activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             verify();
             check(Fixture.unexpected.isEmpty(),Fixture.unexpected);
-            result.putString("result","passed staleQueueNotice="+stale+" legacyHint="+hint+" logins="+Fixture.logins+" queued="+Fixture.queued+" failures="+Fixture.failures+" drops="+Fixture.drops+" read="+Fixture.read);
+            result.putString("result","passed staleQueueNotice="+stale+" legacyHint="+hint+" logins="+Fixture.logins+" queued="+Fixture.queued+" failures="+Fixture.failures+" retries="+Fixture.retries+" drops="+Fixture.drops+" read="+Fixture.read);
             finish(-1,result);
         } catch(Throwable failure) {
             try {shot("failure");} catch(Throwable ignored) {}

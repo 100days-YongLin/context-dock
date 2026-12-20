@@ -1,6 +1,7 @@
 package app.mindflow.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -9,6 +10,8 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.PixelCopy;
 import android.widget.FrameLayout;
 import java.util.concurrent.CountDownLatch;
@@ -17,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -87,10 +91,65 @@ public final class FeedTest extends Instrumentation {
         return null;
     }
 
+    private static void collectStops(View view,ArrayList<TextView> stops) {
+        if (!view.isShown()) return;
+        if (view instanceof TextView button && ("停止".contentEquals(button.getText())
+                || "停止当前运行".contentEquals(String.valueOf(button.getContentDescription())))) {
+            Rect visible=new Rect();
+            if (button.getGlobalVisibleRect(visible) && !visible.isEmpty()) stops.add(button);
+            else check(!button.isFocusable() && !button.isImportantForAccessibility(),"duplicate stop target");
+        }
+        if (view instanceof ViewGroup group)
+            for (int i=0;i<group.getChildCount();i++) collectStops(group.getChildAt(i),stops);
+    }
+
+    private static TextView bottomStop(View parent) {
+        ArrayList<TextView> stops=new ArrayList<>();
+        collectStops(parent,stops);
+        check(stops.size()==1,"visible stops: "+stops.size());
+        TextView button=stops.get(0);
+        check(button.isClickable() && button.isEnabled() && "停止当前运行".contentEquals(
+            String.valueOf(button.getContentDescription())),"inactive stop icon");
+        View ancestor=button;
+        while (ancestor!=parent && !(ancestor instanceof WorkspaceComposer)) ancestor=(View)ancestor.getParent();
+        check(ancestor instanceof WorkspaceComposer,"stop outside composer");
+        return button;
+    }
+
+    // Sample the start drawable alone, excluding adjacent labels and the stop outline.
+    private static void checkIcon(Bitmap bmp,View parent,TextView button,int color,String label) {
+        android.graphics.drawable.Drawable icon=button.getCompoundDrawablesRelative()[0];
+        check(icon!=null && !icon.getBounds().isEmpty(),label+" missing drawable");
+        Rect rect=new Rect();
+        check(button.getGlobalVisibleRect(rect) && rect.width()==button.getWidth()
+            && rect.height()==button.getHeight(),label+" clipped");
+        int[] xy=new int[2],origin=new int[2];
+        button.getLocationInWindow(xy);
+        parent.getLocationInWindow(origin);
+        int width=icon.getBounds().width(),height=icon.getBounds().height();
+        int left=xy[0]-origin[0]+button.getPaddingLeft();
+        int top=xy[1]-origin[1]+(button.getHeight()-height)/2;
+        int ink=0;
+        for (int y=top;y<top+height;y++) for (int x=left;x<left+width;x++) {
+            int p=bmp.getPixel(x,y);
+            if (Math.abs(Color.red(p)-Color.red(color))+Math.abs(Color.green(p)-Color.green(color))
+                +Math.abs(Color.blue(p)-Color.blue(color))<32) ink++;
+        }
+        check(ink>width*height/16,label+" icon blank: "+ink);
+    }
+
     // A nonempty TextView can still paint no glyphs in a weighted tab.
     private static void checkInk(Bitmap bmp,View parent,String label) {
+        if ("停止".equals(label)) {
+            checkIcon(bmp,parent,bottomStop(parent),new WorkspaceWidgets((Activity)parent.getContext()).warning,label);
+            return;
+        }
         TextView tab=find(parent,label);
         check(tab!=null && tab.isShown(),label+" missing");
+        if ("引用文件".equals(label)) {
+            check(String.valueOf(tab.getContentDescription()).startsWith("引用文件"),"missing file description");
+            checkIcon(bmp,parent,tab,tab.getCurrentTextColor(),label);
+        }
         int[] xy=new int[2],origin=new int[2];
         tab.getLocationInWindow(xy);
         parent.getLocationInWindow(origin);
@@ -106,6 +165,10 @@ public final class FeedTest extends Instrumentation {
     }
 
     private void shot(Host host,View view,String name,String... buttons) throws Exception {
+        shot(host.getWindow(),view,name,buttons);
+    }
+
+    private void shot(Window window,View view,String name,String... buttons) throws Exception {
         CountDownLatch frame=new CountDownLatch(1), copied=new CountDownLatch(1);
         ui(()->view.postOnAnimation(()->view.postOnAnimation(()->view.postOnAnimation(frame::countDown))));
         check(frame.await(5,TimeUnit.SECONDS),"frame timeout");
@@ -113,12 +176,47 @@ public final class FeedTest extends Instrumentation {
         ui(()->view.getLocationInWindow(xy));
         Bitmap bmp=Bitmap.createBitmap(view.getWidth(),view.getHeight(),Bitmap.Config.ARGB_8888);
         Rect bounds=new Rect(xy[0],xy[1],xy[0]+view.getWidth(),xy[1]+view.getHeight());
-        PixelCopy.request(host.getWindow(),bounds,bmp,r->{ status[0]=r; copied.countDown(); },new Handler(Looper.getMainLooper()));
+        PixelCopy.request(window,bounds,bmp,r->{ status[0]=r; copied.countDown(); },new Handler(Looper.getMainLooper()));
         check(copied.await(5,TimeUnit.SECONDS) && status[0]==PixelCopy.SUCCESS,"PixelCopy "+status[0]);
         try (FileOutputStream out=getTargetContext().openFileOutput(name+".png",0)) {
             bmp.compress(Bitmap.CompressFormat.PNG,100,out);
             ui(()->{ for (String label:buttons) checkInk(bmp,view,label); });
         } finally { bmp.recycle(); }
+    }
+
+    private void tap(View view) throws Exception {
+        int[] point=new int[2];
+        ui(()->{
+            check(view.isShown() && view.isEnabled(),"tap target unavailable");
+            view.getLocationOnScreen(point);
+            point[0]+=view.getWidth()/2;
+            point[1]+=view.getHeight()/2;
+        });
+        long down=SystemClock.uptimeMillis();
+        for (int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
+            MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point[0],point[1],0);
+            try { sendPointerSync(event); } finally { event.recycle(); }
+        }
+        waitForIdleSync();
+    }
+
+    private void cancelStop(String theme) throws Exception {
+        AtomicReference<TextView> button=new AtomicReference<>();
+        ui(()->button.set(bottomStop(workspace)));
+        tap(button.get());
+        AlertDialog dialog=(AlertDialog)field(workspace,"dialog");
+        ui(()->{
+            check(dialog!=null && dialog.isShowing(),"missing stop confirmation");
+            View decor=dialog.getWindow().getDecorView();
+            check(find(decor,"停止当前运行？")!=null && find(decor,task.getString("title"))!=null,
+                "wrong stop target");
+            check("停止".contentEquals(dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText()),"stop action");
+            check("取消".contentEquals(dialog.getButton(AlertDialog.BUTTON_NEGATIVE).getText()),"cancel action");
+        });
+        shot(dialog.getWindow(),dialog.getWindow().getDecorView(),"stop-confirm-"+theme);
+        tap(dialog.getButton(AlertDialog.BUTTON_NEGATIVE));
+        ui(()->check(!dialog.isShowing() && !(boolean)field(workspace,"writing")
+            && bottomStop(workspace)==button.get() && find(workspace,"排队发送").isShown(),"stop cancellation"));
     }
 
     private WorkspaceView workspace;
@@ -247,6 +345,41 @@ public final class FeedTest extends Instrumentation {
         });
     }
 
+    private View singleStep(String event,boolean expanded) {
+        TextView title=find(workspace,event);
+        check(title!=null && title.isShown(),"missing single progress summary");
+        View toggle=(View)title.getParent();
+        String action=expanded?"已展开，收起":"已收起，展开";
+        check(toggle.isClickable() && String.valueOf(toggle.getContentDescription()).endsWith(action),
+            "single progress state: "+action);
+        TextView detail=find(workspace,"第 1 步\n"+event);
+        check(expanded ? detail!=null && detail.isShown() && detail.getGlobalVisibleRect(new Rect())
+            : detail==null,"single progress detail: "+action);
+        return toggle;
+    }
+
+    private void singleProgress(Host host,String theme) throws Exception {
+        String event="读取文件 · 已完成";
+        AtomicReference<View> toggle=new AtomicReference<>();
+        ui(()->{
+            JSONArray entries=new JSONArray().put(entry(1,"message","检查访谈记录"))
+                .put(entry(2,"progress",event));
+            set(workspace,"chat",new JSONObject().put("state","working").put("entries",entries));
+            paint();
+        });
+        shot(host,workspace,"single-"+theme);
+        ui(()->toggle.set(singleStep(event,false)));
+        tap(toggle.get());
+        shot(host,workspace,"single-expanded-"+theme);
+        ui(()->toggle.set(singleStep(event,true)));
+        tap(toggle.get());
+        ui(()->{
+            singleStep(event,false);
+            set(workspace,"chat",history);
+            paint();
+        });
+    }
+
     private void checkTail(Host host) throws Exception {
         ui(()->{
             JSONArray entries=new JSONArray();
@@ -291,6 +424,9 @@ public final class FeedTest extends Instrumentation {
         });
         shot(host,workspace,"composer-"+theme,"/ 指令","引用文件","更多");
         ui(()->{
+            ArrayList<TextView> stops=new ArrayList<>();
+            collectStops(workspace,stops);
+            check(stops.isEmpty(),"stop visible after completion");
             android.widget.EditText input=(android.widget.EditText)field(workspace,"editor");
             Object toolbar=field(workspace,"toolbar");
             find(workspace,"/ 指令").performClick();
@@ -348,6 +484,14 @@ public final class FeedTest extends Instrumentation {
             ui(()->{
                 check(labels(workspace).contains("队列失败") && labels(workspace).contains("待确认"),"task flags");
                 check(labels(workspace).contains("等待子任务"),"parent must agree with map");
+                for (String title:new String[]{"春季展览筹备","整理观众访谈","检查展区动线","确定开幕时间",
+                        "待发 2   再补一组数据","队列失败 · 1","待确认"}) {
+                    TextView item=find(workspace,title);
+                    Rect visible=new Rect();
+                    check(item!=null && item.isShown() && item.getGlobalVisibleRect(visible)
+                        && visible.height()==item.getHeight() && visible.width()==item.getWidth(),
+                        "compact list missing or clipped: "+title);
+                }
                 JSONObject done=new JSONObject(page.toString());
                 JSONArray nodes=done.getJSONArray("nodes");
                 nodes.getJSONObject(1).put("liveState","done");
@@ -365,6 +509,7 @@ public final class FeedTest extends Instrumentation {
             shot(host,workspace,"return-"+theme,"脑图","列表");
             earlyDraft(host,theme);
             shot(host,workspace,"chat-"+theme,"停止","刷新","引用文件");
+            cancelStop(theme);
             ui(()->{
                 check(!labels(workspace).contains("误报"),"unverified hint");
                 check(find(workspace,"排队发送").isShown(),"missing queue action");
@@ -377,6 +522,7 @@ public final class FeedTest extends Instrumentation {
                 shot(host,workspace,"chat-expanded");
                 ui(()->check(labels(workspace).contains("统计表.csv"),"expanded file section"));
             }
+            singleProgress(host,theme);
             composer(host,theme);
             checkTail(host);
             ui(()->{

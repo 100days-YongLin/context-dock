@@ -77,6 +77,10 @@ final class Fixture extends HttpsURLConnection {
             return result.put("output",scenes.getJSONObject("receipt"));
         }
         if (current.equals("done") && prompt.equals("保留这条草稿")) {
+            if (confirmed) {
+                retries++;
+                return result.put("output",data.getJSONObject("snapshot"));
+            }
             failures++;
             throw new IOException("receipt lost");
         }
@@ -85,5 +89,6 @@ final class Fixture extends HttpsURLConnection {
     static JSONObject scenes;
     static volatile String stage="working";
     static volatile int queued,failures,snapshots,drops;
-    static volatile boolean offline;
+    static volatile boolean offline,confirmed;
+    static volatile int retries;
 }

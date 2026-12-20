@@ -29,7 +29,7 @@ final class CloudView extends ScrollView {
     private final Runnable poll = this::refresh;
     private LinearLayout list;
     private TextView notice;
-    private View hero;
+    private final ConnectionStyle style;
     private Button refresh, login, update;
     private String updateVersion = "";
     private EditText user, password;
@@ -47,19 +47,19 @@ final class CloudView extends ScrollView {
         this.nearby = nearby;
         this.autoEnter = autoEnter;
         setSaveFromParentEnabled(false);
-        setBackgroundColor(ui.bg);
+        style = new ConnectionStyle(ui);
+        setBackgroundColor(style.background);
         setFillViewport(true);
         body = ui.box(true);
         body.setFocusableInTouchMode(true);
         body.setDefaultFocusHighlightEnabled(false);
-        ui.pad(body, 20, 18);
+        ui.pad(body, 16, 10);
         addView(body, new FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
     }
 
     @Override protected void onMeasure(int width, int height) {
-        int margin = Math.max(0, (MeasureSpec.getSize(width) - ui.dp(520)) / 2);
+        int margin = Math.max(0, (MeasureSpec.getSize(width) - ui.dp(464)) / 2);
         if (getPaddingLeft() != margin) setPadding(margin, 0, margin, 0);
-        if (hero != null) hero.setVisibility(MeasureSpec.getSize(height) < ui.dp(680) ? GONE : VISIBLE);
         super.onMeasure(width, height);
     }
 
@@ -88,7 +88,10 @@ final class CloudView extends ScrollView {
     void resume() {
         active = true;
         if (client.awaitingRestore(() -> { if (active) resume(); })) {
-            if (body.getChildCount() == 0) add(ui.text("正在恢复登录…", 16, ui.muted, false), 24);
+            if (body.getChildCount() == 0) {
+                add(style.header(), 0);
+                add(ui.text("正在恢复登录…", 14, style.muted, false), 18);
+            }
             return;
         }
         String current = client.username();
@@ -119,12 +122,12 @@ final class CloudView extends ScrollView {
         if (password != null) password.setText("");
         password = user = null;
         login = refresh = null;
-        hero = list = null;
+        list = null;
         signature = null;
         body.removeAllViews();
         body.requestFocus();
         scrollTo(0, 0);
-        LinearLayout header = PairingView.header(ui, "MindFlow");
+        LinearLayout header = style.header();
         add(header, 0);
         notice = ui.text("", 15, ui.warning, false);
         notice.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -133,13 +136,13 @@ final class CloudView extends ScrollView {
     }
 
     private void message(String text, boolean warning) {
-        notice.setTextColor(warning ? ui.warning : ui.muted);
+        notice.setTextColor(warning ? ui.warning : style.muted);
         notice.setText(text);
         notice.setVisibility(text.isEmpty() ? GONE : VISIBLE);
     }
 
     private void addLan() {
-        Button lan = ui.button("局域网连接", false, () -> {
+        Button lan = style.button("局域网连接", false, () -> {
             if (loggingIn) {
                 loggingIn = false;
                 loginAttempt++;
@@ -150,15 +153,13 @@ final class CloudView extends ScrollView {
             autoEnter = false;
             nearby.run();
         });
-        lan.setMinHeight(ui.dp(48));
-        add(lan, 22);
-        TextView hint = ui.text("无需登录，同一 Wi-Fi 下使用", 14, ui.muted, false);
+        add(lan, 16);
+        TextView hint = ui.text("无需登录，同一 Wi-Fi 下使用", 14, style.muted, false);
         hint.setGravity(Gravity.CENTER);
-        add(hint, 7);
-        update = ui.button("检查更新", false, () -> AppUpdate.check(ui.activity));
-        update.setMinHeight(ui.dp(48));
+        add(hint, 3);
+        update = style.link("检查更新", () -> AppUpdate.check(ui.activity));
         updateBadge(updateVersion);
-        add(update, 16);
+        add(update, 8);
     }
 
     void updateBadge(String version) {
@@ -171,25 +172,19 @@ final class CloudView extends ScrollView {
         input.setSingleLine();
         input.setInputType(inputType);
         input.setHint(label);
-        input.setTextSize(17);
-        input.setTextColor(ui.fg);
-        input.setHintTextColor(ui.muted);
-        input.setBackground(ui.pill(ui.surface, 12));
-        input.setMinimumHeight(ui.dp(52));
+        style.field(input);
         input.setSaveEnabled(false);
-        ui.pad(input, 14, 10);
         return input;
     }
 
     private void showLogin(String error) {
         reset("");
-        add(hero = PairingView.illustration(ui, true), 10);
-        add(ui.text("登录 MindFlow", 28, ui.fg, true), 14);
-        add(ui.text("请先在 Mac 创建账号，再用同一账号登录。\n仅一台电脑在线时，将自动进入画布。", 15, ui.muted, false), 6);
+        add(style.title("登录 MindFlow", "使用在 Mac 上创建的账号登录。"), 18);
+        add(ui.text("仅一台电脑在线时，将自动进入画布。", 14, style.secondary, false), 16);
         user = field("账号", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         user.setAutofillHints(AUTOFILL_HINT_USERNAME);
         user.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        add(user, 20);
+        add(user, 12);
         password = field("密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         password.setAutofillHints(AUTOFILL_HINT_PASSWORD);
         password.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
@@ -198,13 +193,12 @@ final class CloudView extends ScrollView {
             submit();
             return true;
         });
-        add(password, 12);
+        add(password, 10);
         add(notice, 10);
-        login = ui.button("登录", true, this::submit);
-        login.setMinHeight(ui.dp(52));
-        add(login, 18);
+        login = style.button("登录", true, this::submit);
+        add(login, 12);
         setLoginBusy(loggingIn);
-        add(ui.text("账号连接经服务中转，中转服务可读取传输内容。", 14, ui.muted, false), 10);
+        add(ui.text("账号连接时，中转服务可读取传输内容。", 14, style.muted, false), 10);
         addLan();
         message(error, true);
     }
@@ -217,7 +211,7 @@ final class CloudView extends ScrollView {
     private void setLoginBusy(boolean busy) {
         user.setEnabled(!busy);
         password.setEnabled(!busy);
-        login.setEnabled(!busy);
+        WorkspaceWidgets.enable(login, !busy);
         login.setText(busy ? "正在登录…" : "登录");
     }
 
@@ -255,29 +249,27 @@ final class CloudView extends ScrollView {
     }
 
     private void showDevices(String name, LinearLayout header) {
-        header.addView(ui.button("退出账号", false, () -> {
+        header.addView(style.link("退出账号", () -> {
             if (!active || !account.equals(name)) return;
             showLogin("");
-            TextView status = ui.text("本机已退出，正在撤销服务端登录…", 15, ui.muted, false);
+            TextView status = ui.text("本机已退出，正在撤销服务端登录…", 15, style.muted, false);
             status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
             params.topMargin = ui.dp(12);
             body.addView(status, 1, params);
             client.logout((value, error) -> {
                 if (status.getParent() != body) return;
-                status.setTextColor(error == null ? ui.muted : ui.warning);
+                status.setTextColor(error == null ? style.muted : ui.warning);
                 status.setText(error == null ? "已退出账号，服务端登录已撤销。" : "本机已退出，但服务端撤销未确认。");
             });
         }));
-        LinearLayout row = ui.box(false);
-        row.addView(ui.text("我的电脑", 28, ui.fg, true), new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-        refresh = ui.button("刷新", false, this::refresh);
+        LinearLayout row = style.title("我的电脑", "同一账号 · " + name);
+        refresh = style.link("刷新", this::refresh);
         row.addView(refresh);
-        add(row, 28);
-        add(ui.text("同一账号 · " + name, 16, ui.muted, false), 4);
+        add(row, 18);
         add(notice, 12);
         add(list = ui.box(true), 8);
-        add(ui.text("仅显示同账号的在线电脑。中转服务可读取传输内容。", 14, ui.muted, false), 18);
+        add(ui.text("仅显示同账号的在线电脑。\n中转服务可读取传输内容。", 14, style.muted, false), 18);
         addLan();
     }
 
@@ -298,7 +290,7 @@ final class CloudView extends ScrollView {
         client.listDevices(autoEnter, (result, error) -> {
             if (!active || request != generation) return;
             loading = false;
-            refresh.setEnabled(true);
+            WorkspaceWidgets.enable(refresh, true);
             if (!account.equals(client.username())) {
                 showLogin("登录已失效，请重新登录。");
                 return;
@@ -331,27 +323,22 @@ final class CloudView extends ScrollView {
             postDelayed(poll, 5000);
         });
         if (header != null) showDevices(account, header);
-        refresh.setEnabled(false);
+        WorkspaceWidgets.enable(refresh, false);
         if (signature == null) message("正在查找在线电脑…", false);
     }
 
     private void addDevice(JSONObject device) {
         String id = str(device, "id");
         if (id.isEmpty()) return;
-        LinearLayout card = ui.box(false);
-        card.setBackground(ui.pill(ui.surface, 16));
-        ui.pad(card, 14, 14);
-        card.addView(PairingView.illustration(ui, false), ui.dp(36), ui.dp(36));
         LinearLayout labels = ui.box(true);
-        ui.pad(labels, 10, 0);
-        labels.addView(ui.text(str(device, "name"), 17, ui.fg, true));
-        labels.addView(ui.text("● 在线", 13, ui.dark ? 0xff78dbb3 : 0xff127151, false));
-        labels.addView(ui.text(str(device, "label"), 15, ui.muted, false));
-        card.addView(labels, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-        Button open = ui.button("进入", true, () -> {
+        labels.addView(ui.text(str(device, "name"), 15, style.ink, true));
+        labels.addView(ui.text("● 在线", 13, style.online, false));
+        labels.addView(ui.text(str(device, "label"), 13, style.secondary, false));
+        LinearLayout card = style.device(labels);
+        Button open = style.link("进入", () -> {
             if (active && card.getParent() == list && account.equals(client.username())) enter.accept(id, true);
         });
-        open.setMinHeight(ui.dp(48));
+        open.setContentDescription("进入 " + str(device, "name"));
         card.addView(open);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
         p.topMargin = ui.dp(10);

@@ -11,6 +11,11 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.TextView;
+import android.widget.FrameLayout;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.FileOutputStream;
@@ -34,10 +39,12 @@ public final class MindMapTest extends Instrumentation {
 
     private static JSONObject sample() throws Exception {
         return new JSONObject().put("id","demo").put("nodes",new JSONArray()
-            .put(task("a","","春季产品发布计划","done").put("agent","codex").put("runtime","direct"))
+            .put(task("a","","春季产品发布计划","done").put("agent","codex").put("runtime","direct")
+                .put("host","设计工作站").put("model","Codex · 测试模型"))
             .put(task("b","a","访谈记录与需求整理","done"))
             .put(task("c","a","确认首页布局与配色","waiting").put("hasPendingQuestion",true))
-            .put(task("d","a","撰写发布说明","working").put("runtime","direct"))
+            .put(task("d","a","撰写发布说明","working").put("runtime","direct")
+                .put("host","编辑工作站").put("queueCount",2))
             .put(task("e","a","检查素材包","failed"))
             .put(task("f","c","生成窄屏预览图","idle").put("extraParentIds",new JSONArray("[\"b\",\"b\",\"c\",\"f\"]"))));
     }
@@ -55,7 +62,8 @@ public final class MindMapTest extends Instrumentation {
         check(graph.cards.get("x").extra.contains(graph.cards.get("y")),"back edge");
         rows.getJSONObject(0).put("offset",new JSONObject().put("x",-316).put("y",-158));
         graph=new MindMapLayout(new JSONObject().put("nodes",rows));
-        check(graph.left==-WIDTH && graph.top==-WIDTH/2f && graph.hit(-50,-20)==graph.cards.get("x"),"offset");
+        check(graph.left==-WIDTH && graph.top==-WIDTH/2f &&
+            graph.hit(-WIDTH/2f,-WIDTH/2f+HEIGHT/2f)==graph.cards.get("x"),"offset");
         rows=new JSONArray();
         for (int i=12000;i>=0;i--) rows.put(task("k"+i,"k"+(i-1),"deep",i==12000?"working":"done"));
         graph=new MindMapLayout(new JSONObject().put("nodes",rows));
@@ -83,24 +91,58 @@ public final class MindMapTest extends Instrumentation {
     }
 
     private void render(Host host,boolean dark,int width) throws Exception {
-        Configuration config=new Configuration(host.getResources().getConfiguration());
-        config.uiMode=(config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) |
-            (dark?Configuration.UI_MODE_NIGHT_YES:Configuration.UI_MODE_NIGHT_NO);
-        host.getResources().updateConfiguration(config,host.getResources().getDisplayMetrics());
         float dp=host.getResources().getDisplayMetrics().density;
         List<JSONObject> opened=new ArrayList<>();
-        MindMapView map=new MindMapView(host,opened::add);
         JSONObject data=sample();
-        map.submit(data);
         int w=Math.round(width*dp),h=Math.round(620*dp);
-        map.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
-        map.layout(0,0,w,h);
+        FutureTask<MindMapView> attach=new FutureTask<>(()->{
+            Configuration config=new Configuration(host.getResources().getConfiguration());
+            config.uiMode=(config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) |
+                (dark?Configuration.UI_MODE_NIGHT_YES:Configuration.UI_MODE_NIGHT_NO);
+            host.getResources().updateConfiguration(config,host.getResources().getDisplayMetrics());
+            MindMapView map=new MindMapView(host,opened::add);
+            map.submit(data);
+            host.setContentView(map,new FrameLayout.LayoutParams(w,h));
+            return map;
+        });
+        runOnMainSync(attach);
+        MindMapView map=attach.get();
+        // Let the window remeasure the summary after the board learns its width.
+        CountDownLatch frame=new CountDownLatch(1);
+        runOnMainSync(()->map.postOnAnimation(()->map.postOnAnimation(()->map.postOnAnimation(frame::countDown))));
+        check(frame.await(5,TimeUnit.SECONDS),"map frame timeout");
+        waitForIdleSync();
+        FutureTask<Void> verify=new FutureTask<>(()->{
+            check(map.getWidth()==w && map.getHeight()==h,"map viewport");
+            exercise(map,opened,data,dark,dp,w);
+            return null;
+        });
+        runOnMainSync(verify);
+        verify.get();
+    }
+
+    private void exercise(MindMapView map,List<JSONObject> opened,JSONObject data,boolean dark,float dp,int w) throws Exception {
         ViewGroup column=(ViewGroup)map.getChildAt(0);
         View board=column.getChildAt(0);
         ViewGroup bar=(ViewGroup)column.getChildAt(1);
-        check(bar.getChildAt(2).getRight()<=w,"toolbar fits");
+        TextView summary=(TextView)bar.getChildAt(0);
+        check("6 个任务\n1 待答\n查看末列 →".contentEquals(summary.getText()) && summary.isClickable(),
+            "map summary: "+summary.getText());
         screenshot(map,dark?"dark":"light");
+        for (int i=0;i<bar.getChildCount();i++) {
+            TextView item=(TextView)bar.getChildAt(i);
+            check(item.getWidth()>0 && item.getRight()<=w && item.getLeft()>=(i==0?0:bar.getChildAt(i-1).getRight()),
+                "toolbar fits");
+            check(item.getLayout().getHeight()<=item.getHeight()-item.getCompoundPaddingTop()-item.getCompoundPaddingBottom(),
+                "clipped toolbar: "+item.getText());
+            for (int line=0;line<item.getLineCount();line++)
+                check(item.getLayout().getEllipsisCount(line)==0,"truncated toolbar: "+item.getText());
+        }
+        MindMapLayout graph=map.layoutSnapshot();
+        check(graph.initialSpan(320-14)==DX+WIDTH && graph.initialSpan(2*DX+WIDTH)==2*DX+WIDTH,
+            "root and child on narrow screens, third column when it fits");
+        check("测试模型".equals(WorkspaceCardStyle.model(graph.cards.get("a"))),"model label");
+        check("待发 2".equals(WorkspaceWidgets.queueLabel(graph.cards.get("d").node)),"queue label");
         float x=90*dp,y=board.getHeight()/2f;
         tap(board,x,y);
         check(opened.size()==1 && opened.get(0)==data.getJSONArray("nodes").get(0),"initial root");
@@ -110,6 +152,7 @@ public final class MindMapTest extends Instrumentation {
         touch(board,6|256,x-40*dp,y,x+40*dp,y);
         touch(board,1,x-40*dp,y);
         check(opened.size()==1,"pinch suppression");
+        screenshot(map,dark?"zoom-dark":"zoom-light");
         tap(board,x+98*dp,y);
         check(opened.size()==2 && opened.get(1)==opened.get(0),"zoom around focus");
         touch(board,0,x,y);
@@ -123,7 +166,10 @@ public final class MindMapTest extends Instrumentation {
         check(opened.size()==3 && opened.get(2)==fresh.getJSONArray("nodes").get(0),"latest node");
         bar.getChildAt(1).performClick();
         screenshot(map,dark?"fit-dark":"fit-light");
-        tap(board,w/2f,y-60*(w-32*dp)/640);
+        Card target=graph.cards.get("c");
+        float scale=Math.min((w-32*dp)/graph.width,(board.getHeight()-32*dp)/graph.height);
+        tap(board,w/2f+(target.x+WIDTH/2f-graph.left-graph.width/2)*scale,
+            y+(target.y+HEIGHT/2f-graph.top-graph.height/2)*scale);
         check(opened.size()==4 && opened.get(3).optString("id").equals("c"),"fit");
         bar.getChildAt(2).performClick();
         tap(board,x,y);
@@ -138,9 +184,13 @@ public final class MindMapTest extends Instrumentation {
         map.submit(sample().put("id","another"));
         touch(board,1,x,y);
         check(opened.size()==5,"stale tap");
+        check(summary.performClick(),"last column action");
+        screenshot(map,dark?"last-dark":"last-light");
+        tap(board,w-60*dp,y);
+        check(opened.size()==6 && opened.get(5).optString("id").equals("f"),"last column target");
         map.clear();
         tap(board,x,y);
-        check(opened.size()==5 && !bar.getChildAt(1).isEnabled(),"clear");
+        check(opened.size()==6 && !bar.getChildAt(1).isEnabled() && !summary.isClickable(),"clear");
     }
 
     private void screenshot(View view,String name) throws Exception {
@@ -157,11 +207,8 @@ public final class MindMapTest extends Instrumentation {
         try {
             layout();
             Host host=(Host)startActivitySync(new Intent(getTargetContext(),Host.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            runOnMainSync(()->{
-                try { render(host,false,392); render(host,true,320); }
-                catch (Throwable t) { result.putString("failure",android.util.Log.getStackTraceString(t)); }
-                finally { host.finish(); }
-            });
+            try { render(host,false,392); render(host,true,320); }
+            finally { runOnMainSync(host::finish); }
         } catch (Throwable t) { result.putString("failure",android.util.Log.getStackTraceString(t)); }
         finish(result.isEmpty()?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
     }

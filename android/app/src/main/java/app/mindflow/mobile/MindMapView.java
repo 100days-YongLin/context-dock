@@ -34,9 +34,11 @@ public final class MindMapView extends FrameLayout {
     private final Consumer<JSONObject> open;
     private final Board board;
     private final TextView summary;
+    private int barWidth;
     private final Button fit, home;
     private MindMapLayout graph=new MindMapLayout(null);
-    private final HashMap<Card,String> activityTimes=new HashMap<>();
+    private final HashMap<Card,Labels> labels=new HashMap<>();
+    private final HashMap<Card,Labels> enlarged=new HashMap<>();
     private String pageId="", selected="";
 
     public MindMapView(Activity activity, Consumer<JSONObject> open) {
@@ -49,18 +51,39 @@ public final class MindMapView extends FrameLayout {
         column.addView(board,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bar=w.box(false);
         bar.setBackgroundColor(w.surface);
-        w.pad(bar,10,6);
+        w.pad(bar,8,6);
+        bar.setBaselineAligned(false);
         summary=w.text("",13,w.muted,true);
-        summary.setMaxLines(2);
-        summary.setEllipsize(TextUtils.TruncateAt.END);
-        bar.addView(summary,new LinearLayout.LayoutParams(0,-2,1));
+        // Keep the logical lines for accessibility. Display both counts together
+        // when they fit, with a separate line for the last-column action.
+        summary.setTransformationMethod(new android.text.method.TransformationMethod() {
+            @Override public CharSequence getTransformation(CharSequence source,View view) {
+                int split=TextUtils.indexOf(source,'\n');
+                if (split<0 || TextUtils.indexOf(source," 待答")<0) return source;
+                return new SpannableStringBuilder(source).replace(split,split+1,"　");
+            }
+            @Override public void onFocusChanged(View view,CharSequence source,boolean focused,
+                    int direction,android.graphics.Rect previous) {}
+        });
+        summary.setMinHeight(w.dp(48));
+        summary.setGravity(Gravity.CENTER_VERTICAL);
+        summary.setOnClickListener(v->board.showLastColumn());
+        bar.addView(summary,new LinearLayout.LayoutParams(0,-2,46));
         fit=w.button("适配全图",false,()->board.place(true));
-        home=w.button("回到根节点",false,()->board.place(false));
+        home=w.button("回到根节点",false,()->{
+            if (!graph.roots.isEmpty()) selected=graph.roots.get(0).id;
+            board.place(false);
+        });
         for (Button button:new Button[]{fit,home}) {
-            w.pad(button,9,4);
+            button.setTextSize(13);
+            button.setBackground(w.outlined(w.surface,9));
+            button.setTextColor(w.fg);
+            w.pad(button,4,4);
+            button.setSingleLine(false);
+            button.setEllipsize(null);
             button.setMinHeight(w.dp(48));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
-            params.leftMargin=w.dp(6);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,button==fit?24:30);
+            params.leftMargin=w.dp(4);
             bar.addView(button,params);
         }
         column.addView(bar,new LinearLayout.LayoutParams(-1,-2));
@@ -74,8 +97,10 @@ public final class MindMapView extends FrameLayout {
         boolean reset=!id.equals(pageId) || graph.roots.isEmpty();
         pageId=id;
         graph=new MindMapLayout(page);
-        activityTimes.clear();
-        if (reset || !graph.cards.containsKey(selected)) selected="";
+        labels.clear();
+        enlarged.clear();
+        if (reset || !graph.cards.containsKey(selected))
+            selected=graph.roots.isEmpty()?"":graph.roots.get(0).id;
         if (reset || graph.roots.isEmpty()) board.reset();
         updateBar();
         board.invalidate();
@@ -85,11 +110,22 @@ public final class MindMapView extends FrameLayout {
 
     public void clear() {
         graph=new MindMapLayout(null);
-        activityTimes.clear();
+        labels.clear();
+        enlarged.clear();
         pageId=selected="";
         board.reset();
         updateBar();
         board.invalidate();
+    }
+
+    @Override protected void onMeasure(int widthSpec,int heightSpec) {
+        // Include the shortcut in the first height measurement, before Board.onSizeChanged.
+        int width=MeasureSpec.getSize(widthSpec);
+        if (barWidth!=width) {
+            barWidth=width;
+            updateBar();
+        }
+        super.onMeasure(widthSpec,heightSpec);
     }
 
     private void updateBar() {
@@ -99,19 +135,92 @@ public final class MindMapView extends FrameLayout {
         SpannableStringBuilder count=new SpannableStringBuilder(graph.cards.size()+" 个任务");
         if (graph.questions>0) count.append("\n"+graph.questions+" 待答",
             new ForegroundColorSpan(w.dark?0xffffcf79:0xff985100),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        boolean more=barWidth>0 && graph.needsLastColumn(barWidth/board.density-14);
+        summary.setClickable(more);
+        if (more) count.append("\n查看末列 →",new ForegroundColorSpan(w.accent),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         summary.setText(count);
+    }
+
+    // Labels are measured once per visible node and discarded with the snapshot.
+    private static final float BADGE_SCALE=.90f;
+    private static final class Labels {
+        final String first, second, status, model, host, detail;
+        final float titleSize, badgeSize, modelScale, statusWidth, modelWidth, hostWidth, detailWidth;
+        final int ink, modelInk, detailInk;
+        final boolean icon;
+
+        Labels(Card c,TextPaint text,WorkspaceCardStyle style,boolean large) {
+            ink=style.statusColor(c);
+            modelInk=style.modelColor(c);
+            String queue=WorkspaceWidgets.queueLabel(c.node);
+            detailInk=c.pending?style.amber:WorkspaceWidgets.queueIssue(c.node)?style.w.warning:
+                queue.isEmpty()?style.w.muted:style.w.accent;
+            text.setTypeface(Typeface.DEFAULT);
+            text.setTextSize(large?7:9);
+            String detailText=c.pending?"待答":queue;
+            if (detailText.isEmpty() && large) detailText=WorkspaceWidgets.activityTime(c.node);
+            detail=fit(detailText,text,48);
+            detailWidth=text.measureText(detail);
+            float available=WIDTH-12-(detail.isEmpty()?0:detailWidth+3);
+            text.setTypeface(Typeface.DEFAULT_BOLD);
+            text.setTextSize(large?10:13);
+            if (text.measureText(c.title)>available) text.setTextSize(9.5f);
+            titleSize=text.getTextSize();
+            int split=text.breakText(c.title,true,available,null);
+            if (split>0 && Character.isHighSurrogate(c.title.charAt(split-1))) split--;
+            first=c.title.substring(0,split);
+            second=fit(c.title.substring(split),text,WIDTH-12);
+
+            text.setTypeface(Typeface.DEFAULT);
+            badgeSize=large?7.5f:9.2f;
+            text.setTextScaleX(BADGE_SCALE);
+            text.setTextSize(badgeSize);
+            status=WorkspaceWidgets.taskStatus(c);
+            statusWidth=text.measureText(status)+8;
+            String machine=str(c.node,"host").trim();
+            String value=WorkspaceCardStyle.model(c);
+            // Keep status intact. Shorten the engine name before dropping any device text.
+            float room=WIDTH-12-statusWidth-2;
+            float reserve=machine.isEmpty()?0:Math.min(4*badgeSize,text.measureText(machine))+5;
+            if (text.measureText(value)+3>room-reserve) {
+                if (value.equals("Antigravity 直连")) {
+                    value=text.measureText("Antigravity")+3<=room-reserve?"Antigravity":"AG";
+                }
+                else if (value.equals("Codex 直连")) value="Codex";
+            }
+            float budget=Math.max(12,room-reserve-3);
+            // Avoid ellipsizing a short model name for a fractional glyph overflow.
+            float natural=text.measureText(value);
+            modelScale=natural>budget?Math.max(.8f,BADGE_SCALE*budget/natural):BADGE_SCALE;
+            text.setTextScaleX(modelScale);
+            model=fit(value,text,budget+.1f);
+            modelWidth=text.measureText(model)+3;
+            text.setTextScaleX(BADGE_SCALE);
+            float rest=room-modelWidth-2;
+            icon=!machine.isEmpty() && text.measureText(machine)+15<=rest;
+            host=fit(machine,text,Math.max(0,rest-(icon?15:3)));
+            hostWidth=text.measureText(host)+(icon?15:3);
+            text.setTextScaleX(1);
+        }
+
+        private static String fit(String value,TextPaint text,float width) {
+            return TextUtils.ellipsize(value,text,width,TextUtils.TruncateAt.END).toString();
+        }
     }
 
     private final class Board extends View {
         private final float density=getResources().getDisplayMetrics().density;
         private final int slop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint text=new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint text=new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         private final Path path=new Path();
         private final DashPathEffect dash=new DashPathEffect(new float[]{5,4},0);
-        private final int border=w.dark?0xff3e506b:0xffd1dced;
-        private final int link=w.dark?0xff6685b3:0xff88a6d7;
-        private final int amber=w.dark?0xffffcf79:0xff985100;
+        private final WorkspaceCardStyle style=new WorkspaceCardStyle(w);
+        private float[] dots=new float[0];
+        private int dotColumns;
+        private final int link=w.dark?0x70bcbdc6:0x703f3f46;
+        private final int workingWire=w.dark?0xffcab43e:0xffb38b1c;
+        private final int subagentWire=w.dark?0xff74996e:0xff82a177;
         private float tx,ty,scale=1,downX,downY,lastX,lastY,span;
         private boolean placed,fitted,moved;
         private String pressed="",pressedSession="",pressedRuntime="";
@@ -140,17 +249,30 @@ public final class MindMapView extends FrameLayout {
             fitted=all;
             placed=true;
             if (all) {
-                scale=Math.min(1.25f*density,fitScale());
+                scale=Math.min(1.8f*density,fitScale());
                 tx=(getWidth()-graph.width*scale)/2-graph.left*scale;
                 ty=(getHeight()-graph.height*scale)/2-graph.top*scale;
             } else {
                 Card root=graph.roots.get(0);
-                float pair=root.children.isEmpty()?WIDTH:DX+WIDTH;
-                scale=Math.min(density,Math.max(.70f*density,(getWidth()-24*density)/pair));
-                tx=Math.max(12*density,(getWidth()-pair*scale)/2)-root.x*scale;
+                float viewport=getWidth()/density-14;
+                float span=graph.initialSpan(viewport);
+                scale=density*Math.min(1.8f,Math.max(1,viewport/span));
+                tx=Math.max(7*density,(getWidth()-span*scale)/2)-root.x*scale;
                 ty=getHeight()/2f-(root.y+HEIGHT/2f)*scale;
                 if (graph.height*scale<=getHeight()-32*density) ty=(getHeight()-graph.height*scale)/2-graph.top*scale;
             }
+            invalidate();
+        }
+
+        void showLastColumn() {
+            Card target=graph.lastColumn;
+            if (target==null || getWidth()==0 || getHeight()==0) return;
+            // Pan to the actual displaced card. Keep the current zoom when the card fits.
+            scale=Math.min(Math.max(scale,density),(getWidth()-16*density)/WIDTH);
+            tx=getWidth()-8*density-(target.x+WIDTH)*scale;
+            ty=getHeight()/2f-(target.y+HEIGHT/2f)*scale;
+            fitted=false;
+            placed=true;
             invalidate();
         }
 
@@ -162,7 +284,30 @@ public final class MindMapView extends FrameLayout {
             }
         }
 
+        private void grid(Canvas canvas) {
+            float spacing=22*density;
+            int cols=(int)(getWidth()/spacing)+2, rows=(int)(getHeight()/spacing)+2;
+            if (dotColumns!=cols || dots.length!=2*cols*rows) {
+                dotColumns=cols;
+                dots=new float[2*cols*rows];
+                int i=0;
+                for (int y=0;y<rows;y++) for (int x=0;x<cols;x++) {
+                    dots[i++]=x*spacing;
+                    dots[i++]=y*spacing;
+                }
+            }
+            canvas.save();
+            canvas.translate(tx%spacing-spacing*(tx>0?1:0),ty%spacing-spacing*(ty>0?1:0));
+            paint.setColor(w.dark?0x1fffffff:0x1f0a0a0c);
+            paint.setStrokeWidth(2.1f*density);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawPoints(dots,paint);
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            canvas.restore();
+        }
+
         @Override protected void onDraw(Canvas canvas) {
+            grid(canvas);
             if (graph.roots.isEmpty()) {
                 font(15,w.muted,false);
                 text.setTextSize(15*density);
@@ -176,8 +321,8 @@ public final class MindMapView extends FrameLayout {
             canvas.scale(scale,scale);
             float left=-tx/scale,top=-ty/scale,right=left+getWidth()/scale,bottom=top+getHeight()/scale;
             for (Card c:graph.cards.values()) {
-                if (c.parent!=null) edge(canvas,c.parent,c,false,left,top,right,bottom);
-                for (Card from:c.extra) edge(canvas,from,c,true,left,top,right,bottom);
+                if (c.parent!=null) edge(canvas,c.parent,c,left,top,right,bottom);
+                for (Card from:c.extra) edge(canvas,from,c,left,top,right,bottom);
             }
             for (Card c:graph.cards.values()) {
                 if (c.x>right+4 || c.x+WIDTH<left-4 || c.y>bottom+4 || c.y+HEIGHT<top-4) continue;
@@ -189,7 +334,7 @@ public final class MindMapView extends FrameLayout {
             canvas.restore();
         }
 
-        private void edge(Canvas canvas,Card from,Card to,boolean extra,float l,float t,float r,float b) {
+        private void edge(Canvas canvas,Card from,Card to,float l,float t,float r,float b) {
             float x=from.x+WIDTH,y=from.y+HEIGHT/2f,end=to.x,ey=to.y+HEIGHT/2f;
             if (Math.max(y,ey)<t || Math.min(y,ey)>b || Math.max(x,end)+DX<l || Math.min(x,end)-DX>r) return;
             path.rewind();
@@ -210,13 +355,23 @@ public final class MindMapView extends FrameLayout {
                 path.cubicTo(x-28,y+bend,end+28,ey+bend,end,ey);
             }
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1.8f,1/scale));
-            paint.setColor(extra?w.accent:link);
-            paint.setPathEffect(extra && scale>.25f*density?dash:null);
+            Wire wire=wire(from,to,selected);
+            boolean active=wire==Wire.WORKING;
+            paint.setStrokeWidth(Math.max(wire==Wire.IDLE?1.1f:1.4f,1/scale));
+            paint.setColor(switch (wire) {
+                case WORKING -> workingWire;
+                case SELECTED -> w.bubble;
+                case SUBAGENT -> subagentWire;
+                case IDLE -> link;
+            });
+            if (active && scale>.35f*density) {
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setPathEffect(dash);
+            }
             canvas.drawPath(path,paint);
             paint.setPathEffect(null);
+            paint.setStrokeCap(Paint.Cap.BUTT);
             paint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(end,ey,3.5f,paint);
         }
 
         private void font(float size,int color,boolean bold) {
@@ -225,63 +380,93 @@ public final class MindMapView extends FrameLayout {
             text.setTypeface(bold?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
         }
 
-        private void drawCard(Canvas canvas,Card c) {
-            boolean root=c.parent==null, focus=selected.equals(c.id);
-            float radius=15;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(w.dark?0x33000000:0x0f294a82);
-            canvas.drawRoundRect(0,3,WIDTH,HEIGHT+3,radius,radius,paint);
-            paint.setColor(root?w.soft:w.surface);
-            canvas.drawRoundRect(0,0,WIDTH,HEIGHT,radius,radius,paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(focus?2.6f:1.2f);
-            paint.setColor(focus?w.accent:c.pending?amber:root?link:border);
-            canvas.drawRoundRect(0,0,WIDTH,HEIGHT,radius,radius,paint);
-            if (scale<.23f*density) {
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(w.statusColor(c));
-                canvas.drawCircle(WIDTH/2f,HEIGHT/2f,15,paint);
-                return;
-            }
-            boolean small=scale<.84f*density;
-            font(small?14:12,root?w.accent:w.muted,true);
-            String host=str(c.node,"host").trim();
-            String meta=host.isEmpty()?(root?"根节点":"任务")+" · "+engine(c.node):host+" · "+engine(c.node);
-            canvas.drawText(TextUtils.ellipsize(meta,text,WIDTH-24,TextUtils.TruncateAt.END).toString(),12,20,text);
-            font(small?19:17,w.fg,true);
-            // Avoid a single trailing character on a second line for short titles.
-            float length=text.measureText(c.title);
-            if (length>WIDTH-24 && length<=(WIDTH-24)*1.1f)
-                text.setTextSize(text.getTextSize()*(WIDTH-25)/length);
-            int split=text.breakText(c.title,true,WIDTH-24,null);
-            if (split>0 && Character.isHighSurrogate(c.title.charAt(split-1))) split--;
-            boolean wrap=split<c.title.length();
-            canvas.drawText(c.title,0,split,12,wrap?43:53,text);
-            if (wrap) canvas.drawText(TextUtils.ellipsize(c.title.substring(split),text,WIDTH-24,
-                TextUtils.TruncateAt.END).toString(),12,64,text);
-            int color=w.statusColor(c);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(color);
-            canvas.drawCircle(16,84,4,paint);
-            font(small?16:14,color,true);
-            canvas.drawText(WorkspaceWidgets.taskStatus(c),26,89,text);
-            String queued=WorkspaceWidgets.queueLabel(c.node);
-            if (c.pending) {
-                paint.setColor(w.dark?0xff523a1e:0xffffebc5);
-                canvas.drawRoundRect(118,73,174,95,10,10,paint);
-                font(14,amber,true);
-                canvas.drawText("? 待答",125,89,text);
-            } else {
-                String detail=queued.isEmpty()?activityTimes.computeIfAbsent(c,k->WorkspaceWidgets.activityTime(k.node)):queued;
-                if (!detail.isEmpty()) {
-                    font(12,WorkspaceWidgets.queueIssue(c.node)?w.warning:queued.isEmpty()?w.muted:w.accent,!queued.isEmpty());
-                    String right=TextUtils.ellipsize(detail,text,68,TextUtils.TruncateAt.END).toString();
-                    canvas.drawText(right,WIDTH-10-text.measureText(right),89,text);
-                }
-            }
+        private void port(Canvas canvas,float x,boolean focused) {
+            paint.setColor(focused?w.bubble:link);
+            canvas.drawCircle(x,HEIGHT/2f,3.6f,paint);
+            paint.setColor(w.surface);
+            canvas.drawCircle(x,HEIGHT/2f,3.1f,paint);
+            paint.setColor(w.bubble);
+            canvas.drawCircle(x,HEIGHT/2f,1.4f,paint);
         }
 
-        private Card hit(float x,float y) { return graph.hit((x-tx)/scale,(y-ty)/scale); }
+        private void drawCard(Canvas canvas,Card c) {
+            boolean focus=selected.equals(c.id);
+            int ink=style.statusColor(c);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(w.dark?0x33000000:0x10000000);
+            canvas.drawRoundRect(0,1,WIDTH,HEIGHT+1,6,6,paint);
+            paint.setColor(focus?(w.dark?0xff162137:0xfff3f7fc):w.surface);
+            canvas.drawRoundRect(0,0,WIDTH,HEIGHT,6,6,paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(focus?1.1f:.65f);
+            paint.setColor(focus?w.bubble:ink==w.warning?w.warning:ink==style.amber?
+                (w.dark?0x99cab43e:0x88c49216):w.border);
+            canvas.drawRoundRect(0,0,WIDTH,HEIGHT,6,6,paint);
+            paint.setStyle(Paint.Style.FILL);
+            if (scale<.35f*density) {
+                paint.setColor(ink);
+                canvas.drawCircle(WIDTH/2f,HEIGHT/2f,6,paint);
+                return;
+            }
+            if (c.parent==null || !c.extra.isEmpty()) port(canvas,0,focus);
+            port(canvas,WIDTH,focus);
+            boolean large=scale>=1.45f*density;
+            HashMap<Card,Labels> cache=large?enlarged:labels;
+            Labels row=cache.get(c);
+            if (row==null) {
+                row=new Labels(c,text,style,large);
+                cache.put(c,row);
+            }
+            font(row.titleSize,w.fg,true);
+            canvas.drawText(row.first,6,row.second.isEmpty()?17:10,text);
+            if (!row.second.isEmpty()) canvas.drawText(row.second,6,21,text);
+            if (!row.detail.isEmpty()) {
+                font(large?7:9,row.detailInk,false);
+                canvas.drawText(row.detail,WIDTH-6-row.detailWidth,row.second.isEmpty()?16:10,text);
+            }
+            paint.setColor(style.fill(row.ink));
+            canvas.drawRoundRect(6,24,6+row.statusWidth,36,6,6,paint);
+            paint.setColor(row.ink);
+            canvas.drawCircle(9,30,1.55f,paint);
+            font(row.badgeSize,row.ink,false);
+            text.setTextScaleX(BADGE_SCALE);
+            float baseline=30+row.badgeSize*.34f;
+            canvas.drawText(row.status,12,baseline,text);
+            float x=8+row.statusWidth;
+            paint.setColor(style.fill(row.modelInk));
+            canvas.drawRoundRect(x,24,x+row.modelWidth,36,6,6,paint);
+            text.setColor(row.modelInk);
+            text.setTextScaleX(row.modelScale);
+            canvas.drawText(row.model,x+1.5f,baseline,text);
+            text.setTextScaleX(BADGE_SCALE);
+            if (!row.host.isEmpty()) {
+                x+=row.modelWidth+2;
+                paint.setColor(style.neutral);
+                canvas.drawRoundRect(x,24,x+row.hostWidth,36,6,6,paint);
+                if (row.icon) {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(.8f);
+                    paint.setColor(style.secondary);
+                    canvas.drawRoundRect(x+3,27,x+10,32,1,1,paint);
+                    canvas.drawLine(x+2,33,x+11,33,paint);
+                    paint.setStyle(Paint.Style.FILL);
+                }
+                text.setColor(style.secondary);
+                canvas.drawText(row.host,x+(row.icon?12:1.5f),baseline,text);
+            }
+            text.setTextScaleX(1);
+        }
+
+        private Card hit(float x,float y) {
+            float localX=(x-tx)/scale,localY=(y-ty)/scale;
+            Card exact=graph.hit(localX,localY);
+            if (exact!=null) return exact;
+            // Extend compact rows into their vertical gutter without stealing adjacent taps.
+            float pad=Math.min((DY-HEIGHT)/2f,24*density/scale-HEIGHT/2f);
+            if (pad<=0) return null;
+            Card above=graph.hit(localX,localY-pad),below=graph.hit(localX,localY+pad);
+            return above!=null && below!=null?null:above!=null?above:below;
+        }
 
         // Reset the gesture baseline whenever a finger joins or leaves. Track focal translation
         // as well as distance so a two-finger pan never drifts away from its content.

@@ -1,5 +1,9 @@
 package app.mindflow.mobile;
 
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.PathShape;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -12,6 +16,10 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,6 +28,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import static app.mindflow.mobile.WorkspaceProtocol.*;
+import static app.mindflow.mobile.WorkspaceWidgets.RowIcon.*;
 
 /** ListView keeps long transcripts virtualized. Anchor history by ordinal when
  * the server's sliding 100-message window drops older entries. */
@@ -29,7 +38,7 @@ final class WorkspaceFeed extends BaseAdapter {
     private final Consumer<JSONObject> open, save;
     private final List<JSONObject> rows = new ArrayList<>();
     private Map<Long,MarkdownMessage.Position> positions=new HashMap<>();
-    private final Map<Integer,List<String>> progress=new HashMap<>();
+    private final Map<Integer,List<JSONObject>> progress=new HashMap<>();
     private final List<JSONObject> deliveries=new ArrayList<>();
     private final HashSet<Long> expanded=new HashSet<>();
     private boolean filesOpen;
@@ -156,7 +165,7 @@ final class WorkspaceFeed extends BaseAdapter {
                     rows.add(item);
                     progress.put(index,new ArrayList<>());
                 }
-                progress.get(index).add(event);
+                progress.get(index).add(item);
                 if (ordinal>=0 && item.optLong("ordinal",-1)==ordinal) first=index;
                 continue;
             }
@@ -207,28 +216,70 @@ final class WorkspaceFeed extends BaseAdapter {
         if (tasks) return task(item);
         if (progress.containsKey(i)) return events(i,item);
         boolean user="user".equals(str(item,"role"));
-        LinearLayout row=w.box(true);
+        LinearLayout row=w.box(!user);
         row.setGravity(user?Gravity.END:Gravity.START);
-        row.setPadding(user?w.dp(38):0,w.dp(2),0,w.dp(2));
+        row.setPadding(0,w.dp(5),0,w.dp(5));
         long key=item.optLong("ordinal",-1L-i);
         String source=str(item,"text");
         MarkdownMessage.Position position=positions.compute(key,(ignored,current)->
             current!=null && current.source.equals(source)?current:new MarkdownMessage.Position(source));
-        row.addView(new MarkdownMessage(w,user).render(position,()->{
+        // Both roles use the inspector's normal ink on neutral backgrounds.
+        View body=new MarkdownMessage(w,false).render(position,()->{
             if (i>=rows.size() || rows.get(i)!=item) return;
             revision++;
             notifyDataSetChanged();
             list.setSelectionFromTop(i,0);
-        }));
+        });
+        if (body instanceof LinearLayout message) {
+            for (int j=0;j<message.getChildCount();j++) {
+                if (message.getChildAt(j) instanceof TextView text) {
+                    text.setTextSize(15);
+                    text.setLineSpacing(w.dp(4),1);
+                }
+            }
+        }
+        if (user) {
+            body.setBackground(w.messageBubble());
+            w.pad(body,14,8);
+            // Measure against the actual column, including in split screen.
+            row.setBaselineAligned(false);
+            row.addView(new android.widget.Space(w.activity),new LinearLayout.LayoutParams(0,0,.15f));
+            LinearLayout slot=w.box(true);
+            slot.setGravity(Gravity.END);
+            slot.addView(body);
+            row.addView(slot,new LinearLayout.LayoutParams(0,-2,.85f));
+        } else {
+            body.setPadding(0,0,0,0);
+            row.addView(body,-1,-2);
+        }
         return row;
     }
 
     private LinearLayout disclosure(String title,int color,boolean shown,Runnable toggle) {
+        return disclosure(title,color,shown,toggle,null);
+    }
+
+    private LinearLayout disclosure(String title,int color,boolean shown,Runnable toggle,String tool) {
+        boolean tools=tool!=null;
         LinearLayout row=w.box(false);
-        w.pad(row,9,3);
-        row.setMinimumHeight(w.dp(40));
-        row.addView(w.line(title,13,color,true),WorkspaceWidgets.grow());
-        row.addView(w.text(shown?"  收起":"  展开",12,w.accent,false));
+        w.pad(row,tools?0:8,3);
+        row.setMinimumHeight(w.dp(tools?44:42));
+        TextView label=w.line(title,tools?12:13,color,false);
+        if (tools) {
+            View arrow=new View(w.activity);
+            arrow.setBackground(w.rowIcon(color,shown?EXPANDED:COLLAPSED));
+            arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(arrow,w.dp(15),w.dp(15));
+            label.setCompoundDrawablesRelative(toolIcon(tool,color),null,null,null);
+            row.setContentDescription(title+(shown?"，已展开，收起":"，已收起，展开"));
+            row.setFocusable(true);
+            label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        } else label.setCompoundDrawablesRelative(w.rowIcon(color,shown?EXPANDED:COLLAPSED),null,null,null);
+        label.setCompoundDrawablePadding(w.dp(6));
+        row.addView(label,WorkspaceWidgets.grow());
+        TextView action=w.text(shown?"  收起":"  展开",12,w.muted,false);
+        if (tools) action.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(action);
         int version=revision;
         row.setOnClickListener(v->{
             if (version!=revision) return;
@@ -249,26 +300,103 @@ final class WorkspaceFeed extends BaseAdapter {
         return row;
     }
 
+    // Only use the projected category.
+    private ShapeDrawable toolIcon(String event,int color) {
+        int split=event.indexOf(" · ");
+        Path path=new Path();
+        switch (split<0?event:event.substring(0,split)) {
+            case "读取文件", "编辑文件", "写入文件", "修改文件" -> {
+                path.moveTo(5,2); path.lineTo(14,2); path.lineTo(19,7);
+                path.lineTo(19,22); path.lineTo(5,22); path.close();
+                path.moveTo(14,2); path.lineTo(14,7); path.lineTo(19,7);
+                path.moveTo(9,12); path.lineTo(15,12);
+                path.moveTo(9,16); path.lineTo(13,16);
+            }
+            case "搜索" -> {
+                path.addCircle(10,10,7,Path.Direction.CW);
+                path.moveTo(15,15); path.lineTo(21,21);
+            }
+            case "命令" -> {
+                path.addRoundRect(2,4,22,20,3,3,Path.Direction.CW);
+                path.moveTo(6,9); path.lineTo(9,12); path.lineTo(6,15);
+                path.moveTo(12,15); path.lineTo(17,15);
+            }
+            default -> {
+                // Same wrench silhouette as the desktop tool summary.
+                path.moveTo(15,7); path.lineTo(17,9); path.lineTo(21,5);
+                path.cubicTo(23,10,19,15,14,14); path.lineTo(7,21);
+                path.cubicTo(4,23,1,20,3,17); path.lineTo(10,10);
+                path.cubicTo(9,5,14,1,19,3); path.close();
+            }
+        }
+        ShapeDrawable icon=new ShapeDrawable(new PathShape(path,24,24));
+        Paint pen=icon.getPaint();
+        pen.setAntiAlias(true);
+        pen.setStyle(Paint.Style.STROKE);
+        pen.setStrokeWidth(1.8f);
+        pen.setStrokeJoin(Paint.Join.ROUND);
+        pen.setStrokeCap(Paint.Cap.ROUND);
+        pen.setColor(color);
+        icon.setBounds(0,0,w.dp(14),w.dp(14));
+        return icon;
+    }
+
+    private static final DateTimeFormatter STEP_TIME=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private String stepTime(JSONObject step) {
+        // The mobile projection may omit timestamps. Never substitute the poll time.
+        Object timestamp=step.opt("timestamp");
+        try {
+            Instant instant;
+            if (timestamp instanceof String iso && !iso.isEmpty()) instant=Instant.parse(iso);
+            else if (timestamp instanceof Long ms && ms>=1_000_000_000_000L && ms<10_000_000_000_000L)
+                instant=Instant.ofEpochMilli(ms);
+            else return "";
+            return STEP_TIME.format(instant.atZone(ZoneId.systemDefault()));
+        } catch (DateTimeException invalid) { return ""; }
+    }
+
+    private TextView progressLine(JSONObject step,int number) {
+        String event=str(step,"text").trim();
+        String time=stepTime(step);
+        int color=event.contains("失败") || event.contains("错误")?w.warning:w.muted;
+        String detail="第 "+number+" 步"+(time.isEmpty()?"":" · "+time)+"\n"+event;
+        TextView line=w.text(detail,12,color,false);
+        line.setLineSpacing(w.dp(2),1);
+        line.setCompoundDrawablesRelative(toolIcon(event,color),null,null,null);
+        line.setCompoundDrawablePadding(w.dp(6));
+        w.pad(line,12,5);
+        return line;
+    }
+
     private View events(int index,JSONObject item) {
-        List<String> events=progress.get(index);
+        List<JSONObject> events=progress.get(index);
         long key=item.optLong("ordinal",-1L-index);
         boolean shown=expanded.contains(key);
         LinearLayout block=w.box(true);
-        String last=events.get(events.size()-1);
-        int color=last.contains("失败")?w.warning:w.muted;
-        if (events.size()==1) {
-            TextView line=w.text("›  "+last,13,color,false);
-            w.pad(line,4,3);
-            return line;
+        String last=str(events.get(events.size()-1),"text").trim();
+        String failure=null;
+        for (JSONObject step:events) {
+            String event=str(step,"text").trim();
+            if (event.contains("失败") || event.contains("错误")) failure=event;
         }
-        block.setBackground(w.pill(w.surface,10));
-        block.addView(disclosure("进度 · "+events.size()+(shown?"":"   "+last),color,shown,()->{
+        int color=failure!=null?w.warning:w.muted;
+        String summary=failure!=null?failure:last;
+        boolean single=events.size()==1;
+        String title=single?summary:"进度 · "+events.size()+" 步"+(shown?"":"   "+summary);
+        block.addView(disclosure(title,color,shown,()->{
             if (shown) expanded.remove(key); else expanded.add(key);
-        }),-1,-2);
-        if (shown) for (String event:events) {
-            TextView line=w.text("›  "+event,13,event.contains("失败")?w.warning:w.muted,false);
-            w.pad(line,10,5);
-            block.addView(line);
+        },single?last:""),-1,-2);
+        if (shown) {
+            LinearLayout steps=w.box(false);
+            steps.setPadding(w.dp(12),0,0,w.dp(4));
+            View rail=new View(w.activity);
+            rail.setBackgroundColor(w.border);
+            steps.addView(rail,Math.max(1,w.dp(1)),-1);
+            LinearLayout lines=w.box(true);
+            for (int i=0;i<events.size();i++) lines.addView(progressLine(events.get(i),i+1));
+            steps.addView(lines,WorkspaceWidgets.grow());
+            block.addView(steps,-1,-2);
         }
         return block;
     }
@@ -277,16 +405,19 @@ final class WorkspaceFeed extends BaseAdapter {
         long size=file.optLong("size",-1);
         String detail="hub".equals(str(file,"source"))?"本轮交付":
             size<0?"":(size/1024+(size%1024==0?0:1))+" KB";
-        return "领取  "+str(file,"name")+(detail.isEmpty()?"":"  ·  "+detail);
+        return str(file,"name")+(detail.isEmpty()?"":"  ·  "+detail);
     }
 
     private View footerView() {
         LinearLayout section=w.box(true);
-        section.setBackground(w.pill(w.surface,10));
-        String title=!filesOpen && deliveries.size()==1?fileLabel(deliveries.get(0)):"交付文件 · "+deliveries.size();
+        section.setBackground(w.outlined(w.surface,10));
+        String title=!filesOpen && deliveries.size()==1?"领取  "+fileLabel(deliveries.get(0)):"交付文件 · "+deliveries.size();
         section.addView(disclosure(title,w.accent,filesOpen,()->filesOpen=!filesOpen),-1,-2);
         if (filesOpen) for (JSONObject file:deliveries) {
             TextView line=w.text(fileLabel(file),14,w.accent,false);
+            line.setCompoundDrawablesRelative(null,null,w.rowIcon(w.accent,DOWNLOAD),null);
+            line.setCompoundDrawablePadding(w.dp(8));
+            line.setContentDescription("领取文件 "+line.getText());
             line.setMaxLines(2);
             line.setEllipsize(TextUtils.TruncateAt.END);
             w.pad(line,10,6);

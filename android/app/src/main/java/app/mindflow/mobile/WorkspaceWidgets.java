@@ -3,10 +3,15 @@ package app.mindflow.mobile;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.content.res.ColorStateList;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.graphics.drawable.shapes.PathShape;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -38,21 +43,24 @@ import static app.mindflow.mobile.WorkspaceProtocol.*;
 
 final class WorkspaceWidgets {
     final Activity activity;
-    final int bg, surface, fg, muted, accent, soft, warning, bubble;
+    final int bg, surface, fg, muted, accent, soft, warning, bubble, recessed, border;
     final boolean dark;
 
     WorkspaceWidgets(Activity activity) {
         this.activity = activity;
         dark = (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
-        bg = dark ? 0xff101521 : 0xfff6f8fd;
-        surface = dark ? 0xff1d2638 : 0xffffffff;
-        fg = dark ? 0xffedf2ff : 0xff18233a;
-        muted = dark ? 0xffbac7dc : 0xff53627c;
-        accent = dark ? 0xff92baff : 0xff2154c5;
-        soft = dark ? 0xff263c62 : 0xffe6eeff;
-        warning = dark ? 0xffffb59f : 0xffaa3724;
-        bubble = 0xff245cd4;
+        // Match the inspector palette in mindflow-ui/theme.css.
+        bg = dark ? 0xff070708 : 0xfff7f7f8;
+        surface = dark ? 0xff131317 : 0xffffffff;
+        recessed = dark ? 0xff1e1e23 : 0xfff2f2f4;
+        border = dark ? 0x1cffffff : 0x1c0a0a0c;
+        fg = dark ? 0xffffffff : 0xff0a0a0c;
+        muted = dark ? 0xff96979f : 0xff696971;
+        accent = dark ? 0xff9ec1ff : 0xff205ea5;
+        soft = dark ? 0xff202f48 : 0xffe8f0f9;
+        warning = dark ? 0xffff8a8a : 0xffb03131;
+        bubble = dark ? 0xff2f71e3 : 0xff2f75c3;
     }
 
     int dp(int n) { return Math.round(activity.getResources().getDisplayMetrics().density*n); }
@@ -62,6 +70,73 @@ final class WorkspaceWidgets {
         d.setColor(color);
         d.setCornerRadius(dp(radius));
         return d;
+    }
+
+    GradientDrawable outlined(int color,int radius) {
+        GradientDrawable d=pill(color,radius);
+        d.setStroke(Math.max(1,dp(1)),border);
+        return d;
+    }
+
+    GradientDrawable messageBubble() {
+        GradientDrawable d=pill(recessed,16);
+        float r=dp(16),tail=dp(5);
+        d.setCornerRadii(new float[]{r,r,r,r,tail,tail,r,r});
+        return d;
+    }
+
+    enum RowIcon { DOWNLOAD, EXPANDED, COLLAPSED }
+
+    ShapeDrawable rowIcon(int color,RowIcon symbol) {
+        Path path=new Path();
+        if (symbol==RowIcon.DOWNLOAD) {
+            path.moveTo(9,2); path.lineTo(9,11);
+            path.moveTo(5,7); path.lineTo(9,11); path.lineTo(13,7);
+            path.moveTo(3,12); path.lineTo(3,15); path.lineTo(15,15); path.lineTo(15,12);
+        } else if (symbol==RowIcon.EXPANDED) {
+            path.moveTo(4,7); path.lineTo(9,12); path.lineTo(14,7);
+        } else {
+            path.moveTo(7,4); path.lineTo(12,9); path.lineTo(7,14);
+        }
+        ShapeDrawable icon=new ShapeDrawable(new PathShape(path,18,18));
+        Paint pen=icon.getPaint();
+        pen.setAntiAlias(true);
+        pen.setStyle(Paint.Style.STROKE);
+        pen.setStrokeCap(Paint.Cap.ROUND);
+        pen.setStrokeJoin(Paint.Join.ROUND);
+        pen.setStrokeWidth(1.6f);
+        pen.setColor(color);
+        int size=dp(symbol==RowIcon.DOWNLOAD?18:15);
+        icon.setBounds(0,0,size,size);
+        return icon;
+    }
+
+    void stateBadge(TextView badge,String state) {
+        if (state.equals(badge.getTag())) return;
+        badge.setTag(state);
+        int color=muted, fill=recessed;
+        switch (state) {
+            case "working": case "waiting": case "paused":
+                color=dark?0xffe5cd63:0xff815f08;
+                fill=dark?0x26cab43e:0x26b38b1c;
+                break;
+            case "done":
+                color=dark?0xffabd594:0xff406e32;
+                fill=dark?0x247aae66:0x2463984f;
+                break;
+            case "failed": case "blocked": case "offline":
+                color=warning;
+                fill=0x1fde5555;
+                break;
+        }
+        badge.setText(WorkspaceProtocol.label(state));
+        badge.setTextColor(color);
+        badge.setBackground(pill(fill,12));
+        GradientDrawable dot=pill(color,4);
+        dot.setBounds(0,0,dp(6),dp(6));
+        badge.setCompoundDrawablesRelative(dot,null,null,null);
+        badge.setCompoundDrawablePadding(dp(5));
+        pad(badge,8,2);
     }
 
     void pad(View view, int horizontal, int vertical) {
@@ -143,7 +218,7 @@ final class WorkspaceWidgets {
 
     void style(Button b, boolean primary) {
         b.setTextColor(primary ? 0xffffffff : accent);
-        b.setBackground(primary?pill(bubble,14):new InsetDrawable(pill(soft,11),dp(3),dp(2),dp(3),dp(2)));
+        b.setBackground(primary?pill(bubble,12):new InsetDrawable(pill(recessed,9),dp(3),dp(3),dp(3),dp(3)));
         pad(b,13,7);
     }
 
@@ -175,7 +250,12 @@ final class WorkspaceWidgets {
         input.setTextColor(fg);
         input.setHintTextColor(muted);
         input.setTextSize(16);
-        input.setBackground(pill(bg,14));
+        StateListDrawable background=new StateListDrawable();
+        GradientDrawable focused=pill(recessed,12);
+        focused.setStroke(Math.max(1,dp(1)),bubble);
+        background.addState(new int[]{android.R.attr.state_focused},focused);
+        background.addState(new int[0],outlined(recessed,12));
+        input.setBackground(background);
         input.setMinHeight(dp(46));
         input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
@@ -200,7 +280,10 @@ final class WorkspaceWidgets {
     /** Kept alive across identical polls so selections and composing text survive. */
     LinearLayout form(JSONObject pending, boolean direct, Consumer<String> submit) {
         LinearLayout form = box(true);
-        pad(form,12,8);
+        GradientDrawable card = pill(dark ? 0xff20232b : 0xffffffff,14);
+        card.setStroke(Math.max(1,dp(1)),dark ? 0x65e5cd63 : 0x66815f08);
+        form.setBackground(new InsetDrawable(card,dp(10),dp(4),dp(10),dp(8)));
+        form.setPadding(dp(22),dp(14),dp(22),dp(12));
         JSONArray questions = array(pending,"questions");
         List<Answer> answers = new ArrayList<>();
         Button send = button("提交答复",true,()-> {
@@ -221,7 +304,13 @@ final class WorkspaceWidgets {
             JSONObject q = questions.optJSONObject(i);
             if (q != null) answers.add(new Answer(form,q,direct,changed));
         }
-        form.addView(send);
+        send.setTextSize(13);
+        send.setBackground(new InsetDrawable(pill(bubble,8),0,dp(6),0,dp(6)));
+        pad(send,12,8);
+        LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(-2,-2);
+        action.gravity = Gravity.END;
+        action.topMargin = dp(3);
+        form.addView(send,action);
         changed.run();
         return form;
     }
@@ -236,8 +325,17 @@ final class WorkspaceWidgets {
         Answer(LinearLayout form, JSONObject q, boolean direct, Runnable changed) {
             title = str(q,"title");
             multi = !direct && q.optBoolean("multiSelect");
-            TextView heading = text(title,16,fg,true);
-            pad(heading,0,5);
+            if (form.getChildCount()>0) {
+                View divider = new View(activity);
+                divider.setBackgroundColor(border);
+                LinearLayout.LayoutParams rule = new LinearLayout.LayoutParams(-1,Math.max(1,dp(1)));
+                rule.topMargin = rule.bottomMargin = dp(8);
+                form.addView(divider,rule);
+            }
+            TextView heading = text(title,14,fg,true);
+            marker(heading,"?");
+            pad(heading,0,4);
+            if (android.os.Build.VERSION.SDK_INT>=28) heading.setAccessibilityHeading(true);
             form.addView(heading);
             custom = direct ? null : editor("自定义回复",()-> {
                 if (!multi) selected.clear();
@@ -254,19 +352,58 @@ final class WorkspaceWidgets {
                     if (!selected.add(index)) selected.remove(index);
                     update(changed);
                 });
+                option.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                option.setTextColor(fg);
+                option.setTypeface(Typeface.DEFAULT);
+                option.setSingleLine(false);
+                marker(option,String.valueOf(i+1));
+                GradientDrawable chosen = pill(soft,9);
+                chosen.setStroke(Math.max(1,dp(1)),bubble);
+                StateListDrawable rows = new StateListDrawable();
+                rows.addState(new int[]{android.R.attr.state_selected},chosen);
+                rows.addState(new int[]{android.R.attr.state_focused},outlined(soft,9));
+                rows.addState(new int[0],pill(0,9));
+                option.setBackground(new InsetDrawable(rows,0,dp(2),0,dp(2)));
+                pad(option,7,8);
                 options.add(option);
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1,-2);
-                params.bottomMargin=dp(5);
-                form.addView(option,params);
+                form.addView(option,new LinearLayout.LayoutParams(-1,-2));
             }
-            if (custom!=null) form.addView(custom);
+            if (custom!=null) {
+                marker(custom,String.valueOf(choices.length()+1));
+                pad(custom,7,8);
+                form.addView(custom);
+            }
+        }
+
+        // Decorative only: keep the accessible label and submitted option text intact.
+        private void marker(TextView label, String number) {
+            boolean question = number.equals("?");
+            ShapeDrawable badge = new ShapeDrawable() {
+                @Override public void draw(android.graphics.Canvas canvas) {
+                    Paint pen = getPaint();
+                    float center = getBounds().exactCenterX();
+                    boolean checked = label.isSelected();
+                    pen.setAntiAlias(true);
+                    pen.setColor(question ? (dark ? 0x26cab43e : 0x26b38b1c) :
+                        checked ? bubble : (dark ? 0x14ffffff : 0x100a0a0c));
+                    canvas.drawCircle(center,center,center,pen);
+                    pen.setColor(question ? (dark ? 0xffe5cd63 : 0xff815f08) : checked ? 0xffffffff : fg);
+                    pen.setTextAlign(Paint.Align.CENTER);
+                    pen.setTextSize(center*1.12f);
+                    pen.setTypeface(Typeface.DEFAULT_BOLD);
+                    canvas.drawText(checked ? "✓" : number,center,center-(pen.ascent()+pen.descent())/2,pen);
+                }
+            };
+            int size = Math.max(dp(19),Math.round(label.getTextSize()*1.3f));
+            badge.setBounds(0,0,size,size);
+            label.setCompoundDrawablesRelative(badge,null,null,null);
+            label.setCompoundDrawablePadding(dp(9));
         }
 
         void update(Runnable changed) {
             for (int i=0; i<options.size(); i++) {
                 Button b=options.get(i);
                 b.setSelected(selected.contains(i));
-                style(b,b.isSelected());
             }
             changed.run();
         }

@@ -39,7 +39,8 @@ public final class WorkspaceView extends FrameLayout {
     private final LinearLayout content, cover, bar, commands, titles;
     private final ScrollView approval;
     private final HorizontalScrollView suggestions;
-    private final TextView title, subtitle, details, guidance, notice, coverText;
+    private final TextView title, subtitle, badge, details, guidance, notice, coverText;
+    private final View headerRule;
     private final Button stop, send, back, latest;
     private final EditText editor;
     private final WorkspaceComposer toolbar;
@@ -58,6 +59,9 @@ public final class WorkspaceView extends FrameLayout {
     private WorkspaceRead opening;
     private final Runnable poll=this::refresh;
     private JSONObject page,node,chat;
+    private JSONArray badgeNodes;
+    private String badgeNodeId;
+    private boolean activeBelow;
     private JSONArray canvasIndex;
     private CanvasPicker picker;
     private boolean paused=true, closed, reading, writing, downloading, follow, changing;
@@ -92,35 +96,46 @@ public final class WorkspaceView extends FrameLayout {
         addView(content,-1,-1);
         LinearLayout header=w.box(false);
         header.setBackgroundColor(w.surface);
-        w.pad(header,8,4);
+        w.pad(header,8,7);
         back=w.button(exitLabel(),false,()->{ if (!back()) leave(); });
         header.addView(back);
         titles=w.box(true);
         w.pad(titles,8,0);
-        title=w.text("",17,w.fg,true);
+        title=w.text("",16,w.fg,true);
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
-        subtitle=w.text("",13,w.muted,false);
-        subtitle.setSingleLine();
-        subtitle.setEllipsize(TextUtils.TruncateAt.END);
+        subtitle=w.line("",12,w.muted,false);
+        badge=w.line("",12,w.muted,true);
+        LinearLayout meta=w.box(false);
+        meta.setPadding(0,w.dp(3),0,0);
+        LinearLayout.LayoutParams badgeParams=new LinearLayout.LayoutParams(-2,-2);
+        badgeParams.setMarginEnd(w.dp(6));
+        meta.addView(badge,badgeParams);
+        meta.addView(subtitle,grow());
         titles.addView(title);
-        titles.addView(subtitle);
+        titles.addView(meta);
         header.addView(titles,grow());
         stop=w.button("停止",false,this::confirmStop);
         stop.setTextColor(w.warning);
         header.addView(stop);
         Button refresh=w.button("刷新",false,this::refresh);
         for (Button action:new Button[]{back,stop,refresh}) {
+            action.setTextSize(13);
             w.pad(action,7,4);
             action.setMinWidth(w.dp(44));
         }
         header.addView(refresh);
         content.addView(header);
-        details=w.text("",13,w.muted,false);
+        details=w.text("",12,w.muted,false);
+        details.setBackgroundColor(w.surface);
+        details.setLineSpacing(w.dp(3),1);
         details.setMaxLines(3);
         details.setEllipsize(TextUtils.TruncateAt.END);
-        w.pad(details,16,3);
+        details.setPadding(w.dp(16),0,w.dp(16),w.dp(8));
         content.addView(details);
+        headerRule=new View(activity);
+        headerRule.setBackgroundColor(w.border);
+        content.addView(headerRule,-1,Math.max(1,w.dp(1)));
         guidance=w.text("",13,w.warning,false);
         w.pad(guidance,16,6);
         content.addView(guidance);
@@ -161,9 +176,11 @@ public final class WorkspaceView extends FrameLayout {
         w.pad(bar,10,5);
         editor=w.editor("输入消息",this::edited);
         editor.setMaxLines(3);
-        bar.addView(editor,-1,-2);
         send=w.button("发送",true,this::sendMessage);
         toolbar=new WorkspaceComposer(w,editor,send,this::showAccessInfo,this::pickTextFile);
+        toolbar.bindStop(stop);
+        bar.addView(toolbar.queueTray(),-1,-2);
+        bar.addView(editor,-1,-2);
         bar.addView(toolbar,-1,-2);
         content.addView(bar,-1,-2);
         cover=w.box(true);
@@ -180,6 +197,18 @@ public final class WorkspaceView extends FrameLayout {
         addView(cover,-1,-1);
         content.setVisibility(GONE);
         if (cloud==null) resume();
+    }
+
+    @Override protected void onMeasure(int widthSpec,int heightSpec) {
+        // adjustResize can leave only a few hundred dp above the keyboard.
+        // Scroll the draft internally before sacrificing the action row.
+        int height=MeasureSpec.getSize(heightSpec);
+        boolean shortWindow=MeasureSpec.getMode(heightSpec)!=MeasureSpec.UNSPECIFIED && height<w.dp(410);
+        int lines=shortWindow?(height<w.dp(350)?1:2):3;
+        if (editor.getMaxLines()!=lines) editor.setMaxLines(lines);
+        if (node!=null && task!=null && bar.getVisibility()==VISIBLE)
+            details.setVisibility(shortWindow || details.length()==0?GONE:VISIBLE);
+        super.onMeasure(widthSpec,heightSpec);
     }
 
     private void updateJump() {
@@ -263,6 +292,7 @@ public final class WorkspaceView extends FrameLayout {
         answered.clear();
         clearFile();
         node=chat=page=null;
+        badgeNodes=null;
         canvasIndex=null;
         feed.clear();
         editor.setText("");
@@ -616,6 +646,8 @@ public final class WorkspaceView extends FrameLayout {
         cover.setVisibility(GONE);
         content.setVisibility(picker==null?VISIBLE:GONE);
         boolean tasks=node==null;
+        content.setBackgroundColor(tasks?w.bg:w.surface);
+        headerRule.setVisibility(tasks?GONE:VISIBLE);
         boolean selectable=tasks && canvasIndex!=null;
         titles.setOnClickListener(selectable?v->showPicker():null);
         titles.setClickable(selectable);
@@ -625,7 +657,10 @@ public final class WorkspaceView extends FrameLayout {
         setLabel(back,tasks?exitLabel():"返回");
         setLabel(title,str(tasks?page:node,"title"));
         feed.list.setVisibility(tasks?GONE:VISIBLE);
-        if (tasks) overview.submit(page);
+        if (tasks) {
+            badgeNodes=null;
+            overview.submit(page);
+        }
         else {
             overview.setVisibility(GONE);
             if (!syncing || preview!=null) feed.show(page,node,syncing?preview:chat,follow);
@@ -633,6 +668,8 @@ public final class WorkspaceView extends FrameLayout {
         follow=false;
         updateJump();
         if (tasks || syncing) {
+            badge.setVisibility(GONE);
+            subtitle.setTooltipText(null);
             setLabel(subtitle,syncing?(preview==null?"正在同步对话…":"近期消息 · 正在同步…"):
                 (selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
             for (View v : new View[]{stop,suggestions,approval,guidance,details}) v.setVisibility(GONE);
@@ -653,18 +690,52 @@ public final class WorkspaceView extends FrameLayout {
         if (!TextUtils.equals(view.getText(),value)) view.setText(value);
     }
 
+    // Use the same descendant rules as the map, including extra parents and cycles.
+    // Snapshot and history can repaint the same task. Retain only the result.
+    private boolean waitingForChildren() {
+        if (!"done".equals(task.state) || !"done".equals(str(node,"liveState"))) return false;
+        JSONArray nodes=array(page,"nodes");
+        String id=str(node,"id");
+        if (!id.equals(badgeNodeId) || !sameRows(badgeNodes,nodes)) {
+            MindMapLayout.Card card=new MindMapLayout(page).cards.get(id);
+            activeBelow=card!=null && card.activeBelow;
+            badgeNodeId=id;
+        }
+        badgeNodes=nodes;
+        return activeBelow;
+    }
+
     private void paintControls() {
         task=new WorkspaceTaskState(node,chat);
         String state=task.state;
-        setLabel(subtitle,label(state)+"  ·  "+engine(node));
+        badge.setVisibility(VISIBLE);
+        boolean children=waitingForChildren();
+        w.stateBadge(badge,children?"waiting":state);
+        // Both statuses share the amber style. Restore the real question label
+        // even when stateBadge reuses its cached style.
+        setLabel(badge,children?"等待子任务":label(state));
+        setLabel(subtitle,engine(node));
+        subtitle.setTooltipText(engine(node));
+        boolean compose=task.compose();
         String info=str(node,"host"), time=WorkspaceWidgets.activityTime(node);
         if (!time.isEmpty()) info+=(info.isEmpty()?"":" · ")+"最近活动 "+time;
-        String queued=WorkspaceWidgets.queueLabel(node);
-        if (!queued.isEmpty()) info+=(info.isEmpty()?"":"\n")+queued+task.preview(node);
-        details.setTextColor(WorkspaceWidgets.queueIssue(node)?w.warning:w.muted);
-        if (!TextUtils.equals(details.getText(),info)) details.setText(info);
+        // The queue tray is a child of the composer, so it disappears with it.
+        String queue=compose?"":WorkspaceWidgets.queueLabel(node);
+        if (!queue.isEmpty()) info+=(info.isEmpty()?"":"\n")+queue+task.preview(node);
+        details.setTextColor(!queue.isEmpty() && WorkspaceWidgets.queueIssue(node)?w.warning:w.muted);
+        setLabel(details,info);
         details.setVisibility(info.isEmpty()?GONE:VISIBLE);
         boolean stoppable=!task.unavailable && active() && (task.plan || !str(node,"orcaSessionId").isEmpty());
+        // The toolbar forwards clicks to a shown source. Keep only one touch
+        // and accessibility target, restoring the header when the bar is absent.
+        LinearLayout.LayoutParams stopParams=(LinearLayout.LayoutParams)stop.getLayoutParams();
+        int size=compose?0:LinearLayout.LayoutParams.WRAP_CONTENT;
+        if (stopParams.width!=size) {
+            stopParams.width=stopParams.height=size;
+            stop.setLayoutParams(stopParams);
+            stop.setImportantForAccessibility(compose?IMPORTANT_FOR_ACCESSIBILITY_NO:IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            stop.setFocusable(!compose);
+        }
         stop.setVisibility(stoppable?VISIBLE:GONE);
         enable(stop,!writing && !downloading && !checkingWrite);
         JSONObject q=chat==null?null:chat.optJSONObject("pendingQuestion");
@@ -702,10 +773,9 @@ public final class WorkspaceView extends FrameLayout {
             }
         }
         approval.setVisibility(answer?VISIBLE:GONE);
-        boolean compose=task.compose();
         if (!compose && editor.hasFocus()) hideKeyboard();
         bar.setVisibility(compose?VISIBLE:GONE);
-        String hintText=task.queue?"输入待发消息":!commands(node,chat).isEmpty()?"输入消息或 / 指令":"输入消息";
+        String hintText=!task.queue && !commands(node,chat).isEmpty()?"输入消息或 / 指令":"输入消息";
         if (!TextUtils.equals(editor.getHint(),hintText)) editor.setHint(hintText);
         String action=checkingWrite?"核对中…":task.queue?"排队发送":"发送";
         if (!TextUtils.equals(send.getText(),action)) send.setText(action);
@@ -838,9 +908,9 @@ public final class WorkspaceView extends FrameLayout {
         reading=false;
         snapshotUntil=0;
         writing=true;
+        enable(stop,false);
         updateSend();
         hideKeyboard();
-        enable(stop,false);
         editor.setEnabled(false);
         approval.setVisibility(GONE);
         status(stopping?"正在请求停止…":task.queue?"正在加入队列…":"正在提交…");
@@ -964,8 +1034,8 @@ public final class WorkspaceView extends FrameLayout {
         try { input.put("fileId",id); } catch (JSONException e) { return; }
         downloading=true;
         int token=generation;
-        enable(send,false);
         enable(stop,false);
+        updateSend();
         status("正在领取…");
         fetchFile(input,(bytes,error)->{
             if (generation!=token) return;

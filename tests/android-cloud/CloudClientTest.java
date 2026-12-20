@@ -27,6 +27,10 @@ public final class CloudClientTest extends Instrumentation {
     private static volatile int status=200;
     private static volatile boolean hold;
     private static volatile String op,canvas="A",requestedPage;
+    private static final String PIN=new String(new char[64]).replace('\0','a');
+    private static volatile String identity=PIN,online="mac",lastDevice="";
+    private static volatile boolean retired;
+    private static volatile CountDownLatch listing,continueList;
     private CloudClient client;
 
     private static void check(boolean value,String message) {
@@ -70,17 +74,27 @@ public final class CloudClientTest extends Instrumentation {
                         revoked.countDown();
                     }
                     else if ("devices".equals(path)) {
-                        response="{\"ok\":true,\"devices\":[{\"id\":\"mac\",\"name\":\"Mac\",\"label\":\"demo\"}]}";
+                        if (listing!=null) {
+                            listing.countDown();
+                            check(continueList.await(5,TimeUnit.SECONDS),"resume list");
+                        }
+                        org.json.JSONArray rows=new org.json.JSONArray();
+                        for (String id:online.split(",")) if (!id.isEmpty())
+                            rows.put(new JSONObject().put("id",id).put("name","Mac").put("label","demo"));
+                        response=new JSONObject().put("ok",true).put("devices",rows).toString();
                     } else {
-                        check("request".equals(path) && body.getString("deviceId").equals("mac"),"device binding");
+                        lastDevice=body.getString("deviceId");
+                        check("request".equals(path) && ("mac".equals(lastDevice) || "replacement".equals(lastDevice)),"device binding");
                         op=body.getJSONObject("body").getString("name");
                         requestedPage=body.getJSONObject("body").getJSONObject("input").optString("pageId");
+                        if (retired && "mac".equals(lastDevice)) return 404;
                         if (hold) {
                             entered.countDown();
                             check(release.await(5,TimeUnit.SECONDS),"release");
                         }
                         if (result==0) throw new IOException();
-                        JSONObject snapshot=new JSONObject().put("activePageId",canvas)
+                        JSONObject snapshot=new JSONObject().put("connectionId",op.equals("mindflow.getSnapshot")?identity:null)
+                            .put("activePageId",canvas)
                             .put("pages",new org.json.JSONArray().put(new JSONObject().put("id",canvas).put("title","demo")));
                         JSONObject out=new JSONObject().put("fixture",true);
                         if (op.equals("mindflow.stopNode")) out.put("snapshot",snapshot);
@@ -106,6 +120,86 @@ public final class CloudClientTest extends Instrumentation {
             else result.complete(value);
         }));
         return result.get(8,TimeUnit.SECONDS);
+    }
+
+    private void snapshot(boolean success) throws Exception {
+        this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),success);
+    }
+
+    private void bindOriginal(String pin) throws Exception {
+        identity=pin;
+        retired=false;
+        canvas="A";
+        runOnMainSync(()->client.select("mac"));
+        snapshot(true);
+        retired=true;
+        online="replacement";
+    }
+
+    private void recovery(JSONObject target) throws Exception {
+        bindOriginal(PIN);
+        int before=total.get();
+        this.<JSONObject>await(cb->client.api("runNode",target,cb),false);
+        check(total.get()==before+1 && op.equals("mindflow.runNode"),"no automatic write retry");
+        CountDownLatch superseded=new CountDownLatch(1);
+        runOnMainSync(()->client.api("getSnapshot",null,()->{
+            superseded.countDown();
+            return false;
+        },(x,e)->{ throw new AssertionError("superseded callback"); }));
+        check(superseded.await(5,TimeUnit.SECONDS),"superseded read ended");
+        runOnMainSync(()->{});
+        check(total.get()==before+2,"stale snapshot cannot start migration");
+        online="";
+        snapshot(false);
+        check(client.hasSelection(),"no candidates keeps masked selection");
+        online="replacement";
+        before=total.get();
+        snapshot(true);
+        check(total.get()==before+3 && lastDevice.equals("replacement") && requestedPage.isEmpty()
+            && op.equals("mindflow.getSnapshot"),"one read-only probe without old page data");
+        this.<JSONObject>await(cb->client.api("readChat",target,cb),true);
+        check(lastDevice.equals("replacement") && requestedPage.equals("A"),"read on verified replacement");
+
+        bindOriginal(PIN);
+        online="one,two";
+        before=total.get();
+        snapshot(false);
+        check(total.get()==before+2 && !client.hasSelection(),"never probe multiple computers");
+        for (String wrong:new String[]{null,PIN.toUpperCase(),PIN.substring(1),"b"+PIN.substring(1)}) {
+            bindOriginal(PIN);
+            identity=wrong;
+            snapshot(false);
+            check(!client.hasSelection(),"reject missing or different identity");
+        }
+        bindOriginal(PIN);
+        canvas="B";
+        snapshot(false);
+        check(!client.hasSelection(),"same identity cannot change page");
+        bindOriginal(null);
+        identity=PIN;
+        before=total.get();
+        snapshot(false);
+        check(total.get()==before+1 && !client.hasSelection(),"legacy never migrates");
+
+        bindOriginal(PIN);
+        listing=new CountDownLatch(1);
+        continueList=new CountDownLatch(1);
+        AtomicInteger stale=new AtomicInteger();
+        runOnMainSync(()->client.api("getSnapshot",null,(x,e)->stale.incrementAndGet()));
+        check(listing.await(5,TimeUnit.SECONDS),"recovery device refresh started");
+        runOnMainSync(client::pauseWorkspace);
+        before=total.get();
+        continueList.countDown();
+        snapshot(false);
+        this.<JSONObject>await(cb->client.api("stopNode",target,cb),false);
+        check(total.get()==before && stale.get()==0,"no candidate or actions while paused");
+        listing=null;
+        runOnMainSync(client::resumeWorkspace);
+        snapshot(true);
+        check(lastDevice.equals("replacement") && stale.get()==0,"foreground revalidates from scratch");
+        bindOriginal(PIN);
+        retired=false;
+        online="mac";
     }
 
     private void test() throws Exception {
@@ -172,6 +266,7 @@ public final class CloudClientTest extends Instrumentation {
             this.<JSONObject>await(cb->client.api(name,wrong,cb),false);
         this.<byte[]>await(cb->client.download(wrong,cb),false);
         check(total.get()==before,"foreign page blocked locally");
+        recovery(target);
         canvas="B";
         this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),false);
         check(!client.hasSelection() && requestedPage.equals("A"),"same label and device cannot replace page");

@@ -196,6 +196,7 @@ public final class WorkspaceView extends FrameLayout {
         generation++;
         handler.removeCallbacks(poll);
         paused=true;
+        if (cloud!=null) cloud.pauseWorkspace();
         reading=writing=downloading=false;
         mask("正在核对连接…");
     }
@@ -203,6 +204,7 @@ public final class WorkspaceView extends FrameLayout {
     public void resume() {
         if (closed || !paused) return;
         paused=false;
+        if (cloud!=null) cloud.resumeWorkspace();
         refresh();
     }
 
@@ -260,8 +262,9 @@ public final class WorkspaceView extends FrameLayout {
     // before treating an error as a transient outage or an uncertain write.
     private <T> LanClient.Callback<T> cloudReply(LanClient.Callback<T> callback) {
         return (value,error)->{
-            if (closed) return;
+            if (closed || paused) return;
             if (cloud.username().isEmpty() || !cloud.hasSelection()) {
+                if (error!=null) Toast.makeText(activity,error,Toast.LENGTH_LONG).show();
                 leave();
                 return;
             }
@@ -271,7 +274,15 @@ public final class WorkspaceView extends FrameLayout {
 
     private void api(String name,JSONObject input,LanClient.Callback<JSONObject> callback) {
         if (cloud==null) lan.api(name,input,callback);
-        else cloud.api(name,input,cloudReply(callback));
+        else {
+            int token=generation;
+            cloud.api(name,input,()->{
+                // A user action may have superseded this background read.
+                if (closed || paused || token!=generation) return false;
+                mask("连接中断，正在核对原电脑和画布…");
+                return true;
+            },cloudReply(callback));
+        }
     }
 
     private void fetchFile(JSONObject input,LanClient.Callback<byte[]> callback) {

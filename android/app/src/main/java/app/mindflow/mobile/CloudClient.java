@@ -16,6 +16,7 @@ import java.net.URL;
 import java.security.KeyStore;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -38,7 +39,9 @@ public final class CloudClient implements AutoCloseable {
     private final ExecutorService io=Executors.newFixedThreadPool(4);
     private final Set<Call> calls=new HashSet<>();
     private Session session;
-    private String device="",pageId="";
+    private String device="",pageId="",connectionId="";
+    private boolean workspacePaused,recovering;
+    private int selection;
     private boolean closed;
     private int loginAttempt;
 
@@ -139,8 +142,8 @@ public final class CloudClient implements AutoCloseable {
                     main.post(()->{
                         if (closed || attempt!=loginAttempt) { revoke(accepted); return; }
                         Session previous=session;
-                        cancel(false);
-                        device=pageId="";
+                        cancelCalls();
+                        device=pageId=connectionId="";
                         session=accepted;
                         prefs.edit().putString("grant",encrypted).apply();
                         if (previous!=null && !previous.token.equals(accepted.token)) revoke(previous);
@@ -158,22 +161,38 @@ public final class CloudClient implements AutoCloseable {
 
     public void select(String deviceId) {
         if (closed) return;
-        cancel(true);
-        pageId="";
+        cancelCalls();
+        workspacePaused=false;
+        connectionId=pageId="";
         device=validId(deviceId)?deviceId:"";
     }
+
+    void pauseWorkspace() {
+        workspacePaused=true;
+        cancelCalls();
+    }
+
+    void resumeWorkspace() { workspacePaused=false; }
 
     boolean hasSelection() { return !device.isEmpty(); }
 
     // Only a fresh user selection can change the canvas. A transient outage
     // never resets the pin or resolves a different share by its display name.
-    private boolean matchesCanvas(JSONObject snapshot) {
+    private boolean matchesCanvas(JSONObject snapshot,boolean read) {
         JSONArray pages=snapshot.optJSONArray("pages");
         JSONObject page=pages!=null && pages.length()==1?pages.optJSONObject(0):null;
         if (page==null || !(page.opt("id") instanceof String)) return false;
         String id=page.optString("id");
         if (id.isEmpty() || !id.equals(snapshot.opt("activePageId")) ||
                 (!pageId.isEmpty() && !pageId.equals(id))) return false;
+        if (read) {
+            Object identity=snapshot.opt("connectionId");
+            if (pageId.isEmpty()) {
+                // Legacy first snapshots never acquire a migration identity later.
+                if (identity instanceof String && ((String)identity).matches("[0-9a-f]{64}"))
+                    connectionId=(String)identity;
+            } else if (!connectionId.isEmpty() && !connectionId.equals(identity)) return false;
+        }
         pageId=id;
         return true;
     }
@@ -198,16 +217,20 @@ public final class CloudClient implements AutoCloseable {
     }
 
     public void api(String name,JSONObject input,LanClient.Callback<JSONObject> cb) {
+        api(name,input,()->true,cb);
+    }
+
+    void api(String name,JSONObject input,BooleanSupplier mask,LanClient.Callback<JSONObject> cb) {
         String op=name!=null && name.startsWith("mindflow.")?name:"mindflow."+name;
         boolean write="mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op);
         if (!write && !"mindflow.getSnapshot".equals(op) && !"mindflow.readChat".equals(op)) {
             reject(cb,"不支持的操作"); return;
         }
         boolean snapshot="mindflow.getSnapshot".equals(op);
-        request(op,input,false,write,(JSONObject output,String error)->{
+        request(op,input,false,write,snapshot?()->recover(mask,cb):null,(JSONObject output,String error)->{
             if (error==null && (snapshot || write)) {
                 JSONObject view="mindflow.stopNode".equals(op)?output.optJSONObject("snapshot"):output;
-                if (view==null || !matchesCanvas(view)) {
+                if (view==null || !matchesCanvas(view,snapshot)) {
                     select("");
                     cb.complete(null,"共享画布已变化，请重新选择");
                     return;
@@ -217,13 +240,56 @@ public final class CloudClient implements AutoCloseable {
         },raw->((JSONObject)raw).getJSONObject("output"));
     }
 
+    private void chooseAgain(String reason,LanClient.Callback<JSONObject> cb) {
+        select("");
+        cb.complete(null,reason+"，请返回电脑列表重新选择");
+    }
+
+    // Only a 404 on the old read-only snapshot starts recovery. Never replay
+    // the operation that preceded it or send the original input to a candidate.
+    private void recover(BooleanSupplier mask,LanClient.Callback<JSONObject> cb) {
+        if (workspacePaused || closed || !mask.getAsBoolean()) return;
+        if (connectionId.isEmpty()) {
+            chooseAgain("无法核验原连接",cb);
+            return;
+        }
+        recovering=true;
+        devices((list,error)->{
+            if (error!=null) { recovering=false; cb.complete(null,error); return; }
+            JSONArray rows=list.optJSONArray("devices");
+            if (rows.length()==0) {
+                recovering=false;
+                cb.complete(null,"等待原电脑上线");
+                return;
+            }
+            if (rows.length()!=1) { chooseAgain("有多台电脑在线",cb); return; }
+            String candidate=rows.optJSONObject(0).optString("id");
+            try {
+                JSONObject probe=new JSONObject().put("name","mindflow.getSnapshot").put("input",new JSONObject());
+                JSONObject payload=new JSONObject().put("deviceId",candidate).put("body",probe);
+                submit("request",payload,false,false,(JSONObject view,String problem)->{
+                    recovering=false;
+                    if (problem!=null) { cb.complete(null,problem); return; }
+                    if (view==null || !matchesCanvas(view,true)) {
+                        chooseAgain("电脑或画布已变化",cb);
+                        return;
+                    }
+                    cancelCalls();
+                    device=candidate;
+                    cb.complete(view,null);
+                },raw->((JSONObject)raw).optJSONObject("output"));
+            } catch (Exception invalid) { chooseAgain("无法核验原连接",cb); }
+        });
+    }
+
     public void download(JSONObject input,LanClient.Callback<byte[]> cb) {
-        request("mindflow.claimDelivery",input,true,false,cb,raw->(byte[])raw);
+        request("mindflow.claimDelivery",input,true,false,null,cb,raw->(byte[])raw);
     }
 
     private interface Decode<T> { T read(Object raw) throws Exception; }
 
-    private <T> void request(String op,JSONObject input,boolean file,boolean write,LanClient.Callback<T> cb,Decode<T> decode) {
+    private <T> void request(String op,JSONObject input,boolean file,boolean write,Runnable missing,LanClient.Callback<T> cb,Decode<T> decode) {
+        if (workspacePaused || recovering) { reject(cb,"正在核对连接，请稍后重试"); return; }
         if (device.isEmpty()) { reject(cb,"请先选择分享中的电脑"); return; }
         try {
             if ("mindflow.getSnapshot".equals(op)) {
@@ -236,20 +302,24 @@ public final class CloudClient implements AutoCloseable {
                 reject(cb,"请重新核对共享画布"); return;
             }
             JSONObject body=new JSONObject().put("name",op).put("input",input==null?new JSONObject():input);
-            submit("request",new JSONObject().put("deviceId",device).put("body",body),file,write,cb,decode);
+            submit("request",new JSONObject().put("deviceId",device).put("body",body),file,write,cb,decode,missing);
         } catch (Exception e) { reject(cb,"请求格式不正确"); }
     }
 
     private <T> void reject(LanClient.Callback<T> cb,String reason) {
         int attempt=loginAttempt;
         Session owner=session;
-        String selected=device;
+        int selected=selection;
         main.post(()->{
-            if (!closed && attempt==loginAttempt && owner==session && selected.equals(device)) cb.complete(null,reason);
+            if (!closed && attempt==loginAttempt && owner==session && selected==selection) cb.complete(null,reason);
         });
     }
 
     private <T> void submit(String endpoint,JSONObject body,boolean file,boolean write,LanClient.Callback<T> cb,Decode<T> decode) {
+        submit(endpoint,body,file,write,cb,decode,null);
+    }
+
+    private <T> void submit(String endpoint,JSONObject body,boolean file,boolean write,LanClient.Callback<T> cb,Decode<T> decode,Runnable missing) {
         if (closed) return;
         if (username().isEmpty()) { reject(cb,LOGIN); return; }
         if (calls.size()>=4) { reject(cb,"请求处理中，请稍后重试"); return; }
@@ -261,41 +331,41 @@ public final class CloudClient implements AutoCloseable {
         io.execute(()->{
             T value=null;
             String error=null;
-            boolean unauthorized=false;
+            int status=0;
             try { value=decode.read(call.post(data,file)); }
             catch (Failure e) {
-                unauthorized=e.status==401;
-                error=unauthorized?LOGIN:e.getMessage();
+                status=e.status;
+                error=status==401?LOGIN:e.getMessage();
             } catch (Exception e) { error=write?UNKNOWN:"连接失败，请检查网络和电脑分享状态"; }
             T result=value;
             String problem=error;
-            boolean expired=unauthorized;
+            int code=status;
             main.post(()->{
                 if (closed || !calls.remove(call) || session!=call.owner) return;
-                if (expired || session.expiresAt<=System.currentTimeMillis()) {
+                if (code==401 || session.expiresAt<=System.currentTimeMillis()) {
                     forget();
                     cb.complete(null,LOGIN);
-                } else cb.complete(result,problem);
+                } else if (code==404 && missing!=null) missing.run();
+                else cb.complete(result,problem);
             });
         });
     }
 
-    private void cancel(boolean requestsOnly) {
-        Iterator<Call> iter=calls.iterator();
-        while (iter.hasNext()) {
-            Call call=iter.next();
-            if (requestsOnly && !call.endpoint.equals("request")) continue;
-            iter.remove();
+    private void cancelCalls() {
+        selection++;
+        recovering=false;
+        for (Call call:calls) {
             call.cancelled=true;
             HttpsURLConnection conn=call.active;
             if (conn!=null) io.execute(conn::disconnect);
         }
+        calls.clear();
     }
 
     private void forget() {
-        cancel(false);
+        cancelCalls();
         session=null;
-        device=pageId="";
+        device=pageId=connectionId="";
         prefs.edit().remove("grant").apply();
     }
 
@@ -333,9 +403,9 @@ public final class CloudClient implements AutoCloseable {
         if (closed) return;
         closed=true;
         loginAttempt++;
-        cancel(false);
+        cancelCalls();
         session=null;
-        device=pageId="";
+        device=pageId=connectionId="";
         io.shutdown();
     }
 
@@ -388,6 +458,7 @@ public final class CloudClient implements AutoCloseable {
                 }
                 int status=conn.getResponseCode();
                 if (status>=300 && status<400) throw new Failure(status,"账号服务地址异常，已拒绝跳转");
+                if (status==404 && endpoint.equals("request")) throw new Failure(status,"电脑未分享或已离线");
                 if (status==401) throw new Failure(status,owner==null?"账号或密码不正确":LOGIN);
                 boolean ok=status>=200 && status<300;
                 String type=conn.getContentType();

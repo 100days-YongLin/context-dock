@@ -275,3 +275,129 @@ test('Mac accepts six consecutive digits and existing passwords without trimming
     }
   }
 })
+
+for (const op of ['cloudLogin','cloudRegister']) test(op+' connects only the selected page and restores with a fresh share',async t=>{
+  const f=fixture(t)
+  await assert.rejects(f.manage({...login,op,pageId:' '}))
+  const state=await f.manage({...login,op,pageId:'p'})
+  assert.equal(state.autoConnect,true)
+  assert.equal(state.running,true)
+  assert.deepEqual(f.calls[0].data,{username:login.username,password:login.password})
+  const first=f.calls[1].data.shareId
+  await f.clients[0].stop()
+  const saved=fs.readFileSync(f.file,'utf8')
+  for (const secret of [first,hubToken,f.home,login.password,'Demo']) assert.ok(!saved.includes(secret))
+  f.snap.pages.reverse()
+  f.snap.pages[1].title='Renamed'
+  f.manage=f.open()
+  const client=f.clients.at(-1)
+  await Promise.all([client.restore(),client.restore()])
+  assert.equal((await f.status()).pageId,'p')
+  assert.equal((await f.status()).label,'Renamed')
+  const polls=f.calls.filter(c=>c.route==='poll')
+  assert.equal(polls.length,2)
+  assert.notEqual(polls[1].data.shareId,first)
+  await f.manage({op:'cloudStop'})
+  f.open()
+  const paused=await f.clients.at(-1).restore()
+  assert.equal(paused.username,'owner-1')
+  assert.equal(paused.running,false)
+  assert.equal(paused.autoConnect,undefined)
+})
+
+test('legacy login and one-time sharing remain idle on restart, explicit remember opts in',async t=>{
+  const f=fixture(t)
+  await f.start()
+  await f.clients[0].stop()
+  f.manage=f.open()
+  assert.equal((await f.clients.at(-1).restore()).running,false)
+  await assert.rejects(f.manage({...start,remember:'true'}))
+  assert.equal((await f.manage({...start,remember:true,label:'Sample'})).autoConnect,true)
+  await f.clients.at(-1).stop()
+  f.manage=f.open()
+  assert.equal((await f.clients.at(-1).restore()).running,true)
+  await f.manage({op:'cloudLogout'})
+  assert.equal(fs.existsSync(f.file),false)
+})
+
+for (const change of ['vault','hubUrl','token','username','pageId','expired','forget']) test('restore cannot inherit after '+change,async t=>{
+  const f=fixture(t)
+  await f.manage({...login,pageId:'p'})
+  await f.clients[0].stop({forget:change==='forget'})
+  const saved=JSON.parse(fs.readFileSync(f.file))
+  if (change==='username') saved.username='other'
+  else if (change==='pageId') saved.auto.pageId='other'
+  else if (change==='expired') saved.expiresAt=1
+  else if (change!=='forget') f.scope[change]='another'
+  fs.writeFileSync(f.file,JSON.stringify(saved))
+  f.open()
+  const state=await f.clients.at(-1).restore()
+  assert.equal(state.running,false)
+  assert.equal(state.autoConnect,undefined)
+  assert.equal(f.calls.filter(c=>c.route==='poll').length,1)
+  assert.equal(f.actions.length,1)
+})
+
+test('missing or ambiguous page keeps the login and never falls back to another page',async t=>{
+  const f=fixture(t)
+  f.snap.pages.push({...f.snap.pages[0]})
+  const state=await f.manage({...login,pageId:'p'})
+  assert.equal(state.username,'owner-1')
+  assert.match(state.error,/已登录.*画布/)
+  assert.equal(state.autoConnect,undefined)
+  assert.equal(f.calls.length,1)
+})
+
+test('temporary snapshot failure retries with backoff, pause cancels retry',async t=>{
+  const f=fixture(t)
+  f.onAction=()=>{throw Error(hubToken)}
+  const state=await f.manage({...login,pageId:'p'})
+  assert.equal(state.autoConnect,true)
+  assert.match(state.error,/自动重试/)
+  assert.ok(!state.error.includes(hubToken))
+  f.onAction=null
+  await delay(50)
+  assert.equal(f.actions.length,1)
+  await until(()=>f.deliver)
+  await f.clients[0].stop()
+  f.snap.remoteUnavailable=true
+  f.manage=f.open()
+  await f.clients.at(-1).restore()
+  await f.manage({op:'cloudStop'})
+  f.snap.remoteUnavailable=false
+  await delay(600)
+  assert.equal(f.actions.length,3)
+  assert.equal((await f.status()).running,false)
+})
+
+test('pause fences a late restore even after starting another share',async t=>{
+  const f=fixture(t)
+  await f.manage({...login,pageId:'p'})
+  await f.clients[0].stop()
+  f.manage=f.open()
+  let release
+  f.onAction=()=>new Promise(resolve=>{release=resolve})
+  const restoring=f.clients.at(-1).restore()
+  await until(()=>release)
+  await f.manage({op:'cloudStop'})
+  f.onAction=null
+  await f.manage({...start,pageId:'other',remember:true})
+  release()
+  await restoring
+  assert.equal((await f.status()).pageId,'other')
+  assert.equal(f.calls.filter(c=>c.route==='poll').length,2)
+})
+
+test('another Dashboard pausing while the snapshot loads prevents stale auto-connect',async t=>{
+  const f=fixture(t)
+  let release
+  f.onAction=()=>new Promise(resolve=>{release=resolve})
+  const connecting=f.manage({...login,pageId:'p'})
+  await until(()=>release)
+  await f.open()({op:'cloudStop'})
+  release()
+  const state=await connecting
+  assert.equal(state.running,false)
+  assert.equal(state.autoConnect,undefined)
+  assert.equal(f.calls.length,1)
+})

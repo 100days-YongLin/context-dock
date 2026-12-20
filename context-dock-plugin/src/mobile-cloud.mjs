@@ -103,15 +103,37 @@ async function execute(s,body,call,scope,changed) {
 
 export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
   const store=credentials()
+  let preference=null,retry=null,backoff=500
   let account=null,active=null,pending=null,error='',closing=Promise.resolve()
   try {
     const saved=store.read()
     account=ticket(saved)
+    if (account && valid(saved.auto?.pageId) && saved.auto.pageId.trim()) preference=saved.auto
     if (saved && !account) store.remove(saved.token)
   } catch { error=storageError }
 
-  function stop() {
+  // Bind the choice to this exact login and workspace, without saving Hub
+  // credentials, vault paths, titles or reusable relay identifiers.
+  function choice(pageId,binding) {
+    return {pageId,key:digest([account.username,account.token,binding,pageId])}
+  }
+  function remember(auto) {
+    if (!auto && !preference) return
+    try {
+      if (store.read()?.token!==account.token) fail(storageError)
+      store.save(auto?{...account,auto}:account)
+      preference=auto
+    } catch {
+      if (!auto) forget(storageError)
+      fail(storageError)
+    }
+  }
+  function stop({forget:clear=false}={}) {
+    clearTimeout(retry)
+    backoff=500
     pending?.abort()
+    pending=null
+    if (clear) try { remember(null) } catch { error=storageError }
     return retire()
   }
   function retire() {
@@ -132,6 +154,8 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
   }
   function forget(reason) {
     const old=account
+    clearTimeout(retry)
+    preference=null
     account=null
     error=reason
     if (old) try { store.remove(old.token) } catch { error=storageError }
@@ -144,7 +168,7 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
       return false
     }
     try { if (digest(scope())===s.binding) return true } catch {}
-    stop()
+    stop({forget:true})
     error='工作区或连接已切换，请重新选择画布'
     return false
   }
@@ -152,7 +176,7 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
     if (active) guard(active)
     if (account && account.expiresAt<=Date.now()) forget(invalid)
     return {username:account?.username || '',running:!!active,online:!!active?.online,
-      pageId:active?.pageId || '',label:active?.label || '',error}
+      pageId:active?.pageId || '',label:active?.label || '',error,...(preference && {autoConnect:true})}
   }
 
   async function run(s,{id,body}) {
@@ -205,7 +229,7 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
       } catch (e) {
         if (!guard(s)) return
         if (e?.status===401) { stop();forget(invalid);return }
-        if (e?.status===409) { stop();error=safe(e);return }
+        if (e?.status===409) { stop({forget:true});error=safe(e);return }
         s.online=false
         error=safe(e)
         await pause(backoff,null,{signal,ref:false}).catch(()=>{})
@@ -214,15 +238,94 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
     }
   }
 
+  function activate(page,settings,binding,title) {
+    const secrets=[account.token,settings.token]
+    const label=redact(display(title || page.title || '', '画布'),secrets)
+    const s=active={shareId:randomUUID(),account,binding,hubToken:settings.token,pageId:page.id,label,
+      name:redact(display(os.hostname().replace(/\.local$/i,''),'MindFlow Mac'),secrets),
+      controller:new AbortController(),inFlight:0,seen:new Set(),
+      device:{id:randomUUID(),hash:randomBytes(32).toString('hex'),sent:new Set()}}
+    s.timer=setInterval(()=>guard(s),1000)
+    s.timer.unref()
+    error=''
+    void poll(s)
+  }
+
+  async function connect(pageId,binding,current,title,automatic) {
+    const check=()=>{
+      current()
+      if (!account || account.expiresAt<=Date.now()) { forget(invalid);fail(invalid) }
+      if (automatic) {
+        // A different Dashboard may have paused or logged out during the read.
+        let saved
+        try { saved=store.read() } catch { fail(storageError) }
+        if (saved?.token!==account.token || saved.username!==account.username) {
+          preference=null
+          account=null
+          error=invalid
+          fail(invalid)
+        }
+        if (saved.auto?.key!==preference?.key || saved.auto?.pageId!==pageId) {
+          preference=null
+          fail('分享设置已变更，请重新选择画布')
+        }
+      }
+      const settings=scope()
+      if (binding!==digest(settings)) {
+        remember(null)
+        fail('工作区或连接已切换，请重新选择画布')
+      }
+      return settings
+    }
+    check()
+    let snap
+    try { snap=await dispatch('mindflow.getSnapshot',{}) }
+    catch { snap=null }
+    const settings=check()
+    if (automatic && (!snap || snap.remoteUnavailable)) {
+      error='画布暂时无法连接，正在自动重试，请检查 Mac 网络或 Hub'
+      retry=setTimeout(restore,backoff)
+      retry.unref()
+      backoff=Math.min(8000,backoff*2)
+      return
+    }
+    let page
+    try { page=findMobilePage(snap,pageId) }
+    catch {
+      remember(null)
+      fail('画布不可用，请刷新后重新选择')
+    }
+    backoff=500
+    activate(page,settings,binding,title)
+  }
+
+  async function restore() {
+    status()
+    if (!preference || active || pending) return status()
+    clearTimeout(retry)
+    const controller=pending=new AbortController()
+    try {
+      const binding=digest(scope()),{pageId,key}=preference
+      if (choice(pageId,binding).key!==key) {
+        remember(null)
+        fail('工作区或连接已切换，请重新选择画布')
+      }
+      await connect(pageId,binding,()=>controller.signal.throwIfAborted(),null,true)
+    } catch (e) {
+      if (!controller.signal.aborted) error=safe(e)
+    } finally { if (pending===controller) pending=null }
+    return status()
+  }
+
   async function manage(input={}) {
     const {op}=input || {}
     const auth=op==='cloudLogin' || op==='cloudRegister'
-    const fields=auth?['username','password']:op==='cloudStart'?['pageId','label']:[]
+    const fields=auth?['username','password','pageId']:op==='cloudStart'?['pageId','label','remember']:[]
     if (!record(input) || Object.keys(input).some(k=>k!=='op' && !fields.includes(k))) fail('无效的账号操作')
     if (op==='cloudStatus') return status()
     if (op==='cloudStop' || op==='cloudLogout') {
-      const done=stop()
       error=''
+      const done=stop({forget:true})
       if (op==='cloudLogout') {
         const old=account
         forget('')
@@ -244,36 +347,39 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
         if (!username(name) || typeof password!=='string' || password.length>256 || !password.isWellFormed() || !/^.{6,128}$/su.test(password))
           fail('账号需为 3 至 32 位字母、数字、下划线、点或短横线，密码需为 6 至 128 个字符')
         if (account) fail('请先退出当前账号')
+        const auto='pageId' in input
+        if (auto && (!valid(input.pageId) || !input.pageId.trim())) fail('请明确选择分享画布')
+        const binding=auto?digest(scope()):null
         const next=ticket(await post(op==='cloudLogin'?'login':'register',{username:name,password},null,controller.signal))
         current()
         if (!next || next.username.toLowerCase()!==name.toLowerCase()) fail('账号服务返回的登录信息无效')
         try { store.save(next) } catch { fail(storageError) }
         account=next
         error=''
+        if (auto) {
+          try {
+            remember(choice(input.pageId,binding))
+            await connect(input.pageId,binding,current,null,true)
+          } catch (e) {
+            current()
+            if (account) error='已登录，未能分享。'+safe(e)
+          }
+        }
       } else {
         if (!account) fail('请先登录账号')
         if (!valid(input.pageId) || !input.pageId.trim() || (input.label!==undefined && typeof input.label!=='string')) fail('请明确选择分享画布')
-        if (active && active.pageId!==input.pageId) fail('请先停止当前分享')
+        if ('remember' in input && input.remember!==true) fail('无效的账号操作')
+        if ((active || preference) && (active || preference).pageId!==input.pageId) fail('请先停止当前分享')
         if (active) retire()
-        const settings=scope(),binding=digest(settings)
-        const page=findMobilePage(await dispatch('mindflow.getSnapshot',{}),input.pageId)
-        current()
-        if (!account || binding!==digest(scope())) fail('工作区或连接已切换，请重新选择画布')
-        const secrets=[account.token,settings.token]
-        const label=redact(display(input.label || page.title || '', '画布'),secrets)
-        const s=active={shareId:randomUUID(),account,binding,hubToken:settings.token,pageId:page.id,label,
-          name:redact(display(os.hostname().replace(/\.local$/i,''),'MindFlow Mac'),secrets),
-          controller:new AbortController(),inFlight:0,seen:new Set(),
-          device:{id:randomUUID(),hash:randomBytes(32).toString('hex'),sent:new Set()}}
-        s.timer=setInterval(()=>guard(s),1000)
-        s.timer.unref()
-        error=''
-        void poll(s)
+        clearTimeout(retry)
+        const binding=digest(scope())
+        remember(input.remember?choice(input.pageId,binding):null)
+        await connect(input.pageId,binding,current,input.label,!!input.remember)
       }
       return status()
     } catch (e) {
       fail(e?.mobileSafe?'画布不可用，请刷新后重新选择':safe(e))
     } finally { if (pending===controller) pending=null }
   }
-  return {manage,stop}
+  return {manage,stop,restore}
 }

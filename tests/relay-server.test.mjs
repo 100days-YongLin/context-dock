@@ -33,6 +33,9 @@ async function fixture(t,limits={}) {
       headers:{'Content-Type':'application/json',...(token && {Authorization:'Bearer '+token}),...headers},
       body:typeof body==='string'?body:JSON.stringify(body)})
     assert.equal(response.headers.get('cache-control'),'no-store')
+    if (route==='request' && ![snap.name,'mindflow.readChat'].includes(body?.body?.name)) {
+      assert.equal(response.headers.get('content-encoding'),null)
+    }
     const data=await response.json()
     assert.equal(data.ok,response.ok)
     return {...data,status:response.status}
@@ -96,8 +99,9 @@ test('only mobile operations reach the Mac, with bounded file and error response
     assert.equal((await call('request',mac,{deviceId,body})).status,403)
   const base64=Buffer.alloc(MiB,1).toString('base64')
   for (const [name,response] of [['mindflow.claimDelivery',{ok:true,base64}],
-    ['mindflow.readChat',{ok:false,error:'会话已切换，请刷新'}],['mindflow.stopNode',success]]) {
-    const pending=call('request',mac,{deviceId,body:{name,input:{}}})
+    ['mindflow.readChat',{ok:false,error:'会话已切换，请刷新'}],
+    ['mindflow.stopNode',{ok:true,output:{message:'fixture'.repeat(1024)}}]]) {
+    const pending=call('request',mac,{deviceId,body:{name,input:{}}},{'Accept-Encoding':'gzip'})
     const {job}=await call('poll',mac,share)
     assert.equal(job.body.name,name)
     assert.equal((await call('result',mac,{id:job.id,response:{ok:true,token:'secret'}})).status,400)
@@ -256,4 +260,81 @@ test('same-name reshare fences both claimed and queued work, delayed unshare and
   assert.ok((await call('unshare',mac,{shareId:next.shareId})).ok)
   assert.equal((await call('poll',mac,next)).status,409)
   assert.deepEqual((await call('devices',mac)).devices,[])
+})
+
+const initial={initialSnapshot:true}
+test('cold start opts into exactly one fixed read of the sole account device',async t=>{
+  const {call,login,online}=await fixture(t)
+  const mac=await login('cold'),phone=await login('cold','login'),other=await login('foreign')
+  assert.deepEqual((await call('devices',phone,initial)).devices,[])
+  const deviceId=await online(mac,phone)
+  await online(other)
+  assert.equal((await call('devices',null,initial)).status,401)
+  const directory=await call('devices',phone)
+  for (const flag of [false,'true',1]) assert.deepEqual(await call('devices',phone,{initialSnapshot:flag}),directory)
+  assert.equal((await call('poll',mac,share)).job,null)
+  const pending=call('devices',phone,{...initial,deviceId:'ignored',body:write})
+  const {job}=await call('poll',mac,share)
+  assert.deepEqual(job.body,snap)
+  const output={activePageId:'p',pages:[{id:'p',title:'test'.repeat(2048)}]}
+  const result={id:job.id,response:{ok:true,output}}
+  assert.equal((await call('result',other,result)).status,404)
+  assert.ok((await call('result',mac,result)).ok)
+  assert.deepEqual(await pending,{...directory,initialSnapshot:{deviceId,output}})
+  assert.deepEqual(await call('devices',phone),directory)
+  assert.equal((await call('poll',mac,share)).job,null)
+})
+
+test('a second Mac arriving during the read restores device choice and suppresses prefetch',async t=>{
+  const {call,login,online}=await fixture(t)
+  const one=await login('choice'),two=await login('choice','login')
+  await online(one)
+  const pending=call('devices',one,initial)
+  const {job}=await call('poll',one,share)
+  await online(two)
+  assert.ok((await call('result',one,{id:job.id,response:success})).ok)
+  const devices=await call('devices',one)
+  assert.equal(devices.devices.length,2)
+  assert.deepEqual(await pending,devices)
+  assert.deepEqual(await call('devices',one,initial),devices)
+  assert.equal((await call('poll',one,share)).job,null)
+  assert.equal((await call('poll',two,share)).job,null)
+})
+
+test('initial read errors, oversized or missing snapshots, expiry and late results are bounded',async t=>{
+  const {call,login,online}=await fixture(t,{initialMs:350})
+  const mac=await login('fallback')
+  await online(mac)
+  const directory=await call('devices',mac)
+  for (const response of [{ok:false,error:'Unavailable'},{ok:true,output:null},{ok:true,output:{text:'x'.repeat(MiB)}}]) {
+    const pending=call('devices',mac,initial)
+    const {job}=await call('poll',mac,share)
+    assert.ok((await call('result',mac,{id:job.id,response})).ok)
+    assert.deepEqual(await pending,directory)
+  }
+  const pending=call('devices',mac,initial)
+  const {job}=await call('poll',mac,share)
+  assert.deepEqual(await pending,directory)
+  assert.equal((await call('result',mac,{id:job.id,response:success})).status,404)
+  assert.equal((await call('poll',mac,share)).job,null)
+})
+
+test('initial requests use ordinary job slots, leave control available and abort on logout or unshare',async t=>{
+  const {call,login,online}=await fixture(t,{pollMs:120})
+  const mac=await login('budget'),phone=await login('budget','login')
+  const deviceId=await online(mac,phone)
+  const waiting=[]
+  for (let i=0;i<8;i++) {
+    waiting.push(call('devices',phone,initial))
+    assert.deepEqual((await call('poll',mac,share)).job.body,snap)
+  }
+  assert.equal((await call('request',phone,{deviceId,body:snap})).status,429)
+  assert.deepEqual(await call('devices',phone,initial),await call('devices',phone))
+  assert.ok((await call('logout',phone)).ok)
+  for (const result of await Promise.all(waiting)) assert.equal(result.status,401)
+  const pending=call('devices',mac,initial)
+  const {job}=await call('poll',mac,share)
+  assert.ok((await call('unshare',mac,{shareId:share.shareId})).ok)
+  assert.deepEqual(await pending,{ok:true,status:200,devices:[]})
+  assert.equal((await call('result',mac,{id:job.id,response:success})).status,404)
 })

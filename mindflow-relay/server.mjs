@@ -1,4 +1,6 @@
 import http from 'node:http'
+import {gzip} from 'node:zlib'
+import {promisify} from 'node:util'
 import {createHash} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 import {createAuth} from './auth.mjs'
@@ -36,7 +38,16 @@ function limits() {
     }
     if (++row.count>max) tooMany()
   }
-  return {take,rate}
+  function reserve(group,username) {
+    const [global,account]={poll:[256,10],request:[128,16],result:[24,6],control:[64,12]}[group]
+    rate(group+':'+username,group==='request'?360:600)
+    const freeGlobal=take(group,global)
+    let freeAccount
+    try { freeAccount=take(group+':'+username,account) }
+    catch (error) { freeGlobal(); throw error }
+    return ()=>{ freeAccount(); freeGlobal() }
+  }
+  return {take,rate,reserve}
 }
 
 async function readBody(req,limit,reserveLarge) {
@@ -84,23 +95,46 @@ async function readBody(req,limit,reserveLarge) {
   return body
 }
 
-function send(res,status,body) {
-  if (res.destroyed || res.writableEnded) return
-  const text=JSON.stringify(body)
-  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',
-    'X-Content-Type-Options':'nosniff','Content-Length':Buffer.byteLength(text)})
-  res.end(text)
+const compress=promisify(gzip)
+function acceptsGzip(header='') {
+  let gzipQuality=0,identity=0
+  for (const part of header.split(',')) {
+    const m=/^\s*(gzip|identity)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/i.exec(part)
+    if (!m) continue
+    if (m[1].toLowerCase()==='gzip') gzipQuality=Number(m[2] ?? 1)
+    else identity=Number(m[2] ?? 1)
+  }
+  return gzipQuality>0 && gzipQuality>=identity
 }
 
-export function createServer({dir=process.env.DATA_DIR || '/data',...timing}={}) {
+function send(res,status,body) {
+  if (res.destroyed || res.writableEnded) return
+  writeJson(res,status,JSON.stringify(body))
+}
+
+function writeJson(res,status,bytes,encoding) {
+  if (res.destroyed || res.writableEnded) return
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',
+    ...(encoding && {'Content-Encoding':encoding}),
+    'X-Content-Type-Options':'nosniff','Content-Length':Buffer.byteLength(bytes)})
+  res.end(bytes)
+}
+
+export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000,...timing}={}) {
   const auth=createAuth({dir})
   const broker=createBroker(timing)
   let sequence=0
-  const {take,rate}=limits()
+  let compressing=0
+  const {take,rate,reserve}=limits()
+  function currentDevices(owner,token) {
+    auth.verify(token)
+    broker.sweep()
+    return broker.devices(owner)
+  }
   const server=http.createServer({headersTimeout:10000,requestTimeout:45000,maxHeaderSize:8192},async(req,res)=>{
     const controller=new AbortController()
     const flushed=new Promise(resolve=>res.once('close',()=>{controller.abort();resolve()}))
-    const release=[]
+    let release
     let uploading,recipient
     const order=++sequence
     try {
@@ -117,7 +151,7 @@ export function createServer({dir=process.env.DATA_DIR || '/data',...timing}={})
         rate('auth',120)
         rate('peer:'+req.socket.remoteAddress,60)
         if (route==='/register') rate('register',20)
-        release.push(take('auth',6))
+        release=take('auth',6)
       } else {
         const headers=req.headersDistinct.authorization
         token=headers?.length===1 && /^Bearer ([^\s]+)$/i.exec(headers[0])?.[1]
@@ -125,10 +159,7 @@ export function createServer({dir=process.env.DATA_DIR || '/data',...timing}={})
         // Internal session key only. Device ids rotate independently on share.
         owner={...auth.verify(token),key:createHash('sha256').update('mindflow-device-v1:'+token).digest('hex').slice(0,32)}
         const group=route==='/poll'?'poll':route==='/request'?'request':route==='/result'?'result':'control'
-        const [global,account]={poll:[256,10],request:[128,16],result:[24,6],control:[64,12]}[group]
-        rate(group+':'+owner.username,group==='request'?360:600)
-        release.push(take(group,global))
-        release.push(take(group+':'+owner.username,account))
+        release=reserve(group,owner.username)
       }
       const reading=take('reading',24)
       let body
@@ -154,10 +185,60 @@ export function createServer({dir=process.env.DATA_DIR || '/data',...timing}={})
       switch (route) {
         case '/logout': auth.logout(token); broker.logout(owner); break
         case '/unshare': broker.unshare(owner,body); break
-        case '/devices': response=broker.devices(owner); break
+        case '/devices': {
+          response=broker.devices(owner)
+          if (body.initialSnapshot!==true || response.devices.length!==1) break
+          const deviceId=response.devices[0].id
+          let result
+          try {
+            // Count both operations, but never keep a control slot while
+            // waiting for the Mac. No client-supplied action, input or target.
+            const done=reserve('request',owner.username)
+            release()
+            release=done
+            const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(initialMs)])
+            result=await broker.request(owner,{deviceId,body:{name:'mindflow.getSnapshot',input:{}}},
+              signal,flushed,order)
+          } catch (error) {
+            if (!error?.mobileSafe) throw error
+          }
+          if (controller.signal.aborted) return
+          response=currentDevices(owner,token)
+          if (response.devices.length===1 && response.devices[0].id===deviceId &&
+              result?.ok && result.output && typeof result.output==='object' && !Array.isArray(result.output)) {
+            response.initialSnapshot={deviceId,output:result.output}
+          }
+          break
+        }
         case '/poll': response=await broker.poll(owner,body,controller.signal,order); break
         case '/request': response=await broker.request(owner,body,controller.signal,flushed,order); break
         case '/result': recipient=broker.result(owner,body); break
+      }
+      if (controller.signal.aborted) return
+      // Only projected reads. Never compress credentials, poll commands,
+      // writes, errors or downloads. No codec state or data shared across jobs.
+      const initial=route==='/devices' && response.initialSnapshot
+      if (initial || (route==='/request' && response.ok &&
+          ['mindflow.getSnapshot','mindflow.readChat'].includes(body.body.name))) {
+        res.setHeader('Vary','Accept-Encoding')
+        const text=JSON.stringify(response)
+        const size=Buffer.byteLength(text)
+        // Older devices readers cap the decoded directory at one MiB.
+        if (initial && size>MiB) return send(res,200,currentDevices(owner,token))
+        if (size>=4096 && size<=4*MiB && compressing<4 && acceptsGzip(req.headers['accept-encoding'])) {
+          compressing++
+          let bytes
+          try { bytes=await compress(text,{level:3}) }
+          catch { /* Fall back to the original JSON without requesting it again. */ }
+          finally { compressing-- }
+          if (controller.signal.aborted) return
+          if (initial) {
+            const latest=currentDevices(owner,token)
+            if (latest.devices.length!==1 || latest.devices[0].id!==initial.deviceId) return send(res,200,latest)
+          } else auth.verify(token)
+          if (bytes?.length<size) return writeJson(res,200,bytes,'gzip')
+        }
+        return writeJson(res,200,text)
       }
       send(res,response.ok?200:409,response)
     } catch (err) {
@@ -168,7 +249,7 @@ export function createServer({dir=process.env.DATA_DIR || '/data',...timing}={})
     } finally {
       await flushed
       if (uploading) { await recipient; uploading() }
-      for (const done of release) done()
+      release?.()
     }
   })
   server.maxConnections=600

@@ -39,9 +39,9 @@ function authorize(body,name,input) {
       input.expectedSessionId!==target.expectedSessionId) forbidden()
   if (name===read && [read,claim,send].includes(body.name)) return
   if (name==='mindflow.downloadTaskFile' && body.name===claim) return
-  if (name===queue && body.name===send && !target.answerQuestion && !target.steer &&
-      input.op==='enqueue' && typeof target.promptOverride==='string' &&
-      input.text===target.promptOverride.trim() && /^q_[a-z0-9_]{6,48}$/i.test(input.itemId) &&
+  if (name===queue && body.name===send && !target.answerQuestion && !target.steer && target.questionId===undefined &&
+      valid(target.expectedSessionId) && input.op==='enqueue' && typeof target.promptOverride==='string' &&
+      input.text===target.promptOverride.trim() && /^q_mobile_[a-f0-9]{40}$/.test(input.itemId) &&
       Object.keys(input).every(k=>['pageId','nodeId','expectedSessionId','op','text','itemId'].includes(k))) return
   if ((name===send || name===stop) && name===body.name) return
   forbidden()
@@ -84,7 +84,7 @@ export function hubDevices(file,auth) {
     const device={id,hash:key('files'),sent:new Set()}
     const share={device,pageId,allPages}
     const scope={enabled:true,token:config.token}
-    let active=0,writing=false
+    let active=0
     async function request(body,token,signal) {
       checkBody(body)
       const {name,input}=body
@@ -94,9 +94,8 @@ export function hubDevices(file,auth) {
             typeof input.expectedSessionId!=='string')) ||
           (name===send && !valid(input.requestId,128))) forbidden()
       const write=name===send || name===stop
-      if (active>=8 || (name===send && (writing || device.sent.size>=65536))) fail(429,'当前请求过多，请稍后核对')
+      if (active>=8 || (name===send && device.sent.size>=65536)) fail(429,'当前请求过多，请稍后核对')
       active++
-      if (name===send) writing=true
       const guard=()=>{
         signal.throwIfAborted()
         if (auth.verify(token).username!==username) forbidden()
@@ -128,7 +127,6 @@ export function hubDevices(file,auth) {
         unavailable()
       } finally {
         active--
-        if (name===send) writing=false
       }
     }
     mapped.set(username,{info:{id,name,label},request})

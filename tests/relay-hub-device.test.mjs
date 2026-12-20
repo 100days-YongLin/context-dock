@@ -228,3 +228,51 @@ test('direct download requires a current file handle and filters server secrets'
   base64=Buffer.from(hubToken).toString('base64')
   assert.equal((await request('claimDelivery',input)).ok,false)
 })
+
+test('mobile shares cannot set Hub limits or override engine authority while queuing',async t=>{
+  const {request,calls,node,snapshot}=await fixture(t)
+  node.liveState='working'
+  node.accessMode='full'
+  snapshot.hubMode='standalone'
+  snapshot.catalog.hosts[0].accessMode='default'
+  snapshot.orcaSessions=[{...target,orcaSessionId:'session',host:'worker',agent:'codex',runtime:'direct',state:'working'}]
+  for (const name of ['setAccessLimit','getAccessMode','setAccessMode','queue'])
+    assert.equal((await request(name,{...target,mode:'full',confirmed:true})).status,403)
+  for (const field of ['accessMode','accessLimit','adminToken','expectedQueueRevision','op','itemId','host'])
+    assert.equal((await request('runNode',{...write,[field]:'full'})).status,403)
+  assert.equal(calls.length,0)
+  const receipt=(await request('runNode',write)).output
+  assert.equal(receipt.dispatchQueued,true)
+  assert.equal(receipt.pages[0].nodes[0].accessMode,'default')
+  assert.deepEqual(calls.map(c=>c.name),['mindflow.getSnapshot','mindflow.queue'])
+  assert.doesNotMatch(JSON.stringify(receipt),/q_mobile_|accessLimit|adminToken|full/)
+})
+
+test('overlapping mobile messages reach the Hub FIFO in order and refresh each receipt',async t=>{
+  const {node,request,calls,overrideHook}=await fixture(t)
+  node.liveState='working'
+  node.messageQueue=[]
+  const first=Promise.withResolvers(),release=Promise.withResolvers()
+  overrideHook(async name=>{
+    if (name!=='mindflow.queue') return
+    const {itemId:id,text}=calls.at(-1).input
+    if (text==='first') { first.resolve();await release.promise }
+    node.messageQueue.push({id,text})
+  })
+  const post=text=>request('runNode',{...write,promptOverride:text,requestId:text})
+  const one=post('first')
+  await first.promise
+  const two=post('second')
+  await new Promise(resolve=>setTimeout(resolve,30))
+  release.resolve()
+  const results=await Promise.all([one,two])
+  assert.deepEqual(results.map(r=>r.status),[200,200])
+  for (const [i,r] of results.entries()) {
+    assert.equal(r.output.dispatchQueued,true)
+    const card=r.output.pages[0].nodes[0]
+    assert.equal(card.queueCount,i+1)
+    assert.deepEqual(card.queuePreview,['first','second'].slice(0,i+1))
+  }
+  assert.deepEqual(calls.map(c=>c.name),['mindflow.getSnapshot','mindflow.queue','mindflow.getSnapshot','mindflow.queue'])
+  assert.deepEqual((await request('getSnapshot')).output.pages[0].nodes[0].queuePreview,['first','second'])
+})

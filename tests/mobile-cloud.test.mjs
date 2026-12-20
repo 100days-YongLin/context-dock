@@ -41,6 +41,7 @@ function fixture(t) {
     if (name==='mindflow.readChat') return f.chat
     if (name==='mindflow.downloadTaskFile') return {base64:'AQD/'}
     if (name==='mindflow.stopNode') return {mode:'stopped',snapshot:f.snap}
+    if (name==='mindflow.queue') return {snapshot:f.snap}
     return f.snap
   }
   t.mock.method(globalThis,'fetch',async(url,options)=>{
@@ -619,4 +620,31 @@ test('failed shared snapshots do not poison the next history read',async t=>{
   f.deliver(job('next','readChat',target))
   await until(()=>f.results.length===3)
   assert.equal(f.results.at(-1).response.output.orcaSessionId,'sid')
+})
+
+test('cloud connector admits consecutive busy jobs while preserving per-job guards and receipt order',async t=>{
+  const f=fixture(t)
+  const node=f.snap.pages[0].nodes[0]
+  Object.assign(node,{liveState:'working',messageQueue:[]})
+  await f.start()
+  await until(()=>f.deliver)
+  const release=Promise.withResolvers()
+  f.onAction=async(name,input)=>{
+    if (name!=='mindflow.queue') return
+    await release.promise
+    node.messageQueue.push({id:input.itemId,text:input.text})
+  }
+  const jobs=['alpha','beta','gamma'].map(text=>job(text,'runNode',{...target,requestId:text,promptOverride:text}))
+  const first=f.deliver
+  f.queue.push(...jobs.slice(1))
+  first(jobs[0])
+  await until(()=>first!==f.deliver)
+  release.resolve()
+  await until(()=>f.results.length===3)
+  for (const [i,item] of jobs.entries()) {
+    const {output}=f.results.find(r=>r.id===item.id).response
+    assert.equal(output.dispatchQueued,true)
+    assert.deepEqual(output.pages[0].nodes[0].queuePreview,jobs.slice(0,i+1).map(j=>j.id))
+  }
+  assert.equal(f.actions.filter(c=>c.name==='mindflow.queue').length,3)
 })

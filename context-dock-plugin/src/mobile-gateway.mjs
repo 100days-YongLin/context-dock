@@ -206,16 +206,16 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
       const download=body.name==='mindflow.claimDelivery'
       if (download) limit(s.rates,'download:'+device.id,12,now())
       if (write) limit(s.rates,'write:'+device.id,20,now())
-      if (s.inFlight>=8 || (write && s.writing)) deny('请求处理中，请稍后重试',429)
+      if (s.inFlight>=8) deny('请求处理中，请稍后重试',429)
       s.inFlight++
-      if (write) s.writing=true
       try {
         const output=await mobileAction(body,s.pageId,async(name,input)=>{
           check(s,device)
+          if (res.destroyed) deny()
           const value=await dispatch(name,input)
           check(s,device)
           return value
-        },device,scope())
+        },device,scope(),s)
         check(s,device)
         if (download) {
           res.setHeader('Content-Type','application/octet-stream')
@@ -232,7 +232,6 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
         res.end(JSON.stringify({ok:true,output,...lifetime(device,now())},(_,v)=>token && typeof v==='string' && v.includes(token)?'[已隐藏]':v))
       } finally {
         s.inFlight--
-        if (write) s.writing=false
       }
     } catch (err) {
       res.statusCode=err?.mobileSafe?err.statusCode:502

@@ -20,13 +20,18 @@ const runtime=n=>n.runtime==='direct'?'direct':'orca'
 const pending=n=>!!(n.hasPendingQuestion || n.pendingQuestionKey || n.pendingQuestion)
 const blocked=n=>!!(n.sessionBlocked || n.sessionOccupied || n.blocked)
 const backlog=n=>Array.isArray(n.messageQueue)?n.messageQueue:[]
-const failedQueue=n=>!!n.queueFailure || backlog(n).some(item=>item?.sendError)
+const staleItem=(n,item)=>item?.expectedSessionId!==undefined && item.expectedSessionId!==(n.orcaSessionId ?? '')
+const failedQueue=n=>!!n.queueFailure || backlog(n).some(item=>item?.sendError || staleItem(n,item))
 const needsQueue=n=>n.liveState==='working' || backlog(n).length>0
 
 // Index once per snapshot. A duplicated session identifier cannot prove
 // which device owns a write, even if both workers report the same label.
 function lookup(snap) {
-  const hosts=new Map((snap.catalog?.hosts || []).map(h=>[h.id,h]))
+  const hub=snap.hubMode==='standalone' || snap.hubMode==='remote-bridged'
+  const hosts=new Map()
+  for (const h of snap.catalog?.hosts || []) {
+    if (valid(h?.id)) hosts.set(h.id,hosts.has(h.id)?null:h)
+  }
   const sessions=new Map()
   for (const a of snap.orcaSessions || []) {
     if (a?.orcaSessionId) sessions.set(a.orcaSessionId,sessions.has(a.orcaSessionId)?null:a)
@@ -35,8 +40,12 @@ function lookup(snap) {
     const host=n.sessionHost || n.launchedHost || n.host
     const live=sessions.get(n.orcaSessionId)
     const device=hosts.get(host)
-    const mismatch=live===null || (live && host && live.host && live.host!==host)
-    return {host,device,session:mismatch?undefined:live,uncertain:mismatch ||
+    const mismatch=live===null || device===null || (live && host && live.host && live.host!==host) ||
+      (hub && n.launchedHost && n.launchedHost!==host)
+    // A standalone Hub supplies both registries. Older local snapshots may
+    // lack them, but an ambiguous or conflicting binding is never actionable.
+    const unverified=hub && (!valid(host) || host==='auto' || device?.online!==true || !live || live.host!==host)
+    return {host,device,hub,mismatch,session:mismatch?undefined:live,uncertain:mismatch || unverified ||
       (Array.isArray(snap.orcaSessions) && !live) || device?.online===false}
   }
 }
@@ -47,7 +56,7 @@ function canQueue(n,{host,session,uncertain}) {
       (session.runtime && session.runtime!==runtime(n)) ||
       (session.agent && n.agent && session.agent!==n.agent) ||
       !['working','idle','done',undefined].includes(session.state))) return false
-  return !!n.orcaSessionId && needsQueue(n) && ['working','idle','done'].includes(n.liveState) &&
+  return valid(n.orcaSessionId) && needsQueue(n) && ['working','idle','done'].includes(n.liveState) &&
     !n.planId && !pending(n) && !blocked(n) && !n.queuePaused && !failedQueue(n) &&
     !n.handoffFrom && backlog(n).length<20
 }
@@ -57,13 +66,16 @@ function canQueue(n,{host,session,uncertain}) {
 function queuePreview(n) {
   const result=[]
   for (const q of backlog(n)) {
-    if (!q || q.dispatchedBy || q.workflow || q.subagentLaunch || q.questionRelay || q.answerQuestion ||
+    if (!q || staleItem(n,q) || q.dispatchedBy || q.workflow || q.subagentLaunch || q.questionRelay || q.answerQuestion ||
+        q.hidden || q.private || q.targetWorkDir || q.questionId ||
         q.role && q.role!=='user' || q.kind && q.kind!=='message' ||
         [q.images,q.files,q.fileMeta,q.imageMeta].some(a=>a?.length)) continue
     const message=value(q.text).trim()
     if (!message || /^【|^────|【(?:附件文件|附图|上游|本节点|当前节点)|orca_session_id:|[\\/]|\b(?:bearer|token|password|secret|api[_-]?key)\b/i.test(message)) continue
+    if (/(?:q_|node_|page_|worker_)[a-z0-9_-]{4,}|[a-f0-9]{8}-[a-f0-9-]{27}|%2f|%5c|(?:session|question|item|request|device)Id\s*[:=]/i.test(message) ||
+        [q.id,n.orcaSessionId].some(id=>valid(id) && (message===id || id.length>=8 && message.includes(id)))) continue
     result.push([...message.replace(/[\p{C}\s]+/gu,' ').slice(0,160)].slice(0,80).join(''))
-    if (result.length===3) break
+    if (result.length===20) break
   }
   return result
 }
@@ -76,14 +88,25 @@ function isoTime(...values) {
   return ''
 }
 
+// Only the Hub's online host catalog incorporates the administrator's limit.
+// A persisted node, a raw Worker mode and the sharing Mac are not authorities.
+function accessInfo(n,{hub,host,device,session,uncertain}) {
+  if (!hub || runtime(n)!=='direct' || n.planId || uncertain || host!==n.sessionHost ||
+      n.host!==host || session?.runtime!=='direct' || session.agent!==n.agent ||
+      session.state==='offline' || n.liveState==='offline') return {}
+  const mode=device?.accessMode
+  return mode==='default' || mode==='full'?{accessMode:mode}:{}
+}
+
 function nodeInfo(n,owner) {
   const {host,session,device}=owner
   const label=text(device?.label || session?.hostLabel || n.hostLabel,96).trim()
   return {
-    host:label && !/[\\/\p{C}]/u.test(label)?label:host==='local'?'本机':host==='auto'?'自动选择':'',
+    ...accessInfo(n,owner),
+    host:label && label!==host && !/[\\/\p{C}]/u.test(label)?label:host==='local'?'本机':host==='auto'?'自动选择':'',
     lastActivityAt:isoTime(session?.lastActivityAt,n.lastActivityAt,n.lastProgress?.lastActivityAt,session?.updatedAt,n.updatedAt),
     queueCount:backlog(n).length,queuePaused:!!n.queuePaused,queueFailed:failedQueue(n),
-    queuePreview:queuePreview(n),canQueue:canQueue(n,owner)
+    queuePreview:owner.mismatch?[]:queuePreview(n),canQueue:canQueue(n,owner)
   }
 }
 
@@ -287,19 +310,64 @@ async function claimHubFile(page,node,target,id,device,scope,call) {
   }
 }
 
+// A retry may reach the opposite route after the node becomes idle or busy.
+// Older servers return no replay metadata. Never turn an unresolved receipt
+// or a withdrawal into a new success.
+function queuedReceipt(result,legacyQueued) {
+  if (result.dispatchReplay===undefined) return result.dispatchQueued===undefined?legacyQueued:result.dispatchQueued===true
+  if (result.dispatchReplay==='queued') return true
+  if (result.dispatchReplay==='sent') return false
+  deny('此请求已处理或结果未确认，请刷新核对原会话，勿重复发送',409)
+}
+
 // Only the projection can construct this restricted queue mutation. The Hub
 // accepts q_ plus 6–48 alphanumeric/underscore characters as a durable receipt.
-async function enqueue(call,target,prompt,requestId) {
+async function enqueue(call,target,prompt,requestId,host) {
   const itemId='q_mobile_'+createHash('sha256').update(requestId).digest('hex').slice(0,40)
   const result=await call('mindflow.queue',{...target,op:'enqueue',itemId,text:prompt})
   const snap=result?.snapshot
   const node=findTask(findMobilePage(snap,target.pageId),target.nodeId)
-  if (node.orcaSessionId!==target.expectedSessionId)
+  if (node.orcaSessionId!==target.expectedSessionId || (node.sessionHost || node.launchedHost || node.host)!==host)
     deny('会话已变化，请核对原待发队列，勿重复发送',409)
-  return {...view(snap,target.pageId),dispatchQueued:true}
+  return {...view(snap,target.pageId),dispatchQueued:queuedReceipt(result,true)}
 }
 
-export async function mobileAction(body,pageId,call,device,scope={}) {
+// Keep overlapping preflights in arrival order for one share and binding.
+// Only the Hub stores messages. A slow direct send releases the preflight
+// immediately, but overlapping calls must still prove they can enqueue.
+const writes=new WeakMap()
+async function orderedWrite(owner,pageId,name,input,call,project) {
+  let tasks=writes.get(owner)
+  if (!tasks) writes.set(owner,tasks=new Map())
+  const key=JSON.stringify([pageId,input.nodeId,input.expectedSessionId])
+  const current=tasks.get(key)
+  const exclusive=name===stop || input.answerQuestion===true
+  if (current && (current.exclusive || (exclusive && name!==stop)))
+    deny('正在处理上一条指令，请稍后核对',429)
+  const lane=name===stop || !current?{active:0,exclusive}:current
+  const previous=lane.tail
+  const {promise,resolve}=Promise.withResolvers()
+  lane.tail=promise
+  lane.active++
+  tasks.set(key,lane)
+  try {
+    if (previous) await previous
+    const guarded=(action,args)=>{
+      if (tasks.get(key)!==lane) deny('任务已停止，请刷新核对',409)
+      if (action===send) {
+        if (previous) deny('请刷新后核对原会话，勿重复发送',409)
+        resolve()
+      }
+      return call(action,args)
+    }
+    return await project(guarded)
+  } finally {
+    resolve()
+    if (--lane.active===0 && tasks.get(key)===lane) tasks.delete(key)
+  }
+}
+
+export async function mobileAction(body,pageId,call,device,scope={},owner=device) {
   if (!body || typeof body!=='object' || Array.isArray(body) ||
       Object.keys(body).some(k=>!['name','input'].includes(k))) deny()
   const {name,input={}}=body
@@ -309,6 +377,12 @@ export async function mobileAction(body,pageId,call,device,scope={}) {
   if (name===claim) keys.push('fileId')
   if (name===send) keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer')
   if (Object.keys(input).some(k=>!keys.includes(k))) deny()
+  if (name===send || name===stop)
+    return orderedWrite(owner,pageId,name,input,call,guarded=>projectAction(name,input,pageId,guarded,device,scope))
+  return projectAction(name,input,pageId,call,device,scope)
+}
+
+async function projectAction(name,input,pageId,call,device,scope) {
   const snap=await call(snapshot,{})
   const page=findMobilePage(snap,pageId)
   if (name===snapshot) return view(snap,pageId)
@@ -361,9 +435,9 @@ export async function mobileAction(body,pageId,call,device,scope={}) {
   // Reserve before the only write. Never retry a missing receipt as a direct send.
   device.sent.add(id)
   const requestId='mobile:'+device.id+':'+id
-  if (!answer && needsQueue(node)) return enqueue(call,target,prompt,requestId)
+  if (!answer && needsQueue(node)) return enqueue(call,target,prompt,requestId,node.sessionHost || node.launchedHost || node.host)
   const result=await call(send,{...target,runtime:runtime(node),promptOverride:prompt,
     requestId,...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
-  return {...view(result,pageId),dispatchQueued:result.dispatchQueued===true,
+  return {...view(result,pageId),dispatchQueued:queuedReceipt(result,false),
     ...(answer && {answerDelivery:result.answerDelivery==='confirmed'?'confirmed':'requested'})}
 }

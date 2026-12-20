@@ -64,11 +64,12 @@ test('phone and PC share live Hub progress, owner routing and a single confirmed
   }
   const pc=async()=> (await api('request',{name:'mindflow.getSnapshot',input:{}})).output
   const node=(snap,w)=>snap.pages.find(p=>p.id==='board').nodes.find(n=>n.id===w.id)
-  async function heartbeat(w,state=w.row.state,answer='') {
+  async function heartbeat(w,state=w.row.state,answer='',accessMode) {
     const now=Math.max(Date.now(),w.row.updatedAt+1)
     Object.assign(w.row,{state,lastActivityAt:now,updatedAt:now,lastAssistantMessage:answer})
     const {jobs}=await api('worker/heartbeat',{workerId:w.id,label:w.label,agents:[w.row],
-      capabilities:{orcaAvailable:false,directEngines:{[w.row.agent]:true}}})
+      capabilities:{orcaAvailable:false,directEngines:{[w.row.agent]:true},
+        ...(accessMode && {accessMode,accessLimit:true})}})
     assert.deepEqual(jobs,[])
   }
   async function claim(w,type) {
@@ -124,6 +125,14 @@ test('phone and PC share live Hub progress, owner routing and a single confirmed
     return desktop
   }
   await compare(directory.initialSnapshot.output)
+  assert.equal(node(directory.initialSnapshot.output,a).accessMode,undefined)
+  await heartbeat(a,'working','','full')
+  await heartbeat(b,'done','','default')
+  const scoped=await snapshot()
+  assert.equal(node(scoped,a).accessMode,'full')
+  assert.equal(node(scoped,b).accessMode,'default')
+  await heartbeat(b)
+  assert.equal(node(await snapshot(),b).accessMode,undefined)
   assert.deepEqual((await phone('devices',{initialSnapshot:true},other)).devices,[])
   for (const [op,input] of [['readChat',a.target],['runNode',send(a,'unauthorized')]]) {
     assert.equal((await request(op,input,other)).status,404)
@@ -232,4 +241,48 @@ test('phone and PC share live Hub progress, owner routing and a single confirmed
   assert.equal(rejected.ok,false)
   assert.match(rejected.error,/会话已切换/)
   assert.equal((await api('worker/activity?workerId='+b.id)).pendingMutations,0)
+})
+
+test('four overlapping sends per burst fill exactly one 20-item Hub FIFO with synchronized phone receipts',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'phone-burst-'))
+  const before={...process.env}
+  const env={HOME:root,TMPDIR:root,PATH:'',MINDFLOW_DISABLE_QUEUE_DRAIN:'0'}
+  Object.assign(process.env,env)
+  t.after(()=>{
+    for (const key of Object.keys(env)) {
+      if (before[key]===undefined) delete process.env[key]
+      else process.env[key]=before[key]
+    }
+    fs.rmSync(root,{recursive:true,force:true})
+  })
+  const w=worker('busy','codex','working')
+  const token=randomUUID(),mapping=path.join(root,'mapping.json')
+  fs.writeFileSync(path.join(root,'hub-state.json'),JSON.stringify({pages:[{id:'board',nodes:[w.node]}]}))
+  const {server}=createStandaloneHub({dataDir:root,authToken:token})
+  const url=await listen(t,server)
+  const beat=await http(url+'/api/worker/heartbeat',token,{workerId:w.id,agents:[w.row],
+    capabilities:{directEngines:{codex:true},accessLimit:true,accessMode:'default'}})
+  assert.equal(beat.ok,true)
+  fs.writeFileSync(mapping,JSON.stringify({url,token,accounts:[{username:'owner',pageId:'board'}]}),{mode:0o600})
+  const {hubDevices}=await import('../mindflow-relay/hub-device.mjs')
+  const device=hubDevices(mapping,{hasAccount:()=>true,verify:()=>({username:'owner'})}).get('owner')
+  const phone=async(name,input={})=>(await device.request({name:'mindflow.'+name,input},'test-token',AbortSignal.timeout(6000))).output
+  const send=text=>phone('runNode',{...w.target,requestId:randomUUID(),promptOverride:text,runtime:'direct'})
+  const texts=Array.from({length:20},(_,i)=>'ordinary '+(i+1))
+  const card=view=>view.pages[0].nodes[0]
+  for (let start=0;start<20;start+=4) {
+    const replies=await Promise.all(texts.slice(start,start+4).map(send))
+    for (const [i,r] of replies.entries()) {
+      const size=start+i+1
+      assert.equal(r.dispatchQueued,true)
+      assert.equal(card(r).queueCount,size)
+      assert.equal(card(r).canQueue,size<20)
+      assert.deepEqual(card(r).queuePreview,texts.slice(0,size))
+      assert.doesNotMatch(JSON.stringify(r),/q_mobile_|messageQueue|fixture-private/)
+    }
+    assert.deepEqual(card(await phone('getSnapshot')),card(replies.at(-1)))
+  }
+  await assert.rejects(send('overflow'),{statusCode:409})
+  const pc=await http(url+'/api/request',token,{name:'mindflow.getSnapshot',input:{}})
+  assert.deepEqual(card(pc.output).messageQueue.map(q=>q.text),texts)
 })

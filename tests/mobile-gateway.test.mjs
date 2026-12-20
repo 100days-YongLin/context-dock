@@ -319,3 +319,22 @@ test('loopback Dashboard manages a page-scoped phone session for local and bridg
   dashboard.stopDashboardServer()
   await assert.rejects(request(remote.phone,'/'))
 })
+
+test('LAN busy sends overlap without a share-wide write rejection',async t=>{
+  const node={...snap.pages[0].nodes[0],liveState:'working',messageQueue:[]}
+  const view={pages:[{id:pageId,nodes:[node]}]}
+  const f=fixture(t,{dispatch:async(name,input)=>{
+    if (name==='mindflow.getSnapshot') return view
+    assert.equal(name,'mindflow.queue')
+    await delay(35)
+    node.messageQueue.push({id:input.itemId,text:input.text})
+    return {snapshot:view}
+  }})
+  await f.open()
+  const {cookie}=await f.authorize()
+  const replies=await Promise.all(['first','second'].map(text=>f.send('/api/request',{
+    name:'mindflow.runNode',input:{...target,promptOverride:text,requestId:text}},{cookie})))
+  assert.deepEqual(replies.map(r=>r.status),[200,200])
+  assert.deepEqual(replies.map(r=>r.body.output.pages[0].nodes[0].queueCount).sort(),[1,2])
+  assert.deepEqual(node.messageQueue.map(q=>q.text).sort(),['first','second'])
+})

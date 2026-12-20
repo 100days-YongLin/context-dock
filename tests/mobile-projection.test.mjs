@@ -48,9 +48,9 @@ test('phone projections share one snapshot revision, scoped device activity and 
   assert.equal(n.host,'Work Mac')
   assert.equal(n.lastActivityAt,'2023-11-14T22:13:20.000Z')
   assert.equal(n.queueCount,9)
-  assert.deepEqual(n.queuePreview,['first line','second','third'])
+  assert.deepEqual(n.queuePreview,['first line','second','third','fourth'])
   assert.equal(n.canQueue,true)
-  assert.doesNotMatch(JSON.stringify(all),/private|fourth|messageQueue/)
+  assert.doesNotMatch(JSON.stringify(all),/private|messageQueue/)
   node.messageQueue[0].sendError='private error'
   const failed=(await lan('getSnapshot',{})).pages[0].nodes[0]
   assert.equal(failed.queueFailed,true)
@@ -278,5 +278,134 @@ test('mobile projection recognizes actual relay envelopes across wording changes
     const chat=await read('readChat',target)
     assert.deepEqual(chat.entries.map(e=>e.text),kept)
     assert.deepEqual(chat.pendingQuestion,f.chat.pendingQuestion)
+  }
+})
+
+test('only a matching online Hub device can supply the effective direct mode',async()=>{
+  const f=fixture()
+  const host=f.snap.catalog.hosts[0],live=f.snap.orcaSessions[1]
+  Object.assign(f.node,{accessMode:'full',accessLimit:'full',launchedHost:'w'})
+  Object.assign(live,{runtime:'direct',agent:'codex',accessMode:'full'})
+  const card=async()=> (await f.cloud('getSnapshot',{})).pages[0].nodes[0]
+  host.accessMode='default'
+  assert.equal((await card()).accessMode,undefined)
+  for (const mode of ['standalone','remote-bridged']) {
+    f.snap.hubMode=mode
+    assert.equal((await card()).accessMode,'default')
+    assert.equal((await card()).accessLimit,undefined)
+    host.accessMode='full'
+    assert.equal((await card()).accessMode,'full')
+    host.accessMode='default'
+  }
+  for (const [row,key,wrong] of [[host,'accessMode','other'],[host,'accessMode',undefined],[host,'online',false],
+    [live,'agent','antigravity'],[live,'host','wrong'],[live,'runtime','orca'],[f.node,'runtime','orca'],
+    [f.node,'sessionHost','wrong'],[f.node,'launchedHost','wrong'],[f.node,'host','wrong']]) {
+    const old=row[key]
+    row[key]=wrong
+    assert.equal((await card()).accessMode,undefined)
+    row[key]=old
+  }
+  for (const rows of [f.snap.catalog.hosts,f.snap.orcaSessions]) {
+    rows.push({...rows.at(-1)})
+    assert.equal((await card()).accessMode,undefined)
+    assert.equal((await card()).canQueue,false)
+    await assert.rejects(f.cloud('runNode',send))
+    rows.pop()
+  }
+  assert.equal(f.writes.length,0)
+})
+
+test('queue summaries never reveal hidden payloads, internal handles or fallback host IDs',async()=>{
+  const f=fixture()
+  const host=f.snap.catalog.hosts[0]
+  host.label=host.id
+  f.node.messageQueue=[{id:'q_private',text:'q_private'},{text:'worker_internal'},{text:'%2Fprivate'},
+    {text:'private',hidden:true},{text:'private',private:true},{text:'private',targetWorkDir:'/fixture'},
+    {text:'private',questionId:'q'},{text:'itemId=private'},{text:'next task'}]
+  const card=(await f.cloud('getSnapshot',{})).pages[0].nodes[0]
+  assert.equal(card.host,'')
+  assert.equal(card.queueCount,9)
+  assert.deepEqual(card.queuePreview,['next task'])
+  assert.doesNotMatch(JSON.stringify(card),/private|internal|fixture|itemId/)
+})
+
+test('the Hub receipt wins over the current busy state without exposing its internal record',async()=>{
+  for (const state of ['working','done']) {
+    for (const dispatchReplay of ['queued','sent','withdrawn','unconfirmed','settled']) {
+      const f=fixture()
+      f.node.liveState=state
+      f.write=async name=>name==='mindflow.queue'?{snapshot:f.snap,dispatchReplay}:{...f.snap,dispatchReplay}
+      const pending=f.cloud('runNode',send)
+      if (dispatchReplay==='queued' || dispatchReplay==='sent') {
+        const output=await pending
+        assert.equal(output.dispatchQueued,dispatchReplay==='queued')
+        assert.equal(output.dispatchReplay,undefined)
+      } else await assert.rejects(pending,{statusCode:409})
+      assert.equal(f.writes.length,1)
+    }
+  }
+})
+
+test('rebound queue text stays private and a changed device cannot confirm enqueue',async()=>{
+  const f=fixture()
+  f.node.messageQueue=[{text:'previous session',expectedSessionId:'old'}]
+  const card=(await f.cloud('getSnapshot',{})).pages[0].nodes[0]
+  assert.equal(card.canQueue,false)
+  assert.equal(card.queueFailed,true)
+  assert.deepEqual(card.queuePreview,[])
+  await assert.rejects(f.cloud('runNode',send),{statusCode:409})
+  assert.equal(f.writes.length,0)
+  f.node.messageQueue=[]
+  f.write=async()=>{
+    f.node.sessionHost='other'
+    return {snapshot:f.snap}
+  }
+  await assert.rejects(f.cloud('runNode',send),{statusCode:409})
+  assert.equal(f.writes.length,1)
+})
+
+test('an active direct dispatch permits only verified busy follow-ups and never a second immediate launch',async()=>{
+  const f=fixture()
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  f.node.liveState='done'
+  f.write=async(name,input)=>{
+    if (name==='mindflow.runNode') {
+      started.resolve()
+      await release.promise
+      return f.snap
+    }
+    assert.equal(name,'mindflow.queue')
+    ;(f.node.messageQueue??=[]).push({text:input.text})
+    return {snapshot:f.snap}
+  }
+  const first=f.cloud('runNode',send)
+  await started.promise
+  try {
+    await assert.rejects(f.cloud('runNode',{...send,requestId:'idle'}),{statusCode:409})
+    f.node.liveState='working'
+    const queued=await f.cloud('runNode',{...send,requestId:'busy'})
+    assert.equal(queued.dispatchQueued,true)
+    assert.deepEqual(queued.pages[0].nodes[0].queuePreview,['ordinary'])
+    assert.deepEqual(f.writes.map(w=>w.name),['mindflow.runNode','mindflow.queue'])
+  } finally { release.resolve();await first }
+})
+
+test('queued followers recheck pause and stop before writing',async()=>{
+  for (const stop of [false,true]) {
+    const f=fixture()
+    const started=Promise.withResolvers(),release=Promise.withResolvers()
+    f.write=async name=>{
+      if (name==='mindflow.queue') { started.resolve();await release.promise }
+      return {snapshot:f.snap}
+    }
+    const first=f.cloud('runNode',send)
+    await started.promise
+    const follow=f.cloud('runNode',{...send,requestId:'later'})
+    if (stop) await f.cloud('stopNode',target)
+    else f.node.queuePaused=true
+    release.resolve()
+    await first
+    await assert.rejects(follow,{statusCode:409})
+    assert.equal(f.writes.filter(w=>w.name==='mindflow.queue').length,1)
   }
 })

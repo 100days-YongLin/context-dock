@@ -126,8 +126,7 @@ export async function cloudAction(s,body,call,scope={}) {
 async function execute(s,body,call,scope,changed) {
   const {name}=body
   const write=name==='mindflow.runNode' || name==='mindflow.stopNode'
-  if (write && s.writing) fail('正在处理上一条指令，请稍后核对')
-  if (write) s.writing=true
+  if (write) s.writing=(s.writing || 0)+1
   try {
     const output=await cloudAction(s,body,call,scope)
     const secrets=[s.account.token,scope.token]
@@ -144,7 +143,7 @@ async function execute(s,body,call,scope,changed) {
           ['mindflow.mobile.connection.v1',s.binding,s.pageId])).digest('hex')
     }
     return {ok:true,output:projected}
-  } finally { if (write) s.writing=false }
+  } finally { if (write) s.writing-- }
 }
 
 export function createMobileCloud({dispatch,scope,changed=()=>{}}) {

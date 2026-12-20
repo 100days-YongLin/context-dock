@@ -3,6 +3,7 @@ import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {questionRef} from './question-relay.mjs'
 import {sendQuestionAnswer} from './handoff.mjs'
+import {readOrcaHistory} from './history.mjs'
 
 const refuse=message=>Object.assign(Error(message),{notSent:true})
 
@@ -27,7 +28,8 @@ export async function answerLocalOrca({root,run,read,node,expectedSessionId:sid,
   let pinned
   async function checkedRun(args,opts) {
     if (args[0]==='agent' && args[1]==='send') {
-      const chat=await read(sid).catch(()=>null)
+      const current=environment==='local' ? readOrcaHistory(run,sid,null,'',{questionOnly:true}) : read(sid)
+      const chat=await current.catch(()=>{throw refuse('暂时无法核对原问题，未发送，请刷新后再试')})
       const ref=questionRef(sid,chat)
       if (!ref || chat.orcaSessionId!==sid || chat.archived || chat.readOnly ||
           (pinned && pinned!==ref) || (relay?ref:chat.pendingQuestion.id)!==questionId ||

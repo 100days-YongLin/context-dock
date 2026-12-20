@@ -1,0 +1,259 @@
+package app.mindflow.mobile;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.PixelCopy;
+import android.widget.FrameLayout;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.time.Instant;
+import java.util.ArrayList;
+
+/** Offline instrumentation. The fixture has no network permission and never starts LAN discovery. */
+public final class FeedTest extends Instrumentation {
+    public static final class Host extends Activity {}
+    private static void check(boolean ok,String reason) { if (!ok) throw new AssertionError(reason); }
+
+    private static JSONObject node(String id,String title,String state) throws Exception {
+        return new JSONObject().put("id",id).put("title",title).put("liveState",state)
+            .put("host","设计工作站").put("runtime","direct").put("agent","codex")
+            .put("lastActivityAt",Instant.now().toString()).put("orcaSessionId","s"+id);
+    }
+
+    private static JSONObject entry(int i,String kind,String text) throws Exception {
+        return new JSONObject().put("ordinal",i).put("kind",kind).put("role",i==1?"user":"assistant").put("text",text);
+    }
+
+    private static JSONObject file(String id,String name) throws Exception {
+        return new JSONObject().put("id",id).put("name",name).put("size",512);
+    }
+
+    private static String labels(View view) {
+        if (view instanceof TextView) return ((TextView)view).getText().toString();
+        StringBuilder text=new StringBuilder();
+        if (view instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)view;
+            for (int i=0;i<group.getChildCount();i++) text.append(labels(group.getChildAt(i))).append('|');
+        }
+        return text.toString();
+    }
+
+    private static ViewGroup row(WorkspaceFeed feed,int i) {
+        return (ViewGroup)feed.getView(i,null,feed.list);
+    }
+
+    private static void set(WorkspaceView view,String name,Object value) throws Exception {
+        Field f=WorkspaceView.class.getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(view,value);
+    }
+
+    private interface Action { void run() throws Exception; }
+
+    private void ui(Action action) throws Exception {
+        AtomicReference<Throwable> error=new AtomicReference<>();
+        runOnMainSync(()->{
+            try { action.run(); } catch (Throwable t) { error.set(t); }
+        });
+        if (error.get()!=null) throw new AssertionError(error.get());
+    }
+
+    private static TextView find(View v,String text) {
+        if (v instanceof TextView && text.contentEquals(((TextView)v).getText())) return (TextView)v;
+        if (v instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)v;
+            for (int i=0;i<group.getChildCount();i++) {
+                TextView child=find(group.getChildAt(i),text);
+                if (child!=null) return child;
+            }
+        }
+        return null;
+    }
+
+    // A nonempty TextView can still paint no glyphs in a weighted tab.
+    private static void checkInk(Bitmap bmp,View parent,String label) {
+        TextView tab=find(parent,label);
+        check(tab!=null && tab.isShown(),label+" missing");
+        int[] xy=new int[2],origin=new int[2];
+        tab.getLocationInWindow(xy);
+        parent.getLocationInWindow(origin);
+        int ink=0,expected=tab.getCurrentTextColor();
+        for (int y=tab.getHeight()/4;y<3*tab.getHeight()/4;y++) {
+            for (int x=tab.getWidth()/4;x<3*tab.getWidth()/4;x++) {
+                int pixel=bmp.getPixel(xy[0]-origin[0]+x,xy[1]-origin[1]+y);
+                if (Math.abs(Color.red(pixel)-Color.red(expected))+Math.abs(Color.green(pixel)-Color.green(expected))
+                    +Math.abs(Color.blue(pixel)-Color.blue(expected))<32) ink++;
+            }
+        }
+        check(ink>10,label+" blank");
+    }
+
+    private void shot(Host host,View view,String name,String... buttons) throws Exception {
+        CountDownLatch frame=new CountDownLatch(1), copied=new CountDownLatch(1);
+        ui(()->view.postOnAnimation(()->view.postOnAnimation(()->view.postOnAnimation(frame::countDown))));
+        check(frame.await(5,TimeUnit.SECONDS),"frame timeout");
+        int[] xy=new int[2],status={-1};
+        ui(()->view.getLocationInWindow(xy));
+        Bitmap bmp=Bitmap.createBitmap(view.getWidth(),view.getHeight(),Bitmap.Config.ARGB_8888);
+        Rect bounds=new Rect(xy[0],xy[1],xy[0]+view.getWidth(),xy[1]+view.getHeight());
+        PixelCopy.request(host.getWindow(),bounds,bmp,r->{ status[0]=r; copied.countDown(); },new Handler(Looper.getMainLooper()));
+        check(copied.await(5,TimeUnit.SECONDS) && status[0]==PixelCopy.SUCCESS,"PixelCopy "+status[0]);
+        try (FileOutputStream out=getTargetContext().openFileOutput(name+".png",0)) {
+            bmp.compress(Bitmap.CompressFormat.PNG,100,out);
+            ui(()->{ for (String label:buttons) checkInk(bmp,view,label); });
+        } finally { bmp.recycle(); }
+    }
+
+    private WorkspaceView workspace;
+    private LanClient client;
+    private JSONObject page,task,history;
+
+    private void prepare(Host host,boolean dark) throws Exception {
+        Configuration config=new Configuration(host.getResources().getConfiguration());
+        config.uiMode=(config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) |
+            (dark?Configuration.UI_MODE_NIGHT_YES:Configuration.UI_MODE_NIGHT_NO);
+        host.getResources().updateConfiguration(config,host.getResources().getDisplayMetrics());
+        WorkspaceWidgets w=new WorkspaceWidgets(host);
+        JSONObject root=node("a","春季展览筹备","done");
+        task=node("b","整理观众访谈","working").put("parentId","a").put("queueCount",2)
+            .put("canQueue",true).put("queuePreview",new JSONArray().put("再补一组数据").put("生成图表"));
+        JSONObject paused=node("c","检查展区动线","failed").put("parentId","a")
+            .put("queueFailed",true).put("queueCount",1).put("queuePaused",true);
+        JSONObject pending=node("d","确定开幕时间","waiting").put("parentId","a").put("hasPendingQuestion",true);
+        page=new JSONObject().put("id","p").put("title","春季展览").put("nodes",new JSONArray().put(root).put(task).put(paused).put(pending));
+        JSONArray entries=new JSONArray().put(entry(1,"message","总结访谈，列出需要优先处理的反馈。"))
+            .put(entry(2,"progress","读取文件 · 已完成")).put(entry(3,"progress","搜索 · 已完成"))
+            .put(entry(4,"message","## 观众反馈\n\n**动线指引**是最常见的问题。\n\n- 入口增设展区地图\n- 在楼梯旁标注无障碍路线"));
+        JSONObject chat=new JSONObject().put("state","working").put("entries",entries).put("fileHint","误报");
+        ArrayList<JSONObject> saved=new ArrayList<>();
+        WorkspaceFeed feed=new WorkspaceFeed(w,x->{},saved::add);
+        feed.show(page,task,chat,false);
+        check(feed.getCount()==3 && !labels(row(feed,2)).contains("领取"),"no grant");
+        check(!labels(row(feed,1)).contains("读取文件"),"compact progress");
+        row(feed,1).getChildAt(0).performClick();
+        check(labels(row(feed,1)).contains("读取文件"),"progress expands");
+        JSONObject invalid=new JSONObject(chat.toString()).put("files",new JSONArray().put(file("","x"))
+            .put(file("q","x")).put(file("q","x")).put(file("z","dir/x")));
+        feed.show(page,task,invalid,false);
+        check(feed.getCount()==3,"invalid grants");
+        JSONObject one=file("1","访谈摘要.pdf");
+        JSONObject single=new JSONObject(chat.toString()).put("files",new JSONArray().put(one));
+        feed.show(page,task,single,false);
+        check(row(feed,3).getChildCount()==1 && labels(row(feed,3)).contains("访谈摘要.pdf"),"single compact row");
+        row(feed,3).getChildAt(0).performClick();
+        check(saved.isEmpty() && row(feed,3).getChildCount()==2,"no implicit download");
+        JSONObject withFiles=new JSONObject(chat.toString()).put("files",new JSONArray().put(one)
+            .put(file("2","统计表.csv").put("source","hub")));
+        feed.show(page,task,withFiles,false);
+        check(feed.getCount()==4 && !labels(row(feed,3)).contains("领取"),"one disclosure");
+        row(feed,3).getChildAt(0).performClick();
+        ViewGroup files=row(feed,3);
+        check(files.getChildCount()==3,"two files");
+        files.getChildAt(1).performClick();
+        check(saved.size()==1 && saved.get(0)==one,"grant identity");
+        feed.show(page,task,chat,false);
+        files.getChildAt(1).performClick();
+        check(saved.size()==1,"stale grant");
+        if (dark) task.put("guidance","消息正在排队，请等待送达，勿重复发送。");
+        history=dark?chat:withFiles;
+        client=new LanClient(host,null);
+        workspace=new WorkspaceView(host,client,()->{});
+        workspace.pause();
+        set(workspace,"page",page);
+        paint();
+        host.setContentView(workspace,new FrameLayout.LayoutParams(w.dp(320),w.dp(630)));
+    }
+
+    private void paint() throws Exception {
+        Method paint=WorkspaceView.class.getDeclaredMethod("paint");
+        paint.setAccessible(true);
+        paint.invoke(workspace);
+    }
+
+    private void render(Host host,boolean dark) throws Exception {
+        String theme=dark?"dark":"light";
+        try {
+            ui(()->prepare(host,dark));
+            shot(host,workspace,"map-"+theme,"脑图","列表","检查更新");
+            ui(()->find(workspace,"列表").performClick());
+            shot(host,workspace,"tasks-"+theme,"脑图","列表");
+            ui(()->{
+                check(labels(workspace).contains("队列失败") && labels(workspace).contains("待确认"),"task flags");
+                check(labels(workspace).contains("等待子任务"),"parent must agree with map");
+                JSONObject done=new JSONObject(page.toString());
+                JSONArray nodes=done.getJSONArray("nodes");
+                nodes.getJSONObject(1).put("liveState","done");
+                nodes.getJSONObject(3).put("liveState","done").put("hasPendingQuestion",false);
+                set(workspace,"page",done);
+                paint();
+            });
+            waitForIdleSync();
+            ui(()->{
+                check(!labels(workspace).contains("等待子任务"),"stale parent after refresh");
+                set(workspace,"page",page);
+                paint();
+                find(workspace,"脑图").performClick();
+            });
+            shot(host,workspace,"return-"+theme,"脑图","列表");
+            ui(()->{
+                set(workspace,"node",task);
+                set(workspace,"chat",history);
+                paint();
+            });
+            shot(host,workspace,"chat-"+theme,"停止","刷新");
+            ui(()->{
+                check(!labels(workspace).contains("误报"),"unverified hint");
+                check(find(workspace,"排队发送").isShown(),"missing queue action");
+                Field field=WorkspaceView.class.getDeclaredField("guidance");
+                field.setAccessible(true);
+                check(!((View)field.get(workspace)).isShown(),"duplicate ordinary queue notice");
+            });
+            if (!dark) {
+                ui(()->((View)find(workspace,"交付文件 · 2").getParent()).performClick());
+                shot(host,workspace,"chat-expanded");
+                ui(()->check(labels(workspace).contains("统计表.csv"),"expanded file section"));
+            }
+            ui(()->{
+                set(workspace,"node",new JSONObject(task.toString()).put("queueFailed",true)
+                    .put("queuePaused",true).put("canQueue",false).put("guidance",""));
+                paint();
+                check(find(workspace,"请在电脑核对并恢复队列。").isShown(),"missing queue failure warning");
+            });
+        } finally {
+            ui(()->{
+                if (workspace!=null) workspace.close();
+                if (client!=null) client.close();
+                workspace=null;
+                client=null;
+            });
+        }
+    }
+
+    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    @Override public void onStart() {
+        Bundle result=new Bundle();
+        try {
+            Host host=(Host)startActivitySync(new Intent(getTargetContext(),Host.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            try { render(host,false); render(host,true); }
+            finally { runOnMainSync(host::finish); }
+        } catch (Throwable t) { result.putString("failure",android.util.Log.getStackTraceString(t)); }
+        finish(result.isEmpty()?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
+    }
+}

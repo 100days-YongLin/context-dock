@@ -465,7 +465,12 @@ public final class CloudClient implements AutoCloseable {
             try { value=decode.read(call.post(data,file)); }
             catch (Failure e) {
                 status=e.status;
-                error=status==401?LOGIN:e.getMessage();
+                if (status==401) error=LOGIN;
+                else if (!write) error=e.getMessage();
+                else if (status==409) error="状态已变化，请刷新核对";
+                else if (status==403) error="Mac 未允许此操作，请核对连接";
+                else if (status==429) error="请求过于频繁，请稍后重试";
+                else error=UNKNOWN;
             } catch (Exception e) { error=write?UNKNOWN:"连接失败，请检查网络和电脑分享状态"; }
             T result=value;
             String problem=error;

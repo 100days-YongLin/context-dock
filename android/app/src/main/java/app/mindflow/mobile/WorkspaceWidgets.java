@@ -2,8 +2,11 @@ package app.mindflow.mobile;
 
 import android.app.Activity;
 import android.content.res.Configuration;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -20,6 +23,12 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -75,14 +84,75 @@ final class WorkspaceWidgets {
         return v;
     }
 
+    TextView line(String value,int sp,int color,boolean bold) {
+        TextView label=text(value,sp,color,bold);
+        label.setSingleLine();
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return label;
+    }
+
+    private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm",Locale.ROOT);
+    private static final DateTimeFormatter DATE=DateTimeFormatter.ofPattern("MM-dd HH:mm",Locale.ROOT);
+    private static final DateTimeFormatter YEAR=DateTimeFormatter.ofPattern("yyyy-MM-dd",Locale.ROOT);
+
+    static String activityTime(JSONObject node) {
+        String raw=str(node,"lastActivityAt");
+        if (raw.isEmpty()) return "";
+        try {
+            ZoneId zone=ZoneId.systemDefault();
+            ZonedDateTime when=Instant.parse(raw).atZone(zone), now=ZonedDateTime.now(zone);
+            if (when.getYear()!=now.getYear()) return YEAR.format(when);
+            return (when.getDayOfYear()==now.getDayOfYear()?CLOCK:DATE).format(when);
+        } catch (DateTimeException invalid) { return ""; }
+    }
+
+    static String taskStatus(MindMapLayout.Card card) {
+        if (!card.terminal() && card.node.optBoolean("blocked")) return "需处理";
+        return card.status();
+    }
+
+    int statusColor(MindMapLayout.Card card) {
+        if ("failed".equals(card.state) || "blocked".equals(card.state)) return warning;
+        if (card.terminal()) return muted;
+        if (card.node.optBoolean("blocked")) return warning;
+        if (card.pending || card.node.optBoolean("sessionBlocked") || "paused".equals(card.state))
+            return dark?0xffffcf79:0xff985100;
+        if (busy(card.state) || card.activeBelow) return accent;
+        if ("done".equals(card.state)) return dark?0xff6eddb9:0xff08765a;
+        return muted;
+    }
+
+    static boolean queueIssue(JSONObject node) {
+        return node.optBoolean("queueFailed") || node.optBoolean("queuePaused");
+    }
+
+    static String queueLabel(JSONObject node) {
+        int count=Math.max(0,node.optInt("queueCount"));
+        String suffix=count>0?" · "+count:"";
+        if (node.optBoolean("queueFailed")) return "队列失败"+suffix;
+        if (node.optBoolean("queuePaused")) return "队列暂停"+suffix;
+        return count>0?"待发 "+count:"";
+    }
+
+    LinearLayout details(String name,String time) {
+        LinearLayout row=box(false);
+        row.addView(line(name,12,muted,false),grow());
+        if (!time.isEmpty()) row.addView(line(time,12,muted,false));
+        return row;
+    }
+
     void style(Button b, boolean primary) {
         b.setTextColor(primary ? 0xffffffff : accent);
-        b.setBackground(pill(primary ? bubble : soft,14));
+        b.setBackground(primary?pill(bubble,14):new InsetDrawable(pill(soft,11),dp(3),dp(2),dp(3),dp(2)));
         pad(b,13,7);
     }
 
     Button button(String title, boolean primary, Runnable click) {
         Button b = new Button(activity);
+        // Keep adjacent controls visually separate without shrinking their touch targets.
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setForeground(new RippleDrawable(ColorStateList.valueOf(dark?0x28ffffff:0x202454cd),null,pill(0xffffffff,11)));
         b.setAllCaps(false);
         b.setText(title);
         b.setTextSize(14);

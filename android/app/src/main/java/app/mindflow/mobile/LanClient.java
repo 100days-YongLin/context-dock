@@ -325,8 +325,8 @@ public final class LanClient implements AutoCloseable {
                         emit("reconnecting","连接中断，正在重新核对授权");
                     }
                     cb.complete(null,status==429?"请求过于频繁，请稍后重试":
-                        status==409?"状态已变化，请刷新核对":write?"操作未确认，请在 Mac 核对，勿重复发送":
-                        status==403?"Mac 未允许此操作，请核对连接":"无法完成请求，请检查 Mac 和 Wi-Fi");
+                        status==409?"状态已变化，请刷新核对":status==403?"Mac 未允许此操作，请核对连接":
+                        write?"操作未确认，请在 Mac 核对，勿重复发送":"无法完成请求，请检查 Mac 和 Wi-Fi");
                     return;
                 }
                 if ((api && !file) || (op.equals("poll") && "approved".equals(reply.body.optString("state")))) {

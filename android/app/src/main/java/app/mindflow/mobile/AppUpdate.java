@@ -121,13 +121,15 @@ public final class AppUpdate {
         move(Stage.CHECKING);
         int ticket = ++generation;
         job = IO.submit(() -> {
+            String currentLabel = "";
             try {
                 PackageInfo current = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
+                currentLabel = "当前版本 " + current.versionName + "。\n";
                 long installed = AppUpdateFile.version(current);
-                SharedPreferences prefs = app.getSharedPreferences("app-updates", Context.MODE_PRIVATE);
-                long now = System.currentTimeMillis(), last = prefs.getLong("last", 0);
-                if (!user && last <= now && now - last < DAY) {
-                    String hint = prefs.getLong("code", 0) > installed ? prefs.getString("name", "") : "";
+                SharedPreferences prefs = preferences();
+                if (!user && throttled(prefs, System.currentTimeMillis())) {
+                    String hint = prefs.contains("verifiedAt") && prefs.getLong("code", 0) > installed
+                        ? prefs.getString("name", "") : "";
                     main.post(() -> {
                         if (ticket != generation) return;
                         if (manual) { start(true); return; }
@@ -136,25 +138,56 @@ public final class AppUpdate {
                     });
                     return;
                 }
-                prefs.edit().putLong("last", now).apply();
                 byte[] raw = AppUpdateFile.manifest();
                 AppUpdateFile next = AppUpdateFile.parse(raw);
-                prefs.edit().putLong("code", next.code).putString("name", next.name).apply();
+                if (next.code == installed && !next.name.equals(current.versionName)) {
+                    unavailable(ticket, currentLabel + "更新清单的版本号与版本名称不一致，请稍后重试。");
+                    return;
+                }
                 File[] cached = AppUpdateFile.directory(app).listFiles();
                 if (cached != null) for (File file : cached)
                     if (!file.equals(next.apk(app)) || next.code <= installed) file.delete();
                 main.post(() -> {
                     if (ticket != generation) return;
+                    prefs.edit().remove("last").remove("failedAt").putLong("verifiedAt", System.currentTimeMillis())
+                        .putLong("code", next.code).putString("name", next.name).apply();
                     setBadge(next.code > installed ? next.name : "");
                     if (!manual) { close(); return; }
-                    if (next.code <= installed) { notice("当前已是最新版本 " + current.versionName); return; }
+                    if (next.code < installed) {
+                        notice("当前版本 " + current.versionName + " 高于更新源提供的版本，已保留当前版本。");
+                        return;
+                    }
+                    if (next.code == installed) { notice("当前已是最新版本 " + current.versionName); return; }
                     release = next;
                     metadata = raw;
                     move(Stage.OFFER);
                 });
             } catch (Exception e) {
-                failed(ticket, "暂时无法检查更新，请稍后重试。");
+                unavailable(ticket, currentLabel + AppUpdateFile.explain(e, "暂时无法检查更新，请稍后重试。"));
             }
+        });
+    }
+
+    private SharedPreferences preferences() {
+        return app.getSharedPreferences("app-updates", Context.MODE_PRIVATE);
+    }
+
+    // Older builds wrote "last" before starting the request, even on failure.
+    // Only cache a verified response for a day. Manual checks always bypass both intervals.
+    static boolean throttled(SharedPreferences prefs, long now) {
+        boolean failed = prefs.contains("failedAt");
+        long last = prefs.getLong(failed ? "failedAt" : "verifiedAt", 0);
+        return last > 0 && last <= now && now - last < (failed ? DAY / 4 : DAY);
+    }
+
+    private void unavailable(int ticket, String text) {
+        main.post(() -> {
+            if (ticket != generation) return;
+            preferences().edit().remove("last").remove("verifiedAt").remove("code").remove("name")
+                .putLong("failedAt", System.currentTimeMillis()).apply();
+            setBadge("");
+            if (manual) notice(text);
+            else close();
         });
     }
 
@@ -183,7 +216,7 @@ public final class AppUpdate {
                 }));
                 main.post(() -> { if (ticket == generation) move(Stage.READY); });
             } catch (Exception e) {
-                failed(ticket, "下载或校验失败，请检查网络、存储空间及安装包签名后重试。");
+                unavailable(ticket, AppUpdateFile.explain(e, "下载未完成，请检查网络和可用存储空间后重试。"));
             }
         });
     }
@@ -231,16 +264,8 @@ public final class AppUpdate {
                     }
                 });
             } catch (Exception e) {
-                failed(ticket, "安装包已失效，请重新检查更新。");
+                unavailable(ticket, AppUpdateFile.explain(e, "安装包已失效，请重新检查更新。"));
             }
-        });
-    }
-
-    private void failed(int ticket, String text) {
-        main.post(() -> {
-            if (ticket != generation) return;
-            if (manual) notice(text);
-            else close();
         });
     }
 

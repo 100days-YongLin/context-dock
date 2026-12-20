@@ -39,7 +39,7 @@ public final class WorkspaceView extends FrameLayout {
     private final LinearLayout content, cover, bar, commands, titles;
     private final ScrollView approval;
     private final HorizontalScrollView suggestions;
-    private final TextView title, subtitle, guidance, notice, coverText;
+    private final TextView title, subtitle, details, guidance, notice, coverText;
     private final Button stop, send, back, latest;
     private final EditText editor;
     private final WorkspaceOverview overview;
@@ -49,6 +49,9 @@ public final class WorkspaceView extends FrameLayout {
     private final Set<String> uncertain=new HashSet<>(), answered=new HashSet<>();
     private static final long POLL_MS=3500;
     private long snapshotUntil;
+    private String suggestionKey="";
+    private boolean checkingWrite;
+    private WorkspaceTaskState task;
     // A parallel history response stays hidden until the snapshot verifies
     // the same page, connection, task, runtime and session.
     private WorkspaceRead opening;
@@ -110,6 +113,11 @@ public final class WorkspaceView extends FrameLayout {
         }
         header.addView(refresh);
         content.addView(header);
+        details=w.text("",13,w.muted,false);
+        details.setMaxLines(3);
+        details.setEllipsize(TextUtils.TruncateAt.END);
+        w.pad(details,16,3);
+        content.addView(details);
         guidance=w.text("",13,w.warning,false);
         w.pad(guidance,16,6);
         content.addView(guidance);
@@ -211,6 +219,8 @@ public final class WorkspaceView extends FrameLayout {
     public void pause() {
         if (paused || closed) return;
         if (writing) {
+            // A lost reply requires explicit confirmation before resubmission.
+            if (pendingForms.containsKey(owner())) answered.remove(formKey);
             uncertain.add(owner());
             status(UNCERTAIN);
             editor.setEnabled(true);
@@ -310,6 +320,9 @@ public final class WorkspaceView extends FrameLayout {
         reading=join;
         hideKeyboard();
         node=next;
+        task=null;
+        suggestionKey="";
+        checkingWrite=false;
         chat=null;
         follow=true;
         formKey="";
@@ -350,7 +363,17 @@ public final class WorkspaceView extends FrameLayout {
 
     private void schedule() {
         handler.removeCallbacks(poll);
-        if (!closed && !paused) handler.postDelayed(poll,POLL_MS);
+        if (!closed && !paused) {
+            boolean live=task!=null && (task.running || task.count>0);
+            if (node==null && page!=null) {
+                JSONArray tasks=array(page,"nodes");
+                for (int i=0;i<tasks.length() && !live;i++) {
+                    JSONObject row=tasks.optJSONObject(i);
+                    live=row!=null && ("working".equals(str(row,"liveState")) || row.optInt("queueCount")>0);
+                }
+            }
+            handler.postDelayed(poll,live && content.getVisibility()==VISIBLE?1800:POLL_MS);
+        }
     }
 
     // CloudClient clears credentials before delivering a 401. Check the account
@@ -358,13 +381,14 @@ public final class WorkspaceView extends FrameLayout {
     private <T> LanClient.Callback<T> cloudReply(LanClient.Callback<T> callback) {
         int expected=generation;
         return (value,error)->{
-            if (closed || paused || generation!=expected) return;
+            if (closed || paused) return;
             if (cloud.username().isEmpty() || !cloud.hasSelection()) {
-                if (error!=null) Toast.makeText(activity,error,Toast.LENGTH_LONG).show();
+                if (error!=null) Toast.makeText(activity,"连接已失效，请重新选择电脑或登录。",Toast.LENGTH_LONG).show();
                 leave();
                 return;
             }
-            callback.complete(value,error);
+            // A superseded read can still invalidate the grant and cancel a write.
+            if (generation==expected) callback.complete(value,error);
         };
     }
 
@@ -447,6 +471,7 @@ public final class WorkspaceView extends FrameLayout {
             editor.setText("");
             approval.removeAllViews();
             commands.removeAllViews();
+            suggestionKey="";
             overview.clear();
             feed.clear();
             status("");
@@ -466,6 +491,13 @@ public final class WorkspaceView extends FrameLayout {
         }
         String session=str(next,"orcaSessionId");
         if (session.isEmpty() || !str(next,"planId").isEmpty()) { opening=null; completeRead(next,null); return; }
+        // Apply new restrictions before waiting for history. Never reveal a masked
+        // workspace or carry a question over to a new session.
+        if (!session.equals(sid)) mask("正在核对新会话…");
+        else if (content.getVisibility()==VISIBLE) {
+            node=next;
+            paintControls();
+        }
         if (opening!=null) opening.verified(next);
         else readHistory(next,false);
     }
@@ -518,10 +550,12 @@ public final class WorkspaceView extends FrameLayout {
         String previous=owner();
         node=next;
         if (!previous.equals(owner())) {
-            drafts.remove(previous);
+            String draft=drafts.remove(previous);
+            if (draft!=null) drafts.put(owner(),draft);
             if (uncertain.remove(previous)) uncertain.add(owner());
         }
         reading=false;
+        checkingWrite=false;
         chat=history;
         paint();
         schedule();
@@ -529,7 +563,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private boolean active() {
-        return busy(str(node,"liveState")) || busy(str(chat,"state"));
+        return task!=null && busy(task.state);
     }
 
     private String questionKey(JSONObject question) {
@@ -558,38 +592,50 @@ public final class WorkspaceView extends FrameLayout {
         updateJump();
         if (tasks) {
             subtitle.setText((selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
-            for (View v : new View[]{bar,stop,suggestions,approval,guidance}) v.setVisibility(GONE);
+            for (View v : new View[]{bar,stop,suggestions,approval,guidance,details}) v.setVisibility(GONE);
             return;
         }
-        String live=str(node,"liveState");
-        String state=chat==null || live.equals("offline") || busy(live) ? live : str(chat,"state");
-        if (state.isEmpty()) state=live;
-        subtitle.setText(engine(node)+"  ·  "+label(state));
-        boolean plan=!str(node,"planId").isEmpty();
-        boolean offline="offline".equals(state) || (chat!=null && chat.optBoolean("unavailable"));
-        boolean blocked=offline || node.optBoolean("sessionBlocked");
-        boolean stoppable=!offline && active() && (plan || !str(node,"orcaSessionId").isEmpty());
+        paintControls();
+    }
+
+    private void paintControls() {
+        task=new WorkspaceTaskState(node,chat);
+        String state=task.state;
+        subtitle.setText(label(state)+"  ·  "+engine(node));
+        String info=str(node,"host"), time=WorkspaceWidgets.activityTime(node);
+        if (!time.isEmpty()) info+=(info.isEmpty()?"":" · ")+"最近活动 "+time;
+        String queued=WorkspaceWidgets.queueLabel(node);
+        if (!queued.isEmpty()) info+=(info.isEmpty()?"":"\n")+queued+task.preview(node);
+        details.setTextColor(WorkspaceWidgets.queueIssue(node)?w.warning:w.muted);
+        if (!TextUtils.equals(details.getText(),info)) details.setText(info);
+        details.setVisibility(info.isEmpty()?GONE:VISIBLE);
+        boolean stoppable=!task.unavailable && active() && (task.plan || !str(node,"orcaSessionId").isEmpty());
         stop.setVisibility(stoppable?VISIBLE:GONE);
-        enable(stop,!writing && !downloading);
+        enable(stop,!writing && !downloading && !checkingWrite);
         JSONObject q=chat==null?null:chat.optJSONObject("pendingQuestion");
         String key=q==null?"":questionKey(q);
-        boolean pending=q!=null || node.optBoolean("hasPendingQuestion");
-        boolean answer=!blocked && !plan && !str(q,"id").isEmpty() && array(q,"questions").length()>0
-            && !answered.contains(key);
+        boolean pending=task.pending;
+        boolean answer=task.canAnswer(node,q) && !answered.contains(key) && !checkingWrite;
         if (!key.equals(formKey)) {
             approval.removeAllViews();
             formKey=key;
         }
         // Retain the actual form so multi-select order and free text survive a trip
         // back to the map. Reuse only for the same session and unchanged question.
-        if (!pending || answered.contains(key)) pendingForms.remove(owner());
+        if (!pending) pendingForms.remove(owner());
         if (answer) {
             String signature=key+"\n"+direct(node)+"\n"+array(q,"questions");
             View form=pendingForms.get(owner());
             if (form==null || !signature.equals(form.getTag())) {
                 form=w.form(q,direct(node),text->{
                     if (!key.equals(formKey) || approval.getVisibility()!=VISIBLE || answered.contains(key)) return;
-                    write("runNode",text,str(q,"id"));
+                    Runnable submit=()->{
+                        View current=pendingForms.get(owner());
+                        if (key.equals(formKey) && current!=null && signature.equals(current.getTag()))
+                            write("runNode",text,str(q,"id"));
+                    };
+                    if (uncertain.contains(owner())) confirm("已核对答复？","上次操作未确认。如已送达，请取消。","确认答复",submit);
+                    else submit.run();
                 });
                 form.setTag(signature);
                 pendingForms.put(owner(),form);
@@ -601,19 +647,25 @@ public final class WorkspaceView extends FrameLayout {
             }
         }
         approval.setVisibility(answer?VISIBLE:GONE);
-        boolean compose=!blocked && !pending && !plan;
+        boolean compose=task.compose();
         if (!compose && editor.hasFocus()) hideKeyboard();
         bar.setVisibility(compose?VISIBLE:GONE);
-        editor.setHint(direct(node)?"输入消息或 / 指令":"输入消息");
-        String hint=answer?"":guidance(node,state);
+        String hintText=task.queue?"输入待发消息":direct(node)?"输入消息或 / 指令":"输入消息";
+        if (!TextUtils.equals(editor.getHint(),hintText)) editor.setHint(hintText);
+        String action=checkingWrite?"核对中…":task.queue?"排队发送":"发送";
+        if (!TextUtils.equals(send.getText(),action)) send.setText(action);
+        String hint=answer?"":task.warning(node);
         if (answered.contains(key)) hint="请在电脑核对此问题的答复状态。";
         if (pending && !answer && hint.isEmpty()) hint="请在电脑上核对提问和答复状态。";
         if (uncertain.contains(owner()) && !notice.getText().toString().contains(UNCERTAIN))
             hint=hint.isEmpty()?UNCERTAIN:hint+"\n"+UNCERTAIN;
-        if (active() && compose && hint.isEmpty()) hint="任务运行中，结束后可发送。";
+        if (compose && hint.isEmpty()) {
+            if (task.failed || task.paused) hint="请在电脑核对并恢复队列。";
+            else hint=task.issue("");
+        }
         guidance.setText(hint);
         guidance.setVisibility(hint.isEmpty()?GONE:VISIBLE);
-        edited();
+        updateSend();
     }
 
     private void edited() {
@@ -621,17 +673,32 @@ public final class WorkspaceView extends FrameLayout {
         String text=editor.getText().toString();
         if (text.isEmpty()) drafts.remove(owner());
         else drafts.put(owner(),text);
-        boolean available=!writing && !downloading && bar.getVisibility()==VISIBLE && !active();
+        updateSend();
+    }
+
+    private void updateSend() {
+        if (task==null) return;
+        String text=editor.getText().toString();
+        boolean available=!writing && !downloading && !checkingWrite && bar.getVisibility()==VISIBLE
+            && task.issue("").isEmpty();
         enable(send,available && !text.trim().isEmpty());
-        suggestions.setVisibility(GONE);
-        if (!available || !direct(node) || !text.matches("/[a-z]*(?: [a-z]*)?")) return;
+        if (!available || task.queue || !direct(node) || !text.matches("/[a-z]*(?: [a-z]*)?")) {
+            suggestions.setVisibility(GONE);
+            suggestionKey="";
+            return;
+        }
+        // Keep the actual buttons under the user's finger during identical polls.
+        java.util.List<String> names=commands(node,chat);
+        String signature=owner()+"\n"+str(node,"agent")+"\n"+text+"\n"+names;
+        if (signature.equals(suggestionKey)) return;
+        suggestionKey=signature;
         commands.removeAllViews();
-        for (String name : commands(node,chat)) {
+        for (String name : names) {
             if (name.equals("goal") && "codex".equals(str(node,"agent")) && text.startsWith("/goal ")) {
                 for (String arg : new String[]{"pause","resume","clear"}) command(text,"/goal "+arg);
             } else command(text,"/"+name);
         }
-        if (commands.getChildCount()>0) suggestions.setVisibility(VISIBLE);
+        suggestions.setVisibility(commands.getChildCount()>0?VISIBLE:GONE);
     }
 
     private void command(String prefix,String cmd) {
@@ -645,10 +712,18 @@ public final class WorkspaceView extends FrameLayout {
 
     private void sendMessage() {
         String prompt=editor.getText().toString().trim();
-        if (prompt.isEmpty() || active() || bar.getVisibility()!=VISIBLE) return;
-        String issue=commandIssue(node,chat,prompt);
+        if (prompt.isEmpty() || task==null || bar.getVisibility()!=VISIBLE) return;
+        String issue=task.issue(prompt);
+        if (issue.isEmpty()) issue=commandIssue(node,chat,prompt);
         if (!issue.isEmpty()) { status(issue); return; }
-        Runnable sendNow=()->write("runNode",prompt,"");
+        boolean queue=task.queue;
+        Runnable sendNow=()->{
+            if (task==null || queue!=task.queue || !prompt.equals(editor.getText().toString().trim())) {
+                status("消息或任务状态已变化，请重新确认发送。");
+                return;
+            }
+            write("runNode",prompt,"");
+        };
         if (uncertain.contains(owner())) confirm("已核对当前会话？","上次操作结果未确认。如已收到或在排队，请取消。","确认发送",sendNow);
         else sendNow.run();
     }
@@ -670,40 +745,52 @@ public final class WorkspaceView extends FrameLayout {
     private void write(String op,String prompt,String questionId) {
         if (paused || closed || writing || downloading || node==null || content.getVisibility()!=VISIBLE) return;
         boolean stopping=op.equals("stopNode"), answer=!questionId.isEmpty();
-        if (!stopping && (node.optBoolean("sessionBlocked") || !str(node,"planId").isEmpty())) return;
-        if (!stopping && !answer && (active() || bar.getVisibility()!=VISIBLE)) return;
+        if (task==null || checkingWrite) { status("正在核对任务状态…"); return; }
+        if (answer && (!task.canAnswer(node,chat==null?null:chat.optJSONObject("pendingQuestion"))
+                || approval.getVisibility()!=VISIBLE)) { status("提问已变化，请刷新核对。"); return; }
+        if (!stopping && !answer && (!task.issue(prompt).isEmpty() || bar.getVisibility()!=VISIBLE
+                || !commandIssue(node,chat,prompt).isEmpty())) { status("状态已变化，请核对后再发送。"); return; }
         if (prompt.length()>12000) { status("消息不能超过 12000 字。"); return; }
         JSONObject input=stopping?target(page,node):message(page,node,prompt,questionId);
         String original=owner();
         // Claim before dispatch. A lifecycle interruption can discard the callback.
         if (answer && !answered.add(formKey)) return;
-        if (answer) pendingForms.remove(original);
+        String question=formKey;
+        String submitted=editor.getText().toString();
         int token=++generation;
         handler.removeCallbacks(poll);
         reading=false;
         snapshotUntil=0;
         writing=true;
+        updateSend();
         hideKeyboard();
         enable(stop,false);
-        enable(send,false);
         editor.setEnabled(false);
         approval.setVisibility(GONE);
-        status(stopping?"正在请求停止…":"正在提交…");
+        status(stopping?"正在请求停止…":task.queue?"正在加入队列…":"正在提交…");
         api("mindflow."+op,input,(result,error)->{
             if (token!=generation) return;
             writing=false;
+            checkingWrite=true;
+            send.setText("核对中…");
             editor.setEnabled(true);
-            if (error!=null || result==null) {
+            if (error!=null || result==null || (!stopping && !sentTo(result,str(input,"pageId")))) {
+                if (answer) answered.remove(question);
                 uncertain.add(original);
-                status(UNCERTAIN);
+                String reason=writeReason(error);
+                status(reason+(stopping?"":answer?"已保留答复。":"已保留草稿。")+UNCERTAIN);
             } else {
-                if (!stopping && !answer) uncertain.remove(original);
+                if (!stopping) uncertain.remove(original);
+                if (answer) pendingForms.remove(original);
                 if (!stopping && !answer) {
-                    drafts.remove(original);
-                    editor.setText("");
+                    if (submitted.equals(editor.getText().toString())) {
+                        drafts.remove(original);
+                        editor.setText("");
+                    }
                     follow=true;
                 }
-                status(stopping?"已请求停止，请核对任务状态。":result.optBoolean("dispatchQueued")?"已加入待发队列。":
+                // The refreshed queue row owns queued status, including its removal.
+                status(stopping?"已请求停止，请核对任务状态。":Boolean.TRUE.equals(result.opt("dispatchQueued"))?"":
                     answer?("confirmed".equals(str(result,"answerDelivery"))?"答复已确认。":"已请求答复，请核对结果。"):
                     "已提交，请核对对话记录。");
             }

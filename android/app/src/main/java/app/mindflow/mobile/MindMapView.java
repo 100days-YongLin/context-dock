@@ -7,6 +7,9 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
 import android.text.TextPaint;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -19,6 +22,7 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
+import java.util.HashMap;
 import java.util.function.Consumer;
 
 import static app.mindflow.mobile.MindMapLayout.*;
@@ -32,6 +36,7 @@ public final class MindMapView extends FrameLayout {
     private final TextView summary;
     private final Button fit, home;
     private MindMapLayout graph=new MindMapLayout(null);
+    private final HashMap<Card,String> activityTimes=new HashMap<>();
     private String pageId="", selected="";
 
     public MindMapView(Activity activity, Consumer<JSONObject> open) {
@@ -69,14 +74,18 @@ public final class MindMapView extends FrameLayout {
         boolean reset=!id.equals(pageId) || graph.roots.isEmpty();
         pageId=id;
         graph=new MindMapLayout(page);
+        activityTimes.clear();
         if (reset || !graph.cards.containsKey(selected)) selected="";
         if (reset || graph.roots.isEmpty()) board.reset();
         updateBar();
         board.invalidate();
     }
 
+    MindMapLayout layoutSnapshot() { return graph; }
+
     public void clear() {
         graph=new MindMapLayout(null);
+        activityTimes.clear();
         pageId=selected="";
         board.reset();
         updateBar();
@@ -87,8 +96,10 @@ public final class MindMapView extends FrameLayout {
         boolean any=!graph.roots.isEmpty();
         WorkspaceWidgets.enable(fit,any);
         WorkspaceWidgets.enable(home,any);
-        summary.setText(graph.cards.size()+" 个任务"+(graph.questions>0?"\n"+graph.questions+" 待答":""));
-        summary.setTextColor(graph.questions>0?w.warning:w.muted);
+        SpannableStringBuilder count=new SpannableStringBuilder(graph.cards.size()+" 个任务");
+        if (graph.questions>0) count.append("\n"+graph.questions+" 待答",
+            new ForegroundColorSpan(w.dark?0xffffcf79:0xff985100),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        summary.setText(count);
     }
 
     private final class Board extends View {
@@ -100,7 +111,6 @@ public final class MindMapView extends FrameLayout {
         private final DashPathEffect dash=new DashPathEffect(new float[]{5,4},0);
         private final int border=w.dark?0xff3e506b:0xffd1dced;
         private final int link=w.dark?0xff6685b3:0xff88a6d7;
-        private final int green=w.dark?0xff6eddb9:0xff08765a;
         private final int amber=w.dark?0xffffcf79:0xff985100;
         private float tx,ty,scale=1,downX,downY,lastX,lastY,span;
         private boolean placed,fitted,moved;
@@ -229,13 +239,14 @@ public final class MindMapView extends FrameLayout {
             canvas.drawRoundRect(0,0,WIDTH,HEIGHT,radius,radius,paint);
             if (scale<.23f*density) {
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(statusColor(c));
+                paint.setColor(w.statusColor(c));
                 canvas.drawCircle(WIDTH/2f,HEIGHT/2f,15,paint);
                 return;
             }
             boolean small=scale<.84f*density;
             font(small?14:12,root?w.accent:w.muted,true);
-            String meta=(root?"根节点":"任务")+"  ·  "+engine(c.node);
+            String host=str(c.node,"host").trim();
+            String meta=host.isEmpty()?(root?"根节点":"任务")+" · "+engine(c.node):host+" · "+engine(c.node);
             canvas.drawText(TextUtils.ellipsize(meta,text,WIDTH-24,TextUtils.TruncateAt.END).toString(),12,20,text);
             font(small?19:17,w.fg,true);
             // Avoid a single trailing character on a second line for short titles.
@@ -248,26 +259,26 @@ public final class MindMapView extends FrameLayout {
             canvas.drawText(c.title,0,split,12,wrap?43:53,text);
             if (wrap) canvas.drawText(TextUtils.ellipsize(c.title.substring(split),text,WIDTH-24,
                 TextUtils.TruncateAt.END).toString(),12,64,text);
-            int color=statusColor(c);
+            int color=w.statusColor(c);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(color);
             canvas.drawCircle(16,84,4,paint);
             font(small?16:14,color,true);
-            canvas.drawText(c.status(),26,89,text);
+            canvas.drawText(WorkspaceWidgets.taskStatus(c),26,89,text);
+            String queued=WorkspaceWidgets.queueLabel(c.node);
             if (c.pending) {
                 paint.setColor(w.dark?0xff523a1e:0xffffebc5);
                 canvas.drawRoundRect(118,73,174,95,10,10,paint);
                 font(14,amber,true);
                 canvas.drawText("? 待答",125,89,text);
+            } else {
+                String detail=queued.isEmpty()?activityTimes.computeIfAbsent(c,k->WorkspaceWidgets.activityTime(k.node)):queued;
+                if (!detail.isEmpty()) {
+                    font(12,WorkspaceWidgets.queueIssue(c.node)?w.warning:queued.isEmpty()?w.muted:w.accent,!queued.isEmpty());
+                    String right=TextUtils.ellipsize(detail,text,68,TextUtils.TruncateAt.END).toString();
+                    canvas.drawText(right,WIDTH-10-text.measureText(right),89,text);
+                }
             }
-        }
-
-        private int statusColor(Card c) {
-            if ("failed".equals(c.state) || "blocked".equals(c.state)) return w.warning;
-            if (c.terminal()) return w.muted;
-            if (c.pending || c.node.optBoolean("sessionBlocked") || "paused".equals(c.state)) return amber;
-            if (busy(c.state) || c.activeBelow) return w.accent;
-            return "done".equals(c.state)?green:w.muted;
         }
 
         private Card hit(float x,float y) { return graph.hit((x-tx)/scale,(y-ty)/scale); }

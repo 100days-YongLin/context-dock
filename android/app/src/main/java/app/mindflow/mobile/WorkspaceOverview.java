@@ -31,18 +31,29 @@ final class WorkspaceOverview extends LinearLayout {
         setOrientation(VERTICAL);
         LinearLayout tools=ui.box(false);
         tools.setBackgroundColor(ui.surface);
-        ui.pad(tools,8,4);
+        ui.pad(tools,10,4);
         mapTab=ui.button("脑图",true,()->select(false));
         listTab=ui.button("列表",false,()->select(true));
         Button update=ui.button("检查更新",false,()->AppUpdate.check(ui.activity));
         update.setBackgroundColor(ui.surface);
-        for (Button button:new Button[]{mapTab,listTab,update}) {
-            ui.pad(button,6,4);
-            button.setSingleLine();
-            LayoutParams params=new LayoutParams(0,-2,button==update?1.4f:1f);
+        LinearLayout modes=ui.box(false);
+        modes.setBackground(ui.pill(ui.bg,14));
+        ui.pad(modes,3,3);
+        tools.addView(modes,new LayoutParams(0,-2,1));
+        for (Button button:new Button[]{mapTab,listTab}) {
+            // Keep the text layout bounded to the weighted tab, including the first draw.
+            button.setMaxLines(1);
+            button.setHorizontallyScrolling(false);
+            button.setGravity(android.view.Gravity.CENTER);
+            LayoutParams params=new LayoutParams(0,-2,1);
             if (button!=mapTab) params.leftMargin=ui.dp(4);
-            tools.addView(button,params);
+            modes.addView(button,params);
         }
+        styleModes();
+        tools.addView(update);
+        update.setMaxLines(1);
+        update.setHorizontallyScrolling(false);
+        ui.pad(update,10,4);
         mapTab.setSelected(true);
         addView(tools,-1,-2);
         body=new FrameLayout(ui.activity);
@@ -66,11 +77,19 @@ final class WorkspaceOverview extends LinearLayout {
         listing=list;
         mapTab.setSelected(!list);
         listTab.setSelected(list);
-        ui.style(mapTab,!list);
-        ui.style(listTab,list);
-        ui.pad(mapTab,6,4);
-        ui.pad(listTab,6,4);
+        styleModes();
         showPage();
+    }
+
+    private void styleModes() {
+        for (Button button:new Button[]{mapTab,listTab}) {
+            boolean active=(button==listTab)==listing;
+            button.setBackground(ui.pill(active?ui.surface:ui.bg,11));
+            button.setTextColor(active?ui.accent:ui.muted);
+            button.setMinHeight(ui.dp(42));
+            button.setTypeface(active?android.graphics.Typeface.DEFAULT_BOLD:android.graphics.Typeface.DEFAULT);
+            ui.pad(button,4,2);
+        }
     }
 
     private void rememberList() {
@@ -91,18 +110,18 @@ final class WorkspaceOverview extends LinearLayout {
     private void showPage() {
         map.setVisibility(listing?GONE:VISIBLE);
         if (tasks!=null) tasks.list.setVisibility(listing?VISIBLE:GONE);
-        if (!listing) {
-            if (mapped==null || (mapped!=page && !sameRows(array(mapped,"nodes"),array(page,"nodes")))) {
-                map.submit(page);
-                mapped=page;
-            }
-            return;
+        // Both modes use one graph per snapshot, including changes received in list mode.
+        if (mapped!=page && (mapped==null || !str(mapped,"id").equals(str(page,"id"))
+                || !sameRows(array(mapped,"nodes"),array(page,"nodes")))) {
+            map.submit(page);
         }
+        mapped=page;
+        if (!listing) return;
         if (tasks==null) {
             tasks=new WorkspaceFeed(ui,this::choose,file->{});
             body.addView(tasks.list,-1,-1);
         }
-        tasks.show(page,null,null,false);
+        tasks.showTasks(page,map.layoutSnapshot());
         // Restore once on return. Never interrupt a fling on an ordinary poll.
         if (anchor.isEmpty()) return;
         int position=Math.min(first,tasks.getCount()-1);

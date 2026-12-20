@@ -24,13 +24,13 @@ final class WorkspaceProtocol {
         return rows == null ? new JSONArray() : rows;
     }
 
-    // Only compare the two nested shapes projected by mobile-actions.taskLayout.
+    // Only compare known nested shapes projected by mobile-actions.
     // Unknown or malformed nested values must still trigger a redraw.
     private static boolean sameField(String key, Object left, Object right) {
-        if ("extraParentIds".equals(key)) {
+        if ("extraParentIds".equals(key) || "queuePreview".equals(key)) {
             if (!(left instanceof JSONArray) || !(right instanceof JSONArray)) return false;
             JSONArray a=(JSONArray)left, b=(JSONArray)right;
-            if (a.length()!=b.length()) return false;
+            if (a.length()!=b.length() || ("queuePreview".equals(key) && a.length()>3)) return false;
             for (int i=0;i<a.length();i++) {
                 Object id=a.opt(i);
                 if (!(id instanceof String) || !id.equals(b.opt(i))) return false;
@@ -96,6 +96,25 @@ final class WorkspaceProtocol {
         } catch (JSONException e) { throw new IllegalArgumentException(e); }
     }
 
+    // LAN and cloud return the same projection for runNode. Legacy gateways
+    // can omit dispatchQueued, but an invalid flag or foreign page is not a receipt.
+    static boolean sentTo(JSONObject result, String pageId) {
+        JSONArray pages=array(result,"pages");
+        return !pageId.isEmpty() && pages.length()==1 && pageId.equals(str(pages.optJSONObject(0),"id"))
+            && pageId.equals(str(result,"activePageId"))
+            && (!result.has("dispatchQueued") || result.opt("dispatchQueued") instanceof Boolean);
+    }
+
+    // Only fixed client diagnostics may appear beside a draft. Relay errors
+    // can contain execution details, and a missing receipt never implies retry.
+    static String writeReason(String error) {
+        if ("状态已变化，请刷新核对".equals(error)) return "任务状态已变化。";
+        if ("请求过于频繁，请稍后重试".equals(error) || "请求处理中，请稍后重试".equals(error))
+            return "请求繁忙，请稍后核对。";
+        if ("Mac 未允许此操作，请核对连接".equals(error)) return "电脑未允许此操作。";
+        return "";
+    }
+
     static boolean direct(JSONObject node) { return "direct".equals(str(node,"runtime")); }
 
     static String engine(JSONObject node) {
@@ -115,6 +134,8 @@ final class WorkspaceProtocol {
             case "failed": return "执行失败";
             case "offline": return "设备离线";
             case "paused": return "已暂停";
+            case "cancelled":
+            case "stopped":
             case "interrupted": return "已停止";
             default: return "待启动";
         }

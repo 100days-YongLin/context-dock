@@ -40,10 +40,12 @@ final class MarkdownMessage {
         this.user=user;
         foreground=user?0xffffffff:w.fg;
         link=user?0xffffffff:w.accent;
-        tint=user?0x38001448:w.soft;
+        tint=user?0x38001448:w.surface;
         bubble=w.box(true);
-        bubble.setBackground(w.pill(user?w.bubble:w.surface,16));
-        w.pad(bubble,14,10);
+        if (user) {
+            bubble.setBackground(w.pill(w.bubble,16));
+            w.pad(bubble,13,8);
+        } else w.pad(bubble,0,3);
     }
 
     View render(Position position,Runnable refresh) {
@@ -105,18 +107,23 @@ final class MarkdownMessage {
         v.setTextColor(foreground);
         v.setLinkTextColor(link);
         v.setHighlightColor(user?0x66ffffff:0x55488cff);
-        v.setLineSpacing(w.dp(3),1);
+        v.setLineSpacing(w.dp(user?2:4),1);
         return v;
     }
 
     private TextView formatted(String source,boolean cell,boolean bold) {
         MarkdownText parsed=new MarkdownText(source,cell);
         SpannableString s=new SpannableString(parsed.out.toString());
+        // Keep paragraph boundaries intact for selection, with a shorter blank line.
+        for (int i=1;i<s.length();i++) {
+            if (s.charAt(i)=='\n' && s.charAt(i-1)=='\n')
+                s.setSpan(new RelativeSizeSpan(.45f),i,i+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         boolean linked=false;
         for (MarkdownText.Range r:parsed.ranges) {
             switch (r.style) {
                 case HEADING:
-                    span(s,r,new RelativeSizeSpan(1.55f-.08f*Integer.parseInt(r.value)));
+                    span(s,r,new RelativeSizeSpan(1.36f-.06f*Integer.parseInt(r.value)));
                     span(s,r,new StyleSpan(Typeface.BOLD));
                     break;
                 case BOLD: span(s,r,new StyleSpan(Typeface.BOLD)); break;
@@ -139,7 +146,7 @@ final class MarkdownMessage {
                     break;
             }
         }
-        TextView v=selectable(cell?14:16,bold);
+        TextView v=selectable(cell?14:user?15:16,bold);
         v.setText(s);
         if (linked) {
             v.setLinksClickable(false);

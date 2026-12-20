@@ -301,9 +301,6 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     // Only snapshots pass a page. Snapshot transfers and restored checkouts
     // use the default sandbox even on a device that permits full access.
     if (page) {
-      // Per-message ceilings are Hub-only metadata, not editable queue fields.
-      if (node.messageQueue?.some(q=>q.accessLimit!==undefined))
-        node.messageQueue=node.messageQueue.map(({accessLimit,...item})=>item)
       const sandboxed=executionTarget ? !executionTarget.historyHash : isDirectSid(n.orcaSessionId) && restoredProject(n.workDir)
       if (sandboxed || n.accessLimit==='default' || (parentIds(n).length && taskLimited(page,n)))
         node.effectiveAccessLimit='default'

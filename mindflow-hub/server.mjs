@@ -54,6 +54,16 @@ const BUNDLED_HTML_PATH = path.join(__dirname, 'public', 'index.html')
 const CHAT_JOB_MS = 65000
 const MAX_BODY_BYTES = 36 * 1024 * 1024
 
+function publicQueueNode(node) {
+  const items=node.messageQueue
+  if (!Array.isArray(items) || !items.some(q=>q?.accessLimit!==undefined)) return node
+  return {...node,messageQueue:items.map(q=>{
+    if (q?.accessLimit===undefined) return q
+    const {accessLimit,...item}=q
+    return item
+  })}
+}
+
 function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`
 }
@@ -532,7 +542,9 @@ export function createStandaloneHub({
     const pages = raw.pages.map((p) => {
       let pageRunning = 0
       const nodes = (p.nodes || []).map((row) => {
-        const n=policy.empty(row)
+        // Strip Hub-only queue policy before any snapshot branch, including
+        // imported resource rows. Claims still read the original stored item.
+        const n=policy.empty(publicQueueNode(row))
         if (n.kind==='resource') return n
         const ownerHost = resolveSessionOwnerHost(n, liveSessionMap)
         const ownerHostEntry = hosts.find((h) => h.id === ownerHost)

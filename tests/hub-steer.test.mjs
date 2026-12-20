@@ -7,6 +7,7 @@ import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {workerJob} from '../mindflow-hub/direct-worker.mjs'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
+import {queueControls} from '../context-dock-plugin/src/mobile-queue.mjs'
 
 const sid='12345678-1111-8111-8111-111111111111'
 const target={pageId:'p',nodeId:'n',expectedSessionId:sid}
@@ -14,13 +15,13 @@ const turn='11111111-1111-4111-8111-111111111111'
 const run={...target,promptOverride:'adjust now',runtime:'direct',requestId:'mobile:test:one',steer:true,expectedTurnId:turn}
 const now={...target,op:'sendNow',itemId:'q_second',expectedTurnId:turn,expectedQueueRevision:3}
 const agent={orcaSessionId:sid,runtime:'direct',agent:'codex',state:'working',steerTurnId:turn,updatedAt:200}
-async function fixture(t,patch={},extraPages=[]) {
+async function fixture(t,patch={},extraPages=[],pageId='p') {
   const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-steer-'))
   const file=path.join(dataDir,'hub-state.json')
   const node={id:'n',agent:'codex',runtime:'direct',host:'book',launchedHost:'book',model:'default',
     orcaSessionId:sid,prompt:'original',inputs:[],queueRevision:3,
     messageQueue:['first','second'].map(text=>({text,id:'q_'+text,expectedSessionId:sid,expectedHost:'book'})),...patch}
-  fs.writeFileSync(file,JSON.stringify({activePageId:'p',pages:[{id:'p',nodes:[node]},...extraPages]}))
+  fs.writeFileSync(file,JSON.stringify({activePageId:pageId,pages:[{id:pageId,nodes:[node]},...extraPages]}))
   let server
   async function stop() {
     if (!server) return
@@ -329,10 +330,27 @@ test('a receipt for an earlier turn cannot confirm the same request on a later t
 })
 
 for (const active of [true,false]) test('queued text retains the ceiling in force at enqueue / '+(active?'steer':'idle'),async t=>{
-  const {call,take,finish,limit,beat,start}=await fixture(t,{messageQueue:[]})
+  const {call,take,finish,limit,beat,start,api,read}=await fixture(t,{messageQueue:[]})
   await limit('default')
   const itemId='q_policy123'
-  assert.equal((await call({...target,op:'enqueue',itemId,text:'under ceiling'})).ok,true)
+  const receipt=await call({...target,op:'enqueue',itemId,text:'under ceiling'})
+  assert.equal(receipt.ok,true)
+  const page=receipt.output.snapshot.pages[0],node=page.nodes[0]
+  const stored=read()
+  assert.equal(stored.messageQueue[0].accessLimit,'default')
+  const {accessLimit,...plain}=stored.messageQueue[0]
+  assert.deepEqual(node.messageQueue,[plain])
+  const controls=queueControls(node,{hub:true,host:'book',session:agent},page.id,{hash:'fixture'},(_,q)=>q.text)
+  assert.equal(controls.queueItems[0].text,'under ceiling')
+  assert.equal(controls.queueRevision,stored.queueRevision)
+  // A legacy client posts the full page, including its public queue copy.
+  const saved=await api('request',{name:'mindflow.mutate',input:{op:'updatePageMeta',
+    payload:{...page,pageId:page.id,title:'legacy save'}}})
+  assert.equal(saved.ok,true)
+  assert.equal(saved.output.pages[0].title,'legacy save')
+  assert.deepEqual(saved.output.pages[0].nodes[0].messageQueue,[plain])
+  assert.deepEqual(read().messageQueue,stored.messageQueue)
+  assert.equal(read().queueRevision,stored.queueRevision)
   await limit('full')
   await start()
   await beat(active?agent:{...agent,state:'done',steerTurnId:undefined,updatedAt:300})
@@ -342,6 +360,29 @@ for (const active of [true,false]) test('queued text retains the ceiling in forc
   assert.equal((await pending).ok,false)
   assert.equal(job.payload.accessLimit,'default')
   assert.equal(job.type,active?'direct:steer':'direct:restricted')
+  assert.equal(job.payload.node.messageQueue?.[0]?.accessLimit,undefined)
+})
+
+test('legacy worker seed cannot replace a queued default page with its public copy',async t=>{
+  const item={id:'q_legacy123',text:'legacy',accessLimit:'default'}
+  const {api,read}=await fixture(t,{orcaSessionId:'',runtime:undefined,queuePaused:true,
+    messageQueue:[item]},[],'page_default')
+  const {output}=await api('request',{name:'mindflow.getSnapshot',input:{}})
+  const page=output.pages[0]
+  assert.equal(page.nodes[0].messageQueue[0].accessLimit,undefined)
+  const result=await api('worker/heartbeat',{workerId:'legacy',agents:[],seedPages:[page]})
+  assert.equal(result.ok,true)
+  assert.deepEqual(read().messageQueue,[item])
+  assert.equal(read().queuePaused,true)
+  assert.equal(read().queueRevision,3)
+})
+
+test('legacy resource rows cannot leak queue limits through a full snapshot',async t=>{
+  const item={id:'q_legacy123',text:'legacy'}
+  const {api}=await fixture(t,{},[{id:'other',nodes:[{id:'r',kind:'resource',
+    messageQueue:[{...item,accessLimit:'default'}]}]}])
+  const {output}=await api('request',{name:'mindflow.getSnapshot',input:{}})
+  assert.deepEqual(output.pages[1].nodes[0].messageQueue,[item])
 })
 
 test('queue restrictions stay private on snapshots and withdrawal',async t=>{

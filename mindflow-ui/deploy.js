@@ -160,11 +160,13 @@
             ${standalone?'':`<button id="configure-hub" class="icon-pill-btn">${remote?'连接设置':'连接 Hub'}</button>`}</div>
         </section>
         ${ui.snap?`<div class="device-options">
+          ${ui.access?.settings() || ''}
           <details><summary>部署目标<small>${resolveDeployTargets(ui.snap).length} 个</small></summary>${deployManager()}</details>
           <details><summary>飞书通知机器人<small>${ui.snap.botTargets?.length || 0} 个</small></summary>${botManager()}</details>
           <details><summary>部署与接入命令<small>按平台查看</small></summary>${setupExamples()}</details>
         </div>`:''}
       </div>`);
+    ui.access?.bind();
     if (!standalone) byId('configure-hub').onclick=()=>editHubConnection(cfg);
   }
 

@@ -2,8 +2,9 @@ import {browserConfig} from './direct-browser.mjs'
 import {codexModels,modelMismatch,validModelId} from './direct-catalog.mjs'
 import {codexQuery,runCodexCommand} from './direct-command-codex.mjs'
 const tools=new Set(['commandExecution','fileChange','mcpToolCall','dynamicToolCall','webSearch','imageView','imageGeneration','collabAgentToolCall'])
+const nonempty=value=>typeof value==='string' && !!value.trim()
 
-async function answer(method,p,ask,paths) {
+async function answer(method,p,ask,paths,full) {
   if (method==='item/tool/requestUserInput') {
     const answers=Object.create(null)
     for (const q of p.questions) {
@@ -18,6 +19,18 @@ async function answer(method,p,ask,paths) {
   const command=method==='item/commandExecution/requestApproval'
   const permissions=method==='item/permissions/requestApproval'
   if (!command && !permissions && method!=='item/fileChange/requestApproval') return
+  if (full) {
+    // Never persist an approval, expand a write root or amend a policy.
+    if (permissions) {
+      const keys=Object.keys(p.permissions || {})
+      if (keys.length && keys.every(k=>k==='fileSystem' || k==='network'))
+        return {permissions:p.permissions,scope:'turn'}
+      return {permissions:{},scope:'turn'}
+    }
+    const identified=command?nonempty(p.command) || nonempty(p.networkApprovalContext?.host):nonempty(p.itemId)
+    const once=p.availableDecisions==null || (Array.isArray(p.availableDecisions) && p.availableDecisions.includes('accept'))
+    return {decision:identified && once && !p.grantRoot?'accept':'decline'}
+  }
   const detail=command?p.command || JSON.stringify(p.networkApprovalContext):
     permissions?JSON.stringify(p.permissions):[paths,p.grantRoot && '本会话写入目录 '+p.grantRoot].filter(Boolean).join('\n')
   const label=command?'执行命令或网络操作':permissions?'授予本轮权限':'修改文件'
@@ -33,15 +46,16 @@ export async function runCodex(rpc,options) {
   const completed=Promise.withResolvers()
   const streamed=new Set()
   const message=text=>emit({kind:'message',role:'assistant',text})
-  let threadId,turnId,startTurn
+  let threadId,turnId,startTurn,finished=false
   const changes=new Map()
-  const respond=(method,p)=>answer(method,p,ask,changes.get(p.itemId))
+  const full=options.accessMode==='full'
+  const respond=(method,p)=>options.signal?.aborted?undefined:answer(method,p,ask,changes.get(p.itemId),full)
   rpc.request=async(method,p)=>{
     if (!startTurn || p.threadId!==threadId || !p.turnId) return
     // readline can deliver an approval in the same chunk as the start response.
     // Bind cancellation to the confirmed turn before exposing the question.
     await startTurn
-    if (p.turnId!==turnId) return
+    if (p.turnId!==turnId || finished) return
     return respond(method,p)
   }
   rpc.event=(method,p)=>{
@@ -51,7 +65,7 @@ export async function runCodex(rpc,options) {
     const id=p.turnId || p.turn?.id
     if (turnId && id && id!==turnId) return
     if (method==='turn/started') turnId=p.turn.id
-    if (method==='turn/completed') completed.resolve(p.turn)
+    if (method==='turn/completed') {finished=true;completed.resolve(p.turn)}
     render(method,p)
   }
   function render(method,p) {
@@ -78,7 +92,8 @@ export async function runCodex(rpc,options) {
   rpc.notify('initialized',{})
   if (await codexQuery(rpc,options,message)) return
   // Only the router's unwrapped user message may authorize browser access.
-  const params={cwd,approvalPolicy:'on-request',approvalsReviewer:'user',
+  const params={cwd,approvalPolicy:full?'never':'on-request',approvalsReviewer:'user',
+    ...(full && {sandbox:'danger-full-access'}),
     config:{mcp_servers:{context_dock:{...mcp,required:true},...browserConfig(command?'':options.browserPrompt)}}}
   const level=effort && effort!=='default'?effort:''
   const models=model || level?await codexModels(rpc):[]
@@ -108,6 +123,7 @@ export async function runCodex(rpc,options) {
   startTurn=rpc.call('turn/start',turnParams).then(({turn})=>{
     if (!turn.id || turnId && turn.id!==turnId) throw Error('Codex 轮次不匹配')
     turnId=turn.id
+    if (turn.status && turn.status!=='inProgress') finished=true
     return turn
   })
   const turn=await startTurn

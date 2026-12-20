@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import {executable,cliEnvironment} from './direct-catalog-cli.mjs'
+import {readAccessMode} from './direct-access.mjs'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {workerMcp} from './direct-worker-mcp.mjs'
@@ -56,7 +57,6 @@ async function execute(options) {
   if (!file) throw Error('PATH 未找到 '+(codex?'codex':'agy'))
   if (!sid || !path.isAbsolute(cwd)) throw Error('缺少本机会话或绝对工作目录')
   const {env,mcp}=environment(options)
-  const args=codex?['app-server','--stdio']:['acp','--stdio']
   let events=Promise.resolve(),questions=Promise.resolve()
   const config={
     images:[],...options,mcp,
@@ -85,6 +85,10 @@ async function execute(options) {
   if (bridge) config.mcp=bridge.mcp
   try {
     signal?.throwIfAborted()
+    // Only the executing device can grant access. Never inherit a job's mode.
+    config.accessMode=readAccessMode()
+    const args=codex?['app-server','--stdio']:['acp','--stdio']
+    if (!codex && config.accessMode==='full') args.push('--dangerously-skip-permissions')
     await withRpc({file,args,cwd,env,signal},rpc=>(codex?runCodex:runAgy)(rpc,config))
   } finally { bridge?.close(); await events }
 }

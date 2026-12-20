@@ -41,3 +41,23 @@
     #mf-tip>span { flex-basis:100%; }
     #modal-panel:has(#task-example) .mf-compute { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); }
   }
+
+  #access-mode[hidden] { display:none; }
+  #access-mode { flex:none; font-weight:550; }
+  #access-mode[data-mode="full"], #access-settings [data-access="full"].active { color:var(--amber-fg); background:var(--amber-soft); }
+  #access-settings .pop-item { padding:10px; border:1px solid var(--dlg-line); border-radius:10px; font-size:14px; }
+  #access-settings .pop-item.active { border-color:currentColor; }
+  #access-settings .pop-item small { display:block; margin-top:3px; }
+  #access-settings .pop-item .ico { flex:none; }
+  #access-settings .pop-item:not(.active) .ico { visibility:hidden; }
+  #access-settings .pop-item:disabled { opacity:.62; cursor:default; }
+  #access-settings .access-options { display:grid; gap:6px; }
+  .access-feedback { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .access-feedback small { overflow-wrap:anywhere; }
+  .access-feedback button { flex:none; }
+  .access-feedback button[hidden] { display:none; }
+  @container (max-width:600px) {
+    .chat-bar:has(#access-mode:not([hidden])) { flex-wrap:wrap; }
+    .chat-bar:has(#access-mode:not([hidden])) .ins-meta { order:-1; flex:0 0 100%; }
+    #access-mode { margin-right:auto; }
+  }

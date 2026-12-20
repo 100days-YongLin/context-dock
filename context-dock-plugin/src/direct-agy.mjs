@@ -12,16 +12,22 @@ async function imageBlock({path}) {
   return {type:'image',mimeType,data:bytes.toString('base64')}
 }
 
-async function permission({options,toolCall},ask) {
+const toolKinds=new Set(['read','edit','delete','move','search','execute','fetch'])
+async function permission({options,toolCall},ask,full) {
   // Never turn a single answer into a persistent grant.
+  if (full && (!Array.isArray(options) || options.some(o=>typeof o?.optionId!=='string' || !o.optionId.trim()) ||
+      new Set(options.map(o=>o.optionId)).size!==options.length || options.filter(o=>o.kind==='allow_once').length>1))
+    return {outcome:{outcome:'cancelled'}}
   const allow=options.find(o=>o.kind==='allow_once')
   const reject=options.find(o=>o.kind==='reject_once')
+  if (full && allow && toolKinds.has(toolCall?.kind) && typeof toolCall.toolCallId==='string' && toolCall.toolCallId.trim())
+    return {outcome:{outcome:'selected',optionId:allow.optionId}}
   const title=[toolCall?.title || '允许执行工具？',JSON.stringify(toolCall?.rawInput)].filter(Boolean).join('\n')
   const choice=allow && await ask(title,['拒绝','允许一次'])==='允许一次'?allow:reject
   return {outcome:choice?{outcome:'selected',optionId:choice.optionId}:{outcome:'cancelled'}}
 }
 
-export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands,onModel,signal,beforeRetry}) {
+export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands,onModel,signal,beforeRetry,accessMode}) {
   const {agentCapabilities:caps}=await rpc.call('initialize',{
     protocolVersion:1,clientCapabilities:{},clientInfo:{name:'mindflow',version:'1.0.0'}
   })
@@ -75,7 +81,7 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   const blocks=command?[{type:'text',text:command.raw}]:[{type:'text',text:prompt},...await Promise.all(images.map(imageBlock))]
   rpc.request=(method,p)=>{
     if (method==='session/request_permission')
-      return p.sessionId===sessionId?permission(p,ask):{outcome:{outcome:'cancelled'}}
+      return !signal?.aborted && p.sessionId===sessionId?permission(p,ask,accessMode==='full'):{outcome:{outcome:'cancelled'}}
   }
   rpc.cancel=()=>rpc.notify('session/cancel',{sessionId})
   let received=false

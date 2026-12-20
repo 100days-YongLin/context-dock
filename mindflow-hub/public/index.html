@@ -3283,6 +3283,26 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     #mf-tip>span { flex-basis:100%; }
     #modal-panel:has(#task-example) .mf-compute { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); }
   }
+
+  #access-mode[hidden] { display:none; }
+  #access-mode { flex:none; font-weight:550; }
+  #access-mode[data-mode="full"], #access-settings [data-access="full"].active { color:var(--amber-fg); background:var(--amber-soft); }
+  #access-settings .pop-item { padding:10px; border:1px solid var(--dlg-line); border-radius:10px; font-size:14px; }
+  #access-settings .pop-item.active { border-color:currentColor; }
+  #access-settings .pop-item small { display:block; margin-top:3px; }
+  #access-settings .pop-item .ico { flex:none; }
+  #access-settings .pop-item:not(.active) .ico { visibility:hidden; }
+  #access-settings .pop-item:disabled { opacity:.62; cursor:default; }
+  #access-settings .access-options { display:grid; gap:6px; }
+  .access-feedback { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .access-feedback small { overflow-wrap:anywhere; }
+  .access-feedback button { flex:none; }
+  .access-feedback button[hidden] { display:none; }
+  @container (max-width:600px) {
+    .chat-bar:has(#access-mode:not([hidden])) { flex-wrap:wrap; }
+    .chat-bar:has(#access-mode:not([hidden])) .ins-meta { order:-1; flex:0 0 100%; }
+    #access-mode { margin-right:auto; }
+  }
 #guide-demo {
   display:grid; grid-template-columns:1fr auto; gap:3px 8px; align-items:center;
   padding:13px 16px; border-radius:12px; background:var(--accent-soft); text-align:left;
@@ -3509,6 +3529,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
         <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加上下文资料" title="挂载上下文资料"></button>
         <button id="add-chat-image" class="mini-tool" aria-label="添加文件或图片" title="添加任意文件或图片（支持粘贴 Finder / 微信文件与拖拽）"></button>
         <input id="chat-image-input" type="file" multiple hidden>
+        <button type="button" id="access-mode" class="tactile-pill" aria-haspopup="dialog" hidden></button>
         <div id="ins-meta"  class="ins-meta"></div>
         <button id="ins-steer-btn" class="mini-tool steer-btn" data-action="steer-inspector-prompt" title="立即插队到当前运行轮次 (--now · ⌘Enter)" hidden>插队</button>
         <button type="button" id="ins-stop-btn" class="icon-pill-btn stop-btn" data-action="stop-inspector-prompt" title="停止当前运行 (Esc)" aria-label="停止当前对话" hidden></button>
@@ -6226,6 +6247,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
   */
   const ICONS = {
+    shield:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>',
     gauge:'<svg class="ico" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0H3Zm9-5 5-5M6 12h1m5-7v1m5 6h1"/><circle cx="12" cy="13" r="1"/></svg>',
     github: '<svg xmlns="http://www.w3.org/2000/svg" class="ico" fill="currentColor" aria-hidden="true" viewBox="0 0 24 24"><path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"/></svg>',
     feishu: '<svg class="ico" aria-hidden="true" viewBox="0 0 48 48"><path fill="#00d6b9" d="M10 7.5h19.4c3.1 2.8 5 6.7 6.4 11.5L26 26C23 19.8 17 13.1 10 7.5Z"/><path fill="#3370ff" d="M4 16.5c9.5 8.9 21.7 16.2 33.8 15.2C29 41 14.4 43.1 4 35.6Z"/><path fill="#1648a8" d="M20.2 28.4c8.1-5.2 12.2-14.8 26-10.5-4.5 3.8-4 9.7-8.4 13.8-5.8 1-12.1-.4-17.6-3.3Z"/></svg>',
@@ -6295,6 +6317,15 @@ SOFTWARE.
 
   async function requestHub(name,input) {
     const client=name==='mindflow.client', browser=name==='mindflow.browser', mobile=name==='mindflow.mobile';
+    const access=name==='mindflow.getAccessMode' || name==='mindflow.setAccessMode';
+    if (access) {
+      if (!accessDashboard()) throw Error('仅限本机 Dashboard 管理直连权限');
+      const write=name==='mindflow.setAccessMode';
+      if (!input || typeof input!=='object' || Array.isArray(input) || Object.keys(input).length!==(write?2:0) ||
+          (write && (!Object.hasOwn(input,'mode') || !Object.hasOwn(input,'confirmed') ||
+            !['default','full'].includes(input.mode) || input.confirmed!==true))) throw Error('无效的直连权限请求');
+      input=write?{mode:input.mode,confirmed:true}:{};
+    }
     if (browser) {
       if (!clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
       if (!['ensure','ensureDirect','status','login'].includes(input?.op) || Object.keys(input).length!==1) throw Error('无效的浏览器操作');
@@ -6307,19 +6338,22 @@ SOFTWARE.
     const dispatch=name==='mindflow.runNode' || name==='mindflow.queue';
     // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
     const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
-    const timeoutMs=dispatch ? dispatchTimeout : nativePicker ? 125000 :
+    // The local Dashboard waits up to 55 seconds for the macOS permission dialog.
+    const timeoutMs=name==='mindflow.setAccessMode' ? 65000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
       isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
       ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
     function checked(output) {
+      if (access && (!['default','full'].includes(output?.mode) || (input.mode && input.mode!==output.mode)))
+        throw Error('无法确认本机直连权限，请刷新核查');
       if (dispatch && !Array.isArray((name==='mindflow.queue'?output?.snapshot:output)?.pages))
         throw Error('Hub 回执异常，发送结果未确认');
       return output;
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
-      ...(mobile && {mode:'same-origin',cache:'no-store'}),
+      redirect: access || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
+      ...((mobile || access) && {mode:'same-origin',cache:'no-store'}),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),
@@ -6334,6 +6368,7 @@ SOFTWARE.
       }
       throw Error('Hub 回执异常（HTTP '+resp.status+'），发送结果未确认');
     }
+    if (access && data?.ok!==true && data?.ok!==false) throw Error('无法确认本机直连权限，请重新读取');
     if (!data) throw Error(`HTTP ${resp.status}`);
     if (!resp.ok || !data.ok) throw new Error(data.error || `请求失败 (HTTP ${resp.status})`);
     return checked(data.output);
@@ -8389,6 +8424,7 @@ SOFTWARE.
     composer.placeholder = node.orcaSessionId
       ? '随心输入，@ 引用文件，支持粘贴或拖入任意文件/图片…'
       : '写下任务指令，@ 引用文件，支持粘贴或拖入任意文件…';
+    ui.access?.sync();
     syncBrowserDraft(page,node);
     renderSendControls(node,host,relay,missing || signedOut || Boolean(issue));
   }
@@ -9987,11 +10023,13 @@ SOFTWARE.
             ${standalone?'':`<button id="configure-hub" class="icon-pill-btn">${remote?'连接设置':'连接 Hub'}</button>`}</div>
         </section>
         ${ui.snap?`<div class="device-options">
+          ${ui.access?.settings() || ''}
           <details><summary>部署目标<small>${resolveDeployTargets(ui.snap).length} 个</small></summary>${deployManager()}</details>
           <details><summary>飞书通知机器人<small>${ui.snap.botTargets?.length || 0} 个</small></summary>${botManager()}</details>
           <details><summary>部署与接入命令<small>按平台查看</small></summary>${setupExamples()}</details>
         </div>`:''}
       </div>`);
+    ui.access?.bind();
     if (!standalone) byId('configure-hub').onclick=()=>editHubConnection(cfg);
   }
 
@@ -11491,6 +11529,7 @@ SOFTWARE.
 
   function renderDeviceStatus() {
     byId('mobile-pair-btn').hidden=!clientLocal(ui.snap);
+    ui.access?.sync();
     const button=byId('hub-status-btn');
     const {label,count,retrying,online}=deviceSummary(ui.snap,ui.snap.hubConfig);
     button.title=button.ariaLabel='运行设备 · '+label+' · '+count;
@@ -17313,6 +17352,115 @@ SOFTWARE.
     return {open,read,login,bind,cards,edges,button,signature};
   })();
   ui.client=clientUI;
+
+  // Device-wide preference. Never attach it to a task, draft, approval or shared snapshot.
+  function accessDashboard() {
+    return clientLocal(ui.snap) && !ui.hubDisconnected && window.top===window.self;
+  }
+
+  function localDirectComposer() {
+    if (!accessDashboard() || !ui.inspectorOpen) return false;
+    const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!node || node.planId || !isDirectTask(node) || isLegacyCodex(node) || changingHosts.has(node.id)) return false;
+    const bridged=ui.snap.hubMode==='remote-bridged';
+    const local=bridged ? ui.snap.hubConfig?.workerId : 'local';
+    const owner=node.sessionHost || node.launchedHost;
+    const host=relayTargetHost(node) || page.projectHost || 'auto';
+    return Boolean(local && (!bridged || ui.snap.hubConfig?.enabled) &&
+      (host===local || (!bridged && host==='auto' && findHostMeta(host).id===local)) &&
+      (!node.orcaSessionId || !owner || owner===local));
+  }
+
+  ui.access=(()=>{
+    const labels={default:'默认权限',full:'完全访问权限'};
+    let mode='',pending='',message='';
+    function fields() {
+      return `<section id="access-settings" class="mf-section" aria-label="本机直连权限">
+        <small>适用于本机所有项目，包括从其他设备派发到本机的直连任务和子任务。下轮生效，不影响 Orca 会话，不会自动答复待确认问题。</small>
+        <div class="access-options">${Object.entries(labels).map(([value,label])=>
+          `<button type="button" class="pop-item" data-access="${value}" disabled>
+            <span><strong>${label}</strong><small>${value==='default'?'使用引擎默认限制，切回即可撤回完全访问。':'允许读写工作区外的文件、执行命令。开启时需在本机系统弹窗中确认。'}</small></span>${ICONS.check}</button>`).join('')}
+        </div>
+        <div class="access-feedback"><small role="status"></small><button type="button" class="mini-tool" hidden>重新读取</button></div>
+      </section>`;
+    }
+    function settings() {
+      return accessDashboard() ? `<details id="access-disclosure"><summary>本机直连权限<small></small></summary>${fields()}</details>` : '';
+    }
+    function paint() {
+      const local=accessDashboard(), chip=byId('access-mode'), panel=byId('access-settings');
+      const label=local && labels[mode] || '直连权限';
+      chip.hidden=!localDirectComposer();
+      if (!chip.hidden) {
+        const text=pending==='full'?'等待确认':pending==='default'?'切换中':mode?label:'直连权限';
+        chip.title=chip.ariaLabel=mode?'本机直连权限 · '+label+' · 下轮生效':'本机直连权限';
+        if (chip.dataset.label!==text) {
+          chip.dataset.label=text;
+          chip.dataset.mode=mode;
+          chip.innerHTML=ICONS.shield+'<span>'+text+'</span>'+ICONS.chevDown;
+        }
+        chip.onclick=()=>{
+          if (!localDirectComposer()) return;
+          openModal(formHead('本机直连权限','shield')+'<div class="mf-body">'+fields()+'</div>',{compact:true});
+          bind();
+          void update();
+        };
+      }
+      if (!panel) return;
+      const summary=byId('access-disclosure')?.querySelector('summary small');
+      if (summary) summary.textContent=mode?label:'展开查看';
+      for (const button of panel.querySelectorAll('[data-access]')) {
+        const active=local && button.dataset.access===mode;
+        button.classList.toggle('active',active);
+        button.setAttribute('aria-pressed',String(active));
+        button.disabled=!local || !!pending || !mode;
+      }
+      panel.querySelector('[role=status]').textContent=!local?'请在本机 Dashboard 操作':
+        pending==='full'?'请在本机系统弹窗中确认…':pending==='default'?'正在撤回完全访问…':
+        pending==='read'?'正在读取权限…':message;
+      panel.querySelector('.mini-tool').hidden=!local || !!pending || !!mode;
+    }
+    async function update(target) {
+      if (!accessDashboard() || pending || (target && (!mode || target===mode))) return;
+      pending=target || 'read';
+      message='';
+      paint();
+      try {
+        // The Dashboard requires a separate native confirmation for elevation.
+        // A cancelled or ambiguous write is never retried automatically.
+        const result=target ? await requestHub('mindflow.setAccessMode',{mode:target,confirmed:true})
+          : await requestHub('mindflow.getAccessMode',{});
+        mode=accessDashboard()?result.mode:'';
+        if (target && mode) message='已切换为'+labels[mode]+'，下轮生效。';
+      } catch (err) {
+        mode='';
+        message=err.name==='TimeoutError' || err.name==='AbortError' || err.name==='TypeError'
+          ? '连接中断或超时，权限状态未确认。请重新读取，系统不会自动重发。'
+          : err.message || '权限未确认，请重新读取。';
+      } finally {
+        pending='';
+        paint();
+      }
+    }
+    function bind() {
+      const panel=byId('access-settings');
+      if (!panel) return;
+      for (const button of panel.querySelectorAll('[data-access]')) {
+        button.onclick=()=>{if (button.isConnected && !button.disabled) void update(button.dataset.access);};
+      }
+      panel.querySelector('.mini-tool').onclick=()=>update();
+      const disclosure=byId('access-disclosure');
+      if (disclosure) disclosure.ontoggle=()=>{
+        if (disclosure.isConnected && disclosure.open) void update();
+      };
+      paint();
+    }
+    function sync() {
+      if (!accessDashboard()) mode='';
+      paint();
+    }
+    return {settings,bind,sync};
+  })();
 
   // A self-contained playback. The seven cards never become workspace nodes.
   function openExample() {

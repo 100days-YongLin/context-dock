@@ -23,6 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
   */
   const ICONS = {
+    shield:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>',
     gauge:'<svg class="ico" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0H3Zm9-5 5-5M6 12h1m5-7v1m5 6h1"/><circle cx="12" cy="13" r="1"/></svg>',
     github: '<svg xmlns="http://www.w3.org/2000/svg" class="ico" fill="currentColor" aria-hidden="true" viewBox="0 0 24 24"><path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"/></svg>',
     feishu: '<svg class="ico" aria-hidden="true" viewBox="0 0 48 48"><path fill="#00d6b9" d="M10 7.5h19.4c3.1 2.8 5 6.7 6.4 11.5L26 26C23 19.8 17 13.1 10 7.5Z"/><path fill="#3370ff" d="M4 16.5c9.5 8.9 21.7 16.2 33.8 15.2C29 41 14.4 43.1 4 35.6Z"/><path fill="#1648a8" d="M20.2 28.4c8.1-5.2 12.2-14.8 26-10.5-4.5 3.8-4 9.7-8.4 13.8-5.8 1-12.1-.4-17.6-3.3Z"/></svg>',
@@ -92,6 +93,15 @@ SOFTWARE.
 
   async function requestHub(name,input) {
     const client=name==='mindflow.client', browser=name==='mindflow.browser', mobile=name==='mindflow.mobile';
+    const access=name==='mindflow.getAccessMode' || name==='mindflow.setAccessMode';
+    if (access) {
+      if (!accessDashboard()) throw Error('仅限本机 Dashboard 管理直连权限');
+      const write=name==='mindflow.setAccessMode';
+      if (!input || typeof input!=='object' || Array.isArray(input) || Object.keys(input).length!==(write?2:0) ||
+          (write && (!Object.hasOwn(input,'mode') || !Object.hasOwn(input,'confirmed') ||
+            !['default','full'].includes(input.mode) || input.confirmed!==true))) throw Error('无效的直连权限请求');
+      input=write?{mode:input.mode,confirmed:true}:{};
+    }
     if (browser) {
       if (!clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
       if (!['ensure','ensureDirect','status','login'].includes(input?.op) || Object.keys(input).length!==1) throw Error('无效的浏览器操作');
@@ -104,19 +114,22 @@ SOFTWARE.
     const dispatch=name==='mindflow.runNode' || name==='mindflow.queue';
     // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
     const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
-    const timeoutMs=dispatch ? dispatchTimeout : nativePicker ? 125000 :
+    // The local Dashboard waits up to 55 seconds for the macOS permission dialog.
+    const timeoutMs=name==='mindflow.setAccessMode' ? 65000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
       isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
       ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
     function checked(output) {
+      if (access && (!['default','full'].includes(output?.mode) || (input.mode && input.mode!==output.mode)))
+        throw Error('无法确认本机直连权限，请刷新核查');
       if (dispatch && !Array.isArray((name==='mindflow.queue'?output?.snapshot:output)?.pages))
         throw Error('Hub 回执异常，发送结果未确认');
       return output;
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
-      ...(mobile && {mode:'same-origin',cache:'no-store'}),
+      redirect: access || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
+      ...((mobile || access) && {mode:'same-origin',cache:'no-store'}),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),
@@ -131,6 +144,7 @@ SOFTWARE.
       }
       throw Error('Hub 回执异常（HTTP '+resp.status+'），发送结果未确认');
     }
+    if (access && data?.ok!==true && data?.ok!==false) throw Error('无法确认本机直连权限，请重新读取');
     if (!data) throw Error(`HTTP ${resp.status}`);
     if (!resp.ok || !data.ok) throw new Error(data.error || `请求失败 (HTTP ${resp.status})`);
     return checked(data.output);

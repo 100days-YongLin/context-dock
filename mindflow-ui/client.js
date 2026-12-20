@@ -290,3 +290,112 @@
     return {open,read,login,bind,cards,edges,button,signature};
   })();
   ui.client=clientUI;
+
+  // Device-wide preference. Never attach it to a task, draft, approval or shared snapshot.
+  function accessDashboard() {
+    return clientLocal(ui.snap) && !ui.hubDisconnected && window.top===window.self;
+  }
+
+  function localDirectComposer() {
+    if (!accessDashboard() || !ui.inspectorOpen) return false;
+    const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!node || node.planId || !isDirectTask(node) || isLegacyCodex(node) || changingHosts.has(node.id)) return false;
+    const bridged=ui.snap.hubMode==='remote-bridged';
+    const local=bridged ? ui.snap.hubConfig?.workerId : 'local';
+    const owner=node.sessionHost || node.launchedHost;
+    const host=relayTargetHost(node) || page.projectHost || 'auto';
+    return Boolean(local && (!bridged || ui.snap.hubConfig?.enabled) &&
+      (host===local || (!bridged && host==='auto' && findHostMeta(host).id===local)) &&
+      (!node.orcaSessionId || !owner || owner===local));
+  }
+
+  ui.access=(()=>{
+    const labels={default:'默认权限',full:'完全访问权限'};
+    let mode='',pending='',message='';
+    function fields() {
+      return `<section id="access-settings" class="mf-section" aria-label="本机直连权限">
+        <small>适用于本机所有项目，包括从其他设备派发到本机的直连任务和子任务。下轮生效，不影响 Orca 会话，不会自动答复待确认问题。</small>
+        <div class="access-options">${Object.entries(labels).map(([value,label])=>
+          `<button type="button" class="pop-item" data-access="${value}" disabled>
+            <span><strong>${label}</strong><small>${value==='default'?'使用引擎默认限制，切回即可撤回完全访问。':'允许读写工作区外的文件、执行命令。开启时需在本机系统弹窗中确认。'}</small></span>${ICONS.check}</button>`).join('')}
+        </div>
+        <div class="access-feedback"><small role="status"></small><button type="button" class="mini-tool" hidden>重新读取</button></div>
+      </section>`;
+    }
+    function settings() {
+      return accessDashboard() ? `<details id="access-disclosure"><summary>本机直连权限<small></small></summary>${fields()}</details>` : '';
+    }
+    function paint() {
+      const local=accessDashboard(), chip=byId('access-mode'), panel=byId('access-settings');
+      const label=local && labels[mode] || '直连权限';
+      chip.hidden=!localDirectComposer();
+      if (!chip.hidden) {
+        const text=pending==='full'?'等待确认':pending==='default'?'切换中':mode?label:'直连权限';
+        chip.title=chip.ariaLabel=mode?'本机直连权限 · '+label+' · 下轮生效':'本机直连权限';
+        if (chip.dataset.label!==text) {
+          chip.dataset.label=text;
+          chip.dataset.mode=mode;
+          chip.innerHTML=ICONS.shield+'<span>'+text+'</span>'+ICONS.chevDown;
+        }
+        chip.onclick=()=>{
+          if (!localDirectComposer()) return;
+          openModal(formHead('本机直连权限','shield')+'<div class="mf-body">'+fields()+'</div>',{compact:true});
+          bind();
+          void update();
+        };
+      }
+      if (!panel) return;
+      const summary=byId('access-disclosure')?.querySelector('summary small');
+      if (summary) summary.textContent=mode?label:'展开查看';
+      for (const button of panel.querySelectorAll('[data-access]')) {
+        const active=local && button.dataset.access===mode;
+        button.classList.toggle('active',active);
+        button.setAttribute('aria-pressed',String(active));
+        button.disabled=!local || !!pending || !mode;
+      }
+      panel.querySelector('[role=status]').textContent=!local?'请在本机 Dashboard 操作':
+        pending==='full'?'请在本机系统弹窗中确认…':pending==='default'?'正在撤回完全访问…':
+        pending==='read'?'正在读取权限…':message;
+      panel.querySelector('.mini-tool').hidden=!local || !!pending || !!mode;
+    }
+    async function update(target) {
+      if (!accessDashboard() || pending || (target && (!mode || target===mode))) return;
+      pending=target || 'read';
+      message='';
+      paint();
+      try {
+        // The Dashboard requires a separate native confirmation for elevation.
+        // A cancelled or ambiguous write is never retried automatically.
+        const result=target ? await requestHub('mindflow.setAccessMode',{mode:target,confirmed:true})
+          : await requestHub('mindflow.getAccessMode',{});
+        mode=accessDashboard()?result.mode:'';
+        if (target && mode) message='已切换为'+labels[mode]+'，下轮生效。';
+      } catch (err) {
+        mode='';
+        message=err.name==='TimeoutError' || err.name==='AbortError' || err.name==='TypeError'
+          ? '连接中断或超时，权限状态未确认。请重新读取，系统不会自动重发。'
+          : err.message || '权限未确认，请重新读取。';
+      } finally {
+        pending='';
+        paint();
+      }
+    }
+    function bind() {
+      const panel=byId('access-settings');
+      if (!panel) return;
+      for (const button of panel.querySelectorAll('[data-access]')) {
+        button.onclick=()=>{if (button.isConnected && !button.disabled) void update(button.dataset.access);};
+      }
+      panel.querySelector('.mini-tool').onclick=()=>update();
+      const disclosure=byId('access-disclosure');
+      if (disclosure) disclosure.ontoggle=()=>{
+        if (disclosure.isConnected && disclosure.open) void update();
+      };
+      paint();
+    }
+    function sync() {
+      if (!accessDashboard()) mode='';
+      paint();
+    }
+    return {settings,bind,sync};
+  })();

@@ -58,7 +58,7 @@ async function fixture(t,{modern=false,delayImport=false}={}) {
           control.calls.push(input)
           if (input.username==='fail') throw Error(input.password)
           if (input.label==='slow') await new Promise(resolve=>control.release=resolve)
-          return {username:'User',running:false,online:false,pageId:'',label:'',error:'',token:'private-token',autoConnect:control.autoConnect}
+          return {username:'User',running:false,online:false,pageId:'',label:'',error:'',token:'private-token',autoConnect:control.autoConnect,allPages:control.allPages}
         },
         stop(options){control.stops++;control.stopOptions.push(options)}
       }
@@ -202,5 +202,46 @@ test('late cloud imports cannot restore after shutdown or a scope change',async 
     assert.equal(cloud.restores,0)
     assert.deepEqual(cloud.stopOptions,action?[{forget:true}]:[])
     if (!action) assert.equal(cloud.options,undefined)
+  }
+})
+
+test('all-canvas access requires explicit local consent and a preferred page, independently of remember',async t=>{
+  const {cloud,post,lan,dispatched}=await fixture(t)
+  const start={op:'cloudStart',pageId:'preferred',label:'示例'}
+  const commands=[{op:'cloudLogin',...auth,pageId:'preferred'},{op:'cloudRegister',...auth,pageId:'preferred'},start]
+  for (const command of commands) {
+    for (const allPages of [false,null,1,'true',[],{}])
+      assert.equal((await post({...command,allPages})).status,400)
+    for (const pageId of [undefined,null,' ','a'.repeat(257),[]])
+      assert.equal((await post({...command,pageId,allPages:true})).status,400)
+    assert.equal((await post({...command,allPages:true},{origin:''})).status,403)
+    assert.equal((await post({...command,allPages:true,canvasIndex:[]})).status,400)
+  }
+  for (const op of ['cloudStatus','cloudStop','cloudLogout','start'])
+    assert.equal((await post({op,allPages:true,pageId:'preferred',...(op==='start' && {trustedLan:true})})).status,400)
+  assert.deepEqual(cloud.calls,[])
+  assert.deepEqual(lan,[])
+  assert.deepEqual(dispatched,[])
+
+  for (const command of [...commands,{...start,remember:true}]) {
+    const input={...command,allPages:true}
+    const result=await post(input)
+    assert.equal(result.status,200)
+    assert.deepEqual(cloud.calls.at(-1),input)
+    // An old module cannot confirm the wider scope. Never echo the request flag.
+    assert.equal('allPages' in result.output,false)
+  }
+  cloud.allPages=true
+  assert.equal((await post({...start,remember:false,allPages:true})).output.allPages,true)
+  assert.deepEqual(cloud.calls.at(-1),{...start,allPages:true})
+  cloud.autoConnect=true
+  const restored=await post({op:'cloudStatus'})
+  assert.equal(restored.output.autoConnect,true)
+  assert.equal(restored.output.allPages,true)
+  for (const value of [false,'true',1,undefined]) {
+    cloud.allPages=value
+    const result=await post({...start,remember:true})
+    assert.equal('allPages' in result.output,false)
+    assert.deepEqual(cloud.calls.at(-1),{...start,remember:true})
   }
 })

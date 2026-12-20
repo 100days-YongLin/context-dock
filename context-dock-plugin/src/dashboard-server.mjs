@@ -128,20 +128,25 @@ function mobileInput(input) {
 }
 
 function cloudInput(input) {
-  const {op,username,password,pageId,label,remember}=input
+  const {op,username,password,pageId,label,remember,allPages}=input
   const validPage=typeof pageId==='string' && pageId.trim() && pageId.length<=256
   const only=(...fields)=>Object.keys(input).every(k=>k==='op' || fields.includes(k))
+  if (Object.hasOwn(input,'allPages') && (allPages!==true || !validPage)) throw Error('共享全部画布需明确授权并指定首选画布')
   if (['cloudStatus','cloudStop','cloudLogout'].includes(op) && only()) return input
-  if (['cloudLogin','cloudRegister'].includes(op) && only('username','password','pageId')) {
+  if (['cloudLogin','cloudRegister'].includes(op) && only('username','password','pageId','allPages')) {
     if (pageId!==undefined && !validPage) throw Error('请明确选择分享画布')
     if (typeof username!=='string' || !/^[a-z0-9_.-]{3,32}$/i.test(username)) throw Error('账号需为 3 至 32 位英文字母、数字、下划线、点或短横线')
     if (typeof password!=='string' || password.length>256 || !password.isWellFormed() || !/^.{6,128}$/su.test(password)) throw Error('密码需为 6 至 128 个字符')
     return input
   }
-  if (op==='cloudStart' && only('pageId','label','remember') && validPage &&
+  if (op==='cloudStart' && only('pageId','label','remember','allPages') && validPage &&
       (label===undefined || typeof label==='string') && (remember===undefined || typeof remember==='boolean')) {
     // A one-off share also works with clients predating the remember option.
-    if (remember===false) return {op,pageId,...(label!==undefined && {label})}
+    if (remember===false) {
+      const once={...input}
+      delete once.remember
+      return once
+    }
     return input
   }
   throw Error('无效的跨网手机操作或参数')
@@ -208,7 +213,9 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     }
     const {username,running,online,pageId,label,error}=state
     check()
-    return {username,running,online,pageId,label,error,...(state.autoConnect===true && {autoConnect:true})}
+    return {username,running,online,pageId,label,error,
+      ...(state.autoConnect===true && {autoConnect:true}),
+      ...(state.allPages===true && {allPages:true})}
   }
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1')

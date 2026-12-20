@@ -42,7 +42,9 @@ public final class WorkspaceView extends FrameLayout {
     private final TextView title, subtitle, guidance, notice, coverText;
     private final Button stop, send, back, latest;
     private final EditText editor;
+    private final WorkspaceOverview overview;
     private final WorkspaceFeed feed;
+    private final Map<String,View> pendingForms=new HashMap<>();
     private final Map<String,String> drafts=new HashMap<>();
     private final Set<String> uncertain=new HashSet<>(), answered=new HashSet<>();
     private static final long POLL_MS=3500;
@@ -78,28 +80,37 @@ public final class WorkspaceView extends FrameLayout {
         addView(content,-1,-1);
         LinearLayout header=w.box(false);
         header.setBackgroundColor(w.surface);
-        w.pad(header,12,10);
+        w.pad(header,8,4);
         back=w.button(exitLabel(),false,()->{ if (!back()) leave(); });
         header.addView(back);
         titles=w.box(true);
-        w.pad(titles,10,0);
+        w.pad(titles,8,0);
         title=w.text("",17,w.fg,true);
-        title.setMaxLines(2);
+        title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
         subtitle=w.text("",13,w.muted,false);
+        subtitle.setSingleLine();
+        subtitle.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(title);
         titles.addView(subtitle);
         header.addView(titles,grow());
         stop=w.button("停止",false,this::confirmStop);
         stop.setTextColor(w.warning);
         header.addView(stop);
-        header.addView(w.button("刷新",false,this::refresh));
+        Button refresh=w.button("刷新",false,this::refresh);
+        for (Button action:new Button[]{back,stop,refresh}) {
+            w.pad(action,7,4);
+            action.setMinWidth(w.dp(44));
+        }
+        header.addView(refresh);
         content.addView(header);
         guidance=w.text("",13,w.warning,false);
         w.pad(guidance,16,6);
         content.addView(guidance);
+        overview=new WorkspaceOverview(w,this::open);
         feed=new WorkspaceFeed(w,this::open,this::chooseFile);
         FrameLayout body=new FrameLayout(activity);
+        body.addView(overview,-1,-1);
         body.addView(feed.list,-1,-1);
         latest=w.button("↓ 最新",false,feed::latest);
         latest.setVisibility(GONE);
@@ -219,6 +230,8 @@ public final class WorkspaceView extends FrameLayout {
         if (closed) return;
         pause();
         closed=true;
+        overview.clear();
+        pendingForms.clear();
         drafts.clear();
         uncertain.clear();
         answered.clear();
@@ -279,6 +292,7 @@ public final class WorkspaceView extends FrameLayout {
 
     private void open(JSONObject next) {
         if (paused || closed || writing || downloading || picker!=null) return;
+        if (next!=null && (node!=null || content.getVisibility()!=VISIBLE)) return;
         generation++;
         reading=false;
         hideKeyboard();
@@ -399,6 +413,7 @@ public final class WorkspaceView extends FrameLayout {
             editor.setText("");
             approval.removeAllViews();
             commands.removeAllViews();
+            overview.clear();
             feed.clear();
             status("");
         }
@@ -409,6 +424,7 @@ public final class WorkspaceView extends FrameLayout {
         if (next==null || (!sid.isEmpty() && !sid.equals(str(next,"orcaSessionId"))) ||
                 !str(node,"runtime").equals(str(next,"runtime"))) {
             drafts.remove(owner());
+            pendingForms.remove(owner());
             clearFile();
             open(null);
             status("任务或会话已变化，请重新选择。");
@@ -451,6 +467,7 @@ public final class WorkspaceView extends FrameLayout {
             if (kept.contains(old)) continue;
             String prefix=scope(old);
             drafts.keySet().removeIf(key->key.startsWith(prefix));
+            pendingForms.keySet().removeIf(key->key.startsWith(prefix));
             uncertain.removeIf(key->key.startsWith(prefix));
             answered.removeIf(key->key.startsWith(prefix));
         }
@@ -490,7 +507,12 @@ public final class WorkspaceView extends FrameLayout {
         if (picker!=null) picker.update(canvasIndex,str(page,"id"));
         back.setText(tasks?exitLabel():"返回");
         title.setText(str(tasks?page:node,"title"));
-        feed.show(page,node,chat,follow);
+        feed.list.setVisibility(tasks?GONE:VISIBLE);
+        if (tasks) overview.submit(page);
+        else {
+            overview.setVisibility(GONE);
+            feed.show(page,node,chat,follow);
+        }
         follow=false;
         updateJump();
         if (tasks) {
@@ -517,12 +539,25 @@ public final class WorkspaceView extends FrameLayout {
             approval.removeAllViews();
             formKey=key;
         }
-        if (answer && approval.getChildCount()==0) {
-            hideKeyboard();
-            approval.addView(w.form(q,direct(node),text->{
-                if (!key.equals(formKey) || approval.getVisibility()!=VISIBLE || answered.contains(key)) return;
-                write("runNode",text,str(q,"id"));
-            }));
+        // Retain the actual form so multi-select order and free text survive a trip
+        // back to the map. Reuse only for the same session and unchanged question.
+        if (!pending || answered.contains(key)) pendingForms.remove(owner());
+        if (answer) {
+            String signature=key+"\n"+direct(node)+"\n"+array(q,"questions");
+            View form=pendingForms.get(owner());
+            if (form==null || !signature.equals(form.getTag())) {
+                form=w.form(q,direct(node),text->{
+                    if (!key.equals(formKey) || approval.getVisibility()!=VISIBLE || answered.contains(key)) return;
+                    write("runNode",text,str(q,"id"));
+                });
+                form.setTag(signature);
+                pendingForms.put(owner(),form);
+            }
+            if (approval.getChildAt(0)!=form) {
+                hideKeyboard();
+                approval.removeAllViews();
+                approval.addView(form);
+            }
         }
         approval.setVisibility(answer?VISIBLE:GONE);
         boolean compose=!blocked && !pending && !plan;
@@ -601,6 +636,7 @@ public final class WorkspaceView extends FrameLayout {
         String original=owner();
         // Claim before dispatch. A lifecycle interruption can discard the callback.
         if (answer && !answered.add(formKey)) return;
+        if (answer) pendingForms.remove(original);
         int token=++generation;
         handler.removeCallbacks(poll);
         reading=false;

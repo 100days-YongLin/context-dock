@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.mindflow.updatetest"
+    android:versionCode="6" android:versionName="1.4.0">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <!-- This isolated fixture has no INTERNET permission. Installation intents are intercepted. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+    <application android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="app.mindflow.mobile.MainActivity" android:exported="false" />
+        <provider android:name="app.mindflow.mobile.AppUpdateProvider" android:authorities="app.mindflow.updatetest.updates"
+            android:exported="false" android:grantUriPermissions="true" />
+    </application>
+    <instrumentation android:name="app.mindflow.mobile.AppUpdateTest" android:targetPackage="app.mindflow.updatetest" />
+</manifest>

@@ -17,6 +17,23 @@ LOCAL = 'http://127.0.0.1:8080'
 PATHS = ('/health', '/syncnote/health', '/mindflow/health')
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 
+# Optional sibling route, provisioned separately. A relay redeploy must leave
+# it alone. Only this exact block is exempt from the route conflict check.
+UPDATE_ROUTE = '''        location ^~ /mindflow/updates/ {
+            access_log off;
+            error_log /dev/null;
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            proxy_pass_request_headers off;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_set_header Host localhost;
+            proxy_cache off;
+            proxy_buffering off;
+            proxy_max_temp_file_size 0;
+            proxy_pass http://127.0.0.1:18968/;
+        }
+'''
+
 
 def check(ok, reason):
     if not ok:
@@ -55,6 +72,7 @@ def render(original, fragment):
         clean = original
         anchor = '        location / {'
         candidate = original.replace(anchor, fragment + anchor)
+    clean = clean.replace(UPDATE_ROUTE, '', 1)
     check(clean.count('        location / {') == 1 and 'location /syncnote/' in clean
           and len(re.findall(r'(?m)^\s*server\s*\{', clean)) == 1
           and not re.search(r'mindflow|18967|^\s*include\s', clean, re.I | re.M),

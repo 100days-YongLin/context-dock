@@ -14,7 +14,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import static app.mindflow.mobile.WorkspaceProtocol.*;
@@ -26,6 +28,7 @@ final class WorkspaceFeed extends BaseAdapter {
     private final WorkspaceWidgets w;
     private final Consumer<JSONObject> open, save;
     private final List<JSONObject> rows = new ArrayList<>();
+    private Map<Long,MarkdownMessage.Position> positions=new HashMap<>();
     private int messages;
     private JSONArray previousItems, previousFiles;
     private String owner="", engine="", empty="", hint="";
@@ -63,6 +66,7 @@ final class WorkspaceFeed extends BaseAdapter {
         owner=hint=empty="";
         previousItems=previousFiles=null;
         rows.clear();
+        positions.clear();
         notifyDataSetInvalidated();
     }
 
@@ -109,13 +113,21 @@ final class WorkspaceFeed extends BaseAdapter {
         engine=engine(node);
         empty=nextEmpty;
         hint=nextHint;
+        Map<Long,MarkdownMessage.Position> retained=new HashMap<>();
         rows.clear();
         for (int i=0;i<items.length();i++) {
             JSONObject item=items.optJSONObject(i);
             if (item==null) continue;
             if (!isList && ordinal>=0 && item.optLong("ordinal",-1)==ordinal) first=rows.size();
+            if (!switched && !isList && !positions.isEmpty()) {
+                long key=item.optLong("ordinal",-1);
+                MarkdownMessage.Position position=positions.get(key);
+                if (key>=0 && position!=null && position.source.equals(str(item,"text")))
+                    retained.put(key,position);
+            }
             rows.add(item);
         }
+        positions=retained;
         messages=rows.size();
         for (int i=0;i<files.length();i++) if (files.optJSONObject(i)!=null) rows.add(files.optJSONObject(i));
         revision++;
@@ -150,12 +162,16 @@ final class WorkspaceFeed extends BaseAdapter {
         row.setGravity(user?Gravity.END:Gravity.START);
         row.setPadding(user?w.dp(34):0,0,user?0:w.dp(34),0);
         if (!user) row.addView(w.text(engine,12,w.muted,true));
-        TextView text=w.text(str(item,"text"),16,user?0xffffffff:w.fg,false);
-        text.setTextIsSelectable(true);
-        text.setLineSpacing(w.dp(3),1);
-        text.setBackground(w.pill(user?w.bubble:w.surface,16));
-        w.pad(text,14,10);
-        row.addView(text,-2,-2);
+        long key=item.optLong("ordinal",-1L-i);
+        String source=str(item,"text");
+        MarkdownMessage.Position position=positions.compute(key,(ignored,current)->
+            current!=null && current.source.equals(source)?current:new MarkdownMessage.Position(source));
+        row.addView(new MarkdownMessage(w,user).render(position,()->{
+            if (i>=rows.size() || rows.get(i)!=item) return;
+            revision++;
+            notifyDataSetChanged();
+            list.setSelectionFromTop(i,0);
+        }));
         return row;
     }
 

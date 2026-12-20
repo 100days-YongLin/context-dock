@@ -24,8 +24,34 @@ final class WorkspaceProtocol {
         return rows == null ? new JSONArray() : rows;
     }
 
-    // Gateway projections are immutable, flat rows. Unknown nested values
-    // conservatively trigger a redraw. Avoid encoding entire feeds on the UI thread.
+    // Only compare the two nested shapes projected by mobile-actions.taskLayout.
+    // Unknown or malformed nested values must still trigger a redraw.
+    private static boolean sameField(String key, Object left, Object right) {
+        if ("extraParentIds".equals(key)) {
+            if (!(left instanceof JSONArray) || !(right instanceof JSONArray)) return false;
+            JSONArray a=(JSONArray)left, b=(JSONArray)right;
+            if (a.length()!=b.length()) return false;
+            for (int i=0;i<a.length();i++) {
+                Object id=a.opt(i);
+                if (!(id instanceof String) || !id.equals(b.opt(i))) return false;
+            }
+            return true;
+        }
+        if ("offset".equals(key)) {
+            if (!(left instanceof JSONObject) || !(right instanceof JSONObject)) return false;
+            JSONObject a=(JSONObject)left, b=(JSONObject)right;
+            return a.length()==2 && b.length()==2
+                && sameCoordinate(a.opt("x"),b.opt("x")) && sameCoordinate(a.opt("y"),b.opt("y"));
+        }
+        if (left instanceof JSONObject || right instanceof JSONObject ||
+                left instanceof JSONArray || right instanceof JSONArray) return false;
+        return java.util.Objects.equals(left,right);
+    }
+
+    private static boolean sameCoordinate(Object a, Object b) {
+        return a instanceof Number && Math.abs(((Number)a).doubleValue())<=100000 && a.equals(b);
+    }
+
     static boolean sameRows(JSONArray a, JSONArray b) {
         if (a==b) return true;
         if (a==null || b==null || a.length()!=b.length()) return false;
@@ -35,7 +61,7 @@ final class WorkspaceProtocol {
             java.util.Iterator<String> keys=left.keys();
             while (keys.hasNext()) {
                 String key=keys.next();
-                if (!right.has(key) || !java.util.Objects.equals(left.opt(key),right.opt(key))) return false;
+                if (!right.has(key) || !sameField(key,left.opt(key),right.opt(key))) return false;
             }
         }
         return true;

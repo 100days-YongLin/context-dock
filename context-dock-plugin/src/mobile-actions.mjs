@@ -51,12 +51,25 @@ export function findMobilePage(snap,pageId) {
   return pages[0]
 }
 
+function taskLayout(n,visibleIds) {
+  const visible=id=>id!==n.id && visibleIds.has(id)
+  const parentId=visible(n.parentId)?n.parentId:null
+  const extra=Array.isArray(n.extraParentIds)?n.extraParentIds:[]
+  const extraParentIds=[...new Set(extra.filter(id=>visible(id) && id!==parentId))]
+  // Offsets are relative to the automatic tree, not absolute screen positions.
+  const {x,y}=n.offset || {}
+  const placed=[x,y].every(v=>Number.isFinite(v) && Math.abs(v)<=100000)
+  return {parentId,extraParentIds,...(placed && {offset:{x,y}})}
+}
+
 // Project every response, including mutation receipts. Never serialize Hub
 // configuration, tools, file paths, upstream inputs or unrelated sessions.
 function view(snap,pageId) {
   const page=findMobilePage(snap,pageId)
-  const nodes=page.nodes.filter(allowed).map(n=>({
-    id:value(n.id),parentId:value(n.parentId) || null,title:text(n.title,256),
+  const visible=page.nodes.filter(allowed)
+  const visibleIds=new Set(visible.map(n=>n.id).filter(id=>valid(id)))
+  const nodes=visible.map(n=>({
+    id:value(n.id),...taskLayout(n,visibleIds),title:text(n.title,256),
     agent:value(n.agent),model:value(n.model),runtime:runtime(n),liveState:state(n.liveState),
     orcaSessionId:value(n.orcaSessionId),hasPendingQuestion:!!n.hasPendingQuestion,
     pendingQuestionKey:value(n.pendingQuestionKey),pendingQuestionTitle:text(n.pendingQuestionTitle,300),

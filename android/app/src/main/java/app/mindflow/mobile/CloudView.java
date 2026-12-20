@@ -30,7 +30,8 @@ final class CloudView extends ScrollView {
     private LinearLayout list;
     private TextView notice;
     private View hero;
-    private Button refresh, login;
+    private Button refresh, login, update;
+    private String updateVersion = "";
     private EditText user, password;
     private String account = "", signature;
     private int generation, loginAttempt;
@@ -141,6 +142,15 @@ final class CloudView extends ScrollView {
         TextView hint = ui.text("无需登录，同一 Wi-Fi 下使用", 14, ui.muted, false);
         hint.setGravity(Gravity.CENTER);
         add(hint, 7);
+        update = ui.button("检查更新", false, () -> AppUpdate.check(ui.activity));
+        update.setMinHeight(ui.dp(48));
+        updateBadge(updateVersion);
+        add(update, 16);
+    }
+
+    void updateBadge(String version) {
+        updateVersion = version;
+        if (update != null) update.setText(version.isEmpty() ? "检查更新" : "发现新版本 " + version + " · 查看更新");
     }
 
     private EditText field(String label, int inputType) {

@@ -5,8 +5,10 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import java.io.*;
@@ -28,6 +30,7 @@ public final class LoadTest extends Instrumentation {
     private static volatile boolean mismatch;
     private static volatile String request="none";
     private static byte[] snapshot, history;
+    private static int task;
 
     private static void require(boolean value,String message) {
         if (!value) throw new AssertionError(message);
@@ -37,17 +40,31 @@ public final class LoadTest extends Instrumentation {
         return new JSONObject().put("ok",true).put("output",data).toString().getBytes(UTF_8);
     }
 
-    private static void fixtures() throws Exception {
+    private void fixtures() throws Exception {
+        task="scroll".equals(mode)?45:0;
         String padding=new String(new char[2048]).replace('\0','文');
         JSONArray nodes=new JSONArray(), entries=new JSONArray();
-        for (int i=0;i<300;i++) nodes.put(new JSONObject().put("id","n"+i).put("title","Task"+i)
+        int count="map".equals(mode)?1:300;
+        for (int i=0;i<count;i++) nodes.put(new JSONObject().put("id","n"+i).put("title","Task"+i)
             .put("runtime","orca").put("orcaSessionId","s"+i).put("lastAssistantMessage",padding.substring(0,256)));
         for (int i=0;i<100;i++) entries.put(new JSONObject().put("ordinal",i).put("role","assistant")
             .put("text",i==99?"HistoryReady":padding));
+        JSONObject chat=new JSONObject().put("orcaSessionId","s"+task).put("entries",entries);
+        if ("pending".equals(mode)) {
+            nodes.getJSONObject(task).put("hasPendingQuestion",true);
+            JSONObject option=new JSONObject().put("label","FixtureChoice");
+            JSONObject question=new JSONObject().put("title","FixtureQuestion")
+                .put("options",new JSONArray().put(option));
+            chat.put("pendingQuestion",new JSONObject().put("id","pending").put("ordinal",7)
+                .put("questions",new JSONArray().put(question)));
+        }
+        if ("draft".equals(mode)) {
+            chat.put("files",new JSONArray().put(new JSONObject().put("id","file1").put("name","fixture.txt").put("size",512)));
+        }
         JSONObject page=new JSONObject().put("id","A").put("title","Canvas").put("nodes",nodes);
         snapshot=output(new JSONObject().put("pages",new JSONArray().put(page)).put("activePageId","A")
             .put("connectionId",new String(new char[64]).replace('\0','a')));
-        history=output(new JSONObject().put("orcaSessionId","s0").put("entries",entries));
+        history=output(chat);
     }
 
     private static final class Fake extends HttpsURLConnection {
@@ -81,8 +98,8 @@ public final class LoadTest extends Instrumentation {
                     } else {
                         require("mindflow.readChat".equals(op.getString("name")),"unexpected action");
                         JSONObject input=op.getJSONObject("input");
-                        require("A".equals(input.getString("pageId")) && "n0".equals(input.getString("nodeId"))
-                            && "s0".equals(input.getString("expectedSessionId")),"unbound read");
+                        require("A".equals(input.getString("pageId")) && ("n"+task).equals(input.getString("nodeId"))
+                            && ("s"+task).equals(input.getString("expectedSessionId")),"unbound read");
                         chats.incrementAndGet();
                         response=mismatch?output(new JSONObject().put("orcaSessionId","wrong")):history;
                         mismatch=false;
@@ -123,12 +140,121 @@ public final class LoadTest extends Instrumentation {
         throw new AssertionError("timeout "+label+" snapshots="+snapshots+" chats="+chats+" path="+request);
     }
 
+    private ListView taskList(Activity activity,int index) {
+        View row=find(activity.getWindow().getDecorView(),"Task"+index);
+        require(row!=null,"task missing "+index);
+        while (!(row.getParent() instanceof ListView)) row=(View)row.getParent();
+        return (ListView)row.getParent();
+    }
+
     private void tap(Activity activity) {
         runOnMainSync(()->{
-            View row=find(activity.getWindow().getDecorView(),"Task0");
-            while (!(row.getParent() instanceof ListView)) row=(View)row.getParent();
-            ((ListView)row.getParent()).performItemClick(row,0,0);
+            ListView list=taskList(activity,task);
+            View row=list.getChildAt(task-list.getFirstVisiblePosition());
+            require(list.performItemClick(row,task,task),"task tap");
         });
+    }
+
+    private EditText editor(View v) {
+        if (!v.isShown()) return null;
+        if (v instanceof EditText) return (EditText)v;
+        if (v instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)v;
+            for (int i=0;i<group.getChildCount();i++) {
+                EditText found=editor(group.getChildAt(i));
+                if (found!=null) return found;
+            }
+        }
+        return null;
+    }
+
+    private void checkReturn(Activity activity,Bundle result,int expectedTop) {
+        View root=activity.getWindow().getDecorView();
+        if ("pending".equals(mode)) {
+            waitFor(activity,"FixtureChoice");
+            runOnMainSync(()->find(root,"FixtureChoice").performClick());
+        } else if ("draft".equals(mode)) {
+            waitFor(activity,"领取  fixture.txt  ·  1 KB");
+            runOnMainSync(()->editor(root).setText("FixtureDraft"));
+        }
+        runOnMainSync(activity::onBackPressed);
+        waitFor(activity,"Canvas");
+        waitFor(activity,"Task"+task);
+        // Include the first post-return snapshot and pending transcript scroll callbacks.
+        SystemClock.sleep(500);
+        runOnMainSync(()->{
+            require(find(root,"列表").isSelected(),"lost list mode");
+            ListView list=taskList(activity,task);
+            result.putInt("firstVisible",list.getFirstVisiblePosition());
+            require(list.getFirstVisiblePosition()==task,"chat position leaked into task list");
+            require(list.getChildAt(0).getTop()==expectedTop,"lost list offset");
+            find(root,"脑图").performClick();
+            require(find(root,"脑图").isSelected() && !list.isShown(),"map toggle");
+            find(root,"列表").performClick();
+        });
+        waitFor(activity,"Task"+task);
+        if ("pending".equals(mode) || "draft".equals(mode)) {
+            tap(activity);
+            if ("pending".equals(mode)) {
+                waitFor(activity,"FixtureChoice");
+                runOnMainSync(()->require(find(root,"FixtureChoice").isSelected(),"lost pending selection"));
+            } else {
+                waitFor(activity,"FixtureDraft");
+                waitFor(activity,"领取  fixture.txt  ·  1 KB");
+            }
+        }
+    }
+
+    private View board(View root) {
+        if (!root.isShown()) return null;
+        CharSequence label=root.getContentDescription();
+        if (label!=null && label.toString().startsWith("任务导图")) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)root;
+            for (int i=0;i<group.getChildCount();i++) {
+                View match=board(group.getChildAt(i));
+                if (match!=null) return match;
+            }
+        }
+        return null;
+    }
+
+    private void touch(View view,int action,float x,float y) {
+        long now=SystemClock.uptimeMillis();
+        MotionEvent event=MotionEvent.obtain(now,now,action,x,y,0);
+        try { require(view.dispatchTouchEvent(event),"map input"); }
+        finally { event.recycle(); }
+    }
+
+    private void checkMap(Activity activity) {
+        View root=activity.getWindow().getDecorView();
+        waitFor(activity,"适配全图");
+        waitForIdleSync();
+        View[] original=new View[1];
+        float[] point=new float[2];
+        runOnMainSync(()->{
+            View view=original[0]=board(root);
+            require(view!=null && view.getWidth()>0 && view.getHeight()>0,"map board");
+            find(root,"适配全图").performClick();
+            float x=view.getWidth()/2f, y=view.getHeight()/2f;
+            point[0]=x;
+            point[1]=y+view.getHeight()*.28f;
+            touch(view,MotionEvent.ACTION_DOWN,x,y);
+            touch(view,MotionEvent.ACTION_MOVE,x,point[1]);
+            touch(view,MotionEvent.ACTION_UP,x,point[1]);
+        });
+        for (int i=0;i<2;i++) {
+            runOnMainSync(()->{
+                require(board(root)==original[0] && find(root,"脑图").isSelected(),"lost map");
+                touch(original[0],MotionEvent.ACTION_DOWN,point[0],point[1]);
+                touch(original[0],MotionEvent.ACTION_UP,point[0],point[1]);
+            });
+            waitFor(activity,"HistoryReady");
+            runOnMainSync(activity::onBackPressed);
+            waitFor(activity,"适配全图");
+            waitForIdleSync();
+        }
+        require(chats.get()==2,"expected two map opens");
     }
 
     private void seed() throws Exception {
@@ -150,29 +276,37 @@ public final class LoadTest extends Instrumentation {
         Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
-            waitFor(activity,"Task0");
+            waitFor(activity,"Canvas");
             long canvas=SystemClock.elapsedRealtime();
+            if ("map".equals(mode)) {
+                checkMap(activity);
+                return;
+            }
+            if (!"baseline".equals(mode)) {
+                runOnMainSync(()->{
+                    View root=activity.getWindow().getDecorView();
+                    require(find(root,"脑图").isSelected() && !find(root,"列表").isSelected(),"map default");
+                    require(find(root,"检查更新").isEnabled(),"update entry");
+                    find(root,"列表").performClick();
+                });
+            }
+            waitFor(activity,"Task0");
+            if (task>0) {
+                runOnMainSync(()->taskList(activity,0).setSelectionFromTop(task,-13));
+                waitFor(activity,"Task"+task);
+            }
+            int[] top={0};
+            runOnMainSync(()->top[0]=taskList(activity,task).getChildAt(0).getTop());
+            long list=SystemClock.elapsedRealtime();
             mismatch="mismatch".equals(mode);
             tap(activity);
             waitFor(activity,"HistoryReady");
             long chat=SystemClock.elapsedRealtime();
             int reads=snapshots.get();
             result.putString("timing","createUs="+createUs+" canvasMs="+(canvas-start)
-                +" chatMs="+(chat-canvas)+" snapshots="+reads+" chats="+chats.get());
-            if ("back".equals(mode)) {
-                runOnMainSync(activity::onBackPressed);
-                waitFor(activity,"Canvas");
-                SystemClock.sleep(500);
-                runOnMainSync(()->{
-                    View root=activity.getWindow().getDecorView();
-                    for (int i=0;i<300;i++) {
-                        if (find(root,"Task"+i)!=null) {
-                            result.putInt("firstVisible",i);
-                            return;
-                        }
-                    }
-                });
-                require(result.containsKey("firstVisible"),"no task visible");
+                +" listMs="+(list-canvas)+" chatMs="+(chat-list)+" snapshots="+reads+" chats="+chats.get());
+            if ("back".equals(mode) || "scroll".equals(mode) || "draft".equals(mode) || "pending".equals(mode)) {
+                checkReturn(activity,result,top[0]);
                 return;
             }
             if ("baseline".equals(mode)) { require(reads==2,"baseline reads"); return; }

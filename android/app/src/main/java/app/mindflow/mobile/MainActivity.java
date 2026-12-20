@@ -20,10 +20,12 @@ public final class MainActivity extends Activity implements LanClient.Listener {
     // parcel a cookie, pairing code, message or download into the saved state.
     private static final class Connection implements LanClient.Listener {
         final LanClient client;
+        final AppUpdate updates;
         LanClient.Listener listener;
         boolean lan;
 
-        Connection(Activity activity) {
+        Connection(Activity activity, Bundle saved) {
+            updates = new AppUpdate(activity, saved);
             client = new LanClient(activity.getApplicationContext(), this);
         }
 
@@ -52,7 +54,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         connection = (Connection) getLastNonConfigurationInstance();
-        if (connection == null) connection = new Connection(this);
+        if (connection == null) connection = new Connection(this, saved);
         WorkspaceWidgets ui = new WorkspaceWidgets(this);
         root = new FrameLayout(this);
         root.setBackgroundColor(ui.bg);
@@ -83,6 +85,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        updates().save(out);
         out.putBoolean("waitingForComputer", account.waitingForComputer());
     }
 
@@ -104,9 +107,11 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         else if (cloud.username().isEmpty()) leaveCloud();
         else showWorkspace();
         root.setVisibility(View.VISIBLE);
+        updates().resume(this);
     }
 
     @Override protected void onPause() {
+        updates().pause(this);
         foreground = false;
         root.setVisibility(View.INVISIBLE);
         account.pause();
@@ -122,7 +127,10 @@ public final class MainActivity extends Activity implements LanClient.Listener {
     @Override protected void onDestroy() {
         releaseWorkspace();
         cloud.close();
-        if (!isChangingConfigurations()) connection.client.close();
+        if (!isChangingConfigurations()) {
+            updates().cancel();
+            connection.client.close();
+        }
         super.onDestroy();
     }
 
@@ -269,8 +277,12 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         workspace = null;
     }
 
+    AppUpdate updates() { return connection.updates; }
+    void updateBadge(String version) { account.updateBadge(version); }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (updates().result(request)) return;
         if (workspace != null) workspace.onActivityResult(request, result, data);
     }
 

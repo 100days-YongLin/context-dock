@@ -14,7 +14,45 @@ public final class WorkspaceProtocolTest {
         if (!pass) throw new AssertionError(name);
     }
 
+    private static void layoutRows() throws Exception {
+        JSONObject row=new JSONObject().put("id","node").put("extraParentIds",new JSONArray());
+        JSONArray rows=new JSONArray().put(row);
+        check(sameRows(rows,new JSONArray(rows.toString())),"empty parents after polling");
+        row.put("extraParentIds",new JSONArray().put("a").put("b"));
+        row.put("offset",new JSONObject().put("x",1.25).put("y",-8));
+        JSONArray copy=new JSONArray(rows.toString());
+        check(sameRows(rows,copy),"unchanged layout after polling");
+        JSONObject other=copy.getJSONObject(0);
+        other.put("offset",new JSONObject().put("y",-8).put("x",1.25));
+        check(sameRows(rows,copy),"offset key order");
+        for (JSONArray ids:new JSONArray[]{new JSONArray().put("b").put("a"),new JSONArray().put("a"),
+                new JSONArray().put("a").put("c")}) {
+            other.put("extraParentIds",ids);
+            check(!sameRows(rows,copy),"parent order, length or value changed");
+        }
+        other.put("extraParentIds",new JSONArray().put("a").put("b"));
+        other.remove("offset");
+        check(!sameRows(rows,copy),"removed offset");
+        for (JSONObject offset:new JSONObject[]{new JSONObject().put("x",2).put("y",-8),
+                new JSONObject().put("x",1.25).put("y",8),
+                new JSONObject().put("x","1.25").put("y",-8)}) {
+            other.put("offset",offset);
+            check(!sameRows(rows,copy),"coordinate or type changed");
+        }
+        for (JSONObject invalid:new JSONObject[]{
+                new JSONObject().put("offset",new JSONObject().put("x",1)),
+                new JSONObject().put("offset",new JSONObject().put("x",1).put("y",2).put("z",3)),
+                new JSONObject().put("extraParentIds",new JSONArray().put(1)),
+                new JSONObject().put("extraParentIds",new JSONArray().put(new JSONObject())),
+                new JSONObject().put("unknown",new JSONObject()),
+                new JSONObject().put("unknown",new JSONArray())}) {
+            JSONArray data=new JSONArray().put(invalid);
+            check(!sameRows(data,new JSONArray(data.toString())),"malformed or unknown nested field");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        layoutRows();
         JSONObject page=new JSONObject().put("id","canvas");
         JSONObject node=new JSONObject().put("id","task").put("orcaSessionId","session").put("agent","codex");
         JSONObject input=message(page,node,"hello","");

@@ -908,12 +908,12 @@ async function postChat(url,options,queued) {
   return parsed.output
 }
 
-export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false}={}) {
-  const cfg = readRemoteHubConfig(vaultDir)
+export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false,workerHub}={}) {
+  const cfg = workerHub || readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
   const scope=JSON.stringify([vaultDir,cfg.hubUrl,cfg.workerId])
   const type=actionName.startsWith('mindflow.') && actionName.slice('mindflow.'.length)
-  if (sessionJobs.has(type)) {
+  if (!workerHub && sessionJobs.has(type)) {
     const local=await tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard)
     if (local) return local
   }
@@ -947,11 +947,12 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
       (actionName==='mindflow.runNode' && input.answerQuestion && !Array.isArray(out?.pages))) {
     throw Error('远端答复结果未知，请核对原会话，避免重复发送')
   }
-  const snapshot=out?.snapshot || out
-  if (Array.isArray(snapshot?.pages)) rememberRoutes(scope,snapshot)
   if (actionName==='mindflow.sendBotNotification' && out?.status!=='sent') {
     throw Error('远端发送结果未知，请先查看群消息，避免重复发送')
   }
+  if (workerHub) return out
+  const snapshot=out?.snapshot || out
+  if (Array.isArray(snapshot?.pages)) rememberRoutes(scope,snapshot)
   if (out?.snapshot?.pages) Object.assign(out.snapshot,{hubMode:'remote-bridged',hubConfig:getHubConfig(vaultDir)})
   // 任何返回快照结构的动作 (getSnapshot / mutate / runNode / feishu.addUrl) 统一保留 remote-bridged 标记与 hubConfig
   if (out && typeof out === 'object' && Array.isArray(out.pages)) {

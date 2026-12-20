@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import {isDirectSid} from './direct-runtime.mjs'
+import {once} from 'node:events'
+import {callRemoteHubIfEnabled} from './remote-hub-bridge.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import { resolveOrcaBin } from './macos-bridge.mjs'
@@ -30,7 +32,19 @@ import {
 const ORCA_BIN = resolveOrcaBin()
 
 // MCP processes are Hub clients. Only the installed plugin should poll for worker jobs.
-const requestMindflow = (name,input)=>dispatchHubAction(name,input,{clientOnly:true})
+async function receiveWorkerHub() {
+  if (!process.connected || !isDirectSid(process.env.CONTEXT_DOCK_SESSION_ID)) throw Error('缺少直连 Worker 通道')
+  const incoming=once(process,'message')
+  process.send('worker-hub-ready')
+  const [route]=await incoming
+  process.disconnect()
+  if (!route?.hubUrl || !route.workerId) throw Error('直连 Worker 未指定 Hub')
+  return {...route,enabled:true}
+}
+const workerHub=process.argv[2]==='--worker-hub' ? await receiveWorkerHub() : null
+const requestMindflow = (name,input)=>workerHub
+  ? callRemoteHubIfEnabled(getMountedVaultDir(),name,input,{clientOnly:true,workerHub})
+  : dispatchHubAction(name,input,{clientOnly:true})
 
 const SERVER_INFO = {
   name: 'context_dock',

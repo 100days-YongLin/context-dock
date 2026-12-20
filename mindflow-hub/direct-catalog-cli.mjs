@@ -31,6 +31,8 @@ export function executable(name) {
 export function cliEnvironment(cwd) {
   // A Worker can itself be running inside an unrelated provider session.
   const env={...process.env,PWD:cwd,PATH:[...searchPath(),path.dirname(process.execPath)].join(path.delimiter)}
+  delete env.MINDFLOW_TOKEN
+  delete env.MINDFLOW_MCP_SOCKET
   for (const key of Object.keys(env)) {
     if (/^(ORCA_|CODEX_(THREAD|TURN|SESSION|INTERNAL|MANAGED|SANDBOX|SHELL|APP_SERVER|ORIGINATOR)|ANTIGRAVITY_(SOURCE|CONVERSATION|SESSION)|CONTEXT_DOCK_(NODE|WORKSPACE|TAB|SESSION))/.test(key)) delete env[key]
   }

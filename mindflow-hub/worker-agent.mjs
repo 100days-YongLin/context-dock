@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
+import {withWorkerHub} from './direct-worker-mcp.mjs'
 import {workerJob,runDirect,runtimeOf,stopDirect} from './direct-worker.mjs'
 import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {busy,claimSession,sendVerified,verifyDelivery} from './delivery.mjs'
@@ -36,6 +37,7 @@ const DEFAULT_ORCA_BIN =
 
 function cleanOrcaEnv() {
   const env = { ...process.env }
+  delete env.MINDFLOW_TOKEN
   delete env.ORCA_SHARED_TOOL_PROCESS_PROVIDER
   delete env.ORCA_STRUCTURED_SESSION
   delete env.ORCA_PROVIDER_TREE
@@ -413,8 +415,9 @@ export function startMindflowWorkerConnector({
         if (heartbeatInFlight) await heartbeatInFlight
         await sendHeartbeat()
       } else if (type==='runNode' && runtimeOf(payload.node)==='direct') {
-        result=await runDirect(payload,{workerId:finalWorkerId,sync:syncInputsIntoLocalVaultIfAvailable,
-          signal:dispatch.signal,jobId,vaultDir})
+        const route={hubUrl:cleanHub,token,workerId:finalWorkerId,workerName:defaultLabel}
+        result=await withWorkerHub(route,()=>runDirect(payload,{workerId:finalWorkerId,
+          sync:syncInputsIntoLocalVaultIfAvailable,signal:dispatch.signal,jobId,vaultDir}))
       } else if (type==='runNode' && payload.answerQuestion) {
         result=await answerWorkerQuestion(vaultDir,runOrcaJson,payload,dispatch.signal)
         result.workerId=finalWorkerId
@@ -705,6 +708,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = parseCliArgs(process.argv.slice(2))
   const hubUrl = args.hubUrl || process.env.MINDFLOW_HUB_URL || 'http://127.0.0.1:18960'
   const token = args.token || process.env.MINDFLOW_TOKEN || ''
+  delete process.env.MINDFLOW_TOKEN
   const workerId = args.workerId || process.env.MINDFLOW_WORKER_ID || ''
   const workerName = args.workerName || process.env.MINDFLOW_WORKER_NAME || ''
 

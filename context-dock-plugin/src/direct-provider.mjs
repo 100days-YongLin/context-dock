@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import {executable,cliEnvironment} from './direct-catalog-cli.mjs'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {workerMcp} from './direct-worker-mcp.mjs'
 import {withRpc} from './direct-rpc.mjs'
 import {runCodex} from './direct-codex.mjs'
 import {parseCommand} from './direct-command.mjs'
@@ -11,7 +12,7 @@ export function directCapabilities() {
   return {codex:!!executable('codex'),antigravity:!!executable('agy')}
 }
 
-function environment({sid,cwd,agent}) {
+function environment({sid,cwd,agent,vaultDir}) {
   const env=cliEnvironment(cwd)
   const identity={
     CONTEXT_DOCK_SESSION_ID:sid, CONTEXT_DOCK_WORKDIR:cwd,
@@ -21,6 +22,7 @@ function environment({sid,cwd,agent}) {
   for (const key of ['CONTEXT_DOCK_VAULT','CONTEXT_DOCK_DISABLE_ORCA_DB']) {
     if (env[key]) identity[key]=env[key]
   }
+  if (vaultDir) identity.CONTEXT_DOCK_VAULT=path.resolve(vaultDir)
   const server=['./mcp-server.mjs','../context-dock-plugin/src/mcp-server.mjs']
     .map(name=>fileURLToPath(new URL(name,import.meta.url))).find(file=>fs.existsSync(file))
   if (!server) throw Error('未找到 ContextDock MCP 服务，请检查本机安装')
@@ -79,7 +81,10 @@ async function execute(options) {
       return questions
     }
   }
+  const bridge=await workerMcp(mcp,env,cwd)
+  if (bridge) config.mcp=bridge.mcp
   try {
+    signal?.throwIfAborted()
     await withRpc({file,args,cwd,env,signal},rpc=>(codex?runCodex:runAgy)(rpc,config))
-  } finally { await events }
+  } finally { bridge?.close(); await events }
 }

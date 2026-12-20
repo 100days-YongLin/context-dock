@@ -140,10 +140,22 @@ async function referenced(db,sid,file) {
   return (await querySqliteJson(db,query)).length === 1
 }
 
+function imageResult(file,bytes) {
+  const mimeType=detect(bytes)
+  return {mimeType,name:path.basename(file),dataUrl:'data:'+mimeType+';base64,'+bytes.toString('base64')}
+}
+
 export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath,orcaSessionId,archiveHost}={}) {
   try {
     if (typeof filePath!=='string' || !path.isAbsolute(filePath) || filePath.length>4096) throw Error()
     const file=fs.realpathSync(filePath)
+    // Reserve both the requested and resolved store paths. A link must not
+    // turn a rejected migration lookup into an ordinary vault/Orca preview.
+    if ([filePath,file].some(p=>p.split(path.sep).includes('.mindflow-direct-v1'))) {
+      const {migratedImageBytes}=await import('./direct-migration-images.mjs')
+      const bytes=migratedImageBytes(filePath,orcaSessionId,archiveHost)
+      return imageResult(file,bytes)
+    }
     const isolated=process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
     // Direct workers explicitly disable Orca lookups. Apply that boundary
     // to native attachment directories as well as journal references.
@@ -154,8 +166,7 @@ export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath
       const bytes=archivedImageBytes(file,orcaSessionId,archiveHost,root())
       if (bytes) {
         if (fs.lstatSync(filePath).isSymbolicLink()) throw Error()
-        const mimeType=detect(bytes)
-        return {mimeType,name:path.basename(file),dataUrl:'data:'+mimeType+';base64,'+bytes.toString('base64')}
+        return imageResult(file,bytes)
       }
     }
     const allowed=dirs.some(dir=>{
@@ -171,11 +182,10 @@ export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath
     const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK)
     try {
       const stat=fs.fstatSync(fd)
-      if (!stat.isFile() || stat.size>8*MB) throw Error()
+      if (!stat.isFile() || stat.size>8*MB || (dbPath==='' && stat.nlink!==1)) throw Error()
       const bytes=Buffer.alloc(stat.size)
       if (fs.readSync(fd,bytes)!==stat.size) throw Error()
-      const mimeType=detect(bytes)
-      return {mimeType,name:path.basename(file),dataUrl:'data:'+mimeType+';base64,'+bytes.toString('base64')}
+      return imageResult(file,bytes)
     } finally {fs.closeSync(fd)}
   } catch {throw Error('图片不可用或无权读取')}
 }

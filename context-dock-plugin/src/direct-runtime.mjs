@@ -141,6 +141,15 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
     // A failed initialization or a sessionless native command can leave only
     // local history. Start the next explicit request without replaying it.
     if (!directCapabilities()[agent]) throw Error('目标设备未安装对应直连 CLI')
+    const pending=Boolean(!command && d.migration && !d.migrationContextApplied)
+    if (pending) {
+      const count=d.migration.entryCount
+      if (!Number.isSafeInteger(count) || count<0 || count>d.entries.length)
+        throw Object.assign(Error('迁移历史范围无效，请核对本机记录'),{notSent:true})
+    }
+    // Even a session-creating native command must start clean after import.
+    if (d.migration && (d.entries.length===d.migration.entryCount || d.providerId===d.migration.sourceSid))
+      delete d.providerId
     const release=acquire(dir,sid)
     if (!release) throw busy()
     try {
@@ -157,7 +166,7 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
       const params={sid,agent,model,effort,cwd,images:files,providerId:d.providerId,vaultDir,
         browserPrompt:!command && typeof browserPrompt==='string'?browserPrompt:'',
         ...(command?{command,prompt:''}:{prompt})}
-      execute(params,token,signal,deadline,release)
+      execute(params,token,signal,deadline,release,pending)
       return {orcaSessionId:sid,state:'working'}
     } catch (error) { release(); throw error }
   },{create})
@@ -165,7 +174,7 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
   return result
 }
 
-function execute(params,token,signal,deadline,release) {
+function execute(params,token,signal,deadline,release,pending) {
   const {sid}=params
   const controller=new AbortController()
   let wait,ended=false,reason,stamp,events=[],hasReply=false
@@ -178,7 +187,7 @@ function execute(params,token,signal,deadline,release) {
   const abort=()=>cancel(stopped)
   function sync(change) {
     if (ended) return
-    transaction(sid,(d,save)=>{
+    return transaction(sid,(d,save)=>{
       if (d.active?.token!==token) throw Error('直连任务已变更')
       if (d.active.stop) abort()
       if (Date.now()>=deadline) cancel(timedOut)
@@ -197,6 +206,7 @@ function execute(params,token,signal,deadline,release) {
       }
       if (change) change(d)
       if (dirty) save(d)
+      return d
     })
   }
   function poll() {
@@ -211,6 +221,7 @@ function execute(params,token,signal,deadline,release) {
   signal?.addEventListener('abort',abort,{once:true})
   const interval=setInterval(poll,150)
   const timer=setTimeout(()=>cancel(timedOut),Math.max(1,deadline-Date.now()))
+  let confirmed=false
   const callbacks={
     onModel(id) {
       if (reason || typeof id!=='string' || !id.trim() || id.trim()==='default' ||
@@ -225,6 +236,7 @@ function execute(params,token,signal,deadline,release) {
       sync(d=>{
         if (d.providerId && d.providerId!==id) throw Error('引擎会话发生意外变更')
         d.providerId=id
+        confirmed=true
       })
     },
     onEvent(e) {
@@ -252,20 +264,33 @@ function execute(params,token,signal,deadline,release) {
   }
   // Keep the lease until the adapter settles, even after requesting cancellation.
   setImmediate(async()=>{
-    let error
+    let error,reset=false
     try {
-      sync()
+      if (pending) {
+        const {migrationPrompt}=await import('./direct-migration-context.mjs')
+        const record=sync()
+        if (!reason) params.prompt=migrationPrompt(record,params.prompt)
+      } else sync()
       if (!reason) await runProvider({...params,...callbacks,signal:controller.signal})
       if (wait) error='审批未完成，未授权'
       else if (params.command && !hasReply) error=commandFailed
     } catch (cause) {
       error=providerFailure(cause,params.providerId)
+      // A command or a failed first turn may have created an empty thread.
+      // Only detach after a rejected resume, never on timeout or after dispatch.
+      if (pending && !confirmed && error===resumeHint && (cause?.code===resumeCode ||
+          /^(?:thread\/resume|session\/(?:load|resume)) 失败(?: \(-?\d+\))?$/.test(cause?.message))) {
+        reset=true
+        error='迁移后的临时引擎会话续接失败，未自动重发。请核对记录，下一条普通消息将携带迁移背景重新开始'
+      }
       if (params.command && error!==loginHint && error!==mismatchHint && error!==resumeHint)
         error=cause?.code==='DIRECT_COMMAND_UNSUPPORTED'?unsupported:commandFailed
     }
     try {
       sync(d=>{
-        const message=reason || error || (!params.command && !d.providerId && noSession)
+        const message=reason || error || (!params.command && (!d.providerId || pending && !confirmed) && noSession)
+        if (!reason && reset && d.providerId===params.providerId) delete d.providerId
+        if (pending && !message) d.migrationContextApplied=true
         const code=message===loginHint?loginCode:message===mismatchHint?mismatchCode:
           message===resumeHint?resumeCode:
           message===unsupported?'DIRECT_COMMAND_UNSUPPORTED':

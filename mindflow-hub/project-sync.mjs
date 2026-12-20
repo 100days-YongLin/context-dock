@@ -116,16 +116,16 @@ export function createProjectSync({workerId,projects,post,readChat}) {
   const live=job=>!closed && active.get(job.key)===job &&
     grant(projects,job.workDir,job.requested)===job.binding.projectId && rootFor(job.binding.projectId)===job.root
 
-  async function upload(job,field,value,hash) {
-    if (!live(job) || job[field]===hash) return
+  async function upload(job,body) {
     try {
       if (!await localRepository(job.workDir,job.root) || !live(job)) return
-      const result=await post('/api/worker/projectSync',{...job.binding,[field]:value})
-      if (result?.ok===true && live(job)) job[field]=hash
+      const result=await post('/api/worker/projectSync',{...job.binding,...body})
+      if (result?.ok===true && live(job)) return result
     } catch { /* Retry just this component on the next heartbeat. */ }
   }
 
   async function syncRoot(workDir,jobs) {
+    // One scan per active root. Cache only acknowledged hashes across heartbeats.
     const ready=[]
     for (const job of jobs) {
       if (!live(job)) continue
@@ -133,17 +133,36 @@ export function createProjectSync({workerId,projects,post,readChat}) {
         if (!await localRepository(workDir,job.root) || !live(job)) continue
         const chat=await readChat({...job.binding,workDir})
         const result=transcript(chat,job.binding,workDir)
-        if (!result || !live(job)) continue
-        await upload(job,'chat',result.page,result.hash)
-        ready.push(job)
+        if (result && live(job)) ready.push({job,result})
       } catch { /* A missing or mismatched session cannot authorize an export. */ }
     }
-    const authorized=ready.find(live)
+    // Scan after reading every transcript so a later session on this root
+    // cannot be paired with a checkout captured before its turn.
+    const authorized=ready.find(item=>live(item.job))?.job
     if (!authorized || !await localRepository(workDir,authorized.root)) return
-    // One scan per active root, even when several nodes share it. Never keep
-    // file contents or chat bodies in the acknowledgement cache.
-    const snapshot=await createProjectSnapshot({workDir,authorizedRoot:workDir})
-    for (const job of ready) await upload(job,'snapshot',snapshot,snapshot.id)
+    const snapshot=await createProjectSnapshot({workDir,authorizedRoot:workDir}).catch(()=>null)
+    const id=snapshot?.id ?? null
+    const pending=[]
+    for (const {job,result} of ready) {
+      if (!live(job)) continue
+      // Announce file-only changes before the large body, so a dropped POST
+      // cannot leave the previous checkout eligible on a supporting Hub.
+      if (job.chat!==result.hash || job.versioned && job.announced!==id) {
+        const ack=await upload(job,{chat:{...result.page,snapshotId:id}})
+        if (!ack) {
+          delete job.chat
+          continue
+        }
+        job.chat=result.hash
+        job.versioned=typeof ack.snapshotReady==='boolean'
+        job.announced=id
+        if (job.versioned) job.snapshot=ack.snapshotReady ? id : undefined
+      }
+      if (snapshot && job.snapshot!==id) pending.push(job)
+    }
+    for (const job of pending) {
+      if (live(job) && await upload(job,{snapshot})) job.snapshot=id
+    }
   }
 
   async function drain() {

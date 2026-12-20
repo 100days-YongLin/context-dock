@@ -261,8 +261,17 @@ test('active sync authenticates, follows the restored SID, and passes browser an
   const follow=await f.dispatch('direct:runNode',{node:{...selected,orcaSessionId:sid,prompt:'follow'},backgroundBrowser:false,workDir:f.source})
   assert.equal(follow.result.execWorkDir,cwd)
   await f.done(sid)
-  await flush(4)
-  assert.ok(f.uploads.slice(3).some(r=>r.chat?.entries.some(e=>e.text==='follow')))
+  // A heartbeat may upload both the working and completed follow-up.
+  const completedFollow=()=>f.uploads.slice(3).some(({chat})=>{
+    if (chat?.orcaSessionId!==sid || chat.state!=='done') return false
+    const index=chat.entries.findIndex(e=>e.role==='user' && e.text==='follow')
+    return index>=0 && chat.entries.slice(index+1).some(e=>e.role==='assistant' && e.text==='fixture response')
+  })
+  for (let i=0;i<60 && !completedFollow();i++) {
+    await f.worker.triggerHeartbeat()
+    await wait(25)
+  }
+  assert.ok(completedFollow(),'completed follow-up was not synchronized')
   const calls=f.calls().filter(c=>c.cwd===cwd)
   const threads=calls.filter(c=>c.method.startsWith('thread/'))
   assert.deepEqual(threads.map(c=>c.params.config.mcp_servers.mindflow_browser.enabled),[true,false])
@@ -393,4 +402,42 @@ test('standalone Hub survives source disconnect, launches native Worker and arch
   await until(()=>f.calls().some(c=>c.cwd===active.workDir && c.method==='thread/resume'),'resume')
   await restart()
   await until(async()=>(await call('readChat')).entries.some(e=>e.text.includes('another turn')),'offline follow-up')
+})
+
+import {png,jpeg} from './photo-fixture.mjs'
+test('native Codex receives mobile bytes on snapshot and resume exactly once per request',async t=>{
+  const f=await fixture(t)
+  const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:f.source,env:{HOME:f.home,PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1'}})
+  git('init','--quiet','--template=')
+  fs.writeFileSync(path.join(f.source,'sample'),'project')
+  git('add','sample')
+  const {snapshot}=(await f.dispatch('projectSnapshot',{projectId:'origin',workDir:f.source})).result
+  const images=[png,jpeg(),png,jpeg(30)]
+  const first={node,requestId:'takeover',projectSnapshot:{...transfer,snapshot},images}
+  const receipt=await f.dispatch('direct:snapshot',first)
+  assert.equal(receipt.ok,true,receipt.error)
+  const {orcaSessionId,execWorkDir}=receipt.result
+  await f.done(orcaSessionId)
+  assert.equal((await f.dispatch('direct:snapshot',first)).result.orcaSessionId,orcaSessionId)
+  const follow={node:{...node,orcaSessionId,prompt:'请查看图片'},requestId:'mobile:phone:resume',images:images.slice().reverse()}
+  const sent=await f.dispatch('direct:runNode',follow)
+  assert.equal(sent.ok,true,sent.error)
+  await f.done(orcaSessionId)
+  assert.equal((await f.dispatch('direct:runNode',follow)).ok,true)
+  assert.equal((await f.dispatch('direct:runNode',{...follow,images})).ok,false)
+  const turns=f.calls().filter(c=>c.method==='turn/start')
+  assert.equal(turns.length,2)
+  for(const [turn,index] of turns.entries()) {
+    const [text,...parts]=index.params.input
+    assert.doesNotMatch(text.text,/data:image|mindflow-mobile-images/)
+    const expected=turn?follow.images:first.images
+    assert.equal(parts.length,4)
+    for (const [i,part] of parts.entries()) {
+      assert.equal(part.type,'localImage')
+      assert.ok(part.path.startsWith(f.home+path.sep) && !part.path.startsWith(execWorkDir+path.sep))
+      assert.equal(fs.statSync(part.path).mode&0o777,0o600)
+      assert.equal(fs.readFileSync(part.path,'base64'),expected[i].dataUrl.split(',')[1])
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(f.home,'orca-used')))
 })

@@ -8,6 +8,7 @@ import {createBroker,fail} from './broker.mjs'
 import {hubDevices} from './hub-device.mjs'
 
 const MiB=1024*1024
+const requestLimit=4*MiB
 const routes=new Set(['/register','/login','/logout','/devices','/poll','/request','/result','/unshare'])
 const tooMany=()=>fail(429,'当前请求过多，请稍后重试')
 const invalid=()=>fail(400,'请求格式不正确')
@@ -74,6 +75,7 @@ async function readBody(req,limit,reserveLarge) {
       used+=n
     }
   }
+  const photoOnly=limit===requestLimit && size>MiB
   let text
   try { text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)) }
   catch { invalid() }
@@ -91,7 +93,18 @@ async function readBody(req,limit,reserveLarge) {
     }
   }
   let body
-  try { body=JSON.parse(text) } catch { invalid() }
+  try { body=JSON.parse(text) } catch {
+    if (photoOnly) fail(413,'请求内容过大')
+    invalid()
+  }
+  if (photoOnly) {
+    // Android JSONObject may escape each slash in base64 as \/.
+    const normalized=Buffer.byteLength(text.replaceAll('\\/','/'))
+    const images=body?.body?.input?.images
+    if (body?.body?.name!=='mindflow.runNode' || !Array.isArray(images) || !images.length || images.length>4 ||
+        normalized-images.reduce((n,i)=>n+(typeof i?.dataUrl==='string'?i.dataUrl.length:0),0)>MiB)
+      fail(413,'请求内容过大')
+  }
   if (!body || typeof body!=='object' || Array.isArray(body)) invalid()
   return body
 }
@@ -168,11 +181,13 @@ export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000
       const reading=take('reading',24)
       let body
       try {
-        body=await readBody(req,route==='/result'?48*MiB:MiB,()=>{
+        body=await readBody(req,route==='/result'?48*MiB:route==='/request'?requestLimit:MiB,()=>{
           // Hold the slot until the phone has consumed the output or left.
           if (!uploading) {
-            uploading=take('large',1)
-            rate('large:'+owner.username,12)
+            // A photo request can itself be waiting for a large /result.
+            const photo=route==='/request'
+            uploading=take(photo?'photo':'large',photo?2:1)
+            rate((photo?'photo:':'large:')+owner.username,12)
           }
         })
       } finally { reading() }
@@ -260,7 +275,14 @@ export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000
     } catch (err) {
       const safe=err?.mobileSafe===true && Number.isInteger(err.statusCode) &&
         err.statusCode>=400 && err.statusCode<=599 && typeof err.message==='string'
-      if (!req.complete) res.shouldKeepAlive=false
+      // A photo upload can still be writing when header authentication fails.
+      // Reply immediately and discard bounded input without parsing it. Forcing
+      // a close here can reset the client's write before it reads the 401.
+      if (!req.complete) {
+        const length=Number(req.headers['content-length'])
+        if (safe && err.statusCode===401 && req.url==='/request' && length>0 && length<=requestLimit) req.resume()
+        else res.shouldKeepAlive=false
+      }
       send(res,safe?err.statusCode:500,{ok:false,error:safe?err.message:'服务暂不可用，请稍后重试'})
     } finally {
       await flushed

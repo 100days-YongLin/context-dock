@@ -1,5 +1,7 @@
 import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
-import {workerJob,runDirect,runtimeOf,stopDirect} from './direct-worker.mjs'
+import {embeddedProjects} from './embedded-projects.mjs'
+import {backgroundBrowserReady} from './direct-browser.mjs'
+import {workerJob,runtimeOf,stopDirect} from './direct-worker.mjs'
 import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {busy,claimSession,sendVerified,verifyDelivery} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
@@ -38,6 +40,8 @@ const ORCA_BIN = resolveOrcaBin()
 
 function cleanOrcaEnv() {
   const env = { ...process.env }
+  delete env.MINDFLOW_WORKER_PROJECTS
+  delete env.MINDFLOW_TOKEN
   delete env.ORCA_SHARED_TOOL_PROCESS_PROVIDER
   delete env.ORCA_STRUCTURED_SESSION
   delete env.ORCA_PROVIDER_TREE
@@ -202,7 +206,13 @@ async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
   return parsed.result ?? parsed
 }
 
+function connectorKey(cfg,vaultDir) {
+  return JSON.stringify([cfg.hubUrl,cfg.token,cfg.workerId,cfg.workerName,vaultDir,process.env.MINDFLOW_WORKER_PROJECTS || ''])
+}
+
 function createEmbeddedConnector(cfg, vaultDir) {
+  const key=connectorKey(cfg,vaultDir)
+  let projects
   let stopped = false
   let heartbeatTimer = null
   let pollAbort = null
@@ -410,7 +420,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
         if (!release) throw busy()
         dispatch=dispatches.begin(payload.node)
       }
-      if (type==='verifyDelivery') {
+      if (type==='projectSnapshot') {
+        result=await projects.capture(payload)
+      } else if (type==='verifyDelivery') {
         result=await verifyDelivery(payload)
       } else if (type==='refreshDirectCatalog') {
         result=await refreshDevice()
@@ -425,7 +437,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         if (heartbeatInFlight) await heartbeatInFlight
         await sendHeartbeat()
       } else if (type==='runNode' && runtimeOf(payload.node)==='direct') {
-        result=await runDirect(payload,{workerId:cfg.workerId,sync:syncInputsToVault,
+        result=await projects.run(payload,{workerId:cfg.workerId,sync:syncInputsToVault,
           signal:dispatch.signal,jobId,vaultDir})
       } else if (type==='runNode' && payload.answerQuestion) {
         result=await answerWorkerQuestion(vaultDir,runOrcaJson,payload,dispatch.signal)
@@ -546,9 +558,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
     if (heartbeatInFlight) await heartbeatInFlight
     if (!stopped) void sendHeartbeat()
   }
-  catalogEvents.addEventListener('ready',onCatalog,{once:true})
   let heartbeatInFlight
   function sendHeartbeat() {
+    if (!projects) return initialPromise
     heartbeatInFlight ??= pushHeartbeat().finally(()=>{ heartbeatInFlight=null })
     return heartbeatInFlight
   }
@@ -568,6 +580,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
       // and periodically send a full copy even if no item has changed.
       const shelfHash=vaultTel.shelf && crypto.createHash('sha256').update(JSON.stringify(vaultTel.shelf)).digest('hex')
       const sendShelf=shelfHash && (shelfHash!==acknowledgedShelf || Date.now()>=nextShelfSync)
+      const agents=index.agents.filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents())
+      const device=directDevice()
       const heartbeat=new AbortController()
       const res = await fetchWithTimeout(
         `${cfg.hubUrl}/api/worker/heartbeat`,
@@ -579,12 +593,13 @@ function createEmbeddedConnector(cfg, vaultDir) {
             label: cfg.workerName,
             activity:transport.activity(),
             selectionAck,
-            capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
+            capabilities: { directCommands:true, refreshDirect:true, ...device, ...projects.capabilities,
+              backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(), orcaAvailable:!agentRes.offline, chatHandoff:true, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true
             },
-            agents: index.agents.filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents()),
+            agents,
             models: cat.models,
-            projects: index.projects,
+            projects: projects.catalog(index.projects),
             ...(sendShelf && {shelf:vaultTel.shelf,shelfAuthoritative:true}),
             outputsBySession: vaultTel.outputsBySession,
             seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
@@ -597,6 +612,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       const data=await res.json().finally(()=>clearTimeout(bodyTimer))
       if (stopped) return
       if (data?.ok===false) throw Error('Hub 未确认心跳')
+      projects.observe(data.projectSync,agents)
       if (sendShelf) {
         acknowledgedShelf=shelfHash
         nextShelfSync=Date.now()+60000
@@ -674,21 +690,27 @@ function createEmbeddedConnector(cfg, vaultDir) {
     }
   }
 
-  const initialPromise = sendHeartbeat().then(() => {
-    if (!stopped) void longPollLoop()
-  })
-  heartbeatTimer = setInterval(() => {
-    void sendHeartbeat()
-  }, 4500)
-  heartbeatTimer.unref?.()
+  const initialPromise=embeddedProjects({cfg,headers,runOrcaJson,config:process.env.MINDFLOW_WORKER_PROJECTS})
+    .then(async loaded=>{
+      if (stopped) return loaded.close()
+      projects=loaded
+      catalogEvents.addEventListener('ready',onCatalog,{once:true})
+      heartbeatTimer=setInterval(()=>{void sendHeartbeat()},4500)
+      heartbeatTimer.unref?.()
+      await sendHeartbeat()
+      if (!stopped) void longPollLoop()
+    },()=>{
+      if (!stopped) liveBridgeStatus={connected:false,error:'请检查内嵌 Worker 项目配置及安装文件'}
+    })
 
   return {
-    key: `${cfg.hubUrl}|${cfg.token}|${cfg.workerId}|${cfg.workerName}`,
+    key,
     initialPromise,desktopKey,
     triggerHeartbeat: sendHeartbeat,
     stop() {
       catalogEvents.removeEventListener('ready',onCatalog)
       stopped = true
+      projects?.close()
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer)
         heartbeatTimer = null
@@ -712,7 +734,7 @@ export function stopEmbeddedRemoteWorker() {
 export async function triggerEmbeddedHeartbeat(vaultDir = getMountedVaultDir()) {
   const cfg = readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return
-  if (!activeConnector) {
+  if (activeConnector?.key!==connectorKey(cfg,vaultDir)) {
     await syncEmbeddedRemoteWorker(vaultDir)
     return
   }
@@ -725,8 +747,9 @@ export async function syncEmbeddedRemoteWorker(vaultDir = getMountedVaultDir()) 
     stopEmbeddedRemoteWorker()
     return getHubConfig(vaultDir)
   }
-  const desiredKey = `${cfg.hubUrl}|${cfg.token}|${cfg.workerId}|${cfg.workerName}`
+  const desiredKey = connectorKey(cfg,vaultDir)
   if (activeConnector && activeConnector.key === desiredKey) {
+    await activeConnector.initialPromise
     return getHubConfig(vaultDir)
   }
   stopEmbeddedRemoteWorker()
@@ -979,7 +1002,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   const headers = { 'Content-Type': 'application/json' }
   if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
   if (localDashboard && type==='readChat' &&
-      activeConnector?.key===`${cfg.hubUrl}|${cfg.token}|${cfg.workerId}|${cfg.workerName}`) {
+      activeConnector?.key===connectorKey(cfg,vaultDir)) {
     headers['x-mindflow-desktop']=activeConnector.desktopKey
   }
   const url=cfg.hubUrl+'/api/request'

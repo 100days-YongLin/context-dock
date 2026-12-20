@@ -3,6 +3,8 @@ import path from 'node:path'
 import os from 'node:os'
 import {createHash} from 'node:crypto'
 import {createProjectSnapshot,restoreProjectSnapshot} from './project-snapshot.mjs'
+import {directReceipt} from './direct-receipt.mjs'
+import {checkedProof} from './direct-delivery-proof.mjs'
 import {claimDispatch} from './mindflow-lock.mjs'
 
 const refuse=message=>Object.assign(Error(message),{notSent:true})
@@ -125,5 +127,13 @@ export function nativeProjects(projects) {
     if (['readChat','stopNode'].includes(type) && session && payload.orcaSessionId===sid) return
     throw refuse('原生 Worker 仅接受本机声明项目的 Codex 任务')
   }
-  return {owns,prepare}
+  function verifyDelivery({orcaSessionId:sid,proof,mobileProbe}) {
+    // No Orca fallback or caller-provided workDir in native mode.
+    const checked=checkedProof(sid,proof)
+    if (!checked?.directKey) throw refuse('原生回执需要有效的直连会话证明')
+    const receipt=directReceipt(sid,checked,mobileProbe===true,owns)
+    if (receipt.proofId!==checked.id) throw refuse('原生回执未确认，请核对项目授权和会话')
+    return receipt
+  }
+  return {owns,prepare,verifyDelivery}
 }

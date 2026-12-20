@@ -338,3 +338,19 @@ test('LAN busy sends overlap without a share-wide write rejection',async t=>{
   assert.deepEqual(replies.map(r=>r.body.output.pages[0].nodes[0].queueCount).sort(),[1,2])
   assert.deepEqual(node.messageQueue.map(q=>q.text).sort(),['first','second'])
 })
+
+test('LAN photo allowance is scoped to a paired device, authorized node and image bytes',async t=>{
+  const f=fixture(t),bytes=Buffer.alloc(1024*1024)
+  bytes.write('ffd8ff',0,'hex')
+  const pic={name:'image.jpg',mimeType:'image/jpeg',dataUrl:'data:image/jpeg;base64,'+bytes.toString('base64')}
+  await f.open()
+  const {cookie}=await f.authorize()
+  const send=input=>f.send('/api/request',{name:'mindflow.runNode',input:{...target,requestId:'pic',...input}},{cookie})
+  assert.equal((await f.send('/pair',{padding:'x'.repeat(65536)})).status,413)
+  assert.equal((await send({promptOverride:'x'.repeat(65536)})).status,413)
+  assert.equal((await send({images:[pic],nodeId:'foreign',requestId:'bad'})).status,403)
+  assert.equal((await send({images:[pic,pic]})).status,200)
+  const sent=f.calls.filter(a=>a.name==='mindflow.runNode')
+  assert.equal(sent.length,1)
+  assert.ok(sent[0].input.images.length===2 && sent[0].input.images.every(i=>i.dataUrl===pic.dataUrl))
+})

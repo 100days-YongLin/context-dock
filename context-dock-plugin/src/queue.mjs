@@ -1,3 +1,4 @@
+import {mobileRequest,phoneImages} from './direct-mobile-images.mjs'
 import {isDirectSid} from './direct-store.mjs'
 import {cancelCheck} from './direct-delivery-proof.mjs'
 import {assertAvailable,reviewSession,busy} from './delivery.mjs'
@@ -25,7 +26,13 @@ function delegationBody({text,dispatchedBy,targetWorkDir}) {
 
 const mobileKey=id=>typeof id==='string' && /^q_mobile_[a-f0-9]{40}$/.test(id)
 const mobileItem=id=>'q_mobile_'+createHash('sha256').update(id).digest('hex').slice(0,40)
-const mobileBody=item=>digest([item.expectedSessionId || '',item.text?.trim()])
+function mobileBody(item) {
+  const fields=[item.expectedSessionId || '',item.text?.trim()]
+  // Preserve pre-image text receipts. Include order, type, name and exact
+  // canonical bytes for photos, never a data URL in the graph.
+  if (item.images?.length) fields.push(item.images.map(i=>[i.mimeType,i.name,i.dataUrl]))
+  return digest(fields)
+}
 
 function receipt(input,item,status) {
   const owner=receiptOwner(input)
@@ -206,7 +213,12 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
       if (!items.length && !node.queueFailure && !node.sessionBlocked) delete node.queuePaused
       if (clientKey(removed.id)) {
         state.queueReceipts ??= {}
-        state.queueReceipts[receiptKey(removed.id)]=receipt(input,removed,input.op==='withdraw' || input.op==='remove'?'withdrawn':'sent')
+        const key=receiptKey(removed.id)
+        const terminal=receipt(input,removed,input.op==='withdraw' || input.op==='remove'?'withdrawn':'sent')
+        const prior=state.queueReceipts[key]
+        if (mobileKey(removed.id) && prior?.mobileBody && prior.owner===terminal.owner)
+          terminal.mobileBody=prior.mobileBody
+        state.queueReceipts[key]=terminal
       }
       return state
     })
@@ -258,8 +270,10 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
       const payload=load(item)
       const record=hub && mobileKey(itemId) && state.queueReceipts?.[receiptKey(itemId)]
+      if (hub && mobileKey(itemId) && payload.images.length && !record?.workerRequestId)
+        throw Error('手机图片请求缺少原回执，请撤回核对')
       if (record?.workerRequestId) {
-        if (record.owner!==receiptOwner(input) || record.mobileBody!==mobileBody(item) ||
+        if (record.owner!==receiptOwner(input) || record.mobileBody!==mobileBody({...item,images:payload.images}) ||
             mobileItem(record.workerRequestId)!==item.id) throw Error('手机待发请求不匹配，请撤回核对')
         payload.requestId=record.workerRequestId
       }
@@ -380,7 +394,7 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
           // graph. remove() replaces this reservation with a terminal receipt.
           if (hub && mobileKey(itemId) && isDirectSid(node.orcaSessionId) && input.requestId) {
             state.queueReceipts ??= {}
-            state.queueReceipts[receiptKey(itemId)]={...receipt(input,added,'queued'),workerRequestId:input.requestId}
+            state.queueReceipts[receiptKey(itemId)]={...receipt(input,{...added,images},'queued'),workerRequestId:input.requestId}
           }
           items.push(added)
         } else throw Error('未知队列操作: '+op)
@@ -397,6 +411,14 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
   // the first await. Legacy callers need not supply either precondition.
   async function mutateHub(input,probe) {
     const mobile=input.op==='enqueue' && mobileKey(input.itemId)
+    if (input.op==='enqueue' && (mobile || mobileRequest(input.requestId)) && input.images!==undefined &&
+        phoneImages(input.images).length) {
+      if (!mobile || !mobileRequest(input.requestId) || input.requestId.length>512 ||
+          mobileItem(input.requestId)!==input.itemId || !isDirectSid(input.expectedSessionId) ||
+          input.files?.length || input.dispatchedBy || /^\s*\//.test(input.text || ''))
+        throw Error('手机图片排队需要核对直连会话和原请求')
+      if (!input.text?.trim()) input={...input,text:'请查看图片'}
+    }
     if (input.expectedSessionId!==undefined || input.expectedQueueRevision!==undefined || mobile) {
       const state=read(),node=target(state,input)
       if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId ?? ''))

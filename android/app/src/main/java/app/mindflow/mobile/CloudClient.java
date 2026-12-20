@@ -577,18 +577,25 @@ public final class CloudClient implements AutoCloseable {
         if (closed) return;
         if (username().isEmpty()) { reject(cb,LOGIN); return; }
         if (calls.size()>=4) { reject(cb,"请求处理中，请稍后重试"); return; }
+        JSONObject operation=body.optJSONObject("body");
+        boolean photos=write && operation!=null && "mindflow.runNode".equals(operation.opt("name"))
+            && operation.optJSONObject("input")!=null && operation.optJSONObject("input").optJSONArray("images")!=null;
         byte[] data;
-        try { data=encode(body); }
+        try { data=photos?null:encode(body); }
         catch (Exception e) { reject(cb,"请求格式无效或超过 1 MiB"); return; }
         Call call=new Call(endpoint,session);
-        JSONObject operation=body.optJSONObject("body");
         call.snapshot=operation!=null && "mindflow.getSnapshot".equals(operation.opt("name"));
         calls.add(call);
         io.execute(()->{
             T value=null;
             String error=null;
             int status=0;
-            try { value=decode.read(call.post(data,file)); }
+            try {
+                // Encoding several MiB of base64 must not stall the UI or the resume path.
+                byte[] payload=photos?body.toString().getBytes(UTF_8):data;
+                if (photos && payload.length>4*MIB) throw new IOException();
+                value=decode.read(call.post(payload,file));
+            }
             catch (Failure e) {
                 status=e.status;
                 if (status==401) error=LOGIN;

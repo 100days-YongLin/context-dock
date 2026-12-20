@@ -4,17 +4,95 @@
 SECRET_PATH = '/run/secrets/mindflow-hub.json'
 
 
+def mounted_secret(container, destination):
+    mounts = [m for m in container['Mounts'] if m['Destination'] == destination]
+    check(len(mounts) == 1 and mounts[0]['Type'] == 'bind' and not mounts[0]['RW'], '授权挂载不符')
+    file = Path(mounts[0]['Source'])
+    check(not file.is_symlink() and file.is_file() and file.stat().st_mode & 0o7777 in (0o400, 0o600)
+          and file.stat().st_size <= 65536, '授权文件异常')
+    # Compare the live bind mount too. Replacing a host file can leave Docker
+    # reading an older inode at the same path.
+    digest = docker('exec', container['Id'], 'node', '-e',
+                    "console.log(require('node:crypto').createHash('sha256').update("
+                    "require('node:fs').readFileSync(process.argv[1])).digest('hex'))", destination)
+    check(digest == hashlib.sha256(file.read_bytes()).hexdigest(), '挂载授权文件已变更')
+    return file, digest
+
+
+def previous_grant(root, old):
+    relay = json.loads(docker('inspect', old))[0]
+    keys = [v for v in relay['Config']['Env'] if v.startswith('MINDFLOW_RELAY_HUB_CONFIG=')]
+    if not keys:
+        check(not any(m['Destination'] == SECRET_PATH for m in relay['Mounts'])
+              and set(relay['NetworkSettings']['Networks']) == {'bridge'}, '旧中继网络或授权异常')
+        return None
+    check(keys == ['MINDFLOW_RELAY_HUB_CONFIG=' + SECRET_PATH], '旧中继授权路径异常')
+    file, digest = mounted_secret(relay, SECRET_PATH)
+    check(file.parent == root and re.fullmatch(r'release-[\w-]+\.grant', file.name), '授权文件来源不符')
+    networks = relay['NetworkSettings']['Networks']
+    check(len(networks) == 1, '旧中继网络不唯一')
+    return dict(id=relay['Id'], file=file, digest=digest, network=next(iter(networks.values()))['NetworkID'])
+
+
+def ingress_key(root, hub, token, origin, url):
+    check(url == origin + '/mindflow-hub' and origin.startswith('https://'), '入口不同源')
+    gate = json.loads(docker('inspect', 'mindflow-hub-ingress'))[0]
+    check(gate['State']['Running'] and gate['HostConfig']['NetworkMode'] == 'host'
+          and gate['Args'] == ['/gate.mjs'] and any(
+              p['HostPort'] == '18960' and p['HostIp'] in ('127.0.0.1', '0.0.0.0')
+              for p in hub['NetworkSettings']['Ports'].get('18960/tcp', [])), 'Hub 入口链路不符')
+    file, digest = mounted_secret(gate, '/run/keys.json')
+    release = file.parent
+    check((release / 'id').read_text().strip() == gate['Id'], '入口容器已变化')
+    config = (root.parent / 'syncnote-gateway/nginx.conf').read_text()
+    without_hub_ingress(config)
+    start = '        # BEGIN managed MindFlow Hub ingress\n'
+    end = '        # END managed MindFlow Hub ingress'
+    block = config.partition(start)[2].partition(end)[0]
+    check(block and block == (release / 'after').read_text().partition(start)[2].partition(end)[0],
+          '入口路由已变化')
+    keys = private_json(file)
+    mac = release / 'mac.key'
+    st = mac.lstat()
+    check(not mac.is_symlink() and mac.is_file() and st.st_uid == os.getuid() and st.st_nlink == 1
+          and st.st_mode & 0o7777 in (0o400, 0o600) and st.st_size == 43, '入口凭据异常')
+    key = mac.read_text()
+    check(hmac.compare_digest(keys['hub'], token) and re.fullmatch('[A-Za-z0-9_-]{43}', key)
+          and keys['hashes'].count(hashlib.sha256(key.encode()).hexdigest()) == 1
+          and digest == hashlib.sha256(file.read_bytes()).hexdigest(), '入口与 Hub 身份不符')
+    return key
+
+
 def hub_settings(root, evidence):
+    previous = evidence.get('previous')
+    if evidence['binding'].get('mode') == 'preserve' and evidence['previous'] is None:
+        return None, None
     hub = json.loads(docker('inspect', 'mindflow-hub'))[0]
     networks = hub['NetworkSettings']['Networks']
     check(hub['State']['Running'] and len(networks) == 1, 'Hub 网络不唯一')
     name, endpoint = next(iter(networks.items()))
     net = json.loads(docker('network', 'inspect', endpoint['NetworkID']))[0]
-    check(name != 'bridge' and net['Driver'] == 'bridge' and set(net['Containers']) == {hub['Id']}
+    members = set(net['Containers'])
+    if previous:
+        check(net['Id'] == previous['network'], '授权网桥变化')
+        members.discard(previous['id'])  # disconnected once the old relay stops
+    check(name != 'bridge' and net['Driver'] == 'bridge' and members == {hub['Id']}
           and 'mindflow-hub' in endpoint['Aliases'] and '--token' not in hub['Args'], 'Hub 身份或网桥异常')
     tokens = [v.split('=', 1)[1] for v in hub['Config']['Env'] if v.startswith('MINDFLOW_TOKEN=')]
-    check(len(tokens) == 1, 'Hub 身份不可核验')
+    check(len(tokens) == 1 and tokens[0], 'Hub 身份不可核验')
     accounts = private_json(root / 'data/auth/accounts.json')
+    if previous:
+        file = previous['file']
+        grant = private_json(file)
+        check(file.stat().st_mode & 0o7777 in (0o400, 0o600)
+              and hashlib.sha256(file.read_bytes()).hexdigest() == previous['digest']
+              and grant['url'] == 'http://mindflow-hub:18960' and hmac.compare_digest(grant['token'], tokens[0])
+              and grant['accounts'] and all(sum(u['username'] == a['username'] for u in accounts['users']) == 1
+                                            for a in grant['accounts']), '原授权或账号变化')
+        return net['Id'], grant
+    if 'ingress' in evidence['binding']:
+        key = ingress_key(root, hub, tokens[0], evidence['origin'], evidence['binding']['ingress'])
+        return net['Id'], verified_config(evidence, accounts, tokens[0], ingress_key=key)
     if evidence['binding'].get('mode') == 'ubuntu-page':
         return net['Id'], ubuntu_page_config(root, evidence['binding']['commit'], accounts, tokens[0], hub)
     return net['Id'], verified_config(evidence, accounts, tokens[0])
@@ -28,6 +106,8 @@ def maintenance(fragment, phase):
     gated = fragment.replace(anchor, anchor + f'''
             add_header X-Relay-Maintenance {phase} always;
             if ($uri !~ ^/mindflow/({allow})$) {{ return 503; }}''')
+    request = '            location = /mindflow/request {'
+    gated = gated.replace(request, request + ' return 503;')
     return gated if phase == 'drain' else gated.replace(result, result + ' return 503;')
 
 
@@ -82,7 +162,8 @@ def upgrade(root, gateway, config, release, original, options, origin, old, frag
     probe = ("const r=await fetch('http://mindflow-hub:18960/api/health',"
              "{signal:AbortSignal.timeout(5000),redirect:'error'});"
              "const j=await r.json(); if(!r.ok||!j.ok||j.service!=='mindflow-hub') process.exit(1)")
-    docker('run', '--rm', '--network', network, *options, IMAGE, 'node', '--input-type=module', '-e', probe)
+    if network:
+        docker('run', '--rm', '--network', network, *options, IMAGE, 'node', '--input-type=module', '-e', probe)
     gates = {}
     for phase in ('drain', 'closed'):
         content = render(original.decode(), maintenance(fragment, phase)).encode()
@@ -122,36 +203,46 @@ def upgrade(root, gateway, config, release, original, options, origin, old, frag
     try:
         drain(old)
         check(hub_settings(root, evidence) == (network, settings), '授权依据变化')
-        with grant.open('x') as stream:
-            grant_created = True
-            os.fchmod(stream.fileno(), 0o400)
-            json.dump(settings, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        stat = grant.lstat()
-        check(stat.st_uid == os.getuid() and stat.st_nlink == 1 and stat.st_mode & 0o7777 in (0o400, 0o600)
-              and not grant.is_symlink() and grant.is_file(), '授权文件权限不符')
+        extra = []
+        if settings is not None:
+            if evidence.get('previous'):
+                grant = evidence['previous']['file']
+            else:
+                with grant.open('x') as stream:
+                    grant_created = True
+                    os.fchmod(stream.fileno(), 0o400)
+                    json.dump(settings, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            stat = grant.lstat()
+            check(stat.st_uid == os.getuid() and stat.st_nlink == 1 and stat.st_mode & 0o7777 in (0o400, 0o600)
+                  and not grant.is_symlink() and grant.is_file(), '授权文件权限不符')
+            extra = ['--network', network, '-v', f'{grant}:{SECRET_PATH}:ro',
+                     '-e', f'MINDFLOW_RELAY_HUB_CONFIG={SECRET_PATH}']
         new = docker('create', '--name', NAME + '-' + release.name, '--label', LABEL + '=1',
-                     *options, '--network', network, '--restart=unless-stopped',
+                     *options, *extra, '--restart=unless-stopped',
                      '--publish', '127.0.0.1:18967:18967', '-v', f'{root / "data"}:/data:rw',
-                     '-v', f'{grant}:{SECRET_PATH}:ro', '-e', 'DATA_DIR=/data',
-                     '-e', f'MINDFLOW_RELAY_HUB_CONFIG={SECRET_PATH}', IMAGE, 'node', 'server.mjs')
+                     '-e', 'DATA_DIR=/data', IMAGE, 'node', 'server.mjs')
         idle(old)
         docker('stop', '-t', '50', old)
         check(inspect(old, '{{.State.Running}}') == 'false', '旧中继仍运行')
         # Re-read the grant after the old writer has stopped. Abort if the
         # operator withdrew it, the account expired or the page disappeared.
-        if evidence['binding'].get('mode') == 'ubuntu-page':
-            check(hub_settings(root, evidence) == (network, settings), '授权依据变化')
+        check(hub_settings(root, evidence) == (network, settings), '授权依据变化')
         docker('rename', old, previous)
         docker('rename', new, NAME)
         docker('start', new)
         health(DIRECT, PATHS[:1], 8)
-        docker('exec', new, 'node', '--input-type=module', '-e', probe)
+        if evidence.get('previous'):
+            mounted = previous_grant(root, new)
+            check(mounted and all(mounted[k] == evidence['previous'][k] for k in ('file', 'digest', 'network')),
+                  '新中继挂载或授权变化')
+        if network:
+            docker('exec', new, 'node', '--input-type=module', '-e', probe)
         health(LOCAL, PATHS)
         health(origin, PATHS)
         opened = True
-        replace(original, '')
+        replace(render(original.decode(), fragment).encode(), '')
         health(LOCAL, PATHS)
         health(origin, PATHS)
         check(update_state(original, origin) == updates, '更新源状态改变')
@@ -178,4 +269,4 @@ def upgrade(root, gateway, config, release, original, options, origin, old, frag
         health(origin, PATHS)
         print('已恢复原中继及网关', flush=True)
         raise
-    print('单账号授权部署通过，已保留旧容器', flush=True)
+    print('中继升级通过，已保留旧容器', flush=True)

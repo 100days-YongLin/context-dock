@@ -306,14 +306,15 @@ public final class LanClient implements AutoCloseable {
             cb.complete(null,"请先连接 Mac"); return;
         }
         if (calls.size()>=4) { cb.complete(null,"请求处理中，请稍后重试"); return; }
+        boolean photos="mindflow.runNode".equals(op) && input!=null && input.optJSONArray("images")!=null;
+        JSONObject data=new JSONObject();
         byte[] body;
         try {
-            JSONObject data=new JSONObject();
             if (api) data.put("name",op).put("input",input==null?new JSONObject():input);
             else if (op.equals("android")) data.put("op",op).put("id",phone).put("name",name);
             else data.put("op","poll").put("id",pairId);
-            body=data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            if (body.length>65536) throw new IllegalArgumentException();
+            body=photos?null:data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (!photos && body.length>65536) throw new IllegalArgumentException();
         } catch (Exception e) { cb.complete(null,"请求格式或大小超出限制"); return; }
         int epoch=generation;
         int timeout=write?125000:file?65000:12000;
@@ -328,7 +329,9 @@ public final class LanClient implements AutoCloseable {
             try {
                 if (!peer.link.same(LanDiscovery.current(context)) || !peer.link.accepts(peer.ip))
                     throw new java.io.IOException();
-                response=call.post(peer.link.network.getSocketFactory(),peer.ip,peer.port,peer.fp,op,cookie,body,timeout);
+                byte[] payload=photos?data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8):body;
+                if (photos && payload.length>4*1024*1024) throw new java.io.IOException();
+                response=call.post(peer.link.network.getSocketFactory(),peer.ip,peer.port,peer.fp,op,cookie,payload,timeout);
             } catch (LanTransport.Denied e) { failure=e.status; }
             catch (SSLException e) {
                 failure=-2;

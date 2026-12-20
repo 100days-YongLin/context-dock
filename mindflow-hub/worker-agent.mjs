@@ -440,7 +440,7 @@ export function startMindflowWorkerConnector({
         const session=directAgents().find(a=>a.orcaSessionId===payload.node.orcaSessionId)
         if (restoredProject(session?.cwd)) scoped=projectAccess
       }
-      scoped?.prepare(type,payload,directAgents)
+      if (type!=='verifyDelivery') scoped?.prepare(type,payload,directAgents)
       if (type==='runNode') {
         requireManaged(payload)
         requireManaged(payload.node)
@@ -453,7 +453,7 @@ export function startMindflowWorkerConnector({
       if (type==='projectSnapshot') {
         result=await captureProject(projects,payload)
       } else if (type==='verifyDelivery') {
-        result=await verifyDelivery(payload)
+        result=scoped ? scoped.verifyDelivery(payload) : await verifyDelivery(payload)
       } else if (type==='refreshDirectCatalog') {
         result=await withWorkerHub({nativeCodex},refreshDevice)
         if (heartbeatInFlight) await heartbeatInFlight

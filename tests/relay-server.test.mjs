@@ -193,7 +193,7 @@ test('body ceilings reject oversized declared and chunked inputs and concurrent 
     res.resume()
     return res.statusCode
   }
-  assert.equal(await status(begin('request',MiB+1)),413)
+  assert.equal(await status(begin('request',4*MiB+1)),413)
   assert.equal(await status(begin('result',48*MiB+1)),413)
   const chunked=begin('request')
   const reply=status(chunked)
@@ -337,4 +337,54 @@ test('initial requests use ordinary job slots, leave control available and abort
   assert.ok((await call('unshare',mac,{shareId:share.shareId})).ok)
   assert.deepEqual(await pending,{ok:true,status:200,devices:[]})
   assert.equal((await call('result',mac,{id:job.id,response:success})).status,404)
+})
+
+test('unauthorized photo uploads get 401 before the body finishes without resetting the writer',async t=>{
+  const {url}=await fixture(t)
+  const req=http.request(url+'/request',{method:'POST',headers:{
+    'Content-Type':'application/json','Content-Length':2*MiB,Connection:'keep-alive'}})
+  try {
+    const response=once(req,'response',{signal:AbortSignal.timeout(3000)})
+    req.write('{')
+    const [res]=await response
+    assert.equal(res.statusCode,401)
+    assert.equal(res.headers.connection,'keep-alive')
+    res.resume()
+    await once(res,'end')
+  } finally { req.destroy() }
+})
+
+test('only authenticated image sends get extra space and cannot block their own large reply',async t=>{
+  const {call,login,online}=await fixture(t,{pollMs:1200,requestMs:6000})
+  const mac=await login('upload'),deviceId=await online(mac)
+  const photo=size=>{
+    const bytes=Buffer.alloc(size)
+    bytes.write('ffd8ff',0,'hex')
+    return {name:'image-1.jpg',mimeType:'image/jpeg',dataUrl:'data:image/jpeg;base64,'+bytes.toString('base64')}
+  }
+  const pic=photo(MiB)
+  const send=(images,extra={},token=mac,name=write.name)=>call('request',token,{deviceId,
+    body:{name,input:{...write.input,images,...extra}}})
+  assert.equal((await send([pic],{},null)).status,401)
+  assert.equal((await send([pic,pic],{},'invalid')).status,401)
+  assert.equal((await send([pic],{},await login('foreign'))).status,404)
+  assert.equal((await send([pic],{},mac,snap.name)).status,413)
+  assert.equal((await send([],{promptOverride:'x'.repeat(MiB)})).status,413)
+  assert.equal((await send([photo(MiB+1)])).status,413)
+  assert.equal((await send([pic,pic,photo(8)])).status,413)
+  for (const images of [[photo(4),...Array(4).fill(photo(4))],[{...photo(4),name:'../x.jpg'}],
+    [{...photo(5),path:'x'}],[{...photo(6),dataUrl:'data:image/jpeg;base64,AAAA'}]])
+    assert.equal((await send(images)).status,400)
+  assert.equal((await send([photo(8)],{steer:true})).status,400)
+  const polling=call('poll',mac,share)
+  // Android escapes slashes in JSON. Keep the decoded payload at exactly 2 MiB.
+  const slash={...pic,dataUrl:pic.dataUrl.slice(0,32)+'/'.repeat(512*1024)+pic.dataUrl.slice(32+512*1024)}
+  const raw=JSON.stringify({deviceId,body:{...write,input:{...write.input,images:[slash,pic]}}}).replaceAll('/','\\/')
+  assert.ok(Buffer.byteLength(raw)>3*MiB)
+  const pending=call('request',mac,raw)
+  const {job}=await polling
+  assert.ok(job.body.input.images.length===2 && job.body.input.images.every((i,n)=>i.dataUrl===[slash,pic][n].dataUrl))
+  const response={ok:true,output:{message:'z'.repeat(MiB)}}
+  assert.equal((await call('result',mac,{id:job.id,response})).status,200)
+  assert.equal((await pending).output.message.length,MiB)
 })

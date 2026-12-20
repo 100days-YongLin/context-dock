@@ -78,6 +78,16 @@ def without_hub_ingress(text):
     return before + after
 
 
+def compatible_gateway(original, updated):
+    # Only the exact photo request block can be added during an account upgrade.
+    block = b'''            location = /mindflow/request {
+                client_max_body_size 4m;
+                proxy_pass http://127.0.0.1:18967/request;
+            }
+'''
+    return original == updated or (updated.count(block) == 1 and updated.replace(block, b'') == original)
+
+
 def render(original, fragment):
     start, end = fragment.splitlines()[0], fragment.splitlines()[-1]
     if start in original or end in original:
@@ -250,8 +260,10 @@ def install(root, directory, origin, sources, fragment, binding=None):
     docker('exec', gateway, 'nginx', '-t')
     old = docker('ps', '-aq', '--no-trunc', '--filter', 'name=^/' + NAME + '$')
     if old:
-        check(inspect(old, '{{range .Config.Env}}{{println .}}{{end}}').find('MINDFLOW_RELAY_HUB_CONFIG=') < 0,
-              '已存在 Hub 授权，禁止隐式替换')
+        preserve = binding is not None and binding['binding'].get('mode') == 'preserve'
+        if not preserve:
+            check('MINDFLOW_RELAY_HUB_CONFIG=' not in inspect(old, '{{range .Config.Env}}{{println .}}{{end}}'),
+                  '已存在 Hub 授权，请用 --upgrade-only 保留原范围')
         check(inspect(old, '{{index .Config.Labels "mindflow.relay.managed"}}') == '1'
               and inspect(old, '{{.State.Running}}') == 'true'
               and inspect(old, '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}')
@@ -259,13 +271,20 @@ def install(root, directory, origin, sources, fragment, binding=None):
         health(DIRECT, PATHS[:1])
     else:
         check(not run('ss', '-Hln', '-t', 'sport = :18967'), '端口已占用')
+    if binding is not None:
+        check(old, '升级要求已有中继')
+        if preserve:
+            binding['previous'] = previous_grant(root, old)
+        if 'ingress' in binding['binding']:
+            check(binding['binding']['ingress'] == origin + '/mindflow-hub', '入口不同源')
+            binding['origin'] = origin
     paths = PATHS if old else PATHS[:2]
     health(LOCAL, paths)
     health(origin, paths)
     release, updated, options = stage(root, gateway, original, fragment, sources)
     check(config.read_bytes() == original, '准备期间网关已变化')
     if binding is not None:
-        check(old and original == updated, '授权升级要求已有中继且网关路由不变')
+        check(old and compatible_gateway(original, updated), '授权升级要求已有中继且网关仅增加图片请求限额')
         upgrade(root, gateway, config, release, original, options, origin, old, fragment, binding)
     else:
         switch(root, gateway, config, release, original, updated, options, origin, old)

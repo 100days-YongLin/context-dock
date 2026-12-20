@@ -93,7 +93,18 @@ test('restart keeps only public progress metadata, holds stale idle and resumes 
   assert.deepEqual(node().lastProgress,checkpoint)
   assert.equal(node().liveState,'offline')
   const offline=(await chat()).output
-  assert.deepEqual(offline.entries,[])
+  // Only the page-independent checkpoint stays in hub-state. The separate
+  // read-only archive keeps sanitized tool steps from both history pages.
+  assert.equal(offline.state,'offline')
+  assert.equal(offline.readOnly,true)
+  const steps=[2,4].map(ordinal=>({ordinal,kind:'tool',name:'tool',state:'unknown'}))
+  assert.deepEqual(offline.entries,steps)
+  const archive=path.join(dataDir,'project-history')
+  const files=fs.readdirSync(archive)
+  assert.equal(files.length,1)
+  const stored=fs.readFileSync(path.join(archive,files[0]),'utf8')
+  assert.deepEqual(JSON.parse(stored).entries,steps)
+  for (const text of [stored,JSON.stringify(offline)]) assert.doesNotMatch(text,/secret|reasoning/)
   assert.deepEqual(offline.lastProgress,checkpoint)
   for (const agents of [[agent('idle')],[],[agent('idle',100)],[agent('done')]]) {
     assert.deepEqual((await beat(agents)).jobs,[])

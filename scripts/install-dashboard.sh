@@ -17,7 +17,7 @@ if [[ "${1:-}" == --if-absent ]] && launchctl print "$domain/$label" >/dev/null 
 fi
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 python3 - "$label" "$plist" "$(command -v node)" "${1:-}" "${2:-}" <<'PY'
-import os, pathlib, plistlib, sys, tempfile
+import os, pathlib, plistlib, subprocess, sys, tempfile
 label, plist, node, mode, option = sys.argv[1:]
 root = pathlib.Path.cwd()
 log = str(pathlib.Path.home() / 'Library/Logs' / (label + '.log'))
@@ -30,11 +30,41 @@ if option == '--standalone':
             env[key]=os.environ[key]
 elif os.environ.get('ORCA_CLI_COMMAND'):
     env['ORCA_CLI_COMMAND']=os.environ['ORCA_CLI_COMMAND']
+# Never infer a grant from the vault, current directory or another Worker.
+# An explicit empty value clears it. Only a reinstall of this checkout may
+# retain the same user's existing Dashboard grant.
+key='MINDFLOW_WORKER_PROJECTS'
+grant=os.environ.get(key)
+prior=pathlib.Path(plist)
+dashboard=str(root/'context-dock-plugin/src/dashboard-server.mjs')
+if grant is None and not mode and prior.is_file() and not prior.is_symlink():
+    st=prior.stat()
+    if st.st_uid==os.getuid() and not st.st_mode & 0o022:
+        with prior.open('rb') as stream:
+            old=plistlib.load(stream)
+        if (old.get('Label')==label and old.get('WorkingDirectory')==str(root)
+                and old.get('ProgramArguments',[])[1:]==[dashboard]):
+            grant=old.get('EnvironmentVariables',{}).get(key)
+if grant:
+    # Validate with the exact same allowlist as the Worker. Neither paths nor
+    # inherited process credentials belong in command arguments or diagnostics.
+    check="""import {workerProjects} from './context-dock-plugin/src/worker-projects.mjs'
+import {readFileSync} from 'node:fs'
+const roots=workerProjects(readFileSync(0,'utf8'))
+if (roots.size) process.stdout.write(JSON.stringify(Object.fromEntries(roots)))"""
+    if not isinstance(grant,str):
+        sys.exit('Invalid MindFlow project grant')
+    result=subprocess.run([node,'--input-type=module','-e',check],input=grant,text=True,
+                          env={'HOME':str(pathlib.Path.home())},capture_output=True)
+    if result.returncode:
+        sys.exit('Check MindFlow project grants and rebuild the Dashboard')
+    if result.stdout:
+        env[key]=result.stdout
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(plist),delete=False) as out:
     plistlib.dump(dict(Label=label, RunAtLoad=True, KeepAlive=True, ThrottleInterval=10,
         WorkingDirectory=str(root), StandardErrorPath=log, StandardOutPath=log,
         EnvironmentVariables=env,
-        ProgramArguments=[node,str(root/'context-dock-plugin/src/dashboard-server.mjs')]),out)
+        ProgramArguments=[node,dashboard]),out)
 if mode == '--if-absent':
     try:
         os.link(out.name,plist)

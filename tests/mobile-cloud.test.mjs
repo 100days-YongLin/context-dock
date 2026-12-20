@@ -648,3 +648,15 @@ test('cloud connector admits consecutive busy jobs while preserving per-job guar
   }
   assert.equal(f.actions.filter(c=>c.name==='mindflow.queue').length,3)
 })
+
+test('Mac polls a full 2 MiB photo message without losing either attachment',async t=>{
+  const f=fixture(t),bytes=Buffer.alloc(1024*1024)
+  bytes.write('89504e470d0a1a0a',0,'hex')
+  const pic={name:'image.png',mimeType:'image/png',dataUrl:'data:image/png;base64,'+bytes.toString('base64')}
+  f.queue.push(job('photos','runNode',{...send,images:[pic,pic]}))
+  await f.start()
+  await until(()=>f.results.length)
+  assert.equal(f.results[0].response.ok,true)
+  const images=f.actions.find(a=>a.name==='mindflow.runNode').input.images
+  assert.ok(images.length===2 && images.every(i=>i.dataUrl===pic.dataUrl))
+})

@@ -13,7 +13,7 @@ import android.widget.Button;
 
 /** Toolbar glyphs in a 24-unit square, drawn at the button's density. */
 final class ComposerIcon extends Drawable {
-    enum Symbol { MORE, FILE, SHIELD, COMMAND, GOAL, PLAIN, SEND, QUEUE_LIST, QUEUE, STOP, PENDING }
+    enum Symbol { MORE, FILE, PHOTO, SHIELD, COMMAND, GOAL, PLAIN, SEND, QUEUE_LIST, QUEUE, STOP, PENDING }
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private final Paint disk;
@@ -50,6 +50,12 @@ final class ComposerIcon extends Drawable {
                 path.lineTo(20,12);
                 path.moveTo(12,4);
                 path.lineTo(12,20);
+                break;
+            case PHOTO:
+                path.addRoundRect(2,3,22,21,3,3,Path.Direction.CW);
+                path.addCircle(8,9,1.6f,Path.Direction.CW);
+                path.moveTo(3,18); path.lineTo(9,13); path.lineTo(12,16);
+                path.lineTo(17,10); path.lineTo(22,15);
                 break;
             case COMMAND:
                 path.moveTo(16,3);

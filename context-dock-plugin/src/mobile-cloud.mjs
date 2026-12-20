@@ -72,10 +72,16 @@ async function post(route,payload,account,signal) {
   const chunks=[]
   let size=0
   for await (const part of res.body) {
-    if ((size+=part.length)>(route==='poll'?MiB+4096:16384)) fail('账号服务响应过大')
+    if ((size+=part.length)>(route==='poll'?4*MiB+4096:16384)) fail('账号服务响应过大')
     chunks.push(part)
   }
   const data=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  if (size>MiB+4096) {
+    const body=data?.job?.body,images=body?.input?.images
+    if (body?.name!=='mindflow.runNode' || !Array.isArray(images) || !images.length || images.length>4 ||
+        size-images.reduce((n,i)=>n+(typeof i?.dataUrl==='string'?i.dataUrl.length:0),0)>MiB+4096)
+      fail('账号服务响应过大')
+  }
   if (data?.ok!==true) fail('账号服务未确认请求')
   return data
 }

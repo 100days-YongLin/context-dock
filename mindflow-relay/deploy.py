@@ -24,8 +24,8 @@ def bundle():
     return sources
 
 
-def main(host, base, bind=False, commit=None, check_only=False, *, ubuntu_page=False):
-    if bind and ubuntu_page:
+def main(host, base, bind=False, commit=None, check_only=False, *, ubuntu_page=False, upgrade_only=False):
+    if sum((bind, ubuntu_page, upgrade_only)) > 1:
         sys.exit("请选择一种授权方式")
     url = urlsplit(base)
     if not (re.fullmatch(r'[a-zA-Z0-9][\w.-]*', host) and
@@ -34,10 +34,12 @@ def main(host, base, bind=False, commit=None, check_only=False, *, ubuntu_page=F
     sources = bundle()
     gateway = (ROOT / 'gateway.conf').read_text()
     helper = (ROOT / 'remote.py').read_text()
-    if bind or ubuntu_page:
+    if upgrade_only and "const base='" + base + "'" not in sources['mobile/mobile-cloud.mjs'].splitlines():
+        sys.exit('升级地址与移动客户端不符')
+    if bind or ubuntu_page or upgrade_only:
         # Match every byte being deployed, including the projection and upgrade logic.
         if not commit or not re.fullmatch('[a-f0-9]{40}', commit):
-            sys.exit('授权映射必须提供完整提交号')
+            sys.exit('升级或授权必须提供完整提交号')
         controls = {name: (ROOT / name).read_text() for name in
                     ('binding.py', 'upgrade.py', 'deploy.py', 'bundle.mjs', 'remote.py', 'gateway.conf')}
         for name, text in {**sources, **controls}.items():
@@ -51,6 +53,8 @@ def main(host, base, bind=False, commit=None, check_only=False, *, ubuntu_page=F
         print('本机打包检查通过，模块数', len(sources))
         return 0
     args = [f'https://{url.hostname}', sources, gateway]
+    if upgrade_only:
+        args.append({'binding': {'commit': commit, 'mode': 'preserve'}})
     if bind:
         from binding import current_binding
         args.append(current_binding(ROOT.parent, base, commit))
@@ -68,13 +72,14 @@ if __name__ == '__main__':
     parser.add_argument('host')
     parser.add_argument('base')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--upgrade-only', action='store_true', help='原地升级现有中继，保持未绑定状态或原有授权')
     mode.add_argument('--bind-current-pc', action='store_true')
     mode.add_argument('--bind-ubuntu-page', action='store_true',
                       help='仅按 Ubuntu 用户私有 hub-page.json 绑定一个已有账号和一个画布，不读取 Mac 分享')
     parser.add_argument('--commit')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    if args.commit and not (args.bind_current_pc or args.bind_ubuntu_page):
-        parser.error('--commit 需指定授权方式')
+    if args.commit and not (args.bind_current_pc or args.bind_ubuntu_page or args.upgrade_only):
+        parser.error('--commit 需指定升级或授权方式')
     sys.exit(main(args.host, args.base, args.bind_current_pc, args.commit, args.check,
-                  ubuntu_page=args.bind_ubuntu_page))
+                  ubuntu_page=args.bind_ubuntu_page, upgrade_only=args.upgrade_only))

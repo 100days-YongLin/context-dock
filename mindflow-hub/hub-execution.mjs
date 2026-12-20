@@ -177,6 +177,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
         validate(state,input,pin,true)
       }
       ticket.receipt=dispatch(workerId,'runNode',{projectSnapshot,backgroundBrowser,[transferGuard]:guard,
+        ...(input.images?.length && {images:input.images}),
         requestId:attempt,node:{id:input.nodeId,agent:'codex',runtime:'direct',model,effort,prompt}},65000,true)
       const result=await ticket.receipt
       if (result?.workerId!==workerId || !isDirectSid(result.orcaSessionId) || result.orcaSessionId===pin.orcaSessionId ||
@@ -208,16 +209,32 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     if (executionAttempt) node.executionUnconfirmed=true
     return node
   }
+  // A queued transport job can outlive both the graph binding and a Worker
+  // connection. Keep this check on the Hub; symbol keys never reach JSON.
+  function guardImages(payload,input,host) {
+    payload[transferGuard]=w=>{
+      const {node}=binding(read(false),input)
+      if (!host || w.id!==host || !fresh(w) || !w.pasteImages || node.executionTarget ||
+          node.readOnly || node.sessionBlocked || node.agent!==payload.node.agent ||
+          (node.orcaSessionId && (owner(node)!==host || !w.agents.some(a=>a.orcaSessionId===node.orcaSessionId))) ||
+          [node.host,node.launchedHost,node.sessionHost].some(h=>h && !['local','auto',host].includes(h)))
+        fail('图片所属会话或设备已变化，请刷新核对')
+    }
+  }
   function restrict(job,w) {
     const {payload}=job
     if (payload?.projectSnapshot) {
+      if (payload.images?.length && !w.pasteImages) fail('执行设备未确认支持图片，请更新 Worker')
       if (!payload[transferGuard] || !w.snapshotProjects?.includes(payload.projectSnapshot.projectId))
         fail('设备项目授权已变化')
       payload[transferGuard]()
       if (job.type!=='direct:snapshot') fail('请更新项目接力通道')
       // The snapshot protocol must honor the same device ceiling at claim.
       access.restrict({...job,type:'direct:runNode'},w)
-    } else access.restrict(job,w)
+    } else {
+      payload?.[transferGuard]?.(w)
+      access.restrict(job,w)
+    }
     if (payload?.backgroundBrowser===true && (!fresh(w) || !w.backgroundBrowser))
       fail('目标设备的后台浏览器不可用')
   }
@@ -233,5 +250,5 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     }
     return {mode:'aborted',snapshot:snapshot()}
   }
-  return {action,launch,commit,publicNode,restrict,stop}
+  return {action,launch,commit,publicNode,restrict,stop,guardImages}
 }

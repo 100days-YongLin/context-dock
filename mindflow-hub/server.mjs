@@ -18,6 +18,7 @@ import {serveDelivery} from './direct-delivery-files.mjs'
 import { canHaveQuestion, journalState } from './history.mjs'
 import { stopTarget, stopPlan } from './stop.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
+import {mobileRequest,phoneImages} from './direct-mobile-images.mjs'
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { workflows,planTree,taskExecution } from './workflows.mjs'
 import { webReference, compactInputs, cleanNodeOutputs } from './context.mjs'
@@ -1599,12 +1600,22 @@ export function createStandaloneHub({
     const direct=runtimeOf(node)==='direct'
     if (input.runtime!==undefined && input.runtime!==runtimeOf(node) && !(node.executionTarget && input.runtime==='direct')) throw Error('运行方式已变化，请刷新')
     if (node.planId) throw Error('请在派活步骤中操作')
-    const hasImages = validateIncomingImages(input.images).length > 0
+    const mobile=mobileRequest(input.requestId)
+    const checkImages=mobile || node.executionTarget ? phoneImages : validateIncomingImages
+    const hasImages=checkImages(input.images===undefined?[]:input.images).length>0
+    if (mobile && hasImages) {
+      if ((!node.executionTarget && !direct) || node.readOnly || input.expectedSessionId!==(node.orcaSessionId || '') ||
+          input.answerQuestion || input.questionId!=null || input.workflow || input.subagentLaunch || input.dispatchedBy ||
+          input.questionRelay || input.files?.length || input.steer && !queueId ||
+          /^\s*(?:\/|【后台浏览器)/.test(input.promptOverride || ''))
+        throw Error('手机图片仅可随已核对的普通直连消息发送')
+      if (!input.promptOverride?.trim()) input={...input,promptOverride:'请查看图片'}
+    }
     const hasFiles = validateIncomingFiles(input.files).length > 0
     const attached = hasImages || hasFiles
     if (node.executionTarget && (input.expectedSessionId!==node.orcaSessionId || queueId || input.steer ||
         input.answerQuestion || input.workflow || input.subagentLaunch || input.questionRelay || input.dispatchedBy ||
-        input.targetWorkDir || attached || !input.promptOverride?.trim() || /^\s*\//.test(input.promptOverride)))
+        input.targetWorkDir || hasFiles || input.questionId!=null || !input.promptOverride?.trim() || /^\s*\//.test(input.promptOverride)))
       throw Error('接力首发请核对原会话并发送普通文本')
     const command=direct ? userCommand(input) : ''
     const instruction = String(input.promptOverride || (attached ? '' : node.prompt) || '').trim()
@@ -1738,6 +1749,7 @@ export function createStandaloneHub({
         modelChanged, chatHandoff,
         forceNewLaunch: Boolean(!answer && input.forceNewLaunch)
       }
+      if (mobile && hasImages) execution.guardImages(payload,input,target?.id)
       if (queueId) routing.guardQueue(payload,page.id,node,queueId,input.steer)
       claim?.attempt()
       const relay=compatibility ? await legacy.run(lockKey,page.id,target,payload) : null

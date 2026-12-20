@@ -7,7 +7,7 @@ from pathlib import Path
 import plistlib
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
 
 
 def require_binding(ok):
@@ -37,8 +37,26 @@ def current_binding(repo, base, commit):
         plist = home / 'Library/LaunchAgents/local.context-dock.dashboard.plist'
         launch = plistlib.loads(plist.read_bytes())
         src = repo / 'context-dock-plugin/src'
-        require_binding(Path(launch['ProgramArguments'][1]) == src / 'dashboard-server.mjs')
-        require_binding("const base='" + base + "'" in (src / 'mobile-cloud.mjs').read_text())
+        args = launch['ProgramArguments']
+        entry = Path(args[-1])
+        if args[1:] != [str(src / 'dashboard-server.mjs')]:
+            # A pinned Dashboard release may use a private Node preload,
+            # with the workspace still fixed by launchd's WorkingDirectory.
+            require_binding(len(args) == 4 and Path(args[0]).name == 'node' and args[1] == '--import'
+                            and launch['WorkingDirectory'] == str(repo) and entry.is_absolute()
+                            and entry.parts[-3:] == ('context-dock-plugin', 'src', 'dashboard-server.mjs'))
+            module = urlsplit(args[2])
+            preload = Path(unquote(module.path))
+            release = entry.parents[2]
+            require_binding(module.scheme == 'file' and not (module.netloc or module.query or module.fragment)
+                            and preload.suffix == '.mjs' and preload.resolve().is_relative_to(release.resolve())
+                            and entry.resolve().is_relative_to(release.resolve()))
+            for path in (release, plist, entry, preload, entry.parent / 'mobile-cloud.mjs'):
+                st = path.lstat()
+                require_binding(not path.is_symlink() and st.st_uid == os.getuid() and not st.st_mode & 0o022
+                                and (path.is_dir() if path == release else path.is_file()))
+        for directory in {src, entry.parent}:
+            require_binding("const base='" + base + "'" in (directory / 'mobile-cloud.mjs').read_text().splitlines())
         mount = repo / '.contextdock-mount.json'
         custom = launch.get('EnvironmentVariables', {}).get('CONTEXT_DOCK_VAULT')
         vault = custom or (json.loads(mount.read_bytes()).get('vaultDir') if mount.exists() else None)
@@ -47,9 +65,10 @@ def current_binding(repo, base, commit):
         scope = dict(vault=str(vault), enabled=True, hubUrl=conf['hubUrl'].strip().rstrip('/'),
                      workerId=conf['workerId'].strip(), token=conf['token'].strip())
         url = urlsplit(scope['hubUrl'])
+        ingress = scope['hubUrl'] == 'https://' + urlsplit(base).netloc + '/mindflow-hub'
         require_binding(conf['enabled'] is True and scope['workerId'] and scope['token']
-                        and url.scheme == 'http' and url.port == 18960 and url.hostname
-                        and not (url.username or url.password or url.query or url.fragment or url.path))
+                        and (ingress or (url.scheme == 'http' and url.port == 18960 and url.hostname
+                        and not (url.username or url.password or url.query or url.fragment or url.path))))
         saved = private_json(home / '.mindflow-cloud-v1/session.json')
         auto = saved['auto']
         page, all_pages = auto['pageId'], auto.get('allPages', False)
@@ -61,6 +80,9 @@ def current_binding(repo, base, commit):
         require_binding(hmac.compare_digest(auto['key'], digest_json(key)))
         binding = dict(commit=commit, pageId=page, allPages=all_pages, expires=saved['expiresAt'],
                        now=now, nonce=os.urandom(24).hex())
+        if ingress:
+            require_binding(re.fullmatch('[A-Za-z0-9_-]{43}', scope['token']))
+            binding['ingress'] = scope['hubUrl']
         challenge = digest_json(binding)
         cloud_key = hashlib.sha256(saved['token'].encode()).hexdigest()
         return dict(binding=binding, cloud=proof(cloud_key, challenge + saved['username']),
@@ -69,14 +91,15 @@ def current_binding(repo, base, commit):
         raise SystemExit('本机绑定、分享范围或身份核验失败') from None
 
 
-def verified_config(evidence, accounts, token):
+def verified_config(evidence, accounts, token, *, ingress_key=None):
     b = evidence['binding']
     now = int(time.time()*1000)
     require_binding(b.get('allPages') is True and isinstance(b.get('pageId'), str)
                     and 0 < len(b['pageId'].strip()) <= 256 and not re.search(r'[\x00-\x1f\x7f]', b['pageId']))
     require_binding(abs(now - b['now']) <= 300000 and now < b['expires'] and accounts['version'] == 1)
     challenge = digest_json(b)
-    require_binding(token and hmac.compare_digest(evidence['hub'], proof(token, challenge)))
+    require_binding(('ingress' in b) == (ingress_key is not None))
+    require_binding(token and hmac.compare_digest(evidence['hub'], proof(ingress_key or token, challenge)))
     matches = [row['username'] for row in accounts['sessions'] if row['expiresAt'] == b['expires']
                and hmac.compare_digest(evidence['cloud'], proof(row['hash'], challenge + row['username']))]
     require_binding(len(matches) == 1 and sum(u['username'] == matches[0] for u in accounts['users']) == 1)

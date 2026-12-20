@@ -44,6 +44,7 @@ public final class WorkspaceView extends FrameLayout {
     private final Button stop, send, back, latest;
     private final EditText editor;
     private final WorkspaceComposer toolbar;
+    private final WorkspaceImages images;
     private final View[] optionalRows;
     private boolean fittingComposer;
     private final WorkspaceOverview overview;
@@ -187,11 +188,13 @@ public final class WorkspaceView extends FrameLayout {
         send=w.button("发送",true,this::sendMessage);
         toolbar=new WorkspaceComposer(w,editor,send,this::showAccessInfo,this::pickTextFile);
         toolbar.bindStop(stop);
+        images=new WorkspaceImages(w,this::updateSend,this::status);
         bar.addView(toolbar.queueTray(),-1,-2);
+        bar.addView(images.tray(),-1,-2);
         bar.addView(editor,-1,-2);
         bar.addView(toolbar,-1,-2);
         content.addView(bar,-1,-2);
-        optionalRows=new View[]{notice,guidance,suggestions,toolbar.queueTray(),header};
+        optionalRows=new View[]{images.tray(),notice,guidance,suggestions,toolbar.queueTray(),header};
         cover=w.box(true);
         cover.setGravity(Gravity.CENTER);
         w.pad(cover,28,14);
@@ -269,6 +272,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void mask(String text) {
+        images.dismiss();
         retained=false;
         if (node!=null && task==null) feed.clear();
         if (textFile!=null && textFile.active() && !textFile.awaitingPicker()) {
@@ -303,6 +307,7 @@ public final class WorkspaceView extends FrameLayout {
 
     public void pause() {
         if (paused || closed) return;
+        images.dismiss();
         // Keep the mounted hierarchy (including the ListView anchor), never a
         // screen bitmap. Only previously verified, visible content qualifies.
         retained=page!=null && content.getVisibility()==VISIBLE && cover.getVisibility()!=VISIBLE
@@ -378,6 +383,7 @@ public final class WorkspaceView extends FrameLayout {
         if (textFile!=null) textFile.cancel();
         pause();
         closed=true;
+        images.close();
         handler.removeCallbacks(checkGrant);
         overview.clear();
         pendingForms.clear();
@@ -708,7 +714,7 @@ public final class WorkspaceView extends FrameLayout {
                 !str(node,"planId").equals(str(next,"planId"))) {
             // Keep only a local, never-verified early draft under its original
             // key. A foreground revalidation must purge the previous session.
-            if (verifying || task!=null || next==null) drafts.remove(owner());
+            if (verifying || task!=null || next==null) { drafts.remove(owner()); images.discard(); }
             pendingForms.remove(owner());
             if (textFile!=null) textFile.cancel();
             clearFile();
@@ -768,6 +774,7 @@ public final class WorkspaceView extends FrameLayout {
             String old=str(canvasIndex.optJSONObject(i),"id");
             if (kept.contains(old)) continue;
             String prefix=scope(old);
+            images.prune(prefix);
             drafts.keySet().removeIf(key->key.startsWith(prefix));
             pendingForms.keySet().removeIf(key->key.startsWith(prefix));
             uncertain.removeIf(key->key.startsWith(prefix));
@@ -776,6 +783,8 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void restoreDraft() {
+        images.bind(node==null?"":owner(),false);
+        toolbar.bindImages(false,null);
         changing=true;
         editor.setText(drafts.get(owner()));
         editor.setSelection(editor.length());
@@ -808,6 +817,7 @@ public final class WorkspaceView extends FrameLayout {
         paint();
         schedule();
         if (canConfigure() && !executionKey().equals(catalogKey)) loadExecution(false);
+        if (!handoff(node) || !catalogPending) images.verified(canPickImages());
         if (destination!=null) download();
         if (textFile!=null && textFile.waitingForGrant()) importTextFile();
     }
@@ -1099,7 +1109,7 @@ public final class WorkspaceView extends FrameLayout {
                     || (catalog.has("connectionId") && !snapshotConnection.equals(catalog.opt("connectionId")))) {
                 executionCatalog=executionControls=null;
                 toolbar.bindExecution(null,false,null);
-                if (handoff(node)) paintControls();
+                if (handoff(node)) { paintControls(); images.verified(false); }
                 if (openCatalog || handoff(node)) status("未能核对执行机，请刷新任务后重试。");
                 return;
             }
@@ -1107,7 +1117,7 @@ public final class WorkspaceView extends FrameLayout {
             executionCatalog=catalog;
             executionControls=WorkspaceProtocol.executionControls(catalog);
             toolbar.bindExecution(executionControls,true,actions);
-            if (handoff(node)) paintControls();
+            if (handoff(node)) { paintControls(); images.verified(canPickImages()); }
             JSONObject setting=effective(catalog);
             if (openCatalog) new ExecutionForm(catalog,expected,str(setting,"workerId"),str(setting,"model"),false).show();
         });
@@ -1284,25 +1294,52 @@ public final class WorkspaceView extends FrameLayout {
         updateSend();
     }
 
+    private boolean maySendImages() {
+        if (paused || closed || verifying || checkingWrite || writing || downloading || task==null || node==null
+                || unconfirmed(node) || !bar.isShown() || !editor.isEnabled() || !pendingFile.isEmpty()
+                || (textFile!=null && textFile.active())
+                || !Boolean.TRUE.equals(node.opt("canSendImages"))) return false;
+        if (cloud!=null && (!cloud.hasSelection() || workspaceKey!=cloud.workspaceKey() || cloud.grantRemaining()<=0))
+            return false;
+        return handoff(node)?canStartThread():direct(node) && !historical(node) && task.compose() && task.issue("").isEmpty();
+    }
+
+    private boolean canPickImages() {
+        String text=editor.getText().toString().trim();
+        return maySendImages() && !text.startsWith("/") && !text.startsWith("【后台浏览器");
+    }
+
+    void pickImages() {
+        if (!canPickImages() || !images.room()) return;
+        toolbar.dismiss();
+        hideKeyboard();
+        images.pick();
+    }
+
     private void updateSend() {
         if (task==null) return;
         String text=editor.getText().toString();
         boolean transfer=handoff(node);
-        boolean available=!writing && !downloading && !checkingWrite && bar.getVisibility()==VISIBLE
+        images.bind(owner(),!paused && !verifying && !writing && !checkingWrite && !downloading);
+        boolean available=!images.busy() && !writing && !downloading && !checkingWrite && bar.getVisibility()==VISIBLE
             && (transfer?canStartThread():!historical(node) && !unconfirmed(node) && task.issue("").isEmpty());
         java.util.List<String> names=commands(node,chat);
         String prompt=text.trim();
         boolean queueConflict=transfer?!commandIssue(node,chat,prompt).isEmpty():task.queue && !task.issue(prompt).isEmpty();
         boolean canQuote=available && !queueConflict && !(direct(node) && prompt.startsWith("/"))
             && !prompt.startsWith("【后台浏览器") && canImportText();
-        toolbar.bind(owner(),node,names,available && !task.queue,text,queueConflict,canQuote);
+        toolbar.bind(owner(),node,names,available && !task.queue && !images.any(),text,queueConflict,canQuote);
+        boolean photos=canPickImages();
+        images.warning(images.any() && available && !photos
+            ?prompt.startsWith("/") || prompt.startsWith("【后台浏览器")?"图片只支持普通消息":"图片权限已变化，请移除图片或刷新核对":"");
+        toolbar.bindImages(photos || images.any() || images.busy(),photos && images.room()?this::pickImages:null);
         if (executionControls!=null && !catalogKey.equals(executionKey())) clearExecution();
         if (executionControls!=null && executionEnabled!=canConfigure()) {
             executionEnabled=canConfigure();
             toolbar.bindExecution(executionControls,executionEnabled,actions);
         }
-        enable(send,available && !prompt.isEmpty() && !queueConflict);
-        if (!available || transfer || task.queue || !direct(node) || !text.matches("/[a-z]*(?: [a-z]*)?")) {
+        enable(send,available && (images.any()?photos:!prompt.isEmpty()) && !queueConflict);
+        if (!available || images.any() || transfer || task.queue || !direct(node) || !text.matches("/[a-z]*(?: [a-z]*)?")) {
             suggestions.setVisibility(GONE);
             suggestionKey="";
             return;
@@ -1331,7 +1368,9 @@ public final class WorkspaceView extends FrameLayout {
     private void sendMessage() {
         if (paused || closed || verifying || checkingWrite) return;
         String prompt=editor.getText().toString().trim();
-        if (prompt.isEmpty() || task==null || bar.getVisibility()!=VISIBLE) return;
+        if (images.busy() || (prompt.isEmpty() && !images.any()) || task==null || bar.getVisibility()!=VISIBLE) return;
+        if (images.any() && !canPickImages()) { status("当前消息不能携带图片，请核对权限和消息内容。"); return; }
+        int revision=images.revision();
         boolean transfer=handoff(node);
         if (transfer && !canStartThread()) return;
         String issue=transfer?"":task.issue(prompt);
@@ -1340,11 +1379,11 @@ public final class WorkspaceView extends FrameLayout {
         boolean queue=task.queue;
         String binding=executionKey();
         Runnable sendNow=()->{
-            if (task==null || queue!=task.queue || !binding.equals(executionKey()) || !prompt.equals(editor.getText().toString().trim())) {
+            if (task==null || revision!=images.revision() || queue!=task.queue || !binding.equals(executionKey()) || !prompt.equals(editor.getText().toString().trim())) {
                 status("消息或任务状态已变化，请重新确认发送。");
                 return;
             }
-            write("runNode",prompt,"");
+            write("runNode",images.prompt(prompt),"");
         };
         if (transfer) confirm("由 "+targetLabel()+" 接手？",
             (uncertain.contains(owner())?UNCERTAIN+"\n":"")+"将在目标设备创建原生 Codex 新线程并发送这条消息，原卡片保留历史。","接手并发送",sendNow);
@@ -1382,6 +1421,17 @@ public final class WorkspaceView extends FrameLayout {
         return next;
     }
 
+    // A page alone cannot confirm a photo send. A first message can allocate a SID.
+    private boolean photoTarget(JSONObject result,JSONObject input) {
+        if (!sentTo(result,str(input,"pageId")) || (result.has("connectionId")
+                && !snapshotConnection.equals(result.opt("connectionId")))) return false;
+        JSONObject fresh=find(array(array(result,"pages").optJSONObject(0),"nodes"),str(input,"nodeId"));
+        String expected=str(input,"expectedSessionId");
+        return fresh!=null && direct(fresh) && !handoff(fresh) && !unconfirmed(fresh)
+            && str(node,"agent").equals(str(fresh,"agent"))
+            && (expected.isEmpty()?!str(fresh,"orcaSessionId").isEmpty():expected.equals(str(fresh,"orcaSessionId")));
+    }
+
     private void write(String op,String prompt,String questionId) {
         if (paused || closed || writing || downloading || node==null || content.getVisibility()!=VISIBLE) return;
         boolean stopping=op.equals("stopNode"), answer=!questionId.isEmpty();
@@ -1394,6 +1444,11 @@ public final class WorkspaceView extends FrameLayout {
                 || !commandIssue(node,chat,prompt).isEmpty())) { status("状态已变化，请核对后再发送。"); return; }
         if (prompt.length()>12000) { status("消息不能超过 12000 字。"); return; }
         JSONObject input=stopping?target(page,node):message(page,node,prompt,questionId);
+        boolean photos=!stopping && !answer && images.any();
+        if (!stopping && !answer && (images.busy() || (photos && (!canPickImages() || !images.append(input))))) {
+            status("未能附加全部图片，消息未发送。");
+            return;
+        }
         String original=owner();
         // Claim before dispatch. A lifecycle interruption can discard the callback.
         if (answer && !answered.add(formKey)) return;
@@ -1425,7 +1480,9 @@ public final class WorkspaceView extends FrameLayout {
                 JSONObject updated=find(array(array(result,"pages").optJSONObject(0),"nodes"),str(input,"nodeId"));
                 if (newThread(updated,str(input,"expectedSessionId"))) confirmedThread=str(updated,"orcaSessionId");
             }
-            if (error!=null || result==null || (transfer && confirmedThread.isEmpty()) || (queued && next==null)
+            boolean photoReceipt=!photos || transfer || queued || (result!=null
+                && Boolean.FALSE.equals(result.opt("dispatchQueued")) && photoTarget(result,input));
+            if (error!=null || result==null || !photoReceipt || (transfer && confirmedThread.isEmpty()) || (queued && next==null)
                     || (!stopping && !sentTo(result,str(input,"pageId")))) {
                 if (answer) answered.remove(question);
                 uncertain.add(original);
@@ -1437,6 +1494,7 @@ public final class WorkspaceView extends FrameLayout {
                 if (!stopping && !answer) {
                     if (submitted.equals(editor.getText().toString())) {
                         drafts.remove(original);
+                        if (photos) images.discard();
                         editor.setText("");
                     }
                     follow=true;
@@ -1480,7 +1538,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private boolean canImportText() {
-        return !closed && !paused && node!=null && !handoff(node) && !historical(node) && !unconfirmed(node) && task!=null && task.compose() && bar.isShown()
+        return !closed && !paused && !images.busy() && node!=null && !handoff(node) && !historical(node) && !unconfirmed(node) && task!=null && task.compose() && bar.isShown()
             && !writing && !checkingWrite && !downloading && pendingFile.isEmpty() && editor.isEnabled()
             && (cloud==null || (cloud.hasSelection() && !cloud.username().isEmpty()));
     }
@@ -1512,6 +1570,13 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     public void onActivityResult(int requestCode,int resultCode,Intent data) {
+        if (requestCode==WorkspaceImages.REQUEST) {
+            if (!closed && images.busy()) {
+                images.receive(resultCode,data);
+                if (!paused && images.busy()) refresh();
+            }
+            return;
+        }
         if (requestCode==WorkspaceTextFile.REQUEST) {
             if (!closed && textFile!=null && textFile.receive(resultCode,data)) {
                 // Activity results usually precede resume. Only completeRead may

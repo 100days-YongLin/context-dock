@@ -30,7 +30,7 @@ import static app.mindflow.mobile.WorkspaceProtocol.*;
 final class WorkspaceComposer extends LinearLayout {
     private final WorkspaceWidgets w;
     private final EditText editor;
-    private final Button slash, file, more, permission, send, stopAction;
+    private final Button slash, file, photo, more, permission, send, stopAction;
     private final LinearLayout context, tools, actions;
     private final TextView status;
 
@@ -42,6 +42,8 @@ final class WorkspaceComposer extends LinearLayout {
 
     private final ComposerExecution execution;
     private final Runnable access,quote;
+    private Runnable pickImages;
+    private static final String PHOTOS="从相册选择图片";
     private boolean canQuote,syncing;
     private Button stop;
     private List<String> names;
@@ -81,6 +83,12 @@ final class WorkspaceComposer extends LinearLayout {
         file.setContentDescription("引用文件，将 UTF-8 文本追加到草稿");
         ComposerIcon.apply(file,FILE,w.muted,w.dp(19));
         WorkspaceWidgets.enable(file,false);
+
+        photo=tool(tools,PHOTOS,()->{ if (pickImages!=null) pickImages.run(); });
+        photo.setContentDescription(PHOTOS);
+        photo.setTooltipText(PHOTOS);
+        photo.setVisibility(GONE);
+        ComposerIcon.apply(photo,PHOTO,w.muted,w.dp(20));
 
         permission=tool(context,"权限",access);
         permission.setContentDescription("查看直连权限范围与电脑设置方法");
@@ -360,8 +368,16 @@ final class WorkspaceComposer extends LinearLayout {
         });
     }
 
+    void bindImages(boolean visible,Runnable pick) {
+        if (menu!=null && (pickImages==null)!=(pick==null)) menu.dismiss();
+        pickImages=pick;
+        photo.setVisibility(visible?VISIBLE:GONE);
+        WorkspaceWidgets.enable(photo,pick!=null);
+    }
+
     private void showMore() {
         PopupMenu popup=popup(more);
+        if (pickImages!=null) item(popup,PHOTOS,()->{ if (pickImages!=null) pickImages.run(); });
         if (execution.canMount()) item(popup,"添加上下文资料",execution::mount);
         if (execution.canAttach()) {
             item(popup,"添加文件或图片",execution::attach);

@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {createProjectHistory} from '../mindflow-hub/project-history.mjs'
+import {workerPrompt} from '../mindflow-hub/context.mjs'
+import {formatPromptWithImages} from '../mindflow-hub/images.mjs'
 import {handoffBudget} from '../mindflow-hub/handoff.mjs'
 import {mobileAction} from '../context-dock-plugin/src/mobile-actions.mjs'
 
@@ -87,6 +89,32 @@ test('only visible messages reach disk, mobile history and the native handoff',t
   assert.deepEqual(h.read(source).entries,[row(1,'public'),row(2,'answer','assistant')])
   for (const text of [fs.readFileSync(h.files()[0],'utf8'),JSON.stringify(h.read(source)),h.handoff(source)])
     assert.ok(!text.includes(marker))
+})
+
+test('offline photo messages keep captions without copying image bytes or local paths into history',async t=>{
+  const h=fixture(t)
+  const images=['jpeg','png'].map((type,i)=>({
+    name:'image-'+(i+1)+(i?'.png':'.jpg'),mimeType:'image/'+type,
+    dataUrl:'data:image/'+type+';base64,'+Buffer.from('fixture-photo-'+i).toString('base64')
+  }))
+  const saved=images.map(({name})=>({name,path:'/fixture/photos/'+name}))
+  const captions=[row(1,'请查看图片'),row(2,'比较两张图')]
+  assert.equal(h.record(source,chat([
+    {...captions[0],text:workerPrompt({id:'task',title:'demo',prompt:captions[0].text},false,'fixture background'),images},
+    {...captions[1],text:formatPromptWithImages(captions[1].text,saved),images:saved}
+  ])),true)
+  const restored=h.open()
+  const disk=fs.readFileSync(h.files()[0],'utf8')
+  const mobile=await phoneChat(restored)
+  const handoff=restored.handoff(source)
+  assert.deepEqual(JSON.parse(disk).entries,captions)
+  assert.deepEqual(restored.read(source).entries,captions)
+  assert.deepEqual(decode(handoff).entries,captions)
+  assert.deepEqual(mobile.entries.map(e=>e.text),captions.map(e=>e.text))
+  for (const text of [disk,JSON.stringify(mobile),handoff]) {
+    assert.doesNotMatch(text,/data:image|fixture\/photos|image-[12]\./)
+    for (const image of images) assert.ok(!text.includes(image.dataUrl.split(',')[1]))
+  }
 })
 
 test('overlapping pages merge in ordinal order; stale reads and foreign cursors cannot rewind history',t=>{

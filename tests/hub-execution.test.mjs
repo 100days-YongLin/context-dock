@@ -52,7 +52,7 @@ async function fixture(t,child=false){
   const beat=(workerId,state='done',projects=['repo'],roots=[],push=false)=>api('worker/heartbeat',{workerId,projects:roots,
     agents:workerId==='src'?nodes.map(n=>({orcaSessionId:n.orcaSessionId,state:n.id==='child'?'working':state,
       agent:'codex',runtime:'direct',updatedAt:100})):[],
-    capabilities:{projectSync:push,snapshotProjects:projects,directEngines:{codex:true},directStatus:{codex:'ready'},
+    capabilities:{pasteImages:true,projectSync:push,snapshotProjects:projects,directEngines:{codex:true},directStatus:{codex:'ready'},
       directModels:{codex:[{id:'model-a',label:'Model A',efforts:['high'],isDefault:true}]},
       backgroundBrowser:true,accessMode:'default',accessLimit:true}})
   return {api,call,beat,restart,file,read:()=>JSON.parse(fs.readFileSync(file)).pages[0].nodes[0]}
@@ -95,7 +95,7 @@ test('offline source to native Codex after restart only binds upon a new confirm
   assert.equal(effective.workerId,'mini')
   assert.equal(read().orcaSessionId,sid)
   await restart()
-  const message={...target,promptOverride:'new instruction'}
+  const message={...target,promptOverride:'new instruction',images:[jpeg(MiB),jpeg(MiB)],requestId:'mobile:phone:takeover'}
   assert.equal((await call('runNode',message)).ok,false)
   ok(await beat('mini'))
   assert.equal((await call('runNode',{...message,promptOverride:'/clear'})).ok,false)
@@ -106,6 +106,7 @@ test('offline source to native Codex after restart only binds upon a new confirm
   assert.equal(job.payload.node.orcaSessionId,undefined)
   assert.equal(JSON.stringify(job).includes(sid),false)
   assert.equal(job.payload.node.prompt,message.promptOverride)
+  assert.ok(job.payload.images.length===2 && job.payload.images.every((im,i)=>im.dataUrl===message.images[i].dataUrl))
   assert.equal(job.payload.backgroundBrowser,true)
   assert.equal(job.payload.accessLimit,'default')
   assert.doesNotMatch(JSON.stringify(job),/fixture\/source|private tool args/)
@@ -215,4 +216,93 @@ test('push connector follows the heartbeat grant without duplicate pulls, then t
   assert.doesNotMatch(JSON.stringify(archive),/private tool args/)
   ok(await beat('mini'))
   ok(await call('configureExecution',config))
+})
+
+import {png,jpeg} from './photo-fixture.mjs'
+const MiB=1024*1024
+const mobileId=id=>'q_mobile_'+createHash('sha256').update(id).digest('hex').slice(0,40)
+
+test('Hub mobile image validation rejects unsafe or oversized input before dispatch',async t=>{
+  const {call,beat,api}=await fixture(t)
+  ok(await beat('src'))
+  const requestId='mobile:fixture:unsafe'
+  const input={...target,requestId,promptOverride:'look'}
+  for (const images of [[png,png,png,png,png],[jpeg(MiB+1)],[jpeg(MiB),jpeg(MiB),png],
+      [{...png,localPath:'/fixture'}],[{...png,name:'../unsafe.png'}],[{...png,mimeType:'image/jpeg'}],
+      [{...png,dataUrl:'data:image/png;base64,AAAA'}],[{...png,dataUrl:'file:///invalid'}]]) {
+    assert.equal((await call('runNode',{...input,images})).ok,false)
+    assert.equal((await call('queue',{...target,requestId,itemId:mobileId(requestId),op:'enqueue',text:'look',images})).ok,false)
+  }
+  for (const patch of [{expectedSessionId:next},{answerQuestion:true},{promptOverride:'/status'}])
+    assert.equal((await call('runNode',{...input,images:[png],...patch})).ok,false)
+  assert.equal((await api('worker/activity?workerId=src')).unclaimed,0)
+})
+
+test('mobile photos survive queue restart in order and both routes share the image receipt',async t=>{
+  const {api,call,beat,restart,file}=await fixture(t)
+  ok(await beat('src','working'))
+  const requestId='mobile:fixture:photos'
+  const images=[png,jpeg(),png,jpeg(23)]
+  const pending={...target,op:'enqueue',requestId,itemId:mobileId(requestId),text:'',images}
+  assert.equal(ok(await call('queue',pending)).dispatchQueued,true)
+  assert.equal(ok(await call('queue',pending)).dispatchReplay,'queued')
+  assert.equal((await call('queue',{...pending,images:images.slice().reverse()})).ok,false)
+  assert.doesNotMatch(fs.readFileSync(file,'utf8'),/data:image/)
+  await restart()
+  ok(await beat('src'))
+  const [job]=(await api('worker/poll?workerId=src')).jobs
+  assert.equal(job.payload.requestId,requestId)
+  assert.equal(job.payload.node.prompt,'请查看图片')
+  assert.deepEqual(job.payload.images,images)
+  ok(await api('worker/result',{workerId:'src',jobId:job.jobId,ok:true,result:{
+    workerId:'src',orcaSessionId:sid,delivery:'confirmed'}}))
+  for (let i=0;i<50 && !fs.readFileSync(file,'utf8').includes('"sent"');i++)
+    await new Promise(resolve=>setTimeout(resolve,5))
+  await restart()
+  ok(await beat('src'))
+  const input={...target,requestId,images}
+  assert.equal(ok(await call('runNode',input)).dispatchReplay,'sent')
+  assert.equal((await call('runNode',{...input,images:[png]})).ok,false)
+  assert.equal((await call('runNode',{...input,images:[],promptOverride:'请查看图片'})).ok,false)
+  assert.equal((await api('worker/activity?workerId=src')).unclaimed,0)
+})
+
+test('mobile photo queue refuses a substituted sidecar after restart',async t=>{
+  const {api,call,beat,restart,file}=await fixture(t)
+  ok(await beat('src','working'))
+  const requestId='mobile:fixture:swap',itemId=mobileId(requestId)
+  ok(await call('queue',{...target,op:'enqueue',requestId,itemId,text:'look',images:[png]}))
+  const data=path.join(path.dirname(file),'queue-payloads',itemId+'.json')
+  fs.writeFileSync(data,JSON.stringify({images:[jpeg()],files:[]}))
+  await restart()
+  ok(await beat('src'))
+  assert.equal((await api('worker/activity?workerId=src')).unclaimed,0)
+  assert.ok(ok(await call('getSnapshot')).pages[0].nodes[0].messageQueue[0].sendError)
+})
+
+test('direct send checks photo ownership at claim and deduplicates a later enqueue after restart',async t=>{
+  const {api,call,beat,restart}=await fixture(t)
+  ok(await beat('src'))
+  const requestId='mobile:fixture:direct'
+  const input={...target,requestId,images:[png]}
+  const pending=call('runNode',input)
+  for (let i=0;i<50 && !(await api('worker/activity?workerId=src')).unclaimed;i++)
+    await new Promise(resolve=>setTimeout(resolve,5))
+  assert.deepEqual((await api('worker/heartbeat',{workerId:'src',agents:[],capabilities:{pasteImages:true}})).jobs,[])
+  assert.equal((await pending).ok,false)
+  ok(await beat('src'))
+  const sending=call('runNode',input)
+  const res=await Promise.race([api('worker/poll?workerId=src'),sending])
+  const job=res.jobs?.[0]
+  assert.equal(job?.type,'direct:runNode',res.error)
+  assert.deepEqual(job.payload.images,[png])
+  assert.equal(job.payload.node.prompt,'请查看图片')
+  ok(await api('worker/result',{workerId:'src',jobId:job.jobId,ok:true,result:{
+    workerId:'src',orcaSessionId:sid,delivery:'confirmed'}}))
+  ok(await sending)
+  await restart()
+  ok(await beat('src','working'))
+  const retry={...input,op:'enqueue',itemId:mobileId(requestId)}
+  assert.equal(ok(await call('queue',retry)).dispatchReplay,'sent')
+  assert.equal((await call('queue',{...retry,images:[jpeg()]})).ok,false)
 })

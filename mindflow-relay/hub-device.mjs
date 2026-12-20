@@ -32,6 +32,23 @@ function settings(file) {
   } catch { configError() }
 }
 
+// The projection validates the bytes. Pin every field, including image order,
+// to the original request so neither dispatch route can drop or replace them.
+function authorizePhotos(target,input,prompt) {
+  if (!target.images?.length) {
+    if (input.images!==undefined) forbidden()
+    return
+  }
+  if (!Array.isArray(target.images) || !Array.isArray(input.images) || target.images.length!==input.images.length ||
+      target.answerQuestion || target.steer || target.questionId!==undefined ||
+      prompt!==((target.promptOverride ?? '').trim() || '请查看图片')) forbidden()
+  for (const [i,image] of input.images.entries()) {
+    const expected=target.images[i]
+    if (!record(image) || !record(expected) || Object.keys(image).length!==3 ||
+        !['dataUrl','name','mimeType'].every(k=>typeof image[k]==='string' && image[k]===expected[k])) forbidden()
+  }
+}
+
 // Only the trusted projection can construct a queue item or file request.
 function authorize(body,name,input,deviceId,selection) {
   if (name===snapshot && !Object.keys(input).length) return
@@ -53,13 +70,14 @@ function authorize(body,name,input,deviceId,selection) {
   if (name===queue || name===send) {
     const requestId='mobile:'+deviceId+':'+target.requestId
     if (body.name!==send || input.requestId!==requestId) forbidden()
+    authorizePhotos(target,input,name===queue?input.text:input.promptOverride)
     if (name===queue && input.itemId!=='q_mobile_'+createHash('sha256').update(requestId).digest('hex').slice(0,40))
       forbidden()
   }
   if (name===queue && body.name===send && !target.answerQuestion && !target.steer && target.questionId===undefined &&
-      valid(target.expectedSessionId) && input.op==='enqueue' && typeof target.promptOverride==='string' &&
-      input.text===target.promptOverride.trim() &&
-      Object.keys(input).every(k=>['pageId','nodeId','expectedSessionId','op','text','itemId','requestId'].includes(k))) return
+      valid(target.expectedSessionId) && input.op==='enqueue' &&
+      (target.images?.length || typeof target.promptOverride==='string' && input.text===target.promptOverride.trim()) &&
+      Object.keys(input).every(k=>['pageId','nodeId','expectedSessionId','op','text','itemId','requestId','images'].includes(k))) return
   if ((name===send || name===stop) && name===body.name) return
   forbidden()
 }

@@ -16,13 +16,46 @@ function display(value) {
   return [...text].slice(0,128).join('')
 }
 
+// Reject malformed uploads before they enter the transient Mac queue.
+// The projection independently checks live page, session and node rights.
+function checkPhotos({images,pageId,nodeId,requestId,expectedSessionId,answerQuestion,questionId,steer}) {
+  const invalid=()=>fail(400,'图片发送参数无效')
+  const MiB=1024*1024
+  if (!Array.isArray(images) || images.length>4) invalid()
+  if (!images.length) return
+  if (answerQuestion || questionId!==undefined || steer || typeof expectedSessionId!=='string' ||
+      [pageId,nodeId,requestId].some(id=>typeof id!=='string' || !id.trim())) invalid()
+  let total=0
+  for (const item of images) {
+    if (!item || typeof item!=='object' || Array.isArray(item) ||
+        Object.keys(item).some(k=>!['dataUrl','name','mimeType'].includes(k))) invalid()
+    const {dataUrl,name,mimeType}=item
+    const png=mimeType==='image/png'
+    if (!png && mimeType!=='image/jpeg') invalid()
+    if (typeof name!=='string' || name.length>120 || !/^[\p{L}\p{N}_-][\p{L}\p{N} ._()-]*\.(?:png|jpe?g)$/iu.test(name) ||
+        name.includes('..') || png!==/\.png$/i.test(name)) invalid()
+    const prefix='data:'+mimeType+';base64,'
+    if (typeof dataUrl!=='string' || !dataUrl.startsWith(prefix)) invalid()
+    const encoded=dataUrl.slice(prefix.length)
+    if (encoded.length>4*Math.ceil(MiB/3)) fail(413,'单张图片不能超过 1 MiB')
+    const bytes=Buffer.from(encoded,'base64')
+    if (bytes.length>MiB || (total+=bytes.length)>2*MiB) fail(413,'单张图片上限 1 MiB，合计上限 2 MiB')
+    if (bytes.toString('base64')!==encoded ||
+        bytes.toString('hex',0,png?8:3)!==(png?'89504e470d0a1a0a':'ffd8ff')) invalid()
+  }
+}
+
 export function checkBody(body) {
   if (!object(body) || !actions.has(body.name) || !object(body.input) ||
       Object.keys(body).some(k=>k!=='name' && k!=='input')) fail(403,'手机端不支持该操作')
   const keys=body.name==='mindflow.getSnapshot'?['pageId']:['pageId','nodeId','expectedSessionId']
   if (body.name==='mindflow.claimDelivery') keys.push('fileId')
   if (body.name==='mindflow.runNode') keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer')
-  if (Object.keys(body.input).some(k=>!keys.includes(k) || typeof body.input[k]==='object')) fail(403,'手机端不支持该操作')
+  if (body.name==='mindflow.runNode' && Object.hasOwn(body.input,'images')) {
+    checkPhotos(body.input)
+    keys.push('images')
+  }
+  if (Object.keys(body.input).some(k=>!keys.includes(k) || (k!=='images' && typeof body.input[k]==='object'))) fail(403,'手机端不支持该操作')
 }
 
 function checkResponse(response,download) {

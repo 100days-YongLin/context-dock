@@ -40,7 +40,7 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     for (const page of state.pages) for (const n of page.nodes) {
       if (!eligible(n) || owner(n)!==w.id) continue
       const row=saved(state,sourceOf(page,n))
-      if (row) row.idle=Boolean(w.snapshotProjects.includes(row.projectId) && visible(w.queueRows?.get(n.orcaSessionId)?.live) && idle(w.queueRows.get(n.orcaSessionId).live) &&
+      if (row) row.idle=Boolean(row.id && w.snapshotProjects.includes(row.projectId) && visible(w.queueRows?.get(n.orcaSessionId)?.live) && idle(w.queueRows.get(n.orcaSessionId).live) &&
         w.agents.includes(w.queueRows.get(n.orcaSessionId).live))
     }
   }
@@ -81,14 +81,38 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
   }
   async function sync(input) {
     const {chat,snapshot,projectId}=input
-    const source=resolve(read(false),input)
+    const state=read(false)
+    const source=resolve(state,input)
+    const prior=saved(state,source)
     if (!snapshot && !chat || chat && (chat.orcaSessionId!==source.orcaSessionId ||
         chat.private || chat.hidden || chat.archived || chat.offline)) deny()
+    // New Workers bind the chat to a fresh scan. Null means the scan failed.
+    // Legacy split uploads still need a subsequent successful snapshot.
+    const expected=chat ? chat.snapshotId : prior?.expectedId
+    if (expected!=null && (typeof expected!=='string' || !/^[a-f0-9]{64}$/.test(expected))) deny()
+    if (snapshot && expected!==undefined && snapshot.id!==expected) deny()
     const index=ref(source)
     if (uploading.has(index)) throw Error('项目正在同步')
     uploading.add(index)
     try {
-      const meta=snapshot && await saveProjectSnapshot({dir:dir(source,projectId),snapshot})
+      // Revoke the pin before either the archive or the snapshot can change.
+      // A failed write or a restart must not make the last good checkout eligible.
+      if (prior?.id || chat && prior && prior.expectedId!==null) {
+        save(st=>{
+          const row=saved(st,source)
+          if (row.id) row.previousId=row.id
+          if (chat) row.expectedId=null
+          delete row.id
+          delete row.savedAt
+          row.idle=false
+          return st
+        })
+        changed()
+      }
+      const options={dir:dir(source,projectId)}
+      const reuse=expected && expected===(prior?.id || prior?.previousId)
+      const meta=snapshot ? await saveProjectSnapshot({...options,snapshot}) :
+        reuse && await loadProjectSnapshot({...options,id:expected}).catch(()=>null)
       save(state=>{
         resolve(state,input)
         if (chat) {
@@ -99,12 +123,17 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
         }
         state.projectBindings ??= {}
         const row=state.projectBindings[index] ??= {projectId}
-        row.idle=Boolean(idle(workers.get(source.host).queueRows.get(source.orcaSessionId).live))
-        if (meta) Object.assign(row,{id:meta.id,savedAt:Date.now()})
+        row.idle=Boolean(meta && idle(workers.get(source.host).queueRows.get(source.orcaSessionId).live))
+        if (expected===undefined) delete row.expectedId
+        else row.expectedId=expected
+        if (meta) {
+          delete row.previousId
+          Object.assign(row,{id:meta.id,savedAt:Date.now()})
+        }
         return state
       })
       changed()
-      return {ok:true}
+      return chat && expected!==undefined ? {ok:true,snapshotReady:!!meta} : {ok:true}
     } finally {uploading.delete(index)}
   }
   function record(page,node,host,chat) {
@@ -134,7 +163,13 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     return {...chat,cursor:{previous:node.executionHistory.length-1}}
   }
   async function transfer(source,meta) {
+    const current=()=>{
+      const row=saved(read(false),source)
+      if (!row?.id || row.id!==meta.id || row.projectId!==meta.projectId || uploading.has(ref(source))) deny()
+    }
+    current()
     const snapshot=await loadProjectSnapshot({dir:dir(source,meta.projectId),id:meta.id})
+    current()
     if (snapshot?.id!==meta.id) deny()
     const context=history.handoff(source)
     if (typeof context!=='string' || !context.trim()) deny()

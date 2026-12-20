@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.mindflow.imagetest">
+    <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35"/>
+    <!-- No INTERNET. Only the emulator's shell may collect private fixture screenshots. -->
+    <application android:allowBackup="false" android:debuggable="true" android:testOnly="true"
+        android:theme="@style/Theme.MindFlow">
+        <activity android:name="app.mindflow.mobile.MainActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"/>
+    </application>
+    <instrumentation android:name="app.mindflow.mobile.ImageTest" android:targetPackage="app.mindflow.imagetest"/>
+</manifest>

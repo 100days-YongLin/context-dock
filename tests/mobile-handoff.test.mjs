@@ -118,7 +118,8 @@ function observeWorker(config) {
       const {snapshotProjects,backgroundBrowser}=body.capabilities
       process.send({route,snapshotProjects,backgroundBrowser,targets:data.projectSync})
     }
-    if (route==='projectSync') process.send({route,authenticated,method:options.method,body,ok:data.ok})
+    if (route==='projectSync') process.send({route,authenticated,method:options.method,body,
+      ok:data.ok,snapshotReady:data.snapshotReady})
     if (route==='result' && body.result?.execWorkDir)
       process.send({route,jobId:body.jobId,workDir:body.result.execWorkDir,matched:data.matched})
     for (const job of data.jobs || []) if (job.type==='direct:snapshot') {
@@ -250,13 +251,20 @@ async function fixture(t,root) {
   target.expectedSessionId=launch.pages.find(p=>p.id===page.id).nodes[0].orcaSessionId
   assert.ok(target.expectedSessionId)
   const uploads=()=>origin.wire.filter(e=>e.route==='projectSync')
-  await until('initial active history and project snapshot',()=>uploads().some(e=>e.body.snapshot) &&
-    uploads().some(e=>e.body.chat?.state==='working'))
+  const initial=await until('initial active history and project snapshot',()=>
+    uploads().some(e=>e.ok && e.body.chat?.state==='working') &&
+    uploads().find(e=>e.ok && e.body.snapshot))
+  const synced=initial.body.snapshot.id
   write(laptop,'reply','')
   await until('changed history during same turn',()=>uploads().some(e=>e.body.chat?.state==='working' &&
     e.body.chat.entries.some(entry=>entry.text===history)))
   write(laptop,'finish','')
-  await until('final history',()=>uploads().some(e=>e.body.chat?.state==='done'))
+  // The fixture leaves source files unchanged. Count subsequent uploads only
+  // after the Hub has confirmed those exact bytes for the completed turn.
+  const final=await until('final history and confirmed checkout',()=>uploads().find(e=>
+    e.ok && e.snapshotReady===true && e.body.chat?.state==='done' &&
+    e.body.orcaSessionId===target.expectedSessionId && e.body.chat.entries.some(entry=>entry.text===history)))
+  assert.equal(final.body.chat.snapshotId,synced)
   await until('original conversation',async()=>{
     const snap=await hub('getSnapshot')
     return snap.pages.find(p=>p.id===page.id).nodes[0].liveState==='done'
@@ -280,7 +288,6 @@ async function fixture(t,root) {
   }
   const snapshots=uploads().filter(e=>e.body.snapshot)
   assert.equal(snapshots.length,1)
-  const synced=snapshots[0].body.snapshot.id
   const post=patch=>http(url+'/api/worker/projectSync',token,{...snapshots[0].body,...patch})
   for (const patch of [{pageId:'hidden'},{workerId:'mini'},{projectId:'other'},{orcaSessionId:randomUUID()}])
     assert.equal((await post(patch)).ok,false,'reject mismatched upload binding')

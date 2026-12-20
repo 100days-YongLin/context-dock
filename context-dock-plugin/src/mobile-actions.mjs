@@ -18,6 +18,43 @@ const text=(x,max=32000)=>value(x).slice(0,max)
 const allowed=n=>n.kind!=='resource' && !isCodexThread(n) && !n.readOnly
 const runtime=n=>n.runtime==='direct'?'direct':'orca'
 
+// Keep the wire representation intact. Reject paths and extra attachment
+// fields before the first RPC, and never include a filename or URL in errors.
+const MiB=1024*1024
+function photoInput(input) {
+  const {images,promptOverride}=input
+  const invalid=()=>deny('请使用有效的 PNG 或 JPEG 图片',400)
+  if (!Array.isArray(images) || images.length>4) deny('每条消息最多添加 4 张图片',400)
+  if (!images.length) return input
+  if (!valid(input.pageId) || !valid(input.nodeId) || !valid(input.requestId,128) ||
+      typeof input.expectedSessionId!=='string') deny('请核对图片所属任务和会话')
+  if (input.answerQuestion || input.steer || input.questionId!==undefined ||
+      promptOverride!==undefined && typeof promptOverride!=='string' ||
+      /^\/|^【后台浏览器/.test(value(promptOverride).trim())) deny('图片只能随普通消息发送',400)
+  let total=0
+  const checked=[]
+  for (const item of images) {
+    if (!item || typeof item!=='object' || Array.isArray(item) ||
+        Object.keys(item).some(k=>!['dataUrl','name','mimeType'].includes(k))) invalid()
+    const {dataUrl,name,mimeType}=item
+    const png=mimeType==='image/png'
+    if (!png && mimeType!=='image/jpeg') invalid()
+    if (!valid(name,120) || !/^[\p{L}\p{N}_-][\p{L}\p{N} ._()-]*\.(?:png|jpe?g)$/iu.test(name) ||
+        name.includes('..') || png!==/\.png$/i.test(name)) invalid()
+    const prefix='data:'+mimeType+';base64,'
+    if (typeof dataUrl!=='string' || !dataUrl.startsWith(prefix)) invalid()
+    const encoded=dataUrl.slice(prefix.length)
+    if (encoded.length>4*Math.ceil(MiB/3)) deny('单张图片不能超过 1 MiB',413)
+    const bytes=Buffer.from(encoded,'base64')
+    total+=bytes.length
+    if (bytes.length>MiB || total>2*MiB) deny('单张图片上限 1 MiB，合计上限 2 MiB',413)
+    if (bytes.toString('base64')!==encoded ||
+        bytes.toString('hex',0,png?8:3)!==(png?'89504e470d0a1a0a':'ffd8ff')) invalid()
+    checked.push({dataUrl,name,mimeType})
+  }
+  return {...input,images:checked,promptOverride:value(promptOverride).trim() || '请查看图片'}
+}
+
 const pending=n=>!!(n.hasPendingQuestion || n.pendingQuestionKey || n.pendingQuestion)
 const blocked=n=>!!(n.executionUnconfirmed || n.sessionBlocked || n.sessionOccupied || n.blocked)
 const backlog=n=>Array.isArray(n.messageQueue)?n.messageQueue:[]
@@ -60,6 +97,16 @@ function canQueue(n,{host,session,uncertain}) {
   return valid(n.orcaSessionId) && needsQueue(n) && ['working','idle','done'].includes(n.liveState) &&
     !n.planId && !pending(n) && !blocked(n) && !n.queuePaused && !failedQueue(n) &&
     !n.handoffFrom && backlog(n).length<20
+}
+
+function photoTarget(n,owner,scope) {
+  if (n.canSendImages===false || owner.mismatch) return false
+  if (n.executionPending) return scope.execution===true && valid(n.executionWorkerId) && configurable(n,owner)
+  if ((scope.execution || owner.hub) && runtime(n)!=='direct') return false
+  if (n.orcaSessionId && owner.hub && owner.uncertain) return false
+  return owner.device?.pasteImages!==false && !n.planId && !blocked(n) && !pending(n) && !n.queuePaused &&
+    !failedQueue(n) && !['offline','waiting','paused','blocked'].includes(n.liveState) &&
+    (!needsQueue(n) || canQueue(n,owner))
 }
 
 // Queue cards may be delegations, attachment wrappers or generated context.
@@ -196,6 +243,7 @@ function view(snap,pageId,scope,device,receipt) {
     orcaSessionId:value(n.orcaSessionId),hasPendingQuestion:pending(n),
     pendingQuestionKey:value(n.pendingQuestionKey),pendingQuestionTitle:text(n.pendingQuestionTitle,300),
     guidance:guidance(n),sessionBlocked:blocked(n),blocked:blocked(n) || n.liveState==='blocked',planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200),
+    canSendImages:photoTarget(n,owner(n),scope),
     ...executionView(n,pageId,snap,owner(n),scope,device,receipt)
   }))
   return {activePageId:pageId,pages:[{id:pageId,title:text(page.title,256),nodes}]}
@@ -359,13 +407,16 @@ function queuedReceipt(result,legacyQueued) {
 
 // Only the projection can construct this restricted queue mutation. The Hub
 // accepts q_ plus 6–48 alphanumeric/underscore characters as a durable receipt.
-async function enqueue(call,target,prompt,requestId,host,scope,device) {
+async function enqueue(call,target,message,host,scope,device) {
+  const {requestId,images}=message
   const itemId='q_mobile_'+createHash('sha256').update(requestId).digest('hex').slice(0,40)
-  const result=await call('mindflow.queue',{...target,op:'enqueue',itemId,requestId,text:prompt})
+  const result=await call('mindflow.queue',{...target,op:'enqueue',itemId,...message})
   const snap=result?.snapshot
   const node=findTask(findMobilePage(snap,target.pageId),target.nodeId)
   if (node.orcaSessionId!==target.expectedSessionId || (node.sessionHost || node.launchedHost || node.host)!==host)
     deny('会话已变化，请核对原待发队列，勿重复发送',409)
+  const queued=images && backlog(node).find(q=>q.id===itemId)
+  if (queued && queued.imageMeta?.length!==images.length) deny('图片入队未确认，请核对原会话，勿重复发送',409)
   return {...view(snap,target.pageId,scope,device),dispatchQueued:queuedReceipt(result,true)}
 }
 
@@ -419,10 +470,12 @@ export async function mobileAction(body,pageId,call,device,scope={},owner=device
   if (input.pageId!==undefined && input.pageId!==pageId) deny()
   const keys=name===snapshot?['pageId']:['pageId','nodeId','expectedSessionId']
   if (name===claim) keys.push('fileId')
-  if (name===send) keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer')
+  if (name===send) keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer','images')
   if (Object.keys(input).some(k=>!keys.includes(k))) deny()
-  if (name===send || name===stop)
-    return orderedWrite(owner,pageId,name,input,call,guarded=>projectAction(name,input,pageId,guarded,device,scope))
+  if (name===send || name===stop) {
+    const checked=name===send && Object.hasOwn(input,'images')?photoInput(input):input
+    return orderedWrite(owner,pageId,name,checked,call,guarded=>projectAction(name,checked,pageId,guarded,device,scope))
+  }
   return projectAction(name,input,pageId,call,device,scope)
 }
 
@@ -483,6 +536,9 @@ async function projectAction(name,input,pageId,call,device,scope) {
   const prompt=value(input.promptOverride).trim()
   if (!valid(prompt,12000)) deny('请输入 1 至 12000 字的消息',400)
   const transfer=node.executionPending===true
+  const photos=input.images?.length?{images:input.images}:{}
+  if (photos.images && (input.expectedSessionId!==sid || !photoTarget(node,lookup(snap)(node),scope)))
+    deny('当前任务不能发送图片，请核对原会话和设备')
   if (transfer && (scope.execution!==true || !valid(node.executionWorkerId) || !sid ||
       !configurable(node,lookup(snap)(node)) || input.answerQuestion || input.steer ||
       input.questionId!==undefined || /^\/|^【后台浏览器/.test(prompt))) deny('接手首发仅支持普通消息，请刷新核对',409)
@@ -509,8 +565,9 @@ async function projectAction(name,input,pageId,call,device,scope) {
   // Reserve before the only write. Never retry a missing receipt as a direct send.
   device.sent.add(id)
   const requestId='mobile:'+device.id+':'+id
-  if (!answer && needsQueue(node)) return enqueue(call,target,prompt,requestId,node.sessionHost || node.launchedHost || node.host,scope,device)
-  const result=await call(send,{...target,runtime:engine,promptOverride:prompt,
+  if (!answer && needsQueue(node)) return enqueue(call,target,{text:prompt,requestId,...photos},
+    node.sessionHost || node.launchedHost || node.host,scope,device)
+  const result=await call(send,{...target,runtime:engine,promptOverride:prompt,...photos,
     requestId,...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
   if (transfer) {
     const next=findTask(findMobilePage(result,pageId),node.id)

@@ -30,18 +30,27 @@ function tlsConfig() {
   return {cert:fs.readFileSync(cert),key:fs.readFileSync(key),minVersion:'TLSv1.2'}
 }
 
-async function jsonBody(req) {
+async function jsonBody(req,max=65536) {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) deny('仅支持 JSON',415)
+  if (Number(req.headers['content-length'] || 0)>max) deny('请求过大',413)
   const parts=[]
   let size=0
-  for await (const part of req) {
-    if ((size+=part.length)>65536) deny('请求过大',413)
+  for await (const part of req.iterator({destroyOnReturn:false})) {
+    if ((size+=part.length)>max) deny('请求过大',413)
     parts.push(part)
   }
-  try {
-    const body=JSON.parse(Buffer.concat(parts).toString())
-    if (body && typeof body==='object' && !Array.isArray(body)) return body
-  } catch {}
+  const text=Buffer.concat(parts,size).toString()
+  let body
+  try { body=JSON.parse(text) } catch { deny('请求格式不正确',400) }
+  if (size>65536) {
+    // Android JSONObject may escape each slash in base64 as \/.
+    const normalized=Buffer.byteLength(text.replaceAll('\\/','/'))
+    const images=body?.input?.images
+    if (body?.name!=='mindflow.runNode' || !Array.isArray(images) || !images.length || images.length>4 ||
+        normalized-images.reduce((n,i)=>n+(typeof i?.dataUrl==='string'?i.dataUrl.length:0),0)>65536)
+      deny('请求过大',413)
+  }
+  if (body && typeof body==='object' && !Array.isArray(body)) return body
   deny('请求格式不正确',400)
 }
 
@@ -191,9 +200,9 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
       }
       if (req.method!=='POST' || !['/pair','/api/request'].includes(req.url)) deny('无此接口',404)
       if (h.origin!==s.origin || (h['sec-fetch-site'] && h['sec-fetch-site']!=='same-origin')) deny()
-      const body=await jsonBody(req)
-      if (active!==s || binding()!==s.binding) deny('连接已切换',401)
       if (req.url==='/pair') {
+        const body=await jsonBody(req)
+        if (active!==s || binding()!==s.binding) deny('连接已切换',401)
         const output=pair(s,req,res,body,now())
         res.end(JSON.stringify({ok:true,...output}))
         return
@@ -202,13 +211,15 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
       const device=[...s.devices.values()].find(d=>d.hash===hash)
       if (!device || (s.mode==='android' && device.address!==req.socket.remoteAddress)) deny('请先在 Mac 批准配对',401)
       check(s,device)
-      const write=['mindflow.runNode','mindflow.stopNode'].includes(body.name)
-      const download=body.name==='mindflow.claimDelivery'
-      if (download) limit(s.rates,'download:'+device.id,12,now())
-      if (write) limit(s.rates,'write:'+device.id,20,now())
       if (s.inFlight>=8) deny('请求处理中，请稍后重试',429)
       s.inFlight++
       try {
+        const body=await jsonBody(req,4*1024*1024)
+        check(s,device)
+        const write=['mindflow.runNode','mindflow.stopNode'].includes(body.name)
+        const download=body.name==='mindflow.claimDelivery'
+        if (download) limit(s.rates,'download:'+device.id,12,now())
+        if (write) limit(s.rates,'write:'+device.id,20,now())
         const output=await mobileAction(body,s.pageId,async(name,input)=>{
           check(s,device)
           if (res.destroyed) deny()
@@ -234,6 +245,7 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
         s.inFlight--
       }
     } catch (err) {
+      if (!req.complete) res.shouldKeepAlive=false
       res.statusCode=err?.mobileSafe?err.statusCode:502
       res.end(JSON.stringify({ok:false,error:err?.mobileSafe?err.message:'操作未确认，请在 Mac 核对后再试'}))
     }

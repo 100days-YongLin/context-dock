@@ -134,7 +134,7 @@
           (live && (live.id!==questionId || live.ordinal!==question.ordinal)) ||
           (canvasCard && canvasQuestionKey(current)!==key) ||
           ['offline','failed','interrupted','cancelled'].includes(current.liveState)) {
-        showToast('提问已变化或缺少有效标识，请刷新后重新核对');
+        showToast('提问已变化或缺少标识，请刷新后重新核对');
         return null;
       }
       if (current.sessionBlocked) {

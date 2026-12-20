@@ -449,7 +449,7 @@ async function setupIsolatedMacWorkspace(t, baseDir) {
   }
 }
 
-test('dual-account end-to-end cloud roundtrip: auto-connect, restart, pause, legacy login, LAN coexistence, single-canvas read/write/download, shareId re-share isolation and revocation', async t => {
+async function setupRoundtrip(t) {
   const rootDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mf-account-e2e-')))
   const relayEnv = await startLocalRelayIngress(rootDir)
 
@@ -482,6 +482,11 @@ test('dual-account end-to-end cloud roundtrip: auto-connect, restart, pause, leg
     fs.rmSync(rootDir, {recursive: true, force: true})
   })
 
+  return {relayEnv, macEnv, graphFile: path.join(rootDir, 'mac-a-vault', 'mindflow.json')}
+}
+
+test('dual-account end-to-end cloud roundtrip: auto-connect, restart, pause, legacy login, LAN coexistence, single-canvas read/write/download, shareId re-share isolation and revocation', async t => {
+  const {relayEnv, macEnv} = await setupRoundtrip(t)
   const {dashboardMod, providerMod, macB, homeA, deliverableBytes} = macEnv
 
   // 1. Gateway health, prefix rules and redirect rejection
@@ -609,6 +614,8 @@ test('dual-account end-to-end cloud roundtrip: auto-connect, restart, pause, leg
 
   const snapA = await androidA.request('getSnapshot', {})
   assert.equal(snapA.status, 200)
+  assert.equal(snapA.output.allPages, undefined)
+  assert.equal(snapA.output.canvasIndex, undefined)
   assert.equal(snapA.output.pages.length, 1)
   assert.equal(snapA.output.pages[0].id, 'page_shared')
   assert.deepEqual(snapA.output.pages[0].nodes.map(n => n.id), ['node_main'])
@@ -818,5 +825,189 @@ test('dual-account end-to-end cloud roundtrip: auto-connect, restart, pause, leg
     '星际画布A', '二号团队画布', '主控研发任务', '请执行构建并请求审批与交付', '审批结果：允许', '%PDF-1.7'
   ]) {
     assert.equal(diskText.includes(secret), false, 'relay disk must not persist: ' + secret)
+  }
+})
+
+test('all-canvas relay: explicit scope, live directory, repeated node IDs, deleted targets and restart isolation', async t => {
+  const {relayEnv, macEnv, graphFile} = await setupRoundtrip(t)
+  const {dashboardMod, providerMod, macB} = macEnv
+  const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'))
+  const [first, preferred] = graph.pages
+  const nodeId = first.nodes[0].id
+  preferred.selectedNodeId = nodeId
+  preferred.nodes[0].id = nodeId
+  // Two ambiguous page IDs must never be treated as a missing (deleted) target.
+  const duplicate = {...preferred, id: 'duplicate', title: '重复画布'}
+  graph.pages.push(duplicate, {...duplicate, title: '第二张重复画布'})
+  fs.writeFileSync(graphFile, JSON.stringify(graph))
+
+  const phone = relayEnv.createAndroidClient()
+  const other = relayEnv.createAndroidClient()
+  const credentials = {username: 'Canvas_Owner', password: 'fictional pass 01'}
+  const second = {username: 'Other_Owner', password: 'fictional pass 02'}
+  const all = {pageId: preferred.id, allPages: true}
+  const start = () => dashboardMod.ensureDashboardServer({preferredPort: 0, onMountChange() {}})
+  let dash = await start()
+  const mac = async (input, name) => {
+    const res = await localDashboardRequest(dash.url, input, {}, name)
+    assert.equal(res.body?.ok, true, res.body?.error)
+    return res.body.output
+  }
+  const restart = async () => {
+    dashboardMod.stopDashboardServer()
+    await waitUntil(async () => (await phone.devices()).devices.length === 0, 'old sharing session retired')
+    dash = await start()
+  }
+  const selectDevice = async () => {
+    await waitUntil(async () => (await phone.devices()).devices.length === 1, 'one active Mac')
+    const [device] = (await phone.devices()).devices
+    phone.select(device.id)
+    return device.id
+  }
+  const snapshot = async (input = {}) => {
+    const res = await phone.request('getSnapshot', input)
+    assert.equal(res.status, 200, res.error)
+    return res.output
+  }
+  const denied = async (op, input) => {
+    const res = await phone.request(op, input)
+    assert.equal(res.status, 409, op + ' must reject the target')
+    assert.equal(res.ok, false)
+    assert.equal(res.output, undefined)
+    assert.equal(res.base64, undefined)
+  }
+
+  const registered = await mac({op: 'cloudRegister', ...credentials, ...all})
+  assert.equal(registered.allPages, true)
+  assert.equal(registered.autoConnect, true)
+  await phone.login(credentials.username, credentials.password)
+  await macB.manage({op: 'cloudRegister', ...second})
+  await other.login(second.username, second.password)
+  const originalDevice = await selectDevice()
+  assert.deepEqual((await other.devices()).devices, [])
+  const foreign = await other.request('getSnapshot', {pageId: first.id}, {deviceId: originalDevice})
+  assert.equal(foreign.status, 404)
+  assert.equal(foreign.output, undefined)
+
+  const directory = [first, preferred].map(({id, title}) => ({id, title}))
+  const connection = (await snapshot()).connectionId
+  assert.ok(connection)
+  const checkPage = async (input, expected) => {
+    const view = await snapshot(input)
+    assert.equal(view.allPages, true)
+    assert.equal(view.connectionId, connection)
+    assert.deepEqual(view.canvasIndex, directory)
+    assert.equal(view.activePageId, expected.id)
+    assert.deepEqual(view.pages.map(p => p.id), [expected.id])
+    return view.pages[0]
+  }
+  for (const [input, page] of [[{}, preferred], [{pageId: first.id}, first], [{pageId: preferred.id}, preferred]]) {
+    const result = await checkPage(input, page)
+    assert.deepEqual(result.nodes.map(n => [n.id, n.title]), [[nodeId, page.nodes[0].title]])
+  }
+  await denied('getSnapshot', {pageId: duplicate.id})
+  await restart()
+  assert.notEqual(await selectDevice(), originalDevice)
+  await checkPage({}, preferred)
+  assert.equal((await mac({op: 'cloudStatus'})).allPages, true)
+
+  const added = await mac({op: 'addPage', title: '新建协作画布'}, 'mindflow.mutate')
+  const created = added.pages.find(p => p.id === added.activePageId)
+  assert.equal(created.title, '新建协作画布')
+  directory.push({id: created.id, title: created.title})
+  await checkPage({pageId: created.id}, created)
+  await checkPage({}, preferred)
+
+  // Give the fallback page a real session and a downloadable fixture. Wrong
+  // targets carry otherwise valid identifiers for this same-named node.
+  const sent = await phone.request('runNode', {pageId: first.id, nodeId, expectedSessionId: '',
+    requestId: 'first-turn', promptOverride: '请求审批与交付', runtime: 'direct'})
+  assert.equal(sent.status, 200, sent.error)
+  assert.deepEqual(sent.output.pages.map(p => p.id), [first.id])
+  const sid = sent.output.pages[0].nodes[0].orcaSessionId
+  assert.ok(sid)
+  const target = {nodeId, expectedSessionId: sid}
+  const valid = {...target, pageId: first.id}
+  let chat
+  await waitUntil(async () => {
+    chat = (await phone.request('readChat', valid)).output
+    return chat?.pendingQuestion?.id && chat.files?.length === 1
+  }, 'first canvas delivery')
+  const fileId = chat.files[0].id
+  assert.equal(Buffer.compare(await phone.download({...valid, fileId}), macEnv.deliverableBytes), 0)
+  const switched = await checkPage({pageId: preferred.id}, preferred)
+  assert.equal(switched.nodes[0].orcaSessionId, '')
+  assert.equal(switched.nodes[0].hasPendingQuestion, false)
+  assert.equal((await checkPage({pageId: first.id}, first)).nodes[0].orcaSessionId, sid)
+
+  const rejectTarget = async (scope, requestId) => {
+    const input = {...target, ...scope}
+    await denied('readChat', input)
+    await denied('claimDelivery', {...input, fileId})
+    await denied('stopNode', input)
+    await denied('runNode', {...input, requestId, promptOverride: '允许',
+      answerQuestion: true, steer: true, questionId: chat.pendingQuestion.id})
+  }
+  await rejectTarget({pageId: preferred.id}, 'wrong-session')
+  await mac({op: 'removePage', pageId: preferred.id}, 'mindflow.mutate')
+  directory.splice(1, 1)
+  await checkPage({pageId: preferred.id}, first)
+  await checkPage({}, first)
+  await rejectTarget({}, 'no-page')
+  await rejectTarget({pageId: preferred.id}, 'deleted-page')
+  await rejectTarget({pageId: duplicate.id}, 'ambiguous-page')
+  assert.equal(providerMod.providerRuns.length, 1)
+  assert.equal((await phone.request('readChat', valid)).output.pendingQuestion.id, chat.pendingQuestion.id)
+  const answer = await phone.request('runNode', {...valid, requestId: 'approve-first', promptOverride: '允许',
+    answerQuestion: true, steer: true, questionId: chat.pendingQuestion.id})
+  assert.equal(answer.status, 200, answer.error)
+  await waitUntil(async () => (await phone.request('readChat', valid)).output?.state === 'done')
+
+  // The remembered preferred page was removed while sharing.
+  await restart()
+  await selectDevice()
+  await checkPage({}, first)
+  await checkPage({pageId: created.id}, created)
+  const paused = await mac({op: 'cloudStop'})
+  assert.equal(paused.allPages, undefined)
+  assert.equal(paused.autoConnect, undefined)
+  const polls = () => relayEnv.observed.filter(o => o.route === '/poll').length
+  const pausedAt = polls()
+  await restart()
+  const idle = await mac({op: 'cloudStatus'})
+  assert.equal(idle.running, false)
+  assert.equal(idle.allPages, undefined)
+  assert.equal(idle.autoConnect, undefined)
+  assert.deepEqual((await phone.devices()).devices, [])
+  assert.equal(polls(), pausedAt)
+
+  // Keep the same account, token and preferred page across the scope change.
+  const remember = {op: 'cloudStart', pageId: first.id, remember: true}
+  assert.equal((await mac({...remember, allPages: true})).allPages, true)
+  const fullDevice = await selectDevice()
+  await checkPage({}, first)
+  await mac({op: 'cloudStop'})
+  assert.equal((await mac(remember)).allPages, undefined)
+  await selectDevice()
+  await denied('getSnapshot', {pageId: created.id})
+  await restart()
+  assert.notEqual(await selectDevice(), fullDevice)
+  const single = await snapshot()
+  assert.ok(single.connectionId)
+  assert.notEqual(single.connectionId, connection)
+  assert.equal(single.allPages, undefined)
+  assert.equal(single.canvasIndex, undefined)
+  assert.deepEqual(single.pages.map(p => p.id), [first.id])
+  await denied('getSnapshot', {pageId: created.id})
+  assert.equal((await phone.request('getSnapshot', {}, {deviceId: fullDevice})).status, 404)
+  await mac({op: 'cloudLogout'})
+  assert.equal((await mac({op: 'cloudLogin', ...credentials, pageId: first.id, allPages: true})).allPages, true)
+  await selectDevice()
+  assert.deepEqual((await snapshot({pageId: created.id})).canvasIndex, directory)
+  await mac({op: 'cloudLogout'})
+  await macB.manage({op: 'cloudLogout'})
+  for (const {route, sample} of relayEnv.observed) {
+    if (route === '/register' || route === '/login') assert.deepEqual(Object.keys(sample).sort(), ['password', 'username'])
+    if (route === '/poll') assert.deepEqual(Object.keys(sample).sort(), ['label', 'name', 'shareId'])
   }
 })

@@ -1,4 +1,5 @@
 import {readFile} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
 import {brotliCompress,constants,gzip} from 'node:zlib'
 import {promisify} from 'node:util'
 
@@ -29,7 +30,8 @@ function compress(bytes,coding) {
 export function hubResponses(htmlPath) {
   let shell
   async function send(req,res,type,bytes,variants) {
-    const headers={'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',Vary:'Accept-Encoding'}
+    const headers={'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',
+      Vary:res.hasHeader('X-MindFlow-Snapshot')?'Accept-Encoding, X-MindFlow-Snapshot':'Accept-Encoding'}
     const coding=bytes.length>4096 && encoding(req.headers['accept-encoding'])
     if (coding) {
       let work=variants?.get(coding)
@@ -62,8 +64,21 @@ export function hubResponses(htmlPath) {
       if (!shell?.bytes.equals(bytes)) shell={bytes,variants:new Map()}
       return send(req,res,'text/html',bytes,shell.variants)
     },
-    result(req,res,output) {
-      return send(req,res,'application/json',Buffer.from(JSON.stringify({ok:true,output})))
+    result(req,res,output,conditionalSnapshot=false) {
+      const bytes=Buffer.from(JSON.stringify({ok:true,output}))
+      // This is a POST RPC, not an HTTP cache. Compare the newly generated
+      // body after authentication, including live worker and plan state.
+      const prior=conditionalSnapshot && req.headers['x-mindflow-snapshot']
+      if (prior && (prior==='v1' || /^[a-f0-9]{64}$/.test(prior))) {
+        const version=createHash('sha256').update(bytes).digest('hex')
+        res.setHeader('X-MindFlow-Snapshot',version)
+        if (prior===version) {
+          res.writeHead(204,{'Cache-Control':'no-store',Vary:'Accept-Encoding, X-MindFlow-Snapshot'})
+          res.end()
+          return
+        }
+      }
+      return send(req,res,'application/json',bytes)
     }
   }
 }

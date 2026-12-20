@@ -208,6 +208,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
   let pollAbort = null
   let selectionAck = []
   let seededPagesSent = false
+  let acknowledgedShelf, nextShelfSync=0
   const desktopKey=crypto.randomUUID()
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
   let modelsFetchedAt = 0
@@ -357,7 +358,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
 
       return { shelf, outputsBySession, seedPages }
     } catch {
-      return { shelf: [], outputsBySession: {}, seedPages: null }
+      // Failure to read the vault is not an authoritative empty shelf.
+      return { outputsBySession: {} }
     }
   }
 
@@ -562,6 +564,10 @@ function createEmbeddedConnector(cfg, vaultDir) {
       const vaultTel = collectVaultTelemetry()
 
       if (stopped) return
+      // Hub retains shelfByWorker when shelf is omitted. Retry a lost ACK
+      // and periodically send a full copy even if no item has changed.
+      const shelfHash=vaultTel.shelf && crypto.createHash('sha256').update(JSON.stringify(vaultTel.shelf)).digest('hex')
+      const sendShelf=shelfHash && (shelfHash!==acknowledgedShelf || Date.now()>=nextShelfSync)
       const heartbeat=new AbortController()
       const res = await fetchWithTimeout(
         `${cfg.hubUrl}/api/worker/heartbeat`,
@@ -579,8 +585,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
             agents: index.agents.filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents()),
             models: cat.models,
             projects: index.projects,
-            shelf: vaultTel.shelf,
-            shelfAuthoritative: true,
+            ...(sendShelf && {shelf:vaultTel.shelf,shelfAuthoritative:true}),
             outputsBySession: vaultTel.outputsBySession,
             seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
           })
@@ -592,7 +597,11 @@ function createEmbeddedConnector(cfg, vaultDir) {
       const data=await res.json().finally(()=>clearTimeout(bodyTimer))
       if (stopped) return
       if (data?.ok===false) throw Error('Hub 未确认心跳')
-      seededPagesSent = true
+      if (sendShelf) {
+        acknowledgedShelf=shelfHash
+        nextShelfSync=Date.now()+60000
+      }
+      if (vaultTel.shelf) seededPagesSent = true
       liveBridgeStatus = { connected: true, error: '' }
       transport.flush()
       selectionAck = []
@@ -609,6 +618,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
         for (const job of data.jobs) void transport.accept(job)
       }
     } catch (err) {
+      if (stopped) return
+      acknowledgedShelf=undefined
       liveBridgeStatus = {
         connected: false,
         error: err instanceof Error ? err.message : String(err)
@@ -645,6 +656,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         clearTimeout(pollTimeout)
         if (stopped) break
         if (data?.unregistered) {
+          acknowledgedShelf=undefined
           await sendHeartbeat()
           await new Promise((r) => setTimeout(r, 200))
           continue
@@ -689,6 +701,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
 }
 
 export function stopEmbeddedRemoteWorker() {
+  invalidateSnapshot()
   if (activeConnector) {
     activeConnector.stop()
     activeConnector = null
@@ -910,6 +923,46 @@ async function postChat(url,options,queued) {
   return parsed.output
 }
 
+// One in-memory copy of the wire envelope, never a mutable graph or the
+// Dashboard decoration. Every hit still requires a new authenticated Hub RPC.
+const snapshotHeader='X-MindFlow-Snapshot'
+let snapshotMemo, snapshotEpoch=0
+function invalidateSnapshot() {
+  snapshotMemo=undefined
+  snapshotEpoch++
+}
+
+function beginSnapshot(scope,cfg,workerHub,headers) {
+  const key=crypto.createHash('sha256').update(JSON.stringify([scope,cfg.token,Boolean(workerHub)])).digest('hex')
+  if (snapshotMemo?.key!==key) snapshotMemo=undefined
+  const prior=snapshotMemo
+  headers[snapshotHeader]=prior?.version || 'v1'
+  return {key,prior,epoch:++snapshotEpoch}
+}
+
+async function readSnapshotResponse(res,request) {
+  const version=res.headers?.get?.(snapshotHeader)
+  if (res.status===204) {
+    const prior=request.prior
+    if (!prior || version!==prior.version || snapshotMemo!==prior) {
+      if (request.epoch===snapshotEpoch) invalidateSnapshot()
+      throw Error('Hub 快照版本不匹配，请刷新')
+    }
+    return JSON.parse(prior.text)
+  }
+  if (!res.ok || !/^[a-f0-9]{64}$/.test(version)) {
+    if (request.epoch===snapshotEpoch) snapshotMemo=undefined
+    return res.json().catch(()=>null)
+  }
+  const text=await res.text()
+  const parsed=JSON.parse(text)
+  if (request.epoch===snapshotEpoch) {
+    snapshotMemo=parsed?.ok===true && Array.isArray(parsed.output?.pages)
+      ? {key:request.key,version,text} : undefined
+  }
+  return parsed
+}
+
 export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false,workerHub}={}) {
   const cfg = workerHub || readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
@@ -930,16 +983,34 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     headers['x-mindflow-desktop']=activeConnector.desktopKey
   }
   const url=cfg.hubUrl+'/api/request'
+  // Node fetch otherwise omits Brotli on plain HTTP links to a private Hub.
+  if (type==='getSnapshot') headers['Accept-Encoding']='br, gzip'
+  const conditional=type==='getSnapshot' && input && !Array.isArray(input) &&
+    typeof input==='object' && !Object.keys(input).length
+  if (!conditional && !sessionJobs.has(type)) invalidateSnapshot()
+  const request=conditional && beginSnapshot(scope,cfg,workerHub,headers)
+  const epoch=snapshotEpoch
   const options={method:'POST',headers,redirect:'error',body:JSON.stringify({name:actionName,input})}
   let out
   if (type==='runNode' || type==='queue') {
     out=await postChat(url,options,type==='queue')
   } else {
     const timeoutMs = type==='replyChildQuestion' ? 90000 : (type==='getSnapshot' && (input.forceCatalog || input.refreshDirect)) || ['mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.spawnSubagent'].includes(actionName) ? 35000 : 12000
-    const res=await fetchWithTimeout(url,options,timeoutMs)
-    const parsed=await res.json().catch(()=>null)
+    // The header timer ends as soon as fetch resolves. A stalled snapshot
+    // body must also stop before the Dashboard's 16s refresh deadline.
+    const controller=new AbortController()
+    const timer=type==='getSnapshot' && setTimeout(()=>controller.abort(),Math.max(15000,timeoutMs))
+    let res,parsed
+    try {
+      res=await fetchWithTimeout(url,options,timeoutMs,controller)
+      parsed=request ? await readSnapshotResponse(res,request) : await res.json().catch(()=>null)
+      if (controller.signal.aborted) throw Error('Hub 快照响应超时')
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
     if (!res.ok || !parsed || parsed.ok===false) throw Error(parsed?.error || 'Hub 请求失败 (HTTP '+res.status+')')
     out=parsed.output
+    if (type==='getSnapshot' && !Array.isArray(out?.pages)) throw Error('Hub 快照不完整')
   }
   // Null means local mode to the router, never a safe retry after a remote launch.
   if (actionName==='mindflow.spawnSubagent' && (out?.ok===false || typeof out?.childNodeId!=='string' || !out.childNodeId.trim())) {
@@ -954,7 +1025,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   }
   if (workerHub) return out
   const snapshot=out?.snapshot || out
-  if (Array.isArray(snapshot?.pages)) rememberRoutes(scope,snapshot)
+  if (epoch===snapshotEpoch && Array.isArray(snapshot?.pages)) rememberRoutes(scope,snapshot)
   if (out?.snapshot?.pages) Object.assign(out.snapshot,{hubMode:'remote-bridged',hubConfig:getHubConfig(vaultDir)})
   // 任何返回快照结构的动作 (getSnapshot / mutate / runNode / feishu.addUrl) 统一保留 remote-bridged 标记与 hubConfig
   if (out && typeof out === 'object' && Array.isArray(out.pages)) {

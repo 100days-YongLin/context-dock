@@ -1719,7 +1719,8 @@ export function createStandaloneHub({
           throw new Error(`Hub action not supported: ${name}`)
         }
 
-        await responses.result(req,res,output)
+        await responses.result(req,res,output,name==='mindflow.getSnapshot' &&
+          input.forceCatalog!==true && input.refreshDirect!==true)
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })

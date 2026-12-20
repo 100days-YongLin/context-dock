@@ -228,9 +228,26 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
   }
 
   async function run(s,{id,body}) {
+    // Android can request the overview and pinned history together. Share
+    // only their in-flight graph read within this grant. Never reuse a result,
+    // a history, a write preflight or a file-claim check.
+    const reading=body?.name==='mindflow.getSnapshot' || body?.name==='mindflow.readChat'
+    if (!reading) s.pendingSnapshot=null
     const call=async(name,input)=>{
       if (!guard(s)) fail(invalid)
-      const result=await dispatch(name,input)
+      let result
+      if (reading && !s.writing && name==='mindflow.getSnapshot' && !Object.keys(input).length) {
+        // Don't attach a new tap to a stalled overview.
+        const now=performance.now()
+        if (!s.pendingSnapshot || now-s.pendingSnapshot.started>250) {
+          const pending={started:now}
+          pending.promise=Promise.resolve(dispatch(name,input)).finally(()=>{
+            if (s.pendingSnapshot===pending) s.pendingSnapshot=null
+          })
+          s.pendingSnapshot=pending
+        }
+        result=await s.pendingSnapshot.promise
+      } else result=await dispatch(name,input)
       if (!guard(s)) fail(invalid)
       return result
     }

@@ -538,3 +538,85 @@ test('single-page grants cannot be upgraded by changing the stored flag or reque
   await f.manage({op:'cloudLogout'})
   assert.equal((await f.manage({...login,op:'cloudRegister',pageId:'p',allPages:true})).allPages,true)
 })
+
+test('overlapping overview and history share only the pending snapshot, with independent target checks',async t=>{
+  const f=fixture(t)
+  await f.start()
+  await until(()=>f.deliver)
+  f.actions.length=0
+  const gate=Promise.withResolvers()
+  f.onAction=name=>name==='mindflow.getSnapshot'?gate.promise:undefined
+  const first=f.deliver
+  f.queue.push(job('chat','readChat',target),job('wrong','readChat',{...target,expectedSessionId:'old'}))
+  first(job('overview','getSnapshot'))
+  await until(()=>f.deliver!==first)
+  const pending=f.actions.map(a=>a.name)
+  gate.resolve()
+  await until(()=>f.results.length===3)
+  assert.deepEqual(pending,['mindflow.getSnapshot'])
+  assert.equal(f.actions.filter(a=>a.name==='mindflow.readChat').length,1)
+  assert.equal(f.results.find(r=>r.id==='wrong').response.ok,false)
+  assert.equal(f.results.find(r=>r.id==='chat').response.output.orcaSessionId,'sid')
+  assert.ok(f.results.find(r=>r.id==='overview').response.output.connectionId)
+  f.snap.pages[0].nodes[0].orcaSessionId='new'
+  f.deliver(job('later','readChat',target))
+  await until(()=>f.results.length===4)
+  assert.equal(f.results.at(-1).response.ok,false)
+  assert.deepEqual(f.actions.map(a=>a.name),['mindflow.getSnapshot','mindflow.readChat','mindflow.getSnapshot'])
+})
+
+test('a write always gets a fresh preflight and invalidates overlapping mobile snapshot reads',async t=>{
+  const f=fixture(t)
+  await f.start()
+  await until(()=>f.deliver)
+  f.actions.length=0
+  const gate=Promise.withResolvers()
+  f.onAction=()=>f.actions.length===1?gate.promise:undefined
+  f.queue.push(job('stop','stopNode',target))
+  f.deliver(job('overview','getSnapshot'))
+  await until(()=>f.results.some(r=>r.id==='stop'))
+  f.deliver(job('chat','readChat',target))
+  await until(()=>f.results.some(r=>r.id==='chat'))
+  gate.resolve()
+  await until(()=>f.results.length===3)
+  assert.deepEqual(f.actions.map(a=>a.name),['mindflow.getSnapshot','mindflow.getSnapshot','mindflow.stopNode',
+    'mindflow.getSnapshot','mindflow.readChat'])
+})
+
+test('revocation cancels all waiters on a shared graph before history and publication',async t=>{
+  const f=fixture(t)
+  await f.start()
+  await until(()=>f.deliver)
+  f.actions.length=0
+  const gate=Promise.withResolvers()
+  f.onAction=()=>gate.promise
+  const first=f.deliver
+  f.queue.push(job('chat','readChat',target))
+  first(job('overview','getSnapshot'))
+  await until(()=>f.deliver!==first)
+  f.scope.vault='revoked'
+  gate.resolve()
+  await until(()=>f.calls.some(c=>c.route==='unshare'))
+  assert.equal((await f.status()).running,false)
+  assert.deepEqual(f.actions.map(a=>a.name),['mindflow.getSnapshot'])
+  assert.deepEqual(f.results,[])
+})
+
+test('failed shared snapshots do not poison the next history read',async t=>{
+  const f=fixture(t)
+  await f.start()
+  await until(()=>f.deliver)
+  const gate=Promise.withResolvers()
+  f.onAction=()=>gate.promise
+  const first=f.deliver
+  f.queue.push(job('chat','readChat',target))
+  first(job('overview','getSnapshot'))
+  await until(()=>f.deliver!==first)
+  gate.reject(Error('fixture'))
+  await until(()=>f.results.length===2)
+  assert.ok(f.results.every(r=>!r.response.ok))
+  f.onAction=null
+  f.deliver(job('next','readChat',target))
+  await until(()=>f.results.length===3)
+  assert.equal(f.results.at(-1).response.output.orcaSessionId,'sid')
+})

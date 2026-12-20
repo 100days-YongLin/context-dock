@@ -168,3 +168,29 @@ test('phone shows safe web links, saves binary output and explains blocked reads
     await p.close()
   }
 })
+
+test('mobile listings stop at the remote hint or local overflow without widening claim eligibility',async t=>{
+  const {scope,page,node,archive}=fixture(t)
+  const paths=Array.from({length:41},(_,i)=>path.join(page.workDir,i+'.pdf'))
+  for (const file of paths) fs.writeFileSync(file,'fixture')
+  archive(paths)
+  const outputs=node.outputs
+  const device={hash:'fixture'}
+  const list=want=>mobileFiles(page,node,scope,device,want)
+  const ignored=[{filePath:'brief.md'},{filePath:'file.exe'}]
+  const unexpected={get filePath(){throw Error('unnecessary scan')}}
+  node.sessionHost='elsewhere'
+  node.outputs=ignored
+  assert.deepEqual(await list(),{files:[]})
+  node.outputs=[...ignored,outputs[0],unexpected]
+  assert.match((await list()).fileHint,/其他设备/)
+  node.sessionHost='local'
+  node.outputs=[outputs[40]]
+  const excluded=(await list()).files[0].id
+  node.outputs=[...ignored,...outputs,unexpected]
+  const result=await list()
+  assert.equal(result.files.length,40)
+  assert.ok(result.fileHint)
+  assert.equal((await list(excluded)).buffer,undefined)
+  assert.equal((await list(result.files[39].id)).buffer.toString(),'fixture')
+})

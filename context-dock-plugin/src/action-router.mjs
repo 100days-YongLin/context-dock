@@ -423,10 +423,11 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
         if (remote) return remote
       } catch (err) {
         if (payload?.refreshDirect || payload?.forceCatalog) throw err
-        const localFallback = await getMindflowSnapshot(vaultDir, {
-          notifyBots:false,
-          forceCatalog: Boolean(payload?.forceCatalog)
-        })
+        // The desktop reconnect overlay retains its own last remote graph.
+        // Avoid local catalog discovery and graph writes on that failure path.
+        const localFallback = extra.localDashboard
+          ? {hubMode:'remote-bridged',pages:[],plans:[],orcaSessions:[],catalog:{hosts:[],models:[],projects:[]}}
+          : await getMindflowSnapshot(vaultDir,{notifyBots:false})
         return {
           ...localFallback,
           remoteUnavailable: true,

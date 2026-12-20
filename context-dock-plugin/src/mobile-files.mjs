@@ -7,13 +7,19 @@ import {deliveryItem,deliveryBytes,fingerprint,supported,unsafe} from './direct-
 // Require both the live node output and the owning session's local archive.
 export async function mobileFiles(page,node,scope,device,wanted) {
   const files=[],sid=node.orcaSessionId
-  const outputs=(Array.isArray(node.outputs)?node.outputs:[]).filter(o=>
-    typeof o?.filePath==='string' && supported.test(o.filePath) && !unsafe.test(path.basename(o.filePath)))
-  if (!outputs.length || !/^[\w-]+$/.test(sid || '') || node.planId) return {files}
+  if (!Array.isArray(node.outputs) || !/^[\w-]+$/.test(sid || '') || node.planId) return {files}
   const host=node.sessionHost || node.launchedHost || node.host
-  if (scope.enabled ? !scope.workerId || host!==scope.workerId : host!=='local') {
-    return {files,fileHint:'文件在其他设备，请到执行任务的电脑领取。'}
+  const remote=scope.enabled ? !scope.workerId || host!==scope.workerId : host!=='local'
+  // A remote hint needs just one eligible name. Locally only the first 40
+  // candidates can be inspected or claimed; one more determines overflow.
+  const outputs=[]
+  for (const out of node.outputs) {
+    if (typeof out?.filePath!=='string' || !supported.test(out.filePath) || unsafe.test(path.basename(out.filePath))) continue
+    if (remote) return {files,fileHint:'文件在其他设备，请到执行任务的电脑领取。'}
+    outputs.push(out)
+    if (outputs.length===41) break
   }
+  if (!outputs.length) return {files}
   const root=node.workDir || page.workDir || ''
   const vault=scope.vault && path.resolve(scope.vault)
   const runs=new Map()

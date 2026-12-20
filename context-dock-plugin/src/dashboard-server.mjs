@@ -158,6 +158,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     return { port: activePort, url: `http://127.0.0.1:${activePort}` }
   }
 
+  let pendingSnapshot
   const mobileOptions={
     scope() {
       const vault=getMountedVaultDir()
@@ -165,7 +166,23 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
       return {vault,enabled:config.enabled,hubUrl:config.hubUrl,workerId:config.workerId,token:config.token}
     },
     dispatch:(name,input)=>dispatchHubAction(name,input,{localDashboard:false}),
-    changed() { broadcastVaultSnapshot(); onVaultChange?.() }
+    changed() { pendingSnapshot=null; broadcastVaultSnapshot(); onVaultChange?.() }
+  }
+  // Share only concurrent, ordinary PC reads. Never reuse a completed
+  // snapshot, a catalog refresh, or a mobile grant's authorization check.
+  function desktopSnapshot() {
+    const scope=mobileOptions.scope()
+    if (!scope.enabled) return
+    const matches=other=>Object.keys(scope).every(k=>scope[k]===other[k])
+    if (pendingSnapshot && matches(pendingSnapshot.scope)) return pendingSnapshot.promise
+    const request={scope}
+    request.promise=dispatchHubAction('mindflow.getSnapshot',{},{localDashboard:true})
+      .then(output=>{
+        if (!matches(mobileOptions.scope())) throw Error('工作区或连接已切换，请刷新')
+        return Buffer.from(JSON.stringify({ok:true,output}))
+      }).finally(()=>{ if (pendingSnapshot===request) pendingSnapshot=null })
+    pendingSnapshot=request
+    return request.promise
   }
   const mobile=createMobileGateway(mobileOptions)
   let cloud,revision=0,closed=false,forgetOnLoad=false
@@ -275,6 +292,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
       try {
         const body = await readJsonBodyBounded(req)
         const actionName = String(body.name || '')
+        if (!READ_ONLY_ACTIONS.has(actionName)) pendingSnapshot=null
         if ([overviewAction,clientAction,browserAction,mobileName].includes(actionName)) res.setHeader('Cache-Control','no-store')
         let output
         if (actionName===clientAction) {
@@ -290,6 +308,15 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             ['127.0.0.1:'+req.socket.localPort,'localhost:'+req.socket.localPort].includes(host) &&
             origin==='http://'+host && (!site || site==='same-origin') &&
             !Object.keys(req.headers).some(k=>k==='forwarded' || k.startsWith('x-forwarded-'))
+          if (localDashboard && actionName==='mindflow.getSnapshot' && !Object.keys(body.input || {}).length) {
+            const pending=desktopSnapshot()
+            if (pending) {
+              const bytes=await pending
+              res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
+              res.end(bytes)
+              return
+            }
+          } else if (actionName==='mindflow.getSnapshot') pendingSnapshot=null
           if (accessActions.has(actionName)) {
             res.setHeader('Cache-Control','no-store')
             if (!localDashboard || body.name!==actionName || site!=='same-origin' ||
@@ -328,6 +355,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
         }
         const planRead = actionName==='mindflow.plan' && ['get','chat','list'].includes(body.input?.op)
         if (!planRead && !READ_ONLY_ACTIONS.has(actionName)) {
+          pendingSnapshot=null
           broadcastVaultSnapshot()
           if (onVaultChange) onVaultChange()
         }

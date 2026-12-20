@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {once} from 'node:events'
+import {createHash} from 'node:crypto'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
 
 const message=i=>Array.from({length:42},(_,j)=>`模拟记录 ${i} 第 ${j} 行，保留换行和完整文本。\n`).join('')
@@ -20,15 +21,16 @@ async function fixture(t,benchmark=false) {
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(dataDir,{recursive:true,force:true})})
-  const call=(route,body,encoding='gzip, br',auth=true)=>fetch('http://127.0.0.1:'+server.address().port+route,{
-    method:body?'POST':'GET',headers:{...(auth && {authorization:'Bearer fixture'}),'accept-encoding':encoding},
+  const call=(route,body,encoding='gzip, br',auth=true,version)=>fetch('http://127.0.0.1:'+server.address().port+route,{
+    method:body?'POST':'GET',headers:{...(auth && {authorization:'Bearer fixture'}),'accept-encoding':encoding,
+      ...(version && {'X-MindFlow-Snapshot':version})},
     body:JSON.stringify(body),signal:AbortSignal.timeout(5000)
   })
   const worker=async(route,body)=>(await call('/api/worker/'+route,body)).json()
   const beat=(text,state='done')=>worker('heartbeat',{workerId:'mock',agents:Array.from({length:benchmark?500:4},(_,i)=>({
     orcaSessionId:'s'+i,state,lastAssistantMessage:i?message(i):text
   }))})
-  const snapshot=(enc,auth)=>call('/api/request',{name:'mindflow.getSnapshot'},enc,auth)
+  const snapshot=(enc,auth,version,input)=>call('/api/request',{name:'mindflow.getSnapshot',input},enc,auth,version)
   async function history(text,enc) {
     const poll=worker('poll?workerId=mock')
     const response=call('/api/request',{name:'mindflow.readChat',input:{pageId:'p',nodeId:'n0',expectedSessionId:'s0'}},enc)
@@ -39,8 +41,46 @@ async function fixture(t,benchmark=false) {
     }})
     return response
   }
-  return {htmlPath,call,beat,snapshot,history,buildSnapshot}
+  return {htmlPath,call,beat,snapshot,history,buildSnapshot,stateFile:path.join(dataDir,'hub-state.json')}
 }
+
+test('snapshot revisions cover all visible state, authenticate every request and never suppress forced reads',async t=>{
+  const {snapshot,beat,stateFile,call}=await fixture(t)
+  const header='x-mindflow-snapshot'
+  await beat('first')
+  const first=await snapshot('br',true,'v1')
+  const version=first.headers.get(header)
+  const bytes=Buffer.from(await first.arrayBuffer())
+  assert.equal(version,createHash('sha256').update(bytes).digest('hex'))
+  const same=await snapshot('gzip',true,version)
+  assert.equal(same.status,204)
+  assert.equal(same.headers.get(header),version)
+  assert.equal(same.headers.get('cache-control'),'no-store')
+  assert.equal(await same.text(),'')
+  const denied=await snapshot('gzip',false,version)
+  assert.equal(denied.status,401)
+  assert.equal(denied.headers.get(header),null)
+  for (const [tag,input] of [[undefined,{}],['bad',{}],[version,{forceCatalog:true}],[version,{refreshDirect:true}]]) {
+    const r=await snapshot('gzip',true,tag,input)
+    assert.equal(r.status,200)
+    assert.equal(r.headers.get(header),null)
+    assert.ok((await r.json()).output.pages.length)
+  }
+  const state=JSON.parse(fs.readFileSync(stateFile,'utf8'))
+  state.pages[0].nodes[0].title='Changed'
+  fs.writeFileSync(stateFile,JSON.stringify(state))
+  const changed=await snapshot('identity',true,version)
+  assert.equal((await changed.json()).output.pages[0].nodes[0].title,'Changed')
+  const second=changed.headers.get(header)
+  assert.notEqual(second,version)
+  await beat('first','working')
+  const live=await snapshot('gzip',true,second)
+  assert.equal((await live.json()).output.orcaSessions[0].state,'working')
+  assert.notEqual(live.headers.get(header),second)
+  const other=await call('/api/request',{name:'mindflow.readChat',input:{}},'gzip',true,'v1')
+  assert.equal(other.status,200)
+  assert.equal(other.headers.get(header),null)
+})
 
 test('Hub shell authenticates every load, negotiates codecs and invalidates same-size edits',async t=>{
   const {call,htmlPath}=await fixture(t)
@@ -92,8 +132,12 @@ if (process.env.MF_RESPONSE_BENCH==='1') test('Hub response benchmark',async t=>
   assert.ok((await beat(message(0))).ok)
   const text=Array.from({length:120},(_,i)=>message(i)).join('')
   const enc=process.env.MF_BENCH_ENCODING || 'gzip, br'
+  const first=await snapshot(enc,true,'v1')
+  const version=first.headers.get('x-mindflow-snapshot')
+  await first.arrayBuffer()
   for (const [label,run] of Object.entries({
-    shell:()=>call('/',undefined,enc),snapshot:()=>snapshot(enc),history:()=>history(text,enc),build:()=>{buildSnapshot()}
+    shell:()=>call('/',undefined,enc),snapshot:()=>snapshot(enc),unchanged:()=>snapshot(enc,true,version),
+    history:()=>history(text,enc),build:()=>{buildSnapshot()}
   })) {
     const times=[]
     let bytes,codec
@@ -101,8 +145,8 @@ if (process.env.MF_RESPONSE_BENCH==='1') test('Hub response benchmark',async t=>
       const start=performance.now()
       const response=await run()
       if (response) {
-        assert.equal(response.status,200)
-        bytes=response.headers.get('content-length')
+        assert.equal(response.status,label==='unchanged'?204:200)
+        bytes=response.headers.get('content-length') ?? 0
         codec=response.headers.get('content-encoding')
         await response.arrayBuffer()
       }

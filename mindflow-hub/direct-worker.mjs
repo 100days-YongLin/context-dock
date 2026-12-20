@@ -234,6 +234,7 @@ export function receiveHeartbeat(entry,body,wid) {
   entry.directEngines=direct ? capabilities(direct) : null
   Object.assign(entry,modelCatalog({directModels:body.capabilities?.directModels ?? body.directModels,
     directStatus:body.capabilities?.directStatus ?? body.directStatus}))
+  entry.mobileReceiptProbe=body.capabilities?.mobileReceiptProbe===true
   entry.refreshDirect=body.capabilities?.refreshDirect===true
   entry.directCommands=body.capabilities?.directCommands===true
   entry.taskHandoff=body.capabilities?.taskHandoff===true

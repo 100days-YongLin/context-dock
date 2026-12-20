@@ -13,7 +13,7 @@ async function fixture(t,props={},disable=false) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-drain-'))
   const file=path.join(dir,'hub-state.json')
   const node={id:'n',host:'owner',launchedHost:'owner',agent:'codex',model:'default',
-    orcaSessionId:'session',inputs:[],messageQueue:[{id:'q_test123',text:'fixture'}],...props}
+    orcaSessionId:'session',inputs:[],messageQueue:[{id:'q_test123',text:'fixture',expectedSessionId:props.orcaSessionId ?? 'session'}],...props}
   fs.writeFileSync(file,JSON.stringify({activePageId:'p',pages:[{id:'p',nodes:[node]}]}))
   const before=process.env.MINDFLOW_DISABLE_QUEUE_DRAIN
   process.env.MINDFLOW_DISABLE_QUEUE_DRAIN=disable?'1':'0'
@@ -135,4 +135,33 @@ test('startup maintenance disables heartbeat, enqueue and timer drains without c
   assert.equal(read().messageQueue.length,2)
   assert.ok(!read().queuePaused)
   assert.ok(read().messageQueue.every(q=>!q.sendError))
+})
+
+test('an unpinned pre-upgrade item is recoverable but never eligible for sendNow or automatic dispatch',async t=>{
+  const legacy={id:'q_legacy123',text:'recover this',createdAt:123,imageMeta:[],fileMeta:[]}
+  const {api,beat,read,pending}=await fixture(t,{messageQueue:[legacy]})
+  await beat([agent()])
+  const input={pageId:'p',nodeId:'n',itemId:legacy.id,expectedSessionId:'session'}
+  const act=op=>api('request',{name:'mindflow.queue',input:{...input,op}})
+  assert.match(read().messageQueue[0].sendError,/无法核实/)
+  await assert.rejects(act('sendNow'),/无法核实/)
+  assert.equal((await pending()).pendingMutations,0)
+  assert.equal((await act('withdraw')).output.withdrawn.text,legacy.text)
+  assert.equal(read().messageQueue.length,0)
+})
+
+test('only an explicitly unbound follower inherits the confirmed first launch',async t=>{
+  const {api,beat,read}=await fixture(t,{runtime:'direct',orcaSessionId:'',workDir:'/fixture',messageQueue:[]})
+  for (const text of ['first','second']) await api('request',{name:'mindflow.queue',
+    input:{pageId:'p',nodeId:'n',op:'enqueue',text}})
+  assert.deepEqual(read().messageQueue.map(item=>item.expectedSessionId),['',''])
+  await beat([])
+  const [job]=(await api('worker/poll?workerId=owner')).jobs
+  await api('worker/result',{jobId:job.jobId,workerId:'owner',ok:true,
+    result:{orcaSessionId:direct,workerId:'owner',delivery:'confirmed'}})
+  for (let i=0;i<20 && read().messageQueue.length>1;i++) await delay(5)
+  const [follower]=read().messageQueue
+  assert.equal(follower.text,'second')
+  assert.equal(follower.expectedSessionId,direct)
+  assert.equal(follower.expectedHost,'owner')
 })

@@ -2,18 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
 import {hubDevices} from '../mindflow-relay/hub-device.mjs'
+import {correlation} from '../mindflow-hub/direct-delivery-proof.mjs'
 import {readAccessMode} from '../mindflow-hub/direct-access.mjs'
 
 const session=()=>randomUUID().replace(/^(.{14})./,'$18')
 const node=s=>s.pages.find(p=>p.id==='board').nodes.find(n=>n.id==='task')
 const workerId='owner'
-async function fixture(t,capabilities={}) {
+async function fixture(t,capabilities={mobileReceiptProbe:true}) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'distributed-phone-'))
   const env={HOME:root,TMPDIR:root,PATH:'',MINDFLOW_DISABLE_QUEUE_DRAIN:'0'}
   const before=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]))
@@ -56,9 +57,12 @@ async function fixture(t,capabilities={}) {
   const url='http://127.0.0.1:'+port
   fs.writeFileSync(mapping,JSON.stringify({url,token,accounts:[{username:'tester',pageId:'board'}]}),{mode:0o600})
   // Reopening the relay adapter drops its in-memory sent set, keeping the same device identity.
+  let deviceId
   function connect(){
     const auth={hasAccount:u=>u==='tester',verify:()=>({username:'tester'})}
     const device=hubDevices(mapping,auth).get('tester')
+    deviceId ??= device.info.id
+    assert.equal(device.info.id,deviceId)
     return async(op,input={})=>{
       const result=await device.request({name:'mindflow.'+op,input},'fake-ticket',AbortSignal.timeout(4000))
       assert.equal(result.ok,true)
@@ -85,6 +89,25 @@ async function fixture(t,capabilities={}) {
     const {jobs}=await api('worker/heartbeat',{workerId,agents:[row],capabilities:{orcaAvailable:false,directEngines:{codex:true},...capabilities}})
     assert.deepEqual(jobs,[])
   }
+  const workerRequests=new Map()
+  async function enqueue(input){
+    const id='mobile:'+deviceId+':'+input.requestId
+    const itemId='q_mobile_'+createHash('sha256').update(id).digest('hex').slice(0,40)
+    async function checkReceipt(){
+      const {jobs}=await api('worker/poll?workerId='+workerId)
+      assert.equal(jobs.length,1)
+      const [{jobId,type,payload}]=jobs
+      assert.equal(type,'direct:verifyDelivery')
+      const proof=correlation(sid,null,id)
+      assert.deepEqual(payload,{orcaSessionId:sid,proof,mobileProbe:true})
+      const result={workerId,orcaSessionId:sid,proofId:proof.id,mobileSeen:false,delivery:'unknown'}
+      assert.equal((await api('worker/result',{workerId,jobId,ok:true,result})).matched,true)
+    }
+    const [view]=await Promise.all([phone('runNode',input),checkReceipt()])
+    assert.equal(view.dispatchQueued,true)
+    assert.equal(node(await pc()).messageQueue.at(-1).id,itemId)
+    workerRequests.set(itemId,id)
+  }
   async function shared(texts){
     const view=await phone('getSnapshot'),items=node(await pc()).messageQueue
     assert.deepEqual(view.pages.map(p=>p.id),['board'])
@@ -103,7 +126,7 @@ async function fixture(t,capabilities={}) {
     assert.equal(type,restricted?'direct:restricted':'direct:runNode')
     assert.equal(payload.accessLimit,restricted?'default':undefined)
     assert.ok(!Object.hasOwn(payload.node,'messageQueue'))
-    assert.equal(payload.requestId,itemId)
+    assert.equal(payload.requestId,workerRequests.get(itemId) ?? itemId)
     assert.equal(payload.node.orcaSessionId,sid)
     assert.equal(payload.node.prompt,prompt)
     assert.equal(node(await pc()).messageQueue[0].id,itemId)
@@ -116,15 +139,15 @@ async function fixture(t,capabilities={}) {
   }
   const message=promptOverride=>({...target,promptOverride,requestId:randomUUID(),runtime:'direct'})
   await beat('working')
-  return {limit,api,phone,connect,message,pc,beat,activity,shared,restart,deliver,target,file}
+  return {limit,api,phone,enqueue,connect,message,pc,beat,activity,shared,restart,deliver,target,file}
 }
 
 test('distributed FIFO interleaves phone and legacy PC sends and survives Hub restart',async t=>{
-  const {phone,connect,message,pc,beat,activity,shared,restart,deliver,target}=await fixture(t)
+  const {phone,enqueue,connect,message,pc,beat,activity,shared,restart,deliver,target}=await fixture(t)
   const first=message('one'),last=message('three')
-  assert.equal((await phone('runNode',first)).dispatchQueued,true)
+  await enqueue(first)
   await pc('queue',{op:'enqueue',pageId:target.pageId,nodeId:target.nodeId,text:'two'})
-  assert.equal((await phone('runNode',last)).dispatchQueued,true)
+  await enqueue(last)
   const texts=['one','two','three']
   const ids=await shared(texts)
   assert.equal(new Set(ids).size,3)
@@ -151,6 +174,16 @@ test('distributed FIFO interleaves phone and legacy PC sends and survives Hub re
   assert.equal((await activity()).pendingMutations,0)
 })
 
+test('a Worker without mobileReceiptProbe cannot admit a fresh busy phone send',async t=>{
+  const {phone,message,shared,activity,beat}=await fixture(t,{})
+  await assert.rejects(phone('runNode',message('fresh')),{statusCode:409})
+  await shared([])
+  await beat('done')
+  const {pendingMutations,unclaimed}=await activity()
+  assert.equal(pendingMutations,0)
+  assert.equal(unclaimed,0)
+})
+
 test('mobile scope rejects cross-page sends, stale sessions, raw queue and device privilege overrides',async t=>{
   const {phone,message,activity,shared,pc,target}=await fixture(t)
   for (const extra of [{pageId:'other'},{expectedSessionId:session()},{accessMode:'full'},{host:'foreign'},{runtime:'orca'}])
@@ -163,16 +196,16 @@ test('mobile scope rejects cross-page sends, stale sessions, raw queue and devic
 })
 
 test('only the independent Hub admin can cap execution, including jobs already awaiting claim',async t=>{
-  const caps={accessMode:'full',accessLimit:true}
-  const {limit,phone,message,pc,beat,restart,shared,deliver}=await fixture(t,caps)
+  const caps={accessMode:'full',accessLimit:true,mobileReceiptProbe:true}
+  const {limit,phone,enqueue,message,pc,beat,restart,shared,deliver}=await fixture(t,caps)
   async function scope(mode){
     const host=(await pc()).catalog.hosts.find(h=>h.id===workerId)
     assert.equal(host.accessMode,mode)
     assert.equal(node(await phone('getSnapshot')).accessMode,mode)
   }
   await scope('full')
-  await phone('runNode',message('first'))
-  await phone('runNode',message('second'))
+  await enqueue(message('first'))
+  await enqueue(message('second'))
   const [a,b]=await shared(['first','second'])
   await deliver(a,'first',true,()=>limit('default'))
   await scope('default')
@@ -206,7 +239,7 @@ async function unexpectedJob(f){
 test('a persisted phone queue cannot follow a card rebound to a different session',async t=>{
   const f=await fixture(t)
   const original=f.message('original')
-  await f.phone('runNode',original)
+  await f.enqueue(original)
   await f.shared(['original'])
   // Model a restored graph with a changed binding, not a stale client write.
   const graph=JSON.parse(fs.readFileSync(f.file))
@@ -227,7 +260,7 @@ test('a persisted phone queue cannot follow a card rebound to a different sessio
 test('a confirmed queued request cannot become a fresh direct send after relay and Hub restart',async t=>{
   const f=await fixture(t)
   const original=f.message('once')
-  await f.phone('runNode',original)
+  await f.enqueue(original)
   const [id]=await f.shared(['once'])
   await f.deliver(id,'once')
   await f.shared([])
@@ -252,8 +285,8 @@ test('a confirmed queued request cannot become a fresh direct send after relay a
 
 test('restoring the exact pre-receipt graph holds the uncertain head and all following messages',async t=>{
   const f=await fixture(t)
-  await f.phone('runNode',f.message('one'))
-  await f.phone('runNode',f.message('two'))
+  await f.enqueue(f.message('one'))
+  await f.enqueue(f.message('two'))
   const ids=await f.shared(['one','two'])
   // Finish the fake job to release timers, then restore only the pre-ack disk image.
   const image=await f.deliver(ids[0],'one')
@@ -271,10 +304,10 @@ test('restoring the exact pre-receipt graph holds the uncertain head and all fol
 test('PC withdrawal checks the phone queue revision and survives delayed enqueue after restart',async t=>{
   const f=await fixture(t)
   const original=f.message('withdraw')
-  await f.phone('runNode',original)
+  await f.enqueue(original)
   const [itemId]=await f.shared(['withdraw'])
   const input={...f.target,op:'withdraw',itemId,expectedQueueRevision:node(await f.pc()).queueRevision}
-  await f.phone('runNode',f.message('keep'))
+  await f.enqueue(f.message('keep'))
   await assert.rejects(f.pc('queue',input),/队列已变化/)
   const [,remaining]=await f.shared(['withdraw','keep'])
   const {withdrawn}=await f.pc('queue',{...input,expectedQueueRevision:node(await f.pc()).queueRevision})

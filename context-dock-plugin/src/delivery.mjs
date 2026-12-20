@@ -180,9 +180,9 @@ async function admittedChat(db,sid,requestId) {
 
 // Workers only read their own databases. No CLI mutation, transcript matching
 // or inference from a later successful turn is permitted during recovery.
-export async function verifyDelivery({orcaSessionId:sid,proof:raw}) {
+export async function verifyDelivery({orcaSessionId:sid,proof:raw,mobileProbe}) {
   const proof=checkedProof(sid,raw)
-  if (isDirectSid(sid)) return directReceipt(sid,proof)
+  if (isDirectSid(sid)) return directReceipt(sid,proof,mobileProbe===true)
   const db=database()
   if (!proof || !enabled(db)) return {delivery:'unknown'}
   let delivery

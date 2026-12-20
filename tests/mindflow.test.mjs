@@ -1526,7 +1526,7 @@ if [ "$1 $2" = "agent list" ]; then echo '${JSON.stringify({agents:cli})}'; else
 
 test('Hub pauses the queue on a failed heartbeat and requires explicit recovery',async t=>{
   const dir=fixture(t)
-  const node={id:'n',host:'mac',orcaSessionId:'sid',inputs:[],messageQueue:[{id:'q_test123',text:'后续任务'}]}
+  const node={id:'n',host:'mac',orcaSessionId:'sid',inputs:[],messageQueue:[{id:'q_test123',text:'后续任务',expectedSessionId:'sid'}]}
   fs.writeFileSync(path.join(dir,'hub-state.json'),JSON.stringify({pages:[{id:'p',nodes:[node]}],activePageId:'p'}))
   const {api,buildSnapshot}=await hub(t,dir)
   const agent={orcaSessionId:'sid',state:'failed',failureKey:'e:1',lastError:'网络异常'}

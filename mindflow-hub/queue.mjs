@@ -1,3 +1,4 @@
+import {isDirectSid} from './direct-store.mjs'
 import {cancelCheck} from './direct-delivery-proof.mjs'
 import {assertAvailable,reviewSession,busy} from './delivery.mjs'
 import {claimDispatch} from './mindflow-lock.mjs'
@@ -23,6 +24,7 @@ function delegationBody({text,dispatchedBy,targetWorkDir}) {
 }
 
 const mobileKey=id=>typeof id==='string' && /^q_mobile_[a-f0-9]{40}$/.test(id)
+const mobileItem=id=>'q_mobile_'+createHash('sha256').update(id).digest('hex').slice(0,40)
 const mobileBody=item=>digest([item.expectedSessionId || '',item.text?.trim()])
 
 function receipt(input,item,status) {
@@ -42,7 +44,7 @@ function duplicate(state,node,input) {
     if (fingerprint && fingerprint!==mobileBody(input)) throw Error('请求标识已用于另一条消息，请核对会话')
     const body=record?.body || (pending?.dispatchedBy && itemId.startsWith('q_mcp_') && delegationBody(pending))
     if (body && body!==delegationBody(input)) throw Error('委派请求标识已用于另一条指令')
-    return pending?'queued':record.status || 'settled'
+    return pending?'queued':record.status==='queued'?'unconfirmed':record.status || 'settled'
   }
   if (owner || state.pages.some(p=>p.nodes.some(n=>n.messageQueue?.some(q=>q.id.toLowerCase()===itemId.toLowerCase()))))
     throw Error('排队消息标识已被占用')
@@ -149,7 +151,7 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
     const mobile=hub && !source && typeof input.requestId==='string' && input.requestId.startsWith('mobile:')
     if (!source && !mobile) return
     const entry=mobile ? {...input,text:input.promptOverride,
-      itemId:'q_mobile_'+createHash('sha256').update(input.requestId).digest('hex').slice(0,40)}
+      itemId:mobileItem(input.requestId)}
       : dispatchQueueInput(input,source)
     const key=receiptKey(entry.itemId)
     const current=read()
@@ -222,11 +224,16 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
   }
   const deliver=(input,steer=false)=>exclusive(input,()=>sendItem(input,steer))
   function binding(node) {
-    if (!hub || !node.orcaSessionId) return {}
+    if (!hub) return {}
+    if (!node.orcaSessionId) return {expectedSessionId:''}
     const host=resolveSessionOwnerHost(node,new Map())
     return {expectedSessionId:node.orcaSessionId,...(!['auto','local'].includes(host) && {expectedHost:host})}
   }
   function checkBinding(node,item) {
+    // Pre-upgrade items have no original binding. A restored graph may
+    // already point elsewhere. Never infer ownership from its current SID.
+    if (hub && item.expectedSessionId===undefined)
+      throw Error('待发消息所属会话无法核实，请撤回核对')
     if (item.expectedHost!==undefined && item.expectedHost!==binding(node).expectedHost)
       throw Error('待发消息所属设备已切换，请撤回核对')
     if (item?.expectedSessionId!==undefined && item.expectedSessionId!==(node.orcaSessionId ?? ''))
@@ -250,6 +257,12 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
       requireCurrentPrompt(item.text)
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
       const payload=load(item)
+      const record=hub && mobileKey(itemId) && state.queueReceipts?.[receiptKey(itemId)]
+      if (record?.workerRequestId) {
+        if (record.owner!==receiptOwner(input) || record.mobileBody!==mobileBody(item) ||
+            mobileItem(record.workerRequestId)!==item.id) throw Error('手机待发请求不匹配，请撤回核对')
+        payload.requestId=record.workerRequestId
+      }
       // A crash after dispatch but before acknowledgement must not replay the head.
       // The per-item process lock protects this marker from concurrent removal.
       save(s=>{
@@ -363,6 +376,12 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
             if (files.some(f=>f.localPath && path.resolve(f.localPath)===payloadPath(added.id))) throw Error('不能引用队列内部文件')
             persist(added.id,{images,files})
           }
+          // Keep the pre-upgrade direct request identity out of the public
+          // graph. remove() replaces this reservation with a terminal receipt.
+          if (hub && mobileKey(itemId) && isDirectSid(node.orcaSessionId) && input.requestId) {
+            state.queueReceipts ??= {}
+            state.queueReceipts[receiptKey(itemId)]={...receipt(input,added,'queued'),workerRequestId:input.requestId}
+          }
           items.push(added)
         } else throw Error('未知队列操作: '+op)
         return state
@@ -376,7 +395,7 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
   }
   // Keep the Hub's optimistic checks and reservation synchronous, before
   // the first await. Legacy callers need not supply either precondition.
-  async function mutateHub(input) {
+  async function mutateHub(input,probe) {
     const mobile=input.op==='enqueue' && mobileKey(input.itemId)
     if (input.expectedSessionId!==undefined || input.expectedQueueRevision!==undefined || mobile) {
       const state=read(),node=target(state,input)
@@ -385,9 +404,28 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
       if (input.expectedQueueRevision!==undefined && input.expectedQueueRevision!==(node.queueRevision ?? 0))
         throw Error('待发队列已变化，请刷新')
       const replay=mobile && duplicate(state,node,input)
+      if (replay==='queued' && !node.messageQueue.find(item=>item.id===input.itemId)?.expectedSessionId)
+        return {withdrawn:null,dispatchReplay:'unconfirmed',dispatchQueued:false}
       if (replay) return {withdrawn:null,dispatchReplay:replay,dispatchQueued:replay==='queued'}
+      if (mobile && probe && (node.runtime==='direct' || isDirectSid(node.orcaSessionId))) {
+        const id=input.requestId
+        if (typeof id!=='string' || !id.startsWith('mobile:') || id.length>512 ||
+            mobileItem(id)!==input.itemId || !input.expectedSessionId) throw Error('请更新手机中继并核对原请求')
+        const {expectedHost}=binding(node)
+        const seen=await probe(expectedHost,input.expectedSessionId,id)
+        if (seen!==false) return {withdrawn:null,dispatchReplay:'unconfirmed',dispatchQueued:false}
+        if (binding(target(read(),input)).expectedHost!==expectedHost) throw Error('设备已变化，请刷新核对')
+        // Re-enter synchronously, rechecking the binding and any racing reservation.
+        return mutateHub(input)
+      }
     }
     return {withdrawn:await mutate(input),...(mobile && {dispatchQueued:true})}
   }
-  return {mutate,deliver,setPaused,guardFailure,claimDelegation,mutateHub}
+  function firstLaunch(node,workerId) {
+    if (!node.orcaSessionId || !workerId) return
+    for (const item of node.messageQueue || []) {
+      if (item.expectedSessionId==='') Object.assign(item,{expectedSessionId:node.orcaSessionId,expectedHost:workerId})
+    }
+  }
+  return {mutate,deliver,setPaused,guardFailure,claimDelegation,mutateHub,firstLaunch}
 }

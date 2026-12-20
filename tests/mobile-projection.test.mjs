@@ -97,7 +97,7 @@ test('busy and backlog sends use a single pinned, durable queue receipt through 
   assert.equal(result.pages[0].nodes[0].queueCount,1)
   const {itemId,...payload}=f.writes[0].input
   assert.match(itemId,/^q_mobile_[a-f0-9]{40}$/)
-  assert.deepEqual(payload,{...target,op:'enqueue',text:'ordinary'})
+  assert.deepEqual(payload,{...target,op:'enqueue',requestId:'mobile:phone:one',text:'ordinary'})
   await assert.rejects(f.lan('runNode',send),{statusCode:409})
   assert.equal(f.writes.length,1)
   f.device.sent.clear()
@@ -175,7 +175,7 @@ test('cloud runNode pins the requested canvas even when node and session IDs coi
   const [{name,input:{itemId,...args}}]=f.writes
   assert.equal(name,'mindflow.queue')
   assert.match(itemId,/^q_[a-z0-9_]{6,48}$/i)
-  assert.deepEqual(args,{...target,pageId:'b',op:'enqueue',text:'ordinary'})
+  assert.deepEqual(args,{...target,pageId:'b',op:'enqueue',requestId:'mobile:phone:one',text:'ordinary'})
 })
 
 test('cloud enqueue pins the original session through the Hub graph write lock',async()=>{
@@ -408,4 +408,16 @@ test('queued followers recheck pause and stop before writing',async()=>{
     await assert.rejects(follow,{statusCode:409})
     assert.equal(f.writes.filter(w=>w.name==='mindflow.queue').length,1)
   }
+})
+
+test('direct and queued delivery use the same share-bound Worker request ID, never sent to the phone',async()=>{
+  const busy=fixture(),idle=fixture()
+  idle.node.liveState='done'
+  for (const f of [busy,idle]) {
+    const result=await f.cloud('runNode',send)
+    assert.equal(f.writes[0].input.requestId,'mobile:phone:one')
+    assert.doesNotMatch(JSON.stringify(result),/requestId|mobile:phone:|q_mobile_/)
+  }
+  assert.equal(busy.writes[0].name,'mindflow.queue')
+  assert.equal(idle.writes[0].name,'mindflow.runNode')
 })

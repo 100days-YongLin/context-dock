@@ -1323,7 +1323,7 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
-          const result=await messageQueue.mutateHub(input)
+          const result=await messageQueue.mutateHub(input,routing.mobileSeen)
           if (input.op!=='sendNow' && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
           output = {snapshot:buildSnapshot(),...result}
         } else if (name==='mindflow.createCanvasFileNode' || name==='mindflow.inspectFeishuResource') {
@@ -1879,7 +1879,7 @@ export function createStandaloneHub({
       const payload = {
         workDir,
         pageTitle: page.title,
-        requestId:queueId || claim?.itemId || input.requestId || (!direct ? crypto.randomUUID() : undefined),
+        requestId:claim?.itemId || input.requestId || queueId || (!direct ? crypto.randomUUID() : undefined),
         ...(!direct && {allowRetry:!queueId && !input.questionRelay && !input.workflow && !input.subagentLaunch &&
           Boolean(attached || input.promptOverride?.trim())}),
         ...(direct && {browserPrompt:source || command || input.subagentLaunch || input.questionRelay || input.workflow?'':input.promptOverride || ''}),
@@ -1915,7 +1915,9 @@ export function createStandaloneHub({
           recordSender(n,source)
           n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')
           if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
+          const first=!n.orcaSessionId && !node.orcaSessionId
           bindLaunchedSession(s,p,n,execRes?.orcaSessionId)
+          if (first) messageQueue.firstLaunch(n,execRes?.workerId)
           if (taskHandoff && n.orcaSessionId) delete n.handoffFrom
           if (!answer && execRes?.workerId) n.host = execRes.workerId
           if (launching && (needsProject || direct)) {

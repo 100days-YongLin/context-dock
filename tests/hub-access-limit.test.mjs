@@ -15,7 +15,7 @@ async function fixture(t) {
   const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-limits-'))
   const node={id:'n',orcaSessionId:sid,host:'w',launchedHost:'w',runtime:'direct',
     model:'default',agent:'codex',inputs:[],workDir:'/fixture',queuePaused:true,
-    messageQueue:[{id:'q_pending',text:'later'}]}
+    messageQueue:[{id:'q_pending',text:'later',expectedSessionId:sid}]}
   fs.writeFileSync(path.join(dataDir,'hub-state.json'),JSON.stringify({pages:[{id:'p',nodes:[node]}]}))
   let server
   async function close(){

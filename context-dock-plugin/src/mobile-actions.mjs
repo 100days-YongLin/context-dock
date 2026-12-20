@@ -324,7 +324,7 @@ function queuedReceipt(result,legacyQueued) {
 // accepts q_ plus 6–48 alphanumeric/underscore characters as a durable receipt.
 async function enqueue(call,target,prompt,requestId,host) {
   const itemId='q_mobile_'+createHash('sha256').update(requestId).digest('hex').slice(0,40)
-  const result=await call('mindflow.queue',{...target,op:'enqueue',itemId,text:prompt})
+  const result=await call('mindflow.queue',{...target,op:'enqueue',itemId,requestId,text:prompt})
   const snap=result?.snapshot
   const node=findTask(findMobilePage(snap,target.pageId),target.nodeId)
   if (node.orcaSessionId!==target.expectedSessionId || (node.sessionHost || node.launchedHost || node.host)!==host)

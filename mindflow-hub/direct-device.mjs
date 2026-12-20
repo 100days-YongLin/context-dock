@@ -10,7 +10,7 @@ let priming
 export function directDevice() {
   const directEngines=directCapabilities()
   const catalog=directCatalog()
-  const device={accessMode:readAccessMode(),accessLimit:true,directEngines,...modelCatalog(catalog)}
+  const device={mobileReceiptProbe:true,accessMode:readAccessMode(),accessLimit:true,directEngines,...modelCatalog(catalog)}
   if (!priming && Object.keys(directEngines).some(k=>cold(device,k))) {
     // Join the initial background probe, without delaying the first snapshot.
     priming=refreshDirectCatalog().then(next=>{

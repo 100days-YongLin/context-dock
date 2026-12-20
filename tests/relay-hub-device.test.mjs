@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {createAuth} from '../mindflow-relay/auth.mjs'
 import {createServer} from '../mindflow-relay/server.mjs'
 
@@ -147,7 +148,7 @@ test('only an explicit all-pages grant can change boards, returning one graph at
 })
 
 test('working sends only admit a server-derived queue item; blocked, stale and forged operations stay out',async t=>{
-  const {request,node,calls}=await fixture(t)
+  const {request,node,calls,id}=await fixture(t)
   Object.assign(node,{liveState:'working',lastActivityAt:1700000000000,messageQueue:[
     {text:'next'},{text:'private-prompt',dispatchedBy:{nodeId:'x'}}
   ]})
@@ -171,8 +172,29 @@ test('working sends only admit a server-derived queue item; blocked, stale and f
   assert.equal(writes.length,1)
   assert.equal(writes[0].name,'mindflow.queue')
   const {itemId,...item}=writes[0].input
-  assert.match(itemId,/^q_mobile_[a-f0-9]{40}$/)
-  assert.deepEqual(item,{...target,op:'enqueue',text:'hello'})
+  const requestId='mobile:'+id+':'+write.requestId
+  assert.equal(itemId,'q_mobile_'+createHash('sha256').update(requestId).digest('hex').slice(0,40))
+  assert.deepEqual(item,{...target,op:'enqueue',requestId,text:'hello'})
+})
+
+test('only Hub probes mobile receipts and an unconfirmed enqueue never falls back to direct send',async t=>{
+  const {request,node,calls,snapshot,overrideHook}=await fixture(t)
+  node.liveState='working'
+  overrideHook((name,res)=>{
+    if (name!=='mindflow.queue') return
+    res.end(JSON.stringify({ok:true,output:{snapshot,dispatchQueued:false,dispatchReplay:'unconfirmed'}}))
+    return true
+  })
+  for (const extra of [{mobileProbe:true},{mobileSeen:false},{proof:{}},{proofId:'fake'},{mobileReceiptProbe:true}])
+    assert.equal((await request('runNode',{...write,...extra})).ok,false)
+  assert.equal((await request('verifyDelivery',target)).ok,false)
+  assert.equal(calls.length,0)
+  const denied=await request('runNode',write)
+  assert.equal(denied.status,409)
+  assert.equal(denied.output,undefined)
+  node.liveState='done'
+  assert.equal((await request('runNode',write)).status,409)
+  assert.deepEqual(calls.filter(c=>c.name!=='mindflow.getSnapshot').map(c=>c.name),['mindflow.queue'])
 })
 
 test('direct chat projects safe progress and strips raw tool results and reasoning',async t=>{
@@ -275,4 +297,28 @@ test('overlapping mobile messages reach the Hub FIFO in order and refresh each r
   }
   assert.deepEqual(calls.map(c=>c.name),['mindflow.getSnapshot','mindflow.queue','mindflow.getSnapshot','mindflow.queue'])
   assert.deepEqual((await request('getSnapshot')).output.pages[0].nodes[0].queuePreview,['first','second'])
+})
+
+test('relay independently rejects missing, cross-device or mismatched enqueue keys before Hub RPC',async t=>{
+  const {dir,hubConfig,calls}=await fixture(t)
+  // Simulate a packaged projection returning inconsistent internal arguments.
+  const folder=fs.mkdtempSync(path.join(dir,'adapter-'))
+  fs.mkdirSync(path.join(folder,'mobile'))
+  for (const file of ['broker.mjs','hub-device.mjs'])
+    fs.copyFileSync(new URL('../mindflow-relay/'+file,import.meta.url),path.join(folder,file))
+  fs.writeFileSync(path.join(folder,'mobile/mobile-cloud.mjs'),`
+    import {createHash} from 'node:crypto'
+    export function cloudAction(share,body,call) {
+      const {pageId,nodeId,expectedSessionId,promptOverride,requestId:raw}=body.input
+      const requestId='mobile:'+(raw==='other-device'?'fake':share.device.id)+':'+raw
+      const itemId='q_mobile_'+createHash('sha256').update(raw==='wrong-item'?'wrong':requestId).digest('hex').slice(0,40)
+      return call('mindflow.queue',{pageId,nodeId,expectedSessionId,op:'enqueue',text:promptOverride,
+        itemId,...(raw==='missing'?{}:{requestId})})
+    }`)
+  const {hubDevices}=await import(pathToFileURL(path.join(folder,'hub-device.mjs')))
+  const adapter=hubDevices(hubConfig,{hasAccount:()=>true,verify:()=>({username:'owner'})}).get('owner')
+  for (const requestId of ['other-device','wrong-item','missing'])
+    await assert.rejects(adapter.request({name:'mindflow.runNode',input:{...write,requestId}},
+      'fixture-ticket',AbortSignal.timeout(3000)),{statusCode:403})
+  assert.equal(calls.length,0)
 })

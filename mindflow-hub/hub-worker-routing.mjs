@@ -1,4 +1,5 @@
 import path from 'node:path'
+import {createHash} from 'node:crypto'
 import {refreshWorkers} from './direct-models.mjs'
 import {buildTaskHandoff,resolveSessionOwnerHost} from './handoff.mjs'
 import {wouldCreateCycle} from './parents.mjs'
@@ -98,7 +99,7 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
     const bound=(current,worker)=>{
       const item=current?.messageQueue?.find(q=>q.id===itemId)
       return item && (item.expectedHost===undefined || item.expectedHost===worker.id) &&
-        (item.expectedSessionId===undefined || item.expectedSessionId===current.orcaSessionId)
+        item.expectedSessionId===(current.orcaSessionId ?? '')
     }
     if (!node.orcaSessionId || steer) {
       // Explicit sendNow may override pause, never a changed binding.
@@ -198,6 +199,20 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
       if (worker.id!==host && online(worker) && worker.agents?.some(a=>a.orcaSessionId===sid))
         throw refuse('会话所属设备不一致，请核对原会话')
     }
+  }
+  async function mobileSeen(host,sid,id) {
+    const worker=workers.get(host)
+    owner(sid,host)
+    if (!freshHeartbeat(worker)) return
+    // Pre-probe Workers deduplicate the original mobile ID atomically in
+    // directSend. Do not translate it to the queue ID on those installations.
+    if (!worker.mobileReceiptProbe) return false
+    const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    const directKey=digest(['direct',id])
+    const proof={directKey,id:digest([sid,directKey])}
+    const result=await dispatch(host,'verifyDelivery',{orcaSessionId:sid,proof,mobileProbe:true},5000,true)
+    owner(sid,host)
+    if (result?.orcaSessionId===sid && result.proofId===proof.id) return result.mobileSeen
   }
   function source(page,node,pin) {
     const parents=page?.nodes.filter(n=>n.id===pin?.nodeId)
@@ -330,7 +345,7 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
     pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
     return true
   }
-  return {pin,check,load,owner,claim,result,warm,warmPlan,observeQueue,queueDrain,guardQueue,checkQueue,guardRetry,
+  return {pin,check,load,owner,claim,result,mobileSeen,warm,warmPlan,observeQueue,queueDrain,guardQueue,checkQueue,guardRetry,
     cancelQueuedRun,cancel:key=>loading.delete(key)}
 }
 

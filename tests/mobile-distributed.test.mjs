@@ -103,7 +103,7 @@ async function fixture(t,capabilities={mobileReceiptProbe:true}) {
       const result={workerId,orcaSessionId:sid,proofId:proof.id,mobileSeen:false,delivery:'unknown'}
       assert.equal((await api('worker/result',{workerId,jobId,ok:true,result})).matched,true)
     }
-    const [view]=await Promise.all([phone('runNode',input),checkReceipt()])
+    const [view]=await Promise.all([phone('runNode',input),capabilities.mobileReceiptProbe && checkReceipt()])
     assert.equal(view.dispatchQueued,true)
     assert.equal(node(await pc()).messageQueue.at(-1).id,itemId)
     workerRequests.set(itemId,id)
@@ -174,11 +174,13 @@ test('distributed FIFO interleaves phone and legacy PC sends and survives Hub re
   assert.equal((await activity()).pendingMutations,0)
 })
 
-test('a Worker without mobileReceiptProbe cannot admit a fresh busy phone send',async t=>{
-  const {phone,message,shared,activity,beat}=await fixture(t,{})
-  await assert.rejects(phone('runNode',message('fresh')),{statusCode:409})
+test('a Worker without mobileReceiptProbe delivers a fresh queued send with its original mobile ID',async t=>{
+  const {enqueue,message,shared,activity,deliver}=await fixture(t,{})
+  await enqueue(message('fresh'))
+  const [id]=await shared(['fresh'])
+  assert.equal((await activity()).unclaimed,0)
+  await deliver(id,'fresh')
   await shared([])
-  await beat('done')
   const {pendingMutations,unclaimed}=await activity()
   assert.equal(pendingMutations,0)
   assert.equal(unclaimed,0)

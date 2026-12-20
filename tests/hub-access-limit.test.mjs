@@ -159,3 +159,29 @@ test('recheck the saved queue pin when the Worker claims an already scheduled jo
   assert.equal((await api('worker/activity?workerId=w')).pendingMutations,0)
   assert.match((await call('queue',{...target,op:'sendNow',itemId:item.id})).error,/会话已切换/)
 })
+
+test('legacy Worker receives the original mobile identity only at dispatch, not in snapshots or terminal receipts',async t=>{
+  const {api,call,start,beat,snapshot,file}=await fixture(t)
+  const requestId='mobile:fixture:legacy-identity'
+  const itemId='q_mobile_'+createHash('sha256').update(requestId).digest('hex').slice(0,40)
+  const input={...target,op:'enqueue',requestId,itemId,text:'legacy turn'}
+  await beat('default')
+  await call('queue',{...target,op:'remove',itemId:'q_pending'})
+  const queued=await call('queue',input)
+  assert.equal(queued.output.dispatchQueued,true)
+  assert.equal(JSON.stringify(queued).includes(requestId),false)
+  assert.equal((await api('worker/activity?workerId=w')).unclaimed,0)
+  await start()
+  await beat('default','w','done')
+  const {jobs}=await api('worker/poll?workerId=w')
+  assert.equal(jobs.length,1)
+  const [job]=jobs
+  assert.equal(job.type,'direct:runNode')
+  assert.equal(job.payload.requestId,requestId)
+  assert.equal(JSON.stringify(await snapshot()).includes(requestId),false)
+  await api('worker/result',{workerId:'w',jobId:job.jobId,ok:true,
+    result:{workerId:'w',orcaSessionId:sid,delivery:'confirmed'}})
+  assert.equal((await call('queue',input)).output.dispatchReplay,'sent')
+  assert.equal(fs.readFileSync(file,'utf8').includes(requestId),false)
+  assert.equal((await api('worker/activity?workerId=w')).pendingMutations,0)
+})

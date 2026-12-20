@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
+import {directSend} from '../mindflow-hub/direct-runtime.mjs'
 import {verifyDelivery} from '../mindflow-hub/delivery.mjs'
 import {correlation} from '../mindflow-hub/direct-delivery-proof.mjs'
 import {mobileAction} from '../context-dock-plugin/src/mobile-actions.mjs'
@@ -126,7 +127,7 @@ async function fixture(t,itemId,mobileReceiptProbe=false){
     const response=await api('worker/result',{workerId,jobId:job.jobId,ok:true,result})
     assert.equal(response.matched,true)
   }
-  return {start,beat,call,snapshot,assertIdle,receiptFile,claim,confirm}
+  return {start,beat,call,snapshot,assertIdle,receiptFile,claim,confirm,workDir}
 }
 
 const mobileId='q_mobile_'+createHash('sha256').update(original).digest('hex').slice(0,40)
@@ -193,15 +194,30 @@ test('a negative probe for another proof cannot authorize a mobile enqueue',asyn
   await f.assertIdle('a mismatched proof released the replay')
 })
 
-test('041bf85 confirmed send stays out of the queue when the Worker lacks receipt probes',async t=>{
+test('041bf85 confirmed send cannot execute twice on a Worker without receipt probes',async t=>{
   const f=await fixture(t)
   const before=fs.readFileSync(f.receiptFile)
-  await assert.rejects(send(f),{statusCode:409})
-  assert.deepEqual((await f.snapshot()).messageQueue,[])
-  await f.assertIdle('legacy Worker was given a second dispatch')
+  // The old Worker owns the only receipt. A temporary queue item must
+  // retain the original execution key across the Hub restart.
+  assert.equal((await send(f)).dispatchQueued,true)
+  assert.deepEqual((await f.snapshot()).messageQueue.map(q=>q.id),[mobileId])
+  await f.assertIdle('the busy Worker received an immediate duplicate')
   await f.start()
   await f.beat('done')
-  await f.assertIdle('already confirmed turn was dispatched after restart')
+  const job=await f.claim('direct:runNode')
+  const {node,requestId:wireId,workDir}=job.payload
+  assert.equal(node.orcaSessionId,sid)
+  assert.equal(node.prompt,prompt)
+  assert.equal(wireId,original)
+  assert.equal(workDir,f.workDir)
+  const result=await directSend({node,prompt:node.prompt,sid,cwd:workDir,requestId:wireId})
+  assert.equal(result.orcaSessionId,sid)
+  assert.equal(result.state,'done')
+  await f.confirm(job,{workerId,orcaSessionId:sid,delivery:'confirmed'})
+  await f.beat('working')
+  assert.equal((await send(f)).dispatchQueued,false)
+  await f.beat('done')
+  await f.assertIdle('already confirmed turn was dispatched again after restart')
   assert.deepEqual((await f.snapshot()).messageQueue,[])
   assert.deepEqual(fs.readFileSync(f.receiptFile),before)
 })

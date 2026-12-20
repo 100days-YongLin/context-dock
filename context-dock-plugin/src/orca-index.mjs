@@ -1,7 +1,7 @@
 // Read tab metadata only. Empty structured chats can be absent from agent list.
 import path from 'node:path'
 import os from 'node:os'
-import { parseJournalFacts, pendingQuestionSql, journalFactsSql, journalState, profileDatabase, querySqliteJson } from './history.mjs'
+import { canHaveQuestion, parseJournalFacts, pendingQuestionSql, journalFactsSql, journalState, profileDatabase, querySqliteJson } from './history.mjs'
 
 const query = `
 SELECT domain, '' AS part_key, payload FROM profile_state_documents
@@ -79,9 +79,11 @@ async function sessionLineageMap() {
     for (const row of rows) {
       if (!row?.sid) continue
       const model = typeof row.model === 'string' ? row.model.trim() : ''
-      const pending=JSON.parse(row.pending_question || 'null'), question=pending?.questions?.[0]
+      const facts=parseJournalFacts(row.facts)
+      const pending=canHaveQuestion(facts) && JSON.parse(row.pending_question || 'null')
+      const question=pending?.questions?.[0]
       map.set(row.sid,{epoch:row.epoch,fetchedAt,model,effort:row.effort,...parentEvidence(JSON.parse(row.messages),row.sid),createdAt:row.created_at,
-        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,...parseJournalFacts(row.facts),
+        questionTitle:String(question?.title || question?.question || question?.header || '').slice(0,320),questionOrdinal:pending?.ordinal,...facts,
         // Returned cards stay visible for review but are no longer waiting to run.
         hasPendingQueue:Boolean(row.waiting)})
     }

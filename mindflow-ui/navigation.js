@@ -16,12 +16,13 @@
     for (const key of JSON.parse(localStorage.getItem('mf-dismissed-questions-v1') || '[]')) dismissedQuestions.add(key);
   } catch {}
   function needsAnswer(node,dismissed=dismissedQuestions) {
-    return Boolean(!isLegacyCodex(node) && node.liveState!=='failed' && node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
+    return Boolean(!isLegacyCodex(node) && !['failed','interrupted','stopped','cancelled','offline'].includes(node.liveState) && node.hasPendingQuestion && !dismissed.has(node.pendingQuestionKey));
   }
 
   // A live session supersedes the step flag saved when its launch began.
-  function executing(node,host,plan,includeBusy=true) {
+  function executing(node,host,plan,includeBusy=true,includeWaiting=false) {
     if (node.kind==='resource' || isLegacyCodex(node)) return false;
+    if (!includeWaiting && ['waiting','blocked'].includes(node.liveState)) return false;
     if (includeBusy && ui.busyNodes?.has(node.id)) return true;
     if (!node.orcaSessionId && plan) return ['running','sending'].includes(plan.state);
     if (host.online===false || node.liveState==='offline') return false;
@@ -143,7 +144,7 @@
   }
 
   function selfNodeRunning(node,host=taskHost(node),plan=findNodePlan(node),includeBusy=true,dismissed=dismissedQuestions) {
-    return node.kind!=='resource' && (needsAnswer(node,dismissed) || executing(node,host,plan,includeBusy));
+    return node.kind!=='resource' && (needsAnswer(node,dismissed) || executing(node,host,plan,includeBusy,true));
   }
 
   // Only the primary parent owns layout. All upstreams share the same task.
@@ -255,7 +256,8 @@
       if (plan.failed || plan.state==='failed') return {kind:'failed',reason:'派活失败'};
       if (plan.state==='paused') return blocked('派活已暂停');
     }
-    if (node.liveState==='blocked' && !needsAnswer(node)) return blocked('会话受阻 · 需处理');
+    if (needsAnswer(node)) return blocked('待确认 · 打开答复');
+    if (node.liveState==='blocked') return blocked('会话受阻 · 需处理');
     return null;
   }
 
@@ -304,13 +306,13 @@
     if (['interrupted','stopped','cancelled'].includes(node.liveState))
       return {state:'interrupted',label:node.liveState==='cancelled'?'已取消':'已中断',dot:'idle'};
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) return {state:'failed',label:stateLabels.failed,dot:'failed'};
-    if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'working'};
+    if (needsAnswer(node)) return {state:'pending-question',label:'待确认',dot:'blocked'};
     const sending = ui.busyNodes?.has(node.id) || (!node.orcaSessionId && (node.planStepState==='sending' || plan?.state==='sending'));
     const working = selfNodeRunning(node,host,plan);
     const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
     const offline = node.liveState==='offline' || host.online===false;
     const waiting = !working && !offline && runningDescendants(page,node,children).length;
-    const state = working ? 'working' : offline ? 'offline' : waiting ? 'waiting-children' : done ? 'done' : 'idle';
+    const state = working ? (node.liveState==='waiting'?'waiting':'working') : offline ? 'offline' : waiting ? 'waiting-children' : done ? 'done' : 'idle';
     // Direct sessions report turn completion, not goal fulfillment.
     let label = state==='done' ? (isDirectTask(node) && !plan?'本轮结束':'已完成') : stateLabels[state];
     if (waiting) label='等待子任务'+(waiting>1?' · '+waiting:'');

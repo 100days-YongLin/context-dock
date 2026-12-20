@@ -1,4 +1,4 @@
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,atStart=true,modelId='',models=[],previewImages=true,epoch='',runtime='Orca'}={}) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,quiet=false,atStart=true,modelId='',models=[],previewImages=true,epoch='',runtime='Orca'}={}) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -8,8 +8,11 @@
 
     const stopNote='<div class="sys-note-pill">当前轮已停止</div>';
     const stopped=e=>e?.kind==='error' && (e.text==='直连任务已停止' || e.state==='interrupted');
-    const progress=!readOnly && ['working','waiting'].includes(chatState);
-    if (!Array.isArray(entries) || (!entries.length && !progress)) {
+    const progress=!readOnly && chatState==='working' && !quiet;
+    const notice=!readOnly && (quiet?'长时间未收到新进展，运行结果尚未确认。':
+      {'pending-question':'待确认，请查看提问。',waiting:'等待中',blocked:'需处理'}[chatState]);
+    const lastUser=progress && Array.isArray(entries) ? entries.findLastIndex(e=>e?.role==='user') : -1;
+    if (!Array.isArray(entries) || (!entries.length && !progress && !notice)) {
       if (chatState==='interrupted') return stopNote;
       if (readOnly) return '<div class="history-empty">暂无历史消息。</div>';
       return `<div style="margin:auto;color:var(--muted);font-size:12px">暂无消息，可在下方输入指令。</div>`;
@@ -19,7 +22,8 @@
     const firstUser=atStart ? entries.findIndex(e=>e?.role==='user') : -1;
     const rowKey=index=>esc(String(entries[index]?.ordinal ?? index));
     const {views,runs,repeated}=imageViewRuns(entries);
-    const toolLine=t=>esc(t.name || '工具')+' · '+esc(t.summary || t.state || '已调用');
+    const toolLine=(t,live=false)=>esc(t.name || '工具')+' · '+esc(
+      t.state==='running' && !live ? '调用记录' : t.summary || t.state || '已调用');
     const previews=(images,id)=>images.length && !previewImages
       ? '<span class="view-missing">打开完整对话查看图片</span>' : imageMarkup(images,id);
     function viewPreview(e,index) {
@@ -46,11 +50,11 @@
 
     const flushTools = () => {
       if (toolBatch.length === 0) return;
-      const running = toolBatch.some((t) => t.state === 'running');
+      const running = progress && toolStart>lastUser && toolBatch.some((t) => t.state === 'running');
       const uniqueNames = [...new Set(toolBatch.map((t) => t.name || 'tool'))].slice(0, 4);
       blocks.push(`<details class="tool-steps" data-chat-row="tools-${rowKey(toolStart)}"><summary>
-        ${running ? ICONS.spinner : ICONS.tool} ${running ? '正在执行' : '已执行'} ${toolBatch.length} 步 · ${esc(uniqueNames.join('、'))}
-        </summary>${toolBatch.map(t=>'<div>'+toolLine(t)+'</div>').join('')}</details>`);
+        ${running ? ICONS.spinner : ICONS.tool} ${running ? '正在执行' : '工具记录'} ${toolBatch.length} 步 · ${esc(uniqueNames.join('、'))}
+        </summary>${toolBatch.map(t=>'<div>'+toolLine(t,running)+'</div>').join('')}</details>`);
       toolBatch = [];
     };
 
@@ -139,9 +143,9 @@
 
     if (latestFailure) blocks.push(errorCard(latestFailure));
     if (chatState==='interrupted' && !stopped(entries.at(-1))) blocks.push(stopNote);
-    if (blocks.length === 0) {
-      return `<div class="tool-group-pill" style="margin:auto">${ICONS.spinner}<span>Agent 正在后台处理上下文…</span></div>`;
-    }
+    if (notice) blocks.push(`<div class="chat-progress">${notice}
+      <button type="button" class="mini-tool" data-chat="verify">刷新核查</button></div>`);
+    if (!blocks.length && !progress) return '<div class="history-empty">暂无消息。</div>';
     if (progress) blocks.push(`<div class="chat-progress">${ICONS.spinner} 正在处理…
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
     </div>`);
@@ -622,16 +626,56 @@
   const chatBusy=state=>['working','waiting','blocked'].includes(state);
   const chatVersion=node=>JSON.stringify([node.liveState,node.failureKey,node.lastError,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
 
+  function ownerSession(node) {
+    return ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && (!node.sessionHost || !s.host || s.host===node.sessionHost));
+  }
+
+  function inspectorStatus(node,chat,fresh=false) {
+    const session=ownerSession(node);
+    const activity=Math.max(Number(session?.lastActivityAt)||0,Number(session?.updatedAt)||0,
+      Number(chat.journal?.lastActivityAt)||0);
+    const quiet=chat.state==='working' && activity>0 && Date.now()-activity>=5*60*1000;
+    const key=node.pendingQuestionKey;
+    const matches=q=>q?.questions?.length && (!key || key===node.orcaSessionId+':'+q.ordinal);
+    const eligible=!chat.archived && !chat.readOnly && !isLegacyCodex(node) &&
+      !['failed','interrupted','cancelled','stopped','offline'].includes(chat.state);
+    const pending=eligible && needsAnswer(node);
+    const question=eligible && (pending || fresh) && matches(chat.pendingQuestion) ? chat.pendingQuestion :
+      pending && matches(node.pendingQuestion) ? node.pendingQuestion : null;
+    const show=question && !dismissedQuestions.has(node.orcaSessionId+':'+question.ordinal);
+    return {question:show?question:null,state:pending || show?'pending-question':chat.state,quiet:quiet && !pending && !show};
+  }
+
   function syncChatState(page,node,state,chat={}) {
-    if (!chatBusy(state) && !['done','idle','failed','interrupted'].includes(state)) return state || node.liveState;
-    if (!chatBusy(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
+    const session=ownerSession(node);
+    const journal=chat.journal;
+    const snapshotAt=Math.max(Number(session?.lastActivityAt)||0,Number(session?.updatedAt)||0);
+    const newer=snapshotAt>0 && Number(journal?.lastActivityAt)>snapshotAt;
+    const ended=!journal?.newTurn && ['completed','failed','interrupted','cancelled'].includes(journal?.lastTurnState);
+    const resolved=ended && !chat.pendingQuestion && !chatBusy(state) && journal.lastActivityAt>=snapshotAt;
+    // A running tool alone cannot revive a finished turn or supersede a live question.
+    if (chat.archived || chat.readOnly || (journal?.lastActivityAt && journal.lastActivityAt<session?.lastActivityAt)) return node.liveState;
+    if (!newer && state==='working' && ['waiting','blocked'].includes(node.liveState)) return node.liveState;
+    if (!newer && chatBusy(state) && ['done','failed','interrupted','cancelled','stopped','offline'].includes(node.liveState) &&
+        chat.entries?.some(e=>e.kind==='tool' && e.state==='running') && !journal?.newTurn && journal?.lastTurnState!=='running') return node.liveState;
+    if (node.hasPendingQuestion && chatBusy(node.liveState) && !resolved && !newer && state!=='failed' && state!=='offline') return node.liveState;
+    if (!chatBusy(state) && !['done','idle','failed','interrupted','cancelled','stopped','offline'].includes(state)) return state || node.liveState;
+    if (['done','idle'].includes(state) && (ui.busyNodes.has(node.id) || getNodeOptimisticSends(node.id).some(o=>!o.stopped &&
       ((o.state==='sending' && Date.now()-o.createdAt<dispatchTimeout+1000) || (o.state==='sent' && Date.now()-(o.sentAt || o.createdAt || 0)<4500))))) {
       state=chatBusy(node.liveState) ? node.liveState : 'working';
     }
-    const session=ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && (!node.sessionHost || !s.host || s.host===node.sessionHost));
+    const retired=resolved && node.hasPendingQuestion;
+    if (retired) {
+      for (const owner of [node,session]) if (owner) {
+        owner.hasPendingQuestion=false;
+        owner.pendingQuestionKey='';
+        delete owner.pendingQuestion;
+        delete owner.pendingQuestionTitle;
+      }
+    }
     if (session) session.state=state;
     const failureChanged=state==='failed' && (node.lastError!==chat.lastError || node.failureKey!==chat.failureKey);
-    if (state!==node.liveState || failureChanged) {
+    if (retired || state!==node.liveState || failureChanged) {
       node.lastError=state==='failed'?chat.lastError:undefined;
       node.failureKey=state==='failed'?chat.failureKey:undefined;
       const delta=Number(chatBusy(state))-Number(chatBusy(node.liveState));
@@ -724,8 +768,30 @@
     if (!switching && force) repaintOptimisticInPlace(node.id);
 
     if (older && (switching || !box.history?.cursor)) return;
-    if (!older && !switching && !force && box.reading === ui.chatReqSeq) return;
     const version = chatVersion(node);
+    function transcript(owner,current,chat,status) {
+      const runtime=chatRuntime(current);
+      const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 '+runtime+' 记录 ↑</button>'
+        : chat.epoch ? '<div class="history-note">已到 '+runtime+' 当前会话开头</div>'
+        : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
+      return nav + renderChatStreamHtml(
+        chat.entries || [],
+        modelMeta.cleanLabel,
+        status.state,
+        chat.offlineHostLabel,!box.stepSid && !isLegacyCodex(current) && (status.state==='failed' || isNodeStoppable(owner,current)),
+        {runtime,quiet:status.quiet,readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
+      );
+    }
+    const cached = recentChats.get(stream);
+    if (switching && cached) box.history=cached.history;
+    // Repaint before the request: a slow or failed read must not freeze old controls.
+    if (switching || box.version!==version) {
+      const history={...box.history,state:node.liveState};
+      const status=inspectorStatus(node,history);
+      renderPendingQuestion(page,node,{...history,pendingQuestion:status.question});
+      if (box.history) paintChat(box,transcript(page,node,history,status),history.entries);
+    }
+    if (!older && !switching && !force && box.reading === ui.chatReqSeq) return;
     const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.pageId===page.id &&
       (o.state==='sending' || o.state==='sent' || (o.state==='unconfirmed' && Date.now()-o.uncertainAt<60000)));
     const busy = chatBusy(node.liveState) || ui.busyNodes.has(node.id) || hasActiveOpt;
@@ -733,11 +799,7 @@
         Date.now()-box.checkedAt < (busy ? 2000 : 15000)) return;
     const reqSeq = ++ui.chatReqSeq;
     box.reading = reqSeq;
-    const cached = recentChats.get(stream);
-    if (switching && cached) {
-      box.history=cached.history;
-      paintChat(box,cached.html,cached.messages);
-    } else if (switching) {
+    if (switching && !cached) {
       box.isPlaceholder = true;
       paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, []);
     }
@@ -755,7 +817,9 @@
       // A heartbeat can replace the snapshot while readChat is in flight.
       const owner=ui.snap.pages.find(p=>p.id===page.id);
       const current=owner?.nodes.find(n=>n.id===node.id);
-      if (!current || current.orcaSessionId!==node.orcaSessionId) return;
+      if (!current || current.orcaSessionId!==node.orcaSessionId || (current.sessionHost || current.host)!==(node.sessionHost || node.host)) return;
+      const changed=version!==chatVersion(current) || (next.journal?.lastActivityAt &&
+        next.journal.lastActivityAt<ownerSession(current)?.lastActivityAt);
       const previousState=current.liveState;
       if (!older) {
         // Reading history can be the first observation of an external Codex writer.
@@ -763,9 +827,11 @@
         if (next.sessionOccupied && !current.sessionBlocked &&
             (!box.history?.sessionOccupied || box.history.failureKey!==next.failureKey)) scheduleDebouncedReload();
         // Ignore a transcript sampled before a newer snapshot changed this session.
-        chat.state=version!==chatVersion(current) ? current.liveState : syncChatState(owner,current,next.state,next);
-        renderPendingQuestion(owner,current,chat);
-      }
+        chat.state=changed ? current.liveState : syncChatState(owner,current,next.state,next);
+      } else chat.state=current.liveState;
+      const status=inspectorStatus(current,chat,!older && !changed);
+      chat.pendingQuestion=status.question;
+      if (!older) renderPendingQuestion(owner,current,chat);
       if (chat.state==='failed' && !(isDirectTask(current) && chat.entries.at(-1)?.kind==='error') &&
           !chat.entries.some(e=>e.kind==='error' && e.ordinal===chat.journal?.errorEntry?.ordinal)) {
         chat.entries.push(chat.journal?.errorEntry || {kind:'error',text:chat.lastError || current.lastError || '未能完成此回复'});
@@ -773,10 +839,10 @@
       if (chat.state!=='offline') box.history=chat;
       if (composer.value.startsWith('/')) directCommands.update();
       if (previousState===current.liveState) trackChanges();
-      box.version=chatVersion(current);
+      box.version=changed ? null : chatVersion(current);
       box.checkedAt=Date.now();
 
-      const signature=JSON.stringify([modelMeta.cleanLabel,chat.state,chat.epoch,chat.cursor,chat.entries]);
+      const signature=JSON.stringify([modelMeta.cleanLabel,status.state,status.quiet,isNodeStoppable(owner,current),chat.epoch,chat.cursor,chat.entries]);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html,cached.messages);
         turnFiles.show(owner,current,chat);
@@ -784,20 +850,10 @@
       }
       if (chat.state==='offline' && cached) {
         turnFiles.clear();
-        paintChat(box,cached.html+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages);
+        paintChat(box,transcript(owner,current,{...cached.history,state:'done'},{state:'done'})+'<div class="sys-note-pill">设备离线 · 显示上次读取的记录</div>',cached.messages);
         return;
       }
-      const runtime=chatRuntime(current);
-      const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 '+runtime+' 记录 ↑</button>'
-        : chat.epoch ? '<div class="history-note">已到 '+runtime+' 当前会话开头</div>'
-        : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
-      const html = nav + renderChatStreamHtml(
-        chat.entries || [],
-        modelMeta.cleanLabel,
-        chat.state,
-        chat.offlineHostLabel,!box.stepSid && !isLegacyCodex(current),
-        {runtime,readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
-      );
+      const html=transcript(owner,current,chat,status);
       const messages = chat.entries || [];
       paintChat(box,html,messages,older?'older':undefined);
       turnFiles.show(owner,current,chat);
@@ -812,7 +868,11 @@
       turnFiles.fallback(page,node);
       if (older || (box.history && !cached)) return showToast(err.message || '读取失败，请重试');
       if (cached) {
-        paintChat(box,cached.html+'<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages);
+        const latest=activePage()?.nodes.find(n=>n.id===node.id);
+        if (!latest || latest.orcaSessionId!==node.orcaSessionId) return;
+        const history={...cached.history,state:latest.liveState};
+        paintChat(box,transcript(activePage(),latest,history,inspectorStatus(latest,history))+
+          '<div class="sys-note-pill">刷新失败 · 正在重试</div>',cached.messages);
         return;
       }
       box.lastHtml = null;
@@ -1882,6 +1942,13 @@
     const button = ev.target.closest('[data-chat]');
     if (!button) return;
     const action = button.dataset.chat;
+    if (action === 'verify') {
+      button.disabled=true;
+      const stream=ev.currentTarget.dataset.stream;
+      return void reloadSnapshot(true).then(()=>{
+        if (byId('ins-messages').dataset.stream===stream) return refreshInspectorChat(true);
+      }).finally(()=>{button.disabled=false;});
+    }
     if (action === 'older') {
       const runtime=chatRuntime(activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId));
       button.disabled=true;

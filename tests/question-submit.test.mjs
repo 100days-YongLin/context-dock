@@ -50,7 +50,7 @@ for (const route of ['local','worker']) test(route+' steers the current question
     const f=fixture(t)
     const initial=await readOrcaHistory(f.run,f.sid)
     assert.equal(initial.pendingQuestion.id,'choice')
-    assert.equal(initial.state,'working')
+    assert.equal(initial.state,'waiting')
     f.sql(`INSERT INTO journal_items SELECT session_id,epoch,3,'m',1,'message','assistant',1,0,0,0,
       json_object('body',json_object('blocks',json_array(json_object('type','text','text',hex(zeroblob(4300000))))))
       FROM journal_chat_state;`)
@@ -76,4 +76,34 @@ test('a failed live question read sends nothing and does not consume the reply c
   const settled=await Promise.allSettled([f.worker(),f.local()])
   assert.equal(settled.filter(item=>item.status==='fulfilled').length,1)
   assert.equal(f.calls.length,1)
+})
+
+test('Orca native question supersedes its running tool until resolution or terminal turn',async t=>{
+  const {sql,sid,run}=fixture(t)
+  const {indexOrca}=await import('../context-dock-plugin/src/orca-index.mjs')
+  const now=Date.now()
+  sql(`CREATE TABLE agent_session_records(session_id,record_json);
+    INSERT INTO agent_session_records VALUES('${sid}','{}');
+    UPDATE journal_chat_state SET last_activity_at=${now};
+    UPDATE journal_items SET ordinal=4,payload_json=json_set(payload_json,'$.body.resolution.state','pending') WHERE ordinal=2;
+    INSERT INTO journal_items SELECT session_id,epoch,3,'tool',NULL,'tool-call',NULL,1,0,0,0,
+      '{"body":{"name":"ask_question","state":"running","input":{"questions":[{"title":"fixture"}]}}}' FROM journal_chat_state;`)
+  async function check(state,ordinal) {
+    const page=await readOrcaHistory(run,sid)
+    const live=await readOrcaHistory(run,sid,null,'',{questionOnly:true})
+    const {agents:[agent]}=await indexOrca([],[{orcaSessionId:sid,state:'working',updatedAt:now}])
+    assert.equal(page.state,state)
+    assert.equal(agent.state,state)
+    assert.equal(page.pendingQuestion?.ordinal,ordinal)
+    assert.equal(live?.pendingQuestion?.ordinal,ordinal)
+    assert.equal(!!agent.hasPendingQuestion,!!ordinal)
+  }
+  await check('waiting',4)
+  sql("UPDATE journal_items SET payload_json=json_set(payload_json,'$.body.resolution.state','resolved') WHERE ordinal=4")
+  await check('working')
+  sql("UPDATE journal_items SET payload_json=json_set(payload_json,'$.body.resolution.state','pending') WHERE ordinal=4")
+  for (const state of ['completed','interrupted','cancelled','failed']) {
+    sql(`UPDATE journal_items SET payload_json=json_set(payload_json,'$.body.state','${state}') WHERE ordinal=1`)
+    await check(state==='failed'?'failed':'done')
+  }
 })

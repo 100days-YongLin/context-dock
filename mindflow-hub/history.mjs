@@ -136,7 +136,7 @@ export const journalFactsSql=`json_object(
   'hasRunningTool',EXISTS(SELECT 1 FROM journal_items j WHERE j.session_id=s.session_id AND j.epoch=s.epoch
     AND j.root=1 AND j.hidden=0 AND j.kind='tool-call' AND json_extract(j.payload_json,'$.body.state')='running' AND ${currentTool}))`
 
-export function journalState(agent,meta) {
+export function journalState(agent,meta,question=meta?.questionOrdinal) {
   if (meta?.sessionOccupied) return 'failed'
   if (!meta?.hasChatState) return agent.state
   const busy=['working','waiting','blocked'].includes(agent.state)
@@ -145,9 +145,16 @@ export function journalState(agent,meta) {
   const fresh=meta.fetchedAt!=null ? cliAt<=meta.fetchedAt : cliAt<=journalAt+500 || quietMs>5000
   if (!fresh) return agent.state
   const ended=terminalTurns.includes(meta.lastTurnState)
+  // Orca keeps the turn and ask_question tool running while the user decides.
+  // Only the current journal read can establish pending input, not a cached agent.
+  if (question && canHaveQuestion(meta)) return 'waiting'
+  if (agent.state==='waiting' && agent.hasPendingQuestion && !question && meta.lastTurnState==='running') return 'working'
   if (meta.lastTurnState==='running' || meta.newTurn ||
       (!ended && (meta.activeTurn || meta.hasRunningTool))) return busy ? agent.state : 'working'
   if (meta.lastTurnState==='failed') return 'failed'
+  // A terminal journal update at or after the CLI sample supersedes a busy
+  // label immediately. Keep the grace period for a newer dispatch.
+  if (ended && busy && journalAt>0 && journalAt>=Math.max(cliAt,Number(agent.dispatchAt || 0))) return 'done'
   if (!busy || quietMs<=2500) return agent.state
   if (!ended && (meta.hasPendingQueue || !meta.lastRole || meta.lastRole==='user') && quietMs<=5000) return agent.state
   return meta.lastRole || ended ? 'done' : 'idle'
@@ -164,13 +171,24 @@ export function pendingQuestionSql(session, epoch, ordinalOnly=false) {
       AND q.ordinal>coalesce((SELECT u.ordinal FROM journal_items u WHERE u.session_id=${session} AND u.epoch=${epoch}
         AND u.kind='message' AND u.message_role='user' AND ${visible('u')}
       AND json_type(u.payload_json,'$.body.blocks')='array' ORDER BY u.ordinal DESC LIMIT 1),0)
+      AND q.ordinal>coalesce((SELECT t.ordinal FROM journal_items t
+        WHERE t.session_id=${session} AND t.epoch=${epoch} AND t.kind='turn' AND ${visible('t')}
+        ORDER BY t.ordinal DESC LIMIT 1),0)
       AND (q.kind IN ('question','tool-call') OR (q.kind='message' AND q.message_role='assistant'))
       AND ${visible('q')} AND b.type='object'
-      AND ((q.kind='question' AND coalesce(json_extract(b.value,'$.resolution.state'),'')!='resolved')
+      -- A resolved native card supersedes its preceding tool call too.
+      AND q.ordinal>=coalesce((SELECT c.ordinal FROM journal_items c WHERE c.session_id=${session} AND c.epoch=${epoch}
+        AND c.kind='question' AND ${visible('c')} ORDER BY c.ordinal DESC LIMIT 1),0)
+      AND ((q.kind='question' AND coalesce(json_extract(b.value,'$.resolution.state'),'pending')='pending')
         OR (q.kind!='question' AND (q.kind='tool-call' OR json_extract(b.value,'$.type')='tool-call')
+          AND coalesce(json_extract(b.value,'$.state'),'') NOT IN ('failed','cancelled','interrupted')
           AND json_extract(b.value,'$.name') IN ('request_user_input_async','request_user_input','ask_question')))
       AND json_array_length(${questions})>0
     ORDER BY q.ordinal DESC,b.key DESC LIMIT 1)`
+}
+
+export function canHaveQuestion(facts) {
+  return !facts.sessionOccupied && (facts.newTurn || !terminalTurns.includes(facts.lastTurnState))
 }
 
 function normalizeQuestion(raw,epoch) {
@@ -312,6 +330,8 @@ export async function journalPage(sid, cursor, db, attachmentDir) {
   })
   await restoreViews(db,sid,epoch,views,attachmentDir)
   const journal=cursor?null:{...parseJournalFacts(rows[0].facts),fetchedAt}
+  const pendingQuestion=journal && canHaveQuestion(journal) ? normalizeQuestion(rows[0].pending,epoch) : null
+  if (pendingQuestion) journal.questionOrdinal=pendingQuestion.ordinal
   // Long tool-heavy runs can push both the turn marker and its prompt off page one.
   let retryText
   if (journal?.errorEntry && !journal.newTurn && !entries.some(e=>e.role==='user' && e.ordinal<journal.errorEntry.ordinal)) {
@@ -321,7 +341,7 @@ export async function journalPage(sid, cursor, db, attachmentDir) {
     retryText=JSON.parse(prompt?.blocks || '[]').filter(b=>b.type==='text').map(b=>b.text).join('\n')
   }
   return {epoch,entries,...(retryText && {retryText}),
-    ...(!cursor && {pendingQuestion:journal.lastTurnState==='failed'?null:normalizeQuestion(rows[0].pending,epoch),journal,
+    ...(!cursor && {pendingQuestion,journal,
       ...(journal.sessionOccupied && {sessionOccupied:true}),...(journal.lastError && (!journal.newTurn || journal.sessionOccupied) && {lastError:journal.lastError,failureKey:epoch+':'+journal.failureKey}),state:journalState({state:'done'},journal)}),
     cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
@@ -336,7 +356,7 @@ async function liveQuestion(sid,db) {
     {liveOnly:true,waitForWriter:true})
   if (!row?.pending || !uuid.test(row.epoch)) return null
   const facts=parseJournalFacts(row.facts)
-  if (facts.sessionOccupied || facts.lastTurnState==='failed') return null
+  if (!canHaveQuestion(facts)) return null
   return {orcaSessionId:sid,epoch:row.epoch,pendingQuestion:normalizeQuestion(row.pending,row.epoch)}
 }
 

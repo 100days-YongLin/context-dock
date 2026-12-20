@@ -11,7 +11,7 @@ import { legacyHandoffs } from './legacy-handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { gzipSync } from 'node:zlib'
 import {serveDelivery} from './direct-delivery-files.mjs'
-import { journalState } from './history.mjs'
+import { canHaveQuestion, journalState } from './history.mjs'
 import { stopTarget, stopPlan } from './stop.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
@@ -1036,6 +1036,11 @@ export function createStandaloneHub({
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
         desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
         const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable])
+        // Older Orca workers report the enclosing running turn alongside the question.
+        for (const a of Array.isArray(body.agents)?body.agents:[]) {
+          if (a?.state==='working' && a.hasPendingQuestion && !isDirectSid(a.orcaSessionId) && !isCodexThread(a))
+            a.state='waiting'
+        }
         receiveHeartbeat(entry,body,wid)
         routing.observeQueue(entry,body.agents)
         entry.activity=reportedActivity(body.activity)
@@ -1637,7 +1642,10 @@ export function createStandaloneHub({
                   output.state=agent.state
                 } else if (agent) {
                   if (output.sessionOccupied || output.lastError) saveState(st=>{observeSession(st,node.orcaSessionId,output);return st})
-                  if (output.journal) output.state=journalState(agent,output.journal)
+                  if (output.journal?.hasChatState && !isDirectSid(node.orcaSessionId)) {
+                    if (!canHaveQuestion(output.journal)) output.pendingQuestion=null
+                    output.state=journalState(agent,output.journal,output.pendingQuestion)
+                  }
                   else if (!isDirectSid(node.orcaSessionId) && output.state!=='failed' && agent.lastActivityAt && agent.state) output.state=agent.state
                   const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
                   if (agent.state !== output.state || agent.failureKey!==output.failureKey || agent.lastError!==output.lastError || (agent.pendingQuestionKey || '') !== key) {

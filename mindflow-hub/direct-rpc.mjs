@@ -17,6 +17,12 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
   child.stdin.on('error',disconnected)
   lines.on('error',disconnected)
   lines.on('close',disconnected)
+  // A descendant may inherit stdout and prevent EOF after the engine exits.
+  // Allow buffered replies to drain. Never arm this guard on a live process.
+  let drainTimer
+  child.once('exit',()=>{
+    if (!closed) drainTimer=setTimeout(disconnected,200)
+  })
   function send(data) {
     if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify({jsonrpc:'2.0',...data})+'\n')
   }
@@ -65,6 +71,7 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
     // A native goal needs a bounded pause acknowledgement before interrupt.
     if (cancelling) await cancelling.catch(()=>{})
     closed=true
+    clearTimeout(drainTimer)
     for (const request of pending.values()) request.reject(Error('引擎已关闭'))
     child.stdin.end()
     // Let the interrupt reach the engine before reaping its private process group.
@@ -81,5 +88,6 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
         }
       }
     }
+    child.stdout.destroy()
   }
 }

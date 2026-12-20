@@ -863,7 +863,7 @@ async function tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard) {
     orcaSessionId:sid,workDir,cursor:input.cursor,path:input.path || input.filePath,filePath:input.filePath
   },vaultDir,cfg.workerId)
   if (type==='focusNative') return {...result,workerId:cfg.workerId,workerLabel:cfg.workerName,orcaSessionId:sid}
-  if (result.journal && agent) result.state=journalState(agent,result.journal)
+  if (result.journal && agent) result.state=journalState(agent,result.journal,result.pendingQuestion)
   return result
 }
 

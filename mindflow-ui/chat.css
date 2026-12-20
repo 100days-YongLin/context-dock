@@ -215,7 +215,8 @@
     .chat-bar .ins-meta:has(.effort-pill) .ico:last-child { display:none; }
   }
 
-  .tele-pill.status:is(.pending-question,.blocked), .ins-state-badge:is(.pending-question,.blocked) {
+  :is(.tele-pill.status,.ins-state-badge):is(.pending-question,.blocked,.waiting) .dot:not(.run-orbit) { background:var(--amber); }
+  .tele-pill.status:is(.pending-question,.blocked,.waiting), .ins-state-badge:is(.pending-question,.blocked,.waiting) {
     color:var(--amber-fg); background:var(--amber-soft); box-shadow:inset 0 0 0 1px #eea14c66;
   }
   #pending-question-card {

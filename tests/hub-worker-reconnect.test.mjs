@@ -276,3 +276,31 @@ test('plan start prewarms selected cold devices without bypassing model validati
   await finish('two',job,{orcaSessionId:sid,workerId:'two',execWorkDir:'/target'})
   assert.deepEqual((await beat('one')).jobs,[])
 })
+
+test('Orca Hub reconciles pending input, resumed work and a closed turn from an older worker',async t=>{
+  const {api,beat,poll,finish,buildSnapshot}=await hub(t)
+  const node=()=>buildSnapshot().pages[0].nodes[0]
+  const pendingQuestion={ordinal:4,questions:[{title:'fixture'}]}
+  const agent={orcaSessionId:'old',state:'working',updatedAt:Date.now()}
+  await beat('one',[{...agent,hasPendingQuestion:true,pendingQuestionKey:'old:4'}])
+  assert.equal(node().liveState,'waiting')
+  await beat('one',[agent])
+  async function inspect(lastTurnState,question) {
+    const read=api('readChat',{nodeId:'parent'})
+    const job=await poll('one')
+    assert.equal(job.type,'readChat')
+    await finish('one',job,{...history,state:'working',pendingQuestion:question,
+      journal:{hasChatState:true,lastTurnState,activeTurn:true,hasRunningTool:true,
+        lastActivityAt:agent.updatedAt,fetchedAt:Date.now()}})
+    const result=await read
+    assert.ok(result.ok,result.error)
+    assert.equal(node().liveState,result.output.state)
+    assert.equal(node().hasPendingQuestion,!!result.output.pendingQuestion)
+    return result.output
+  }
+  assert.equal((await inspect('running',pendingQuestion)).state,'waiting')
+  assert.equal((await inspect('running',null)).state,'working')
+  const closed=await inspect('completed',pendingQuestion)
+  assert.equal(closed.state,'done')
+  assert.equal(closed.pendingQuestion,null)
+})

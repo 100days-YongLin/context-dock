@@ -93,12 +93,15 @@ export function transaction(sid,fn,{create=false}={}) {
   return graphTransaction(dir,()=>{
     const data=load(dir,sid)
     if (!data && !create) throw Error('本机没有该直连会话')
-    if (data?.active) {
+    if (data && (data.active || data.state==='working' || data.state==='waiting')) {
       // claimDispatch checks the owning PID and removes only a dead owner's marker.
       const release=acquire(dir,sid)
       if (release) {
         try {
-          if (data.active.stop) finish(data,'interrupted')
+          // A persisted terminal result outranks leftover execution metadata.
+          // Neither silence nor a deadline proves that the executor has exited.
+          if (['done','failed','interrupted'].includes(data.state)) finish(data,data.state)
+          else if (data.active?.stop) finish(data,'interrupted')
           else finish(data,'failed','直连进程已退出，结果未确认，请先核对记录，未自动重发')
           save(dir,data)
         } finally { release() }
@@ -120,10 +123,10 @@ export function listSessions(project) {
       const stamp=revision(sid)
       let summary=summaries.get(sid)
       if (summary?.stamp!==stamp) {
-        const value=transaction(sid,project)
+        const {value,active}=transaction(sid,data=>({value:project(data),active:!!data.active}))
         summary={stamp,value}
         // Active sessions must still check whether the owner has exited.
-        if (value.state!=='working' && value.state!=='waiting') summaries.set(sid,summary)
+        if (!active && value.state!=='working' && value.state!=='waiting') summaries.set(sid,summary)
       }
       values.push(structuredClone(summary.value))
     } catch { /* Never replace an unreadable record with an empty session. */ }

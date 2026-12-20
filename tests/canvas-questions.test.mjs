@@ -292,3 +292,38 @@ test('vertical connectors leave the queued card from the side in either directio
   upper.queueBelow=false
   assert.match(c.edgeGeometry(upper,lower).d,/^M 158 80 C /)
 })
+
+test('drawer rechecks the same question and owner when history leads the snapshot',async()=>{
+  for (const change of ['same host','new host','new session','new inspector','new epoch','invalid id','missing id','changed answer','retired']) {
+    const {node,page,form,rows,chat,submit,c,sent}=fixture()
+    const notices=[]
+    if (change==='invalid id') chat.pendingQuestion.id='bad\nkey'
+    if (change==='missing id') delete chat.pendingQuestion.id
+    chat.epoch='first'
+    Object.assign(node,{hasPendingQuestion:false,pendingQuestionKey:''})
+    c.ui.inspectorNodeId=node.id
+    let reads=0
+    Object.assign(c,{activePage:()=>page,showToast:text=>notices.push(text),reloadSnapshot(){},
+      document:{getElementById:id=>id==='pending-question-card'?form:{messages:[]}},
+      callHub:async(name,input)=>{
+        reads++
+        assert.equal(name,'mindflow.readChat')
+        assert.equal(input.expectedSessionId,'session')
+        assert.equal(input.sessionHost,'mini')
+        return {...chat,epoch:change==='new epoch'?'other':chat.epoch,
+          pendingQuestion:change==='retired'?null:chat.pendingQuestion}
+      }})
+    c.renderPendingQuestion(page,node,chat)
+    rows[0].onclick()
+    const attempt=submit.onclick()
+    page.nodes=[{...node,sessionHost:change==='new host'?'remote':'mini',
+      orcaSessionId:change==='new session'?'other':'session'}]
+    if (change==='new inspector') c.ui.inspectorNodeId='other'
+    if (change==='changed answer') rows[1].onclick()
+    await submit.onclick()
+    await attempt
+    assert.equal(reads,['invalid id','missing id'].includes(change)?0:1,change)
+    assert.equal(sent.length,change==='same host'?1:0,change)
+    if (change!=='same host') assert.match(notices.join(' '),/刷新|核对|变化/,change)
+  }
+})

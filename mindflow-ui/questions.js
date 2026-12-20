@@ -42,6 +42,9 @@
       return;
     }
     const direct=isDirectTask(node);
+    // The drawer can observe a new question before the next agent snapshot.
+    // A previously advertised question that disappeared must stay retired.
+    const historyFirst=!canvasCard && node.hasPendingQuestion===false && !node.pendingQuestionKey && !node.pendingQuestion;
     // Direct approvals accept one exact option label. Orca suggestions still
     // allow free text, even when the list of suggested answers is nonempty.
     const choicesOnly=q=>direct && q.options.length>0;
@@ -83,7 +86,19 @@
         answers[i]=[...selected].map(j=>q.options[j]?.label ?? field.value.trim()).filter(Boolean);
         submit.disabled=!answers.every(a=>a.length);
       }
-      rows.slice(0,q.options.length).forEach((row,j)=>row.onclick=()=>select(j));
+      rows.slice(0,q.options.length).forEach((row,j)=>{
+        row.onclick=()=>{
+          select(j);
+          // WebKit may leave focus in the ordinary composer after a mouse click.
+          row.focus?.({preventScroll:true});
+        };
+        row.onkeydown=e=>{
+          if (e.key!=='Enter' || e.isComposing || e.keyCode===229) return;
+          if (!selected.has(j) && !e.repeat) return; // native button activation selects first
+          e.preventDefault();
+          if (!e.repeat && !submit.disabled) submit.click();
+        };
+      });
       if (restore && draft.fields[i]) {
         if (field) field.value=draft.fields[i].value;
         for (const index of draft.fields[i].indexes) {
@@ -97,45 +112,77 @@
       };
     });
     card.querySelector('.question-close').onclick=()=>hideQuestion(card,question,key);
-    submit.onclick=async ()=>{
-      if (card.hidden || card.isConnected===false || card.dataset.questionOwner!==ownerKey || card.dataset.key!==key || submit.disabled || dismissedQuestions.has(key) || sendingQuestions.has(key)) return;
+    function currentTarget() {
       const owner=canvasCard ? ui.snap.pages.find(p=>p.id===page.id) : activePage();
       const current=owner?.nodes.find(n=>n.id===node.id);
-      if (!current || isLegacyCodex(current) || owner.id!==page.id || current.orcaSessionId!==sid ||
-          (current.sessionHost || current.host)!==host || isDirectTask(current)!==direct) return;
+      if (card.hidden || card.isConnected===false || submit.isConnected===false ||
+          card.dataset.questionOwner!==ownerKey || card.dataset.key!==key ||
+          !current || owner.id!==page.id || current.orcaSessionId!==sid || isLegacyCodex(current) ||
+          isDirectTask(current)!==direct || (!canvasCard && ui.inspectorNodeId!==node.id)) {
+        showToast('提问所属任务或会话已变化，请重新打开对话核对');
+        return null;
+      }
+      if ((current.sessionHost || current.host)!==host) {
+        showToast('提问所属设备已变化，请刷新对话后重新核对');
+        return null;
+      }
       const live=current.pendingQuestion;
-      if (!sid || !questionId.trim() || question.id!==questionId || (chat.orcaSessionId && chat.orcaSessionId!==sid) ||
-          current.hasPendingQuestion===false || (current.pendingQuestionKey && current.pendingQuestionKey!==key) ||
+      if (!sid || !questionId.trim() || question.id!==questionId || /[\x00-\x1f\x7f]/.test(questionId) ||
+          !Number.isSafeInteger(question.ordinal) || question.ordinal<0 ||
+          (chat.orcaSessionId && chat.orcaSessionId!==sid) || chat.readOnly || chat.archived ||
+          (current.hasPendingQuestion===false && !historyFirst) || (current.pendingQuestionKey && current.pendingQuestionKey!==key) ||
           (live && (live.id!==questionId || live.ordinal!==question.ordinal)) ||
-          ['offline','failed','interrupted','cancelled'].includes(current.liveState))
-        return showToast('审批问题已变化或缺少标识，请刷新后重新核对');
-      if (current.sessionBlocked) return showToast(sessionPauseLabel(current)+'，请打开对话核对并恢复派发');
-      // A lost response may already have granted permission. Recheck only,
-      // never post a second answer as a side effect of this click.
+          (canvasCard && canvasQuestionKey(current)!==key) ||
+          ['offline','failed','interrupted','cancelled'].includes(current.liveState)) {
+        showToast('提问已变化或缺少有效标识，请刷新后重新核对');
+        return null;
+      }
+      if (current.sessionBlocked) {
+        showToast(sessionPauseLabel(current)+'，请打开对话核对并恢复派发');
+        return null;
+      }
+      return current;
+    }
+
+    let checking=false;
+    submit.onclick=async ()=>{
+      if (checking || submit.disabled) return;
+      if (sendingQuestions.has(key)) return showToast('正在提交答复，请勿重复操作');
+      if (dismissedQuestions.has(key)) return showToast('该提问已处理，请刷新对话核对');
+      const current=currentTarget();
+      if (!current) return;
+      const text=quotedAnswers(question.questions,answers);
       const pending=failedQuestionDrafts.get(key);
-      if (pending?.uncertain && pending.id===question.id) {
+      const uncertain=pending?.uncertain && pending.id===questionId;
+      if (uncertain || (historyFirst && current.hasPendingQuestion===false)) {
+        checking=true;
         submit.disabled=true;
+        submit.textContent='正在核对…';
         try {
           const fresh=await callHub('mindflow.readChat',{pageId:page.id,nodeId:node.id,sessionHost:host,expectedSessionId:sid});
-          if (fresh.orcaSessionId!==sid || fresh.state==='offline') throw Error();
-          if (fresh.pendingQuestion?.id===question.id && fresh.pendingQuestion.ordinal===question.ordinal) {
-            showToast('答复送达未确认，请核对原会话。未重复提交');
-          } else {
-            failedQuestionDrafts.delete(key);
+          if (sendingQuestions.has(key) || dismissedQuestions.has(key) || !currentTarget()) return;
+          if (fresh.orcaSessionId!==sid || fresh.readOnly || fresh.archived ||
+              (chat.epoch!=null && fresh.epoch!==chat.epoch) ||
+              ['offline','failed','interrupted','cancelled'].includes(fresh.state)) throw Error();
+          if (fresh.pendingQuestion?.id!==questionId || fresh.pendingQuestion.ordinal!==question.ordinal) {
             card.hidden=true;
             void reloadSnapshot(true);
-            showToast('原问题已不再待答，未重复提交');
+            return showToast('原问题已变化或不再待答，未重复提交');
           }
-        } catch { showToast('暂时无法核对答复，未重复提交'); }
-        finally { submit.disabled=false; }
-        return;
+          // A lost receipt may already have granted permission. Only recheck it.
+          if (uncertain) return showToast('答复送达未确认，请核对原会话。未重复提交');
+          if (failedQuestionDrafts.get(key)!==pending || text!==quotedAnswers(question.questions,answers) ||
+              JSON.stringify(fresh.pendingQuestion.questions)!==JSON.stringify(question.questions)) throw Error();
+        } catch { return showToast('暂时无法核对提问，请刷新后再试，未重复提交'); }
+        finally {
+          checking=false;
+          submit.disabled=!answers.every(a=>a.length);
+          submit.textContent=uncertain?'核对答复状态':'提交 ↵';
+        }
       }
-      if (canvasCard) {
-        if (!card.isConnected || canvasQuestionKey(current)!==key) return;
-      } else if (ui.inspectorNodeId!==node.id) return;
       const history=canvasCard ? chat.entries : byId('ins-messages').messages;
       // Both surfaces and explicit retries share one request per original question.
-      const entry={id:'opt_'+key+':'+questionId,questionId,pageId:page.id,nodeId:node.id,text:quotedAnswers(question.questions,answers),
+      const entry={id:'opt_'+key+':'+questionId,questionId,pageId:page.id,nodeId:node.id,text,
         ...(direct?{runtime:'direct'}:{}),
         answerQuestion:true,expectedSessionId:sid,steer:true,images:[],files:[],totalBytes:0,createdAt:Date.now(),
         afterOrdinal:Math.max(history?.at(-1)?.ordinal ?? -1,question.ordinal ?? -1),
@@ -251,7 +298,7 @@
       if (!key) return;
       const owner=JSON.stringify([page.id,node.id,node.sessionHost || node.host,key,node.pendingQuestion?.id]);
       let bubble=previous.get(owner);
-      if (bubble) {
+      if (bubble && !bubble.querySelector('.canvas-question[hidden]')) {
         stack.prepend(bubble);
         if (bubble.contains(focus)) focus.focus({preventScroll:true});
         return;

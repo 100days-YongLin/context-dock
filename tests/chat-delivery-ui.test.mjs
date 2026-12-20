@@ -24,7 +24,8 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
   if (start.startsWith('relay')) node.launchedModel='old-model'
   if (start==='blank') node.orcaSessionId=''
   if (working) node.liveState='working'
-  if (asking) Object.assign(node,{liveState:'waiting',hasPendingQuestion:true,pendingQuestionKey:node.orcaSessionId+':7'})
+  if (asking) Object.assign(node,{liveState:working?'working':'waiting',hasPendingQuestion:asking!=='lag',
+    pendingQuestionKey:asking==='lag'?'':node.orcaSessionId+':7'})
   node.messageQueue=Array.from({length:queued},(_,i)=>({id:'queued-'+i,text:message}))
   if (blocked || conflict) {
     Object.assign(node,{agent:'codex',model:'gpt-5'})
@@ -82,7 +83,7 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
           failureKey:'demo:3',lastError:'conversationOpenElsewhere',epoch:'demo'})
       }
       return respond({state:node.liveState,orcaSessionId:node.orcaSessionId,epoch:'demo',entries,
-        pendingQuestion:node.hasPendingQuestion?question:null})
+        pendingQuestion:state.historyQuestion===undefined?(node.hasPendingQuestion || asking==='lag'?question:null):state.historyQuestion})
     }
     if (!['mindflow.queue','mindflow.runNode'].includes(name)) {
       errors.push('unexpected '+name)
@@ -819,5 +820,58 @@ test('chat delivery in isolated Chromium',{
     assert.equal(await f.p.inputValue('#ins-input'),message)
     assert.equal(await count(f.p),0)
     assert.equal(f.calls.length,1)
+  })
+})
+
+test('question submission in isolated Chromium',{skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
+  const browser=await launchChromium()
+  t.after(()=>browser.close())
+  const card='#pending-question-card',option=card+' button.question-option',submit=card+' .question-submit'
+  for (const mode of ['Enter','click','lag']) await t.test(mode+' answers a working session exactly once',async t=>{
+    const f=await fixture(t,browser,{working:true,asking:mode==='lag'?'lag':true})
+    const {p,hold,calls,node}=f
+    const ack=hold('mindflow.runNode')
+    await p.click(option)
+    if (mode==='Enter') await p.keyboard.press('Enter')
+    else await p.click(submit)
+    await ack.entered()
+    await p.keyboard.press('Enter')
+    assert.equal(calls.length,1)
+    const [{op,input}]=calls
+    assert.equal(op,'mindflow.runNode')
+    assert.equal(input.answerQuestion,true)
+    assert.equal(input.steer,true)
+    assert.equal(input.expectedSessionId,node.orcaSessionId)
+    assert.equal(input.questionId,question.id)
+    assert.equal(input.requestId,'opt_'+node.orcaSessionId+':7:choice')
+    f.historyQuestion=question
+    ack()
+    await p.waitForFunction(()=>localStorage.getItem('mf-dismissed-questions-v1')?.includes(':7'))
+    await p.reload()
+    await p.locator('#ins-messages article.assistant').first().waitFor()
+    assert.equal(await p.locator(card+':visible,.canvas-question:visible').count(),0)
+  })
+  await t.test('changed live question cannot be answered through a lagging snapshot',async t=>{
+    const f=await fixture(t,browser,{asking:'lag',working:true})
+    await f.p.click(option)
+    f.historyQuestion={...question,id:'replacement'}
+    await f.p.click(submit)
+    await f.p.locator('#toast').filter({hasText:'变化'}).waitFor()
+    assert.equal(f.calls.length,0)
+  })
+  for (const surface of [card,'.canvas-question']) await t.test(surface+' retries a definite rejection with the same identity',async t=>{
+    const f=await fixture(t,browser,{asking:true,working:true})
+    const {p,calls}=f
+    f.fail='mindflow.runNode'
+    f.reason='服务拒绝，未发送'
+    await p.click(surface+' button.question-option')
+    await p.click(surface+' .question-submit')
+    await p.locator('#toast').filter({hasText:'未发送'}).waitFor()
+    await p.locator(surface+' [aria-pressed=true]').waitFor()
+    f.fail=''
+    await p.click(surface+' .question-submit')
+    await p.waitForFunction(()=>localStorage.getItem('mf-dismissed-questions-v1')?.includes(':7'))
+    assert.equal(calls.length,2)
+    assert.deepEqual(calls[0],calls[1])
   })
 })

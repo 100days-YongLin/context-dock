@@ -1,4 +1,4 @@
-import {steerFields} from './mobile-steer.mjs'
+import {restricted,steerFields} from './mobile-steer.mjs'
 import {createHmac} from 'node:crypto'
 
 export const queueAction='mindflow.queue'
@@ -26,21 +26,27 @@ export function checkQueue(input) {
 
 // Hub remove/reorder can also wake the drain loop. Never let a phone
 // indirectly release a delegation, an unconfirmed send or a hidden payload.
-const plainFields=new Set(['id','text','createdAt','expectedHost','expectedSessionId','imageMeta','fileMeta','role','kind'])
+const plainFields=new Set(['id','text','createdAt','expectedHost','expectedSessionId','imageMeta','fileMeta','role','kind','accessLimit'])
 const idle=s=>['idle','done','interrupted'].includes(s)
-const unsafe=n=>n.hasPendingQuestion || n.pendingQuestion || n.pendingQuestionKey || n.pendingApproval ||
+const unsafe=n=>n.hasPendingApproval || n.journal?.hasPendingQueue || n.hasPendingQuestion || n.pendingQuestion || n.pendingQuestionKey || n.pendingApproval ||
   n.sessionOccupied || n.sessionBlocked || n.blocked || n.recovery || n.hasPendingQueue
+
+// Withdrawal can return the complete original. Recheck its audience on the
+// receipt even when the last item has gone and there are no controls left.
+function queueOwner(n,owner) {
+  const {host,session}=owner
+  return owner.hub && !owner.uncertain && !owner.executionConflict && !restricted(n) && !restricted(session) &&
+    valid(host) && !['local','auto'].includes(host) && valid(n.orcaSessionId) &&
+    n.runtime==='direct' && session?.runtime==='direct' && n.agent===session.agent &&
+    ['codex','antigravity'].includes(n.agent) && !n.executionPending && !n.executionUnconfirmed &&
+    !n.planId && !n.parentPlanId && !n.handoffFrom
+}
 
 export function queueControls(n,owner,pageId,device,preview) {
   const items=n.messageQueue
   const rev=n.queueRevision
   const {host,session}=owner
-  // The standalone local queue does not implement Hub revision checks.
-  if (!owner.hub || owner.uncertain || owner.executionConflict || !valid(device?.hash) ||
-      !valid(host) || ['local','auto'].includes(host) || !valid(n.orcaSessionId) ||
-      n.runtime!=='direct' || session?.runtime!=='direct' || n.agent!==session.agent ||
-      !['codex','antigravity'].includes(n.agent) || unsafe(n) || unsafe(session) ||
-      n.executionPending || n.executionUnconfirmed || n.planId || n.parentPlanId || n.handoffFrom ||
+  if (!queueOwner(n,owner) || !valid(device?.hash) || unsafe(n) || unsafe(session) ||
       n.queueFailure || !revision(rev) || !Array.isArray(items) || !items.length || items.length>20 ||
       ![n.liveState,session.state].every(s=>idle(s) || s==='working') ||
       new Set(items.map(q=>q?.id)).size!==items.length) return
@@ -51,15 +57,15 @@ export function queueControls(n,owner,pageId,device,preview) {
   const rows=[]
   for (const q of items) {
     if (!valid(q?.id) || q.expectedSessionId!==n.orcaSessionId ||
-        q.expectedHost!==host || Object.keys(q).some(k=>!plainFields.has(k)) ||
+        q.expectedHost!==host || q.accessLimit!==undefined && q.accessLimit!=='default' ||
+        Object.keys(q).some(k=>!plainFields.has(k)) ||
         [q.imageMeta,q.fileMeta].some(a=>a!==undefined && (!Array.isArray(a) || a.length))) return
     const text=preview(n,q)
     if (!text) return
     const itemId=createHmac('sha256',device.hash)
-      .update(JSON.stringify(['queue',pageId,n.id,n.orcaSessionId,host,rev,q.id,...binding])).digest('hex')
+      .update(JSON.stringify(['queue',pageId,n.id,n.orcaSessionId,host,rev,q.id,...binding,...(q.accessLimit?['limit:default']:[])])).digest('hex')
     // A preview folds whitespace and strips controls. Only return safe original text verbatim.
-    const canWithdraw=![n,session].some(x=>x.private || x.hidden || x.archived) &&
-      (q.role===undefined || q.role==='user') && (q.kind===undefined || q.kind==='message') &&
+    const canWithdraw=(q.role===undefined || q.role==='user') && (q.kind===undefined || q.kind==='message') &&
       !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(q.text.replace(/[\t\r\n]/g,''))
     rows.push({itemId,text,canRemove:true,...(canWithdraw && {canWithdraw:true}),
       canMoveUp:rows.length>0,canMoveDown:rows.length+1<items.length,
@@ -85,7 +91,7 @@ export function resolveQueue(input,node,controls) {
     ...(op==='sendNow' && row.canSteer && {expectedTurnId:node.steerTurnId})}
 }
 
-export function verifyQueueResult(input,before,after,withdrawn) {
+export function verifyQueueResult(input,before,after,withdrawn,owner) {
   if (after.orcaSessionId!==input.expectedSessionId || after.runtime!=='direct' ||
       (after.sessionHost || after.launchedHost || after.host)!==(before.sessionHost || before.launchedHost || before.host) ||
       !revision(after.queueRevision) || after.queueRevision<=input.expectedQueueRevision) refuse()
@@ -103,7 +109,8 @@ export function verifyQueueResult(input,before,after,withdrawn) {
   } else if (items.some(q=>q.id===input.itemId)) refuse()
   if (input.op==='withdraw') {
     const original=before.messageQueue.find(q=>q.id===input.itemId)
-    if (!original || withdrawn?.id!==original.id || withdrawn.text!==original.text ||
+    if (!queueOwner(after,owner) || after.agent!==before.agent || !original || withdrawn?.id!==original.id || withdrawn.text!==original.text ||
+        withdrawn.accessLimit!==original.accessLimit ||
         [withdrawn.images,withdrawn.files,withdrawn.imageMeta,withdrawn.fileMeta]
           .some(a=>a!==undefined && (!Array.isArray(a) || a.length)) ||
         Object.keys(withdrawn).some(k=>!plainFields.has(k) && k!=='images' && k!=='files') ||

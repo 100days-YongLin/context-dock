@@ -392,6 +392,10 @@ export function settleWorkerResult(pendingJobs,body) {
       (body.result?.workerId!=null && body.result.workerId!==id))
     return pending.reject(Error('接力回执设备不匹配，结果未知，请核对原会话'))
   if (body.workerId===id) pending.target.lastSeenAt=Date.now()
+  if (pending.steer && (body.ok!==true && body.ok!==false ||
+      body.ok && (body.result?.notSent || body.result?.delivered===false || body.error) ||
+      !body.ok && body.result?.notSent && (body.result.delivery || body.result.mode || body.result.delivered)))
+    return pending.reject(Error('插队回执矛盾，结果未知，请核对原会话'))
   if (body.ok===false) {
     const err=String(body.error || '算力节点执行失败')
     // Older workers return Node's execFile error, including the complete prompt.

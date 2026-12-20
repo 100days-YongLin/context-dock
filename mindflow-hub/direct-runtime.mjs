@@ -30,6 +30,11 @@ export async function directSteer({sid,expectedTurnId,node,text,requestId,signal
       typeof requestId!=='string' || !requestId || requestId.length>512) throw refuseSteer()
   const key=hash(['direct',requestId]),fingerprint=hash(['steer',sid,expectedTurnId,text])
   const receipt={orcaSessionId:sid,mode:'steered',delivery:'confirmed'}
+  // A transport duplicate is not another instruction. Never describe an
+  // outstanding or ambiguous original as safe to submit again.
+  if (turn.uncertainKey===key) throw uncertainSteer()
+  if (turn.pending && turn.pendingKey===key && turn.pendingFingerprint===fingerprint)
+    return turn.pending
   let sent
   try {
     turn.flush()
@@ -47,9 +52,12 @@ export async function directSteer({sid,expectedTurnId,node,text,requestId,signal
     if (!sent) throw refuseSteer()
     sent.catch(()=>{})
     turn.disabled=true
+    turn.uncertainKey=key
     throw uncertainSteer()
   }
   if (!sent) return receipt
+  turn.pendingKey=key
+  turn.pendingFingerprint=fingerprint
   turn.pending=sent.then(()=>{
     transaction(sid,(d,save)=>{
       if (d.active?.token!==turn.token || d.requests[key]!=='steer-pending') throw uncertainSteer()
@@ -66,6 +74,7 @@ export async function directSteer({sid,expectedTurnId,node,text,requestId,signal
       })
       throw Object.assign(Error('当前 Codex 不支持原生插队，未发送'),{notSent:true})
     }
+    turn.uncertainKey=key
     throw uncertainSteer()
   })
   try { return await turn.pending }

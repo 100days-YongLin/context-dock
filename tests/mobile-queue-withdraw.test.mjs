@@ -27,7 +27,7 @@ function graph() {
 
 function fixture() {
   const state=graph(),device={hash:'fixture-device',id:'phone',sent:new Set()},writes=[]
-  const f={node:card(state),writes}
+  const f={node:card(state),session:state.orcaSessions[0],writes}
   const call=async(name,input)=>{
     if (name===read) return structuredClone(state)
     assert.equal(name,queue)
@@ -132,4 +132,69 @@ test('authenticated relay and real Hub withdraw one working-session item, preser
   await assert.rejects(request(input))
   const stored=JSON.parse(fs.readFileSync(path.join(dir,'hub-state.json')))
   assert.deepEqual(card(stored).messageQueue.map(row=>row.text),['保留消息'])
+})
+
+test('a changed queue host hides stale text and fences steering and withdrawal',async()=>{
+  const f=fixture()
+  Object.assign(f.node,{queuePaused:false,steerTurnId:'fixture-turn'})
+  const initial=card(await f.phone())
+  assert.equal(initial.canSteer,true)
+  f.node.messageQueue[0].expectedHost='previous-worker'
+  const current=card(await f.phone())
+  assert.deepEqual(current.queuePreview,['保留消息'])
+  assert.equal(current.queueFailed,true)
+  assert.equal(current.canSteer,undefined)
+  assert.equal(current.canQueue,false)
+  await assert.rejects(f.cloud(withdraw(initial)),{statusCode:409})
+  assert.equal(f.writes.length,0)
+})
+
+test('a restricted session cannot expose previews or authorize queue edits',async()=>{
+  for (const patch of [{private:true},{hidden:true},{archived:true},{repoHidden:true},{readOnly:true}]) {
+    const f=fixture()
+    const original=withdraw(card(await f.phone()))
+    Object.assign(f.session,patch)
+    const current=card(await f.phone())
+    assert.deepEqual(current.queuePreview,[])
+    assert.equal(current.queueItems,undefined)
+    await assert.rejects(f.cloud(original),{statusCode:409})
+    await assert.rejects(f.phone({...original,op:'remove'}),{statusCode:409})
+    assert.equal(f.writes.length,0)
+  }
+})
+
+test('withdrawal rechecks the returned node and unique live owner before releasing text',async()=>{
+  for (const change of [s=>card(s).private=true,s=>s.orcaSessions[0].hidden=true,
+      s=>s.orcaSessions[0].host='other',s=>s.orcaSessions.push({...s.orcaSessions[0]}),
+      s=>s.catalog.hosts[0].online=false,s=>card(s).executionPending=true]) {
+    const f=fixture()
+    const original=withdraw(card(await f.phone()))
+    f.change=r=>change(r.snapshot)
+    await assert.rejects(f.cloud(original),{statusCode:409})
+    await assert.rejects(f.phone(original))
+    assert.equal(f.writes.length,1)
+  }
+})
+
+test('only the Hub may pin a default permission ceiling on a plain queue item',async()=>{
+  const f=fixture()
+  const row=f.node.messageQueue[0]
+  row.accessLimit='default'
+  const current=card(await f.phone())
+  assert.equal(current.queueItems?.[0].canWithdraw,true)
+  assert.doesNotMatch(JSON.stringify(current.queueItems),/accessLimit/)
+  const input=withdraw(current)
+  for (const accessLimit of ['default','full']) {
+    assert.throws(()=>checkBody(body({...input,accessLimit})))
+    await assert.rejects(f.cloud({...input,accessLimit}))
+  }
+  delete row.accessLimit
+  await assert.rejects(f.cloud(input))
+  row.accessLimit='full'
+  assert.equal(card(await f.phone()).queueItems,undefined)
+  await assert.rejects(f.cloud(input))
+  assert.equal(f.writes.length,0)
+  row.accessLimit='default'
+  assert.equal((await f.cloud(input)).withdrawnText,full)
+  assert.deepEqual(f.writes,[{...input,itemId:row.id}])
 })

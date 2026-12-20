@@ -1,4 +1,4 @@
-import {steerFields,steerMutation} from './mobile-steer.mjs'
+import {restricted,staleItem,steerFields,steerMutation} from './mobile-steer.mjs'
 import {canvasId,pageTitle} from './mobile-canvases.mjs'
 import {manageTask,checkManageTask,taskControls,taskMutation} from './mobile-manage-task.mjs'
 import {queueAction,checkQueue,queueControls,resolveQueue,verifyQueueResult} from './mobile-queue.mjs'
@@ -62,7 +62,6 @@ function photoInput(input) {
 const pending=n=>!!(n.hasPendingQuestion || n.pendingQuestionKey || n.pendingQuestion)
 const blocked=n=>!!(n.executionUnconfirmed || n.sessionBlocked || n.sessionOccupied || n.blocked)
 const backlog=n=>Array.isArray(n.messageQueue)?n.messageQueue:[]
-const staleItem=(n,item)=>item?.expectedSessionId!==undefined && item.expectedSessionId!==(n.orcaSessionId ?? '')
 const failedQueue=n=>!!n.queueFailure || backlog(n).some(item=>item?.sendError || staleItem(n,item))
 const needsQueue=n=>n.liveState==='working' || backlog(n).length>0
 
@@ -107,7 +106,7 @@ function native(n,owner) {
 
 function canQueue(n,owner) {
   const {host,session,uncertain}=owner
-  if (!native(n,owner) || uncertain || host && n.host && n.host!==host && !['local','auto'].includes(n.host)) return false
+  if (restricted(n) || restricted(session) || !native(n,owner) || uncertain || host && n.host && n.host!==host && !['local','auto'].includes(n.host)) return false
   if (session && (pending(session) || blocked(session) ||
       (session.agent && n.agent && session.agent!==n.agent) ||
       !['working','idle','done',undefined].includes(session.state))) return false
@@ -190,7 +189,7 @@ function nodeInfo(n,owner) {
     host:label && label!==host && !/[\\/\p{C}]/u.test(label)?label:host==='local'?'本机':host==='auto'?'自动选择':'',
     lastActivityAt:isoTime(session?.lastActivityAt,n.lastActivityAt,n.lastProgress?.lastActivityAt,session?.updatedAt,n.updatedAt),
     queueCount:backlog(n).length,queuePaused:!!n.queuePaused,queueFailed:failedQueue(n),
-    queuePreview:owner.mismatch?[]:queuePreview(n),canQueue:canQueue(n,owner)
+    queuePreview:owner.mismatch || owner.executionConflict || restricted(n) || restricted(session)?[]:queuePreview(n),canQueue:canQueue(n,owner)
   }
 }
 
@@ -554,7 +553,8 @@ async function projectAction(name,input,pageId,call,device,scope) {
     const mutation=mobileQueueMutation(snap,input,device)
     const result=await call(queueAction,mutation)
     const after=findTask(findMobilePage(result?.snapshot,pageId),node.id)
-    const withdrawnText=verifyQueueResult(mutation,node,after,result.withdrawn)
+    const withdrawnText=verifyQueueResult(mutation,node,after,result.withdrawn,
+      mutation.op==='withdraw'?lookup(result.snapshot)(after):undefined)
     return {snapshot:view(result.snapshot,pageId,scope,device),...(mutation.op==='withdraw' && {withdrawnText})}
   }
   if (name===catalog || name===configure) {

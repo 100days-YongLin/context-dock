@@ -166,7 +166,7 @@ final class ComposerQueue extends LinearLayout {
             if (change.prompt.isEmpty()) { submit.run(); return; }
             confirmation=new AlertDialog.Builder(w.activity).setTitle(change.label)
                 .setMessage(change.prompt).setNegativeButton("取消",null)
-                .setPositiveButton(change.label,(d,i)->submit.run()).show();
+                .setPositiveButton(change.label,(d,i)->{ if (confirmation==d) submit.run(); }).show();
             confirmation.setOnDismissListener(d->{ if (confirmation==d) confirmation=null; });
         });
         w.pad(button,5,6);

@@ -447,3 +447,27 @@ test('queue handles expire across busy turns and idle transitions without changi
   assert.deepEqual(calls.filter(c=>c.name!=='mindflow.getSnapshot'),[{name:'mindflow.queue',
     input:{...now(c),itemId:item.id,expectedTurnId:'private-turn-C'}}])
 })
+
+test('relay suppresses withdrawn text if the live session turns private during mutation',async t=>{
+  const {request,calls,node,snapshot,overrideHook}=await fixture(t)
+  const item={id:'q_fixture',text:'fixture original',expectedHost:'worker',expectedSessionId:'session'}
+  Object.assign(node,{queueRevision:5,messageQueue:[item]})
+  snapshot.hubMode='standalone'
+  snapshot.orcaSessions=[{host:'worker',agent:'codex',runtime:'direct',orcaSessionId:'session',state:'done'}]
+  const {output}=await request('getSnapshot')
+  const {itemId}=output.pages[0].nodes[0].queueItems[0]
+  const input={...target,op:'withdraw',expectedQueueRevision:5,itemId}
+  overrideHook((name,res)=>{
+    if (name!=='mindflow.queue') return
+    node.messageQueue=[]
+    node.queueRevision++
+    snapshot.orcaSessions[0].private=true
+    res.end(JSON.stringify({ok:true,output:{snapshot,withdrawn:item}}))
+    return true
+  })
+  const reply=await request('queue',input)
+  assert.equal(reply.status,409)
+  assert.doesNotMatch(JSON.stringify(reply),/fixture original|withdrawnText|q_fixture/)
+  assert.equal((await request('queue',input)).status,409)
+  assert.equal(calls.filter(c=>c.name==='mindflow.queue').length,1)
+})

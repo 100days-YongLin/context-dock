@@ -14,6 +14,9 @@ import static app.mindflow.mobile.WorkspaceProtocol.*;
 final class QueueControls {
     private static final Pattern HANDLE=Pattern.compile("[0-9a-f]{64}");
     private static final Pattern UNSAFE=Pattern.compile("[\\p{C}]");
+    // Match the gateway's plain-text withdrawal policy while retaining newlines and tabs.
+    private static final Pattern UNSAFE_DRAFT=Pattern.compile(
+        "[[\\p{Cc}\\p{Cs}]&&[^\\t\\r\\n]]|[\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]");
     private final String key;
     private final long revision;
     private final boolean working;
@@ -78,7 +81,7 @@ final class QueueControls {
     static String withdrawnText(JSONObject result,JSONObject input,JSONObject updated) {
         String text=str(result,"withdrawnText");
         if (!"withdraw".equals(input.opt("op")) || !acknowledged(input,updated)
-                || text.length()>12000 || text.trim().isEmpty() || text.indexOf('\0')>=0) return null;
+                || text.length()>12000 || text.trim().isEmpty() || UNSAFE_DRAFT.matcher(text).find()) return null;
         JSONArray remaining=array(updated,"queueItems");
         for (int i=0;i<remaining.length();i++)
             if (str(input,"itemId").equals(str(remaining.optJSONObject(i),"itemId"))) return null;
@@ -90,6 +93,8 @@ final class QueueControls {
                 || !str(input,"expectedSessionId").equals(str(updated,"orcaSessionId"))
                 || revision(updated.opt("queueCount"))<0) return false;
         // Empty queues and queues no longer safe to manage lose the optional projection.
+        if (updated.has("queueItems") && (updated.optJSONArray("queueItems")==null
+                || array(updated,"queueItems").length()!=revision(updated.opt("queueCount")))) return false;
         if ((updated.has("queueItems") || updated.has("queueRevision"))
                 && revision(updated.opt("queueRevision"))<=revision(input.opt("expectedQueueRevision"))) return false;
         return !"resume".equals(input.opt("op")) || Boolean.FALSE.equals(updated.opt("queuePaused"));
@@ -99,7 +104,7 @@ final class QueueControls {
         this.revision=revision;
         working="working".equals(node.opt("liveState"));
         key=new JSONArray().put(str(node,"id")).put(str(node,"orcaSessionId")).put(str(node,"agent"))
-            .put(str(node,"liveState")).put(revision).put(paused).put(rows).toString();
+            .put(str(node,"host")).put(str(node,"liveState")).put(revision).put(paused).put(rows).toString();
         resume=paused?new Change("恢复队列","确认继续按顺序发送这 "+rows.length()+" 条待发消息？","resume",null,null):null;
     }
 
@@ -108,7 +113,7 @@ final class QueueControls {
                 || !identifier(str(node,"orcaSessionId")) || node.optBoolean("queueFailed")
                 || node.optBoolean("blocked") || node.optBoolean("sessionBlocked") || node.optBoolean("hasPendingQuestion")
                 || !str(node,"pendingQuestionKey").isEmpty() || !str(node,"planId").isEmpty()
-                || node.optBoolean("executionPending") || node.optBoolean("executionUnconfirmed")) return null;
+                || historical(node) || node.optBoolean("executionPending") || node.optBoolean("executionUnconfirmed")) return null;
         String state=str(node,"liveState");
         boolean working="working".equals(state);
         if (!working && !"idle".equals(state) && !"done".equals(state) && !"interrupted".equals(state)) return null;
@@ -130,7 +135,7 @@ final class QueueControls {
             if (i+1<rows.length() && Boolean.TRUE.equals(row.opt("canMoveDown")))
                 item.actions.add(controls.new Change("下移","","reorder",id,"down"));
             if (Boolean.TRUE.equals(row.opt("canSendNow"))) {
-                if (working && Boolean.TRUE.equals(row.opt("canSteer")))
+                if (working && !node.optBoolean("queuePaused") && Boolean.TRUE.equals(row.opt("canSteer")))
                     item.actions.add(controls.new Change("插队","将这条消息插入当前轮？\n\n"+item.preview,"sendNow",id,null));
                 else if (!working)
                     item.actions.add(controls.new Change("立即发送","跳过等待，立即发送这条消息？\n\n"+item.preview,"sendNow",id,null));

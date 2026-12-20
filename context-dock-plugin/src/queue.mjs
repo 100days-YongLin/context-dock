@@ -48,6 +48,10 @@ function duplicate(state,node,input) {
   const owner=record?.owner || record
   const pending=node.messageQueue?.find(q=>q.id===itemId)
   if (owner===receiptOwner(input) || pending) {
+    // An ordinary send, a queued item and a steer share a request namespace.
+    // Only the same turn can reuse a steer acknowledgement.
+    if (mobileKey(itemId) && record?.steerHash!==(input.expectedTurnId ? digest(input.expectedTurnId) : undefined))
+      throw Error('请求标识属于其他轮次，请核对原会话')
     const fingerprint=record?.mobileBody || (pending && mobileKey(itemId) && pending.expectedSessionId && mobileBody(pending))
     if (fingerprint && fingerprint!==mobileBody(input)) throw Error('请求标识已用于另一条消息，请核对会话')
     const body=record?.body || (pending?.dispatchedBy && itemId.startsWith('q_mcp_') && delegationBody(pending))
@@ -62,7 +66,7 @@ function duplicate(state,node,input) {
 }
 
 // Store binary payloads outside the graph, scoped to one Hub or vault.
-export function createMessageQueue({hub=false,queueTurn,dir,read,save,send,changed=()=>{}}) {
+export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,save,send,changed=()=>{}}) {
   const cache = new Map(), sending = new Set()
   const payloadPath = id => {
     if (!/^q_[a-z0-9_-]+$/i.test(id)) throw Error('无效的排队消息标识')
@@ -243,7 +247,9 @@ export function createMessageQueue({hub=false,queueTurn,dir,read,save,send,chang
       replay=duplicate(state,node,entry)
       if (!replay) {
         state.queueReceipts ??= {}
-        state.queueReceipts[key]=receipt(entry,entry,'unconfirmed')
+        const record=receipt(entry,entry,'unconfirmed')
+        if (shared && input.expectedTurnId) record.steerHash=digest(input.expectedTurnId)
+        state.queueReceipts[key]=record
       }
       return state
     })
@@ -446,6 +452,7 @@ export function createMessageQueue({hub=false,queueTurn,dir,read,save,send,chang
       const item=queue(read(),input).find(q=>q.id===itemId)
       if (!item) throw Error('该排队消息已发送或不存在')
       const withdrawn=op==='withdraw' ? {...item,...load(item)} : null
+      if (hub && withdrawn) delete withdrawn.accessLimit
       remove(input)
       return withdrawn
     })
@@ -483,6 +490,8 @@ export function createMessageQueue({hub=false,queueTurn,dir,read,save,send,chang
             ...(!hub && input.dispatchedBy && {expectedSessionId:node.orcaSessionId || ''}),
             id:clientId ? itemId : 'q_'+randomUUID(),text,createdAt:Date.now(),
             imageMeta:imgs.map(({name})=>({name})),fileMeta:fls.map(({name,size})=>({name,size}))}
+          if (queueLimited?.(state.pages.find(p=>p.id===input.pageId),node,added.expectedHost))
+            added.accessLimit='default'
           if (input.dispatchedBy!==undefined) {
             added.dispatchedBy=dispatchSource(state.pages.find(p=>p.id===input.pageId),node,input.dispatchedBy)
             if (input.targetWorkDir) added.targetWorkDir=input.targetWorkDir

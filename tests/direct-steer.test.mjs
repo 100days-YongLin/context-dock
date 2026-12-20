@@ -189,3 +189,18 @@ for (const initial of ['default','full']) test('a ceiling added at claim preserv
     assert.equal((await history()).entries.at(-1).text,'selected text')
   }
 })
+
+test('duplicate requests share an in-flight receipt and do not claim the original was unsent',async t=>{
+  const {send,trace,history}=await fixture(t)
+  const replies=await Promise.all([send('slow'),send('slow')])
+  assert.deepEqual(replies[0],replies[1])
+  assert.equal(replies[0].delivery,'confirmed')
+  assert.equal(trace().filter(row=>row.method==='turn/steer').length,1)
+  assert.equal((await history()).entries.filter(e=>e.text==='slow').length,1)
+})
+
+test('an ambiguous steer receipt remains unknown on duplicate submission',async t=>{
+  const {send,trace}=await fixture(t)
+  for(let i=0;i<2;i++) await assert.rejects(send('bad'),e=>!e.notSent)
+  assert.equal(trace().filter(row=>row.method==='turn/steer').length,1)
+})

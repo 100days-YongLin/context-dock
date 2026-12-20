@@ -82,7 +82,12 @@ export function hubAccess({dataDir,write,authToken,adminToken,fresh,known}) {
     if (!steer) job.type='direct:restricted'
     job.payload.accessLimit='default'
   }
-  return {set,report,view,restrict}
+  // Preserve explicit task and Hub ceilings through queueing. Inherit still
+  // delegates the device policy to the executing Worker's local settings.
+  function queueLimited(page,node,host) {
+    return taskLimited(page,node) || limits.has(host)
+  }
+  return {set,report,view,restrict,queueLimited}
 }
 
 // The executor only needs the selected instruction, never the pending FIFO.

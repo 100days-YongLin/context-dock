@@ -17,8 +17,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+
+import app.mindflow.mobile.CanvasTabState.Group;
+import app.mindflow.mobile.CanvasTabState.Tab;
 
 import static app.mindflow.mobile.WorkspaceProtocol.str;
 
@@ -28,15 +32,9 @@ final class CanvasTabs extends LinearLayout {
     private final WorkspaceWidgets w;
     private final Consumer<String> choose;
     private final Track groups,pages;
-    private final Map<String,String> history=new LinkedHashMap<>();
+    private final CanvasTabState state=new CanvasTabState();
     private JSONArray index;
     private String current="";
-
-    private static final class Group {
-        final String label;
-        final Map<String,String> pages=new LinkedHashMap<>();
-        Group(String label) { this.label=label; }
-    }
 
     CanvasTabs(WorkspaceWidgets widgets,Runnable search,Consumer<String> choose) {
         super(widgets.activity);
@@ -65,7 +63,7 @@ final class CanvasTabs extends LinearLayout {
     void clear() {
         current="";
         index=null;
-        history.clear();
+        state.clear();
         groups.reset();
         pages.reset();
         setVisibility(GONE);
@@ -90,19 +88,10 @@ final class CanvasTabs extends LinearLayout {
         if (active==null) { clear(); return; }
         index=rows;
         current=selected;
-        history.entrySet().removeIf(e->!directory.containsKey(e.getKey()) ||
-            !directory.get(e.getKey()).pages.containsKey(e.getValue()));
-        history.put(active,selected);
-        groups.reset();
-        pages.reset();
-        for (Map.Entry<String,Group> entry:directory.entrySet()) {
-            Group group=entry.getValue();
-            String target=history.get(entry.getKey());
-            if (target==null) target=group.pages.keySet().iterator().next();
-            groups.addTab(group.label,target,group.pages.size(),active.equals(entry.getKey()));
-        }
-        for (Map.Entry<String,String> item:directory.get(active).pages.entrySet())
-            pages.addTab(item.getValue(),item.getKey(),0,selected.equals(item.getKey()));
+        List<Tab> oldGroups=state.groups,oldPages=state.pages;
+        state.update(directory,active,selected);
+        if (state.groups!=oldGroups) groups.bind(state.groups);
+        if (state.pages!=oldPages) pages.bind(state.pages);
         setVisibility(VISIBLE);
     }
 
@@ -126,6 +115,11 @@ final class CanvasTabs extends LinearLayout {
             active=null;
             row.removeAllViews();
             reveal=true;
+        }
+
+        void bind(List<Tab> tabs) {
+            reset();
+            for (Tab tab:tabs) addTab(tab.label,tab.target,tab.count,tab.selected);
         }
 
         void addTab(String label,String id,int count,boolean selected) {

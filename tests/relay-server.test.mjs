@@ -151,10 +151,13 @@ test('disconnected phone drops unclaimed work and excess requests leave control 
   const controller=new AbortController()
   const received=once(server,'request')
   const pending=call('request',mac,{deviceId,body:write},{},controller.signal)
-  await received
+  const [,response]=await received
+  const closed=once(response,'close')
   controller.abort()
   await assert.rejects(pending,{name:'AbortError'})
-  await delay(30)
+  // The relay cancels unclaimed writes on response close, not on client abort.
+  await closed
+  assert.equal(response.writableFinished,false)
   assert.equal((await call('poll',mac,share)).job,null)
   const sent=Array.from({length:9},()=>call('request',mac,{deviceId,body:snap}))
   assert.equal((await Promise.race(sent)).status,429)

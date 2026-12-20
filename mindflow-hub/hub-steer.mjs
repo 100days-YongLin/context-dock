@@ -81,7 +81,7 @@ export function hubSteer({workers,fresh,owner,queueSession,read}) {
               (!q.expectedHost || q.expectedHost===worker.id) && q.text.trim()===payload.node.prompt))) refuse()
     }
     payload[turnGuard]=check
-    payload[taskScope]={pageId,nodeId:node.id,expectedSessionId:sid}
+    payload[taskScope]={pageId,nodeId:node.id,expectedSessionId:sid,queueId:itemId}
   }
   return {proof,queueTurn,prepare,bind}
 }

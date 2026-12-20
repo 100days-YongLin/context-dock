@@ -425,6 +425,7 @@ public final class WorkspaceView extends FrameLayout {
         pendingForms.clear();
         drafts.clear();
         uncertain.clear();
+        writes.prune("");
         answered.clear();
         clearFile();
         node=chat=page=null;
@@ -447,8 +448,8 @@ public final class WorkspaceView extends FrameLayout {
 
     private static String owner(JSONObject page,JSONObject node) {
         return scope(str(page,"id"))+scope(str(node,"id"))+scope(str(node,"runtime"))
-            +(handoff(node)?scope(executionWorker(node)):"")
-            +scope(str(node,"agent"))+scope(str(node,"planId"))+str(node,"orcaSessionId");
+            +scope(handoff(node)?"handoff:"+executionWorker(node):"host:"+str(node,"host"))
+            +scope(str(node,"agent"))+scope(str(node,"planId"))+scope(str(node,"orcaSessionId"));
     }
 
     private boolean canNavigateCanvases() {
@@ -511,10 +512,7 @@ public final class WorkspaceView extends FrameLayout {
         if (next!=null) {
             // A tap can be delivered from a row retained across overview polls.
             JSONObject current=find(array(page,"nodes"),str(next,"id"));
-            if (current==null || !str(current,"orcaSessionId").equals(str(next,"orcaSessionId"))
-                    || !str(current,"runtime").equals(str(next,"runtime"))
-                    || !str(current,"planId").equals(str(next,"planId"))
-                    || !str(current,"agent").equals(str(next,"agent"))) {
+            if (current==null || !owner(page,current).equals(owner(page,next))) {
                 status("任务或会话已变化，请重新选择。");
                 refresh();
                 return;
@@ -775,6 +773,17 @@ public final class WorkspaceView extends FrameLayout {
             node=next;
             restoreDraft();
         }
+        // A host label is not an authorization grant. A change is enough to
+        // invalidate the visible composer, even if both hosts report the same SID.
+        if (next!=null && !handoff(node) && !handoff(next)
+                && !str(node,"host").equals(str(next,"host")) && sid.equals(str(next,"orcaSessionId"))) {
+            clearFile();
+            if (textFile!=null) textFile.cancel();
+            if (!verifyWorkspace()) return;
+            open(null);
+            status("执行设备信息已变化，请重新选择任务。");
+            return;
+        }
         if (next==null || (!sid.isEmpty() && !sid.equals(str(next,"orcaSessionId"))) ||
                 !str(node,"runtime").equals(str(next,"runtime")) ||
                 !str(node,"agent").equals(str(next,"agent")) ||
@@ -845,6 +854,7 @@ public final class WorkspaceView extends FrameLayout {
             drafts.keySet().removeIf(key->key.startsWith(prefix));
             pendingForms.keySet().removeIf(key->key.startsWith(prefix));
             uncertain.removeIf(key->key.startsWith(prefix));
+            writes.prune(prefix);
             answered.removeIf(key->key.startsWith(prefix));
         }
     }
@@ -876,7 +886,7 @@ public final class WorkspaceView extends FrameLayout {
             // An unbound task may have been started by another device.
             // Its new session must not inherit a locally composed message.
             restoreDraft();
-            if (uncertain.remove(previous)) uncertain.add(owner());
+            if (uncertain.contains(previous)) uncertain.add(owner());
         }
         reading=false;
         checkingWrite=configuring;
@@ -1135,9 +1145,7 @@ public final class WorkspaceView extends FrameLayout {
         updateSend();
     }
 
-    // A projected handle is bound to the queue revision and original session.
-    // Retain it across lost responses and backgrounding, never replay the write.
-    private final Set<String> withdrawals=new HashSet<>();
+    private final WorkspaceWrites writes=new WorkspaceWrites();
 
     private boolean emptyForWithdrawal() {
         return editor.length()==0 && !drafts.containsKey(owner()) && !images.any() && !images.busy()
@@ -1164,8 +1172,8 @@ public final class WorkspaceView extends FrameLayout {
             status("输入框或附件已变化，未撤回消息。");
             return;
         }
-        if (withdraw && !withdrawals.add(str(input,"itemId"))) {
-            status("已请求撤回，请核对队列，勿重复操作。");
+        if (!writes.claimQueue(owner(),input,node)) {
+            status("已请求发送或撤回，请核对队列，勿重复操作。");
             refresh();
             return;
         }
@@ -1186,13 +1194,10 @@ public final class WorkspaceView extends FrameLayout {
             writing=false;
             checkingWrite=true;
             JSONObject snap=result==null?null:result.optJSONObject("snapshot");
-            JSONObject updated=sentTo(snap,str(input,"pageId"))
-                ?find(array(array(snap,"pages").optJSONObject(0),"nodes"),str(input,"nodeId")):null;
-            boolean confirmed=error==null && QueueControls.acknowledged(input,updated)
-                && original.equals(owner(page,updated))
-                && (!snap.has("connectionId") || snapshotConnection.equals(snap.opt("connectionId")));
+            JSONObject updated=error==null?dispatchTarget(snap,input,original):null;
+            boolean confirmed=QueueControls.acknowledged(input,updated);
             if (withdraw) {
-                String text=confirmed && queuedTarget(snap,input,original)!=null
+                String text=confirmed
                     ?QueueControls.withdrawnText(result,input,updated):null;
                 if (text==null) status(writeReason(error)+"撤回结果未确认，请核对原会话和队列，勿重复操作。");
                 else if (!emptyForWithdrawal()) status("消息已撤回，输入框或附件已变化，未覆盖草稿。");
@@ -1693,36 +1698,25 @@ public final class WorkspaceView extends FrameLayout {
 
     private void confirm(String heading,String detail,String action,Runnable yes) {
         String expected=owner();
+        int epoch=generation;
         dialog=new AlertDialog.Builder(activity).setTitle(heading).setMessage(detail)
             .setNegativeButton("取消",null).setPositiveButton(action,(d,i)->{
-                if (node!=null && expected.equals(owner()) && !paused && !closed) yes.run();
+                if (dialog==d && generation==epoch && node!=null && expected.equals(owner()) && !paused && !closed) {
+                    dialog=null;
+                    yes.run();
+                }
             }).show();
     }
 
     // runNode returns one page, without the all-pages directory or normally a
     // connectionId. Cloud replies are scoped by workspaceKey, LAN by its epoch.
-    private JSONObject queuedTarget(JSONObject result,JSONObject input,String original) {
-        String id=str(input,"pageId"), session=str(input,"expectedSessionId");
-        if (!sentTo(result,id) || session.isEmpty() || !original.equals(owner())
-                || (cloud!=null && !cloud.canRetain(workspaceKey,id))
-                || (result.has("connectionId") && !snapshotConnection.equals(result.opt("connectionId"))))
-            return null;
-        JSONObject current=array(result,"pages").optJSONObject(0);
-        JSONObject next=find(array(current,"nodes"),str(input,"nodeId"));
-        if (next==null || !original.equals(owner(current,next)) || !session.equals(str(next,"orcaSessionId"))
-                || !str(node,"host").equals(str(next,"host"))) return null;
-        return next;
-    }
-
-    // A page alone cannot confirm a photo send. A first message can allocate a SID.
-    private boolean photoTarget(JSONObject result,JSONObject input) {
-        if (!sentTo(result,str(input,"pageId")) || (result.has("connectionId")
-                && !snapshotConnection.equals(result.opt("connectionId")))) return false;
-        JSONObject fresh=find(array(array(result,"pages").optJSONObject(0),"nodes"),str(input,"nodeId"));
-        String expected=str(input,"expectedSessionId");
-        return fresh!=null && direct(fresh) && !handoff(fresh) && !unconfirmed(fresh)
-            && str(node,"agent").equals(str(fresh,"agent"))
-            && (expected.isEmpty()?!str(fresh,"orcaSessionId").isEmpty():expected.equals(str(fresh,"orcaSessionId")));
+    private JSONObject dispatchTarget(JSONObject result,JSONObject input,String original) {
+        if (!original.equals(owner())) return null;
+        // Legacy single-page shares have no connectionId. CloudClient already
+        // checks the selected workspace and page. Never grant queue/steer by fallback.
+        if (cloud!=null && (!snapshotConnection.isEmpty() || input.has("op") || input.has("steerToken"))
+                && !cloud.canRetain(workspaceKey,str(input,"pageId"))) return null;
+        return WorkspaceWrites.receipt(result,input,node,snapshotConnection);
     }
 
     private void write(String op,String prompt,String questionId) {
@@ -1730,7 +1724,8 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void write(String op,String prompt,String questionId,String turn) {
-        if (paused || closed || writing || downloading || node==null || content.getVisibility()!=VISIBLE) return;
+        if (paused || closed || writing || downloading || managing || configuring || node==null
+                || content.getVisibility()!=VISIBLE) return;
         boolean stopping=op.equals("stopNode"), answer=!questionId.isEmpty();
         boolean transfer=handoff(node);
         if (unconfirmed(node) || (transfer?(stopping || answer || prompt.trim().isEmpty() || !canStartThread()):historical(node))
@@ -1749,9 +1744,18 @@ public final class WorkspaceView extends FrameLayout {
             return;
         }
         String original=owner();
+        // A different successful send can clear the visible warning, but
+        // cannot acknowledge an older draft or answer with a lost receipt.
+        if (!stopping && !uncertain.contains(original) && writes.unresolved(original,input,answer?formKey:"")) {
+            uncertain.add(original);
+            status(UNCERTAIN);
+            if (!answer) sendMessage(turn);
+            return;
+        }
         // Claim before dispatch. A lifecycle interruption can discard the callback.
         if (answer && !answered.add(formKey)) return;
         String question=formKey;
+        String claim=stopping?null:writes.claim(original,input,answer?question:"");
         String submitted=editor.getText().toString();
         int token=++generation;
         catalogPending=false;
@@ -1770,7 +1774,7 @@ public final class WorkspaceView extends FrameLayout {
             writing=false;
             boolean queued=!stopping && !answer && error==null && result!=null
                 && Boolean.TRUE.equals(result.opt("dispatchQueued"));
-            JSONObject next=queued?queuedTarget(result,input,original):null;
+            JSONObject next=stopping || transfer || error!=null?null:dispatchTarget(result,input,original);
             checkingWrite=true;
             send.setText("核对中…");
             editor.setEnabled(true);
@@ -1779,18 +1783,20 @@ public final class WorkspaceView extends FrameLayout {
                 JSONObject updated=find(array(array(result,"pages").optJSONObject(0),"nodes"),str(input,"nodeId"));
                 if (newThread(updated,str(input,"expectedSessionId"))) confirmedThread=str(updated,"orcaSessionId");
             }
-            boolean photoReceipt=!photos || transfer || queued || (result!=null
-                && Boolean.FALSE.equals(result.opt("dispatchQueued")) && photoTarget(result,input));
-            boolean steerReceipt=turn==null || (result!=null && Boolean.FALSE.equals(result.opt("dispatchQueued"))
-                && queuedTarget(result,input,original)!=null);
-            if (error!=null || result==null || !photoReceipt || !steerReceipt || (transfer && confirmedThread.isEmpty()) || (queued && next==null)
-                    || (!stopping && !sentTo(result,str(input,"pageId")))) {
+            boolean accepted=transfer?!confirmedThread.isEmpty():next!=null
+                && (!photos || result.opt("dispatchQueued") instanceof Boolean)
+                && (turn==null || Boolean.FALSE.equals(result.opt("dispatchQueued")))
+                && (!answer || !Boolean.TRUE.equals(result.opt("dispatchQueued")));
+            if (error!=null || result==null || (!stopping && !accepted)) {
                 if (answer) answered.remove(question);
                 uncertain.add(original);
                 String reason=writeReason(error);
                 status(reason+(stopping?"":answer?"已保留答复。":turn!=null?"插队草稿已保留。":"已保留草稿。")+UNCERTAIN);
             } else {
-                if (!stopping) uncertain.remove(original);
+                if (!stopping) {
+                    writes.confirmed(original,claim);
+                    uncertain.remove(original);
+                }
                 if (answer) pendingForms.remove(original);
                 if (!stopping && !answer) {
                     if (submitted.equals(editor.getText().toString())) {
@@ -1804,7 +1810,7 @@ public final class WorkspaceView extends FrameLayout {
                 status(stopping?"已请求停止，请核对任务状态。":Boolean.TRUE.equals(result.opt("dispatchQueued"))?"":
                     answer?("confirmed".equals(str(result,"answerDelivery"))?"答复已确认。":"已请求答复，请核对结果。"):
                     "已提交，请核对对话记录。");
-                if (next!=null && next.opt("queueCount") instanceof Integer && next.optInt("queueCount")>0
+                if (queued && next!=null && next.opt("queueCount") instanceof Integer && next.optInt("queueCount")>0
                         && new WorkspaceTaskState(next,chat).queue) {
                     page=array(result,"pages").optJSONObject(0);
                     node=next;

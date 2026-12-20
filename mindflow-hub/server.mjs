@@ -295,6 +295,8 @@ export function createStandaloneHub({
   const pendingJobs = new Map()
   const runningNodeLocks = new Set()
   const messageQueue=createMessageQueue({hub:true,queueTurn:(...args)=>steering.queueTurn(...args),
+    queueLimited:(page,node,host)=>runtimeOf(node)==='direct' &&
+      access.queueLimited(page,node,host || node.host || page.projectHost),
     dir:path.join(dataDir,'queue-payloads'),read:readState,save:saveState,send:executeNodeRun,changed:broadcastChanged
   })
   const browserSseClients = new Set()
@@ -375,7 +377,7 @@ export function createStandaloneHub({
         reject(Object.assign(Error(`算力机器「${target.label}」响应超时 (${Math.round(timeoutMs / 1000)}s)`),{notSent:true}))
       }, timeoutMs)
 
-      pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type, target,
+      pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type, target,steer:job.type==='direct:steer',
         directRun:type==='runNode' && job.type!==type, expectedWorker:(strict || job.type!==type) && target.id })
 
       if (target.pollRes) {
@@ -1822,7 +1824,7 @@ export function createStandaloneHub({
       bots.beginTurn(input,st)
       dispatchHosts.set(lockKey,target?.id || targetHost)
       const payload = {
-        [taskScope]:{pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId || '',fresh:!!compatibility},
+        [taskScope]:{pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId || '',fresh:!!compatibility,queueId},
         workDir,
         ...(direct && typeof node.backgroundBrowser==='boolean' && {
           backgroundBrowser:node.backgroundBrowser && !source && !command && !input.workflow && !input.questionRelay &&

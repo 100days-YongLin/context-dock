@@ -354,6 +354,29 @@ test('the Hub receipt wins over the current busy state without exposing its inte
   }
 })
 
+test('legacy handoff placeholders never authorize a queue preview on LAN or cloud',async()=>{
+  const {node,snap,lan,cloud,writes}=fixture()
+  snap.hubMode='standalone'
+  node.runtime='orca'
+  node.messageQueue=[{text:'fixture queued text',expectedHost:'w',expectedSessionId:'s'}]
+  node.launchedHost='w'
+  assert.deepEqual((await lan('getSnapshot',{})).pages[0].nodes[0].queuePreview,['fixture queued text'])
+  // The handoff exception allows execution selection despite a host mismatch.
+  // Queue privacy still depends on the original launch binding.
+  for (const placeholder of ['local','auto']) {
+    node.launchedHost=placeholder
+    for (const view of [await lan('getSnapshot',{}),await cloud('getSnapshot',{},false),await cloud('getSnapshot',{})]) {
+      const card=view.pages[0].nodes[0]
+      assert.equal(card.queueCount,1)
+      assert.deepEqual(card.queuePreview,[])
+      assert.equal(card.queueItems,undefined)
+      assert.equal(card.canQueue,false)
+      assert.doesNotMatch(JSON.stringify(view),/fixture queued text/)
+    }
+  }
+  assert.equal(writes.length,0)
+})
+
 test('rebound queue text stays private and a changed device cannot confirm enqueue',async()=>{
   const f=fixture()
   f.node.messageQueue=[{text:'previous session',expectedSessionId:'old'}]

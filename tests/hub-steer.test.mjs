@@ -304,3 +304,54 @@ test('stopping one canvas does not cancel a same-ID steer on another canvas',asy
   await finish(jobs[1],{result:{workerId:'book',mode:'interrupt',orcaSessionId:otherSid}})
   assert.ok((await first).ok && (await stop).ok)
 })
+
+for (const patch of [{ok:null},{result:{workerId:'book',orcaSessionId:sid,mode:'steered',delivery:'confirmed',notSent:true}}])
+  test('a contradictory or incomplete acknowledgement must not consume the selected item / '+JSON.stringify(patch),async t=>{
+    const {call,take,finish,read}=await fixture(t)
+    const pending=call(now)
+    const job=await take(pending)
+    await finish(job,patch)
+    assert.equal((await pending).ok,false)
+    assert.deepEqual(read().messageQueue.map(x=>x.id),['q_first','q_second'])
+    assert.ok(read().messageQueue[1].sendError)
+  })
+
+test('a receipt for an earlier turn cannot confirm the same request on a later turn',async t=>{
+  const {call,take,finish,beat,unclaimed,start}=await fixture(t)
+  const pending=call(run)
+  await finish(await take(pending))
+  assert.equal((await pending).ok,true)
+  await start()
+  const next='22222222-2222-4222-8222-222222222222'
+  await beat({...agent,steerTurnId:next,updatedAt:300})
+  assert.equal((await call({...run,expectedTurnId:next})).ok,false)
+  await unclaimed(0)
+})
+
+for (const active of [true,false]) test('queued text retains the ceiling in force at enqueue / '+(active?'steer':'idle'),async t=>{
+  const {call,take,finish,limit,beat,start}=await fixture(t,{messageQueue:[]})
+  await limit('default')
+  const itemId='q_policy123'
+  assert.equal((await call({...target,op:'enqueue',itemId,text:'under ceiling'})).ok,true)
+  await limit('full')
+  await start()
+  await beat(active?agent:{...agent,state:'done',steerTurnId:undefined,updatedAt:300})
+  const pending=call({...target,op:'sendNow',itemId,...(active && {expectedTurnId:turn})})
+  const job=await take(pending)
+  await finish(job,{ok:false,result:{notSent:true}})
+  assert.equal((await pending).ok,false)
+  assert.equal(job.payload.accessLimit,'default')
+  assert.equal(job.type,active?'direct:steer':'direct:restricted')
+})
+
+test('queue restrictions stay private on snapshots and withdrawal',async t=>{
+  const {call,limit,snapshot,read}=await fixture(t,{messageQueue:[]})
+  await limit('default')
+  const itemId='q_withdraw123'
+  assert.equal((await call({...target,op:'enqueue',itemId,text:'private ceiling'})).ok,true)
+  assert.equal(read().messageQueue[0].accessLimit,'default')
+  assert.ok(!Object.hasOwn((await snapshot()).messageQueue[0],'accessLimit'))
+  const result=await call({...target,op:'withdraw',itemId})
+  assert.equal(result.output.withdrawn.text,'private ceiling')
+  assert.ok(!Object.hasOwn(result.output.withdrawn,'accessLimit'))
+})

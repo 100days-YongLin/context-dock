@@ -81,16 +81,47 @@ async function post(route,payload,account,signal) {
 const actions=new Set(['mindflow.getSnapshot','mindflow.readChat','mindflow.runNode','mindflow.stopNode','mindflow.claimDelivery'])
 const redact=(value,secrets)=>typeof value==='string' && secrets.some(k=>k && value.includes(k))?'[已隐藏]':value
 
+const pageKey=id=>valid(id) && !!id.trim()
+
+// Resolve only snapshot reads against a live directory. Never substitute a
+// different target for chat, file or task operations.
+function canvasSelection(snap,preferred) {
+  if (!Array.isArray(snap?.pages) || snap.remoteUnavailable) fail('画布暂不可用，请检查连接')
+  const counts=new Map()
+  for (const page of snap.pages) {
+    if (pageKey(page?.id)) counts.set(page.id,(counts.get(page.id) || 0)+1)
+  }
+  const pages=snap.pages.filter(p=>counts.get(p?.id)===1 && Array.isArray(p.nodes))
+  const page=pages.find(p=>p.id===preferred) || pages[0]
+  if (!page) fail('没有可用画布，请在 Mac 核对')
+  return {page,canvasIndex:pages.map(({id,title})=>({id,title:typeof title==='string'?title.slice(0,256):''}))}
+}
+
+async function cloudAction(s,body,call,scope) {
+  const {name,input={}}=body
+  if (!s.allPages) return mobileAction(body,s.pageId,call,s.device,scope)
+  if (name!=='mindflow.getSnapshot') return mobileAction(body,input.pageId,call,s.device,scope)
+  if (Object.keys(input).some(k=>k!=='pageId')) fail('请求无效，请刷新当前画布')
+  const snap=await call(name,{})
+  const {page,canvasIndex}=canvasSelection(snap,input.pageId ?? s.pageId)
+  if (input.pageId && input.pageId!==page.id && snap.pages.some(p=>p?.id===input.pageId))
+    fail('画布标识不唯一或画布不可用，请在 Mac 核对')
+  // Use the same revision for the directory and the single-page projection.
+  const view=await mobileAction({name,input:{pageId:page.id}},page.id,()=>({pages:[page]}),s.device,scope)
+  return {...view,allPages:true,canvasIndex}
+}
+
 async function execute(s,body,call,scope,changed) {
   const {name,input={}}=body
   if (!actions.has(name) || !record(input) || Object.keys(body).some(k=>!['name','input'].includes(k)) ||
-      (name!=='mindflow.getSnapshot' && (input.pageId!==s.pageId || typeof input.expectedSessionId!=='string')) ||
+      (('pageId' in input || name!=='mindflow.getSnapshot') && !pageKey(input.pageId)) ||
+      (name!=='mindflow.getSnapshot' && typeof input.expectedSessionId!=='string') ||
       (name==='mindflow.runNode' && !valid(input.requestId))) fail('请求无效，请刷新当前画布')
   const write=name==='mindflow.runNode' || name==='mindflow.stopNode'
   if (write && s.writing) fail('正在处理上一条指令，请稍后核对')
   if (write) s.writing=true
   try {
-    const output=await mobileAction(body,s.pageId,call,s.device,scope)
+    const output=await cloudAction(s,body,call,scope)
     const secrets=[s.account.token,scope.token]
     if (name==='mindflow.claimDelivery') {
       if (!Buffer.isBuffer(output.buffer) || secrets.some(k=>k && output.buffer.includes(k))) fail('文件不可领取，请在原设备核对')
@@ -101,7 +132,8 @@ async function execute(s,body,call,scope,changed) {
     if (name==='mindflow.getSnapshot') {
       // Stable across relay device rotations. Never use this marker as authorization.
       projected.connectionId=createHmac('sha256',s.account.token)
-        .update(JSON.stringify(['mindflow.mobile.connection.v1',s.binding,s.pageId])).digest('hex')
+        .update(JSON.stringify(s.allPages?['mindflow.mobile.all-pages.v1',s.binding]:
+          ['mindflow.mobile.connection.v1',s.binding,s.pageId])).digest('hex')
     }
     return {ok:true,output:projected}
   } finally { if (write) s.writing=false }
@@ -120,7 +152,8 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
 
   // Bind the choice to this exact login and workspace, without saving Hub
   // credentials, vault paths, titles or reusable relay identifiers.
-  function choice(pageId,binding) {
+  function choice(pageId,binding,allPages) {
+    if (allPages) return {pageId,allPages:true,key:digest([account.username,account.token,binding,pageId,'allPages'])}
     return {pageId,key:digest([account.username,account.token,binding,pageId])}
   }
   function remember(auto) {
@@ -182,7 +215,8 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
     if (active) guard(active)
     if (account && account.expiresAt<=Date.now()) forget(invalid)
     return {username:account?.username || '',running:!!active,online:!!active?.online,
-      pageId:active?.pageId || '',label:active?.label || '',error,...(preference && {autoConnect:true})}
+      pageId:active?.pageId || '',label:active?.label || '',error,...(preference && {autoConnect:true}),
+      ...((active || preference)?.allPages===true && {allPages:true})}
   }
 
   async function run(s,{id,body}) {
@@ -244,10 +278,10 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
     }
   }
 
-  function activate(page,settings,binding,title) {
+  function activate(page,settings,binding,title,allPages) {
     const secrets=[account.token,settings.token]
     const label=redact(display(title || page.title || '', '画布'),secrets)
-    const s=active={shareId:randomUUID(),account,binding,hubToken:settings.token,pageId:page.id,label,
+    const s=active={shareId:randomUUID(),account,binding,hubToken:settings.token,pageId:page.id,label,allPages,
       name:redact(display(os.hostname().replace(/\.local$/i,''),'MindFlow Mac'),secrets),
       controller:new AbortController(),inFlight:0,seen:new Set(),
       device:{id:randomUUID(),hash:randomBytes(32).toString('hex'),sent:new Set()}}
@@ -257,7 +291,7 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
     void poll(s)
   }
 
-  async function connect(pageId,binding,current,title,automatic) {
+  async function connect(pageId,binding,current,title,automatic,allPages) {
     const check=()=>{
       current()
       if (!account || account.expiresAt<=Date.now()) { forget(invalid);fail(invalid) }
@@ -271,7 +305,7 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
           error=invalid
           fail(invalid)
         }
-        if (saved.auto?.key!==preference?.key || saved.auto?.pageId!==pageId) {
+        if (saved.auto?.key!==preference?.key || saved.auto?.pageId!==pageId || (saved.auto?.allPages===true)!==allPages) {
           preference=null
           fail('分享设置已变更，请重新选择画布')
         }
@@ -296,13 +330,13 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
       return
     }
     let page
-    try { page=findMobilePage(snap,pageId) }
+    try { page=allPages?canvasSelection(snap,pageId).page:findMobilePage(snap,pageId) }
     catch {
       remember(null)
       fail('画布不可用，请刷新后重新选择')
     }
     backoff=500
-    activate(page,settings,binding,title)
+    activate(page,settings,binding,title,allPages)
   }
 
   async function restore() {
@@ -312,11 +346,12 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
     const controller=pending=new AbortController()
     try {
       const binding=digest(scope()),{pageId,key}=preference
-      if (choice(pageId,binding).key!==key) {
+      const allPages=preference.allPages===true
+      if (choice(pageId,binding,allPages).key!==key) {
         remember(null)
         fail('工作区或连接已切换，请重新选择画布')
       }
-      await connect(pageId,binding,()=>controller.signal.throwIfAborted(),null,true)
+      await connect(pageId,binding,()=>controller.signal.throwIfAborted(),null,true,allPages)
     } catch (e) {
       if (!controller.signal.aborted) error=safe(e)
     } finally { if (pending===controller) pending=null }
@@ -326,8 +361,10 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
   async function manage(input={}) {
     const {op}=input || {}
     const auth=op==='cloudLogin' || op==='cloudRegister'
-    const fields=auth?['username','password','pageId']:op==='cloudStart'?['pageId','label','remember']:[]
+    const fields=auth?['username','password','pageId','allPages']:op==='cloudStart'?['pageId','label','remember','allPages']:[]
     if (!record(input) || Object.keys(input).some(k=>k!=='op' && !fields.includes(k))) fail('无效的账号操作')
+    const allPages=Object.hasOwn(input,'allPages')
+    if (allPages && (input.allPages!==true || !pageKey(input.pageId))) fail('请明确选择分享画布')
     if (op==='cloudStatus') return status()
     if (op==='cloudStop' || op==='cloudLogout') {
       error=''
@@ -364,8 +401,8 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
         error=''
         if (auto) {
           try {
-            remember(choice(input.pageId,binding))
-            await connect(input.pageId,binding,current,null,true)
+            remember(choice(input.pageId,binding,allPages))
+            await connect(input.pageId,binding,current,null,true,allPages)
           } catch (e) {
             current()
             if (account) error='已登录，未能分享。'+safe(e)
@@ -379,8 +416,8 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
         if (active) retire()
         clearTimeout(retry)
         const binding=digest(scope())
-        remember(input.remember?choice(input.pageId,binding):null)
-        await connect(input.pageId,binding,current,input.label,!!input.remember)
+        remember(input.remember?choice(input.pageId,binding,allPages):null)
+        await connect(input.pageId,binding,current,input.label,!!input.remember,allPages)
       }
       return status()
     } catch (e) {

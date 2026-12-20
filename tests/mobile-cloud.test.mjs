@@ -438,3 +438,103 @@ test('cloud snapshot connectionId survives a restart but isolates page, workspac
   assert.equal(new Set([first,other,moved,renewed]).size,4)
   assert.ok(f.actions.every(a=>a.name==='mindflow.getSnapshot'))
 })
+
+async function cloudRequest(f,name,input={}) {
+  await until(()=>f.deliver)
+  const deliver=f.deliver,id='job-'+f.results.length
+  deliver(job(id,name,input))
+  await until(()=>deliver!==f.deliver && f.results.some(item=>item.id===id))
+  return f.results.find(item=>item.id===id).response
+}
+
+test('allPages projects one live page, keeps the directory minimal and restores after preferred page deletion',async t=>{
+  const f=fixture(t)
+  for (const bad of [{allPages:true},{pageId:'p',allPages:'true'},{pageId:'p',allPages:false}])
+    await assert.rejects(f.manage({...login,...bad}))
+  assert.equal(f.calls.length,0)
+  const state=await f.manage({...login,pageId:'other',allPages:true})
+  assert.equal(state.allPages,true)
+  assert.deepEqual(f.calls[0].data,{username:login.username,password:login.password})
+  const first=(await cloudRequest(f,'getSnapshot')).output
+  assert.equal(first.activePageId,'other')
+  assert.equal(first.allPages,true)
+  assert.deepEqual(first.canvasIndex,[{id:'p',title:'Demo'},{id:'other',title:'foreign'}])
+  assert.deepEqual(first.pages.map(p=>p.id),['other'])
+  assert.match(first.connectionId,/^[a-f0-9]{64}$/)
+  assert.equal(f.actions.length,2)
+  assert.ok(!JSON.stringify(first).includes('sid'))
+  f.snap.pages.push({id:'new',title:'Added',nodes:[],private:true})
+  const selected=(await cloudRequest(f,'getSnapshot',{pageId:'p'})).output
+  assert.equal(selected.activePageId,'p')
+  assert.deepEqual(selected.pages.map(p=>p.id),['p'])
+  assert.deepEqual(selected.canvasIndex.at(-1),{id:'new',title:'Added'})
+  assert.equal(selected.connectionId,first.connectionId)
+  for (const bad of [{pageId:''},{pageId:123},{pageId:null},{allPages:true}])
+    assert.equal((await cloudRequest(f,'getSnapshot',bad)).ok,false)
+  f.snap.pages.push({...f.snap.pages[1]})
+  assert.equal((await cloudRequest(f,'getSnapshot',{pageId:'other'})).ok,false)
+  f.snap.pages.pop()
+  f.snap.pages.splice(1,1)
+  const fallback=(await cloudRequest(f,'getSnapshot',{pageId:'other'})).output
+  assert.equal(fallback.activePageId,'p')
+  assert.deepEqual(fallback.canvasIndex.map(p=>p.id),['p','new'])
+  await f.clients[0].stop()
+  f.deliver=null
+  f.manage=f.open()
+  const restored=await f.clients.at(-1).restore()
+  assert.equal(restored.allPages,true)
+  assert.equal(restored.pageId,'p')
+  assert.equal((await cloudRequest(f,'getSnapshot')).output.connectionId,first.connectionId)
+  assert.equal((await f.manage({op:'cloudStop'})).allPages,undefined)
+  f.deliver=null
+  await f.manage(start)
+  const single=(await cloudRequest(f,'getSnapshot')).output
+  assert.notEqual(single.connectionId,first.connectionId)
+  for (const key of ['allPages','canvasIndex']) assert.ok(!(key in single))
+  assert.equal((await cloudRequest(f,'getSnapshot',{pageId:'new'})).ok,false)
+  assert.ok(!JSON.stringify(single).includes('Added'))
+})
+
+test('allPages actions require explicit live targets and isolate deliveries even for identical nodes',async t=>{
+  const f=fixture(t)
+  f.snap.pages[1]={...f.snap.pages[0],id:'other'}
+  await f.manage(login)
+  assert.equal((await f.manage({...start,allPages:true,remember:true})).allPages,true)
+  const second={...target,pageId:'other'}
+  const chat=(await cloudRequest(f,'readChat',second)).output
+  const fileId=chat.files[0].id
+  assert.equal((await cloudRequest(f,'claimDelivery',{...target,fileId})).ok,false)
+  assert.equal((await cloudRequest(f,'claimDelivery',{...second,fileId})).ok,true)
+  assert.equal((await cloudRequest(f,'runNode',{...send,...second})).ok,true)
+  assert.equal((await cloudRequest(f,'stopNode',second)).ok,true)
+  for (const name of ['mindflow.runNode','mindflow.stopNode','mindflow.downloadTaskFile']) {
+    const calls=f.actions.filter(a=>a.name===name)
+    assert.equal(calls.length,1)
+    assert.equal(calls[0].input.pageId,'other')
+  }
+  f.snap.pages.pop()
+  const before=f.actions.length
+  for (const name of ['readChat','runNode','stopNode','claimDelivery']) {
+    const input=name==='runNode'?{...send,requestId:'new'}:name==='claimDelivery'?{...target,fileId}:target
+    const {pageId,...missing}=input
+    for (const bad of [missing,{...input,pageId:'other'},{...input,pageId:' '}])
+      assert.equal((await cloudRequest(f,name,bad)).ok,false)
+  }
+  assert.ok(f.actions.slice(before).every(a=>a.name==='mindflow.getSnapshot'))
+})
+
+test('single-page grants cannot be upgraded by changing the stored flag or request fields',async t=>{
+  const f=fixture(t)
+  await f.manage({...login,op:'cloudRegister',pageId:'p'})
+  assert.equal((await cloudRequest(f,'getSnapshot',{allPages:true})).ok,false)
+  await f.clients[0].stop()
+  const saved=JSON.parse(fs.readFileSync(f.file))
+  saved.auto.allPages=true
+  fs.writeFileSync(f.file,JSON.stringify(saved))
+  f.manage=f.open()
+  const state=await f.clients.at(-1).restore()
+  assert.equal(state.running,false)
+  assert.equal(state.allPages,undefined)
+  await f.manage({op:'cloudLogout'})
+  assert.equal((await f.manage({...login,op:'cloudRegister',pageId:'p',allPages:true})).allPages,true)
+})

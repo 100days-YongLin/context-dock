@@ -74,11 +74,7 @@
     const initialHost=locked?findHostMeta(preferredHost):hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
     const modelKey=source && (!spawning || isDirectTask(source))?source.agent+'::'+(source.model || 'default'):'';
     function defaultEngine(host,preferred) {
-      const detected=preferredDirectAgent(host,preferred);
-      if (detected) return detected;
-      if (handoff || host?.orcaAvailable===false || (host?.directEngines && !models.length))
-        return preferred==='antigravity'?'antigravity':'codex';
-      return 'orca';
+      return preferredDirectAgent(host,preferred) || (preferred==='antigravity'?'antigravity':'codex');
     }
     let engine=editing?(isDirectTask(source)?source.agent:'orca'):defaultEngine(initialHost,source?.agent);
     const initialKey=(engine!=='orca')===isDirectTask(source)?modelKey:'';
@@ -178,7 +174,7 @@
       const note=byId('task-login');
       note.hidden=!direct && !root;
       if (direct) {
-        note.textContent=unavailable || (host().directStatus?.[engine]==='ready'?
+        note.textContent=online && !editing && !preferredDirectAgent(host())?directSetupHint(host()):unavailable || (host().directStatus?.[engine]==='ready'?
           directAgentName(engine)+' · '+(id==='default'?'跟随 CLI 默认模型':id):
           directStatusLabel(host(),engine)+' · 请先在运行设备确认 CLI 登录状态。');
       } else if (root) {
@@ -214,14 +210,14 @@
       const {available,selected}=taskModelOptions(deviceHost,models,preferred);
       const direct=engine!=='orca';
       byId('refresh-models').hidden=!deviceHost.directEngines;
-      engines.hidden=bound || (!deviceHost.directEngines && !handoff && !direct);
+      engines.hidden=bound || (editing && !deviceHost.directEngines && !direct);
       const choices=handoff?['codex','antigravity']:['codex','antigravity','orca'];
       engines.innerHTML=engines.hidden?'':'<span aria-hidden="true">运行方式</span>'+choices.map(key=>{
         const orca=key==='orca';
         const state=orca?(deviceHost.orcaAvailable===false?'不可用':available.length?'选择模型':'暂无模型'):
           directStatusLabel(deviceHost,key);
         return `<label><input type="radio" name="task-engine" value="${key}" ${orca && deviceHost.orcaAvailable===false?'disabled':''} ${engine===key?'checked':''}>
-          <span>${orca?'Orca':directAgentName(key)+' 直连'}</span><small>${state}</small></label>`;
+          <span>${orca?'Orca 兼容':directAgentName(key)+' 直连'}</span><small>${state}</small></label>`;
       }).join('');
       model.replaceChildren();
       model.disabled=false;
@@ -266,13 +262,27 @@
       engines.querySelector('input:checked')?.focus();
     };
     paintModels(initialKey,first);
-    watchDirectCatalog(model,()=>[host()],()=>paintModels(model.value,false,true));
+    function refreshSelection() {
+      // An engine that appeared after setup may replace an unavailable default, never a user selection.
+      if (!configDirty && !editing && model.value===engine+'::default' &&
+          (!host().directEngines?.[engine] || ['missing','signed-out'].includes(host().directStatus?.[engine]))) {
+        const detected=preferredDirectAgent(host(),engine);
+        if (detected && detected!==engine) {
+          engine=detected;
+          effort='';
+          showToast('已检测到 '+directAgentName(engine)+' 直连，请核对选择。');
+          return paintModels('');
+        }
+      }
+      paintModels(model.value,false,true);
+    }
+    watchDirectCatalog(model,()=>[host()],refreshSelection);
     byId('refresh-models').onclick=async e=>{
       const btn=e.currentTarget;
       btn.disabled=true;btn.textContent='正在刷新…';
       try {
         await refreshModelCatalog(device.value);
-        if (model.isConnected && modal.open) paintModels(model.value,false,true);
+        if (model.isConnected && modal.open) refreshSelection();
       } catch {showToast('刷新失败，请检查设备连接');}
       finally {btn.disabled=false;btn.textContent='刷新直连模型';}
     };
@@ -281,14 +291,14 @@
     },()=>{});
     device.onchange=()=>{
       if (dir) dir.value='';
-      const legacyDefault=!configDirty && !editing && !initialHost.directModels && !host().directModels && model.value===engine+'::default';
-      if (legacyDefault) {
+      const automatic=!configDirty && !editing && model.value===engine+'::default';
+      if (automatic) {
         const next=defaultEngine(host(),engine);
-        if (next!==engine) showToast('此设备使用 '+(next==='orca'?'Orca':directAgentName(next)+' 直连')+'，请核对选择。');
+        if (next!==engine) showToast('此设备使用 '+directAgentName(next)+' 直连，请核对选择。');
         engine=next;
       }
-      configDirty=true;
-      paintModels(model.value,false,!legacyDefault);
+      if (!automatic) configDirty=true;
+      paintModels(model.value,false,!automatic);
     };
     model.onchange=()=>{configDirty=true;effort='';paintEfforts();};
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
@@ -323,7 +333,7 @@
         config.runtime='direct';
         if (!editing && !host().directEngines?.[agent]) return showToast('此设备未提供直连能力信息');
         if ((!editing || configDirty) && (directMismatch(host(),agent,modelId,effort) || immediate && directIssue(config,host()))) return updateActions();
-      } else if (host().directEngines || isDirectTask(task)) config.runtime='orca';
+      } else if (!editing || host().directEngines || isDirectTask(task)) config.runtime='orca';
       const prompt=text?.value || '';
       if (!editing && immediate) {
         const issue=browserDraftIssue(page,config,prompt);

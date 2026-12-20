@@ -7,7 +7,7 @@ import {definition,instruction} from '../mindflow-hub/plan-graph.mjs'
 function editor() {
   let id=0
   const c=vm.createContext({
-    planStep:(kind,prev,host,dir)=>({kind,host,dir,id:'s'+(++id)}),
+    planStep:(kind,prev,host,dir,agent)=>({kind,host,dir,runtime:'direct',model:agent+'::default',id:'s'+(++id)}),
     findHostMeta:()=>({modelKeys:['codex::test','antigravity::gemini']})
   })
   for(const name of ['plan-map','sequence'])vm.runInContext(fs.readFileSync('mindflow-ui/'+name+'.js','utf8'),c)

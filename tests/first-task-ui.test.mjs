@@ -63,6 +63,10 @@ test('fresh dashboard separates demo, workspace, model choice and first dispatch
     await p.fill('#custom-ws-title','练习')
     await p.click('[data-action=create-custom-page]')
     await p.locator('#tip-next').filter({hasText:'新建任务'}).click()
+    assert.ok(await p.isChecked('#task-engines [value=codex]'))
+    assert.match(await p.innerText('#task-login'),/安装并登录/)
+    assert.ok(await p.isDisabled('#save-task'))
+    await p.check('#task-engines [value=orca]')
     await p.click('#task-example')
     assert.match(await p.inputValue('#task-text'),/record_task_output/)
     if (local) {

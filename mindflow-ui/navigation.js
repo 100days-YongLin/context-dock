@@ -51,8 +51,15 @@
   }
 
   function preferredDirectAgent(host,preferred) {
-    const available=directAgentsOn(host);
-    return available.includes(preferred)?preferred:available[0];
+    const available=directAgentsOn(host).filter(a=>host.directStatus?.[a]!=='missing');
+    const pick=list=>list.includes(preferred)?preferred:list[0];
+    return pick(available.filter(a=>host.directStatus?.[a]==='ready')) ||
+      pick(available.filter(a=>!['signed-out','error'].includes(host.directStatus?.[a]))) || pick(available);
+  }
+
+  function directSetupHint(host) {
+    return (host?.directEngines?'未检测到直连引擎。':'设备未上报直连能力，请检查设备版本。')+
+      '请在运行设备安装并登录 Codex 或 Antigravity CLI，然后刷新。';
   }
 
   function directIssue(node,host) {

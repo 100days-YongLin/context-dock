@@ -4,12 +4,14 @@
   const directPlanModel=(key,host)=>/^(codex|antigravity)::/.test(key) &&
     (key.endsWith('::default') || !!findHostMeta(host).directModels);
   const planValue=s=>s.runtime!=='direct' && directPlanModel(s.model,s.host)?'orca:'+s.model:s.model;
-  const planModel=(key,runtime)=>runtime==='direct'?directAgentName(key.split('::')[0])+' 直连 · '+(key.split('::')[1]==='default'?'CLI 默认':key.split('::')[1]):
+  const planModel=(key,runtime)=>!key?'请选择模型':runtime==='direct'?directAgentName(key.split('::')[0])+' 直连 · '+(key.split('::')[1]==='default'?'CLI 默认':key.split('::')[1]):
     ui.snap.catalog.models?.find(m=>m.value===key)?.label || key?.split('::').pop() || '选择模型';
   function planEffort(s) {
     if (s.runtime!=='direct') return '';
     const [agent,id]=s.model.split('::');
     const host=findHostMeta(s.host);
+    if (!preferredDirectAgent(host)) return '<small class="direct-login-hint">'+esc(directSetupHint(host))+'</small>';
+    if (!s.model) return '';
     if (host.directStatus?.[agent]==='signed-out')
       return '<small class="direct-login-hint">'+esc(directLoginHint(host,agent))+'</small>';
     const meta=directMeta(host,agent,id);
@@ -47,19 +49,16 @@
   }
 
   function planTarget(host,agent) {
-    const device=findHostMeta(host);
-    const direct=preferredDirectAgent(device,agent);
-    if (direct) return {runtime:'direct',model:direct+'::default'};
-    const keys=device.orcaAvailable===false?[]:device.modelKeys || [];
-    return {model:keys.find(k=>k.startsWith(agent+'::')) || keys[0] || ''};
+    const direct=preferredDirectAgent(findHostMeta(host),agent);
+    return {runtime:'direct',model:direct?direct+'::default':''};
   }
   function resetPlanTarget(step) {
     const target=planTarget(step.host,step.model?.split('::')[0]);
     delete step.runtime;delete step.effort;
     Object.assign(step,target);
   }
-  function planStep(kind,prev,host,dir) {
-    const target=kind==='human'?{model:''}:planTarget(host,kind==='work'?'codex':'antigravity');
+  function planStep(kind,prev,host,dir,agent) {
+    const target=kind==='human'?{model:''}:planTarget(host,agent || (kind==='work'?'codex':'antigravity'));
     return {kind,id:planId(),title:planKinds[kind],prompt:planDefaults[kind],criteria:'',output:'',host,dir,...target,
       deps:prev?[{id:prev.id,on:'always'}]:[],repair:'',confirm:false};
   }
@@ -90,9 +89,9 @@
         for (const m of directChoices(device,agent)) rows.push([agent+'::'+m.id,directAgentName(agent)+' 直连 · '+m.label,title,'direct']);
       }
       if (device.orcaAvailable!==false) for (const model of device.modelKeys || []) {
-        rows.push([s.runtime==='direct' && s.model===model?'orca:'+model:planValue({model,host:s.host}),(device.directEngines?'Orca · ':'')+planModel(model),device.directEngines?'Orca':'']);
+        rows.push([s.runtime==='direct' && s.model===model?'orca:'+model:planValue({model,host:s.host}),'Orca · '+planModel(model),'Orca']);
       }
-      if (!s.model) rows.unshift(['','请选择模型']);
+      if (!s.model) rows.unshift(['','请选择模型','',s.runtime]);
       if (s.model && !rows.some(([key])=>key===planValue(s)))
         rows.unshift([planValue(s),'暂不可用 · '+planModel(s.model,s.runtime),'',s.runtime]);
       return rows;
@@ -114,6 +113,7 @@
     }
     function checkDirect(steps) {
       for (const s of steps) if (s.runtime==='direct' && s.kind!=='human') {
+        if (!s.model) throw Error('请选择直连引擎和模型。');
         const [agent,model]=s.model.split('::');
         const issue=directIssue({runtime:'direct',agent,model,effort:s.effort},findHostMeta(s.host));
         if (issue) throw Error(s.title+' · '+issue);
@@ -406,6 +406,11 @@
     }
     async function save() {
       if (quick && !plan.goal.trim() && !plan.steps.some(s=>s.prompt.trim())) throw Error('请先填写目标或步骤要求');
+      const blank=plan.steps.find(s=>s.kind!=='human' && s.runtime==='direct' && !s.model);
+      if (blank) {
+        const device=findHostMeta(blank.host);
+        throw Error(preferredDirectAgent(device)?'请选择直连引擎和模型。':directSetupHint(device));
+      }
       const creating=!plan.id;
       const simpleDraft=quick || simple;
       prepare();
@@ -418,8 +423,7 @@
       const p=structuredClone(def);
       const clean=p.steps.map(n=>{
         const {state,sid,token,attempts,verdict,result,error,feedback,started,lastRead,ended,approved,selectedParent,...rest}=n;
-        const device=findHostMeta(rest.host);
-        if (rest.kind!=='human' && rest.runtime!=='direct' && (directAgentsOn(device).length || device.orcaAvailable===false))
+        if (rest.kind!=='human' && rest.runtime!=='direct')
           resetPlanTarget(rest);
         return rest;
       });

@@ -14,10 +14,10 @@ const models=[{value:'codex::sample',label:'Codex · Sample',agent:'codex',model
 test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
   const browser=await launchChromium()
   t.after(()=>browser.close())
-  async function fixture(t,{width=1440,engines=cli,orca=false,fallback=false,orcaAvailable,session='',questionId,rejectFirst=false,legacy=false,queued=false,gate}={}) {
+  async function fixture(t,{width=1440,engines=cli,status,orca=false,fallback=false,orcaAvailable,session='',questionId,rejectFirst=false,legacy=false,queued=false,gate}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?667:920}})
     t.after(()=>context.close())
-    const host={id:'local',label:'演示设备',online:true,...(engines && {directEngines:engines})}
+    const host={id:'local',label:'演示设备',online:true,directStatus:status,...(engines && {directEngines:engines})}
     const catalogModels=fallback?DEFAULT_MODELS:orca?models:[]
     if (catalogModels.length) host.modelKeys=catalogModels.map(m=>m.value)
     if (orcaAvailable!==undefined) host.orcaAvailable=orcaAvailable
@@ -84,7 +84,7 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
     const shot=async name=>{
       if (process.env.MF_DIRECT_SHOTS) await p.screenshot({path:process.env.MF_DIRECT_SHOTS+'/'+name+'.png',animations:'disabled'})
     }
-    return {p,calls,original,shot}
+    return {p,calls,original,shot,host}
   }
 
   await t.test('real fallback model keys cannot displace detected CLI defaults in plans',async t=>{
@@ -449,14 +449,84 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
     assert.ok(calls[2].requestId)
     assert.notEqual(calls[1].requestId,calls[2].requestId)
   })
-  await t.test('legacy worker retains its model list',async t=>{
-    const {p,calls}=await fixture(t,{engines:null,orca:true})
+  await t.test('legacy worker requires an explicit Orca choice for new tasks',async t=>{
+    const {p,calls,shot}=await fixture(t,{width:375,engines:null,orca:true})
     await p.click('.zoom-btn[data-action=add-root-task]')
-    assert.ok(await p.isHidden('#task-engines'))
+    await p.fill('#task-text','只读检查')
+    assert.ok(await p.isChecked('#task-engines [value=codex]'))
+    assert.ok(await p.isDisabled('#save-task'))
+    assert.ok(await p.isDisabled('#run-task'))
+    assert.match(await p.innerText('#task-login'),/安装并登录/)
+    await p.locator('#task-login').scrollIntoViewIfNeeded()
+    await shot('no-engine')
+    assert.deepEqual(calls,[])
+    await p.check('#task-engines [value=orca]')
     assert.equal(await p.inputValue('#task-model'),'codex::sample')
     await p.click('#save-task')
     await p.waitForSelector('#ins-input')
     assert.equal(calls[0].op,'addNode')
-    assert.equal(calls[0].runtime,undefined)
+    assert.equal(calls[0].runtime,'orca')
+  })
+  await t.test('no detected CLI never selects Orca for derived tasks or team presets',async t=>{
+    const {p,calls}=await fixture(t,{orca:true,engines:{codex:false,antigravity:false},session:'old-session'})
+    await p.click('.wf-node .task-row')
+    for (const action of ['open-spawn-subagent','spawn-child-branch']) {
+      await p.click('#task-details [data-action='+action+']')
+      assert.ok(!await p.isChecked('#task-engines [value=orca]'))
+      assert.ok(await p.isDisabled('#save-task'))
+      assert.match(await p.innerText('#task-login'),/安装并登录/)
+      await p.keyboard.press('Escape')
+    }
+    await p.click('[data-action=edit-plan]')
+    await p.click('[data-p="sequence:dev"]')
+    const steps=p.locator('.dispatch-node [data-field=model]')
+    assert.deepEqual(await steps.evaluateAll(els=>els.map(el=>el.value)),['','',''])
+    assert.match(await p.innerText('#plan-dialog'),/安装并登录/)
+    await steps.first().selectOption('codex::sample')
+    await p.click('[data-p=append]')
+    assert.equal(await steps.last().inputValue(),'')
+    await p.click('[data-p=save]')
+    await p.locator('.plan-foot').filter({hasText:'安装并登录'}).waitFor()
+    assert.deepEqual(calls,[])
+  })
+  await t.test('ready CLI wins over signed-out CLI, including in a team',async t=>{
+    const {p,calls}=await fixture(t,{orca:true,engines:{codex:true,antigravity:true},status:{codex:'signed-out',antigravity:'ready'}})
+    await p.click('.zoom-btn[data-action=add-root-task]')
+    assert.equal(await p.inputValue('#task-model'),'antigravity::default')
+    await p.keyboard.press('Escape')
+    await p.click('.wf-node .task-row')
+    await p.click('[data-action=edit-plan]')
+    await p.click('[data-p="sequence:dev"]')
+    const steps=p.locator('.dispatch-node [data-field=model]')
+    assert.deepEqual(await steps.evaluateAll(els=>els.map(el=>el.value)),Array(3).fill('antigravity::default'))
+    assert.deepEqual(calls,[])
+  })
+  await t.test('refresh replaces an unavailable default without overriding explicit compatibility',async t=>{
+    const {p,calls,host}=await fixture(t,{orca:true,engines:{codex:false,antigravity:false}})
+    await p.click('.zoom-btn[data-action=add-root-task]')
+    assert.ok(await p.isDisabled('#save-task'))
+    host.directEngines.antigravity=true
+    await p.click('#refresh-models')
+    await p.waitForSelector('#refresh-models:enabled')
+    assert.equal(await p.inputValue('#task-model'),'antigravity::default')
+    await p.check('#task-engines [value=orca]')
+    host.directEngines.codex=true
+    await p.click('#refresh-models')
+    await p.waitForSelector('#refresh-models:enabled')
+    assert.ok(await p.isChecked('#task-engines [value=orca]'))
+    assert.equal(await p.inputValue('#task-model'),'codex::sample')
+    assert.deepEqual(calls,[])
+  })
+  await t.test('editing an existing Orca task keeps its engine and model',async t=>{
+    const {p,calls}=await fixture(t,{orca:true,session:'old-session'})
+    await p.hover('.wf-node')
+    await p.click('.wf-node [data-action=edit-task]')
+    assert.ok(await p.isHidden('#task-engines'))
+    assert.equal(await p.inputValue('#task-model'),'codex::sample')
+    await p.fill('#task-duty','校对')
+    const ack=p.waitForResponse(r=>r.request().postDataJSON()?.input?.op==='updateNode')
+    await p.click('#save-task')
+    await ack
+    assert.deepEqual(calls.map(c=>[c.op,c.duty,c.runtime,c.agent,c.model]),[['updateNode','校对',undefined,undefined,undefined]])
   })
 })

@@ -12,12 +12,7 @@
       ['根据审读意见修订全文，保留待核实的标注。','codex']]}
   };
   function sequenceNode(host,dir,prompt='',agent='codex') {
-    const s=planStep('task',null,host,dir);
-    const device=findHostMeta(host);
-    const prefix=agent==='antigravity'?'antigravity::gemini':agent+'::';
-    if (s.runtime==='direct') {
-      if (device.directEngines?.[agent]===true) s.model=agent+'::default';
-    } else if (device.orcaAvailable!==false) s.model=device.modelKeys?.find(k=>k.startsWith(prefix))||s.model;
+    const s=planStep('task',null,host,dir,agent);
     s.prompt=prompt;
     return s;
   }
@@ -46,15 +41,10 @@
     if(action==='append') {
       if(steps.length>=32)throw Error('最多 32 步');
       const prev=steps.at(-1);
-      const next=sequenceNode(prev.host,prev.dir);
-      if (next.runtime==='direct') {
-        if (prev.runtime==='direct' && findHostMeta(prev.host).directEngines?.[prev.model.split('::')[0]]) {
-          next.model=prev.model;
-          if (prev.effort) next.effort=prev.effort;
-        }
-      } else if (findHostMeta(prev.host).orcaAvailable!==false && prev.runtime!=='direct') {
+      const next=sequenceNode(prev.host,prev.dir,'',prev.runtime==='direct'?prev.model.split('::')[0]:'codex');
+      if (prev.runtime==='direct' && next.model && prev.model.split('::')[0]===next.model.split('::')[0]) {
         next.model=prev.model;
-        if (prev.runtime) next.runtime=prev.runtime;
+        if (prev.effort) next.effort=prev.effort;
       }
       steps.push(next);
     } else if(i<0) return;

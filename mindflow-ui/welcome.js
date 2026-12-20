@@ -182,7 +182,7 @@
             <small>核对设备和目录后再点「派发」。运行会消耗模型额度，实施步骤可能修改项目文件。</small>
             ${ready?'<div class="client-bar"><button class="icon-pill-btn primary" id="guide-team">打开派活草稿</button></div>':''}
           </section>
-          <section class="mf-section"><strong>${device?.directEngines?esc(device.label || device.id)+' · 直连引擎':local?'本机 Agent 与模型':'Agent 与模型'}</strong>
+          <section class="mf-section"><strong>${esc(device?.label || device?.id || '运行设备')+' · 直连引擎'}</strong>
             <div id="guide-agents" role="status">正在检查…</div>
             <small id="guide-login"></small></section>
           <section class="mf-section"><strong>添加资料与查看结果</strong>
@@ -197,15 +197,6 @@
       byId('guide-demo').onclick=openExample;
       if (local) byId('guide-client').onclick=()=>clientUI.open();
       const list=byId('guide-agents');
-      function show(s) {
-        if (!list.isConnected) return;
-        const agents=s?.agents?.length?s.agents:ui.snap?.catalog?.models || [];
-        list.innerHTML=agents.map(a=>`<div class="client-bar"><span>${esc(a.label || a.model)}</span>
-          <small>${clientLogin(s?.agents?.length?a.login:null)}</small></div>`).join('') || '<small>暂无可用模型</small>';
-        byId('guide-login').textContent=s?.agents?.length && agents.every(a=>a.login==='signed-in')?
-          '新建任务时可选择已登录的模型。':
-          '请在运行设备打开 Orca，登录所选模型的账号并确认能对话，再刷新画布。状态未知时请到 Orca 核对。';
-      }
       if (device?.directEngines) {
         const detected=directAgentsOn(device).filter(key=>device.directStatus?.[key]!=='missing');
         list.innerHTML=['codex','antigravity'].map(key=>{
@@ -218,7 +209,10 @@
         if (!device.online) login.textContent='请先在运行设备启动 MindFlow 服务，设备上线后刷新画布。';
         else if (!detected.length) login.textContent='请在运行设备安装并登录 Codex 或 Antigravity CLI。若终端能找到 codex 或 agy，请检查服务的 PATH 后刷新。';
         else login.textContent='模型列表可用不代表已登录。在运行设备的终端打开 codex 或 agy，按提示登录后刷新画布。若仍失败，请核对服务和终端是否使用同一系统账号。';
-      } else if (local && ui.snap.hubMode==='local') clientUI.read(true).then(show,()=>show(null)); else show(null);
+      } else {
+        list.textContent='未收到直连引擎信息';
+        byId('guide-login').textContent=directSetupHint(device);
+      }
     }
     function sync() {
       if (!ui.snap?.pages || ui.connecting) return;

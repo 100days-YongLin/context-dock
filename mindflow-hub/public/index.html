@@ -3173,7 +3173,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .phone-account-scope { gap:4px; border-left:3px solid var(--pair-blue); padding-left:10px; }
 .phone-account-scope[data-online=true] { border-color:light-dark(#279846,#72df42); }
 #phone-account-notice:not(:empty) { display:block; margin-top:8px; color:var(--danger); }
-#modal-panel:has(#phone-account-toggle[aria-expanded=true]):has(#mobile-pair[data-running=false]) :is(#mobile-pair,#mobile-actions) { display:none; }
+#phone-account:has(#phone-account-toggle[aria-expanded=true]) + #mobile-pair { border-top:1px solid var(--dlg-line); padding-top:12px; }
 #mobile-pair { overflow-wrap:anywhere; gap:10px; }
 #mobile-pair :is(.pair-device,.pair-section,.pair-switch) { display:flex; align-items:center; gap:10px; }
 #mobile-pair :is(.pair-switch,.pair-section) { justify-content:space-between; }
@@ -3401,7 +3401,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     <div class="top-right">
       <button type="button" id="mf-guide" class="icon-pill-btn" title="入门、示例画布与客户端" aria-label="入门、示例画布与客户端">?<span class="hide-mobile-text">入门</span></button>
       <button id="notif-btn" class="icon-pill-btn notif-btn" data-action="toggle-notif-popover" title="运行中与已完成任务通知" aria-label="任务通知" aria-expanded="false"></button>
-      <button type="button" id="mobile-pair-btn" class="icon-pill-btn" hidden title="手机连接" aria-label="手机连接"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></svg><span class="hide-mobile-text">手机连接</span></button>
+      <button type="button" id="mobile-pair-btn" class="icon-pill-btn" hidden title="账号和设备" aria-label="账号和设备"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></svg><span class="hide-mobile-text">账号和设备</span></button>
       <button id="hub-status-btn" class="icon-pill-btn" data-action="open-hub-modal" title="设备、部署与机器人"></button>
       <button id="theme-toggle-btn" class="icon-pill-btn" data-action="toggle-theme" title="切换深色 / 浅色"></button>
     </div>
@@ -17292,34 +17292,39 @@ SOFTWARE.
     const action=(op,label,style='')=>`<button type="button" class="icon-pill-btn ${style}" data-cloud="${op}">${label}</button>`;
     const title=()=>current()?activePage().title || '未命名画布':'';
     const privacy='<small>使用同一账号的手机可查看所选画布的对话、下发任务和确认审批。连接使用 HTTPS，内容经服务器中转，服务器可读取明文。</small>';
-    const loginHint='手机用同一账号，跨网络访问';
+    const loginHint='手机登录同一账号，即可跨网连接';
+    const remember='<small>只连接这张画布，切换画布不会改变共享范围。本机服务重启后自动恢复，暂停或退出账号可取消自动连接。</small>';
+    const enabled=()=>state?.running || state?.autoConnect;
     let state,busy=false,nextCheck=0,scope='',revision=0;
-    const statusText=()=>state?.running?(state.online?'正在分享':'等待连接'):'未分享';
+    const statusText=()=>state?.running && state.online?'已连接':enabled()?'等待连接':'已暂停';
     function clearPassword() {
       const field=content.querySelector('input[type=password]');
       if (field) field.value='';
     }
     function render() {
-      const {username,running,online,label,pageId,error}=state;
+      const {username,running,online,label,pageId,error,autoConnect}=state;
       scope=title();
       notice.textContent=error || '';
-      hint.textContent=running?statusText()+' · '+label:username?'已登录 · '+username:loginHint;
+      hint.textContent=username?username+' · '+(enabled() && label || statusText()):loginHint;
+      const connectedTitle=label || (pageId && ui.snap.pages.find(p=>p.id===pageId)?.title);
+      const canvas=enabled()?connectedTitle || '正在恢复原画布':scope;
+      const target=canvas?`<div class="phone-account-scope" data-online="${running && online}">
+          <small>${enabled()?(autoConnect?'自动连接的画布':'本次连接的画布'):username?'恢复后自动连接':'登录或注册后自动连接'}</small>
+          <strong>${esc(canvas)}</strong></div>`:'<small>当前未选择画布。请先打开画布再开启自动连接。</small>';
       if (!username) {
-        content.innerHTML=`<label>MindFlow 账号<input class="mf-input" id="phone-account-name" type="text" autocomplete="off"
+        content.innerHTML=`<label>账号名<input class="mf-input" id="phone-account-name" type="text" autocomplete="off"
           autocapitalize="off" spellcheck="false" placeholder="3–32 位英文字母、数字或 _ . -"></label>
           <label>密码<input class="mf-input" id="phone-account-password" type="password" autocomplete="off" placeholder="6–128 个字符，可用纯数字"></label>
-          <div class="phone-account-buttons">${action('cloudRegister','注册账号')}${action('cloudLogin','登录','primary')}</div>
-          <small>本机保持登录，最长 30 天。登录后需单独开启分享。</small>`;
+          ${target}${scope?privacy+remember:''}
+          <div class="phone-account-buttons">${action('cloudRegister',scope?'注册并连接':'注册账号')}${action('cloudLogin',scope?'登录并连接':'登录','primary')}</div>
+          <small>本机保持登录，最长 30 天。</small>`;
         return;
       }
-      const canvas=running?label || ui.snap.pages.find(p=>p.id===pageId)?.title || '已选画布':scope;
-      content.innerHTML=`<div class="phone-account-row"><strong>${esc(username)}</strong>
-        ${action('cloudLogout',running?'停止分享并退出':'退出登录','ghost')}</div>
-        <div class="phone-account-scope" data-online="${running && online}">
-          <small>${running?statusText():'将分享当前画布'}</small><strong>${esc(canvas || '请先打开要分享的画布')}</strong>
-        </div>${privacy}
-        <small>关闭此窗口后分享会继续。手动停止或重启本机 Dashboard 后分享结束。</small>
-        ${running?action('cloudStop','停止跨网分享','mf-danger-btn'):scope?action('cloudStart','分享当前画布','primary'):''}`;
+      content.innerHTML=`<div class="phone-account-row"><strong>${statusText()}</strong>
+        ${action('cloudLogout',enabled()?'断开并退出账号':'退出登录','ghost')}</div>
+        ${target}${privacy}
+        ${running && !autoConnect?'<small>本次连接在服务重启后结束，暂停再恢复可开启自动连接。</small>':canvas?remember:''}
+        ${enabled()?action('cloudStop','暂停连接','mf-danger-btn'):scope?action('cloudStart','恢复自动连接','primary'):''}`;
     }
     async function request(op) {
       if (busy || info.hidden || !alive() || !clientLocal(ui.snap)) return;
@@ -17337,17 +17342,22 @@ SOFTWARE.
           notice.textContent='密码需为 6–128 个字符，可用连续数字，首尾空格也计入长度。';
           password.focus();return;
         }
+        if (scope!==title()) {
+          render();notice.textContent='画布已变化，请重新核对后再登录。';return;
+        }
+        if (scope) input.pageId=activePage().id;
         input.username=user.value;
         input.password=password.value;
         clearPassword();
       } else if (op==='cloudStart') {
-        if (!state?.username || state.running || !current() || !scope || scope!==title()) {
+        if (!state?.username || enabled() || !current() || !scope || scope!==title()) {
           render();notice.textContent='画布已变化，请重新核对后再分享。';return;
         }
         input.pageId=activePage().id;
         input.label=scope;
+        input.remember=true;
       }
-      const polling=op==='cloudStatus' && !!state?.running;
+      const polling=op==='cloudStatus' && !!enabled();
       const token=++revision;
       nextCheck=Infinity;
       if (!polling) {
@@ -17364,7 +17374,7 @@ SOFTWARE.
         if (typeof result?.username!=='string' || typeof result.running!=='boolean' || typeof result.online!=='boolean')
           throw Error('账号服务不可用');
         const {username,running,online,pageId,label,error}=result;
-        const updated={username,running,online,pageId,label,error};
+        const updated={username,running,online,pageId,label,error,autoConnect:result.autoConnect===true};
         if (!polling || JSON.stringify(state)!==JSON.stringify(updated) || notice.textContent!==(error || '')) {
           state=updated;
           render();
@@ -17416,10 +17426,13 @@ SOFTWARE.
     };
     hint.textContent=loginHint;
     return {
+      openDefault() {
+        if (!revision && info.hidden) toggle.click();
+      },
       tick() {
         if (info.hidden || busy || document.hidden) return;
-        if (state?.running && Date.now()>=nextCheck) void request('cloudStatus');
-        else if (state?.username && !state.running && title()!==scope) render();
+        if (enabled() && Date.now()>=nextCheck) void request('cloudStatus');
+        else if (state?.username && !enabled() && title()!==scope) render();
       },
       dispose() {clearPassword();state=null;content.replaceChildren();}
     };
@@ -17432,11 +17445,11 @@ SOFTWARE.
     const page=ui.activeOverview?null:activePage();
     const phone=byId('mobile-pair-btn').querySelector('svg').outerHTML;
     const privacy='授权后可查看对话、下发任务和确认审批。';
-    openModal(formHead('连接手机','laptop','当前画布 · '+(page?.title || '未选择'))+
+    openModal(formHead('账号和设备','laptop','当前画布 · '+(page?.title || '未选择'))+
       '<div class="mf-body">'+
       `<section id="phone-account">
         <button type="button" id="phone-account-toggle" aria-expanded="false" aria-controls="phone-account-info">
-          ${ICONS.globe}<span><strong>账号跨网</strong><small id="phone-account-hint"></small></span>${ICONS.chevDown}
+          ${ICONS.globe}<span><strong>MindFlow 账号</strong><small id="phone-account-hint"></small></span>${ICONS.chevDown}
         </button>
         <div id="phone-account-info" hidden><div id="phone-account-content"></div><small role="alert" id="phone-account-notice"></small></div>
       </section>`+
@@ -17544,7 +17557,6 @@ SOFTWARE.
 
     function render() {
       const {running,url,pending,addresses=[],pageId}=state;
-      box.dataset.running=String(!!running);
       const left=remaining(),same=current() && (!running || pageId===page.id);
       const devices=(state.devices || []).filter(d=>time(d.expiresAt)>Date.now());
       const title=running?ui.snap.pages.find(p=>p.id===pageId)?.title:page?.title;
@@ -17630,8 +17642,11 @@ SOFTWARE.
         state=result;
         error.textContent='';
         render();
+        // Unscoped legacy gateways open directly on their pairing controls.
+        if (token===1 && typeof result.pageId==='string') account.openDefault();
       } catch {
         if (!alive() || sequence!==token) return;
+        if (token===1) account.openDefault();
         state=null;signature='';
         box.textContent='无法确认连接状态，请刷新后核对。';
         error.textContent='请检查本机 Dashboard、局域网权限和 Wi-Fi 连接。';

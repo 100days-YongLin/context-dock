@@ -223,6 +223,12 @@ function execute(params,token,signal,deadline,release,pending) {
   const timer=setTimeout(()=>cancel(timedOut),Math.max(1,deadline-Date.now()))
   let confirmed=false
   const callbacks={
+    beforeRetry() {
+      // A stop may have been persisted by another process since the last poll.
+      const record=sync()
+      if (ended || reason || confirmed || wait || record.pendingQuestion || record.active.answer ||
+          record.providerId!==params.providerId) throw Error('续接状态已变化')
+    },
     onModel(id) {
       if (reason || typeof id!=='string' || !id.trim() || id.trim()==='default' ||
           id.length>512 || /[\x00-\x1f\x7f]/.test(id)) return
@@ -278,7 +284,7 @@ function execute(params,token,signal,deadline,release,pending) {
       error=providerFailure(cause,params.providerId)
       // A command or a failed first turn may have created an empty thread.
       // Only detach after a rejected resume, never on timeout or after dispatch.
-      if (pending && !confirmed && error===resumeHint && (cause?.code===resumeCode ||
+      if (pending && !confirmed && !cause?.resumeRejection && error===resumeHint && (cause?.code===resumeCode ||
           /^(?:thread\/resume|session\/(?:load|resume)) 失败(?: \(-?\d+\))?$/.test(cause?.message))) {
         reset=true
         error='迁移后的临时引擎会话续接失败，未自动重发。请核对记录，下一条普通消息将携带迁移背景重新开始'

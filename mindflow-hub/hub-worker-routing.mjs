@@ -109,6 +109,19 @@ export function hubRouting({workers,online,read,dispatch,pendingJobs,submit,fres
     }
   }
   function checkQueue(payload,worker) { payload?.[queueCheck]?.(worker) }
+  function guardRetry(host,payload,signal) {
+    const {node}=payload
+    payload[queueCheck]=worker=>{
+      const group=read(false).pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId===node.orcaSessionId)
+      const current=group[0]
+      const proof=current && queueSession(current)
+      if (signal.aborted || worker.id!==host || group.length!==1 || proof?.target!==worker ||
+          proof.live.state==='failed' || current.sessionBlocked || current.queuePaused ||
+          current.messageQueue?.length || current.queueFailure || current.readOnly ||
+          ['id','agent','model','host','effort','queueRevision','sessionReviewed'].some(k=>current[k]!==node[k]))
+        throw Object.assign(refuse('原会话状态已变化，取消补试'),{sessionBusy:true})
+    }
+  }
 
   function queueDrain({disabled,messageQueue,taskWorker,locked}) {
     let draining=false
@@ -301,7 +314,7 @@ export function hubRouting({workers,online,read,dispatch,pendingJobs,submit,fres
     pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
     return true
   }
-  return {pin,check,load,owner,claim,result,warm,warmPlan,observeQueue,queueDrain,guardQueue,checkQueue,
+  return {pin,check,load,owner,claim,result,warm,warmPlan,observeQueue,queueDrain,guardQueue,checkQueue,guardRetry,
     cancelQueuedRun,cancel:key=>loading.delete(key)}
 }
 
@@ -321,6 +334,10 @@ export function settleWorkerResult(pendingJobs,body) {
     const unsafe=/command failed|--prompt|orca agent|orca_session_id:|【当前节点任务/i.test(err)
     const message=unsafe?'Orca 命令失败，请核对目标设备的模型和项目目录，检查会话后再重试':err.slice(0,220)
     pending.reject(Object.assign(Error('「'+pending.label+'」'+message),{notSent:body.result?.notSent===true,
+      ...(pending.type==='runNode' && !pending.directRun && body.workerId===id && body.result?.notSent===true &&
+        Object.keys(body.result).every(k=>['notSent','retryStamp','sessionBusy'].includes(k)) &&
+        typeof body.result.retryStamp==='string' && /^[a-f0-9]{64}$/.test(body.result.retryStamp) &&
+        {code:'runtime_unavailable',retryStamp:body.result.retryStamp}),
       failureKey:body.result?.failureKey,proofFailure:body.result?.proofFailure,
       deliveryProof:body.workerId===id?body.result?.deliveryProof:undefined,sessionBusy:body.result?.sessionBusy===true}))
   } else if (pending.directRun && !isDirectSid(body.result?.orcaSessionId))

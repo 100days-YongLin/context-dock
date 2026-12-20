@@ -914,7 +914,15 @@ async function runLocked(root,
       const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
       if (steer) sendArgs.push('--now')
       if (envSelector) sendArgs.push('--environment', envSelector)
-      await sendVerified(runOrcaJson,sendArgs,{signal:dispatch.signal,cwd:taskDir,timeoutMs:15000},node.sessionReviewed)
+      await sendVerified(runOrcaJson,sendArgs,{signal:dispatch.signal,cwd:taskDir,timeoutMs:15000,requestId,
+        retry:Boolean(hasAttachment || promptOverride?.trim()) && !node.queuePaused && !node.messageQueue?.length &&
+          !questionRelay && !workflow && !subagentLaunch,
+        canRetry:()=>{
+          const current=readMindflowRaw(root).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
+          return current && !current.queuePaused && !current.sessionBlocked && !current.messageQueue?.length &&
+            !current.queueFailure && !current.readOnly && !current.hasPendingQuestion && !current.pendingApproval &&
+            ['orcaSessionId','host','agent','model','queueRevision','sessionReviewed'].every(k=>node[k]===current[k])
+        }},node.sessionReviewed)
     }
     assertAvailable(readMindflowRaw(root),node.orcaSessionId)
     if (source) localQuestions(root).arm(node.orcaSessionId)

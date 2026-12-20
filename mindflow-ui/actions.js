@@ -234,6 +234,7 @@
     const actionEl = ev.target.closest('[data-action]');
     if (actionEl) {
       const act = actionEl.dataset.action;
+      if (act==='file-failure') return fileChildFailure(actionEl);
       if (act==='customize-client') return clientUI.open(actionEl.dataset.pageId,actionEl.dataset.sourceId);
       if (act==='add-target') return editDeployTarget();
       if (act==='edit-target') return editDeployTarget(resolveDeployTargets(ui.snap).find(t=>t.id===actionEl.dataset.targetId));

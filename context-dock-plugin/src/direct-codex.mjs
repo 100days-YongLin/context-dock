@@ -89,7 +89,7 @@ export async function runCodex(rpc,options) {
   }
   if (level) params.config.model_reasoning_effort=level
   if (providerId) params.threadId=providerId
-  const result=await rpc.call(providerId?'thread/resume':'thread/start',params)
+  const result=providerId?await rpc.resume('thread/resume',params,{beforeRetry:options.beforeRetry}):await rpc.call('thread/start',params)
   threadId=result.thread.id
   // An empty new thread is not resumable. Reject a substituted model before
   // binding it locally or dispatching a prompt / auto-starting a goal.
@@ -99,6 +99,7 @@ export async function runCodex(rpc,options) {
       (result.reasoningEffort ?? result.thread.reasoningEffort)!==level)) throw modelMismatch()
   await save(threadId)
   if (validModelId(actual)) await options.onModel?.(actual)
+  options.signal?.throwIfAborted()
   if (command) return runCodexCommand(rpc,{command,threadId,message,answer:respond,render})
   const input=[{type:'text',text:prompt,text_elements:[]},...images.map(({path})=>({type:'localImage',path}))]
   const turnParams={threadId,input}

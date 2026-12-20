@@ -74,7 +74,7 @@
         bot:n.botId?botById(n.botId):null,
         q:n.messageQueue?.length ? canvasQueueSummary(n) : null,
         p: n.parentId,extra:n.extraParentIds,
-        t: n.title,
+        t: displayTaskTitle(n),
         synced:Boolean(n.content),alias:n.manualTitle,sessionHost:n.sessionHost,
         note:n.note, duty:n.duty || '',
         a: n.agent,runtime:n.runtime,
@@ -162,6 +162,7 @@
     const engine = legacy || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
     const {state,label,dot} = cardStatus(node,host,plan,page,relations);
     const isWorking = executing(node,host,plan);
+    const title=displayTaskTitle(node);
     const finished = unreadRoot && !isWorking && state==='done';
     const turn=ui.turnFiles?.size(page,node);
     const outputs=!legacy && node.outputs?.length ? cleanNodeOutputs(node.outputs).length : 0;
@@ -182,7 +183,7 @@
           node.parentId ? `<button type="button" class="unlink-port" data-action="unlink-parent" data-node-id="${esc(node.id)}" data-parent-id="${esc(node.parentId)}" title="断开与上级任务的连线" aria-label="断开连线">×</button>` : '<button type="button" class="in-port" title="拉线添加上游资料" aria-label="添加上游输入资料"></button>'}
         <button class="task-row" data-action="open-node-chat" data-node-id="${esc(node.id)}">
           ${finished?`<span class="finished-check" role="img" aria-label="新完成，点击查看">${ICONS.check}</span>`:''}
-          <span class="row-head" data-title="${esc(node.title)}"><b class="card-title" title="${esc(node.title)}">${esc(node.title)}</b></span>
+          <span class="row-head" data-title="${esc(title)}"><b class="card-title" title="${esc(title)}">${esc(title)}</b></span>
           ${summary?`<span class="row-summary" title="${esc(summary)}">${esc(summary)}</span>`:''}
           <span class="card-telemetry">
             <span class="tele-pill status ${state}">${finished?'✓ ':`<span class="dot ${dot}${isWorking?' run-orbit':''}"></span>`}${esc(label)}</span>
@@ -195,11 +196,11 @@
         ${signedOut?`<button type="button" class="card-shortcut login-warning" data-action="open-model-popover" data-node-id="${esc(node.id)}">模型未登录 · 切换模型 ${ICONS.chevDown}</button>`:''}
         <div class="card-hover-tools">
           ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`
-          ${node.orcaSessionId && !isDirectTask(node) ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(node.title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
-          <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(node.title)}">${ICONS.pencil}</button>
+          ${node.orcaSessionId && !isDirectTask(node) ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
+          <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>`}
         </div>
-        ${legacy?'':`<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="拖到任务卡或点击后选择任务，添加上游并保留已有连线" aria-label="从 ${esc(node.title)} 手动连线"></button>`}
+        ${legacy?'':`<button type="button" class="link-port" data-node-id="${esc(node.id)}" title="拖到任务卡或点击后选择任务，添加上游并保留已有连线" aria-label="从 ${esc(title)} 手动连线"></button>`}
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">

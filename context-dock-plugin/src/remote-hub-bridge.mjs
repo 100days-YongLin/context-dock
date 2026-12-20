@@ -449,7 +449,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
           if (!payload.questionRelay) syncInputsToVault(node.orcaSessionId, node, execDir)
           const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
           if (payload.steer || payload.workflow) sendArgs.push('--now')
-          await sendVerified(runOrcaJson,sendArgs,{signal:dispatch.signal,cwd:execDir,timeoutMs:18000},payload.sessionReviewed)
+          await sendVerified(runOrcaJson,sendArgs,{signal:dispatch.signal,cwd:execDir,timeoutMs:18000,
+            requestId:payload.requestId,forwardRetry:true,retryStamp:payload.retryStamp},payload.sessionReviewed)
           result = {
             orcaSessionId: node.orcaSessionId,
             workerId: cfg.workerId,
@@ -531,7 +532,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       error = err instanceof Error ? err.message : String(err)
       if (err.notSent || err.sessionBlockReason || err.deliveryProof) result={
         notSent:err.notSent===true,failureKey:err.failureKey,sessionBusy:err.sessionBusy,
-        proofFailure:err.proofFailure,deliveryProof:err.deliveryProof
+        proofFailure:err.proofFailure,deliveryProof:err.deliveryProof,retryStamp:err.retryStamp
       }
     } finally { dispatch?.release(); release?.() }
 

@@ -1,4 +1,4 @@
-import {bindProof,checkedProof,correlation,discardCheck,mutationId,reconcile,retryUnsent,scheduleCheck} from './direct-delivery-proof.mjs'
+import {bindProof,checkedProof,correlation,discardCheck,idleStamp,mutationId,oncePerRequest,reconcile,retryUnsent,scheduleCheck,transientUnsent} from './direct-delivery-proof.mjs'
 import {isDirectSid} from './direct-store.mjs'
 import {directReceipt} from './direct-receipt.mjs'
 import fs from 'node:fs'
@@ -207,7 +207,23 @@ export async function sendVerified(run,args,options={},reviewed) {
   const sid=args[2].replace(/^orca_session_id:/,'')
   const selector=args.indexOf('--environment',4)
   const env=selector<0 || args[selector+1]==='local' ? '' : args[selector+1]
-  const read=()=>readOrcaHistory((a,o)=>run(a,{...o,timeoutMs:1200,signal:options.signal}),sid,undefined,env).catch(()=>null)
+  // Explicit sendNow/steer and approval paths have their own claim lifecycle.
+  const id=!args.includes('--now',4) && options.requestId
+  return oncePerRequest(run,env || 'local',sid,id,()=>verifySend(run,args,options,reviewed,sid,env))
+}
+
+async function verifySend(run,args,options,reviewed,sid,env) {
+  const read=async()=>{
+    let cli
+    const chat=await readOrcaHistory(async(a,o)=>cli=await run(a,{...o,timeoutMs:1200,signal:options.signal}),sid,undefined,env).catch(()=>null)
+    // The legacy CLI normalizer omits pending fields. Keep them for this
+    // check only, without changing the ordinary read or storing a transcript.
+    if (chat && cli) {
+      for (const k of ['epoch','pendingQuestion','pendingQuestionKey','hasPendingQuestion','pendingApproval','hasPendingApproval','sessionOccupied','hasPendingQueue'])
+        if (cli[k]) chat[k]=cli[k]
+    }
+    return chat
+  }
   const before=await read()
   function check(chat) {
     const key=sid+':'+(chat?.failureKey || 'occupied')
@@ -219,9 +235,24 @@ export async function sendVerified(run,args,options={},reviewed) {
   const db=database()
   const local=!env && enabled(db)
   let result,requestId
-  try { result=await retryUnsent(()=>run(args,options),options.signal) }
+  const stamp=!args.includes('--now',4) && !reviewed && options.retry!==false && idleStamp(before)
+  if (options.retryStamp && options.retryStamp!==stamp) throw busy()
+  const ready=async()=>{
+    const current=await read()
+    check(current)
+    return stamp===idleStamp(current) && (!options.canRetry || options.canRetry())
+  }
+  try {
+    options.signal?.throwIfAborted()
+    // A Hub-connected Worker delegates the retry budget to the Hub, which
+    // can see pauses, stops and reconnects. Never multiply both budgets.
+    result=stamp && !options.forwardRetry
+      ? await retryUnsent(()=>run(args,options),options.signal,ready)
+      : await run(args,options)
+  }
   catch (e) {
     if (isOccupied(e.code) || isOccupied(e.message)) throw hold(occupied)
+    if (stamp && options.forwardRetry && !options.signal?.aborted && transientUnsent(e)) e.retryStamp=stamp
     if (/Nothing was sent|未找到 Orca CLI/.test(e.message)) e.notSent=true
     if (e.notSent) throw e
     if (!env && mutationId(e.orchestrationRequestId) &&
@@ -283,20 +314,35 @@ export async function sendVerified(run,args,options={},reviewed) {
   throw error
 }
 
-export function hubDispatch({read,save,dispatch,changed}) {
-  const active=new Set()
+export function hubDispatch({read,save,dispatch,changed,guardRetry}) {
+  const active=new Map()
   const send=async (host,type,payload,...args)=>{
     const sid=type==='runNode' && payload.node?.orcaSessionId
     if (!sid) return dispatch(host,type,payload,...args)
     if (active.has(sid)) throw busy()
     const state=read()
     assertAvailable(state,sid)
-    active.add(sid)
+    const controller=new AbortController()
+    active.set(sid,controller)
     let stage='worker_unconfirmed',proof
     try {
       const reviewed=aliases(state,sid).find(n=>n.sessionReviewed)?.sessionReviewed
-      const submit=()=>dispatch(host,type,{...payload,sessionReviewed:reviewed},...args)
-      const result=await retryUnsent(submit)
+      const ordinary=payload.allowRetry!==false && !isDirectSid(sid) && !reviewed && !payload.answerQuestion && !payload.steer &&
+        !payload.modelChanged && !payload.forceNewLaunch && !payload.workflow && !payload.questionRelay &&
+        !payload.subagentLaunch && !payload.command && !payload.node.queuePaused && !payload.node.messageQueue?.length
+      const submit=previous=>{
+        const next={...payload,sessionReviewed:reviewed}
+        if (previous) {
+          const group=aliases(read(),sid)
+          if (!group.length || group.some(n=>n.sessionBlocked || n.queuePaused || n.messageQueue?.length ||
+              n.hasPendingQuestion || n.pendingQuestion || n.pendingApproval || n.hasPendingApproval)) throw busy()
+          guardRetry?.(host,next,controller.signal)
+          next.retryStamp=previous.retryStamp
+        }
+        return dispatch(host,type,next,...args)
+      }
+      const result=await oncePerRequest(active,host,sid,ordinary && payload.requestId,()=>
+        ordinary ? retryUnsent(submit,controller.signal) : submit())
       const mismatch=result?.orcaSessionId && result.orcaSessionId!==sid ||
         result?.workerId && host!=='auto' && result.workerId!==host
       stage=mismatch?'receipt_mismatch':'receipt_unverified'
@@ -330,5 +376,6 @@ export function hubDispatch({read,save,dispatch,changed}) {
     } finally { active.delete(sid) }
   }
   send.busy=sid=>active.has(sid)
+  send.cancelRetry=sid=>active.get(sid)?.abort(Object.assign(Error('已取消补试'),{notSent:true}))
   return send
 }

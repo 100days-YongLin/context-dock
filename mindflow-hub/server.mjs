@@ -261,7 +261,8 @@ export function createStandaloneHub({
 
   // Live worker registry: workerId -> { id, label, lastSeenAt, hasFeishuSync, agents, models, projects, queue, pollRes }
   const workers = new Map()
-  const dispatchJobToWorker=hubDispatch({read:readState,save:saveState,dispatch:submitJob,changed:broadcastChanged})
+  const dispatchJobToWorker=hubDispatch({read:readState,save:saveState,dispatch:submitJob,changed:broadcastChanged,
+    guardRetry:(...args)=>routing.guardRetry(...args)})
   const questions=hubQuestionRelay(dataDir,readState,dispatchJobToWorker,
     (pageId,nodeId)=>runningNodeLocks.has(pageId+'::'+nodeId))
   // Per-connector proof, never included in persisted worker metadata or snapshots.
@@ -1741,6 +1742,7 @@ export function createStandaloneHub({
   const dispatchHosts=new Map()
   async function executeNodeStop(input) {
     const node=stopTarget(readState(),input)
+    dispatchJobToWorker.cancelRetry(node.orcaSessionId)
     messageQueue.setPaused(input,true)
     bots.suppressTurn(input,buildSnapshot())
     broadcastChanged()
@@ -1863,7 +1865,10 @@ export function createStandaloneHub({
       const payload = {
         workDir,
         pageTitle: page.title,
-        ...(direct && {requestId:queueId || claim?.itemId || input.requestId,browserPrompt:source || command || input.subagentLaunch || input.questionRelay || input.workflow?'':input.promptOverride || ''}),
+        requestId:queueId || claim?.itemId || input.requestId || (!direct ? crypto.randomUUID() : undefined),
+        ...(!direct && {allowRetry:!queueId && !input.questionRelay && !input.workflow && !input.subagentLaunch &&
+          Boolean(attached || input.promptOverride?.trim())}),
+        ...(direct && {browserPrompt:source || command || input.subagentLaunch || input.questionRelay || input.workflow?'':input.promptOverride || ''}),
         ...(command && {command}),
         ...(taskHandoff && {taskHandoff,pageId:page.id}),
         images: input.images,

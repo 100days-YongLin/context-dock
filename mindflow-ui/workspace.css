@@ -98,6 +98,12 @@
   .resource-chip > :first-child:hover { text-decoration:underline; }
   .resource-chip .chip-disconnect { flex:none; width:16px; height:16px; border-radius:4px; opacity:.65; }
   .resource-chip .chip-disconnect:hover { opacity:1; color:var(--danger); background:rgb(0 0 0 / 12%); }
+  .past-failures { min-width:0; color:var(--muted); font-size:12px; }
+  .past-failures summary { cursor:pointer; padding:5px 2px; }
+  .past-failures .blocker-reason { color:var(--muted); }
+  .failure-actions { display:flex; flex:none; align-items:center; gap:4px; min-width:0; }
+  .failure-actions .downstream-blocker-row { flex:1; }
+  .failure-actions .mini-tool { flex:none; white-space:nowrap; }
   .downstream-blockers {
     margin-top:6px; padding:6px 8px; border-radius:9px;
     border:1px solid color-mix(in srgb,var(--amber) 28%,var(--border));

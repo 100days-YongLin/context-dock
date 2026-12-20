@@ -190,6 +190,8 @@
   function downstreamFailure(reason,code) {
     const issue=deliveryIssue(reason);
     if (issue) return issue;
+    if (/user location is not supported for (?:the )?api use/i.test(reason)) return '当前地区不支持此 API';
+    if (/codex couldn['’]t finish this response/i.test(reason)) return 'Codex 未能完成回复';
     if (code==='DIRECT_LOGIN_REQUIRED' || /未登录|登录(?:已)?(?:失效|过期)|需要身份验证|请重新登录|not logged in|authentication required|session expired/i.test(reason)) return '需要登录';
     if (/网络重试失败|网络.{0,16}重试(?:后仍失败|次数已耗尽)|network retries exhausted/i.test(reason)) return '网络重试失败';
     if (/network (?:issue|request failed)|network\s*error|fetch failed|failed to fetch|\b(?:ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)\b|网络连接异常/i.test(reason)) return '网络连接异常';
@@ -227,10 +229,65 @@
     return {kind,checking,reason:label+' · '+status,action:checking?'请稍候，勿重复发送':action};
   }
 
-  function downstreamBlockerInfo(page,node) {
+  // Display only. Never derive a title from private prompt or error text.
+  function displayTaskTitle(node) {
+    const title=String(node.title || '').trim();
+    const generic=text=>!text || /^(?:未命名(?:任务|会话|对话)?|新(?:建)?(?:子?任务|会话|对话)|子代理任务|new (?:chat|conversation|task)|untitled|继续|好的|ok|[.。…!?！？\s-]+|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i.test(text);
+    if (node.manualTitle && title) return title;
+    if (!generic(title) && !(node.subagent && /^执行\s*·/.test(title) && node.duty)) return title;
+    const duty=String(node.duty || '').trim();
+    if (duty && !generic(duty)) return duty;
+    const session=node.orcaSessionId && ui.snap?.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId &&
+      s.host===(node.sessionHost || node.host));
+    if (session && !generic(session.title)) return session.title;
+    const label=node.parentId?'子任务':'任务';
+    const id=String(node.id || '').slice(-6);
+    return id ? label+' · '+id : label;
+  }
+
+  // Only one identifiable, terminal failure may be filed away. Holds, unknown
+  // delivery, questions, active plans and shared ownership always take priority.
+  function failureRecord(page,node) {
+    if (!page?.id || !node.id || !node.parentId || !node.orcaSessionId ||
+        node.liveState!=='failed' || node.hasPendingQuestion || node.pendingQuestionKey ||
+        node.sessionBlocked || node.sessionOccupied || node.queuePaused || node.queueFailure ||
+        node.hasPendingQueue || node.messageQueue?.length || node.extraParentIds?.length ||
+        node.recovery?.state==='checking' || node.recovery?.reason==='receipt' ||
+        ui.busyNodes?.has(node.id) || ui.hasUnconfirmedSend?.(page,node) ||
+        deliveryIssue(node.lastError) || /未确认|未知|不明|待核对|不确定|uncertain|unknown delivery/i.test(node.lastError)) return;
+    for (const id of [node.planId,node.parentPlanId]) {
+      if (id && !['done','cancelled'].includes(ui.snap?.plans?.find(p=>p.id===id)?.state)) return;
+    }
+    const parent=page.nodes.find(n=>n.id===node.parentId);
+    if (!parent || parent===node) return;
+    // A dispatch identifies the sender, not the turn of a long-lived controller.
+    // Keep an unassigned terminal result visible without claiming it was resolved.
+    const source=node.dispatchedBy;
+    if (source) {
+      if (source.nodeId!==parent.id || !source.sessionId || source.turnId || node.recovery ||
+          page.nodes.some(n=>n!==parent && n.orcaSessionId===source.sessionId)) return;
+      if (source.sessionId===parent.orcaSessionId) return {label:'失败记录'};
+    }
+    if (!node.failureKey) return;
+    const owner=JSON.stringify([page.id,parent.id,node.id,node.sessionHost || node.host,node.orcaSessionId]);
+    const saved=typeof loadNotifStore==='function' && loadNotifStore().childFailures?.[owner];
+    const same=saved?.key===node.failureKey;
+    const origin=source?.sessionId || node.subagentFromSid;
+    const reported=origin && ui.snap?.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId &&
+      s.host===(node.sessionHost || node.host))?.parentSessionId;
+    const replaced=origin && (!reported || reported===origin) && parent.orcaSessionId && parent.orcaSessionId!==origin && !node.manualParent &&
+      !page.nodes.some(other=>other.orcaSessionId===origin);
+    const historical=same ? saved.history : !saved && Boolean(replaced);
+    return {owner,key:node.failureKey,historical,parent,saved,label:historical?'历史失败':''};
+  }
+
+  function downstreamBlockerInfo(page,node,history) {
     if (node.kind==='resource' || isLegacyCodex(node)) return null;
     const recovery=recoveryNotice(node);
-    if (recovery) return recovery;
+    const record=failureRecord(page,node);
+    if (record?.label && !history) return null;
+    const filing=record ? {failureKey:record.key,failureOwner:record.owner,historical:record.historical,recordLabel:record.label} : {};
+    if (recovery) return {...recovery,...filing};
     const blocked=reason=>({kind:'blocked',reason});
     if (node.sessionBlocked) {
       const cause=downstreamPauseCauses.get(node.sessionBlockCause) ||
@@ -248,7 +305,7 @@
     }
     if (node.liveState==='failed' && !ui.busyNodes?.has(node.id)) {
       const why=downstreamFailure(node.lastError,node.lastErrorCode);
-      return {kind:'failed',reason:['执行失败',why,queue?.length && node.queuePaused && '队列已暂停'].filter(Boolean).join(' · ')};
+      return {kind:'failed',...filing,reason:['执行失败',why,queue?.length && node.queuePaused && '队列已暂停'].filter(Boolean).join(' · ')};
     }
     if (queue?.length && node.queuePaused) return blocked(node.queueFailure?'执行失败 · 队列已暂停':'队列已暂停');
     const plan=findNodePlan(node);
@@ -262,7 +319,7 @@
   }
 
   // BFS across multi-parent edges so deep blockers are discovered once at shortest depth.
-  function downstreamBlockers(page,node,children) {
+  function downstreamBlockers(page,node,children,history) {
     if (!page || !node || node.kind==='resource' || isLegacyCodex(node)) return [];
     children ||= taskChildren(page.nodes || []);
     const visited=new Set([node.id]), seenSessions=new Set(), blockers=[];
@@ -273,16 +330,17 @@
         if (visited.has(child.id)) continue;
         visited.add(child.id);
         const nextDepth=depth+1;
-        const info=downstreamBlockerInfo(page,child);
+        const info=downstreamBlockerInfo(page,child,history);
         if (info) {
           const host=taskHost(child,page).id;
-          const sessionKey=child.orcaSessionId ? JSON.stringify([host,child.orcaSessionId,info.reason]) : '';
+          const sessionKey=child.orcaSessionId ? JSON.stringify([host,child.orcaSessionId,info.reason,info.failureKey,info.recordLabel]) : '';
           if (!sessionKey || !seenSessions.has(sessionKey)) {
             if (sessionKey) seenSessions.add(sessionKey);
-            blockers.push({node:child,depth:nextDepth,via,...info});
+            const list=info.recordLabel ? history : blockers;
+            list.push({node:child,depth:nextDepth,via,...info});
           }
         }
-        queue.push({id:child.id,depth:nextDepth,via:child.title || '子任务'});
+        queue.push({id:child.id,depth:nextDepth,via:displayTaskTitle(child)});
       }
     }
     return blockers;

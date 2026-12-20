@@ -9,7 +9,7 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
   const pending=new Map()
   const failed=Promise.withResolvers()
   const exited=new Promise(resolve=>child.once('close',resolve))
-  let sequence=0,closed=false,cancelling
+  let sequence=0,closed=false,cancelling,observed=false
   const fail=error=>failed.reject(error)
   const disconnected=()=>fail(Error('直连引擎连接中断，请检查安装与登录状态'))
   let spawnError
@@ -28,6 +28,27 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
   }
   const rpc={
     notify:(method,params)=>send({method,params}),
+    // Only retry an explicitly rejected resume of the same session.
+    // Server requests (including approvals) and notifications veto recovery.
+    async resume(method,params,{allowResume=false,beforeRetry}={}) {
+      try { return await rpc.call(method,params) }
+      catch (error) {
+        const fallback=method==='session/load' && allowResume && error.resumeRejection==='unsupported'
+        const overloaded=method==='thread/resume' && error.resumeRejection==='overloaded'
+        if ((!fallback && !overloaded) || observed || closed) throw error
+        if (overloaded) await delay(250,undefined,{signal})
+        if (closed || observed || child.exitCode!==null || child.signalCode) throw error
+        signal?.throwIfAborted()
+        beforeRetry?.()
+        signal?.throwIfAborted()
+        try { return await rpc.call(fallback?'session/resume':method,params) }
+        catch (last) {
+          // An unsuccessful recovery must not detach a migration's saved thread.
+          last.resumeRejection ??= 'recovery-failed'
+          throw last
+        }
+      }
+    },
     call(method,params,timeout=60000) {
       if (closed) return Promise.reject(Error('引擎已关闭'))
       const id=++sequence
@@ -43,6 +64,7 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
     let msg
     try { msg=JSON.parse(line) } catch { throw Error('直连引擎协议数据无效') }
     const {method,id,params={}}=msg
+    if (method) observed=true
     if (method && id!=null) {
       const result=await rpc.request?.(method,params)
       send(result===undefined?{id,error:{code:-32601,message:'Unsupported request'}}:{id,result})
@@ -54,7 +76,13 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
         // Do not forward stderr, raw server messages or provider IDs to Hub history.
         const hint=/authenticat|login|unauthorized|sign in/i.test(msg.error.message)?'，请先在本机登录引擎':''
         const code=Number.isInteger(msg.error.code)?' ('+msg.error.code+')':''
-        request.reject(Error(request.method+' 失败'+code+hint))
+        const error=Error(request.method+' 失败'+code+hint)
+        if (!hint && !('result' in msg) && msg.error.data==null && typeof msg.error.message==='string') {
+          if (msg.error.code===-32601) error.resumeRejection='unsupported'
+          if (msg.error.code===-32001 && /^server overloaded[;,] retry later\.?$/i.test(msg.error.message))
+            error.resumeRejection='overloaded'
+        }
+        request.reject(error)
       } else request.resolve(msg.result)
     }
   }

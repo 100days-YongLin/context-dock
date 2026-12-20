@@ -96,6 +96,53 @@
       : '';
   }
 
+  function childTaskLabel(node) {
+    const title=displayTaskTitle(node), duty=resolveNodeDuty(node);
+    return duty && duty!==title ? duty+' · '+title : title;
+  }
+
+  function downstreamPanel(page,node,relations) {
+    const history=[];
+    const blockers=downstreamBlockers(page,node,relations,history);
+    const checking=blockers.filter(item=>item.checking).length;
+    const title=checking===blockers.length?'下游自动核对中 · '+checking:
+      '下游需处理 · '+(blockers.length-checking)+(checking?'　自动核对中 · '+checking:'');
+    function row(item) {
+      const c=item.node,label=childTaskLabel(c);
+      const path=item.depth>1 && item.via ? item.via+' → '+label : label;
+      const tip=[path,item.reason,item.action].filter(Boolean).join(' · ');
+      const jump=`<button type="button" class="downstream-blocker-row ${item.kind}" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(tip)}">
+        <span class="dot ${item.kind}"></span>
+        <span class="blocker-copy"><span class="blocker-name">${esc(label)}</span><span class="blocker-reason">${esc(item.reason)}</span></span>
+        <span class="blocker-jump" aria-hidden="true">查看 ›</span>
+      </button>`;
+      if (!item.failureKey) return jump;
+      const action=item.historical?'恢复提醒':'移入历史';
+      return `<div class="failure-actions">${jump}<button type="button" class="mini-tool" data-action="file-failure"
+        data-node-id="${esc(c.id)}" data-owner="${esc(item.failureOwner)}" data-key="${esc(item.failureKey)}" data-history="${item.historical}" aria-label="${esc(label)} · ${action}">${action}</button></div>`;
+    }
+    const active=blockers.length ? `<section class="downstream-blockers" aria-label="下游卡点">
+      <div class="downstream-blockers-head"><span>${title}</span><small>点击直达</small></div>
+      <div class="downstream-blocker-list">${blockers.map(row).join('')}</div></section>` : '';
+    const recordLabel=history.some(item=>item.recordLabel==='失败记录')?'失败记录':'历史失败';
+    const past=history.length ? `<details class="past-failures"><summary>${recordLabel} · ${history.length}</summary>
+      <div class="downstream-blocker-list">${history.map(row).join('')}</div></details>` : '';
+    return {blockers,blockersHtml:active+past};
+  }
+
+  function fileChildFailure(button) {
+    const page=activePage(), root=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    const child=page?.nodes.find(n=>n.id===button.dataset.nodeId);
+    const record=child && failureRecord(page,child);
+    if (!root || !record?.key || !button.isConnected || record.owner!==button.dataset.owner || record.key!==button.dataset.key ||
+        String(record.historical)!==button.dataset.history) return showToast('状态已更新，请重新核对');
+    const store=loadNotifStore();
+    (store.childFailures ??= {})[record.owner]={key:record.key,history:!record.historical,keep:record.historical};
+    saveNotifStore();
+    syncNotificationUi();
+    showTaskDetails(page,root);
+  }
+
   function showTaskDetails(page,node) {
     turnFiles.check(page,node);
     const id = esc(node.id);
@@ -130,7 +177,7 @@
       : '';
 
     const outputs = cleanNodeOutputs(node.outputs);
-    byId('ins-title').textContent = node.title;
+    byId('ins-title').textContent = displayTaskTitle(node);
     const legacy=isLegacyCodex(node);
     const compose=document.querySelector('.compose');
     composer.readOnly=legacy;
@@ -166,30 +213,13 @@
     const roles = ui.insMetaOpen && children.length ? `<span class="ins-meta-key">下属 · ${children.length}</span>
       <div class="ins-meta-vals child-roles">
       ${children.map(c=>{
-        const duty = resolveNodeDuty(c);
         const state = cardStatus(c,taskHost(c,page),findNodePlan(c),page,relations).dot;
         const info = [isLegacyCodex(c)?findModelMeta(c.agent,c.model).cleanLabel:[c.agent,c.model || '默认'].join(' · '),c.sessionHost || c.host || page.projectHost || 'local'].filter(Boolean).join(' · ');
         return `<button class="mini-tool" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(info)}">
-          <span class="dot ${state}"></span><span>${esc(duty && duty!==c.title ? duty+' · ' : '')}${esc(c.title || '子任务')}</span></button>`;
+          <span class="dot ${state}"></span><span>${esc(childTaskLabel(c))}</span></button>`;
       }).join('')}
     </div>` : '';
-    const blockers = downstreamBlockers(page,node,relations);
-    const checking=blockers.filter(item=>item.checking).length;
-    const blockerTitle=checking===blockers.length?'下游自动核对中 · '+checking:
-      '下游需处理 · '+(blockers.length-checking)+(checking?'　自动核对中 · '+checking:'');
-    const blockersHtml = blockers.length ? `<section class="downstream-blockers" aria-label="下游卡点">
-      <div class="downstream-blockers-head"><span>${blockerTitle}</span><small>点击直达</small></div>
-      <div class="downstream-blocker-list">${blockers.map(item=>{
-        const c=item.node, duty=resolveNodeDuty(c);
-        const label=(duty && duty!==c.title ? duty+' · ' : '')+(c.title || '子任务');
-        const path=item.depth>1 && item.via ? item.via+' → '+(c.title || '子任务') : label;
-        const tip=[path,item.reason,item.action].filter(Boolean).join(' · ');
-        return `<button type="button" class="downstream-blocker-row ${item.kind}" data-action="open-node-chat" data-node-id="${esc(c.id)}" title="${esc(tip)}">
-          <span class="dot ${item.kind}"></span>
-          <span class="blocker-copy"><span class="blocker-name">${esc(label)}</span><span class="blocker-reason">${esc(item.reason)}</span></span>
-          <span class="blocker-jump" aria-hidden="true">查看 ›</span>
-        </button>`;
-      }).join('')}</div></section>` : '';
+    const {blockers,blockersHtml}=downstreamPanel(page,node,relations);
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page,relations);
     const detail = `<div class="detail-actions">
@@ -208,7 +238,11 @@
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
     </div>${blockersHtml}${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
     if (byId('task-details').dataset.sig !== detail) {
+      const past=byId('task-details').querySelector('.past-failures');
+      const keepOpen=past?.open && byId('task-details').dataset.owner===node.id;
+      byId('task-details').dataset.owner=node.id;
       byId('task-details').innerHTML = detail;
+      if (keepOpen) byId('task-details').querySelector('.past-failures')?.setAttribute('open','');
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
     }

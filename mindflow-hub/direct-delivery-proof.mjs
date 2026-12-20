@@ -41,16 +41,61 @@ export function bindProof(sid,raw,host) {
 
 // A timeout, disconnected socket or busy writer alone says nothing about
 // delivery. Retry only an explicit pre-delivery transport rejection.
-export async function retryUnsent(send,signal) {
+function provenUnsent(e) {
+  return e?.notSent===true && !e.sessionBusy && !e.sessionBlockReason && !e.deliveryProof &&
+    !e.orchestrationRequestId && !e.proofFailure && !e.receipt && !e.accepted && !e.queued &&
+    !e.delivered && !e.requestSent && !e.failureKey && !e.pendingQuestion && !e.pendingApproval &&
+    !/unknown|may already|may have been|结果未知|排队/i.test(e.message)
+}
+export function transientUnsent(e) {
+  return provenUnsent(e) &&
+    /^(ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENETDOWN|ECONNRESET|ETIMEDOUT|ENOTFOUND|EPIPE|runtime_unavailable|runtime_timeout)$/.test(e.code) &&
+    !/permission|unauthori[sz]ed|forbidden|denied|approval|\b4\d\d\b|sign.?in|login|active.writer|cancel|abort|权限|授权|登录|审批|待答|暂停|停止|取消|占用/i.test(e.message)
+}
+
+export async function retryUnsent(send,signal,check) {
+  let previous
   for (let attempt=0;;attempt++) {
     signal?.throwIfAborted()
-    try { return await send() }
+    if (previous && check && !await check(previous)) throw previous
+    signal?.throwIfAborted()
+    try { return await send(previous) }
     catch (e) {
-      if (attempt>=2 || e.notSent!==true || e.sessionBusy || e.sessionBlockReason || e.deliveryProof ||
-          e.orchestrationRequestId || !/^(ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENETDOWN|ECONNRESET|ETIMEDOUT|ENOTFOUND|runtime_unavailable|runtime_timeout)$/.test(e.code)) throw e
-      await wait(250*2**attempt,undefined,{signal})
+      if (attempt>=2 || !transientUnsent(e)) throw e
+      previous=e
+      try { await wait(250*2**attempt,undefined,{signal}) }
+      catch (error) {
+        if (signal?.aborted) throw Object.assign(Error('已取消补试'),{notSent:true})
+        throw error
+      }
     }
   }
+}
+
+// Short-lived duplicate guard for ordinary Orca requests. Persisted queue,
+// delegation and direct-store receipts remain authoritative across restarts.
+const attempts=new WeakMap()
+export async function oncePerRequest(scope,host,sid,id,send) {
+  if (!token(id)) return send()
+  if (!attempts.has(scope)) attempts.set(scope,new Map())
+  const map=attempts.get(scope),key=digest([host,sid,id]),now=Date.now()
+  for (const [k,until] of map) if (until<=now) map.delete(k)
+  if (map.has(key)) throw Error('该请求已提交或正在核对，请勿重复派发')
+  if (map.size>=2048) throw Object.assign(Error('请求过多，请稍后再试'),{notSent:true})
+  map.set(key,Infinity)
+  try { return await send() }
+  catch (e) {
+    if (provenUnsent(e) || e.sessionBusy) map.delete(key)
+    throw e
+  } finally { if (map.has(key)) map.set(key,Date.now()+300000) }
+}
+
+export function idleStamp(chat) {
+  if (!chat || !['idle','done'].includes(chat.state) || chat.lastError || chat.failureKey ||
+      chat.pendingQuestion || chat.hasPendingQuestion || chat.pendingQuestionKey ||
+      chat.sessionOccupied || chat.hasPendingQueue || chat.pendingApproval || chat.hasPendingApproval ||
+      chat.journal?.hasPendingQueue || chat.journal?.activeTurn || chat.journal?.questionOrdinal) return
+  return digest([chat.orcaSessionId,chat.epoch,chat.journal?.lastActivityAt,chat.entries])
 }
 
 

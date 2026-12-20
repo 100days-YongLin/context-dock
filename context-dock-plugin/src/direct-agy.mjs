@@ -21,7 +21,7 @@ async function permission({options,toolCall},ask) {
   return {outcome:choice?{outcome:'selected',optionId:choice.optionId}:{outcome:'cancelled'}}
 }
 
-export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands,onModel}) {
+export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands,onModel,signal,beforeRetry}) {
   const {agentCapabilities:caps}=await rpc.call('initialize',{
     protocolVersion:1,clientCapabilities:{},clientInfo:{name:'mindflow',version:'1.0.0'}
   })
@@ -29,7 +29,9 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   const mcpServers=[{...mcp,name:'context_dock',env:Object.entries(mcp.env).map(([name,value])=>({name,value}))}]
   const params={cwd,mcpServers}
   if (providerId) params.sessionId=providerId
-  const resume=caps?.loadSession?'session/load':caps?.sessionCapabilities?.resume?'session/resume':''
+  const capability=caps?.sessionCapabilities?.resume
+  const allowResume=capability===true || (capability!=null && typeof capability==='object' && !Array.isArray(capability))
+  const resume=caps?.loadSession===true?'session/load':allowResume?'session/resume':''
   if (providerId && !resume) throw Error('当前 agy 不支持续接')
   // ACP can advertise commands before session/new returns, or during replay.
   // Cache only allowlisted names, never descriptions or private workflow names.
@@ -51,9 +53,10 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
     }
   }
   rpc.event=discover
-  const session=await rpc.call(providerId?resume:'session/new',params)
+  const session=providerId?await rpc.resume(resume,params,{allowResume,beforeRetry}):await rpc.call('session/new',params)
   sessionId=session.sessionId ?? providerId
   await save(sessionId)
+  signal?.throwIfAborted()
   if (catalogs.has(sessionId)) publish(catalogs.get(sessionId))
   else if (command) await Promise.race([ready.promise,delay(3000,undefined,{ref:false})])
   if (!catalogs.has(sessionId)) publish([])
@@ -91,6 +94,7 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
     }
   }
   if (command && !catalogs.get(sessionId)?.includes(command.name)) throw unsupported()
+  signal?.throwIfAborted()
   const result=await rpc.call('session/prompt',{sessionId,prompt:blocks},0)
   await updates
   if (result.stopReason!=='end_turn') throw Error('Antigravity 本轮未正常完成')

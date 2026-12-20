@@ -4,6 +4,8 @@
 
 **在一台 Mac 上，让多个 Agent 并行工作。** 把飞书需求文档和 GitHub 仓库连到主控任务，主控按职责分派工作。你可以在同一张 **MindFlow** 画布上切换各条对话，查看进度、回答问题、收取交付文件。**ContextDock** 负责把所选资料交给 Agent，并归档结果。
 
+**新任务优先直连，旧任务按原方式继续。** 在运行设备上登录 Codex 或 Antigravity CLI 后，可直接使用 MindFlow。已有 Orca 节点可以继续用原会话，也可点「Orca 会话 · 直连接力」另建下游。需要在原节点保留历史并切换执行方式时，先看[迁移与回退指南](docs/direct-migration.md)。
+
 ## 安装 MindFlow.app
 
 ### 独立安装，无需 Orca
@@ -20,7 +22,7 @@ git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HO
 
 新建任务时选择本机、直连和已登录的 Codex 或 Antigravity，核对工作目录。可以先发「只回复已连接，不读写文件」验证模型，这一步会使用模型额度。原 Orca 会话保留原执行方式。
 
-### 通过 Orca 安装（默认）
+### 通过 Orca 安装（兼容模式）
 
 首次安装由 Orca 拉取源码，在本机编译并安装到 `~/Applications/MindFlow.app`。以后在 Spotlight 搜索 **MindFlow** 就能打开，也可以把图标留在程序坞。
 
@@ -91,7 +93,7 @@ git clone --branch main https://github.com/100days-YongLin/context-dock.git "$HO
 
 ## 本机安装会改变什么
 
-- 默认面向 **macOS + Orca ≥ 1.4.291**。准备 Git 2.38 或更高版本、Node.js 22 或更高版本、Python 3 和可用的 Orca CLI。前端已构建，无需运行 `npm install`。
+- 推荐 **macOS 13+ 和已登录的直连 CLI**。准备 Git 2.38 或更高版本、Node.js 22 或更高版本、Python 3。使用 Orca 插件时另需 Orca ≥ 1.4.291 及其 CLI。前端已构建，无需运行 `npm install`。
 - 两种安装方式都会用用户级 LaunchAgent 启动只监听本机的画布服务。仅 Orca 安装会将本机插件目录加载到 Orca 并注册插件 MCP。**安装后请保留仓库目录。**
 - 默认资料库在仓库内的 `ContextVault/`，已被 Git 忽略。删除仓库或执行 `git clean -fdx` 前务必备份。已挂载外部资料库的用户应备份实际目录和挂载配置。
 - 本地存储不等于离线推理。发给 Agent 的内容会交给选定的模型处理。飞书、HZPJ、后台浏览器和远程 Hub 均为可选项。

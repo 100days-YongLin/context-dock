@@ -5,7 +5,7 @@ import {launchChromium,sampleSnapshot} from '../scripts/check-mindflow-dialogs.m
 
 const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
 const opt={skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'}
-const signedOut=()=>({username:'',running:false,online:false,pageId:'',label:'',error:''})
+const signedOut=()=>({username:'',autoConnect:false,running:false,online:false,pageId:'',label:'',error:''})
 const secret=' 例子🌱123456 '
 async function fixture(t,width=1280) {
   const browser=await launchChromium()
@@ -17,7 +17,7 @@ async function fixture(t,width=1280) {
   snap.hubMode='local'
   const page=snap.pages[0]
   page.title='StarNote <b>草稿</b>'
-  const lan={mode:'web',running:false,addresses:[{address:'192.168.1.2',label:'en0'}],devices:[]}
+  const lan={mode:'web',pageId:'',running:false,addresses:[{address:'192.168.1.2',label:'en0'}],devices:[]}
   let fail='',exact=false,expected=secret
   p.on('pageerror',e=>errors.push(e.message))
   await p.addInitScript(theme=>localStorage.setItem('mindflow_theme',theme),theme)
@@ -35,8 +35,11 @@ async function fixture(t,width=1280) {
     if (input.op===fail) return route.fulfill({status:400,json:{ok:false,error:'unexpected '+secret}})
     switch(input.op) {
       case 'status':return reply(lan)
-      case 'cloudRegister':case 'cloudLogin':state.username=input.username.toLowerCase();break
-      case 'cloudStart':Object.assign(state,{running:true,pageId:input.pageId,label:input.label});break
+      case 'cloudRegister':case 'cloudLogin':
+        state.username=input.username.toLowerCase()
+        if (input.pageId) Object.assign(state,{running:true,autoConnect:true,pageId:input.pageId,label:page.title})
+        break
+      case 'cloudStart':Object.assign(state,{running:true,autoConnect:input.remember===true,pageId:input.pageId,label:input.label});break
       case 'cloudStop':Object.assign(state,signedOut(),{username:state.username});break
       case 'cloudLogout':Object.assign(state,signedOut());break
     }
@@ -54,12 +57,13 @@ async function fixture(t,width=1280) {
   return {p,state,lan,calls,page,control,toggle,form,capture,fail:op=>{fail=op},expectPassword:value=>{expected=value;exact=false},exact:()=>exact,errors}
 }
 
-test('local account credentials, explicit sharing and independent stop/logout',opt,async t=>{
+test('local account credentials, one-click scoped connection and independent stop/logout',opt,async t=>{
   const {p,calls,page,control,toggle,form,capture,fail,exact,errors,state}=await fixture(t)
   await p.click('#mobile-pair-btn')
-  await p.waitForSelector('[data-mobile=start]')
-  assert.deepEqual(calls,[{op:'status'}])
-  await toggle()
+  await control('cloudLogin').waitFor()
+  assert.equal(await p.getAttribute('#mobile-pair-btn','aria-label'),'账号和设备')
+  for (const phrase of [page.title,'同一账号','服务器','重启','自动连接']) assert.ok((await form.innerText()).includes(phrase))
+  await capture('login')
   const user=p.locator('#phone-account-name'),pass=p.locator('#phone-account-password')
   await user.fill('??')
   await control('cloudLogin').click()
@@ -77,19 +81,27 @@ test('local account credentials, explicit sharing and independent stop/logout',o
   assert.ok(!await p.evaluate(s=>JSON.stringify([localStorage,sessionStorage]).includes(s),secret))
   fail('')
   await pass.fill(secret)
-  await control('cloudRegister').click()
-  await control('cloudStart').waitFor()
+  await control('cloudRegister').evaluate(b=>{b.click();b.click()})
+  await control('cloudStop').waitFor()
+  for (const op of ['cloudLogin','cloudRegister']) {
+    assert.deepEqual(calls.filter(c=>c.op===op),[{op,username:'Example_1',pageId:page.id}])
+  }
+  assert.ok(!calls.some(c=>c.op==='cloudStart'))
+  assert.ok(state.autoConnect && state.running)
   assert.ok(exact())
   assert.equal(await pass.count(),0)
   assert.equal(await form.locator('b').count(),0)
   for (const phrase of [page.title,'同一账号','服务器','重启']) assert.ok((await form.innerText()).includes(phrase))
-  assert.equal(state.running,false)
   await capture('confirm')
+  await control('cloudStop').click()
+  await control('cloudStart').waitFor()
+  assert.ok(!state.running && !state.autoConnect)
+  assert.match(await form.innerText(),/已暂停/)
   await control('cloudStart').evaluate(b=>{b.click();b.click()})
   await control('cloudStop').waitFor()
-  assert.deepEqual(calls.filter(c=>c.op==='cloudStart'),[{op:'cloudStart',pageId:page.id,label:page.title}])
+  assert.deepEqual(calls.filter(c=>c.op==='cloudStart'),[{op:'cloudStart',pageId:page.id,label:page.title,remember:true}])
   state.online=true
-  await form.getByText('正在分享',{exact:true}).waitFor()
+  await form.getByText('已连接',{exact:true}).waitFor()
   await control('cloudStop').click()
   await control('cloudLogout').click()
   await pass.waitFor()
@@ -101,12 +113,11 @@ test('local account credentials, explicit sharing and independent stop/logout',o
 })
 
 test('existing LAN stays available with other canvas shared, uncertain stop is never replayed',opt,async t=>{
-  const {p,state,lan,page,control,calls,toggle,form,capture,fail,errors}=await fixture(t,375)
+  const {p,state,lan,page,control,calls,form,capture,fail,errors}=await fixture(t,375)
   Object.assign(lan,{running:true,mode:'android',pageId:page.id,fp:'a'.repeat(64),expiresAt:Date.now()+900000})
   Object.assign(state,{username:'example',running:true,online:true,label:'另一张画布',pageId:'other'})
   await p.click('#mobile-pair-btn')
   await p.waitForSelector('[data-mobile=stop]')
-  await toggle()
   await control('cloudStop').waitFor()
   assert.ok(await p.isVisible('[data-mobile=stop]'))
   assert.equal(await control('cloudStart').count(),0)
@@ -126,9 +137,8 @@ test('existing LAN stays available with other canvas shared, uncertain stop is n
 })
 
 test('Mac accepts 6–128 Unicode code points including digit sequences and unchanged legacy passwords',opt,async t=>{
-  const {p,calls,control,toggle,expectPassword,exact,errors}=await fixture(t,375)
+  const {p,calls,control,page,expectPassword,exact,errors}=await fixture(t,375)
   await p.click('#mobile-pair-btn')
-  await toggle()
   const user=p.locator('#phone-account-name'),pass=p.locator('#phone-account-password')
   await user.fill('Demo_6')
   assert.match(await pass.getAttribute('placeholder'),/6–128/)
@@ -146,9 +156,50 @@ test('Mac accepts 6–128 Unicode code points including digit sequences and unch
     await control(op).click()
     await control('cloudLogout').waitFor()
     assert.equal(calls.at(-1).op,op)
+    assert.equal(calls.at(-1).pageId,page.id)
+    assert.ok(!calls.some(c=>c.op==='cloudStart'))
     assert.ok(exact())
     await control('cloudLogout').click()
     await pass.waitFor()
   }
+  assert.deepEqual(errors,[])
+})
+
+test('restored account stays on its original canvas until explicitly paused',opt,async t=>{
+  const {p,state,control,calls,form,page,errors}=await fixture(t)
+  Object.assign(state,{username:'example',running:true,autoConnect:true,online:true,label:'原画布',pageId:'original'})
+  await p.click('#mobile-pair-btn')
+  await control('cloudStop').waitFor()
+  assert.equal(await form.locator('.phone-account-scope strong').innerText(),'原画布')
+  assert.match(await form.innerText(),/自动连接的画布/)
+  await p.keyboard.press('Escape')
+  await p.waitForSelector('#modal-backdrop',{state:'hidden'})
+  state.running=false
+  state.online=false
+  state.pageId=state.label=''
+  await p.click('#mobile-pair-btn')
+  await control('cloudStop').waitFor()
+  assert.ok(calls.every(c=>['status','cloudStatus'].includes(c.op)))
+  assert.equal(await form.locator('.phone-account-scope strong').innerText(),'正在恢复原画布')
+  assert.ok(!(await form.innerText()).includes(page.title))
+  await control('cloudStop').click()
+  await control('cloudStart').waitFor()
+  assert.equal(await form.locator('.phone-account-scope strong').innerText(),page.title)
+  assert.ok(!state.autoConnect)
+  assert.deepEqual(errors,[])
+})
+
+test('overview login never silently selects a canvas',opt,async t=>{
+  const {p,control,calls,form,state,errors}=await fixture(t)
+  await p.click('[data-overview-tab]')
+  await p.click('#mobile-pair-btn')
+  await p.fill('#phone-account-name','Demo_6')
+  await p.fill('#phone-account-password',secret)
+  assert.match(await form.innerText(),/未选择画布/)
+  await control('cloudLogin').click()
+  await control('cloudLogout').waitFor()
+  assert.deepEqual(calls.filter(c=>c.op==='cloudLogin'),[{op:'cloudLogin',username:'Demo_6'}])
+  assert.equal(await control('cloudStart').count(),0)
+  assert.ok(!state.autoConnect && !state.running)
   assert.deepEqual(errors,[])
 })

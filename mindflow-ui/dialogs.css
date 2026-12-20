@@ -510,7 +510,7 @@
 .phone-account-scope { gap:4px; border-left:3px solid var(--pair-blue); padding-left:10px; }
 .phone-account-scope[data-online=true] { border-color:light-dark(#279846,#72df42); }
 #phone-account-notice:not(:empty) { display:block; margin-top:8px; color:var(--danger); }
-#modal-panel:has(#phone-account-toggle[aria-expanded=true]):has(#mobile-pair[data-running=false]) :is(#mobile-pair,#mobile-actions) { display:none; }
+#phone-account:has(#phone-account-toggle[aria-expanded=true]) + #mobile-pair { border-top:1px solid var(--dlg-line); padding-top:12px; }
 #mobile-pair { overflow-wrap:anywhere; gap:10px; }
 #mobile-pair :is(.pair-device,.pair-section,.pair-switch) { display:flex; align-items:center; gap:10px; }
 #mobile-pair :is(.pair-switch,.pair-section) { justify-content:space-between; }

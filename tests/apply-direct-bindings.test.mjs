@@ -128,3 +128,25 @@ test('existing output, input alias, link and repeated argument are never overwri
   assert.equal(fs.lstatSync(at('link')).isSymbolicLink(),true)
   assert.deepEqual(fs.readdirSync(path.dirname(out)).sort(),['link','out','receipt','state'])
 })
+
+test('offline guard covers both DAG ancestry paths and preserves unrelated and manual bot receipts',t=>{
+  const {add,page,state,run,out,at}=fixture(t)
+  const {n}=add({parentId:'left',extraParentIds:['right']})
+  page.nodes.push({id:'left',parentId:'top'},{id:'right',parentId:'top'},{id:'top'},{id:'other'})
+  const ledger=state.botDeliveryLedger={}
+  const key=(id,bot='bot')=>JSON.stringify([page.id,id,bot])
+  for (const id of [n.id,'left','right','top','other'])
+    ledger[key(id)]={version:'previous',deliveryId:'claim',sequence:3,status:'ready',active:false}
+  ledger[key('left','manual')]={manualTurnSuppression:true,manualHash:'manual',deliveryId:'manual-claim'}
+  ledger[key('top','busy')]={active:true,version:'busy'}
+  ledger[key('right','stop')]={stoppedTurn:'settled'}
+  ledger[key('top','pending')]={candidateVersion:'new',candidateAt:123}
+  ledger[JSON.stringify(['other-page','left','bot'])]={version:'other'}
+  assert.equal(run().applied,1)
+  const expected=structuredClone(ledger)
+  for (const id of [n.id,'left','right','top'])
+    Object.assign(expected[key(id)],{migrationBaseline:true,manualTurnSuppression:true})
+  assert.deepEqual(read(out).botDeliveryLedger,expected)
+  assert.equal(run(out,at('again')).unchanged,1)
+  assert.deepEqual(read(at('again')).botDeliveryLedger,expected)
+})

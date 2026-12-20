@@ -233,14 +233,24 @@ function observations(snapshot) {
         active ||= ['working','waiting','blocked'].includes(n.liveState) || ['sending','running'].includes(n.planStepState)
         blocked ||= Boolean(n.messageQueue?.length || n.hasPendingQuestion)
         failed ||= [n.liveState,n.planStepState].some(v=>['error','failed','cancelled','aborted','stopped','interrupted'].includes(v))
-        if (n.orcaSessionId || n.lastAssistantMessage || n.planStepState==='done') {
-          versions.push([n.id,n.orcaSessionId,session?.messageVersion || n.lastAssistantMessage || '',n.planStepState==='done'])
-        }
+        const content=trim(n.lastAssistantMessage).replace(/\s+/gu,'') || session?.messageVersion || ''
+        const clock=Number(session?.lastActivityAt || session?.updatedAt)
+        const done=n.planStepState==='done'
+        const legacy=n.orcaSessionId || n.lastAssistantMessage || done
+          ? [n.id,n.orcaSessionId,session?.messageVersion || n.lastAssistantMessage || '',done] : null
+        versions.push({id:n.id,sid:n.orcaSessionId,content,done,legacy,
+          clock:Number.isFinite(clock) && clock>0?clock:0})
       }
       const files=(node.outputs || []).map(outputName).filter(Boolean)
       const outputKeys=(node.outputs || []).map(outputKey)
+      versions.sort((a,b)=>a.id.localeCompare(b.id))
+      const binding=hash(versions.map(v=>[v.id,v.sid]))
+      // Preserve the pre-upgrade cursor too, so rolling back doesn't replay every report.
+      const version=hash(versions.map(v=>v.legacy).filter(Boolean))
+      const signature=hash(versions.map(v=>[v.id,v.content,v.done]))
+      const clocks=versions.map(v=>v.clock)
       for (const bot of targets) result.push({page,node,bot,active,blocked,failed,missing,files,outputKeys,
-        key:JSON.stringify([page.id,node.id,bot.id]),version:hash(versions.sort(([a],[b])=>a.localeCompare(b))),
+        key:JSON.stringify([page.id,node.id,bot.id]),binding,version,signature,clocks,
         question:node.hasPendingQuestion?node.pendingQuestionKey || '':''})
     }
   }
@@ -429,17 +439,35 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
     const at=now()
     let secrets,protectedFields
     for (const observation of observations(snapshot)) {
-      const {key,node,bot,active,version,blocked,failed,question,missing,files,outputKeys}=observation
-      const old=previous[key]
+      const {key,node,bot,active,binding,version,signature,clocks,blocked,failed,question,missing,files,outputKeys}=observation
+      let old=previous[key]
       if (missing) {
-        if (old) {
-          next[key]={...old}
+        if (old || active) {
+          next[key]={...old,...(active && {active:true})}
           delete next[key].candidateAt
           delete next[key].candidateVersion
         }
         continue
       }
-      const cursor=next[key]={...old,version,question,files,outputKeys,active:active || Boolean(old?.active && blocked)}
+      // The offline converter also protects unpatched Hubs. Only remove the
+      // synthetic guard, never a real manual delivery or stop.
+      if (old?.migrationBaseline) {
+        old={...old}
+        delete old.migrationBaseline
+        if (!old.manualHash && !old.stoppedTurn) delete old.manualTurnSuppression
+      }
+      const reset=old?.binding!==binding || !old.signature
+      const prior=reset?[]:old.clocks || []
+      const recent=reset?[]:old.recent || [old.signature]
+      const stale=clocks.some((v,i)=>v && v<prior[i])
+      if (stale && !failed && !question) {
+        next[key]=old
+        continue
+      }
+      const cursor=next[key]={...old,binding,version,signature,question,files,outputKeys,
+        clocks:clocks.map((v,i)=>v || prior[i] || 0),
+        recent:[signature,...recent.filter(v=>v!==signature)].slice(0,16),
+        active:active || Boolean(old?.active && blocked)}
       const failure=node.liveState==='failed' ? (node.failureKey || hash([node.orcaSessionId,node.lastError])) : ''
       cursor.failure=failure || old?.failure || ''
       if (!old) continue
@@ -464,15 +492,21 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       if (!failure && question && question!==old.lastQuestion && question!==old.question && bot.notifyOnQuestion!==false) type='question'
       if (question) cursor.lastQuestion=question
       const done=!active && !blocked && !failed && node.liveState==='done'
-      const candidate=done && (old.active || old.version!==version)
+      // Old cursors folded the SID and raw assistant text into one opaque hash.
+      // Seed idle upgrades and changed subtrees silently. A real active edge
+      // always wins, including equal replies and completion across restart.
+      const advanced=clocks.some((v,i)=>prior[i] && v>prior[i])
+      const replay=!advanced && recent.includes(signature)
+      const candidate=done && (old.active || (!reset && old.signature!==signature && !replay))
       if (done && old.manualTurnSuppression && !candidate) continue
       const pending=candidate && (bot.notifyOnDone!==false || old.manualTurnSuppression)
       if (pending && settleMs>0) {
-        const candidateAt=old.candidateVersion===version?old.candidateAt:at
-        if (at-candidateAt<settleMs) Object.assign(cursor,{candidateVersion:version,candidateAt})
+        const candidateAt=old.candidateVersion===signature?old.candidateAt:at
+        if (at-candidateAt<settleMs) Object.assign(cursor,{candidateVersion:signature,candidateAt})
       }
       if (active || blocked || cursor.candidateVersion) {
-        Object.assign(cursor,{version:old.version,files:old.files,outputKeys:old.outputKeys})
+        Object.assign(cursor,{version:old.version,files:old.files,outputKeys:old.outputKeys,
+          binding:old.binding,signature:old.signature,clocks:old.clocks,recent:old.recent})
         if (cursor.candidateVersion) cursor.active=old.active
       }
       if (failed || (done && !cursor.candidateVersion)) {

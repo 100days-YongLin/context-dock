@@ -8,7 +8,7 @@ import {isDirectSid} from '../mindflow-hub/direct-store.mjs'
 import {validId} from '../mindflow-hub/direct-orca-archive.mjs'
 import {validModelId} from '../mindflow-hub/direct-catalog.mjs'
 import {requireManaged} from '../mindflow-hub/codex-native.mjs'
-import {hasParent} from '../mindflow-hub/parents.mjs'
+import {hasParent,parentIds} from '../mindflow-hub/parents.mjs'
 
 const clean=s=>typeof s==='string' && s===s.trim() && !/[\x00-\x1f\x7f]/.test(s)
 const text=s=>clean(s) && s.length>0
@@ -121,6 +121,31 @@ function inspect(state,graph,target,i) {
       dependency(page,n,i.sourceSid))) return 'dependency'
 }
 
+// Older Hubs treat a changed SID anywhere in a subscribed subtree as a
+// completion. Use their existing one-turn suppression until the first idle
+// heartbeat settles. Never replace a manual claim or cancel a real active turn.
+function guardBotBaselines(state,changes) {
+  if (!state.botDeliveryLedger) return
+  const affected=new Set(),byPage=new Map()
+  for (const [{page,n},i] of changes) {
+    if (!i.sourceSid) continue
+    if (!byPage.has(page)) byPage.set(page,new Map(page.nodes.map(row=>[row.id,row])))
+    const nodes=byPage.get(page),stack=[n.id]
+    while (stack.length) {
+      const id=stack.pop(),k=pair(page.id,id)
+      if (affected.has(k)) continue
+      affected.add(k)
+      stack.push(...parentIds(nodes.get(id)))
+    }
+  }
+  for (const [k,cursor] of Object.entries(state.botDeliveryLedger)) {
+    const [pageId,nodeId]=JSON.parse(k)
+    if (!affected.has(pair(pageId,nodeId)) || cursor.active || cursor.stoppedTurn ||
+        cursor.candidateVersion || cursor.manualTurnSuppression) continue
+    Object.assign(cursor,{migrationBaseline:true,manualTurnSuppression:true})
+  }
+}
+
 function bind({page,n},i) {
   Object.assign(n,{runtime:'direct',host:i.host,workDir:i.cwd,workDirHost:i.host})
   if (!i.sourceSid) return
@@ -169,6 +194,7 @@ function main() {
     else if (reason==='unchanged') unchanged++
     else skipped.push({index,reason})
   }
+  guardBotBaselines(state,changes)
   for (const [target,i] of changes) bind(target,i)
   publish(values.out[0],state)
   console.log(JSON.stringify({ok:true,applied:changes.length,unchanged,skipped}))

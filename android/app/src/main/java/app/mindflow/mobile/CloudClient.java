@@ -49,6 +49,10 @@ public final class CloudClient implements AutoCloseable {
     // Empty for the original single-canvas protocol. Never persist this grant.
     private Set<String> canvasIds=Collections.emptySet();
     private boolean workspacePaused,recovering;
+    // Transport cancellation also changes selection. This identity changes
+    // only when the actual grant/device selection is replaced.
+    private Object workspaceKey=new Object();
+    private boolean snapshotRequired,awaitingView;
     private int selection;
     private boolean closed;
     private int loginAttempt;
@@ -253,10 +257,33 @@ public final class CloudClient implements AutoCloseable {
 
     void pauseWorkspace() {
         workspacePaused=true;
+        snapshotRequired=true;
         cancelCalls();
     }
 
-    void resumeWorkspace() { workspacePaused=false; }
+    void resumeWorkspace() { resumeWorkspace(false); }
+
+    void resumeWorkspace(boolean requireView) {
+        workspacePaused=false;
+        awaitingView=requireView;
+    }
+
+    Object workspaceKey() { return workspaceKey; }
+
+    long grantRemaining() {
+        return session==null?0:Math.max(0,session.expiresAt-System.currentTimeMillis());
+    }
+
+    boolean canRetain(Object key,String page) {
+        return key==workspaceKey && pinnedWorkspace() && pageId.equals(page) && grantRemaining()>0;
+    }
+
+    boolean verifyView(Object key,String page) {
+        if (closed || workspacePaused || recovering || snapshotRequired || key!=workspaceKey
+                || !hasSelection() || !pageId.equals(page) || grantRemaining()==0) return false;
+        awaitingView=false;
+        return true;
+    }
 
     boolean hasSelection() { return !device.isEmpty(); }
 
@@ -279,6 +306,8 @@ public final class CloudClient implements AutoCloseable {
     }
 
     private void clearSelection() {
+        workspaceKey=new Object();
+        snapshotRequired=awaitingView=false;
         expectedDevice=null;
         pendingChoice=null;
         device=pageId=connectionId="";
@@ -326,6 +355,7 @@ public final class CloudClient implements AutoCloseable {
         }
         canvasIds=ids;
         pageId=id;
+        snapshotRequired=false;
         if (!pin.isEmpty()) previews.snapshot(view,android.os.SystemClock.elapsedRealtime());
         return true;
     }
@@ -496,7 +526,9 @@ public final class CloudClient implements AutoCloseable {
     private interface Decode<T> { T read(Object raw) throws Exception; }
 
     private <T> void request(String op,JSONObject input,boolean file,boolean write,Runnable missing,LanClient.Callback<T> cb,Decode<T> decode) {
-        if (workspacePaused || recovering) { reject(cb,"正在核对连接，请稍后重试"); return; }
+        if (workspacePaused || recovering || ((file || write) && (snapshotRequired || awaitingView))) {
+            reject(cb,"正在核对连接，请稍后重试"); return;
+        }
         if (device.isEmpty()) { reject(cb,"请先选择分享中的电脑"); return; }
         try {
             if ("mindflow.getSnapshot".equals(op)) {
@@ -562,6 +594,9 @@ public final class CloudClient implements AutoCloseable {
                 if (code==401 || session.expiresAt<=System.currentTimeMillis()) {
                     forget();
                     cb.complete(null,LOGIN);
+                } else if (code==403 && !file && !write && endpoint.equals("request")) {
+                    select("");
+                    cb.complete(null,"共享权限已变化，请重新选择电脑");
                 } else if (code==404 && missing!=null) missing.run();
                 else cb.complete(result,problem);
             });
@@ -690,6 +725,7 @@ public final class CloudClient implements AutoCloseable {
                 if (status>=300 && status<400) throw new Failure(status,"账号服务地址异常，已拒绝跳转");
                 if (status==404 && endpoint.equals("request")) throw new Failure(status,"电脑未分享或已离线");
                 if (status==401) throw new Failure(status,owner==null?"账号或密码不正确":LOGIN);
+                if (status==403 && endpoint.equals("request")) throw new Failure(status,"Mac 未允许此操作，请核对连接");
                 boolean ok=status>=200 && status<300;
                 String type=conn.getContentType();
                 if (type==null || !"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()))

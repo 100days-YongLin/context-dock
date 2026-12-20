@@ -22,6 +22,27 @@ public final class WorkspaceTaskStateTest {
         check(!task.queue && !task.issue("hello").isEmpty(),label);
     }
 
+    private static void queuePreviewLimit() throws Exception {
+        JSONArray preview=new JSONArray();
+        for (int i=1;i<=20;i++) preview.put("item "+i);
+        JSONObject node=running().put("queueCount",20).put("queuePreview",preview);
+        JSONArray rows=new JSONArray().put(node);
+        JSONArray original=new JSONArray(rows.toString());
+        check(sameRows(rows,original),"20 previews are valid");
+        java.util.List<String> shown=queuePreviews(node,20);
+        check(shown.size()==20 && shown.get(19).equals("item 20"),"show the 20th preview");
+        preview.put(19,"updated");
+        check(!sameRows(rows,original),"detect a change to the 20th preview");
+
+        // Let the reported count exceed the limit so it cannot mask a missing cap.
+        preview.put("item 21");
+        node.put("queueCount",21);
+        check(!sameRows(rows,new JSONArray(rows.toString())),"21 previews exceed the snapshot limit");
+        shown=queuePreviews(node,21);
+        check(shown.size()==20 && shown.get(19).equals("updated") && !shown.contains("item 21"),
+            "exclude the 21st preview");
+    }
+
     public static void main(String[] args) throws Exception {
         JSONObject history=new JSONObject().put("state","working");
         WorkspaceTaskState task=new WorkspaceTaskState(running(),new JSONObject().put("state","done"));
@@ -65,12 +86,13 @@ public final class WorkspaceTaskStateTest {
         node.put("pendingQuestionKey","sid:4").put("blocked",true);
         check(!new WorkspaceTaskState(node,history).canAnswer(node,q),"blocked answer");
 
+        queuePreviewLimit();
         JSONArray preview=new JSONArray().put("first\nline").put("two").put("three");
         node=running().put("queueCount",4).put("queuePreview",preview);
         JSONArray rows=new JSONArray().put(node);
         check(sameRows(rows,new JSONArray(rows.toString())),"unchanged queue");
         preview.put("four");
-        check(!sameRows(rows,new JSONArray(rows.toString())),"oversized queue shape");
+        check(sameRows(rows,new JSONArray(rows.toString())),"four previews are valid beyond the header limit");
         String shown=new WorkspaceTaskState(node,null).preview(node);
         check(shown.equals(" · first line · two · three"),"bounded text preview");
         preview.remove(3);

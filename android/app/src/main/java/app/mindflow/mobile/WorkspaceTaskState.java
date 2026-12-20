@@ -1,6 +1,5 @@
 package app.mindflow.mobile;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import static app.mindflow.mobile.WorkspaceProtocol.*;
@@ -70,11 +69,7 @@ final class WorkspaceTaskState {
 
     String preview(JSONObject node) {
         StringBuilder out=new StringBuilder();
-        JSONArray preview=array(node,"queuePreview");
-        for (int i=0;i<Math.min(3,count) && i<preview.length();i++) {
-            if (!(preview.opt(i) instanceof String)) continue;
-            String text=preview.optString(i).replaceAll("\\s+"," ").trim();
-            if (text.isEmpty()) continue;
+        for (String text:queuePreviews(node,Math.min(count,3))) {
             if (text.codePointCount(0,text.length())>40) text=text.substring(0,text.offsetByCodePoints(0,40))+"…";
             out.append(" · ").append(text);
         }

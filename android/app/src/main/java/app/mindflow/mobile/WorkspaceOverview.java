@@ -36,24 +36,23 @@ final class WorkspaceOverview extends LinearLayout {
         listTab=ui.button("列表",false,()->select(true));
         Button update=ui.button("检查更新",false,()->AppUpdate.check(ui.activity));
         update.setBackgroundColor(ui.surface);
+        ActionIcon.apply(update,ActionIcon.Symbol.UPDATE);
         LinearLayout modes=ui.box(false);
         modes.setBackground(ui.pill(ui.recessed,10));
         ui.pad(modes,3,3);
         tools.addView(modes,new LayoutParams(0,-2,1));
         for (Button button:new Button[]{mapTab,listTab}) {
-            // Keep the text layout bounded to the weighted tab, including the first draw.
-            button.setMaxLines(1);
-            button.setHorizontallyScrolling(false);
+            ui.pad(button,10,2);
+            button.setSingleLine(false);
             button.setGravity(android.view.Gravity.CENTER);
             LayoutParams params=new LayoutParams(0,-2,1);
             if (button!=mapTab) params.leftMargin=ui.dp(4);
             modes.addView(button,params);
         }
         styleModes();
+        ActionIcon.centerLabel(mapTab);
+        ActionIcon.centerLabel(listTab);
         tools.addView(update);
-        update.setMaxLines(1);
-        update.setHorizontallyScrolling(false);
-        ui.pad(update,10,4);
         mapTab.setSelected(true);
         addView(tools,-1,-2);
         body=new FrameLayout(ui.activity);
@@ -87,9 +86,10 @@ final class WorkspaceOverview extends LinearLayout {
             button.setBackground(ui.pill(active?ui.surface:ui.recessed,8));
             button.setTextColor(active?ui.fg:ui.muted);
             button.setTextSize(14);
-            button.setMinHeight(ui.dp(42));
+            button.setMinHeight(ui.dp(48));
+            ActionIcon.leading(button,button==mapTab?ActionIcon.Symbol.MAP:ActionIcon.Symbol.LIST,
+                active?ui.accent:ui.muted);
             button.setTypeface(active?android.graphics.Typeface.DEFAULT_BOLD:android.graphics.Typeface.DEFAULT);
-            ui.pad(button,4,2);
         }
     }
 

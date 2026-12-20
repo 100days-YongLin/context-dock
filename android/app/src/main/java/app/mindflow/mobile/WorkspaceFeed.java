@@ -1,17 +1,24 @@
 package app.mindflow.mobile;
 
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.PathShape;
+import android.os.Build;
+import android.os.PersistableBundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -76,7 +83,9 @@ final class WorkspaceFeed extends BaseAdapter {
                 boolean pinned=!tasks && oldHeight>0 && last!=null && getLastVisiblePosition()==getCount()-1
                     && last.getBottom()<=oldHeight-getPaddingBottom()+1;
                 super.onSizeChanged(width,height,oldWidth,oldHeight);
-                if (pinned && height!=oldHeight) latest();
+                // A resize saves the old first row after setSelection(). Reapply a
+                // pending tail request when the draft gives way to verified history.
+                if (alignRevision==revision || (pinned && height!=oldHeight)) latest();
             }
         };
         list.setDivider(null);
@@ -231,6 +240,7 @@ final class WorkspaceFeed extends BaseAdapter {
             list.setSelectionFromTop(i,0);
         });
         if (body instanceof LinearLayout message) {
+            decorateMarkdown(message);
             for (int j=0;j<message.getChildCount();j++) {
                 if (message.getChildAt(j) instanceof TextView text) {
                     text.setTextSize(15);
@@ -247,39 +257,100 @@ final class WorkspaceFeed extends BaseAdapter {
             LinearLayout slot=w.box(true);
             slot.setGravity(Gravity.END);
             slot.addView(body);
+            if (!source.trim().isEmpty()) slot.addView(copyButton(source),-2,-2);
             row.addView(slot,new LinearLayout.LayoutParams(0,-2,.85f));
         } else {
             body.setPadding(0,0,0,0);
             row.addView(body,-1,-2);
+            if (!source.trim().isEmpty()) row.addView(copyButton(source),-2,-2);
         }
         return row;
     }
 
-    private LinearLayout disclosure(String title,int color,boolean shown,Runnable toggle) {
-        return disclosure(title,color,shown,toggle,null);
+    // MarkdownMessage owns paging, selection and partial-code clipboard boundaries.
+    private void decorateMarkdown(LinearLayout group) {
+        for (int i=0;i<group.getChildCount();i++) {
+            View child=group.getChildAt(i);
+            if (child instanceof LinearLayout nested) decorateMarkdown(nested);
+            else if (child instanceof Button button) {
+                switch (button.getText().toString()) {
+                    case "复制代码", "复制本段" -> decorateCopy(button);
+                    case "上一段", "下一段" -> {
+                        ActionIcon.apply(button,"上一段".contentEquals(button.getText())
+                            ?ActionIcon.Symbol.BACK:ActionIcon.Symbol.ENTER);
+                        button.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+                        group.setGravity(Gravity.CENTER);
+                    }
+                }
+            }
+        }
+    }
+
+    private Button copyButton(String source) {
+        Button copy=w.button("复制消息",false,()->{
+            try {
+                ClipboardManager clipboard=w.activity.getSystemService(ClipboardManager.class);
+                ClipData message=ClipData.newPlainText("消息",source);
+                if (Build.VERSION.SDK_INT>=33) {
+                    PersistableBundle extras=new PersistableBundle();
+                    extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);
+                    message.getDescription().setExtras(extras);
+                }
+                clipboard.setPrimaryClip(message);
+                if (Build.VERSION.SDK_INT<33)
+                    Toast.makeText(w.activity,"消息已复制",Toast.LENGTH_SHORT).show();
+            } catch (RuntimeException denied) {
+                Toast.makeText(w.activity,"复制失败，请长按选择文本",Toast.LENGTH_SHORT).show();
+            }
+        });
+        copy.setTextColor(w.muted);
+        decorateCopy(copy);
+        return copy;
+    }
+
+    private void decorateCopy(Button button) {
+        Path path=new Path();
+        path.addRoundRect(9,9,22,22,2,2,Path.Direction.CW);
+        path.moveTo(5,15); path.lineTo(4,15); path.quadTo(2,15,2,13);
+        path.lineTo(2,4); path.quadTo(2,2,4,2); path.lineTo(13,2);
+        path.quadTo(15,2,15,4); path.lineTo(15,5);
+        button.setContentDescription(button.getText());
+        button.setTooltipText(button.getText());
+        button.setText("");
+        button.setBackground(null);
+        int size=w.dp(17), target=w.dp(48), inset=(target-size)/2;
+        button.setMinWidth(target);
+        button.setMinHeight(target);
+        button.setPadding(inset,0,target-size-inset,0);
+        button.setCompoundDrawablesRelative(messageGlyph(path,button.getCurrentTextColor(),size),null,null,null);
+    }
+
+    private ShapeDrawable attachmentIcon(int color) {
+        Path path=new Path();
+        path.moveTo(21,11); path.lineTo(12,20);
+        path.cubicTo(6,26,-3,17,3,11); path.lineTo(12,3);
+        path.cubicTo(16,-1,22,5,18,9); path.lineTo(9,18);
+        path.cubicTo(7,20,4,17,6,15); path.lineTo(14,7);
+        return messageGlyph(path,color,w.dp(17));
     }
 
     private LinearLayout disclosure(String title,int color,boolean shown,Runnable toggle,String tool) {
         boolean tools=tool!=null;
         LinearLayout row=w.box(false);
         w.pad(row,tools?0:8,3);
-        row.setMinimumHeight(w.dp(tools?44:42));
+        row.setMinimumHeight(w.dp(44));
         TextView label=w.line(title,tools?12:13,color,false);
-        if (tools) {
-            View arrow=new View(w.activity);
-            arrow.setBackground(w.rowIcon(color,shown?EXPANDED:COLLAPSED));
-            arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            row.addView(arrow,w.dp(15),w.dp(15));
-            label.setCompoundDrawablesRelative(toolIcon(tool,color),null,null,null);
-            row.setContentDescription(title+(shown?"，已展开，收起":"，已收起，展开"));
-            row.setFocusable(true);
-            label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        } else label.setCompoundDrawablesRelative(w.rowIcon(color,shown?EXPANDED:COLLAPSED),null,null,null);
+        View arrow=new View(w.activity);
+        arrow.setBackground(w.rowIcon(color,shown?EXPANDED:COLLAPSED));
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(arrow,w.dp(18),w.dp(18));
+        label.setCompoundDrawablesRelative(tools?toolIcon(tool,color):attachmentIcon(color),null,null,null);
+        String description=!tools && !shown && deliveries.size()==1?"交付文件，"+title:title;
+        row.setContentDescription(description+(shown?"，已展开，收起":"，已收起，展开"));
+        row.setFocusable(true);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         label.setCompoundDrawablePadding(w.dp(6));
         row.addView(label,WorkspaceWidgets.grow());
-        TextView action=w.text(shown?"  收起":"  展开",12,w.muted,false);
-        if (tools) action.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(action);
         int version=revision;
         row.setOnClickListener(v->{
             if (version!=revision) return;
@@ -329,6 +400,10 @@ final class WorkspaceFeed extends BaseAdapter {
                 path.cubicTo(9,5,14,1,19,3); path.close();
             }
         }
+        return messageGlyph(path,color,w.dp(14));
+    }
+
+    private ShapeDrawable messageGlyph(Path path,int color,int size) {
         ShapeDrawable icon=new ShapeDrawable(new PathShape(path,24,24));
         Paint pen=icon.getPaint();
         pen.setAntiAlias(true);
@@ -337,7 +412,7 @@ final class WorkspaceFeed extends BaseAdapter {
         pen.setStrokeJoin(Paint.Join.ROUND);
         pen.setStrokeCap(Paint.Cap.ROUND);
         pen.setColor(color);
-        icon.setBounds(0,0,w.dp(14),w.dp(14));
+        icon.setBounds(0,0,size,size);
         return icon;
     }
 
@@ -411,8 +486,8 @@ final class WorkspaceFeed extends BaseAdapter {
     private View footerView() {
         LinearLayout section=w.box(true);
         section.setBackground(w.outlined(w.surface,10));
-        String title=!filesOpen && deliveries.size()==1?"领取  "+fileLabel(deliveries.get(0)):"交付文件 · "+deliveries.size();
-        section.addView(disclosure(title,w.accent,filesOpen,()->filesOpen=!filesOpen),-1,-2);
+        String title=!filesOpen && deliveries.size()==1?fileLabel(deliveries.get(0)):"交付文件 · "+deliveries.size();
+        section.addView(disclosure(title,w.accent,filesOpen,()->filesOpen=!filesOpen,null),-1,-2);
         if (filesOpen) for (JSONObject file:deliveries) {
             TextView line=w.text(fileLabel(file),14,w.accent,false);
             line.setCompoundDrawablesRelative(null,null,w.rowIcon(w.accent,DOWNLOAD),null);

@@ -1,10 +1,6 @@
 package app.mindflow.mobile;
 
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.graphics.Typeface;
-import android.graphics.drawable.BitmapDrawable;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -51,7 +47,7 @@ final class CanvasPicker extends LinearLayout {
         count = ui.text("", 12, ui.muted, false);
         ui.pad(count, 10, 0);
         head.addView(count, new LayoutParams(0, -2, 1));
-        head.addView(ui.button("取消", false, cancel));
+        head.addView(ActionIcon.apply(ui.button("取消", false, cancel), ActionIcon.Symbol.CLOSE, "取消切换画布"));
         addView(head, -1, -2);
 
         search = ui.editor("搜索画布名称", this::filter);
@@ -60,8 +56,7 @@ final class CanvasPicker extends LinearLayout {
         search.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         search.setBackground(ui.outlined(ui.recessed, 9));
         search.setTextSize(15);
-        search.setCompoundDrawablesRelativeWithIntrinsicBounds(searchIcon(), null, null, null);
-        search.setCompoundDrawablePadding(ui.dp(8));
+        ActionIcon.leading(search, ActionIcon.Symbol.SEARCH, ui.muted);
         ui.pad(search, 12, 6);
         search.setMinHeight(ui.dp(48));
         LayoutParams field = new LayoutParams(-1, -2);
@@ -85,21 +80,6 @@ final class CanvasPicker extends LinearLayout {
             if (key.equals(view.getTag())) choose.accept(key);
         });
         addView(list, new LayoutParams(-1, 0, 1));
-    }
-
-    private BitmapDrawable searchIcon() {
-        int size=ui.dp(18);
-        Bitmap bitmap=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
-        Canvas canvas=new Canvas(bitmap);
-        canvas.scale(size/18f,size/18f);
-        Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG);
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeCap(Paint.Cap.ROUND);
-        stroke.setStrokeWidth(1.6f);
-        stroke.setColor(ui.muted);
-        canvas.drawCircle(7.5f,7.5f,5.5f,stroke);
-        canvas.drawLine(11.5f,11.5f,16,16,stroke);
-        return new BitmapDrawable(getResources(),bitmap);
     }
 
     void update(JSONArray index, String selected) {
@@ -142,7 +122,8 @@ final class CanvasPicker extends LinearLayout {
                 TextView title = ui.text("", 15, ui.fg, false);
                 title.setPadding(ui.dp(10), 0, 0, 0);
                 row.addView(title, new LayoutParams(0, -2, 1));
-                TextView marker = ui.text("", 12, ui.accent, true);
+                TextView marker = ui.text("当前", 12, ui.accent, true);
+                ActionIcon.leading(marker, ActionIcon.Symbol.CHECK, ui.accent);
                 marker.setPadding(ui.dp(10), 0, 0, 0);
                 row.addView(marker);
             }
@@ -159,7 +140,8 @@ final class CanvasPicker extends LinearLayout {
             name.setText(str(item, "title"));
             name.setTextColor(selected ? ui.accent : ui.fg);
             name.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            ((TextView) row.getChildAt(2)).setText(selected ? "✓ 当前" : "");
+            TextView marker = (TextView) row.getChildAt(2);
+            marker.setVisibility(selected ? VISIBLE : GONE);
             return row;
         }
     }

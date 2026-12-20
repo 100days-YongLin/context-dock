@@ -68,7 +68,7 @@ public final class MindMapView extends FrameLayout {
         summary.setMinHeight(w.dp(48));
         summary.setGravity(Gravity.CENTER_VERTICAL);
         summary.setOnClickListener(v->board.showLastColumn());
-        bar.addView(summary,new LinearLayout.LayoutParams(0,-2,46));
+        bar.addView(summary,new LinearLayout.LayoutParams(0,-2,1));
         fit=w.button("适配全图",false,()->board.place(true));
         home=w.button("回到根节点",false,()->{
             if (!graph.roots.isEmpty()) selected=graph.roots.get(0).id;
@@ -78,11 +78,8 @@ public final class MindMapView extends FrameLayout {
             button.setTextSize(13);
             button.setBackground(w.outlined(w.surface,9));
             button.setTextColor(w.fg);
-            w.pad(button,4,4);
-            button.setSingleLine(false);
-            button.setEllipsize(null);
-            button.setMinHeight(w.dp(48));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,button==fit?24:30);
+            ActionIcon.apply(button,button==fit?ActionIcon.Symbol.FIT:ActionIcon.Symbol.ROOT);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(w.dp(48),-2);
             params.leftMargin=w.dp(4);
             bar.addView(button,params);
         }
@@ -137,6 +134,8 @@ public final class MindMapView extends FrameLayout {
             new ForegroundColorSpan(w.dark?0xffffcf79:0xff985100),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         boolean more=barWidth>0 && graph.needsLastColumn(barWidth/board.density-14);
         summary.setClickable(more);
+        summary.setFocusable(more);
+        summary.setTooltipText(more?"查看末列":null);
         if (more) count.append("\n查看末列 →",new ForegroundColorSpan(w.accent),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         summary.setText(count);
     }

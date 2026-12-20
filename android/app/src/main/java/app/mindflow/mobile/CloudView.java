@@ -153,13 +153,19 @@ final class CloudView extends ScrollView {
             autoEnter = false;
             nearby.run();
         });
+        ActionIcon.leading(lan, ActionIcon.Symbol.WIFI, style.ink);
+        ActionIcon.centerLabel(lan);
         add(lan, 16);
         TextView hint = ui.text("无需登录，同一 Wi-Fi 下使用", 14, style.muted, false);
         hint.setGravity(Gravity.CENTER);
         add(hint, 3);
         update = style.link("检查更新", () -> AppUpdate.check(ui.activity));
+        ActionIcon.leading(update, ActionIcon.Symbol.UPDATE, style.blue);
         updateBadge(updateVersion);
-        add(update, 8);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        params.gravity = Gravity.CENTER_HORIZONTAL;
+        params.topMargin = ui.dp(8);
+        body.addView(update, params);
     }
 
     void updateBadge(String version) {
@@ -249,7 +255,7 @@ final class CloudView extends ScrollView {
     }
 
     private void showDevices(String name, LinearLayout header) {
-        header.addView(style.link("退出账号", () -> {
+        Button logout = style.link("退出账号", () -> {
             if (!active || !account.equals(name)) return;
             showLogin("");
             TextView status = ui.text("本机已退出，正在撤销服务端登录…", 15, style.muted, false);
@@ -262,9 +268,12 @@ final class CloudView extends ScrollView {
                 status.setTextColor(error == null ? style.muted : ui.warning);
                 status.setText(error == null ? "已退出账号，服务端登录已撤销。" : "本机已退出，但服务端撤销未确认。");
             });
-        }));
+        });
+        ActionIcon.leading(logout, ActionIcon.Symbol.EXIT, style.blue);
+        header.addView(logout);
         LinearLayout row = style.title("我的电脑", "同一账号 · " + name);
         refresh = style.link("刷新", this::refresh);
+        ActionIcon.apply(refresh, ActionIcon.Symbol.REFRESH, "刷新电脑列表");
         row.addView(refresh);
         add(row, 18);
         add(notice, 12);
@@ -338,7 +347,7 @@ final class CloudView extends ScrollView {
         Button open = style.link("进入", () -> {
             if (active && card.getParent() == list && account.equals(client.username())) enter.accept(id, true);
         });
-        open.setContentDescription("进入 " + str(device, "name"));
+        ActionIcon.apply(open, ActionIcon.Symbol.ENTER, "进入 " + str(device, "name"));
         card.addView(open);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
         p.topMargin = ui.dp(10);

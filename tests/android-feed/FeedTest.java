@@ -518,7 +518,17 @@ public final class FeedTest extends Instrumentation {
                 check(!((View)field.get(workspace)).isShown(),"duplicate ordinary queue notice");
             });
             if (!dark) {
-                ui(()->((View)find(workspace,"交付文件 · 2").getParent()).performClick());
+                AtomicReference<View> delivery=new AtomicReference<>();
+                ui(()->{
+                    TextView title=find(workspace,"交付文件 · 2");
+                    check(title!=null,"delivery footer missing after history resize");
+                    View toggle=(View)title.getParent();
+                    Rect visible=new Rect();
+                    check(toggle.isClickable() && toggle.getGlobalVisibleRect(visible)
+                        && visible.height()==toggle.getHeight(),"delivery toggle clipped");
+                    delivery.set(toggle);
+                });
+                tap(delivery.get());
                 shot(host,workspace,"chat-expanded");
                 ui(()->check(labels(workspace).contains("统计表.csv"),"expanded file section"));
             }

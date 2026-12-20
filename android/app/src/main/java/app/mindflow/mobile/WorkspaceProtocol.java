@@ -24,13 +24,51 @@ final class WorkspaceProtocol {
         return rows == null ? new JSONArray() : rows;
     }
 
+    private static final int MAX_QUEUE_PREVIEWS=20;
+    private static final Pattern PREVIEW_SPACING=Pattern.compile("[\\p{C}\\s]+");
+
+    // The gateway may omit private items. A preview is never a queue position.
+    static List<String> queuePreviews(JSONObject node,int count) {
+        List<String> result=new ArrayList<>();
+        JSONArray rows=array(node,"queuePreview");
+        for (int i=0;i<Math.min(count,MAX_QUEUE_PREVIEWS) && i<rows.length();i++) {
+            Object entry=rows.opt(i);
+            if (!(entry instanceof String)) continue;
+            String text=(String)entry;
+            if (text.length()>160) continue;
+            text=PREVIEW_SPACING.matcher(text).replaceAll(" ").trim();
+            if (text.isEmpty() || text.codePointCount(0,text.length())>80) continue;
+            result.add(text);
+        }
+        return result;
+    }
+
+    // Only the projected mode includes both the worker setting and Hub limit.
+    static String accessLabel(JSONObject node) {
+        if ("orca".equals(str(node,"runtime"))) return "Orca 会话权限独立";
+        if (direct(node) && str(node,"planId").isEmpty() && !"offline".equals(str(node,"liveState"))
+                && !str(node,"orcaSessionId").isEmpty()) {
+            if ("default".equals(str(node,"accessMode"))) return "执行设备下次直连的有效范围为默认权限";
+            if ("full".equals(str(node,"accessMode"))) return "执行设备下次直连的有效范围为完全访问权限";
+        }
+        return "服务器未确认执行设备下次直连的有效范围";
+    }
+
+    static String accessInfo(JSONObject node) {
+        return accessLabel(node)+"。手机只能查看，不能更改权限。\n\n"
+            +"默认权限\n遵循引擎的默认限制。\n\n"
+            +"完全访问权限\n允许读写工作区外的文件、执行命令。\n\n"
+            +"在执行任务的电脑上打开 MindFlow 本机 Dashboard，进入任务聊天，点击输入框旁的「权限」。开启完全访问需在电脑上确认，Hub 管理员仍可限制权限。\n\n"
+            +"设置从下一轮起生效，适用于这台电脑所有项目的直连任务，包括手机派发的任务和各级直连子任务。不会自动答复待确认问题。Orca 会话和其他电脑的权限各自独立。";
+    }
+
     // Only compare known nested shapes projected by mobile-actions.
     // Unknown or malformed nested values must still trigger a redraw.
     private static boolean sameField(String key, Object left, Object right) {
         if ("extraParentIds".equals(key) || "queuePreview".equals(key)) {
             if (!(left instanceof JSONArray) || !(right instanceof JSONArray)) return false;
             JSONArray a=(JSONArray)left, b=(JSONArray)right;
-            if (a.length()!=b.length() || ("queuePreview".equals(key) && a.length()>3)) return false;
+            if (a.length()!=b.length() || ("queuePreview".equals(key) && a.length()>MAX_QUEUE_PREVIEWS)) return false;
             for (int i=0;i<a.length();i++) {
                 Object id=a.opt(i);
                 if (!(id instanceof String) || !id.equals(b.opt(i))) return false;

@@ -36,7 +36,7 @@ public final class WorkspaceView extends FrameLayout {
     private final Runnable exit;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final WorkspaceWidgets w;
-    private final LinearLayout content, cover, bar, commands, titles;
+    private final LinearLayout content, cover, bar, commands, titles, header;
     private final ScrollView approval;
     private final HorizontalScrollView suggestions;
     private final TextView title, subtitle, badge, details, guidance, notice, coverText;
@@ -44,6 +44,8 @@ public final class WorkspaceView extends FrameLayout {
     private final Button stop, send, back, latest;
     private final EditText editor;
     private final WorkspaceComposer toolbar;
+    private final View[] optionalRows;
+    private boolean fittingComposer;
     private final WorkspaceOverview overview;
     private final WorkspaceFeed feed;
     private final Map<String,View> pendingForms=new HashMap<>();
@@ -53,12 +55,16 @@ public final class WorkspaceView extends FrameLayout {
     private long snapshotUntil;
     private String suggestionKey="";
     private boolean checkingWrite;
+    private final Object workspaceKey;
+    private boolean retained,verifying;
+    private final Runnable checkGrant=this::checkExpiry;
     private WorkspaceTaskState task;
     // A parallel history response stays hidden until the snapshot verifies
     // the same page, connection, task, runtime and session.
     private WorkspaceRead opening;
     private final Runnable poll=this::refresh;
     private JSONObject page,node,chat;
+    private String snapshotConnection="";
     private JSONArray badgeNodes;
     private String badgeNodeId;
     private boolean activeBelow;
@@ -85,6 +91,7 @@ public final class WorkspaceView extends FrameLayout {
         this.activity=activity;
         this.lan=lan;
         this.cloud=cloud;
+        workspaceKey=cloud==null?null:cloud.workspaceKey();
         this.exit=onExit;
         // Cloud callbacks always run in a later main-loop turn. Overlap the
         // first snapshot with inflation. LAN can reject synchronously.
@@ -94,10 +101,11 @@ public final class WorkspaceView extends FrameLayout {
         setSaveFromParentEnabled(false);
         content=w.box(true);
         addView(content,-1,-1);
-        LinearLayout header=w.box(false);
+        header=w.box(false);
         header.setBackgroundColor(w.surface);
         w.pad(header,8,7);
         back=w.button(exitLabel(),false,()->{ if (!back()) leave(); });
+        ActionIcon.apply(back,cloud==null?ActionIcon.Symbol.EXIT:ActionIcon.Symbol.DEVICES);
         header.addView(back);
         titles=w.box(true);
         w.pad(titles,8,0);
@@ -117,14 +125,9 @@ public final class WorkspaceView extends FrameLayout {
         header.addView(titles,grow());
         stop=w.button("停止",false,this::confirmStop);
         stop.setTextColor(w.warning);
-        header.addView(stop);
+        header.addView(ActionIcon.apply(stop,ActionIcon.Symbol.STOP));
         Button refresh=w.button("刷新",false,this::refresh);
-        for (Button action:new Button[]{back,stop,refresh}) {
-            action.setTextSize(13);
-            w.pad(action,7,4);
-            action.setMinWidth(w.dp(44));
-        }
-        header.addView(refresh);
+        header.addView(ActionIcon.apply(refresh,ActionIcon.Symbol.REFRESH));
         content.addView(header);
         details=w.text("",12,w.muted,false);
         details.setBackgroundColor(w.surface);
@@ -156,6 +159,7 @@ public final class WorkspaceView extends FrameLayout {
         });
         content.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         notice=w.text("",13,w.muted,false);
+        notice.setVisibility(GONE);
         notice.setGravity(Gravity.CENTER);
         w.pad(notice,12,5);
         content.addView(notice);
@@ -183,6 +187,7 @@ public final class WorkspaceView extends FrameLayout {
         bar.addView(editor,-1,-2);
         bar.addView(toolbar,-1,-2);
         content.addView(bar,-1,-2);
+        optionalRows=new View[]{notice,guidance,suggestions,toolbar.queueTray(),header};
         cover=w.box(true);
         cover.setGravity(Gravity.CENTER);
         w.pad(cover,28,14);
@@ -208,7 +213,45 @@ public final class WorkspaceView extends FrameLayout {
         if (editor.getMaxLines()!=lines) editor.setMaxLines(lines);
         if (node!=null && task!=null && bar.getVisibility()==VISIBLE)
             details.setVisibility(shortWindow || details.length()==0?GONE:VISIBLE);
+        fitComposer(shortWindow && node!=null && bar.getVisibility()==VISIBLE,
+            MeasureSpec.getSize(widthSpec),height);
         super.onMeasure(widthSpec,heightSpec);
+    }
+
+    // Allocate the editor and action row first. A tray may be rebound while the
+    // IME is open, so keep its logical visibility and only constrain its height.
+    private void fitComposer(boolean limited,int width,int height) {
+        if (!limited && !fittingComposer) return;
+        fittingComposer=limited;
+        int inner=width;
+        int remaining=Integer.MAX_VALUE;
+        if (limited) {
+            LinearLayout.LayoutParams margins=(LinearLayout.LayoutParams)bar.getLayoutParams();
+            inner=Math.max(0,width-margins.leftMargin-margins.rightMargin
+                -bar.getPaddingLeft()-bar.getPaddingRight());
+            remaining=height-margins.topMargin-margins.bottomMargin-bar.getPaddingTop()
+                -bar.getPaddingBottom()-headerRule.getLayoutParams().height
+                -naturalHeight(editor,inner)-naturalHeight(toolbar,inner);
+        }
+        // Keep the header attached so the toolbar can still forward Stop.
+        for (View row:optionalRows) {
+            int need=limited && row.getVisibility()!=GONE
+                ?naturalHeight(row,row.getParent()==bar?inner:width):0;
+            boolean collapse=need>0 && need>remaining;
+            if (!collapse) remaining-=need;
+            int target=collapse?0:LinearLayout.LayoutParams.WRAP_CONTENT;
+            if (row.getLayoutParams().height==target) continue;
+            row.getLayoutParams().height=target;
+            row.setImportantForAccessibility(collapse?IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                :IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            if (row==header) header.setDescendantFocusability(collapse?FOCUS_BLOCK_DESCENDANTS:FOCUS_BEFORE_DESCENDANTS);
+        }
+    }
+
+    private static int naturalHeight(View view,int width) {
+        view.measure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+        return view.getMeasuredHeight();
     }
 
     private void updateJump() {
@@ -222,6 +265,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void mask(String text) {
+        retained=false;
         if (node!=null && task==null) feed.clear();
         if (textFile!=null && textFile.active() && !textFile.awaitingPicker()) {
             textFile.cancel();
@@ -255,6 +299,12 @@ public final class WorkspaceView extends FrameLayout {
 
     public void pause() {
         if (paused || closed) return;
+        // Keep the mounted hierarchy (including the ListView anchor), never a
+        // screen bitmap. Only previously verified, visible content qualifies.
+        retained=page!=null && content.getVisibility()==VISIBLE && cover.getVisibility()!=VISIBLE
+            && (node==null || (task!=null && !task.unavailable && !str(node,"orcaSessionId").isEmpty()))
+            && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")))
+            && pendingFile.isEmpty() && (textFile==null || !textFile.active());
         if (writing) {
             // A lost reply requires explicit confirmation before resubmission.
             if (pendingForms.containsKey(owner())) answered.remove(formKey);
@@ -270,14 +320,49 @@ public final class WorkspaceView extends FrameLayout {
         paused=true;
         if (cloud!=null) cloud.pauseWorkspace();
         reading=writing=downloading=false;
-        mask("正在核对连接…");
+        if (retained) {
+            content.setVisibility(INVISIBLE);
+            hideKeyboard();
+            if (dialog!=null) dialog.dismiss();
+            toolbar.dismiss();
+        } else mask("正在核对连接…");
     }
 
     public void resume() {
         if (closed || !paused) return;
         paused=false;
-        if (cloud!=null) cloud.resumeWorkspace();
+        verifying=page!=null;
+        if (cloud!=null) {
+            if (verifying && (workspaceKey!=cloud.workspaceKey() || cloud.username().isEmpty()
+                    || !cloud.hasSelection())) { leave(); return; }
+            cloud.resumeWorkspace(verifying);
+            if (verifying) checkExpiry();
+            if (closed) return;
+        }
+        if (retained && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")))) {
+            // MainActivity also masks the whole root while backgrounded. No
+            // relayout or transcript replacement is needed on foregrounding.
+            content.setVisibility(VISIBLE);
+            if (node!=null) {
+                checkingWrite=true;
+                enable(stop,false);
+                if (approval.getVisibility()==VISIBLE) approval.setVisibility(INVISIBLE);
+                setLabel(send,"同步中");
+                updateSend();
+            }
+        } else if (retained) mask("正在核对连接…");
+        retained=false;
         refresh(true);
+    }
+
+    private void checkExpiry() {
+        handler.removeCallbacks(checkGrant);
+        if (closed || cloud==null) return;
+        long remaining=cloud.grantRemaining();
+        if (remaining>0 && workspaceKey==cloud.workspaceKey()) {
+            handler.postDelayed(checkGrant,remaining);
+        } else if (paused) close();
+        else leave();
     }
 
     public void close() {
@@ -285,6 +370,7 @@ public final class WorkspaceView extends FrameLayout {
         if (textFile!=null) textFile.cancel();
         pause();
         closed=true;
+        handler.removeCallbacks(checkGrant);
         overview.clear();
         pendingForms.clear();
         drafts.clear();
@@ -305,12 +391,16 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private String owner() {
+        return owner(page,node);
+    }
+
+    private static String owner(JSONObject page,JSONObject node) {
         return scope(str(page,"id"))+scope(str(node,"id"))+scope(str(node,"runtime"))
             +scope(str(node,"agent"))+scope(str(node,"planId"))+str(node,"orcaSessionId");
     }
 
     private void showPicker() {
-        if (picker!=null || closed || paused || node!=null || canvasIndex==null ||
+        if (picker!=null || closed || paused || verifying || node!=null || canvasIndex==null ||
                 writing || downloading || !pendingFile.isEmpty() || content.getVisibility()!=VISIBLE) return;
         picker=new CanvasPicker(w,this::dismissPicker,this::switchCanvas);
         picker.update(canvasIndex,str(page,"id"));
@@ -349,7 +439,7 @@ public final class WorkspaceView extends FrameLayout {
 
     private void open(JSONObject next) {
         if (paused || closed || writing || downloading || picker!=null) return;
-        if (next!=null && (node!=null || content.getVisibility()!=VISIBLE)) return;
+        if (next!=null && (verifying || node!=null || content.getVisibility()!=VISIBLE)) return;
         if (next!=null) {
             // A tap can be delivered from a row retained across overview polls.
             JSONObject current=find(array(page,"nodes"),str(next,"id"));
@@ -387,7 +477,7 @@ public final class WorkspaceView extends FrameLayout {
             paint();
             // Returning does not extend freshness. Keep the original deadline.
             long remaining=snapshotUntil-android.os.SystemClock.elapsedRealtime();
-            if (remaining>0 && pendingFile.isEmpty()) {
+            if (!verifying && remaining>0 && pendingFile.isEmpty()) {
                 handler.removeCallbacks(poll);
                 handler.postDelayed(poll,remaining);
                 return;
@@ -438,7 +528,7 @@ public final class WorkspaceView extends FrameLayout {
         int expected=generation;
         return (value,error)->{
             if (closed || paused) return;
-            if (cloud.username().isEmpty() || !cloud.hasSelection()) {
+            if (cloud.username().isEmpty() || !cloud.hasSelection() || workspaceKey!=cloud.workspaceKey()) {
                 if (error!=null) Toast.makeText(activity,"连接已失效，请重新选择电脑或登录。",Toast.LENGTH_LONG).show();
                 leave();
                 return;
@@ -494,9 +584,42 @@ public final class WorkspaceView extends FrameLayout {
             WorkspaceRead read=new WorkspaceRead(this::finishHistory);
             opening=read;
             api("mindflow.readChat",target(page,node),(history,error)->{
-                if (opening==read) read.history(history,error);
+                if (opening!=read) return;
+                if (verifying && snapshotUntil==0 && content.getVisibility()==VISIBLE) {
+                    if (error!=null || history==null ||
+                            !str(node,"orcaSessionId").equals(str(history,"orcaSessionId"))) {
+                        mask("正在核对原会话…");
+                    } else if (transcriptReplaced(history)) {
+                        // Preserve the anchor, but don't display either version
+                        // of conflicting history before its binding is verified.
+                        feed.list.setVisibility(INVISIBLE);
+                        latest.setVisibility(GONE);
+                    }
+                }
+                read.history(history,error);
             });
         }
+    }
+
+    private boolean transcriptReplaced(JSONObject history) {
+        // Appending messages, extending a streamed answer or dropping the
+        // start of the mobile window is normal. Rewriting an ordinal is not.
+        Map<Long,JSONObject> previous=new HashMap<>();
+        JSONArray entries=array(chat,"entries");
+        for (int i=0;i<entries.length();i++) {
+            JSONObject row=entries.optJSONObject(i);
+            if (row!=null && row.optLong("ordinal",-1)>=0 && !"progress".equals(str(row,"kind")))
+                previous.put(row.optLong("ordinal"),row);
+        }
+        JSONArray incoming=array(history,"entries");
+        for (int i=0;i<incoming.length();i++) {
+            JSONObject row=incoming.optJSONObject(i);
+            if (row==null || "progress".equals(str(row,"kind"))) continue;
+            JSONObject old=previous.get(row.optLong("ordinal",-1));
+            if (old!=null && (!str(old,"role").equals(str(row,"role")) ||
+                    !str(row,"text").startsWith(str(old,"text")))) return true;
+        }
+        return false;
     }
 
     private void applySnapshot(JSONObject snap,String requested) {
@@ -516,6 +639,7 @@ public final class WorkspaceView extends FrameLayout {
         }
         if (canvasIndex!=null) pruneRemoved(index);
         canvasIndex=index;
+        snapshotConnection=str(snap,"connectionId");
         page=current;
         if (switched) {
             generation++;
@@ -539,10 +663,13 @@ public final class WorkspaceView extends FrameLayout {
                 !str(node,"runtime").equals(str(next,"runtime")) ||
                 !str(node,"agent").equals(str(next,"agent")) ||
                 !str(node,"planId").equals(str(next,"planId"))) {
-            // Keep a draft only under its original binding, never the replacement.
-            if (next==null) drafts.remove(owner());
+            // Keep only a local, never-verified early draft under its original
+            // key. A foreground revalidation must purge the previous session.
+            if (verifying || task!=null || next==null) drafts.remove(owner());
             pendingForms.remove(owner());
+            if (textFile!=null) textFile.cancel();
             clearFile();
+            if (!verifyWorkspace()) return;
             open(null);
             status("任务或会话已变化，请重新选择。");
             return;
@@ -552,7 +679,7 @@ public final class WorkspaceView extends FrameLayout {
         // Apply new restrictions before waiting for history. Never reveal a masked
         // workspace or carry a question over to a new session.
         if (!session.equals(sid)) mask("正在核对新会话…");
-        else if (task!=null && content.getVisibility()==VISIBLE) {
+        else if (!verifying && task!=null && content.getVisibility()==VISIBLE) {
             node=next;
             paintControls();
         }
@@ -612,7 +739,18 @@ public final class WorkspaceView extends FrameLayout {
         changing=false;
     }
 
+    private boolean verifyWorkspace() {
+        if (cloud!=null) {
+            if (!cloud.verifyView(workspaceKey,str(page,"id"))) { leave(); return false; }
+            checkExpiry();
+            if (closed) return false;
+        }
+        verifying=false;
+        return true;
+    }
+
     private void completeRead(JSONObject next,JSONObject history) {
+        if (!verifyWorkspace()) return;
         String previous=owner();
         node=next;
         if (!previous.equals(owner())) {
@@ -654,7 +792,12 @@ public final class WorkspaceView extends FrameLayout {
         titles.setFocusable(selectable);
         subtitle.setTextColor(selectable?w.accent:w.muted);
         if (picker!=null) picker.update(canvasIndex,str(page,"id"));
-        setLabel(back,tasks?exitLabel():"返回");
+        String navigation=tasks?exitLabel():"返回";
+        if (!navigation.contentEquals(back.getText())) {
+            back.setText(navigation);
+            ActionIcon.apply(back,!tasks?ActionIcon.Symbol.BACK:
+                cloud==null?ActionIcon.Symbol.EXIT:ActionIcon.Symbol.DEVICES);
+        }
         setLabel(title,str(tasks?page:node,"title"));
         feed.list.setVisibility(tasks?GONE:VISIBLE);
         if (tasks) {
@@ -794,14 +937,10 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void showAccessInfo() {
-        if (paused || closed || node==null || !bar.isShown()) return;
+        if (paused || closed || verifying || task==null || node==null || !bar.isShown()) return;
         dialog=new AlertDialog.Builder(activity)
             .setTitle("直连权限范围")
-            .setMessage("手机无法查看或更改当前权限。请在执行任务的电脑上打开 MindFlow 本机 Dashboard，进入任务聊天，点击输入框旁的「权限」按钮。\n\n"
-                +"默认权限\n遵循引擎的默认限制。切回此项可撤回完全访问。\n\n"
-                +"完全访问权限\n允许读写工作区外的文件、执行命令。开启时需在执行电脑的系统弹窗中确认。\n\n"
-                +"设置从下一轮起生效，适用于这台电脑所有项目的直连任务，包括手机派发的任务和 Orca 父任务下的各级直连子任务。不会自动答复待确认问题。\n\n"
-                +"Orca 会话和其他电脑的权限各自独立。")
+            .setMessage(WorkspaceProtocol.accessInfo(node))
             .setPositiveButton("知道了",null).show();
     }
 
@@ -857,6 +996,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void sendMessage() {
+        if (paused || closed || verifying || checkingWrite) return;
         String prompt=editor.getText().toString().trim();
         if (prompt.isEmpty() || task==null || bar.getVisibility()!=VISIBLE) return;
         String issue=task.issue(prompt);
@@ -875,6 +1015,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void confirmStop() {
+        if (paused || closed || verifying || checkingWrite || !active()) return;
         confirm("停止当前运行？",str(node,"title"),"停止",()->{
             if (stop.getVisibility()==VISIBLE && active()) write("stopNode","","");
         });
@@ -888,10 +1029,25 @@ public final class WorkspaceView extends FrameLayout {
             }).show();
     }
 
+    // runNode returns one page, without the all-pages directory or normally a
+    // connectionId. Cloud replies are scoped by workspaceKey, LAN by its epoch.
+    private JSONObject queuedTarget(JSONObject result,JSONObject input,String original) {
+        String id=str(input,"pageId"), session=str(input,"expectedSessionId");
+        if (!sentTo(result,id) || session.isEmpty() || !original.equals(owner())
+                || (cloud!=null && !cloud.canRetain(workspaceKey,id))
+                || (result.has("connectionId") && !snapshotConnection.equals(result.opt("connectionId"))))
+            return null;
+        JSONObject current=array(result,"pages").optJSONObject(0);
+        JSONObject next=find(array(current,"nodes"),str(input,"nodeId"));
+        if (next==null || !original.equals(owner(current,next)) || !session.equals(str(next,"orcaSessionId"))
+                || !str(node,"host").equals(str(next,"host"))) return null;
+        return next;
+    }
+
     private void write(String op,String prompt,String questionId) {
         if (paused || closed || writing || downloading || node==null || content.getVisibility()!=VISIBLE) return;
         boolean stopping=op.equals("stopNode"), answer=!questionId.isEmpty();
-        if (task==null || checkingWrite) { status("正在核对任务状态…"); return; }
+        if (task==null || verifying || checkingWrite) { status("正在核对任务状态…"); return; }
         if (answer && (!task.canAnswer(node,chat==null?null:chat.optJSONObject("pendingQuestion"))
                 || approval.getVisibility()!=VISIBLE)) { status("提问已变化，请刷新核对。"); return; }
         if (!stopping && !answer && (!task.issue(prompt).isEmpty() || bar.getVisibility()!=VISIBLE
@@ -917,10 +1073,14 @@ public final class WorkspaceView extends FrameLayout {
         api("mindflow."+op,input,(result,error)->{
             if (token!=generation) return;
             writing=false;
+            boolean queued=!stopping && !answer && error==null && result!=null
+                && Boolean.TRUE.equals(result.opt("dispatchQueued"));
+            JSONObject next=queued?queuedTarget(result,input,original):null;
             checkingWrite=true;
             send.setText("核对中…");
             editor.setEnabled(true);
-            if (error!=null || result==null || (!stopping && !sentTo(result,str(input,"pageId")))) {
+            if (error!=null || result==null || (queued && next==null)
+                    || (!stopping && !sentTo(result,str(input,"pageId")))) {
                 if (answer) answered.remove(question);
                 uncertain.add(original);
                 String reason=writeReason(error);
@@ -939,6 +1099,16 @@ public final class WorkspaceView extends FrameLayout {
                 status(stopping?"已请求停止，请核对任务状态。":Boolean.TRUE.equals(result.opt("dispatchQueued"))?"":
                     answer?("confirmed".equals(str(result,"answerDelivery"))?"答复已确认。":"已请求答复，请核对结果。"):
                     "已提交，请核对对话记录。");
+                if (next!=null && next.opt("queueCount") instanceof Integer && next.optInt("queueCount")>0
+                        && new WorkspaceTaskState(next,chat).queue) {
+                    page=array(result,"pages").optJSONObject(0);
+                    node=next;
+                    checkingWrite=false;
+                    paintControls();
+                    // Coalesce successive enqueues into one normal history poll.
+                    schedule();
+                    return;
+                }
             }
             refresh();
         });

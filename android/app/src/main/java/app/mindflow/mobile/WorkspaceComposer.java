@@ -75,7 +75,9 @@ final class WorkspaceComposer extends LinearLayout {
         status=w.line("",12,w.muted,false);
         w.pad(status,4,0);
         context.addView(status,WorkspaceWidgets.grow());
-        tray=new ComposerQueue(w);
+        Button queue=tool(tools,"发送队列",this::showQueue);
+        ComposerIcon.apply(queue,QUEUE_LIST,w.muted,w.dp(19));
+        tray=new ComposerQueue(w,queue);
 
         slash=tool(actions,"/ 指令",this::chooseCommand);
         slash.setVisibility(GONE);
@@ -114,6 +116,8 @@ final class WorkspaceComposer extends LinearLayout {
         row.addView(b,w.dp(44),w.dp(44));
         return b;
     }
+
+    private void showQueue() { tray.show(); }
 
     View queueTray() { return tray; }
 
@@ -168,7 +172,7 @@ final class WorkspaceComposer extends LinearLayout {
         // Leave room for the model at the current text scale. Icon targets
         // stay 44dp even if the metadata needs a separate row.
         permission.measure(free,free);
-        int minimum=permission.getMeasuredWidth()+Math.round(status.getTextSize()*7);
+        int minimum=permission.getMeasuredWidth()+Math.round(status.getTextSize()*5);
         lines=spare>=minimum?1:spare>=0?2:3;
         context.measure(MeasureSpec.makeMeasureSpec(lines==1?spare:width,MeasureSpec.EXACTLY),free);
         if (lines==3) {
@@ -221,9 +225,16 @@ final class WorkspaceComposer extends LinearLayout {
         updateAction();
         WorkspaceWidgets.enable(file,canQuote);
         String next=owner+"\n"+engine(node);
-        if (!next.equals(key) || allowed!=enabled || !commands.equals(names)) dismiss();
+        if (!next.equals(key)) dismiss();
+        else if (menu!=null && (allowed!=enabled || !commands.equals(names))) menu.dismiss();
         boolean syncing="同步中".equals(sendLabel);
-        tray.bind(syncing?null:node);
+        String scope=syncing?"正在同步权限范围":accessLabel(node);
+        if (!TextUtils.equals(permission.getTooltipText(),scope)) {
+            permission.setTooltipText(scope);
+            permission.setContentDescription("查看直连权限范围与电脑设置方法，"+scope);
+        }
+        WorkspaceWidgets.enable(permission,!syncing);
+        tray.bind(syncing?null:node,"排队发送".equals(sendLabel));
         key=next;
         names=commands;
         allowed=enabled;

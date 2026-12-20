@@ -85,7 +85,8 @@ final class PairingView extends ScrollView {
         String key = "home:" + message;
         if (!screen.equals(key)) {
             screen = key;
-            reset().addView(style.link("返回账号", account));
+            Button back = style.link("返回账号", account);
+            reset().addView(ActionIcon.apply(back, ActionIcon.Symbol.BACK), 0);
             add(body, style.title("连接电脑", "同一 Wi-Fi 下自动发现"), 18);
             if (!message.isEmpty()) {
                 TextView warning = center(message, 15, ui.warning, false);
@@ -98,7 +99,11 @@ final class PairingView extends ScrollView {
             add(body, center("本机 · " + Build.MODEL, 15, style.ink, true), 26);
             add(body, center("此页打开时，电脑也可以邀请这台手机", 14, style.muted, false), 4);
             Button button = style.link("找不到设备？", this::showHelp);
-            add(body, button, 8);
+            ActionIcon.leading(button, ActionIcon.Symbol.HELP, style.blue);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+            params.gravity = Gravity.CENTER_HORIZONTAL;
+            params.topMargin = ui.dp(8);
+            body.addView(button, params);
         }
         nearby.removeAllViews();
         if (peers.isEmpty()) {
@@ -118,6 +123,7 @@ final class PairingView extends ScrollView {
             add(labels, fp, 3);
             LinearLayout card = style.device(labels);
             Button button = style.link("连接", () -> connect.accept(peer));
+            ActionIcon.leading(button, ActionIcon.Symbol.ENTER, style.blue);
             button.setContentDescription("连接 " + peer.name + " " + shortId);
             card.addView(button);
             add(nearby, card, 10);

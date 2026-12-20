@@ -3,15 +3,19 @@ package app.mindflow.mobile;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.window.OnBackInvokedDispatcher;
 import java.util.Collections;
 import java.util.List;
@@ -41,6 +45,8 @@ public final class MainActivity extends Activity implements LanClient.Listener {
 
     private Connection connection;
     private FrameLayout root;
+    private final ColorDrawable navigationSurface = new ColorDrawable();
+    private int safeBottom, gestureAllowance, sharedGap;
     private PairingView pairing;
     private CloudClient cloud;
     private CloudView account;
@@ -67,7 +73,15 @@ public final class MainActivity extends Activity implements LanClient.Listener {
             root.setOnApplyWindowInsetsListener((v, insets) -> {
                 Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                safeBottom = safe.bottom;
+                int nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                boolean gesture = nav > 0 && !insets.isVisible(WindowInsets.Type.ime())
+                    && insets.getInsets(WindowInsets.Type.tappableElement()).bottom == 0;
+                // Only count existing spacing towards the gesture inset. Keep
+                // at least 16dp clear even when a container has large margins.
+                gestureAllowance = gesture ? Math.max(0, nav - Math.max(ui.dp(16),
+                    insets.getInsets(WindowInsets.Type.displayCutout()).bottom)) : 0;
+                v.setPadding(safe.left, safe.top, safe.right, safeBottom - Math.min(gestureAllowance, sharedGap));
                 return WindowInsets.CONSUMED;
             });
         } else {
@@ -84,6 +98,51 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         account.setVisibility(connection.lan ? View.GONE : View.VISIBLE);
         setContentView(root);
         applySystemBars(ui);
+        if (Build.VERSION.SDK_INT >= 30) root.getOverlay().add(navigationSurface);
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> syncNavigationSurface(ui.bg));
+    }
+
+    // Follow only full-width containers at the bottom edge. Never pick up a
+    // scrolling row, a rounded input or a floating button as the page surface.
+    @SuppressWarnings("deprecation")
+    private void syncNavigationSurface(int color) {
+        View page = root;
+        sharedGap = 0;
+        while (page != null) {
+            if (page.getBackground() instanceof ColorDrawable && page.getBackground().getAlpha() == 255) {
+                color = ((ColorDrawable)page.getBackground()).getColor();
+            }
+            if (!(page instanceof LinearLayout || page instanceof FrameLayout)
+                || page instanceof android.widget.ScrollView) break;
+            ViewGroup group = (ViewGroup)page;
+            int bottom = group.getHeight() - group.getPaddingBottom();
+            page = null;
+            if (group != root && group.getPaddingBottom() > 0) {
+                sharedGap = group.getPaddingBottom();
+                break;
+            }
+            for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                View child = group.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE || child.getHeight() == 0) continue;
+                ViewGroup.LayoutParams params = child.getLayoutParams();
+                if (params.width != ViewGroup.LayoutParams.MATCH_PARENT) break;
+                if (child.getBottom() == bottom) page = child;
+                else if (params instanceof ViewGroup.MarginLayoutParams) {
+                    int margin = ((ViewGroup.MarginLayoutParams)params).bottomMargin;
+                    sharedGap = Math.max(0, Math.min(margin, bottom - child.getBottom()));
+                }
+                break;
+            }
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            if (getWindow().getNavigationBarColor() != color) getWindow().setNavigationBarColor(color);
+            return;
+        }
+        int padding = safeBottom - Math.min(gestureAllowance, sharedGap);
+        if (padding != root.getPaddingBottom())
+            root.setPadding(root.getPaddingLeft(), root.getPaddingTop(), root.getPaddingRight(), padding);
+        if (navigationSurface.getColor() != color) navigationSurface.setColor(color);
+        navigationSurface.setBounds(0, root.getHeight() - padding, root.getWidth(), root.getHeight());
     }
 
     @SuppressWarnings("deprecation")
@@ -91,13 +150,12 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         // Match the actual root surface even when the window inherited a light theme.
         if (Build.VERSION.SDK_INT < 35) {
             getWindow().setStatusBarColor(ui.bg);
-            getWindow().setNavigationBarColor(ui.bg);
-        } else {
+            getWindow().setNavigationBarColor(Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT : ui.bg);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
             // The root already paints the inset. A theme-derived three-button
             // scrim can otherwise put pale navigation icons on pale gray.
             getWindow().setNavigationBarContrastEnforced(false);
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
             int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindow().getInsetsController().setSystemBarsAppearance(ui.dark ? 0 : mask, mask);

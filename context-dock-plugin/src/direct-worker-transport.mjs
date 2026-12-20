@@ -72,7 +72,7 @@ export function checkAnswer({node,expectedSessionId:sid,questionId,requestId}) {
 
 // Use the same claim namespace as the local Dashboard. A restart or a
 // second connector must not answer a still-visible question a second time.
-export async function answerWorkerQuestion(root,run,payload,signal,read=sid=>readOrcaHistory(run,sid)) {
+export async function answerWorkerQuestion(root,run,payload,signal,read=sid=>readOrcaHistory(run,sid,null,'',{questionOnly:true})) {
   checkAnswer(payload)
   const {node,expectedSessionId:sid,questionId,requestId}=payload
   const dir=path.join(root || os.homedir(),'.mindflow-questions')
@@ -88,7 +88,7 @@ export async function answerWorkerQuestion(root,run,payload,signal,read=sid=>rea
   }
   async function checkedRun(args,options) {
     if (args[0]==='agent' && args[1]==='send') {
-      const chat=await read(sid).catch(()=>null)
+      const chat=await read(sid).catch(()=>{throw refused('暂时无法核对原问题，未发送，请刷新后再试')})
       const ref=questionRef(sid,chat)
       if (!ref || chat.orcaSessionId!==sid || chat.archived || chat.readOnly ||
           (pinned && pinned!==ref) || (questionId!==chat.pendingQuestion.id && questionId!==ref) ||

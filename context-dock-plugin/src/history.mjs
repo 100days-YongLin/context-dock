@@ -28,9 +28,10 @@ function readTargets(file) {
   return fs.existsSync(file+'-wal') || fs.existsSync(file+'-shm') ? [file,immutable] : [immutable]
 }
 
-export async function querySqliteJson(file,sql,{timeout=3000,maxBuffer=defaultBuffer,liveOnly=false}={}) {
+export async function querySqliteJson(file,sql,{timeout=3000,maxBuffer=defaultBuffer,liveOnly=false,waitForWriter=false}={}) {
   const read = async target=>{
-    const {stdout} = await exec(sqlite,['-readonly','-json',target,sql],{timeout,maxBuffer})
+    const wait=waitForWriter ? ['-cmd','.timeout 600'] : []
+    const {stdout} = await exec(sqlite,['-readonly','-json',...wait,target,sql],{timeout,maxBuffer})
     const rows = JSON.parse(stdout.trim() || '[]')
     if (!Array.isArray(rows)) throw Error('SQLite 查询结果格式错误')
     return rows
@@ -325,10 +326,28 @@ export async function journalPage(sid, cursor, db, attachmentDir) {
     cursor:rows.length>pageSize ? {before:entries[0].ordinal,epoch} : null}
 }
 
-export async function readOrcaHistory(run,sid,cursor,environment='',{archiveHost}={}) {
+// The transcript can outgrow the CLI buffer while a turn is still working.
+// Recheck the exact question against the live epoch, never a checkpoint or archive.
+async function liveQuestion(sid,db) {
+  if (!uuid.test(sid) || !fs.existsSync(db)) return null
+  const [row]=await querySqliteJson(db,`SELECT s.epoch,
+    ${pendingQuestionSql('s.session_id','s.epoch')} AS pending,
+    ${journalFactsSql} AS facts FROM journal_chat_state s WHERE s.session_id='${sid}'`,
+    {liveOnly:true,waitForWriter:true})
+  if (!row?.pending || !uuid.test(row.epoch)) return null
+  const facts=parseJournalFacts(row.facts)
+  if (facts.sessionOccupied || facts.lastTurnState==='failed') return null
+  return {orcaSessionId:sid,epoch:row.epoch,pendingQuestion:normalizeQuestion(row.pending,row.epoch)}
+}
+
+export async function readOrcaHistory(run,sid,cursor,environment='',{archiveHost,questionOnly=false}={}) {
   if (String(sid).startsWith('codex-native:')) return (await import('./codex-native.mjs')).nativeHistory(sid,cursor)
   if (!sid) return {orcaSessionId:'',state:'idle',entries:[]}
   const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
+  if (questionOnly) {
+    if (cursor || environment || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1' || process.env.ORCA_PLUGIN_CHECK) return null
+    return liveQuestion(sid,path.join(root,'agent-session-domain.db'))
+  }
   let page
   if (!environment && process.env.CONTEXT_DOCK_DISABLE_ORCA_DB!=='1' && !process.env.ORCA_PLUGIN_CHECK) {
     try { page=await journalPage(sid,cursor,path.join(root,'agent-session-domain.db')) }

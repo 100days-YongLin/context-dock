@@ -108,7 +108,7 @@ test('protected items, legacy sessions, worker conflicts and ambiguous delivery 
 test('invalid payloads and racing revisions cannot write, busy sessions cannot sendNow',async t=>{
   const f=fixture(t)
   const n=card(await f.phone())
-  for (const patch of [{op:'enqueue'},{op:'withdraw'},{op:'recoverArchived'},{dir:'up'},{text:'x'},
+  for (const patch of [{op:'enqueue'},{op:'withdraw',dir:'up'},{op:'recoverArchived'},{dir:'up'},{text:'x'},
       {reviewed:true},{expectedQueueRevision:'7'},{itemId:'q_fixture_0'},{op:'reorder',dir:'anything'}]) {
     const args={...input(n,'remove',0),...patch}
     assert.throws(()=>checkBody({name:queue,input:args}))
@@ -117,18 +117,54 @@ test('invalid payloads and racing revisions cannot write, busy sessions cannot s
   for (const patch of [{expectedSessionId:'another'},{pageId:'other'},{nodeId:'another'},
       {expectedQueueRevision:8},{op:'reorder',dir:'up'}]) await assert.rejects(f.phone({...input(n,'remove',0),...patch}))
   f.node.liveState='working'
-  assert.equal(card(await f.phone()).queueItems[0].canSendNow,false)
-  await assert.rejects(f.phone(input(n,'sendNow',0)))
+  f.graphState.orcaSessions[0].state='working'
+  const busy=card(await f.phone())
+  assert.equal(busy.queueRevision,n.queueRevision)
+  assert.notEqual(busy.queueItems[0].itemId,n.queueItems[0].itemId)
+  await assert.rejects(f.cloud(input(n,'remove',0)),{statusCode:409})
+  assert.equal(busy.queueItems[0].canSendNow,false)
+  await assert.rejects(f.phone(input(busy,'sendNow',0)))
   assert.equal(f.writes.length,0)
   const gate=Promise.withResolvers(),entered=Promise.withResolvers()
   f.before=async()=>{entered.resolve();await gate.promise}
-  const racing=f.cloud(input(n,'remove',0))
-  await entered.promise
-  await assert.rejects(f.phone(input(n,'resume')),{statusCode:429})
-  f.node.queueRevision++
-  gate.resolve()
-  await assert.rejects(racing)
+  const racing=f.cloud(input(busy,'remove',0))
+  try {
+    // Surface an early preflight rejection instead of waiting forever for the gate.
+    await Promise.race([entered.promise,racing.then(()=>assert.fail('remove bypassed the write gate'))])
+    assert.equal(f.writes[0].itemId,f.node.messageQueue[0].id)
+    await assert.rejects(f.phone(input(busy,'resume')),{statusCode:429})
+    f.node.queueRevision++
+  } finally {
+    gate.resolve()
+  }
+  await assert.rejects(racing,/待发队列已变化/)
   assert.equal(f.node.messageQueue.length,3)
+  assert.equal(f.writes.length,1)
+})
+
+test('same queue revision across Codex turns invalidates every previous item handle',async t=>{
+  const f=fixture(t)
+  Object.assign(f.node,{liveState:'working',queuePaused:false,steerTurnId:'turn-one'})
+  f.graphState.orcaSessions[0].state='working'
+  const first=card(await f.phone())
+  f.node.steerTurnId='turn-two'
+  const second=card(await f.phone())
+  assert.equal(second.queueRevision,first.queueRevision)
+  for (const [i,row] of second.queueItems.entries()) {
+    assert.equal(row.canSteer,true)
+    assert.equal(row.canSendNow,true)
+    assert.equal(row.canWithdraw,true)
+    assert.notEqual(row.itemId,first.queueItems[i].itemId)
+  }
+  for (const op of ['sendNow','withdraw','remove','reorder']) {
+    const stale=input(first,op,0,op==='reorder'?'down':undefined)
+    await assert.rejects(f.cloud(stale),{statusCode:409})
+    await assert.rejects(f.phone(stale),{statusCode:409})
+  }
+  assert.equal(f.writes.length,0)
+  assert.equal(f.sends.length,0)
+  const result=await f.cloud(input(second,'remove',0))
+  assert.deepEqual(card(result.snapshot).queuePreview,['second','third'])
   assert.equal(f.writes.length,1)
 })
 

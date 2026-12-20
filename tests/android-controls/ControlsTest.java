@@ -103,6 +103,7 @@ public final class ControlsTest extends Instrumentation {
         text("原卡历史");
         workspace=(WorkspaceView)field(activity,"workspace");
         EditText input=(EditText)field(workspace,"editor");
+        if (SteerCases.active()) { steer(input); return; }
         await(v->v==input && v.isEnabled());
         runOnMainSync(()->input.setText("保留这份草稿"));
         if (settings()) access();
@@ -121,6 +122,98 @@ public final class ControlsTest extends Instrumentation {
         require(writes.get()==(refreshQueue()?2:readonly()?0:1),"wrong number of writes");
         runOnMainSync(()->require(input.isShown() && "保留这份草稿".contentEquals(input.getText()),"draft changed"));
         shot("final");
+    }
+
+    private boolean steerButton(View v) {
+        return v instanceof Button && String.valueOf(v.getContentDescription()).startsWith("插队");
+    }
+
+    private void noSteer() {
+        runOnMainSync(()->require(find(workspace,this::steerButton)==null,"unexpected turn control"));
+    }
+
+    private android.graphics.Rect bounds(View v) {
+        android.graphics.Rect r=new android.graphics.Rect();
+        require(v.getGlobalVisibleRect(r) && r.width()==v.getWidth() && r.height()==v.getHeight()
+            && r.width()>0 && r.height()>0,"clipped action");
+        return r;
+    }
+
+    private void steer(EditText input) throws Exception {
+        if (SteerCases.pending()) {
+            text("样例答案");
+            noSteer();
+            shot("waiting");
+            require(writes.get()==0,"question dispatched");
+            return;
+        }
+        await(v->v==input && v.isEnabled());
+        runOnMainSync(()->input.setText(SteerCases.DRAFT));
+        View send=await(v->"排队发送".equals(v.getContentDescription()) && v.isEnabled());
+        if (SteerCases.row() || SteerCases.denied() || mode.equals("steer-legacy")) noSteer();
+        if (SteerCases.row()) {
+            View tray=((WorkspaceComposer)field(workspace,"toolbar")).queueTray();
+            click(tray);
+            AlertDialog list=sheet(tray,"dialog");
+            shot("queue");
+            require(inside(list,"立即发送")==null,"ordinary sendNow while busy");
+            if (!mode.equals("steer-row")) {
+                require(inside(list,"插队")==null && writes.get()==0,"missing row grant");
+                return;
+            }
+            click(inside(list,"插队"));
+            AlertDialog confirm=sheet(tray,"confirmation");
+            require(writes.get()==0,"implicit dispatch");
+            click(confirm.getButton(-1));
+            until("queue revision",()->((org.json.JSONObject)field(workspace,"node")).optInt("queueRevision")==28);
+        } else if (SteerCases.denied()) {
+            shot("denied");
+            require(writes.get()==0,"invalid grant dispatched");
+            return;
+        } else {
+            View action=mode.equals("steer-legacy")?null:await(v->steerButton(v) && v.isEnabled());
+            if (mode.equals("steer-narrow")) {
+                View stop=await(v->"停止当前运行".equals(v.getContentDescription()));
+                runOnMainSync(()->{
+                    input.requestFocus();
+                    activity.getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(input,0);
+                });
+                until("keyboard",()->input.getRootWindowInsets().isVisible(WindowInsets.Type.ime()));
+                shot("keyboard");
+                runOnMainSync(()->{
+                    var a=bounds(action);
+                    var b=bounds(send);
+                    var c=bounds(stop);
+                    bounds(input);
+                    require(!android.graphics.Rect.intersects(a,b) && !android.graphics.Rect.intersects(a,c)
+                        && !android.graphics.Rect.intersects(b,c),"actions overlap");
+                });
+            }
+            if (mode.equals("steer-direct")) {
+                runOnMainSync(()->input.setText("/plan"));
+                until("command allowed",()->!action.isEnabled() || !action.isShown());
+                runOnMainSync(()->input.setText(SteerCases.DRAFT));
+                until("plain text",action::isEnabled);
+            }
+            shot("before");
+            View target=SteerCases.ordinary()?send:action;
+            runOnMainSync(()->{ target.performClick(); target.performClick(); });
+            until("receipt",()->(applied || conflict) && !(boolean)field(workspace,"writing"));
+            if (SteerCases.error()) {
+                until("post-error refresh",()->refreshes.get()>0);
+                SystemClock.sleep(2600);
+                until("missing uncertainty warning",()->{
+                    TextView notice=(TextView)field(workspace,"notice");
+                    return notice.isShown() && notice.getText().toString().contains("未确认");
+                });
+            } else until("sent draft retained",()->input.length()==0);
+        }
+        int count=SteerCases.row()?1:SteerCases.ordinary()?3:2;
+        until("queue size",()->((org.json.JSONObject)field(workspace,"node")).optInt("queueCount")==count);
+        until("composer restored",()->input.isShown() && input.isEnabled());
+        shot("final");
+        require(writes.get()==1,"duplicate write");
+        runOnMainSync(()->require((SteerCases.row() || SteerCases.error()?SteerCases.DRAFT:"").contentEquals(input.getText()),"wrong draft"));
     }
 
     private void until(String name,BooleanSupplier check) {

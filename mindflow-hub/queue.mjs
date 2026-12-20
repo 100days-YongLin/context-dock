@@ -62,7 +62,7 @@ function duplicate(state,node,input) {
 }
 
 // Store binary payloads outside the graph, scoped to one Hub or vault.
-export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}) {
+export function createMessageQueue({hub=false,queueTurn,dir,read,save,send,changed=()=>{}}) {
   const cache = new Map(), sending = new Set()
   const payloadPath = id => {
     if (!/^q_[a-z0-9_-]+$/i.test(id)) throw Error('无效的排队消息标识')
@@ -225,10 +225,11 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
   function claimDelegation(input,source,queueId) {
     if (queueId || input.requestId===undefined || input.subagentLaunch || input.answerQuestion) return
     // The same phone request may arrive via runNode when idle and enqueue
-    // when busy. Share one persisted reservation across both routes.
-    const mobile=hub && !source && typeof input.requestId==='string' && input.requestId.startsWith('mobile:')
-    if (!source && !mobile) return
-    const entry=mobile ? {...input,text:input.promptOverride,
+    // when busy. Desktop steers also use this durable request reservation.
+    const shared=hub && !source && typeof input.requestId==='string' &&
+      (mobileRequest(input.requestId) || input.expectedTurnId!==undefined)
+    if (!source && !shared) return
+    const entry=shared ? {...input,text:input.promptOverride,
       itemId:mobileItem(input.requestId)}
       : dispatchQueueInput(input,source)
     const key=receiptKey(entry.itemId)
@@ -248,7 +249,7 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
     })
     if (replay) return {replay}
     return {
-      itemId:mobile ? input.requestId : entry.itemId,
+      itemId:shared ? input.requestId : entry.itemId,
       attempt(){ attempted=true },
       finish(error) {
         if (error && attempted && !error.notSent) return
@@ -332,6 +333,7 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
     const item=items.find(q=>q.id===itemId)
     if (!steer && (!item || item!==items[0] || item.sendError || sending.has(itemId))) return
     if (!item || sending.has(itemId)) throw Error('消息正在发送或已移除')
+    const turn=steer && queueTurn?.(target(state,input),item,input)
     const previous=item.sendError,priorState=item.deliveryState
     let marked=false
     sending.add(itemId)
@@ -368,7 +370,7 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
         return s
       })
       marked=true
-      await send({pageId,nodeId,promptOverride:item.text,...payload,steer,
+      await send({pageId,nodeId,promptOverride:item.text,...payload,steer,...(turn && {expectedTurnId:turn}),
         ...(item.expectedSessionId!==undefined && {expectedSessionId:item.expectedSessionId}),
         ...(item.dispatchedBy && {dispatchedBy:item.dispatchedBy}),
         ...(item.targetWorkDir && {targetWorkDir:item.targetWorkDir})},item.id)
@@ -526,6 +528,7 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
   // Keep the Hub's optimistic checks and reservation synchronous, before
   // the first await. Legacy callers need not supply either precondition.
   async function mutateHub(input,probe) {
+    if (input.expectedTurnId!==undefined && (input.op!=='sendNow' || !queueTurn)) throw Error('轮次仅适用于立即插队')
     const mobile=input.op==='enqueue' && mobileKey(input.itemId)
     if (input.op==='enqueue' && (mobile || mobileRequest(input.requestId)) && input.images!==undefined &&
         phoneImages(input.images).length) {

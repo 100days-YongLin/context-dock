@@ -1,0 +1,306 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {once} from 'node:events'
+import {setTimeout as delay} from 'node:timers/promises'
+import {workerJob} from '../mindflow-hub/direct-worker.mjs'
+import {createStandaloneHub} from '../mindflow-hub/server.mjs'
+
+const sid='12345678-1111-8111-8111-111111111111'
+const target={pageId:'p',nodeId:'n',expectedSessionId:sid}
+const turn='11111111-1111-4111-8111-111111111111'
+const run={...target,promptOverride:'adjust now',runtime:'direct',requestId:'mobile:test:one',steer:true,expectedTurnId:turn}
+const now={...target,op:'sendNow',itemId:'q_second',expectedTurnId:turn,expectedQueueRevision:3}
+const agent={orcaSessionId:sid,runtime:'direct',agent:'codex',state:'working',steerTurnId:turn,updatedAt:200}
+async function fixture(t,patch={},extraPages=[]) {
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-steer-'))
+  const file=path.join(dataDir,'hub-state.json')
+  const node={id:'n',agent:'codex',runtime:'direct',host:'book',launchedHost:'book',model:'default',
+    orcaSessionId:sid,prompt:'original',inputs:[],queueRevision:3,
+    messageQueue:['first','second'].map(text=>({text,id:'q_'+text,expectedSessionId:sid,expectedHost:'book'})),...patch}
+  fs.writeFileSync(file,JSON.stringify({activePageId:'p',pages:[{id:'p',nodes:[node]},...extraPages]}))
+  let server
+  async function stop() {
+    if (!server) return
+    server.closeAllConnections()
+    await new Promise(resolve=>server.close(resolve))
+  }
+  t.after(async()=>{await stop();fs.rmSync(dataDir,{recursive:true,force:true})})
+  async function start() {
+    await stop()
+    const before=process.env.MINDFLOW_DISABLE_QUEUE_DRAIN
+    process.env.MINDFLOW_DISABLE_QUEUE_DRAIN='1'
+    try {server=createStandaloneHub({dataDir,nativeOnly:true,authToken:'fixture',adminToken:'fixture-admin',defaultWorker:'book'}).server}
+    finally {
+      if (before===undefined) delete process.env.MINDFLOW_DISABLE_QUEUE_DRAIN
+      else process.env.MINDFLOW_DISABLE_QUEUE_DRAIN=before
+    }
+    server.listen(0,'127.0.0.1')
+    await once(server,'listening')
+  }
+  await start()
+  async function api(route,body,headers={}) {
+    const res=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{
+      method:body?'POST':'GET',headers:{authorization:'Bearer fixture',...headers},body:JSON.stringify(body),
+      signal:AbortSignal.timeout(4000)})
+    return res.json()
+  }
+  const beat=(row=agent,workerId='book',accessMode='full')=>api('worker/heartbeat',{workerId,
+    agents:Array.isArray(row)?row:[row],capabilities:{orcaAvailable:false,accessLimit:true,accessMode,directEngines:{codex:true}}})
+  const limit=async mode=>assert.equal((await api('request',{name:'mindflow.setAccessLimit',
+    input:{host:'book',mode}},{'x-mindflow-admin':'fixture-admin'})).ok,true)
+  const call=input=>api('request',{name:input.op?'mindflow.queue':'mindflow.runNode',input})
+  const read=()=>JSON.parse(fs.readFileSync(file)).pages[0].nodes[0]
+  const snapshot=async()=> (await api('request',{name:'mindflow.getSnapshot',input:{}})).output.pages[0].nodes[0]
+  async function unclaimed(count=1) {
+    for (let i=0;i<60;i++) {
+      if ((await api('worker/activity?workerId=book')).unclaimed===count) return
+      await delay(10)
+    }
+    assert.fail('unexpected pending job count')
+  }
+  async function take(pending) {
+    await Promise.race([unclaimed(),pending.then(r=>assert.fail(r.error || 'unexpected early success'))])
+    const {jobs}=await api('worker/poll?workerId=book')
+    assert.equal(jobs.length,1)
+    return jobs[0]
+  }
+  const finish=(job,patch={})=>api('worker/result',{workerId:'book',jobId:job.jobId,ok:true,
+    result:{workerId:'book',orcaSessionId:sid,delivery:'confirmed',mode:'steered'},...patch})
+  await beat()
+  return {start,api,call,beat,limit,read,snapshot,unclaimed,take,finish}
+}
+
+test('only a fresh, unique working Codex heartbeat advertises a turn',async t=>{
+  const {beat,snapshot,call,api,read}=await fixture(t,{steerTurnId:'stale'})
+  assert.equal((await snapshot()).steerTurnId,turn)
+  for (const row of [[],[agent,agent],...[{state:'done'},{state:'waiting'},{hasPendingQuestion:true},
+    {pendingApproval:true},{steerTurnId:''},{steerTurnId:'provider-turn-id'},{steerTurnId:123},{agent:'antigravity'},{updatedAt:100}].map(p=>({...agent,...p}))]) {
+    await beat(row)
+    assert.equal((await snapshot()).steerTurnId,undefined)
+    assert.equal((await call(run)).ok,false)
+    assert.equal((await call(now)).ok,false)
+  }
+  await beat()
+  await beat(agent,'other')
+  assert.equal((await snapshot()).steerTurnId,undefined)
+  assert.equal((await call(run)).ok,false)
+  assert.equal(read().queueRevision,3)
+  assert.equal((await api('worker/activity?workerId=book')).pendingMutations,0)
+})
+
+test('composer pins a pure text turn, preserves task settings and shares durable phone deduplication',async t=>{
+  const {beat,call,take,finish,read,start,snapshot}=await fixture(t,{accessLimit:'default',workDir:'/fixture',sessionReviewed:'fixture-review'})
+  const pending=call(run)
+  const job=await take(pending)
+  assert.equal(job.type,'direct:steer')
+  assert.equal(workerJob(job),'runNode')
+  assert.deepEqual(job.payload,{steer:true,expectedTurnId:turn,requestId:run.requestId,accessLimit:'default',
+    node:{id:'n',orcaSessionId:sid,agent:'codex',runtime:'direct',prompt:run.promptOverride}})
+  assert.equal(job.payload.steer,true)
+  assert.equal(job.payload.expectedTurnId,turn)
+  assert.equal(job.payload.requestId,run.requestId)
+  assert.equal(job.payload.node.prompt,run.promptOverride)
+  assert.equal(job.payload.node.messageQueue,undefined)
+  assert.equal((await call(run)).ok,false)
+  await finish(job)
+  assert.equal((await pending).ok,true)
+  assert.equal(read().prompt,'original')
+  assert.equal(read().queueRevision,3)
+  await start()
+  assert.equal((await snapshot()).steerTurnId,undefined)
+  await beat()
+  assert.equal((await call(run)).output.dispatchReplay,'sent')
+  assert.equal((await call({...run,promptOverride:'different'})).ok,false)
+})
+
+test('sendNow confirms only the selected item and never starts the next turn',async t=>{
+  const {call,take,finish,read}=await fixture(t)
+  const pending=call(now)
+  const job=await take(pending)
+  assert.equal(job.type,'direct:steer')
+  assert.equal(job.payload.expectedTurnId,turn)
+  assert.equal(job.payload.node.prompt,'second')
+  assert.equal(job.payload.requestId,now.itemId)
+  assert.equal(read().messageQueue.length,2)
+  await finish(job)
+  assert.equal((await pending).ok,true)
+  assert.deepEqual(read().messageQueue.map(i=>i.text),['first'])
+  assert.equal((await call(now)).ok,false)
+})
+
+test('missing, malformed or expired turn pins cannot degrade into a launch or an answer',async t=>{
+  const {call,read,api}=await fixture(t)
+  for (const patch of [{expectedTurnId:'old'},{expectedTurnId:null},{expectedTurnId:undefined},
+    {expectedSessionId:'other'},{expectedSessionId:undefined},{steer:false},{requestId:''},
+    {requestId:undefined},{forceNewLaunch:true},{targetWorkDir:'/fixture'},{answerQuestion:true},
+    {questionId:'question'},{promptOverride:'/goal pause'},{promptOverride:' '},{workflow:true}])
+    assert.equal((await call({...run,...patch})).ok,false)
+  for (const patch of [{expectedTurnId:'old'},{expectedTurnId:undefined},{expectedSessionId:'other'},
+    {expectedQueueRevision:2},{op:'resume'},{op:'enqueue'}])
+    assert.equal((await call({...now,...patch})).ok,false)
+  assert.equal(read().queueRevision,3)
+  assert.equal((await api('worker/activity?workerId=book')).pendingMutations,0)
+})
+
+test('a paused queue disables both busy actions without writing an error on its items',async t=>{
+  const {call,read,snapshot}=await fixture(t,{queuePaused:true})
+  assert.equal((await snapshot()).steerTurnId,undefined)
+  assert.equal((await call(now)).ok,false)
+  assert.equal((await call(run)).ok,false)
+  assert.equal(read().queueRevision,3)
+  assert.ok(read().queuePaused)
+})
+
+for (const input of [now,run]) test((input.op || 'composer')+' validates the turn again on heartbeat claim',async t=>{
+  const {call,beat,unclaimed,read}=await fixture(t)
+  const pending=call(input)
+  await unclaimed()
+  const changed={...agent,steerTurnId:'22222222-2222-4222-8222-222222222222',updatedAt:300}
+  assert.deepEqual((await beat(changed)).jobs,[])
+  assert.equal((await pending).ok,false)
+  assert.equal(read().messageQueue.length,2)
+  if (input.op) assert.ok(read().messageQueue[1].sendError)
+  assert.deepEqual((await beat({...changed,state:'idle'})).jobs,[])
+  assert.equal((await call(input)).ok,false)
+})
+
+for (const [reason,receipt] of Object.entries({
+  refused:{ok:false,result:{notSent:true}},
+  unknown:{ok:false,error:'fixture unconfirmed'},
+  launched:{result:{workerId:'book',mode:'launched',delivery:'confirmed',orcaSessionId:sid}},
+  otherSession:{result:{workerId:'book',mode:'steered',delivery:'confirmed',orcaSessionId:'22222222-2222-8222-8222-222222222222'}}
+})) test('sendNow preserves the item and original session on '+reason,async t=>{
+  const {call,take,finish,read,start,beat}=await fixture(t)
+  const pending=call(now)
+  const job=await take(pending)
+  await finish(job,receipt)
+  assert.equal((await pending).ok,false)
+  assert.equal(read().orcaSessionId,sid)
+  assert.deepEqual(read().messageQueue.map(q=>q.text),['first','second'])
+  assert.ok(read().messageQueue[1].sendError)
+  await start()
+  assert.deepEqual((await beat()).jobs,[])
+  assert.equal((await call({...now,expectedQueueRevision:read().queueRevision})).ok,false)
+})
+
+test('desktop busy actions pin the current turn, idle sendNow keeps its original non-steering path',async t=>{
+  const {call,take,finish,beat,read}=await fixture(t)
+  for (const input of [{...run,requestId:'desktop-request',expectedSessionId:undefined},
+    {...now,expectedQueueRevision:undefined,expectedSessionId:undefined}]) {
+    const pending=call({...input,expectedTurnId:undefined})
+    const job=await take(pending)
+    assert.equal(job.type,'direct:steer')
+    assert.equal(job.payload.expectedTurnId,turn)
+    await finish(job)
+    assert.equal((await pending).ok,true)
+  }
+  await beat({...agent,state:'done',steerTurnId:undefined,updatedAt:300})
+  const pending=call({...target,op:'sendNow',itemId:'q_first'})
+  const job=await take(pending)
+  assert.equal(job.type,'direct:runNode')
+  assert.equal(job.payload.steer,false)
+  assert.equal(job.payload.expectedTurnId,undefined)
+  await finish(job,{result:{workerId:'book',orcaSessionId:sid,mode:'sent',delivery:'confirmed'}})
+  assert.equal((await pending).ok,true)
+  assert.equal(read().messageQueue.length,0)
+})
+
+test('an idle sendNow cannot turn into a busy dispatch while awaiting Worker pickup',async t=>{
+  const {beat,read,call,unclaimed}=await fixture(t)
+  await beat({...agent,state:'done',steerTurnId:undefined,updatedAt:300})
+  const pending=call({...now,expectedTurnId:undefined})
+  await unclaimed()
+  assert.deepEqual((await beat({...agent,updatedAt:400})).jobs,[])
+  assert.equal((await pending).ok,false)
+  assert.equal(read().messageQueue.length,2)
+  assert.ok(read().messageQueue[1].sendError)
+})
+
+test('a question arriving during pickup stops a steer, and an answer still uses the answer channel',async t=>{
+  const {beat,call,unclaimed,take,finish}=await fixture(t)
+  const pending=call(run)
+  await unclaimed()
+  const question={...agent,hasPendingQuestion:true,pendingQuestionKey:sid+':1',updatedAt:300}
+  assert.deepEqual((await beat(question)).jobs,[])
+  assert.equal((await pending).ok,false)
+  const answer=call({...run,expectedTurnId:undefined,answerQuestion:true,questionId:'question',requestId:'mobile:test:answer'})
+  const job=await take(answer)
+  assert.equal(job.type,'direct:runNode')
+  assert.equal(job.payload.answerQuestion,true)
+  assert.equal(job.payload.expectedTurnId,undefined)
+  await finish(job)
+  assert.equal((await answer).ok,true)
+})
+
+for (const input of [now,run]) test((input.op || 'composer')+' keeps direct:steer when the Hub tightens permissions before pickup',async t=>{
+  const {call,limit,unclaimed,beat,read,finish}=await fixture(t)
+  const pending=call(input)
+  await unclaimed()
+  await limit('default')
+  const {jobs}=await beat()
+  assert.equal(jobs.length,1)
+  const [job]=jobs
+  assert.equal(job.type,'direct:steer')
+  assert.equal(workerJob(job),'runNode')
+  assert.equal(job.payload.accessLimit,'default')
+  assert.equal(job.payload.expectedTurnId,turn)
+  await finish(job,{ok:false,result:{notSent:true}})
+  assert.equal((await pending).ok,false)
+  assert.equal(read().messageQueue.length,2)
+  if (input.op) assert.ok(read().messageQueue[1].sendError)
+  assert.deepEqual((await beat()).jobs,[])
+})
+
+for (const [before,after] of [['default','full'],['full','default']]) test('Worker mode '+before+' to '+after+' retains the narrower steer limit',async t=>{
+  const {call,unclaimed,beat,finish}=await fixture(t)
+  await beat(agent,'book',before)
+  const pending=call(run)
+  await unclaimed()
+  const {jobs}=await beat(agent,'book',after)
+  assert.equal(jobs.length,1)
+  assert.equal(jobs[0].type,'direct:steer')
+  assert.equal(jobs[0].payload.accessLimit,'default')
+  await finish(jobs[0])
+  assert.equal((await pending).ok,true)
+})
+
+test('stop cancels a queued steer before pickup and only interrupts the original session',async t=>{
+  const {call,api,unclaimed,take,finish,read,beat}=await fixture(t)
+  const pending=call(now)
+  await unclaimed()
+  const stop=api('request',{name:'mindflow.stopNode',input:target})
+  assert.equal((await pending).ok,false)
+  const job=await take(stop)
+  assert.equal(job.type,'direct:stopNode')
+  assert.equal(job.payload.orcaSessionId,sid)
+  await finish(job,{result:{workerId:'book',mode:'interrupt',orcaSessionId:sid}})
+  assert.equal((await stop).ok,true)
+  assert.equal(read().messageQueue.length,2)
+  assert.ok(read().queuePaused)
+  assert.deepEqual((await beat()).jobs,[])
+})
+
+test('stopping one canvas does not cancel a same-ID steer on another canvas',async t=>{
+  const otherSid='33333333-3333-8333-8333-333333333333'
+  const otherTurn='44444444-4444-4444-8444-444444444444'
+  const other={...agent,orcaSessionId:otherSid,steerTurnId:otherTurn}
+  const sibling={id:'n',host:'book',agent:'codex',runtime:'direct',model:'default',orcaSessionId:otherSid,inputs:[]}
+  const {beat,api,call,unclaimed,finish}=await fixture(t,{},[{id:'other',nodes:[sibling]}])
+  await beat([agent,other])
+  const first=call(run)
+  await unclaimed()
+  const second=call({...run,pageId:'other',expectedSessionId:otherSid,expectedTurnId:otherTurn,requestId:'mobile:test:other'})
+  await unclaimed(2)
+  const stop=api('request',{name:'mindflow.stopNode',input:{...target,pageId:'other',expectedSessionId:otherSid}})
+  assert.equal((await second).ok,false)
+  const {jobs}=await beat([agent,other])
+  assert.deepEqual(jobs.map(j=>j.type),['direct:steer','direct:stopNode'])
+  assert.equal(jobs[0].payload.expectedTurnId,turn)
+  assert.equal(jobs[1].payload.orcaSessionId,otherSid)
+  await finish(jobs[0])
+  await finish(jobs[1],{result:{workerId:'book',mode:'interrupt',orcaSessionId:otherSid}})
+  assert.ok((await first).ok && (await stop).ok)
+})

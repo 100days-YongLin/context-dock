@@ -354,3 +354,43 @@ test('LAN photo allowance is scoped to a paired device, authorized node and imag
   assert.equal(sent.length,1)
   assert.ok(sent[0].input.images.length===2 && sent[0].input.images.every(i=>i.dataUrl===pic.dataUrl))
 })
+
+test('paired LAN steer is turn-bound and text only, never replayed or silently queued',async t=>{
+  const node={...snap.pages[0].nodes[0],host:'w',sessionHost:'w',liveState:'working',steerTurnId:'private-turn-1'}
+  const graph={hubMode:'remote-bridged',pages:[{id:pageId,nodes:[node]}],catalog:{hosts:[{id:'w',online:true}]},
+    orcaSessions:[{host:'w',runtime:'direct',agent:'codex',state:'working',orcaSessionId:'sid'}]}
+  const writes=[]
+  const f=fixture(t,{dispatch:async(name,args)=>{
+    if (name==='mindflow.getSnapshot') return graph
+    writes.push({name,args})
+    throw Error('lost')
+  }})
+  await f.open()
+  const {cookie,id}=await f.authorize()
+  const api=(name,input)=>f.send('/api/request',{name:'mindflow.'+name,input},{cookie})
+  const get=async()=>{
+    const response=await api('getSnapshot',{})
+    assert.doesNotMatch(response.raw,/private-turn|steerTurnId|expectedTurnId/)
+    return response.body.output.pages[0].nodes[0]
+  }
+  const first=await get()
+  assert.equal(first.canSteer,true)
+  assert.equal(first.canQueue,true)
+  assert.match(first.steerToken,/^[a-f0-9]{64}$/)
+  const send={...target,requestId:'unique',promptOverride:'  continue  ',steer:true,steerToken:first.steerToken}
+  for (const patch of [{steer:false},{steerToken:undefined},{images:[]},{expectedTurnId:'guess'},
+      {promptOverride:'/goal'},{promptOverride:'【后台浏览器】'},{requestId:''},{answerQuestion:true,questionId:'q'}])
+    assert.notEqual((await api('runNode',{...send,...patch})).status,200)
+  node.steerTurnId='private-turn-2'
+  assert.equal((await api('runNode',send)).status,409)
+  assert.equal(writes.length,0)
+  send.steerToken=(await get()).steerToken
+  assert.notEqual(send.steerToken,first.steerToken)
+  assert.equal((await api('runNode',send)).status,502)
+  assert.equal((await api('runNode',send)).status,409)
+  assert.deepEqual(writes,[{name:'mindflow.runNode',args:{...target,promptOverride:'continue',steer:true,
+    expectedTurnId:'private-turn-2',runtime:'direct',requestId:'mobile:'+id+':unique'}}])
+  assert.equal((await f.manage({op:'revoke',id})).running,false)
+  assert.equal(f.server.listening,false)
+  assert.equal(writes.length,1)
+})

@@ -1,3 +1,4 @@
+import {turnGuard} from './hub-steer.mjs'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {refreshWorkers} from './direct-models.mjs'
@@ -103,11 +104,13 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
         item.expectedSessionId===(current.orcaSessionId ?? '')
     }
     if (!node.orcaSessionId || steer) {
+      const idleCodex=steer && node.agent==='codex' && isDirectSid(node.orcaSessionId)
       // Explicit sendNow may override pause, never a changed binding.
       payload[queueCheck]=worker=>{
         const current=read(false).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===node.id)
         if (!bound(current,worker) || current.sessionBlocked || current.orcaSessionId!==node.orcaSessionId ||
             current.host!==node.host || current.launchedHost!==node.launchedHost ||
+            (idleCodex && queueSession(current)?.target!==worker) ||
             (!steer && (current.queuePaused || current.messageQueue?.[0]?.id!==itemId || !freshHeartbeat(worker))))
           throw Object.assign(refuse('待发会话已变化，请刷新'),{sessionBusy:true})
       }
@@ -138,7 +141,10 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
       catch { throw refuse('派发上级或会话已变更，请刷新') }
     }
   }
-  function checkQueue(payload,worker) { payload?.[queueCheck]?.(worker) }
+  function checkQueue(payload,worker) {
+    payload?.[queueCheck]?.(worker)
+    payload?.[turnGuard]?.(worker)
+  }
   function guardRetry(host,payload,signal) {
     const {node}=payload
     const prior=payload[queueCheck]
@@ -327,7 +333,7 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
   }
   function warm(worker,payload) {
     const {node,planId,answerQuestion}=payload
-    if (answerQuestion || runtimeOf(node)!=='direct') return
+    if (answerQuestion || payload.expectedTurnId!==undefined || runtimeOf(node)!=='direct') return
     const refresh=catalog(worker,node)
     if (!refresh) return
     const key=keyOf(worker.id,node.id,planId)
@@ -358,11 +364,12 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
       return catalog(workers.get(s.host),{agent,model,effort:s.effort})
     }))
   }
-  function cancelQueuedRun(host,nodeId,planId) {
+  function cancelQueuedRun(host,nodeId,planId,pageId) {
     if (waiting.delete(keyOf(host,nodeId,planId))) return true
     const queue=workers.get(host)?.queue
-    const index=queue?.findIndex(job=>['runNode','direct:runNode','direct:handoff','direct:command','direct:restricted','direct:snapshot'].includes(job.type) &&
-      job.payload.node.id===nodeId && job.payload.planId===planId)
+    const index=queue?.findIndex(job=>['runNode','direct:steer','direct:runNode','direct:handoff','direct:command','direct:restricted','direct:snapshot'].includes(job.type) &&
+      job.payload.node.id===nodeId && job.payload.planId===planId &&
+      (pageId ? !job.payload[taskScope] || job.payload[taskScope].pageId===pageId : job.type!=='direct:steer'))
     if (!(index>=0)) return false
     const [job]=queue.splice(index,1)
     const pending=pendingJobs.get(job.jobId)
@@ -371,7 +378,7 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
     pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
     return true
   }
-  return {pin,check,load,owner,claim,result,mobileSeen,warm,warmPlan,observeQueue,queueDrain,guardQueue,guardDelegation,checkQueue,guardRetry,
+  return {pin,check,load,owner,claim,result,mobileSeen,warm,warmPlan,observeQueue,queueSession,queueDrain,guardQueue,guardDelegation,checkQueue,guardRetry,
     cancelQueuedRun,cancel:key=>loading.delete(key)}
 }
 

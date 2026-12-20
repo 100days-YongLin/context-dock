@@ -70,11 +70,16 @@ export function hubAccess({dataDir,write,authToken,adminToken,fresh,known}) {
   // Re-evaluate at claim as well as submission. Never loosen an in-flight
   // restriction. Old Workers cannot interpret the dedicated wire type.
   function restrict(job,worker,limited=false) {
-    if (!['direct:runNode','direct:command','direct:handoff','direct:restricted'].includes(job.type) ||
-        job.payload.answerQuestion || (!limited && !limits.has(worker.id) && job.type!=='direct:restricted')) return
+    const steer=job.type==='direct:steer'
+    if (!steer && !['direct:runNode','direct:command','direct:handoff','direct:restricted'].includes(job.type)) return
+    // An existing turn may have started with more permissions than the
+    // current request. Preserve the strictest ceiling through pickup so the
+    // Worker can refuse a full-access lease without starting another turn.
+    const narrow=steer && (worker.accessMode!=='full' || job.payload.accessLimit==='default')
+    if (job.payload.answerQuestion || (!narrow && !limited && !limits.has(worker.id) && job.type!=='direct:restricted')) return
     if (!fresh(worker) || !valid(worker.accessMode))
       throw Object.assign(Error('目标设备未确认支持 Hub 权限上限，请更新 Worker 并等待心跳'),{notSent:true})
-    job.type='direct:restricted'
+    if (!steer) job.type='direct:restricted'
     job.payload.accessLimit='default'
   }
   return {set,report,view,restrict}
@@ -84,5 +89,6 @@ export function hubAccess({dataDir,write,authToken,adminToken,fresh,known}) {
 export function executionPayload(payload) {
   const {messageQueue,queueRevision,queuePaused,queueFailure,queueResumeKey,accessMode,accessLimit,...node}=payload.node
   const {accessLimit:ignored,accessMode:mode,...rest}=payload
+  if (payload.expectedTurnId!==undefined) delete rest.sessionReviewed
   return {...rest,node}
 }

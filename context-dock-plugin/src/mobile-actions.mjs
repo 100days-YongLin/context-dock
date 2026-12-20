@@ -1,3 +1,4 @@
+import {steerFields,steerMutation} from './mobile-steer.mjs'
 import {canvasId,pageTitle} from './mobile-canvases.mjs'
 import {manageTask,checkManageTask,taskControls,taskMutation} from './mobile-manage-task.mjs'
 import {queueAction,checkQueue,queueControls,resolveQueue,verifyQueueResult} from './mobile-queue.mjs'
@@ -147,6 +148,11 @@ function queuePreview(n,items=backlog(n)) {
 
 const queueText=(node,item)=>queuePreview(node,[item])[0]
 
+export function mobileSteerMutation(snap,input,device) {
+  const node=findTask(findMobilePage(snap,input.pageId),input.nodeId)
+  return steerMutation(node,lookup(snap)(node),input,device)
+}
+
 export function mobileQueueMutation(snap,input,device) {
   const page=findMobilePage(snap,input.pageId)
   const node=findTask(page,input.nodeId)
@@ -274,6 +280,7 @@ function view(snap,pageId,scope,device,receipt) {
     pendingQuestionKey:value(n.pendingQuestionKey),pendingQuestionTitle:text(n.pendingQuestionTitle,300),
     guidance:guidance(n),sessionBlocked:blocked(n),blocked:blocked(n) || n.liveState==='blocked',planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200),
     canSendImages:photoTarget(n,owner(n),scope),
+    ...steerFields(n,owner(n),pageId,device),
     ...queueControls(n,owner(n),pageId,device,queueText),
     ...taskControls(n,scope,visibleIds),
     ...executionView(n,pageId,snap,owner(n),scope,device,receipt)
@@ -461,7 +468,7 @@ async function orderedWrite(owner,pageId,name,input,call,project) {
   if (!tasks) writes.set(owner,tasks=new Map())
   const key=JSON.stringify([pageId,input.nodeId,input.expectedSessionId])
   const current=tasks.get(key)
-  const exclusive=name===manageTask || name===queueAction || name===stop || name===configure || input.answerQuestion===true
+  const exclusive=name===manageTask || name===queueAction || name===stop || name===configure || input.answerQuestion===true || input.steer===true
   if (current && (current.exclusive || (exclusive && name!==stop)))
     deny('正在处理上一条指令，请稍后核对',429)
   const lane=name===stop || !current?{active:0,exclusive}:current
@@ -512,8 +519,9 @@ export async function mobileAction(body,pageId,call,device,scope={},owner=device
   if (input.pageId!==undefined && input.pageId!==pageId) deny()
   const keys=name===snapshot?['pageId']:['pageId','nodeId','expectedSessionId']
   if (name===claim) keys.push('fileId')
-  if (name===send) keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer','images')
+  if (name===send) keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer','steerToken','images')
   if (Object.keys(input).some(k=>!keys.includes(k))) deny()
+  if (name===send && input.steerToken!==undefined && (input.steer!==true || input.answerQuestion===true)) deny()
   if (name===send || name===stop) {
     const checked=name===send && Object.hasOwn(input,'images')?photoInput(input):input
     return orderedWrite(owner,pageId,name,checked,call,guarded=>projectAction(name,checked,pageId,guarded,device,scope))
@@ -546,8 +554,8 @@ async function projectAction(name,input,pageId,call,device,scope) {
     const mutation=mobileQueueMutation(snap,input,device)
     const result=await call(queueAction,mutation)
     const after=findTask(findMobilePage(result?.snapshot,pageId),node.id)
-    verifyQueueResult(mutation,node,after)
-    return {snapshot:view(result.snapshot,pageId,scope,device)}
+    const withdrawnText=verifyQueueResult(mutation,node,after,result.withdrawn)
+    return {snapshot:view(result.snapshot,pageId,scope,device),...(mutation.op==='withdraw' && {withdrawnText})}
   }
   if (name===catalog || name===configure) {
     if (!configurable(node,lookup(snap)(node))) deny()
@@ -614,12 +622,13 @@ async function projectAction(name,input,pageId,call,device,scope) {
   if (sid && input.expectedSessionId!==sid) deny('请先核对原会话')
   if (['answerQuestion','steer'].some(k=>input[k]!==undefined && typeof input[k]!=='boolean')) deny()
   const answer=input.answerQuestion===true
+  const steering=input.steer===true && !answer?steerMutation(node,source,input,device):null
   if (answer) {
     if (!sid || input.expectedSessionId!==sid || !valid(input.questionId,512)) deny('请刷新后重新确认提问')
     const q=chatView(await call(read,target),target).pendingQuestion
     if (q?.id!==input.questionId || (node.pendingQuestionKey && node.pendingQuestionKey!==sid+':'+q.ordinal)) deny('提问已变化，请刷新')
-  } else {
-    if (input.steer || input.questionId!==undefined || pending(node)) deny('请先处理当前提问')
+  } else if (!steering) {
+    if (input.questionId!==undefined || pending(node)) deny('请先处理当前提问')
     if (['waiting','blocked','paused'].includes(node.liveState) || node.queuePaused || failedQueue(node))
       deny('请先在电脑核对任务和队列状态',409)
     if (needsQueue(node) && (!canQueue(node,source) || !input.requestId || /^\/|^【后台浏览器/.test(prompt)))
@@ -631,10 +640,16 @@ async function projectAction(name,input,pageId,call,device,scope) {
   // Reserve before the only write. Never retry a missing receipt as a direct send.
   device.sent.add(id)
   const requestId='mobile:'+device.id+':'+id
-  if (!answer && needsQueue(node)) return enqueue(call,target,{text:prompt,requestId,...photos},
+  if (!answer && !steering && needsQueue(node)) return enqueue(call,target,{text:prompt,requestId,...photos},
     node.sessionHost || node.launchedHost || node.host,scope,device)
-  const result=await call(send,{...target,runtime:'direct',promptOverride:prompt,...photos,
+  const result=await call(send,steering || {...target,runtime:'direct',promptOverride:prompt,...photos,
     requestId,...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
+  if (steering) {
+    const next=findTask(findMobilePage(result,pageId),node.id)
+    if (next.orcaSessionId!==sid || next.runtime!=='direct' || next.agent!=='codex' ||
+        (next.sessionHost || next.launchedHost || next.host)!==source.host || result.dispatchQueued ||
+        queuedReceipt(result,false)) deny('插队结果未确认，请核对原会话，勿重复发送',409)
+  }
   if (transfer) {
     const next=findTask(findMobilePage(result,pageId),node.id)
     if (next.executionPending || next.executionUnconfirmed || !valid(next.orcaSessionId) || next.orcaSessionId===sid ||

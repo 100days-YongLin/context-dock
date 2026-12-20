@@ -458,3 +458,35 @@ test('LAN and ordinary cloud keep legacy history, questions and queued items wit
     assert.equal(f.device.sent.size,0)
   }
 })
+
+test('turn steering requires a unique, live and unblocked Codex owner and a grant-bound token',async()=>{
+  const f=fixture()
+  f.snap.hubMode='remote-bridged'
+  const live=f.snap.orcaSessions[1]
+  Object.assign(live,{agent:'codex',runtime:'direct',state:'working'})
+  Object.assign(f.node,{steerTurnId:'private-turn'})
+  const current=async()=> (await f.cloud('getSnapshot',{})).pages[0].nodes[0]
+  const {steerToken}=await current()
+  assert.match(steerToken,/^[a-f0-9]{64}$/)
+  const input={...send,steer:true,steerToken}
+  for (const [obj,key,value] of [[f.device,'id','other'],[f.device,'hash','other'],[f.node,'queuePaused',true],
+      [f.node,'executionPending',true],[f.node,'hasPendingApproval',true],[f.node,'pendingQuestionKey','key'],
+      [f.node,'liveState','idle'],[f.node,'runtime','orca'],[f.node,'agent','antigravity'],[f.node,'steerTurnId',''],
+      [f.node,'sessionBlocked',true],[live,'agent','antigravity'],[live,'state','done'],[live,'host','different'],
+      [live,'hasPendingQuestion',true],[f.snap.catalog.hosts[0],'online',false],[f.snap,'hubMode','local'],
+      [f.snap,'orcaSessions',[live,{...live}]]]) {
+    const old=obj[key]
+    obj[key]=value
+    const next=await current()
+    if (obj===f.device) assert.notEqual(next.steerToken,steerToken)
+    else assert.ok(!next.canSteer && !next.steerToken,key)
+    await assert.rejects(f.cloud('runNode',input))
+    obj[key]=old
+  }
+  assert.equal(f.writes.length,0)
+  assert.equal(f.device.sent.size,0)
+  const ok=await f.cloud('runNode',input)
+  assert.equal(ok.dispatchQueued,false)
+  assert.deepEqual(f.writes,[{name:'mindflow.runNode',input:{...send,steer:true,promptOverride:'ordinary',
+    requestId:'mobile:phone:one',expectedTurnId:'private-turn'}}])
+})

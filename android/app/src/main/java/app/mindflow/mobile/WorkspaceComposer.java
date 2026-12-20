@@ -30,7 +30,7 @@ import static app.mindflow.mobile.WorkspaceProtocol.*;
 final class WorkspaceComposer extends LinearLayout {
     private final WorkspaceWidgets w;
     private final EditText editor;
-    private final Button slash, file, photo, more, permission, send, stopAction;
+    private final Button slash, file, photo, more, permission, send, stopAction, steer;
     private final LinearLayout context, tools, actions;
     private final TextView status;
 
@@ -43,6 +43,8 @@ final class WorkspaceComposer extends LinearLayout {
     private final ComposerExecution execution;
     private final Runnable access,quote;
     private Runnable pickImages;
+    private String steerTurn;
+    private Runnable steerAction;
     private static final String PHOTOS="从相册选择图片";
     private boolean canQuote,syncing;
     private Button stop;
@@ -115,6 +117,12 @@ final class WorkspaceComposer extends LinearLayout {
         stopAction.setBackground(new InsetDrawable(stopBg,w.dp(6)));
         ComposerIcon.apply(stopAction,STOP,w.warning,w.dp(18));
         stopAction.setVisibility(GONE);
+        steer=tool(actions,"插队",()->{ if (steerAction!=null) steerAction.run(); });
+        steer.setContentDescription("插队，发送到当前轮");
+        steer.setTooltipText("插队到当前轮，普通发送仍排队");
+        steer.setBackground(new InsetDrawable(w.pill(w.soft,18),w.dp(5)));
+        ComposerIcon.apply(steer,STEER,w.accent,w.dp(21));
+        steer.setVisibility(GONE);
         actions.addView(send,w.dp(44),w.dp(44));
         send.setBackground(null);
         send.setMinWidth(w.dp(44));
@@ -145,7 +153,22 @@ final class WorkspaceComposer extends LinearLayout {
 
     View queueTray() { return tray; }
 
-    void bindQueue(ComposerQueue.Handler handler) { tray.handler=handler; }
+    void bindQueue(ComposerQueue.Handler handler,java.util.function.BooleanSupplier canWithdraw) {
+        tray.handler=handler;
+        tray.canWithdraw=canWithdraw;
+    }
+
+    void bindSteer(String turn,Runnable action) {
+        // Never carry a press or posted click across a turn change.
+        if (!TextUtils.equals(steerTurn,turn)) {
+            steer.cancelPendingInputEvents();
+            steer.setPressed(false);
+        }
+        steerTurn=turn;
+        steerAction=action;
+        steer.setVisibility(turn!=null?VISIBLE:GONE);
+        WorkspaceWidgets.enable(steer,action!=null);
+    }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
@@ -281,6 +304,7 @@ final class WorkspaceComposer extends LinearLayout {
         this.canQuote=canQuote;
         String next=owner+"\n"+engine(node);
         syncing="同步中".equals(sendLabel);
+        if (syncing) bindSteer(null,null);
         if (!next.equals(key) || syncing) {
             dismiss();
             bindExecution(null,false,null);
@@ -373,7 +397,10 @@ final class WorkspaceComposer extends LinearLayout {
     void bindImages(boolean visible,Runnable pick) {
         if (menu!=null && (pickImages==null)!=(pick==null)) menu.dismiss();
         pickImages=pick;
-        photo.setVisibility(visible?VISIBLE:GONE);
+        // On compact screens the same picker remains in More, leaving room for
+        // three independent 44dp targets (stop, steer and enqueue).
+        boolean compactTools=steer.getVisibility()==VISIBLE && getResources().getConfiguration().screenWidthDp<352;
+        photo.setVisibility(visible && !compactTools?VISIBLE:GONE);
         WorkspaceWidgets.enable(photo,pick!=null);
     }
 

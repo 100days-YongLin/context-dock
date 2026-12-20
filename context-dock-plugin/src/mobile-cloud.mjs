@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as pause} from 'node:timers/promises'
-export {mobileQueueMutation} from './mobile-actions.mjs'
+export {mobileQueueMutation,mobileSteerMutation} from './mobile-actions.mjs'
 import {findMobilePage,mobileAction} from './mobile-actions.mjs'
 
 const base='https://teuriwrjljmy.sealoshzh.site/mindflow/'

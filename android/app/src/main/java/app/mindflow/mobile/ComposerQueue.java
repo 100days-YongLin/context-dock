@@ -21,6 +21,7 @@ final class ComposerQueue extends LinearLayout {
     private String detail="";
     interface Handler { void apply(QueueControls.Change change); }
     Handler handler;
+    java.util.function.BooleanSupplier canWithdraw;
     private QueueControls controls;
     private JSONObject bound;
     private boolean boundMode;
@@ -153,6 +154,10 @@ final class ComposerQueue extends LinearLayout {
         LinearLayout sheet=rows;
         Button button=w.button(change.label,false,()->{
             if (dialog==null || rows!=sheet || displayed!=controls || confirmation!=null) return;
+            if (change.withdraws() && (canWithdraw==null || !canWithdraw.getAsBoolean())) {
+                android.widget.Toast.makeText(w.activity,"请先清空输入框并移除附件，再撤回修改。",android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
             Runnable submit=()->{
                 if (dialog==null || rows!=sheet || displayed!=controls) return;
                 dismiss();

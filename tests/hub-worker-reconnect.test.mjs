@@ -132,21 +132,32 @@ test('adding then withdrawing a message cannot restart previously paused work',a
   assert.deepEqual(buildSnapshot().pages[0].nodes[0].messageQueue.map(i=>i.text),['original'])
 })
 
-test('overlapping delivery, HTTP 503, lost acknowledgement and later duplicate execute once',async t=>{
+for (const type of ['direct:handoff','direct:steer'])
+test(type+' executes once across overlapping delivery, HTTP 503, lost acknowledgement and later duplicate',async t=>{
   let runs=0,stopped=false
   const receipts=[]
+  const result=type==='direct:steer'?{orcaSessionId:sid,mode:'steered',delivery:'confirmed'}:{orcaSessionId:sid}
   t.mock.method(globalThis,'fetch',async(_,opts)=>{
     receipts.push(opts.body)
     if (receipts.length===1) return new Response('',{status:503})
-    if (receipts.length===2) return new Response('{')
+    if (receipts.length===2) {
+      if (type==='direct:steer') throw Error('lost acknowledgement')
+      return new Response('{')
+    }
     return Response.json({ok:true})
   })
   const transport=workerTransport({hubUrl:'https://fixture.invalid',headers:()=>({}),workerId:'one',stopped:()=>stopped,
-    execute:async job=>{runs++;await transport.reply(job,{ok:true,result:{orcaSessionId:sid}})}})
-  const job={jobId:'job1',type:'direct:handoff'}
-  await Promise.all([transport.accept(job),transport.accept(job)])
+    execute:async job=>{runs++;await transport.reply(job,{ok:true,result})}})
+  const job={jobId:'job1',type}
+  const pending=Promise.all([transport.accept(job),transport.accept({...job})])
+  assert.equal(runs,1)
+  assert.deepEqual(transport.activity(),{executing:0,unacknowledged:1})
+  await pending
   assert.equal(receipts.length,3)
+  assert.deepEqual(JSON.parse(receipts[0]),{jobId:job.jobId,workerId:'one',ok:true,result})
+  assert.deepEqual(transport.activity(),{executing:0,unacknowledged:0})
   await transport.accept(job)
+  assert.equal(receipts.length,4)
   stopped=true
   await transport.accept({...job,jobId:'job2'})
   assert.equal(runs,1)

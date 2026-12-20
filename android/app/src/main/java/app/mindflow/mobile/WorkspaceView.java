@@ -203,7 +203,7 @@ public final class WorkspaceView extends FrameLayout {
         send=w.button("发送",true,this::sendMessage);
         toolbar=new WorkspaceComposer(w,editor,send,this::showAccessInfo,this::pickTextFile);
         toolbar.bindStop(stop);
-        toolbar.bindQueue(this::changeQueue);
+        toolbar.bindQueue(this::changeQueue,this::emptyForWithdrawal);
         images=new WorkspaceImages(w,this::updateSend,this::status);
         continueCodex=w.button("用 Codex 继续",true,this::showExecution);
         continueCodex.setVisibility(GONE);
@@ -1135,7 +1135,15 @@ public final class WorkspaceView extends FrameLayout {
         updateSend();
     }
 
-    // Queue operations own the write slot, never the editor, attachments or a runNode receipt.
+    // A projected handle is bound to the queue revision and original session.
+    // Retain it across lost responses and backgrounding, never replay the write.
+    private final Set<String> withdrawals=new HashSet<>();
+
+    private boolean emptyForWithdrawal() {
+        return editor.length()==0 && !drafts.containsKey(owner()) && !images.any() && !images.busy()
+            && (textFile==null || !textFile.active()) && pendingFile.isEmpty();
+    }
+
     private void changeQueue(QueueControls.Change change) {
         if (paused || closed || node==null || task==null || !bar.isShown()) return;
         if (writing || checkingWrite || configuring || downloading || verifying || images.busy()
@@ -1145,9 +1153,19 @@ public final class WorkspaceView extends FrameLayout {
         }
         JSONObject input=change.request(page,node);
         if (input==null || task.blocked || task.pending || task.unavailable || task.failed || task.plan
-                || (task.running && "sendNow".equals(input.opt("op")))
+                || ("sendNow".equals(input.opt("op")) && task.running!=change.steersTurn())
                 || (cloud!=null && !cloud.canRetain(workspaceKey,str(page,"id")))) {
             status("会话或队列状态已变化，请刷新后核对。");
+            refresh();
+            return;
+        }
+        boolean withdraw=change.withdraws();
+        if (withdraw && (!emptyForWithdrawal() || !editor.isEnabled())) {
+            status("输入框或附件已变化，未撤回消息。");
+            return;
+        }
+        if (withdraw && !withdrawals.add(str(input,"itemId"))) {
+            status("已请求撤回，请核对队列，勿重复操作。");
             refresh();
             return;
         }
@@ -1161,7 +1179,8 @@ public final class WorkspaceView extends FrameLayout {
         hideKeyboard();
         enable(stop,false);
         updateSend();
-        status("正在更新队列…");
+        if (withdraw) editor.setEnabled(false);
+        status(withdraw?"正在撤回消息…":"正在更新队列…");
         api("mindflow.queue",input,(result,error)->{
             if (generation!=token || closed || paused || !original.equals(owner())) return;
             writing=false;
@@ -1172,7 +1191,17 @@ public final class WorkspaceView extends FrameLayout {
             boolean confirmed=error==null && QueueControls.acknowledged(input,updated)
                 && original.equals(owner(page,updated))
                 && (!snap.has("connectionId") || snapshotConnection.equals(snap.opt("connectionId")));
-            if (!confirmed) {
+            if (withdraw) {
+                String text=confirmed && queuedTarget(snap,input,original)!=null
+                    ?QueueControls.withdrawnText(result,input,updated):null;
+                if (text==null) status(writeReason(error)+"撤回结果未确认，请核对原会话和队列，勿重复操作。");
+                else if (!emptyForWithdrawal()) status("消息已撤回，输入框或附件已变化，未覆盖草稿。");
+                else {
+                    editor.setText(text);
+                    editor.setSelection(editor.length());
+                    status("已撤回到输入框，修改后请手动发送。");
+                }
+            } else if (!confirmed) {
                 status(writeReason(error)+"队列操作未确认，请核对队列和对话，勿重复操作。");
             } else {
                 status("");
@@ -1580,6 +1609,8 @@ public final class WorkspaceView extends FrameLayout {
         boolean canQuote=available && !queueConflict && !(direct(node) && prompt.startsWith("/"))
             && !prompt.startsWith("【后台浏览器") && canImportText();
         toolbar.bind(owner(),node,names,available && !task.queue && !images.any(),text,queueConflict,canQuote);
+        String turn=TurnSteer.token(node,task);
+        toolbar.bindSteer(turn,turn!=null && canSteer(turn,prompt)?()->sendMessage(turn):null);
         boolean photos=canPickImages();
         images.warning(images.any() && available && !photos
             ?prompt.startsWith("/") || prompt.startsWith("【后台浏览器")?"图片只支持普通消息":"图片权限已变化，请移除图片或刷新核对":"");
@@ -1616,7 +1647,17 @@ public final class WorkspaceView extends FrameLayout {
         }));
     }
 
-    private void sendMessage() {
+    private boolean canSteer(String turn,String prompt) {
+        return turn.equals(TurnSteer.token(node,task)) && TurnSteer.plain(prompt)
+            && !paused && !closed && !verifying && !checkingWrite && !writing && !configuring && !managing
+            && !downloading && pendingFile.isEmpty() && (textFile==null || !textFile.active())
+            && !images.any() && !images.busy() && bar.getVisibility()==VISIBLE
+            && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")));
+    }
+
+    private void sendMessage() { sendMessage(null); }
+
+    private void sendMessage(String turn) {
         if (paused || closed || verifying || checkingWrite) return;
         String prompt=editor.getText().toString().trim();
         if (images.busy() || (prompt.isEmpty() && !images.any()) || task==null || bar.getVisibility()!=VISIBLE) return;
@@ -1624,7 +1665,8 @@ public final class WorkspaceView extends FrameLayout {
         int revision=images.revision();
         boolean transfer=handoff(node);
         if (transfer?!canStartThread():historical(node) || unconfirmed(node)) return;
-        String issue=transfer?"":task.issue(prompt);
+        if (turn!=null && !canSteer(turn,prompt)) { status("当前轮已变化，请核对后再插队。"); return; }
+        String issue=transfer || turn!=null?"":task.issue(prompt);
         if (issue.isEmpty()) issue=commandIssue(node,chat,prompt);
         if (!issue.isEmpty()) { status(issue); return; }
         boolean queue=task.queue;
@@ -1634,7 +1676,7 @@ public final class WorkspaceView extends FrameLayout {
                 status("消息或任务状态已变化，请重新确认发送。");
                 return;
             }
-            write("runNode",images.prompt(prompt),"");
+            write("runNode",images.prompt(prompt),"",turn);
         };
         if (transfer) confirm("由 "+targetLabel()+" 接手？",
             (uncertain.contains(owner())?UNCERTAIN+"\n":"")+"将在目标设备创建原生 Codex 新线程并发送这条消息，原卡片保留历史。","接手并发送",sendNow);
@@ -1684,6 +1726,10 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void write(String op,String prompt,String questionId) {
+        write(op,prompt,questionId,null);
+    }
+
+    private void write(String op,String prompt,String questionId,String turn) {
         if (paused || closed || writing || downloading || node==null || content.getVisibility()!=VISIBLE) return;
         boolean stopping=op.equals("stopNode"), answer=!questionId.isEmpty();
         boolean transfer=handoff(node);
@@ -1691,10 +1737,12 @@ public final class WorkspaceView extends FrameLayout {
                 || task==null || verifying || checkingWrite) { status("正在核对任务状态…"); return; }
         if (answer && (!task.canAnswer(node,chat==null?null:chat.optJSONObject("pendingQuestion"))
                 || approval.getVisibility()!=VISIBLE)) { status("提问已变化，请刷新核对。"); return; }
-        if (!stopping && !answer && ((!transfer && !task.issue(prompt).isEmpty()) || bar.getVisibility()!=VISIBLE
+        if (turn!=null && !canSteer(turn,prompt)) { status("当前轮已变化，草稿已保留，请重新核对。"); return; }
+        if (!stopping && !answer && ((!transfer && turn==null && !task.issue(prompt).isEmpty()) || bar.getVisibility()!=VISIBLE
                 || !commandIssue(node,chat,prompt).isEmpty())) { status("状态已变化，请核对后再发送。"); return; }
         if (prompt.length()>12000) { status("消息不能超过 12000 字。"); return; }
         JSONObject input=stopping?target(page,node):message(page,node,prompt,questionId);
+        if (turn!=null) TurnSteer.attach(input,turn);
         boolean photos=!stopping && !answer && images.any();
         if (!stopping && !answer && (images.busy() || (photos && (!canPickImages() || !images.append(input))))) {
             status("未能附加全部图片，消息未发送。");
@@ -1716,7 +1764,7 @@ public final class WorkspaceView extends FrameLayout {
         hideKeyboard();
         editor.setEnabled(false);
         approval.setVisibility(GONE);
-        status(stopping?"正在请求停止…":task.queue?"正在加入队列…":"正在提交…");
+        status(stopping?"正在请求停止…":turn!=null?"正在插队到当前轮…":task.queue?"正在加入队列…":"正在提交…");
         api("mindflow."+op,input,(result,error)->{
             if (token!=generation) return;
             writing=false;
@@ -1733,12 +1781,14 @@ public final class WorkspaceView extends FrameLayout {
             }
             boolean photoReceipt=!photos || transfer || queued || (result!=null
                 && Boolean.FALSE.equals(result.opt("dispatchQueued")) && photoTarget(result,input));
-            if (error!=null || result==null || !photoReceipt || (transfer && confirmedThread.isEmpty()) || (queued && next==null)
+            boolean steerReceipt=turn==null || (result!=null && Boolean.FALSE.equals(result.opt("dispatchQueued"))
+                && queuedTarget(result,input,original)!=null);
+            if (error!=null || result==null || !photoReceipt || !steerReceipt || (transfer && confirmedThread.isEmpty()) || (queued && next==null)
                     || (!stopping && !sentTo(result,str(input,"pageId")))) {
                 if (answer) answered.remove(question);
                 uncertain.add(original);
                 String reason=writeReason(error);
-                status(reason+(stopping?"":answer?"已保留答复。":"已保留草稿。")+UNCERTAIN);
+                status(reason+(stopping?"":answer?"已保留答复。":turn!=null?"插队草稿已保留。":"已保留草稿。")+UNCERTAIN);
             } else {
                 if (!stopping) uncertain.remove(original);
                 if (answer) pendingForms.remove(original);

@@ -16,6 +16,7 @@ final class QueueControls {
     private static final Pattern UNSAFE=Pattern.compile("[\\p{C}]");
     private final String key;
     private final long revision;
+    private final boolean working;
     final List<Item> items=new ArrayList<>();
     final Change resume;
 
@@ -35,6 +36,10 @@ final class QueueControls {
             this.id=id;
             this.dir=dir;
         }
+
+        boolean withdraws() { return "withdraw".equals(op); }
+
+        boolean steersTurn() { return working && "sendNow".equals(op); }
 
         JSONObject request(JSONObject page,JSONObject node) {
             if (!QueueControls.this.equals(read(node))) return null;
@@ -65,7 +70,19 @@ final class QueueControls {
         if (!HANDLE.matcher(str(input,"itemId")).matches()) return false;
         if ("reorder".equals(op)) return input.length()==7 &&
             ("up".equals(input.opt("dir")) || "down".equals(input.opt("dir")));
-        return ("remove".equals(op) || "sendNow".equals(op)) && input.length()==6;
+        return ("remove".equals(op) || "withdraw".equals(op) || "sendNow".equals(op)) && input.length()==6;
+    }
+
+    // A preview is lossy. Reject text the composer would truncate, and never
+    // infer a removal from the presence of a string alone.
+    static String withdrawnText(JSONObject result,JSONObject input,JSONObject updated) {
+        String text=str(result,"withdrawnText");
+        if (!"withdraw".equals(input.opt("op")) || !acknowledged(input,updated)
+                || text.length()>12000 || text.trim().isEmpty() || text.indexOf('\0')>=0) return null;
+        JSONArray remaining=array(updated,"queueItems");
+        for (int i=0;i<remaining.length();i++)
+            if (str(input,"itemId").equals(str(remaining.optJSONObject(i),"itemId"))) return null;
+        return text;
     }
 
     static boolean acknowledged(JSONObject input,JSONObject updated) {
@@ -80,6 +97,7 @@ final class QueueControls {
 
     private QueueControls(JSONObject node,JSONArray rows,long revision,boolean paused) {
         this.revision=revision;
+        working="working".equals(node.opt("liveState"));
         key=new JSONArray().put(str(node,"id")).put(str(node,"orcaSessionId")).put(str(node,"agent"))
             .put(str(node,"liveState")).put(revision).put(paused).put(rows).toString();
         resume=paused?new Change("恢复队列","确认继续按顺序发送这 "+rows.length()+" 条待发消息？","resume",null,null):null;
@@ -111,8 +129,14 @@ final class QueueControls {
                 item.actions.add(controls.new Change("上移","","reorder",id,"up"));
             if (i+1<rows.length() && Boolean.TRUE.equals(row.opt("canMoveDown")))
                 item.actions.add(controls.new Change("下移","","reorder",id,"down"));
-            if (!working && Boolean.TRUE.equals(row.opt("canSendNow")))
-                item.actions.add(controls.new Change("立即发送","跳过等待，立即发送这条消息？\n\n"+item.preview,"sendNow",id,null));
+            if (Boolean.TRUE.equals(row.opt("canSendNow"))) {
+                if (working && Boolean.TRUE.equals(row.opt("canSteer")))
+                    item.actions.add(controls.new Change("插队","将这条消息插入当前轮？\n\n"+item.preview,"sendNow",id,null));
+                else if (!working)
+                    item.actions.add(controls.new Change("立即发送","跳过等待，立即发送这条消息？\n\n"+item.preview,"sendNow",id,null));
+            }
+            if (Boolean.TRUE.equals(row.opt("canWithdraw")))
+                item.actions.add(controls.new Change("撤回修改","从待发队列撤回这条消息？完整原文将放入输入框，修改后需手动发送。\n\n"+item.preview,"withdraw",id,null));
             if (Boolean.TRUE.equals(row.opt("canRemove")))
                 item.actions.add(controls.new Change("移除","从队列移除这条消息？此操作无法撤销。\n\n"+item.preview,"remove",id,null));
             controls.items.add(item);

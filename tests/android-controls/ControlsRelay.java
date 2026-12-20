@@ -82,10 +82,11 @@ final class ControlsRelay extends HttpsURLConnection {
                 if (revision<31) items.put(b.put("canRemove",revision==30));
             } else if (applied && move()) items.put(b).put(a);
             else {
-                if (!applied || mode.equals("resume")) items.put(a);
+                if (!applied || mode.equals("resume") || (SteerCases.active() && !SteerCases.row())) items.put(a);
                 items.put(b);
             }
             if (mode.equals("protected")) items.put(item(null,"受保护项"));
+            if (SteerCases.active()) SteerCases.project(n,items);
             for (int i=0;i<items.length();i++) previews.put(items.getJSONObject(i).getString("text"));
             if (!mode.equals("legacy") && !(refreshQueue() && revision==28)) {
                 n.put("queueItems",items);
@@ -129,10 +130,10 @@ final class ControlsRelay extends HttpsURLConnection {
         }
         require("canvas".equals(in.getString("pageId")) && "card".equals(in.getString("nodeId"))
             && "fixture-thread".equals(in.getString("expectedSessionId")),"wrong binding");
-        if (op.equals("mindflow.readChat")) return ok.put("output",new JSONObject()
+        if (op.equals("mindflow.readChat")) return ok.put("output",SteerCases.history(new JSONObject()
             .put("orcaSessionId","fixture-thread").put("state",settings() || mode.equals("sendNow") || mode.equals("resume") || readonly()?"idle":"working")
             .put("entries",new JSONArray().put(new JSONObject().put("ordinal",1).put("kind","message")
-                .put("role","assistant").put("text","原卡历史"))));
+                .put("role","assistant").put("text","原卡历史")))));
         if (op.equals("mindflow.executionCatalog")) {
             require(settings() && in.length()==3,"unexpected catalog");
             return ok.put("output",catalog());
@@ -147,6 +148,25 @@ final class ControlsRelay extends HttpsURLConnection {
             return ok.put("output",new JSONObject().put("snapshot",snapshot()));
         }
         require(writes.incrementAndGet()==1 && !readonly(),"implicit or repeated write");
+        if (SteerCases.active()) {
+            SteerCases.validate(op,in);
+            Thread.sleep(300);
+            if (SteerCases.error()) {
+                conflict=true;
+                if (mode.equals("steer-wrong-receipt")) {
+                    JSONObject other=snapshot().put("dispatchQueued",false);
+                    other.getJSONArray("pages").getJSONObject(0).getJSONArray("nodes").getJSONObject(0)
+                        .put("orcaSessionId","unrelated-thread");
+                    return ok.put("output",other);
+                }
+                status=mode.equals("steer-lost")?0:409;
+                return new JSONObject().put("ok",false).put("error","当前轮次已变化");
+            }
+            applied=true;
+            if (SteerCases.row() || SteerCases.ordinary()) revision++;
+            return ok.put("output",SteerCases.row()?new JSONObject().put("snapshot",snapshot()):
+                snapshot().put("dispatchQueued",SteerCases.ordinary()));
+        }
         if (settings()) {
             require(op.equals("mindflow.configureExecution") && WORKER.equals(in.getString("workerId"))
                 && "fixture-model".equals(in.getString("model")) && "medium".equals(in.getString("effort"))

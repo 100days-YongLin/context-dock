@@ -30,6 +30,7 @@ import { webReference, compactInputs, cleanNodeOutputs } from './context.mjs'
  */
 import { wouldCreateCycle,guardMutation, resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
+import {hubSteer} from './hub-steer.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, configureNewTask, updateEffort } from './subagent.mjs'
@@ -293,7 +294,7 @@ export function createStandaloneHub({
   }
   const pendingJobs = new Map()
   const runningNodeLocks = new Set()
-  const messageQueue=createMessageQueue({hub:true,
+  const messageQueue=createMessageQueue({hub:true,queueTurn:(...args)=>steering.queueTurn(...args),
     dir:path.join(dataDir,'queue-payloads'),read:readState,save:saveState,send:executeNodeRun,changed:broadcastChanged
   })
   const browserSseClients = new Set()
@@ -327,6 +328,7 @@ export function createStandaloneHub({
     locked:(pageId,n)=>runningNodeLocks.has(pageId+'::'+n.id) || dispatchJobToWorker.busy(n.orcaSessionId)})
   const tasks=hubManageTask({workers,fresh:freshHeartbeat,access,policy,uid,save:saveState,changed:broadcastChanged,buildSnapshot})
   const routing=hubRouting({nativeOnly,guardWire:policy.wire,restrict:execution.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
+  const steering=hubSteer({workers,fresh:freshHeartbeat,owner:routing.owner,queueSession:routing.queueSession,read:readState})
   function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false, refreshed=false) {
     policy.before(type,payload)
     if (nativeOnly && type==='stopNode' && !payload.orcaSessionId) payload={...payload,node:{runtime:'direct'}}
@@ -557,6 +559,7 @@ export function createStandaloneHub({
           launchOptions: {...launchOptions(p,n,ownerHost,workers.get(effectiveHost),isWorkerOnline),...(runtimeOf(n)==='direct' && {modelMissing:false})},
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
+          steerTurnId:steering.proof(n)?.turn,
           ...status,...(lastProgress && {lastProgress}),
           pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
           lastAssistantMessage: live?.lastAssistantMessage || n.lastAssistantMessage || ''
@@ -1112,6 +1115,7 @@ export function createStandaloneHub({
         const prev = workers.get(wid)
         const wasOnline = isWorkerOnline(prev)
         const prevStatesSig = agentSignature(prev?.agents)
+        const prevTurns=JSON.stringify(prev?.agents?.map(a=>a.steerTurnId))
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
         desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
         const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable])
@@ -1267,7 +1271,8 @@ export function createStandaloneHub({
           return st
         })
 
-        if (accessChanged || !wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
+        const turnsChanged=prevTurns!==JSON.stringify(entry.agents.map(a=>a.steerTurnId))
+        if (turnsChanged || accessChanged || !wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
         else if (updatedState.botTargets?.length) broadcastChanged(true)
         const agents=collectLiveSessionMap()
         if (nativeOnly) for (const sid of agents.keys()) if (!isDirectSid(sid)) agents.delete(sid)
@@ -1639,7 +1644,7 @@ export function createStandaloneHub({
       if (node.executionTarget) return execution.stop(input,node,target,buildSnapshot)
       const cancelling=legacy?.cancel(input.pageId+'::'+nodeId)
       const owner=!cancelling && orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
-      if (routing.cancel(input.pageId+'::'+nodeId) || routing.cancelQueuedRun(target,nodeId)) result={mode:'aborted'}
+      if (routing.cancel(input.pageId+'::'+nodeId) || routing.cancelQueuedRun(target,nodeId,undefined,input.pageId)) result={mode:'aborted'}
       else if (target && target!==owner) result=await interrupt(target,{nodeId})
       if (owner) result=await interrupt(owner,{nodeId,orcaSessionId})
     }
@@ -1686,6 +1691,8 @@ export function createStandaloneHub({
         input.answerQuestion || input.workflow || input.subagentLaunch || input.questionRelay || input.dispatchedBy ||
         input.targetWorkDir || hasFiles || input.questionId!=null || !input.promptOverride?.trim() || /^\s*\//.test(input.promptOverride)))
       throw Error('接力首发请核对原会话并发送普通文本')
+    const steer=steering.prepare(node,input,queueId)
+    if (steer) input={...input,expectedTurnId:steer.turn,expectedSessionId:node.orcaSessionId}
     const command=direct ? userCommand(input) : ''
     const instruction = String(input.promptOverride || (attached ? '' : node.prompt) || '').trim()
     routing.check(node,input,instruction)
@@ -1717,6 +1724,20 @@ export function createStandaloneHub({
 
       const owner = resolveSessionOwnerHost(node, liveMap)
       requireCurrentPrompt(instruction)
+      if (steer) {
+        const host=steer.worker.id
+        const payload={steer:true,expectedTurnId:steer.turn,requestId:input.requestId ?? queueId,
+          node:{id:node.id,orcaSessionId:node.orcaSessionId,agent:'codex',runtime:'direct',prompt:instruction}}
+        steering.bind(payload,page.id,node,queueId)
+        dispatchHosts.set(lockKey,host)
+        claim?.attempt()
+        const result=await dispatchJobToWorker(host,'runNode',payload,CHAT_JOB_MS)
+        if (result.mode!=='steered' || result.delivery!=='confirmed' || result.workerId!==host)
+          throw Error('未确认本轮插队，请先核对原会话')
+        claim?.finish()
+        broadcastChanged()
+        return buildSnapshot()
+      }
       if (node.executionTarget) {
         const pin=node.executionTarget
         dispatchHosts.set(lockKey,pin.workerId)
@@ -1815,7 +1836,7 @@ export function createStandaloneHub({
         ...(taskHandoff && {taskHandoff,pageId:page.id}),
         images: input.images,
         files: input.files,
-        steer: Boolean(input.steer),
+        steer: Boolean(input.steer && !(direct && node.agent==='codex')),
         node: {
           ...execution.publicNode(node),
           inputs: target?.managedInputs ? inputs : compactInputs(inputs),

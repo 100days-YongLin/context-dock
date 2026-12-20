@@ -17,4 +17,14 @@ bash tests/android-controls/run.sh "$PWD/android" "$work/subset" stale lost acce
 - `access-default access-inherit access-lost` 从权限盾牌或执行设置切换，检查请求只变更任务限制，刷新再打开核对。超时场景模拟服务端已保存。
 - `access-legacy access-invalid` 缺少权限字段或返回非法的 full 时隐藏权限选项，普通执行设置仍可保存，不能附带 accessLimit。
 
-各模式目录保存 log 和截图。测试在失败回执后的刷新及额外 2.5 秒内检查写入次数，所有场景均检查草稿。除受测写操作外，意外发送、停止、换设备或多写均使测试失败。
+各模式目录保存 log 和截图。测试在失败回执后的刷新及额外 2.5 秒内检查写入次数，有输入的发送场景核对草稿清除或保留。除受测写操作外，意外发送、停止、换设备或多写均使测试失败。
+
+## 运行中插队
+
+单独执行 `bash tests/android-controls/run.sh "$PWD/android" "$work/steer" steer`，或用具体模式复测。使用 420 dpi 的专用 Android 15 模拟器，脚本检查飞行模式和无默认网络。
+
+- `steer-direct` 校验指令禁用、纯文本双击只产生一次带当前轮令牌及 requestId 的 runNode，队列长度不变。`steer-ordinary` 和 `steer-legacy` 检查新旧服务的普通发送均无插队字段，队列增加一项。
+- `steer-row` 只允许确认后通过 queue 的 sendNow 提交原项，保留编辑器草稿。`steer-row-old` 和 `steer-row-denied` 分别缺少两项能力之一。
+- `steer-error steer-lost steer-wrong-receipt` 分别模拟 409、响应超时和其他会话回执，刷新后再观察 2.6 秒，核对未确认提示、原草稿与写入次数。
+- `steer-pending steer-disabled steer-bad-case steer-bad-length steer-bad-missing` 验证待答、禁用及无效令牌时无输入框插队按钮。
+- `steer-narrow` 临时设置 840×1680，展开软键盘，检查输入框、停止、插队、排队发送可见且三个按钮不重叠，保存 keyboard.png，退出时恢复尺寸。

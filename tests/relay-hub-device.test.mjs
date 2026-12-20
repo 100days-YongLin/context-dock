@@ -364,3 +364,86 @@ test('cold start and pinned reads carry the same scoped PC directory through the
   const restored=(await restarted('devices',{initialSnapshot:true})).initialSnapshot.output
   assert.deepEqual(restored.canvasGroups,cold.canvasGroups)
 })
+
+test('relay resolves a current-turn token only for its authorized page and sends a pinned Hub mutation',async t=>{
+  const {request,calls,node,snapshot,other}=await fixture(t,true)
+  Object.assign(node,{liveState:'working',steerTurnId:'private-turn-1'})
+  Object.assign(snapshot.pages[1].nodes[0],node)
+  snapshot.hubMode='standalone'
+  snapshot.orcaSessions=[{host:'worker',orcaSessionId:'session',agent:'codex',runtime:'direct',state:'working'}]
+  const current=async()=>{
+    const {output}=await request('getSnapshot')
+    assert.doesNotMatch(JSON.stringify(output),/steerTurnId|expectedTurnId|private-turn/)
+    return output.pages[0].nodes[0]
+  }
+  const {steerToken}=await current()
+  assert.match(steerToken,/^[a-f0-9]{64}$/)
+  const send={...write,steer:true,steerToken}
+  assert.equal((await request('runNode',send,other)).status,404)
+  for (const patch of [{pageId:'second'},{nodeId:'other'},{expectedSessionId:'old'},{steerToken:'0'.repeat(64)},
+      {steerToken:undefined},{steerToken:steerToken.toUpperCase()},{expectedTurnId:'raw'},{steerTurnId:'raw'},
+      {steer:false},{answerQuestion:true},{questionId:'q'},{promptOverride:'/clear'},{images:[]},{requestId:''}])
+    assert.equal((await request('runNode',{...send,...patch})).ok,false)
+  node.steerTurnId='private-turn-2'
+  assert.equal((await request('runNode',send)).ok,false)
+  assert.equal(calls.filter(c=>c.name!=='mindflow.getSnapshot').length,0)
+  send.steerToken=(await current()).steerToken
+  const result=await request('runNode',send)
+  assert.equal(result.output.dispatchQueued,false)
+  assert.doesNotMatch(JSON.stringify(result),/steerTurnId|expectedTurnId|private-turn/)
+  assert.equal((await request('runNode',send)).ok,false)
+  const mutations=calls.filter(c=>c.name!=='mindflow.getSnapshot')
+  assert.equal(mutations.length,1)
+  const {requestId,...rest}=mutations[0].input
+  assert.match(requestId,/^mobile:[a-f0-9]{32}:write-1$/)
+  assert.deepEqual(rest,{...target,promptOverride:write.promptOverride,runtime:'direct',steer:true,expectedTurnId:'private-turn-2'})
+  assert.equal(mutations[0].name,'mindflow.runNode')
+  const ordinary=await request('runNode',{...write,requestId:'normal'})
+  assert.equal(ordinary.output.dispatchQueued,true)
+  assert.equal(calls.at(-1).name,'mindflow.queue')
+  assert.equal(calls.at(-1).input.expectedTurnId,undefined)
+})
+
+test('queue handles expire across busy turns and idle transitions without changing the queue revision',async t=>{
+  const {request,calls,node,snapshot,overrideHook}=await fixture(t)
+  const item={id:'q_fixture',text:'first',expectedHost:'worker',expectedSessionId:'session'}
+  Object.assign(node,{queueRevision:5,messageQueue:[item]})
+  snapshot.hubMode='standalone'
+  const live={host:'worker',agent:'codex',runtime:'direct',orcaSessionId:'session'}
+  snapshot.orcaSessions=[live]
+  async function show(turn){
+    node.steerTurnId=turn
+    live.state=node.liveState=turn?'working':'done'
+    const result=await request('getSnapshot')
+    assert.doesNotMatch(JSON.stringify(result),/private-turn|q_fixture|steerTurnId|expectedTurnId/)
+    return result.output.pages[0].nodes[0].queueItems[0]
+  }
+  const now=row=>({...target,op:'sendNow',expectedQueueRevision:5,itemId:row.itemId})
+  const idle=await show()
+  assert.equal(idle.canSendNow,true)
+  assert.equal(idle.canSteer,undefined)
+  const a=await show('private-turn-A')
+  assert.equal(a.canSteer,true)
+  assert.equal(a.canSendNow,true)
+  assert.notEqual(a.itemId,idle.itemId)
+  assert.equal((await request('queue',now(idle))).ok,false)
+  const b=await show('private-turn-B')
+  assert.notEqual(b.itemId,a.itemId)
+  assert.equal((await request('queue',now(a))).ok,false)
+  await show()
+  assert.equal((await request('queue',now(b))).ok,false)
+  const c=await show('private-turn-C')
+  for (const extra of [{expectedTurnId:'guess'},{steerToken:'0'.repeat(64)},{itemId:item.id},{steer:true}])
+    assert.equal((await request('queue',{...now(c),...extra})).ok,false)
+  assert.ok(calls.every(c=>c.name==='mindflow.getSnapshot'))
+  overrideHook(name=>{
+    if (name==='mindflow.queue') {
+      node.queueRevision++
+      node.messageQueue=[]
+    }
+  })
+  assert.equal((await request('queue',now(c))).ok,true)
+  assert.equal((await request('queue',now(c))).ok,false)
+  assert.deepEqual(calls.filter(c=>c.name!=='mindflow.getSnapshot'),[{name:'mindflow.queue',
+    input:{...now(c),itemId:item.id,expectedTurnId:'private-turn-C'}}])
+})

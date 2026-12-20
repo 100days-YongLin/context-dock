@@ -97,6 +97,8 @@ async function execute(options) {
     signal?.throwIfAborted()
     // Only the executing device can grant access. Never inherit a job's mode.
     config.accessMode=options.accessLimit==='default'?'default':readAccessMode()
+    if (options.onSteer) config.onSteer=turn=>options.onSteer({...turn,
+      available:()=>turn.available() && (!turn.full || readAccessMode()==='full')})
     const args=codex?['app-server','--stdio']:['acp','--stdio']
     if (!codex && config.accessMode==='full') args.push('--dangerously-skip-permissions')
     await withRpc({file,args,cwd,env,signal},rpc=>(codex?runCodex:runAgy)(rpc,config))

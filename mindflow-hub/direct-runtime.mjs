@@ -10,6 +10,67 @@ export {isDirectSid,directCapabilities}
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const running=new Map()
+// Only the lease owner has the live stdio connection. Never persist or
+// advertise provider thread/turn IDs, or infer steerability from "working".
+const turns=new Map()
+const refuseSteer=()=>Object.assign(Error('当前轮次不可插队，请刷新核对'),{notSent:true})
+const uncertainSteer=()=>Error('插队结果未确认，请核对当前轮次，勿重复发送')
+function steerable(d,turn) {
+  return turn && !turn.pending && !turn.disabled && turn.available() &&
+    d.agent==='codex' && d.state==='working' && !d.pendingQuestion &&
+    d.active?.token===turn.token && !d.active.stop && !d.active.answer &&
+    d.providerId===turn.providerId && Date.now()<d.active.deadline
+}
+
+export async function directSteer({sid,expectedTurnId,node,text,requestId,signal,accessLimit}) {
+  const turn=turns.get(sid)
+  if (!turn || turn.id!==expectedTurnId || !node || node.agent!=='codex' || node.orcaSessionId!==sid ||
+      turn.nodeId && node.id!==turn.nodeId || signal?.aborted || turn.full && accessLimit==='default' ||
+      typeof text!=='string' || !text.trim() || /^\s*\//.test(text) || text.includes('\0') ||
+      typeof requestId!=='string' || !requestId || requestId.length>512) throw refuseSteer()
+  const key=hash(['direct',requestId]),fingerprint=hash(['steer',sid,expectedTurnId,text])
+  const receipt={orcaSessionId:sid,mode:'steered',delivery:'confirmed'}
+  let sent
+  try {
+    turn.flush()
+    transaction(sid,(d,save)=>{
+      if (!steerable(d,turn)) throw refuseSteer()
+      if (d.requests[key]===fingerprint) return
+      if (d.requests[key]) throw refuseSteer()
+      // Reserve before writing to stdin. An ambiguous failure must never
+      // become a positive receipt or allow replay through directSend.
+      d.requests[key]='steer-pending'
+      save(d)
+      sent=turn.send(text)
+    })
+  } catch (error) {
+    if (!sent) throw refuseSteer()
+    sent.catch(()=>{})
+    turn.disabled=true
+    throw uncertainSteer()
+  }
+  if (!sent) return receipt
+  turn.pending=sent.then(()=>{
+    transaction(sid,(d,save)=>{
+      if (d.active?.token!==turn.token || d.requests[key]!=='steer-pending') throw uncertainSteer()
+      d.requests[key]=fingerprint
+      append(d,{kind:'message',role:'user',text,steer:true})
+      save(d)
+    })
+    return receipt
+  }).catch(error=>{
+    turn.disabled=true
+    if (error.resumeRejection==='unsupported') {
+      transaction(sid,(d,save)=>{
+        if (d.requests[key]==='steer-pending') { delete d.requests[key]; save(d) }
+      })
+      throw Object.assign(Error('当前 Codex 不支持原生插队，未发送'),{notSent:true})
+    }
+    throw uncertainSteer()
+  })
+  try { return await turn.pending }
+  finally { turn.pending=null }
+}
 const busy=()=>Object.assign(Error('直连会话正在执行，请加入待发队列'),{notSent:true,sessionBusy:true})
 const stopped='直连任务已停止'
 const timedOut='直连任务超时，请核对本轮记录，未自动重试'
@@ -71,7 +132,9 @@ const sessionDirectory=d=>typeof d.cwd==='string' && path.isAbsolute(d.cwd) ? d.
 export function directAgents() {
   return listSessions(d=>{
     const cwd=sessionDirectory(d)
-    return {...summary(d),cwd,folderPath:cwd,title:conversationTitle(d.entries)}
+    const turn=turns.get(d.sid)
+    return {...summary(d),cwd,folderPath:cwd,title:conversationTitle(d.entries),
+      ...(steerable(d,turn) && {steerTurnId:turn.id})}
   })
 }
 
@@ -166,7 +229,7 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
       const params={accessLimit,sid,agent,model,effort,cwd,images:files,providerId:d.providerId,vaultDir,
         browserPrompt:!command && typeof browserPrompt==='string'?browserPrompt:'',
         ...(command?{command,prompt:''}:{prompt})}
-      execute(params,token,signal,deadline,release,pending)
+      execute(params,token,signal,deadline,release,pending,node.id)
       return {orcaSessionId:sid,state:'working'}
     } catch (error) { release(); throw error }
   },{create})
@@ -174,7 +237,7 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
   return result
 }
 
-function execute(params,token,signal,deadline,release,pending) {
+function execute(params,token,signal,deadline,release,pending,nodeId) {
   const {sid}=params
   const controller=new AbortController()
   let wait,ended=false,reason,stamp,events=[],hasReply=false
@@ -223,6 +286,16 @@ function execute(params,token,signal,deadline,release,pending) {
   const timer=setTimeout(()=>cancel(timedOut),Math.max(1,deadline-Date.now()))
   let confirmed=false
   const callbacks={
+    onSteer(channel) {
+      if (ended || reason || !confirmed || params.command || params.agent!=='codex') return
+      const turn={...channel,id:randomUUID(),token,nodeId,providerId:sync().providerId,flush:sync}
+      turns.set(sid,turn)
+      return async()=>{
+        turns.delete(sid)
+        // A terminal notification may precede the matching steer receipt.
+        await turn.pending?.catch(()=>{})
+      }
+    },
     beforeRetry() {
       // A stop may have been persisted by another process since the last poll.
       const record=sync()
@@ -310,6 +383,7 @@ function execute(params,token,signal,deadline,release,pending) {
       clearInterval(interval)
       signal?.removeEventListener('abort',abort)
       running.delete(sid)
+      turns.delete(sid)
       release()
     }
   })

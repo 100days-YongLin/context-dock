@@ -263,6 +263,9 @@ public final class LanClient implements AutoCloseable {
 
     public void api(String name,JSONObject input,Callback<JSONObject> cb) {
         String op=name.startsWith("mindflow.")?name:"mindflow."+name;
+        if (!TurnSteer.valid(op,input)) {
+            cb.complete(null,"请刷新核对当前轮次，插队未发送"); return;
+        }
         boolean queue="mindflow.queue".equals(op);
         boolean manage="mindflow.manageTask".equals(op);
         if (manage && !TaskManagement.valid(input)) {

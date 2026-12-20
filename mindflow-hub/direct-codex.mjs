@@ -46,7 +46,7 @@ export async function runCodex(rpc,options) {
   const completed=Promise.withResolvers()
   const streamed=new Set()
   const message=text=>emit({kind:'message',role:'assistant',text})
-  let threadId,turnId,startTurn,finished=false
+  let threadId,turnId,startTurn,finished=false,requests=0
   const changes=new Map()
   const full=options.accessMode==='full'
   const respond=(method,p)=>options.signal?.aborted?undefined:answer(method,p,ask,changes.get(p.itemId),full)
@@ -54,9 +54,12 @@ export async function runCodex(rpc,options) {
     if (!startTurn || p.threadId!==threadId || !p.turnId) return
     // readline can deliver an approval in the same chunk as the start response.
     // Bind cancellation to the confirmed turn before exposing the question.
-    await startTurn
-    if (p.turnId!==turnId || finished) return
-    return respond(method,p)
+    requests++
+    try {
+      await startTurn
+      if (p.turnId!==turnId || finished) return
+      return await respond(method,p)
+    } finally { requests-- }
   }
   rpc.event=(method,p)=>{
     if (mcp!==null && method==='mcpServer/startupStatus/updated' && p.name==='context_dock' && p.status==='failed')
@@ -127,6 +130,20 @@ export async function runCodex(rpc,options) {
     return turn
   })
   const turn=await startTurn
-  const final=turn.status && turn.status!=='inProgress'?turn:await completed.promise
-  if (!turnId || final.id!==turnId || final.status!=='completed') throw Error('Codex 本轮未正常完成')
+  const available=()=>!finished && !requests && !options.signal?.aborted
+  const close=!finished && turn.status==='inProgress' && nonempty(turnId) && options.onSteer?.({
+    available,full,
+    async send(text) {
+      const result=await rpc.call('turn/steer',{threadId,expectedTurnId:turn.id,
+        input:[{type:'text',text,text_elements:[]}]},8000)
+      if (result?.turnId!==turn.id) throw Error('插队回执不匹配')
+    }
+  })
+  try {
+    const final=turn.status && turn.status!=='inProgress'?turn:await completed.promise
+    if (!turnId || final.id!==turnId || final.status!=='completed') throw Error('Codex 本轮未正常完成')
+  } finally {
+    finished=true
+    if (close) await close()
+  }
 }

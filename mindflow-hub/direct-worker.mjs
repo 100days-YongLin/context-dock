@@ -83,6 +83,29 @@ export function userCommand(input) {
   return raw
 }
 
+// Approval answers and goal pause already use the legacy "steer" flag.
+// A plain Codex steer without its pin must never fall through to directSend.
+function steerRequest(payload) {
+  return payload.expectedTurnId!==undefined || payload.steer===true && !payload.answerQuestion &&
+    payload.command!=='/goal pause' && payload.node?.agent==='codex' && runtimeOf(payload.node)==='direct'
+}
+
+function checkSteer(payload) {
+  const {node,expectedTurnId,expectedSessionId,requestId}=payload
+  if (payload.steer!==true || typeof expectedTurnId!=='string' || !expectedTurnId.trim() ||
+      typeof requestId!=='string' || !requestId.trim() || requestId.length>512 ||
+      payload.accessLimit!==undefined && payload.accessLimit!=='default' ||
+      expectedTurnId.length>512 || !node?.id || node.agent!=='codex' || runtimeOf(node)!=='direct' ||
+      !isDirectSid(node.orcaSessionId) || expectedSessionId!==undefined && expectedSessionId!==node.orcaSessionId ||
+      node.executionTarget || node.executionAttempt || node.handoffFrom || node.readOnly ||
+      payload.command || payload.answerQuestion || payload.questionId!=null || payload.questionRelay ||
+      payload.modelChanged || payload.forceNewLaunch || payload.workflow || payload.subagentLaunch ||
+      payload.taskHandoff || payload.chatHandoff || payload.projectSnapshot || payload.backgroundBrowser ||
+      payload.targetWorkDir || payload.dispatchedBy || payload.images?.length || payload.files?.length ||
+      typeof node.prompt!=='string' || !node.prompt.trim() || /^\s*(?:\/|【后台浏览器)/.test(node.prompt))
+    throw refuse('仅支持当前直连 Codex 轮次的纯文本插队')
+}
+
 function checkCommand(payload) {
   const {node,command}=payload
   if (!command || runtimeOf(node)!=='direct' || command!==node.prompt ||
@@ -120,6 +143,12 @@ function checkSnapshot(payload) {
 // Distinct wire types make old executors reject these jobs before invoking Orca.
 export function wireJob(job,target) {
   const {type,payload}=job
+  if (steerRequest(payload)) {
+    checkSteer(payload)
+    if (type!=='runNode' || !target.directEngines?.codex) throw refuse('当前设备无法执行原生插队')
+    // Old Workers must never interpret this as an ordinary runNode.
+    return {...job,type:'direct:steer'}
+  }
   if (payload.backgroundBrowser===true && (type!=='runNode' || !target.backgroundBrowser))
     throw refuse('目标设备未就绪，无法使用后台浏览器')
   if (payload.projectSnapshot!==undefined) {
@@ -154,6 +183,11 @@ export function wireJob(job,target) {
 
 export function workerJob(job) {
   const {type,payload={}}=job
+  if (type==='direct:steer' || steerRequest(payload)) {
+    if (type!=='direct:steer') throw refuse('插队需要专用派发')
+    checkSteer(payload)
+    return 'runNode'
+  }
   if (process.env.MINDFLOW_NATIVE_ONLY==='1') {
     // Reject compatibility jobs before taking a lock, materializing files or
     // acknowledging an answer. Never infer a new session from a legacy job.
@@ -203,8 +237,14 @@ export async function stopDirect(registry,{nodeId,orcaSessionId:sid}) {
 }
 
 export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId,restoreProject}) {
-  const {directHistory,directAnswer,directSend}=await import('./direct-runtime.mjs')
+  const {directHistory,directAnswer,directSend,directSteer}=await import('./direct-runtime.mjs')
   const {node,modelChanged,forceNewLaunch,command}=payload
+  if (steerRequest(payload)) {
+    checkSteer(payload)
+    const receipt=await directSteer({sid:node.orcaSessionId,node,text:node.prompt,signal,
+      expectedTurnId:payload.expectedTurnId,requestId:payload.requestId,accessLimit:payload.accessLimit})
+    return {...receipt,workerId}
+  }
   const photos=mobileRequest(payload.requestId) && payload.images!==undefined ? phoneImages(payload.images) : []
   if (photos.length && (payload.answerQuestion || payload.files?.length || command || payload.workflow ||
       payload.questionRelay || payload.subagentLaunch)) throw refuse('手机图片仅支持普通消息')

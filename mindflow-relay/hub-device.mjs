@@ -67,9 +67,14 @@ function authorize(body,name,input,deviceId,selection) {
     if (Object.keys(input).length===(subtree?4:3) && input.includeChildren===(subtree?true:undefined)) return
     forbidden()
   }
-  if ((name===configure || name===queue) && body.name===name && selection &&
+  const turn=body.name===send && target.steer===true && target.answerQuestion!==true
+  if ((name===configure || name===queue || name===send && turn) && body.name===name && selection &&
       Object.keys(input).length===Object.keys(selection).length &&
       Object.entries(selection).every(([k,v])=>input[k]===v)) return
+  // A turn-bound request must match the complete freshly resolved mutation.
+  // Never fall through to a normal send, answer or enqueue.
+  if (turn || input.expectedTurnId!==undefined || input.steerToken!==undefined ||
+      (name===send && input.steer && target.answerQuestion!==true)) forbidden()
   if (name===read && [read,claim,send].includes(body.name)) return
   if (name==='mindflow.downloadTaskFile' && body.name===claim) return
   // Bind both dispatch routes to the authenticated share and original phone
@@ -131,7 +136,7 @@ export function hubDevices(file,auth) {
     const scope={enabled:true,token:config.token,execution:true}
     let active=0
     async function request(body,token,signal) {
-      const {cloudAction,checkManageTask,checkExecution,executionOptions,mobileQueueMutation}=await import(new URL('mobile-cloud.mjs',projection))
+      const {cloudAction,checkManageTask,checkExecution,executionOptions,mobileQueueMutation,mobileSteerMutation}=await import(new URL('mobile-cloud.mjs',projection))
       if (body?.name===manageTask) checkManageTask(body)
       else if (body?.name===catalog || body?.name===configure) checkExecution(body)
       else checkBody(body)
@@ -153,7 +158,7 @@ export function hubDevices(file,auth) {
         const call=async(action,args)=>{
           guard()
           authorize(body,action,args,name===manageTask?taskScope:device.id,selection)
-          if (action===configure || action===queue) selection=undefined
+          if (action===configure || action===queue || action===send) selection=undefined
           if (action===read && args.cursor!==undefined) {
             if (name!==read || !Number.isSafeInteger(previous) || previous<0 ||
                 args.cursor?.previous!==previous || Object.keys(args.cursor).length!==1) forbidden()
@@ -163,6 +168,8 @@ export function hubDevices(file,auth) {
           guard()
           if (action===read && !args.cursor) previous=result.cursor?.previous
           if (action===snapshot && name===queue) selection=mobileQueueMutation(result,input,device)
+          if (action===snapshot && name===send && input.steer===true && input.answerQuestion!==true)
+            selection=mobileSteerMutation(result,input,device)
           if (action===catalog && name===configure)
             selection=executionOptions(result,args,device).resolve(input)
           return result

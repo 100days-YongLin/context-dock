@@ -428,6 +428,9 @@ public final class CloudClient implements AutoCloseable {
 
     void api(String name,JSONObject input,BooleanSupplier mask,LanClient.Callback<JSONObject> cb) {
         String op=name!=null && name.startsWith("mindflow.")?name:"mindflow."+name;
+        if (!TurnSteer.valid(op,input) || (input!=null && input.has("steerToken") && !pinnedWorkspace())) {
+            reject(cb,"请刷新核对当前轮次，插队未发送"); return;
+        }
         boolean catalog="mindflow.executionCatalog".equals(op);
         boolean configure="mindflow.configureExecution".equals(op);
         boolean queue="mindflow.queue".equals(op);

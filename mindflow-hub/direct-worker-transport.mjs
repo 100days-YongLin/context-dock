@@ -7,7 +7,7 @@ import {readOrcaHistory} from './history.mjs'
 import {sendQuestionAnswer} from './handoff.mjs'
 
 const refused=message=>Object.assign(Error(message),{notSent:true})
-const mutation=/^(?:direct:)?(?:runNode|command|handoff|snapshot|restricted|stopNode)$/
+const mutation=/^(?:direct:steer|(?:direct:)?(?:runNode|command|handoff|snapshot|restricted|stopNode))$/
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 // Heartbeat and poll can race. One execution owns a job until its serialized

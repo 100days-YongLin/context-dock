@@ -54,16 +54,28 @@ export function checkBody(body) {
     keys.push('op','expectedQueueRevision')
     if (op!=='resume') keys.push('itemId')
     if (op==='reorder') keys.push('dir')
-    if (!['resume','remove','reorder','sendNow'].includes(op) || !Number.isSafeInteger(rev) || rev<0 ||
+    if (!['resume','remove','withdraw','reorder','sendNow'].includes(op) || !Number.isSafeInteger(rev) || rev<0 ||
         !['pageId','nodeId','expectedSessionId'].every(k=>typeof body.input[k]==='string' && body.input[k].trim() && body.input[k].length<=256) ||
         (op!=='resume' && (typeof itemId!=='string' || !/^[0-9a-f]{64}$/.test(itemId))) ||
         (op==='reorder' && !['up','down'].includes(dir))) fail(403,'请核对待发操作')
   }
   if (body.name==='mindflow.claimDelivery') keys.push('fileId')
-  if (body.name==='mindflow.runNode') keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer')
-  if (body.name==='mindflow.runNode' && Object.hasOwn(body.input,'images')) {
-    checkPhotos(body.input)
-    keys.push('images')
+  if (body.name==='mindflow.runNode') {
+    keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer')
+    if (Object.hasOwn(body.input,'images')) {
+      checkPhotos(body.input)
+      keys.push('images')
+    }
+    const {steer,steerToken,answerQuestion,questionId,images,runtime,promptOverride}=body.input
+    if (steer===true && answerQuestion!==true) {
+      if (typeof steerToken!=='string' || !/^[a-f0-9]{64}$/.test(steerToken) ||
+          questionId!==undefined || images!==undefined || runtime!==undefined && runtime!=='direct' ||
+          typeof promptOverride!=='string' || !promptOverride.trim() || promptOverride.trim().length>12000 ||
+          /^\/|^【后台浏览器|\0/.test(promptOverride.trim()) ||
+          !['pageId','nodeId','expectedSessionId','requestId'].every(k=>typeof body.input[k]==='string' &&
+            body.input[k].trim() && body.input[k].length<=(k==='requestId'?128:256))) fail(403,'请核对插队请求')
+      keys.push('steerToken')
+    }
   }
   if (Object.keys(body.input).some(k=>!keys.includes(k) || (k!=='images' && typeof body.input[k]==='object'))) fail(403,'手机端不支持该操作')
 }

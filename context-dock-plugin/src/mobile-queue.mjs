@@ -1,3 +1,4 @@
+import {steerFields} from './mobile-steer.mjs'
 import {createHmac} from 'node:crypto'
 
 export const queueAction='mindflow.queue'
@@ -8,7 +9,7 @@ const keys=['pageId','nodeId','expectedSessionId','expectedQueueRevision','op']
 
 export function checkQueue(input) {
   if (!input || typeof input!=='object' || Array.isArray(input) ||
-      !['resume','remove','reorder','sendNow'].includes(input.op) ||
+      !['resume','remove','withdraw','reorder','sendNow'].includes(input.op) ||
       !valid(input.pageId) || !valid(input.nodeId) || !valid(input.expectedSessionId) ||
       !revision(input.expectedQueueRevision)) refuse()
   const fields=[...keys]
@@ -43,7 +44,10 @@ export function queueControls(n,owner,pageId,device,preview) {
       n.queueFailure || !revision(rev) || !Array.isArray(items) || !items.length || items.length>20 ||
       ![n.liveState,session.state].every(s=>idle(s) || s==='working') ||
       new Set(items.map(q=>q?.id)).size!==items.length) return
-  const canSendNow=idle(n.liveState) && idle(session.state)
+  const turn=steerFields(n,owner,pageId,device)
+  const ready=idle(n.liveState) && idle(session.state)
+  // A busy handle must expire even if a turn ends without changing the queue.
+  const binding=ready?[]:[turn?.steerToken || 'busy']
   const rows=[]
   for (const q of items) {
     if (!valid(q?.id) || q.expectedSessionId!==n.orcaSessionId ||
@@ -52,8 +56,14 @@ export function queueControls(n,owner,pageId,device,preview) {
     const text=preview(n,q)
     if (!text) return
     const itemId=createHmac('sha256',device.hash)
-      .update(JSON.stringify(['queue',pageId,n.id,n.orcaSessionId,host,rev,q.id])).digest('hex')
-    rows.push({itemId,text,canRemove:true,canMoveUp:rows.length>0,canMoveDown:rows.length+1<items.length,canSendNow})
+      .update(JSON.stringify(['queue',pageId,n.id,n.orcaSessionId,host,rev,q.id,...binding])).digest('hex')
+    // A preview folds whitespace and strips controls. Only return safe original text verbatim.
+    const canWithdraw=![n,session].some(x=>x.private || x.hidden || x.archived) &&
+      (q.role===undefined || q.role==='user') && (q.kind===undefined || q.kind==='message') &&
+      !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(q.text.replace(/[\t\r\n]/g,''))
+    rows.push({itemId,text,canRemove:true,...(canWithdraw && {canWithdraw:true}),
+      canMoveUp:rows.length>0,canMoveDown:rows.length+1<items.length,
+      canSendNow:ready || !!turn,...(turn && {canSteer:true})})
   }
   return {queueRevision:rev,canResumeQueue:n.queuePaused===true,queueItems:rows}
 }
@@ -69,12 +79,13 @@ export function resolveQueue(input,node,controls) {
   }
   const index=controls.queueItems.findIndex(row=>row.itemId===input.itemId)
   const row=controls.queueItems[index]
-  if (!row || !(op==='remove'?row.canRemove:op==='sendNow'?row.canSendNow:
+  if (!row || !(op==='remove'?row.canRemove:op==='withdraw'?row.canWithdraw:op==='sendNow'?row.canSendNow:
       input.dir==='up'?row.canMoveUp:row.canMoveDown)) refuse()
-  return {...input,itemId:node.messageQueue[index].id}
+  return {...input,itemId:node.messageQueue[index].id,
+    ...(op==='sendNow' && row.canSteer && {expectedTurnId:node.steerTurnId})}
 }
 
-export function verifyQueueResult(input,before,after) {
+export function verifyQueueResult(input,before,after,withdrawn) {
   if (after.orcaSessionId!==input.expectedSessionId || after.runtime!=='direct' ||
       (after.sessionHost || after.launchedHost || after.host)!==(before.sessionHost || before.launchedHost || before.host) ||
       !revision(after.queueRevision) || after.queueRevision<=input.expectedQueueRevision) refuse()
@@ -90,4 +101,13 @@ export function verifyQueueResult(input,before,after) {
     order.splice(to,0,item)
     if (items.length!==order.length || items.some((q,i)=>q.id!==order[i])) refuse()
   } else if (items.some(q=>q.id===input.itemId)) refuse()
+  if (input.op==='withdraw') {
+    const original=before.messageQueue.find(q=>q.id===input.itemId)
+    if (!original || withdrawn?.id!==original.id || withdrawn.text!==original.text ||
+        [withdrawn.images,withdrawn.files,withdrawn.imageMeta,withdrawn.fileMeta]
+          .some(a=>a!==undefined && (!Array.isArray(a) || a.length)) ||
+        Object.keys(withdrawn).some(k=>!plainFields.has(k) && k!=='images' && k!=='files') ||
+        ['expectedHost','expectedSessionId','role','kind'].some(k=>Object.hasOwn(withdrawn,k) && withdrawn[k]!==original[k])) refuse()
+    return withdrawn.text
+  }
 }

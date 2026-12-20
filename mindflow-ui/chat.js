@@ -19,7 +19,7 @@
     }
 
     const blocks = [];
-    const firstUser=atStart ? entries.findIndex(e=>e?.role==='user') : -1;
+    let firstUser=atStart;
     const rowKey=index=>esc(String(entries[index]?.ordinal ?? index));
     const {views,runs,repeated}=imageViewRuns(entries);
     const toolLine=(t,live=false)=>esc(t.name || '工具')+' · '+esc(
@@ -115,10 +115,13 @@
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const decoded=isUser?unpackPrompt(rawText):rawText;
+      if (isUser && (!e.kind || e.kind==='message') && !e.answerQuestion && !e.images?.length && !e.files?.length &&
+          !unpacked.images?.length && !unpacked.files?.length && isChildQuestionNotice(rawText,decoded)) continue;
       const text=isUser?browserText(decoded):decoded;
       const relayEnvelope=isUser && unpacked.text.startsWith('【上游/前序节点接力背景】\n') &&
         unpacked.text.includes('\n【MindFlow 对话接力】\n') && text!==unpacked.text;
-      if (relayEnvelope && index===firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
+      if (relayEnvelope && firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
+      if (isUser) firstUser=false;
       const seenImgPaths=new Set();
       const images=[];
       for (const candidate of [...unpacked.images,...(e.images || [])]) {
@@ -150,6 +153,13 @@
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
     </div>`);
     return blocks.join('');
+  }
+
+  function isChildQuestionNotice(raw,decoded) {
+    const heading='【MindFlow 直属子代理待确认】';
+    if (!raw.includes(heading)) return false;
+    const body=raw.includes('\r\n')?unpackPrompt(raw.replace(/\r\n/g,'\n')):decoded;
+    return body.startsWith(heading) && matchesChildQuestionEnvelope(body.slice(heading.length));
   }
 
   // Keep the journal intact: message actions and history pagination use its indexes.
@@ -201,7 +211,9 @@
       esc(previous)+' → '+esc(currentModel) : '已用新配置接续对话';
     return '<div class="relay-divider">此前对话 · 只读'+(history.truncated?' · 部分前文已省略':'')+'</div>'+
       history.entries.map(({role,text})=>{
-        const body=role==='user' ? browserText(unpackPrompt(text)) : text;
+        const decoded=role==='user'?unpackPrompt(text):text;
+        if (role==='user' && isChildQuestionNotice(text,decoded)) return '';
+        const body=role==='user'?browserText(decoded):decoded;
         if (!body.trim()) return '';
         return '<div class="msg-card relay-excerpt '+role+'" role="group" aria-label="前文 · '+
           (role==='user'?'你':'助手')+'"><div class="msg-body">'+esc(body)+'</div></div>';
@@ -1826,6 +1838,7 @@
     // Older Orca journals store quoted answers without the structured marker.
     if (op==='retry' && /^> [^\n]+\n\n/.test(raw)) return showToast('这条记录可能是答复，请核对后手动编辑');
     const decoded=unpackPrompt(raw);
+    if (isChildQuestionNotice(raw.trim(),decoded.trim())) return showToast('子代理通知不能重发，请核对原会话');
     const text=browserText(decoded).trim();
     if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
     if (inp.value.trim() || pendingImages(inp.dataset.images).length) return showToast('请先处理当前草稿或附件');

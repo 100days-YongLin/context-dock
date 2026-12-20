@@ -14,7 +14,7 @@ function fixture(){
   const calls=[],window={}
   window.self=window.top=window
   const c=vm.createContext({window,ui,ICONS:{check:"check"},activePage:()=>page,changingHosts:new Set(),isOrcaFrame:false,
-    location:{protocol:'http:',hostname:'127.0.0.1'},AbortSignal:{timeout:ms=>ms},
+    location:{protocol:'http:',hostname:'127.0.0.1',origin:'http://127.0.0.1:31234'},AbortSignal:{timeout:ms=>ms},
     fetch:async(url,opts)=>{
       const body=JSON.parse(opts.body)
       calls.push({url,opts,body})
@@ -74,7 +74,7 @@ test('Orca frames, nonlocal pages, embedded pages and disconnections cannot read
   }
 })
 
-test('only an unambiguous local direct target gets the composer shortcut',()=>{
+test('only an unambiguous local direct target can omit the device qualifier',()=>{
   const {node,c,snap,ui}=fixture()
   assert.equal(c.localDirectComposer(),true)
   node.runtime='orca'
@@ -89,6 +89,63 @@ test('only an unambiguous local direct target gets the composer shortcut',()=>{
   node.sessionHost='there'
   assert.equal(c.localDirectComposer(),false)
   assert.match(ui.access.settings(),/本机所有项目/)
+})
+
+test('remote and embedded composers explain local setup without sending access requests',()=>{
+  for(const change of [f=>f.c.isOrcaFrame=true,f=>f.c.window.top={},f=>f.c.location.hostname='remote.invalid',
+    f=>f.snap.hubMode='standalone',f=>f.ui.hubDisconnected=true]){
+    const f=fixture(),chip={dataset:{}}
+    change(f)
+    const {c,ui,calls}=f
+    c.location.hash='#access-settings'
+    let html=''
+    c.document={getElementById:id=>id==='access-mode'?chip:null}
+    c.openModal=value=>{html=value}
+    c.formHead=()=>''
+    ui.access.sync()
+    assert.equal(chip.hidden,false)
+    assert.equal(html,'')
+    chip.onclick()
+    assert.match(html,/输入框旁的「权限」/)
+    assert.match(html,/target="_blank" rel="noopener noreferrer"/)
+    const port=c.clientLocal(f.snap)?31234:18960
+    assert.ok(html.includes('href="http://127.0.0.1:'+port+'/#access-settings"'))
+    assert.doesNotMatch(html,/data-access=|setAccessMode/)
+    assert.equal(calls.length,0)
+  }
+})
+
+test('local settings link opens once and never requests a write',async()=>{
+  const {c,ui,calls}=fixture()
+  const chip={dataset:{}}
+  let opens=0
+  c.document={getElementById:id=>id==='access-mode'?chip:null}
+  c.openModal=()=>opens++
+  c.formHead=()=>''
+  c.location.hash='#access-settings?mode=full'
+  ui.access.sync()
+  assert.equal(opens,0)
+  c.location.hash='#access-settings'
+  ui.access.sync()
+  await new Promise(resolve=>setImmediate(resolve))
+  ui.access.sync()
+  assert.equal(opens,1)
+  assert.deepEqual(calls.map(x=>x.body.name),[get])
+})
+
+test('an off-device chat labels the setting as local even after a mode was read',async()=>{
+  const {c,ui,node,calls}=fixture(),chip={dataset:{}}
+  node.host='elsewhere'
+  c.document={getElementById:id=>id==='access-mode'?chip:null}
+  c.openModal=()=>{}
+  c.formHead=()=>''
+  ui.access.sync()
+  assert.equal(chip.hidden,false)
+  chip.onclick()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.match(chip.dataset.label,/本机直连.*默认权限/)
+  assert.match(chip.title,/其他电脑/)
+  assert.deepEqual(calls.map(x=>x.body.name),[get])
 })
 
 test('cold and bound direct tasks remain passive across renders until the user opens the selector',async()=>{
@@ -194,7 +251,7 @@ test('Dashboard changes access without submitting an approval or editing a draft
   const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
   const browser=await launchChromium()
   t.after(()=>browser.close())
-  for(const width of [1440,375]){
+  for(const runtime of ['direct','orca']) for(const width of [1440,375]){
     const p=await browser.newPage({serviceWorkers:'block',viewport:{width,height:width===375?667:900}})
     t.after(()=>p.close())
     p.setDefaultTimeout(4500)
@@ -202,7 +259,7 @@ test('Dashboard changes access without submitting an approval or editing a draft
     snap.pages=[page];page.nodes=[node];snap.hubMode='local'
     Object.assign(snap.catalog.hosts[0],{directEngines:{antigravity:true},directStatus:{antigravity:'ready'}})
     const question={id:'sample',ordinal:7,questions:[{title:'允许执行？',options:[{label:'允许'}]}]}
-    Object.assign(node,{title:'示例',runtime:'direct',sessionHost:'local',orcaSessionId:'sample',liveState:'waiting',
+    Object.assign(node,{title:'示例',runtime,sessionHost:'local',orcaSessionId:'sample',liveState:'waiting',
       hasPendingQuestion:true,pendingQuestionKey:'sample:7',pendingQuestion:question})
     let mode='default',deny=true,reads=0
     const writes=[],errors=[]
@@ -243,6 +300,8 @@ test('Dashboard changes access without submitting an approval or editing a draft
     assert.equal(reads,1)
     assert.match(await panel.innerText(),/本机所有项目.*其他设备.*子任务.*下轮生效/)
     assert.match(await panel.innerText(),/工作区外/)
+    assert.match(await panel.innerText(),/Orca 父节点.*所有层级子任务/)
+    assert.match(await panel.innerText(),/Orca 会话.*单独管理.*其他电脑/)
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     assert.equal(writes.length,0)
     await panel.locator('[data-access=full]').click()
@@ -255,6 +314,10 @@ test('Dashboard changes access without submitting an approval or editing a draft
     await panel.locator('[data-access=full][aria-pressed=true]').waitFor()
     await p.keyboard.press('Escape')
     await chip.filter({hasText:'完全访问权限'}).waitFor()
+    if(runtime==='orca') assert.match(await chip.innerText(),/本机直连/)
+    assert.ok(await chip.evaluate(el=>el.querySelector('span').scrollWidth<=el.querySelector('span').clientWidth+1))
+    const send=await p.locator('#ins-send-btn').boundingBox()
+    assert.ok(Math.abs((await chip.boundingBox()).y-send.y)<8,'permission chip must leave room for send')
     await p.click('#hub-status-btn')
     await p.locator('#access-disclosure summary').waitFor()
     assert.equal(reads,2)
@@ -269,6 +332,13 @@ test('Dashboard changes access without submitting an approval or editing a draft
     assert.equal(await p.getAttribute('#pending-question-card .question-option','aria-pressed'),'true')
     assert.deepEqual(writes,['full','full','default'].map(mode=>({mode,confirmed:true})))
     assert.equal(reads,3)
+    if(runtime==='orca' && width===375){
+      await p.goto('http://localhost:31234/#access-settings')
+      await p.reload()
+      await panel.locator('[data-access=default][aria-pressed=true]').waitFor()
+      assert.equal(reads,4)
+      assert.equal(writes.length,3)
+    }
     assert.deepEqual(errors,[])
     await p.close()
   }

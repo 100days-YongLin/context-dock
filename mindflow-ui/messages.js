@@ -30,6 +30,39 @@
     return match ? extractMessageImages(match[1]).text : text;
   }
 
+  // question-relay sends either a compact approval or a five-line question notice.
+  // Match the complete routing envelope, not a permission title or changing policy prose.
+  function matchesChildQuestionEnvelope(body) {
+    const lines=body.split('\n');
+    const valid=id=>typeof id==='string' && id.length>0 && id.length<=256;
+    try {
+      let args,childId;
+      if (lines.length===1) {
+        const prefix=body.split('{',1)[0];
+        if (!prefix.includes('read_child_agent') || !prefix.includes('questionId')) return false;
+        args=/\bdispatch_to_child_agent\s+(\{.*\})$/.exec(body)?.[1];
+      } else {
+        if (lines.length!==5 || !lines[0] || !lines[1].startsWith('来源 ') ||
+            !lines[3].includes('request_user_input_async')) return false;
+        const call=lines[4], start=call.indexOf('{'), end=call.lastIndexOf('}');
+        if (start<0 || end<=start || !call.slice(0,start).includes('context_dock') ||
+            !call.slice(0,start).includes('dispatch_to_child_agent')) return false;
+        const suffix=call.slice(end+1);
+        if (!suffix.includes('prompt') || !/\bread_child_agent\b[^。]*。$/.test(suffix)) return false;
+        const source=JSON.parse(lines[1].slice(3)), questions=JSON.parse(lines[2]);
+        childId=source.nodeId;
+        if (!valid(childId) || !valid(source.sessionId) || !Array.isArray(questions) || !questions.length ||
+            !questions.every(q=>typeof q.题干==='string' && ['单选','多选','自由回答'].includes(q.类型) && Array.isArray(q.选项))) return false;
+        args=call.slice(start,end+1);
+      }
+      if (!args) return false;
+      const {nodeId,parentSessionId,role,questionId}=JSON.parse(args);
+      return valid(nodeId) && valid(parentSessionId) && valid(role) && (!childId || role===childId) &&
+        typeof questionId==='string' && /^[a-f0-9]{32}$/.test(questionId) &&
+        args===JSON.stringify({nodeId,parentSessionId,role,questionId});
+    } catch { return false; }
+  }
+
   const markdown = globalThis.markdownit({html:false, breaks:true, linkify:true});
   // Untrusted chat replies cannot start resource requests or invoke local protocols.
   function classifyChatLink(rawTarget) {

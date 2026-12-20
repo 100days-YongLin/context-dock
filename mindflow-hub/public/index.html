@@ -3285,7 +3285,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   }
 
   #access-mode[hidden] { display:none; }
-  #access-mode { flex:none; font-weight:550; }
+  #access-mode { flex:none; font-weight:550; color:var(--accent-fg); background:var(--accent-soft); padding-inline:8px; }
+  #access-mode:hover { background:var(--pill-hover); }
+  .access-guide { overflow-wrap:anywhere; }
+  .access-guide a { color:var(--accent-fg); text-decoration:underline; }
   #access-mode[data-mode="full"], #access-settings [data-access="full"].active { color:var(--amber-fg); background:var(--amber-soft); }
   #access-settings .pop-item { padding:10px; border:1px solid var(--dlg-line); border-radius:10px; font-size:14px; }
   #access-settings .pop-item.active { border-color:currentColor; }
@@ -3302,6 +3305,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     .chat-bar:has(#access-mode:not([hidden])) { flex-wrap:wrap; }
     .chat-bar:has(#access-mode:not([hidden])) .ins-meta { order:-1; flex:0 0 100%; }
     #access-mode { margin-right:auto; }
+  }
+  @container (max-width:400px) {
+    #access-mode { padding-inline:4px; }
+    #access-mode .ico:first-child { display:none; }
   }
 #guide-demo {
   display:grid; grid-template-columns:1fr auto; gap:3px 8px; align-items:center;
@@ -3529,7 +3536,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
         <button id="add-chat-context" class="mini-tool" data-action="browse-inputs" aria-label="添加上下文资料" title="挂载上下文资料"></button>
         <button id="add-chat-image" class="mini-tool" aria-label="添加文件或图片" title="添加任意文件或图片（支持粘贴 Finder / 微信文件与拖拽）"></button>
         <input id="chat-image-input" type="file" multiple hidden>
-        <button type="button" id="access-mode" class="tactile-pill" aria-haspopup="dialog" hidden></button>
+        <button type="button" id="access-mode" class="tactile-pill" aria-haspopup="dialog" hidden>权限</button>
         <div id="ins-meta"  class="ins-meta"></div>
         <button id="ins-steer-btn" class="mini-tool steer-btn" data-action="steer-inspector-prompt" title="立即插队到当前运行轮次 (--now · ⌘Enter)" hidden>插队</button>
         <button type="button" id="ins-stop-btn" class="icon-pill-btn stop-btn" data-action="stop-inspector-prompt" title="停止当前运行 (Esc)" aria-label="停止当前对话" hidden></button>
@@ -12331,6 +12338,39 @@ SOFTWARE.
     return match ? extractMessageImages(match[1]).text : text;
   }
 
+  // question-relay sends either a compact approval or a five-line question notice.
+  // Match the complete routing envelope, not a permission title or changing policy prose.
+  function matchesChildQuestionEnvelope(body) {
+    const lines=body.split('\n');
+    const valid=id=>typeof id==='string' && id.length>0 && id.length<=256;
+    try {
+      let args,childId;
+      if (lines.length===1) {
+        const prefix=body.split('{',1)[0];
+        if (!prefix.includes('read_child_agent') || !prefix.includes('questionId')) return false;
+        args=/\bdispatch_to_child_agent\s+(\{.*\})$/.exec(body)?.[1];
+      } else {
+        if (lines.length!==5 || !lines[0] || !lines[1].startsWith('来源 ') ||
+            !lines[3].includes('request_user_input_async')) return false;
+        const call=lines[4], start=call.indexOf('{'), end=call.lastIndexOf('}');
+        if (start<0 || end<=start || !call.slice(0,start).includes('context_dock') ||
+            !call.slice(0,start).includes('dispatch_to_child_agent')) return false;
+        const suffix=call.slice(end+1);
+        if (!suffix.includes('prompt') || !/\bread_child_agent\b[^。]*。$/.test(suffix)) return false;
+        const source=JSON.parse(lines[1].slice(3)), questions=JSON.parse(lines[2]);
+        childId=source.nodeId;
+        if (!valid(childId) || !valid(source.sessionId) || !Array.isArray(questions) || !questions.length ||
+            !questions.every(q=>typeof q.题干==='string' && ['单选','多选','自由回答'].includes(q.类型) && Array.isArray(q.选项))) return false;
+        args=call.slice(start,end+1);
+      }
+      if (!args) return false;
+      const {nodeId,parentSessionId,role,questionId}=JSON.parse(args);
+      return valid(nodeId) && valid(parentSessionId) && valid(role) && (!childId || role===childId) &&
+        typeof questionId==='string' && /^[a-f0-9]{32}$/.test(questionId) &&
+        args===JSON.stringify({nodeId,parentSessionId,role,questionId});
+    } catch { return false; }
+  }
+
   const markdown = globalThis.markdownit({html:false, breaks:true, linkify:true});
   // Untrusted chat replies cannot start resource requests or invoke local protocols.
   function classifyChatLink(rawTarget) {
@@ -14207,7 +14247,7 @@ SOFTWARE.
     }
 
     const blocks = [];
-    const firstUser=atStart ? entries.findIndex(e=>e?.role==='user') : -1;
+    let firstUser=atStart;
     const rowKey=index=>esc(String(entries[index]?.ordinal ?? index));
     const {views,runs,repeated}=imageViewRuns(entries);
     const toolLine=(t,live=false)=>esc(t.name || '工具')+' · '+esc(
@@ -14303,10 +14343,13 @@ SOFTWARE.
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const decoded=isUser?unpackPrompt(rawText):rawText;
+      if (isUser && (!e.kind || e.kind==='message') && !e.answerQuestion && !e.images?.length && !e.files?.length &&
+          !unpacked.images?.length && !unpacked.files?.length && isChildQuestionNotice(rawText,decoded)) continue;
       const text=isUser?browserText(decoded):decoded;
       const relayEnvelope=isUser && unpacked.text.startsWith('【上游/前序节点接力背景】\n') &&
         unpacked.text.includes('\n【MindFlow 对话接力】\n') && text!==unpacked.text;
-      if (relayEnvelope && index===firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
+      if (relayEnvelope && firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
+      if (isUser) firstUser=false;
       const seenImgPaths=new Set();
       const images=[];
       for (const candidate of [...unpacked.images,...(e.images || [])]) {
@@ -14338,6 +14381,13 @@ SOFTWARE.
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
     </div>`);
     return blocks.join('');
+  }
+
+  function isChildQuestionNotice(raw,decoded) {
+    const heading='【MindFlow 直属子代理待确认】';
+    if (!raw.includes(heading)) return false;
+    const body=raw.includes('\r\n')?unpackPrompt(raw.replace(/\r\n/g,'\n')):decoded;
+    return body.startsWith(heading) && matchesChildQuestionEnvelope(body.slice(heading.length));
   }
 
   // Keep the journal intact: message actions and history pagination use its indexes.
@@ -14389,7 +14439,9 @@ SOFTWARE.
       esc(previous)+' → '+esc(currentModel) : '已用新配置接续对话';
     return '<div class="relay-divider">此前对话 · 只读'+(history.truncated?' · 部分前文已省略':'')+'</div>'+
       history.entries.map(({role,text})=>{
-        const body=role==='user' ? browserText(unpackPrompt(text)) : text;
+        const decoded=role==='user'?unpackPrompt(text):text;
+        if (role==='user' && isChildQuestionNotice(text,decoded)) return '';
+        const body=role==='user'?browserText(decoded):decoded;
         if (!body.trim()) return '';
         return '<div class="msg-card relay-excerpt '+role+'" role="group" aria-label="前文 · '+
           (role==='user'?'你':'助手')+'"><div class="msg-body">'+esc(body)+'</div></div>';
@@ -16014,6 +16066,7 @@ SOFTWARE.
     // Older Orca journals store quoted answers without the structured marker.
     if (op==='retry' && /^> [^\n]+\n\n/.test(raw)) return showToast('这条记录可能是答复，请核对后手动编辑');
     const decoded=unpackPrompt(raw);
+    if (isChildQuestionNotice(raw.trim(),decoded.trim())) return showToast('子代理通知不能重发，请核对原会话');
     const text=browserText(decoded).trim();
     if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
     if (inp.value.trim() || pendingImages(inp.dataset.images).length) return showToast('请先处理当前草稿或附件');
@@ -17438,10 +17491,37 @@ SOFTWARE.
 
   ui.access=(()=>{
     const labels={default:'默认权限',full:'完全访问权限'};
-    let mode='',pending='',message='';
+    let mode='',pending='',message='',openedLink=false;
+    function composerNode() {
+      if (!ui.inspectorOpen) return;
+      const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+      if (node && node.kind!=='resource') return node;
+    }
+    function guidance() {
+      // Only navigate to a loopback Dashboard. Never accept a target or mode from a snapshot.
+      const origin=clientLocal(ui.snap) ? location.origin : 'http://127.0.0.1:18960';
+      const url=origin+'/#access-settings';
+      return `<section class="mf-section access-guide">
+        <strong>请在运行直连任务的电脑上设置</strong>
+        <small>此入口不能查看或修改权限。请在目标电脑打开 MindFlow 的本机 Dashboard，点击聊天输入框旁的「权限」，选择默认权限或完全访问权限。开启完全访问需在该电脑的系统弹窗中确认。</small>
+        <small>设置覆盖该电脑后续所有层级的直连任务。Orca 会话和其他电脑的权限独立管理。</small>
+        <a data-web-link href="${url}" target="_blank" rel="noopener noreferrer">打开这台电脑的本机权限设置 ↗</a>
+        <small>此链接只打开当前电脑。若无法打开，请启动 MindFlow，在浏览器访问 ${url}（自定义端口请替换）。</small>
+      </section>`;
+    }
+    function openSelector() {
+      const local=accessDashboard();
+      openModal(formHead(local?'本机直连权限':'如何设置直连权限','shield')+
+        '<div class="mf-body">'+(local?fields():guidance())+'</div>',{compact:true});
+      if (local) {
+        bind();
+        void update();
+      }
+    }
     function fields() {
       return `<section id="access-settings" class="mf-section" aria-label="本机直连权限">
-        <small>适用于本机所有项目，包括从其他设备派发到本机的直连任务和子任务。下轮生效，不影响 Orca 会话，不会自动答复待确认问题。</small>
+        <small>适用于本机所有项目中后续运行的直连任务，包括其他设备派到本机的任务，以及 Orca 父节点下在本机直连的所有层级子任务。下轮生效，不会自动答复待确认问题。</small>
+        <small>Orca 会话由 Orca 单独管理。其他电脑上的任务使用各自的权限，请到对应电脑设置。</small>
         <div class="access-options">${Object.entries(labels).map(([value,label])=>
           `<button type="button" class="pop-item" data-access="${value}" disabled>
             <span><strong>${label}</strong><small>${value==='default'?'使用引擎默认限制，切回即可撤回完全访问。':'允许读写工作区外的文件、执行命令。开启时需在本机系统弹窗中确认。'}</small></span>${ICONS.check}</button>`).join('')}
@@ -17455,21 +17535,20 @@ SOFTWARE.
     function paint() {
       const local=accessDashboard(), chip=byId('access-mode'), panel=byId('access-settings');
       const label=local && labels[mode] || '直连权限';
-      chip.hidden=!localDirectComposer();
+      chip.hidden=!composerNode();
       if (!chip.hidden) {
-        const text=pending==='full'?'等待确认':pending==='default'?'切换中':mode?label:'直连权限';
-        chip.title=chip.ariaLabel=mode?'本机直连权限 · '+label+' · 下轮生效':'本机直连权限';
+        const direct=local && localDirectComposer();
+        const state=pending==='full'?'权限确认中':pending==='default'?'权限切换中':label;
+        let text='权限设置';
+        if (local) text=direct?state:'本机直连'+(mode?' · '+state:'权限');
+        chip.title=chip.ariaLabel=!local?'权限设置 · 查看本机 Dashboard 入口':
+          '本机直连权限'+(mode?' · '+label+' · 下轮生效':'')+(direct?'':' · 不改变 Orca 或其他电脑的权限');
+        chip.dataset.mode=local?mode:'';
         if (chip.dataset.label!==text) {
           chip.dataset.label=text;
-          chip.dataset.mode=mode;
           chip.innerHTML=ICONS.shield+'<span>'+text+'</span>'+ICONS.chevDown;
         }
-        chip.onclick=()=>{
-          if (!localDirectComposer()) return;
-          openModal(formHead('本机直连权限','shield')+'<div class="mf-body">'+fields()+'</div>',{compact:true});
-          bind();
-          void update();
-        };
+        chip.onclick=()=>{if (composerNode()) openSelector();};
       }
       if (!panel) return;
       const summary=byId('access-disclosure')?.querySelector('summary small');
@@ -17523,6 +17602,11 @@ SOFTWARE.
     function sync() {
       if (!accessDashboard()) mode='';
       paint();
+      // A link can only open the picker, never select an option.
+      if (!openedLink && location.hash==='#access-settings' && accessDashboard()) {
+        openedLink=true;
+        openSelector();
+      }
     }
     return {settings,bind,sync};
   })();

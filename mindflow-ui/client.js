@@ -311,10 +311,37 @@
 
   ui.access=(()=>{
     const labels={default:'默认权限',full:'完全访问权限'};
-    let mode='',pending='',message='';
+    let mode='',pending='',message='',openedLink=false;
+    function composerNode() {
+      if (!ui.inspectorOpen) return;
+      const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+      if (node && node.kind!=='resource') return node;
+    }
+    function guidance() {
+      // Only navigate to a loopback Dashboard. Never accept a target or mode from a snapshot.
+      const origin=clientLocal(ui.snap) ? location.origin : 'http://127.0.0.1:18960';
+      const url=origin+'/#access-settings';
+      return `<section class="mf-section access-guide">
+        <strong>请在运行直连任务的电脑上设置</strong>
+        <small>此入口不能查看或修改权限。请在目标电脑打开 MindFlow 的本机 Dashboard，点击聊天输入框旁的「权限」，选择默认权限或完全访问权限。开启完全访问需在该电脑的系统弹窗中确认。</small>
+        <small>设置覆盖该电脑后续所有层级的直连任务。Orca 会话和其他电脑的权限独立管理。</small>
+        <a data-web-link href="${url}" target="_blank" rel="noopener noreferrer">打开这台电脑的本机权限设置 ↗</a>
+        <small>此链接只打开当前电脑。若无法打开，请启动 MindFlow，在浏览器访问 ${url}（自定义端口请替换）。</small>
+      </section>`;
+    }
+    function openSelector() {
+      const local=accessDashboard();
+      openModal(formHead(local?'本机直连权限':'如何设置直连权限','shield')+
+        '<div class="mf-body">'+(local?fields():guidance())+'</div>',{compact:true});
+      if (local) {
+        bind();
+        void update();
+      }
+    }
     function fields() {
       return `<section id="access-settings" class="mf-section" aria-label="本机直连权限">
-        <small>适用于本机所有项目，包括从其他设备派发到本机的直连任务和子任务。下轮生效，不影响 Orca 会话，不会自动答复待确认问题。</small>
+        <small>适用于本机所有项目中后续运行的直连任务，包括其他设备派到本机的任务，以及 Orca 父节点下在本机直连的所有层级子任务。下轮生效，不会自动答复待确认问题。</small>
+        <small>Orca 会话由 Orca 单独管理。其他电脑上的任务使用各自的权限，请到对应电脑设置。</small>
         <div class="access-options">${Object.entries(labels).map(([value,label])=>
           `<button type="button" class="pop-item" data-access="${value}" disabled>
             <span><strong>${label}</strong><small>${value==='default'?'使用引擎默认限制，切回即可撤回完全访问。':'允许读写工作区外的文件、执行命令。开启时需在本机系统弹窗中确认。'}</small></span>${ICONS.check}</button>`).join('')}
@@ -328,21 +355,20 @@
     function paint() {
       const local=accessDashboard(), chip=byId('access-mode'), panel=byId('access-settings');
       const label=local && labels[mode] || '直连权限';
-      chip.hidden=!localDirectComposer();
+      chip.hidden=!composerNode();
       if (!chip.hidden) {
-        const text=pending==='full'?'等待确认':pending==='default'?'切换中':mode?label:'直连权限';
-        chip.title=chip.ariaLabel=mode?'本机直连权限 · '+label+' · 下轮生效':'本机直连权限';
+        const direct=local && localDirectComposer();
+        const state=pending==='full'?'权限确认中':pending==='default'?'权限切换中':label;
+        let text='权限设置';
+        if (local) text=direct?state:'本机直连'+(mode?' · '+state:'权限');
+        chip.title=chip.ariaLabel=!local?'权限设置 · 查看本机 Dashboard 入口':
+          '本机直连权限'+(mode?' · '+label+' · 下轮生效':'')+(direct?'':' · 不改变 Orca 或其他电脑的权限');
+        chip.dataset.mode=local?mode:'';
         if (chip.dataset.label!==text) {
           chip.dataset.label=text;
-          chip.dataset.mode=mode;
           chip.innerHTML=ICONS.shield+'<span>'+text+'</span>'+ICONS.chevDown;
         }
-        chip.onclick=()=>{
-          if (!localDirectComposer()) return;
-          openModal(formHead('本机直连权限','shield')+'<div class="mf-body">'+fields()+'</div>',{compact:true});
-          bind();
-          void update();
-        };
+        chip.onclick=()=>{if (composerNode()) openSelector();};
       }
       if (!panel) return;
       const summary=byId('access-disclosure')?.querySelector('summary small');
@@ -396,6 +422,11 @@
     function sync() {
       if (!accessDashboard()) mode='';
       paint();
+      // A link can only open the picker, never select an option.
+      if (!openedLink && location.hash==='#access-settings' && accessDashboard()) {
+        openedLink=true;
+        openSelector();
+      }
     }
     return {settings,bind,sync};
   })();

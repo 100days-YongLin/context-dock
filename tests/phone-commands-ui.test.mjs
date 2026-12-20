@@ -140,32 +140,49 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
     const {p,open,calls}=await fixture(t,{running:true})
     await open()
     await p.fill('#ins-input','/goal pause')
+    assert.equal(await p.getAttribute('#ins-send-btn','aria-label'),'暂停目标')
+    assert.ok(await p.isHidden('#ins-steer-btn'))
     await p.press('#ins-input','Enter')
-    await p.getByText(/请点击停止按钮/).first().waitFor()
-    assert.ok(await p.isVisible('#ins-stop-btn'))
-    assert.equal(calls.length,0)
+    await p.press('#ins-input','Enter')
+    await p.waitForFunction(()=>document.querySelector('#ins-input').value==='')
+    await p.waitForTimeout(150)
+    assert.deepEqual(calls.map(c=>c.name),['mindflow.runNode'])
+    assert.equal(calls[0].promptOverride,'/goal pause')
+    assert.equal(calls[0].steer,true)
+    assert.ok(calls[0].requestId)
   })
-  for (const mobile of [true,false]) await t.test('Antigravity only offers discovered goals and never accepts pause '+mobile,async t=>{
-    const {p,calls,open}=await fixture(t,{mobile,agent:'antigravity',commands:['goal','status','usage']})
+  for (const mobile of [true,false]) await t.test('Antigravity offers advertised commands and never accepts pause '+mobile,async t=>{
+    const {p,calls,open}=await fixture(t,{mobile,agent:'antigravity',commands:['goal','status','skills','model','usage','private']})
     await open()
     const input=mobile?'#text':'#ins-input',menu=mobile?'#commands':'#command-menu'
     await p.fill(input,'/')
-    assert.deepEqual(await p.locator(menu+' code').allTextContents(),['/help','/goal'])
+    assert.deepEqual(await p.locator(menu+' code').allTextContents(),['/goal','/status','/skills','/model','/usage'])
+    await p.fill(input,'/model demo')
+    await p.click(mobile?'#send':'#ins-send-btn')
+    await p.getByText(/仅 .*goal 支持参数/).first().waitFor()
     await p.fill(input,'/goal pause')
     await p.click(mobile?'#send':'#ins-send-btn')
     await p.getByText(/需要具体目标/).first().waitFor()
     assert.equal(calls.length,0)
   })
-  for (const mobile of [false,true]) await t.test('undiscovered Antigravity shows help only '+mobile,async t=>{
+  for (const mobile of [false,true]) await t.test('undiscovered Antigravity exposes no commands '+mobile,async t=>{
     const {p,calls,open}=await fixture(t,{mobile,agent:'antigravity',commands:[]})
     await open()
     const field=mobile?'#text':'#ins-input'
     await p.fill(field,'/')
-    assert.deepEqual(await p.locator(mobile?'#commands code':'#command-menu code').allTextContents(),['/help'])
+    assert.deepEqual(await p.locator(mobile?'#commands code':'#command-menu code').allTextContents(),[])
     await p.fill(field,'/compact')
     await p.click(mobile?'#send':'#ins-send-btn')
     await p.getByText(/未提供/).first().waitFor()
     assert.equal(calls.length,0)
+  })
+  await t.test('direct turn completion does not assert goal success',async t=>{
+    const {p,open,chat}=await fixture(t,{hub:true})
+    chat.entries[0].text='/goal check'
+    chat.entries[1].text='目标状态 · 受阻'
+    await open()
+    assert.match(await p.innerText('.ins-state-badge'),/本轮结束/)
+    assert.match(await p.innerText('#ins-messages'),/目标状态 · 受阻/)
   })
   await t.test('rejected pairing clears the original code',async t=>{
     const {p,calls,flags}=await fixture(t,{mobile:true,claim:true})

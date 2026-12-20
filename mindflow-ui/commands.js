@@ -7,10 +7,11 @@
     function allowed(node) {
       const box=byId('ins-messages'),history=box.history;
       const reported=node.orcaSessionId && box.ownerKey===queueKey(activePage().id,node.id) &&
-        (!history?.orcaSessionId || history.orcaSessionId===node.orcaSessionId) && Array.isArray(history?.commands) &&
+        history?.orcaSessionId===node.orcaSessionId && Array.isArray(history?.commands) &&
         history.commandsKnown!==false;
-      if (node.agent==='antigravity') return ['help',...['goal','compact'].filter(key=>reported && history.commands.includes(key))];
-      return reported?Object.keys(labels).filter(key=>history.commands.includes(key)):Object.keys(labels);
+      const names=Object.keys(labels);
+      if (!reported) return node.agent==='antigravity'?[]:names;
+      return names.filter(key=>history.commands.includes(key));
     }
     function validate(node,text,attachments,busy) {
       if (!isDirectTask(node)) return '';
@@ -22,7 +23,9 @@
       if (attachments.length) return '原生指令不能携带附件，请单独发送。';
       if (node.agent==='antigravity' && match[1]==='goal' && /^\/goal(?:\s+(?:pause|resume|clear))?$/i.test(text))
         return 'Antigravity 需要具体目标文本，不支持暂停、恢复或清除指令。';
-      if (busy && /^\/goal\s+pause$/.test(text)) return '请点击停止按钮，暂停目标并中断本轮。';
+      if (busy && node.agent==='codex' && text==='/goal pause' && node.orcaSessionId &&
+          ['working','waiting','blocked'].includes(node.liveState) && !ui.busyNodes.has(node.id) &&
+          !ui.stoppingNodes.has(node.id)) return '';
       if (busy) return '当前任务正在运行。原生指令不会排队，请在本轮结束后发送。';
       return '';
     }
@@ -47,18 +50,19 @@
       if (dismissed || document.activeElement!==composer || !ui.inspectorOpen || composer.readOnly ||
           !isDirectTask(node) || node.handoffFrom || node.planId || !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value)) return hide();
       const names=allowed(node);
-      const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names]);
+      const running=node.agent==='codex' && ['working','waiting','blocked'].includes(node.liveState);
+      const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names,running]);
       if (!menu.hidden && key===owner) return;
       owner=key;
       const goal=node.agent==='codex' && value.startsWith('/goal ') && names.includes('goal');
-      items=(goal?Object.entries(goals).map(([k,v])=>['/goal '+k,v]):names.map(k=>['/'+k,k==='goal' && node.agent==='antigravity'?'设置目标 · 需填写内容':labels[k]]))
+      items=(goal?Object.entries(running?{pause:goals.pause}:goals).map(([k,v])=>['/goal '+k,v]):names.map(k=>['/'+k,k==='goal' && node.agent==='antigravity'?'设置目标 · 需填写内容':labels[k]]))
         .filter(([name])=>name.startsWith(value) && name!==value);
       if (!items.length && value!=='/') return hide();
       index=0;
       menu.innerHTML=`<div class="command-heading">直连指令 <span>${directAgentName(node.agent)}</span></div>`+
         (items.map(([name,description],i)=>`<button type="button" class="at-item" id="command-${i}" role="option" data-index="${i}">
           <code>${name}</code><span>${description}</span></button>`).join('') || '<small>当前引擎未报告可用指令</small>')+
-        (goal?'<small>也可直接输入目标文本</small>':'');
+        (goal && !running?'<small>也可直接输入目标文本</small>':'');
       menu.hidden=false;
       composer.setAttribute('aria-controls',menu.id);
       selected();

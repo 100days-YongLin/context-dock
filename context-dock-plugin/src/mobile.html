@@ -322,7 +322,10 @@ function paint() {
   $('#reason').hidden=!hint
   if ($('#notice').textContent===uncertain) return updateInput()
   else if (node.hasPendingQuestion && !q) notice('请在电脑上核对待确认问题。')
-  else if (!hint && active() && !pending && !node.planId) notice('任务运行中，结束后可发送。'+(stopBtn.hidden?'':'可在上方停止。'))
+  else if (!hint && active() && !pending && !node.planId) {
+    const goal=node.runtime==='direct' && node.agent==='codex' && allowed().includes('goal')
+    notice('任务运行中，结束后可发送。'+(stopBtn.hidden?'':goal?'如正在执行目标，可点上方停止请求暂停。':'可在上方停止。'))
+  }
   else if (/^(任务运行中|请在电脑上核对待确认问题)/.test($('#notice').textContent)) notice()
   updateInput()
 }
@@ -410,7 +413,7 @@ function drawQuestion(q) {
 const descriptions={goal:'设置目标',status:'查看状态',compact:'压缩上下文',skills:'查看技能',model:'查看模型',usage:'查看用量',help:'查询可用指令'}
 function allowed() {
   const known=Array.isArray(chat?.commands) && (chat.commandsKnown ?? chat.commands.length>0)
-  if (node.agent==='antigravity') return ['help',...['goal','compact'].filter(k=>known && chat.commands.includes(k))]
+  if (node.agent==='antigravity' && (!known || !node.orcaSessionId || chat.orcaSessionId!==node.orcaSessionId)) return []
   return Object.keys(descriptions).filter(k=>!known || chat.commands.includes(k))
 }
 function updateInput() {
@@ -432,6 +435,7 @@ function updateInput() {
     b.onclick=()=>{text.value='/'+name+(name==='goal'?' ':'');text.focus();text.oninput()}
     commands.append(b)
   }
+  if (!names.length && text.value==='/') commands.append(element('small','当前引擎未报告可用指令'))
   commands.hidden=commands.children.length===1
 }
 function commandIssue(prompt) {

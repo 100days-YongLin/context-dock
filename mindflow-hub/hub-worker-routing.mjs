@@ -6,6 +6,39 @@ import {requireManaged} from './codex-native.mjs'
 import {isDirectSid,runtimeOf} from './direct-worker.mjs'
 
 const refuse=message=>Object.assign(Error(message),{notSent:true})
+
+export function reportedActivity(value) {
+  const {executing,unacknowledged}=value || {}
+  return [executing,unacknowledged].every(n=>Number.isSafeInteger(n) && n>=0)
+    ? {executing,unacknowledged} : null
+}
+
+// Authenticated, read-only observation. A handed-out job may still be in
+// transit. Missing or stale Worker counters must never be interpreted as zero.
+export function workerActivity(res,worker,pendingJobs,dispatchHosts,read,online,fresh) {
+  res.writeHead(worker?200:404,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
+  if (!worker) return res.end(JSON.stringify({ok:false}))
+  const queued=new Set(worker.queue.map(job=>job.jobId))
+  let awaitingResult=0,pendingMutations=0
+  for (const [id,job] of pendingJobs) if (job.target===worker) {
+    if (!queued.has(id)) awaitingResult++
+    if (job.type==='runNode' || job.type==='stopNode') pendingMutations++
+  }
+  const agents=worker.agents || []
+  const live=new Map(agents.map(a=>[a.orcaSessionId,{_workerId:worker.id}]))
+  const nodes=read(false).pages.flatMap(p=>p.nodes).filter(n=>n.kind!=='resource' &&
+    resolveSessionOwnerHost(n,live)===worker.id)
+  res.end(JSON.stringify({ok:true,online:online(worker),heartbeatAt:worker.heartbeatAt,
+    unclaimed:queued.size,awaitingResult,pendingMutations,
+    dispatching:[...dispatchHosts.values()].filter(id=>id===worker.id).length,
+    activeAgents:agents.filter(a=>['working','running','waiting','blocked'].includes(a.state)).length,
+    questions:agents.filter(a=>a.hasPendingQuestion).length,
+    agentQueues:agents.filter(a=>a.hasPendingQueue || a.journal?.hasPendingQueue).length,
+    messages:nodes.reduce((total,n)=>total+(n.messageQueue?.length || 0),0),
+    paused:nodes.filter(n=>n.queuePaused).length,blocked:nodes.filter(n=>n.sessionBlocked).length,
+    worker:fresh(worker)?worker.activity:null}))
+}
+
 export function sessionDir(agent) {
   const tree=String(agent?.worktreeId || '')
   const dir=tree.includes('::')?tree.slice(tree.indexOf('::')+2):''
@@ -25,6 +58,26 @@ export function directBinding(node,live,owner) {
 
 export function hubRouting({workers,online,read,dispatch,pendingJobs,submit}) {
   const loading=new Set()
+  // A lost HTTP response may cause the same receipt to arrive again. Keep
+  // only the job ID and owner, never the result, prompt or attachments.
+  const acknowledged=new Map()
+  function result(body) {
+    const pending=pendingJobs.get(body.jobId)
+    const now=Date.now()
+    if (!pending) {
+      const prior=acknowledged.get(body.jobId)
+      return Boolean(prior && prior.until>now && prior.workerId===body.workerId &&
+        (body.result?.workerId==null || body.result.workerId===prior.workerId))
+    }
+    const matched=pending.target.id===body.workerId &&
+      (body.result?.workerId==null || body.result.workerId===body.workerId)
+    settleWorkerResult(pendingJobs,body)
+    if (matched && (pending.type==='runNode' || pending.type==='stopNode')) {
+      acknowledged.set(body.jobId,{workerId:body.workerId,until:now+300000})
+      while (acknowledged.size>512) acknowledged.delete(acknowledged.keys().next().value)
+    }
+    return matched
+  }
   function owner(sid,host) {
     if (!sid || !host || ['auto','local'].includes(host) || !online(workers.get(host)))
       throw refuse('无法确认来源设备，请检查原会话设备是否在线')
@@ -162,7 +215,7 @@ export function hubRouting({workers,online,read,dispatch,pendingJobs,submit}) {
     pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
     return true
   }
-  return {pin,check,load,owner,claim,warm,warmPlan,cancelQueuedRun,cancel:key=>loading.delete(key)}
+  return {pin,check,load,owner,claim,result,warm,warmPlan,cancelQueuedRun,cancel:key=>loading.delete(key)}
 }
 
 export function settleWorkerResult(pendingJobs,body) {

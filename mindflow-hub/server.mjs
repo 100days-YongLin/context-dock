@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {hubRouting,settleWorkerResult,sessionDir,directBinding} from './hub-worker-routing.mjs'
+import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
 import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
 import {hubDispatch,observeSession,assertAvailable,busy,recheckSessions} from './delivery.mjs'
@@ -1022,6 +1022,8 @@ export function createStandaloneHub({
     }
 
     // ================= 算力机器反向报到 / 心跳 / 领任务接口 =================
+    if (req.method==='GET' && urlObj.pathname==='/api/worker/activity')
+      return workerActivity(res,workers.get(urlObj.searchParams.get('workerId')),pendingJobs,dispatchHosts,readState,isWorkerOnline,freshHeartbeat)
     if (req.method === 'POST' && urlObj.pathname === '/api/worker/heartbeat') {
       try {
         const body = await readJsonBody(req)
@@ -1034,6 +1036,7 @@ export function createStandaloneHub({
         desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
         const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable])
         receiveHeartbeat(entry,body,wid)
+        entry.activity=reportedActivity(body.activity)
         workers.set(wid, entry)
         const nextStatesSig = agentSignature(entry.agents)
 
@@ -1245,9 +1248,9 @@ export function createStandaloneHub({
     if (req.method === 'POST' && urlObj.pathname === '/api/worker/result') {
       try {
         const body = await readJsonBody(req)
-        settleWorkerResult(pendingJobs,body)
+        const matched=routing.result(body)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true }))
+        res.end(JSON.stringify({ ok: true,matched }))
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })

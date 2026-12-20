@@ -193,7 +193,7 @@
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page,relations);
     const detail = `<div class="detail-actions">
-      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && status.state==='done'?'本任务已完成':status.label)}</span>
+      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && !direct && status.state==='done'?'本任务已完成':status.label)}</span>
       ${node.orcaSessionId && !node.planId && !direct && ui.snap.catalog.hosts.some(h=>h.directEngines)?
         `<button class="mini-tool" data-node-id="${id}" data-action="direct-handoff" title="保留 Orca 会话，另建直连下游任务">Orca 会话 · 直连接力</button>`:''}
       ${locked && !node.planId?`<span id="direct-actual" data-node-id="${id}" data-sid="${esc(node.orcaSessionId)}" hidden></span><button class="mini-tool" data-action="new-handoff" data-node-id="${id}" title="保留当前会话，另建下游任务">新建接力</button>`:''}
@@ -287,7 +287,6 @@
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!node.sessionBlocked || !!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
     steerBtn.dataset.available=String(isSessionActive && !carry && !node.sessionBlocked);
-    updateSendAvailability();
     const label=node.sessionBlocked ? '派发已暂停' : launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
       carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : node.handoffFrom?'发送并接力':'启动任务';
     send.title = node.sessionBlocked ? '请先核对会话并手动恢复派发' :
@@ -298,6 +297,9 @@
       : label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label', label);
     send.innerHTML = launchBusyBlock ? ICONS.spinner : isSessionActive ? ICONS.stack : relay ? ICONS.relay : ICONS.arrowUp;
+    send.queueAction=isSessionActive && node.agent==='codex' && isDirectTask(node) && !node.sessionBlocked
+      ? {label,title:send.title} : null;
+    updateSendAvailability();
   }
 
   function bindInspectorResizer(handle,stage,drawer) {

@@ -570,6 +570,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
           body: JSON.stringify({
             workerId: cfg.workerId,
             label: cfg.workerName,
+            activity:transport.activity(),
             selectionAck,
             capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
               feishuSync: true

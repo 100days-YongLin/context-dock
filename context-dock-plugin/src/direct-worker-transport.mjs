@@ -14,6 +14,7 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 // receipt is ready. Never retain the original prompt, history or attachments.
 export function workerTransport({hubUrl,workerId,headers,stopped,execute}) {
   const active=new Set(),receipts=new Map()
+  let draining=false
   function prune(map) {
     for (const [id,item] of map) if (item.until<=Date.now()) map.delete(id)
     while (map.size>512) map.delete(map.keys().next().value)
@@ -24,14 +25,23 @@ export function workerTransport({hubUrl,workerId,headers,stopped,execute}) {
     try {
       for (const delay of retry?[0,300,1000,2500]:[0]) {
         if (delay) {
-          if (stopped()) return
+          if (stopped() && !draining) return
           await pause(delay)
-          if (stopped()) return
+          if (stopped() && !draining) return
         }
         try {
           const res=await fetch(hubUrl+'/api/worker/result',{method:'POST',redirect:'error',
             headers:headers(),signal:AbortSignal.timeout(8000),body:item.body})
-          if (res.ok && (await res.json())?.ok===true) { item.done=true; return }
+          if (res.ok) {
+            const receipt=await res.json()
+            if (receipt?.ok===true) {
+              // Older Hubs only confirm transport. An explicit mismatch is
+              // terminal but must stay visible as unacknowledged.
+              item.done=true
+              item.ack=receipt.matched!==false
+              return
+            }
+          }
           if (!res.ok) {
             await res.body?.cancel()
             if (res.status<500 && ![408,429].includes(res.status)) { item.done=true; return }
@@ -42,10 +52,21 @@ export function workerTransport({hubUrl,workerId,headers,stopped,execute}) {
   }
   function flush() {
     prune(receipts)
-    for (const item of receipts.values()) if (!item.done && item.retryUntil>Date.now()) void post(item,false)
+    for (const item of receipts.values()) if (!item.done && item.retryUntil>Date.now()) void post(item,draining)
+  }
+  function activity() {
+    prune(receipts)
+    return {executing:[...active].filter(id=>!receipts.has(id)).length,
+      unacknowledged:[...receipts.values()].filter(item=>!item.ack).length}
+  }
+  // Keep already-started writes and their bounded result retries alive during
+  // graceful CLI shutdown. Never retry the prompt, or switch Hub credentials.
+  function drain() {
+    draining=true
+    flush()
   }
   async function accept(job) {
-    if (stopped() || !job?.jobId) return
+    if (draining || stopped() || !job?.jobId) return
     if (!mutation.test(job.type)) return execute(job)
     const id=job.jobId
     if (active.has(id)) return
@@ -61,7 +82,7 @@ export function workerTransport({hubUrl,workerId,headers,stopped,execute}) {
     if (retry) { receipts.set(jobId,item); prune(receipts) }
     return post(item,retry)
   }
-  return {accept,reply,flush}
+  return {accept,reply,flush,activity,drain}
 }
 
 export function checkAnswer({node,expectedSessionId:sid,questionId,requestId}) {

@@ -583,6 +583,7 @@ export function startMindflowWorkerConnector({
         body: JSON.stringify({
           workerId: finalWorkerId,
           label: defaultLabel,
+          activity:transport.activity(),
           selectionAck,
           capabilities: { directCommands:true, refreshDirect:true, ...directDevice(), orcaAvailable:!agentRes.offline, chatHandoff:true, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
@@ -690,9 +691,10 @@ export function startMindflowWorkerConnector({
     workerName: defaultLabel,
     hubUrl: cleanHub,
     triggerHeartbeat: sendHeartbeat,
-    stop() {
+    stop({drain=false}={}) {
       catalogEvents.removeEventListener('ready',onCatalog)
       stopped = true
+      if (drain) transport.drain()
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer)
         heartbeatTimer = null
@@ -726,6 +728,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
   })
 
+  // Let pending I/O and receipt timers finish naturally; a forced exit here
+  // would turn a successful send into an unconfirmed Hub timeout.
+  process.once('SIGTERM',()=>handle.stop({drain:true}))
   console.log(
     `[MindFlow Worker] Started "${handle.workerName}" (${handle.workerId}) -> ${handle.hubUrl}`
   )

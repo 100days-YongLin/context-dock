@@ -67,6 +67,10 @@ test('shared task has one session, separate links and stable layout across views
     const rects=[]
     for (const id of ids) {
       const button=remove(id)
+      // Only a single, unselected link on a hover-capable device needs disclosure.
+      if (ids.length===1 && await p.evaluate(()=>matchMedia('(hover:hover)').matches)) {
+        await button.locator('..').hover()
+      }
       await button.click({trial:true,timeout:1500})
       const r=await button.boundingBox()
       assert.ok(r.width>0 && rects.every(b=>Math.abs(b.y-r.y)>=r.height || Math.abs(b.x-r.x)>=r.width))
@@ -78,12 +82,16 @@ test('shared task has one session, separate links and stable layout across views
   const before=await card('writer').boundingBox()
   // Enlarge around the card, then check painted size, SVG endpoints and hit targets.
   const center={x:before.x+before.width/2,y:before.y+before.height/2}
-  await card('writer').evaluate((el,{x,y})=>{
-    for (let i=0;i<7;i++) el.dispatchEvent(new WheelEvent('wheel',{
-      bubbles:true,ctrlKey:true,deltaY:-1,clientX:x,clientY:y
-    }))
-  },center)
-  await p.locator('#zoom-readout').filter({hasText:'140%'}).waitFor()
+  const zoomIn=async ()=>{
+    await card('writer').evaluate(el=>{
+      const box=el.getBoundingClientRect()
+      for (let i=0;i<7;i++) el.dispatchEvent(new WheelEvent('wheel',{
+        bubbles:true,ctrlKey:true,deltaY:-1,clientX:box.x+box.width/2,clientY:box.y+box.height/2
+      }))
+    })
+    await p.locator('#zoom-readout').filter({hasText:'140%'}).waitFor()
+  }
+  await zoomIn()
   const zoomed=await card('writer').boundingBox()
   assert.ok(Math.abs(zoomed.width-before.width*1.4)<1)
   assert.ok(Math.abs(zoomed.x+zoomed.width/2-center.x)<1 && Math.abs(zoomed.y+zoomed.height/2-center.y)<3)
@@ -164,10 +172,14 @@ test('shared task has one session, separate links and stable layout across views
   await p.setViewportSize({width:1180,height:755})
   await edge('a').waitFor({state:'detached'})
   await inspect(['b','c'])
+  await zoomIn()
+  await inspect(['b','c'])
+  await checkEndpoint()
   await remove('b').click()
   await edge('b').waitFor({state:'detached'})
   assert.equal(writer.parentId,'c')
   await edge('c').waitFor({state:'attached'})
+  await p.click('[data-action=zoom-reset]')
   await card('writer').locator('.unlink-port').click()
   await edge('c').waitFor({state:'detached'})
   assert.equal(writer.parentId,null)

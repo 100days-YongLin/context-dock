@@ -311,7 +311,8 @@
     const offline = node.liveState==='offline' || host.online===false;
     const waiting = !working && !offline && runningDescendants(page,node,children).length;
     const state = working ? 'working' : offline ? 'offline' : waiting ? 'waiting-children' : done ? 'done' : 'idle';
-    let label = state==='done' ? '已完成' : stateLabels[state];
+    // Direct sessions report turn completion, not goal fulfillment.
+    let label = state==='done' ? (isDirectTask(node) && !plan?'本轮结束':'已完成') : stateLabels[state];
     if (waiting) label='等待子任务'+(waiting>1?' · '+waiting:'');
     else if (state!=='offline' && (node.liveState==='blocked' || plan?.attention)) label='需处理';
     else if (working && sending) label='派发中';
@@ -415,6 +416,13 @@
     send.hidden=isLegacyCodex(node) || visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
     steer.disabled=disabled;
     steer.hidden=!visible || send.hidden || steer.dataset.available!=='true';
+    if (send.queueAction) {
+      const pause=visible && composer.value.trim()==='/goal pause' && !images.length;
+      send.title=pause?'立即请求暂停当前目标，不加入队列':send.queueAction.title;
+      send.setAttribute('aria-label',pause?'暂停目标':send.queueAction.label);
+      send.innerHTML=pause?ICONS.arrowUp:ICONS.stack;
+      if (pause) steer.hidden=true;
+    }
     const inline=byId('ins-messages').querySelector('.chat-stop-inline');
     if (inline) {
       inline.hidden=!visible;

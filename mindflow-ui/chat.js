@@ -1412,6 +1412,9 @@
     if (direct && text.startsWith('/')) {
       const problem=directCommands.validate(node,text,allAttachments,running);
       if (problem) return showToast(problem);
+      // Only the runtime can confirm a live goal. Use its command channel
+      // once, never a queued prompt or a second generic stop request.
+      if (running && text==='/goal pause') steer=true;
       directCommands.hide();
     }
     const enqueue=running && !steer;

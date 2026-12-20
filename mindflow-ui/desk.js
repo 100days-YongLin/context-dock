@@ -383,6 +383,8 @@
     return member.question || ['blocked','failed'].includes(member.node.liveState) || member.plan?.attention || member.plan?.failed;
   }
 
+  const directTurn=member=>member.node.runtime==='direct' && !member.node.planId;
+  const finishedLabel=list=>list.some(hit=>hit.members.some(directTurn))?'已结束':'已完成';
   function notifChildren(hit) {
     const urgent=[], running=[], done=[];
     for (const member of hit.members.slice(1)) {
@@ -399,12 +401,13 @@
     if (preview<children.length) {
       const hiddenUrgent = Math.max(0,urgent.length-preview);
       const hiddenRunning = Math.max(0,running.length-Math.max(0,preview-urgent.length));
-      const counts = [[hiddenUrgent,'需处理'],[hiddenRunning,'运行中'],[done.length,'已完成']]
+      const finished=done.some(directTurn)?'已结束':'已完成';
+      const counts = [[hiddenUrgent,'需处理'],[hiddenRunning,'运行中'],[done.length,finished]]
         .filter(([count])=>count).map(([count,label])=>count+' 个'+label);
       const summary = expanded ? '▾ 收起子代理明细（共 '+children.length+' 个）'
         : hiddenUrgent || hiddenRunning ? '▸ 展开其余 '+counts.join(' · ')
-        : hit.kind==='finished' && !preview ? '▸ 已完成 '+done.length+' 个子代理'
-        : '▸ '+(preview?'另有 ':'')+done.length+' 个已完成子代理';
+        : hit.kind==='finished' && !preview ? '▸ '+finished+' '+done.length+' 个子代理'
+        : '▸ '+(preview?'另有 ':'')+done.length+' 个'+finished+'子代理';
       toggle = `<button type="button" class="notif-toggle" data-action="toggle-notif-group" data-notif-key="${key}" aria-expanded="${expanded}" title="${summary}">${summary}</button>`;
     }
     const rows = children.slice(0,expanded ? children.length : preview).map(m=>{
@@ -440,7 +443,7 @@
       ? (hit.attention?'需处理':row.running?'协同运行中':'等待子任务')
       : hit.kind === 'running'
       ? (typeof activity === 'function' ? activity(n,row.page) : '运行中')
-      : (hit.failed ? '需处理' : '已完成');
+      : (hit.failed ? '需处理' : directTurn(row) ? '本轮结束' : '已完成');
     const meta = [row.item?.label || row.page?.title, model, host].filter(Boolean).join(' · ');
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
     const rawSum = hit.kind==='failed' ? hit.summary || '执行失败' : plan
@@ -487,7 +490,7 @@
       btn.innerHTML = `${ICONS.bell}` +
         (attention ? `<span class="notif-pill failed">需处理 ${attention}</span>` : '') +
         (runningList.length ? `<span class="notif-pill running"><span class="dot working"></span><span>运行中 ${runningList.length}</span></span>` : '') +
-        (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>已完成 ${finishedList.length}</span></span>` : '');
+        (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>${finishedLabel(finishedList)} ${finishedList.length}</span></span>` : '');
     } else if (checking) {
       btn.innerHTML=`${ICONS.bell}<span class="hide-mobile-text">核对中 ${checking}</span>`;
     } else if (mutedRunning.length > 0) {
@@ -515,7 +518,7 @@
       body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
     }
     if (finishedList.length > 0) {
-      body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
+      body += `<div class="notif-sec-label">${finishedLabel(finishedList)} · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
     }
     if (!totalActive && !holds.length) {
       body += `<div class="notif-empty">暂无新的运行或完成通知</div>`;

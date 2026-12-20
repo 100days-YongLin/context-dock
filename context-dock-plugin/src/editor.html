@@ -7100,6 +7100,8 @@ SOFTWARE.
     return member.question || ['blocked','failed'].includes(member.node.liveState) || member.plan?.attention || member.plan?.failed;
   }
 
+  const directTurn=member=>member.node.runtime==='direct' && !member.node.planId;
+  const finishedLabel=list=>list.some(hit=>hit.members.some(directTurn))?'已结束':'已完成';
   function notifChildren(hit) {
     const urgent=[], running=[], done=[];
     for (const member of hit.members.slice(1)) {
@@ -7116,12 +7118,13 @@ SOFTWARE.
     if (preview<children.length) {
       const hiddenUrgent = Math.max(0,urgent.length-preview);
       const hiddenRunning = Math.max(0,running.length-Math.max(0,preview-urgent.length));
-      const counts = [[hiddenUrgent,'需处理'],[hiddenRunning,'运行中'],[done.length,'已完成']]
+      const finished=done.some(directTurn)?'已结束':'已完成';
+      const counts = [[hiddenUrgent,'需处理'],[hiddenRunning,'运行中'],[done.length,finished]]
         .filter(([count])=>count).map(([count,label])=>count+' 个'+label);
       const summary = expanded ? '▾ 收起子代理明细（共 '+children.length+' 个）'
         : hiddenUrgent || hiddenRunning ? '▸ 展开其余 '+counts.join(' · ')
-        : hit.kind==='finished' && !preview ? '▸ 已完成 '+done.length+' 个子代理'
-        : '▸ '+(preview?'另有 ':'')+done.length+' 个已完成子代理';
+        : hit.kind==='finished' && !preview ? '▸ '+finished+' '+done.length+' 个子代理'
+        : '▸ '+(preview?'另有 ':'')+done.length+' 个'+finished+'子代理';
       toggle = `<button type="button" class="notif-toggle" data-action="toggle-notif-group" data-notif-key="${key}" aria-expanded="${expanded}" title="${summary}">${summary}</button>`;
     }
     const rows = children.slice(0,expanded ? children.length : preview).map(m=>{
@@ -7157,7 +7160,7 @@ SOFTWARE.
       ? (hit.attention?'需处理':row.running?'协同运行中':'等待子任务')
       : hit.kind === 'running'
       ? (typeof activity === 'function' ? activity(n,row.page) : '运行中')
-      : (hit.failed ? '需处理' : '已完成');
+      : (hit.failed ? '需处理' : directTurn(row) ? '本轮结束' : '已完成');
     const meta = [row.item?.label || row.page?.title, model, host].filter(Boolean).join(' · ');
     const plan = n.planId && typeof findNodePlan === 'function' ? findNodePlan(n) : null;
     const rawSum = hit.kind==='failed' ? hit.summary || '执行失败' : plan
@@ -7204,7 +7207,7 @@ SOFTWARE.
       btn.innerHTML = `${ICONS.bell}` +
         (attention ? `<span class="notif-pill failed">需处理 ${attention}</span>` : '') +
         (runningList.length ? `<span class="notif-pill running"><span class="dot working"></span><span>运行中 ${runningList.length}</span></span>` : '') +
-        (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>已完成 ${finishedList.length}</span></span>` : '');
+        (finishedList.length ? `<span class="notif-pill finished"><span class="dot done"></span><span>${finishedLabel(finishedList)} ${finishedList.length}</span></span>` : '');
     } else if (checking) {
       btn.innerHTML=`${ICONS.bell}<span class="hide-mobile-text">核对中 ${checking}</span>`;
     } else if (mutedRunning.length > 0) {
@@ -7232,7 +7235,7 @@ SOFTWARE.
       body += `<div class="notif-sec-label">运行中 · ${runningList.length}</div>` + runningList.map(renderNotifRowHtml).join('');
     }
     if (finishedList.length > 0) {
-      body += `<div class="notif-sec-label">已完成 · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
+      body += `<div class="notif-sec-label">${finishedLabel(finishedList)} · ${finishedList.length}</div>` + finishedList.map(renderNotifRowHtml).join('');
     }
     if (!totalActive && !holds.length) {
       body += `<div class="notif-empty">暂无新的运行或完成通知</div>`;
@@ -7714,7 +7717,8 @@ SOFTWARE.
     const offline = node.liveState==='offline' || host.online===false;
     const waiting = !working && !offline && runningDescendants(page,node,children).length;
     const state = working ? 'working' : offline ? 'offline' : waiting ? 'waiting-children' : done ? 'done' : 'idle';
-    let label = state==='done' ? '已完成' : stateLabels[state];
+    // Direct sessions report turn completion, not goal fulfillment.
+    let label = state==='done' ? (isDirectTask(node) && !plan?'本轮结束':'已完成') : stateLabels[state];
     if (waiting) label='等待子任务'+(waiting>1?' · '+waiting:'');
     else if (state!=='offline' && (node.liveState==='blocked' || plan?.attention)) label='需处理';
     else if (working && sending) label='派发中';
@@ -7818,6 +7822,13 @@ SOFTWARE.
     send.hidden=isLegacyCodex(node) || visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
     steer.disabled=disabled;
     steer.hidden=!visible || send.hidden || steer.dataset.available!=='true';
+    if (send.queueAction) {
+      const pause=visible && composer.value.trim()==='/goal pause' && !images.length;
+      send.title=pause?'立即请求暂停当前目标，不加入队列':send.queueAction.title;
+      send.setAttribute('aria-label',pause?'暂停目标':send.queueAction.label);
+      send.innerHTML=pause?ICONS.arrowUp:ICONS.stack;
+      if (pause) steer.hidden=true;
+    }
     const inline=byId('ins-messages').querySelector('.chat-stop-inline');
     if (inline) {
       inline.hidden=!visible;
@@ -8170,7 +8181,7 @@ SOFTWARE.
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page,relations);
     const detail = `<div class="detail-actions">
-      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && status.state==='done'?'本任务已完成':status.label)}</span>
+      <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && !direct && status.state==='done'?'本任务已完成':status.label)}</span>
       ${node.orcaSessionId && !node.planId && !direct && ui.snap.catalog.hosts.some(h=>h.directEngines)?
         `<button class="mini-tool" data-node-id="${id}" data-action="direct-handoff" title="保留 Orca 会话，另建直连下游任务">Orca 会话 · 直连接力</button>`:''}
       ${locked && !node.planId?`<span id="direct-actual" data-node-id="${id}" data-sid="${esc(node.orcaSessionId)}" hidden></span><button class="mini-tool" data-action="new-handoff" data-node-id="${id}" title="保留当前会话，另建下游任务">新建接力</button>`:''}
@@ -8264,7 +8275,6 @@ SOFTWARE.
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!node.sessionBlocked || !!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
     steerBtn.dataset.available=String(isSessionActive && !carry && !node.sessionBlocked);
-    updateSendAvailability();
     const label=node.sessionBlocked ? '派发已暂停' : launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
       carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : node.handoffFrom?'发送并接力':'启动任务';
     send.title = node.sessionBlocked ? '请先核对会话并手动恢复派发' :
@@ -8275,6 +8285,9 @@ SOFTWARE.
       : label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label', label);
     send.innerHTML = launchBusyBlock ? ICONS.spinner : isSessionActive ? ICONS.stack : relay ? ICONS.relay : ICONS.arrowUp;
+    send.queueAction=isSessionActive && node.agent==='codex' && isDirectTask(node) && !node.sessionBlocked
+      ? {label,title:send.title} : null;
+    updateSendAvailability();
   }
 
   function bindInspectorResizer(handle,stage,drawer) {
@@ -15364,6 +15377,9 @@ SOFTWARE.
     if (direct && text.startsWith('/')) {
       const problem=directCommands.validate(node,text,allAttachments,running);
       if (problem) return showToast(problem);
+      // Only the runtime can confirm a live goal. Use its command channel
+      // once, never a queued prompt or a second generic stop request.
+      if (running && text==='/goal pause') steer=true;
       directCommands.hide();
     }
     const enqueue=running && !steer;
@@ -17807,10 +17823,11 @@ SOFTWARE.
     function allowed(node) {
       const box=byId('ins-messages'),history=box.history;
       const reported=node.orcaSessionId && box.ownerKey===queueKey(activePage().id,node.id) &&
-        (!history?.orcaSessionId || history.orcaSessionId===node.orcaSessionId) && Array.isArray(history?.commands) &&
+        history?.orcaSessionId===node.orcaSessionId && Array.isArray(history?.commands) &&
         history.commandsKnown!==false;
-      if (node.agent==='antigravity') return ['help',...['goal','compact'].filter(key=>reported && history.commands.includes(key))];
-      return reported?Object.keys(labels).filter(key=>history.commands.includes(key)):Object.keys(labels);
+      const names=Object.keys(labels);
+      if (!reported) return node.agent==='antigravity'?[]:names;
+      return names.filter(key=>history.commands.includes(key));
     }
     function validate(node,text,attachments,busy) {
       if (!isDirectTask(node)) return '';
@@ -17822,7 +17839,9 @@ SOFTWARE.
       if (attachments.length) return '原生指令不能携带附件，请单独发送。';
       if (node.agent==='antigravity' && match[1]==='goal' && /^\/goal(?:\s+(?:pause|resume|clear))?$/i.test(text))
         return 'Antigravity 需要具体目标文本，不支持暂停、恢复或清除指令。';
-      if (busy && /^\/goal\s+pause$/.test(text)) return '请点击停止按钮，暂停目标并中断本轮。';
+      if (busy && node.agent==='codex' && text==='/goal pause' && node.orcaSessionId &&
+          ['working','waiting','blocked'].includes(node.liveState) && !ui.busyNodes.has(node.id) &&
+          !ui.stoppingNodes.has(node.id)) return '';
       if (busy) return '当前任务正在运行。原生指令不会排队，请在本轮结束后发送。';
       return '';
     }
@@ -17847,18 +17866,19 @@ SOFTWARE.
       if (dismissed || document.activeElement!==composer || !ui.inspectorOpen || composer.readOnly ||
           !isDirectTask(node) || node.handoffFrom || node.planId || !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value)) return hide();
       const names=allowed(node);
-      const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names]);
+      const running=node.agent==='codex' && ['working','waiting','blocked'].includes(node.liveState);
+      const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names,running]);
       if (!menu.hidden && key===owner) return;
       owner=key;
       const goal=node.agent==='codex' && value.startsWith('/goal ') && names.includes('goal');
-      items=(goal?Object.entries(goals).map(([k,v])=>['/goal '+k,v]):names.map(k=>['/'+k,k==='goal' && node.agent==='antigravity'?'设置目标 · 需填写内容':labels[k]]))
+      items=(goal?Object.entries(running?{pause:goals.pause}:goals).map(([k,v])=>['/goal '+k,v]):names.map(k=>['/'+k,k==='goal' && node.agent==='antigravity'?'设置目标 · 需填写内容':labels[k]]))
         .filter(([name])=>name.startsWith(value) && name!==value);
       if (!items.length && value!=='/') return hide();
       index=0;
       menu.innerHTML=`<div class="command-heading">直连指令 <span>${directAgentName(node.agent)}</span></div>`+
         (items.map(([name,description],i)=>`<button type="button" class="at-item" id="command-${i}" role="option" data-index="${i}">
           <code>${name}</code><span>${description}</span></button>`).join('') || '<small>当前引擎未报告可用指令</small>')+
-        (goal?'<small>也可直接输入目标文本</small>':'');
+        (goal && !running?'<small>也可直接输入目标文本</small>':'');
       menu.hidden=false;
       composer.setAttribute('aria-controls',menu.id);
       selected();

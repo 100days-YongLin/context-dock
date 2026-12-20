@@ -30,34 +30,46 @@
     return match ? extractMessageImages(match[1]).text : text;
   }
 
+  function isChildQuestionNotice(entry,owner) {
+    if (entry?.role!=='user' || (entry.kind && entry.kind!=='message') || entry.answerQuestion ||
+        entry.images?.length || entry.files?.length) return false;
+    const raw=String(entry.text || entry.content || entry.summary || '');
+    const heading='【MindFlow 直属子代理待确认】';
+    if (!raw.includes(heading)) return false;
+    const text=raw.trim().replace(/\r\n/g,'\n');
+    const {images,files}=extractMessageImages(text);
+    if (images.length || files.length) return false;
+    const body=unpackPrompt(text);
+    return body.startsWith(heading) && matchesChildQuestionEnvelope(body.slice(heading.length),owner);
+  }
+
   // question-relay sends either a compact approval or a five-line question notice.
   // Match the complete routing envelope, not a permission title or changing policy prose.
-  function matchesChildQuestionEnvelope(body) {
+  function matchesChildQuestionEnvelope(body,owner) {
     const lines=body.split('\n');
-    const valid=id=>typeof id==='string' && id.length>0 && id.length<=256;
+    const valid=id=>typeof id==='string' && id.length<=256 && !!id.trim();
     try {
-      let args,childId;
+      let args,childId,childSession;
       if (lines.length===1) {
-        const prefix=body.split('{',1)[0];
-        if (!prefix.includes('read_child_agent') || !prefix.includes('questionId')) return false;
-        args=/\bdispatch_to_child_agent\s+(\{.*\})$/.exec(body)?.[1];
+        args=/^[^{}？?。]+待审批。[^{}]*\bdispatch_to_child_agent\s+(\{.*\})$/.exec(body)?.[1];
       } else {
-        if (lines.length!==5 || !lines[0] || !lines[1].startsWith('来源 ') ||
-            !lines[3].includes('request_user_input_async')) return false;
+        if (lines.length!==5 || !lines[0] || !lines[1].startsWith('来源 ') || !lines[3]) return false;
         const call=lines[4], start=call.indexOf('{'), end=call.lastIndexOf('}');
-        if (start<0 || end<=start || !call.slice(0,start).includes('context_dock') ||
-            !call.slice(0,start).includes('dispatch_to_child_agent')) return false;
+        if (start<0 || end<=start || !/\bcontext_dock\b.*\bdispatch_to_child_agent\b/.test(call.slice(0,start))) return false;
         const suffix=call.slice(end+1);
         if (!suffix.includes('prompt') || !/\bread_child_agent\b[^。]*。$/.test(suffix)) return false;
         const source=JSON.parse(lines[1].slice(3)), questions=JSON.parse(lines[2]);
         childId=source.nodeId;
+        childSession=source.sessionId;
         if (!valid(childId) || !valid(source.sessionId) || !Array.isArray(questions) || !questions.length ||
             !questions.every(q=>typeof q.题干==='string' && ['单选','多选','自由回答'].includes(q.类型) && Array.isArray(q.选项))) return false;
         args=call.slice(start,end+1);
       }
       if (!args) return false;
       const {nodeId,parentSessionId,role,questionId}=JSON.parse(args);
-      return valid(nodeId) && valid(parentSessionId) && valid(role) && (!childId || role===childId) &&
+      return valid(nodeId) && valid(parentSessionId) && valid(role) && role!==nodeId && childSession!==parentSessionId &&
+        (!owner?.id || owner.id===nodeId) && (!owner?.orcaSessionId || owner.orcaSessionId===parentSessionId) &&
+        (!childId || role===childId) &&
         typeof questionId==='string' && /^[a-f0-9]{32}$/.test(questionId) &&
         args===JSON.stringify({nodeId,parentSessionId,role,questionId});
     } catch { return false; }

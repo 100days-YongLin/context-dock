@@ -95,11 +95,11 @@
 
   function collectTurnDeliverables({entries,node={},page={},cursor}={}) {
     if (!Array.isArray(entries) || node.hasPendingQuestion || (node.liveState && node.liveState!=='done')) return [];
-    const start=entries.findLastIndex(e=>e?.role==='user');
+    const start=entries.findLastIndex(e=>e?.role==='user' && !isChildQuestionNotice(e,node));
     // journalPage keeps completed tools at the tail. A cursor proves the
     // latest page was truncated; without it a missing user boundary is unsafe.
     let end=entries.length-1;
-    while (entries[end]?.kind==='tool' && entries[end].state!=='running') end--;
+    while (isChildQuestionNotice(entries[end],node) || (entries[end]?.kind==='tool' && entries[end].state!=='running')) end--;
     const reply=entries[end];
     if (start<0 && (!Number.isSafeInteger(cursor?.before) || node.liveState!=='done')) return [];
     if (end<=start || reply?.role!=='assistant' || (reply.kind && reply.kind!=='message')) return [];

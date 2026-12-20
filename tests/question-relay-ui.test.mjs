@@ -95,3 +95,64 @@ test('失败恢复不重发回传通知，也不回退到更早的用户指令',
   assert.equal(input.value,'')
   assert.equal(warnings.length,2)
 })
+
+const owner={id:'main',orcaSessionId:'ps'}
+test('内部通知不拆开工具批次，不改变运行中回合，后续正文操作仍指向原日志',()=>{
+  const ctx=fixture()
+  ctx.ICONS.spinner='SPIN'
+  const run={kind:'tool',name:'read',state:'running'}
+  const done={kind:'tool',name:'edit',state:'done'}
+  const answer={role:'assistant',text:'完成整理'}
+  const render=entries=>ctx.renderChatStreamHtml(entries,'AG','working',null,false,{owner})
+  const rows=[user('整理'),run,user(compact),done,user(old),answer]
+  const html=render(rows)
+  assert.match(html,/正在执行 2 步/)
+  assert.equal(html.match(/class="tool-steps"/g).length,1)
+  assert.match(html,/data-chat-row="msg-5" data-index="5"/)
+  assert.doesNotMatch(html,/待审批|直属子代理/)
+  assert.doesNotMatch(render([run,user('下一轮'),done]),/正在执行/)
+  const view={role:'assistant',text:'Viewed image',images:[{path:'fixture.png'}]}
+  assert.match(render([view,user(mixed),view]),/已查看 2 张图片/)
+})
+
+test('审批文案变更仍匹配，业务问题、跨会话引用和非规范调用保持可见',()=>{
+  const ctx=fixture()
+  const render=text=>ctx.renderChatStreamHtml([user(text)],'AG','done',null,false,{owner})
+  const changed=patch=>compact.replace(args,JSON.stringify({...JSON.parse(args),...patch}))
+  const revised=mixed.split('\n')
+  revised[3]='按授权范围处理。'
+  for (const text of [revised.join('\n'),compact.replace(/待审批。.*dispatch_to_child_agent /,'待审批。按范围处理。dispatch_to_child_agent ')])
+    assert.doesNotMatch(render(text),/<article/)
+  for (const text of [
+    compact.replace('修改文件待审批。','请解释 read_child_agent 的 questionId？'),
+    'Run mcp_check 的业务参数如何设计？',heading+'请确认发布范围？',
+    changed({role:'main'}),changed({role:' '}),changed({questionId:[questionId]}),
+    changed({nodeId:'other'}),changed({parentSessionId:'other'}),changed({prompt:'正常业务'}),
+    mixed.replace('"sessionId":"cs"','"sessionId":"ps"'),'> '+mixed,
+    compact+'\n\n【附件文件】\n- [附件 1: example.pdf] /fixture/example.pdf'
+  ]) assert.match(render(text),/data-chat="reuse"/)
+})
+
+test('回传不覆盖本轮交付或丢失用户输入排除项，新的用户消息仍切断本轮',()=>{
+  const ctx=fixture()
+  ctx.URL=URL
+  vm.runInContext(read('mindflow-hub/context.mjs').split('export function workerPrompt')[0].replaceAll('export function ','function '),ctx)
+  vm.runInContext(source('deliverables'),ctx)
+  const collect=entries=>Array.from(ctx.collectTurnDeliverables({entries,node:{...owner,liveState:'done'}}),f=>f.target)
+  const reply={role:'assistant',text:'交付 [报告](./result.pdf)',ordinal:8}
+  assert.deepEqual(collect([user('生成报告'),reply,user(compact)]),['./result.pdf'])
+  assert.deepEqual(collect([{...user('读文件'),files:[{path:'./result.pdf'}]},user(old),reply]),[])
+  assert.deepEqual(collect([user('生成报告'),reply,user('再检查')]),[])
+})
+
+test('回传包含选项文字也不能当作真实答复回执',()=>{
+  const ctx=fixture()
+  vm.runInContext(chat.match(/const optimisticSends = new Map\(\);[\s\S]*?function reconcileOptimisticSends\([\s\S]*?\n  \}/)[0],ctx)
+  const pending={text:'拒绝',answerQuestion:true,state:'sending'}
+  const sends=vm.runInContext('optimisticSends',ctx)
+  sends.set('main',[pending])
+  ctx.reconcileOptimisticSends('main',[user(old)],null,'ps')
+  assert.equal(sends.get('main').length,1)
+  ctx.reconcileOptimisticSends('main',[user(old),{...user('拒绝'),answerQuestion:true}],null,'ps')
+  assert.equal(pending.persisted,true)
+})

@@ -113,6 +113,7 @@ public final class LiveTest extends Instrumentation {
         login();
         visible("正在比对站点");
         shot("02-working");
+        if (!old) check(!shown("普通消息将排队"),"queue capability shown as warning");
         refresh("progress");
         shot("03-progress");
         if (old) {
@@ -126,7 +127,12 @@ public final class LiveTest extends Instrumentation {
             SystemClock.sleep(400);
         }
         shot("04-queued");
-        if (!old) visible("请补充夜间班次");
+        if (!old) {
+            visible("请补充夜间班次");
+            visible("排队发送");
+            check(!shown("消息正在排队") && !shown("普通消息将排队"),"duplicate queue warning");
+            check(!shown("已加入待发队列"),"queue receipt duplicates the live preview");
+        }
         refresh("waiting");
         shot("05-waiting");
         visible("选择核对范围");
@@ -136,6 +142,7 @@ public final class LiveTest extends Instrumentation {
         shot("06-done");
         visible("已核对全部站点");
         stale=shown("已加入待发队列");
+        if (!old) check(!stale,"queue receipt survived completion");
         hint=shown("文件在其他设备");
         check(hint==old && !shown("领取  ") && !shown("交付文件"),"file notice");
         check(!shown("提交答复"),"stale question");
@@ -154,6 +161,7 @@ public final class LiveTest extends Instrumentation {
         await("failed",v->Fixture.failures==1);
         SystemClock.sleep(350);
         shot("07-failure");
+        if (!old) visible("操作结果未确认");
         visible("保留这条草稿");
         Fixture.offline=true;
         click("刷新");
@@ -164,6 +172,7 @@ public final class LiveTest extends Instrumentation {
         await("reconnect",v->"done".equals(Fixture.read) && contains("已核对全部站点").test(v));
         shot("09-restored");
         visible("保留这条草稿");
+        if (!old) visible("操作结果未确认");
         check(Fixture.drops>0 && Fixture.failures==1 && Fixture.queued==(old?0:1),"replay");
     }
     @Override public void onStart() {

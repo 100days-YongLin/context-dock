@@ -1,4 +1,4 @@
-  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,quiet=false,atStart=true,modelId='',models=[],previewImages=true,epoch='',runtime='Orca'}={}) {
+  function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,quiet=false,atStart=true,modelId='',models=[],previewImages=true,epoch='',runtime='Orca',owner}={}) {
     if (chatState === 'offline') {
       return `
         <div class="sys-note-pill" style="margin:auto;padding:16px 18px">
@@ -11,6 +11,19 @@
     const progress=!readOnly && chatState==='working' && !quiet;
     const notice=!readOnly && (quiet?'长时间未收到新进展，运行结果尚未确认。':
       {'pending-question':'待确认，请查看提问。',waiting:'等待中',blocked:'需处理'}[chatState]);
+    // Compute turn boundaries and contiguous tool/image runs from visible rows only.
+    // Click handlers and scroll anchors still refer to the original journal.
+    let indexes;
+    const firstHidden=Array.isArray(entries)?entries.findIndex(e=>e?.role==='user' && isChildQuestionNotice(e,owner)):-1;
+    if (firstHidden>=0) {
+      indexes=[];
+      entries=entries.filter((e,i)=>{
+        if (i===firstHidden || (i>firstHidden && isChildQuestionNotice(e,owner))) return false;
+        indexes.push(i);
+        return true;
+      });
+    }
+    const original=i=>indexes?indexes[i]:i;
     const lastUser=progress && Array.isArray(entries) ? entries.findLastIndex(e=>e?.role==='user') : -1;
     if (!Array.isArray(entries) || (!entries.length && !progress && !notice)) {
       if (chatState==='interrupted') return stopNote;
@@ -20,7 +33,7 @@
 
     const blocks = [];
     let firstUser=atStart;
-    const rowKey=index=>esc(String(entries[index]?.ordinal ?? index));
+    const rowKey=index=>esc(String(entries[index]?.ordinal ?? original(index)));
     const {views,runs,repeated}=imageViewRuns(entries);
     const toolLine=(t,live=false)=>esc(t.name || '工具')+' · '+esc(
       t.state==='running' && !live ? '调用记录' : t.summary || t.state || '已调用');
@@ -34,7 +47,7 @@
       // evidence of what was visible during a previous view.
       const available=e.images.filter(img=>img?.path && !repeated.has(img.path));
       const missing=available.length<e.images.length ? '<span class="view-missing">多次查看使用同一路径，无法确认当时的图片</span>' : '';
-      return previews(available,epoch+':'+(e.ordinal ?? index))+missing;
+      return previews(available,epoch+':'+(e.ordinal ?? original(index)))+missing;
     }
     function viewGroup(start,{first,last,count}) {
       let body='',number=0;
@@ -115,8 +128,6 @@
       const isUser = e.role === 'user';
       const unpacked=isUser?extractMessageImages(rawText):{text:rawText,images:[],files:[]};
       const decoded=isUser?unpackPrompt(rawText):rawText;
-      if (isUser && (!e.kind || e.kind==='message') && !e.answerQuestion && !e.images?.length && !e.files?.length &&
-          !unpacked.images?.length && !unpacked.files?.length && isChildQuestionNotice(rawText,decoded)) continue;
       const text=isUser?browserText(decoded):decoded;
       const relayEnvelope=isUser && unpacked.text.startsWith('【上游/前序节点接力背景】\n') &&
         unpacked.text.includes('\n【MindFlow 对话接力】\n') && text!==unpacked.text;
@@ -131,7 +142,7 @@
       }
       const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
       const visibleText = isUser && images.length && text.trim() === '请查看附图。' ? '' : text;
-      blocks.push(`<article data-chat-row="msg-${rowKey(index)}" data-index="${index}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
+      blocks.push(`<article data-chat-row="msg-${rowKey(index)}" data-index="${original(index)}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${views.has(index) ? viewPreview(e,index) : previews(images)}
         ${typeof fileAttachmentMarkup === 'function' ? fileAttachmentMarkup(files) : ''}
@@ -153,13 +164,6 @@
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
     </div>`);
     return blocks.join('');
-  }
-
-  function isChildQuestionNotice(raw,decoded) {
-    const heading='【MindFlow 直属子代理待确认】';
-    if (!raw.includes(heading)) return false;
-    const body=raw.includes('\r\n')?unpackPrompt(raw.replace(/\r\n/g,'\n')):decoded;
-    return body.startsWith(heading) && matchesChildQuestionEnvelope(body.slice(heading.length));
   }
 
   // Keep the journal intact: message actions and history pagination use its indexes.
@@ -210,9 +214,10 @@
     const title=previous && currentModel && previous!==currentModel && id!==modelId ?
       esc(previous)+' → '+esc(currentModel) : '已用新配置接续对话';
     return '<div class="relay-divider">此前对话 · 只读'+(history.truncated?' · 部分前文已省略':'')+'</div>'+
-      history.entries.map(({role,text})=>{
+      history.entries.map(entry=>{
+        if (isChildQuestionNotice(entry)) return '';
+        const {role,text}=entry;
         const decoded=role==='user'?unpackPrompt(text):text;
-        if (role==='user' && isChildQuestionNotice(text,decoded)) return '';
         const body=role==='user'?browserText(decoded):decoded;
         if (!body.trim()) return '';
         return '<div class="msg-card relay-excerpt '+role+'" role="group" aria-label="前文 · '+
@@ -295,6 +300,8 @@
         if (Number.isSafeInteger(opt.afterOrdinal) && Number.isSafeInteger(entry.ordinal)
           ? entry.ordinal<=opt.afterOrdinal : i<(opt.baselineUserCount || 0)) return false;
         const raw=String(entry.text || entry.content || entry.summary || '').trim();
+        // Journal counts include injected rows, but they cannot acknowledge a local answer.
+        if (raw.includes('【MindFlow 直属子代理待确认】') && isChildQuestionNotice(entry,{id:nodeId,orcaSessionId:sessionId})) return false;
         const actual=browserText(unpackPrompt(raw)).trim();
         const matches=actual===text || (!text && ['请查看附图。','请查看并处理所附文件。'].includes(actual)) ||
           (opt.answerQuestion && actual.replace(/\s+/g,' ').includes(text.replace(/\s+/g,' ')));
@@ -791,7 +798,7 @@
         modelMeta.cleanLabel,
         status.state,
         chat.offlineHostLabel,!box.stepSid && !isLegacyCodex(current) && (status.state==='failed' || isNodeStoppable(owner,current)),
-        {runtime,quiet:status.quiet,readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
+        {owner:current,runtime,quiet:status.quiet,readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
     }
     function transcriptKey(owner,current,chat,status) {
@@ -1838,7 +1845,7 @@
     // Older Orca journals store quoted answers without the structured marker.
     if (op==='retry' && /^> [^\n]+\n\n/.test(raw)) return showToast('这条记录可能是答复，请核对后手动编辑');
     const decoded=unpackPrompt(raw);
-    if (isChildQuestionNotice(raw.trim(),decoded.trim())) return showToast('子代理通知不能重发，请核对原会话');
+    if (raw.includes('【MindFlow 直属子代理待确认】') && isChildQuestionNotice(user || {role:'user',text:raw})) return showToast('子代理通知不能重发，请核对原会话');
     const text=browserText(decoded).trim();
     if (!text || text==='⏹ 已请求停止当前对话') return showToast('没有可重试的用户指令');
     if (inp.value.trim() || pendingImages(inp.dataset.images).length) return showToast('请先处理当前草稿或附件');

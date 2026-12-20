@@ -237,9 +237,11 @@ test('mobile projection recognizes actual relay envelopes across wording changes
     history:async()=>({orcaSessionId:'cs',epoch:'test',pendingQuestion}),
     send:async(host,page,node,text)=>notices.push(text)})
   relay.arm('cs')
+  const business='Run mcp_fixture__exec 的 JSON 字段应如何展示？'
   for (const [ordinal,question] of [
     {title:'是否允许执行命令或网络操作？\nfixture',options:[{label:'拒绝'},{label:'允许'}]},
-    {title:'请选择',options:[{label:'甲'},{label:'乙'}]}
+    {title:business,options:[{label:'表格'},{label:'列表'}]},
+    {title:'Run mcp_fixture__exec with arguments:\n{"example":true}',options:[{label:'Allow once'},{label:'Deny'}]}
   ].entries()) {
     pendingQuestion={ordinal:ordinal+1,id:'q'+ordinal,questions:[question]}
     await relay.observe(pages,new Map([
@@ -247,17 +249,34 @@ test('mobile projection recognizes actual relay envelopes across wording changes
       ['cs',{_workerId:'w',hasPendingQuestion:true,pendingQuestionKey:'cs:'+pendingQuestion.ordinal}]
     ]))
   }
-  assert.equal(notices.length,2)
-  const [approval,long]=notices
+  pendingQuestion={ordinal:4,id:'mixed',questions:[...pendingQuestion.questions,{title:business}]}
+  await relay.observe(pages,new Map([
+    ['s',{_workerId:'w',state:'done'}],
+    ['cs',{_workerId:'w',hasPendingQuestion:true,pendingQuestionKey:'cs:4'}]
+  ]))
+  assert.equal(notices.length,4)
+  const [approval,long,mcp,mixed]=notices
+  assert.ok(mixed.includes(business) && mixed.includes('MCP 工具调用'))
+  assert.match(mcp,/MCP 工具调用待审批/)
+  assert.ok(long.includes(business))
   const revised=long.split('\n')
   revised[0]='【MindFlow 直属子代理待确认】新版提问通知'
-  revised[3]='需要用户确认时使用 request_user_input_async。'
+  revised[3]='请核对用户已授权的权限范围。'
   revised[4]=revised[4].replace('回传时调用','请调用').replace('核对是否仍待确认','复核')
-  const quoted=long+'请解释。'
-  f.chat.entries=[...notices,approval.replace('须先询问用户，禁止自动同意','请先确认授权'),revised.join('\n'),quoted]
+  const revisedApproval=approval.replace(/待审批。.*dispatch_to_child_agent /,'待审批。按权限范围处理。dispatch_to_child_agent ')
+  assert.notEqual(revisedApproval,approval)
+  const args=JSON.parse(mcp.slice(mcp.indexOf('{')))
+  const changed=patch=>mcp.replace(JSON.stringify(args),JSON.stringify({...args,...patch}))
+  const kept=[business,long+'请解释。',changed({nodeId:'another'}),changed({parentSessionId:'other'}),
+    changed({role:undefined}),changed({role:'n'}),changed({questionId:[args.questionId]}),
+    changed({questionId:'invalid'}),changed({prompt:'用户问题'}),long.replace('"role":"child"','"role":"different"'),
+    mcp.replace('MCP 工具调用待审批。','请解释 read_child_agent 的 questionId？')]
+  f.chat.entries=[...notices,revisedApproval,revised.join('\n'),...kept]
     .map((text,ordinal)=>({role:'user',kind:'message',ordinal,text}))
+  f.chat.pendingQuestion={id:'business',ordinal:20,questions:[{id:'q',title:business,multiSelect:false,options:[]}]}
   for (const read of [f.lan,f.cloud]) {
     const chat=await read('readChat',target)
-    assert.deepEqual(chat.entries.map(e=>e.text),[quoted])
+    assert.deepEqual(chat.entries.map(e=>e.text),kept)
+    assert.deepEqual(chat.pendingQuestion,f.chat.pendingQuestion)
   }
 })

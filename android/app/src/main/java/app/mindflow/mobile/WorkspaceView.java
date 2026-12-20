@@ -156,6 +156,15 @@ public final class WorkspaceView extends FrameLayout {
         bar=w.box(false);
         bar.setBackgroundColor(w.surface);
         w.pad(bar,12,10);
+        // Keep the longer queue action visible even in a narrow split-screen window.
+        Button accessInfo=w.button("权限",false,this::showAccessInfo);
+        accessInfo.setContentDescription("查看直连权限范围说明");
+        accessInfo.setTooltipText("直连权限范围");
+        w.pad(accessInfo,7,4);
+        accessInfo.setMinWidth(w.dp(48));
+        LinearLayout.LayoutParams accessParams=new LinearLayout.LayoutParams(-2,-2);
+        accessParams.rightMargin=w.dp(5);
+        bar.addView(accessInfo,accessParams);
         editor=w.editor("输入消息",this::edited);
         LinearLayout.LayoutParams editParams=grow();
         editParams.rightMargin=w.dp(8);
@@ -666,6 +675,18 @@ public final class WorkspaceView extends FrameLayout {
         guidance.setText(hint);
         guidance.setVisibility(hint.isEmpty()?GONE:VISIBLE);
         updateSend();
+    }
+
+    private void showAccessInfo() {
+        if (paused || closed || node==null || !bar.isShown()) return;
+        dialog=new AlertDialog.Builder(activity)
+            .setTitle("直连权限范围")
+            .setMessage("手机无法查看或更改当前权限。请在执行任务的电脑上打开 MindFlow 本机 Dashboard，进入任务聊天，点击输入框旁的「权限」按钮。\n\n"
+                +"默认权限\n遵循引擎的默认限制。切回此项可撤回完全访问。\n\n"
+                +"完全访问权限\n允许读写工作区外的文件、执行命令。开启时需在执行电脑的系统弹窗中确认。\n\n"
+                +"设置从下一轮起生效，适用于这台电脑所有项目的直连任务，包括手机派发的任务和 Orca 父任务下的各级直连子任务。不会自动答复待确认问题。\n\n"
+                +"Orca 会话和其他电脑的权限各自独立。")
+            .setPositiveButton("知道了",null).show();
     }
 
     private void edited() {

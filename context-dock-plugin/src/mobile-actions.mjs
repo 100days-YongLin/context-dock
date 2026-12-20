@@ -186,39 +186,41 @@ function publicEntry(e) {
 const relayHeading='【MindFlow 直属子代理待确认】'
 // The prose changes across relay versions. Identify tool calls and their
 // routing payloads, keeping the match anchored to one whole user turn.
-function relayNotice(body) {
+function relayNotice(body,target) {
   if (!body.startsWith(relayHeading)) return false
   const lines=body.slice(relayHeading.length).split(/\r?\n/)
   try {
     let args,childId
     if (lines.length===1) {
-      const prefix=lines[0].split('{',1)[0]
-      if (!prefix.includes('read_child_agent') || !prefix.includes('questionId')) return false
-      args=/\bdispatch_to_child_agent\s+(\{.*\})$/u.exec(lines[0])?.[1]
+      // Approval labels and policy instructions vary. Keep the approval
+      // marker and the final dispatch call distinct from ordinary tool mentions.
+      args=/^[^{}？?。]+待审批。[^{}]*\bdispatch_to_child_agent\s+(\{.*\})$/u.exec(lines[0])?.[1]
     } else {
-      if (lines.length!==5 || !lines[0] || !lines[3].includes('request_user_input_async')) return false
+      if (lines.length!==5 || !lines[0] || !lines[3]) return false
       const sourceJson=/^来源\s+(\{.*\})$/u.exec(lines[1])?.[1]
       const dispatch=lines[4]
-      if (!sourceJson || !dispatch.includes('context_dock')) return false
+      if (!sourceJson) return false
       const start=dispatch.indexOf('{'),end=dispatch.lastIndexOf('}')
-      if (start<0 || end<=start || !dispatch.slice(0,start).includes('dispatch_to_child_agent')) return false
+      if (start<0 || end<=start || !/\bcontext_dock\b.*\bdispatch_to_child_agent\b/u.test(dispatch.slice(0,start))) return false
       const suffix=dispatch.slice(end+1)
       if (!suffix.includes('prompt') || !/\bread_child_agent\b[^。]*。$/u.test(suffix)) return false
       args=dispatch.slice(start,end+1)
       const source=JSON.parse(sourceJson),questions=JSON.parse(lines[2])
       childId=source.nodeId
-      if (!valid(source.sessionId) || !valid(childId) ||
+      if (!valid(source.sessionId) || source.sessionId===target.expectedSessionId || !valid(childId) ||
           !Array.isArray(questions) || !questions.length ||
           !questions.every(q=>typeof q.题干==='string' && ['单选','多选','自由回答'].includes(q.类型) && Array.isArray(q.选项))) return false
     }
     if (!args) return false
     const {nodeId,parentSessionId,role,questionId}=JSON.parse(args)
-    return valid(nodeId) && valid(parentSessionId) && valid(role) && (!childId || childId===role) && /^[a-f0-9]{32}$/.test(questionId) &&
+    return nodeId===target.nodeId && valid(parentSessionId) && parentSessionId===target.expectedSessionId &&
+      valid(role) && role.trim()!=='' && role!==nodeId && (!childId || childId===role) &&
+      typeof questionId==='string' && /^[a-f0-9]{32}$/.test(questionId) &&
       args===JSON.stringify({nodeId,parentSessionId,role,questionId})
   } catch { return false }
 }
 
-function chatEntry(e,running) {
+function chatEntry(e,running,target) {
   if (!publicEntry(e)) return
   const ordinal=Number.isSafeInteger(e.ordinal)?e.ordinal:null
   const summary=progress(!e.kind && e.type?{...e,kind:e.type}:e,running)
@@ -228,18 +230,19 @@ function chatEntry(e,running) {
   let body=value(e.text)
   if (e.role==='user') {
     body=unpackPrompt(body)
-    if (relayNotice(body)) return
+    if (relayNotice(body,target)) return
     if (/^【(?:本节点挂载的输入上下文|当前节点团队拓扑|上游\/前序节点接力背景)】/.test(body)) body='[已隐藏挂载上下文]'
   }
   return {ordinal,kind:'message',role:e.role,text:text(body)}
 }
 
-function chatView(chat,sid) {
+function chatView(chat,target) {
+  const sid=target.expectedSessionId
   if (!chat || (chat.orcaSessionId && chat.orcaSessionId!==sid)) deny('会话已切换，请刷新')
   const raw=Array.isArray(chat.entries)?chat.entries:[]
   const lastUser=raw.findLastIndex(e=>e?.role==='user')
   const running=chat.state==='working' && !chat.pendingQuestion
-  const entries=raw.map((e,i)=>chatEntry(e,running && i>lastUser)).filter(Boolean).slice(-100)
+  const entries=raw.map((e,i)=>chatEntry(e,running && i>lastUser,target)).filter(Boolean).slice(-100)
   if (chat.state==='failed' && !raw.some(e=>e?.kind==='error'))
     entries.push({ordinal:Number.isSafeInteger(chat.journal?.errorEntry?.ordinal)?chat.journal.errorEntry.ordinal:null,kind:'progress',role:'assistant',text:'本轮执行失败'})
   return {orcaSessionId:sid,state:state(chat.state),entries,pendingQuestion:visibleQuestion(chat.pendingQuestion),
@@ -322,7 +325,7 @@ export async function mobileAction(body,pageId,call,device,scope={}) {
   }
   if (name===read) {
     const raw=await call(read,target)
-    const chat=chatView(raw,sid)
+    const chat=chatView(raw,target)
     const archive=await mobileFiles(page,node,scope,device)
     const current=scope.enabled?currentFiles(page,node,raw,device):[]
     if (!current.length) return {...chat,...archive}
@@ -343,7 +346,7 @@ export async function mobileAction(body,pageId,call,device,scope={}) {
   const answer=input.answerQuestion===true
   if (answer) {
     if (!sid || input.expectedSessionId!==sid || !valid(input.questionId,512)) deny('请刷新后重新确认提问')
-    const q=chatView(await call(read,target),sid).pendingQuestion
+    const q=chatView(await call(read,target),target).pendingQuestion
     if (q?.id!==input.questionId || (node.pendingQuestionKey && node.pendingQuestionKey!==sid+':'+q.ordinal)) deny('提问已变化，请刷新')
   } else {
     if (input.steer || input.questionId!==undefined || pending(node)) deny('请先处理当前提问')

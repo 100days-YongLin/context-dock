@@ -101,7 +101,7 @@
       if (isDirectTask(node)) refreshDirectModelLabel(node,chat);
       if (!eligible(page,node) || chat.state!=='done' || chat.pendingQuestion) return clear();
       check(page,node);
-      const user=chat.entries.findLast(e=>e.role==='user');
+      const user=chat.entries.findLast(e=>e.role==='user' && !isChildQuestionNotice(e,node));
       const next=JSON.stringify([chat.epoch,user?.ordinal ?? user?.text]);
       if (loaded && next!==turn) clear();
       turn=next;

@@ -49,6 +49,9 @@ public final class WorkspaceView extends FrameLayout {
     private final Set<String> uncertain=new HashSet<>(), answered=new HashSet<>();
     private static final long POLL_MS=3500;
     private long snapshotUntil;
+    // A parallel history response stays hidden until the snapshot verifies
+    // the same page, connection, task, runtime and session.
+    private WorkspaceRead opening;
     private final Runnable poll=this::refresh;
     private JSONObject page,node,chat;
     private JSONArray canvasIndex;
@@ -73,6 +76,9 @@ public final class WorkspaceView extends FrameLayout {
         this.lan=lan;
         this.cloud=cloud;
         this.exit=onExit;
+        // Cloud callbacks always run in a later main-loop turn. Overlap the
+        // first snapshot with inflation. LAN can reject synchronously.
+        if (cloud!=null) resume();
         w=new WorkspaceWidgets(activity);
         setBackgroundColor(w.bg);
         setSaveFromParentEnabled(false);
@@ -162,7 +168,7 @@ public final class WorkspaceView extends FrameLayout {
         cover.addView(actions,-2,-2);
         addView(cover,-1,-1);
         content.setVisibility(GONE);
-        resume();
+        if (cloud==null) resume();
     }
 
     private void updateJump() {
@@ -212,6 +218,7 @@ public final class WorkspaceView extends FrameLayout {
         if (downloading) status("领取中断，请核对保存结果。");
         generation++;
         handler.removeCallbacks(poll);
+        opening=null;
         snapshotUntil=0;
         paused=true;
         if (cloud!=null) cloud.pauseWorkspace();
@@ -223,7 +230,7 @@ public final class WorkspaceView extends FrameLayout {
         if (closed || !paused) return;
         paused=false;
         if (cloud!=null) cloud.resumeWorkspace();
-        refresh();
+        refresh(true);
     }
 
     public void close() {
@@ -293,8 +300,14 @@ public final class WorkspaceView extends FrameLayout {
     private void open(JSONObject next) {
         if (paused || closed || writing || downloading || picker!=null) return;
         if (next!=null && (node!=null || content.getVisibility()!=VISIBLE)) return;
-        generation++;
-        reading=false;
+        boolean bound=next!=null && !str(next,"orcaSessionId").isEmpty()
+            && str(next,"planId").isEmpty() && find(array(page,"nodes"),str(next,"id"))!=null;
+        boolean polling=next!=null && reading && node==null;
+        boolean superseded=polling && bound && cloud!=null && cloud.supersedeOverview();
+        boolean join=polling && !superseded;
+        if (!join) generation++;
+        opening=null;
+        reading=join;
         hideKeyboard();
         node=next;
         chat=null;
@@ -307,14 +320,20 @@ public final class WorkspaceView extends FrameLayout {
         editor.setSelection(editor.length());
         changing=false;
         status("");
-        if (node==null) paint();
-        else {
+        if (node==null) {
+            paint();
+            // Returning does not extend freshness. Keep the original deadline.
+            long remaining=snapshotUntil-android.os.SystemClock.elapsedRealtime();
+            if (remaining>0 && pendingFile.isEmpty()) {
+                handler.removeCallbacks(poll);
+                handler.postDelayed(poll,remaining);
+                return;
+            }
+        } else {
             mask("正在读取对话…");
-            // readChat itself resolves the live page/node and expected session.
-            // Only reuse a just-validated list for this tap, never for resume or polling.
-            if (cloud!=null && android.os.SystemClock.elapsedRealtime()<snapshotUntil
-                    && !str(node,"orcaSessionId").isEmpty() && str(node,"planId").isEmpty()
-                    && find(array(page,"nodes"),str(node,"id"))!=null) {
+            // A bound readChat verifies page, task and session on both transports.
+            if (join) return; // Existing snapshot will resolve the selected task.
+            if (bound && (superseded || android.os.SystemClock.elapsedRealtime()<snapshotUntil)) {
                 handler.removeCallbacks(poll);
                 reading=true;
                 readHistory(node,true);
@@ -356,6 +375,7 @@ public final class WorkspaceView extends FrameLayout {
             cloud.api(name,input,()->{
                 // A user action may have superseded this background read.
                 if (closed || paused || token!=generation) return false;
+                opening=null; // A recovered device must supply its own history.
                 mask("连接中断，正在核对原电脑和画布…");
                 return true;
             },cloudReply(callback));
@@ -368,13 +388,16 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void disconnected() {
+        opening=null;
         reading=false;
         String hint=cloud==null?"请检查电脑和局域网。":"请检查网络和原电脑的登录状态。";
         mask((uncertain.contains(owner())?UNCERTAIN+"\n":"")+"连接中断，正在重试。"+hint);
         schedule();
     }
 
-    private void refresh() {
+    private void refresh() { refresh(false); }
+
+    private void refresh(boolean resuming) {
         if (closed || paused || reading || writing || downloading) return;
         handler.removeCallbacks(poll);
         reading=true;
@@ -384,6 +407,17 @@ public final class WorkspaceView extends FrameLayout {
             if (error!=null || snap==null) { disconnected(); return; }
             applySnapshot(snap,"");
         });
+        // On foreground return the workspace is masked; only prefetch a bound
+        // read. Files, writes, new selections and unpinned legacy sessions stay serial.
+        if (resuming && cloud!=null && cloud.pinnedWorkspace() && node!=null
+                && pendingFile.isEmpty() && !uncertain.contains(owner())
+                && !str(node,"orcaSessionId").isEmpty() && str(node,"planId").isEmpty()) {
+            WorkspaceRead read=new WorkspaceRead(this::finishHistory);
+            opening=read;
+            api("mindflow.readChat",target(page,node),(history,error)->{
+                if (opening==read) read.history(history,error);
+            });
+        }
     }
 
     private void applySnapshot(JSONObject snap,String requested) {
@@ -431,8 +465,9 @@ public final class WorkspaceView extends FrameLayout {
             return;
         }
         String session=str(next,"orcaSessionId");
-        if (session.isEmpty() || !str(next,"planId").isEmpty()) { completeRead(next,null); return; }
-        readHistory(next,false);
+        if (session.isEmpty() || !str(next,"planId").isEmpty()) { opening=null; completeRead(next,null); return; }
+        if (opening!=null) opening.verified(next);
+        else readHistory(next,false);
     }
 
     private void readHistory(JSONObject next,boolean fromList) {
@@ -445,18 +480,24 @@ public final class WorkspaceView extends FrameLayout {
                 refresh();
                 return;
             }
-            if ((problem!=null || history==null) && !guidance(next,str(next,"liveState")).isEmpty()) {
-                try {
-                    completeRead(next,new JSONObject().put("unavailable",true).put("state",str(next,"liveState")));
-                } catch (JSONException e) { disconnected(); }
-                return;
-            }
-            if (problem!=null || history==null || !session.equals(str(history,"orcaSessionId"))) {
-                disconnected();
-                return;
-            }
-            completeRead(next,history);
+            finishHistory(next,history,problem);
         });
+    }
+
+    private void finishHistory(JSONObject next,JSONObject history,String problem) {
+        opening=null;
+        String session=str(next,"orcaSessionId");
+        if ((problem!=null || history==null) && !guidance(next,str(next,"liveState")).isEmpty()) {
+            try {
+                completeRead(next,new JSONObject().put("unavailable",true).put("state",str(next,"liveState")));
+            } catch (JSONException e) { disconnected(); }
+            return;
+        }
+        if (problem!=null || history==null || !session.equals(str(history,"orcaSessionId"))) {
+            disconnected();
+            return;
+        }
+        completeRead(next,history);
     }
 
     private void pruneRemoved(JSONArray index) {
@@ -640,6 +681,7 @@ public final class WorkspaceView extends FrameLayout {
         int token=++generation;
         handler.removeCallbacks(poll);
         reading=false;
+        snapshotUntil=0;
         writing=true;
         hideKeyboard();
         enable(stop,false);

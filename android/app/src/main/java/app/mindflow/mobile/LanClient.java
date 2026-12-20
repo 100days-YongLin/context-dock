@@ -37,7 +37,8 @@ public final class LanClient implements AutoCloseable {
     private final ScheduledThreadPoolExecutor timer=new ScheduledThreadPoolExecutor(1);
     private final Set<LanTransport> calls=new HashSet<>();
     private final String name;
-    private final String phone=randomId();
+    private String phone;
+    private JSONObject readySnapshot;
     private String claim,staged,session,pairId,code="",state="idle",hint="";
     private Peer target;
     private long deadline,next,grantEnd;
@@ -68,6 +69,7 @@ public final class LanClient implements AutoCloseable {
     }
     public void start() {
         if (destroyed || discovery!=null) return;
+        if (phone==null) phone=randomId();
         int epoch=++scan;
         discovery=new LanDiscovery(context,phone,name,(list,problem)->main.post(()->{
             if (scan!=epoch) return;
@@ -200,6 +202,8 @@ public final class LanClient implements AutoCloseable {
         // Recheck revocation before displaying any workspace, even when
         // the phone was backgrounded between the two confirmations.
         emit("reconnecting","正在核对 Mac 授权");
+        main.removeCallbacks(tick);
+        main.post(tick);
     }
 
     private final Runnable tick=new Runnable() {
@@ -226,7 +230,13 @@ public final class LanClient implements AutoCloseable {
                         return;
                     }
                     next=now()+20000;
-                    if (!"ready".equals(state)) emit("ready","已连接");
+                    if (!"ready".equals(state)) {
+                        // Only the synchronous ready listener may take this validated
+                        // response. Never cache a snapshot across a lifecycle boundary.
+                        readySnapshot=reply.body.optJSONObject("output");
+                        try { emit("ready","已连接"); }
+                        finally { readySnapshot=null; }
+                    }
                 });
             }
             if (discovery!=null) main.postDelayed(this,500);
@@ -236,6 +246,18 @@ public final class LanClient implements AutoCloseable {
         String op=name.startsWith("mindflow.")?name:"mindflow."+name;
         if (!Arrays.asList("mindflow.getSnapshot","mindflow.readChat","mindflow.runNode","mindflow.stopNode").contains(op)) {
             cb.complete(null,"不支持的操作"); return;
+        }
+        if (readySnapshot!=null && "mindflow.getSnapshot".equals(op) && (input==null || input.length()==0)
+                && discovery!=null && session!=null && "ready".equals(state) && now()<deadline) {
+            JSONObject snapshot=readySnapshot;
+            readySnapshot=null;
+            int epoch=generation;
+            main.post(()->{
+                if (epoch!=generation || !"ready".equals(state)) return;
+                if (now()>=deadline) { finish("closed","授权已过期"); return; }
+                cb.complete(snapshot,null);
+            });
+            return;
         }
         send(op,input,(reply,error)->{
             JSONObject output=reply==null?null:reply.body.optJSONObject("output");

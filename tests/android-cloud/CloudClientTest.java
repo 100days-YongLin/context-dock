@@ -31,9 +31,12 @@ public final class CloudClientTest extends Instrumentation {
     private static volatile String identity=PIN,online="mac",lastDevice="";
     private static volatile boolean retired;
     private static volatile String directory;
+    private static volatile JSONObject initial;
+    private static volatile boolean requestedInitial;
     private static final CountDownLatch oldChat=new CountDownLatch(1),finishChat=new CountDownLatch(1),
         chatSent=new CountDownLatch(1);
-    private static volatile boolean delayChat;
+    private static volatile boolean delayChat,delayOverview;
+    private static final CountDownLatch overviewStarted=new CountDownLatch(1),releaseOverview=new CountDownLatch(1);
     private static volatile CountDownLatch listing,continueList;
     private CloudClient client;
 
@@ -78,6 +81,9 @@ public final class CloudClientTest extends Instrumentation {
                         revoked.countDown();
                     }
                     else if ("devices".equals(path)) {
+                        requestedInitial=Boolean.TRUE.equals(body.opt("initialSnapshot"));
+                        check(body.length()==(requestedInitial?1:0),"only a boolean opt-in");
+                        check(getReadTimeout()>=15000,"allow relay snapshot deadline");
                         if (listing!=null) {
                             listing.countDown();
                             check(continueList.await(5,TimeUnit.SECONDS),"resume list");
@@ -85,13 +91,19 @@ public final class CloudClientTest extends Instrumentation {
                         org.json.JSONArray rows=new org.json.JSONArray();
                         for (String id:online.split(",")) if (!id.isEmpty())
                             rows.put(new JSONObject().put("id",id).put("name","Mac").put("label","demo"));
-                        response=new JSONObject().put("ok",true).put("devices",rows).toString();
+                        response=new JSONObject().put("ok",true).put("devices",rows)
+                            .put("initialSnapshot",initial).toString();
                     } else {
                         lastDevice=body.getString("deviceId");
                         check("request".equals(path) && ("mac".equals(lastDevice) || "replacement".equals(lastDevice)),"device binding");
                         op=body.getJSONObject("body").getString("name");
                         requestedPage=body.getJSONObject("body").getJSONObject("input").optString("pageId");
                         if (retired && "mac".equals(lastDevice)) return 404;
+                        if (delayOverview && op.equals("mindflow.getSnapshot")) {
+                            overviewStarted.countDown();
+                            check(releaseOverview.await(5,TimeUnit.SECONDS),"release poll");
+                            return 401;
+                        }
                         if (delayChat && op.equals("mindflow.readChat")) {
                             oldChat.countDown();
                             check(finishChat.await(5,TimeUnit.SECONDS),"release old page");
@@ -147,6 +159,69 @@ public final class CloudClientTest extends Instrumentation {
 
     private void snapshot(boolean success) throws Exception {
         this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),success);
+    }
+
+    private void firstRead(boolean auto,String selected,boolean reuse) throws Exception {
+        int before=total.get();
+        JSONObject output=this.<JSONObject>await(cb->{
+            client.select("");
+            client.listDevices(auto,(list,error)->{
+                check(error==null && !list.has("initialSnapshot"),"directory must not expose a snapshot");
+                client.select(selected);
+                client.api("getSnapshot",new JSONObject(),cb);
+            });
+        },true);
+        check(requestedInitial==auto && output.optBoolean("bundled")==reuse,"wrong initial response");
+        check(total.get()==before+(reuse?1:2),"unexpected startup round trip");
+    }
+
+    private void initialSnapshots() throws Exception {
+        JSONObject page=new JSONObject().put("id","A").put("title","mock");
+        JSONObject view=new JSONObject().put("bundled",true).put("connectionId",PIN)
+            .put("activePageId","A").put("pages",new org.json.JSONArray().put(page))
+            .put("allPages",true).put("canvasIndex",new org.json.JSONArray().put(page));
+        initial=new JSONObject().put("deviceId","mac").put("output",view);
+        firstRead(true,"mac",true);
+        check(client.pinnedWorkspace(),"initial snapshot pins connection");
+        directory="A,B";
+        snapshot(true);
+        check("A".equals(requestedPage),"next snapshot goes to the server with the bound page");
+        directory=null;
+        firstRead(false,"mac",false);
+        firstRead(true,"replacement",false);
+        online="mac,replacement";
+        firstRead(true,"mac",false);
+        online="mac";
+        initial.put("deviceId","replacement");
+        firstRead(true,"mac",false);
+        initial.put("deviceId","mac");
+        view.put("activePageId","B");
+        firstRead(true,"mac",false);
+        view.put("activePageId","A").put("connectionId","invalid");
+        firstRead(true,"mac",false);
+        view.put("connectionId",PIN);
+        runOnMainSync(()->client.select(""));
+        this.<JSONObject>await(cb->client.listDevices(true,cb),true);
+        int before=total.get();
+        runOnMainSync(()->client.select("mac"));
+        snapshot(true);
+        check(total.get()==before+1,"cannot use an offer after its callback");
+        AtomicInteger stale=new AtomicInteger();
+        this.<JSONObject>await(cb->{
+            client.select("");
+            client.listDevices(true,(list,error)->{
+                client.select("mac");
+                client.api("getSnapshot",null,(v,e)->stale.incrementAndGet());
+                client.pauseWorkspace();
+                client.select("");
+                cb.complete(list,error);
+            });
+        },true);
+        firstRead(true,"mac",true);
+        check(stale.get()==0,"paused workspace received old initial snapshot");
+        initial=null;
+        firstRead(true,"mac",false); // Older relay or optional read timed out.
+        runOnMainSync(()->client.select(""));
     }
 
     private void bindOriginal(String pin) throws Exception {
@@ -255,6 +330,7 @@ public final class CloudClientTest extends Instrumentation {
         delayChat=true;
         runOnMainSync(()->client.api("readChat",a,(v,e)->stale.incrementAndGet()));
         check(oldChat.await(5,TimeUnit.SECONDS),"old chat started");
+        runOnMainSync(()->check(!client.supersedeOverview(),"cannot cancel a chat as an overview"));
         JSONObject switched=this.<JSONObject>await(cb->client.switchCanvas("B",cb),true);
         check(switched.getString("activePageId").equals("B") && requestedPage.equals("B"),"same-title switch");
         delayChat=false;
@@ -355,7 +431,8 @@ public final class CloudClientTest extends Instrumentation {
         check(!saved.isEmpty() && !saved.contains(TOKEN) && !saved.contains(SECRET) && !saved.contains("user.1"),"encrypted");
         reopen(ctx);
         check(client.username().equals("user.1"),"keystore restore");
-        check(await(client::devices,true).getJSONArray("devices").length()==1,"device list");
+        check(await(client::devices,true).getJSONArray("devices").length()==1 && !requestedInitial,"device list");
+        initialSnapshots();
         runOnMainSync(()->client.select("mac"));
         int before=total.get();
         this.<JSONObject>await(cb->client.api("unshare",null,cb),false);
@@ -365,6 +442,16 @@ public final class CloudClientTest extends Instrumentation {
         check(total.get()==before,"no write before a verified snapshot");
         this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),true);
         check(requestedPage.isEmpty(),"unbound initial snapshot");
+        AtomicInteger ignored=new AtomicInteger();
+        delayOverview=true;
+        runOnMainSync(()->client.api("getSnapshot",null,(v,e)->ignored.incrementAndGet()));
+        check(overviewStarted.await(5,TimeUnit.SECONDS),"overview in flight");
+        runOnMainSync(()->check(client.supersedeOverview() && !client.supersedeOverview(),"only one pending snapshot"));
+        delayOverview=false;
+        try { this.<JSONObject>await(cb->client.api("readChat",target,cb),true); }
+        finally { releaseOverview.countDown(); }
+        snapshot(true);
+        check(ignored.get()==0 && client.hasSelection(),"superseded poll ignored without losing selection");
         before=total.get();
         this.<JSONObject>await(cb->client.api("runNode",large,cb),false);
         check(total.get()==before,"allowlist and size limit");
@@ -390,6 +477,12 @@ public final class CloudClientTest extends Instrumentation {
             this.<JSONObject>await(cb->client.api(name,wrong,cb),false);
         this.<byte[]>await(cb->client.download(wrong,cb),false);
         check(total.get()==before,"foreign page blocked locally");
+        before=total.get();
+        this.<JSONObject>await(cb->{
+            client.api("runNode",target,cb);
+            check(!client.supersedeOverview(),"never cancel a write");
+        },true);
+        check(total.get()==before+1,"one write");
         recovery(target);
         allCanvases(target);
         canvas="B";

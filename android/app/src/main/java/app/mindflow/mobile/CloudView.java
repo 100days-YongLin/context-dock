@@ -94,8 +94,8 @@ final class CloudView extends ScrollView {
             if (user == null) showLogin(account.isEmpty() ? "" : "登录已失效，请重新登录。");
             else setLoginBusy(loggingIn);
         } else {
-            if (!current.equals(account)) showDevices(current);
-            refresh();
+            if (current.equals(account)) refresh();
+            else loadDevices(reset(current));
         }
     }
 
@@ -241,8 +241,7 @@ final class CloudView extends ScrollView {
         });
     }
 
-    private void showDevices(String name) {
-        LinearLayout header = reset(name);
+    private void showDevices(String name, LinearLayout header) {
         header.addView(ui.button("退出账号", false, () -> {
             if (!active || !account.equals(name)) return;
             showLogin("");
@@ -276,10 +275,13 @@ final class CloudView extends ScrollView {
             showLogin("登录已失效，请重新登录。");
             return;
         }
+        loadDevices(null);
+    }
+
+    private void loadDevices(LinearLayout header) {
+        // CloudClient always posts to main. Start I/O before inflating the device UI.
         int request = ++generation;
-        refresh.setEnabled(false);
-        if (signature == null) message("正在查找在线电脑…", false);
-        client.devices((result, error) -> {
+        client.listDevices(autoEnter, (result, error) -> {
             if (!active || request != generation) return;
             refresh.setEnabled(true);
             if (!account.equals(client.username())) {
@@ -313,6 +315,9 @@ final class CloudView extends ScrollView {
             }
             postDelayed(poll, 5000);
         });
+        if (header != null) showDevices(account, header);
+        refresh.setEnabled(false);
+        if (signature == null) message("正在查找在线电脑…", false);
     }
 
     private void addDevice(JSONObject device) {

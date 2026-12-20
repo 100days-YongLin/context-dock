@@ -53,6 +53,8 @@ public final class MainActivity extends Activity implements LanClient.Listener {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // Overlap encrypted grant restoration with the rest of activity creation.
+        cloud = new CloudClient(getApplicationContext());
         connection = (Connection) getLastNonConfigurationInstance();
         if (connection == null) connection = new Connection(this, saved);
         WorkspaceWidgets ui = new WorkspaceWidgets(this);
@@ -75,7 +77,6 @@ public final class MainActivity extends Activity implements LanClient.Listener {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
-        cloud = new CloudClient(getApplicationContext());
         account = new CloudView(ui, cloud, this::enterCloud, this::openLan,
             saved == null || saved.getBoolean("waitingForComputer"));
         root.addView(account);

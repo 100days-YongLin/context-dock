@@ -39,6 +39,9 @@ public final class CloudClient implements AutoCloseable {
     private final ExecutorService io=Executors.newFixedThreadPool(4);
     private final Set<Call> calls=new HashSet<>();
     private Session session;
+    // Only live inside the devices callback. The first select consumes the
+    // offer and only a matching device may pass its output to the workspace.
+    private JSONObject offered, initialOutput;
     private String device="",pageId="",connectionId="";
     // Empty for the original single-canvas protocol. Never persist this grant.
     private Set<String> canvasIds=Collections.emptySet();
@@ -188,10 +191,13 @@ public final class CloudClient implements AutoCloseable {
 
     public void select(String deviceId) {
         if (closed) return;
+        JSONObject candidate=offered;
         cancelCalls();
         workspacePaused=false;
         clearSelection();
         device=validId(deviceId)?deviceId:"";
+        if (candidate!=null && !device.isEmpty() && device.equals(candidate.opt("deviceId")))
+            initialOutput=candidate.optJSONObject("output");
     }
 
     void pauseWorkspace() {
@@ -202,6 +208,19 @@ public final class CloudClient implements AutoCloseable {
     void resumeWorkspace() { workspacePaused=false; }
 
     boolean hasSelection() { return !device.isEmpty(); }
+
+    boolean pinnedWorkspace() {
+        return !closed && !workspacePaused && !recovering && !device.isEmpty()
+            && !pageId.isEmpty() && !connectionId.isEmpty();
+    }
+
+    // A user tap may supersede only a single read on the current grant.
+    // Never cancel a write, a recovery probe, or an outstanding download.
+    boolean supersedeOverview() {
+        if (!pinnedWorkspace() || calls.size()!=1 || !calls.iterator().next().snapshot) return false;
+        cancelCalls();
+        return true;
+    }
 
     private void clearSelection() {
         device=pageId=connectionId="";
@@ -262,7 +281,23 @@ public final class CloudClient implements AutoCloseable {
     }
 
     public void devices(LanClient.Callback<JSONObject> cb) {
-        submit("devices",new JSONObject(),false,false,cb,raw->{
+        listDevices(false,cb);
+    }
+
+    void listDevices(boolean autoEnter,LanClient.Callback<JSONObject> cb) {
+        boolean initial=autoEnter && device.isEmpty() && !workspacePaused && !recovering;
+        JSONObject body=new JSONObject();
+        if (initial) {
+            try { body.put("initialSnapshot",true); }
+            catch (org.json.JSONException e) { reject(cb,INVALID); return; }
+        }
+        // submit verifies the exact session before dispatch. Do not retain
+        // any output if navigation is skipped, delayed or superseded.
+        submit("devices",body,false,false,(JSONObject result,String error)->{
+            if (result!=null) offered=(JSONObject)result.remove("initialSnapshot");
+            try { cb.complete(result,error); }
+            finally { offered=initialOutput=null; }
+        },raw->{
             JSONArray rows=((JSONObject)raw).getJSONArray("devices");
             JSONArray list=new JSONArray();
             Set<String> ids=new HashSet<>();
@@ -272,7 +307,13 @@ public final class CloudClient implements AutoCloseable {
                 if (!validId(id) || !ids.add(id)) throw new IOException();
                 list.put(new JSONObject().put("id",id).put("name",string(item,"name")).put("label",string(item,"label")));
             }
-            return new JSONObject().put("ok",true).put("devices",list);
+            JSONObject result=new JSONObject().put("ok",true).put("devices",list);
+            if (initial && list.length()==1) {
+                JSONObject bundle=((JSONObject)raw).optJSONObject("initialSnapshot");
+                if (bundle!=null && list.getJSONObject(0).getString("id").equals(bundle.opt("deviceId")))
+                    result.put("initialSnapshot",bundle);
+            }
+            return result;
         });
     }
 
@@ -287,6 +328,23 @@ public final class CloudClient implements AutoCloseable {
             reject(cb,"不支持的操作"); return;
         }
         boolean snapshot="mindflow.getSnapshot".equals(op);
+        if (snapshot && initialOutput!=null && (input==null || input.length()==0)) {
+            JSONObject view=initialOutput;
+            initialOutput=null;
+            if (pageId.isEmpty() && acceptSnapshot(view,"")) {
+                // WorkspaceView is still being constructed. Match submit's
+                // asynchronous lifecycle and expiry checks before rendering.
+                Session owner=session;
+                int selected=selection;
+                main.post(()->{
+                    if (closed || selection!=selected || session!=owner) return;
+                    if (username().isEmpty()) cb.complete(null,LOGIN);
+                    else cb.complete(view,null);
+                });
+                return;
+            }
+            // Invalid optional output falls back to the original bound read.
+        }
         request(op,input,false,write,snapshot?()->recover(mask,pageId,cb):null,(JSONObject output,String error)->{
             if (error==null && (snapshot || write)) {
                 JSONObject view="mindflow.stopNode".equals(op)?output.optJSONObject("snapshot"):output;
@@ -397,6 +455,8 @@ public final class CloudClient implements AutoCloseable {
         try { data=encode(body); }
         catch (Exception e) { reject(cb,"请求格式无效或超过 1 MiB"); return; }
         Call call=new Call(endpoint,session);
+        JSONObject operation=body.optJSONObject("body");
+        call.snapshot=operation!=null && "mindflow.getSnapshot".equals(operation.opt("name"));
         calls.add(call);
         io.execute(()->{
             T value=null;
@@ -422,6 +482,7 @@ public final class CloudClient implements AutoCloseable {
     }
 
     private void cancelCalls() {
+        offered=initialOutput=null;
         selection++;
         recovering=false;
         for (Call call:calls) {
@@ -500,6 +561,7 @@ public final class CloudClient implements AutoCloseable {
     private static final class Call {
         final String endpoint;
         final Session owner;
+        boolean snapshot;
         volatile HttpsURLConnection active;
         volatile boolean cancelled;
         Call(String endpoint,Session owner) { this.endpoint=endpoint; this.owner=owner; }

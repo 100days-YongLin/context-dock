@@ -30,6 +30,10 @@ public final class CloudClientTest extends Instrumentation {
     private static final String PIN=new String(new char[64]).replace('\0','a');
     private static volatile String identity=PIN,online="mac",lastDevice="";
     private static volatile boolean retired;
+    private static volatile String directory;
+    private static final CountDownLatch oldChat=new CountDownLatch(1),finishChat=new CountDownLatch(1),
+        chatSent=new CountDownLatch(1);
+    private static volatile boolean delayChat;
     private static volatile CountDownLatch listing,continueList;
     private CloudClient client;
 
@@ -88,14 +92,33 @@ public final class CloudClientTest extends Instrumentation {
                         op=body.getJSONObject("body").getString("name");
                         requestedPage=body.getJSONObject("body").getJSONObject("input").optString("pageId");
                         if (retired && "mac".equals(lastDevice)) return 404;
+                        if (delayChat && op.equals("mindflow.readChat")) {
+                            oldChat.countDown();
+                            check(finishChat.await(5,TimeUnit.SECONDS),"release old page");
+                            chatSent.countDown();
+                            return 401;
+                        }
                         if (hold) {
                             entered.countDown();
                             check(release.await(5,TimeUnit.SECONDS),"release");
                         }
                         if (result==0) throw new IOException();
-                        JSONObject snapshot=new JSONObject().put("connectionId",op.equals("mindflow.getSnapshot")?identity:null)
-                            .put("activePageId",canvas)
-                            .put("pages",new org.json.JSONArray().put(new JSONObject().put("id",canvas).put("title","demo")));
+                        JSONObject snapshot=new JSONObject();
+                        String active=canvas;
+                        if (directory!=null) {
+                            String[] ids=directory.split(",");
+                            active=ids[0];
+                            org.json.JSONArray index=new org.json.JSONArray();
+                            for (String id:ids) {
+                                index.put(new JSONObject().put("id",id).put("title","same"));
+                                if (requestedPage.equals(id)) active=id;
+                            }
+                            if (op.equals("mindflow.getSnapshot"))
+                                snapshot.put("allPages",true).put("canvasIndex",index);
+                        }
+                        snapshot.put("connectionId",op.equals("mindflow.getSnapshot")?identity:null)
+                            .put("activePageId",active)
+                            .put("pages",new org.json.JSONArray().put(new JSONObject().put("id",active).put("title","demo")));
                         JSONObject out=new JSONObject().put("fixture",true);
                         if (op.equals("mindflow.stopNode")) out.put("snapshot",snapshot);
                         else if (!op.equals("mindflow.readChat")) out=snapshot.put("fixture",true);
@@ -202,6 +225,91 @@ public final class CloudClientTest extends Instrumentation {
         online="mac";
     }
 
+    private void allCanvases(JSONObject a) throws Exception {
+        int before=total.get();
+        this.<JSONObject>await(cb->client.switchCanvas("B",cb),false);
+        check(total.get()==before,"single canvas cannot switch");
+        directory="A,B";
+        snapshot(false);
+        check(!client.hasSelection(),"old session cannot expand its scope");
+        runOnMainSync(()->client.select("mac"));
+        snapshot(true);
+        check(requestedPage.isEmpty(),"initial snapshot uses desktop preference");
+        before=total.get();
+        this.<JSONObject>await(cb->client.switchCanvas("unknown",cb),false);
+        JSONObject b=new JSONObject().put("pageId","B");
+        this.<JSONObject>await(cb->client.api("getSnapshot",b,cb),false);
+        check(total.get()==before,"only known IDs through switchCanvas");
+
+        runOnMainSync(client::pauseWorkspace);
+        this.<JSONObject>await(cb->client.switchCanvas("B",cb),false);
+        check(total.get()==before,"no switching while paused");
+        runOnMainSync(client::resumeWorkspace);
+        status=0;
+        this.<JSONObject>await(cb->client.switchCanvas("B",cb),false);
+        status=200;
+        snapshot(true);
+        check(requestedPage.equals("A"),"failed switch keeps the old pin");
+
+        AtomicInteger stale=new AtomicInteger();
+        delayChat=true;
+        runOnMainSync(()->client.api("readChat",a,(v,e)->stale.incrementAndGet()));
+        check(oldChat.await(5,TimeUnit.SECONDS),"old chat started");
+        JSONObject switched=this.<JSONObject>await(cb->client.switchCanvas("B",cb),true);
+        check(switched.getString("activePageId").equals("B") && requestedPage.equals("B"),"same-title switch");
+        delayChat=false;
+        finishChat.countDown();
+        check(chatSent.await(5,TimeUnit.SECONDS),"late reply");
+        snapshot(true);
+        check(requestedPage.equals("B") && stale.get()==0 && !client.username().isEmpty(),"ignore old 401");
+        before=total.get();
+        for (String op:new String[]{"readChat","runNode","stopNode"})
+            this.<JSONObject>await(cb->client.api(op,a,cb),false);
+        this.<byte[]>await(cb->client.download(a,cb),false);
+        check(total.get()==before,"old canvas cannot send, stop, read or claim files");
+        this.<JSONObject>await(cb->client.api("runNode",b,cb),true);
+        this.<JSONObject>await(cb->client.api("stopNode",b,cb),true);
+
+        retired=true;
+        online="replacement";
+        snapshot(true);
+        check(lastDevice.equals("replacement") && requestedPage.equals("B"),"reconnect to B, not preferred A");
+        directory="A,B,C";
+        snapshot(true);
+        this.<JSONObject>await(cb->client.switchCanvas("C",cb),true);
+        check(requestedPage.equals("C"),"new canvas available after refresh");
+        directory="A,B";
+        snapshot(false);
+        check(!client.hasSelection(),"deleted page cannot fall back to A");
+
+        retired=false;
+        runOnMainSync(()->client.select("mac"));
+        snapshot(true);
+        directory="A";
+        this.<JSONObject>await(cb->client.switchCanvas("B",cb),false);
+        check(!client.hasSelection(),"deleted switch target requires re-entry");
+        directory="A,B";
+        runOnMainSync(()->client.select("mac"));
+        snapshot(true);
+        retired=true;
+        this.<JSONObject>await(cb->client.switchCanvas("B",cb),true);
+        check(lastDevice.equals("replacement") && requestedPage.equals("B"),"rotation during switch");
+        identity="b"+PIN.substring(1);
+        this.<JSONObject>await(cb->client.switchCanvas("A",cb),false);
+        check(!client.hasSelection(),"connection identity cannot change on switch");
+        identity=PIN;
+        retired=false;
+        runOnMainSync(()->client.select("mac"));
+        directory="A,B,B";
+        snapshot(false);
+        check(!client.hasSelection(),"duplicate IDs rejected");
+        directory=null;
+        retired=false;
+        online="mac";
+        runOnMainSync(()->client.select("mac"));
+        snapshot(true);
+    }
+
     private void test() throws Exception {
         URL.setURLStreamHandlerFactory(protocol->!"https".equals(protocol)?null:new URLStreamHandler() {
             protected URLConnection openConnection(URL url) { return new Fake(url); }
@@ -267,6 +375,7 @@ public final class CloudClientTest extends Instrumentation {
         this.<byte[]>await(cb->client.download(wrong,cb),false);
         check(total.get()==before,"foreign page blocked locally");
         recovery(target);
+        allCanvases(target);
         canvas="B";
         this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),false);
         check(!client.hasSelection() && requestedPage.equals("A"),"same label and device cannot replace page");

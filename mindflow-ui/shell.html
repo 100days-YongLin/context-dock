@@ -121,6 +121,11 @@
       <div id="task-inputs"></div>
       <div id="relay-note" hidden>切换模型或设备后，将新建会话接力。</div>
       <select id="target-project" aria-label="目标设备上的 Orca 项目" hidden></select>
+      <div id="target-directory" hidden>
+        <label for="target-workdir"></label>
+        <input id="target-workdir" list="target-directories" placeholder="填写已有目录的绝对路径，如 /home/dev/project" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <datalist id="target-directories"></datalist>
+      </div>
       <div id="feishu-inline-form" class="inline-feishu-form">
         <input
           id="feishu-url-input"

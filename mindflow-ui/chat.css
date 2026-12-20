@@ -91,7 +91,9 @@
   .md-table th { background:var(--recessed); font-weight:600; }
   .md-table tbody tr:last-child td { border-bottom:0; }
   .assistant .code-block pre { white-space:pre; overflow-wrap:normal; }
-  #target-project { width:calc(100% - 28px); margin:8px 14px 0; border:1px solid var(--border); border-radius:8px; padding:7px; background:var(--card); }
+  #target-directory { margin:8px 14px 0; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+  #target-project, #target-workdir { width:calc(100% - 28px); margin:8px 14px 0; border:1px solid var(--border); border-radius:8px; padding:7px; background:var(--card); }
+  #target-workdir { width:100%; margin:5px 0 0; color:var(--fg); font-size:14px; }
   .history-link,.history-note { align-self:center; font-size:12px; color:var(--muted); padding:6px 12px; }
   .history-link { border:1px solid var(--border); border-radius:16px; color:var(--accent-fg); background:var(--recessed); }
   .history-link:hover { background:var(--accent-soft); }

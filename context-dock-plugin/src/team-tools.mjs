@@ -21,7 +21,7 @@ export const teamTools = [
   {name:'list_child_agents',description:'查看当前主控的直属角色、模型、设备、队列、进展和产出。',inputSchema:schema({})},
   {name:'dispatch_to_child_agent',description:'按角色委派给已有子卡片，普通任务忙时默认排队。回答子代理问题必须传 questionId，通过专用回执直达原会话，失败不得改为普通委派。',
     inputSchema:schema({role,requestId:{type:'string',minLength:1,maxLength:512,description:'每次委派使用唯一标识，忙时排队也适用。重试沿用原标识，有意再次发送请换新标识。'},questionId:{type:'string',description:'回复直属子代理问题时传通知或 read_child_agent 中的 questionId。prompt 填明确答复，多题传 JSON 字符串数组。已授权且依据明确的常规工程问题可直接答，否则先询问用户，禁止盲目代选。'},prompt:{type:'string',minLength:1},steer:{type:'boolean',default:false,description:'立即插队'},
-      targetWorkDir:{type:'string',description:'跨机首次启动时指定目标设备上已有的 Orca 项目目录'}},['role','prompt'])},
+      targetWorkDir:{type:'string',description:'跨设备首次启动时指定目标设备上已有目录的绝对路径。直连可直接填写，Orca 需选择已登记的项目目录。不会同步本机文件。'}},['role','prompt'])},
   {name:'read_child_agent',description:'按角色读取直属子节点近期对话、运行状态及产出。',
     inputSchema:schema({role,limit:{type:'integer',minimum:1,maximum:100,default:8}},['role'])}
 ]

@@ -1391,10 +1391,16 @@
     if (!checkAttachmentLimits([],allAttachments)) return;
     if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
-    const project = byId('target-project');
-    if (!project.hidden && !project.value) {
-      project.focus();
-      return showToast('请先选择目标设备的项目');
+    const direct = isDirectTask(node);
+    if (direct && changingHosts.has(node.id)) return showToast('正在切换设备，请稍后核对目标目录再发送');
+    let targetWorkDir = '';
+    if (node.launchOptions?.needsProject && !(direct && node.orcaSessionId)) {
+      const field = byId(direct?'target-workdir':'target-project');
+      targetWorkDir = direct ? field.value.trim() : field.value;
+      if (!targetWorkDir || (direct && !/^(?:\/|[A-Za-z]:[\\/])/.test(targetWorkDir))) {
+        field.focus();
+        return showToast(direct?'请填写目标设备上已有目录的绝对路径':'请先选择目标设备的项目');
+      }
     }
     const rawImages = allAttachments.filter(x => x.isImage).map(x => ({ ...x }));
     const rawFiles = allAttachments.filter(x => !x.isImage).map(x => ({ ...x }));
@@ -1403,12 +1409,13 @@
     const relay=sessionRelay(node);
     if (relay==='conversation') steer=false;
     const running=queueNextMessage(node,relay);
-    if (isDirectTask(node) && text.startsWith('/')) {
+    if (direct && text.startsWith('/')) {
       const problem=directCommands.validate(node,text,allAttachments,running);
       if (problem) return showToast(problem);
       directCommands.hide();
     }
     const enqueue=running && !steer;
+    if (enqueue && direct && targetWorkDir) return showToast('请先核对暂停的待发队列，再指定目录启动。草稿已保留');
     // A queued turn could follow a later device change.
     if (enqueue && browser) return showToast('请等当前轮结束后再发送本机浏览器任务，草稿已保留');
     if (!enqueue && ui.busyNodes.has(targetNodeId) && !steer) return;
@@ -1439,10 +1446,10 @@
     const totalBytes = [...rawImages, ...rawFiles].filter(a=>!a.localPath).reduce((s, a) => s + (Number(a.size) || 0), 0);
     const optEntry = {
       id: 'opt_' + (globalThis.crypto?.randomUUID?.() || Date.now()+'_'+Math.random().toString(36).slice(2)),
-      runtime:isDirectTask(node)?'direct':node.runtime,
+      runtime:direct?'direct':node.runtime,
       pageId: page.id,
       nodeId: targetNodeId,
-      targetWorkDir: !project.hidden ? project.value : '',
+      targetWorkDir,
       launching: !node.orcaSessionId || Boolean(relay),
       previousSid:relay?node.orcaSessionId:'',
       originSid:relay?'':node.orcaSessionId,

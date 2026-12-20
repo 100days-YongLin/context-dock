@@ -239,11 +239,26 @@
       : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
       : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。');
     const destination = byId('target-project');
-    destination.hidden = !node.launchOptions?.needsProject;
-    if (!destination.hidden) {
-      const projects = ui.snap.catalog.projects.filter(p=>p.hostId===host.id);
+    const directory = byId('target-directory');
+    const path = byId('target-workdir');
+    destination.hidden = direct || !node.launchOptions?.needsProject;
+    directory.hidden = !direct || !!locked || !node.launchOptions?.needsProject;
+    const scope = JSON.stringify([page.id,node.id,host.id]);
+    if (path.dataset.scope !== scope) {
+      path.dataset.scope = scope;
+      path.value = '';
+    }
+    if (!destination.hidden || !directory.hidden) {
+      const projects = (ui.snap.catalog.projects || []).filter(p=>p.hostId===host.id && p.workDir);
       const signature = JSON.stringify([page.id,node.id,host.id,projects.map(p=>[p.title,p.workDir])]);
-      if (destination.dataset.sig !== signature) {
+      if (direct) {
+        directory.querySelector('label').textContent = host.label+' 上的工作目录 · 不会同步本机文件';
+        const suggestions = byId('target-directories');
+        if (suggestions.dataset.sig !== signature) {
+          suggestions.dataset.sig = signature;
+          suggestions.replaceChildren(...projects.map(p=>new Option(p.title,p.workDir)));
+        }
+      } else if (destination.dataset.sig !== signature) {
         destination.dataset.sig = signature;
         destination.replaceChildren(new Option('选择 '+host.label+' 的项目 · 不会同步本机文件',''),
           ...projects.map(p=>new Option(p.title+' · '+p.workDir,p.workDir)));

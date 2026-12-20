@@ -241,8 +241,8 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
       status()
       if (auth) {
         const {username:name,password}=input
-        if (!username(name) || typeof password!=='string' || password.length>256 || !password.isWellFormed() || [...password].length<10 || [...password].length>128)
-          fail('账号需为 3 至 32 位字母、数字、下划线、点或短横线，密码需为 10 至 128 个字符')
+        if (!username(name) || typeof password!=='string' || password.length>256 || !password.isWellFormed() || !/^.{6,128}$/su.test(password))
+          fail('账号需为 3 至 32 位字母、数字、下划线、点或短横线，密码需为 6 至 128 个字符')
         if (account) fail('请先退出当前账号')
         const next=ticket(await post(op==='cloudLogin'?'login':'register',{username:name,password},null,controller.signal))
         current()

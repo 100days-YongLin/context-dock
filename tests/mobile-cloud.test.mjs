@@ -86,7 +86,7 @@ test('private login persists without the password or share, all requests pin the
   const idle={username:'',running:false,online:false,pageId:'',label:'',error:''}
   assert.deepEqual(await f.status(),idle)
   await assert.rejects(f.manage(start))
-  for (const bad of [{username:'x'},{username:'abc/def'},{username:'x'.repeat(33)},{password:'x'.repeat(9)},
+  for (const bad of [{username:'x'},{username:'abc/def'},{username:'x'.repeat(33)},{password:'x'.repeat(5)},
     {password:'x'.repeat(129)},{url:'https://other.invalid'}]) await assert.rejects(f.manage({...login,...bad}))
   assert.equal(f.calls.length,0)
   const logged={...idle,username:'owner-1'}
@@ -257,4 +257,21 @@ test('a retired poll ends only that share without retrying or losing the login',
   assert.match(state.error,/分享已结束/)
   assert.equal(f.calls.filter(c=>c.route==='poll').length,1)
   assert.deepEqual(f.calls.at(-1).data,{shareId:f.calls.find(c=>c.route==='poll').data.shareId})
+})
+
+test('Mac accepts six consecutive digits and existing passwords without trimming or normalization',async t=>{
+  const f=fixture(t)
+  for (const op of ['cloudRegister','cloudLogin']) {
+    for (const password of ['12345','🌊'.repeat(5),'x'.repeat(129),'🌊'.repeat(129),'12345\ud800']) {
+      const before=f.calls.length
+      await assert.rejects(f.manage({...login,op,password}),/密码需为 6 至 128 个字符/)
+      assert.equal(f.calls.length,before)
+    }
+    for (const password of ['123456',' 1234 ','🌊'.repeat(128),login.password]) {
+      const state=await f.manage({...login,op,password})
+      assert.equal(state.username,'owner-1')
+      assert.deepEqual(f.calls.at(-1).data,{username:login.username,password})
+      await f.manage({op:'cloudLogout'})
+    }
+  }
 })

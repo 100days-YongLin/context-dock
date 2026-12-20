@@ -78,7 +78,7 @@ test('cloud management requires local same-origin JSON and never reaches LAN or 
     assert.equal((await post(login,headers)).status,403)
   assert.equal((await post(login,{'content-type':'text/plain; application/json'})).status,415)
   for (const input of [{op:'cloudRequest'},{op:'cloudStart',pageId:' '},{...login,url:'https://example.invalid'},
-    {...login,password:'123456789'},{...login,username:'用户'},{op:'cloudStop',password:auth.password},
+    {...login,password:'12345'},{...login,username:'用户'},{op:'cloudStop',password:auth.password},
     {op:'cloudStatus',token:'private-token'},{op:'cloudStart',pageId:'p',label:1}])
     assert.equal((await post(input)).status,400)
   assert.equal((await post(null,{},undefined,'{"password":"test-password",bad}')).status,400)
@@ -119,4 +119,22 @@ test('LAN and cloud stops are independent, mount changes, Hub changes and shutdo
   dashboard.stopDashboardServer()
   assert.equal(cloud.stops,3)
   assert.deepEqual(lan,['stop','closed','closed','closed'])
+})
+
+test('Dashboard counts Unicode code points and forwards passwords unchanged',async t=>{
+  const {post,cloud}=await fixture(t)
+  for (const op of ['cloudLogin','cloudRegister']) {
+    for (const password of ['12345','🌊'.repeat(5),'a'.repeat(129),'🌊'.repeat(129)]) {
+      const before=cloud.calls.length
+      const result=await post({op,...auth,password})
+      assert.equal(result.status,400)
+      assert.match(result.error,/密码需为 6 至 128 个字符/)
+      assert.equal(cloud.calls.length,before)
+    }
+    for (const password of ['123456',' 1234 ','🌊'.repeat(128),auth.password]) {
+      const input={op,...auth,password}
+      assert.equal((await post(input)).status,200)
+      assert.deepEqual(cloud.calls.at(-1),input)
+    }
+  }
 })

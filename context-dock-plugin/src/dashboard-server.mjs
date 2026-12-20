@@ -133,7 +133,7 @@ function cloudInput(input) {
   if (['cloudStatus','cloudStop','cloudLogout'].includes(op) && only()) return input
   if (['cloudLogin','cloudRegister'].includes(op) && only('username','password')) {
     if (typeof username!=='string' || !/^[a-z0-9_.-]{3,32}$/i.test(username)) throw Error('账号需为 3 至 32 位英文字母、数字、下划线、点或短横线')
-    if (typeof password!=='string' || password.length>256 || !/^.{10,128}$/su.test(password)) throw Error('密码需为 10 至 128 个字符')
+    if (typeof password!=='string' || password.length>256 || !password.isWellFormed() || !/^.{6,128}$/su.test(password)) throw Error('密码需为 6 至 128 个字符')
     return input
   }
   if (op==='cloudStart' && only('pageId','label') && typeof pageId==='string' &&

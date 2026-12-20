@@ -40,6 +40,8 @@ public final class CloudClient implements AutoCloseable {
     private final Set<Call> calls=new HashSet<>();
     private final HistoryPreview previews=new HistoryPreview();
     private Session session;
+    private CloudDevice preference, expectedDevice;
+    private String pendingChoice;
     // Only live inside the devices callback. The first select consumes the
     // offer and only a matching device may pass its output to the workspace.
     private JSONObject offered, initialOutput;
@@ -54,7 +56,10 @@ public final class CloudClient implements AutoCloseable {
     private static final class Session {
         final String token,username;
         final long expiresAt;
-        Session(JSONObject obj) throws Exception {
+        final CloudDevice restoredChoice;
+        Session(JSONObject obj) throws Exception { this(obj,false); }
+        Session(JSONObject obj,boolean local) throws Exception {
+            restoredChoice=local?CloudDevice.read(obj):null;
             token=string(obj,"token");
             username=string(obj,"username");
             Object expiry=obj.opt("expiresAt");
@@ -76,6 +81,7 @@ public final class CloudClient implements AutoCloseable {
         io.execute(()->{
             Session loaded=null;
             boolean invalid=false;
+            boolean choosing=prefs.contains("choosing");
             try {
                 String encrypted=prefs.getString("grant",null);
                 if (encrypted!=null) loaded=restore(encrypted);
@@ -87,7 +93,9 @@ public final class CloudClient implements AutoCloseable {
                 // A newer login or logout always wins over a late disk read.
                 if (loginAttempt==0) {
                     session=restored;
-                    if (discard) prefs.edit().remove("grant").apply();
+                    if (restored!=null) preference=(choosing || prefs.contains("choosing"))?
+                        CloudDevice.MANUAL:restored.restoredChoice;
+                    if (discard) prefs.edit().remove("grant").remove("choosing").apply();
                 }
                 restoring=false;
                 Runnable ready=onReady;
@@ -116,11 +124,13 @@ public final class CloudClient implements AutoCloseable {
         return generator.generateKey();
     }
 
-    private static String seal(Session grant) throws Exception {
+    private static String seal(Session grant,CloudDevice choice) throws Exception {
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key(true));
         cipher.updateAAD(BASE.getBytes(UTF_8));
-        byte[] plain=grant.info().put("token",grant.token).toString().getBytes(UTF_8);
+        JSONObject record=grant.info().put("token",grant.token);
+        if (choice!=null) record.put("preferred",choice.encode());
+        byte[] plain=record.toString().getBytes(UTF_8);
         try {
             return Base64.getEncoder().encodeToString(cipher.getIV())+"."+
                 Base64.getEncoder().encodeToString(cipher.doFinal(plain));
@@ -134,7 +144,7 @@ public final class CloudClient implements AutoCloseable {
         cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,Base64.getDecoder().decode(parts[0])));
         cipher.updateAAD(BASE.getBytes(UTF_8));
         byte[] plain=cipher.doFinal(Base64.getDecoder().decode(parts[1]));
-        try { return new Session(new JSONObject(new String(plain,UTF_8))); }
+        try { return new Session(new JSONObject(new String(plain,UTF_8)),true); }
         finally { Arrays.fill(plain,(byte)0); }
     }
 
@@ -167,7 +177,7 @@ public final class CloudClient implements AutoCloseable {
                 try {
                     grant=new Session((JSONObject)call.post(data,false));
                     if (!username.equalsIgnoreCase(grant.username)) throw new IOException();
-                    String encrypted=seal(grant);
+                    String encrypted=seal(grant,null);
                     JSONObject result=grant.info();
                     Session accepted=grant;
                     main.post(()->{
@@ -176,7 +186,8 @@ public final class CloudClient implements AutoCloseable {
                         cancelCalls();
                         clearSelection();
                         session=accepted;
-                        prefs.edit().putString("grant",encrypted).apply();
+                        preference=null;
+                        prefs.edit().remove("choosing").putString("grant",encrypted).apply();
                         if (previous!=null && !previous.token.equals(accepted.token)) revoke(previous);
                         cb.complete(result,null);
                     });
@@ -188,6 +199,45 @@ public final class CloudClient implements AutoCloseable {
                 } finally { Arrays.fill(data,(byte)0); }
             });
         } catch (Exception e) { reject(cb,"请检查账号和密码格式"); }
+    }
+
+    CloudDevice preferredDevice() { return preference; }
+
+    // Only a tap on a device card can create a preference. A sole device
+    // chosen by the relay remains eligible for ordinary single-device startup.
+    boolean enterWorkspace(String id,boolean explicit) {
+        if (closed || username().isEmpty() || !validId(id)) return false;
+        if (!explicit && preference!=null && !preference.id.equals(id)) return false;
+        select(id);
+        if (explicit) {
+            preference=CloudDevice.MANUAL;
+            pendingChoice=UUID.randomUUID().toString();
+            // Invalidate the previous choice before starting a different probe.
+            prefs.edit().putString("choosing",pendingChoice).apply();
+        } else if (preference!=null) {
+            expectedDevice=preference;
+            initialOutput=null;
+        }
+        return true;
+    }
+
+    private void rememberDevice(String pin,boolean all) {
+        String nonce=pendingChoice;
+        pendingChoice=null;
+        CloudDevice choice=CloudDevice.verified(device,pin,all);
+        if (choice==CloudDevice.MANUAL) return;
+        preference=choice;
+        Session owner=session;
+        io.execute(()->{
+            try {
+                String encrypted=seal(owner,choice);
+                main.post(()->{
+                    // A later choice, logout or new login supersedes this save.
+                    if (nonce.equals(prefs.getString("choosing",null)) && prefs.contains("grant"))
+                        prefs.edit().putString("grant",encrypted).remove("choosing").apply();
+                });
+            } catch (Exception ignored) { /* Keep manual selection on storage failure. */ }
+        });
     }
 
     public void select(String deviceId) {
@@ -229,6 +279,8 @@ public final class CloudClient implements AutoCloseable {
     }
 
     private void clearSelection() {
+        expectedDevice=null;
+        pendingChoice=null;
         device=pageId=connectionId="";
         canvasIds=Collections.emptySet();
     }
@@ -252,6 +304,7 @@ public final class CloudClient implements AutoCloseable {
         if (!first && all!=wasAll) return false;
         Object identity=view.opt("connectionId");
         String pin=identity instanceof String && ((String)identity).matches("[0-9a-f]{64}")?(String)identity:"";
+        if (first && expectedDevice!=null && !expectedDevice.matches(device,pin,all)) return false;
         if ((!first && !connectionId.isEmpty() && !connectionId.equals(pin)) || (all && pin.isEmpty())) return false;
         Set<String> ids=Collections.emptySet();
         if (all) {
@@ -266,7 +319,11 @@ public final class CloudClient implements AutoCloseable {
             }
             if (!ids.contains(id)) return false;
         }
-        if (first) connectionId=pin; // Legacy selections cannot acquire a pin later.
+        if (first) {
+            connectionId=pin; // Legacy selections cannot acquire a pin later.
+            expectedDevice=null;
+            if (pendingChoice!=null) rememberDevice(pin,all);
+        }
         canvasIds=ids;
         pageId=id;
         if (!pin.isEmpty()) previews.snapshot(view,android.os.SystemClock.elapsedRealtime());
@@ -289,6 +346,15 @@ public final class CloudClient implements AutoCloseable {
 
     public void devices(LanClient.Callback<JSONObject> cb) {
         listDevices(false,cb);
+    }
+
+    void cancelDirectory() {
+        if (closed || recovering || !device.isEmpty()) return;
+        calls.removeIf(call->{
+            if (!"devices".equals(call.endpoint)) return false;
+            cancel(call);
+            return true;
+        });
     }
 
     void listDevices(boolean autoEnter,LanClient.Callback<JSONObject> cb) {
@@ -354,7 +420,12 @@ public final class CloudClient implements AutoCloseable {
         }
         if (write) previews.clear();
         HistoryPreview.Read read="mindflow.readChat".equals(op)?previews.begin(input):null;
-        request(op,input,false,write,snapshot?()->recover(mask,pageId,cb):null,(JSONObject output,String error)->{
+        boolean restoringDevice=snapshot && expectedDevice!=null;
+        request(op,input,false,write,snapshot && !restoringDevice?()->recover(mask,pageId,cb):null,(JSONObject output,String error)->{
+            if (restoringDevice && error!=null && session!=null) {
+                chooseAgain("无法核验上次选择的电脑",cb);
+                return;
+            }
             if (error==null && (snapshot || write)) {
                 JSONObject view="mindflow.stopNode".equals(op)?output.optJSONObject("snapshot"):output;
                 if (!(snapshot ? acceptSnapshot(view,pageId) : pageId.equals(projectedPage(view)))) {
@@ -506,19 +577,22 @@ public final class CloudClient implements AutoCloseable {
         offered=initialOutput=null;
         selection++;
         recovering=false;
-        for (Call call:calls) {
-            call.cancelled=true;
-            HttpsURLConnection conn=call.active;
-            if (conn!=null) io.execute(conn::disconnect);
-        }
+        for (Call call:calls) cancel(call);
         calls.clear();
+    }
+
+    private void cancel(Call call) {
+        call.cancelled=true;
+        HttpsURLConnection conn=call.active;
+        if (conn!=null) io.execute(conn::disconnect);
     }
 
     private void forget() {
         cancelCalls();
         session=null;
         clearSelection();
-        prefs.edit().remove("grant").apply();
+        preference=null;
+        prefs.edit().remove("choosing").remove("grant").apply();
     }
 
     private static void revoke(Session grant) { revoke(grant,null); }
@@ -591,6 +665,7 @@ public final class CloudClient implements AutoCloseable {
             if (cancelled || (owner!=null && owner.expiresAt<=System.currentTimeMillis())) throw new IOException();
             HttpsURLConnection conn=(HttpsURLConnection)new URL(BASE+endpoint).openConnection();
             active=conn;
+            boolean consumed=false;
             try {
                 if (cancelled) throw new IOException();
                 conn.setInstanceFollowRedirects(false);
@@ -628,6 +703,7 @@ public final class CloudClient implements AutoCloseable {
                     ByteArrayOutputStream bytes=new ByteArrayOutputStream();
                     byte[] buf=new byte[8192];
                     for (int count;(count=bounded.read(buf))!=-1;) bytes.write(buf,0,count);
+                    consumed=true; // EOF reached. Closing the stream releases the pooled connection.
                     JSONObject json=new JSONObject(bytes.toString("UTF-8"));
                     if (!ok || !Boolean.TRUE.equals(json.opt("ok"))) {
                         String message=json.optString("error","");
@@ -639,7 +715,7 @@ public final class CloudClient implements AutoCloseable {
                 }
             } finally {
                 active=null;
-                conn.disconnect();
+                if (!consumed || cancelled) conn.disconnect();
             }
         }
     }

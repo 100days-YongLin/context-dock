@@ -193,6 +193,86 @@ public final class FeedTest extends Instrumentation {
         return field.get(view);
     }
 
+    // Join a simulated overview poll so open() cannot start transport work.
+    private void openWhileReading(JSONObject selected) throws Exception {
+        set(workspace,"reading",true);
+        Method open=WorkspaceView.class.getDeclaredMethod("open",JSONObject.class);
+        open.setAccessible(true);
+        open.invoke(workspace,selected);
+    }
+
+    private void earlyDraft(Host host,String theme) throws Exception {
+        ui(()->{
+            set(workspace,"paused",false);
+            set(workspace,"snapshotUntil",android.os.SystemClock.elapsedRealtime()+60000);
+            openWhileReading(task);
+            android.widget.EditText input=(android.widget.EditText)field(workspace,"editor");
+            check(input.isShown() && input.requestFocus(),"draft hidden without summary");
+            input.setText("请整理本轮反馈");
+            check(field(workspace,"task")==null && field(workspace,"chat")==null,"unverified history");
+            check(!find(workspace,"同步中").isEnabled() && !find(workspace,"引用文件").isEnabled(),
+                "early action enabled");
+            find(workspace,"同步中").performClick();
+            workspace.pickTextFile();
+            check(!(boolean)field(workspace,"writing") && field(workspace,"textFile")==null,"early dispatch");
+            check(workspace.back(),"back during read");
+            openWhileReading(task);
+            check("请整理本轮反馈".contentEquals(input.getText()),"lost early draft");
+            JSONObject replacement=new JSONObject(task.toString()).put("orcaSessionId","new-session");
+            JSONObject changed=new JSONObject(page.toString()).put("nodes",new JSONArray().put(replacement));
+            Method snapshot=WorkspaceView.class.getDeclaredMethod("applySnapshot",JSONObject.class,String.class);
+            snapshot.setAccessible(true);
+            snapshot.invoke(workspace,new JSONObject().put("pages",new JSONArray().put(changed)),"");
+            check(field(workspace,"node")==null,"replacement kept old chat");
+            openWhileReading(replacement);
+            check(input.length()==0,"old draft followed replacement");
+            check(workspace.back(),"return after replacement");
+            set(workspace,"page",page);
+            openWhileReading(task);
+            check("请整理本轮反馈".contentEquals(input.getText()),"old binding draft lost");
+            input.requestFocus();
+            input.setSelection(2);
+        });
+        shot(host,workspace,"sync-"+theme,"返回","更多");
+        ui(()->{
+            Method read=WorkspaceView.class.getDeclaredMethod("completeRead",JSONObject.class,JSONObject.class);
+            read.setAccessible(true);
+            read.invoke(workspace,task,history);
+            ((Handler)field(workspace,"handler")).removeCallbacks((Runnable)field(workspace,"poll"));
+            android.widget.EditText input=(android.widget.EditText)field(workspace,"editor");
+            check(input.hasFocus() && input.getSelectionStart()==2 && "请整理本轮反馈".contentEquals(input.getText()),
+                "verified history disturbed draft");
+            check(find(workspace,"排队发送").isEnabled() && find(workspace,"引用文件").isEnabled(),"verified queue");
+            input.setText("");
+        });
+    }
+
+    private void checkTail(Host host) throws Exception {
+        ui(()->{
+            JSONArray entries=new JSONArray();
+            for (int i=0;i<80;i++) entries.put(entry(i,"message","历史消息 "+i));
+            entries.put(entry(80,"message",new String(new char[850]).replace('\0','文')));
+            set(workspace,"chat",new JSONObject().put("entries",entries));
+            set(workspace,"follow",true);
+            paint();
+        });
+        shot(host,workspace,"long-tail");
+        AtomicReference<View> last=new AtomicReference<>();
+        ui(()->{
+            WorkspaceFeed feed=(WorkspaceFeed)field(workspace,"feed");
+            last.set(feed.list.getChildAt(feed.list.getChildCount()-1));
+            check(feed.list.getLastVisiblePosition()==80 && last.get().getBottom()<=feed.list.getHeight(),
+                "oversized tail "+feed.list.getLastVisiblePosition()+" bottom "+last.get().getBottom()+" height "+feed.list.getHeight());
+            set(workspace,"chat",new JSONObject(field(workspace,"chat").toString()));
+            paint();
+        });
+        waitForIdleSync();
+        ui(()->{
+            WorkspaceFeed feed=(WorkspaceFeed)field(workspace,"feed");
+            check(last.get()==feed.list.getChildAt(feed.list.getChildCount()-1),"identical history rebuilt");
+        });
+    }
+
     private void composer(Host host,String theme) throws Exception {
         ui(()->{
             android.widget.EditText input=(android.widget.EditText)field(workspace,"editor");
@@ -283,12 +363,7 @@ public final class FeedTest extends Instrumentation {
                 find(workspace,"脑图").performClick();
             });
             shot(host,workspace,"return-"+theme,"脑图","列表");
-            ui(()->{
-                set(workspace,"node",task);
-                set(workspace,"chat",history);
-                set(workspace,"paused",false);
-                paint();
-            });
+            earlyDraft(host,theme);
             shot(host,workspace,"chat-"+theme,"停止","刷新","引用文件");
             ui(()->{
                 check(!labels(workspace).contains("误报"),"unverified hint");
@@ -303,6 +378,7 @@ public final class FeedTest extends Instrumentation {
                 ui(()->check(labels(workspace).contains("统计表.csv"),"expanded file section"));
             }
             composer(host,theme);
+            checkTail(host);
             ui(()->{
                 set(workspace,"node",new JSONObject(task.toString()).put("queueFailed",true)
                     .put("queuePaused",true).put("canQueue",false).put("guidance",""));

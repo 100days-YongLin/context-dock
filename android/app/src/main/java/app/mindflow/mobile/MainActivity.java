@@ -168,11 +168,10 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         account.resume();
     }
 
-    private void enterCloud(String deviceId) {
-        if (!foreground || connection.lan || workspace != null || cloud.username().isEmpty()) return;
+    private void enterCloud(String deviceId, boolean explicit) {
+        if (!foreground || connection.lan || workspace != null || !cloud.enterWorkspace(deviceId, explicit)) return;
         account.pause();
         account.setVisibility(View.GONE);
-        cloud.select(deviceId);
         int generation = ++workspaceGeneration;
         workspace = new WorkspaceView(this, cloud, () -> {
             if (generation == workspaceGeneration) leaveCloud();

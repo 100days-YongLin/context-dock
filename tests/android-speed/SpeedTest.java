@@ -287,6 +287,13 @@ public final class SpeedTest extends Instrumentation {
                 protected URLConnection openConnection(URL url){return new Relay(url);}
             });
             if (mode.equals("seed")) seed();
+            else if (mode.startsWith("journey")) {
+                Relay.prepare();
+                Relay.revision=mode.equals("journeyMultiRestart")?"1":"0";
+                Journey journey=new Journey(this);
+                activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                report.append(journey.run(activity,this::tap));
+            }
             else if (mode.equals("body") || mode.equals("mismatch") || mode.equals("swap")) body();
             else if (mode.equals("isolate")) isolation();
             else if (mode.equals("stale")) staleHistory();

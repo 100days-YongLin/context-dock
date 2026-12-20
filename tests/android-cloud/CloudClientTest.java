@@ -33,6 +33,7 @@ public final class CloudClientTest extends Instrumentation {
     private static volatile String directory;
     private static volatile JSONObject initial;
     private static volatile boolean requestedInitial;
+    private static volatile int sampleDelay;
     private static final CountDownLatch oldChat=new CountDownLatch(1),finishChat=new CountDownLatch(1),
         chatSent=new CountDownLatch(1);
     private static volatile boolean delayChat,delayOverview;
@@ -69,6 +70,7 @@ public final class CloudClientTest extends Instrumentation {
             check(getRequestProperty("Content-Type").startsWith("application/json"),"JSON");
             String auth=getRequestProperty("Authorization");
             try {
+                if (sampleDelay>0) Thread.sleep(sampleDelay);
                 JSONObject body=new JSONObject(sent.toString("UTF-8"));
                 if ("login".equals(path)) {
                     check(auth==null && body.getString("password").equals(expectedPassword),"password unchanged");
@@ -137,6 +139,8 @@ public final class CloudClientTest extends Instrumentation {
                         JSONObject out=new JSONObject().put("fixture",true);
                         if (op.equals("mindflow.stopNode")) out.put("snapshot",snapshot);
                         else if (!op.equals("mindflow.readChat")) out=snapshot.put("fixture",true);
+                        else out.put("orcaSessionId","s").put("entries",new org.json.JSONArray()
+                            .put(new JSONObject().put("role","assistant").put("text","fresh fixture")));
                         response=op.equals("mindflow.claimDelivery")?"{\"ok\":true,\"base64\":\"YWJj\"}":
                             new JSONObject().put("ok",true).put("output",out).toString();
                     }
@@ -225,6 +229,80 @@ public final class CloudClientTest extends Instrumentation {
         initial=null;
         firstRead(true,"mac",false); // Older relay or optional read timed out.
         runOnMainSync(()->client.select(""));
+    }
+
+    private void preferredStartup(Context ctx) throws Exception {
+        android.content.SharedPreferences prefs=ctx.getSharedPreferences("app.mindflow.mobile.cloud.v1",0);
+        check(client.preferredDevice()==null,"automatic entry must not authorize future multi-device selection");
+        online="replacement,mac";
+        sampleDelay=180;
+        int before=total.get();
+        long start=System.nanoTime();
+        JSONObject list=this.<JSONObject>await(cb->client.listDevices(true,cb),true);
+        check(list.getJSONArray("devices").length()==2,"old relay directory");
+        runOnMainSync(()->check(client.enterWorkspace("mac",true),"manual choice"));
+        snapshot(true);
+        long first=System.nanoTime()-start;
+        check(total.get()==before+2,"first selection uses directory plus snapshot");
+        JSONObject target=new JSONObject().put("pageId","A").put("nodeId","n").put("expectedSessionId","s");
+        this.<JSONObject>await(cb->client.api("readChat",target,cb),true);
+        long firstChat=System.nanoTime()-start;
+        check(total.get()==before+3,"one fresh history after explicit entry");
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while (prefs.contains("choosing") && System.nanoTime()<end) Thread.sleep(10);
+        String stored=prefs.getString("grant","");
+        check(!stored.isEmpty() && !stored.contains(PIN) && !stored.contains("fixture-A") &&
+            !stored.contains(TOKEN) && !prefs.contains("choosing"),"encrypted choice");
+        reopen(ctx);
+        before=total.get();
+        start=System.nanoTime();
+        runOnMainSync(()->{
+            CloudDevice last=client.preferredDevice();
+            check(last!=null && last.id.equals("mac"),"restore exact ID");
+            check(!client.enterWorkspace("replacement",false),"no other device on resume");
+            check(client.enterWorkspace(last.id,false),"start preferred");
+        });
+        snapshot(true);
+        long restored=System.nanoTime()-start;
+        check(total.get()==before+1 && lastDevice.equals("mac") && requestedPage.isEmpty()
+            && "mindflow.getSnapshot".equals(op) && client.pinnedWorkspace(),"only one verified probe");
+        JSONObject chat=this.<JSONObject>await(cb->client.api("readChat",target,cb),true);
+        long restoredChat=System.nanoTime()-start;
+        sampleDelay=0;
+        check(total.get()==before+2 && chat.getString("orcaSessionId").equals("s")
+            && chat.getJSONArray("entries").getJSONObject(0).getString("text").equals("fresh fixture"),
+            "verified startup then exactly one fresh read");
+        System.out.println("directory+snapshot ms="+first/1e6+" preferred ms="+restored/1e6+
+            " with chat ms="+firstChat/1e6+" preferred with chat ms="+restoredChat/1e6);
+        runOnMainSync(()->client.select(""));
+        await(client::devices,true);
+        check(!requestedInitial && !client.hasSelection(),"back stays in device list");
+        directory="A,B";
+        runOnMainSync(()->check(client.enterWorkspace("mac",false),"scope probe"));
+        snapshot(false);
+        check(!client.hasSelection(),"matching ID and pin cannot expand the scope");
+        directory=null;
+        for (String changed:new String[]{PIN.replace('a','b'),null,PIN}) {
+            identity=changed;
+            retired=PIN.equals(changed);
+            online="replacement";
+            before=total.get();
+            runOnMainSync(()->check(client.enterWorkspace("mac",false),"read original share only"));
+            snapshot(false);
+            check(!client.hasSelection() && total.get()==before+1 && lastDevice.equals("mac"),
+                "missing, replaced or offline device cannot fall through to a different device");
+        }
+        retired=false;
+        online="mac";
+        identity=null;
+        runOnMainSync(()->check(client.enterWorkspace("replacement",true),"new explicit choice"));
+        snapshot(true);
+        reopen(ctx);
+        check(client.preferredDevice()==CloudDevice.MANUAL,"legacy device supersedes prior preference safely");
+        identity=PIN;
+        this.<JSONObject>await(cb->client.login("User.1",SECRET,cb),true);
+        reopen(ctx);
+        check(client.preferredDevice()==null,"new login clears previous choice");
     }
 
     private void bindOriginal(String pin) throws Exception {
@@ -446,6 +524,7 @@ public final class CloudClientTest extends Instrumentation {
         check(client.username().equals("user.1"),"keystore restore");
         check(await(client::devices,true).getJSONArray("devices").length()==1 && !requestedInitial,"device list");
         initialSnapshots();
+        preferredStartup(ctx);
         runOnMainSync(()->client.select("mac"));
         int before=total.get();
         this.<JSONObject>await(cb->client.api("unshare",null,cb),false);

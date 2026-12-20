@@ -76,3 +76,26 @@ PREVIEW=required bash tests/android-speed/body.sh "$run/candidate.apk" "$run/aft
 - snapshot 表示首开看到快照摘要，cache 表示再次打开看到已读取的 A Message 0，history 表示直接看到本轮新正文。current_ms 始终等到新正文提交。0 ms 和短延时下允许直接显示新正文。
 - required 在 900 和 5000 ms 下要求预览帧早于历史响应。swap 先打开 A 建立缓存，再切到同节点 ID、不同会话的 B，逐帧检查加载期间不得显示 A 的摘要或正文，并要求看到 B 的摘要及新正文。
 - sources 给出各来源的样本数。模拟延时仅施加于历史请求，时间包括模拟器调度误差。5000 ms 单次值只用于复现慢响应，无统计推断意义。
+
+## 已登录冷启动至可以发送
+
+沿用上面的专用 Android 15 模拟器、独立 ADB、临时签名、HOME 和 SDK 环境。在仓库根目录执行以下命令。两个版本使用同一套测试、相同的单设备合并响应和相同的双设备目录。
+
+```bash
+set -eu
+run=$(mktemp -d /private/tmp/mf-journey.XXXXXXXX)
+mkdir "$run/tmp"
+export TMPDIR="$run/tmp"
+git archive 9671b26 android | tar -xf - -C "$run"
+bash tests/android-load/build.sh "$run/android" "$run/head.apk" android-speed
+bash tests/android-load/build.sh android "$run/current.apk" android-speed
+bash tests/android-speed/journey.sh "$run/head.apk" "$run/head" bundled
+bash tests/android-speed/journey.sh "$run/current.apk" "$run/new" journeyNew
+```
+
+默认每个手机请求独立模拟 DELAY=1000 毫秒，COUNT=3 轮计入统计，另有一轮预热。脚本清空专用测试包并写入虚构登录，在新进程启动 Activity，双设备首次手选 Demo 后另起进程复用该包数据重开。单设备单独重置后自动进入。重开使用不同的新正文，防止旧正文满足结束条件。测试包没有联网权限，只接受模拟登录和读取。
+
+- devices 是启动到双设备列表，select 是点击进入到工作区，未出现设备选择时两者记 0。workspace 从 Activity 启动前计至工作区标题和列表按钮可见，包含手选耗时。navigate 是切换列表到点击任务。
+- preview、input、fresh、ready 均从点击任务计时。input 要求可见、启用且可编辑，随后实际请求焦点并写入虚构草稿。fresh 要求本次新正文完整可见。ready 同时要求新正文、原草稿和可点击的发送按钮，检查同步期间未提前启用发送，绝不点击发送。
+- total 直接测量 Activity 启动至 ready。逐轮等于 workspace + navigate + ready。各列取独立中位数。界面时间使用帧提交回调，不包含进程拉起、样例生成、输入法弹出、人工阅读或真实公网耗时。
+- before 和 requests 分别是进入工作区及达到 ready 时设备列表、快照、历史的累计请求次数。单设备的目录响应内含预制快照，未额外模拟中继至电脑的耗时。journeyNew 要求双设备重开直接核验快照，且在秒级延迟下历史返回前可写草稿。

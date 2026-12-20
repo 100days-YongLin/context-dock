@@ -72,8 +72,8 @@ final class Relay extends HttpsURLConnection {
         boolean auto=devices.incrementAndGet()==1 && !profile.equals("baseline");
         if (auto ? body.length()!=1 || !Boolean.TRUE.equals(body.opt("initialSnapshot")) : body.length()!=0)
             throw new IOException("wrong devices request");
-        boolean multiple=mode.equals("multiple");
-        if (auto && profile.equals("bundled") && !multiple && !mode.equals("fallback"))
+        boolean multiple=mode.equals("multiple") || mode.startsWith("journeyMulti");
+        if (auto && (profile.equals("bundled") || profile.equals("journeyNew")) && !multiple && !mode.equals("fallback"))
             return samples.get("initial"+revision);
         return directory(multiple).toString().getBytes(UTF_8);
     }

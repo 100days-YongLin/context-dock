@@ -275,7 +275,8 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private String owner() {
-        return scope(str(page,"id"))+str(node,"id")+"\n"+str(node,"orcaSessionId");
+        return scope(str(page,"id"))+scope(str(node,"id"))+scope(str(node,"runtime"))
+            +scope(str(node,"agent"))+scope(str(node,"planId"))+str(node,"orcaSessionId");
     }
 
     private void showPicker() {
@@ -324,6 +325,7 @@ public final class WorkspaceView extends FrameLayout {
             JSONObject current=find(array(page,"nodes"),str(next,"id"));
             if (current==null || !str(current,"orcaSessionId").equals(str(next,"orcaSessionId"))
                     || !str(current,"runtime").equals(str(next,"runtime"))
+                    || !str(current,"planId").equals(str(next,"planId"))
                     || !str(current,"agent").equals(str(next,"agent"))) {
                 status("任务或会话已变化，请重新选择。");
                 refresh();
@@ -349,10 +351,7 @@ public final class WorkspaceView extends FrameLayout {
         formKey="";
         approval.removeAllViews();
         feed.clear();
-        changing=true;
-        editor.setText(drafts.get(owner()));
-        editor.setSelection(editor.length());
-        changing=false;
+        restoreDraft();
         status("");
         if (node==null) {
             paint();
@@ -367,8 +366,8 @@ public final class WorkspaceView extends FrameLayout {
             JSONObject preview=null;
             if (bound && pendingFile.isEmpty() && !uncertain.contains(owner()))
                 preview=cloud!=null?cloud.preview(page,node):lan.preview(page,node);
-            if (preview==null) mask("正在读取对话…");
-            else paint(preview);
+            if (bound) paint(true,preview);
+            else mask("正在读取对话…");
             // A bound readChat verifies page, task and session on both transports.
             if (join) return; // Existing snapshot will resolve the selected task.
             if (bound && (superseded || android.os.SystemClock.elapsedRealtime()<snapshotUntil)) {
@@ -507,8 +506,11 @@ public final class WorkspaceView extends FrameLayout {
         JSONObject next=find(array(page,"nodes"),str(node,"id"));
         String sid=str(node,"orcaSessionId");
         if (next==null || (!sid.isEmpty() && !sid.equals(str(next,"orcaSessionId"))) ||
-                !str(node,"runtime").equals(str(next,"runtime"))) {
-            drafts.remove(owner());
+                !str(node,"runtime").equals(str(next,"runtime")) ||
+                !str(node,"agent").equals(str(next,"agent")) ||
+                !str(node,"planId").equals(str(next,"planId"))) {
+            // Keep a draft only under its original binding, never the replacement.
+            if (next==null) drafts.remove(owner());
             pendingForms.remove(owner());
             clearFile();
             open(null);
@@ -573,12 +575,20 @@ public final class WorkspaceView extends FrameLayout {
         }
     }
 
+    private void restoreDraft() {
+        changing=true;
+        editor.setText(drafts.get(owner()));
+        editor.setSelection(editor.length());
+        changing=false;
+    }
+
     private void completeRead(JSONObject next,JSONObject history) {
         String previous=owner();
         node=next;
         if (!previous.equals(owner())) {
-            String draft=drafts.remove(previous);
-            if (draft!=null) drafts.put(owner(),draft);
+            // An unbound task may have been started by another device.
+            // Its new session must not inherit a locally composed message.
+            restoreDraft();
             if (uncertain.remove(previous)) uncertain.add(owner());
         }
         reading=false;
@@ -598,11 +608,11 @@ public final class WorkspaceView extends FrameLayout {
         return owner()+"\n"+str(question,"id")+"\n"+question.optLong("ordinal",-1);
     }
 
-    private void paint() { paint(null); }
+    private void paint() { paint(false,null); }
 
     // Preview text goes only to the feed. Leave chat and task unset until
     // finishHistory verifies the session, including during a snapshot poll.
-    private void paint(JSONObject preview) {
+    private void paint(boolean syncing,JSONObject preview) {
         cover.setVisibility(GONE);
         content.setVisibility(picker==null?VISIBLE:GONE);
         boolean tasks=node==null;
@@ -612,29 +622,41 @@ public final class WorkspaceView extends FrameLayout {
         titles.setFocusable(selectable);
         subtitle.setTextColor(selectable?w.accent:w.muted);
         if (picker!=null) picker.update(canvasIndex,str(page,"id"));
-        back.setText(tasks?exitLabel():"返回");
-        title.setText(str(tasks?page:node,"title"));
+        setLabel(back,tasks?exitLabel():"返回");
+        setLabel(title,str(tasks?page:node,"title"));
         feed.list.setVisibility(tasks?GONE:VISIBLE);
         if (tasks) overview.submit(page);
         else {
             overview.setVisibility(GONE);
-            feed.show(page,node,preview==null?chat:preview,follow);
+            if (!syncing || preview!=null) feed.show(page,node,syncing?preview:chat,follow);
         }
         follow=false;
         updateJump();
-        if (tasks || preview!=null) {
-            subtitle.setText(preview!=null?"近期消息 · 正在刷新…":
+        if (tasks || syncing) {
+            setLabel(subtitle,syncing?(preview==null?"正在同步对话…":"近期消息 · 正在同步…"):
                 (selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
-            for (View v : new View[]{bar,stop,suggestions,approval,guidance,details}) v.setVisibility(GONE);
+            for (View v : new View[]{stop,suggestions,approval,guidance,details}) v.setVisibility(GONE);
+            boolean draft=syncing && new WorkspaceTaskState(node,null).compose();
+            bar.setVisibility(draft?VISIBLE:GONE);
+            if (draft) {
+                editor.setHint("可先写草稿，核验后发送");
+                send.setText("同步中");
+                enable(send,false);
+                toolbar.bind(owner(),node,java.util.Collections.emptyList(),false,"",false,false);
+            }
             return;
         }
         paintControls();
     }
 
+    private static void setLabel(TextView view,String value) {
+        if (!TextUtils.equals(view.getText(),value)) view.setText(value);
+    }
+
     private void paintControls() {
         task=new WorkspaceTaskState(node,chat);
         String state=task.state;
-        subtitle.setText(label(state)+"  ·  "+engine(node));
+        setLabel(subtitle,label(state)+"  ·  "+engine(node));
         String info=str(node,"host"), time=WorkspaceWidgets.activityTime(node);
         if (!time.isEmpty()) info+=(info.isEmpty()?"":" · ")+"最近活动 "+time;
         String queued=WorkspaceWidgets.queueLabel(node);
@@ -696,7 +718,7 @@ public final class WorkspaceView extends FrameLayout {
             if (task.failed || task.paused) hint="请在电脑核对并恢复队列。";
             else hint=task.issue("");
         }
-        guidance.setText(hint);
+        setLabel(guidance,hint);
         guidance.setVisibility(hint.isEmpty()?GONE:VISIBLE);
         updateSend();
     }
@@ -853,7 +875,8 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void chooseFile(JSONObject file) {
-        if (closed || paused || writing || downloading || !pendingFile.isEmpty() || node==null || task==null) return;
+        if (closed || paused || writing || downloading || checkingWrite || !pendingFile.isEmpty()
+                || node==null || task==null || !feed.list.isShown()) return;
         String id=str(file,"id");
         if (id.isEmpty() || find(array(chat,"files"),id)==null) return;
         String name=str(file,"name").replaceAll("[/\\\\\\p{Cntrl}\\u202a-\\u202e\\u2066-\\u2069]","_");

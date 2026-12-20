@@ -13,7 +13,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -23,7 +23,7 @@ import static app.mindflow.mobile.WorkspaceProtocol.str;
 final class CloudView extends ScrollView {
     private final WorkspaceWidgets ui;
     private final CloudClient client;
-    private final Consumer<String> enter;
+    private final BiConsumer<String,Boolean> enter;
     private final Runnable nearby;
     private final LinearLayout body;
     private final Runnable poll = this::refresh;
@@ -35,11 +35,11 @@ final class CloudView extends ScrollView {
     private EditText user, password;
     private String account = "", signature;
     private int generation, loginAttempt;
-    private boolean active, loggingIn;
+    private boolean active, loggingIn, loading;
     // Only the first non-empty result after launch or login can select a computer.
     private boolean autoEnter;
 
-    CloudView(WorkspaceWidgets ui, CloudClient client, Consumer<String> enter, Runnable nearby, boolean autoEnter) {
+    CloudView(WorkspaceWidgets ui, CloudClient client, BiConsumer<String,Boolean> enter, Runnable nearby, boolean autoEnter) {
         super(ui.activity);
         this.ui = ui;
         this.client = client;
@@ -75,7 +75,9 @@ final class CloudView extends ScrollView {
 
     void pause() {
         active = false;
+        loading = false;
         generation++;
+        client.cancelDirectory();
         removeCallbacks(poll);
         if (list != null) {
             list.removeAllViews();
@@ -94,6 +96,16 @@ final class CloudView extends ScrollView {
             if (user == null) showLogin(account.isEmpty() ? "" : "登录已失效，请重新登录。");
             else setLoginBusy(loggingIn);
         } else {
+            CloudDevice last = autoEnter ? client.preferredDevice() : null;
+            if (last != null) {
+                // Consume before entering. Back, a missing share, or a changed
+                // identity must return to manual selection, even with one device.
+                autoEnter = false;
+                if (last != CloudDevice.MANUAL) {
+                    enter.accept(last.id, false);
+                    return;
+                }
+            }
             if (current.equals(account)) refresh();
             else loadDevices(reset(current));
         }
@@ -102,6 +114,7 @@ final class CloudView extends ScrollView {
     private LinearLayout reset(String username) {
         generation++;
         removeCallbacks(poll);
+        loading = false;
         account = username;
         if (password != null) password.setText("");
         password = user = null;
@@ -269,7 +282,7 @@ final class CloudView extends ScrollView {
     }
 
     private void refresh() {
-        if (!active || list == null) return;
+        if (!active || list == null || loading) return;
         removeCallbacks(poll);
         if (!account.equals(client.username())) {
             showLogin("登录已失效，请重新登录。");
@@ -280,9 +293,11 @@ final class CloudView extends ScrollView {
 
     private void loadDevices(LinearLayout header) {
         // CloudClient always posts to main. Start I/O before inflating the device UI.
+        loading = true;
         int request = ++generation;
         client.listDevices(autoEnter, (result, error) -> {
             if (!active || request != generation) return;
+            loading = false;
             refresh.setEnabled(true);
             if (!account.equals(client.username())) {
                 showLogin("登录已失效，请重新登录。");
@@ -299,7 +314,7 @@ final class CloudView extends ScrollView {
                     autoEnter = false;
                     String only = devices.length() == 1 ? str(devices.optJSONObject(0), "id") : "";
                     if (!only.isEmpty()) {
-                        enter.accept(only);
+                        enter.accept(only, false);
                         return;
                     }
                 }
@@ -334,7 +349,7 @@ final class CloudView extends ScrollView {
         labels.addView(ui.text(str(device, "label"), 15, ui.muted, false));
         card.addView(labels, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
         Button open = ui.button("进入", true, () -> {
-            if (active && card.getParent() == list && account.equals(client.username())) enter.accept(id);
+            if (active && card.getParent() == list && account.equals(client.username())) enter.accept(id, true);
         });
         open.setMinHeight(ui.dp(48));
         card.addView(open);

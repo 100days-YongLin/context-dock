@@ -38,12 +38,28 @@ final class WorkspaceFeed extends BaseAdapter {
     private boolean tasks;
     private MindMapLayout taskGraph;
     private int revision;
+    private int alignRevision=-1;
 
     WorkspaceFeed(WorkspaceWidgets widgets, Consumer<JSONObject> open, Consumer<JSONObject> save) {
         w=widgets;
         this.open=open;
         this.save=save;
         list=new ListView(w.activity) {
+            @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
+                super.onLayout(changed,l,t,r,b);
+                if (alignRevision==revision && getChildCount()>0 && getLastVisiblePosition()==getCount()-1) {
+                    alignRevision=-1;
+                    View last=getChildAt(getChildCount()-1);
+                    // ListView caps one scroll at a viewport. A single Markdown
+                    // message can span several. Stop if no progress is possible.
+                    int edge=getHeight()-getPaddingBottom();
+                    while (last.getBottom()>edge && getHeight()>getPaddingTop()+getPaddingBottom()+1) {
+                        int before=last.getBottom();
+                        scrollListBy(before-edge);
+                        if (last.getBottom()>=before || last.getParent()!=this) break;
+                    }
+                }
+            }
             @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight) {
                 // The new height is already installed. Compare with the old viewport
                 // so opening the IME follows the tail only when it was in view.
@@ -80,16 +96,10 @@ final class WorkspaceFeed extends BaseAdapter {
     }
 
     void latest() {
-        int ver=revision;
-        list.post(()->{
-            if (ver!=revision || tasks || getCount()==0) return;
-            list.setSelection(getCount()-1);
-            list.post(()->{
-                if (ver!=revision || list.getChildCount()==0) return;
-                View last=list.getChildAt(list.getChildCount()-1);
-                list.scrollListBy(Math.max(0,last.getBottom()-list.getHeight()+list.getPaddingBottom()));
-            });
-        });
+        if (tasks || (rows.isEmpty() && deliveries.isEmpty())) return;
+        // Select before layout so a long chat doesn't first inflate the oldest Markdown rows.
+        alignRevision=revision;
+        list.setSelection(getCount()-1);
     }
 
     private boolean bottom() {

@@ -40,9 +40,10 @@ async function fixture(t,width=1280) {
         if (input.pageId) Object.assign(state,{running:true,autoConnect:true,pageId:input.pageId,label:page.title})
         break
       case 'cloudStart':Object.assign(state,{running:true,autoConnect:input.remember===true,pageId:input.pageId,label:input.label});break
-      case 'cloudStop':Object.assign(state,signedOut(),{username:state.username});break
-      case 'cloudLogout':Object.assign(state,signedOut());break
+      case 'cloudStop':delete state.allPages;Object.assign(state,signedOut(),{username:state.username});break
+      case 'cloudLogout':delete state.allPages;Object.assign(state,signedOut());break
     }
+    if (input.allPages===true) state.allPages=true
     return reply(state)
   })
   const control=op=>p.locator('[data-cloud="'+op+'"]')
@@ -63,6 +64,8 @@ test('local account credentials, one-click scoped connection and independent sto
   await control('cloudLogin').waitFor()
   assert.equal(await p.getAttribute('#mobile-pair-btn','aria-label'),'账号和设备')
   for (const phrase of [page.title,'同一账号','服务器','重启','自动连接']) assert.ok((await form.innerText()).includes(phrase))
+  assert.ok(await form.getByRole('radio',{name:'全部画布'}).isChecked())
+  assert.match(await form.innerText(),/未来新增/)
   await capture('login')
   const user=p.locator('#phone-account-name'),pass=p.locator('#phone-account-password')
   await user.fill('??')
@@ -84,7 +87,7 @@ test('local account credentials, one-click scoped connection and independent sto
   await control('cloudRegister').evaluate(b=>{b.click();b.click()})
   await control('cloudStop').waitFor()
   for (const op of ['cloudLogin','cloudRegister']) {
-    assert.deepEqual(calls.filter(c=>c.op===op),[{op,username:'Example_1',pageId:page.id}])
+    assert.deepEqual(calls.filter(c=>c.op===op),[{op,username:'Example_1',pageId:page.id,allPages:true}])
   }
   assert.ok(!calls.some(c=>c.op==='cloudStart'))
   assert.ok(state.autoConnect && state.running)
@@ -92,11 +95,16 @@ test('local account credentials, one-click scoped connection and independent sto
   assert.equal(await pass.count(),0)
   assert.equal(await form.locator('b').count(),0)
   for (const phrase of [page.title,'同一账号','服务器','重启']) assert.ok((await form.innerText()).includes(phrase))
+  assert.equal(await form.getByRole('radio').count(),0)
+  assert.equal(await form.locator('.phone-account-scope strong').innerText(),'全部画布')
   await capture('confirm')
   await control('cloudStop').click()
   await control('cloudStart').waitFor()
   assert.ok(!state.running && !state.autoConnect)
   assert.match(await form.innerText(),/已暂停/)
+  assert.ok(await form.getByRole('radio',{name:'全部画布'}).isChecked())
+  await form.getByRole('radio',{name:'当前画布'}).check()
+  assert.doesNotMatch(await form.innerText(),/未来新增/)
   await control('cloudStart').evaluate(b=>{b.click();b.click()})
   await control('cloudStop').waitFor()
   assert.deepEqual(calls.filter(c=>c.op==='cloudStart'),[{op:'cloudStart',pageId:page.id,label:page.title,remember:true}])
@@ -172,6 +180,8 @@ test('restored account stays on its original canvas until explicitly paused',opt
   await control('cloudStop').waitFor()
   assert.equal(await form.locator('.phone-account-scope strong').innerText(),'原画布')
   assert.match(await form.innerText(),/自动连接的画布/)
+  assert.equal(await form.getByRole('radio').count(),0)
+  assert.doesNotMatch(await form.innerText(),/全部画布/)
   await p.keyboard.press('Escape')
   await p.waitForSelector('#modal-backdrop',{state:'hidden'})
   state.running=false
@@ -186,6 +196,13 @@ test('restored account stays on its original canvas until explicitly paused',opt
   await control('cloudStart').waitFor()
   assert.equal(await form.locator('.phone-account-scope strong').innerText(),page.title)
   assert.ok(!state.autoConnect)
+  assert.ok(await form.getByRole('radio',{name:'当前画布'}).isChecked())
+  await form.getByRole('radio',{name:'全部画布'}).check()
+  assert.match(await form.innerText(),/未来新增/)
+  assert.ok(!calls.some(c=>c.op==='cloudStart'))
+  await control('cloudStart').click()
+  await control('cloudStop').waitFor()
+  assert.deepEqual(calls.filter(c=>c.op==='cloudStart'),[{op:'cloudStart',pageId:page.id,remember:true,label:page.title,allPages:true}])
   assert.deepEqual(errors,[])
 })
 
@@ -201,5 +218,33 @@ test('overview login never silently selects a canvas',opt,async t=>{
   assert.deepEqual(calls.filter(c=>c.op==='cloudLogin'),[{op:'cloudLogin',username:'Demo_6'}])
   assert.equal(await control('cloudStart').count(),0)
   assert.ok(!state.autoConnect && !state.running)
+  assert.deepEqual(errors,[])
+})
+
+test('single-canvas login keeps typed credentials and never sends an all-pages grant',opt,async t=>{
+  const {p,calls,control,form,page,errors,exact,capture}=await fixture(t,375)
+  await p.click('#mobile-pair-btn')
+  await p.fill('#phone-account-name','Demo_6')
+  await p.fill('#phone-account-password',secret)
+  await form.getByRole('radio',{name:'当前画布'}).check()
+  assert.doesNotMatch(await form.innerText(),/未来新增/)
+  await capture('single')
+  await control('cloudLogin').click()
+  await control('cloudStop').waitFor()
+  assert.ok(exact())
+  assert.deepEqual(calls.filter(c=>c.op==='cloudLogin'),[{op:'cloudLogin',username:'Demo_6',pageId:page.id}])
+  assert.equal(await form.locator('.phone-account-scope strong').innerText(),page.title)
+  assert.deepEqual(errors,[])
+})
+
+test('restored all-pages scope survives missing preferred canvas and leaves LAN alone',opt,async t=>{
+  const {p,state,calls,control,form,errors}=await fixture(t)
+  Object.assign(state,{username:'example',autoConnect:true,allPages:true})
+  await p.click('#mobile-pair-btn')
+  await control('cloudStop').waitFor()
+  assert.equal(await form.locator('.phone-account-scope strong').innerText(),'全部画布')
+  assert.match(await form.innerText(),/未来新增/)
+  assert.equal(await form.getByRole('radio').count(),0)
+  assert.deepEqual(calls,[{op:'status'},{op:'cloudStatus'}])
   assert.deepEqual(errors,[])
 })

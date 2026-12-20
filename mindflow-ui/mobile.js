@@ -6,9 +6,9 @@
     const notice=byId('phone-account-notice'),hint=byId('phone-account-hint');
     const action=(op,label,style='')=>`<button type="button" class="icon-pill-btn ${style}" data-cloud="${op}">${label}</button>`;
     const title=()=>current()?activePage().title || '未命名画布':'';
-    const privacy='<small>使用同一账号的手机可查看所选画布的对话、下发任务和确认审批。连接使用 HTTPS，内容经服务器中转，服务器可读取明文。</small>';
+    const privacy='<small>同一账号的手机可在共享范围内查看对话、下发任务和确认审批。内容经 HTTPS 中转，服务器可读取明文。</small>';
     const loginHint='手机登录同一账号，即可跨网连接';
-    const remember='<small>只连接这张画布，切换画布不会改变共享范围。本机服务重启后自动恢复，暂停或退出账号可取消自动连接。</small>';
+    const remember='<small>本机服务重启后自动连接。暂停后可更改共享范围，退出账号将取消自动连接。</small>';
     const enabled=()=>state?.running || state?.autoConnect;
     let state,busy=false,nextCheck=0,scope='',revision=0;
     const statusText=()=>state?.running && state.online?'已连接':enabled()?'等待连接':'已暂停';
@@ -16,16 +16,38 @@
       const field=content.querySelector('input[type=password]');
       if (field) field.value='';
     }
-    function render() {
-      const {username,running,online,label,pageId,error,autoConnect}=state;
+    const choseAll=()=>!!content.querySelector('input[name=phone-scope][value=all]:checked');
+    function scopeDetail(all,canvas) {
+      if (!all) return `<strong>${esc(canvas)}</strong><small>仅共享这张画布，切换画布不会改变范围。</small>`;
+      return `<strong>全部画布</strong><small>包括此工作区现有和未来新增的画布。${canvas?'手机首选画布为「'+esc(canvas)+'」。':''}</small>`;
+    }
+    function scopePanel(connectedTitle,pausedAll) {
+      if (enabled()) {
+        const {allPages,autoConnect,running,online}=state;
+        return `<div class="phone-account-scope" data-online="${running && online}">
+          <small>${autoConnect?'自动连接的画布':'本次连接的画布'}</small>
+          ${scopeDetail(allPages,connectedTitle || (allPages?'':'正在恢复原画布'))}</div>`;
+      }
+      if (!scope) return '<small>当前未选择画布。请先打开画布再开启自动连接。</small>';
+      // A signed-in account without an explicit all-pages grant stays single-page.
+      const all=content.querySelector('input[name=phone-scope]')?choseAll():!state.username || state.allPages || pausedAll;
+      return `<fieldset class="phone-account-range"><legend>${state.username?'恢复后':'登录或注册后'}自动连接</legend>
+        <label><input type="radio" name="phone-scope" value="all" ${all?'checked':''}>全部画布</label>
+        <label><input type="radio" name="phone-scope" value="current" ${all?'':'checked'}>当前画布</label>
+        </fieldset><div class="phone-account-scope" aria-live="polite">${scopeDetail(all,scope)}</div>`;
+    }
+    content.onchange=e=>{
+      if (e.target.name==='phone-scope' && !enabled()) {
+        content.querySelector('.phone-account-scope').innerHTML=scopeDetail(choseAll(),scope);
+      }
+    };
+    function render(pausedAll=false) {
+      const {username,running,label,pageId,error,autoConnect,allPages}=state;
       scope=title();
       notice.textContent=error || '';
-      hint.textContent=username?username+' · '+(enabled() && label || statusText()):loginHint;
       const connectedTitle=label || (pageId && ui.snap.pages.find(p=>p.id===pageId)?.title);
-      const canvas=enabled()?connectedTitle || '正在恢复原画布':scope;
-      const target=canvas?`<div class="phone-account-scope" data-online="${running && online}">
-          <small>${enabled()?(autoConnect?'自动连接的画布':'本次连接的画布'):username?'恢复后自动连接':'登录或注册后自动连接'}</small>
-          <strong>${esc(canvas)}</strong></div>`:'<small>当前未选择画布。请先打开画布再开启自动连接。</small>';
+      hint.textContent=username?username+' · '+(enabled() && (allPages?'全部画布':connectedTitle) || statusText()):loginHint;
+      const target=scopePanel(connectedTitle,pausedAll);
       if (!username) {
         content.innerHTML=`<label>账号名<input class="mf-input" id="phone-account-name" type="text" autocomplete="off"
           autocapitalize="off" spellcheck="false" placeholder="3–32 位英文字母、数字或 _ . -"></label>
@@ -38,7 +60,7 @@
       content.innerHTML=`<div class="phone-account-row"><strong>${statusText()}</strong>
         ${action('cloudLogout',enabled()?'断开并退出账号':'退出登录','ghost')}</div>
         ${target}${privacy}
-        ${running && !autoConnect?'<small>本次连接在服务重启后结束，暂停再恢复可开启自动连接。</small>':canvas?remember:''}
+        ${running && !autoConnect?'<small>本次连接在服务重启后结束，暂停再恢复可开启自动连接。</small>':enabled() || scope?remember:''}
         ${enabled()?action('cloudStop','暂停连接','mf-danger-btn'):scope?action('cloudStart','恢复自动连接','primary'):''}`;
     }
     async function request(op) {
@@ -72,6 +94,7 @@
         input.label=scope;
         input.remember=true;
       }
+      if (input.pageId && choseAll()) input.allPages=true;
       const polling=op==='cloudStatus' && !!enabled();
       const token=++revision;
       nextCheck=Infinity;
@@ -89,10 +112,12 @@
         if (typeof result?.username!=='string' || typeof result.running!=='boolean' || typeof result.online!=='boolean')
           throw Error('账号服务不可用');
         const {username,running,online,pageId,label,error}=result;
-        const updated={username,running,online,pageId,label,error,autoConnect:result.autoConnect===true};
+        const updated={username,running,online,pageId,label,error,autoConnect:result.autoConnect===true,allPages:result.allPages===true};
         if (!polling || JSON.stringify(state)!==JSON.stringify(updated) || notice.textContent!==(error || '')) {
+          // Keep the previous selection only for an explicit pause in this dialog.
+          const pausedAll=op==='cloudStop' && state?.allPages && state.username===username;
           state=updated;
-          render();
+          render(pausedAll);
         }
       } catch (err) {
         if (revision!==token || !alive()) return;
@@ -134,7 +159,7 @@
       if (b?.isConnected) void request(b.dataset.cloud);
     };
     content.onkeydown=e=>{
-      if (e.key!=='Enter' || e.isComposing || e.repeat || !e.target.matches('input')) return;
+      if (e.key!=='Enter' || e.isComposing || e.repeat || !e.target.matches('input.mf-input')) return;
       e.preventDefault();
       if (e.target.id==='phone-account-name') byId('phone-account-password').focus();
       else void request('cloudLogin');

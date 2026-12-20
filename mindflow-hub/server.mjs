@@ -298,7 +298,7 @@ export function createStandaloneHub({
     return onlineList[0]
   }
 
-  const routing=hubRouting({workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob})
+  const routing=hubRouting({workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
   function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false, refreshed=false) {
     if (type==='runNode') {
       requireManaged(payload.node)
@@ -319,6 +319,7 @@ export function createStandaloneHub({
       routing.owner(payload.expectedSessionId,target.id)
       timeoutMs=CHAT_JOB_MS
     }
+    routing.checkQueue(payload,target)
     const warm=type==='runNode' && !refreshed && routing.warm(target,payload)
     if (warm) return warm.then(()=>submitJob(target.id,type,payload,timeoutMs,strict,true))
     const jobId = uid('job')
@@ -1036,6 +1037,7 @@ export function createStandaloneHub({
         desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
         const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable])
         receiveHeartbeat(entry,body,wid)
+        routing.observeQueue(entry,body.agents)
         entry.activity=reportedActivity(body.activity)
         workers.set(wid, entry)
         const nextStatesSig = agentSignature(entry.agents)
@@ -1870,6 +1872,7 @@ export function createStandaloneHub({
         modelChanged, chatHandoff,
         forceNewLaunch: Boolean(!answer && input.forceNewLaunch)
       }
+      if (queueId && !input.steer) routing.guardQueue(payload,page.id,node,queueId)
       claim?.attempt()
       const relay=compatibility ? await legacy.run(lockKey,page.id,target,payload) : null
       const execRes=relay ? relay.result : await dispatchJobToWorker(target?.id || targetHost,'runNode',payload,CHAT_JOB_MS)
@@ -1941,42 +1944,10 @@ export function createStandaloneHub({
     }
   }
 
-  let drainingQueues = false
-  async function drainMessageQueues() {
-    if (drainingQueues) return
-    drainingQueues = true
-    try {
-      const st = readState()
-      const liveMap = collectLiveSessionMap(), sent=new Set()
-      for (const page of st.pages || []) {
-        for (const node of page.nodes || []) {
-          if (isCodexThread(node) || node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
-          if (node.planId) continue
-          const lockKey = `${page.id}::${node.id}`
-          if (runningNodeLocks.has(lockKey) || dispatchJobToWorker.busy(node.orcaSessionId)) continue
-          const live = node.orcaSessionId ? liveMap.get(node.orcaSessionId) : null
-          if (messageQueue.guardFailure({pageId:page.id,nodeId:node.id},node,live)) continue
-          if (live?.hasPendingQuestion || (live && ['working', 'waiting', 'blocked'].includes(live.state))) continue
-          const owner = resolveSessionOwnerHost(node, liveMap)
-          const target = owner && owner !== 'auto' && owner !== 'local' ? workers.get(owner) : pickAutoWorker()
-          if (!freshHeartbeat(target)) continue
-          if (runtimeOf(node)==='direct' ? !target.directEngines?.[node.agent] : target.orcaAvailable===false) continue
-
-          const head = node.messageQueue[0]
-          if (!head || head.sendError || sent.has(node.orcaSessionId)) continue
-          if (node.orcaSessionId) sent.add(node.orcaSessionId)
-          try {
-            await messageQueue.deliver({pageId:page.id,nodeId:node.id,itemId:head.id})
-          } catch (err) {
-            console.warn('MindFlow queue auto-send failed:',err.message)
-          }
-        }
-      }
-    } finally {
-      drainingQueues = false
-    }
-  }
-
+  const drainMessageQueues=routing.queueDrain({
+    disabled:process.env.MINDFLOW_DISABLE_QUEUE_DRAIN==='1',messageQueue,taskWorker,
+    locked:(key,sid)=>runningNodeLocks.has(key) || dispatchJobToWorker.busy(sid)
+  })
   const planTimer=setInterval(()=>{ plans.tick(); void drainMessageQueues() },2000)
   planTimer.unref()
   server.once('close',()=>clearInterval(planTimer))

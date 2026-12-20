@@ -2,7 +2,7 @@ import path from 'node:path'
 import {refreshWorkers} from './direct-models.mjs'
 import {buildTaskHandoff,resolveSessionOwnerHost} from './handoff.mjs'
 import {wouldCreateCycle} from './parents.mjs'
-import {requireManaged} from './codex-native.mjs'
+import {isCodexThread,requireManaged} from './codex-native.mjs'
 import {isDirectSid,runtimeOf} from './direct-worker.mjs'
 
 const refuse=message=>Object.assign(Error(message),{notSent:true})
@@ -56,8 +56,93 @@ export function directBinding(node,live,owner) {
   return {workDir,workDirHost:host,effort:live.effort || '',launchedEffort:live.effort || ''}
 }
 
-export function hubRouting({workers,online,read,dispatch,pendingJobs,submit}) {
+const queueCheck=Symbol('bound queue guard')
+export function hubRouting({workers,online,read,dispatch,pendingJobs,submit,freshHeartbeat}) {
   const loading=new Set()
+  // receiveHeartbeat may keep agents from an older report or replace a
+  // stale row with an optimistic launch. Neither is fresh idle evidence.
+  function observeQueue(worker,agents) {
+    const previous=worker.queueRows
+    const rows=worker.queueRows=new Map()
+    for (const row of Array.isArray(agents)?agents:[]) {
+      const sid=row?.orcaSessionId
+      if (!sid) continue
+      const stamp=Number(row.lastActivityAt || row.updatedAt) || 0
+      const prior=previous?.get(sid)?.stamp || 0
+      const stale=stamp>0 && stamp<prior
+      rows.set(sid,{stamp:Math.max(stamp,prior),state:row.state,live:rows.has(sid) || stale?null:row})
+    }
+  }
+  function queueSession(node) {
+    const sid=node.orcaSessionId
+    const hosts=new Set([node.sessionHost,node.launchedHost,node.host].filter(h=>h && !['auto','local'].includes(h)))
+    if (!sid || hosts.size!==1) return
+    const target=workers.get([...hosts][0])
+    if (!target || !online(target) || !freshHeartbeat(target)) return
+    const row=target.queueRows?.get(sid),live=row?.live
+    if (!live || !target.agents.includes(live) || row.state!==live.state || !['done','idle','failed'].includes(live.state) ||
+        live.sessionOccupied || live.hasPendingQuestion || live.pendingQuestion || live.pendingQuestionKey ||
+        live.hasPendingQueue || live.journal?.hasPendingQueue || live.hasPendingApproval || live.pendingApproval ||
+        live.busy || live.working || live.running || live.dispatching || live.launching || live.archived ||
+        (live.agent && (node.launchedAgent || node.agent) && live.agent!==(node.launchedAgent || node.agent))) return
+    try {
+      owner(sid,target.id)
+      if (runtimeOf(node)!==runtimeOf(live)) return
+      if (runtimeOf(node)==='direct' ? !target.directEngines?.[node.agent] : target.orcaAvailable===false) return
+    } catch { return }
+    return {target,live}
+  }
+  // Retain the pin through catalog refresh, retries and poll/heartbeat claim.
+  // Symbol keys survive object spread but never cross the worker wire.
+  function guardQueue(payload,pageId,node,itemId) {
+    if (!node.orcaSessionId) return
+    const initial=queueSession(node)
+    const failure=live=>live?.state==='failed' && (live.failureKey || live.lastError || 'failed')
+    const expectedFailure=failure(initial?.live)
+    payload[queueCheck]=worker=>{
+      const current=read(false).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===node.id)
+      const proof=current && queueSession(current)
+      if (!initial || initial.target!==worker || proof?.target!==worker ||
+          current.orcaSessionId!==node.orcaSessionId || current.queuePaused || current.sessionBlocked ||
+          current.messageQueue?.[0]?.id!==itemId || failure(proof.live)!==expectedFailure)
+        throw Object.assign(refuse('待发会话状态已变化，等待最新心跳'),{sessionBusy:true})
+    }
+  }
+  function checkQueue(payload,worker) { payload?.[queueCheck]?.(worker) }
+
+  function queueDrain({disabled,messageQueue,taskWorker,locked}) {
+    let draining=false
+    return async function drainMessageQueues() {
+      if (disabled || draining) return
+      draining=true
+      try {
+        let state=read(false)
+        const sent=new Set()
+        for (const page of state.pages) for (const row of page.nodes) {
+          if (!Array.isArray(row.messageQueue) || !row.messageQueue.length) continue
+          const node=state.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===row.id)
+          if (!node || node.planId || node.queuePaused || node.sessionBlocked || node.readOnly || isCodexThread(node)) continue
+          const sid=node.orcaSessionId,head=node.messageQueue?.[0]
+          if (!head || head.sendError || sent.has(sid) || locked(page.id+'::'+node.id,sid)) continue
+          const input={pageId:page.id,nodeId:node.id,itemId:head.id}
+          if (sid) {
+            const proof=queueSession(node)
+            if (!proof || messageQueue.guardFailure(input,node,proof.live)) continue
+            sent.add(sid)
+          } else {
+            const target=taskWorker(node.host)
+            if (!freshHeartbeat(target)) continue
+            if (runtimeOf(node)==='direct' ? !target.directEngines?.[node.agent] : target.orcaAvailable===false) continue
+          }
+          try { await messageQueue.deliver(input) }
+          catch { console.warn('MindFlow queue auto-send failed; inspect the original queue') }
+          // Another worker, user action or receipt may have changed the next
+          // binding, pause or queue head while awaiting the previous result.
+          state=read(false)
+        }
+      } finally { draining=false }
+    }
+  }
   // A lost HTTP response may cause the same receipt to arrive again. Keep
   // only the job ID and owner, never the result, prompt or attachments.
   const acknowledged=new Map()
@@ -143,11 +228,12 @@ export function hubRouting({workers,online,read,dispatch,pendingJobs,submit}) {
   // Recheck before handing the transcript to a newly registered worker.
   function claim(worker) {
     return worker.queue.splice(0).filter(job=>{
-      if (job.type!=='direct:handoff') return true
+      if (job.type!=='direct:handoff' && !job.payload?.[queueCheck]) return true
       const pending=pendingJobs.get(job.jobId)
       if (!pending) return false
       try {
-        verifyTarget(job.payload.pageId,job.payload.node,worker)
+        checkQueue(job.payload,worker)
+        if (job.type==='direct:handoff') verifyTarget(job.payload.pageId,job.payload.node,worker)
         return true
       } catch (error) {
         clearTimeout(pending.timer)
@@ -215,7 +301,8 @@ export function hubRouting({workers,online,read,dispatch,pendingJobs,submit}) {
     pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
     return true
   }
-  return {pin,check,load,owner,claim,result,warm,warmPlan,cancelQueuedRun,cancel:key=>loading.delete(key)}
+  return {pin,check,load,owner,claim,result,warm,warmPlan,observeQueue,queueDrain,guardQueue,checkQueue,
+    cancelQueuedRun,cancel:key=>loading.delete(key)}
 }
 
 export function settleWorkerResult(pendingJobs,body) {

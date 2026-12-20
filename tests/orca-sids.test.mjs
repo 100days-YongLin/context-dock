@@ -166,3 +166,61 @@ check('no mock history for empty selection and no closed-tab fallback across pro
   assert.deepEqual(report.missingSessions,[3])
   assert.equal(fs.existsSync(out),false)
 })
+
+check('only structured, claimed Orca uploads and matching local Codex generated images can fill missing references',t=>{
+  const {home,args,sid,unrelated,sql,run,out}=fixture(t)
+  const source=path.join(home,'Library/Application Support/orca')
+  fs.mkdirSync(path.dirname(source),{recursive:true})
+  fs.renameSync(args[2],source)
+  args[2]=source
+  const db=path.join(source,'agent-session-domain.db')
+  const thread=randomUUID(),upload=randomUUID(),foreign=randomUUID()
+  const store=path.join(source,'agent-session-attachments')
+  const generated=path.join(home,'.codex','generated_images')
+  const image=(root,id)=>{
+    const dir=path.join(root,id)
+    fs.mkdirSync(dir,{recursive:true})
+    const file=path.join(dir,'imgx_'+randomUUID()+'.png')
+    fs.writeFileSync(file,Buffer.from('89504e470d0a1a0a','hex'))
+    return file
+  }
+  const native=image(store,upload),unclaimed=image(store,foreign)
+  const valid=image(generated,thread),other=image(generated,randomUUID())
+  const hard=image(generated,thread),bad=image(generated,thread)
+  fs.linkSync(hard,path.join(home,'hard'))
+  fs.writeFileSync(bad,'not an image')
+  const link=path.join(store,randomUUID())
+  fs.symlinkSync(path.dirname(native),link)
+  const linked=path.join(link,path.basename(native))
+  const blocks=paths=>paths.map(file=>({type:'image-ref',path:file}))
+  const user={body:{blocks:[...blocks([native,unclaimed,linked,valid]),
+    {type:'text',text:'- [附件 1: external] '+other}]}}
+  const assistant={body:{blocks:blocks([valid,other,hard,bad,native])}}
+  sql(db,`CREATE TABLE agent_session_attachment_claims(upload_id PRIMARY KEY,session_id);
+    INSERT INTO agent_session_attachment_claims VALUES('${foreign}','${unrelated}'),('${path.basename(link)}','${sid}');
+    UPDATE agent_session_records SET record_json=json_set(record_json,'$.provider','codex',
+      '$.providerHandleChain',json('[{"handle":{"threadId":"${thread}"}}]')) WHERE session_id='${sid}';
+    UPDATE journal_items SET payload_json='${JSON.stringify(user)}' WHERE session_id='${sid}';
+    INSERT INTO journal_items SELECT session_id,epoch,2,2,1,'message','assistant',1,0,0,0,
+      '${JSON.stringify(assistant)}' FROM journal_chat_state WHERE session_id='${sid}';`)
+  const first=run([...args,'--online'])
+  assert.equal(first.status,0,first.stderr)
+  assert.equal(JSON.parse(first.stdout).missing,9)
+  sql(db,`INSERT INTO agent_session_attachment_claims VALUES('${upload}','${sid}')`)
+  const next=[...args.slice(0,-1),out+'-next','--online','--base',out]
+  const second=run(next)
+  assert.equal(second.status,0,second.stderr)
+  const [session]=inspectArchive(out+'-next',{transcript:true}).sessions
+  assert.equal(session.missing,8)
+  assert.deepEqual(session.entries.map(e=>e.archiveAttachments.filter(r=>r.file).map(r=>r.original)),[[native],[valid]])
+  const change=[db,`UPDATE agent_session_attachment_claims SET session_id='${unrelated}' WHERE upload_id='${upload}'`]
+  const changed=run([...args.slice(0,-1),out+'-changed','--online'],change)
+  assert.match(changed.stderr,/所选会话/)
+  assert.equal(fs.existsSync(out+'-changed'),false)
+  assert.notEqual(run([...args.slice(0,-1),out+'-lost','--base',out+'-next']).status,0)
+  const copy=path.join(home,'copy')
+  fs.cpSync(source,copy,{recursive:true})
+  const fromCopy=run(['backup','--source',copy,'--sids',args[4],'--out',out+'-copy'])
+  assert.equal(fromCopy.status,0,fromCopy.stderr)
+  assert.equal(JSON.parse(fromCopy.stdout).attachments,0)
+})

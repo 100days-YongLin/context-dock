@@ -38,10 +38,11 @@ export function onlineCopy(file,dest,owned) {
 
 // Hash complete rows in one SQLite read transaction, including tombstones,
 // queued work and in-place edits. No transcript or SID goes on the command line.
-export function selectedDigest(file,ids,owned) {
+export function selectedDigest(file,ids,owned,claims=false) {
   if (!ids.length || !ids.every(validId)) throw Error('无效的会话清单')
   const tables=['agent_session_records','journal_chat_state','journal_items','journal_queue_cards',
     'journal_removed_turns','journal_item_tombstones']
+  if (claims) tables.push('agent_session_attachment_claims')
   const sql=['BEGIN;']
   for (let i=0;i<ids.length;i+=256) {
     const list=ids.slice(i,i+256).map(id=>"'"+id+"'").join(',')

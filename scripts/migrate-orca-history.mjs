@@ -19,6 +19,7 @@ const help=`仅备份当前用户的 Orca 本地可见会话。离线备份前�
 重复执行时核验后复用相同输出，不覆盖不同内容。先 verify 再 restore 到新目录，核对数量、附件缺失和分页，再切换目录；
 回退时改回旧目录并重启读取服务。默认只迁移当前档案可见标签的可见历史，未复制外部引用。
 --sids 只接收本人本机绑定的非空 JSON UUID 字符串数组。可包含关闭标签或项目 hiddenAt 的会话，仍排除隐藏、删除和外机会话。
+清单模式可归档本机默认 Orca 库中与 Codex 线程匹配的生成图。原生上传子目录须有同会话认领记录。普通外部路径仍不读取。
 清单报告按从 1 开始的位置列出缺失、不可用、空历史及忙碌项。忙碌历史只读。部分成功会标记 incomplete，请核对后再切换。
 --base 要求完整清单，核验旧归档同档案同设备、原历史和附件未变后另存新快照，不就地追加。
 --online 仅限 --sids，使用 SQLite 只读在线备份。所选会话或归属变化时整批停止，请将仍在写入的会话另列一批。
@@ -111,7 +112,46 @@ function eligible(record,id,profile,{tabs,denied,allowed},singleProfile) {
   return record.profileId===profile || (singleProfile && loc?.executionHostId==='local' && record.sessionId===id)
 }
 
-function attachments(entry,folder,out,session) {
+// Only structured image references may extend the flat attachment store.
+// An arbitrary source database must never authorize reads from this user's Codex home.
+async function attachmentBytes(original,entry,{folder,db,id,record,claims,generated}) {
+  if (path.normalize(original)!==original) return
+  const parent=path.dirname(original),key=path.basename(parent)
+  const nested=parent!==folder
+  let root=folder
+  if (nested) {
+    if (!validId(key) || !entry.images?.some(image=>image.path===original)) return
+    if (path.dirname(parent)===folder && claims && entry.role==='user') {
+      const rows=await querySqliteJson(db,`SELECT session_id FROM agent_session_attachment_claims WHERE upload_id='${key}' LIMIT 2`)
+      if (rows.length!==1 || rows[0].session_id!==id) return
+    } else if (generated && path.dirname(parent)===generated && entry.role==='assistant' &&
+        record.provider==='codex' && record.sessionId===id &&
+        Array.isArray(record.providerHandleChain) && record.providerHandleChain.some(h=>h?.handle?.threadId===key) &&
+        /^[a-zA-Z0-9]{4}[-_]/.test(path.basename(original)) && original.endsWith('.png') &&
+        validId(path.basename(original,'.png').slice(5))) {
+      root=generated
+    } else return
+  }
+  let fd
+  try {
+    if (root===generated) owned(path.dirname(root),true)
+    owned(root,true)
+    if (nested) owned(parent,true)
+    const st=owned(original)
+    if (nested && (!st.size || st.size>8*1024*1024)) return
+    fd=fs.openSync(original,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK)
+    const opened=fs.fstatSync(fd)
+    if (opened.dev!==st.dev || opened.ino!==st.ino || opened.nlink!==1 ||
+        fs.realpathSync(original)!==path.join(fs.realpathSync(root),...(nested?[key]:[]),path.basename(original))) return
+    const data=fs.readFileSync(fd)
+    if (data.length!==st.size || fs.fstatSync(fd).ctimeMs!==st.ctimeMs) return
+    if (nested && !/^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|RIFF[\s\S]{4}WEBP)/.test(data.toString('latin1',0,12))) return
+    return data
+  } catch { return }
+  finally { if (fd!==undefined) fs.closeSync(fd) }
+}
+
+async function attachments(entry,context,out,session) {
   const refs=new Set(entry.images?.map(image=>image.path))
   if (entry.role==='user') for (const match of entry.text.matchAll(/^- \[(?:附图|附件) \d+: [^\]\r\n]+\] (\/[^\r\n]+)$/gm)) refs.add(match[1])
   if (!refs.size) return
@@ -119,13 +159,8 @@ function attachments(entry,folder,out,session) {
   for (const original of refs) {
     const ref={original}
     entry.archiveAttachments.push(ref)
-    // Never follow pasted paths, symlinks or links to files outside the store.
-    if (path.dirname(original)!==folder || path.normalize(original)!==original || !fs.existsSync(original)) {
-      session.missing++
-      continue
-    }
-    try { owned(folder,true); owned(original) } catch { session.missing++; continue }
-    const data=fs.readFileSync(original)
+    const data=await attachmentBytes(original,entry,context)
+    if (!data) { session.missing++; continue }
     const ext=path.extname(original)
     const file=digest(data)+(/^\.[a-zA-Z0-9]{1,12}$/.test(ext)?ext:'')
     if (!session.files.includes(file)) {
@@ -159,12 +194,16 @@ async function backup(source,out,{session:sid,all,sids,base,online,host='local'}
     const capture=online?onlineCopy:snapshot
     const checkTabs=capture(tabsFile,tabsDb,owned)
     const checkDb=capture(dbFile,db,owned)
-    const initial=online && selectedDigest(db,ids,owned)
+    const claims=(await querySqliteJson(db,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_session_attachment_claims'")).length===1
+    const initial=online && selectedDigest(db,ids,owned,claims)
     const scope=await activeTabs(tabsDb,!!ids)
     const recordsById=new Map()
     const singleProfile=fs.readdirSync(profiles).every(name=>name===profile)
     const index={version:1,createdAt:new Date().toISOString(),source:'orca',profile,host,sessions:{}}
-    const folder=path.join(source,'agent-session-attachments')
+    const local=path.join(os.homedir(),'Library/Application Support/orca')
+    const native=ids && fs.existsSync(local) && fs.realpathSync(source)===fs.realpathSync(local)
+    const folder=path.join(native?local:source,'agent-session-attachments')
+    const generated=native && path.join(os.homedir(),'.codex','generated_images')
     for (const [pos,id] of (ids || [...scope.tabs.keys()]).entries()) {
       if (sid && sid!==id) continue
       const records=await querySqliteJson(db,`SELECT record_json,
@@ -182,6 +221,7 @@ async function backup(source,out,{session:sid,all,sids,base,online,host='local'}
       if (busy) report?.busyPositions.push(pos+1)
       if (!page?.entries.length) { report?.empty.push(pos+1); continue }
       const dir=path.join(out,id),files=path.join(dir,'attachments')
+      const context={folder,db,id,record,claims,generated}
       mkdir(dir); mkdir(files)
       const session=index.sessions[id]={epoch:page.epoch,title,model:record.options?.model || '',
         busy,pages:{},files:[],missing:0,count:0}
@@ -190,7 +230,7 @@ async function backup(source,out,{session:sid,all,sids,base,online,host='local'}
         const {epoch,entries,cursor}=page
         if (epoch!==records[0].epoch || !entries.length || Object.hasOwn(session.pages,key))
           throw Error('会话分页或历史版本异常，备份已中止')
-        for (const entry of entries) attachments(entry,folder,files,session)
+        for (const entry of entries) await attachments(entry,context,files,session)
         const data=JSON.stringify({orcaSessionId:id,epoch,entries,cursor})
         write(path.join(dir,key+'.json'),data)
         session.pages[key]=digest(data)
@@ -218,7 +258,7 @@ async function backup(source,out,{session:sid,all,sids,base,online,host='local'}
           scope.denied.has(id)!==latest.denied.has(id) || (record &&
             eligible(record,id,profile,scope,singleProfile)!==eligible(record,id,profile,latest,single))
       })
-      if (changed || selectedDigest(dbFile,ids,owned)!==initial)
+      if (changed || selectedDigest(dbFile,ids,owned,claims)!==initial)
         throw Error('所选会话、消息或标签归属已变化，备份已中止，请重新核对清单')
     } else { checkDb(); checkTabs() }
     if ((fs.existsSync(indexFile)?fs.readFileSync(indexFile,'utf8'):undefined)!==initialIndex)
@@ -256,9 +296,15 @@ function incrementalCheck(base) {
     if (!file.endsWith('.json') || file.includes(path.sep)) return
     for (const entry of JSON.parse(data).entries) {
       const key=id+':'+entry.ordinal
-      if (!compare) pending.set(key,digest(JSON.stringify(entry)))
-      else if (pending.has(key)) {
-        if (pending.get(key)!==digest(JSON.stringify(entry))) conflict()
+      if (!compare) {
+        const missing=entry.archiveAttachments?.flatMap((ref,i)=>ref.file?[]:[i])
+        pending.set(key,{hash:digest(JSON.stringify(entry)),missing})
+      } else if (pending.has(key)) {
+        // A missing reference can acquire a verified file. Never ignore a
+        // changed original path, an existing digest or a lost attachment.
+        const {hash,missing}=pending.get(key)
+        for (const i of missing || []) if (entry.archiveAttachments?.[i]) delete entry.archiveAttachments[i].file
+        if (hash!==digest(JSON.stringify(entry))) conflict()
         pending.delete(key)
       }
     }

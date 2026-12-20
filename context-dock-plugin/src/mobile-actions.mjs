@@ -78,12 +78,18 @@ function lookup(snap) {
     const host=n.sessionHost || n.launchedHost || n.host
     const live=sessions.get(n.orcaSessionId)
     const device=hosts.get(host)
-    const mismatch=live===null || device===null || (live && host && live.host && live.host!==host) ||
-      (hub && n.launchedHost && n.launchedHost!==host)
+    const conflict=live===null || device===null || (live && host && live.host && live.host!==host)
+    const mismatch=conflict || (hub && n.launchedHost && n.launchedHost!==host)
+    // Only handoff follows the Hub's legacy placeholder rule. Never infer a
+    // queue destination or a session owner from a placeholder.
+    const legacy=hub && runtime(n)==='orca' && valid(n.sessionHost) &&
+      !['local','auto'].includes(n.sessionHost) && ['local','auto'].includes(n.launchedHost)
+    const executionConflict=conflict || (mismatch && !legacy) ||
+      (hub && n.orcaSessionId && n.host && !['local','auto',host].includes(n.host))
     // A standalone Hub supplies both registries. Older local snapshots may
     // lack them, but an ambiguous or conflicting binding is never actionable.
     const unverified=hub && (!valid(host) || host==='auto' || device?.online!==true || !live || live.host!==host)
-    return {host,device,hub,mismatch,session:mismatch?undefined:live,uncertain:mismatch || unverified ||
+    return {host,device,hub,mismatch,executionConflict,session:mismatch?undefined:live,uncertain:mismatch || unverified ||
       (Array.isArray(snap.orcaSessions) && !live) || device?.online===false}
   }
 }
@@ -100,9 +106,9 @@ function canQueue(n,{host,session,uncertain}) {
 }
 
 function photoTarget(n,owner,scope) {
-  if (n.canSendImages===false || owner.mismatch) return false
+  if (n.canSendImages===false) return false
   if (n.executionPending) return scope.execution===true && valid(n.executionWorkerId) && configurable(n,owner)
-  if ((scope.execution || owner.hub) && runtime(n)!=='direct') return false
+  if (owner.mismatch || (scope.execution || owner.hub) && runtime(n)!=='direct') return false
   if (n.orcaSessionId && owner.hub && owner.uncertain) return false
   return owner.device?.pasteImages!==false && !n.planId && !blocked(n) && !pending(n) && !n.queuePaused &&
     !failedQueue(n) && !['offline','waiting','paused','blocked'].includes(n.liveState) &&
@@ -205,7 +211,7 @@ function taskLayout(n,visibleIds) {
 }
 
 function configurable(n,owner) {
-  return !owner.mismatch && !n.planId && !n.parentPlanId && !n.handoffFrom && !n.recovery &&
+  return !owner.executionConflict && !n.planId && !n.parentPlanId && !n.handoffFrom && !n.recovery &&
     !blocked(n) && !pending(n) && !n.pendingApproval && !n.queuePaused && !failedQueue(n) && !needsQueue(n) &&
     !['waiting','blocked','paused'].includes(n.liveState) && (runtime(n)==='direct' || !!n.orcaSessionId)
 }
@@ -214,7 +220,7 @@ function configurable(n,owner) {
 // Only the selected destination supplies the pending card's display metadata.
 function executionView(n,pageId,snap,source,scope,device,receipt) {
   if (scope?.execution!==true) return {}
-  const fields=configurable(n,source)?{canConfigureExecution:true}:{}
+  const fields={canConfigureExecution:configurable(n,source),...(runtime(n)==='orca' && {canQueue:false})}
   if (!n.executionPending || !valid(n.executionWorkerId)) return fields
   const target={pageId,nodeId:n.id,expectedSessionId:value(n.orcaSessionId)}
   const workerId=workerHandle(target,device,n.executionWorkerId)
@@ -246,7 +252,7 @@ function view(snap,pageId,scope,device,receipt) {
     canSendImages:photoTarget(n,owner(n),scope),
     ...executionView(n,pageId,snap,owner(n),scope,device,receipt)
   }))
-  return {activePageId:pageId,pages:[{id:pageId,title:text(page.title,256),nodes}]}
+  return {...(scope.execution===true && {canConfigureExecution:true}),activePageId:pageId,pages:[{id:pageId,title:text(page.title,256),nodes}]}
 }
 
 const commands=new Set(['goal','status','compact','skills','model','usage','help'])
@@ -536,6 +542,8 @@ async function projectAction(name,input,pageId,call,device,scope) {
   const prompt=value(input.promptOverride).trim()
   if (!valid(prompt,12000)) deny('请输入 1 至 12000 字的消息',400)
   const transfer=node.executionPending===true
+  if (scope.execution===true && !transfer && runtime(node)==='orca')
+    deny('请先选择 Codex 执行机，原会话仅保留历史',409)
   const photos=input.images?.length?{images:input.images}:{}
   if (photos.images && (input.expectedSessionId!==sid || !photoTarget(node,lookup(snap)(node),scope)))
     deny('当前任务不能发送图片，请核对原会话和设备')

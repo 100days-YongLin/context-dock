@@ -1,0 +1,158 @@
+import {createHash} from 'node:crypto'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {once} from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {createStandaloneHub} from '../mindflow-hub/server.mjs'
+import {workerJob} from '../mindflow-hub/direct-worker.mjs'
+
+const old='11111111-1111-4111-8111-111111111111',next='22222222-2222-8222-8222-222222222222'
+const workDir='/fixture/authorized',target={pageId:'board',nodeId:'task',expectedSessionId:old}
+const config={...target,workerId:'original',model:'fixture',effort:'high'}
+const ok=r=>{assert.equal(r.ok,true,r.error);return r.output}
+
+async function fixture(t) {
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'local-history-'))
+  const file=path.join(dataDir,'hub-state.json')
+  const node={id:'task',workDir,workDirHost:'original',orcaSessionId:old,agent:'codex',runtime:'orca',
+    host:'original',launchedHost:'original',inputs:[],outputs:[]}
+  fs.writeFileSync(file,JSON.stringify({pages:[{id:'board',projectHost:'original',workDir,nodes:[node]}]}))
+  let server
+  async function close() {
+    if (!server) return
+    server.closeAllConnections()
+    await new Promise(resolve=>server.close(resolve))
+  }
+  async function restart(){
+    await close()
+    server=createStandaloneHub({dataDir,authToken:'fixture'}).server
+    server.listen(0,'127.0.0.1')
+    await once(server,'listening')
+  }
+  t.after(async()=>{await close();fs.rmSync(dataDir,{recursive:true,force:true})})
+  await restart()
+  const api=async(route,data)=>(await fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{
+    method:data?'POST':'GET',body:JSON.stringify(data),headers:{authorization:'Bearer fixture'},signal:AbortSignal.timeout(4000)
+  })).json()
+  const call=(name,input=target)=>api('request',{name:'mindflow.'+name,input})
+  const beat=({workerId='original',dir=workDir,auth=true,agents=[],orcaAvailable=false}={})=>api('worker/heartbeat',{
+    workerId,agents,projects:[{id:'project',workDir:dir}],capabilities:{
+      orcaAvailable,accessMode:'full',accessLimit:true,snapshotProjects:auth?['project']:[],projectSync:true,
+      directEngines:{codex:true},directStatus:{codex:'ready'},directModels:{codex:[{id:'fixture',efforts:['high']}]}
+    }})
+  const live={orcaSessionId:old,state:'done',worktreeId:'repo::'+workDir,agent:'codex',updatedAt:100}
+  async function seed(state='done',snapshot) {
+    ok(await beat({agents:[{...live,state}],orcaAvailable:true}))
+    ok(await api('worker/projectSync',{workerId:'original',projectId:'project',pageId:'board',nodeId:'task',
+      orcaSessionId:old,snapshot,chat:{orcaSessionId:old,state,epoch:1,updatedAt:100,snapshotId:snapshot?.id || null,
+        entries:[{role:'user',text:'earlier message',ordinal:1}]}}))
+  }
+  return {api,call,beat,restart,seed,live,file,read:()=>JSON.parse(fs.readFileSync(file)).pages[0].nodes[0]}
+}
+
+test('same authorized directory can continue an idle archived chat without Orca or a Git snapshot',async t=>{
+  const {api,call,beat,restart,seed,read}=await fixture(t)
+  await seed()
+  await restart()
+  ok(await beat())
+  ok(await beat({workerId:'other'}))
+  assert.equal(ok(await call('readChat')).entries[0].text,'earlier message')
+  const catalog=ok(await call('executionCatalog'))
+  assert.deepEqual(catalog.workers.map(w=>w.workerId),['original'])
+  assert.equal((await call('configureExecution',{...config,workerId:'other'})).ok,false)
+  ok(await call('configureExecution',config))
+  assert.equal(read().orcaSessionId,old)
+  const run=call('runNode',{...target,promptOverride:'next message'})
+  const result=await Promise.race([api('worker/poll?workerId=original'),run])
+  const job=result.jobs?.[0]
+  assert.equal(job?.type,'direct:restricted',result.error)
+  assert.equal(workerJob(job),'runNode')
+  assert.equal(job.payload.accessLimit,'default')
+  assert.equal(job.payload.workDir,workDir)
+  assert.equal(job.payload.node.orcaSessionId,undefined)
+  assert.equal(job.payload.node.prompt,'next message')
+  assert.match(job.payload.node.teamRoster,/earlier message/)
+  assert.ok(!JSON.stringify(job).includes(old))
+  ok(await api('worker/result',{workerId:'original',jobId:job.jobId,ok:true,result:{
+    workerId:'original',orcaSessionId:next,execWorkDir:workDir,delivery:'confirmed'}}))
+  ok(await run)
+  assert.equal(read().orcaSessionId,next)
+  assert.equal(read().executionHistory[0].orcaSessionId,old)
+  const prior=ok(await call('readChat',{...target,expectedSessionId:next,cursor:{previous:0}}))
+  assert.ok(prior.readOnly)
+  assert.equal(prior.entries[0].text,'earlier message')
+})
+
+test('local handoff fails closed on revoked grants, directory substitution, wrong SID and busy history',async t=>{
+  const {call,seed,beat,live,read}=await fixture(t)
+  await seed('working')
+  ok(await beat())
+  assert.equal((await call('configureExecution',config)).ok,false)
+  await seed()
+  assert.equal((await call('configureExecution',{...config,expectedSessionId:next})).ok,false)
+  ok(await beat({agents:[live,live]}))
+  assert.equal((await call('configureExecution',config)).ok,false)
+  await seed()
+  ok(await beat({dir:'/fixture/other'}))
+  assert.equal((await call('configureExecution',config)).ok,false)
+  await seed()
+  ok(await call('configureExecution',config))
+  ok(await beat({auth:false}))
+  assert.equal((await call('runNode',{...target,promptOverride:'continue'})).ok,false)
+  assert.equal(read().orcaSessionId,old)
+})
+
+test('legacy idle snapshot without directory evidence only restores in isolation on the original machine',async t=>{
+  const {api,call,beat,restart,seed,file,read}=await fixture(t)
+  const snapshot={version:1,files:[{path:'test.txt',executable:false,base64:'YQ=='}]}
+  snapshot.id=createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
+  await seed('done',snapshot)
+  const state=JSON.parse(fs.readFileSync(file))
+  delete Object.values(state.projectBindings)[0].localIdle
+  fs.writeFileSync(file,JSON.stringify(state))
+  await restart()
+  ok(await beat())
+  ok(await beat())
+  ok(await beat({workerId:'other'}))
+  assert.equal((await call('configureExecution',{...config,workerId:'other'})).ok,false)
+  ok(await call('configureExecution',config))
+  assert.equal(read().executionTarget.workDir,undefined)
+  const run=call('runNode',{...target,promptOverride:'continue'})
+  const {jobs,error}=await Promise.race([api('worker/poll?workerId=original'),run])
+  const job=jobs?.[0]
+  assert.equal(job?.type,'direct:snapshot',error)
+  assert.equal(job.payload.projectSnapshot.snapshot.id,snapshot.id)
+  ok(await api('worker/result',{workerId:'original',jobId:job.jobId,ok:true,result:{
+    workerId:'original',orcaSessionId:next,execWorkDir:'/fixture/isolated',delivery:'confirmed'}}))
+  ok(await run)
+  assert.equal(read().workDir,'/fixture/isolated')
+})
+
+test('local handoff rechecks authorization when the worker claims the job',async t=>{
+  const {call,beat,seed,read}=await fixture(t)
+  await seed()
+  ok(await call('configureExecution',config))
+  const run=call('runNode',{...target,promptOverride:'continue'})
+  for(let i=0;i<50 && !read().executionAttempt;i++) await new Promise(resolve=>setTimeout(resolve,5))
+  assert.ok(read().executionAttempt)
+  assert.deepEqual((await beat({auth:false})).jobs,[])
+  assert.equal((await run).ok,false)
+  assert.equal(read().executionAttempt,undefined)
+  assert.equal(read().orcaSessionId,old)
+})
+
+test('a mismatched directory receipt neither switches SID nor permits automatic resending',async t=>{
+  const {api,call,seed,read}=await fixture(t)
+  await seed()
+  ok(await call('configureExecution',config))
+  const run=call('runNode',{...target,promptOverride:'continue'})
+  const {jobs}=await Promise.race([api('worker/poll?workerId=original'),run])
+  ok(await api('worker/result',{workerId:'original',jobId:jobs[0].jobId,ok:true,result:{
+    workerId:'original',orcaSessionId:next,execWorkDir:'/fixture/other',delivery:'confirmed'}}))
+  assert.equal((await run).ok,false)
+  assert.equal(read().orcaSessionId,old)
+  assert.ok(read().executionAttempt)
+  assert.equal((await call('configureExecution',config)).ok,false)
+})

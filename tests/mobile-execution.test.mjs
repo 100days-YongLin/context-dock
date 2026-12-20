@@ -177,7 +177,36 @@ test('an unconfirmed handoff never reports success or dispatches twice',async t=
   node.executionUnconfirmed=true
   const card=(await request('mindflow.getSnapshot',{})).pages[0].nodes[0]
   assert.equal(card.blocked,true)
-  assert.equal(card.canConfigureExecution,undefined)
+  assert.equal(card.canConfigureExecution,false)
   await assert.rejects(request('mindflow.runNode',{...input,requestId:'next'}),{statusCode:409})
   assert.equal(calls.filter(c=>c.name==='mindflow.runNode').length,1)
+})
+
+test('only the mapped Hub exposes handoff and concrete device conflicts still deny it',async t=>{
+  const {snapshot,node,request,calls}=await fixture(t)
+  Object.assign(node,{runtime:'orca',sessionHost:node.host,launchedHost:'auto',liveState:'offline'})
+  const body={name:'mindflow.getSnapshot',input:{}}
+  const share={pageId:'board',device:{}}
+  const ordinary=await cloudAction(share,body,()=>snapshot,{enabled:true})
+  assert.equal(ordinary.canConfigureExecution,undefined)
+  assert.equal(ordinary.pages[0].nodes[0].canConfigureExecution,undefined)
+  await assert.rejects(cloudAction(share,{name:catalog,input:target},()=>assert.fail()),{statusCode:403})
+  const view=await request(body.name,{})
+  assert.equal(view.canConfigureExecution,true)
+  assert.equal(view.pages[0].nodes[0].canConfigureExecution,true)
+  assert.ok((await request(catalog)).workers.some(w=>w.ready))
+  for (const patch of [{host:'other'},{launchedHost:'other'},{hasPendingQuestion:true},{queuePaused:true},
+      {liveState:'working'},{sessionBlocked:true}]) {
+    const saved={...node}
+    Object.assign(node,patch)
+    const card=(await request(body.name,{})).pages[0].nodes[0]
+    assert.equal(card.canConfigureExecution,false)
+    assert.equal(card.canQueue,false)
+    await assert.rejects(request(catalog),{statusCode:403})
+    for (const k of Object.keys(patch)) delete node[k]
+    Object.assign(node,saved)
+  }
+  snapshot.orcaSessions=[{host:'other',orcaSessionId:node.orcaSessionId}]
+  await assert.rejects(request(catalog),{statusCode:403})
+  assert.equal(calls.filter(c=>c.name===catalog).length,1)
 })

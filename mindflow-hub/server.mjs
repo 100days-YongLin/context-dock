@@ -1431,7 +1431,8 @@ export function createStandaloneHub({
             if (input.cursor?.previous!==undefined) {
               output=projects.previous(page,node,input.cursor)
               if (!output) throw Error('历史位置已变化，请刷新')
-            } else if (!hostWorker || !isWorkerOnline(hostWorker)) {
+            } else if (!hostWorker || !isWorkerOnline(hostWorker) ||
+                (hostWorker.orcaAvailable===false && !isDirectSid(node.orcaSessionId) && !isCodexThread(node))) {
               const offlineLabel =
                 st.knownWorkers?.[sessionHost]?.label || hostWorker?.label || sessionHost
               output = projects.link(node,projects.archive(page,node,input.cursor) || {

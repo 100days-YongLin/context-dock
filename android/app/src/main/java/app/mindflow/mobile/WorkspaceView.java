@@ -41,7 +41,7 @@ public final class WorkspaceView extends FrameLayout {
     private final HorizontalScrollView suggestions;
     private final TextView title, subtitle, badge, details, guidance, notice, coverText;
     private final View headerRule;
-    private final Button stop, send, back, latest;
+    private final Button stop, send, back, latest, continueCodex;
     private final EditText editor;
     private final WorkspaceComposer toolbar;
     private final WorkspaceImages images;
@@ -81,6 +81,7 @@ public final class WorkspaceView extends FrameLayout {
     private boolean configuring,catalogPending,executionSupported,executionEnabled;
     private String catalogKey="",confirmedThread="";
     private boolean openCatalog;
+    private String draftSource="",draftTarget="";
     private JSONObject executionCatalog,executionControls;
 
     public WorkspaceView(Activity activity, LanClient client, Runnable onExit) {
@@ -189,12 +190,15 @@ public final class WorkspaceView extends FrameLayout {
         toolbar=new WorkspaceComposer(w,editor,send,this::showAccessInfo,this::pickTextFile);
         toolbar.bindStop(stop);
         images=new WorkspaceImages(w,this::updateSend,this::status);
+        continueCodex=w.button("用 Codex 继续",true,this::showExecution);
+        continueCodex.setVisibility(GONE);
+        bar.addView(continueCodex,-1,-2);
         bar.addView(toolbar.queueTray(),-1,-2);
         bar.addView(images.tray(),-1,-2);
         bar.addView(editor,-1,-2);
         bar.addView(toolbar,-1,-2);
         content.addView(bar,-1,-2);
-        optionalRows=new View[]{images.tray(),notice,guidance,suggestions,toolbar.queueTray(),header};
+        optionalRows=new View[]{continueCodex,images.tray(),notice,guidance,suggestions,toolbar.queueTray(),header};
         cover=w.box(true);
         cover.setGravity(Gravity.CENTER);
         w.pad(cover,28,14);
@@ -317,6 +321,7 @@ public final class WorkspaceView extends FrameLayout {
         if (configuring) status("执行设置结果未确认，请恢复后核对。");
         configuring=catalogPending=openCatalog=false;
         confirmedThread="";
+        draftSource=draftTarget="";
         clearExecution();
         if (writing) {
             // A lost reply requires explicit confirmation before resubmission.
@@ -476,6 +481,7 @@ public final class WorkspaceView extends FrameLayout {
         if (!join) generation++;
         configuring=catalogPending=openCatalog=false;
         confirmedThread="";
+        draftSource=draftTarget="";
         clearExecution();
         if (dialog!=null) dialog.dismiss();
         opening=null;
@@ -483,6 +489,7 @@ public final class WorkspaceView extends FrameLayout {
         hideKeyboard();
         node=next;
         task=null;
+        editor.setEnabled(true);
         suggestionKey="";
         checkingWrite=false;
         chat=null;
@@ -698,8 +705,16 @@ public final class WorkspaceView extends FrameLayout {
                 return;
             }
         }
-        // A projected pending target can replace the historical runtime while
-        // preserving the original SID. It cannot inherit an unsent old draft.
+        // Only our own verified configuration can move text to a new owner.
+        // Never copy attachments or follow an unsolicited worker change.
+        if (!draftTarget.isEmpty()) {
+            if (next!=null && handoff(next) && !unconfirmed(next) && draftSource.equals(owner())
+                    && draftTarget.equals(owner(page,next)) && !drafts.containsKey(draftTarget)
+                    && drafts.containsKey(draftSource) && !images.any()) {
+                drafts.put(draftTarget,drafts.remove(draftSource));
+            }
+            draftSource=draftTarget="";
+        }
         if (next!=null && !sid.isEmpty() && sid.equals(str(next,"orcaSessionId"))
                 && (handoff(node) || handoff(next)) && !owner().equals(owner(page,next))
                 && str(next,"planId").isEmpty() && str(node,"planId").isEmpty()) {
@@ -817,6 +832,7 @@ public final class WorkspaceView extends FrameLayout {
         paint();
         schedule();
         if (canConfigure() && !executionKey().equals(catalogKey)) loadExecution(false);
+        if (!writing && !configuring && (!handoff(node) || !catalogPending)) editor.setEnabled(true);
         if (!handoff(node) || !catalogPending) images.verified(canPickImages());
         if (destination!=null) download();
         if (textFile!=null && textFile.waitingForGrant()) importTextFile();
@@ -870,7 +886,9 @@ public final class WorkspaceView extends FrameLayout {
             setLabel(subtitle,syncing?(preview==null?"正在同步对话…":"近期消息 · 正在同步…"):
                 (selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
             for (View v : new View[]{stop,suggestions,approval,guidance,details}) v.setVisibility(GONE);
-            boolean draft=syncing && !historical(node) && new WorkspaceTaskState(node,null).compose();
+            boolean draft=syncing && str(node,"planId").isEmpty();
+            continueCodex.setVisibility(GONE);
+            send.setVisibility(VISIBLE);
             bar.setVisibility(draft?VISIBLE:GONE);
             if (draft) {
                 editor.setHint("可先写草稿，核验后发送");
@@ -924,11 +942,12 @@ public final class WorkspaceView extends FrameLayout {
         titles.setClickable(settings);
         titles.setFocusable(settings);
         boolean compose=transfer?ready:task.compose() && !historical(node) && !unconfirmed(node);
+        boolean resume=!task.plan && !unconfirmed(node) && !ready && (historical(node) || task.unavailable || transfer);
         String info=executionHost(node), time=WorkspaceWidgets.activityTime(node);
         if (!info.isEmpty()) info=(historical(node)?"历史来源 · ":"执行机 · ")+info;
         if (!time.isEmpty()) info+=(info.isEmpty()?"":" · ")+"最近活动 "+time;
         // The queue tray is a child of the composer, so it disappears with it.
-        String queue=compose?"":WorkspaceWidgets.queueLabel(node);
+        String queue=task.plan || task.pending?WorkspaceWidgets.queueLabel(node):"";
         if (!queue.isEmpty()) info+=(info.isEmpty()?"":"\n")+queue+task.preview(node);
         details.setTextColor(!queue.isEmpty() && WorkspaceWidgets.queueIssue(node)?w.warning:w.muted);
         setLabel(details,info);
@@ -981,33 +1000,55 @@ public final class WorkspaceView extends FrameLayout {
             }
         }
         approval.setVisibility(answer?VISIBLE:GONE);
-        if (!compose && editor.hasFocus()) hideKeyboard();
-        bar.setVisibility(compose?VISIBLE:GONE);
-        String hintText=!task.queue && !commands(node,chat).isEmpty()?"输入消息或 / 指令":"输入消息";
+        boolean draft=!task.plan && !answer;
+        if (!draft && editor.hasFocus()) hideKeyboard();
+        bar.setVisibility(draft?VISIBLE:GONE);
+        send.setVisibility(compose?VISIBLE:GONE);
+        continueCodex.setVisibility(resume?VISIBLE:GONE);
+        enable(continueCodex,settings);
+        String hintText=!compose?"可先写草稿":!task.queue && !commands(node,chat).isEmpty()?"输入消息或 / 指令":"输入消息";
         if (!TextUtils.equals(editor.getHint(),hintText)) editor.setHint(hintText);
         String action=checkingWrite?"核对中…":task.queue?"排队发送":"发送";
         if (!TextUtils.equals(send.getText(),action)) send.setText(action);
         String hint=answer?"":task.warning(node);
         if (answered.contains(key)) hint="请在电脑核对此问题的答复状态。";
         if (pending && !answer && hint.isEmpty()) hint="请在电脑上核对提问和答复状态。";
-        if (uncertain.contains(owner()) && !notice.getText().toString().contains(UNCERTAIN))
-            hint=hint.isEmpty()?UNCERTAIN:hint+"\n"+UNCERTAIN;
         if (compose && hint.isEmpty()) {
             if (task.failed || task.paused) hint="请在电脑核对并恢复队列。";
             else hint=task.issue("");
         }
         if (unconfirmed(node)) hint="接手结果未确认，请核对执行机，勿重复发送。";
-        else if (transfer) {
-            String name=targetLabel();
-            hint=task.blocked?task.warning(node):ready?"发送普通消息后，"+name+" 将新建 Codex 线程，原对话保留。":
-                "等待核对目标执行机"+(name.isEmpty()?"":" · "+name)+"，请检查执行设置。";
-        } else if (historical(node) || task.unavailable && settings) {
-            String context=historical(node)?"历史对话":"原执行机离线";
-            hint=context+(settings?" · 点击标题选择执行机接手":" · 仅供查看");
-        }
+        else if (ready) hint="发送普通消息后，"+targetLabel()+" 将新建 Codex 线程，原对话保留。";
+        else if (resume) hint=continuationHint(settings);
+        if (uncertain.contains(owner()) && !notice.getText().toString().contains(UNCERTAIN))
+            hint=hint.isEmpty()?UNCERTAIN:hint+"\n"+UNCERTAIN;
         setLabel(guidance,hint);
         guidance.setVisibility(hint.isEmpty()?GONE:VISIBLE);
         updateSend();
+    }
+
+    private String continuationHint(boolean settings) {
+        if (configuring) return "正在保存执行设置，草稿不会自动发送。";
+        if (checkingWrite || verifying) return "正在核对任务状态，请勿重复提交。";
+        if (task.blocked || task.pending || task.running || busy(str(node,"liveState"))
+                || "paused".equals(str(node,"liveState"))) {
+            String reason=task.warning(node);
+            return reason.isEmpty()?"请等待当前任务结束或处理待确认事项。":reason;
+        }
+        if (task.count>0 || task.paused || task.failed) return "请先处理原会话的待发队列。";
+        if (cloud==null) return "局域网连接不支持接手，请通过云端工作区选择执行机。";
+        if (!executionAllowed()) return "当前任务未获执行机配置权限，暂不能接手。";
+        if (!settings) return "暂不能更换执行机，请完成当前操作并刷新核对连接。";
+        if (catalogPending) return "正在核对可用的 Codex 执行机…";
+        if (catalogKey.equals(executionKey())) {
+            if (executionCatalog==null) return "执行机列表读取失败，点击下方按钮重试。";
+            if (onlineWorkers(executionCatalog).length()==0) {
+                String why=unavailableWorkers(executionCatalog);
+                return "暂无可用的 Codex 执行机"+(why.isEmpty()?"，请检查设备连接和授权。":" · "+why.split("\n",2)[0]);
+            }
+            if (handoff(node)) return "所选执行机未就绪，请重新选择执行机。";
+        }
+        return (historical(node)?"保留原对话":"原执行机离线")+"，选择执行机后可在 Codex 新线程继续。";
     }
 
     private boolean executionAllowed() {
@@ -1104,12 +1145,13 @@ public final class WorkspaceView extends FrameLayout {
         }
         api("mindflow.executionCatalog",target(page,node),(catalog,error)->{
             catalogPending=false;
+            if (!writing && !checkingWrite) editor.setEnabled(true);
             if (!canConfigure() || !expected.equals(executionKey()) || dialog!=null && dialog.isShowing()) return;
             if (error!=null || catalog==null || !catalogMatches(catalog,page,node)
                     || (catalog.has("connectionId") && !snapshotConnection.equals(catalog.opt("connectionId")))) {
                 executionCatalog=executionControls=null;
                 toolbar.bindExecution(null,false,null);
-                if (handoff(node)) { paintControls(); images.verified(false); }
+                if (handoff(node) || historical(node) || task.unavailable) { paintControls(); images.verified(false); }
                 if (openCatalog || handoff(node)) status("未能核对执行机，请刷新任务后重试。");
                 return;
             }
@@ -1117,7 +1159,7 @@ public final class WorkspaceView extends FrameLayout {
             executionCatalog=catalog;
             executionControls=WorkspaceProtocol.executionControls(catalog);
             toolbar.bindExecution(executionControls,true,actions);
-            if (handoff(node)) { paintControls(); images.verified(canPickImages()); }
+            if (handoff(node) || historical(node) || task.unavailable) { paintControls(); images.verified(canPickImages()); }
             JSONObject setting=effective(catalog);
             if (openCatalog) new ExecutionForm(catalog,expected,str(setting,"workerId"),str(setting,"model"),false).show();
         });
@@ -1130,6 +1172,9 @@ public final class WorkspaceView extends FrameLayout {
         }
         clearExecution();
         configuring=checkingWrite=true;
+        // Freeze the visible text only across an explicit change of draft owner.
+        // Editing resumes once the selected worker is checked, even on failure.
+        if (historical(node) || task.unavailable || handoff(node)) editor.setEnabled(false);
         paintControls();
         status("正在配置执行机…");
         api("mindflow.configureExecution",input,(result,error)->{
@@ -1143,10 +1188,16 @@ public final class WorkspaceView extends FrameLayout {
             JSONObject current=array(view,"pages").optJSONObject(0);
             JSONObject next=find(array(current,"nodes"),str(input,"nodeId"));
             boolean ok=error==null && sentTo(view,str(input,"pageId")) && next!=null
+                && (!view.has("connectionId") || snapshotConnection.equals(view.opt("connectionId")))
+                && expected.equals(executionKey()) && cloud.canRetain(workspaceKey,str(page,"id"))
                 && str(input,"expectedSessionId").equals(str(next,"orcaSessionId")) && !unconfirmed(next)
                 && (handoff(next)?str(input,"workerId").equals(executionWorker(next)):direct(next) && !historical(next));
             if (ok) {
                 status("");
+                if (handoff(next) && !handoff(node) && (historical(node) || task.unavailable)) {
+                    draftSource=owner();
+                    draftTarget=owner(page,next);
+                }
                 int affected=view.optInt("affectedCount",0);
                 Toast.makeText(activity,"已保存执行设置"+(affected>0?" · "+affected+" 个任务":""),Toast.LENGTH_SHORT).show();
             } else status("设置结果未确认，请核对执行机，勿重复提交。");
@@ -1372,7 +1423,7 @@ public final class WorkspaceView extends FrameLayout {
         if (images.any() && !canPickImages()) { status("当前消息不能携带图片，请核对权限和消息内容。"); return; }
         int revision=images.revision();
         boolean transfer=handoff(node);
-        if (transfer && !canStartThread()) return;
+        if (transfer?!canStartThread():historical(node) || unconfirmed(node)) return;
         String issue=transfer?"":task.issue(prompt);
         if (issue.isEmpty()) issue=commandIssue(node,chat,prompt);
         if (!issue.isEmpty()) { status(issue); return; }

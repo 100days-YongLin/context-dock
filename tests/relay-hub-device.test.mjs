@@ -322,3 +322,25 @@ test('relay independently rejects missing, cross-device or mismatched enqueue ke
       'fixture-ticket',AbortSignal.timeout(3000)),{statusCode:403})
   assert.equal(calls.length,0)
 })
+
+test('mapped all-pages discovery rejects stale Mac targets and never dispatches an Orca history card',async t=>{
+  const {post,request,node,snapshot,calls,token,mac}=await fixture(t,true)
+  snapshot.hubMode='standalone'
+  node.runtime='orca'
+  await post('poll',share,mac)
+  const {devices,initialSnapshot}=await post('devices',{initialSnapshot:true})
+  assert.equal(devices.length,1)
+  assert.equal(devices[0].name,'MindFlow Hub')
+  assert.equal(initialSnapshot.output.canConfigureExecution,true)
+  assert.equal(initialSnapshot.output.pages[0].nodes[0].canConfigureExecution,true)
+  const stale='0'.repeat(32)
+  assert.equal((await request('runNode',write,token,stale)).status,404)
+  assert.equal(calls.length,1)
+  for (const liveState of ['done','working']) {
+    node.liveState=liveState
+    snapshot.orcaSessions=[{host:node.host,orcaSessionId:node.orcaSessionId,state:liveState}]
+    for (const patch of [{},{runtime:'orca'},{runtime:'direct'}])
+      assert.equal((await request('runNode',{...write,...patch})).status,409)
+  }
+  assert.ok(calls.every(c=>c.name==='mindflow.getSnapshot'))
+})

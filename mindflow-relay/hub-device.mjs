@@ -78,7 +78,7 @@ function authorize(body,name,input,deviceId,selection) {
       valid(target.expectedSessionId) && input.op==='enqueue' &&
       (target.images?.length || typeof target.promptOverride==='string' && input.text===target.promptOverride.trim()) &&
       Object.keys(input).every(k=>['pageId','nodeId','expectedSessionId','op','text','itemId','requestId','images'].includes(k))) return
-  if ((name===send || name===stop) && name===body.name) return
+  if (name===body.name && (name===stop || name===send && input.runtime==='direct')) return
   forbidden()
 }
 

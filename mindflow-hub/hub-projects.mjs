@@ -5,6 +5,7 @@ import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {resolveSessionOwnerHost} from './handoff.mjs'
 import {isCodexThread} from './codex-native.mjs'
+import {isDirectSid} from './direct-store.mjs'
 import {createProjectHistory} from './project-history.mjs'
 import {loadProjectSnapshot,saveProjectSnapshot} from './project-snapshot.mjs'
 
@@ -21,6 +22,26 @@ export const idle=a=>a && ['done','idle','stopped','interrupted','cancelled'].in
 const visible=a=>a && !a.repoHidden && !a.hidden && !a.private && !a.archived
 const eligible=n=>n && n.kind!=='resource' && !isCodexThread(n) && n.orcaSessionId && !n.readOnly
 
+// Only a declared, exact project root can be reused in place. A page title,
+// a matching basename, or a directory supplied by a controller is not a grant.
+function originalRoot(page,node,w) {
+  if (!eligible(node) || isDirectSid(node.orcaSessionId) || node.runtime==='direct' ||
+      owner(node)!==w.id || ['local','auto'].includes(w.id) || node.workDirHost && node.workDirHost!==w.id) return
+  const workDir=node.workDir || (page.projectHost===w.id && page.workDir)
+  if (typeof workDir!=='string' || !path.isAbsolute(workDir) || workDir==='/' || path.resolve(workDir)!==workDir) return
+  const matches=w.projects.filter(p=>w.snapshotProjects.includes(p.id) && p.workDir===workDir)
+  if (matches.length!==1 || w.projects.filter(p=>p.id===matches[0].id).length!==1) return
+  return {projectId:matches[0].id,workDir}
+}
+
+function matchesSession(w,n,root) {
+  const live=w.queueRows?.get(n.orcaSessionId)?.live
+  return visible(live) && !live.dispatchAt && w.agents.includes(live) &&
+    (sessionDir(live) || live.cwd || live.workDir)===root.workDir &&
+    (!live.cwd || live.cwd===root.workDir) && (!live.workDir || live.workDir===root.workDir) &&
+    (!live.agent || live.agent===(n.launchedAgent || n.agent))
+}
+
 // Never trust a path, account or repository supplied by the control client.
 // History and project bytes live outside the graph, scoped by the exact binding.
 export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dispatch}) {
@@ -34,14 +55,51 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     worker.snapshotProjects=(worker.snapshotProjects || []).filter(valid)
     worker.pushProjects=caps.projectSync===true
     worker.backgroundBrowser=caps.backgroundBrowser===true
+    worker.historyOnly=caps.orcaAvailable===false && Array.isArray(body.agents)
+  }
+  function local(state,page,node,w) {
+    if (!w || !fresh(w) || !w.accessMode) return
+    const root=originalRoot(page,node,w)
+    if (!root) return
+    const source=sourceOf(page,node)
+    const prior=saved(state,source)
+    if (prior && prior.projectId!==root.projectId) return
+    if (w.queueRows?.has(node.orcaSessionId)) {
+      if (!matchesSession(w,node,root)) return
+    } else {
+      if (!w.historyOnly || !prior || w.agents.some(a=>a.orcaSessionId===node.orcaSessionId) ||
+          !idle(progressFor(state,node))) return
+      if (prior.localIdle!==key([root.workDir])) {
+        if (prior.id && prior.archiveIdle===key([root.workDir,prior.id]))
+          return {projectId:prior.projectId,id:prior.id}
+        return
+      }
+    }
+    return root
   }
   function observe(state,w) {
     if (!state.projectBindings) return
     for (const page of state.pages) for (const n of page.nodes) {
       if (!eligible(n) || owner(n)!==w.id) continue
       const row=saved(state,sourceOf(page,n))
-      if (row) row.idle=Boolean(row.id && w.snapshotProjects.includes(row.projectId) && visible(w.queueRows?.get(n.orcaSessionId)?.live) && idle(w.queueRows.get(n.orcaSessionId).live) &&
-        w.agents.includes(w.queueRows.get(n.orcaSessionId).live))
+      if (!row) continue
+      const live=w.queueRows?.get(n.orcaSessionId)?.live
+      const confirmed=visible(live) && idle(live) && w.agents.includes(live)
+      if (row.localIdle || row.archiveIdle || row.idle) {
+        const root=originalRoot(page,n,w)
+        const granted=root && row.projectId===root.projectId
+        const missing=w.historyOnly && !w.queueRows?.has(n.orcaSessionId) &&
+          !w.agents.some(a=>a.orcaSessionId===n.orcaSessionId)
+        // Older sync records prove snapshot identity, never an in-place path.
+        if (granted && row.id && missing) {
+          const proof=key([root.workDir,row.id])
+          if (row.idle===true && !row.localIdle) row.archiveIdle=proof
+          if (row.archiveIdle!==proof) delete row.archiveIdle
+        } else delete row.archiveIdle
+        if (!granted || row.localIdle!==key([root.workDir]) ||
+            (!missing && (!confirmed || !matchesSession(w,n,root)))) delete row.localIdle
+      }
+      row.idle=Boolean(row.id && w.snapshotProjects.includes(row.projectId) && confirmed)
     }
   }
   function targets(state,w) {
@@ -103,6 +161,8 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
           if (row.id) row.previousId=row.id
           if (chat) row.expectedId=null
           delete row.id
+          delete row.archiveIdle
+          if (chat) delete row.localIdle
           delete row.savedAt
           row.idle=false
           return st
@@ -123,6 +183,16 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
         }
         state.projectBindings ??= {}
         const row=state.projectBindings[index] ??= {projectId}
+        if (chat) {
+          const page=state.pages.find(p=>p.id===source.pageId)
+          const node=page.nodes.find(n=>n.id===source.nodeId)
+          const worker=workers.get(source.host)
+          const root=originalRoot(page,node,worker)
+          if (root?.projectId===projectId && matchesSession(worker,node,root) &&
+              idle(worker.queueRows.get(source.orcaSessionId).live) && idle(chat))
+            row.localIdle=key([root.workDir])
+          else delete row.localIdle
+        }
         row.idle=Boolean(meta && idle(workers.get(source.host).queueRows.get(source.orcaSessionId).live))
         if (expected===undefined) delete row.expectedId
         else row.expectedId=expected
@@ -176,6 +246,6 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     // The transcript identifies the old binding for local audit only.
     return {projectId:meta.projectId,snapshot,context:context.replaceAll(source.orcaSessionId,'[原会话]')}
   }
-  return {saved,sync,report,observe,targets,transfer,archive,record,previous,link,
+  return {saved,sync,report,observe,targets,transfer,archive,record,previous,link,local,
     handoff:source=>history.handoff(source),uploading:source=>uploading.has(ref(source))}
 }

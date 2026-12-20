@@ -8,11 +8,12 @@ import path from 'node:path'
 import {hubDevices} from '../mindflow-relay/hub-device.mjs'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
 
-test('Ubuntu relay hands an offline Orca task to Mini and keeps prior messages on the same card',{timeout:15000},async t=>{
+for (const binding of [{host:'src',launchedHost:'src'},{host:'auto',sessionHost:'src',launchedHost:'local'}])
+test('Ubuntu relay hands an offline Orca task to Mini and keeps prior messages on the same card (host='+binding.host+')',{timeout:15000},async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'mf-mobile-handoff-'))
   const old='11111111-1111-4111-8111-111111111111',next='22222222-2222-8222-8222-222222222222'
   const target={pageId:'p',nodeId:'n',expectedSessionId:old}
-  const node={id:'n',host:'src',launchedHost:'src',orcaSessionId:old,agent:'codex',runtime:'orca',
+  const node={id:'n',...binding,orcaSessionId:old,agent:'codex',runtime:'orca',
     workDir:'/fixture/source',model:'legacy',inputs:[],outputs:[]}
   const file=path.join(root,'hub-state.json')
   fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',nodes:[node],projectHost:'src',workDir:node.workDir}]}))

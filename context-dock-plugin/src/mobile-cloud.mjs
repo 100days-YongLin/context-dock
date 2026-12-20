@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {createHash,randomBytes,randomUUID} from 'node:crypto'
+import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as pause} from 'node:timers/promises'
 import {findMobilePage,mobileAction} from './mobile-actions.mjs'
 
@@ -97,7 +97,13 @@ async function execute(s,body,call,scope,changed) {
       return {ok:true,base64:output.buffer.toString('base64')}
     }
     if (write) changed()
-    return {ok:true,output:JSON.parse(JSON.stringify(output,(_,v)=>redact(v,secrets)))}
+    const projected=JSON.parse(JSON.stringify(output,(_,v)=>redact(v,secrets)))
+    if (name==='mindflow.getSnapshot') {
+      // Stable across relay device rotations. Never use this marker as authorization.
+      projected.connectionId=createHmac('sha256',s.account.token)
+        .update(JSON.stringify(['mindflow.mobile.connection.v1',s.binding,s.pageId])).digest('hex')
+    }
+    return {ok:true,output:projected}
   } finally { if (write) s.writing=false }
 }
 

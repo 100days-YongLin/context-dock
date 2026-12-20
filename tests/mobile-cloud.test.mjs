@@ -133,6 +133,7 @@ test('projects all five phone operations, never exposing tokens or accepting for
     await until(()=>f.deliver!==next && f.results.some(r=>r.id===item.id))
     return f.results.find(r=>r.id===item.id).response
   }
+  assert.ok(!('connectionId' in f.results.find(r=>r.id==='read').response.output))
   const fileId=f.results.find(r=>r.id==='read').response.output.files[0].id
   assert.deepEqual(await submit(job('file','claimDelivery',{...target,fileId})),{ok:true,base64:'AQD/'})
   assert.equal((await submit(job('send','runNode',send))).ok,true)
@@ -400,4 +401,40 @@ test('another Dashboard pausing while the snapshot loads prevents stale auto-con
   assert.equal(state.running,false)
   assert.equal(state.autoConnect,undefined)
   assert.equal(f.calls.length,1)
+})
+
+test('cloud snapshot connectionId survives a restart but isolates page, workspace and login ticket',async t=>{
+  const f=fixture(t)
+  const nextToken='b'.repeat(64)
+  const snapshot=async (pageId,connect)=>{
+    const id='snapshot-'+f.results.length
+    f.queue.push(job(id,'getSnapshot'))
+    const state=await connect()
+    assert.ok(!('connectionId' in state))
+    await until(()=>f.results.some(r=>r.id===id))
+    const {output}=f.results.find(r=>r.id===id).response
+    assert.equal(output.activePageId,pageId)
+    assert.match(output.connectionId,/^[a-f0-9]{64}$/)
+    for (const secret of [token,nextToken,hubToken,f.home]) assert.ok(!JSON.stringify(output).includes(secret))
+    assert.ok(!fs.readFileSync(f.file,'utf8').includes(output.connectionId))
+    return output.connectionId
+  }
+  const first=await snapshot('p',()=>f.manage({...login,pageId:'p'}))
+  await f.clients[0].stop()
+  f.manage=f.open()
+  f.snap.pages[0].title=f.snap.pages[1].title='Same'
+  assert.equal(await snapshot('p',f.clients.at(-1).restore),first)
+  assert.equal(new Set(f.calls.filter(c=>c.route==='poll').map(c=>c.data.shareId)).size,2)
+  await f.manage({op:'cloudStop'})
+  const other=await snapshot('other',()=>f.manage({...start,pageId:'other'}))
+  await f.manage({op:'cloudStop'})
+  f.scope.vault='different'
+  const moved=await snapshot('p',()=>f.manage(start))
+  await f.manage({op:'cloudLogout'})
+  f.scope.vault=f.home
+  f.snap.pages[0].nodes[0].lastAssistantMessage=nextToken
+  f.reply=route=>route==='login'?ok({username:'owner-1',token:nextToken,expiresAt:f.expiresAt}):null
+  const renewed=await snapshot('p',()=>f.manage({...login,pageId:'p'}))
+  assert.equal(new Set([first,other,moved,renewed]).size,4)
+  assert.ok(f.actions.every(a=>a.name==='mindflow.getSnapshot'))
 })

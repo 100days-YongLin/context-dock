@@ -1,5 +1,6 @@
 package app.mindflow.mobile;
 
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.content.ClipData;
@@ -32,7 +33,16 @@ final class WorkspaceComposer extends LinearLayout {
     private final Button slash, file, more, permission, send, stopAction;
     private final LinearLayout context, tools, actions;
     private final TextView status;
-    private final Runnable access;
+
+    /** WorkspaceView validates the bound task/session and performs all I/O. */
+    interface Execution {
+        void apply(String field,String id,boolean includeChildren);
+        void attach();
+    }
+
+    private final ComposerExecution execution;
+    private final Runnable access,quote;
+    private boolean canQuote,syncing;
     private Button stop;
     private List<String> names;
     private String key="", sendLabel="";
@@ -46,6 +56,7 @@ final class WorkspaceComposer extends LinearLayout {
         this.editor=editor;
         this.send=send;
         this.access=access;
+        quote=pickTextFile;
         setBaselineAligned(false);
         setPadding(0,w.dp(3),0,0);
         context=w.box(false);
@@ -56,12 +67,16 @@ final class WorkspaceComposer extends LinearLayout {
         addView(tools);
         addView(actions);
 
+        execution=new ComposerExecution(w);
         more=tool(tools,"更多",this::showMore);
         more.setContentDescription("更多草稿工具");
         more.setTooltipText("更多草稿工具");
         more.setBackground(new InsetDrawable(w.outlined(w.recessed,16),w.dp(6)));
         ComposerIcon.apply(more,MORE,w.fg,w.dp(18));
-        file=tool(tools,"引用文件",pickTextFile);
+        file=tool(tools,"引用文件",()->{
+            if (execution.canAttach()) execution.attach();
+            else if (canQuote) quote.run();
+        });
         file.setTooltipText("将 UTF-8 文本追加到草稿");
         file.setContentDescription("引用文件，将 UTF-8 文本追加到草稿");
         ComposerIcon.apply(file,FILE,w.muted,w.dp(19));
@@ -75,6 +90,7 @@ final class WorkspaceComposer extends LinearLayout {
         status=w.line("",12,w.muted,false);
         w.pad(status,4,0);
         context.addView(status,WorkspaceWidgets.grow());
+        context.addView(execution,WorkspaceWidgets.grow());
         Button queue=tool(tools,"发送队列",this::showQueue);
         ComposerIcon.apply(queue,QUEUE_LIST,w.muted,w.dp(19));
         tray=new ComposerQueue(w,queue);
@@ -172,7 +188,10 @@ final class WorkspaceComposer extends LinearLayout {
         // Leave room for the model at the current text scale. Icon targets
         // stay 44dp even if the metadata needs a separate row.
         permission.measure(free,free);
-        int minimum=permission.getMeasuredWidth()+Math.round(status.getTextSize()*5);
+        int metadata=Math.round(status.getTextSize()*5);
+        if (execution.getVisibility()==VISIBLE)
+            metadata=compact?w.dp(208):Math.max(w.dp(244),Math.round(status.getTextSize()*23));
+        int minimum=permission.getMeasuredWidth()+metadata;
         lines=spare>=minimum?1:spare>=0?2:3;
         context.measure(MeasureSpec.makeMeasureSpec(lines==1?spare:width,MeasureSpec.EXACTLY),free);
         if (lines==3) {
@@ -199,9 +218,35 @@ final class WorkspaceComposer extends LinearLayout {
     // before the next snapshot. Keep the visible control in sync as well.
     private final ViewTreeObserver.OnPreDrawListener syncActions=this::beforeDraw;
 
+    private final Rect visibleFrame=new Rect();
+    private boolean compact;
+
+    // A landscape IME can leave less than 100dp above it. Recover the outer
+    // spacing first so send and stop retain their full hit targets.
+    private boolean fitKeyboard() {
+        if (getParent()!=editor.getParent() || !(getParent() instanceof LinearLayout)) return false;
+        getWindowVisibleDisplayFrame(visibleFrame);
+        boolean tight=visibleFrame.height()>0 && visibleFrame.height()<w.dp(158);
+        if (tight==compact) return false;
+        compact=tight;
+        LinearLayout bar=(LinearLayout)getParent();
+        if (bar.getLayoutParams() instanceof MarginLayoutParams) {
+            MarginLayoutParams margins=(MarginLayoutParams)bar.getLayoutParams();
+            margins.topMargin=tight?0:w.dp(4);
+            margins.bottomMargin=tight?0:w.dp(8);
+            bar.setLayoutParams(margins);
+        }
+        w.pad(bar,6,tight?0:4);
+        w.pad(editor,10,tight?1:7);
+        editor.setMinHeight(w.dp(tight?26:38));
+        setPadding(0,tight?0:w.dp(3),0,0);
+        return true;
+    }
+
     private boolean beforeDraw() {
         if (isShown()) {
             syncStop();
+            if (fitKeyboard()) return false;
             if (more.isEnabled()!=editor.isEnabled()) WorkspaceWidgets.enable(more,editor.isEnabled());
             if (!TextUtils.equals(sendLabel,send.getText())) updateAction();
         }
@@ -223,11 +268,15 @@ final class WorkspaceComposer extends LinearLayout {
 
     void bind(String owner,JSONObject node,List<String> commands,boolean enabled,String text,boolean conflict,boolean canQuote) {
         updateAction();
-        WorkspaceWidgets.enable(file,canQuote);
+        this.canQuote=canQuote;
         String next=owner+"\n"+engine(node);
-        if (!next.equals(key)) dismiss();
+        syncing="同步中".equals(sendLabel);
+        if (!next.equals(key) || syncing) {
+            dismiss();
+            bindExecution(null,false,null);
+        }
         else if (menu!=null && (allowed!=enabled || !commands.equals(names))) menu.dismiss();
-        boolean syncing="同步中".equals(sendLabel);
+        WorkspaceWidgets.enable(file,!syncing && (canQuote || execution.canAttach()));
         String scope=syncing?"正在同步权限范围":accessLabel(node);
         if (!TextUtils.equals(permission.getTooltipText(),scope)) {
             permission.setTooltipText(scope);
@@ -263,7 +312,28 @@ final class WorkspaceComposer extends LinearLayout {
         }
     }
 
+    /**
+     * Call after bind() with the verified catalog for the same owner, or null on revocation.
+     * model/effort/host/browser/context each supply {current, options:[{id,label,disabled}],
+     * includeChildren}. Context mounts only on the current node. canAttach gates file upload.
+     * Rebind from a fresh snapshot after apply(), never from the requested option.
+     */
+    void bindExecution(JSONObject catalog,boolean enabled,Execution actions) {
+        boolean wasAttached=execution.canAttach(),wasMountable=execution.canMount();
+        execution.bind(syncing?null:catalog,enabled,actions);
+        boolean attach=execution.canAttach();
+        if (menu!=null && (wasAttached!=attach || wasMountable!=execution.canMount())) menu.dismiss();
+        if (wasAttached!=attach) {
+            file.setText(attach?"添加附件":"引用文件");
+            file.setContentDescription(attach?"添加文件或图片":"引用文件，将 UTF-8 文本追加到草稿");
+            file.setTooltipText(attach?"添加文件或图片":"将 UTF-8 文本追加到草稿");
+        }
+        WorkspaceWidgets.enable(file,!syncing && (attach || canQuote));
+        status.setVisibility(execution.getVisibility()==VISIBLE?GONE:VISIBLE);
+    }
+
     void dismiss() {
+        execution.dismiss();
         tray.dismiss();
         if (menu!=null) menu.dismiss();
         menu=null;
@@ -292,6 +362,11 @@ final class WorkspaceComposer extends LinearLayout {
 
     private void showMore() {
         PopupMenu popup=popup(more);
+        if (execution.canMount()) item(popup,"添加上下文资料",execution::mount);
+        if (execution.canAttach()) {
+            item(popup,"添加文件或图片",execution::attach);
+            if (canQuote) item(popup,"引用文本到草稿",()->{ if (canQuote) quote.run(); });
+        }
         item(popup,"粘贴纯文本",()->{
             editor.requestFocus();
             if (!editor.onTextContextMenuItem(android.R.id.pasteAsPlainText))

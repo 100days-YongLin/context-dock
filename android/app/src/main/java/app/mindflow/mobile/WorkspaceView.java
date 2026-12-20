@@ -77,6 +77,10 @@ public final class WorkspaceView extends FrameLayout {
     private WorkspaceTextFile textFile;
     private int textFileGeneration;
     private AlertDialog dialog;
+    private boolean configuring,catalogPending,executionSupported,executionEnabled;
+    private String catalogKey="",confirmedThread="";
+    private boolean openCatalog;
+    private JSONObject executionCatalog,executionControls;
 
     public WorkspaceView(Activity activity, LanClient client, Runnable onExit) {
         this(activity,client,null,onExit);
@@ -292,7 +296,7 @@ public final class WorkspaceView extends FrameLayout {
     public boolean back() {
         if (picker!=null) { dismissPicker(); return true; }
         if (closed || node==null || cover.getVisibility()==VISIBLE) return false;
-        if (writing || downloading) { status("操作处理中，请稍候。"); return true; }
+        if (writing || configuring || downloading) { status("操作处理中，请稍候。"); return true; }
         open(null);
         return true;
     }
@@ -302,9 +306,13 @@ public final class WorkspaceView extends FrameLayout {
         // Keep the mounted hierarchy (including the ListView anchor), never a
         // screen bitmap. Only previously verified, visible content qualifies.
         retained=page!=null && content.getVisibility()==VISIBLE && cover.getVisibility()!=VISIBLE
-            && (node==null || (task!=null && !task.unavailable && !str(node,"orcaSessionId").isEmpty()))
+            && (node==null || (task!=null && (!task.unavailable || handoff(node) || historical(node)) && !str(node,"orcaSessionId").isEmpty()))
             && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")))
             && pendingFile.isEmpty() && (textFile==null || !textFile.active());
+        if (configuring) status("执行设置结果未确认，请恢复后核对。");
+        configuring=catalogPending=openCatalog=false;
+        confirmedThread="";
+        clearExecution();
         if (writing) {
             // A lost reply requires explicit confirmation before resubmission.
             if (pendingForms.containsKey(owner())) answered.remove(formKey);
@@ -396,6 +404,7 @@ public final class WorkspaceView extends FrameLayout {
 
     private static String owner(JSONObject page,JSONObject node) {
         return scope(str(page,"id"))+scope(str(node,"id"))+scope(str(node,"runtime"))
+            +(handoff(node)?scope(executionWorker(node)):"")
             +scope(str(node,"agent"))+scope(str(node,"planId"))+str(node,"orcaSessionId");
     }
 
@@ -459,6 +468,10 @@ public final class WorkspaceView extends FrameLayout {
         boolean superseded=polling && bound && (cloud!=null?cloud.supersedeOverview():lan.supersedeOverview());
         boolean join=polling && !superseded;
         if (!join) generation++;
+        configuring=catalogPending=openCatalog=false;
+        confirmedThread="";
+        clearExecution();
+        if (dialog!=null) dialog.dismiss();
         opening=null;
         reading=join;
         hideKeyboard();
@@ -640,6 +653,7 @@ public final class WorkspaceView extends FrameLayout {
         if (canvasIndex!=null) pruneRemoved(index);
         canvasIndex=index;
         snapshotConnection=str(snap,"connectionId");
+        executionSupported=Boolean.TRUE.equals(snap.opt("canConfigureExecution"));
         page=current;
         if (switched) {
             generation++;
@@ -659,6 +673,35 @@ public final class WorkspaceView extends FrameLayout {
         if (node==null) { completeRead(null,null); return; }
         JSONObject next=find(array(page,"nodes"),str(node,"id"));
         String sid=str(node,"orcaSessionId");
+        // Only an acknowledged handoff may keep this card open across a SID change.
+        if (!confirmedThread.isEmpty()) {
+            boolean bound=confirmedThread.equals(str(next,"orcaSessionId")) && newThread(next,sid);
+            confirmedThread="";
+            if (bound) {
+                clearExecution();
+                pendingForms.remove(owner());
+                clearFile();
+                feed.clear();
+                chat=null;
+                task=null;
+                node=next;
+                restoreDraft();
+                status("");
+                paint(true,null);
+                readHistory(next,false);
+                return;
+            }
+        }
+        // A projected pending target can replace the historical runtime while
+        // preserving the original SID. It cannot inherit an unsent old draft.
+        if (next!=null && !sid.isEmpty() && sid.equals(str(next,"orcaSessionId"))
+                && (handoff(node) || handoff(next)) && !owner().equals(owner(page,next))
+                && str(next,"planId").isEmpty() && str(node,"planId").isEmpty()) {
+            clearExecution();
+            if (dialog!=null) dialog.dismiss();
+            node=next;
+            restoreDraft();
+        }
         if (next==null || (!sid.isEmpty() && !sid.equals(str(next,"orcaSessionId"))) ||
                 !str(node,"runtime").equals(str(next,"runtime")) ||
                 !str(node,"agent").equals(str(next,"agent")) ||
@@ -705,7 +748,7 @@ public final class WorkspaceView extends FrameLayout {
     private void finishHistory(JSONObject next,JSONObject history,String problem) {
         opening=null;
         String session=str(next,"orcaSessionId");
-        if ((problem!=null || history==null) && !guidance(next,str(next,"liveState")).isEmpty()) {
+        if ((problem!=null || history==null) && (historical(next) || !guidance(next,str(next,"liveState")).isEmpty())) {
             try {
                 completeRead(next,new JSONObject().put("unavailable",true).put("state",str(next,"liveState")));
             } catch (JSONException e) { disconnected(); }
@@ -760,10 +803,11 @@ public final class WorkspaceView extends FrameLayout {
             if (uncertain.remove(previous)) uncertain.add(owner());
         }
         reading=false;
-        checkingWrite=false;
+        checkingWrite=configuring;
         chat=history;
         paint();
         schedule();
+        if (canConfigure() && !executionKey().equals(catalogKey)) loadExecution(false);
         if (destination!=null) download();
         if (textFile!=null && textFile.waitingForGrant()) importTextFile();
     }
@@ -816,7 +860,7 @@ public final class WorkspaceView extends FrameLayout {
             setLabel(subtitle,syncing?(preview==null?"正在同步对话…":"近期消息 · 正在同步…"):
                 (selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
             for (View v : new View[]{stop,suggestions,approval,guidance,details}) v.setVisibility(GONE);
-            boolean draft=syncing && new WorkspaceTaskState(node,null).compose();
+            boolean draft=syncing && !historical(node) && new WorkspaceTaskState(node,null).compose();
             bar.setVisibility(draft?VISIBLE:GONE);
             if (draft) {
                 editor.setHint("可先写草稿，核验后发送");
@@ -857,10 +901,21 @@ public final class WorkspaceView extends FrameLayout {
         // Both statuses share the amber style. Restore the real question label
         // even when stateBadge reuses its cached style.
         setLabel(badge,children?"等待子任务":label(state));
-        setLabel(subtitle,engine(node));
-        subtitle.setTooltipText(engine(node));
-        boolean compose=task.compose();
-        String info=str(node,"host"), time=WorkspaceWidgets.activityTime(node);
+        boolean settings=canConfigure();
+        boolean transfer=handoff(node), ready=canStartThread();
+        if (transfer || unconfirmed(node)) {
+            w.stateBadge(badge,"waiting");
+            setLabel(badge,unconfirmed(node) || task.blocked?"待核对":"待接手");
+        }
+        setLabel(subtitle,settings && (historical(node) || task.unavailable || transfer)
+            ?"选择执行机 ▾":engine(node)+(settings?" · 执行设置 ▾":""));
+        subtitle.setTooltipText(settings?"执行设置":engine(node));
+        titles.setOnClickListener(settings?v->showExecution():null);
+        titles.setClickable(settings);
+        titles.setFocusable(settings);
+        boolean compose=transfer?ready:task.compose() && !historical(node) && !unconfirmed(node);
+        String info=executionHost(node), time=WorkspaceWidgets.activityTime(node);
+        if (!info.isEmpty()) info=(historical(node)?"历史来源 · ":"执行机 · ")+info;
         if (!time.isEmpty()) info+=(info.isEmpty()?"":" · ")+"最近活动 "+time;
         // The queue tray is a child of the composer, so it disappears with it.
         String queue=compose?"":WorkspaceWidgets.queueLabel(node);
@@ -868,7 +923,7 @@ public final class WorkspaceView extends FrameLayout {
         details.setTextColor(!queue.isEmpty() && WorkspaceWidgets.queueIssue(node)?w.warning:w.muted);
         setLabel(details,info);
         details.setVisibility(info.isEmpty()?GONE:VISIBLE);
-        boolean stoppable=!task.unavailable && active() && (task.plan || !str(node,"orcaSessionId").isEmpty());
+        boolean stoppable=!transfer && !unconfirmed(node) && !historical(node) && !task.unavailable && active() && (task.plan || !str(node,"orcaSessionId").isEmpty());
         // The toolbar forwards clicks to a shown source. Keep only one touch
         // and accessibility target, restoring the header when the bar is absent.
         LinearLayout.LayoutParams stopParams=(LinearLayout.LayoutParams)stop.getLayoutParams();
@@ -884,7 +939,7 @@ public final class WorkspaceView extends FrameLayout {
         JSONObject q=chat==null?null:chat.optJSONObject("pendingQuestion");
         String key=q==null?"":questionKey(q);
         boolean pending=task.pending;
-        boolean answer=task.canAnswer(node,q) && !answered.contains(key) && !checkingWrite;
+        boolean answer=!transfer && !unconfirmed(node) && !historical(node) && task.canAnswer(node,q) && !answered.contains(key) && !checkingWrite;
         if (!key.equals(formKey)) {
             approval.removeAllViews();
             formKey=key;
@@ -931,9 +986,281 @@ public final class WorkspaceView extends FrameLayout {
             if (task.failed || task.paused) hint="请在电脑核对并恢复队列。";
             else hint=task.issue("");
         }
+        if (unconfirmed(node)) hint="接手结果未确认，请核对执行机，勿重复发送。";
+        else if (transfer) {
+            String name=targetLabel();
+            hint=task.blocked?task.warning(node):ready?"发送普通消息后，"+name+" 将新建 Codex 线程，原对话保留。":
+                "等待核对目标执行机"+(name.isEmpty()?"":" · "+name)+"，请检查执行设置。";
+        } else if (historical(node) || task.unavailable && settings) {
+            String context=historical(node)?"历史对话":"原执行机离线";
+            hint=context+(settings?" · 点击标题选择执行机接手":" · 仅供查看");
+        }
         setLabel(guidance,hint);
         guidance.setVisibility(hint.isEmpty()?GONE:VISIBLE);
         updateSend();
+    }
+
+    private boolean executionAllowed() {
+        return node!=null && (node.has("canConfigureExecution")
+            ?Boolean.TRUE.equals(node.opt("canConfigureExecution")):executionSupported);
+    }
+
+    private JSONObject targetWorker() {
+        if (executionCatalog==null || !catalogKey.equals(executionKey())) return null;
+        String worker=executionWorker(node);
+        if (worker.isEmpty() || !worker.equals(str(effective(executionCatalog),"workerId"))) return null;
+        return option(array(executionCatalog,"workers"),worker);
+    }
+
+    private String targetLabel() {
+        String label=str(targetWorker(),"label");
+        return label.isEmpty()?str(node,"executionHost"):label;
+    }
+
+    private boolean canStartThread() {
+        return handoff(node) && executionAllowed() && !unconfirmed(node) && !str(node,"orcaSessionId").isEmpty()
+            && readyWorker(targetWorker()) && task!=null && !task.plan && !task.pending && !task.blocked
+            && !task.running && !task.paused && !task.failed && task.count==0
+            && !busy(str(node,"liveState")) && !"paused".equals(str(node,"liveState"))
+            && cloud!=null && cloud.canRetain(workspaceKey,str(page,"id"));
+    }
+
+    boolean canConfigure() {
+        return cloud!=null && node!=null && !unconfirmed(node) && task!=null && !task.blocked && !busy(str(node,"liveState"))
+            && executionAllowed() && !"paused".equals(str(node,"liveState"))
+            && !paused && !closed && !verifying
+            && !writing && !checkingWrite && !downloading && !task.plan && !task.pending
+            && !task.running && task.count==0 && !task.paused && !task.failed && pendingFile.isEmpty()
+            && (textFile==null || !textFile.active()) && content.getVisibility()==VISIBLE
+            && cloud.canRetain(workspaceKey,str(page,"id"));
+    }
+
+    private String executionKey() {
+        return scope(owner())+scope(executionWorker(node))+handoff(node)+unconfirmed(node)+executionAllowed()
+            +scope(executionHost(node))+scope(str(node,"model"))
+            +scope(str(node,"effort"))+node.optBoolean("backgroundBrowser");
+    }
+
+    private void clearExecution() {
+        executionCatalog=executionControls=null;
+        executionEnabled=false;
+        catalogKey="";
+        toolbar.bindExecution(null,false,null);
+    }
+
+    private final WorkspaceComposer.Execution actions=new WorkspaceComposer.Execution() {
+        @Override public void attach() { pickTextFile(); }
+        @Override public void apply(String field,String id,boolean children) {
+            if (!canConfigure() || executionCatalog==null || !catalogKey.equals(executionKey())) return;
+            JSONObject selected=find(array(executionControls.optJSONObject(field),"options"),id);
+            if (selected==null) return;
+            JSONObject catalog=executionCatalog, setting=effective(catalog);
+            String host="host".equals(field)?id:str(setting,"workerId");
+            JSONObject worker=option(array(catalog,"workers"),host);
+            if (!readyWorker(worker)) return;
+            String model="model".equals(field)?id:str(setting,"model");
+            JSONObject row=option(array(worker,"models"),model);
+            String effort="effort".equals(field)?id:str(setting,"effort");
+            boolean browser="browser".equals(field)?"on".equals(id):setting.optBoolean("backgroundBrowser");
+            if ("host".equals(field) || row==null || !effort.isEmpty() && !hasLevel(row,effort)) {
+                // Don't silently change a second setting when switching devices.
+                new ExecutionForm(catalog,catalogKey,host,model,children).show();
+                return;
+            }
+            configure(catalogKey,execution(page,node,host,model,effort,browser,children));
+        }
+    };
+
+    private boolean hasLevel(JSONObject model,String effort) {
+        JSONArray levels=array(model,"efforts");
+        for (int i=0;i<levels.length();i++) if (effort.equals(levels.opt(i))) return true;
+        return false;
+    }
+
+    void showExecution() { loadExecution(true); }
+
+    // Optional directory reads never occupy the transcript's reading flag or poll timer.
+    private void loadExecution(boolean manual) {
+        if (!canConfigure() || dialog!=null && dialog.isShowing()) return;
+        if (catalogPending) { openCatalog|=manual; return; }
+        openCatalog=manual;
+        String expected=executionKey();
+        catalogPending=true;
+        catalogKey=expected;
+        if (manual) {
+            hideKeyboard();
+            toolbar.dismiss();
+            Toast.makeText(activity,"正在读取执行机…",Toast.LENGTH_SHORT).show();
+        }
+        api("mindflow.executionCatalog",target(page,node),(catalog,error)->{
+            catalogPending=false;
+            if (!canConfigure() || !expected.equals(executionKey()) || dialog!=null && dialog.isShowing()) return;
+            if (error!=null || catalog==null || !catalogMatches(catalog,page,node)
+                    || (catalog.has("connectionId") && !snapshotConnection.equals(catalog.opt("connectionId")))) {
+                executionCatalog=executionControls=null;
+                toolbar.bindExecution(null,false,null);
+                if (handoff(node)) paintControls();
+                if (openCatalog || handoff(node)) status("未能核对执行机，请刷新任务后重试。");
+                return;
+            }
+            executionEnabled=true;
+            executionCatalog=catalog;
+            executionControls=WorkspaceProtocol.executionControls(catalog);
+            toolbar.bindExecution(executionControls,true,actions);
+            if (handoff(node)) paintControls();
+            JSONObject setting=effective(catalog);
+            if (openCatalog) new ExecutionForm(catalog,expected,str(setting,"workerId"),str(setting,"model"),false).show();
+        });
+    }
+
+    private void configure(String expected,JSONObject input) {
+        if (!canConfigure() || !expected.equals(executionKey())) {
+            status("任务或执行机已变化，请重新选择。");
+            return;
+        }
+        clearExecution();
+        configuring=checkingWrite=true;
+        paintControls();
+        status("正在配置执行机…");
+        api("mindflow.configureExecution",input,(result,error)->{
+            configuring=false;
+            // A pre-configuration read must never unlock a post-configuration draft.
+            generation++;
+            reading=false;
+            opening=null;
+            snapshotUntil=0;
+            JSONObject view=result!=null && result.has("snapshot")?result.optJSONObject("snapshot"):result;
+            JSONObject current=array(view,"pages").optJSONObject(0);
+            JSONObject next=find(array(current,"nodes"),str(input,"nodeId"));
+            boolean ok=error==null && sentTo(view,str(input,"pageId")) && next!=null
+                && str(input,"expectedSessionId").equals(str(next,"orcaSessionId")) && !unconfirmed(next)
+                && (handoff(next)?str(input,"workerId").equals(executionWorker(next)):direct(next) && !historical(next));
+            if (ok) {
+                status("");
+                int affected=view.optInt("affectedCount",0);
+                Toast.makeText(activity,"已保存执行设置"+(affected>0?" · "+affected+" 个任务":""),Toast.LENGTH_SHORT).show();
+            } else status("设置结果未确认，请核对执行机，勿重复提交。");
+            refresh();
+        });
+    }
+
+    private final class ExecutionForm {
+        final JSONObject catalog;
+        final String expected,selectedWorker,selectedModel;
+        final LinearLayout form=w.box(true);
+        final Spinner workers,models,efforts;
+        final CheckBox browser,children;
+        JSONArray workerRows,modelRows,effortRows;
+
+        ExecutionForm(JSONObject catalog,String expected,String worker,String model,boolean include) {
+            selectedWorker=worker;
+            selectedModel=model;
+            this.catalog=catalog;
+            this.expected=expected;
+            w.pad(form,20,8);
+            workers=choice("执行机");
+            models=choice("Codex 模型");
+            efforts=choice("推理强度");
+            browser=toggle("后台浏览器",effective(catalog).optBoolean("backgroundBrowser"));
+            children=toggle("同时应用到子任务",include);
+            String unavailable=unavailableWorkers(catalog);
+            if (!unavailable.isEmpty()) form.addView(w.text(unavailable,13,w.muted,false));
+            form.addView(w.text("保存设置不会发送消息。接手时，首条普通消息将在所选设备新建 Codex 线程，原对话保留。",13,w.muted,false));
+        }
+
+        Spinner choice(String title) {
+            TextView caption=w.text(title,13,w.muted,true);
+            form.addView(caption);
+            Spinner spinner=new Spinner(activity);
+            spinner.setTag(caption);
+            spinner.setContentDescription(title);
+            form.addView(spinner,-1,w.dp(48));
+            return spinner;
+        }
+
+        CheckBox toggle(String text,boolean checked) {
+            CheckBox box=new CheckBox(activity);
+            box.setText(text);
+            box.setTextColor(w.fg);
+            box.setChecked(checked);
+            form.addView(box,-1,-2);
+            return box;
+        }
+
+        void fill(Spinner spinner,JSONArray rows,String selected,Runnable update) {
+            java.util.List<String> labels=new java.util.ArrayList<>();
+            int index=0;
+            for (int i=0;i<rows.length();i++) {
+                JSONObject option=rows.optJSONObject(i);
+                String id=optionId(rows,i);
+                String label=str(option,"label");
+                if (label.isEmpty()) label=str(option,"name");
+                labels.add(label.isEmpty()?id:label);
+                if (id.equals(selected)) index=i;
+            }
+            spinner.setOnItemSelectedListener(null);
+            ArrayAdapter<String> adapter=new ArrayAdapter<>(activity,android.R.layout.simple_spinner_item,labels);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            spinner.setAdapter(adapter);
+            spinner.setEnabled(!labels.isEmpty());
+            spinner.setSelection(index,false);
+            if (update!=null) {
+                spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                    int last=spinner.getSelectedItemPosition();
+                    public void onItemSelected(AdapterView<?> p,View v,int pos,long id) {
+                        if (pos!=last) { last=pos; update.run(); }
+                    }
+                    public void onNothingSelected(AdapterView<?> p) {}
+                });
+                update.run();
+            }
+        }
+
+        void loadModels() {
+            JSONObject worker=workerRows.optJSONObject(workers.getSelectedItemPosition());
+            browser.setEnabled(browserSupported(worker));
+            if (!browser.isEnabled()) browser.setChecked(false);
+            modelRows=array(worker,"models");
+            fill(models,modelRows,selectedModel(worker,selectedModel),this::loadEfforts);
+        }
+
+        void loadEfforts() {
+            JSONObject model=modelRows.optJSONObject(models.getSelectedItemPosition());
+            effortRows=array(model,"efforts");
+            String current=str(effective(catalog),"effort");
+            fill(efforts,effortRows,hasLevel(model,current)?current:str(model,"defaultEffort"),null);
+            efforts.setVisibility(effortRows.length()==0?GONE:VISIBLE);
+            ((TextView)efforts.getTag()).setText(
+                effortRows.length()==0?"推理强度 · 模型默认":"推理强度");
+        }
+
+        void show() {
+            workerRows=onlineWorkers(catalog);
+            if (workerRows.length()==0) {
+                dialog=new AlertDialog.Builder(activity).setTitle("暂无可用的 Codex 执行机")
+                    .setMessage(unavailableWorkers(catalog)).setPositiveButton("知道了",null).show();
+                return;
+            }
+            fill(workers,workerRows,selectedWorker,this::loadModels);
+            ScrollView scroll=new ScrollView(activity);
+            scroll.addView(form);
+            dialog=new AlertDialog.Builder(activity).setTitle("执行设置").setView(scroll)
+                .setNegativeButton("取消",null).setPositiveButton("应用",null).show();
+            AlertDialog opened=dialog;
+            opened.setOnDismissListener(d->{ if (dialog==opened) dialog=null; });
+            opened.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if (!opened.isShowing() || dialog!=opened) return;
+                String worker=optionId(workerRows,workers.getSelectedItemPosition());
+                String model=optionId(modelRows,models.getSelectedItemPosition());
+                String effort=optionId(effortRows,efforts.getSelectedItemPosition());
+                if (worker.isEmpty() || model.isEmpty() || effort.isEmpty() && effortRows.length()>0) {
+                    Toast.makeText(activity,"请选择可用的执行机、模型和推理强度。",Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                opened.dismiss();
+                configure(expected,execution(page,node,worker,model,effort,browser.isChecked(),children.isChecked()));
+            });
+        }
     }
 
     private void showAccessInfo() {
@@ -960,16 +1287,22 @@ public final class WorkspaceView extends FrameLayout {
     private void updateSend() {
         if (task==null) return;
         String text=editor.getText().toString();
+        boolean transfer=handoff(node);
         boolean available=!writing && !downloading && !checkingWrite && bar.getVisibility()==VISIBLE
-            && task.issue("").isEmpty();
+            && (transfer?canStartThread():!historical(node) && !unconfirmed(node) && task.issue("").isEmpty());
         java.util.List<String> names=commands(node,chat);
         String prompt=text.trim();
-        boolean queueConflict=task.queue && !task.issue(prompt).isEmpty();
+        boolean queueConflict=transfer?!commandIssue(node,chat,prompt).isEmpty():task.queue && !task.issue(prompt).isEmpty();
         boolean canQuote=available && !queueConflict && !(direct(node) && prompt.startsWith("/"))
             && !prompt.startsWith("【后台浏览器") && canImportText();
         toolbar.bind(owner(),node,names,available && !task.queue,text,queueConflict,canQuote);
+        if (executionControls!=null && !catalogKey.equals(executionKey())) clearExecution();
+        if (executionControls!=null && executionEnabled!=canConfigure()) {
+            executionEnabled=canConfigure();
+            toolbar.bindExecution(executionControls,executionEnabled,actions);
+        }
         enable(send,available && !prompt.isEmpty() && !queueConflict);
-        if (!available || task.queue || !direct(node) || !text.matches("/[a-z]*(?: [a-z]*)?")) {
+        if (!available || transfer || task.queue || !direct(node) || !text.matches("/[a-z]*(?: [a-z]*)?")) {
             suggestions.setVisibility(GONE);
             suggestionKey="";
             return;
@@ -999,18 +1332,23 @@ public final class WorkspaceView extends FrameLayout {
         if (paused || closed || verifying || checkingWrite) return;
         String prompt=editor.getText().toString().trim();
         if (prompt.isEmpty() || task==null || bar.getVisibility()!=VISIBLE) return;
-        String issue=task.issue(prompt);
+        boolean transfer=handoff(node);
+        if (transfer && !canStartThread()) return;
+        String issue=transfer?"":task.issue(prompt);
         if (issue.isEmpty()) issue=commandIssue(node,chat,prompt);
         if (!issue.isEmpty()) { status(issue); return; }
         boolean queue=task.queue;
+        String binding=executionKey();
         Runnable sendNow=()->{
-            if (task==null || queue!=task.queue || !prompt.equals(editor.getText().toString().trim())) {
+            if (task==null || queue!=task.queue || !binding.equals(executionKey()) || !prompt.equals(editor.getText().toString().trim())) {
                 status("消息或任务状态已变化，请重新确认发送。");
                 return;
             }
             write("runNode",prompt,"");
         };
-        if (uncertain.contains(owner())) confirm("已核对当前会话？","上次操作结果未确认。如已收到或在排队，请取消。","确认发送",sendNow);
+        if (transfer) confirm("由 "+targetLabel()+" 接手？",
+            (uncertain.contains(owner())?UNCERTAIN+"\n":"")+"将在目标设备创建原生 Codex 新线程并发送这条消息，原卡片保留历史。","接手并发送",sendNow);
+        else if (uncertain.contains(owner())) confirm("已核对当前会话？","上次操作结果未确认。如已收到或在排队，请取消。","确认发送",sendNow);
         else sendNow.run();
     }
 
@@ -1047,10 +1385,12 @@ public final class WorkspaceView extends FrameLayout {
     private void write(String op,String prompt,String questionId) {
         if (paused || closed || writing || downloading || node==null || content.getVisibility()!=VISIBLE) return;
         boolean stopping=op.equals("stopNode"), answer=!questionId.isEmpty();
-        if (task==null || verifying || checkingWrite) { status("正在核对任务状态…"); return; }
+        boolean transfer=handoff(node);
+        if (unconfirmed(node) || (transfer?(stopping || answer || prompt.trim().isEmpty() || !canStartThread()):historical(node))
+                || task==null || verifying || checkingWrite) { status("正在核对任务状态…"); return; }
         if (answer && (!task.canAnswer(node,chat==null?null:chat.optJSONObject("pendingQuestion"))
                 || approval.getVisibility()!=VISIBLE)) { status("提问已变化，请刷新核对。"); return; }
-        if (!stopping && !answer && (!task.issue(prompt).isEmpty() || bar.getVisibility()!=VISIBLE
+        if (!stopping && !answer && ((!transfer && !task.issue(prompt).isEmpty()) || bar.getVisibility()!=VISIBLE
                 || !commandIssue(node,chat,prompt).isEmpty())) { status("状态已变化，请核对后再发送。"); return; }
         if (prompt.length()>12000) { status("消息不能超过 12000 字。"); return; }
         JSONObject input=stopping?target(page,node):message(page,node,prompt,questionId);
@@ -1060,6 +1400,7 @@ public final class WorkspaceView extends FrameLayout {
         String question=formKey;
         String submitted=editor.getText().toString();
         int token=++generation;
+        catalogPending=false;
         handler.removeCallbacks(poll);
         reading=false;
         snapshotUntil=0;
@@ -1079,7 +1420,12 @@ public final class WorkspaceView extends FrameLayout {
             checkingWrite=true;
             send.setText("核对中…");
             editor.setEnabled(true);
-            if (error!=null || result==null || (queued && next==null)
+            if (transfer && error==null && sentTo(result,str(input,"pageId")) && !queued
+                    && (!result.has("connectionId") || snapshotConnection.equals(result.opt("connectionId")))) {
+                JSONObject updated=find(array(array(result,"pages").optJSONObject(0),"nodes"),str(input,"nodeId"));
+                if (newThread(updated,str(input,"expectedSessionId"))) confirmedThread=str(updated,"orcaSessionId");
+            }
+            if (error!=null || result==null || (transfer && confirmedThread.isEmpty()) || (queued && next==null)
                     || (!stopping && !sentTo(result,str(input,"pageId")))) {
                 if (answer) answered.remove(question);
                 uncertain.add(original);
@@ -1134,7 +1480,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private boolean canImportText() {
-        return !closed && !paused && node!=null && task!=null && task.compose() && bar.isShown()
+        return !closed && !paused && node!=null && !handoff(node) && !historical(node) && !unconfirmed(node) && task!=null && task.compose() && bar.isShown()
             && !writing && !checkingWrite && !downloading && pendingFile.isEmpty() && editor.isEnabled()
             && (cloud==null || (cloud.hasSelection() && !cloud.username().isEmpty()));
     }

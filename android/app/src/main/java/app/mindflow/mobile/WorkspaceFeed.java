@@ -48,7 +48,9 @@ final class WorkspaceFeed extends BaseAdapter {
     private final Map<Integer,List<JSONObject>> progress=new HashMap<>();
     private final List<JSONObject> deliveries=new ArrayList<>();
     private final HashSet<Long> expanded=new HashSet<>();
-    private boolean filesOpen;
+    private boolean filesOpen, processing;
+    private Button stopSource;
+    private int lastUser=-1;
     private JSONArray previousItems, previousFiles;
     private String owner="", empty="";
     private boolean tasks;
@@ -99,7 +101,12 @@ final class WorkspaceFeed extends BaseAdapter {
         });
     }
 
+    void bindStop(Button source) {
+        stopSource=source;
+    }
+
     void clear() {
+        processing=false;
         revision++;
         owner=empty="";
         deliveries.clear();
@@ -141,9 +148,13 @@ final class WorkspaceFeed extends BaseAdapter {
         String nextEmpty=isList?"暂无任务，请在电脑上新建。":
             !str(node,"planId").isEmpty()?"请在电脑上查看计划详情。":
             chat!=null && chat.optBoolean("unavailable")?"对话暂不可用，请稍后刷新。":"暂无对话记录";
+        // Previews have no verified state. A running tool alone cannot start the indicator.
+        boolean live=!isList && "working".equals(str(chat,"state")) && !chat.optBoolean("unavailable")
+            && (str(chat,"orcaSessionId").isEmpty() || str(chat,"orcaSessionId").equals(str(node,"orcaSessionId")))
+            && new WorkspaceTaskState(node,chat).running;
         boolean switched=!nextOwner.equals(owner);
         boolean sameFiles=!switched && sameRows(previousFiles,files);
-        if (sameFiles && empty.equals(nextEmpty) && sameRows(previousItems,items)) {
+        if (live==processing && sameFiles && empty.equals(nextEmpty) && sameRows(previousItems,items)) {
             if (follow && !isList) latest();
             return;
         }
@@ -155,6 +166,8 @@ final class WorkspaceFeed extends BaseAdapter {
         previousItems=items;
         previousFiles=files;
         tasks=isList;
+        processing=live;
+        lastUser=-1;
         taskGraph=!isList?null:graph!=null?graph:new MindMapLayout(page);
         empty=nextEmpty;
         if (!sameFiles) filesOpen=false;
@@ -186,6 +199,7 @@ final class WorkspaceFeed extends BaseAdapter {
                 if (key>=0 && position!=null && position.source.equals(str(item,"text")))
                     retained.put(key,position);
             }
+            if (!isList && "user".equals(str(item,"role"))) lastUser=rows.size();
             rows.add(item);
         }
         positions=retained;
@@ -216,6 +230,18 @@ final class WorkspaceFeed extends BaseAdapter {
 
     @Override public View getView(int i, View recycled, ViewGroup parent) {
         if (i>=Math.max(1,rows.size())) return footerView();
+        // Keep the adapter positions stable for scroll anchors, even as live state changes.
+        if (processing && i==Math.max(0,rows.size()-1)) {
+            LinearLayout tail=w.box(true);
+            if (!rows.isEmpty()) tail.addView(content(i),-1,-2);
+            int version=revision;
+            tail.addView(new FeedProcessing(w,stopSource,()->processing && revision==version),-1,-2);
+            return tail;
+        }
+        return content(i);
+    }
+
+    private View content(int i) {
         if (rows.isEmpty()) {
             TextView placeholder=w.text(empty,14,w.muted,false);
             w.pad(placeholder,8,18);
@@ -334,8 +360,8 @@ final class WorkspaceFeed extends BaseAdapter {
         return messageGlyph(path,color,w.dp(17));
     }
 
-    private LinearLayout disclosure(String title,int color,boolean shown,Runnable toggle,String tool) {
-        boolean tools=tool!=null;
+    private LinearLayout disclosure(String title,int color,boolean shown,Runnable toggle,FeedToolBatch batch) {
+        boolean tools=batch!=null;
         LinearLayout row=w.box(false);
         w.pad(row,tools?0:8,3);
         row.setMinimumHeight(w.dp(44));
@@ -344,8 +370,18 @@ final class WorkspaceFeed extends BaseAdapter {
         arrow.setBackground(w.rowIcon(color,shown?EXPANDED:COLLAPSED));
         arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(arrow,w.dp(18),w.dp(18));
-        label.setCompoundDrawablesRelative(tools?toolIcon(tool,color):attachmentIcon(color),null,null,null);
-        String description=!tools && !shown && deliveries.size()==1?"交付文件，"+title:title;
+        String description=title;
+        if (tools) {
+            TextView heading=w.line(batch.heading+" · ",12,color,false);
+            heading.setCompoundDrawablesRelative(toolIcon(batch.icon,color),null,null,null);
+            heading.setCompoundDrawablePadding(w.dp(5));
+            heading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(heading);
+            description=batch.heading+"，"+title;
+        } else {
+            label.setCompoundDrawablesRelative(attachmentIcon(color),null,null,null);
+            if (!shown && deliveries.size()==1) description="交付文件，"+title;
+        }
         row.setContentDescription(description+(shown?"，已展开，收起":"，已收起，展开"));
         row.setFocusable(true);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -431,14 +467,14 @@ final class WorkspaceFeed extends BaseAdapter {
         } catch (DateTimeException invalid) { return ""; }
     }
 
-    private TextView progressLine(JSONObject step,int number) {
-        String event=str(step,"text").trim();
+    private TextView progressLine(JSONObject step,int number,boolean live) {
+        String event=FeedToolBatch.event(step,live);
         String time=stepTime(step);
-        int color=event.contains("失败") || event.contains("错误")?w.warning:w.muted;
+        int color=FeedToolBatch.error(event)?w.warning:w.muted;
         String detail="第 "+number+" 步"+(time.isEmpty()?"":" · "+time)+"\n"+event;
         TextView line=w.text(detail,12,color,false);
         line.setLineSpacing(w.dp(2),1);
-        line.setCompoundDrawablesRelative(toolIcon(event,color),null,null,null);
+        line.setCompoundDrawablesRelative(toolIcon(str(step,"text"),color),null,null,null);
         line.setCompoundDrawablePadding(w.dp(6));
         w.pad(line,12,5);
         return line;
@@ -449,19 +485,11 @@ final class WorkspaceFeed extends BaseAdapter {
         long key=item.optLong("ordinal",-1L-index);
         boolean shown=expanded.contains(key);
         LinearLayout block=w.box(true);
-        String last=str(events.get(events.size()-1),"text").trim();
-        String failure=null;
-        for (JSONObject step:events) {
-            String event=str(step,"text").trim();
-            if (event.contains("失败") || event.contains("错误")) failure=event;
-        }
-        int color=failure!=null?w.warning:w.muted;
-        String summary=failure!=null?failure:last;
-        boolean single=events.size()==1;
-        String title=single?summary:"进度 · "+events.size()+" 步"+(shown?"":"   "+summary);
-        block.addView(disclosure(title,color,shown,()->{
+        boolean live=processing && index>lastUser;
+        FeedToolBatch batch=new FeedToolBatch(events,live);
+        block.addView(disclosure(batch.summary,batch.failed?w.warning:w.muted,shown,()->{
             if (shown) expanded.remove(key); else expanded.add(key);
-        },single?last:""),-1,-2);
+        },batch),-1,-2);
         if (shown) {
             LinearLayout steps=w.box(false);
             steps.setPadding(w.dp(12),0,0,w.dp(4));
@@ -469,7 +497,7 @@ final class WorkspaceFeed extends BaseAdapter {
             rail.setBackgroundColor(w.border);
             steps.addView(rail,Math.max(1,w.dp(1)),-1);
             LinearLayout lines=w.box(true);
-            for (int i=0;i<events.size();i++) lines.addView(progressLine(events.get(i),i+1));
+            for (int i=0;i<events.size();i++) lines.addView(progressLine(events.get(i),i+1,live));
             steps.addView(lines,WorkspaceWidgets.grow());
             block.addView(steps,-1,-2);
         }

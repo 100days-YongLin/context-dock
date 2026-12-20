@@ -158,7 +158,7 @@ public final class CloudClient implements AutoCloseable {
     }
 
     public void register(String username,String password,LanClient.Callback<JSONObject> cb) {
-        reject(cb,"请在 Mac 的 MindFlow 界面注册账号");
+        reject(cb,"请通过 MindFlow 管理端注册账号");
     }
 
     static boolean validPasswordLength(String password) {
@@ -426,8 +426,14 @@ public final class CloudClient implements AutoCloseable {
 
     void api(String name,JSONObject input,BooleanSupplier mask,LanClient.Callback<JSONObject> cb) {
         String op=name!=null && name.startsWith("mindflow.")?name:"mindflow."+name;
-        boolean write="mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op);
-        if (!write && !"mindflow.getSnapshot".equals(op) && !"mindflow.readChat".equals(op)) {
+        boolean catalog="mindflow.executionCatalog".equals(op);
+        boolean configure="mindflow.configureExecution".equals(op);
+        boolean write=configure || "mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op);
+        if ((catalog || configure) && (snapshotRequired || awaitingView || !pinnedWorkspace()
+                || input==null || !WorkspaceProtocol.executionInput(input,configure))) {
+            reject(cb,"请先核对当前任务和执行设备"); return;
+        }
+        if (!catalog && !write && !"mindflow.getSnapshot".equals(op) && !"mindflow.readChat".equals(op)) {
             reject(cb,"不支持的操作"); return;
         }
         boolean snapshot="mindflow.getSnapshot".equals(op);
@@ -457,7 +463,13 @@ public final class CloudClient implements AutoCloseable {
                 return;
             }
             if (error==null && (snapshot || write)) {
-                JSONObject view="mindflow.stopNode".equals(op)?output.optJSONObject("snapshot"):output;
+                JSONObject view="mindflow.stopNode".equals(op) || (configure && output.has("snapshot"))
+                    ?output.optJSONObject("snapshot"):output;
+                if (configure && (!pageId.equals(projectedPage(view))
+                        || (view.has("connectionId") && !connectionId.equals(view.opt("connectionId"))))) {
+                    cb.complete(null,UNKNOWN);
+                    return;
+                }
                 if (!(snapshot ? acceptSnapshot(view,pageId) : pageId.equals(projectedPage(view)))) {
                     chooseAgain("共享画布已删除或发生变化",cb);
                     return;

@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.mindflow.toolfeedfixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <application android:allowBackup="false" android:debuggable="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="app.mindflow.mobile.ToolFeedTest$Host" android:exported="false"/>
+    </application>
+    <instrumentation android:name="app.mindflow.mobile.ToolFeedTest" android:targetPackage="app.mindflow.toolfeedfixture"/>
+</manifest>

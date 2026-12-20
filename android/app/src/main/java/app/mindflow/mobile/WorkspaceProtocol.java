@@ -45,8 +45,8 @@ final class WorkspaceProtocol {
 
     // Only the projected mode includes both the worker setting and Hub limit.
     static String accessLabel(JSONObject node) {
-        if ("orca".equals(str(node,"runtime"))) return "Orca 会话权限独立";
-        if (direct(node) && str(node,"planId").isEmpty() && !"offline".equals(str(node,"liveState"))
+        if (historical(node) && !handoff(node)) return "历史对话不代表当前执行设备的权限";
+        if ((direct(node) || handoff(node)) && str(node,"planId").isEmpty() && (handoff(node) || !"offline".equals(str(node,"liveState")))
                 && !str(node,"orcaSessionId").isEmpty()) {
             if ("default".equals(str(node,"accessMode"))) return "执行设备下次直连的有效范围为默认权限";
             if ("full".equals(str(node,"accessMode"))) return "执行设备下次直连的有效范围为完全访问权限";
@@ -58,8 +58,8 @@ final class WorkspaceProtocol {
         return accessLabel(node)+"。手机只能查看，不能更改权限。\n\n"
             +"默认权限\n遵循引擎的默认限制。\n\n"
             +"完全访问权限\n允许读写工作区外的文件、执行命令。\n\n"
-            +"在执行任务的电脑上打开 MindFlow 本机 Dashboard，进入任务聊天，点击输入框旁的「权限」。开启完全访问需在电脑上确认，Hub 管理员仍可限制权限。\n\n"
-            +"设置从下一轮起生效，适用于这台电脑所有项目的直连任务，包括手机派发的任务和各级直连子任务。不会自动答复待确认问题。Orca 会话和其他电脑的权限各自独立。";
+            +"执行机的本机 Dashboard 可设置权限，开启完全访问需在该设备确认，Hub 管理员仍可限制权限。\n\n"
+            +"设置从下一轮起生效，适用于这台电脑所有项目的直连任务，包括手机派发的任务和各级直连子任务。不会自动答复待确认问题。其他设备的权限各自独立。";
     }
 
     // Only compare known nested shapes projected by mobile-actions.
@@ -124,10 +124,147 @@ final class WorkspaceProtocol {
         } catch (JSONException e) { throw new IllegalArgumentException(e); }
     }
 
+    // Worker handles are scoped to a grant, page, task and session. They are
+    // never labels and must not be reconstructed from the visible host name.
+    static String optionId(JSONArray options,int i) {
+        Object value=options.opt(i);
+        if (value instanceof String) return (String)value;
+        JSONObject row=options.optJSONObject(i);
+        if (row!=null && row.has("workerId")) return str(row,"workerId");
+        return row!=null && row.has("model")?str(row,"model"):str(row,"id");
+    }
+
+    static JSONObject option(JSONArray options,String id) {
+        for (int i=0;i<options.length();i++)
+            if (id.equals(optionId(options,i))) return options.optJSONObject(i);
+        return null;
+    }
+
+    static JSONObject effective(JSONObject catalog) {
+        JSONObject setting=catalog.optJSONObject("effective");
+        return setting==null?catalog:setting;
+    }
+
+    static boolean readyWorker(JSONObject worker) {
+        return worker!=null && Boolean.TRUE.equals(worker.opt("online"))
+            && Boolean.TRUE.equals(worker.opt("ready"))
+            && array(worker,"models").length()>0;
+    }
+
+    static boolean browserSupported(JSONObject worker) {
+        return worker!=null && Boolean.TRUE.equals(worker.opt("backgroundBrowser"));
+    }
+
+    static String unavailableWorkers(JSONObject catalog) {
+        JSONArray rows=array(catalog,"workers");
+        StringBuilder names=new StringBuilder();
+        for (int i=0;i<rows.length();i++) {
+            JSONObject row=rows.optJSONObject(i);
+            if (readyWorker(row)) continue;
+            String why=str(row,"reason");
+            if (why.length()>96 || why.contains("/") || why.contains("\\")) why="";
+            if (why.isEmpty()) why=row.optBoolean("online",true)?"暂不可用":"离线";
+            if (names.length()>0) names.append("\n");
+            names.append(str(row,"label")).append(" · ").append(why);
+        }
+        return names.toString();
+    }
+
+    static boolean catalogMatches(JSONObject catalog,JSONObject page,JSONObject node) {
+        JSONObject request=target(page,node);
+        for (String key:new String[]{"pageId","nodeId","expectedSessionId"})
+            if (catalog.has(key) && !request.opt(key).equals(catalog.opt(key))) return false;
+        JSONArray workers=catalog.optJSONArray("workers");
+        if (workers==null || workers.length()>256 || !(effective(catalog).opt("backgroundBrowser") instanceof Boolean)) return false;
+        java.util.HashSet<String> ids=new java.util.HashSet<>();
+        for (int i=0;i<workers.length();i++) {
+            JSONObject worker=workers.optJSONObject(i);
+            String id=str(worker,"workerId");
+            if (!id.matches("[0-9a-f]{64}") || !ids.add(id) || str(worker,"label").trim().isEmpty()
+                    || worker.optJSONArray("models")==null) return false;
+            JSONArray models=array(worker,"models");
+            java.util.HashSet<String> keys=new java.util.HashSet<>();
+            for (int j=0;j<models.length();j++) {
+                JSONObject row=models.optJSONObject(j);
+                String model=optionId(models,j);
+                if (row==null || !model.matches("[a-zA-Z0-9][a-zA-Z0-9._+-]{0,159}") || !keys.add(model)) return false;
+                JSONArray levels=array(row,"efforts");
+                for (int k=0;k<levels.length();k++)
+                    if (!optionId(levels,k).matches("[a-z][a-z0-9_-]{0,31}")) return false;
+            }
+        }
+        return true;
+    }
+
+    static JSONArray onlineWorkers(JSONObject catalog) {
+        JSONArray rows=array(catalog,"workers"),result=new JSONArray();
+        for (int i=0;i<rows.length();i++) {
+            JSONObject row=rows.optJSONObject(i);
+            if (readyWorker(row)) result.put(row);
+        }
+        return result;
+    }
+
+    static String selectedModel(JSONObject worker,String selected) {
+        JSONArray models=array(worker,"models");
+        if (option(models,selected)!=null) return selected;
+        for (int i=0;i<models.length();i++)
+            if (models.optJSONObject(i).optBoolean("isDefault")) return optionId(models,i);
+        return optionId(models,0);
+    }
+
+    private static JSONObject group(String current,JSONArray rows) throws JSONException {
+        JSONArray choices=new JSONArray();
+        for (int i=0;i<rows.length();i++) {
+            String id=optionId(rows,i),label=str(rows.optJSONObject(i),"label");
+            choices.put(new JSONObject().put("id",id).put("label",label.isEmpty()?id:label));
+        }
+        return new JSONObject().put("current",current).put("includeChildren",true).put("options",choices);
+    }
+
+    static JSONObject executionControls(JSONObject catalog) {
+        try {
+            JSONArray workers=onlineWorkers(catalog);
+            JSONObject setting=effective(catalog);
+            String host=str(setting,"workerId");
+            JSONObject groups=new JSONObject().put("host",group(host,workers));
+            JSONObject worker=option(workers,host);
+            if (worker==null) return groups;
+            JSONArray models=array(worker,"models");
+            String model=str(setting,"model");
+            groups.put("model",group(model,models));
+            JSONObject row=option(models,model);
+            if (row==null) return groups;
+            JSONArray levels=array(row,"efforts");
+            if (levels.length()>0) groups.put("effort",group(str(setting,"effort"),levels));
+            if (!browserSupported(worker)) return groups;
+            JSONArray toggles=new JSONArray().put(new JSONObject().put("model","on").put("label","开启"))
+                .put(new JSONObject().put("model","off").put("label","关闭"));
+            return groups.put("browser",group(setting.optBoolean("backgroundBrowser")?"on":"off",toggles));
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+    }
+
+    static boolean executionInput(JSONObject input,boolean configure) {
+        if (input==null || input.length()!=(configure?8:3) || str(input,"pageId").trim().isEmpty()
+                || str(input,"nodeId").trim().isEmpty() || !(input.opt("expectedSessionId") instanceof String)) return false;
+        return !configure || (str(input,"workerId").matches("[0-9a-f]{64}") && str(input,"model").matches("[a-zA-Z0-9][a-zA-Z0-9._+-]{0,159}")
+            && input.opt("effort") instanceof String && str(input,"effort").matches("(?:[a-z][a-z0-9_-]{0,31})?")
+            && input.opt("backgroundBrowser") instanceof Boolean
+            && input.opt("includeChildren") instanceof Boolean);
+    }
+
+    static JSONObject execution(JSONObject page,JSONObject node,String workerId,String model,String effort,
+                                boolean browser,boolean children) {
+        try {
+            return target(page,node).put("workerId",workerId).put("model",model).put("effort",effort)
+                .put("backgroundBrowser",browser).put("includeChildren",children);
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+    }
+
     static JSONObject message(JSONObject page, JSONObject node, String text, String questionId) {
         try {
             JSONObject input = target(page,node).put("promptOverride",text)
-                .put("runtime",direct(node) ? "direct" : "orca")
+                .put("runtime",direct(node) || handoff(node) ? "direct" : "orca")
                 .put("requestId",UUID.randomUUID().toString());
             if (!questionId.isEmpty()) input.put("answerQuestion",true).put("steer",true).put("questionId",questionId);
             return input;
@@ -155,8 +292,37 @@ final class WorkspaceProtocol {
 
     static boolean direct(JSONObject node) { return "direct".equals(str(node,"runtime")); }
 
+    static boolean handoff(JSONObject node) {
+        return node!=null && Boolean.TRUE.equals(node.opt("executionPending"));
+    }
+
+    static String executionWorker(JSONObject node) {
+        String handle=str(node,"workerId");
+        return handle.isEmpty()?str(node,"executionWorkerId"):handle;
+    }
+
+    static boolean unconfirmed(JSONObject node) {
+        return node!=null && node.optBoolean("executionUnconfirmed");
+    }
+
+    static boolean newThread(JSONObject next,String previous) {
+        String sid=str(next,"orcaSessionId");
+        return !sid.isEmpty() && !previous.equals(sid) && direct(next) && "codex".equals(str(next,"agent"))
+            && !handoff(next) && !unconfirmed(next) && !historical(next) && str(next,"planId").isEmpty();
+    }
+
+    static boolean historical(JSONObject node) {
+        return node!=null && ("orca".equals(str(node,"runtime")) || node.optBoolean("historical"));
+    }
+
+    static String executionHost(JSONObject node) {
+        String name=str(node,"workerName");
+        return name.isEmpty()?str(node,"host"):name;
+    }
+
     static String engine(JSONObject node) {
-        return direct(node) ? ("codex".equals(str(node,"agent")) ? "Codex" : "Antigravity") + " 直连" : "Orca";
+        if (historical(node)) return "orca".equals(str(node,"runtime"))?"Orca · 历史":"历史对话";
+        return direct(node) ? ("codex".equals(str(node,"agent")) ? "Codex" : "Antigravity") + " 直连" : "未配置执行机";
     }
 
     static boolean busy(String state) {
@@ -199,7 +365,7 @@ final class WorkspaceProtocol {
 
     static List<String> commands(JSONObject node, JSONObject chat) {
         List<String> result = new ArrayList<>();
-        if (!direct(node)) return result;
+        if (!direct(node) || handoff(node) || unconfirmed(node)) return result;
         JSONArray names = array(chat,"commands");
         boolean known = chat != null && chat.optBoolean("commandsKnown",names.length()>0);
         boolean agy = "antigravity".equals(str(node,"agent"));
@@ -215,6 +381,8 @@ final class WorkspaceProtocol {
     }
 
     static String commandIssue(JSONObject node, JSONObject chat, String prompt) {
+        if (handoff(node)) return prompt.startsWith("/") || prompt.startsWith("【后台浏览器")
+            ? "请用普通消息启动新线程。":"";
         if (!direct(node)) return "";
         if (prompt.equals("/")) return "请选择一条指令。";
         Matcher m = COMMAND.matcher(prompt);

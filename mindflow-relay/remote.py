@@ -58,6 +58,26 @@ def inspect(container, fmt):
     return docker('inspect', '--type=container', '--format', fmt, container)
 
 
+def without_hub_ingress(text):
+    # Only exempt the existing sibling from conflict detection. Never modify it.
+    start = '        # BEGIN managed MindFlow Hub ingress\n'
+    end = '        # END managed MindFlow Hub ingress\n'
+    if start not in text and end not in text:
+        return text
+    check(text.count(start) == text.count(end) == 1, 'Hub 网关标记异常')
+    before, _, rest = text.partition(start)
+    block, last, after = rest.partition(end)
+    check(last and block.startswith('        location = /mindflow-hub { access_log off; error_log /dev/null; return 404; }\n'
+                                    '        location ^~ /mindflow-hub/ {\n')
+          and block.endswith('        }\n') and block.count('location') == 2
+          and block.count('proxy_pass ') == 1 and 'proxy_pass http://127.0.0.1:18969;' in block
+          and not re.search(r'/mindflow/|/syncnote|18967|\b(?:include|rewrite|server|alias|root)\b', block, re.I)
+          and all(line.startswith('            ') and
+                  (not re.search('[{}]', line) or re.fullmatch(r' +if \(.+\) \{ return (?:403|404); \}', line))
+                  for line in block.splitlines()[2:-1]), 'Hub 网关边界异常')
+    return before + after
+
+
 def render(original, fragment):
     start, end = fragment.splitlines()[0], fragment.splitlines()[-1]
     if start in original or end in original:
@@ -72,7 +92,7 @@ def render(original, fragment):
         clean = original
         anchor = '        location / {'
         candidate = original.replace(anchor, fragment + anchor)
-    clean = clean.replace(UPDATE_ROUTE, '', 1)
+    clean = without_hub_ingress(clean.replace(UPDATE_ROUTE, '', 1))
     check(clean.count('        location / {') == 1 and 'location /syncnote/' in clean
           and len(re.findall(r'(?m)^\s*server\s*\{', clean)) == 1
           and not re.search(r'mindflow|18967|^\s*include\s', clean, re.I | re.M),

@@ -28,6 +28,18 @@ function checkedLauncher() {
   return launcher
 }
 
+export function backgroundBrowserReady() {
+  try { checkedLauncher(); return true } catch { return false }
+}
+
+// The Worker receives an explicit one-turn choice, never a prompt inferred
+// from a transferred session. Reuse the Dashboard policy and launcher checks.
+export function backgroundBrowserTurn(text) {
+  const raw=header+text
+  if (!browserConfig(raw).mindflow_browser.enabled) throw Error('请提供后台浏览器任务')
+  return raw
+}
+
 export function browserConfig(rawPrompt) {
   if (typeof rawPrompt!=='string' || !rawPrompt.startsWith(header) ||
       !rawPrompt.slice(header.length).replace(/^[ \t]*>.*$/gm,'').trim()) {

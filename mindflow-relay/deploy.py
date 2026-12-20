@@ -24,7 +24,9 @@ def bundle():
     return sources
 
 
-def main(host, base, bind=False, commit=None, check_only=False):
+def main(host, base, bind=False, commit=None, check_only=False, *, ubuntu_page=False):
+    if bind and ubuntu_page:
+        sys.exit("请选择一种授权方式")
     url = urlsplit(base)
     if not (re.fullmatch(r'[a-zA-Z0-9][\w.-]*', host) and
             re.fullmatch(r'https://[a-zA-Z0-9.-]+/mindflow/', base) and url.hostname):
@@ -32,7 +34,7 @@ def main(host, base, bind=False, commit=None, check_only=False):
     sources = bundle()
     gateway = (ROOT / 'gateway.conf').read_text()
     helper = (ROOT / 'remote.py').read_text()
-    if bind:
+    if bind or ubuntu_page:
         # Match every byte being deployed, including the projection and upgrade logic.
         if not commit or not re.fullmatch('[a-f0-9]{40}', commit):
             sys.exit('授权映射必须提供完整提交号')
@@ -52,6 +54,9 @@ def main(host, base, bind=False, commit=None, check_only=False):
     if bind:
         from binding import current_binding
         args.append(current_binding(ROOT.parent, base, commit))
+    if ubuntu_page:
+        # The actual grant stays on Ubuntu, never inside SSH arguments or source.
+        args.append({'binding': {'commit': commit, 'mode': 'ubuntu-page'}})
     script = helper + '\ndeploy(*' + repr(args) + ')\n'
     result = subprocess.run(['ssh', '-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
                              '-oUpdateHostKeys=no', host, 'python3 -I -'], input=script.encode())
@@ -62,10 +67,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('host')
     parser.add_argument('base')
-    parser.add_argument('--bind-current-pc', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--bind-current-pc', action='store_true')
+    mode.add_argument('--bind-ubuntu-page', action='store_true',
+                      help='仅按 Ubuntu 用户私有 hub-page.json 绑定一个已有账号和一个画布，不读取 Mac 分享')
     parser.add_argument('--commit')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    if args.commit and not args.bind_current_pc:
-        parser.error('--commit 需搭配 --bind-current-pc')
-    sys.exit(main(args.host, args.base, args.bind_current_pc, args.commit, args.check))
+    if args.commit and not (args.bind_current_pc or args.bind_ubuntu_page):
+        parser.error('--commit 需指定授权方式')
+    sys.exit(main(args.host, args.base, args.bind_current_pc, args.commit, args.check,
+                  ubuntu_page=args.bind_ubuntu_page))

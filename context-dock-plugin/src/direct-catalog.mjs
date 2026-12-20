@@ -1,3 +1,4 @@
+import {nativeWorker} from './direct-worker-mcp.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {mkdtemp,rm} from 'node:fs/promises'
@@ -115,7 +116,7 @@ async function probe(agent,file,version) {
 
 let state
 function current() {
-  const files=[executable('codex'),executable('agy')]
+  const files=[executable('codex'),nativeWorker()?undefined:executable('agy')]
   const disabled=(testContext || !!process.env.NODE_TEST_CONTEXT) && process.env.MINDFLOW_TEST_DIRECT_CATALOG!=='1'
   const version=codexVersion(files[0])
   const key=JSON.stringify([disabled,version,process.env.HOME,process.env.CODEX_HOME,...files])

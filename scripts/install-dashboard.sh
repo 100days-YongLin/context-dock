@@ -23,6 +23,7 @@ root = pathlib.Path.cwd()
 log = str(pathlib.Path.home() / 'Library/Logs' / (label + '.log'))
 env=dict(PATH='/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',MINDFLOW_FIXED_PORT='1')
 if option == '--standalone':
+    env['MINDFLOW_STANDALONE']='1'
     env['PATH']=os.environ['MINDFLOW_INSTALL_PATH']
     for key in ('CONTEXT_DOCK_VAULT','ORCA_USER_DATA_PATH','CODEX_BIN'):
         if os.environ.get(key):

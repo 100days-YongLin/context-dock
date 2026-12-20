@@ -15,6 +15,8 @@ def hub_settings(root, evidence):
     tokens = [v.split('=', 1)[1] for v in hub['Config']['Env'] if v.startswith('MINDFLOW_TOKEN=')]
     check(len(tokens) == 1, 'Hub 身份不可核验')
     accounts = private_json(root / 'data/auth/accounts.json')
+    if evidence['binding'].get('mode') == 'ubuntu-page':
+        return net['Id'], ubuntu_page_config(root, evidence['binding']['commit'], accounts, tokens[0], hub)
     return net['Id'], verified_config(evidence, accounts, tokens[0])
 
 
@@ -30,8 +32,10 @@ def maintenance(fragment, phase):
 
 
 def workers(gateway):
-    ids = {line.split()[0] for line in docker('top', gateway, '-eo', 'pid,args').splitlines()
-           if 'nginx: worker process' in line}
+    rows = docker('top', gateway).splitlines()
+    check(rows and 'PID' in rows[0].split(), '无法核对网关进程')
+    pid = rows[0].split().index('PID')
+    ids = {line.split()[pid] for line in rows[1:] if 'nginx: worker process' in line}
     check(ids, '无法核对网关进程')
     return ids
 
@@ -135,6 +139,10 @@ def upgrade(root, gateway, config, release, original, options, origin, old, frag
         idle(old)
         docker('stop', '-t', '50', old)
         check(inspect(old, '{{.State.Running}}') == 'false', '旧中继仍运行')
+        # Re-read the grant after the old writer has stopped. Abort if the
+        # operator withdrew it, the account expired or the page disappeared.
+        if evidence['binding'].get('mode') == 'ubuntu-page':
+            check(hub_settings(root, evidence) == (network, settings), '授权依据变化')
         docker('rename', old, previous)
         docker('rename', new, NAME)
         docker('start', new)

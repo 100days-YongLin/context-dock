@@ -1,3 +1,4 @@
+import {standalone,legacyReadOnly} from './standalone.mjs'
 import {isDirectSid} from './direct-runtime.mjs'
 import {dispatchQueueInput,questionParent,validateDispatchRequestId} from './parents.mjs'
 import {questionRef} from './question-relay.mjs'
@@ -8,11 +9,11 @@ import { matchChildByRole, resolveNodeTeam, formatTeamRosterBlock } from './team
 import { unpackPrompt } from './prompt-decoder.mjs'
 
 const selector = {
-  parentSessionId:{type:'string',description:'主控 Orca 会话 ID，可带 orca_session_id: 前缀'},
+  parentSessionId:{type:'string',description:'主控 MindFlow 会话 ID，可带 orca_session_id: 前缀'},
   nodeId:{type:'string',description:'主控在 MindFlow 画布上的节点 ID'},
   cwd:{type:'string',description:'主控工作目录，仅无会话标识时按唯一根节点定位'}
 }
-const role = {type:'string',description:'直属子节点的角色名、唯一职责、节点 ID 或 Orca 会话 ID'}
+const role = {type:'string',description:'直属子节点的角色名、唯一职责、节点 ID 或 MindFlow 会话 ID'}
 const schema = (properties,required=[])=>({type:'object',properties:{...selector,...properties},required})
 export const teamTools = [
   {name:'send_feishu_bot_notification',description:'仅在用户明确要求向飞书群发送结论时使用。只发送到当前任务连线的机器人，多目标时须指定名称或 ID。遵守群汇报规范，禁止私聊称呼和过程话术。',
@@ -71,6 +72,7 @@ export async function resolveCallerSessionId(toolName,args={},env=process.env) {
     return managed
   }
   if (explicit) return explicit
+  if (standalone || env.MINDFLOW_STANDALONE==='1') return ''
   for (const raw of [env.ORCA_AGENT_SESSION_ID,env.CONTEXT_DOCK_TAB_ID,env.ORCA_SESSION_ID]) {
     const hit = String(raw || '').match(uuid)
     if (hit) return hit[0].toLowerCase()
@@ -152,6 +154,7 @@ export async function callTeamTool(dispatch,name,args,selector) {
     return {...child,...(questionId && {questionId,pendingQuestion:chat.pendingQuestion}),state:chat.state || child.state,lastError:(chat.state || child.state)==='failed' ? chat.lastError || child.lastError : undefined,entries}
   }
   if (name !== 'dispatch_to_child_agent' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw Error('请填写委派任务')
+  if (standalone && (child.runtime!=='direct' || (orcaSessionId && !isDirectSid(orcaSessionId)))) throw Error(legacyReadOnly)
   const parent = team.selfNode
   if (args.questionId!==undefined) {
     if (!args.questionId || !orcaSessionId || !parent.orcaSessionId) throw Error('请核对子代理待确认问题')

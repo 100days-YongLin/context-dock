@@ -3,18 +3,19 @@ import {executable,cliEnvironment} from './direct-catalog-cli.mjs'
 import {readAccessMode} from './direct-access.mjs'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {workerMcp} from './direct-worker-mcp.mjs'
+import {nativeWorker,workerMcp} from './direct-worker-mcp.mjs'
 import {withRpc} from './direct-rpc.mjs'
 import {runCodex} from './direct-codex.mjs'
 import {parseCommand} from './direct-command.mjs'
 import {runAgy} from './direct-agy.mjs'
 
 export function directCapabilities() {
-  return {codex:!!executable('codex'),antigravity:!!executable('agy')}
+  return {codex:!!executable('codex'),antigravity:!nativeWorker() && !!executable('agy')}
 }
 
 function environment({sid,cwd,agent,vaultDir}) {
   const env=cliEnvironment(cwd)
+  if (agent==='codex' && nativeWorker()) return {env,mcp:null}
   const identity={
     CONTEXT_DOCK_SESSION_ID:sid, CONTEXT_DOCK_WORKDIR:cwd,
     CONTEXT_DOCK_TAB_ID:'structured-agent-session-'+sid,
@@ -81,7 +82,7 @@ async function execute(options) {
       return questions
     }
   }
-  const bridge=await workerMcp(mcp,env,cwd)
+  const bridge=mcp && await workerMcp(mcp,env,cwd)
   if (bridge) config.mcp=bridge.mcp
   try {
     signal?.throwIfAborted()

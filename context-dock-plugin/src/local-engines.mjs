@@ -6,11 +6,14 @@ import {directAnswer,directCapabilities,directSend,isDirectSid} from './direct-r
 import {expandHome} from './vault-core.mjs'
 import {resolveOrcaBin} from './macos-bridge.mjs'
 
+const standalone=process.env.MINDFLOW_STANDALONE==='1'
 const local=host=>!host || ['local','auto'].includes(host)
 export const directNode=node=>node?.runtime==='direct' || isDirectSid(node?.orcaSessionId)
 
 export function newRuntime(input,parent,host) {
   if (input.runtime && !['direct','orca'].includes(input.runtime)) throw Error('未知执行方式')
+  if (standalone && input.runtime==='orca') throw Error('独立模式仅支持直连任务')
+  if (standalone) return 'direct'
   if (input.runtime) return input.runtime
   if (parent) return directNode(parent)?'direct':'orca'
   if (local(host) && !fs.existsSync(resolveOrcaBin())) {
@@ -30,7 +33,7 @@ export function validateDirect(node) {
 export function configureLocalNode(node,input={},parent) {
   node.runtime=newRuntime(input,parent,node.host)
   if (node.runtime==='direct') {
-    node.agent=input.agent || (directNode(parent) && parent.agent) || (directCapabilities().codex?'codex':'antigravity')
+    node.agent=input.agent || (standalone && 'codex') || (directNode(parent) && parent.agent) || (directCapabilities().codex?'codex':'antigravity')
     node.model=input.model || ''
     node.effort=input.effort || ''
     validateDirect(node)

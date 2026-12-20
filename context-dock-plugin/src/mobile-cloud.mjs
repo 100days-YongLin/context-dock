@@ -1,3 +1,5 @@
+import {catalog,configure} from './mobile-execution.mjs'
+export {checkExecution,executionOptions} from './mobile-execution.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -78,7 +80,7 @@ async function post(route,payload,account,signal) {
   return data
 }
 
-const actions=new Set(['mindflow.getSnapshot','mindflow.readChat','mindflow.runNode','mindflow.stopNode','mindflow.claimDelivery'])
+const actions=new Set([catalog,configure,'mindflow.getSnapshot','mindflow.readChat','mindflow.runNode','mindflow.stopNode','mindflow.claimDelivery'])
 const redact=(value,secrets)=>typeof value==='string' && secrets.some(k=>k && value.includes(k))?'[已隐藏]':value
 
 const pageKey=id=>valid(id) && !!id.trim()
@@ -125,7 +127,7 @@ export async function cloudAction(s,body,call,scope={}) {
 
 async function execute(s,body,call,scope,changed) {
   const {name}=body
-  const write=name==='mindflow.runNode' || name==='mindflow.stopNode'
+  const write=name===configure || name==='mindflow.runNode' || name==='mindflow.stopNode'
   if (write) s.writing=(s.writing || 0)+1
   try {
     const output=await cloudAction(s,body,call,scope)

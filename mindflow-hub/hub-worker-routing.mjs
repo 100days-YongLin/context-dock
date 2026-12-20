@@ -335,7 +335,7 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
   function cancelQueuedRun(host,nodeId,planId) {
     if (waiting.delete(keyOf(host,nodeId,planId))) return true
     const queue=workers.get(host)?.queue
-    const index=queue?.findIndex(job=>['runNode','direct:runNode','direct:handoff','direct:command','direct:restricted'].includes(job.type) &&
+    const index=queue?.findIndex(job=>['runNode','direct:runNode','direct:handoff','direct:command','direct:restricted','direct:snapshot'].includes(job.type) &&
       job.payload.node.id===nodeId && job.payload.planId===planId)
     if (!(index>=0)) return false
     const [job]=queue.splice(index,1)

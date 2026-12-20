@@ -64,7 +64,8 @@ async function scenario(binary) {
   const home=process.cwd()
   assert.equal(os.homedir(),home)
   assert.equal(process.env.PATH,path.join(home,'bin'))
-  assert.ok(!fs.existsSync(process.env.ORCA_CLI_COMMAND))
+  const independent=process.env.MINDFLOW_STANDALONE==='1'
+  assert.equal(fs.existsSync(process.env.ORCA_CLI_COMMAND),independent)
   // Observe even a failed spawn that a discovery fallback might otherwise hide.
   const starts=[]
   const spawn=ChildProcess.prototype.spawn
@@ -96,6 +97,25 @@ async function scenario(binary) {
     assert.fail('Timed out: '+label)
   }
   try {
+    if (independent) {
+      assert.equal((await import('./src/macos-bridge.mjs')).resolveOrcaBin(),'')
+      await assert.rejects(api('mutate',{op:'addPage',payload:{runtime:'orca'}}),/仅供查阅/)
+      const {standaloneInput}=await import('./src/standalone.mjs')
+      const target={host:'mini',targetWorkDir:'/fixture',parentNodeId:'parent'}
+      assert.deepEqual(standaloneInput('mindflow.spawnSubagent',target),{...target,runtime:'direct',agent:'codex'})
+      const calls=[]
+      const legacy=async(name,input)=>{
+        calls.push(name)
+        if (name==='mindflow.readChat') return {entries:[{role:'assistant',text:'fixture'}]}
+        return {pages:[{id:'old',nodes:[{id:'root',title:'Root'},{id:'legacy',parentId:'root',
+          title:'Old',runtime:'orca',orcaSessionId:'legacy-sid',liveState:'working'}]}]}
+      }
+      const oldTool=(name,args)=>callTeamTool(legacy,name,args,{pageId:'old',nodeId:'root'})
+      assert.equal((await oldTool('read_child_agent',{role:'Old'})).entries[0].text,'fixture')
+      for (const fields of [{},{steer:true},{questionId:'q'}])
+        await assert.rejects(oldTool('dispatch_to_child_agent',{role:'Old',prompt:'demo',...fields}),/仅供查阅/)
+      assert.ok(calls.every(name=>['mindflow.getSnapshot','mindflow.readChat'].includes(name)))
+    }
     const created=await api('mutate',{op:'addPage',title:'Demo',workDir:path.join(home,'project')})
     const page=created.pages.at(-1),pageId=page.id,parent=page.nodes[0]
     assert.equal(parent.runtime,'direct')
@@ -166,12 +186,14 @@ async function scenario(binary) {
 
 if (process.argv[2]==='isolated-team') {
   await scenario(process.argv[3])
-} else for (const binary of ['codex','agy']) test(binary+' without Orca: delegate, answer, stop and resume once',async t=>{
+} else for (const mode of ['codex','agy','standalone']) test(mode+' without Orca calls: delegate, answer, stop and resume once',async t=>{
+  const binary=mode==='standalone'?'codex':mode
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'standalone-team-')))
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
   for (const dir of ['project','vault','bin']) fs.mkdirSync(path.join(home,dir))
   const bin=path.join(home,'bin')
   fs.writeFileSync(path.join(bin,binary),'#!'+process.execPath+'\n'+cli,{mode:0o700})
+  if (mode==='standalone') fs.writeFileSync(path.join(bin,'orca'),'#!/bin/sh\nexit 99\n',{mode:0o700})
   const script=path.join(home,'scenario.mjs')
   fs.copyFileSync(fileURLToPath(import.meta.url),script)
   const src=new URL('../context-dock-plugin/src/',import.meta.url)
@@ -180,7 +202,7 @@ if (process.argv[2]==='isolated-team') {
     fs.copyFileSync(new URL(file,src),path.join(home,'src',file))
   await promisify(execFile)(process.execPath,[script,'isolated-team',binary],{
     cwd:home,timeout:40000,env:{HOME:home,PATH:bin,TMPDIR:home,
-      ORCA_CLI_COMMAND:path.join(bin,'orca'),ORCA_USER_DATA_PATH:home,
+      MINDFLOW_STANDALONE:mode==='standalone'?'1':'0',ORCA_CLI_COMMAND:path.join(bin,'orca'),ORCA_USER_DATA_PATH:home,
       CONTEXT_DOCK_DISABLE_ORCA_DB:'1',CONTEXT_DOCK_VAULT:path.join(home,'vault')}
   })
 })

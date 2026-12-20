@@ -2,13 +2,15 @@
 import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress} from './hub-progress.mjs'
 import {hubAccess,executionPayload} from './hub-access.mjs'
 import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
-import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
+import {hubExecution} from './hub-execution.mjs'
+import {hubProjects} from './hub-projects.mjs'
+import {spawnHubTask} from './hub-spawn.mjs'
 import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
 import {hubDispatch,observeSession,assertAvailable,busy,recheckSessions} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost } from './handoff.mjs'
 import {mutateParents,detachSubtree,dispatchSource,recordSender,shouldQueue,enqueueDispatch} from './parents.mjs'
-import {mergePage, mergedDestination, openWorkspace, visibleProjects} from './merge-page.mjs'
+import {mergePage, openWorkspace, visibleProjects} from './merge-page.mjs'
 import { legacyHandoffs } from './legacy-handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { hubResponses } from './hub-response.mjs'
@@ -23,13 +25,13 @@ import { webReference, compactInputs, cleanNodeOutputs } from './context.mjs'
  * MindFlow Standalone Hub Server (24/7 Ubuntu / Cloud / Home Server)
  * Zero external npm dependencies — runs on any standard Node.js >= 18 on Ubuntu/macOS.
  */
-import { wouldCreateCycle,guardMutation, resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, fallbackParent, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
+import { wouldCreateCycle,guardMutation, resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, configureNewTask, updateEffort } from './subagent.mjs'
 import {agentSignature,capabilities,isDirectSid,preserveProjectGroups,receiveHeartbeat,runtimeOf,
-  spawnSettings,taskSettings,updateRuntime,userCommand,wireJob} from './direct-worker.mjs'
+  taskSettings,updateRuntime,userCommand,wireJob} from './direct-worker.mjs'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -305,7 +307,11 @@ export function createStandaloneHub({
 
   const access=hubAccess({dataDir,write:writeJsonAtomic,authToken,adminToken,fresh:freshHeartbeat,
     known:id=>workers.has(id) || Object.hasOwn(readState(false).knownWorkers || {},id)})
-  const routing=hubRouting({restrict:access.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
+  const projects=hubProjects({dataDir,dispatch:dispatchJobToWorker,secrets:[authToken,adminToken].filter(Boolean),read:readState,save:saveState,workers,fresh:freshHeartbeat,changed:broadcastChanged})
+  const execution=hubExecution({workers,cancelQueuedRun:(...args)=>routing.cancelQueuedRun(...args),read:readState,save:saveState,projects,access,online:isWorkerOnline,
+    fresh:freshHeartbeat,changed:broadcastChanged,dispatch:dispatchJobToWorker,
+    locked:(pageId,n)=>runningNodeLocks.has(pageId+'::'+n.id) || dispatchJobToWorker.busy(n.orcaSessionId)})
+  const routing=hubRouting({restrict:execution.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
   function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false, refreshed=false) {
     if (type==='runNode') {
       requireManaged(payload.node)
@@ -332,7 +338,7 @@ export function createStandaloneHub({
     const jobId = uid('job')
     if (type==='runNode') payload=executionPayload(payload)
     const job = wireJob({jobId,type,payload},target)
-    access.restrict(job,target)
+    execution.restrict(job,target)
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -506,8 +512,8 @@ export function createStandaloneHub({
 
         const lastProgress=progressFor(raw,n)
         const missing=!live && ['working','waiting','blocked'].includes(lastProgress?.state)
-        const execution=taskExecution(n,live,planStates,missing?false:ownerHostEntry?.online,dispatchHosts.has(p.id+'::'+n.id))
-        const {liveState}=execution
+        const status=taskExecution(n,live,planStates,missing?false:ownerHostEntry?.online,dispatchHosts.has(p.id+'::'+n.id))
+        const {liveState}=status
         if (liveState === 'working' || liveState === 'blocked' || liveState === 'waiting') {
           pageRunning++
           totalRunning++
@@ -523,11 +529,11 @@ export function createStandaloneHub({
         }
 
         return {
-          planId:'',...n,runtime:runtimeOf(n), outputs:cleanNodeOutputs(n.outputs),
+          planId:'',...execution.publicNode(n),runtime:runtimeOf(n), outputs:cleanNodeOutputs(n.outputs),
           launchOptions: {...launchOptions(p,n,ownerHost,workers.get(effectiveHost),isWorkerOnline),...(runtimeOf(n)==='direct' && {modelMissing:false})},
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
-          ...execution,...(lastProgress && {lastProgress}),
+          ...status,...(lastProgress && {lastProgress}),
           pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
           lastAssistantMessage: live?.lastAssistantMessage || n.lastAssistantMessage || ''
         }
@@ -823,6 +829,8 @@ export function createStandaloneHub({
       if (op === 'updateNode') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
         if (!node) throw new Error('未找到目标节点')
+        if (node.executionTarget && ['agent','model','effort','runtime','host'].some(k=>payload[k]!==undefined && payload[k]!==node[k]))
+          throw Error('请先完成或重新配置跨机接力')
         if (typeof payload.duty === 'string') node.duty = normalizeDuty(payload.duty)
         if (typeof payload.note === 'string') node.note = payload.note.trim().slice(0,500)
         if (typeof payload.title==='string' && payload.title!==node.title) {
@@ -1042,6 +1050,18 @@ export function createStandaloneHub({
     // ================= 算力机器反向报到 / 心跳 / 领任务接口 =================
     if (req.method==='GET' && urlObj.pathname==='/api/worker/activity')
       return workerActivity(res,workers.get(urlObj.searchParams.get('workerId')),pendingJobs,dispatchHosts,readState,isWorkerOnline,freshHeartbeat)
+    if (req.method==='POST' && urlObj.pathname==='/api/worker/projectSync') {
+      res.setHeader('Content-Type','application/json; charset=utf-8')
+      res.setHeader('Cache-Control','no-store')
+      try {
+        if (!authToken || req.headers.authorization!=='Bearer '+authToken) throw Error()
+        res.end(JSON.stringify(await projects.sync(await readJsonBody(req))))
+      } catch {
+        res.writeHead(400)
+        res.end(JSON.stringify({ok:false,error:'项目同步未确认，请核对授权和绑定'}))
+      }
+      return
+    }
     if (req.method === 'POST' && urlObj.pathname === '/api/worker/heartbeat') {
       try {
         const body = await readJsonBody(req)
@@ -1060,6 +1080,7 @@ export function createStandaloneHub({
         }
         const accessChanged=access.report(entry,body.capabilities)
         receiveHeartbeat(entry,body,wid)
+        projects.report(entry,body)
         routing.observeQueue(entry,body.agents)
         entry.activity=reportedActivity(body.activity)
         workers.set(wid, entry)
@@ -1080,8 +1101,8 @@ export function createStandaloneHub({
           st.knownWorkers = st.knownWorkers || {}
           const previous = st.knownWorkers[wid]
           entry.projects = preserveProjectGroups(entry.projects,previous?.projects)
-          const projects = entry.projects.length ? entry.projects : previous?.projects || []
-          st.knownWorkers[wid] = { label: entry.label, lastSeenAt: entry.lastSeenAt, projects }
+          const registeredProjects = entry.projects.length ? entry.projects : previous?.projects || []
+          st.knownWorkers[wid] = { label: entry.label, lastSeenAt: entry.lastSeenAt, projects:registeredProjects }
 
           if (Array.isArray(body.shelf) && (body.shelfAuthoritative || body.shelf.length > 0)) {
             st.shelfByWorker = st.shelfByWorker || {}
@@ -1198,6 +1219,7 @@ export function createStandaloneHub({
               st.pages[0].nodes[0].host = wid
             }
           }
+          projects.observe(st,entry)
           if (Array.isArray(body.agents)) observeProgress(st,wid,agentBySid)
           return st
         })
@@ -1210,9 +1232,10 @@ export function createStandaloneHub({
         void questions.observe(updatedState.pages,agents)
         queueMicrotask(drainMessageQueues)
 
+        const sync=authToken && req.headers.authorization==='Bearer '+authToken ? projects.targets(updatedState,entry) : {}
         const immediateJobs = routing.claim(entry)
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true, selections, jobs: immediateJobs }))
+        res.end(JSON.stringify({ ok: true, selections, jobs: immediateJobs,...sync }))
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -1285,6 +1308,9 @@ export function createStandaloneHub({
           if (input.forceCatalog===true || input.refreshDirect===true)
             await refreshWorkers(input,workers,isWorkerOnline,submitJob)
           output = buildSnapshot()
+        } else if (name==='mindflow.executionCatalog' || name==='mindflow.configureExecution') {
+          if (!authToken || req.headers.authorization!=='Bearer '+authToken) throw Error('需要 Hub 管理连接')
+          output=execution.action(input,name==='mindflow.configureExecution')
         } else if (name === 'mindflow.setAccessLimit') {
           output=access.set(req,input)
           broadcastChanged()
@@ -1323,6 +1349,9 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
+          if (['enqueue','sendNow','resume'].includes(input.op) &&
+              readState(false).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId)?.executionTarget)
+            throw Error('跨机接力首发请直接发送普通消息')
           const result=await messageQueue.mutateHub(input,routing.mobileSeen)
           if (input.op!=='sendNow' && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
           output = {snapshot:buildSnapshot(),...result}
@@ -1360,237 +1389,9 @@ export function createStandaloneHub({
             output={...result,host:worker.id}
           }
         } else if (name === 'mindflow.spawnSubagent') {
-          requireManaged(input)
-          const prompt = String(input.prompt || '').trim()
-          requireCurrentPrompt(prompt)
-          if (!prompt) throw new Error('请填写子代理执行指令')
-          const cleanDir = (d) => String(d || '').normalize('NFC').replace(/\/+$/, '')
-          const reqDir = cleanDir(input.workDir || '')
-          const parentSid = String(input.parentSessionId || '')
-            .replace(/^orca_session_id:|^structured-agent-session-/, '')
-            .trim()
-          const liveMap = collectLiveSessionMap()
-          const liveParent = parentSid ? liveMap.get(parentSid) : null
-          const liveParentDir = liveParent
-            ? cleanDir(sessionDir(liveParent))
-            : ''
-          const effectiveDir = reqDir || liveParentDir
-          const explicitHost=input.host && !['auto','local'].includes(input.host) ? input.host : ''
-
-          let targetPageId = ''
-          let parentId = ''
-          let childId = ''
-          let resolved = null
-          let chosenWorker = null
-          let execDir = ''
-          let inheritedInputs = []
-
-          saveState((st) => {
-            let page =
-              (input.pageId && st.pages.find((p) => p.id === input.pageId)) ||
-              (input.parentNodeId && st.pages.find(p=>p.nodes?.some(n=>n.id===input.parentNodeId))) ||
-              (parentSid && st.pages.find((p) => p.nodes?.some((n) => n.orcaSessionId === parentSid))) ||
-              (effectiveDir && mergedDestination(st,liveParent?._workerId || explicitHost || pickAutoWorker()?.id,effectiveDir)) ||
-              (effectiveDir &&
-                st.pages.find(
-                  (p) =>
-                    cleanDir(p.workDir) === effectiveDir &&
-                    (!liveParent?._workerId || !p.projectHost || p.projectHost === liveParent._workerId)
-                )) ||
-              (effectiveDir && st.pages.find((p) => cleanDir(p.workDir) === effectiveDir)) ||
-              null
-
-            if (!page && effectiveDir) {
-              const hostForPage = explicitHost || liveParent?._workerId || pickAutoWorker()?.id || 'auto'
-              const newPageId = uid('page')
-              const projTitle = shortTitle(path.basename(effectiveDir) || '工作区')
-              page = {
-                id: newPageId,
-                title: projTitle,
-                workDir: effectiveDir,
-                projectHost: hostForPage,
-                selectedNodeId: '',
-                nodes: []
-              }
-              st.pages.push(page)
-            }
-            page = page || st.pages.find((p) => p.id === st.activePageId) || st.pages[0]
-            if (!page) throw new Error('未找到可用工作区页面')
-            targetPageId = page.id
-
-            let parentNode =
-              (input.parentNodeId && page.nodes.find((n) => n.id === input.parentNodeId)) ||
-              (parentSid && page.nodes.find((n) => n.orcaSessionId === parentSid)) ||
-              null
-
-            checkSpawnParent(input,page,parentNode,parentSid)
-            requireManaged(parentNode)
-            if (!parentNode && parentSid) {
-              const pHost = liveParent?._workerId || page.projectHost || pickAutoWorker()?.id || 'auto'
-              const pAgent = liveParent?.agent || 'antigravity'
-              const pModel = liveParent?.model || ''
-              parentNode = {
-                id: uid('node'),
-                parentId: null,
-                workDir: effectiveDir || page.workDir || '',
-                title: shortTitle(liveParent?.title || page.title || '主任务'),
-                agent: pAgent,
-                model: pModel,
-                host: pHost,
-                prompt: '',
-                inputs: [],
-                outputs: [],
-                orcaSessionId: parentSid,runtime:runtimeOf({orcaSessionId:parentSid}),
-                launchedAgent: pAgent,
-                launchedModel: pModel,
-                launchedHost: pHost,
-                lastAssistantMessage: liveParent?.lastAssistantMessage || '',
-                createdAt: Date.now()
-              }
-              page.nodes.push(parentNode)
-            }
-
-            if (parentNode?.kind==='resource' || (!parentNode && input.parentNodeId)) throw Error('未找到指定主控节点')
-            if (!parentNode) parentNode = fallbackParent(page,liveMap,effectiveDir)
-
-            const desiredHost =
-              explicitHost ||
-              (parentNode ? resolveSessionOwnerHost(parentNode, liveMap) : '') ||
-              page.projectHost ||
-              'auto'
-            chosenWorker =
-              desiredHost && desiredHost !== 'auto' && desiredHost !== 'local'
-                ? workers.get(desiredHost)
-                : pickAutoWorker()
-            if (!chosenWorker || !isWorkerOnline(chosenWorker)) {
-              const fallbackOnline = pickAutoWorker()
-              if (!input.host && fallbackOnline && isWorkerOnline(fallbackOnline)) {
-                chosenWorker = fallbackOnline
-              } else {
-                throw new Error(`目标算力设备「${desiredHost}」当前离线，无法派生子代理`)
-              }
-            }
-
-            resolved=spawnSettings(input,parentNode,chosenWorker)
-            execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
-
-            inheritedInputs=spawnInputs({page,parent:parentNode,input,uid,live:liveMap,
-              outputs:cleanNodeOutputs(parentNode?.outputs)})
-
-            childId = typeof input.childNodeId==='string' && /^node_[a-z0-9_]{6,48}$/i.test(input.childNodeId) ? input.childNodeId : uid('node')
-            if (page.nodes.some(n=>n.id===childId)) throw Error('子任务已存在')
-            parentId = parentNode?.id || null
-            const childTitle =
-              String(input.title || '').trim().slice(0, 100) ||
-              `执行 · ${(parentNode?.title || '子代理任务').slice(0, 36)}`
-
-            const newNode = {
-              id: childId,
-              parentId,
-              subagent: true,
-              subagentFromSid: parentNode?.orcaSessionId || parentSid || '',
-              workDir: execDir,
-              workDirHost: chosenWorker.id,
-              title: childTitle,runtime:resolved.runtime,
-              agent: resolved.agent,
-              model: resolved.model, effort:resolved.effort || '',
-              host: chosenWorker.id,
-              prompt,
-              inputs: inheritedInputs,
-              outputs: [],
-              orcaSessionId: '',
-              planStepState: 'sending',
-              launchedAgent: resolved.agent,
-              launchedModel: resolved.model,
-              launchedHost: chosenWorker.id,
-              lastAssistantMessage: '',
-              createdAt: Date.now()
-            }
-            page.nodes.push(configureNewTask(newNode,input,chosenWorker.models))
-            page.selectedNodeId = childId
-            if (st.activePageId === page.id) st.selectedNodeId = childId
-            return st
-          })
-
-          broadcastChanged()
-
-          const childKey=targetPageId+'::'+childId
-          runningNodeLocks.add(childKey)
-          dispatchHosts.set(childKey,chosenWorker.id)
-          try {
-            const team = resolveNodeTeam(buildSnapshot(),{pageId:targetPageId,nodeId:childId})
-            const childSnapshotNode = team.selfNode
-            const execRes = await dispatchJobToWorker(chosenWorker.id, 'runNode', {
-              workDir: execDir,
-              pageTitle: team.page.title,subagentLaunch:true,
-              node: {
-                ...childSnapshotNode,
-                teamRoster: teamPromptPrefix(team,true),
-                inputs: chosenWorker.managedInputs ? inheritedInputs : compactInputs(inheritedInputs),
-                prompt
-              },
-              modelChanged: false,
-              forceNewLaunch: true
-            })
-            const newSid = execRes?.orcaSessionId || ''
-            if (newSid) {
-              questions.arm(newSid)
-              chosenWorker.agents = Array.isArray(chosenWorker.agents) ? chosenWorker.agents : []
-              if (!chosenWorker.agents.some((a) => a?.orcaSessionId === newSid)) {
-                chosenWorker.agents.unshift({
-                  orcaSessionId: newSid,dispatchAt:Date.now(),
-                  agent: resolved.agent,
-                  model: resolved.model,
-                  title: childSnapshotNode?.title || '子代理任务',
-                  state: 'working',
-                  worktreeId: execDir ? `repo::${execDir}` : '',
-                  updatedAt: Date.now()
-                })
-              }
-            }
-            saveState((st) => {
-              const p = st.pages.find((x) => x.id === targetPageId)
-              const n = p?.nodes?.find((x) => x.id === childId)
-              if (n) {
-                bindLaunchedSession(st,p,n,newSid)
-                if (team.parent) recordSender(n,{nodeId:team.parent.id,sessionId:team.parent.orcaSessionId || ''})
-                n.launchedEffort = execRes?.launchedEffort ?? childSnapshotNode.effort ?? ''
-                if (n.effort===childSnapshotNode.effort) n.effort=n.launchedEffort
-                if (execRes?.execWorkDir) n.workDir = execRes.execWorkDir
-                delete n.planStepState
-              }
-              return st
-            })
-            if (newSid) queueMicrotask(()=>void questions.observe(readState().pages,collectLiveSessionMap()))
-            broadcastChanged()
-            output = {
-              ok: true,
-              pageId: targetPageId,
-              parentNodeId: parentId,
-              childNodeId: childId,
-              orcaSessionId: newSid,runtime:resolved.runtime,
-              agent: resolved.agent,
-              model: resolved.model,
-              modelLabel: resolved.shortLabel,
-              host: chosenWorker.id,
-              snapshot: buildSnapshot()
-            }
-          } catch (err) {
-            saveState((st) => {
-              const p = st.pages.find((x) => x.id === targetPageId)
-              const n = p?.nodes?.find((x) => x.id === childId)
-              if (n) {
-                delete n.planStepState
-                n.note ||= `派发失败：${String(err.message || err).slice(0, 120)}`
-              }
-              return st
-            })
-            broadcastChanged()
-            throw err
-          } finally {
-            runningNodeLocks.delete(childKey)
-            dispatchHosts.delete(childKey)
-          }
+          output=await spawnHubTask(input,{workers,readState,saveState,collectLiveSessionMap,
+            uid,shortTitle,pickAutoWorker,isWorkerOnline,broadcastChanged,runningNodeLocks,
+            dispatchHosts,buildSnapshot,dispatchJobToWorker,questions})
         } else if (name === 'mindflow.downloadTaskFile') {
           output=await serveDelivery(input,()=>{
             const page=readState().pages.find(p=>p.id===input.pageId)
@@ -1626,15 +1427,18 @@ export function createStandaloneHub({
             if (isCodexThread(node) && (!node.orcaSessionId.startsWith('codex-native:') || !desktopOwner(req,node.host))) throw Error('独立 Codex 历史仅限所属本机 Dashboard 只读查看')
             const sessionHost = resolveSessionOwnerHost(node, liveMap)
             const hostWorker = sessionHost !== 'auto' ? workers.get(sessionHost) : pickAutoWorker()
-            if (!hostWorker || !isWorkerOnline(hostWorker)) {
+            if (input.cursor?.previous!==undefined) {
+              output=projects.previous(page,node,input.cursor)
+              if (!output) throw Error('历史位置已变化，请刷新')
+            } else if (!hostWorker || !isWorkerOnline(hostWorker)) {
               const offlineLabel =
                 st.knownWorkers?.[sessionHost]?.label || hostWorker?.label || sessionHost
-              output = {
+              output = projects.link(node,projects.archive(page,node,input.cursor) || {
                 orcaSessionId: node.orcaSessionId,
                 state: 'offline',
                 offlineHostLabel: offlineLabel,lastProgress:progressFor(st,node),
                 entries: []
-              }
+              })
             } else {
               const prior=liveMap.get(node.orcaSessionId)
               output = await dispatchJobToWorker(
@@ -1644,6 +1448,10 @@ export function createStandaloneHub({
                 12000
               )
               if (isCodexThread(node)) output={...output,agent:node.agent}
+              else {
+                projects.record(page,node,hostWorker.id,output)
+                output=projects.link(node,output)
+              }
               if (!input.cursor && output?.state && (!output.orcaSessionId || output.orcaSessionId === node.orcaSessionId)) {
                 const agent = hostWorker.agents?.find(a=>a.orcaSessionId === node.orcaSessionId)
                 // Do not let a slow inspector read rewind a newer heartbeat or dispatch.
@@ -1768,6 +1576,7 @@ export function createStandaloneHub({
     else {
       const nodeId=node.id, orcaSessionId=node.orcaSessionId
       const target=dispatchHosts.get(input.pageId+'::'+nodeId)
+      if (node.executionTarget) return execution.stop(input,node,target,buildSnapshot)
       const cancelling=legacy.cancel(input.pageId+'::'+nodeId)
       const owner=!cancelling && orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
       if (routing.cancel(input.pageId+'::'+nodeId) || routing.cancelQueuedRun(target,nodeId)) result={mode:'aborted'}
@@ -1788,11 +1597,15 @@ export function createStandaloneHub({
       throw Error('会话已切换，请刷新')
     }
     const direct=runtimeOf(node)==='direct'
-    if (input.runtime!==undefined && input.runtime!==runtimeOf(node)) throw Error('运行方式已变化，请刷新')
+    if (input.runtime!==undefined && input.runtime!==runtimeOf(node) && !(node.executionTarget && input.runtime==='direct')) throw Error('运行方式已变化，请刷新')
     if (node.planId) throw Error('请在派活步骤中操作')
     const hasImages = validateIncomingImages(input.images).length > 0
     const hasFiles = validateIncomingFiles(input.files).length > 0
     const attached = hasImages || hasFiles
+    if (node.executionTarget && (input.expectedSessionId!==node.orcaSessionId || queueId || input.steer ||
+        input.answerQuestion || input.workflow || input.subagentLaunch || input.questionRelay || input.dispatchedBy ||
+        input.targetWorkDir || attached || !input.promptOverride?.trim() || /^\s*\//.test(input.promptOverride)))
+      throw Error('接力首发请核对原会话并发送普通文本')
     const command=direct ? userCommand(input) : ''
     const instruction = String(input.promptOverride || (attached ? '' : node.prompt) || '').trim()
     routing.check(node,input,instruction)
@@ -1823,6 +1636,29 @@ export function createStandaloneHub({
 
       const owner = resolveSessionOwnerHost(node, liveMap)
       requireCurrentPrompt(instruction)
+      if (node.executionTarget) {
+        const pin=node.executionTarget
+        dispatchHosts.set(lockKey,pin.workerId)
+        const receipt=await execution.launch(input,pin,instruction,claim)
+        saveState(state=>{
+          const page=state.pages.find(p=>p.id===input.pageId)
+          const current=page?.nodes.find(n=>n.id===input.nodeId)
+          execution.commit(state,page,current,pin,receipt)
+          recordSender(current,source)
+          current.prompt=instruction
+          dispatchedProgress(state,current,pin.workerId)
+          return state
+        })
+        claim?.finish()
+        const target=workers.get(pin.workerId)
+        const activeSid=receipt.result.orcaSessionId
+        if (target && !target.agents.some(a=>a.orcaSessionId===activeSid))
+          target.agents.unshift({orcaSessionId:activeSid,dispatchAt:Date.now(),state:'working',
+            agent:'codex',model:pin.model,title:node.title,updatedAt:Date.now()})
+        if (node.parentId) questions.arm(activeSid)
+        broadcastChanged()
+        return buildSnapshot()
+      }
       const answer=questionReply(node,input)
       if (answer) {
         const bound=resolveSessionOwnerHost(node,new Map())
@@ -1878,6 +1714,9 @@ export function createStandaloneHub({
       dispatchHosts.set(lockKey,target?.id || targetHost)
       const payload = {
         workDir,
+        ...(direct && typeof node.backgroundBrowser==='boolean' && {
+          backgroundBrowser:node.backgroundBrowser && !source && !command && !input.workflow && !input.questionRelay &&
+            !input.subagentLaunch && !taskHandoff && !chatHandoff && !answer && !!input.promptOverride?.trim()}),
         pageTitle: page.title,
         requestId:claim?.itemId || input.requestId || queueId || (!direct ? crypto.randomUUID() : undefined),
         ...(!direct && {allowRetry:!queueId && !input.questionRelay && !input.workflow && !input.subagentLaunch &&
@@ -1889,7 +1728,7 @@ export function createStandaloneHub({
         files: input.files,
         steer: Boolean(input.steer),
         node: {
-          ...node,
+          ...execution.publicNode(node),
           inputs: target?.managedInputs ? inputs : compactInputs(inputs),
           previousInputs: st.contextUpdates?.[JSON.stringify([target?.id,node.orcaSessionId])]?.previousInputs,
           teamRoster: launching ? prefix : '',

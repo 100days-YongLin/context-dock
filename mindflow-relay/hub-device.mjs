@@ -4,6 +4,7 @@ import {checkBody,fail} from './broker.mjs'
 
 const snapshot='mindflow.getSnapshot',read='mindflow.readChat',send='mindflow.runNode'
 const stop='mindflow.stopNode',claim='mindflow.claimDelivery',queue='mindflow.queue'
+const catalog='mindflow.executionCatalog',configure='mindflow.configureExecution'
 const maxBody=48*1024*1024
 const configError=()=>{throw Error('中继 Hub 授权配置无效')}
 const valid=(s,n=256)=>typeof s==='string' && s.trim() && s.length<=n && !/[\x00-\x1f\x7f]/.test(s)
@@ -32,11 +33,19 @@ function settings(file) {
 }
 
 // Only the trusted projection can construct a queue item or file request.
-function authorize(body,name,input,deviceId) {
+function authorize(body,name,input,deviceId,selection) {
   if (name===snapshot && !Object.keys(input).length) return
   const target=body.input
   if (body.name===snapshot || input.pageId!==target.pageId || input.nodeId!==target.nodeId ||
       input.expectedSessionId!==target.expectedSessionId) forbidden()
+  if (name===catalog && [catalog,configure].includes(body.name)) {
+    const subtree=body.name===configure && target.includeChildren
+    if (Object.keys(input).length===(subtree?4:3) && input.includeChildren===(subtree?true:undefined)) return
+    forbidden()
+  }
+  if (name===configure && body.name===configure && selection &&
+      Object.keys(input).length===Object.keys(selection).length &&
+      Object.entries(selection).every(([k,v])=>input[k]===v)) return
   if (name===read && [read,claim,send].includes(body.name)) return
   if (name==='mindflow.downloadTaskFile' && body.name===claim) return
   // Bind both dispatch routes to the authenticated share and original phone
@@ -91,17 +100,19 @@ export function hubDevices(file,auth) {
     const id=key('device').slice(0,32)
     const device={id,hash:key('files'),sent:new Set()}
     const share={device,pageId,allPages}
-    const scope={enabled:true,token:config.token}
+    const scope={enabled:true,token:config.token,execution:true}
     let active=0
     async function request(body,token,signal) {
-      checkBody(body)
+      const {cloudAction,checkExecution,executionOptions}=await import(new URL('mobile-cloud.mjs',projection))
+      if (body?.name===catalog || body?.name===configure) checkExecution(body)
+      else checkBody(body)
       const {name,input}=body
       if ((!allPages && input.pageId!==undefined && input.pageId!==pageId) ||
           (input.pageId!==undefined && !valid(input.pageId)) ||
           (name!==snapshot && (!valid(input.pageId) || !valid(input.nodeId) ||
             typeof input.expectedSessionId!=='string')) ||
           (name===send && !valid(input.requestId,128))) forbidden()
-      const write=name===send || name===stop
+      const write=name===send || name===stop || name===configure
       if (active>=8 || (name===send && device.sent.size>=65536)) fail(429,'当前请求过多，请稍后核对')
       active++
       const guard=()=>{
@@ -109,14 +120,23 @@ export function hubDevices(file,auth) {
         if (auth.verify(token).username!==username) forbidden()
       }
       try {
+        let selection,previous
         const call=async(action,args)=>{
           guard()
-          authorize(body,action,args,device.id)
+          authorize(body,action,args,device.id,selection)
+          if (action===configure) selection=undefined
+          if (action===read && args.cursor!==undefined) {
+            if (name!==read || !Number.isSafeInteger(previous) || previous<0 ||
+                args.cursor?.previous!==previous || Object.keys(args.cursor).length!==1) forbidden()
+            previous=undefined
+          }
           const result=await rpc(config,action,args,signal)
           guard()
+          if (action===read && !args.cursor) previous=result.cursor?.previous
+          if (action===catalog && name===configure)
+            selection=executionOptions(result,args,device).resolve(input)
           return result
         }
-        const {cloudAction}=await import(new URL('mobile-cloud.mjs',projection))
         const output=await cloudAction(share,body,call,scope)
         guard()
         const secrets=[config.token,token]

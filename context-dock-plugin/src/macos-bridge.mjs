@@ -1,3 +1,4 @@
+import { standalone } from './standalone.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -15,6 +16,7 @@ import {
 const execFileAsync = promisify(execFile)
 
 export function resolveOrcaBin() {
+  if (standalone) return ''
   const configured = process.env.ORCA_CLI_COMMAND
   if (configured && (path.isAbsolute(configured) || configured.includes(path.sep))) return configured
   const bundled = '/Applications/Orca.app/Contents/Resources/bin/orca'

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {standalone,standaloneInput} from './standalone.mjs'
 import {isDirectSid} from './direct-runtime.mjs'
 import {once} from 'node:events'
 import {callRemoteHubIfEnabled} from './remote-hub-bridge.mjs'
@@ -41,9 +42,9 @@ async function receiveWorkerHub() {
   if (!route?.hubUrl || !route.workerId) throw Error('直连 Worker 未指定 Hub')
   return {...route,enabled:true}
 }
-const workerHub=process.argv[2]==='--worker-hub' ? await receiveWorkerHub() : null
+const workerHub=process.argv.slice(2).includes('--worker-hub') ? await receiveWorkerHub() : null
 const requestMindflow = (name,input)=>workerHub
-  ? callRemoteHubIfEnabled(getMountedVaultDir(),name,input,{clientOnly:true,workerHub})
+  ? callRemoteHubIfEnabled(getMountedVaultDir(),name,standaloneInput(name,input),{clientOnly:true,workerHub})
   : dispatchHubAction(name,input,{clientOnly:true})
 
 const SERVER_INFO = {
@@ -292,16 +293,16 @@ const TOOLS = [
   },
   {
     name: 'spawn_subagent_task',
-    description:
+    description:standalone?'Run a child task via the target device CLI. Defaults to Codex.':
       'Spawn an independent sub-agent session (e.g. "astra6.3" / "gpt-6.3-astra", "codex", "gemini-4-neon", "claude-opus-5-5") to execute a planned task or subtask, and automatically draw a child sub-agent branch node connected by a line from the current parent task on the MindFlow canvas. Call this whenever the user asks you to plan first and then let a specific model/sub-agent (like astra6.3) execute.',
     inputSchema: {
       type: 'object',
       properties: {
-        runtime: {type:'string',enum:['direct','orca'],description:'Execution mode. Defaults to the parent mode for direct sessions.'},
+        runtime: {type:'string',enum:standalone?['direct']:['direct','orca'],description:standalone?'Direct CLI, Codex by default.':'Execution mode. Defaults to the parent mode for direct sessions.'},
         effort: {type:'string',description:'Optional reasoning effort supported by the selected model on the target device.'},
         model: {
           type: 'string',
-          description:
+          description:standalone?'Optional engine::modelId from the target device. Omit to use the Codex CLI default.':
             'Target sub-agent model or shorthand alias (e.g. "astra6.3", "gpt-6.3-astra", "codex", "gemini-4-neon", "claude-sonnet-5-5"). For direct sessions use engine::modelId from the target device, or omit for CLI default.'
         },
         title: {
@@ -319,7 +320,7 @@ const TOOLS = [
         parentNodeId: {type:'string',description:'Explicit MindFlow parent card ID'},
         parentSessionId: {
           type: 'string',
-          description: 'Optional parent orcaSessionId (auto-detected from active Orca conversation if omitted)'
+          description: 'Optional MindFlow parent session ID. Managed direct sessions supply their own ID.'
         },
         cwd: {
           type: 'string',
@@ -370,6 +371,7 @@ function tryUpdateOrcaWorkspaceCard(workDir, title, summary) {
 }
 
 function extractEnvSessionTabId() {
+  if (standalone && !isDirectSid(process.env.CONTEXT_DOCK_SESSION_ID)) return ''
   const raw =
     (isDirectSid(process.env.CONTEXT_DOCK_SESSION_ID) && process.env.CONTEXT_DOCK_SESSION_ID) ||
     process.env.CONTEXT_DOCK_TAB_ID ||
@@ -399,7 +401,7 @@ async function handleToolCall(name, args = {}) {
     const nodeId = sessionFrom(args.nodeId) ? '' : args.nodeId || ''
     let parentSessionId = isDirectSid(resolvedSid) ? resolvedSid : args.parentSessionId || ''
     if (!nodeId && !parentSessionId) {
-      if (name==='send_feishu_bot_notification') parentSessionId=resolvedSid
+      if (standalone || name==='send_feishu_bot_notification') parentSessionId=resolvedSid
       else parentSessionId = sessionFrom(envTabId) || sessionFrom(resolveActiveConversationNode(vaultDir,{
         workspaceId:fallbackWsId,cwd:workDir,agent:callerAgent
       }))
@@ -674,7 +676,7 @@ async function handleToolCall(name, args = {}) {
 
   if (name === 'spawn_subagent_task') {
     const parentSessionId = args.parentNodeId && !isDirectSid(resolvedSid) ? '' : sessionFrom(envTabId) ||
-      sessionFrom(resolveActiveConversationNode(vaultDir,{workspaceId:fallbackWsId,cwd:workDir,agent:callerAgent}))
+      (standalone ? '' : sessionFrom(resolveActiveConversationNode(vaultDir,{workspaceId:fallbackWsId,cwd:workDir,agent:callerAgent})))
     const res = await requestMindflow('mindflow.spawnSubagent', {
       ...(args.runtime || isDirectSid(parentSessionId) ? {runtime:args.runtime || 'direct'} : {}),
       modelQuery: args.model || '',

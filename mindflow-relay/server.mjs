@@ -187,7 +187,10 @@ export function createServer({dir=process.env.DATA_DIR || '/data',initialMs=5000
       broker.sweep()
       const request=(payload,signal)=>{
         const hub=hubs.get(owner.username)
-        if (!hub || payload.deviceId!==hub.info.id) return broker.request(owner,payload,signal,flushed,order)
+        if (!hub) return broker.request(owner,payload,signal,flushed,order)
+        // A saved Mac id must not bypass the narrower Ubuntu grant. A 404
+        // lets the phone refresh discovery without replaying a write.
+        if (payload.deviceId!==hub.info.id) fail(404,'设备已变化，请刷新设备列表')
         if (payload.body?.name==='mindflow.claimDelivery') {
           uploading=take('large',1)
           rate('large:'+owner.username,12)

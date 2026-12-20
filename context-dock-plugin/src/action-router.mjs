@@ -1,3 +1,4 @@
+import {standaloneInput} from './standalone.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
@@ -101,6 +102,7 @@ function localFileDirectory(vaultDir,input,extra) {
 }
 
 export async function dispatchHubAction(action, payload = {}, extra = {}) {
+  payload=standaloneInput(action,payload)
   let vaultDir = getMountedVaultDir()
 
   switch (action) {

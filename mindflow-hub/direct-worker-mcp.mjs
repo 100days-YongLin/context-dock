@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url'
 // directSend returns before the provider finishes. Scope credentials to its
 // asynchronous turn, never a process-global route or a serialized job.
 const workerHub=new AsyncLocalStorage()
+export const nativeWorker=()=>workerHub.getStore()?.nativeCodex===true
 export const withWorkerHub=(config,run)=>workerHub.run(config,run)
 const entry=fileURLToPath(import.meta.url)
 

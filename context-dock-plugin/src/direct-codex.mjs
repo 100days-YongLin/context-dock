@@ -59,7 +59,7 @@ export async function runCodex(rpc,options) {
     return respond(method,p)
   }
   rpc.event=(method,p)=>{
-    if (method==='mcpServer/startupStatus/updated' && p.name==='context_dock' && p.status==='failed')
+    if (mcp!==null && method==='mcpServer/startupStatus/updated' && p.name==='context_dock' && p.status==='failed')
       throw Error('ContextDock MCP 启动失败')
     if (!startTurn || p.threadId!==threadId) return
     const id=p.turnId || p.turn?.id
@@ -94,7 +94,7 @@ export async function runCodex(rpc,options) {
   // Only the router's unwrapped user message may authorize browser access.
   const params={cwd,approvalPolicy:full?'never':'on-request',approvalsReviewer:'user',
     ...(full && {sandbox:'danger-full-access'}),
-    config:{mcp_servers:{context_dock:{...mcp,required:true},...browserConfig(command?'':options.browserPrompt)}}}
+    config:{mcp_servers:{context_dock:mcp===null?{enabled:false,command:process.execPath,args:[]}:{...mcp,required:true},...browserConfig(command?'':options.browserPrompt)}}}
   const level=effort && effort!=='default'?effort:''
   const models=model || level?await codexModels(rpc):[]
   if (model) {

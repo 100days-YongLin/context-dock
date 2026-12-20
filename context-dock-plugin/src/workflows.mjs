@@ -179,7 +179,10 @@ export function taskExecution(node,live,planStates,online,launching) {
 
 // Single writer. Persist dispatch intent before talking to a worker. Never replay an
 // ambiguous launch after a restart. A running step is resumed by reading its exact chat.
-export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSync}) {
+export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSync,nativeOnly=false}) {
+  // Keep legacy and mixed plans intact for review. Do not advance a branch
+  // past an old approval or an unconfirmed launch during a native cutover.
+  const frozen=p=>nativeOnly && p.steps.some(s=>s.kind!=='human' && s.runtime!=='direct')
   const file=path.join(dataDir,'plans.json')
   const db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{plans:[],templates:[]}
   const pending=new Set()
@@ -220,7 +223,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
       count:p.steps.length,finished:p.steps.filter(done).length,attention:p.steps.filter(s=>['approval','failed','manual'].includes(s.state)).length}
   }
   const list=()=>db.plans.map(summary).sort((a,b)=>b.updated-a.updated)
-  for(const p of db.plans) for(const s of p.steps) if(s.state==='sending') {
+  for(const p of db.plans) if(!frozen(p)) for(const s of p.steps) if(s.state==='sending') {
     stop(p,s,'重启时派发未确认，请先核对会话再重试')
     stamp(p)
   }
@@ -380,7 +383,7 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
   }
   function tick() {
     for(const p of db.plans) {
-      if(!['running','paused'].includes(p.state)) continue
+      if(frozen(p) || !['running','paused'].includes(p.state)) continue
       for(const s of p.steps) if(s.state==='running') track(p,s,inspect)
       if(p.state!=='running') continue
       let dirty=false
@@ -460,6 +463,8 @@ export function workflows({dataDir,write,worker,dispatch,pages,changed,onPlanSyn
     assert(p,'未找到计划')
     const s=findStep(p,stepId)
     if(op==='get') return copy(p)
+    if (frozen(p) && !['pause','cancel','template','chat'].includes(op))
+      throw Error('旧计划已保留，请在新草稿中配置直连步骤')
     if(op==='chat') {
       const sid=input.sid || s?.sid
       const owner=[...p.steps,p.generator].find(n=>n && (n.sid===sid || n.attempts?.some(a=>a.sid===sid)))

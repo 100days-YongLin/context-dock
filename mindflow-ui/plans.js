@@ -69,11 +69,12 @@
     if (!page) return;
     const source=page.nodes.find(n=>n.id===nodeId);
     const catalog=ui.snap.catalog;
-    const initialHost=page.projectHost || source?.host || page.nodes[0]?.host;
+    const preferred=ui.snap.nativeOnly && ui.snap.defaultWorker;
+    const initialHost=preferred || page.projectHost || source?.host || page.nodes[0]?.host;
     const project=catalog.projects.find(p=>p.workDir===page.workDir && p.hostId===initialHost)
-      || catalog.projects.find(p=>p.workDir===page.workDir);
+      || (!preferred && catalog.projects.find(p=>p.workDir===page.workDir));
     const host=project?.hostId || findHostMeta(initialHost).id || '';
-    const dir=project?.workDir || page.workDir || '';
+    const dir=project?.workDir || ((!preferred || page.projectHost===preferred) && page.workDir) || '';
     let data,plan,current,tab='settings',link='',scale=mobileMedia.matches ? .78 : 1,dirty=false,busy=false,chatTimer,runTimer;
     let note='',chatSid='',lastChat='',focusAfter=false;
     const $=selector=>planDialog.querySelector(selector);
@@ -88,7 +89,7 @@
         const title=directAgentName(agent)+' 直连 · '+directStatusLabel(device,agent);
         for (const m of directChoices(device,agent)) rows.push([agent+'::'+m.id,directAgentName(agent)+' 直连 · '+m.label,title,'direct']);
       }
-      if (device.orcaAvailable!==false) for (const model of device.modelKeys || []) {
+      if (!ui.snap.nativeOnly && device.orcaAvailable!==false) for (const model of device.modelKeys || []) {
         rows.push([s.runtime==='direct' && s.model===model?'orca:'+model:planValue({model,host:s.host}),'Orca · '+planModel(model),'Orca']);
       }
       if (!s.model) rows.unshift(['','请选择模型','',s.runtime]);

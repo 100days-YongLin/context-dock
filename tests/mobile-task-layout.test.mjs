@@ -4,7 +4,7 @@ import {mobileAction} from '../context-dock-plugin/src/mobile-actions.mjs'
 
 const snapshot='mindflow.getSnapshot'
 const pageId='selected'
-const task={id:'child',orcaSessionId:'sid',parentId:'primary',liveState:'done',
+const task={id:'child',runtime:'direct',orcaSessionId:'sid',parentId:'primary',liveState:'done',
   offset:{x:-120,y:0,path:'private-path'},extraParentIds:['other','primary','other','child',
     'private-resource','private-readonly','private-native','private-cross-page','private-missing',null]}
 const snap={pages:[

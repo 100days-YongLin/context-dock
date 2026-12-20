@@ -846,7 +846,7 @@ function isConversationTab(t) {
 }
 
 export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '', agent = '' } = {}) {
-  if (process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1') return null
+  if (process.env.MINDFLOW_NATIVE_ONLY==='1' || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1') return null
   if (process.env.CONTEXT_DOCK_VAULT) {
     const customVault = path.resolve(expandHome(process.env.CONTEXT_DOCK_VAULT))
     const tmpBase = path.resolve(os.tmpdir())
@@ -973,7 +973,7 @@ export function readOrcaActiveTabForPath({ workDir = '', workspaceId = '', agent
 }
 
 function tryReadOrcaProfileGroups() {
-  if (process.env.CONTEXT_DOCK_VAULT) return null
+  if (process.env.MINDFLOW_NATIVE_ONLY==='1' || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1' || process.env.CONTEXT_DOCK_VAULT) return null
   const dbPath = profileDatabase()
   if (!fs.existsSync(dbPath)) return null
 

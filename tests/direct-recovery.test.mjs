@@ -13,8 +13,9 @@ import {runDirect} from '../mindflow-hub/direct-worker.mjs'
 import {workerPrompt} from '../mindflow-hub/context.mjs'
 
 function fixture(t,extraEnv={}) {
-  const home=fs.mkdtempSync(path.join(os.tmpdir(),'direct recovery '))
-  const cwd=fs.realpathSync(home)
+  // Use the same physical root for HOME and PATH even when TMPDIR is a symlink.
+  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'direct recovery ')))
+  const cwd=home
   const env={HOME:home,PATH:cwd,MINDFLOW_DIRECT_TIMEOUT_MS:'8000',...extraEnv}
   for (const [key,value] of Object.entries(env)) {
     const previous=process.env[key]
@@ -43,6 +44,7 @@ async function localAnswer(home) {
     ['vault-core','export const expandHome=s=>s'],['macos-bridge',"export const resolveOrcaBin=()=>''"]
   ]) fs.writeFileSync(path.join(home,name+'.mjs'),code)
   const file=path.join(home,'local-engines.mjs')
+  fs.copyFileSync(new URL('../context-dock-plugin/src/standalone.mjs',import.meta.url),path.join(home,'standalone.mjs'))
   fs.copyFileSync(new URL('../context-dock-plugin/src/local-engines.mjs',import.meta.url),file)
   return (await import(pathToFileURL(file))).answerDirect
 }

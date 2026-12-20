@@ -177,6 +177,7 @@ test('an unconfirmed handoff never reports success or dispatches twice',async t=
   node.executionUnconfirmed=true
   const card=(await request('mindflow.getSnapshot',{})).pages[0].nodes[0]
   assert.equal(card.blocked,true)
+  assert.equal(card.executionUnconfirmed,true)
   assert.equal(card.canConfigureExecution,false)
   await assert.rejects(request('mindflow.runNode',{...input,requestId:'next'}),{statusCode:409})
   assert.equal(calls.filter(c=>c.name==='mindflow.runNode').length,1)

@@ -4,6 +4,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {meta,root,git} from './client-git.mjs'
 import {clientEngine} from './client-engine.mjs'
 import * as direct from './client-direct.mjs'
+import {nativeOnly,legacyReadOnly} from './standalone.mjs'
 import * as orca from './client-orca.mjs'
 
 export const clientAction='mindflow.client'
@@ -38,6 +39,7 @@ async function publicRow(binding) {
   const row={pageId,nodeId,x,y}
   if (!id) return row
   if (binding.runtime==='direct') return {...row,id,sessionId,runtime:'direct',...direct.status(binding)}
+  if (nativeOnly) return {...row,id,sessionId,state:'unknown'}
   const live=await orca.state({sessionId,worktreeId})
   return {...row,id,sessionId,state:live==='unknown' && state==='failed'?'failed':live}
 }
@@ -48,7 +50,7 @@ async function run(namespace,input) {
       Object.keys(input).some(k=>k!=='op' && !fields[op].includes(k))) invalid()
   const {rows,save}=storage(namespace)
   if (op==='status') {
-    const [status,agents,bindings]=await Promise.all([clientEngine('status'),orca.agents().catch(()=>[]),
+    const [status,agents,bindings]=await Promise.all([clientEngine('status'),nativeOnly?[]:orca.agents().catch(()=>[]),
       Promise.all(rows.map(publicRow))])
     return {...status,...direct.directDevice(),agents,bindings}
   }
@@ -82,7 +84,8 @@ async function run(namespace,input) {
   }
   if (op==='start') {
     if (typeof prompt!=='string' || !prompt.trim() || prompt.includes('\0') || prompt.length>32000) invalid()
-    const runtime=input.runtime ?? 'orca'
+    const runtime=input.runtime ?? (nativeOnly?'direct':'orca')
+    if (nativeOnly && runtime!=='direct') throw Error(legacyReadOnly)
     if (runtime==='direct') direct.validate(input)
     else {
       if (runtime!=='orca' || input.effort!==undefined) invalid()

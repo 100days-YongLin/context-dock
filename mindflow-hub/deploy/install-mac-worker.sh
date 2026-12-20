@@ -31,22 +31,14 @@ if [[ ! -x "$NODE_BIN" ]]; then
   echo "Node.js 22 or newer is required." >&2
   exit 1
 fi
-ORCA_BIN=""
-if [[ "$STANDALONE" == 0 ]]; then
-  ORCA_BIN="${ORCA_CLI_COMMAND:-/Applications/Orca.app/Contents/Resources/bin/orca}"
-  if [[ ! -f "$ORCA_BIN" || ! -x "$ORCA_BIN" ]]; then
-    ORCA_BIN="$(type -P orca || true)"
-  fi
-fi
-
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 ORCA_PLIST="$LAUNCH_AGENTS_DIR/com.contextdock.orca-headless.plist"
 WORKER_PLIST="$LAUNCH_AGENTS_DIR/com.contextdock.mindflow-worker.plist"
 
 # Never include tokens in new worker argv, child diagnostics or launchctl calls.
-export HUB_URL TOKEN WORKER_ID WORKER_NAME ORCA_BIN HUB_DIR ORCA_PLIST WORKER_PLIST
+export HUB_URL TOKEN WORKER_ID WORKER_NAME STANDALONE HUB_DIR ORCA_PLIST WORKER_PLIST
 cd "$HUB_DIR"
-"$NODE_BIN" --input-type=module <<'NODE'
+install_orca="$("$NODE_BIN" --input-type=module <<'NODE'
 import {execFileSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -54,7 +46,7 @@ import path from 'node:path'
 import {randomBytes} from 'node:crypto'
 import {executable} from './direct-catalog-cli.mjs'
 
-const {HUB_URL,TOKEN,WORKER_ID,WORKER_NAME,ORCA_BIN,HUB_DIR,ORCA_PLIST,WORKER_PLIST,HOME}=process.env
+const {HUB_URL,TOKEN,WORKER_ID,WORKER_NAME,STANDALONE,HUB_DIR,ORCA_PLIST,WORKER_PLIST,HOME}=process.env
 delete process.env.TOKEN
 delete process.env.MINDFLOW_TOKEN
 if (Number(process.versions.node.split('.')[0])<22) throw Error('Node.js 22 or newer is required')
@@ -79,6 +71,16 @@ const label='com.contextdock.mindflow-worker',orcaLabel='com.contextdock.orca-he
 const old=plist(WORKER_PLIST,label)
 const args=old.ProgramArguments || []
 const prior=old.EnvironmentVariables || {}
+const nativeOnly=(process.env.MINDFLOW_NATIVE_ONLY ?? prior.MINDFLOW_NATIVE_ONLY)==='1'
+function findOrca() {
+  if (nativeOnly || STANDALONE==='1') return ''
+  const candidates=[process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca',
+    ...process.env.PATH.split(':').filter(Boolean).map(dir=>path.join(dir,'orca'))]
+  return candidates.find(file=>{
+    try { fs.accessSync(file,fs.constants.X_OK); return fs.statSync(file).isFile() } catch { return false }
+  }) || ''
+}
+const ORCA_BIN=findOrca()
 const worker=path.join(HUB_DIR,'worker-agent.mjs')
 if (!fs.existsSync(worker) || (args.length && args[1]!==worker))
   throw Error('Check the original Worker checkout before installing')
@@ -105,12 +107,24 @@ const engines=[codex,executable('agy')].filter(Boolean)
 const engineDirs=engines.map(file=>path.dirname(file))
 const preferred=process.env.PATH.split(':').filter(dir=>engineDirs.includes(dir))
 process.env.PATH=original
-if (!ORCA_BIN && !engines.length) throw Error('Install codex or agy for direct execution, or install Orca')
+if (!ORCA_BIN && !engines.length) throw Error(nativeOnly?'Install codex or agy for direct execution':'Install codex or agy for direct execution, or install Orca')
 if (engines.length && !ORCA_BIN && !fs.existsSync('../context-dock-plugin/src/mcp-server.mjs') && !fs.existsSync('mcp-server.mjs'))
   throw Error('Direct execution requires the full checkout including context-dock-plugin/src/mcp-server.mjs')
 const standard=['/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin']
 const PATH=[...new Set([...preferred,path.dirname(process.execPath),...existing,...standard])].join(':')
 const env={...prior,PATH,MINDFLOW_TOKEN:token || ''}
+if (nativeOnly) {
+  env.MINDFLOW_NATIVE_ONLY='1'
+  if (process.env.MINDFLOW_NATIVE_CODEX==='1') env.MINDFLOW_NATIVE_CODEX='1'
+  if (process.env.MINDFLOW_WORKER_PROJECTS!==undefined) {
+    const {workerProjects}=await import('./worker-projects.mjs')
+    const projects=workerProjects(process.env.MINDFLOW_WORKER_PROJECTS || {})
+    if (projects.size) env.MINDFLOW_WORKER_PROJECTS=JSON.stringify(Object.fromEntries(projects))
+    else delete env.MINDFLOW_WORKER_PROJECTS
+  }
+  if (process.env.MINDFLOW_ORCA_ARCHIVE) env.MINDFLOW_ORCA_ARCHIVE=process.env.MINDFLOW_ORCA_ARCHIVE
+  env.MINDFLOW_DEFAULT_WORKER=process.env.MINDFLOW_DEFAULT_WORKER || prior.MINDFLOW_DEFAULT_WORKER || 'macbook-pro'
+} else delete env.MINDFLOW_NATIVE_ONLY
 if (process.env.CODEX_BIN) env.CODEX_BIN=codex
 if (ORCA_BIN) env.ORCA_CLI_COMMAND=ORCA_BIN
 else delete env.ORCA_CLI_COMMAND
@@ -118,6 +132,7 @@ for (const key of ['CONTEXT_DOCK_VAULT','ORCA_USER_DATA_PATH']) {
   if (!args.length && process.env[key]) env[key]=process.env[key]
 }
 const cli=[process.execPath,worker,'--hub',HUB_URL,'--id',id,'--name',name]
+if (args.includes('--native-codex')) cli.push('--native-codex')
 if (previous('--vault')) cli.push('--vault',previous('--vault'))
 const orca=ORCA_BIN && plist(ORCA_PLIST,orcaLabel)
 if (orca?.Label && orca.ProgramArguments[1]!=='serve') throw Error('Unrecognized Orca LaunchAgent')
@@ -136,14 +151,16 @@ fs.mkdirSync(HOME+'/.mindflow-worker/logs',{recursive:true})
 if (ORCA_BIN) write(ORCA_PLIST,orca,orcaLabel,[ORCA_BIN,'serve','--supervise'],
   {PATH:standard.join(':'),...orca.EnvironmentVariables,ORCA_SERVE_RUNTIME:'orcad'},'orca-serve')
 write(WORKER_PLIST,old,label,cli,env,'worker')
+console.log(ORCA_BIN?'yes':'no')
 NODE
+)"
 unset TOKEN MINDFLOW_TOKEN
 
-if [[ -n "$ORCA_BIN" ]]; then
+if [[ "$install_orca" == yes ]]; then
   launchctl unload "$ORCA_PLIST" 2>/dev/null || true
 fi
 launchctl unload "$WORKER_PLIST" 2>/dev/null || true
-if [[ -n "$ORCA_BIN" ]]; then
+if [[ "$install_orca" == yes ]]; then
   launchctl load -w "$ORCA_PLIST"
 fi
 launchctl load -w "$WORKER_PLIST"

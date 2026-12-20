@@ -63,7 +63,57 @@
       '请在运行设备安装并登录 Codex 或 Antigravity CLI，然后刷新。';
   }
 
+  // Keep the transcript bound to the source. Only a Hub projection authorizes
+  // a first send to a different worker, never a host label or a local guess.
+  function nativePending(node) {
+    return ui.snap?.nativeOnly===true && node?.executionPending===true;
+  }
+
+  function nativeSwitchIssue(node) {
+    if (node.executionUnconfirmed) return '接手结果未确认，请刷新核对，勿重复发送。';
+    if (node.readOnly || node.planId || node.parentPlanId || node.handoffFrom || node.recovery ||
+        node.pendingApproval || node.hasPendingQuestion || node.pendingQuestion || node.sessionBlocked ||
+        node.messageQueue?.length || node.queueFailure || node.queuePaused ||
+        ['working','waiting','blocked','paused'].includes(node.liveState))
+      return '请先核对任务状态、待答和队列，暂不能接手。';
+    return '';
+  }
+
+  function nativeDraftIssue(page,node,{text,browser,steer}) {
+    if (!ui.snap?.nativeOnly) return '';
+    if (changingHosts.has(node.id)) return '正在切换执行设备，草稿已保留';
+    if (uncheckedSelections.has(selectionKey(page.id,node)))
+      return '执行设备切换未确认，请重新选择设备核对，草稿已保留';
+    if (nativePending(node) && (browser || steer || text.startsWith('/') || !text))
+      return '接手首发请发送普通文本，草稿已保留';
+    return '';
+  }
+
+  // Keep the previous SID for a new thread, including an explicit retry.
+  function sendBinding(node,relay) {
+    const takeover=nativePending(node);
+    const switching=Boolean(relay || takeover);
+    return {
+      launching:!node.orcaSessionId || switching,
+      ...(takeover && {executionWorkerId:node.executionWorkerId}),
+      previousSid:switching?node.orcaSessionId:'',
+      originSid:switching?'':node.orcaSessionId
+    };
+  }
+
+  function verifyTakeover(node,entry) {
+    if (!nativePending(node) || node.orcaSessionId!==entry.previousSid ||
+        node.executionWorkerId!==entry.executionWorkerId || nativeSwitchIssue(node))
+      throw Error('接手设备或会话已变化，请核对后再发送');
+  }
+
   function directIssue(node,host) {
+    if (nativePending(node)) {
+      if (!node.orcaSessionId || !node.executionWorkerId || node.executionWorkerId!==host?.id)
+        return '接手设备未确认，请刷新核对。';
+      return nativeSwitchIssue(node) || (!host.online?'接手设备离线，请检查连接或重新选择。':'');
+    }
+    if (ui.snap?.nativeOnly && !isDirectTask(node)) return '原会话已保留，请先选择有项目授权的执行设备。';
     if (!isDirectTask(node)) {
       if (host?.orcaAvailable===false) return node.orcaSessionId?'此设备的 Orca 不可用，原会话已保留。':'此设备的 Orca 不可用，请选择直连引擎。';
       if (!node.orcaSessionId && host?.directEngines && !ui.snap.catalog.models?.length)
@@ -107,6 +157,7 @@
   }
 
   function sessionRelay(node) {
+    if (ui.snap?.nativeOnly) return '';
     if (!node.orcaSessionId || isLegacyCodex(node) || isDirectTask(node)) return '';
     const owner=node.sessionHost || node.launchedHost;
     const target=relayTargetHost(node);
@@ -119,6 +170,7 @@
 
   // Hub aliases resolve to the owning worker. A local Orca env: is a distinct device.
   function relayTargetHost(node) {
+    if (nativePending(node)) return node.executionWorkerId;
     const owner=node.sessionHost || node.launchedHost;
     if (node.orcaSessionId && owner && !owner.startsWith('env:') && !['auto','local'].includes(owner) &&
         (!node.host || ['local','auto'].includes(node.host))) return owner;
@@ -130,6 +182,7 @@
   }
 
   function queueNextMessage(node,relay) {
+    if (ui.snap?.nativeOnly && (nativePending(node) || !isDirectTask(node))) return false;
     if (isLegacyCodex(node)) return false;
     if (hasPausedBacklog(node)) return true;
     if (!node.orcaSessionId || relay==='device') return false;
@@ -509,6 +562,28 @@
     storeDraft(draftKey(nodeId,'card'),null);
     resizeComposer(composer);
   }
+  async function focusInOrca() {
+    if (ui.snap?.nativeOnly) return;
+    const page = activePage();
+    if (!page || !ui.inspectorNodeId) return;
+    const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (isLegacyCodex(node) || isDirectTask(node)) return;
+
+    const res = await callHub('mindflow.focusNative', {
+      sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
+      pageId: page.id,
+      nodeId: ui.inspectorNodeId
+    });
+    const localWorkerId = ui.snap?.hubConfig?.workerId || 'local';
+    if (res?.workerId && res.workerId !== 'local' && res.workerId !== localWorkerId) {
+      showToast(`已在远端算力机「${res.workerLabel || res.workerId}」激活工作区（可在桌面 Orca 配对环境中查看）`);
+    } else if (res?.activatedWorkDir || isOrcaFrame) {
+      showToast('已在 Orca 桌面端激活对应工作区');
+    } else {
+      showToast('已发送工作区激活指令');
+    }
+  }
+
   function checkTarget(node) {
     if (isLegacyCodex(node)) return false;
     if (!node) return false;

@@ -70,8 +70,9 @@
     const prompt=spawning?'请按上级任务的要求执行，完成后汇报结果与验证情况。':draft;
     const {hosts}=ui.snap.catalog;
     const models=(ui.snap.catalog.models || []).filter(m=>!isLegacyCodex(m) && !isLegacyCodex({agent:m.value}));
-    const preferredHost=(handoff && owner) || (locked && origin) || (task && relayTargetHost(task)) || parent?.sessionHost || parent?.host || page.projectHost;
-    const initialHost=locked?findHostMeta(preferredHost):hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
+    const nativeDefault=ui.snap.nativeOnly && !editing && !handoff && ui.snap.defaultWorker;
+    const preferredHost=nativeDefault || (handoff && owner) || (locked && origin) || (task && relayTargetHost(task)) || parent?.sessionHost || parent?.host || page.projectHost;
+    const initialHost=locked || nativeDefault?findHostMeta(preferredHost):hosts.find(h=>h.id===preferredHost && (editing || parent || h.online)) || hosts.find(h=>h.online) || hosts[0];
     const modelKey=source && (!spawning || isDirectTask(source))?source.agent+'::'+(source.model || 'default'):'';
     function defaultEngine(host,preferred) {
       return preferredDirectAgent(host,preferred) || (preferred==='antigravity'?'antigravity':'codex');
@@ -132,7 +133,7 @@
       duty.oninput();
     };
     duty.oninput();
-    if (locked && !hosts.includes(initialHost)) device.add(new Option(initialHost.label+' (离线)',initialHost.id));
+    if ((locked || nativeDefault) && !hosts.includes(initialHost)) device.add(new Option(initialHost.label+' (离线)',initialHost.id));
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
     const engines=byId('task-engines');
@@ -216,7 +217,7 @@
         const orca=key==='orca';
         const state=orca?(deviceHost.orcaAvailable===false?'不可用':available.length?'选择模型':'暂无模型'):
           directStatusLabel(deviceHost,key);
-        return `<label><input type="radio" name="task-engine" value="${key}" ${orca && deviceHost.orcaAvailable===false?'disabled':''} ${engine===key?'checked':''}>
+        return `<label><input type="radio" name="task-engine" value="${key}" ${orca && (ui.snap.nativeOnly || deviceHost.orcaAvailable===false)?'disabled':''} ${engine===key?'checked':''}>
           <span>${orca?'Orca 兼容':directAgentName(key)+' 直连'}</span><small>${state}</small></label>`;
       }).join('');
       model.replaceChildren();
@@ -333,6 +334,8 @@
         config.runtime='direct';
         if (!editing && !host().directEngines?.[agent]) return showToast('此设备未提供直连能力信息');
         if ((!editing || configDirty) && (directMismatch(host(),agent,modelId,effort) || immediate && directIssue(config,host()))) return updateActions();
+      } else if (ui.snap.nativeOnly) {
+        if (!editing || importing || configDirty) return showToast('请使用原生执行机，原会话已保留');
       } else if (!editing || host().directEngines || isDirectTask(task)) config.runtime='orca';
       const prompt=text?.value || '';
       if (!editing && immediate) {
@@ -377,7 +380,7 @@
             effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
           const changed=configDirty && model.value && (modeChanged || settingsChanged);
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
-          const rename=sync?.checked && fields.title!==task.title;
+          const rename=!ui.snap.nativeOnly && sync?.checked && fields.title!==task.title;
           let id=task.id;
           if (importing || rename) {
             const input=importing?{op:'importSession',...(locked?{runtime:'direct'}:{}),orcaSessionId:task.orcaSessionId,host:task.host,agent:task.agent,model:task.model,workDir:task.workDir,editLabel:true}:{op:'updateNode',nodeId:id,...(changed?config:{})};

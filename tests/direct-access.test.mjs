@@ -65,6 +65,7 @@ async function dashboard(t) {
   const mock=(name,text)=>fs.writeFileSync(path.join(src,name+'.mjs'),text)
   const load=name=>import(pathToFileURL(path.join(src,name+'.mjs')))
   fs.copyFileSync(new URL('dashboard-server.mjs',source),path.join(src,'dashboard-server.mjs'))
+  fs.copyFileSync(new URL('standalone.mjs',source),path.join(src,'standalone.mjs'))
   fs.copyFileSync(shared,path.join(src,'direct-access.mjs'))
   // A private copy replaces the OS interaction. No test switch in production.
   const access=fs.readFileSync(new URL('access-dashboard.mjs',source),'utf8')

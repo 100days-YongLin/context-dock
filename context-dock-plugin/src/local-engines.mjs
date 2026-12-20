@@ -5,10 +5,21 @@ import {randomUUID} from 'node:crypto'
 import {directAnswer,directCapabilities,directSend,isDirectSid} from './direct-runtime.mjs'
 import {expandHome} from './vault-core.mjs'
 import {resolveOrcaBin} from './macos-bridge.mjs'
-
-const standalone=process.env.MINDFLOW_STANDALONE==='1'
+import {standalone,nativeOnly} from './standalone.mjs'
 const local=host=>!host || ['local','auto'].includes(host)
 export const directNode=node=>node?.runtime==='direct' || isDirectSid(node?.orcaSessionId)
+
+// Project only unused local cards. A queue, receipt, session or pending
+// approval binds the original execution context even without a live agent.
+export function localNativeCard(node) {
+  if (!nativeOnly || !local(node.host) || directNode(node) || node.orcaSessionId ||
+      node.kind==='resource' || node.planId || node.readOnly || node.executionTarget ||
+      node.sessionBlocked || node.executionAttempt || node.recovery || node.launchedHost ||
+      node.queuePaused || node.messageQueue?.length || node.hasPendingQuestion ||
+      node.pendingQuestion || node.pendingApproval || node.handoffFrom ||
+      (node.runtime && node.runtime!=='orca')) return node
+  return {...node,runtime:'direct',agent:'codex',model:'default',effort:''}
+}
 
 export function newRuntime(input,parent,host) {
   if (input.runtime && !['direct','orca'].includes(input.runtime)) throw Error('未知执行方式')

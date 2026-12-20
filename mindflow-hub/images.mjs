@@ -42,7 +42,7 @@ export function validateIncomingImages(images=[]) {
 export function saveIncomingImages(images,{attachmentDir,vaultDir}={}) {
   const checked=validateIncomingImages(images)
   if (!checked.length) return []
-  const isolated=process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
+  const isolated=process.env.MINDFLOW_NATIVE_ONLY==='1' || process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
   const dir=path.resolve(attachmentDir || (!isolated && fs.existsSync(root()) ? nativeDir() : fallbackDir(vaultDir)))
   fs.mkdirSync(dir,{recursive:true,mode:0o700})
   if (fs.lstatSync(dir).isSymbolicLink()) throw Error('附件目录不可用')
@@ -101,7 +101,7 @@ export function saveIncomingFiles(files, { attachmentDir, vaultDir } = {}) {
     return {name,size,mimeType:item.mimeType,path:filePath}
   })
   if (references.every(Boolean)) return references
-  const isolated = process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1'
+  const isolated = process.env.MINDFLOW_NATIVE_ONLY==='1' || process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB === '1'
   const dir = path.resolve(attachmentDir || (!isolated && fs.existsSync(root()) ? nativeDir() : fallbackDir(vaultDir)))
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   if (fs.lstatSync(dir).isSymbolicLink()) throw Error('附件目录不可用')
@@ -156,14 +156,15 @@ export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath
       const bytes=migratedImageBytes(filePath,orcaSessionId,archiveHost)
       return imageResult(file,bytes)
     }
-    const isolated=process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
+    const isolated=process.env.MINDFLOW_NATIVE_ONLY==='1' || process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
     // Direct workers explicitly disable Orca lookups. Apply that boundary
     // to native attachment directories as well as journal references.
     const dirs=allowedDirs || [fallbackDir(vaultDir),...(isolated || dbPath===''?[]:[nativeDir()])]
+    const archiveOnly=process.env.MINDFLOW_NATIVE_ONLY==='1'
     if (archiveHost && !allowedDirs && dbPath===undefined && !process.env.ORCA_PLUGIN_CHECK &&
-        !fs.existsSync(path.join(root(),'agent-session-domain.db'))) {
+        (archiveOnly || !fs.existsSync(path.join(root(),'agent-session-domain.db')))) {
       const {archivedImageBytes}=await import('./direct-orca-archive.mjs')
-      const bytes=archivedImageBytes(file,orcaSessionId,archiveHost,root())
+      const bytes=archivedImageBytes(file,orcaSessionId,archiveHost,archiveOnly?undefined:root())
       if (bytes) {
         if (fs.lstatSync(filePath).isSymbolicLink()) throw Error()
         return imageResult(file,bytes)

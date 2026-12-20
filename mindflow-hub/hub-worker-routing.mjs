@@ -58,7 +58,7 @@ export function directBinding(node,live,owner) {
 }
 
 const queueCheck=Symbol('bound queue guard')
-export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,submit,freshHeartbeat}) {
+export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,read,dispatch,pendingJobs,submit,freshHeartbeat}) {
   const loading=new Set()
   // receiveHeartbeat may keep agents from an older report or replace a
   // stale row with an optimistic launch. Neither is fresh idle evidence.
@@ -166,6 +166,9 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
           if (!Array.isArray(row.messageQueue) || !row.messageQueue.length) continue
           const node=state.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===row.id)
           if (!node || node.planId || node.queuePaused || node.sessionBlocked || node.readOnly || isCodexThread(node)) continue
+          // Never reinterpret an old queue as a new native launch on upgrade.
+          if (nativeOnly && (node.executionTarget || node.executionAttempt ||
+              (node.orcaSessionId ? !isDirectSid(node.orcaSessionId) || node.runtime==='orca' : node.runtime!=='direct'))) continue
           const sid=node.orcaSessionId,head=node.messageQueue?.[0]
           if (!head || sent.has(sid) || locked(page.id+'::'+node.id,sid)) continue
           const input={pageId:page.id,nodeId:node.id,itemId:head.id}
@@ -292,10 +295,11 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
   // Recheck before handing the transcript to a newly registered worker.
   function claim(worker) {
     return worker.queue.splice(0).filter(job=>{
-      if (!job.type.startsWith('direct:') && !job.payload?.[queueCheck]) return true
+      if (!nativeOnly && !job.type.startsWith('direct:') && !job.payload?.[queueCheck]) return true
       const pending=pendingJobs.get(job.jobId)
       if (!pending) return false
       try {
+        guardWire?.(job)
         checkQueue(job.payload,worker)
         restrict?.(job,worker)
         if (job.payload?.taskHandoff) verifyTarget(job.payload.pageId,job.payload.node,worker)

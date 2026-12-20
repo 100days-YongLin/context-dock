@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {standalone,standaloneInput} from './standalone.mjs'
+import {nativeOnly,standalone,standaloneInput} from './standalone.mjs'
 import {isDirectSid} from './direct-runtime.mjs'
 import {once} from 'node:events'
 import {callRemoteHubIfEnabled} from './remote-hub-bridge.mjs'
@@ -392,8 +392,10 @@ async function handleToolCall(name, args = {}) {
   const fallbackCwd = process.env.CONTEXT_DOCK_WORKDIR || process.cwd()
   const fallbackNodeId = process.env.CONTEXT_DOCK_NODE_ID || ''
   const fallbackWsId = process.env.CONTEXT_DOCK_WORKSPACE_ID || ''
-  const callerAgent = process.env.ORCA_SHARED_TOOL_PROCESS_PROVIDER || ''
+  const callerAgent = (nativeOnly ? process.env.CONTEXT_DOCK_AGENT : process.env.ORCA_SHARED_TOOL_PROCESS_PROVIDER) || ''
   const resolvedSid = await resolveCallerSessionId(name,args)
+  if (nativeOnly && (name==='spawn_subagent_task' || teamTools.some(tool=>tool.name===name)) &&
+      !isDirectSid(resolvedSid)) throw Error('团队工具需要已绑定的直连会话')
   const envTabId = resolvedSid ? 'structured-agent-session-'+resolvedSid : extractEnvSessionTabId()
   const workDir = args.cwd || fallbackCwd
   const sessionFrom = id => String(id || '').match(/^(?:session\/)?structured-agent-session-(.+)$/)?.[1] || ''
@@ -446,7 +448,7 @@ async function handleToolCall(name, args = {}) {
       workspaceId: fallbackWsId,
       cwd: args.cwd || fallbackCwd,
       title: args.title || '任务产出归档',
-      agent: args.agent || callerAgent || 'Orca Agent',
+      agent: args.agent || callerAgent || (nativeOnly ? 'MindFlow' : 'Orca Agent'),
       summary: args.summary || '',
       detailsMarkdown: args.detailsMarkdown || '',
       files: Array.isArray(args.files) ? args.files : [],
@@ -454,7 +456,7 @@ async function handleToolCall(name, args = {}) {
     })
     // Touch vault state timestamp so file watchers notify open panels immediately
     saveVaultState(vaultDir, {})
-    if (!isDirectSid(resolvedSid)) tryUpdateOrcaWorkspaceCard(res.workDir, args.title, args.summary)
+    if (!nativeOnly && !isDirectSid(resolvedSid)) tryUpdateOrcaWorkspaceCard(res.workDir, args.title, args.summary)
     return {
       content: [
         {

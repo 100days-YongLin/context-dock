@@ -29,7 +29,7 @@ function fixture(t) {
   const dir=path.join(home,'.mindflow-cloud-v1'),file=path.join(dir,'session.json')
   const f={home,dir,file,calls:[],actions:[],results:[],changes:0,scope:{vault:home,token:hubToken,enabled:true,workerId:'w1'},
     expiresAt:Date.now()+30*86400000,queue:[],clients:[]}
-  const node={id:'n',title:'test',orcaSessionId:'sid',sessionHost:'w2',liveState:'done',
+  const node={id:'n',title:'test',runtime:'direct',orcaSessionId:'sid',sessionHost:'w2',liveState:'done',
     lastAssistantMessage:token,prompt:'private-prompt',inputs:[{filePath:'/secret'}]}
   f.snap={pages:[{id:'p',title:'Demo',workDir:'/demo',nodes:[node]},
     {id:'other',title:'foreign',nodes:[{id:'x'}]}],hubConfig:{token:hubToken}}

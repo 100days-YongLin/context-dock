@@ -16,6 +16,7 @@
 
   function findHostMeta(hostId) {
     const hosts = ui.snap?.catalog?.hosts || [];
+    if (ui.snap?.nativeOnly && (!hostId || ['auto','local'].includes(hostId))) hostId=ui.snap.defaultWorker;
     if (!hostId || hostId === 'auto') return hosts.find(h => h.online) || hosts[0] || {label:'等待接入', online:false};
     return hosts.find(h => h.id === hostId) || {id:hostId, label:hostId, online:false};
   }
@@ -634,7 +635,8 @@
     const itemsHtml = hosts.map((h) => {
       const active = h.id === relayTargetHost(node);
       const online = h.online !== false && h.kind !== 'placeholder';
-      const unsupported=isDirectTask(node) && online && directIssue(node,h);
+      const unsupported=ui.snap.nativeOnly && node.orcaSessionId ? nativeSwitchIssue(node) :
+        isDirectTask(node) && online && directIssue(node,h);
       return `
         <button class="pop-item ${active ? 'active' : ''}"
                 data-action="pick-node-host" ${online && !unsupported ? '' : 'disabled'}

@@ -94,10 +94,17 @@ function lookup(snap) {
   }
 }
 
-function canQueue(n,{host,session,uncertain}) {
-  if (n.executionPending || uncertain || host && n.host && n.host!==host && !['local','auto'].includes(n.host)) return false
+// A missing runtime is legacy history. Only the Hub can replace that
+// binding through a confirmed handoff, never via the ordinary send queue.
+function native(n,owner) {
+  return !owner.mismatch && runtime(n)==='direct' && !n.executionPending && !n.executionUnconfirmed &&
+    (!owner.session?.runtime || owner.session.runtime==='direct')
+}
+
+function canQueue(n,owner) {
+  const {host,session,uncertain}=owner
+  if (!native(n,owner) || uncertain || host && n.host && n.host!==host && !['local','auto'].includes(n.host)) return false
   if (session && (pending(session) || blocked(session) ||
-      (session.runtime && session.runtime!==runtime(n)) ||
       (session.agent && n.agent && session.agent!==n.agent) ||
       !['working','idle','done',undefined].includes(session.state))) return false
   return valid(n.orcaSessionId) && needsQueue(n) && ['working','idle','done'].includes(n.liveState) &&
@@ -108,7 +115,7 @@ function canQueue(n,{host,session,uncertain}) {
 function photoTarget(n,owner,scope) {
   if (n.canSendImages===false) return false
   if (n.executionPending) return scope.execution===true && valid(n.executionWorkerId) && configurable(n,owner)
-  if (owner.mismatch || (scope.execution || owner.hub) && runtime(n)!=='direct') return false
+  if (!native(n,owner)) return false
   if (n.orcaSessionId && owner.hub && owner.uncertain) return false
   return owner.device?.pasteImages!==false && !n.planId && !blocked(n) && !pending(n) && !n.queuePaused &&
     !failedQueue(n) && !['offline','waiting','paused','blocked'].includes(n.liveState) &&
@@ -220,7 +227,7 @@ function configurable(n,owner) {
 // Only the selected destination supplies the pending card's display metadata.
 function executionView(n,pageId,snap,source,scope,device,receipt) {
   if (scope?.execution!==true) return {}
-  const fields={canConfigureExecution:configurable(n,source),...(runtime(n)==='orca' && {canQueue:false})}
+  const fields={canConfigureExecution:configurable(n,source),...(n.executionUnconfirmed && {executionUnconfirmed:true})}
   if (!n.executionPending || !valid(n.executionWorkerId)) return fields
   const target={pageId,nodeId:n.id,expectedSessionId:value(n.orcaSessionId)}
   const workerId=workerHandle(target,device,n.executionWorkerId)
@@ -534,25 +541,27 @@ async function projectAction(name,input,pageId,call,device,scope) {
     const files=current.map(({id,name})=>({id,name,source:'hub'}))
     return {...chat,files:[...files,...archive.files]}
   }
+  const source=lookup(snap)(node)
+  const transfer=node.executionPending===true
   if (name===stop) {
+    if (!native(node,source) && !(transfer && scope.execution===true && node.executionUnconfirmed===true &&
+        valid(node.executionWorkerId) && sid && input.expectedSessionId===sid)) deny('请核对当前执行会话',409)
     if (!sid && !node.planId) deny('没有可停止的会话')
     const result=await call(stop,target)
     return {mode:text(result.mode,32),snapshot:view(result.snapshot,pageId,scope,device)}
   }
   const prompt=value(input.promptOverride).trim()
   if (!valid(prompt,12000)) deny('请输入 1 至 12000 字的消息',400)
-  const transfer=node.executionPending===true
-  if (scope.execution===true && !transfer && runtime(node)==='orca')
+  if (!transfer && !native(node,source))
     deny('请先选择 Codex 执行机，原会话仅保留历史',409)
   const photos=input.images?.length?{images:input.images}:{}
-  if (photos.images && (input.expectedSessionId!==sid || !photoTarget(node,lookup(snap)(node),scope)))
+  if (photos.images && (input.expectedSessionId!==sid || !photoTarget(node,source,scope)))
     deny('当前任务不能发送图片，请核对原会话和设备')
   if (transfer && (scope.execution!==true || !valid(node.executionWorkerId) || !sid ||
-      !configurable(node,lookup(snap)(node)) || input.answerQuestion || input.steer ||
+      !configurable(node,source) || input.answerQuestion || input.steer ||
       input.questionId!==undefined || /^\/|^【后台浏览器/.test(prompt))) deny('接手首发仅支持普通消息，请刷新核对',409)
-  const engine=transfer?'direct':runtime(node)
   if (node.planId || blocked(node) || (!transfer && node.liveState==='offline') ||
-      (input.runtime!==undefined && input.runtime!==engine)) deny('请先在 Mac 核对任务状态')
+      (input.runtime!==undefined && input.runtime!=='direct')) deny('请先在 Mac 核对任务状态')
   if (sid && input.expectedSessionId!==sid) deny('请先核对原会话')
   if (['answerQuestion','steer'].some(k=>input[k]!==undefined && typeof input[k]!=='boolean')) deny()
   const answer=input.answerQuestion===true
@@ -564,7 +573,7 @@ async function projectAction(name,input,pageId,call,device,scope) {
     if (input.steer || input.questionId!==undefined || pending(node)) deny('请先处理当前提问')
     if (['waiting','blocked','paused'].includes(node.liveState) || node.queuePaused || failedQueue(node))
       deny('请先在电脑核对任务和队列状态',409)
-    if (needsQueue(node) && (!canQueue(node,lookup(snap)(node)) || !input.requestId || /^\/|^【后台浏览器/.test(prompt)))
+    if (needsQueue(node) && (!canQueue(node,source) || !input.requestId || /^\/|^【后台浏览器/.test(prompt)))
       deny('当前仅可向原会话排队发送普通消息，请刷新核对',409)
   }
   const id=input.requestId ?? randomUUID()
@@ -575,7 +584,7 @@ async function projectAction(name,input,pageId,call,device,scope) {
   const requestId='mobile:'+device.id+':'+id
   if (!answer && needsQueue(node)) return enqueue(call,target,{text:prompt,requestId,...photos},
     node.sessionHost || node.launchedHost || node.host,scope,device)
-  const result=await call(send,{...target,runtime:engine,promptOverride:prompt,...photos,
+  const result=await call(send,{...target,runtime:'direct',promptOverride:prompt,...photos,
     requestId,...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
   if (transfer) {
     const next=findTask(findMobilePage(result,pageId),node.id)

@@ -54,7 +54,7 @@
     window._sortedModalProjects = sorted;
     const current = !ui.activeOverview && sorted.find(item=>item.page?.id === activePage()?.id);
     const currentLabel = current?.label || activePage()?.title;
-    const hostOptionsHtml = workspaceHosts();
+    const hostOptionsHtml = workspaceHosts(ui.snap.nativeOnly?ui.snap.defaultWorker:undefined);
     const selectedGroup = preselectedGroup || current?.currentGroupKey || 'custom';
 
     openModal(`
@@ -325,6 +325,8 @@
       if (act==='direct-handoff' || act==='new-handoff') {
         closePopMenu();
         const source=activePage()?.nodes.find(n=>n.id===actionEl.dataset.nodeId);
+        if (ui.snap.nativeOnly && source?.orcaSessionId && !isDirectTask(source))
+          return openHostPopover(byId('ins-meta').querySelector('[data-action=open-host-popover]') || actionEl,source.id);
         if (source?.orcaSessionId) openTaskModal(isDirectTask(source)?'new-handoff':'direct-handoff',source);
         return;
       }
@@ -481,6 +483,7 @@
         const node=page?.nodes.find(n=>n.id===nodeId);
         if (!node) return;
         const runtime=actionEl.dataset.runtime;
+        if (ui.snap.nativeOnly && (runtime!=='direct' || nativePending(node))) return;
         if (runtime==='direct') {
           if (node.orcaSessionId && (!isDirectTask(node) || node.agent!==agent)) return;
           const host=taskHost(node,page);
@@ -500,6 +503,9 @@
         const { nodeId, hostId } = actionEl.dataset;
         closePopMenu();
         const page = activePage();
+        const bound=page?.nodes.find(n=>n.id===nodeId);
+        if (ui.snap.nativeOnly && bound?.orcaSessionId && !isLegacyCodex(bound))
+          return void runUiTask(()=>selectNativeWorker(page,bound,hostId));
         if (!page || page.nodes.some(n=>n.id===nodeId && n.orcaSessionId && isDirectTask(n)) || changingHosts.has(nodeId) || isLegacyCodex(page.nodes.find(n=>n.id===nodeId))) return;
         changingHosts.add(nodeId);
         return void runUiTask(async () => {
@@ -567,6 +573,53 @@
     syncDirectCatalogs();
     welcomeUI.sync();
     if (!document.hidden && document.querySelector('[data-hzpj-scope]')) void refreshHzpj();
+  }
+
+  // After an ambiguous configuration write the old snapshot is unsafe.
+  // Only a verified selection for this same card and SID clears the hold.
+  const uncheckedSelections=new Set();
+  const selectionKey=(pageId,node)=>JSON.stringify([pageId,node.id,node.orcaSessionId]);
+
+  // Bound cards require a Hub-issued target. A plain updateNode would
+  // overwrite the source host without proving access to its project.
+  async function selectNativeWorker(page,node,workerId) {
+    if (changingHosts.has(node.id) || ui.busyNodes.has(node.id)) return;
+    const key=selectionKey(page.id,node);
+    const target={pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId};
+    const current=()=>activePage()?.id===page.id && activePage().nodes.find(n=>n.id===node.id);
+    const check=()=>{
+      const n=current();
+      if (!ui.snap.nativeOnly || n?.orcaSessionId!==target.expectedSessionId ||
+          n.executionWorkerId!==node.executionWorkerId || ui.busyNodes.has(node.id))
+        throw Error('会话或执行设备已变化，请刷新核对');
+      const issue=nativeSwitchIssue(n);
+      if (issue) throw Error(issue);
+    };
+    check();
+    changingHosts.add(node.id);
+    uncheckedSelections.add(key);
+    try {
+      const catalog=await callHub('mindflow.executionCatalog',target);
+      check();
+      const worker=catalog.workers?.find(w=>w.workerId===workerId);
+      if (!worker) throw Error('目标设备未获当前项目授权');
+      if (worker.online!==true || worker.ready!==true) throw Error(worker.reason || '目标设备未就绪');
+      if (workerId===catalog.effective?.workerId && workerId===relayTargetHost(node) &&
+          (nativePending(node) || isDirectTask(node))) {
+        uncheckedSelections.delete(key);
+        return;
+      }
+      const result=await callHub('mindflow.configureExecution',{...target,workerId,
+        model:'default',effort:'',backgroundBrowser:false,includeChildren:false});
+      if (result?.effective?.workerId!==workerId) throw Error('执行设备未确认，请刷新核对');
+      await reloadSnapshot(true);
+      const fresh=current();
+      if (!fresh || fresh.orcaSessionId!==target.expectedSessionId || relayTargetHost(fresh)!==workerId ||
+          !(nativePending(fresh) || isDirectTask(fresh))) throw Error('设备切换待核对，请刷新后再发送');
+      uncheckedSelections.delete(key);
+    } finally {
+      changingHosts.delete(node.id);
+    }
   }
 
   let hiddenSnapDirty = false;

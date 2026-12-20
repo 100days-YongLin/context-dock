@@ -29,6 +29,7 @@ export async function embeddedProjects({cfg,headers,runOrcaJson,config}) {
     const direct=isDirectSid(sid)
     const local=direct ? agent.cwd : String(agent.worktreeId || '').split('::')[1] || agent.folderPath || agent.cwd || agent.workDir
     if (!local || !path.isAbsolute(local) || await fs.promises.realpath(local)!==workDir) return
+    if (!direct && process.env.MINDFLOW_NATIVE_ONLY==='1') return
     const chat=direct ? await directHistory(sid) : await readOrcaHistory(runOrcaJson,sid)
     if (chat.orcaSessionId===sid && (!direct || chat.cwd)) return chat
   }

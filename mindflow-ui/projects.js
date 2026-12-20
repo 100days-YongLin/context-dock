@@ -312,7 +312,7 @@
           await mutate({op:'updatePageMeta',pageId:page.id,...(changed && {title:label}),workDir,host});
         }
       } else if (changed) {
-        const syncOrca = label !== source && !!byId('sync-orca')?.checked;
+        const syncOrca = !ui.snap.nativeOnly && label !== source && !!byId('sync-orca')?.checked;
         await mutate({op:'setTabLabel',key,label:label===source?'':label,syncOrca});
         if (syncOrca) showToast('已同步到 Orca');
       }

@@ -154,6 +154,18 @@ export function wireJob(job,target) {
 
 export function workerJob(job) {
   const {type,payload={}}=job
+  if (process.env.MINDFLOW_NATIVE_ONLY==='1') {
+    // Reject compatibility jobs before taking a lock, materializing files or
+    // acknowledging an answer. Never infer a new session from a legacy job.
+    const op=type.startsWith('direct:')?type.slice(7):type
+    if (['renameOrca','focusNative'].includes(op) || payload.chatHandoff ||
+        (op==='runNode' && (type==='runNode' || !payload.node || runtimeOf(payload.node)!=='direct')) ||
+        type==='stopNode' || type==='verifyDelivery' ||
+        (op==='verifyDelivery' && !isDirectSid(payload.orcaSessionId)) ||
+        (op==='stopNode' && !isDirectSid(payload.orcaSessionId) &&
+          !(!payload.orcaSessionId && payload.nodeId && payload.node?.runtime==='direct')))
+      throw refuse('已停用 Orca 执行，原会话及队列已保留')
+  }
   if (type==='renameOrca' && isDirectSid(payload.id)) throw refuse('直连会话不支持 Orca 改名')
   if (type==='direct:snapshot' || payload.projectSnapshot!==undefined) {
     if (type!=='direct:snapshot') throw refuse('项目快照需要专用派发')

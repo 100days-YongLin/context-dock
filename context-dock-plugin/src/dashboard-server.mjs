@@ -1,3 +1,4 @@
+import './standalone.mjs'
 import {catalogEvents} from './direct-device.mjs'
 import {createMobileGateway,mobileName} from './mobile-gateway.mjs'
 import { browserAction, browserDashboard } from './browser-dashboard.mjs'
@@ -17,6 +18,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const EDITOR_HTML_PATH = path.join(__dirname, 'editor.html')
 
 const accessActions=new Set(['mindflow.getAccessMode','mindflow.setAccessMode'])
+const executionActions=new Set(['mindflow.executionCatalog','mindflow.configureExecution'])
 const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
@@ -24,6 +26,7 @@ export const READ_ONLY_ACTIONS = new Set([
   overviewAction, clientAction, browserAction, mobileName, ...accessActions,
   'vault.getSnapshot',
   'mindflow.getSnapshot',
+  'mindflow.executionCatalog',
   'mindflow.readChat',
   'mindflow.previewBotCard',
   'mindflow.readTaskFile',
@@ -317,19 +320,24 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
               return
             }
           } else if (actionName==='mindflow.getSnapshot') pendingSnapshot=null
-          if (accessActions.has(actionName)) {
+          if (accessActions.has(actionName) || executionActions.has(actionName)) {
             res.setHeader('Cache-Control','no-store')
             if (!localDashboard || body.name!==actionName || site!=='same-origin' ||
                 req.url!=='/api/request' || req.headers.authorization || req.headers.via ||
                 req.headers['x-real-ip'] || req.headers['x-mindflow-desktop']) {
-              throw Object.assign(Error('仅限本机 Dashboard 管理直连权限'),{statusCode:403})
+              throw Object.assign(Error(executionActions.has(actionName)?'仅限本机 Dashboard 选择执行设备':'仅限本机 Dashboard 管理直连权限'),{statusCode:403})
             }
             if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/.test(ctype))
               throw Object.assign(Error('仅支持 JSON'),{statusCode:415})
-            const controller=new AbortController()
-            res.once('close',()=>controller.abort())
-            const {dashboardAccess}=await import('./access-dashboard.mjs')
-            output=await dashboardAccess(body,controller.signal)
+            if (executionActions.has(actionName)) {
+              if (Object.keys(body).length!==2 || !Object.hasOwn(body,'input')) throw Error('无效的执行设备请求')
+              output=await dispatchHubAction(actionName,body.input,{localDashboard:true})
+            } else {
+              const controller=new AbortController()
+              res.once('close',()=>controller.abort())
+              const {dashboardAccess}=await import('./access-dashboard.mjs')
+              output=await dashboardAccess(body,controller.signal)
+            }
           } else if (actionName===mobileName) {
             if (!localDashboard || body.name!==mobileName) {
               throw Object.assign(Error('仅限本机 Dashboard 管理手机配对'),{statusCode:403})

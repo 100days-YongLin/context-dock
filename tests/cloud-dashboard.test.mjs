@@ -10,6 +10,7 @@ async function fixture(t,{modern=false,delayImport=false}={}) {
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
   const source=new URL('../context-dock-plugin/src/',import.meta.url)
   fs.copyFileSync(new URL('dashboard-server.mjs',source),path.join(dir,'dashboard-server.mjs'))
+  fs.copyFileSync(new URL('standalone.mjs',source),path.join(dir,'standalone.mjs'))
   const mock=(file,code)=>fs.writeFileSync(path.join(dir,file+'.mjs'),code)
   // Exercise the real loopback request handler. Replace every service that
   // could write preferences, start discovery or reach another computer.

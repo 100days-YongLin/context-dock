@@ -25,9 +25,9 @@ async function fixture(t) {
     server.closeAllConnections()
     await new Promise(resolve=>server.close(resolve))
   }
-  async function restart(){
+  async function restart(options={}){
     await close()
-    server=createStandaloneHub({dataDir,authToken:'fixture'}).server
+    server=createStandaloneHub({dataDir,authToken:'fixture',...options}).server
     server.listen(0,'127.0.0.1')
     await once(server,'listening')
   }
@@ -220,4 +220,39 @@ test('a legacy page without projectHost offers both the proven original root and
   delete state.projectBindings[key]
   await reload()
   assert.deepEqual(await choices(),[])
+})
+
+test('native-only Hub restarts with an authorized hostless legacy snapshot and sends once from the same card',async t=>{
+  const {api,call,beat,restart,seed,file,read}=await fixture(t)
+  await seed('done',projectSnapshot())
+  const state=JSON.parse(fs.readFileSync(file))
+  const page=state.pages[0]
+  delete page.projectHost
+  delete page.nodes[0].workDir
+  delete page.nodes[0].workDirHost
+  delete Object.values(state.projectBindings)[0].localIdle
+  fs.writeFileSync(file,JSON.stringify(state))
+  await restart({nativeOnly:true,defaultWorker:'original'})
+  ok(await beat({workerId:'mini'}))
+  ok(await beat())
+  const view=ok(await call('getSnapshot',{})).pages[0].nodes[0]
+  assert.equal(view.executionWorkerId,'original')
+  assert.equal(view.executionPending,true)
+  assert.equal(read().executionTarget,undefined)
+  assert.equal(ok(await call('readChat')).entries[0].text,'earlier message')
+  assert.equal((await call('runNode',{pageId:'board',nodeId:'task',promptOverride:'unsafe'})).ok,false)
+  const run=call('runNode',{...target,runtime:'direct',promptOverride:'new message'})
+  const result=await Promise.race([api('worker/poll?workerId=original'),run])
+  assert.equal(result.jobs?.length,1,result.error)
+  const [job]=result.jobs
+  assert.equal(job.type,'direct:snapshot')
+  assert.equal(job.payload.node.prompt,'new message')
+  assert.match(job.payload.projectSnapshot.context,/earlier message/)
+  ok(await api('worker/result',{workerId:'original',jobId:job.jobId,ok:true,result:{
+    workerId:'original',orcaSessionId:next,execWorkDir:'/fixture/isolated',delivery:'confirmed'}}))
+  ok(await run)
+  assert.equal(read().orcaSessionId,next)
+  assert.equal(read().executionHistory[0].orcaSessionId,old)
+  assert.equal((await call('runNode',{...target,promptOverride:'new message'})).ok,false)
+  assert.equal((await api('worker/activity?workerId=mini')).unclaimed,0)
 })

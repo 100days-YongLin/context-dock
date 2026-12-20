@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {standalone,legacyReadOnly} from './standalone.mjs'
+import {nativeOnly,standalone,legacyReadOnly} from './standalone.mjs'
 import {isDirectSid} from './direct-runtime.mjs'
 import {dispatchQueueInput,questionParent,validateDispatchRequestId} from './parents.mjs'
 import {questionRef} from './question-relay.mjs'
@@ -72,6 +72,7 @@ export async function resolveCallerSessionId(toolName,args={},env=process.env) {
     if (explicit && explicit!==managed) throw Error('当前直连会话与指定会话不匹配')
     return managed
   }
+  if (nativeOnly || env.MINDFLOW_NATIVE_ONLY==='1') return ''
   if (explicit) return explicit
   if (standalone || env.MINDFLOW_STANDALONE==='1') return ''
   for (const raw of [env.ORCA_AGENT_SESSION_ID,env.CONTEXT_DOCK_TAB_ID,env.ORCA_SESSION_ID]) {
@@ -114,6 +115,8 @@ async function currentTeam(dispatch,selector) {
   if (snapshot.remoteUnavailable) throw Error('MindFlow Hub 暂不可用')
   const team = resolveNodeTeam(snapshot,selector)
   if (!team) throw Error('无法唯一定位主控节点，请提供 parentSessionId 或 nodeId')
+  if (nativeOnly && (!isDirectSid(selector.parentSessionId) ||
+      team.selfNode.orcaSessionId!==selector.parentSessionId)) throw Error('主控会话已变更')
   const nodes=new Map(team.page.nodes.map(n=>[n.id,n]))
   for (const child of team.children) {
     const node=nodes.get(child.nodeId)

@@ -1,3 +1,4 @@
+import {nativeOnly,legacyReadOnly,standaloneInput} from './standalone.mjs'
 import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
 import {embeddedProjects} from './embedded-projects.mjs'
 import {backgroundBrowserReady} from './direct-browser.mjs'
@@ -159,6 +160,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 8000, controller 
 
 async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
   if (signal?.aborted) throw Error('已取消派发')
+  if (nativeOnly) throw Object.assign(Error(legacyReadOnly),{notSent:true})
   if (!fs.existsSync(ORCA_BIN)) {
     throw new Error(`未找到 Orca CLI: ${ORCA_BIN}`)
   }
@@ -290,6 +292,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
 
   async function resolveExecutableWorkDir(requestedWorkDir) {
     const expanded = expandHome(cleanWorkDirInput(requestedWorkDir))
+    if (nativeOnly && (!path.isAbsolute(expanded) || !fs.existsSync(expanded))) throw Error('请指定执行机已有项目目录')
     if (expanded && fs.existsSync(expanded)) {
       return { workDir: expanded, remapped: false }
     }
@@ -569,10 +572,10 @@ function createEmbeddedConnector(cfg, vaultDir) {
     if (stopped) return
     try {
       const [cat, agentRes] = await Promise.all([
-        collectCatalog(),
-        orcaPresence(runOrcaJson,!seededPagesSent)
+        nativeOnly ? {projects:[],models:[]} : collectCatalog(),
+        nativeOnly ? {agents:[],offline:true} : orcaPresence(runOrcaJson,!seededPagesSent)
       ])
-      const index = await indexOrca(cat.projects, agentRes.agents || [])
+      const index = nativeOnly ? {agents:[],projects:[]} : await indexOrca(cat.projects, agentRes.agents || [])
       const vaultTel = collectVaultTelemetry()
 
       if (stopped) return
@@ -593,8 +596,8 @@ function createEmbeddedConnector(cfg, vaultDir) {
             label: cfg.workerName,
             activity:transport.activity(),
             selectionAck,
-            capabilities: { directCommands:true, refreshDirect:true, ...device, ...projects.capabilities,
-              backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(), orcaAvailable:!agentRes.offline, chatHandoff:true, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: true, managedInputs: true,
+            capabilities: { directCommands:true, refreshDirect:true, ...device, ...projects.capabilities, nativeOnly,
+              backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(), orcaAvailable:!agentRes.offline, chatHandoff:!nativeOnly, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: !nativeOnly, managedInputs: true,
               feishuSync: true
             },
             agents,
@@ -622,6 +625,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       transport.flush()
       selectionAck = []
       for (const change of data.selections || []) {
+        if (nativeOnly && !isDirectSid(change.sid)) continue
         try {
           syncInputsToVault(change.sid,change,change.workDir)
           selectionAck.push(change.revision)
@@ -655,7 +659,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
           `${cfg.hubUrl}/api/worker/poll?workerId=${encodeURIComponent(cfg.workerId)}`,
           {
             method: 'GET', redirect:'error',
-            headers: headers(),
+            headers: {...headers(),...(nativeOnly && {'x-mindflow-native-worker':'1'})},
             signal: ctrl.signal
           }
         )
@@ -990,6 +994,19 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   const cfg = workerHub || readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
   const scope=JSON.stringify([vaultDir,cfg.hubUrl,cfg.workerId])
+  if (nativeOnly) {
+    input=standaloneInput(actionName,input)
+    // A default is a routing preference, never the identity of this connector.
+    if (actionName==='mindflow.spawnSubagent' ||
+        (actionName==='mindflow.mutate' && ['addPage','addNode'].includes(input.op))) {
+      const nested=actionName==='mindflow.mutate' && input.payload
+      const args=nested || input
+      if (!args.host || ['local','auto'].includes(args.host)) {
+        const host=process.env.MINDFLOW_DEFAULT_WORKER || 'macbook-pro'
+        input=nested?{...input,payload:{...args,host}}:{...args,host}
+      }
+    }
+  }
   const type=actionName.startsWith('mindflow.') && actionName.slice('mindflow.'.length)
   if (!workerHub && sessionJobs.has(type)) {
     const local=await tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard)

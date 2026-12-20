@@ -69,7 +69,9 @@ test('relay keeps device lists, dispatched jobs and replies scoped to account an
   const polling=call('poll',mac,share)
   const pending=call('request',phone,{deviceId,body:write})
   const {job}=await polling
-  assert.deepEqual(job.body,write)
+  assert.deepEqual(job.body,{...write,input:{...write.input,runtime:'direct'}})
+  const legacy={...write,input:{...write.input,runtime:'orca'}}
+  assert.equal((await call('request',phone,{deviceId,body:legacy})).status,409)
   const reply={id:job.id,response:success}
   for (const token of [other,phone]) assert.equal((await call('result',token,reply)).status,404)
   assert.equal((await call('poll',mac,share)).job,null)

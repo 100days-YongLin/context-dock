@@ -1326,6 +1326,7 @@
     const curNode = curPage?.id === pageId ? curPage.nodes.find(n => n.id === targetNodeId) : null;
     try {
       if (isLegacyCodex(curNode)) throw Error('旧节点仅可查看历史或移除');
+      if (optEntry.executionWorkerId) verifyTakeover(curNode,optEntry);
       if (curNode) repaintOptimisticInPlace(targetNodeId,true);
       // Let the bubble paint before updating the canvas and its status badges.
       globalThis.requestAnimationFrame?.(()=>setTimeout(()=>{
@@ -1338,6 +1339,7 @@
         images: optEntry.images,
         files: optEntry.files,
         ...(optEntry.runtime && {runtime:optEntry.runtime}),
+        ...(optEntry.executionWorkerId && {expectedSessionId:optEntry.previousSid}),
         ...((optEntry.runtime==='direct' || optEntry.answerQuestion) && {requestId:optEntry.id}),
         ...(optEntry.answerQuestion && {answerQuestion:true,questionId:optEntry.questionId,expectedSessionId:optEntry.expectedSessionId}),
         steer: Boolean(optEntry.answerQuestion || optEntry.steer),
@@ -1465,7 +1467,7 @@
     const imageKey=inp.dataset.images;
     let node=page.nodes.find(n=>n.id===targetNodeId);
     if (isLegacyCodex(node)) return;
-    const issue=browserDraftIssue(page,node,text,browser);
+    const issue=nativeDraftIssue(page,node,{text,browser,steer}) || browserDraftIssue(page,node,text,browser);
     if (issue) return showToast(issue);
     if (browser) {
       if (!await confirmBrowserDraft(page,node,inp)) return;
@@ -1478,7 +1480,9 @@
     if (!checkAttachmentLimits([],allAttachments)) return;
     if (resolvingAttachments.has(imageKey) || allAttachments.some(i=>!i.dataUrl && !i.localPath)) return showToast('正在读取附件，请稍候');
     if (byId('ins-send-btn').disabled) return showToast(byId('relay-note').textContent);
-    const direct = isDirectTask(node);
+    const takeover=nativePending(node);
+    if (takeover && allAttachments.some(a=>!a.isImage)) return showToast('接手首发暂不支持文件，草稿已保留');
+    const direct = takeover || isDirectTask(node);
     if (direct && changingHosts.has(node.id)) return showToast('正在切换设备，请稍后核对目标目录再发送');
     let targetWorkDir = '';
     if (node.launchOptions?.needsProject && !(direct && node.orcaSessionId)) {
@@ -1540,9 +1544,7 @@
       pageId: page.id,
       nodeId: targetNodeId,
       targetWorkDir,
-      launching: !node.orcaSessionId || Boolean(relay),
-      previousSid:relay?node.orcaSessionId:'',
-      originSid:relay?'':node.orcaSessionId,
+      ...sendBinding(node,relay),
       epoch:box.history?.epoch,
       text,browserTarget:browser ? browserTarget(page,node) : null,
       images: rawImages,
@@ -1602,27 +1604,6 @@
       void sendInspectorPrompt({ steer: false });
     }
   });
-
-  async function focusInOrca() {
-    const page = activePage();
-    if (!page || !ui.inspectorNodeId) return;
-    const node=page.nodes.find(n=>n.id===ui.inspectorNodeId);
-    if (isLegacyCodex(node) || isDirectTask(node)) return;
-
-    const res = await callHub('mindflow.focusNative', {
-      sessionHost:node?.sessionHost || node?.host,expectedSessionId:node?.orcaSessionId,
-      pageId: page.id,
-      nodeId: ui.inspectorNodeId
-    });
-    const localWorkerId = ui.snap?.hubConfig?.workerId || 'local';
-    if (res?.workerId && res.workerId !== 'local' && res.workerId !== localWorkerId) {
-      showToast(`已在远端算力机「${res.workerLabel || res.workerId}」激活工作区（可在桌面 Orca 配对环境中查看）`);
-    } else if (res?.activatedWorkDir || isOrcaFrame) {
-      showToast('已在 Orca 桌面端激活对应工作区');
-    } else {
-      showToast('已发送工作区激活指令');
-    }
-  }
 
   /* ================= 飞书链接、文件打开与剪贴板（完全兼容 isolated 沙箱） ================= */
   function openExternalUrl(url) {

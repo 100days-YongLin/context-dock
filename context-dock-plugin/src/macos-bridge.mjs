@@ -1,4 +1,4 @@
-import { standalone } from './standalone.mjs'
+import { standalone,nativeOnly,legacyReadOnly } from './standalone.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -44,6 +44,7 @@ function cleanOrcaEnv() {
 }
 
 function runOrcaCli(args, timeout = 8000) {
+  if (nativeOnly) throw Error(legacyReadOnly)
   return execFileAsync(ORCA_BIN, args, { timeout, env: cleanOrcaEnv() })
 }
 
@@ -207,6 +208,7 @@ export async function launchWithContext({
   prompt = '',
   focus = true
 }) {
+  if (nativeOnly) throw Error(legacyReadOnly)
   requireManaged({agent:target})
   requireCurrentPrompt(prompt)
   const snap = getFullSnapshot(vaultDir)
@@ -333,6 +335,7 @@ export async function launchAiContextBootstrap({
   agent = 'antigravity',
   focus = false
 }) {
+  if (nativeOnly) throw Error(legacyReadOnly)
   requireManaged({agent})
   const snap = getFullSnapshot(vaultDir)
   const targetNode =

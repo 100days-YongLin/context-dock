@@ -37,14 +37,26 @@ key='MINDFLOW_WORKER_PROJECTS'
 grant=os.environ.get(key)
 prior=pathlib.Path(plist)
 dashboard=str(root/'context-dock-plugin/src/dashboard-server.mjs')
-if grant is None and not mode and prior.is_file() and not prior.is_symlink():
+previous={}
+if not mode and prior.is_file() and not prior.is_symlink():
     st=prior.stat()
     if st.st_uid==os.getuid() and not st.st_mode & 0o022:
         with prior.open('rb') as stream:
             old=plistlib.load(stream)
         if (old.get('Label')==label and old.get('WorkingDirectory')==str(root)
                 and old.get('ProgramArguments',[])[1:]==[dashboard]):
-            grant=old.get('EnvironmentVariables',{}).get(key)
+            previous=old.get('EnvironmentVariables',{})
+            if grant is None:
+                grant=previous.get(key)
+if os.environ.get('MINDFLOW_NATIVE_ONLY',previous.get('MINDFLOW_NATIVE_ONLY'))=='1':
+    env.pop('ORCA_CLI_COMMAND',None)
+    env.pop('ORCA_USER_DATA_PATH',None)
+    for name in ('CONTEXT_DOCK_VAULT','CODEX_BIN','MINDFLOW_ORCA_ARCHIVE'):
+        value=os.environ.get(name,previous.get(name))
+        if value:
+            env[name]=value
+    env['MINDFLOW_NATIVE_ONLY']='1'
+    env['MINDFLOW_DEFAULT_WORKER']=os.environ.get('MINDFLOW_DEFAULT_WORKER') or previous.get('MINDFLOW_DEFAULT_WORKER') or 'macbook-pro'
 if grant:
     # Validate with the exact same allowlist as the Worker. Neither paths nor
     # inherited process credentials belong in command arguments or diagnostics.

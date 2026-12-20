@@ -421,3 +421,32 @@ test('direct and queued delivery use the same share-bound Worker request ID, nev
   assert.equal(busy.writes[0].name,'mindflow.queue')
   assert.equal(idle.writes[0].name,'mindflow.runNode')
 })
+
+test('LAN and ordinary cloud keep legacy history, questions and queued items without dispatching',async()=>{
+  for (const route of ['lan','cloud']) for (const runtime of [undefined,'orca']) {
+    const f=fixture()
+    if (runtime) f.node.runtime=runtime
+    else delete f.node.runtime
+    f.chat.entries=[{role:'user',kind:'message',text:'earlier',ordinal:1}]
+    const request=f[route]
+    assert.equal((await request('readChat',target)).entries[0].text,'earlier')
+    for (const patch of [{liveState:'done'},{liveState:'working'},{liveState:'working',messageQueue:[{text:'keep'}]},
+        {liveState:'waiting',hasPendingQuestion:true},{liveState:'offline',executionPending:true,executionWorkerId:'w'}]) {
+      const original={...f.node,...patch}
+      Object.assign(f.node,patch)
+      const card=(await request('getSnapshot',{})).pages[0].nodes[0]
+      assert.equal(card.canQueue,false)
+      assert.equal(card.canSendImages,false)
+      assert.equal(card.canConfigureExecution,undefined)
+      assert.equal(card.queueCount,f.node.messageQueue?.length || 0)
+      assert.equal(card.hasPendingQuestion,!!f.node.hasPendingQuestion)
+      for (const extra of [{runtime:undefined},{runtime:'direct'},{runtime:'orca'},{answerQuestion:true,questionId:'q'}])
+        await assert.rejects(request('runNode',{...send,...extra}))
+      await assert.rejects(request('stopNode',target))
+      assert.deepEqual(f.node,original)
+      for (const key of Object.keys(patch)) delete f.node[key]
+    }
+    assert.deepEqual(f.writes,[])
+    assert.equal(f.device.sent.size,0)
+  }
+})

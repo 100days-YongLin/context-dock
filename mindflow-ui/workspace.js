@@ -146,7 +146,7 @@
     turnFiles.check(page,node);
     const id = esc(node.id);
     const direct=isDirectTask(node), locked=direct && node.orcaSessionId;
-    const host = locked?taskHost(node,page):findHostMeta(relayTargetHost(node));
+    const host = locked && !nativePending(node)?taskHost(node,page):findHostMeta(relayTargetHost(node));
     const model = direct?directMeta(host,node.agent,node.model):findModelMeta(node.agent,node.model);
     const parents=taskParentIds(node);
     const parent = page.nodes.find(n => n.id === node.parentId);
@@ -185,7 +185,7 @@
     document.querySelector('.ins-edit-btn').hidden=legacy;
     compose.classList.toggle('plan-stop',Boolean(node.planId));
     compose.hidden=legacy || Boolean(node.planId && !isNodeStoppable(page,node));
-    byId('ins-orca-btn').hidden=Boolean(node.planId || legacy || direct);
+    byId('ins-orca-btn').hidden=Boolean(ui.snap.nativeOnly || node.planId || legacy || direct);
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
       copySidBtn.hidden = !node.orcaSessionId || legacy || direct;
@@ -249,7 +249,7 @@
     if (locked && historyBox?.ownerKey===queueKey(page.id,node.id)) refreshDirectModelLabel(node,historyBox.history);
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(node.effort || model.defaultEffort || (direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
-      <button class="tactile-pill" ${locked?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
+      <button class="tactile-pill" ${locked && !ui.snap.nativeOnly?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
     const ref=node.handoffFrom;
     const source=ref && page.nodes.find(n=>n.id===ref.nodeId);
@@ -258,23 +258,27 @@
     const guard=!node.orcaSessionId && readDraft(draftKey(node.id,'handoff-check',page.id));
     const missingRef=guard==='pending' || (guard && !ref);
     const issue=invalid || missingRef?'服务未确认接力来源或设备。请核对上级会话、设备连接和服务版本后重新接力。':directIssue(node,host);
-    const missing = !direct && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
+    const missing = !ui.snap.nativeOnly && !direct && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const auth=!direct && !node.orcaSessionId && ui.client?.login(host.id,node.agent+'::'+node.model);
     const signedOut=auth==='signed-out';
     const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
     const loginUnknown=direct && host.directStatus?.[node.agent]==='unknown';
     note.hidden = !loginUnknown && !ref && !issue && !relay && !missing && !signedOut && !unknown && !locked;
-    note.textContent = issue || (loginUnknown?'登录未确认。':'')+(ref?handoffNotice(source,host,node.agent):locked?'下条消息使用 '+model.cleanLabel+'。换设备或引擎请新建接力。'
+    note.textContent = issue || (loginUnknown?'登录未确认。':'')+(ref?handoffNotice(source,host,node.agent):locked?'下条消息使用 '+model.cleanLabel+(ui.snap.nativeOnly?'。':'。换设备或引擎请新建接力。')
       : loginUnknown?'请在运行设备确认 CLI 登录状态。'
       : missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
       : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
       : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
       : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。');
+    if (nativePending(node) && !issue) {
+      note.hidden=false;
+      note.textContent='下条普通消息将在 '+host.label+' 新建 Codex 会话，保留原历史。';
+    }
     const destination = byId('target-project');
     const directory = byId('target-directory');
     const path = byId('target-workdir');
-    destination.hidden = direct || !node.launchOptions?.needsProject;
+    destination.hidden = nativePending(node) || direct || !node.launchOptions?.needsProject;
     directory.hidden = !direct || !!locked || !node.launchOptions?.needsProject;
     const scope = JSON.stringify([page.id,node.id,host.id]);
     if (path.dataset.scope !== scope) {

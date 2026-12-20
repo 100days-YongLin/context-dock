@@ -43,7 +43,9 @@ const publicSetting=n=>{
   return {workerId,model,effort,backgroundBrowser}
 }
 
-export function hubExecution({workers,online,fresh,access,read,save,projects,changed,locked,dispatch,cancelQueuedRun}) {
+export function hubExecution({workers,online,fresh,access,read,save,projects,changed,locked,dispatch,cancelQueuedRun,
+  nativeOnly=process.env.MINDFLOW_NATIVE_ONLY==='1',defaultWorker=process.env.MINDFLOW_DEFAULT_WORKER}) {
+  const legacy=n=>nativeOnly && n.orcaSessionId && !isDirectSid(n.orcaSessionId)
   function checkIdle(state,page,n,targetId,ownLock=false) {
     requireManaged(n)
     const sid=n.orcaSessionId
@@ -60,6 +62,13 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     const host=owner(n),worker=workers.get(host)
     const others=[...workers.values()].some(w=>w.id!==host && online(w) && w.agents.some(a=>a.orcaSessionId===sid))
     if (others) fail('会话所属设备冲突')
+    if (legacy(n)) {
+      if ((online(worker) && !fresh(worker)) || !idle({...n,state:n.liveState || n.state || 'idle'}) ||
+          n.queueResumeKey || n.archived || n.hidden || n.private ||
+          state.deliveryChecks?.[digest(JSON.stringify(['orca',sid]))] ||
+          !projects.archived(state,page,n)) fail('缺少可接手的空闲归档，请先核对原会话')
+      return
+    }
     if (online(worker)) {
       const row=worker.queueRows?.get(sid)?.live
       if (!row && targetId===host && projects.local(state,page,n,worker) && projects.archive(page,n)) return
@@ -78,6 +87,11 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
   }
   function authorized(state,page,n,w) {
     if (!w) return false
+    if (legacy(n)) {
+      const proof=projects.archived(state,page,n)
+      if (!proof || !w.snapshotProjects?.includes(proof.projectId)) return false
+      if (owner(n)!==w.id) return !!proof.id
+    }
     if (!switches(n,w.id)) return w.id===owner(n) || !n.orcaSessionId && w.id===page.projectHost
     if (owner(n)===w.id && !isDirectSid(n.orcaSessionId)) return !!projects.local(state,page,n,w)
     const project=projects.saved(state,sourceOf(page,n))
@@ -94,6 +108,37 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
         models:fresh(w)?w.directModels?.codex || []:[],backgroundBrowser:fresh(w) && !!w.backgroundBrowser,...access.view(w)})
     }
     return rows
+  }
+  function targetPin(state,page,node,config) {
+    const src=sourceOf(page,node),history=projects.handoff(src)
+    if (!history) fail('请先同步原会话历史')
+    const local=projects.local(state,page,node,workers.get(config.workerId))
+    const meta=projects.saved(state,src)
+    return {...config,...src,...(local?.workDir ? {...local,historyHash:digest(history)}
+      : {projectId:meta.projectId,id:meta.id,...(legacy(node) && {contextHash:digest(history)})})}
+  }
+
+  // A preview never mutates the graph. Only a new, SID-bound ordinary send
+  // may persist the selection, atomically with the uncertain-delivery marker.
+  function preview(state,page,node,ownLock=false) {
+    if (!legacy(node) || node.executionTarget || !defaultWorker || !page || !state) return
+    const worker=workers.get(defaultWorker)
+    if (reason(worker) || !authorized(state,page,node,worker)) return
+    checkIdle(state,page,node,defaultWorker,ownLock)
+    return targetPin(state,page,node,{workerId:defaultWorker,model:'default',effort:'',backgroundBrowser:false,automatic:true})
+  }
+  function suggestion(state,page,node) {
+    try { return preview(state,page,node) } catch { return undefined }
+  }
+  function prepare(state,page,node,input,queueId) {
+    if (!legacy(node)) return
+    if (queueId || !input.promptOverride?.trim() || input.expectedSessionId!==node.orcaSessionId ||
+        input.pageId!==page.id || input.nodeId!==node.id || input.steer || input.answerQuestion ||
+        input.workflow || input.questionRelay || input.dispatchedBy || input.subagentLaunch ||
+        input.questionId!=null || input.targetWorkDir || input.files?.length || /^\s*\//.test(input.promptOverride))
+      fail('历史任务接手仅支持核对原会话后发送新消息')
+    node.executionTarget ??= preview(state,page,node)
+    if (!node.executionTarget) fail('未确认接手设备或项目授权，已保留原会话')
   }
   function action(input,configure) {
     if (!input || Object.keys(input).some(k=>!fields.has(k)) || !text(input.pageId) || !text(input.nodeId) ||
@@ -117,13 +162,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
           checkIdle(state,page,n,workerId)
           const config={workerId,model,effort,backgroundBrowser}
           if (switches(n,workerId)) {
-            const src=sourceOf(page,n)
-            const history=projects.handoff(src)
-            if (!history) fail('请先同步原会话历史')
-            const local=projects.local(state,page,n,workers.get(workerId))
-            const meta=projects.saved(state,src)
-            n.executionTarget={...config,...src,...(local?.workDir ? {...local,historyHash:digest(history)}
-              : {projectId:meta.projectId,id:meta.id})}
+            n.executionTarget=targetPin(state,page,n,config)
           } else {
             if (!n.orcaSessionId && ((n.workDir && (n.workDirHost || owner(n))!==workerId) ||
                 (!n.workDir && page.workDir && page.projectHost!==workerId))) fail('目标设备缺少授权工作目录')
@@ -132,15 +171,17 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
           }
         }
       }
-      result={workers:available,effective:publicSetting(node),affectedCount:nodes.length}
+      const auto=!configure && suggestion(state,page,node)
+      result={workers:available,effective:publicSetting(auto ? {executionTarget:auto} : node),affectedCount:nodes.length}
       return state
     }
     if (configure) { save(apply); changed() } else apply(read(false))
     return result
   }
 
-  function validate(state,input,pin,ownLock) {
+  function validate(state,input,pin,ownLock,initial=false) {
     const {page,node}=binding(state,input)
+    if (initial && pin.automatic && !node.executionTarget) node.executionTarget=preview(state,page,node,ownLock)
     const w=workers.get(pin.workerId),meta=projects.saved(state,sourceOf(page,node))
     if (JSON.stringify(node.executionTarget)!==JSON.stringify(pin) || owner(node)!==pin.host ||
         node.orcaSessionId!==pin.orcaSessionId || page.id!==pin.pageId || node.id!==pin.nodeId ||
@@ -152,6 +193,8 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
           digest(projects.handoff(pin))!==pin.historyHash) fail('原目录授权或对话历史已变化，请重新选择')
     } else if (!meta?.id || meta.projectId!==pin.projectId || meta.id!==pin.id)
       fail('接力来源或项目快照已变化，请重新选择')
+    if (pin.contextHash && digest(projects.handoff(pin))!==pin.contextHash)
+      fail('归档历史已变化，请重新选择')
     checkIdle(state,page,node,pin.workerId,ownLock)
     const why=reason(w)
     if (why || pin.backgroundBrowser && !w.backgroundBrowser) fail(why || '后台浏览器不可用')
@@ -169,14 +212,14 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     finally {starting.delete(key)}
   }
   async function start(input,pin,prompt,claim,ticket) {
-    validate(read(false),input,pin,true)
+    validate(read(false),input,pin,true,true)
     const local=!!pin.historyHash
     const projectSnapshot=local ? undefined : await projects.transfer(pin,pin)
     const context=local ? projects.handoff(pin).replaceAll(pin.orcaSessionId,'[原会话]') : ''
     if (ticket.cancelled) fail('接力已取消')
     const attempt=randomUUID()
     save(st=>{
-      validate(st,input,pin,true).executionAttempt=attempt
+      validate(st,input,pin,true,true).executionAttempt=attempt
       return st
     })
     const {workerId,model,effort,backgroundBrowser}=pin
@@ -204,7 +247,10 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     } catch (error) {
       if (error.notSent) save(st=>{
         const {node}=binding(st,input)
-        if (node.executionAttempt===attempt) delete node.executionAttempt
+        if (node.executionAttempt===attempt) {
+          delete node.executionAttempt
+          if (node.executionTarget?.automatic) delete node.executionTarget
+        }
         return st
       })
       throw error
@@ -215,6 +261,20 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
         page.id!==pin.pageId || node.id!==pin.nodeId || owner(node)!==pin.host ||
         JSON.stringify(node.executionTarget)!==JSON.stringify(pin) ||
         st.pages.some(p=>p.nodes.some(n=>n.orcaSessionId===result.orcaSessionId))) throw Error('接力绑定冲突，请核对新会话')
+    if (legacy(node)) {
+      // The Worker may already have launched. A changed source must remain
+      // bound to its old queue with an uncertain receipt, never be retried.
+      const source={...node}
+      delete source.executionAttempt
+      try {
+        checkIdle(st,page,source,pin.workerId,true)
+        if (!authorized(st,page,source,workers.get(pin.workerId))) throw Error()
+        const meta=projects.saved(st,sourceOf(page,source))
+        if (pin.id && pin.id!==meta?.id) throw Error()
+        const hash=pin.contextHash || pin.historyHash
+        if (hash && hash!==digest(projects.handoff(pin))) throw Error()
+      } catch { throw Error('原任务或项目授权已变化，请核对接手回执') }
+    }
     if (pin.historyHash) {
       const grant=projects.local(st,page,node,workers.get(pin.workerId))
       if (grant?.workDir!==pin.workDir || grant.projectId!==pin.projectId)
@@ -228,8 +288,8 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     delete node.executionTarget
     delete node.executionAttempt
   }
-  function publicNode(n) {
-    const {executionTarget,executionHistory,executionAttempt,...node}=n
+  function publicNode(n,state,page) {
+    const {executionTarget=suggestion(state,page,n),executionHistory,executionAttempt,...node}=n
     if (executionTarget) Object.assign(node,{executionPending:true,executionWorkerId:executionTarget.workerId})
     if (executionAttempt) node.executionUnconfirmed=true
     return node
@@ -281,5 +341,5 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     }
     return {mode:'aborted',snapshot:snapshot()}
   }
-  return {action,launch,commit,publicNode,restrict,stop,guardImages}
+  return {action,prepare,launch,commit,publicNode,restrict,stop,guardImages}
 }

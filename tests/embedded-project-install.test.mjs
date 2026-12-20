@@ -79,3 +79,15 @@ test('installer preserves only explicit grants for the same Dashboard, rejects i
   assert.equal(install().status,0)
   assert.equal(read()[key],undefined)
 })
+
+test('native Dashboard reinstall preserves its vault and default Worker without inheriting Orca CLI',t=>{
+  const {grant,install,read,home}=sandbox(t)
+  assert.equal(install({MINDFLOW_NATIVE_ONLY:'1',CONTEXT_DOCK_VAULT:home,ORCA_CLI_COMMAND:'unused'}).status,0)
+  assert.equal(install({MINDFLOW_WORKER_PROJECTS:grant}).status,0)
+  const env=read()
+  assert.equal(env.MINDFLOW_NATIVE_ONLY,'1')
+  assert.equal(env.MINDFLOW_DEFAULT_WORKER,'macbook-pro')
+  assert.equal(env.CONTEXT_DOCK_VAULT,home)
+  assert.equal(env.ORCA_CLI_COMMAND,undefined)
+  assert.deepEqual(JSON.parse(env.MINDFLOW_WORKER_PROJECTS),JSON.parse(grant))
+})

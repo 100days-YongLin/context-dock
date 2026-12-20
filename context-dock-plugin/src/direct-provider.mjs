@@ -4,6 +4,7 @@ import {readAccessMode} from './direct-access.mjs'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {nativeWorker,workerMcp} from './direct-worker-mcp.mjs'
+import {isDirectSid} from './direct-store.mjs'
 import {withRpc} from './direct-rpc.mjs'
 import {runCodex} from './direct-codex.mjs'
 import {parseCommand} from './direct-command.mjs'
@@ -15,14 +16,22 @@ export function directCapabilities() {
 
 function environment({sid,cwd,agent,vaultDir}) {
   const env=cliEnvironment(cwd)
-  if (agent==='codex' && nativeWorker()) return {env,mcp:null}
+  if (nativeWorker()) {
+    if (agent!=='codex') throw Error('隔离接手仅支持 Codex')
+    return {env,mcp:null}
+  }
+  const nativeOnly=process.env.MINDFLOW_NATIVE_ONLY==='1'
+  if (nativeOnly && !isDirectSid(sid)) throw Error('缺少有效直连会话')
   const identity={
     CONTEXT_DOCK_SESSION_ID:sid, CONTEXT_DOCK_WORKDIR:cwd,
     CONTEXT_DOCK_TAB_ID:'structured-agent-session-'+sid,
-    ORCA_AGENT_SESSION_ID:sid, ORCA_SHARED_TOOL_PROCESS_PROVIDER:agent
+    // Engines may launch stdio servers with only the supplied environment.
+    ...(nativeOnly ? {MINDFLOW_NATIVE_ONLY:'1',MINDFLOW_STANDALONE:'1',
+      CONTEXT_DOCK_DISABLE_ORCA_DB:'1',CONTEXT_DOCK_AGENT:agent}
+      : {ORCA_AGENT_SESSION_ID:sid, ORCA_SHARED_TOOL_PROCESS_PROVIDER:agent})
   }
   for (const key of ['CONTEXT_DOCK_VAULT','CONTEXT_DOCK_DISABLE_ORCA_DB']) {
-    if (env[key]) identity[key]=env[key]
+    if (env[key] && !Object.hasOwn(identity,key)) identity[key]=env[key]
   }
   if (vaultDir) identity.CONTEXT_DOCK_VAULT=path.resolve(vaultDir)
   const server=['./mcp-server.mjs','../context-dock-plugin/src/mcp-server.mjs']

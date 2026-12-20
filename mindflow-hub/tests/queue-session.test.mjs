@@ -39,14 +39,31 @@ test('explicit empty session pins an unbound task, legacy PC may omit the field'
   assert.equal(f.changes(),2)
 })
 
+test('mobile cannot queue on an old or unspecified runtime even when the session is working',async()=>{
+  for (const runtime of [undefined,'orca']) {
+    const f=fixture('legacy')
+    if (runtime) f.node().runtime=runtime
+    const before=f.read()
+    await assert.rejects(mobileAction({name:'mindflow.runNode',input:{...target,expectedSessionId:'legacy',
+      requestId:'same-request',promptOverride:'fixture'}},'p',async name=>{
+      assert.equal(name,'mindflow.getSnapshot')
+      return f.read()
+    },{id:'device',sent:new Set()}),{statusCode:409})
+    assert.deepEqual(f.read(),before)
+    assert.equal(f.changes(),0)
+  }
+})
+
 test('mobile retry after device cache loss reuses one durable item, including after withdrawal',async()=>{
-  const f=fixture('s')
+  const sid='11111111-1111-8111-8111-111111111111'
+  const f=fixture(sid)
+  f.node().runtime='direct'
   const ids=[]
-  const retry=()=>mobileAction({name:'mindflow.runNode',input:{...target,expectedSessionId:'s',
+  const retry=()=>mobileAction({name:'mindflow.runNode',input:{...target,expectedSessionId:sid,
     requestId:'same-request',promptOverride:'fixture'}},'p',async(name,args)=>{
     if (name==='mindflow.getSnapshot') return f.read()
     assert.equal(name,'mindflow.queue')
-    assert.equal(args.expectedSessionId,'s')
+    assert.equal(args.expectedSessionId,sid)
     ids.push(args.itemId)
     await f.open().mutate(args)
     return {snapshot:f.read()}

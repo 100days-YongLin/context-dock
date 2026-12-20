@@ -363,6 +363,15 @@ async function liveQuestion(sid,db) {
 export async function readOrcaHistory(run,sid,cursor,environment='',{archiveHost,questionOnly=false}={}) {
   if (String(sid).startsWith('codex-native:')) return (await import('./codex-native.mjs')).nativeHistory(sid,cursor)
   if (!sid) return {orcaSessionId:'',state:'idle',entries:[]}
+  if (process.env.MINDFLOW_NATIVE_ONLY==='1') {
+    if (questionOnly) return null
+    if (archiveHost && !environment && uuid.test(sid) && !process.env.ORCA_PLUGIN_CHECK) {
+      const {readArchivedHistory}=await import('./direct-orca-archive.mjs')
+      const archived=readArchivedHistory(sid,cursor,undefined,archiveHost)
+      if (archived) return archived
+    }
+    throw Object.assign(Error('未找到所属设备的离线归档，原任务已保留'),{notSent:true})
+  }
   const root = process.env.ORCA_USER_DATA_PATH || path.join(os.homedir(),'Library/Application Support/orca')
   if (questionOnly) {
     if (cursor || environment || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1' || process.env.ORCA_PLUGIN_CHECK) return null

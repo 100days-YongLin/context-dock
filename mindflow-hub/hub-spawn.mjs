@@ -10,7 +10,7 @@ import {resolveNodeTeam,teamPromptPrefix,fallbackParent,bindLaunchedSession} fro
 import {configureNewTask} from './subagent.mjs'
 import {spawnSettings,runtimeOf} from './direct-worker.mjs'
 
-export async function spawnHubTask(input,{workers,readState,saveState,collectLiveSessionMap,
+export async function spawnHubTask(input,{nativeOnly=false,workers,readState,saveState,collectLiveSessionMap,
   uid,shortTitle,pickAutoWorker,isWorkerOnline,broadcastChanged,runningNodeLocks,
   dispatchHosts,buildSnapshot,dispatchJobToWorker,questions}) {
   requireManaged(input)
@@ -126,6 +126,13 @@ export async function spawnHubTask(input,{workers,readState,saveState,collectLiv
 
     resolved=spawnSettings(input,parentNode,chosenWorker)
     execDir = effectiveDir || parentNode?.workDir || page.workDir || ''
+    if (nativeOnly) {
+      const source=liveParent?._workerId || parentNode?.workDirHost || parentNode?.launchedHost ||
+        parentNode?.host || page.projectHost
+      if (execDir && source && !['local','auto',chosenWorker.id].includes(source) &&
+          (!reqDir || !chosenWorker.projects.some(p=>p.workDir===reqDir && chosenWorker.snapshotProjects.includes(p.id))))
+        throw Error('跨机派生请指定目标设备已授权的项目目录')
+    }
 
     inheritedInputs=spawnInputs({page,parent:parentNode,input,uid,live:liveMap,
       outputs:cleanNodeOutputs(parentNode?.outputs)})

@@ -92,8 +92,27 @@ SOFTWARE.
   }
 
   async function requestHub(name,input) {
+    if (ui.snap?.nativeOnly) {
+      const run=name==='mindflow.runNode', queue=name==='mindflow.queue' && ['enqueue','resume','sendNow'].includes(input.op);
+      if (name==='mindflow.focusNative' || input?.runtime==='orca' || input?.syncOrca)
+        throw Error('原会话已保留，当前 Hub 仅支持原生执行');
+      if (name==='mindflow.plan' && (input.implementRuntime==='orca' ||
+          input.plan?.steps?.some(s=>s.kind!=='human' && s.runtime!=='direct')))
+        throw Error('请先为原计划选择直连执行机和模型，未提交旧步骤');
+      if (run || queue) {
+        const node=ui.snap.pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId);
+        if (!node || changingHosts.has(node.id) || node.executionUnconfirmed ||
+            uncheckedSelections.has(selectionKey(input.pageId,node)) ||
+            (nativePending(node) ? queue || input.expectedSessionId!==node.orcaSessionId ||
+              nativeSwitchIssue(node) || input.steer || input.answerQuestion || !input.promptOverride?.trim() ||
+              /^\s*(?:\/|【后台浏览器)/.test(input.promptOverride) || input.files?.length : !isDirectTask(node)))
+          throw Error('请先核对原会话、执行设备和队列，消息未发送');
+        if (run) input={...input,runtime:'direct'};
+      }
+    }
     const client=name==='mindflow.client', browser=name==='mindflow.browser', mobile=name==='mindflow.mobile';
     const access=name==='mindflow.getAccessMode' || name==='mindflow.setAccessMode';
+    const execution=name==='mindflow.executionCatalog' || name==='mindflow.configureExecution';
     if (access) {
       if (!accessDashboard()) throw Error('仅限本机 Dashboard 管理直连权限');
       const write=name==='mindflow.setAccessMode';
@@ -108,7 +127,7 @@ SOFTWARE.
       input={op:input.op};
     }
     if ((client || mobile) && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
-    if (ui.snap?.remoteUnavailable && ['mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if (ui.snap?.remoteUnavailable && ['mindflow.executionCatalog','mindflow.configureExecution','mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     const dispatch=name==='mindflow.runNode' || name==='mindflow.queue';
@@ -128,8 +147,8 @@ SOFTWARE.
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: access || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
-      ...((mobile || access) && {mode:'same-origin',cache:'no-store'}),
+      redirect: access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
+      ...((mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),

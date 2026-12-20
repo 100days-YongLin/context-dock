@@ -173,6 +173,12 @@ export function createBroker({pollMs=15000,requestMs=45000,offlineMs=35000}={}) 
     checkBody(body)
     const share=shares.get(deviceId)
     if (!share || share.username!==owner.username || order<share.order) missing()
+    // Older phones omit runtime. Pin the route before a Mac polls the job
+    // so an older gateway cannot fall back to the historical engine.
+    if (body.name==='mindflow.runNode') {
+      if (body.input.runtime!==undefined && body.input.runtime!=='direct') fail(409,'请使用原生执行会话')
+      body={...body,input:{...body.input,runtime:'direct'}}
+    }
     if (share.jobs.size>=8 || jobs.size>=128 ||
         [...jobs.values()].filter(job=>job.owner.username===owner.username).length>=16) busy()
     return new Promise((resolve,reject)=>{

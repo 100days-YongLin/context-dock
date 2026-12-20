@@ -34,6 +34,7 @@ import {
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readTaskFile, resolveTaskPath } from './attachments-local.mjs'
 import {
   callRemoteHubIfEnabled as requestRemoteHub, bridgedFileDirectory,
+  readRemoteHubConfig,
   getHubConfig,
   setHubConfig,
   triggerEmbeddedHeartbeat
@@ -101,11 +102,60 @@ function localFileDirectory(vaultDir,input,extra) {
   return route.workDir
 }
 
+async function dashboardExecution(vaultDir,action,input,extra) {
+  if (extra.localDashboard!==true || extra.clientOnly || extra.workerHub)
+    throw Object.assign(Error('仅限本机 Dashboard 选择执行设备'),{statusCode:403})
+  const write=action==='mindflow.configureExecution'
+  const fields=['pageId','nodeId','expectedSessionId','includeChildren']
+  if (write) fields.push('workerId','model','effort','backgroundBrowser')
+  const id=value=>typeof value==='string' && value.length>0 && value.length<=256 && value.trim()===value
+  if (!input || typeof input!=='object' || Array.isArray(input) || Object.keys(input).some(k=>!fields.includes(k)) ||
+      !id(input.pageId) || !id(input.nodeId) || (input.expectedSessionId!=='' && !id(input.expectedSessionId)) ||
+      (input.includeChildren!==undefined && typeof input.includeChildren!=='boolean') ||
+      (write && (!id(input.workerId) || !id(input.model) ||
+        (input.effort!==undefined && typeof input.effort!=='string') ||
+        (input.backgroundBrowser!==undefined && typeof input.backgroundBrowser!=='boolean'))))
+    throw Error('请核对任务、会话和执行设备选项')
+
+  const cfg=readRemoteHubConfig(vaultDir)
+  if (!cfg.enabled || !cfg.hubUrl || !cfg.token) throw Error('请先配置 Hub 管理连接')
+  // Pin the configured connection. Never start a Worker, retry a write, or
+  // return Hub diagnostics, connection metadata or arbitrary nested fields.
+  try {
+    const result=await requestRemoteHub(vaultDir,action,input,{clientOnly:true,workerHub:cfg})
+    if (getMountedVaultDir()!==vaultDir) throw Error()
+    const current=readRemoteHubConfig(vaultDir)
+    if (['enabled','hubUrl','token','workerId'].some(k=>cfg[k]!==current[k]) ||
+        !Array.isArray(result?.workers) || !result.effective || (write && result.effective.workerId!==input.workerId))
+      throw Error()
+    const safeText=value=>{
+      if (typeof value!=='string') return false
+      if (value.includes(cfg.token)) throw Error()
+      return true
+    }
+    const pick=(row,keys)=>Object.fromEntries(keys.filter(k=>typeof row[k]==='boolean' || safeText(row[k]))
+      .map(k=>[k,row[k]]))
+    const workers=result.workers.map(w=>({
+      ...pick(w,['workerId','label','online','ready','reason','backgroundBrowser','accessMode']),
+      models:(w.models || []).map(m=>({...pick(m,['id','label','isDefault','defaultEffort']),
+        efforts:(m.efforts || []).filter(safeText)}))
+    }))
+    const effective=pick(result.effective,['workerId','model','effort','backgroundBrowser'])
+    return {workers,effective,affectedCount:Number.isSafeInteger(result.affectedCount)?result.affectedCount:1}
+  } catch {
+    throw Error(write?'设备切换未确认，请刷新核对后再发送':'无法读取执行设备，请检查 Hub 管理连接和会话绑定')
+  }
+}
+
 export async function dispatchHubAction(action, payload = {}, extra = {}) {
   payload=standaloneInput(action,payload)
   let vaultDir = getMountedVaultDir()
 
   switch (action) {
+    case 'mindflow.executionCatalog':
+    case 'mindflow.configureExecution':
+      return dashboardExecution(vaultDir,action,payload,extra)
+
     case 'vault.getSnapshot': {
       return getFullSnapshot(vaultDir)
     }

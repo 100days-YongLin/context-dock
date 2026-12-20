@@ -19,6 +19,7 @@ const entry=fileURLToPath(import.meta.url)
 export async function workerMcp(mcp,env,cwd) {
   const config=workerHub.getStore()
   if (!config) return
+  if (config.nativeCodex) throw Error('隔离接手不提供本机 MCP')
   const tmp=os.tmpdir()
   // Darwin limits a Unix socket path to 103 bytes. mkdtemp creates a private directory.
   const dir=mkdtempSync(path.join(Buffer.byteLength(tmp)>75?'/tmp':tmp,'mf-mcp-'))

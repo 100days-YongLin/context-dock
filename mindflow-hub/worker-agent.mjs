@@ -32,7 +32,9 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-const DEFAULT_ORCA_BIN =
+const nativeOnly=process.env.MINDFLOW_NATIVE_ONLY==='1'
+if (nativeOnly) process.env.CONTEXT_DOCK_DISABLE_ORCA_DB='1'
+const DEFAULT_ORCA_BIN = nativeOnly ? '' :
   process.env.ORCA_CLI_COMMAND ||
   (fs.existsSync('/Applications/Orca.app/Contents/Resources/bin/orca')
     ? '/Applications/Orca.app/Contents/Resources/bin/orca'
@@ -108,7 +110,7 @@ function formatModelLabel(agent, modelId, displayName) {
 export async function tryLoadColocatedVaultHelpers(dir=path.resolve(__dirname,'../context-dock-plugin/src')) {
   const optional = name => import(pathToFileURL(path.join(dir,name)).href).catch(()=>null)
   const [vault,index,feishu] = await Promise.all([
-    optional('vault-core.mjs'), optional('orca-index.mjs'), optional('feishu-sync.mjs')
+    optional('vault-core.mjs'), nativeOnly?null:optional('orca-index.mjs'), optional('feishu-sync.mjs')
   ])
   return { vault, indexOrca:index?.indexOrca || null, feishu }
 }
@@ -167,7 +169,7 @@ export function startMindflowWorkerConnector({
         const chat=await directHistory(sid)
         return chat.cwd && chat.orcaSessionId===sid ? chat : undefined
       }
-      if (native) return
+      if (native || nativeOnly) return
       const chat=await readOrcaHistory(runOrcaJson,sid)
       if (chat.orcaSessionId===sid) return chat
     },
@@ -183,7 +185,7 @@ export function startMindflowWorkerConnector({
 
   async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
     if (signal?.aborted) throw Error('已取消派发')
-    if (nativeCodex) throw Error('原生 Codex Worker 不使用 Orca')
+    if (nativeOnly || nativeCodex) throw Object.assign(Error('原生 Worker 不使用 Orca'),{notSent:true})
     const finalArgs = args.includes('--json') ? args : [...args, '--json']
     let stdout = ''
     try {
@@ -294,6 +296,7 @@ export function startMindflowWorkerConnector({
    */
   async function resolveExecutableWorkDir(requestedWorkDir) {
     const expanded = expandLocalHome(requestedWorkDir)
+    if (nativeOnly && (!path.isAbsolute(expanded) || !fs.existsSync(expanded))) throw Error('请指定执行机已有项目目录')
     if (expanded && fs.existsSync(expanded)) {
       return { workDir: expanded, remapped: false }
     }
@@ -622,8 +625,8 @@ export function startMindflowWorkerConnector({
     if (stopped) return
     try {
       const [cat, agentRes, vaultTel] = await Promise.all([
-        nativeCodex ? {models:[],projects:[]} : refreshLocalCatalogIfNeeded(),
-        nativeCodex ? {agents:[],offline:true} : orcaPresence(runOrcaJson,!seededPagesSent),
+        nativeOnly || nativeCodex ? {models:[],projects:[]} : refreshLocalCatalogIfNeeded(),
+        nativeOnly || nativeCodex ? {agents:[],offline:true} : orcaPresence(runOrcaJson,!seededPagesSent),
         collectVaultTelemetry()
       ])
 
@@ -642,10 +645,10 @@ export function startMindflowWorkerConnector({
           label: defaultLabel,
           activity:transport.activity(),
           selectionAck,
-          capabilities: { directCommands:true, refreshDirect:true, ...device, orcaAvailable:!agentRes.offline,
+          capabilities: { directCommands:true, refreshDirect:true, ...device, nativeOnly, orcaAvailable:!agentRes.offline,
             backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
             ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
-            chatHandoff:!native, taskHandoff:!native, pasteImages:true, pasteFiles:true, rename:!native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+            chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
             feishuSync: vaultTel.hasFeishuSync
           },
           agents,
@@ -674,6 +677,7 @@ export function startMindflowWorkerConnector({
       transport.flush()
       selectionAck = []
       for (const change of data.selections || []) {
+        if (nativeOnly && !isDirectSid(change.sid)) continue
         try {
           await syncInputsIntoLocalVaultIfAvailable(change.sid,change,change.workDir)
           selectionAck.push(change.revision)
@@ -707,7 +711,7 @@ export function startMindflowWorkerConnector({
           `${cleanHub}/api/worker/poll?workerId=${encodeURIComponent(finalWorkerId)}`,
           {
             method: 'GET', redirect:'error',
-            headers: authHeaders(),
+            headers: {...authHeaders(),...(nativeOnly && {'x-mindflow-native-worker':'1'})},
             signal: ctrl.signal
           }
         )

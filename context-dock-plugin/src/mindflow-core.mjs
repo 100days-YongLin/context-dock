@@ -1,9 +1,10 @@
 import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
 import {directSelection,modelCatalog,validateDirectModel} from './direct-models.mjs'
 import {directDevice,deviceForChoice,refreshDevice} from './direct-device.mjs'
+import {nativeOnly,legacyReadOnly} from './standalone.mjs'
 import {runtimeOf,spawnSettings,stopDirect,updateRuntime,userCommand} from './direct-worker.mjs'
 import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
-import {answerDirect,configureLocalNode,directDirectory,directNode,newRuntime,sendDirect,validateDirect} from './local-engines.mjs'
+import {localNativeCard,answerDirect,configureLocalNode,directDirectory,directNode,newRuntime,sendDirect,validateDirect} from './local-engines.mjs'
 import {assertAvailable,claimSession,busy,observeSession,recordDispatchError,sendVerified,recheckSessions} from './delivery.mjs'
 import {claimDispatch,graphTransaction} from './mindflow-lock.mjs'
 import {serveDelivery,downloadDelivery} from './direct-delivery-files.mjs'
@@ -62,6 +63,7 @@ function uid(prefix) {
 async function runOrcaJson(args, { cwd, signal, timeoutMs = 15000 } = {}) {
   if (args.some(arg=>typeof arg==='string' && isDirectSid(arg.replace(/^orca_session_id:/,'')))) throw Error('直连会话不能通过 Orca 调用')
   if (signal?.aborted) throw Error('已取消派发')
+  if (nativeOnly) throw Object.assign(Error(legacyReadOnly),{notSent:true})
   if (!fs.existsSync(ORCA_BIN)) {
     throw new Error(`未找到 Orca CLI: ${ORCA_BIN}`)
   }
@@ -155,12 +157,14 @@ export async function discoverOrcaCatalog(force = false) {
       label: localHostName,
       kind: 'local',
       ...directDevice(),
-      orcaAvailable:fs.existsSync(ORCA_BIN),
-      canRename: true,
+      orcaAvailable:!nativeOnly && fs.existsSync(ORCA_BIN),
+      canRename: !nativeOnly,
       online: true,
       environmentSelector: ''
     }
   ]
+
+  if (nativeOnly) return {hosts,models:[],projects:[]}
 
   try {
     const [hostRes, envRes, repoRes] = await Promise.all([
@@ -189,8 +193,8 @@ export async function discoverOrcaCatalog(force = false) {
 
     for (const h of hostRes.hosts || []) {
       if (!h || h.kind === 'local') continue
-      if (h.kind === 'environment' && seenEnvNames.has(h.name)) continue
-      if (h.kind === 'environment') {
+      if (!nativeOnly && h.kind === 'environment' && seenEnvNames.has(h.name)) continue
+      if (!nativeOnly && h.kind === 'environment') {
         hosts.push({
           id: `env:${h.name}`,
           label: `远端 ${h.name}`,
@@ -285,14 +289,14 @@ export function saveMindflowRaw(vaultDir, updater) {
 
 async function fetchLiveAgentsByHost(hosts) {
   const map = new Map()
-  const queries = [
+  const queries = nativeOnly ? [] : [
     runOrcaJson(['agent', 'list'], { timeoutMs: 4500 })
       .then((r) => ({ hostKey: 'local', agents: r.agents || [] }))
       .catch(() => ({ hostKey: 'local', agents: [] }))
   ]
 
   for (const h of hosts) {
-    if (h.kind === 'environment' && h.environmentSelector) {
+    if (!nativeOnly && h.kind === 'environment' && h.environmentSelector) {
       queries.push(
         runOrcaJson(['agent', 'list', '--environment', h.environmentSelector], {
           timeoutMs: 4500
@@ -315,6 +319,10 @@ async function fetchLiveAgentsByHost(hosts) {
     if (isDirectSid(a.orcaSessionId)) map.set(a.orcaSessionId,{...a,runtime:'direct',kind:'chat',_hostKey:'local'})
   }
   return map
+}
+
+function requireNativeTask(node) {
+  if (nativeOnly && (!node || node.executionTarget || runtimeOf(node)!=='direct')) throw Object.assign(Error(legacyReadOnly),{notSent:true})
 }
 
 function readLocalHistory(run,sid,cursor,environment) {
@@ -373,6 +381,7 @@ export function localBots(root) {
 
 const questionServices=new Map()
 async function withLocalSession(root,node,fn) {
+  requireNativeTask(node)
   const sid=node.orcaSessionId
   const release=claimSession(root,sid)
   if (!release) throw busy()
@@ -413,7 +422,7 @@ export async function pollLocalDashboard(root) {
   // Without a tab or bot there are no snapshot requests to drive the queue.
   // Use the same guarded scheduler, including fresh owner and session checks.
   if (raw?.deliveryChecks || pages.some(p=>p.nodes.some(n=>!n.planId && !isCodexThread(n) &&
-      !n.queuePaused && !n.sessionBlocked && n.messageQueue?.length &&
+      (!nativeOnly || isDirectSid(n.orcaSessionId)) && !n.queuePaused && !n.sessionBlocked && n.messageQueue?.length &&
       (!n.messageQueue[0].sendError || n.messageQueue.some(q=>q.dispatchedBy && q.deliveryState==='notSent'))))) {
     await getMindflowSnapshot(root)
     return
@@ -514,9 +523,10 @@ function buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,summar
     let pageRunning = 0
     const enrichedNodes = (page.nodes || []).map((node) => {
       if (node.kind==='resource') return node
+      node=localNativeCard(node)
       const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
       const owner=live?._hostKey || node.sessionHost || node.launchedHost || node.host
-      const online=directNode(node) ? !!live : catalog.hosts.find(h=>h.id===owner)?.online
+      const online=directNode(node) ? !!live : !nativeOnly && catalog.hosts.find(h=>h.id===owner)?.online
       const execution=taskExecution(node,live,planStates,online,localRunningLocks.has(page.id+'::'+node.id))
       const {liveState}=execution
       if (liveState === 'working' || liveState === 'blocked' || liveState === 'waiting') {
@@ -527,6 +537,7 @@ function buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,summar
       return {
         planId:'',...node,
         ...(directNode(node) && {runtime:'direct'}),
+        ...(nativeOnly && !directNode(node) && {readOnly:true}),
         sessionHost: node.orcaSessionId ? owner : node.host,
         ...execution,
         pendingQuestionTitle:live?.pendingQuestionTitle || live?.pendingQuestion?.questions?.[0]?.title,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
@@ -620,6 +631,11 @@ const localDispatches=createDispatchRegistry()
 export async function stopMindflowNode(vaultDir,input) {
   const root=ensureVault(vaultDir)
   const node=stopTarget(readMindflowRaw(root),input)
+  if (!node.planId) requireNativeTask(node)
+  else if (nativeOnly) {
+    const plan=readJsonSafe(path.join(root,'plans.json'),null)?.plans?.find(p=>p.id===node.planId)
+    if (!plan || plan.steps.some(s=>s.kind!=='human' && s.runtime!=='direct')) throw Error(legacyReadOnly)
+  }
   localQueue(root).setPaused(input,true)
   localBots(root).suppressTurn(input)
   const interrupt=async(host,payload)=>{
@@ -639,6 +655,7 @@ async function dispatchLocalPlan(root,host,type,payload) {
   if (host!=='local') throw Error('请在本机项目执行派活')
   if (type==='readChat') return readLocalHistory(runOrcaJson,payload.orcaSessionId,payload.cursor)
   const {node,workDir}=payload
+  requireNativeTask(node)
   requireManaged(node)
   requireCurrentPrompt(node.prompt)
   if (!fs.existsSync(workDir)) throw Error('计划项目目录不可用')
@@ -675,7 +692,7 @@ function localScheduler(root) {
       timer.unref?.()
     }
   }
-  const engine=workflows({dataDir:root,write:writeJsonAtomic,dispatch:dispatchLocalPlan.bind(null,root),
+  const engine=workflows({nativeOnly,dataDir:root,write:writeJsonAtomic,dispatch:dispatchLocalPlan.bind(null,root),
     pages:()=>readMindflowRaw(root).pages,worker:id=>id==='local'?target:null,
     onPlanSync:planTree(fn=>saveMindflowRaw(root,fn),localRunningLocks,n=>collectNodeOutputs(n,getFullSnapshot(root))),
     changed:()=>queueMicrotask(schedule)})
@@ -700,6 +717,15 @@ function localScheduler(root) {
 }
 
 export async function runLocalMindflowPlan(vaultDir,input) {
+  if (nativeOnly && ['save','generate'].includes(input.op) && Array.isArray(input.plan?.steps)) {
+    if (input.implementRuntime && input.implementRuntime!=='direct') throw Error(legacyReadOnly)
+    const steps=input.plan.steps.map(step=>{
+      if (step.kind==='human') return step
+      if (step.runtime && step.runtime!=='direct') throw Error(legacyReadOnly)
+      return {...step,runtime:'direct',model:step.model || 'codex::default'}
+    })
+    input={...input,plan:{...input.plan,steps}}
+  }
   const scheduler=localScheduler(ensureVault(vaultDir))
   if (!['list','get','chat','save','template'].includes(input.op)) await scheduler.refresh(input)
   return scheduler.action(input)
@@ -762,10 +788,13 @@ async function drainLocalMessageQueues(root, liveAgentMap) {
     for (const page of raw.pages || []) {
       for (const node of page.nodes || []) {
         if (isCodexThread(node) || node.queuePaused || !Array.isArray(node.messageQueue) || node.messageQueue.length === 0) continue
-        if (node.planId) continue
+        if (node.planId || (nativeOnly && (!directNode(node) || !isDirectSid(node.orcaSessionId)))) continue
         const lockKey = `${page.id}::${node.id}`
         if (localRunningLocks.has(lockKey) || recentlySent(node)) continue
         const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
+        if (nativeOnly && (!live || node.sessionBlocked || node.recovery || node.executionAttempt ||
+            node.pendingQuestion || node.pendingApproval || node.hasPendingQuestion || live.hasPendingQuestion ||
+            ['working','waiting','blocked'].includes(live.state))) continue
         if (node.messageQueue.some(item=>item.dispatchedBy) &&
             localQueue(root).reconcile({pageId:page.id,nodeId:node.id},live)) continue
         if (localQueue(root).guardFailure({pageId:page.id,nodeId:node.id},node,live)) continue
@@ -789,6 +818,8 @@ export async function manageLocalMindflowQueue(
   input = {}
 ) {
   const root = ensureVault(vaultDir)
+  if (nativeOnly && !['withdraw','remove'].includes(input.op))
+    requireNativeTask(readMindflowRaw(root).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId))
   const withdrawn=await localQueue(root).mutate(input)
   return { snapshot: await getMindflowSnapshot(root), withdrawn }
 }
@@ -806,6 +837,9 @@ export async function runOrSteerMindflowNode(
     const page=raw.pages.find(p=>p.id===pageId)
     const node=page?.nodes.find(n=>n.id===nodeId)
     if (!node || node.kind==='resource') throw Error('未找到对应任务节点')
+    if (!queueId && !input.dispatchedBy && !input.answerQuestion && !input.steer &&
+        input.runtime==='direct' && !input.expectedSessionId) Object.assign(node,localNativeCard(node))
+    requireNativeTask(node)
     requireManaged(node)
     requireManaged(input)
     if (input.runtime!==undefined && input.runtime!==runtimeOf(node)) throw Error('运行方式已变化，请刷新')
@@ -980,6 +1014,7 @@ async function runLocked(root,
       recordSender(n,source)
       n.localDispatchAt=Date.now()
       const first=!node.orcaSessionId && !n.orcaSessionId
+      if (nativeOnly && first && direct && !directNode(n)) Object.assign(n,localNativeCard(n))
       bindLaunchedSession(st,p,n,newSessionId)
       if (first) localQueue(root).firstLaunch(n,'local')
       if (node.handoffFrom && newSessionId) delete n.handoffFrom
@@ -1258,7 +1293,7 @@ export async function readMindflowNodeChat(
   const envSelector = ownerHost.startsWith('env:') ? ownerHost.slice(4) : ''
   if (expectedSessionId && expectedSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新')
   const chat=await readLocalHistory(runOrcaJson,node.orcaSessionId,cursor,envSelector)
-  if (!cursor && (chat.sessionOccupied || chat.lastError)) saveMindflowRaw(root,st=>{
+  if (!cursor && !chat.archived && (chat.sessionOccupied || chat.lastError)) saveMindflowRaw(root,st=>{
     observeSession(st,node.orcaSessionId,chat)
     return st
   })
@@ -1269,6 +1304,7 @@ export async function focusNativeOrcaSession(
   vaultDir = getMountedVaultDir(),
   { pageId, nodeId }
 ) {
+  if (nativeOnly) throw Object.assign(Error(legacyReadOnly),{notSent:true})
   const root = ensureVault(vaultDir)
   const raw = readMindflowRaw(root)
   const page = raw.pages.find((p) => p.id === pageId)
@@ -1329,6 +1365,7 @@ export async function mutateMindflowGraph(
     return buildLocalSnapshot(root,state,vaultSnap,catalog,index,live,plans.length ? localScheduler(root).list() : [],false)
   }
   if (payload.syncOrca === true) {
+    if (nativeOnly) throw Error(legacyReadOnly)
     const target = renameTarget(await getMindflowSnapshot(root),op,payload)
     if (isDirectSid(target.id)) throw Error('直连会话不支持同步改名到 Orca')
     await renameOrca(runOrcaJson,target)
@@ -1516,6 +1553,7 @@ export async function mutateMindflowGraph(
         if (node.planId) node.usePlanTitle=false
       }
       if (node.handoffFrom && payload.runtime && payload.runtime!=='direct') throw Error('接力目标必须使用直连引擎')
+      if (nativeOnly && payload.runtime==='orca') throw Error(legacyReadOnly)
       updateRuntime(node,payload,localRunningLocks.has(page.id+'::'+node.id))
       if (typeof payload.agent === 'string') node.agent = payload.agent
       if (typeof payload.model === 'string') node.model = payload.model

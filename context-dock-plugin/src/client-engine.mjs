@@ -35,7 +35,7 @@ async function status() {
   try {
     const state=await inspect()
     const orca=process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca'
-    const cli=await execute(orca,['--version'],{env:gitEnv,timeout:4000}).catch(()=>null)
+    const cli=process.env.MINDFLOW_NATIVE_ONLY==='1' ? null : await execute(orca,['--version'],{env:gitEnv,timeout:4000}).catch(()=>null)
     const busy=lockedByLiveProcess(),reason=busy?busyReason:stateReason(state)
     const writable=!busy&&canWrite(state)
     const undo=read(undoFile)

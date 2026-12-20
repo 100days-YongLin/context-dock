@@ -2,6 +2,7 @@
 import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress} from './hub-progress.mjs'
 import {hubAccess,executionPayload} from './hub-access.mjs'
 import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
+import {hubNativePolicy} from './hub-native-policy.mjs'
 import {hubExecution} from './hub-execution.mjs'
 import {hubProjects} from './hub-projects.mjs'
 import {spawnHubTask} from './hub-spawn.mjs'
@@ -147,10 +148,19 @@ export function createStandaloneHub({
   dataDir = process.env.MINDFLOW_DATA_DIR || path.join(__dirname, 'data'),
   authToken = process.env.MINDFLOW_TOKEN || '',
   adminToken = process.env.MINDFLOW_ADMIN_TOKEN || '',
+  nativeOnly = process.env.MINDFLOW_NATIVE_ONLY==='1',
+  defaultWorker = process.env.MINDFLOW_DEFAULT_WORKER || 'macbook-pro',
+  requireNativeWorker = process.env.MINDFLOW_REQUIRE_NATIVE_WORKER==='1',
   botFetch = globalThis.fetch, botSettleMs = 3500,
   htmlPath = fs.existsSync(BUNDLED_HTML_PATH) ? BUNDLED_HTML_PATH : DEFAULT_HTML_PATH
 } = {}) {
   fs.mkdirSync(dataDir, { recursive: true })
+  const policy=hubNativePolicy(nativeOnly,defaultWorker)
+  const strictWorker=nativeOnly && requireNativeWorker
+  function rejectLegacyWorker(res) {
+    res.writeHead(409,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
+    res.end(JSON.stringify({ok:false,error:'此 Hub 仅接受原生 Worker，请先完成设备切换'}))
+  }
   const stateFile = path.join(dataDir, 'hub-state.json')
 
   function normalizeLoadedState(st,persist) {
@@ -226,6 +236,7 @@ export function createStandaloneHub({
               agent: 'antigravity',
               model: 'gemini-4-neon',
               host: 'auto',
+              ...(nativeOnly && {runtime:'direct',agent:'codex',model:'default',host:defaultWorker}),
               prompt: '',
               inputs: [],
               outputs: [],
@@ -297,6 +308,7 @@ export function createStandaloneHub({
   }
 
   function pickAutoWorker({ preferFeishu = false } = {}) {
+    if (nativeOnly) return taskWorker(defaultWorker)
     const onlineList = [...workers.values()].filter(isWorkerOnline)
     if (onlineList.length === 0) return null
     if (preferFeishu) {
@@ -308,12 +320,15 @@ export function createStandaloneHub({
 
   const access=hubAccess({dataDir,write:writeJsonAtomic,authToken,adminToken,fresh:freshHeartbeat,
     known:id=>workers.has(id) || Object.hasOwn(readState(false).knownWorkers || {},id)})
-  const projects=hubProjects({dataDir,dispatch:dispatchJobToWorker,secrets:[authToken,adminToken].filter(Boolean),read:readState,save:saveState,workers,fresh:freshHeartbeat,changed:broadcastChanged})
-  const execution=hubExecution({workers,cancelQueuedRun:(...args)=>routing.cancelQueuedRun(...args),read:readState,save:saveState,projects,access,online:isWorkerOnline,
+  const projects=hubProjects({nativeOnly,dataDir,dispatch:dispatchJobToWorker,secrets:[authToken,adminToken].filter(Boolean),read:readState,save:saveState,workers,fresh:freshHeartbeat,changed:broadcastChanged})
+  const execution=hubExecution({nativeOnly,defaultWorker,workers,cancelQueuedRun:(...args)=>routing.cancelQueuedRun(...args),read:readState,save:saveState,projects,access,online:isWorkerOnline,
     fresh:freshHeartbeat,changed:broadcastChanged,dispatch:dispatchJobToWorker,
     locked:(pageId,n)=>runningNodeLocks.has(pageId+'::'+n.id) || dispatchJobToWorker.busy(n.orcaSessionId)})
-  const routing=hubRouting({restrict:execution.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
+  const routing=hubRouting({nativeOnly,guardWire:policy.wire,restrict:execution.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
   function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false, refreshed=false) {
+    policy.before(type,payload)
+    if (nativeOnly && type==='stopNode' && !payload.orcaSessionId) payload={...payload,node:{runtime:'direct'}}
+    if (nativeOnly) workerId=policy.host(workerId)
     if (type==='runNode') {
       requireManaged(payload.node)
       requireCurrentPrompt(payload.node.prompt)
@@ -322,6 +337,7 @@ export function createStandaloneHub({
     if (!target && (!workerId || workerId === 'auto')) {
       target = pickAutoWorker({ preferFeishu: type === 'bindFeishuUrl' })
     }
+    if (nativeOnly && type==='runNode') policy.requireOnline(isWorkerOnline(target) && freshHeartbeat(target),workerId)
     if (!target || !isWorkerOnline(target)) {
       const knownLabel = readState().knownWorkers?.[workerId]?.label || target?.label || workerId
       return Promise.reject(
@@ -339,6 +355,7 @@ export function createStandaloneHub({
     const jobId = uid('job')
     if (type==='runNode') payload=executionPayload(payload)
     const job = wireJob({jobId,type,payload},target)
+    policy.wire(job)
     execution.restrict(job,target)
 
     return new Promise((resolve, reject) => {
@@ -412,7 +429,7 @@ export function createStandaloneHub({
     planDispatches.set(key,result)
     try { return await result } finally { planDispatches.delete(key) }
   }
-  const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchPlan,
+  const plans=workflows({nativeOnly,onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchPlan,
     worker:id=>freshHeartbeat(workers.get(id)) ? workers.get(id) : null,
     pages:()=>readState().pages,changed:()=>queueMicrotask(broadcastChanged)})
   // Heartbeats replace agent objects. Only reuse the two text-derived
@@ -435,13 +452,14 @@ export function createStandaloneHub({
     const hosts = []
     const allProjects = []
     const seenProj = new Set()
-    const modelMap = new Map(DEFAULT_MODELS.map((m) => [m.value, m]))
+    const modelMap = new Map((nativeOnly?[]:DEFAULT_MODELS).map((m) => [m.value, m]))
 
     const liveSessionMap = new Map()
     const sessions = []
     const knownMeta = raw.knownWorkers || {}
     const allWorkerIds = new Set([...Object.keys(knownMeta), ...workers.keys()])
 
+    if (nativeOnly) allWorkerIds.add(defaultWorker)
     for (const wid of allWorkerIds) {
       const live = workers.get(wid)
       const online = isWorkerOnline(live)
@@ -452,9 +470,9 @@ export function createStandaloneHub({
         online,
         ...access.view(live),
         directEngines: capabilities(online && live.directEngines),...modelCatalog(online && live),
-        orcaAvailable: online && live.orcaAvailable!==false,
+        orcaAvailable: !nativeOnly && online && live.orcaAvailable!==false,
         managedInputs: online && Boolean(live?.managedInputs),
-        canRename: online && Boolean(live?.canRename),
+        canRename: !nativeOnly && online && Boolean(live?.canRename),
         modelKeys: (live?.models || []).map(m=>m?.value).filter(Boolean),
         kind: 'worker'
       })
@@ -498,14 +516,16 @@ export function createStandaloneHub({
       })
     }
 
-    const firstOnlineHostId = hosts.find((h) => h.online)?.id || hosts[0]?.id || 'auto'
+    if (nativeOnly) hosts.sort((a,b)=>Number(b.id===defaultWorker)-Number(a.id===defaultWorker))
+    const firstOnlineHostId = nativeOnly ? defaultWorker : hosts.find((h) => h.online)?.id || hosts[0]?.id || 'auto'
 
     const summaries=plans.list()
     const planStates=new Map(summaries.map(p=>[p.id,p.state]))
     let totalRunning = 0
     const pages = raw.pages.map((p) => {
       let pageRunning = 0
-      const nodes = (p.nodes || []).map((n) => {
+      const nodes = (p.nodes || []).map((row) => {
+        const n=policy.empty(row)
         if (n.kind==='resource') return n
         const ownerHost = resolveSessionOwnerHost(n, liveSessionMap)
         const ownerHostEntry = hosts.find((h) => h.id === ownerHost)
@@ -530,7 +550,7 @@ export function createStandaloneHub({
         }
 
         return {
-          planId:'',...execution.publicNode(n),runtime:runtimeOf(n), outputs:cleanNodeOutputs(n.outputs),
+          planId:'',...execution.publicNode(n,raw,p),runtime:runtimeOf(n), outputs:cleanNodeOutputs(n.outputs),
           launchOptions: {...launchOptions(p,n,ownerHost,workers.get(effectiveHost),isWorkerOnline),...(runtimeOf(n)==='direct' && {modelMissing:false})},
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
@@ -576,6 +596,7 @@ export function createStandaloneHub({
       }))
 
     return {
+      ...(nativeOnly && {nativeOnly,defaultWorker}),
       hubMode: 'standalone', hubHostname:os.hostname(),
       plans:summaries,
       desk: raw.desk || {},
@@ -620,7 +641,7 @@ export function createStandaloneHub({
 
   function taskWorker(host) {
     const worker=!host || ['auto','local'].includes(host)?pickAutoWorker():workers.get(host)
-    return isWorkerOnline(worker)?worker:null
+    return isWorkerOnline(worker) && (!nativeOnly || freshHeartbeat(worker))?worker:null
   }
 
   function mutateGraph(op, payload = {}) {
@@ -644,6 +665,10 @@ export function createStandaloneHub({
       throw new Error(`不支持的画布操作: ${op}`)
     }
 
+    if (nativeOnly && ['addNode','addPage'].includes(op)) {
+      const id=policy.host(payload.host)
+      policy.requireOnline(taskWorker(id),id)
+    }
     saveState((st) => {
       if (op === 'setDeskFlag') return setDeskFlag(st,payload)
       if (op==='upsertBotTarget' || op==='removeBotTarget') return bots.mutate(st,op,payload,uid)
@@ -666,6 +691,7 @@ export function createStandaloneHub({
           live:collectLiveSessionMap(),locks:new Set([...runningNodeLocks,...dispatchHosts.keys()])})
       }
       if (op === 'addPage') {
+        payload=policy.create(payload)
         const host = payload.host && payload.host !== 'local' ? payload.host : pickAutoWorker()?.id || 'auto'
         const title = shortTitle(payload.title || '新工作区')
         const count=st.pages.length
@@ -718,6 +744,7 @@ export function createStandaloneHub({
       }
 
       if (op === 'addNode') {
+        payload=policy.create(payload)
         const newId = typeof payload.nodeId==='string' && /^node_[a-z0-9_]{6,48}$/i.test(payload.nodeId) ? payload.nodeId : uid('node')
         if (page.nodes.some(n=>n.id===newId)) return st
         let parent = null
@@ -763,6 +790,7 @@ export function createStandaloneHub({
       }
 
       if (op === 'importSession') {
+        if (nativeOnly && !isDirectSid(payload.orcaSessionId)) throw Error('仅可导入原生直连会话')
         if (!payload.orcaSessionId) throw Error('请选择有效的 Orca 会话')
         if (payload.parentId && !page.nodes.some(n=>n.id===payload.parentId)) throw Error('未找到上级节点')
         const existing = page.nodes.find(n => n.orcaSessionId === payload.orcaSessionId)
@@ -830,6 +858,10 @@ export function createStandaloneHub({
       if (op === 'updateNode') {
         const node = page.nodes.find((n) => n.id === payload.nodeId)
         if (!node) throw new Error('未找到目标节点')
+        if (nativeOnly && payload.runtime==='orca' && (node.runtime==='direct' || !node.orcaSessionId))
+          throw Error('已停用 Orca，请选择直连引擎')
+        if (nativeOnly && !node.orcaSessionId && ['host','runtime','agent','model'].some(k=>payload[k]!==undefined))
+          Object.assign(node,policy.empty(node))
         if (node.executionTarget && ['agent','model','effort','runtime','host'].some(k=>payload[k]!==undefined && payload[k]!==node[k]))
           throw Error('请先完成或重新配置跨机接力')
         if (typeof payload.duty === 'string') node.duty = normalizeDuty(payload.duty)
@@ -859,6 +891,7 @@ export function createStandaloneHub({
             agent: 'antigravity',
             model: 'gemini-4-neon',
             host: page.projectHost || pickAutoWorker()?.id || 'auto',
+            ...(nativeOnly && {runtime:'direct',agent:'codex',model:'default',host:defaultWorker}),
             prompt: '',
             inputs: [],
             outputs: [],
@@ -878,7 +911,7 @@ export function createStandaloneHub({
       }
 
       function queueSelection(node,previous) {
-        if (isCodexThread(node) || !node.orcaSessionId) return
+        if (isCodexThread(node) || !node.orcaSessionId || nativeOnly && !isDirectSid(node.orcaSessionId)) return
         const host = resolveSessionOwnerHost(node,collectLiveSessionMap())
         const updates = st.contextUpdates ??= {}
         const key = JSON.stringify([host,node.orcaSessionId])
@@ -1066,6 +1099,11 @@ export function createStandaloneHub({
     if (req.method === 'POST' && urlObj.pathname === '/api/worker/heartbeat') {
       try {
         const body = await readJsonBody(req)
+        // An old heartbeat must never replace a live connector, consume a job
+        // or invalidate the final archive evidence saved before the cutover.
+        // A failed Orca probe also reports orcaAvailable=false on a mixed Worker.
+        if (strictWorker && (body?.capabilities?.nativeOnly!==true ||
+            body.capabilities.orcaAvailable!==false)) return rejectLegacyWorker(res)
         const wid = String(body.workerId || '').trim()
         if (!wid) throw new Error('Missing workerId')
         const prev = workers.get(wid)
@@ -1081,6 +1119,7 @@ export function createStandaloneHub({
         }
         const accessChanged=access.report(entry,body.capabilities)
         receiveHeartbeat(entry,body,wid)
+        if (nativeOnly) Object.assign(entry,{orcaAvailable:false,canRename:false,models:[],legacyHandoff:false,chatHandoff:false})
         projects.report(entry,body)
         routing.observeQueue(entry,body.agents)
         entry.activity=reportedActivity(body.activity)
@@ -1094,7 +1133,7 @@ export function createStandaloneHub({
           if (entry.managedInputs) {
             const ack = new Set(Array.isArray(body.selectionAck) ? body.selectionAck : [])
             for (const [key,change] of Object.entries(st.contextUpdates || {})) {
-              if (change.host !== wid) continue
+              if (change.host !== wid || nativeOnly && !isDirectSid(change.sid)) continue
               if (ack.has(change.revision)) delete st.contextUpdates[key]
               else selections.push(change)
             }
@@ -1156,7 +1195,7 @@ export function createStandaloneHub({
             // 自动将父会话已在本页画布上的 Orca 原生派生子代理 (orchestration worker / handoff) 挂载并连线到父节点下
             const dismissed = new Set(p.dismissedSessions || [])
             for (const a of entry.agents) {
-              if (!a?.orcaSessionId || !a?.parentSessionId) continue
+              if (!a?.orcaSessionId || !a?.parentSessionId || nativeOnly && !isDirectSid(a.orcaSessionId)) continue
               if (dismissed.has(a.orcaSessionId)) continue
               if (p.nodes.some((x) => x.orcaSessionId === a.orcaSessionId)) continue
               const parentNode = p.nodes.find((x) => x.orcaSessionId === a.parentSessionId)
@@ -1228,6 +1267,7 @@ export function createStandaloneHub({
         if (accessChanged || !wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
         else if (updatedState.botTargets?.length) broadcastChanged(true)
         const agents=collectLiveSessionMap()
+        if (nativeOnly) for (const sid of agents.keys()) if (!isDirectSid(sid)) agents.delete(sid)
         if (updatedState.deliveryChecks) void recheckSessions({read:readState,save:saveState,agents,
           probe:(host,payload)=>dispatchJobToWorker(host,'verifyDelivery',payload,5000,true),changed:broadcastChanged})
         void questions.observe(updatedState.pages,agents)
@@ -1246,6 +1286,9 @@ export function createStandaloneHub({
     }
 
     if (req.method === 'GET' && urlObj.pathname === '/api/worker/poll') {
+      // Old and new processes can briefly share a workerId and bearer. Only a
+      // native poll may replace the long poll held for the new process.
+      if (strictWorker && req.headers['x-mindflow-native-worker']!=='1') return rejectLegacyWorker(res)
       const wid = String(urlObj.searchParams.get('workerId') || '').trim()
       const entry = workers.get(wid)
       if (!isWorkerOnline(entry)) {
@@ -1316,8 +1359,9 @@ export function createStandaloneHub({
           output=access.set(req,input)
           broadcastChanged()
         } else if (name === 'mindflow.plan') {
-          await routing.warmPlan(plans,input)
-          output = await plans.action(input)
+          const planInput=policy.plan(input)
+          await routing.warmPlan(plans,planInput)
+          output = await plans.action(planInput)
         } else if (name === 'mindflow.previewBotCard') {
           output=bots.preview(input,buildSnapshot())
         } else if (name === 'mindflow.sendBotNotification') {
@@ -1327,6 +1371,7 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.mutate') {
           const payload = input.payload || input
           requireManaged(payload)
+          if (nativeOnly && payload.syncOrca===true) throw Error('已停用 Orca 同步改名')
           if (payload.syncOrca === true && input.op!=='mergePage') {
             const target = renameTarget(buildSnapshot(), input.op, payload)
             const {host, kind, id, label} = target
@@ -1350,6 +1395,8 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
+          if (nativeOnly && ['enqueue','sendNow','resume'].includes(input.op))
+            policy.guardQueue(readState(false).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId))
           if (['enqueue','sendNow','resume'].includes(input.op) &&
               readState(false).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId)?.executionTarget)
             throw Error('跨机接力首发请直接发送普通消息')
@@ -1370,7 +1417,7 @@ export function createStandaloneHub({
             }
           })
         } else if (name === 'mindflow.listWorkspaceFiles') {
-          const preferred =
+          const preferred = nativeOnly ? taskWorker(input.host) :
             (input.host && input.host !== 'auto' && input.host !== 'local' ? workers.get(input.host) : null) ||
             pickAutoWorker()
           if (!preferred || !isWorkerOnline(preferred)) {
@@ -1390,7 +1437,9 @@ export function createStandaloneHub({
             output={...result,host:worker.id}
           }
         } else if (name === 'mindflow.spawnSubagent') {
-          output=await spawnHubTask(input,{workers,readState,saveState,collectLiveSessionMap,
+          const request=policy.create(input)
+          if (nativeOnly) policy.requireOnline(taskWorker(request.host),request.host)
+          output=await spawnHubTask(request,{nativeOnly,workers,readState,saveState,collectLiveSessionMap,
             uid,shortTitle,pickAutoWorker,isWorkerOnline,broadcastChanged,runningNodeLocks,
             dispatchHosts,buildSnapshot,dispatchJobToWorker,questions})
         } else if (name === 'mindflow.downloadTaskFile') {
@@ -1432,12 +1481,13 @@ export function createStandaloneHub({
               output=projects.previous(page,node,input.cursor)
               if (!output) throw Error('历史位置已变化，请刷新')
             } else if (!hostWorker || !isWorkerOnline(hostWorker) ||
-                (hostWorker.orcaAvailable===false && !isDirectSid(node.orcaSessionId) && !isCodexThread(node))) {
+                ((nativeOnly || hostWorker.orcaAvailable===false) && !isDirectSid(node.orcaSessionId) && !isCodexThread(node))) {
               const offlineLabel =
                 st.knownWorkers?.[sessionHost]?.label || hostWorker?.label || sessionHost
               output = projects.link(node,projects.archive(page,node,input.cursor) || {
                 orcaSessionId: node.orcaSessionId,
                 state: 'offline',
+                ...(nativeOnly && !isDirectSid(node.orcaSessionId) && {readOnly:true,offline:true}),
                 offlineHostLabel: offlineLabel,lastProgress:progressFor(st,node),
                 entries: []
               })
@@ -1559,10 +1609,12 @@ export function createStandaloneHub({
     res.end('Not found')
   })
 
-  const legacy=legacyHandoffs({read:readState,save:saveState,dispatch:dispatchJobToWorker,live:collectLiveSessionMap})
+  const legacy=nativeOnly?null:legacyHandoffs({read:readState,save:saveState,dispatch:dispatchJobToWorker,live:collectLiveSessionMap})
   const dispatchHosts=new Map()
   async function executeNodeStop(input) {
     const node=stopTarget(readState(),input)
+    if (nativeOnly && !node.executionTarget && node.orcaSessionId && !isDirectSid(node.orcaSessionId))
+      throw Error('旧会话只读，未向原设备发送停止指令')
     dispatchJobToWorker.cancelRetry(node.orcaSessionId)
     messageQueue.setPaused(input,true)
     bots.suppressTurn(input,buildSnapshot())
@@ -1579,7 +1631,7 @@ export function createStandaloneHub({
       const nodeId=node.id, orcaSessionId=node.orcaSessionId
       const target=dispatchHosts.get(input.pageId+'::'+nodeId)
       if (node.executionTarget) return execution.stop(input,node,target,buildSnapshot)
-      const cancelling=legacy.cancel(input.pageId+'::'+nodeId)
+      const cancelling=legacy?.cancel(input.pageId+'::'+nodeId)
       const owner=!cancelling && orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
       if (routing.cancel(input.pageId+'::'+nodeId) || routing.cancelQueuedRun(target,nodeId)) result={mode:'aborted'}
       else if (target && target!==owner) result=await interrupt(target,{nodeId})
@@ -1597,6 +1649,16 @@ export function createStandaloneHub({
     requireManaged(input)
     if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId ?? '')) {
       throw Error('会话已切换，请刷新')
+    }
+    if (nativeOnly) {
+      if (node.orcaSessionId && !isDirectSid(node.orcaSessionId) && !node.executionTarget &&
+          input.expectedSessionId===node.orcaSessionId && input.promptOverride?.trim() && !input.answerQuestion)
+        policy.requireOnline(taskWorker(defaultWorker),defaultWorker)
+      if (!node.orcaSessionId && runtimeOf(node)!=='direct' && !input.promptOverride?.trim() && !input.images?.length && !input.files?.length)
+        throw Error('请明确发送新的原生任务指令，旧指令已保留')
+      Object.assign(node,policy.empty(node))
+      execution.prepare(st,page,node,input,queueId)
+      if (!node.executionTarget) policy.guardQueue(node)
     }
     const direct=runtimeOf(node)==='direct'
     if (input.runtime!==undefined && input.runtime!==runtimeOf(node) && !(node.executionTarget && input.runtime==='direct')) throw Error('运行方式已变化，请刷新')
@@ -1687,12 +1749,19 @@ export function createStandaloneHub({
       const automatic=!node.host || ['local','auto'].includes(node.host)
       const targetHost=automatic ? (node.orcaSessionId && owner!=='local' ? owner : 'auto') : node.host
       const target=targetHost==='auto' ? pickAutoWorker() : workers.get(targetHost)
+      if (nativeOnly) policy.requireOnline(isWorkerOnline(target) && freshHeartbeat(target),policy.host(targetHost))
+      if (nativeOnly && node.orcaSessionId && direct) {
+        const bound=resolveSessionOwnerHost(node,new Map())
+        if (!bound || ['auto','local'].includes(bound) || bound!==target?.id)
+          throw Error('原会话设备未确认，请刷新后重试')
+        routing.owner(node.orcaSessionId,bound)
+      }
       const crossHost=Boolean(owner && !['local','auto',targetHost].includes(owner))
       if (direct && node.orcaSessionId && crossHost) throw Error('直连会话仅可在原设备续接，请新建节点接力')
       const {modelChanged,chatHandoff,launching}=launchPolicy({...node,runtime:runtimeOf(node)},{answer,crossHost,models:target?.models,
         live:liveMap.get(node.orcaSessionId),forceNewLaunch:input.forceNewLaunch})
 
-      const compatibility=!direct && chatHandoff && isWorkerOnline(target) &&
+      const compatibility=!nativeOnly && !direct && chatHandoff && isWorkerOnline(target) &&
         (legacy.pending(st,target.id,node.orcaSessionId) || target.legacyHandoff)
       if (chatHandoff && isWorkerOnline(target) && !target.chatHandoff && !compatibility) {
         throw Error('「'+target.label+'」不支持对话接力，请更新该设备 Worker 后重试，原会话已保留')
@@ -1770,6 +1839,8 @@ export function createStandaloneHub({
           n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')
           if (latestLiveMsg) n.lastAssistantMessage = latestLiveMsg
           const first=!n.orcaSessionId && !node.orcaSessionId
+          if (nativeOnly && first && direct && n.runtime!=='direct')
+            Object.assign(n,{runtime:'direct',agent:node.agent,model:node.model,effort:node.effort || ''})
           bindLaunchedSession(s,p,n,execRes?.orcaSessionId)
           if (first) messageQueue.firstLaunch(n,execRes?.workerId)
           if (taskHandoff && n.orcaSessionId) delete n.handoffFrom

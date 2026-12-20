@@ -18,7 +18,7 @@ async function fixture(t,width=1280) {
   const page=snap.pages[0]
   page.title='StarNote <b>草稿</b>'
   const lan={mode:'web',running:false,addresses:[{address:'192.168.1.2',label:'en0'}],devices:[]}
-  let fail='',exact=false
+  let fail='',exact=false,expected=secret
   p.on('pageerror',e=>errors.push(e.message))
   await p.addInitScript(theme=>localStorage.setItem('mindflow_theme',theme),theme)
   await p.route('**/*',route=>{
@@ -31,7 +31,7 @@ async function fixture(t,width=1280) {
     if (name!=='mindflow.mobile') return reply({})
     const {password,...safe}=input
     calls.push(safe)
-    if (password!==undefined) exact=password===secret
+    if (password!==undefined) exact=password===expected
     if (input.op===fail) return route.fulfill({status:400,json:{ok:false,error:'unexpected '+secret}})
     switch(input.op) {
       case 'status':return reply(lan)
@@ -51,7 +51,7 @@ async function fixture(t,width=1280) {
       path:process.env.MF_MOBILE_SHOTS+'/account-'+key+'-'+theme+'.png',animations:'disabled'})
   }
   await p.goto('http://localhost:31572/')
-  return {p,state,lan,calls,page,control,toggle,form,capture,fail:op=>{fail=op},exact:()=>exact,errors}
+  return {p,state,lan,calls,page,control,toggle,form,capture,fail:op=>{fail=op},expectPassword:value=>{expected=value;exact=false},exact:()=>exact,errors}
 }
 
 test('local account credentials, explicit sharing and independent stop/logout',opt,async t=>{
@@ -122,5 +122,33 @@ test('existing LAN stays available with other canvas shared, uncertain stop is n
   await capture('login')
   assert.ok(await p.isVisible('[data-mobile=stop]'))
   assert.ok(calls.every(c=>c.op!=='stop'))
+  assert.deepEqual(errors,[])
+})
+
+test('Mac accepts 6–128 Unicode code points including digit sequences and unchanged legacy passwords',opt,async t=>{
+  const {p,calls,control,toggle,expectPassword,exact,errors}=await fixture(t,375)
+  await p.click('#mobile-pair-btn')
+  await toggle()
+  const user=p.locator('#phone-account-name'),pass=p.locator('#phone-account-password')
+  await user.fill('Demo_6')
+  assert.match(await pass.getAttribute('placeholder'),/6–128/)
+  for (const [op,value] of [['cloudRegister','12345'],['cloudLogin','🌱'.repeat(5)],['cloudRegister','🌱'.repeat(129)]]) {
+    await pass.fill(value)
+    await control(op).click()
+    assert.match(await p.innerText('#phone-account-notice'),/6–128/)
+    assert.ok(!calls.some(c=>c.op===op))
+  }
+  for (const [op,value] of [['cloudRegister','123456'],['cloudLogin','123456'],
+    ['cloudRegister','🌱'.repeat(128)],['cloudLogin',secret]]) {
+    await user.fill(value===secret?'Legacy_1':'Demo_6')
+    expectPassword(value)
+    await pass.fill(value)
+    await control(op).click()
+    await control('cloudLogout').waitFor()
+    assert.equal(calls.at(-1).op,op)
+    assert.ok(exact())
+    await control('cloudLogout').click()
+    await pass.waitFor()
+  }
   assert.deepEqual(errors,[])
 })

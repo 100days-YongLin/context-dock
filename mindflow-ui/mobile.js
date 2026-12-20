@@ -22,7 +22,7 @@
       if (!username) {
         content.innerHTML=`<label>MindFlow 账号<input class="mf-input" id="phone-account-name" type="text" autocomplete="off"
           autocapitalize="off" spellcheck="false" placeholder="3–32 位英文字母、数字或 _ . -"></label>
-          <label>密码<input class="mf-input" id="phone-account-password" type="password" autocomplete="off" placeholder="10–128 个字符"></label>
+          <label>密码<input class="mf-input" id="phone-account-password" type="password" autocomplete="off" placeholder="6–128 个字符，可用纯数字"></label>
           <div class="phone-account-buttons">${action('cloudRegister','注册账号')}${action('cloudLogin','登录','primary')}</div>
           <small>本机保持登录，最长 30 天。登录后需单独开启分享。</small>`;
         return;
@@ -48,8 +48,8 @@
           user.focus();return;
         }
         const length=[...password.value].length;
-        if (length<10 || length>128) {
-          notice.textContent='密码需为 10–128 个字符，空格也计入长度。';
+        if (length<6 || length>128) {
+          notice.textContent='密码需为 6–128 个字符，可用连续数字，首尾空格也计入长度。';
           password.focus();return;
         }
         input.username=user.value;

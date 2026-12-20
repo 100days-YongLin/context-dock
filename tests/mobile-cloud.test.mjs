@@ -460,6 +460,9 @@ test('allPages projects one live page, keeps the directory minimal and restores 
   assert.equal(first.activePageId,'other')
   assert.equal(first.allPages,true)
   assert.deepEqual(first.canvasIndex,[{id:'p',title:'Demo'},{id:'other',title:'foreign'}])
+  const [group]=first.canvasGroups
+  assert.match(group.id,/^[a-f0-9]{64}$/)
+  assert.deepEqual(group.pageIds,['p','other'])
   assert.deepEqual(first.pages.map(p=>p.id),['other'])
   assert.match(first.connectionId,/^[a-f0-9]{64}$/)
   assert.equal(f.actions.length,2)
@@ -485,13 +488,15 @@ test('allPages projects one live page, keeps the directory minimal and restores 
   const restored=await f.clients.at(-1).restore()
   assert.equal(restored.allPages,true)
   assert.equal(restored.pageId,'p')
-  assert.equal((await cloudRequest(f,'getSnapshot')).output.connectionId,first.connectionId)
+  const restoredView=(await cloudRequest(f,'getSnapshot')).output
+  assert.equal(restoredView.connectionId,first.connectionId)
+  assert.deepEqual(restoredView.canvasGroups,[{...group,pageIds:['p','new']}])
   assert.equal((await f.manage({op:'cloudStop'})).allPages,undefined)
   f.deliver=null
   await f.manage(start)
   const single=(await cloudRequest(f,'getSnapshot')).output
   assert.notEqual(single.connectionId,first.connectionId)
-  for (const key of ['allPages','canvasIndex']) assert.ok(!(key in single))
+  for (const key of ['allPages','canvasIndex','canvasGroups']) assert.ok(!(key in single))
   assert.equal((await cloudRequest(f,'getSnapshot',{pageId:'new'})).ok,false)
   assert.ok(!JSON.stringify(single).includes('Added'))
 })
@@ -659,4 +664,15 @@ test('Mac polls a full 2 MiB photo message without losing either attachment',asy
   assert.equal(f.results[0].response.ok,true)
   const images=f.actions.find(a=>a.name==='mindflow.runNode').input.images
   assert.ok(images.length===2 && images.every(i=>i.dataUrl===pic.dataUrl))
+})
+
+test('device discovery preserves ordinary slash labels and hides workspace paths',async t=>{
+  const f=fixture(t)
+  f.snap.pages[0].workDir='internal/repo'
+  await f.manage(login)
+  for (const [label,expected] of [['UI/UX','UI/UX'],['前端 / 后端','前端 / 后端'],['internal/repo','画布'],['/private/work','画布']]) {
+    const state=await f.manage({...start,label})
+    assert.equal(state.label,expected)
+    await f.manage({op:'cloudStop'})
+  }
 })

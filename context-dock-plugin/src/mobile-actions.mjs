@@ -1,3 +1,4 @@
+import {canvasId,pageTitle} from './mobile-canvases.mjs'
 import {manageTask,checkManageTask,taskControls,taskMutation} from './mobile-manage-task.mjs'
 import {queueAction,checkQueue,queueControls,resolveQueue,verifyQueueResult} from './mobile-queue.mjs'
 import {catalog,configure,checkExecution,executionFields,executionOptions,workerHandle} from './mobile-execution.mjs'
@@ -218,7 +219,7 @@ function visibleQuestion(q) {
 export function findMobilePage(snap,pageId) {
   if (!snap || snap.remoteUnavailable) deny('当前画布暂不可用，请在 Mac 检查连接',503)
   const pages=snap.pages?.filter(p=>p.id===pageId)
-  if (!valid(pageId) || pages?.length!==1) deny('请在 Mac 重新选择画布')
+  if (!canvasId(pageId) || pages?.length!==1) deny('请在 Mac 重新选择画布')
   return pages[0]
 }
 
@@ -277,7 +278,7 @@ function view(snap,pageId,scope,device,receipt) {
     ...taskControls(n,scope,visibleIds),
     ...executionView(n,pageId,snap,owner(n),scope,device,receipt)
   }))
-  return {...(scope.execution===true && {canConfigureExecution:true}),activePageId:pageId,pages:[{id:pageId,title:text(page.title,256),nodes}]}
+  return {...(scope.execution===true && {canConfigureExecution:true}),activePageId:pageId,pages:[{id:pageId,title:pageTitle(snap,page),nodes}]}
 }
 
 const commands=new Set(['goal','status','compact','skills','model','usage','help'])

@@ -344,3 +344,23 @@ test('mapped all-pages discovery rejects stale Mac targets and never dispatches 
   }
   assert.ok(calls.every(c=>c.name==='mindflow.getSnapshot'))
 })
+
+test('cold start and pinned reads carry the same scoped PC directory through the relay',async t=>{
+  const {post,request,start,snapshot,other,id}=await fixture(t,true)
+  snapshot.customGroups=[{id:'private-team',title:'Team'},{id:'hidden',title:'private-empty'}]
+  snapshot.tabGroups={'page:second':'custom:private-team'}
+  snapshot.tabLabels={'page:second':'Second tab'}
+  snapshot.pages[1].workDir='/private/path'
+  const cold=(await post('devices',{initialSnapshot:true})).initialSnapshot.output
+  assert.deepEqual(cold.canvasIndex,[{id:'second',title:'Second tab'},{id:'p',title:'First'}])
+  assert.deepEqual(cold.canvasGroups.map(g=>[g.title,g.pageIds]),[['Team',['second']],['其他工作区',['p']]])
+  assert.doesNotMatch(JSON.stringify(cold),/private-team|private-empty|private\/path|second-page-only|custom:/)
+  const switched=(await request('getSnapshot',{pageId:'second'})).output
+  assert.deepEqual(switched.canvasGroups,cold.canvasGroups)
+  assert.equal(switched.pages.length,1)
+  assert.equal(switched.pages[0].title,'Second tab')
+  assert.equal((await request('getSnapshot',{pageId:'second'},other,id)).status,404)
+  const restarted=await start()
+  const restored=(await restarted('devices',{initialSnapshot:true})).initialSnapshot.output
+  assert.deepEqual(restored.canvasGroups,cold.canvasGroups)
+})

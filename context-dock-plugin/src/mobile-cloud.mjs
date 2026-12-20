@@ -1,3 +1,4 @@
+import {canvasId as pageKey,pageTitle,canvasDirectory} from './mobile-canvases.mjs'
 import {manageTask} from './mobile-manage-task.mjs'
 export {checkManageTask} from './mobile-manage-task.mjs'
 import {catalog,configure} from './mobile-execution.mjs'
@@ -92,8 +93,6 @@ async function post(route,payload,account,signal) {
 const actions=new Set([manageTask,catalog,configure,'mindflow.queue','mindflow.getSnapshot','mindflow.readChat','mindflow.runNode','mindflow.stopNode','mindflow.claimDelivery'])
 const redact=(value,secrets)=>typeof value==='string' && secrets.some(k=>k && value.includes(k))?'[已隐藏]':value
 
-const pageKey=id=>valid(id) && !!id.trim()
-
 // Resolve only snapshot reads against a live directory. Never substitute a
 // different target for chat, file or task operations.
 function canvasSelection(snap,preferred) {
@@ -105,7 +104,7 @@ function canvasSelection(snap,preferred) {
   const pages=snap.pages.filter(p=>counts.get(p?.id)===1 && Array.isArray(p.nodes))
   const page=pages.find(p=>p.id===preferred) || pages[0]
   if (!page) fail('没有可用画布，请在 Mac 核对')
-  return {page,canvasIndex:pages.map(({id,title})=>({id,title:typeof title==='string'?title.slice(0,256):''}))}
+  return {page,pages}
 }
 
 async function projectCloud(s,body,call,scope) {
@@ -114,12 +113,14 @@ async function projectCloud(s,body,call,scope) {
   if (name!=='mindflow.getSnapshot') return mobileAction(body,input.pageId,call,s.device,scope)
   if (Object.keys(input).some(k=>k!=='pageId')) fail('请求无效，请刷新当前画布')
   const snap=await call(name,{})
-  const {page,canvasIndex}=canvasSelection(snap,input.pageId ?? s.pageId)
+  const {page,pages}=canvasSelection(snap,input.pageId ?? s.pageId)
   if (input.pageId && input.pageId!==page.id && snap.pages.some(p=>p?.id===input.pageId))
     fail('画布标识不唯一或画布不可用，请在 Mac 核对')
   // Use the same revision for the directory and the single-page projection.
   const view=await mobileAction({name,input:{pageId:page.id}},page.id,()=>snap,s.device,scope)
-  return {...view,allPages:true,canvasIndex}
+  const directory=canvasDirectory(snap,pages,s.device.canvasSecret || s.device.hash)
+  view.pages[0].title=directory.canvasIndex.find(row=>row.id===page.id).title
+  return {...view,allPages:true,...directory}
 }
 
 // Shared by the local cloud connector and the Ubuntu relay. The caller owns
@@ -315,11 +316,13 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
 
   function activate(page,settings,binding,title,allPages) {
     const secrets=[account.token,settings.token]
-    const label=redact(display(title || page.title || '', '画布'),secrets)
+    const label=redact(display(title,'画布'),secrets)
+    const canvasSecret=allPages?createHmac('sha256',account.token)
+      .update(JSON.stringify(['mindflow.mobile.canvas-groups.v1',binding])).digest('hex'):undefined
     const s=active={shareId:randomUUID(),account,binding,hubToken:settings.token,pageId:page.id,label,allPages,
       name:redact(display(os.hostname().replace(/\.local$/i,''),'MindFlow Mac'),secrets),
       controller:new AbortController(),inFlight:0,seen:new Set(),
-      device:{id:randomUUID(),hash:randomBytes(32).toString('hex'),sent:new Set()}}
+      device:{id:randomUUID(),canvasSecret,hash:randomBytes(32).toString('hex'),sent:new Set()}}
     s.timer=setInterval(()=>guard(s),1000)
     s.timer.unref()
     error=''
@@ -371,7 +374,8 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
       fail('画布不可用，请刷新后重新选择')
     }
     backoff=500
-    activate(page,settings,binding,title,allPages)
+    const label=pageTitle(snap,page,title || page.title,'画布')
+    activate(page,settings,binding,label,allPages)
   }
 
   async function restore() {

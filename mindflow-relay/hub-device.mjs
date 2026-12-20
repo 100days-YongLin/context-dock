@@ -126,7 +126,7 @@ export function hubDevices(file,auth) {
     // Receipt scope must survive a relay restart, endpoint change or token rotation.
     // Authorization still comes from this request's current mapping and login.
     const taskScope=createHash('sha256').update(JSON.stringify(['manageTask',username])).digest('hex')
-    const device={id,taskScope,hash:key('files'),sent:new Set()}
+    const device={id,taskScope,hash:key('files'),canvasSecret:key('canvas-groups'),sent:new Set()}
     const share={device,pageId,allPages}
     const scope={enabled:true,token:config.token,execution:true}
     let active=0

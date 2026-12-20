@@ -46,8 +46,8 @@ public final class CloudClient implements AutoCloseable {
     // offer and only a matching device may pass its output to the workspace.
     private JSONObject offered, initialOutput;
     private String device="",pageId="",connectionId="";
-    // Empty for the original single-canvas protocol. Never persist this grant.
-    private Set<String> canvasIds=Collections.emptySet();
+    // Only a verified all-pages snapshot grants a directory. Never persist it.
+    private CanvasDirectory canvasDirectory;
     private boolean workspacePaused,recovering;
     // Transport cancellation also changes selection. This identity changes
     // only when the actual grant/device selection is replaced.
@@ -311,7 +311,7 @@ public final class CloudClient implements AutoCloseable {
         expectedDevice=null;
         pendingChoice=null;
         device=pageId=connectionId="";
-        canvasIds=Collections.emptySet();
+        canvasDirectory=null;
     }
 
     private static String projectedPage(JSONObject view) {
@@ -329,41 +329,43 @@ public final class CloudClient implements AutoCloseable {
         if (id.isEmpty() || (!expected.isEmpty() && !expected.equals(id))) return false;
         boolean first=pageId.isEmpty();
         boolean all=Boolean.TRUE.equals(view.opt("allPages"));
-        boolean wasAll=!canvasIds.isEmpty();
+        boolean wasAll=canvasDirectory!=null;
         if (!first && all!=wasAll) return false;
         Object identity=view.opt("connectionId");
         String pin=identity instanceof String && ((String)identity).matches("[0-9a-f]{64}")?(String)identity:"";
         if (first && expectedDevice!=null && !expectedDevice.matches(device,pin,all)) return false;
         if ((!first && !connectionId.isEmpty() && !connectionId.equals(pin)) || (all && pin.isEmpty())) return false;
-        Set<String> ids=Collections.emptySet();
-        if (all) {
-            JSONArray rows=view.optJSONArray("canvasIndex");
-            if (rows==null) return false;
-            ids=new HashSet<>();
-            for (int i=0;i<rows.length();i++) {
-                JSONObject row=rows.optJSONObject(i);
-                if (row==null || !(row.opt("id") instanceof String) || !(row.opt("title") instanceof String) ||
-                        row.optString("id").length()>256 || row.optString("id").trim().isEmpty() ||
-                        !ids.add(row.optString("id"))) return false;
-            }
-            if (!ids.contains(id)) return false;
-        }
+        CanvasDirectory directory=all?CanvasDirectory.read(view,id):null;
+        if (all && directory==null) return false;
+        if (!CanvasDirectory.project(view,directory,id,true)) return false;
         if (first) {
             connectionId=pin; // Legacy selections cannot acquire a pin later.
             expectedDevice=null;
             if (pendingChoice!=null) rememberDevice(pin,all);
         }
-        canvasIds=ids;
+        canvasDirectory=directory;
         pageId=id;
         snapshotRequired=false;
         if (!pin.isEmpty()) previews.snapshot(view,android.os.SystemClock.elapsedRealtime());
         return true;
     }
 
+    // Writes project one page. Only getSnapshot can grant, reorder or revoke tabs.
+    private boolean retainDirectory(JSONObject view) {
+        if (view==null || !pageId.equals(projectedPage(view)) ||
+                (view.has("connectionId") && !connectionId.equals(view.opt("connectionId")))) return false;
+        return CanvasDirectory.project(view,canvasDirectory,pageId,false);
+    }
+
     public void switchCanvas(String target,LanClient.Callback<JSONObject> cb) {
         if (closed) return;
-        if (workspacePaused || recovering || device.isEmpty() || !canvasIds.contains(target)) {
+        if (workspacePaused || recovering || snapshotRequired || awaitingView || device.isEmpty() || canvasDirectory==null || !canvasDirectory.contains(target)) {
             reject(cb,"请从当前电脑的画布列表重新选择"); return;
+        }
+        for (Call call:calls) {
+            if (call.writeOrDownload) {
+                reject(cb,"正在提交操作或领取文件，请稍后切换画布"); return;
+            }
         }
         cancelCalls();
         recovering=true;
@@ -473,12 +475,15 @@ public final class CloudClient implements AutoCloseable {
             if (error==null && (snapshot || write)) {
                 JSONObject view=manage || queue || "mindflow.stopNode".equals(op) || (configure && output.has("snapshot"))
                     ?output.optJSONObject("snapshot"):output;
-                if ((manage || queue || configure) && (!pageId.equals(projectedPage(view))
-                        || (view.has("connectionId") && !connectionId.equals(view.opt("connectionId"))))) {
+                if (write && !retainDirectory(view)) {
+                    if (!manage && !queue && !configure && !pageId.equals(projectedPage(view))) {
+                        chooseAgain("共享画布已删除或发生变化",cb);
+                        return;
+                    }
                     cb.complete(null,UNKNOWN);
                     return;
                 }
-                if (!(snapshot ? acceptSnapshot(view,pageId) : pageId.equals(projectedPage(view)))) {
+                if (snapshot && !acceptSnapshot(view,pageId)) {
                     chooseAgain("共享画布已删除或发生变化",cb);
                     return;
                 }
@@ -522,7 +527,7 @@ public final class CloudClient implements AutoCloseable {
             JSONObject input=new JSONObject();
             // Legacy shares keep the original empty probe. All-canvas shares
             // must request the selected page, not the Mac's preferred page.
-            if (!canvasIds.isEmpty()) input.put("pageId",expected);
+            if (canvasDirectory!=null) input.put("pageId",expected);
             JSONObject probe=new JSONObject().put("name","mindflow.getSnapshot").put("input",input);
             JSONObject payload=new JSONObject().put("deviceId",candidate).put("body",probe);
             submit("request",payload,false,false,(JSONObject view,String problem)->{
@@ -592,6 +597,7 @@ public final class CloudClient implements AutoCloseable {
         try { data=photos?null:encode(body); }
         catch (Exception e) { reject(cb,"请求格式无效或超过 1 MiB"); return; }
         Call call=new Call(endpoint,session);
+        call.writeOrDownload=write || file;
         call.snapshot=operation!=null && "mindflow.getSnapshot".equals(operation.opt("name"));
         calls.add(call);
         io.execute(()->{
@@ -718,7 +724,7 @@ public final class CloudClient implements AutoCloseable {
     private static final class Call {
         final String endpoint;
         final Session owner;
-        boolean snapshot;
+        boolean snapshot,writeOrDownload;
         volatile HttpsURLConnection active;
         volatile boolean cancelled;
         Call(String endpoint,Session owner) { this.endpoint=endpoint; this.owner=owner; }

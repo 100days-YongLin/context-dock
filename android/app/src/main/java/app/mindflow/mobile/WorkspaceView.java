@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 
@@ -70,6 +71,7 @@ public final class WorkspaceView extends FrameLayout {
     private String badgeNodeId;
     private boolean activeBelow;
     private JSONArray canvasIndex;
+    private final CanvasTabs canvasTabs;
     private CanvasPicker picker;
     private boolean paused=true, closed, reading, writing, downloading, follow, changing;
     private volatile int generation;
@@ -110,6 +112,8 @@ public final class WorkspaceView extends FrameLayout {
         setSaveFromParentEnabled(false);
         content=w.box(true);
         addView(content,-1,-1);
+        canvasTabs=new CanvasTabs(w,this::showPicker,this::switchCanvas);
+        content.addView(canvasTabs,-1,-2);
         header=w.box(false);
         header.setBackgroundColor(w.surface);
         w.pad(header,8,7);
@@ -209,7 +213,7 @@ public final class WorkspaceView extends FrameLayout {
         bar.addView(editor,-1,-2);
         bar.addView(toolbar,-1,-2);
         content.addView(bar,-1,-2);
-        optionalRows=new View[]{continueCodex,images.tray(),notice,guidance,suggestions,toolbar.queueTray(),header};
+        optionalRows=new View[]{continueCodex,images.tray(),notice,guidance,suggestions,toolbar.queueTray(),header,canvasTabs};
         cover=w.box(true);
         cover.setGravity(Gravity.CENTER);
         w.pad(cover,28,14);
@@ -226,7 +230,19 @@ public final class WorkspaceView extends FrameLayout {
         if (cloud==null) resume();
     }
 
+    // MainActivity consumes the insets at the root. Read them there, including
+    // on tall screens where resize alone still leaves room for both tracks.
+    private boolean keyboardVisible() {
+        WindowInsets insets=getRootWindowInsets();
+        if (insets==null) return false;
+        if (android.os.Build.VERSION.SDK_INT>=30)
+            return insets.isVisible(WindowInsets.Type.ime());
+        return insets.getSystemWindowInsetBottom()-insets.getStableInsetBottom()>w.dp(72);
+    }
+
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
+        if (canvasIndex!=null)
+            canvasTabs.setVisibility(node!=null && keyboardVisible()?GONE:VISIBLE);
         // adjustResize can leave only a few hundred dp above the keyboard.
         // Scroll the draft internally before sacrificing the action row.
         int height=MeasureSpec.getSize(heightSpec);
@@ -266,7 +282,7 @@ public final class WorkspaceView extends FrameLayout {
             row.getLayoutParams().height=target;
             row.setImportantForAccessibility(collapse?IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 :IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-            if (row==header) header.setDescendantFocusability(collapse?FOCUS_BLOCK_DESCENDANTS:FOCUS_BEFORE_DESCENDANTS);
+            if (row==header || row==canvasTabs) ((LinearLayout)row).setDescendantFocusability(collapse?FOCUS_BLOCK_DESCENDANTS:FOCUS_BEFORE_DESCENDANTS);
         }
     }
 
@@ -414,6 +430,7 @@ public final class WorkspaceView extends FrameLayout {
         node=chat=page=null;
         badgeNodes=null;
         canvasIndex=null;
+        canvasTabs.clear();
         feed.clear();
         editor.setText("");
         approval.removeAllViews();
@@ -434,9 +451,22 @@ public final class WorkspaceView extends FrameLayout {
             +scope(str(node,"agent"))+scope(str(node,"planId"))+str(node,"orcaSessionId");
     }
 
+    private boolean canNavigateCanvases() {
+        if (closed || paused || verifying || cloud==null || canvasIndex==null ||
+                !cloud.canRetain(workspaceKey,str(page,"id")) || cover.getVisibility()==VISIBLE ||
+                (picker==null && content.getVisibility()!=VISIBLE)) return false;
+        if (writing || checkingWrite || configuring || managing || downloading || !pendingFile.isEmpty()
+                || images.busy() || (textFile!=null && textFile.active())) {
+            Toast.makeText(activity,"操作处理中，请稍后切换画布。",Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        return true;
+    }
+
     private void showPicker() {
-        if (picker!=null || closed || paused || verifying || node!=null || canvasIndex==null ||
-                writing || downloading || !pendingFile.isEmpty() || content.getVisibility()!=VISIBLE) return;
+        if (picker!=null || !canNavigateCanvases()) return;
+        hideKeyboard();
+        toolbar.dismiss();
         picker=new CanvasPicker(w,this::dismissPicker,this::switchCanvas);
         picker.update(canvasIndex,str(page,"id"));
         content.setVisibility(GONE);
@@ -453,11 +483,14 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void switchCanvas(String id) {
-        if (picker==null || closed || paused || node!=null || cloud==null || writing || downloading ||
-                !pendingFile.isEmpty() || find(canvasIndex,id)==null) return;
+        if (!canNavigateCanvases() || find(canvasIndex,id)==null) return;
         if (id.equals(str(page,"id"))) { dismissPicker(); return; }
         int token=++generation;
         handler.removeCallbacks(poll);
+        opening=null;
+        catalogPending=openCatalog=false;
+        clearExecution();
+        toolbar.dismiss();
         reading=true;
         mask("正在切换画布…");
         cloud.switchCanvas(id,cloudReply((snap,error)->{
@@ -680,6 +713,8 @@ public final class WorkspaceView extends FrameLayout {
         }
         if (canvasIndex!=null) pruneRemoved(index);
         canvasIndex=index;
+        JSONArray canvasGroups=all?snap.optJSONArray("canvasGroups"):null;
+        canvasTabs.submit(CanvasDirectory.tabs(canvasIndex,canvasGroups),id);
         snapshotConnection=str(snap,"connectionId");
         executionSupported=Boolean.TRUE.equals(snap.opt("canConfigureExecution"));
         page=current;
@@ -688,8 +723,10 @@ public final class WorkspaceView extends FrameLayout {
             dismissPicker();
             clearFile();
             node=chat=null;
+            task=null;
+            draftSource=draftTarget=confirmedThread="";
             formKey="";
-            editor.setText("");
+            restoreDraft();
             approval.removeAllViews();
             commands.removeAllViews();
             suggestionKey="";

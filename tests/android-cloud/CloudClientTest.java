@@ -31,6 +31,7 @@ public final class CloudClientTest extends Instrumentation {
     private static volatile String identity=PIN,online="mac",lastDevice="";
     private static volatile boolean retired;
     private static volatile String directory;
+    private static volatile org.json.JSONArray groups;
     private static volatile JSONObject initial;
     private static volatile boolean requestedInitial;
     private static volatile int sampleDelay;
@@ -128,7 +129,11 @@ public final class CloudClientTest extends Instrumentation {
                                 if (requestedPage.equals(id)) active=id;
                             }
                             if (op.equals("mindflow.getSnapshot"))
-                                snapshot.put("allPages",true).put("canvasIndex",index);
+                                snapshot.put("allPages",true).put("canvasIndex",index).put("canvasGroups",groups);
+                            else if (op.equals("mindflow.stopNode"))
+                                snapshot.put("allPages",true).put("canvasIndex",new org.json.JSONArray()
+                                    .put(new JSONObject().put("id","foreign").put("title","other")))
+                                    .put("canvasGroups",new org.json.JSONArray());
                         }
                         JSONObject task=new JSONObject().put("id","n").put("orcaSessionId","s")
                             .put("runtime","direct").put("lastAssistantMessage","fixture-"+active);
@@ -392,6 +397,7 @@ public final class CloudClientTest extends Instrumentation {
         JSONObject initialPage=this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),true)
             .getJSONArray("pages").getJSONObject(0);
         JSONObject initialTask=initialPage.getJSONArray("nodes").getJSONObject(0);
+        check("demo".equals(initialPage.getString("title")),"legacy flat index must preserve the page title");
         check(requestedPage.isEmpty(),"initial snapshot uses desktop preference");
         before=total.get();
         runOnMainSync(()->check(client.preview(initialPage,initialTask)!=null,"verified snapshot preview"));
@@ -416,7 +422,11 @@ public final class CloudClientTest extends Instrumentation {
         runOnMainSync(()->client.api("readChat",a,(v,e)->stale.incrementAndGet()));
         check(oldChat.await(5,TimeUnit.SECONDS),"old chat started");
         runOnMainSync(()->check(!client.supersedeOverview(),"cannot cancel a chat as an overview"));
+        groups=new org.json.JSONArray()
+            .put(new JSONObject().put("id","g1").put("title","组一").put("pageIds",new org.json.JSONArray().put("A")))
+            .put(new JSONObject().put("id","g2").put("title","组二").put("pageIds",new org.json.JSONArray().put("B")));
         JSONObject switched=this.<JSONObject>await(cb->client.switchCanvas("B",cb),true);
+        check(groups.toString().equals(switched.getJSONArray("canvasGroups").toString()),"group order on switch");
         JSONObject replacement=switched.getJSONArray("pages").getJSONObject(0);
         runOnMainSync(()->{
             check(client.preview(initialPage,initialTask)==null,"old page rejected even with matching node/session IDs");
@@ -434,8 +444,42 @@ public final class CloudClientTest extends Instrumentation {
             this.<JSONObject>await(cb->client.api(op,a,cb),false);
         this.<byte[]>await(cb->client.download(a,cb),false);
         check(total.get()==before,"old canvas cannot send, stop, read or claim files");
-        this.<JSONObject>await(cb->client.api("runNode",b,cb),true);
-        this.<JSONObject>await(cb->client.api("stopNode",b,cb),true);
+        String pinned=switched.getJSONArray("canvasIndex").toString();
+        org.json.JSONArray tabs=CanvasDirectory.tabs(switched.getJSONArray("canvasIndex"),switched.getJSONArray("canvasGroups"));
+        check("g2".equals(tabs.getJSONObject(1).getString("groupId"))
+            && "组二".equals(tabs.getJSONObject(1).getString("groupTitle"))
+            && "B".equals(tabs.getJSONObject(1).getString("id"))
+            && switched.getJSONArray("canvasIndex").getJSONObject(1).length()==2,"separate tab projection");
+        AtomicInteger protectedCalls=new AtomicInteger();
+        JSONObject receipt=this.<JSONObject>await(cb->{
+            client.api("runNode",b,cb);
+            client.switchCanvas("A",(v,e)->{ if (v==null && e!=null) protectedCalls.incrementAndGet(); });
+        },true);
+        check(!receipt.has("allPages") && !receipt.has("canvasIndex") && !receipt.has("canvasGroups")
+            && "same".equals(receipt.getJSONArray("pages").getJSONObject(0).getString("title")),"write keeps aliases");
+        JSONObject stopped=this.<JSONObject>await(cb->client.api("stopNode",b,cb),true).getJSONObject("snapshot");
+        check(!stopped.has("allPages") && !stopped.has("canvasIndex") && !stopped.has("canvasGroups")
+            && pinned.equals(switched.getJSONArray("canvasIndex").toString())
+            && groups.toString().equals(switched.getJSONArray("canvasGroups").toString()),
+            "nested receipt cannot replace the verified directory");
+        this.<byte[]>await(cb->{
+            client.download(b,cb);
+            client.switchCanvas("A",(v,e)->{ if (v==null && e!=null) protectedCalls.incrementAndGet(); });
+        },true);
+        waitForIdleSync();
+        check(protectedCalls.get()==2 && requestedPage.equals("B"),"switch cannot cancel write or download");
+        this.<JSONObject>await(cb->client.switchCanvas("foreign",cb),false);
+        for (String bad:new String[]{"foreign","A",""}) {
+            groups.getJSONObject(1).put("pageIds",bad.isEmpty()?new org.json.JSONArray():new org.json.JSONArray().put(bad));
+            JSONObject flat=this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),true);
+            check(!flat.has("canvasGroups") && pinned.equals(flat.getJSONArray("canvasIndex").toString())
+                && "demo".equals(flat.getJSONArray("pages").getJSONObject(0).getString("title")),
+                "invalid partition must fall back to the authorized index");
+        }
+        groups=null;
+        JSONObject legacy=this.<JSONObject>await(cb->client.api("stopNode",b,cb),true).getJSONObject("snapshot");
+        check(!legacy.has("canvasGroups") && "demo".equals(legacy.getJSONArray("pages").getJSONObject(0).getString("title")),
+            "flat receipt must preserve its title and cannot resurrect obsolete groups");
 
         retired=true;
         online="replacement";

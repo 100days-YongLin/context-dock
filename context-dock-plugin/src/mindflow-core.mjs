@@ -737,7 +737,7 @@ export async function readMindflowImage(vaultDir,input) {
     sid=plan.steps.find(s=>s.sid===input.expectedSessionId)?.sid
   }
   if (!sid || (input.expectedSessionId && input.expectedSessionId!==sid)) throw Error('会话已切换')
-  const options=isDirectSid(sid) ? {allowedDirs:[path.join(vaultDir,'attachments')],dbPath:''} : {archiveHost:'local',vaultDir,orcaSessionId:sid}
+  const options={archiveHost:'local',vaultDir,orcaSessionId:sid,dbPath:isDirectSid(sid)?'':undefined}
   return readChatImageDataUrl(input.path || input.filePath,options)
 }
 

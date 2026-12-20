@@ -252,9 +252,9 @@ async function startLocalRelayIngress(rootDir, timing = {}) {
   }
 }
 
-function localDashboardRequest(dashboardUrl, input, extraHeaders = {}) {
+function localDashboardRequest(dashboardUrl, input, extraHeaders = {}, name = 'mindflow.mobile') {
   const u = new URL(dashboardUrl)
-  const payload = Buffer.from(JSON.stringify({name: 'mindflow.mobile', input}), 'utf8')
+  const payload = Buffer.from(JSON.stringify({name, input}), 'utf8')
   const headers = {
     Host: u.host,
     Origin: u.origin,
@@ -449,7 +449,7 @@ async function setupIsolatedMacWorkspace(t, baseDir) {
   }
 }
 
-test('dual-account end-to-end cloud roundtrip: register, login, LAN coexistence, single-canvas read/write/download, shareId re-share isolation and revocation', async t => {
+test('dual-account end-to-end cloud roundtrip: auto-connect, restart, pause, legacy login, LAN coexistence, single-canvas read/write/download, shareId re-share isolation and revocation', async t => {
   const rootDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mf-account-e2e-')))
   const relayEnv = await startLocalRelayIngress(rootDir)
 
@@ -519,7 +519,12 @@ test('dual-account end-to-end cloud roundtrip: register, login, LAN coexistence,
   // 3. Mac registration, case-insensitive username, non-trimmed password, 30-day token persistence
   const passA = '  虚构口令🚀Alpha1  '
   const passB = 'Beta_跨网口令#2026 '
-  assert.deepEqual(await macCall({op: 'cloudRegister', username: 'Alpha_User.1', password: passA}), {...idleShape, username: 'alpha_user.1'})
+  const registered = await macCall({op: 'cloudRegister', username: 'Alpha_User.1', password: passA, pageId: 'page_shared'})
+  const sharingA = {...idleShape, username: 'alpha_user.1', running: true, autoConnect: true,
+    pageId: 'page_shared', label: '星际画布A'}
+  assert.deepEqual(registered, {...sharingA, online: registered.online})
+  assert.equal(typeof registered.online, 'boolean')
+  assert.deepEqual(Object.keys(relayEnv.observed.find(o => o.route === '/register').sample).sort(), ['password', 'username'])
 
   const credDirA = path.join(homeA, '.mindflow-cloud-v1')
   const credFileA = path.join(credDirA, 'session.json')
@@ -540,14 +545,42 @@ test('dual-account end-to-end cloud roundtrip: register, login, LAN coexistence,
   await androidA2.login('alpha_user.1', passA)
 
   assert.deepEqual(await macB.manage({op: 'cloudRegister', username: 'Beta-User_2', password: passB}), {...idleShape, username: 'beta-user_2'})
+  assert.deepEqual(await macB.manage({op: 'cloudLogout'}), idleShape)
+  assert.deepEqual(await macB.manage({op: 'cloudLogin', username: 'Beta-User_2', password: passB}), {...idleShape, username: 'beta-user_2'})
   await androidB.login('beta-user_2', passB)
+  assert.deepEqual((await androidB.devices()).devices, [])
 
   // 4. Dual-account sharing, discovery isolation, and LAN independent coexistence
-  await macCall({op: 'cloudStart', pageId: 'page_shared', label: '星际画布A'})
-  await macB.manage({op: 'cloudStart', pageId: 'page_beta', label: '二号团队画布'})
+  const legacy = await macB.manage({op: 'cloudStart', pageId: 'page_beta', label: '二号团队画布'})
+  assert.equal(legacy.running, true)
+  assert.equal(legacy.autoConnect, undefined)
 
   await waitUntil(async () => (await macCall({op: 'cloudStatus'})).online === true, 'Mac A cloud share online')
   await waitUntil(async () => (await macB.manage({op: 'cloudStatus'})).online === true, 'Mac B cloud share online')
+
+  const restartDashboard = async () => {
+    dashboardMod.stopDashboardServer()
+    await waitUntil(async () => (await androidA2.devices()).devices.length === 0, 'Dashboard shutdown unshares Mac A')
+    dash = await dashboardMod.ensureDashboardServer({preferredPort: 0, onMountChange() {}})
+  }
+  const expectAutomaticRestore = async previousId => {
+    await restartDashboard()
+    // No Dashboard request (even cloudStatus) should be needed to resume polling.
+    await waitUntil(async () => (await androidA.devices()).devices.length === 1, 'Mac A restored without opening panel')
+    const [device] = (await androidA.devices()).devices
+    assert.notEqual(device.id, previousId)
+    const snapshot = await androidA.request('getSnapshot', {}, {deviceId: device.id})
+    assert.equal(snapshot.status, 200, snapshot.error)
+    assert.deepEqual(snapshot.output.pages.map(p => p.id), ['page_shared'])
+    assert.deepEqual(await macCall({op: 'cloudStatus'}), {...sharingA, online: true})
+  }
+  const initial = (await androidA.devices()).devices
+  assert.equal(initial.length, 1)
+  const selected = await localDashboardRequest(dash.url, {op: 'selectPage', pageId: 'page_secret'}, {}, 'mindflow.mutate')
+  assert.equal(selected.body?.ok, true, selected.body?.error)
+  assert.equal(selected.body.output.activePageId, 'page_secret')
+  assert.equal((await macCall({op: 'cloudStatus'})).pageId, 'page_shared')
+  await expectAutomaticRestore(initial[0].id)
 
   const listA = await androidA.devices()
   const listB = await androidB.devices()
@@ -727,15 +760,30 @@ test('dual-account end-to-end cloud roundtrip: register, login, LAN coexistence,
   androidA.select(deviceA2)
   assert.equal((await androidA.request('getSnapshot', {})).status, 200)
 
-  // 7. Dashboard restart preserves login without auto-resharing; per-token logout vs Mac cloudLogout
-  dashboardMod.stopDashboardServer()
-  await waitUntil(async () => (await androidA.devices()).devices.length === 0, 'stopping Dashboard unshares active canvas')
-  dash = await dashboardMod.ensureDashboardServer({preferredPort: 0, onMountChange() {}})
-  assert.deepEqual(await macCall({op: 'cloudStatus'}), {...idleShape, username: 'alpha_user.1'})
+  // 7. Legacy starts are transient. Remembered starts survive until an explicit pause.
+  const signedInA = {...idleShape, username: 'alpha_user.1'}
+  await restartDashboard()
+  assert.deepEqual(await macCall({op: 'cloudStatus'}), signedInA)
   assert.deepEqual((await androidA.devices()).devices, [])
 
-  await macCall({op: 'cloudStart', pageId: 'page_shared', label: '星际画布A'})
-  await waitUntil(async () => (await macCall({op: 'cloudStatus'})).online === true, 'third share online')
+  const rememberA = {op: 'cloudStart', pageId: 'page_shared', remember: true}
+  assert.equal((await macCall(rememberA)).autoConnect, true)
+  await waitUntil(async () => (await macCall({op: 'cloudStatus'})).online, 'remembered share online')
+  await expectAutomaticRestore((await androidA.devices()).devices[0].id)
+  assert.deepEqual(await macCall({op: 'cloudStop'}), signedInA)
+  const countPollsA = () => relayEnv.observed.filter(o => o.route === '/poll' && o.auth === 'Bearer ' + savedCredA.token).length
+  const pausedAt = countPollsA()
+  await restartDashboard()
+  // Let the other Mac complete two poll cycles before checking for a late restore.
+  const countPollsB = () => relayEnv.observed.filter(o => o.route === '/poll' && o.sample?.label === '二号团队画布').length
+  const baselineB = countPollsB()
+  await waitUntil(() => countPollsB() >= baselineB + 2, 'legacy Mac B continues polling')
+  assert.deepEqual(await macCall({op: 'cloudStatus'}), signedInA)
+  assert.deepEqual((await androidA.devices()).devices, [])
+  assert.equal(countPollsA(), pausedAt, 'a paused Mac must not poll after restart')
+
+  await macCall(rememberA)
+  await waitUntil(async () => (await macCall({op: 'cloudStatus'})).online, 'resumed share online')
   const usedTokenA1 = androidA.token
   await androidA.logout()
   assert.equal((await relayEnv.httpsCall('/mindflow/devices', {token: usedTokenA1, body: {}})).status, 401)
@@ -744,6 +792,13 @@ test('dual-account end-to-end cloud roundtrip: register, login, LAN coexistence,
   assert.deepEqual(await macCall({op: 'cloudLogout'}), idleShape)
   assert.equal(fs.existsSync(credFileA), false)
   assert.equal((await relayEnv.httpsCall('/mindflow/devices', {token: savedCredA.token, body: {}})).status, 401)
+  assert.deepEqual((await androidA2.devices()).devices, [])
+  await restartDashboard()
+  assert.deepEqual(await macCall({op: 'cloudStatus'}), idleShape)
+  const loginA = await macCall({op: 'cloudLogin', username: 'alpha_user.1', password: passA, pageId: 'page_shared'})
+  assert.equal(loginA.autoConnect, true)
+  await waitUntil(async () => (await androidA2.devices()).devices.length === 1, 'login with pageId shares immediately')
+  assert.deepEqual(await macCall({op: 'cloudLogout'}), idleShape)
   assert.deepEqual((await androidA2.devices()).devices, [])
   assert.deepEqual((await androidB.devices()).devices.map(d => d.id), [deviceB1])
   await macB.manage({op: 'cloudLogout'})

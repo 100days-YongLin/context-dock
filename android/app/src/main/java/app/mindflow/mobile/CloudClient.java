@@ -113,12 +113,16 @@ public final class CloudClient implements AutoCloseable {
         reject(cb,"请在 Mac 的 MindFlow 界面注册账号");
     }
 
+    static boolean validPasswordLength(String password) {
+        int count=password==null?0:password.codePointCount(0,password.length());
+        return count>=6 && count<=128;
+    }
+
     public void login(String username,String password,LanClient.Callback<JSONObject> cb) {
         if (closed) return;
         int attempt=++loginAttempt;
-        int length=password==null?0:password.codePointCount(0,password.length());
-        if (username==null || !username.matches(ACCOUNT) || length<10 || length>128) {
-            reject(cb,"账号须为 3 至 32 位字母、数字、下划线、点或连字符，密码须为 10 至 128 个字符");
+        if (username==null || !username.matches(ACCOUNT) || !validPasswordLength(password)) {
+            reject(cb,"账号须为 3 至 32 位字母、数字、下划线、点或连字符，密码须为 6 至 128 个字符");
             return;
         }
         try {

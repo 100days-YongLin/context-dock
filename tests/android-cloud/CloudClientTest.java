@@ -18,6 +18,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 // Never run in a user's app process: the URL handler and test grant are process-local.
 public final class CloudClientTest extends Instrumentation {
     private static final String SECRET=" padded fixture ";
+    private static volatile String expectedPassword=SECRET;
     private static final String TOKEN="fixture-token-never-written-in-clear";
     private static final String BASE="https://teuriwrjljmy.sealoshzh.site/mindflow/";
     private static final AtomicInteger total=new AtomicInteger();
@@ -59,7 +60,7 @@ public final class CloudClientTest extends Instrumentation {
             try {
                 JSONObject body=new JSONObject(sent.toString("UTF-8"));
                 if ("login".equals(path)) {
-                    check(auth==null && body.getString("password").equals(SECRET),"password whitespace");
+                    check(auth==null && body.getString("password").equals(expectedPassword),"password unchanged");
                     response=new JSONObject().put("ok",true).put("username","user.1").put("token",TOKEN)
                         .put("expiresAt",System.currentTimeMillis()+600000).toString();
                 } else {
@@ -110,6 +111,19 @@ public final class CloudClientTest extends Instrumentation {
         this.<JSONObject>await(cb->client.register("User.1",SECRET,cb),false);
         this.<JSONObject>await(cb->client.login("x",SECRET,cb),false);
         check(total.get()==0,"Mac-only registration and input validation");
+        StringBuilder max=new StringBuilder();
+        for (int i=0;i<128;i++) max.appendCodePoint(0x1F642);
+        for (String invalid:new String[]{"12345","1234🙂",max+"🙂"}) {
+            this.<JSONObject>await(cb->client.login("User.1",invalid,cb),false);
+            check(total.get()==0,"invalid password rejected before transport");
+        }
+        for (String valid:new String[]{"123456","12345🙂"," 1234 ",max.toString()}) {
+            expectedPassword=valid;
+            int prior=total.get();
+            this.<JSONObject>await(cb->client.login("User.1",valid,cb),true);
+            check(total.get()==prior+1,"valid password sent once");
+        }
+        expectedPassword=SECRET;
         JSONObject info=this.<JSONObject>await(cb->client.login("User.1",SECRET,cb),true);
         check(!info.has("token") && info.getString("username").equals("user.1"),"redacted login");
         String saved=ctx.getSharedPreferences("app.mindflow.mobile.cloud.v1",0).getString("grant","");

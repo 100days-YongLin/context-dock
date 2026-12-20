@@ -194,9 +194,8 @@ final class CloudView extends ScrollView {
             user.requestFocus();
             return;
         }
-        int count = secret.codePointCount(0, secret.length());
-        if (count < 10 || count > 128) {
-            message("密码长度应为 10–128 个字符。", true);
+        if (!CloudClient.validPasswordLength(secret)) {
+            message("密码长度应为 6–128 个字符。", true);
             password.requestFocus();
             return;
         }

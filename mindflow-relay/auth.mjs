@@ -89,7 +89,7 @@ export function createAuth({dir}) {
   async function authenticate(name,password,register) {
     if (!validName(name)) fail(400,'账号需为 3 至 32 位英文字母、数字、下划线、点或短横线')
     const length=typeof password==='string' && password.length<=256 && password.isWellFormed() ? [...password].length : 0
-    if (length<10 || length>128) fail(400,'密码需为 10 至 128 个字符')
+    if (length<6 || length>128) fail(400,'密码需为 6 至 128 个字符')
     const username=name.toLowerCase()
     const existing=users.get(username)
     function available() {

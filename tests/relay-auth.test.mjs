@@ -54,8 +54,8 @@ test('passwords preserve whitespace, count Unicode characters and hide login mis
   const auth=fixture(t).open()
   for (const name of ['ab','a'.repeat(33),'张三甲','abc ','a/b',[],null])
     await assert.rejects(auth.register(name,password),safe(400))
-  for (const pw of ['🐟'.repeat(9),'a'.repeat(129),'a'.repeat(12)+'\ud800',{},null])
-    await assert.rejects(auth.register('abc',pw),safe(400))
+  for (const pw of ['12345','🐟'.repeat(5),'a'.repeat(129),'🐟'.repeat(129),'a'.repeat(12)+'\ud800',{},null])
+    await assert.rejects(auth.register('abc',pw),{...safe(400),message:'密码需为 6 至 128 个字符'})
   await auth.register('abc',password)
   await auth.register('Z'.repeat(32),'🐟'.repeat(128))
   const errors=[]
@@ -66,6 +66,22 @@ test('passwords preserve whitespace, count Unicode characters and hide login mis
     })
   }
   assert.equal(errors[0],errors[1])
+})
+
+test('six consecutive digits and six Unicode characters work alongside existing credentials',async t=>{
+  const {open,read}=fixture(t)
+  const auth=open()
+  const old=await auth.register('legacy',password)
+  const [credential]=read().users
+  await auth.register('digits','123456')
+  await auth.register('unicode',' 🐟🐟🐟🐟 ')
+  const restarted=open()
+  await assert.rejects(restarted.login('digits','12345'),safe(400))
+  assert.equal((await restarted.login('digits','123456')).username,'digits')
+  assert.equal((await restarted.login('unicode',' 🐟🐟🐟🐟 ')).username,'unicode')
+  assert.equal((await restarted.login('legacy',password)).username,'legacy')
+  assert.equal(restarted.verify(old.token).username,'legacy')
+  assert.deepEqual(read().users.find(u=>u.username==='legacy'),credential)
 })
 
 test('expiry is absolute at 30 days, reclaimed on access and restart',async t=>{

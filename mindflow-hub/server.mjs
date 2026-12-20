@@ -9,7 +9,7 @@ import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
 import {hubDispatch,observeSession,assertAvailable,busy,recheckSessions} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost } from './handoff.mjs'
-import {mutateParents,detachSubtree,dispatchSource,recordSender,shouldQueue,enqueueDispatch} from './parents.mjs'
+import {mutateParents,detachSubtree,dispatchSource,recordSender,shouldQueue,dispatchQueueInput} from './parents.mjs'
 import {mergePage, openWorkspace, visibleProjects} from './merge-page.mjs'
 import { legacyHandoffs } from './legacy-handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
@@ -756,7 +756,7 @@ export function createStandaloneHub({
           directSelection(newNode,payload,taskWorker(newNode.host))
         }
         if (payload.handoffFrom!==undefined) newNode.handoffFrom=routing.pin(page,newNode,payload.handoffFrom)
-        page.nodes.push(configureNewTask(newNode,payload,workers.get(newNode.host)?.models || pickAutoWorker()?.models))
+        page.nodes.push(configureNewTask(newNode,payload,workers.get(newNode.host)?.models || pickAutoWorker()?.models,page))
         page.selectedNodeId = newId
         if (st.activePageId === page.id) st.selectedNodeId = newId
         return st
@@ -1354,7 +1354,7 @@ export function createStandaloneHub({
               readState(false).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId)?.executionTarget)
             throw Error('跨机接力首发请直接发送普通消息')
           const result=await messageQueue.mutateHub(input,routing.mobileSeen)
-          if (input.op!=='sendNow' && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
+          if (!['sendNow','recoverArchived'].includes(input.op) && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
           output = {snapshot:buildSnapshot(),...result}
         } else if (name==='mindflow.createCanvasFileNode' || name==='mindflow.inspectFeishuResource') {
           output = await canvasAction(name,input,{
@@ -1630,7 +1630,8 @@ export function createStandaloneHub({
     assertAvailable(st,node.orcaSessionId)
     const locked=runningNodeLocks.has(lockKey) || dispatchJobToWorker.busy(node.orcaSessionId)
     if (source && !queueId && !input.steer && shouldQueue(node,live,locked)) {
-      await enqueueDispatch(messageQueue,input,source)
+      const result=await messageQueue.mutateHub(dispatchQueueInput(input,source))
+      if (result.dispatchReplay) return {...buildSnapshot(),dispatchReplay:result.dispatchReplay,dispatchQueued:result.dispatchQueued}
       return {...buildSnapshot(),dispatchQueued:true}
     }
     if (source && live?.hasPendingQuestion) throw Error('请先答复子代理问题')
@@ -1752,6 +1753,7 @@ export function createStandaloneHub({
       }
       if (mobile && hasImages) execution.guardImages(payload,input,target?.id)
       if (queueId) routing.guardQueue(payload,page.id,node,queueId,input.steer)
+      if (source) routing.guardDelegation(payload,page.id,node,source)
       claim?.attempt()
       const relay=compatibility ? await legacy.run(lockKey,page.id,target,payload) : null
       const execRes=relay ? relay.result : await dispatchJobToWorker(target?.id || targetHost,'runNode',payload,CHAT_JOB_MS)

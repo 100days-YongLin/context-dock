@@ -2,7 +2,7 @@ import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {refreshWorkers} from './direct-models.mjs'
 import {buildTaskHandoff,resolveSessionOwnerHost} from './handoff.mjs'
-import {wouldCreateCycle} from './parents.mjs'
+import {wouldCreateCycle,dispatchSource} from './parents.mjs'
 import {isCodexThread,requireManaged} from './codex-native.mjs'
 import {isDirectSid,runtimeOf} from './direct-worker.mjs'
 
@@ -124,10 +124,25 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
         throw Object.assign(refuse('待发会话状态已变化，等待最新心跳'),{sessionBusy:true})
     }
   }
+  function guardDelegation(payload,pageId,node,source) {
+    const prior=payload[queueCheck]
+    payload[queueCheck]=worker=>{
+      prior?.(worker)
+      const page=read(false).pages.find(p=>p.id===pageId)
+      const current=page?.nodes.find(n=>n.id===node.id)
+      if (!current || current.orcaSessionId!==node.orcaSessionId ||
+          current.host!==node.host || current.launchedHost!==node.launchedHost ||
+          current.sessionHost!==node.sessionHost) throw refuse('委派目标已变化，请刷新')
+      try { dispatchSource(page,current,source) }
+      catch { throw refuse('派发上级或会话已变更，请刷新') }
+    }
+  }
   function checkQueue(payload,worker) { payload?.[queueCheck]?.(worker) }
   function guardRetry(host,payload,signal) {
     const {node}=payload
+    const prior=payload[queueCheck]
     payload[queueCheck]=worker=>{
+      prior?.(worker)
       const group=read(false).pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId===node.orcaSessionId)
       const current=group[0]
       const proof=current && queueSession(current)
@@ -152,13 +167,19 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
           const node=state.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===row.id)
           if (!node || node.planId || node.queuePaused || node.sessionBlocked || node.readOnly || isCodexThread(node)) continue
           const sid=node.orcaSessionId,head=node.messageQueue?.[0]
-          if (!head || head.sendError || sent.has(sid) || locked(page.id+'::'+node.id,sid)) continue
+          if (!head || sent.has(sid) || locked(page.id+'::'+node.id,sid)) continue
           const input={pageId:page.id,nodeId:node.id,itemId:head.id}
           if (sid) {
             const proof=queueSession(node)
-            if (!proof || messageQueue.guardFailure(input,node,proof.live)) continue
+            if (!proof) continue
+            if (node.messageQueue.some(item=>item.dispatchedBy) && messageQueue.reconcile(input,proof.live)) {
+              state=read(false)
+              continue
+            }
+            if (head.sendError || messageQueue.guardFailure(input,node,proof.live)) continue
             sent.add(sid)
           } else {
+            if (head.sendError) continue
             const target=taskWorker(node.host)
             if (!freshHeartbeat(target)) continue
             if (runtimeOf(node)==='direct' ? !target.directEngines?.[node.agent] : target.orcaAvailable===false) continue
@@ -345,7 +366,7 @@ export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,su
     pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
     return true
   }
-  return {pin,check,load,owner,claim,result,mobileSeen,warm,warmPlan,observeQueue,queueDrain,guardQueue,checkQueue,guardRetry,
+  return {pin,check,load,owner,claim,result,mobileSeen,warm,warmPlan,observeQueue,queueDrain,guardQueue,guardDelegation,checkQueue,guardRetry,
     cancelQueuedRun,cancel:key=>loading.delete(key)}
 }
 

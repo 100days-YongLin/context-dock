@@ -3,7 +3,7 @@ import {isDirectSid} from './direct-store.mjs'
 import {cancelCheck} from './direct-delivery-proof.mjs'
 import {assertAvailable,reviewSession,busy} from './delivery.mjs'
 import {claimDispatch} from './mindflow-lock.mjs'
-import {dispatchSource,dispatchQueueInput} from './parents.mjs'
+import {dispatchSource,dispatchQueueInput,hasParent} from './parents.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { handoffBusy,resolveSessionOwnerHost } from './handoff.mjs'
 import fs from 'node:fs'
@@ -19,11 +19,12 @@ const receiptOwner=({pageId,nodeId,itemId})=>digest([pageId,nodeId,itemId])
 
 // Check payload consistency only after an ID match. The generated role heading
 // can change on rename, and is never used to authenticate the sender.
-function delegationBody({text,dispatchedBy,targetWorkDir}) {
+function delegationBody({text,dispatchedBy,targetWorkDir,supersedesItemId}) {
   const prompt=String(text || '').trim().replace(/^【来自上级主控「.*?」委派】\n/,'')
-  return digest([dispatchedBy?.nodeId,dispatchedBy?.sessionId,prompt,targetWorkDir || ''])
+  return digest([dispatchedBy?.nodeId,dispatchedBy?.sessionId,prompt,targetWorkDir || '',...(supersedesItemId ? [supersedesItemId] : [])])
 }
 
+const delegationKey=id=>typeof id==='string' && /^q_mcp_[a-f0-9]{44}$/.test(id)
 const mobileKey=id=>typeof id==='string' && /^q_mobile_[a-f0-9]{40}$/.test(id)
 const mobileItem=id=>'q_mobile_'+createHash('sha256').update(id).digest('hex').slice(0,40)
 function mobileBody(item) {
@@ -38,7 +39,7 @@ function receipt(input,item,status) {
   const owner=receiptOwner(input)
   if (mobileKey(input.itemId)) return {owner,...(item.expectedSessionId!==undefined && {mobileBody:mobileBody(item)}),status}
   return item.dispatchedBy && input.itemId.startsWith('q_mcp_')
-    ? {owner,body:delegationBody(item),status} : owner
+    ? {owner,body:delegationBody(item),status,...(item.expectedSessionId && {session:digest(item.expectedSessionId)})} : owner
 }
 
 function duplicate(state,node,input) {
@@ -50,6 +51,8 @@ function duplicate(state,node,input) {
     const fingerprint=record?.mobileBody || (pending && mobileKey(itemId) && pending.expectedSessionId && mobileBody(pending))
     if (fingerprint && fingerprint!==mobileBody(input)) throw Error('请求标识已用于另一条消息，请核对会话')
     const body=record?.body || (pending?.dispatchedBy && itemId.startsWith('q_mcp_') && delegationBody(pending))
+    if (body && record?.session && record.session!==digest(node.orcaSessionId || ''))
+      throw Error('委派请求属于其他会话，请核对原会话')
     if (body && body!==delegationBody(input)) throw Error('委派请求标识已用于另一条指令')
     return pending?'queued':record.status==='queued'?'unconfirmed':record.status || 'settled'
   }
@@ -102,6 +105,74 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
     if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
     requireManaged(node)
     return node
+  }
+
+  // Only an exact, idle binding can retire an obsolete system delegation.
+  // Never classify by prompt, age, error text or a later ordinary turn.
+  function obsolete(state,input,node,live) {
+    const sid=node.orcaSessionId
+    if (!sid || !['done','idle'].includes(live?.state) || live.orcaSessionId!==sid ||
+        node.queuePaused || node.queueFailure || node.queueResumeKey || node.sessionBlocked ||
+        node.recovery || node.planId || node.readOnly || node.executionTarget || node.handoffFrom ||
+        state.deliveryChecks?.[createHash('sha256').update(JSON.stringify(['orca',sid])).digest('hex')] ||
+        state.pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId===sid).length!==1)
+      return []
+    for (const row of [node,live]) {
+      if (row.hasPendingQuestion || row.pendingQuestion || row.pendingQuestionKey || row.pendingApproval ||
+          row.hasPendingApproval || row.hasPendingQueue || row.journal?.hasPendingQueue || row.sessionOccupied ||
+          row.busy || row.working || row.running || row.dispatching || row.launching || row.archived) return []
+    }
+    const page=state.pages.find(p=>p.id===input.pageId)
+    const items=node.messageQueue || []
+    const eligible=item=>{
+      if (!delegationKey(item.id) || typeof item.dispatchedBy?.sessionId!=='string' || !item.dispatchedBy.sessionId ||
+          typeof item.dispatchedBy.nodeId!=='string' || !item.dispatchedBy.nodeId ||
+          item.expectedSessionId!==sid || sending.has(item.id) || item.answerQuestion || item.questionId!=null ||
+          item.workflow || item.questionRelay || item.subagentLaunch || item.steer ||
+          item.imageMeta?.length || item.fileMeta?.length || item.files?.length || item.images?.length) return false
+      if (hub && (!item.expectedHost || item.expectedHost!==binding(node).expectedHost)) return false
+      const record=state.queueReceipts?.[receiptKey(item.id)]
+      if (record && (record.status!=='queued' || (record.session && record.session!==digest(sid)) || record.owner!==receiptOwner({...input,itemId:item.id}) ||
+          record.body!==delegationBody(item))) return false
+      if (item.deliveryState && item.deliveryState!=='notSent') return false
+      return !item.sendError || (record && item.deliveryState==='notSent')
+    }
+    const retiring=[]
+    for (const item of items) {
+      if (!eligible(item)) continue
+      const source=item.dispatchedBy
+      const parent=page.nodes.find(n=>n.id===source.nodeId)
+      const invalid=!parent || !hasParent(node,source.nodeId) ||
+        (parent.orcaSessionId && parent.orcaSessionId!==source.sessionId)
+      const replacement=items.find(next=>next!==item && next.supersedesItemId===item.id &&
+        state.queueReceipts?.[receiptKey(next.id)] && eligible(next) &&
+        !next.sendError && next.dispatchedBy.nodeId===source.nodeId && next.dispatchedBy.sessionId===source.sessionId)
+      if (invalid || replacement) retiring.push({item,reason:invalid?'sourceChanged':'superseded',by:replacement?.id})
+    }
+    return retiring
+  }
+
+  function reconcile(input,live) {
+    const before=read()
+    if (!obsolete(before,input,target(before,input),live).length) return false
+    let archived=false
+    save(state=>{
+      const node=target(state,input)
+      const entries=obsolete(state,input,node,live)
+      if (!entries.length) return state
+      const items=queue(state,input,true)
+      state.queueReceipts ??= {}
+      for (const {item,reason,by} of entries) {
+        const record=receipt({...input,itemId:item.id},item,'archived')
+        record.archive={pageId:input.pageId,nodeId:input.nodeId,item,reason,by,at:Date.now()}
+        state.queueReceipts[receiptKey(item.id)]=record
+        items.splice(items.indexOf(item),1)
+      }
+      archived=true
+      return state
+    })
+    if (archived) changed()
+    return archived
   }
 
   // A resume acknowledges exactly one failed turn. Consume the acknowledgement
@@ -162,11 +233,11 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
       : dispatchQueueInput(input,source)
     const key=receiptKey(entry.itemId)
     const current=read()
-    let replay=duplicate(current,target(current,entry),entry)
+    let replay=duplicate(current,mutationTarget(current,{...entry,op:'enqueue'}),entry)
     if (replay) return {replay}
     let attempted=false
     save(state=>{
-      const node=target(state,entry)
+      const node=mutationTarget(state,{...entry,op:'enqueue'})
       if (source) dispatchSource(state.pages.find(p=>p.id===entry.pageId),node,source)
       replay=duplicate(state,node,entry)
       if (!replay) {
@@ -261,11 +332,13 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
     const item=items.find(q=>q.id===itemId)
     if (!steer && (!item || item!==items[0] || item.sendError || sending.has(itemId))) return
     if (!item || sending.has(itemId)) throw Error('消息正在发送或已移除')
-    const previous=item.sendError
+    const previous=item.sendError,priorState=item.deliveryState
     let marked=false
     sending.add(itemId)
     try {
       checkBinding(target(state,input),item)
+      if (item.dispatchedBy && items.some(other=>other.supersedesItemId===item.id || item.supersedesItemId===other.id))
+        throw Object.assign(Error('替代委派尚待核对'),{sessionBusy:true,notSent:true})
       requireCurrentPrompt(item.text)
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
       const payload=load(item)
@@ -286,6 +359,10 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
         const current=items.find(q=>q.id===itemId)
         if (!current || (!steer && (current!==items[0] || current.sendError || node.queuePaused))) throw busy()
         checkBinding(node,current)
+        if (current.dispatchedBy) {
+          dispatchSource(s.pages.find(p=>p.id===pageId),node,current.dispatchedBy)
+          current.deliveryState='sending'
+        }
         delete node.queueResumeKey
         current.sendError='投递结果待核对，请检查原会话'
         return s
@@ -301,7 +378,10 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
       if (!steer && (err.sessionBusy || err.message?.endsWith(handoffBusy))) {
         if (marked) save(s=>{
           const pending=queue(s,input,true).find(q=>q.id===itemId)
-          if (pending && !target(s,input).sessionBlocked && pending.sendError==='投递结果待核对，请检查原会话') pending.sendError=previous
+          if (pending && !target(s,input).sessionBlocked && pending.sendError==='投递结果待核对，请检查原会话') {
+            pending.sendError=previous
+            if (pending.dispatchedBy) pending.deliveryState=priorState
+          }
           return s
         })
         return
@@ -310,6 +390,11 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
         const pending=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue?.find(q=>q.id===itemId)
         if (pending && (!target(state,input).queuePaused || target(state,input).sessionBlocked)) {
           queue(state,input,true)
+          if (pending.dispatchedBy) {
+            const definite=!marked || (err.notSent===true && !err.receipt && !err.deliveryProof && !err.accepted &&
+              !err.requestSent && !err.delivered && !err.queued && !err.orchestrationRequestId)
+            pending.deliveryState=definite && (!previous || priorState==='notSent')?'notSent':'unknown'
+          }
           pending.sendError=target(state,input).sessionBlocked ? target(state,input).sessionBlockReason : /^待发消息所属|无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
             ? err.message.slice(0,220) : '发送失败，请检查附件或重试'
         }
@@ -343,6 +428,17 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
       if (duplicate(state,mutationTarget(state,input),input)) return null
     }
     if (sending.has(itemId)) throw Error('该消息正在发送')
+    if (op==='recoverArchived') {
+      const state=read(),node=target(state,input)
+      const record=delegationKey(itemId) && state.queueReceipts?.[receiptKey(itemId)]
+      const item=record?.archive?.item
+      if (!item || record.status!=='archived' || record.owner!==receiptOwner(input) ||
+          record.body!==delegationBody(item) || !input.expectedSessionId || input.expectedSessionId!==item.expectedSessionId)
+        throw Error('无法核对归档委派及原会话')
+      checkBinding(node,item)
+      // Return a draft only. Keep the terminal receipt and never re-enqueue.
+      return {id:item.id,text:item.text,createdAt:item.createdAt}
+    }
     if (op==='sendNow') { await deliver(input,true); return null }
     if (op==='remove' || op==='withdraw') return exclusive(input,()=>{
       const item=queue(read(),input).find(q=>q.id===itemId)
@@ -378,13 +474,33 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
           const {images=[],files=[]}=input
           const imgs=validateIncomingImages(images), fls=validateIncomingFiles(files)
           const text=String(input.text || '').trim()
+          if (input.supersedesItemId!==undefined && (!input.dispatchedBy || imgs.length || fls.length))
+            throw Error('仅普通文本委派可明确替代旧委派')
           if (!text && !imgs.length && !fls.length) throw Error('不能加入空消息')
           added={...binding(node),
+            ...(!hub && input.dispatchedBy && {expectedSessionId:node.orcaSessionId || ''}),
             id:clientId ? itemId : 'q_'+randomUUID(),text,createdAt:Date.now(),
             imageMeta:imgs.map(({name})=>({name})),fileMeta:fls.map(({name,size})=>({name,size}))}
           if (input.dispatchedBy!==undefined) {
             added.dispatchedBy=dispatchSource(state.pages.find(p=>p.id===input.pageId),node,input.dispatchedBy)
             if (input.targetWorkDir) added.targetWorkDir=input.targetWorkDir
+            if (input.supersedesItemId!==undefined) {
+              const prior=items.find(q=>q.id===input.supersedesItemId)
+              if (!delegationKey(added.id) || !delegationKey(prior?.id) || !input.expectedSessionId ||
+                  prior.expectedSessionId!==input.expectedSessionId || !added.dispatchedBy.sessionId ||
+                  sending.has(prior.id) || prior.imageMeta?.length || prior.fileMeta?.length ||
+                  (prior.sendError && prior.deliveryState!=='notSent') ||
+                  (hub && (!prior.expectedHost || prior.expectedHost!==added.expectedHost)) ||
+                  items.some(item=>item.supersedesItemId===prior.id) ||
+                  prior.dispatchedBy?.nodeId!==added.dispatchedBy.nodeId ||
+                  prior.dispatchedBy.sessionId!==added.dispatchedBy.sessionId)
+                throw Error('无法确认被替代的原委派，请核对会话')
+              added.supersedesItemId=prior.id
+            }
+            if (delegationKey(added.id)) {
+              state.queueReceipts ??= {}
+              state.queueReceipts[receiptKey(added.id)]=receipt(input,added,'queued')
+            }
           }
           if (imgs.length || fls.length) {
             if (files.some(f=>f.localPath && path.resolve(f.localPath)===payloadPath(added.id))) throw Error('不能引用队列内部文件')
@@ -419,14 +535,15 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
         throw Error('手机图片排队需要核对直连会话和原请求')
       if (!input.text?.trim()) input={...input,text:'请查看图片'}
     }
-    if (input.expectedSessionId!==undefined || input.expectedQueueRevision!==undefined || mobile) {
+    const delegation=input.op==='enqueue' && input.dispatchedBy && delegationKey(input.itemId)
+    if (input.expectedSessionId!==undefined || input.expectedQueueRevision!==undefined || mobile || delegation) {
       const state=read(),node=target(state,input)
       if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId ?? ''))
         throw Error('会话已切换，请刷新核对')
       if (input.expectedQueueRevision!==undefined && input.expectedQueueRevision!==(node.queueRevision ?? 0))
         throw Error('待发队列已变化，请刷新')
-      const replay=mobile && duplicate(state,node,input)
-      if (replay==='queued' && !node.messageQueue.find(item=>item.id===input.itemId)?.expectedSessionId)
+      const replay=(mobile || delegation) && duplicate(state,node,input)
+      if (mobile && replay==='queued' && !node.messageQueue.find(item=>item.id===input.itemId)?.expectedSessionId)
         return {withdrawn:null,dispatchReplay:'unconfirmed',dispatchQueued:false}
       if (replay) return {withdrawn:null,dispatchReplay:replay,dispatchQueued:replay==='queued'}
       if (mobile && probe && (node.runtime==='direct' || isDirectSid(node.orcaSessionId))) {
@@ -446,8 +563,8 @@ export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}
   function firstLaunch(node,workerId) {
     if (!node.orcaSessionId || !workerId) return
     for (const item of node.messageQueue || []) {
-      if (item.expectedSessionId==='') Object.assign(item,{expectedSessionId:node.orcaSessionId,expectedHost:workerId})
+      if (item.expectedSessionId==='') Object.assign(item,{expectedSessionId:node.orcaSessionId,...(hub && {expectedHost:workerId})})
     }
   }
-  return {mutate,deliver,setPaused,guardFailure,claimDelegation,mutateHub,firstLaunch}
+  return {mutate,deliver,reconcile,setPaused,guardFailure,claimDelegation,mutateHub,firstLaunch}
 }

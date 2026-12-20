@@ -208,8 +208,33 @@ export function resolveSubagentModel(query, availableModels = []) {
   }
 }
 
+// Called inside the graph write transaction, before publishing a node or
+// starting its Worker. A match is a suggestion, never a delivery receipt.
+function checkExistingChild(page,node,input) {
+  if (!page || !node.parentId || node.handoffFrom || !(node.subagent || node.duty)) return
+  const parent=page.nodes.find(n=>n.id===node.parentId)
+  if (!parent) return
+  const sid=parent.orcaSessionId || ''
+  node.subagentFromSid=sid
+  const title=String(input.title || '').trim()
+  const matches=page.nodes.filter(n=>{
+    if (n.parentId!==parent.id || n.subagentFromSid!==sid || n.kind==='resource' ||
+        n.planId || n.parentPlanId || n.handoffFrom || n.readOnly || n.archived ||
+        n.workDir!==node.workDir || n.host!==node.host || (n.duty || '').trim()!==node.duty) return false
+    const sameTitle=title && title===String(n.title || '').trim()
+    const samePrompt=node.prompt && node.prompt===n.prompt
+    // Generic duties (e.g. review) can belong to distinct tasks. Never use
+    // inferred duties or a title alone as evidence for an unlabelled task.
+    return node.duty ? sameTitle || samePrompt : samePrompt && (sameTitle || !title && node.title===n.title)
+  })
+  if (matches.length) {
+    const ids=matches.slice(0,5).map(n=>n.id).join('、')
+    throw Error('已有同一主控下的子任务候选（'+ids+'）。未新建、未发送，请核对后按节点 ID 委派。')
+  }
+}
+
 // Validate creation options against the selected worker, including inherited effort.
-export function configureNewTask(node,input,models) {
+export function configureNewTask(node,input,models,page) {
   requireManaged(node)
   node.duty = normalizeDuty(input.duty)
   node.note = typeof input.note==='string' ? input.note.trim().slice(0,500) : ''
@@ -218,5 +243,6 @@ export function configureNewTask(node,input,models) {
     node.offset={x:point.x,y:point.y}
   }
   if (node.runtime!=='direct') updateEffort(node,{model:node.model,effort:input.effort},models)
+  checkExistingChild(page,node,input)
   return node
 }

@@ -104,10 +104,15 @@ test('local handoff fails closed on revoked grants, directory substitution, wron
   assert.equal(read().orcaSessionId,old)
 })
 
-test('legacy idle snapshot without directory evidence only restores in isolation on the original machine',async t=>{
-  const {api,call,beat,restart,seed,file,read}=await fixture(t)
+function projectSnapshot() {
   const snapshot={version:1,files:[{path:'test.txt',executable:false,base64:'YQ=='}]}
   snapshot.id=createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
+  return snapshot
+}
+
+test('legacy idle snapshot without directory evidence only restores in isolation on the original machine',async t=>{
+  const {api,call,beat,restart,seed,file,read}=await fixture(t)
+  const snapshot=projectSnapshot()
   await seed('done',snapshot)
   const state=JSON.parse(fs.readFileSync(file))
   delete Object.values(state.projectBindings)[0].localIdle
@@ -155,4 +160,64 @@ test('a mismatched directory receipt neither switches SID nor permits automatic 
   assert.equal(read().orcaSessionId,old)
   assert.ok(read().executionAttempt)
   assert.equal((await call('configureExecution',config)).ok,false)
+})
+
+test('a legacy page without projectHost offers both the proven original root and the remote snapshot',async t=>{
+  const {call,beat,restart,seed,file,read,live}=await fixture(t)
+  await seed('done',projectSnapshot())
+  const state=JSON.parse(fs.readFileSync(file))
+  const page=state.pages[0],node=page.nodes[0]
+  delete page.projectHost
+  delete node.workDir
+  delete node.workDirHost
+  const binding=Object.values(state.projectBindings)[0]
+  delete binding.localIdle
+  delete binding.expectedId
+  async function reload() {
+    fs.writeFileSync(file,JSON.stringify(state))
+    await restart()
+    ok(await beat({agents:[live],orcaAvailable:true}))
+    ok(await beat({workerId:'other'}))
+  }
+  const choices=async()=>ok(await call('executionCatalog')).workers.map(w=>w.workerId).sort()
+  await reload()
+  assert.deepEqual(await choices(),['original','other'])
+  ok(await call('configureExecution',{...config,workerId:'other'}))
+  assert.equal(read().executionTarget.id,binding.id)
+  ok(await call('configureExecution',config))
+  assert.equal(read().executionTarget.workDir,workDir)
+  assert.equal(read().orcaSessionId,old)
+  ok(await beat({agents:[{...live,worktreeId:'repo::/other/authorized'}],orcaAvailable:true}))
+  assert.deepEqual(await choices(),['other'])
+  assert.equal((await call('runNode',{...target,promptOverride:'continue'})).ok,false)
+  ok(await beat())
+  assert.deepEqual(await choices(),['other'])
+  page.projectHost='other'
+  await reload()
+  assert.deepEqual(await choices(),['other'])
+  delete page.projectHost
+  page.workDir='/other/authorized'
+  await reload()
+  assert.deepEqual(await choices(),['other'])
+  page.workDir=workDir
+  binding.expectedId='f'.repeat(64)
+  await reload()
+  assert.deepEqual(await choices(),['other'])
+  delete binding.expectedId
+  await reload()
+  ok(await beat({agents:[live,live],orcaAvailable:true}))
+  assert.deepEqual(await choices(),['other'])
+  ok(await beat({agents:[live],orcaAvailable:true}))
+  ok(await beat({workerId:'other',agents:[live],orcaAvailable:true}))
+  assert.deepEqual(await choices(),['other'])
+  await reload()
+  assert.deepEqual(await choices(),['original','other'])
+  const archive=path.join(path.dirname(file),'project-history')
+  fs.renameSync(archive,archive+'-unavailable')
+  assert.deepEqual(await choices(),['other'])
+  fs.renameSync(archive+'-unavailable',archive)
+  const [key]=Object.keys(state.projectBindings)
+  delete state.projectBindings[key]
+  await reload()
+  assert.deepEqual(await choices(),[])
 })

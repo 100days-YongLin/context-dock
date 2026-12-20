@@ -128,8 +128,15 @@ export function validateDispatchRequestId(id) {
 
 // The MCP snapshot and the execution lock can observe different busy states.
 // Both enqueue paths must identify the same retry, even before the child binds.
-export function dispatchQueueInput({pageId,nodeId,requestId,promptOverride,images=[],files=[],targetWorkDir},dispatchedBy) {
+export function dispatchQueueInput({pageId,nodeId,requestId,expectedSessionId,supersedesRequestId,promptOverride,images=[],files=[],targetWorkDir},dispatchedBy) {
   const entry={op:'enqueue',pageId,nodeId,text:promptOverride,dispatchedBy,images,files,targetWorkDir}
+  if (expectedSessionId!==undefined) entry.expectedSessionId=expectedSessionId
+  if (supersedesRequestId!==undefined) {
+    validateDispatchRequestId(supersedesRequestId)
+    if (!requestId || supersedesRequestId===requestId || !expectedSessionId || !dispatchedBy.sessionId)
+      throw Error('替代委派必须指定不同的请求标识及原会话')
+    entry.supersedesItemId=dispatchQueueInput({pageId,nodeId,requestId:supersedesRequestId},dispatchedBy).itemId
+  }
   if (requestId!==undefined) {
     validateDispatchRequestId(requestId)
     const scope=[pageId,nodeId,dispatchedBy.nodeId,dispatchedBy.sessionId,requestId]

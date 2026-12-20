@@ -313,6 +313,7 @@ const TOOLS = [
           type: 'string',
           description: 'Complete execution prompt, approved plan steps, file paths, and acceptance criteria for the sub-agent'
         },
+        duty: {type:'string',maxLength:32,description:'Explicit child responsibility. Check existing children before spawning. Use dispatch_to_child_agent for an existing role.'},
         planSummary: {
           type: 'string',
           description: 'Optional concise summary of the plan produced in the parent task to attach as upstream context'
@@ -675,7 +676,7 @@ async function handleToolCall(name, args = {}) {
   }
 
   if (name === 'spawn_subagent_task') {
-    const parentSessionId = args.parentNodeId && !isDirectSid(resolvedSid) ? '' : sessionFrom(envTabId) ||
+    const parentSessionId = args.parentNodeId && !isDirectSid(resolvedSid) ? (args.parentSessionId ? resolvedSid : '') : sessionFrom(envTabId) ||
       (standalone ? '' : sessionFrom(resolveActiveConversationNode(vaultDir,{workspaceId:fallbackWsId,cwd:workDir,agent:callerAgent})))
     const res = await requestMindflow('mindflow.spawnSubagent', {
       ...(args.runtime || isDirectSid(parentSessionId) ? {runtime:args.runtime || 'direct'} : {}),
@@ -683,6 +684,7 @@ async function handleToolCall(name, args = {}) {
       ...(args.effort!==undefined && {effort:args.effort}),
       title: args.title,
       prompt: args.prompt,
+      ...(args.duty && {duty:args.duty}),
       planSummary: args.planSummary || '',
       parentNodeId:args.parentNodeId || '',
       parentSessionId,

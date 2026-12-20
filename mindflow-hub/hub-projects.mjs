@@ -24,10 +24,10 @@ const eligible=n=>n && n.kind!=='resource' && !isCodexThread(n) && n.orcaSession
 
 // Only a declared, exact project root can be reused in place. A page title,
 // a matching basename, or a directory supplied by a controller is not a grant.
-function originalRoot(page,node,w) {
+function originalRoot(page,node,w,verifiedDir) {
   if (!eligible(node) || isDirectSid(node.orcaSessionId) || node.runtime==='direct' ||
       owner(node)!==w.id || ['local','auto'].includes(w.id) || node.workDirHost && node.workDirHost!==w.id) return
-  const workDir=node.workDir || (page.projectHost===w.id && page.workDir)
+  const workDir=node.workDir || (page.projectHost===w.id ? page.workDir : verifiedDir)
   if (typeof workDir!=='string' || !path.isAbsolute(workDir) || workDir==='/' || path.resolve(workDir)!==workDir) return
   const matches=w.projects.filter(p=>w.snapshotProjects.includes(p.id) && p.workDir===workDir)
   if (matches.length!==1 || w.projects.filter(p=>p.id===matches[0].id).length!==1) return
@@ -59,13 +59,31 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
   }
   function local(state,page,node,w) {
     if (!w || !fresh(w) || !w.accessMode) return
-    const root=originalRoot(page,node,w)
-    if (!root) return
     const source=sourceOf(page,node)
     const prior=saved(state,source)
+    let verifiedDir
+    if (!node.workDir && !page.projectHost) {
+      // Legacy pages omitted the project host. Only a live original session
+      // may corroborate this path. Never manufacture offline proof from it.
+      const sid=node.orcaSessionId,live=w.queueRows?.get(sid)?.live
+      if (source.host!==w.id || !live || live.orcaSessionId!==sid ||
+          [node.sessionHost,node.launchedHost,node.host].some(h=>h && !['auto','local',w.id].includes(h)) ||
+          state.pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId===sid).length!==1 ||
+          w.agents.filter(a=>a.orcaSessionId===sid).length!==1 ||
+          [...workers.values()].some(other=>other.id!==w.id && fresh(other) && other.agents.some(a=>a.orcaSessionId===sid)) ||
+          !/^[a-f0-9]{64}$/.test(prior?.id) || (prior.expectedId!==undefined && prior.expectedId!==prior.id) ||
+          uploading.has(ref(source))) return
+      verifiedDir=sessionDir(live) || live.cwd || live.workDir
+      if (verifiedDir!==page.workDir || live.folderPath && live.folderPath!==verifiedDir) return
+    }
+    const root=originalRoot(page,node,w,verifiedDir)
+    if (!root) return
     if (prior && prior.projectId!==root.projectId) return
     if (w.queueRows?.has(node.orcaSessionId)) {
       if (!matchesSession(w,node,root)) return
+      if (verifiedDir) {
+        try { history.handoff(source) } catch { return }
+      }
     } else {
       if (!w.historyOnly || !prior || w.agents.some(a=>a.orcaSessionId===node.orcaSessionId) ||
           !idle(progressFor(state,node))) return

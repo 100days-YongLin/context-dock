@@ -413,7 +413,8 @@ export async function pollLocalDashboard(root) {
   // Without a tab or bot there are no snapshot requests to drive the queue.
   // Use the same guarded scheduler, including fresh owner and session checks.
   if (raw?.deliveryChecks || pages.some(p=>p.nodes.some(n=>!n.planId && !isCodexThread(n) &&
-      !n.queuePaused && !n.sessionBlocked && n.messageQueue?.length && !n.messageQueue[0].sendError))) {
+      !n.queuePaused && !n.sessionBlocked && n.messageQueue?.length &&
+      (!n.messageQueue[0].sendError || n.messageQueue.some(q=>q.dispatchedBy && q.deliveryState==='notSent'))))) {
     await getMindflowSnapshot(root)
     return
   }
@@ -765,6 +766,8 @@ async function drainLocalMessageQueues(root, liveAgentMap) {
         const lockKey = `${page.id}::${node.id}`
         if (localRunningLocks.has(lockKey) || recentlySent(node)) continue
         const live = node.orcaSessionId ? liveAgentMap.get(node.orcaSessionId) : null
+        if (node.messageQueue.some(item=>item.dispatchedBy) &&
+            localQueue(root).reconcile({pageId:page.id,nodeId:node.id},live)) continue
         if (localQueue(root).guardFailure({pageId:page.id,nodeId:node.id},node,live)) continue
         if (live?.hasPendingQuestion || (live && ['working', 'waiting', 'blocked'].includes(live.state))) continue
         const head = node.messageQueue[0]
@@ -809,6 +812,8 @@ export async function runOrSteerMindflowNode(
     if (node.planId) throw Error('请在派活步骤中操作')
     checkFirstTurn(node,input)
     const source=dispatchSource(page,node,input.dispatchedBy)
+    if (source && input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId || ''))
+      throw Error('委派目标会话已切换，请刷新')
     assertAvailable(raw,node.orcaSessionId)
     if (release) unlock=claimSession(root,node.orcaSessionId)
     const live=lastLive.get(root)?.get(node.orcaSessionId)
@@ -974,7 +979,9 @@ async function runLocked(root,
       n.prompt = text || (savedImages.length && !savedFiles.length ? '［附图］' : '［附件］')
       recordSender(n,source)
       n.localDispatchAt=Date.now()
+      const first=!node.orcaSessionId && !n.orcaSessionId
       bindLaunchedSession(st,p,n,newSessionId)
+      if (first) localQueue(root).firstLaunch(n,'local')
       if (node.handoffFrom && newSessionId) delete n.handoffFrom
       if (direct) n.workDir=taskDir
       n.launchedAgent = node.agent
@@ -1202,7 +1209,7 @@ export async function spawnLocalMindflowSubagent(
       createdAt: Date.now()
     }
     validateDirect(newNode)
-    page.nodes.push(configureNewTask(newNode,input,catalog.models))
+    page.nodes.push(configureNewTask(newNode,input,catalog.models,page))
     page.selectedNodeId = childId
     if (st.activePageId === page.id) st.selectedNodeId = childId
     return st
@@ -1445,7 +1452,7 @@ export async function mutateMindflowGraph(
         newNode.handoffFrom=localReference(page,newNode,payload.handoffFrom,lastLive.get(root))
       if (directNode(newNode)) directSelection(newNode,payload,directDevice())
       if (directNode(newNode) && payload.workDir) newNode.workDir=cleanWorkDirInput(payload.workDir)
-      page.nodes.push(configureNewTask(newNode,payload,cachedCatalog?.models))
+      page.nodes.push(configureNewTask(newNode,payload,cachedCatalog?.models,page))
       page.selectedNodeId = newId
       if (st.activePageId===page.id) st.selectedNodeId = newId
       return st

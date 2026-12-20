@@ -159,7 +159,7 @@ export async function spawnHubTask(input,{workers,readState,saveState,collectLiv
       lastAssistantMessage: '',
       createdAt: Date.now()
     }
-    page.nodes.push(configureNewTask(newNode,input,chosenWorker.models))
+    page.nodes.push(configureNewTask(newNode,input,chosenWorker.models,page))
     page.selectedNodeId = childId
     if (st.activePageId === page.id) st.selectedNodeId = childId
     return st

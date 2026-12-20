@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto'
 import {standalone,legacyReadOnly} from './standalone.mjs'
 import {isDirectSid} from './direct-runtime.mjs'
 import {dispatchQueueInput,questionParent,validateDispatchRequestId} from './parents.mjs'
@@ -21,7 +22,7 @@ export const teamTools = [
       highlights:{type:'array',items:{type:'string'},maxItems:3},botId:{type:'string'},botName:{type:'string'}},['conclusion'])},
   {name:'list_child_agents',description:'查看当前主控的直属角色、模型、设备、队列、进展和产出。',inputSchema:schema({})},
   {name:'dispatch_to_child_agent',description:'按角色委派给已有子卡片，普通任务忙时默认排队。回答子代理问题必须传 questionId，通过专用回执直达原会话，失败不得改为普通委派。',
-    inputSchema:schema({role,requestId:{type:'string',minLength:1,maxLength:512,description:'每次委派使用唯一标识，忙时排队也适用。重试沿用原标识，有意再次发送请换新标识。'},questionId:{type:'string',description:'回复直属子代理问题时传通知或 read_child_agent 中的 questionId。prompt 填明确答复，多题传 JSON 字符串数组。已授权且依据明确的常规工程问题可直接答，否则先询问用户，禁止盲目代选。'},prompt:{type:'string',minLength:1},steer:{type:'boolean',default:false,description:'立即插队'},
+    inputSchema:schema({role,supersedesRequestId:{type:'string',minLength:1,maxLength:512,description:'仅在明确替代同一角色尚未送达的旧委派时填写旧请求标识，同时提供新的 requestId。不可用于插队或答复。'},requestId:{type:'string',minLength:1,maxLength:512,description:'每次委派使用唯一标识，忙时排队也适用。重试沿用原标识，有意再次发送请换新标识。'},questionId:{type:'string',description:'回复直属子代理问题时传通知或 read_child_agent 中的 questionId。prompt 填明确答复，多题传 JSON 字符串数组。已授权且依据明确的常规工程问题可直接答，否则先询问用户，禁止盲目代选。'},prompt:{type:'string',minLength:1},steer:{type:'boolean',default:false,description:'立即插队'},
       targetWorkDir:{type:'string',description:'跨设备首次启动时指定目标设备上已有目录的绝对路径。直连可直接填写，Orca 需选择已登记的项目目录。不会同步本机文件。'}},['role','prompt'])},
   {name:'read_child_agent',description:'按角色读取直属子节点近期对话、运行状态及产出。',
     inputSchema:schema({role,limit:{type:'integer',minimum:1,maximum:100,default:8}},['role'])}
@@ -156,28 +157,33 @@ export async function callTeamTool(dispatch,name,args,selector) {
   if (name !== 'dispatch_to_child_agent' || typeof args.prompt !== 'string' || !args.prompt.trim()) throw Error('请填写委派任务')
   if (standalone && (child.runtime!=='direct' || (orcaSessionId && !isDirectSid(orcaSessionId)))) throw Error(legacyReadOnly)
   const parent = team.selfNode
+  if (args.supersedesRequestId!==undefined && (args.steer || args.questionId!==undefined || !args.requestId))
+    throw Error('替代委派须提供新请求标识且不能插队或答复')
   if (args.questionId!==undefined) {
     if (!args.questionId || !orcaSessionId || !parent.orcaSessionId) throw Error('请核对子代理待确认问题')
     return dispatch('mindflow.replyChildQuestion',{pageId,nodeId,parentSessionId:parent.orcaSessionId,
       expectedSessionId:orcaSessionId,questionId:args.questionId,prompt:args.prompt})
   }
   const dispatchedBy={nodeId:parent.id,sessionId:parent.orcaSessionId || ''}
-  const queued={message:'已排入角色「'+roleName+'」待发队列',roleName,nodeId,orcaSessionId}
+  const requestId=args.requestId===undefined ? randomUUID() : args.requestId
+  const queued={message:'已排入角色「'+roleName+'」待发队列',roleName,nodeId,orcaSessionId,requestId}
   const sid = parent.orcaSessionId ? ' (orca_session_id:'+parent.orcaSessionId+')' : ''
   const text = '【来自上级主控「'+parent.title+'」'+sid+' · 按角色「'+roleName+'」委派】\n'+args.prompt
-  const input={pageId,nodeId,promptOverride:text,
-    ...(args.requestId!==undefined && {requestId:args.requestId}),
+  const input={pageId,nodeId,promptOverride:text,expectedSessionId:orcaSessionId,
+    requestId,
+    supersedesRequestId:args.supersedesRequestId,
     ...(args.targetWorkDir ? {targetWorkDir:args.targetWorkDir} : {})}
   const replay=status=>({...queued,...(child.runtime && {runtime:child.runtime}),dispatchReplay:status,
-    message:({sent:'该委派已发送，未重复派发',withdrawn:'该委派已撤回，未再次派发',
+    message:({archived:'该委派已归档，未再次派发',sent:'该委派已发送，未重复派发',withdrawn:'该委派已撤回，未再次派发',
       unconfirmed:'该委派正在发送或送达结果未确认，请核对原会话，未重复派发'})[status] || '该委派已处理或撤回，未重复派发'})
   function queueResult(snapshot,itemId) {
     const pending=snapshot?.pages?.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue
     return itemId && snapshot?.pages && !pending?.some(q=>q.id===itemId)?replay('unconfirmed'):queued
   }
-  if ((child.queuedCount || child.hasPendingQuestion || ['working','waiting','blocked'].includes(child.state)) && !args.steer) {
+  if ((args.supersedesRequestId!==undefined || child.queuedCount || child.hasPendingQuestion || ['working','waiting','blocked'].includes(child.state)) && !args.steer) {
     const entry=dispatchQueueInput(input,dispatchedBy)
     const result=await dispatch('mindflow.queue',entry)
+    if (result?.dispatchReplay && result.dispatchReplay!=='queued') return replay(result.dispatchReplay)
     return queueResult(result?.snapshot,entry.itemId)
   }
   validateDispatchRequestId(args.requestId)
@@ -187,5 +193,5 @@ export async function callTeamTool(dispatch,name,args,selector) {
   if (snapshot.dispatchQueued) return queueResult(snapshot,dispatchQueueInput(input,dispatchedBy).itemId)
   const updated = resolveNodeTeam(snapshot,{pageId,nodeId:parent.id})?.children.find(c=>c.nodeId===nodeId)
   if (!updated?.orcaSessionId) throw Error('任务已派发，尚未确认绑定，请先刷新角色名册')
-  return {roleName,nodeId,orcaSessionId:updated.orcaSessionId,...(child.runtime && {runtime:child.runtime}),agent:updated.agent,model:updated.model,host:updated.host}
+  return {roleName,nodeId,requestId,orcaSessionId:updated.orcaSessionId,...(child.runtime && {runtime:child.runtime}),agent:updated.agent,model:updated.model,host:updated.host}
 }

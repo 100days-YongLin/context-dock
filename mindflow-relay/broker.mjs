@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto'
 
-const actions=new Set(['mindflow.getSnapshot','mindflow.readChat','mindflow.runNode','mindflow.stopNode','mindflow.claimDelivery'])
+const actions=new Set(['mindflow.queue','mindflow.getSnapshot','mindflow.readChat','mindflow.runNode','mindflow.stopNode','mindflow.claimDelivery'])
 const object=value=>value!==null && typeof value==='object' && !Array.isArray(value)
 const message=(statusCode,text)=>Object.assign(Error(text),{statusCode,mobileSafe:true})
 export function fail(status,text) { throw message(status,text) }
@@ -49,6 +49,16 @@ export function checkBody(body) {
   if (!object(body) || !actions.has(body.name) || !object(body.input) ||
       Object.keys(body).some(k=>k!=='name' && k!=='input')) fail(403,'手机端不支持该操作')
   const keys=body.name==='mindflow.getSnapshot'?['pageId']:['pageId','nodeId','expectedSessionId']
+  if (body.name==='mindflow.queue') {
+    const {op,itemId,dir,expectedQueueRevision:rev}=body.input
+    keys.push('op','expectedQueueRevision')
+    if (op!=='resume') keys.push('itemId')
+    if (op==='reorder') keys.push('dir')
+    if (!['resume','remove','reorder','sendNow'].includes(op) || !Number.isSafeInteger(rev) || rev<0 ||
+        !['pageId','nodeId','expectedSessionId'].every(k=>typeof body.input[k]==='string' && body.input[k].trim() && body.input[k].length<=256) ||
+        (op!=='resume' && (typeof itemId!=='string' || !/^[0-9a-f]{64}$/.test(itemId))) ||
+        (op==='reorder' && !['up','down'].includes(dir))) fail(403,'请核对待发操作')
+  }
   if (body.name==='mindflow.claimDelivery') keys.push('fileId')
   if (body.name==='mindflow.runNode') keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer')
   if (body.name==='mindflow.runNode' && Object.hasOwn(body.input,'images')) {

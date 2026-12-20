@@ -398,8 +398,16 @@ test('standalone Hub survives source disconnect, launches native Worker and arch
   await until(()=>bindings().filter(b=>b.id && b.idle).length===2,'target snapshot')
   fs.writeFileSync(path.join(active.workDir,'sample'),'mini edit')
   await call('runNode',{promptOverride:'another turn'})
-  await until(()=>new Set(bindings().map(b=>b.id)).size===2 && bindings().every(b=>b.idle),'resync')
   await until(()=>f.calls().some(c=>c.cwd===active.workDir && c.method==='thread/resume'),'resume')
+  // The file edit can sync before the resumed turn reaches the Hub archive.
+  const {createProjectHistory}=await import('../mindflow-hub/project-history.mjs')
+  const history=createProjectHistory({dataDir})
+  const binding={pageId:target.pageId,nodeId:target.nodeId,host:'mini',orcaSessionId:active.orcaSessionId}
+  await until(()=>{
+    const rows=bindings()
+    return new Set(rows.map(b=>b.id)).size===2 && rows.every(b=>b.idle) &&
+      history.read(binding)?.entries.some(e=>e.text.includes('another turn'))
+  },'resync and archive follow-up')
   await restart()
   await until(async()=>(await call('readChat')).entries.some(e=>e.text.includes('another turn')),'offline follow-up')
 })

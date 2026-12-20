@@ -1,0 +1,93 @@
+import {createHmac} from 'node:crypto'
+
+export const queueAction='mindflow.queue'
+const valid=s=>typeof s==='string' && !!s.trim() && s.length<=256 && !/[\p{C}]/u.test(s)
+const revision=v=>Number.isSafeInteger(v) && v>=0 && v<Number.MAX_SAFE_INTEGER
+const refuse=()=>{throw Object.assign(Error('请刷新并核对原会话及待发队列，勿重复操作'),{statusCode:409,mobileSafe:true})}
+const keys=['pageId','nodeId','expectedSessionId','expectedQueueRevision','op']
+
+export function checkQueue(input) {
+  if (!input || typeof input!=='object' || Array.isArray(input) ||
+      !['resume','remove','reorder','sendNow'].includes(input.op) ||
+      !valid(input.pageId) || !valid(input.nodeId) || !valid(input.expectedSessionId) ||
+      !revision(input.expectedQueueRevision)) refuse()
+  const fields=[...keys]
+  if (input.op!=='resume') {
+    if (typeof input.itemId!=='string' || !/^[a-f0-9]{64}$/.test(input.itemId)) refuse()
+    fields.push('itemId')
+  }
+  if (input.op==='reorder') {
+    if (!['up','down'].includes(input.dir)) refuse()
+    fields.push('dir')
+  }
+  if (Object.keys(input).length!==fields.length || !fields.every(k=>Object.hasOwn(input,k))) refuse()
+}
+
+// Hub remove/reorder can also wake the drain loop. Never let a phone
+// indirectly release a delegation, an unconfirmed send or a hidden payload.
+const plainFields=new Set(['id','text','createdAt','expectedHost','expectedSessionId','imageMeta','fileMeta','role','kind'])
+const idle=s=>['idle','done','interrupted'].includes(s)
+const unsafe=n=>n.hasPendingQuestion || n.pendingQuestion || n.pendingQuestionKey || n.pendingApproval ||
+  n.sessionOccupied || n.sessionBlocked || n.blocked || n.recovery || n.hasPendingQueue
+
+export function queueControls(n,owner,pageId,device,preview) {
+  const items=n.messageQueue
+  const rev=n.queueRevision
+  const {host,session}=owner
+  // The standalone local queue does not implement Hub revision checks.
+  if (!owner.hub || owner.uncertain || owner.executionConflict || !valid(device?.hash) ||
+      !valid(host) || ['local','auto'].includes(host) || !valid(n.orcaSessionId) ||
+      n.runtime!=='direct' || session?.runtime!=='direct' || n.agent!==session.agent ||
+      !['codex','antigravity'].includes(n.agent) || unsafe(n) || unsafe(session) ||
+      n.executionPending || n.executionUnconfirmed || n.planId || n.parentPlanId || n.handoffFrom ||
+      n.queueFailure || !revision(rev) || !Array.isArray(items) || !items.length || items.length>20 ||
+      ![n.liveState,session.state].every(s=>idle(s) || s==='working') ||
+      new Set(items.map(q=>q?.id)).size!==items.length) return
+  const canSendNow=idle(n.liveState) && idle(session.state)
+  const rows=[]
+  for (const q of items) {
+    if (!valid(q?.id) || q.expectedSessionId!==n.orcaSessionId ||
+        q.expectedHost!==host || Object.keys(q).some(k=>!plainFields.has(k)) ||
+        [q.imageMeta,q.fileMeta].some(a=>a!==undefined && (!Array.isArray(a) || a.length))) return
+    const text=preview(n,q)
+    if (!text) return
+    const itemId=createHmac('sha256',device.hash)
+      .update(JSON.stringify(['queue',pageId,n.id,n.orcaSessionId,host,rev,q.id])).digest('hex')
+    rows.push({itemId,text,canRemove:true,canMoveUp:rows.length>0,canMoveDown:rows.length+1<items.length,canSendNow})
+  }
+  return {queueRevision:rev,canResumeQueue:n.queuePaused===true,queueItems:rows}
+}
+
+export function resolveQueue(input,node,controls) {
+  checkQueue(input)
+  if (!controls || node.orcaSessionId!==input.expectedSessionId ||
+      controls.queueRevision!==input.expectedQueueRevision) refuse()
+  const {op}=input
+  if (op==='resume') {
+    if (!controls.canResumeQueue) refuse()
+    return {...input}
+  }
+  const index=controls.queueItems.findIndex(row=>row.itemId===input.itemId)
+  const row=controls.queueItems[index]
+  if (!row || !(op==='remove'?row.canRemove:op==='sendNow'?row.canSendNow:
+      input.dir==='up'?row.canMoveUp:row.canMoveDown)) refuse()
+  return {...input,itemId:node.messageQueue[index].id}
+}
+
+export function verifyQueueResult(input,before,after) {
+  if (after.orcaSessionId!==input.expectedSessionId || after.runtime!=='direct' ||
+      (after.sessionHost || after.launchedHost || after.host)!==(before.sessionHost || before.launchedHost || before.host) ||
+      !revision(after.queueRevision) || after.queueRevision<=input.expectedQueueRevision) refuse()
+  const items=after.messageQueue ?? []
+  if (!Array.isArray(items)) refuse()
+  if (input.op==='resume') {
+    if (after.queuePaused) refuse()
+  } else if (input.op==='reorder') {
+    const order=before.messageQueue.map(q=>q.id)
+    const from=order.indexOf(input.itemId)
+    const to=from+(input.dir==='up'?-1:1)
+    const [item]=order.splice(from,1)
+    order.splice(to,0,item)
+    if (items.length!==order.length || items.some((q,i)=>q.id!==order[i])) refuse()
+  } else if (items.some(q=>q.id===input.itemId)) refuse()
+}

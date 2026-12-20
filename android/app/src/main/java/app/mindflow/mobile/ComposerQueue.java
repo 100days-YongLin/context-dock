@@ -6,6 +6,7 @@ import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.ScrollView;
 
 import java.util.List;
 import org.json.JSONObject;
@@ -18,7 +19,13 @@ final class ComposerQueue extends LinearLayout {
     private final TextView state,summary;
     private final Button entry;
     private String detail="";
-    private AlertDialog dialog;
+    interface Handler { void apply(QueueControls.Change change); }
+    Handler handler;
+    private QueueControls controls;
+    private JSONObject bound;
+    private boolean boundMode;
+    private AlertDialog dialog,confirmation;
+    private LinearLayout rows;
 
     ComposerQueue(WorkspaceWidgets widgets,Button entry) {
         super(widgets.activity);
@@ -43,10 +50,15 @@ final class ComposerQueue extends LinearLayout {
     }
 
     void bind(JSONObject node,boolean queueMode) {
+        // Snapshot rows are replaced on refresh. Typing rebinds the same row on each keystroke.
+        if (node!=null && node==bound && queueMode==boundMode) return;
+        bound=node;
+        boundMode=queueMode;
         if (node==null) {
             dismiss();
             setVisibility(GONE);
             detail="";
+            controls=null;
             entry.setContentDescription("发送队列，正在同步");
             entry.setTooltipText("正在同步发送队列");
             WorkspaceWidgets.enable(entry,false);
@@ -60,22 +72,27 @@ final class ComposerQueue extends LinearLayout {
         String label=issue?WorkspaceWidgets.queueLabel(node):count>=0?"待发 "+count:"数量未知";
         if (issue && count==0) label+=" · 0";
         List<String> snippets=queuePreviews(node,count);
-        String first=snippets.isEmpty()?"查看队列详情":snippets.get(0);
+        QueueControls current=handler==null?null:QueueControls.read(node);
+        String first=current!=null?current.items.get(0).preview:
+            snippets.isEmpty()?"查看队列详情":snippets.get(0);
         StringBuilder body=new StringBuilder();
         if (count<0) body.append("服务器未提供待发数量。");
-        if (issue) body.append("请在执行电脑上核对并恢复队列。");
+        if (issue) body.append(current!=null && current.resume!=null
+            ?"请核对待发消息，恢复后将继续按顺序发送。":"请在执行电脑上核对并恢复队列。");
         else {
             if (count==0) body.append("暂无待发消息。");
             if (accepts) body.append("输入普通消息，点右下角的叠层按钮加入队尾。当前轮结束后按顺序发送。");
             else if (count>0 || "working".equals(node.optString("liveState"))) body.append("暂不可继续排队。");
         }
-        if (!snippets.isEmpty()) {
+        if (current==null && !snippets.isEmpty()) {
             body.append("\n\n待发摘要");
             for (String text:snippets) body.append("\n\n•  ").append(text);
         }
-        if (snippets.size()<count) body.append("\n\n仅展示服务器提供的摘要。");
+        if (current==null && snippets.size()<count) body.append("\n\n仅展示服务器提供的摘要。");
         String next=body.toString();
-        if (detail.equals(next) && TextUtils.equals(state.getText(),label)) return;
+        if (detail.equals(next) && TextUtils.equals(state.getText(),label)
+                && java.util.Objects.equals(current,controls)) return;
+        controls=current;
         detail=next;
         state.setText(label);
         state.setTextColor(issue?w.warning:w.accent);
@@ -88,7 +105,11 @@ final class ComposerQueue extends LinearLayout {
         // showing a retired queue after a session change.
         if (dialog!=null) {
             dialog.setTitle(title());
-            dialog.setMessage(detail);
+            if (confirmation!=null) {
+                confirmation.dismiss();
+                android.widget.Toast.makeText(w.activity,"队列已更新，请重新核对。",android.widget.Toast.LENGTH_SHORT).show();
+            }
+            render();
         }
     }
 
@@ -99,13 +120,59 @@ final class ComposerQueue extends LinearLayout {
     void show() {
         if (detail.isEmpty() || !entry.isShown() || w.activity.isFinishing() || w.activity.isDestroyed()) return;
         dismiss();
-        dialog=new AlertDialog.Builder(w.activity).setTitle(title()).setMessage(detail)
-            .setPositiveButton("知道了",null).show();
-        dialog.setOnDismissListener(d->{ if (dialog==d) dialog=null; });
+        ScrollView scroll=new ScrollView(w.activity);
+        rows=w.box(true);
+        w.pad(rows,16,8);
+        scroll.addView(rows);
+        render();
+        dialog=new AlertDialog.Builder(w.activity).setTitle(title()).setView(scroll)
+            .setPositiveButton("关闭",null).show();
+        dialog.setOnDismissListener(d->{ if (dialog==d) dismiss(); });
+    }
+
+    private void render() {
+        rows.removeAllViews();
+        if (!detail.isEmpty()) rows.addView(w.text(detail,14,w.muted,false));
+        if (controls==null) return;
+        if (controls.resume!=null) rows.addView(action(controls.resume),-1,-2);
+        for (QueueControls.Item item:controls.items) {
+            TextView preview=w.text(item.preview,15,w.fg,false);
+            w.pad(preview,4,8);
+            rows.addView(preview);
+            LinearLayout buttons=w.box(false);
+            for (QueueControls.Change change:item.actions) {
+                if (buttons.getChildCount()==2) buttons=w.box(false);
+                if (buttons.getChildCount()==0) rows.addView(buttons,-1,-2);
+                buttons.addView(action(change),new LinearLayout.LayoutParams(0,-2,1));
+            }
+        }
+    }
+
+    private Button action(QueueControls.Change change) {
+        QueueControls displayed=controls;
+        LinearLayout sheet=rows;
+        Button button=w.button(change.label,false,()->{
+            if (dialog==null || rows!=sheet || displayed!=controls || confirmation!=null) return;
+            Runnable submit=()->{
+                if (dialog==null || rows!=sheet || displayed!=controls) return;
+                dismiss();
+                handler.apply(change);
+            };
+            if (change.prompt.isEmpty()) { submit.run(); return; }
+            confirmation=new AlertDialog.Builder(w.activity).setTitle(change.label)
+                .setMessage(change.prompt).setNegativeButton("取消",null)
+                .setPositiveButton(change.label,(d,i)->submit.run()).show();
+            confirmation.setOnDismissListener(d->{ if (confirmation==d) confirmation=null; });
+        });
+        w.pad(button,5,6);
+        return button;
     }
 
     void dismiss() {
+        if (confirmation!=null) confirmation.dismiss();
+        confirmation=null;
         if (dialog!=null) dialog.dismiss();
         dialog=null;
+        rows=null;
     }
 }

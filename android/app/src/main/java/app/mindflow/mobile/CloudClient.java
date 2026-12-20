@@ -428,7 +428,15 @@ public final class CloudClient implements AutoCloseable {
         String op=name!=null && name.startsWith("mindflow.")?name:"mindflow."+name;
         boolean catalog="mindflow.executionCatalog".equals(op);
         boolean configure="mindflow.configureExecution".equals(op);
-        boolean write=configure || "mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op);
+        boolean queue="mindflow.queue".equals(op);
+        if (queue && (!pinnedWorkspace() || !QueueControls.valid(input))) {
+            reject(cb,"请先核对当前会话和队列"); return;
+        }
+        boolean manage="mindflow.manageTask".equals(op);
+        if (manage && (!pinnedWorkspace() || !TaskManagement.valid(input))) {
+            reject(cb,"请核对任务名称和执行引擎"); return;
+        }
+        boolean write=manage || queue || configure || "mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op);
         if ((catalog || configure) && (snapshotRequired || awaitingView || !pinnedWorkspace()
                 || input==null || !WorkspaceProtocol.executionInput(input,configure))) {
             reject(cb,"请先核对当前任务和执行设备"); return;
@@ -463,9 +471,9 @@ public final class CloudClient implements AutoCloseable {
                 return;
             }
             if (error==null && (snapshot || write)) {
-                JSONObject view="mindflow.stopNode".equals(op) || (configure && output.has("snapshot"))
+                JSONObject view=manage || queue || "mindflow.stopNode".equals(op) || (configure && output.has("snapshot"))
                     ?output.optJSONObject("snapshot"):output;
-                if (configure && (!pageId.equals(projectedPage(view))
+                if ((manage || queue || configure) && (!pageId.equals(projectedPage(view))
                         || (view.has("connectionId") && !connectionId.equals(view.opt("connectionId"))))) {
                     cb.complete(null,UNKNOWN);
                     return;

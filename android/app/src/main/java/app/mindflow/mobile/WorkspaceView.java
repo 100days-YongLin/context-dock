@@ -78,9 +78,12 @@ public final class WorkspaceView extends FrameLayout {
     private WorkspaceTextFile textFile;
     private int textFileGeneration;
     private AlertDialog dialog;
+    private final WorkspaceTaskMenu taskMenu;
+    private final Button taskActions;
+    private boolean managing;
     private boolean configuring,catalogPending,executionSupported,executionEnabled;
     private String catalogKey="",confirmedThread="";
-    private boolean openCatalog;
+    private boolean openCatalog,accessOnly;
     private String draftSource="",draftTarget="";
     private JSONObject executionCatalog,executionControls;
 
@@ -134,6 +137,13 @@ public final class WorkspaceView extends FrameLayout {
         header.addView(ActionIcon.apply(stop,ActionIcon.Symbol.STOP));
         Button refresh=w.button("刷新",false,this::refresh);
         header.addView(ActionIcon.apply(refresh,ActionIcon.Symbol.REFRESH));
+        taskMenu=new WorkspaceTaskMenu(w,opened->{
+            dialog=opened;
+            opened.setOnDismissListener(d->{ if (dialog==opened) dialog=null; });
+        },this::manageTask);
+        taskActions=ActionIcon.apply(w.button("任务菜单",false,this::showTaskMenu),ActionIcon.Symbol.MORE);
+        taskActions.setVisibility(GONE);
+        header.addView(taskActions);
         content.addView(header);
         details=w.text("",12,w.muted,false);
         details.setBackgroundColor(w.surface);
@@ -189,6 +199,7 @@ public final class WorkspaceView extends FrameLayout {
         send=w.button("发送",true,this::sendMessage);
         toolbar=new WorkspaceComposer(w,editor,send,this::showAccessInfo,this::pickTextFile);
         toolbar.bindStop(stop);
+        toolbar.bindQueue(this::changeQueue);
         images=new WorkspaceImages(w,this::updateSend,this::status);
         continueCodex=w.button("用 Codex 继续",true,this::showExecution);
         continueCodex.setVisibility(GONE);
@@ -304,7 +315,7 @@ public final class WorkspaceView extends FrameLayout {
     public boolean back() {
         if (picker!=null) { dismissPicker(); return true; }
         if (closed || node==null || cover.getVisibility()==VISIBLE) return false;
-        if (writing || configuring || downloading) { status("操作处理中，请稍候。"); return true; }
+        if (writing || configuring || managing || downloading) { status("操作处理中，请稍候。"); return true; }
         open(null);
         return true;
     }
@@ -318,6 +329,10 @@ public final class WorkspaceView extends FrameLayout {
             && (node==null || (task!=null && (!task.unavailable || handoff(node) || historical(node)) && !str(node,"orcaSessionId").isEmpty()))
             && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")))
             && pendingFile.isEmpty() && (textFile==null || !textFile.active());
+        if (managing) {
+            managing=false;
+            status("任务变更结果未确认，请恢复后核对。");
+        }
         if (configuring) status("执行设置结果未确认，请恢复后核对。");
         configuring=catalogPending=openCatalog=false;
         confirmedThread="";
@@ -594,7 +609,7 @@ public final class WorkspaceView extends FrameLayout {
     private void refresh() { refresh(false); }
 
     private void refresh(boolean overlapHistory) {
-        if (closed || paused || reading || writing || downloading) return;
+        if (closed || paused || reading || managing || writing || downloading) return;
         handler.removeCallbacks(poll);
         reading=true;
         int token=generation;
@@ -881,6 +896,7 @@ public final class WorkspaceView extends FrameLayout {
         follow=false;
         updateJump();
         if (tasks || syncing) {
+            taskActions.setVisibility(GONE);
             badge.setVisibility(GONE);
             subtitle.setTooltipText(null);
             setLabel(subtitle,syncing?(preview==null?"正在同步对话…":"近期消息 · 正在同步…"):
@@ -920,7 +936,60 @@ public final class WorkspaceView extends FrameLayout {
         return activeBelow;
     }
 
+    private boolean canManage() {
+        return node!=null && task!=null && !paused && !closed && !verifying && !checkingWrite
+            && !managing && !writing && !configuring && !downloading && !images.busy()
+            && pendingFile.isEmpty() && (textFile==null || !textFile.active())
+            && content.getVisibility()==VISIBLE && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")));
+    }
+
+    private void showTaskMenu() {
+        if (!canManage() || dialog!=null && dialog.isShowing()) return;
+        hideKeyboard();
+        toolbar.dismiss();
+        taskMenu.show(owner(),page,node);
+    }
+
+    private void manageTask(String expected,WorkspaceTaskMenu.Action action,JSONObject input,
+                            java.util.function.Consumer<String> finish) {
+        if (!canManage() || !expected.equals(owner()) || !action.allowed(node)
+                || !TaskManagement.available(node,input)) {
+            finish.accept("任务或权限已变化，请重新核对。");
+            return;
+        }
+        // Invalidate older polls before allowing the receipt to select another task.
+        int token=++generation;
+        handler.removeCallbacks(poll);
+        opening=null;
+        reading=catalogPending=openCatalog=false;
+        managing=checkingWrite=true;
+        snapshotUntil=0;
+        api("mindflow.manageTask",input,(result,error)->{
+            if (token!=generation || paused || closed) return;
+            managing=checkingWrite=false;
+            JSONObject next=error==null && expected.equals(owner())
+                ?WorkspaceTaskMenu.receipt(result,input,snapshotConnection):null;
+            if (next==null || !canManage()) {
+                finish.accept(writeReason(error)+"未确认变更，请核对后重试。");
+                refresh();
+                return;
+            }
+            finish.accept(null);
+            // A write receipt has one page, even for an all-pages grant. Keep
+            // the pinned directory and revalidate via the normal snapshot read.
+            if (action==WorkspaceTaskMenu.Action.RENAME) {
+                setLabel(title,str(next,"title"));
+                refresh();
+            } else {
+                page=array(result.optJSONObject("snapshot"),"pages").optJSONObject(0);
+                node=null;
+                open(next);
+            }
+        });
+    }
+
     private void paintControls() {
+        taskActions.setVisibility(WorkspaceTaskMenu.visible(node)?VISIBLE:GONE);
         task=new WorkspaceTaskState(node,chat);
         String state=task.state;
         badge.setVisibility(VISIBLE);
@@ -1013,6 +1082,8 @@ public final class WorkspaceView extends FrameLayout {
         String hint=answer?"":task.warning(node);
         if (answered.contains(key)) hint="请在电脑核对此问题的答复状态。";
         if (pending && !answer && hint.isEmpty()) hint="请在电脑上核对提问和答复状态。";
+        if (task.paused && Boolean.TRUE.equals(node.opt("canResumeQueue")) && QueueControls.read(node)!=null)
+            hint="队列已暂停，点开待发队列核对并恢复。";
         if (compose && hint.isEmpty()) {
             if (task.failed || task.paused) hint="请在电脑核对并恢复队列。";
             else hint=task.issue("");
@@ -1025,6 +1096,53 @@ public final class WorkspaceView extends FrameLayout {
         setLabel(guidance,hint);
         guidance.setVisibility(hint.isEmpty()?GONE:VISIBLE);
         updateSend();
+    }
+
+    // Queue operations own the write slot, never the editor, attachments or a runNode receipt.
+    private void changeQueue(QueueControls.Change change) {
+        if (paused || closed || node==null || task==null || !bar.isShown()) return;
+        if (writing || checkingWrite || configuring || downloading || verifying || images.busy()
+                || !pendingFile.isEmpty() || (textFile!=null && textFile.active())) {
+            status("操作处理中，请稍后核对队列。");
+            return;
+        }
+        JSONObject input=change.request(page,node);
+        if (input==null || task.blocked || task.pending || task.unavailable || task.failed || task.plan
+                || (task.running && "sendNow".equals(input.opt("op")))
+                || (cloud!=null && !cloud.canRetain(workspaceKey,str(page,"id")))) {
+            status("会话或队列状态已变化，请刷新后核对。");
+            refresh();
+            return;
+        }
+        String original=owner();
+        int token=++generation;
+        handler.removeCallbacks(poll);
+        opening=null;
+        catalogPending=reading=false;
+        snapshotUntil=0;
+        writing=true;
+        hideKeyboard();
+        enable(stop,false);
+        updateSend();
+        status("正在更新队列…");
+        api("mindflow.queue",input,(result,error)->{
+            if (generation!=token || closed || paused || !original.equals(owner())) return;
+            writing=false;
+            checkingWrite=true;
+            JSONObject snap=result==null?null:result.optJSONObject("snapshot");
+            JSONObject updated=sentTo(snap,str(input,"pageId"))
+                ?find(array(array(snap,"pages").optJSONObject(0),"nodes"),str(input,"nodeId")):null;
+            boolean confirmed=error==null && QueueControls.acknowledged(input,updated)
+                && original.equals(owner(page,updated))
+                && (!snap.has("connectionId") || snapshotConnection.equals(snap.opt("connectionId")));
+            if (!confirmed) {
+                status(writeReason(error)+"队列操作未确认，请核对队列和对话，勿重复操作。");
+            } else {
+                status("");
+                Toast.makeText(activity,"队列已更新",Toast.LENGTH_SHORT).show();
+            }
+            refresh();
+        });
     }
 
     private String continuationHint(boolean settings) {
@@ -1089,7 +1207,8 @@ public final class WorkspaceView extends FrameLayout {
     private String executionKey() {
         return scope(owner())+scope(executionWorker(node))+handoff(node)+unconfirmed(node)+executionAllowed()
             +scope(executionHost(node))+scope(str(node,"model"))
-            +scope(str(node,"effort"))+node.optBoolean("backgroundBrowser");
+            +scope(str(node,"effort"))+node.optBoolean("backgroundBrowser")
+            +scope(str(node,"accessMode"))+scope(taskLimit(node));
     }
 
     private void clearExecution() {
@@ -1131,8 +1250,11 @@ public final class WorkspaceView extends FrameLayout {
     void showExecution() { loadExecution(true); }
 
     // Optional directory reads never occupy the transcript's reading flag or poll timer.
-    private void loadExecution(boolean manual) {
+    private void loadExecution(boolean manual) { loadExecution(manual,false); }
+
+    private void loadExecution(boolean manual,boolean permission) {
         if (!canConfigure() || dialog!=null && dialog.isShowing()) return;
+        if (manual) accessOnly=permission;
         if (catalogPending) { openCatalog|=manual; return; }
         openCatalog=manual;
         String expected=executionKey();
@@ -1153,6 +1275,7 @@ public final class WorkspaceView extends FrameLayout {
                 toolbar.bindExecution(null,false,null);
                 if (handoff(node) || historical(node) || task.unavailable) { paintControls(); images.verified(false); }
                 if (openCatalog || handoff(node)) status("未能核对执行机，请刷新任务后重试。");
+                if (openCatalog && accessOnly) accessDetails(null);
                 return;
             }
             executionEnabled=true;
@@ -1161,12 +1284,14 @@ public final class WorkspaceView extends FrameLayout {
             toolbar.bindExecution(executionControls,true,actions);
             if (handoff(node) || historical(node) || task.unavailable) { paintControls(); images.verified(canPickImages()); }
             JSONObject setting=effective(catalog);
-            if (openCatalog) new ExecutionForm(catalog,expected,str(setting,"workerId"),str(setting,"model"),false).show();
+            if (openCatalog && accessOnly) accessDetails(catalog);
+            else if (openCatalog) new ExecutionForm(catalog,expected,str(setting,"workerId"),str(setting,"model"),false).show();
         });
     }
 
     private void configure(String expected,JSONObject input) {
-        if (!canConfigure() || !expected.equals(executionKey())) {
+        if (!canConfigure() || !expected.equals(executionKey()) || !expected.equals(catalogKey)
+                || (input.has("accessLimit") && taskLimit(executionCatalog).isEmpty())) {
             status("任务或执行机已变化，请重新选择。");
             return;
         }
@@ -1211,6 +1336,7 @@ public final class WorkspaceView extends FrameLayout {
         final LinearLayout form=w.box(true);
         final Spinner workers,models,efforts;
         final CheckBox browser,children;
+        final ComposerExecution.TaskAccess access;
         JSONArray workerRows,modelRows,effortRows;
 
         ExecutionForm(JSONObject catalog,String expected,String worker,String model,boolean include) {
@@ -1220,6 +1346,8 @@ public final class WorkspaceView extends FrameLayout {
             this.expected=expected;
             w.pad(form,20,8);
             workers=choice("执行机");
+            access=taskLimit(catalog).isEmpty()?null:new ComposerExecution.TaskAccess(w,catalog);
+            if (access!=null) form.addView(access,-1,-2);
             models=choice("Codex 模型");
             efforts=choice("推理强度");
             browser=toggle("后台浏览器",effective(catalog).optBoolean("backgroundBrowser"));
@@ -1279,6 +1407,7 @@ public final class WorkspaceView extends FrameLayout {
 
         void loadModels() {
             JSONObject worker=workerRows.optJSONObject(workers.getSelectedItemPosition());
+            if (access!=null) access.worker(worker);
             browser.setEnabled(browserSupported(worker));
             if (!browser.isEnabled()) browser.setChecked(false);
             modelRows=array(worker,"models");
@@ -1319,17 +1448,51 @@ public final class WorkspaceView extends FrameLayout {
                     return;
                 }
                 opened.dismiss();
-                configure(expected,execution(page,node,worker,model,effort,browser.isChecked(),children.isChecked()));
+                JSONObject input=execution(page,node,worker,model,effort,browser.isChecked(),children.isChecked());
+                configure(expected,access==null?input:access.apply(input,catalog));
             });
         }
     }
 
     private void showAccessInfo() {
         if (paused || closed || verifying || task==null || node==null || !bar.isShown()) return;
-        dialog=new AlertDialog.Builder(activity)
-            .setTitle("直连权限范围")
-            .setMessage(WorkspaceProtocol.accessInfo(node))
-            .setPositiveButton("知道了",null).show();
+        if (canConfigure()) loadExecution(true,true);
+        else accessDetails(null);
+    }
+
+    private void accessDetails(JSONObject catalog) {
+        if (taskLimit(catalog).isEmpty()) {
+            dialog=new AlertDialog.Builder(activity).setTitle("直连权限范围")
+                .setMessage(WorkspaceProtocol.accessInfo(node)).setPositiveButton("知道了",null).show();
+            return;
+        }
+        JSONObject setting=effective(catalog);
+        String host=str(setting,"workerId"),model=str(setting,"model"),expected=catalogKey;
+        JSONObject worker=option(array(catalog,"workers"),host);
+        // A shield tap must never implicitly change device, model or thread.
+        if (!readyWorker(worker) || model.isEmpty() || (handoff(node)?!host.equals(executionWorker(node)):
+                !direct(node) || historical(node) || !"codex".equals(str(node,"agent")))) {
+            String limit="default".equals(taskLimit(catalog))?"仅使用默认权限":"遵循执行机本机授权";
+            dialog=new AlertDialog.Builder(activity).setTitle("任务权限 · "+limit)
+                .setMessage("请先在执行设置中确认可用的 Codex 执行机。手机不能更改设备授权。")
+                .setNegativeButton("取消",null).setPositiveButton("执行设置",(source,which)->{
+                    if (source==dialog && catalog==executionCatalog && canConfigure() && expected.equals(executionKey()))
+                        new ExecutionForm(catalog,expected,host,model,false).show();
+                }).show();
+            return;
+        }
+        ComposerExecution.TaskAccess access=new ComposerExecution.TaskAccess(w,catalog);
+        access.worker(worker);
+        w.pad(access,20,12);
+        ScrollView scroll=new ScrollView(activity);
+        scroll.addView(access);
+        dialog=new AlertDialog.Builder(activity).setTitle("当前任务 · 直连权限").setView(scroll)
+            .setNegativeButton("取消",null).setPositiveButton("应用",(source,which)->{
+                if (source!=dialog || catalog!=executionCatalog) return;
+                JSONObject input=execution(page,node,host,model,str(setting,"effort"),setting.optBoolean("backgroundBrowser"),false);
+                access.apply(input,catalog);
+                if (input.has("accessLimit")) configure(expected,input);
+            }).show();
     }
 
     private void edited() {

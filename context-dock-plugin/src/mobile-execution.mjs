@@ -3,6 +3,7 @@ import {createHmac} from 'node:crypto'
 export const catalog='mindflow.executionCatalog',configure='mindflow.configureExecution'
 const binding=['pageId','nodeId','expectedSessionId']
 const choices=['workerId','model','effort','backgroundBrowser','includeChildren']
+const validLimit=v=>v==='default' || v==='inherit'
 const record=v=>v && typeof v==='object' && !Array.isArray(v)
 const exact=(obj,keys)=>record(obj) && Object.keys(obj).length===keys.length && keys.every(k=>Object.hasOwn(obj,k))
 const clean=v=>typeof v==='string' && v.length<=256 && !/[\p{C}]/u.test(v)
@@ -15,7 +16,12 @@ const reject=()=>{throw Object.assign(Error('请刷新并核对可选设备、�
 export function checkExecution(body) {
   if (!exact(body,['name','input'])) reject()
   const {name,input}=body
-  if (![catalog,configure].includes(name) || !exact(input,name===catalog?binding:[...binding,...choices]) ||
+  const fields=name===configure?[...binding,...choices]:binding
+  if (name===configure && record(input) && Object.hasOwn(input,'accessLimit')) {
+    if (!validLimit(input.accessLimit)) reject()
+    fields.push('accessLimit')
+  }
+  if (![catalog,configure].includes(name) || !exact(input,fields) ||
       !id(input.pageId) || !id(input.nodeId) || !clean(input.expectedSessionId)) reject()
   if (name===configure && (!id(input.workerId) || !/^[0-9a-f]{64}$/.test(input.workerId) || !model(input.model) || input.effort!=='' && !effort(input.effort) ||
       typeof input.backgroundBrowser!=='boolean' || typeof input.includeChildren!=='boolean')) reject()
@@ -73,13 +79,19 @@ export function executionOptions(raw,target,device) {
   const current=raw.effective ?? raw.current ?? raw
   const workerId=workers.find(w=>handles.get(w.workerId)===current.workerId)?.workerId || ''
   const affectedCount=Number.isSafeInteger(raw.affectedCount) && raw.affectedCount>0?raw.affectedCount:1
-  return {view:{workers,workerId,...executionFields(current),affectedCount},resolve(input){
+  // Only the task catalog declares support. Device accessMode is display-only.
+  const supported=Object.hasOwn(raw,'accessLimit') && validLimit(raw.accessLimit)
+  return {view:{workers,workerId,...executionFields(current),affectedCount,
+    ...(supported && {accessLimit:raw.accessLimit})},resolve(input){
+    const specified=Object.hasOwn(input,'accessLimit')
+    if (specified && (!supported || !validLimit(input.accessLimit))) reject()
     const worker=workers.find(w=>w.workerId===input.workerId)
     if (!worker?.ready || input.backgroundBrowser && !worker.backgroundBrowser) reject()
     const option=worker.models.find(m=>m.model===input.model) ||
       (input.model==='default' && worker.models.find(m=>m.isDefault))
     if (!option || (input.effort && !option.efforts.includes(input.effort))) reject()
     return {...target,workerId:handles.get(worker.workerId),model:input.model,effort:input.effort,
-      backgroundBrowser:input.backgroundBrowser,includeChildren:input.includeChildren}
+      backgroundBrowser:input.backgroundBrowser,includeChildren:input.includeChildren,
+      ...(specified && {accessLimit:input.accessLimit})}
   }}
 }

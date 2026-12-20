@@ -216,7 +216,7 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
       try {
         const body=await jsonBody(req,4*1024*1024)
         check(s,device)
-        const write=['mindflow.runNode','mindflow.stopNode'].includes(body.name)
+        const write=['mindflow.runNode','mindflow.stopNode','mindflow.queue'].includes(body.name)
         const download=body.name==='mindflow.claimDelivery'
         if (download) limit(s.rates,'download:'+device.id,12,now())
         if (write) limit(s.rates,'write:'+device.id,20,now())

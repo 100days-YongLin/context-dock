@@ -43,29 +43,45 @@ final class WorkspaceProtocol {
         return result;
     }
 
-    // Only the projected mode includes both the worker setting and Hub limit.
+    // The projected ceiling can exceed the task's own limit.
     static String accessLabel(JSONObject node) {
         if (historical(node) && !handoff(node)) return "历史对话不代表当前执行设备的权限";
         if ((direct(node) || handoff(node)) && str(node,"planId").isEmpty() && (handoff(node) || !"offline".equals(str(node,"liveState")))
                 && !str(node,"orcaSessionId").isEmpty()) {
-            if ("default".equals(str(node,"accessMode"))) return "执行设备下次直连的有效范围为默认权限";
-            if ("full".equals(str(node,"accessMode"))) return "执行设备下次直连的有效范围为完全访问权限";
+            return deviceLimit(node);
         }
-        return "服务器未确认执行设备下次直连的有效范围";
+        return "设备授权上限未确认";
     }
 
     static String accessInfo(JSONObject node) {
-        return accessLabel(node)+"。手机只能查看，不能更改权限。\n\n"
+        return accessLabel(node)+"。手机不能更改设备授权，任务的实际权限还可能受到限制。\n\n"
             +"默认权限\n遵循引擎的默认限制。\n\n"
             +"完全访问权限\n允许读写工作区外的文件、执行命令。\n\n"
             +"执行机的本机 Dashboard 可设置权限，开启完全访问需在该设备确认，Hub 管理员仍可限制权限。\n\n"
             +"设置从下一轮起生效，适用于这台电脑所有项目的直连任务，包括手机派发的任务和各级直连子任务。不会自动答复待确认问题。其他设备的权限各自独立。";
     }
 
+    static boolean validLimit(String value) {
+        return "default".equals(value) || "inherit".equals(value);
+    }
+
+    // Only the top-level catalog field advertises task control. A worker's
+    // accessMode and the effective execution settings cannot grant it.
+    static String taskLimit(JSONObject catalog) {
+        String value=str(catalog,"accessLimit");
+        return validLimit(value)?value:"";
+    }
+
+    static String deviceLimit(JSONObject worker) {
+        String mode=str(worker,"accessMode");
+        String ceiling="full".equals(mode)?"完全访问权限":"default".equals(mode)?"默认权限":"未确认";
+        return "设备授权上限 · "+ceiling;
+    }
+
     // Only compare known nested shapes projected by mobile-actions.
     // Unknown or malformed nested values must still trigger a redraw.
     private static boolean sameField(String key, Object left, Object right) {
-        if ("extraParentIds".equals(key) || "queuePreview".equals(key)) {
+        if ("extraParentIds".equals(key) || "queuePreview".equals(key) || "taskAgents".equals(key)) {
             if (!(left instanceof JSONArray) || !(right instanceof JSONArray)) return false;
             JSONArray a=(JSONArray)left, b=(JSONArray)right;
             if (a.length()!=b.length() || ("queuePreview".equals(key) && a.length()>MAX_QUEUE_PREVIEWS)) return false;
@@ -245,7 +261,10 @@ final class WorkspaceProtocol {
     }
 
     static boolean executionInput(JSONObject input,boolean configure) {
-        if (input==null || input.length()!=(configure?8:3) || str(input,"pageId").trim().isEmpty()
+        if (input==null) return false;
+        boolean limited=input.has("accessLimit");
+        if (limited && (!configure || taskLimit(input).isEmpty())) return false;
+        if (input.length()!=(configure?(limited?9:8):3) || str(input,"pageId").trim().isEmpty()
                 || str(input,"nodeId").trim().isEmpty() || !(input.opt("expectedSessionId") instanceof String)) return false;
         return !configure || (str(input,"workerId").matches("[0-9a-f]{64}") && str(input,"model").matches("[a-zA-Z0-9][a-zA-Z0-9._+-]{0,159}")
             && input.opt("effort") instanceof String && str(input,"effort").matches("(?:[a-z][a-z0-9_-]{0,31})?")
@@ -259,6 +278,12 @@ final class WorkspaceProtocol {
             return target(page,node).put("workerId",workerId).put("model",model).put("effort",effort)
                 .put("backgroundBrowser",browser).put("includeChildren",children);
         } catch (JSONException e) { throw new IllegalArgumentException(e); }
+    }
+
+    static JSONObject withTaskLimit(JSONObject input,JSONObject catalog,String selected) {
+        if (taskLimit(catalog).isEmpty() || !validLimit(selected)) throw new IllegalArgumentException();
+        try { return input.put("accessLimit",selected); }
+        catch (JSONException e) { throw new IllegalArgumentException(e); }
     }
 
     static JSONObject message(JSONObject page, JSONObject node, String text, String questionId) {

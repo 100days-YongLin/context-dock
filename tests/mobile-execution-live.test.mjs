@@ -56,7 +56,7 @@ test('Ubuntu relay hands an offline Orca task to '+destination+' and keeps prior
   for (const [workerId,label] of [['mini','Test Mini'],['laptop','MacBook Pro']])
     await worker('heartbeat',{workerId,label,agents:[],capabilities:{snapshotProjects:['repo'],
     directEngines:{codex:true},directStatus:{codex:'ready'},directModels:{codex:[{id:'test-model',efforts:['high']}]},
-    backgroundBrowser:true,accessMode:'default',accessLimit:true}})
+    backgroundBrowser:true,accessMode:'full',accessLimit:true}})
   const settings={...target,model:'test-model',effort:'high',backgroundBrowser:true,includeChildren:false}
   const config=path.join(root,'config.json')
   fs.writeFileSync(config,JSON.stringify({url,token:authToken,accounts:[{username:'owner',pageId:'p'}]}),{mode:0o600})
@@ -79,11 +79,13 @@ test('Ubuntu relay hands an offline Orca task to '+destination+' and keeps prior
   const {workerId}=catalog.workers.find(w=>w.ready && w.label===(destination==='mini'?'Test Mini':'MacBook Pro'))
   const pending=destination==='laptop'?before:card(await phone('configureExecution',{...settings,workerId}))
   assert.equal(pending.executionPending,true)
+  assert.equal(pending.accessMode,'default')
   assert.equal(pending.runtime,'direct')
   assert.equal(pending.orcaSessionId,old)
   assert.equal(pending.workerId,workerId)
   assert.equal(pending.backgroundBrowser,destination==='mini')
   const selected=await phone('executionCatalog')
+  assert.equal(selected.workers.find(w=>w.workerId===workerId).accessMode,'full')
   assert.equal(selected.workerId,pending.workerId)
   assert.equal(selected.backgroundBrowser,pending.backgroundBrowser)
   assert.notEqual(pending.liveState,'offline')
@@ -102,7 +104,7 @@ test('Ubuntu relay hands an offline Orca task to '+destination+' and keeps prior
   assert.equal(job.payload.node.prompt,'continue')
   assert.match(job.payload.projectSnapshot.context,/earlier/)
   await worker('result',{workerId:destination,jobId:job.jobId,ok:true,result:{workerId:destination,orcaSessionId:next,
-    execWorkDir:'/fixture/restored',delivery:'confirmed',mode:'launched'}})
+    execWorkDir:'/fixture/.mindflow-'+'a'.repeat(64)+'/project',delivery:'confirmed',mode:'launched'}})
   const bound=card(await run)
   assert.equal(bound.orcaSessionId,next)
   assert.equal(bound.executionPending,undefined)
@@ -116,11 +118,63 @@ test('Ubuntu relay hands an offline Orca task to '+destination+' and keeps prior
   assert.deepEqual(current.entries.map(e=>e.text),['earlier','命令 · 已完成','continue'])
   assert.equal(current.state,'working')
   await worker('heartbeat',{workerId:destination,agents:[{orcaSessionId:next,state:'working',agent:'codex',
-    runtime:'direct',updatedAt:Date.now()}],capabilities:{directEngines:{codex:true},accessLimit:true}})
+    runtime:'direct',updatedAt:Date.now()}],capabilities:{directEngines:{codex:true},accessMode:'full',accessLimit:true}})
+  assert.equal(card(await phone('getSnapshot',{})).accessMode,'default')
   assert.equal(card(await phone('getSnapshot',{})).canQueue,true)
   const follow={...send,expectedSessionId:next,promptOverride:'follow',requestId:'two'}
   const queued=await phone('runNode',follow)
   assert.equal(queued.dispatchQueued,true)
   assert.equal(card(queued).queueCount,1)
   await assert.rejects(phone('runNode',follow),{statusCode:409})
+})
+
+test('task and ancestor limits narrow the phone card without changing the selected device catalog',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'mf-mobile-limit-'))
+  const workerId='book',sid='11111111-1111-8111-8111-111111111111'
+  const target={pageId:'p',nodeId:'child',expectedSessionId:sid}
+  const base={host:workerId,runtime:'direct',agent:'codex',model:'default',workDir:'/fixture',inputs:[],outputs:[]}
+  const nodes=[{...base,id:'root'},{...base,id:'middle',parentId:'root'},{...base,id:'other'},
+    {...base,id:'child',orcaSessionId:sid,parentId:'other',extraParentIds:['middle'],accessLimit:'inherit'}]
+  const file=path.join(root,'hub-state.json')
+  fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',projectHost:workerId,workDir:'/fixture',nodes}]}))
+  const authToken='fixture-token'
+  const {server}=createStandaloneHub({dataDir:root,authToken,nativeOnly:true,defaultWorker:workerId})
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(async()=>{
+    server.closeAllConnections()
+    await new Promise(resolve=>server.close(resolve))
+    fs.rmSync(root,{recursive:true,force:true})
+  })
+  const url='http://127.0.0.1:'+server.address().port
+  const beat=await fetch(url+'/api/worker/heartbeat',{method:'POST',headers:{authorization:'Bearer '+authToken},
+    body:JSON.stringify({workerId,label:'Book',agents:[{orcaSessionId:sid,agent:'codex',runtime:'direct',state:'done',updatedAt:Date.now()}],
+      capabilities:{nativeOnly:true,orcaAvailable:false,accessMode:'full',accessLimit:true,directEngines:{codex:true},
+        directStatus:{codex:'ready'},directModels:{codex:[{id:'sample',efforts:[],isDefault:true}]}}})})
+  assert.equal((await beat.json()).ok,true)
+  const config=path.join(root,'config.json')
+  fs.writeFileSync(config,JSON.stringify({url,token:authToken,accounts:[{username:'owner',pageId:'p'}]}),{mode:0o600})
+  const relay=hubDevices(config,{hasAccount:()=>true,verify:()=>({username:'owner'})}).get('owner')
+  const phone=async(op,input)=>(await relay.request({name:'mindflow.'+op,input},'fixture-phone',AbortSignal.timeout(5000))).output
+  const card=async()=> (await phone('getSnapshot',{})).pages[0].nodes.find(n=>n.id==='child')
+  const set=async(nodeId,accessLimit)=>{
+    const binding={...target,nodeId,expectedSessionId:nodeId==='child'?sid:''}
+    const catalog=await phone('executionCatalog',binding)
+    assert.equal(catalog.workers[0].accessMode,'full')
+    await phone('configureExecution',{...binding,workerId:catalog.workers[0].workerId,model:'default',effort:'',
+      includeChildren:false,backgroundBrowser:false,accessLimit})
+  }
+  assert.equal((await card()).accessMode,'full')
+  await set('root','default')
+  assert.equal((await card()).accessMode,'default')
+  assert.equal((await phone('executionCatalog',target)).accessLimit,'inherit')
+  await set('child','inherit')
+  assert.equal((await card()).accessMode,'default')
+  await set('root','inherit')
+  assert.equal((await card()).accessMode,'full')
+  await set('child','default')
+  assert.equal((await card()).accessMode,'default')
+  assert.equal((await card()).effectiveAccessLimit,undefined)
+  assert.equal((await phone('executionCatalog',target)).workers[0].accessMode,'full')
+  assert.ok(!fs.readFileSync(file,'utf8').includes('effectiveAccessLimit'))
 })

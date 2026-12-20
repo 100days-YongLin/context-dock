@@ -5,6 +5,7 @@ import {buildTaskHandoff,resolveSessionOwnerHost} from './handoff.mjs'
 import {wouldCreateCycle,dispatchSource} from './parents.mjs'
 import {isCodexThread,requireManaged} from './codex-native.mjs'
 import {isDirectSid,runtimeOf} from './direct-worker.mjs'
+import {taskScope} from './hub-access.mjs'
 
 const refuse=message=>Object.assign(Error(message),{notSent:true})
 
@@ -295,7 +296,7 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
   // Recheck before handing the transcript to a newly registered worker.
   function claim(worker) {
     return worker.queue.splice(0).filter(job=>{
-      if (!nativeOnly && !job.type.startsWith('direct:') && !job.payload?.[queueCheck]) return true
+      if (!nativeOnly && !job.type.startsWith('direct:') && !job.payload?.[queueCheck] && !job.payload?.[taskScope]) return true
       const pending=pendingJobs.get(job.jobId)
       if (!pending) return false
       try {

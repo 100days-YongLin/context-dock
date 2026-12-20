@@ -51,7 +51,12 @@ async function fixture(t) {
   const hubs=hubDevices(config,{hasAccount:()=>true,verify:()=>({username:f.owner})})
   f.request=async(name,input=target)=>{
     const {output}=await hubs.get(f.owner).request({name,input},'fixture-ticket',AbortSignal.timeout(5000))
-    assert.doesNotMatch(JSON.stringify(output),/internal-|private|adminToken|workDir|accessLimit/)
+    const projected={...output}
+    if (name===catalog && Object.hasOwn(projected,'accessLimit')) {
+      assert.ok(['default','inherit'].includes(projected.accessLimit))
+      delete projected.accessLimit
+    }
+    assert.doesNotMatch(JSON.stringify(projected),/internal-|private|adminToken|workDir|accessLimit/)
     return output
   }
   return f
@@ -77,6 +82,48 @@ test('Ubuntu relay resolves a share-bound device, validates current options and 
   assert.equal(node.backgroundBrowser,true)
   assert.deepEqual(calls.at(-1),{name:configure,input:{...target,...choice,workerId:'internal-one'}})
   assert.equal(calls.filter(c=>c.name===catalog).length,2)
+})
+
+test('relay keeps the task limit separate from device access and forwards explicit choices only',async t=>{
+  const {options,request,calls,node}=await fixture(t)
+  const worker=options.workers[0]
+  Object.assign(worker,{accessMode:'full',accessLimit:'default'})
+  options.effective={...choice,workerId:worker.workerId,accessLimit:'default'}
+  node.accessLimit='inherit'
+  const legacy=await request(catalog)
+  assert.ok(!Object.hasOwn(legacy,'accessLimit'))
+  assert.equal(legacy.workers[0].accessMode,'full')
+  const input={...target,...choice,workerId:legacy.workerId}
+  for (const [current,accessLimit] of [['inherit','default'],['default','inherit']]) {
+    options.accessLimit=current
+    const view=await request(catalog)
+    assert.equal(view.accessLimit,current)
+    assert.equal(view.workers[0].accessMode,'full')
+    const includeChildren=accessLimit==='default'
+    await request(configure,{...input,includeChildren,accessLimit})
+    assert.deepEqual(calls.filter(c=>c.name===catalog).at(-1).input,
+      {...target,...(includeChildren && {includeChildren:true})})
+    assert.deepEqual(calls.filter(c=>c.name===configure).at(-1).input,
+      {...input,workerId:worker.workerId,includeChildren,accessLimit})
+  }
+  await request(configure,input)
+  assert.ok(!Object.hasOwn(calls.filter(c=>c.name===configure).at(-1).input,'accessLimit'))
+})
+
+test('relay refuses elevated, malformed or unsupported task limits before writing',async t=>{
+  const {options,request,calls}=await fixture(t)
+  options.accessLimit='inherit'
+  const input={...target,...choice,workerId:(await request(catalog)).workerId}
+  for (const accessLimit of ['full','DEFAULT','inherit ','',true,0,null,{},['default'],undefined])
+    await assert.rejects(request(configure,{...input,accessLimit}),{statusCode:403})
+  await assert.rejects(request(catalog,{...target,accessLimit:'default'}),{statusCode:403})
+  await assert.rejects(request(configure,{...input,accessMode:'full',accessLimit:'inherit'}),{statusCode:403})
+  for (const accessLimit of [undefined,'full',true,null,['default'],{mode:'inherit'}]) {
+    options.accessLimit=accessLimit
+    assert.ok(!Object.hasOwn(await request(catalog),'accessLimit'))
+    await assert.rejects(request(configure,{...input,accessLimit:'inherit'}),{statusCode:403})
+  }
+  assert.ok(!calls.some(c=>c.name===configure))
 })
 
 test('execution selection cannot cross grants, sessions or stale catalogs or override permissions',async t=>{

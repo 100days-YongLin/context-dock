@@ -99,13 +99,14 @@ test('an explicit Mini selection survives preview and uses only an authorized sn
   assert.equal(jobs[0].payload.node.effort,'high')
 })
 
-test('an exact previously verified root works without a project host or snapshot, restricted to default permissions',async t=>{
+test('an exact previously verified root inherits device policy without a project host or snapshot',async t=>{
   const {show,send,jobs,execution}=await fixture(t,{local:true})
   assert.equal(show().executionWorkerId,mac)
   assert.throws(()=>execution.action({...query,workerId:mini,model:'default'},true))
   await send()
-  assert.equal(jobs[0].type,'direct:restricted')
-  assert.equal(jobs[0].payload.accessLimit,'default')
+  assert.equal(jobs[0].type,'direct:runNode')
+  assert.equal(jobs[0].payload.accessLimit,undefined)
+  assert.equal(jobs[0].payload.accessMode,undefined)
   assert.equal(jobs[0].payload.workDir,workDir)
   assert.match(jobs[0].payload.node.teamRoster,/previous background/)
 })

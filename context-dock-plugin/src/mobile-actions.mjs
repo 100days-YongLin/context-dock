@@ -1,3 +1,5 @@
+import {manageTask,checkManageTask,taskControls,taskMutation} from './mobile-manage-task.mjs'
+import {queueAction,checkQueue,queueControls,resolveQueue,verifyQueueResult} from './mobile-queue.mjs'
 import {catalog,configure,checkExecution,executionFields,executionOptions,workerHandle} from './mobile-execution.mjs'
 import {hubDeliveries,hubBytes} from './mobile-hub-files.mjs'
 import {mobileFiles} from './mobile-files.mjs'
@@ -124,10 +126,11 @@ function photoTarget(n,owner,scope) {
 
 // Queue cards may be delegations, attachment wrappers or generated context.
 // Never use an error, attachment name, prompt fallback or sender as a preview.
-function queuePreview(n) {
+function queuePreview(n,items=backlog(n)) {
   const result=[]
-  for (const q of backlog(n)) {
-    if (!q || staleItem(n,q) || q.dispatchedBy || q.workflow || q.subagentLaunch || q.questionRelay || q.answerQuestion ||
+  for (const q of items) {
+    if (!q || staleItem(n,q) || q.dispatchedBy || q.supersedesItemId || /^q_mcp_/i.test(q.id) ||
+        q.workflow || q.subagentLaunch || q.questionRelay || q.answerQuestion ||
         q.hidden || q.private || q.targetWorkDir || q.questionId ||
         q.role && q.role!=='user' || q.kind && q.kind!=='message' ||
         [q.images,q.files,q.fileMeta,q.imageMeta].some(a=>a?.length)) continue
@@ -141,6 +144,14 @@ function queuePreview(n) {
   return result
 }
 
+const queueText=(node,item)=>queuePreview(node,[item])[0]
+
+export function mobileQueueMutation(snap,input,device) {
+  const page=findMobilePage(snap,input.pageId)
+  const node=findTask(page,input.nodeId)
+  return resolveQueue(input,node,queueControls(node,lookup(snap)(node),page.id,device,queueText))
+}
+
 function isoTime(...values) {
   for (const v of values) {
     const ms=typeof v==='number'?v:typeof v==='string' && /^\d{4}-\d\d-\d\dT/.test(v)?Date.parse(v):0
@@ -149,14 +160,19 @@ function isoTime(...values) {
   return ''
 }
 
-// Only the Hub's online host catalog incorporates the administrator's limit.
-// A persisted node, a raw Worker mode and the sharing Mac are not authorities.
+// Keep the device ceiling in the catalog. A Hub-computed task restriction
+// can narrow a known mode, never supply a missing mode or grant access.
+function taskAccess(n,device) {
+  const mode=device?.accessMode
+  if (mode!=='default' && mode!=='full') return {}
+  return {accessMode:n.effectiveAccessLimit==='default'?'default':mode}
+}
+
 function accessInfo(n,{hub,host,device,session,uncertain}) {
   if (n.executionPending || !hub || runtime(n)!=='direct' || n.planId || uncertain || host!==n.sessionHost ||
       n.host!==host || session?.runtime!=='direct' || session.agent!==n.agent ||
       session.state==='offline' || n.liveState==='offline') return {}
-  const mode=device?.accessMode
-  return mode==='default' || mode==='full'?{accessMode:mode}:{}
+  return taskAccess(n,device)
 }
 
 function nodeInfo(n,owner) {
@@ -238,7 +254,7 @@ function executionView(n,pageId,snap,source,scope,device,receipt) {
   return {...fields,executionPending:true,workerId,runtime:'direct',agent:'codex',canQueue:false,
     host:label && label!==host?.id && !/[\\/\p{C}]/u.test(label)?label.slice(0,96):'目标设备',
     ...executionFields(selected || n.executionEffective || {}),
-    ...(host?.online && ['default','full'].includes(host.accessMode) && {accessMode:host.accessMode}),
+    ...(host?.online && taskAccess(n,host)),
     ...(fields.canConfigureExecution && n.liveState==='offline' && {liveState:'idle'}),
     ...(fields.canConfigureExecution && {guidance:'已选择接手设备。发送普通消息后将新建 Codex 会话，保留原历史。'})}
 }
@@ -257,6 +273,8 @@ function view(snap,pageId,scope,device,receipt) {
     pendingQuestionKey:value(n.pendingQuestionKey),pendingQuestionTitle:text(n.pendingQuestionTitle,300),
     guidance:guidance(n),sessionBlocked:blocked(n),blocked:blocked(n) || n.liveState==='blocked',planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200),
     canSendImages:photoTarget(n,owner(n),scope),
+    ...queueControls(n,owner(n),pageId,device,queueText),
+    ...taskControls(n,scope,visibleIds),
     ...executionView(n,pageId,snap,owner(n),scope,device,receipt)
   }))
   return {...(scope.execution===true && {canConfigureExecution:true}),activePageId:pageId,pages:[{id:pageId,title:text(page.title,256),nodes}]}
@@ -442,7 +460,7 @@ async function orderedWrite(owner,pageId,name,input,call,project) {
   if (!tasks) writes.set(owner,tasks=new Map())
   const key=JSON.stringify([pageId,input.nodeId,input.expectedSessionId])
   const current=tasks.get(key)
-  const exclusive=name===stop || name===configure || input.answerQuestion===true
+  const exclusive=name===manageTask || name===queueAction || name===stop || name===configure || input.answerQuestion===true
   if (current && (current.exclusive || (exclusive && name!==stop)))
     deny('正在处理上一条指令，请稍后核对',429)
   const lane=name===stop || !current?{active:0,exclusive}:current
@@ -479,6 +497,16 @@ export async function mobileAction(body,pageId,call,device,scope={},owner=device
       return orderedWrite(owner,pageId,name,input,call,guarded=>projectAction(name,input,pageId,guarded,device,scope))
     return projectAction(name,input,pageId,call,device,scope)
   }
+  if (name===manageTask) {
+    if (scope.execution!==true || input?.pageId!==pageId) deny()
+    checkManageTask(body)
+    return orderedWrite(owner,pageId,name,input,call,guarded=>projectAction(name,input,pageId,guarded,device,scope))
+  }
+  if (name===queueAction) {
+    checkQueue(input)
+    if (input.pageId!==pageId) deny()
+    return orderedWrite(owner,pageId,name,input,call,guarded=>projectAction(name,input,pageId,guarded,device,scope))
+  }
   if (![snapshot,read,send,stop,claim].includes(name) || !input || typeof input!=='object' || Array.isArray(input)) deny()
   if (input.pageId!==undefined && input.pageId!==pageId) deny()
   const keys=name===snapshot?['pageId']:['pageId','nodeId','expectedSessionId']
@@ -500,6 +528,26 @@ async function projectAction(name,input,pageId,call,device,scope) {
   const sid=value(node.orcaSessionId)
   if (input.expectedSessionId!==undefined && input.expectedSessionId!==sid) deny('会话已切换，请刷新')
   const target={pageId,nodeId:node.id,expectedSessionId:sid}
+  if (name===manageTask) {
+    if (input.op==='sibling' && node.parentId) findTask(page,node.parentId)
+    const result=await call(name,taskMutation(node,input,device,scope))
+    const updated=findMobilePage(result?.snapshot,pageId)
+    const original=findTask(updated,node.id)
+    const task=findTask(updated,result.taskId)
+    const parentId=input.op==='child'?node.id:node.parentId || null
+    if (!valid(result.taskId) || value(original.orcaSessionId)!==sid ||
+        (input.op==='rename' ? task!==original : task===original ||
+          (task.parentId || null)!==parentId || task.extraParentIds?.length ||
+          input.op==='sibling' && ((original.parentId || null)!==parentId || !original.canCreateSibling))) deny('任务已变化，请刷新核对',409)
+    return {snapshot:view(result.snapshot,pageId,scope,device),taskId:result.taskId}
+  }
+  if (name===queueAction) {
+    const mutation=mobileQueueMutation(snap,input,device)
+    const result=await call(queueAction,mutation)
+    const after=findTask(findMobilePage(result?.snapshot,pageId),node.id)
+    verifyQueueResult(mutation,node,after)
+    return {snapshot:view(result.snapshot,pageId,scope,device)}
+  }
   if (name===catalog || name===configure) {
     if (!configurable(node,lookup(snap)(node))) deny()
     const query=input.includeChildren?{...target,includeChildren:true}:target

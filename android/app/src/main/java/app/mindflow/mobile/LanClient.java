@@ -263,7 +263,13 @@ public final class LanClient implements AutoCloseable {
 
     public void api(String name,JSONObject input,Callback<JSONObject> cb) {
         String op=name.startsWith("mindflow.")?name:"mindflow."+name;
-        if (!Arrays.asList("mindflow.getSnapshot","mindflow.readChat","mindflow.runNode","mindflow.stopNode").contains(op)) {
+        boolean queue="mindflow.queue".equals(op);
+        boolean manage="mindflow.manageTask".equals(op);
+        if (manage && !TaskManagement.valid(input)) {
+            cb.complete(null,"请核对任务名称和执行引擎"); return;
+        }
+        if (queue ? !QueueControls.valid(input) :
+                !Arrays.asList("mindflow.getSnapshot","mindflow.readChat","mindflow.runNode","mindflow.stopNode","mindflow.manageTask").contains(op)) {
             cb.complete(null,"不支持的操作"); return;
         }
         if (readySnapshot!=null && "mindflow.getSnapshot".equals(op) && (input==null || input.length()==0)
@@ -280,7 +286,7 @@ public final class LanClient implements AutoCloseable {
             return;
         }
         boolean snapshot="mindflow.getSnapshot".equals(op);
-        if ("mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op)) previews.clear();
+        if (manage || queue || "mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op)) previews.clear();
         HistoryPreview.Read read="mindflow.readChat".equals(op)?previews.begin(input):null;
         send(op,input,snapshot,(reply,error)->{
             JSONObject output=reply==null?null:reply.body.optJSONObject("output");
@@ -297,7 +303,7 @@ public final class LanClient implements AutoCloseable {
     }
     private void send(String op,JSONObject input,boolean replaceable,Callback<LanTransport.Reply> cb) {
         boolean api=op.startsWith("mindflow.");
-        boolean write=op.equals("mindflow.runNode") || op.equals("mindflow.stopNode");
+        boolean write=op.equals("mindflow.runNode") || op.equals("mindflow.stopNode") || op.equals("mindflow.queue") || op.equals("mindflow.manageTask");
         boolean file=op.equals("mindflow.claimDelivery");
         long start=now();
         Peer peer=target;

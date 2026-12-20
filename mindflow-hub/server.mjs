@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress} from './hub-progress.mjs'
-import {hubAccess,executionPayload} from './hub-access.mjs'
+import {hubAccess,executionPayload,taskScope} from './hub-access.mjs'
 import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {hubNativePolicy} from './hub-native-policy.mjs'
+import {hubManageTask} from './hub-manage-task.mjs'
 import {hubExecution} from './hub-execution.mjs'
 import {hubProjects} from './hub-projects.mjs'
 import {spawnHubTask} from './hub-spawn.mjs'
@@ -324,6 +325,7 @@ export function createStandaloneHub({
   const execution=hubExecution({nativeOnly,defaultWorker,workers,cancelQueuedRun:(...args)=>routing.cancelQueuedRun(...args),read:readState,save:saveState,projects,access,online:isWorkerOnline,
     fresh:freshHeartbeat,changed:broadcastChanged,dispatch:dispatchJobToWorker,
     locked:(pageId,n)=>runningNodeLocks.has(pageId+'::'+n.id) || dispatchJobToWorker.busy(n.orcaSessionId)})
+  const tasks=hubManageTask({workers,fresh:freshHeartbeat,access,policy,uid,save:saveState,changed:broadcastChanged,buildSnapshot})
   const routing=hubRouting({nativeOnly,guardWire:policy.wire,restrict:execution.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
   function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false, refreshed=false) {
     policy.before(type,payload)
@@ -449,6 +451,7 @@ export function createStandaloneHub({
   }
 
   function buildSnapshot(raw=readState()) {
+    const taskBindings=tasks.bindings(raw)
     const hosts = []
     const allProjects = []
     const seenProj = new Set()
@@ -550,7 +553,7 @@ export function createStandaloneHub({
         }
 
         return {
-          planId:'',...execution.publicNode(n,raw,p),runtime:runtimeOf(n), outputs:cleanNodeOutputs(n.outputs),
+          planId:'',...execution.publicNode(n,raw,p),...tasks.capabilities(p,n,taskBindings),runtime:runtimeOf(n), outputs:cleanNodeOutputs(n.outputs),
           launchOptions: {...launchOptions(p,n,ownerHost,workers.get(effectiveHost),isWorkerOnline),...(runtimeOf(n)==='direct' && {modelMissing:false})},
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
@@ -1352,6 +1355,9 @@ export function createStandaloneHub({
           if (input.forceCatalog===true || input.refreshDirect===true)
             await refreshWorkers(input,workers,isWorkerOnline,submitJob)
           output = buildSnapshot()
+        } else if (name==='mindflow.manageTask') {
+          if (!authToken || req.headers.authorization!=='Bearer '+authToken) throw Error('需要 Hub 管理连接')
+          output=tasks.manage(input)
         } else if (name==='mindflow.executionCatalog' || name==='mindflow.configureExecution') {
           if (!authToken || req.headers.authorization!=='Bearer '+authToken) throw Error('需要 Hub 管理连接')
           output=execution.action(input,name==='mindflow.configureExecution')
@@ -1795,6 +1801,7 @@ export function createStandaloneHub({
       bots.beginTurn(input,st)
       dispatchHosts.set(lockKey,target?.id || targetHost)
       const payload = {
+        [taskScope]:{pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId || '',fresh:!!compatibility},
         workDir,
         ...(direct && typeof node.backgroundBrowser==='boolean' && {
           backgroundBrowser:node.backgroundBrowser && !source && !command && !input.workflow && !input.questionRelay &&

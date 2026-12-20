@@ -145,6 +145,8 @@ final class WorkspaceComposer extends LinearLayout {
 
     View queueTray() { return tray; }
 
+    void bindQueue(ComposerQueue.Handler handler) { tray.handler=handler; }
+
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         getViewTreeObserver().addOnPreDrawListener(syncActions);

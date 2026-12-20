@@ -1,6 +1,23 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {timingSafeEqual} from 'node:crypto'
+import {parentIds} from './parents.mjs'
+
+// Hub-private binding survives object spreads but cannot be supplied over JSON.
+export const taskScope=Symbol('task access scope')
+
+export function taskLimited(page,node) {
+  const byId=new Map(page.nodes.map(n=>[n.id,n]))
+  const seen=new Set(),pending=[node]
+  while (pending.length) {
+    const current=pending.pop()
+    if (!current || seen.has(current.id)) continue
+    if (current.accessLimit==='default') return true
+    seen.add(current.id)
+    for (const id of parentIds(current)) pending.push(byId.get(id))
+  }
+  return false
+}
 
 const valid=mode=>mode==='default' || mode==='full'
 const denied=()=>Object.assign(Error('需要独立的 Hub 管理授权'),{statusCode:403})
@@ -52,9 +69,9 @@ export function hubAccess({dataDir,write,authToken,adminToken,fresh,known}) {
 
   // Re-evaluate at claim as well as submission. Never loosen an in-flight
   // restriction. Old Workers cannot interpret the dedicated wire type.
-  function restrict(job,worker) {
+  function restrict(job,worker,limited=false) {
     if (!['direct:runNode','direct:command','direct:handoff','direct:restricted'].includes(job.type) ||
-        job.payload.answerQuestion || (!limits.has(worker.id) && job.type!=='direct:restricted')) return
+        job.payload.answerQuestion || (!limited && !limits.has(worker.id) && job.type!=='direct:restricted')) return
     if (!fresh(worker) || !valid(worker.accessMode))
       throw Object.assign(Error('目标设备未确认支持 Hub 权限上限，请更新 Worker 并等待心跳'),{notSent:true})
     job.type='direct:restricted'

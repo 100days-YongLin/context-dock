@@ -4,6 +4,7 @@ import {checkBody,fail} from './broker.mjs'
 
 const snapshot='mindflow.getSnapshot',read='mindflow.readChat',send='mindflow.runNode'
 const stop='mindflow.stopNode',claim='mindflow.claimDelivery',queue='mindflow.queue'
+const manageTask='mindflow.manageTask'
 const catalog='mindflow.executionCatalog',configure='mindflow.configureExecution'
 const maxBody=48*1024*1024
 const configError=()=>{throw Error('中继 Hub 授权配置无效')}
@@ -55,12 +56,18 @@ function authorize(body,name,input,deviceId,selection) {
   const target=body.input
   if (body.name===snapshot || input.pageId!==target.pageId || input.nodeId!==target.nodeId ||
       input.expectedSessionId!==target.expectedSessionId) forbidden()
+  if (name===manageTask && body.name===manageTask) {
+    const expected={...target,requestId:'mobile:'+deviceId+':'+target.requestId}
+    if (Object.keys(input).length===Object.keys(expected).length &&
+        Object.entries(expected).every(([key,value])=>input[key]===value)) return
+    forbidden()
+  }
   if (name===catalog && [catalog,configure].includes(body.name)) {
     const subtree=body.name===configure && target.includeChildren
     if (Object.keys(input).length===(subtree?4:3) && input.includeChildren===(subtree?true:undefined)) return
     forbidden()
   }
-  if (name===configure && body.name===configure && selection &&
+  if ((name===configure || name===queue) && body.name===name && selection &&
       Object.keys(input).length===Object.keys(selection).length &&
       Object.entries(selection).every(([k,v])=>input[k]===v)) return
   if (name===read && [read,claim,send].includes(body.name)) return
@@ -116,13 +123,17 @@ export function hubDevices(file,auth) {
     const key=purpose=>createHmac('sha256',config.token)
       .update(JSON.stringify([purpose,config.endpoint,username,pageId,allPages])).digest('hex')
     const id=key('device').slice(0,32)
-    const device={id,hash:key('files'),sent:new Set()}
+    // Receipt scope must survive a relay restart, endpoint change or token rotation.
+    // Authorization still comes from this request's current mapping and login.
+    const taskScope=createHash('sha256').update(JSON.stringify(['manageTask',username])).digest('hex')
+    const device={id,taskScope,hash:key('files'),sent:new Set()}
     const share={device,pageId,allPages}
     const scope={enabled:true,token:config.token,execution:true}
     let active=0
     async function request(body,token,signal) {
-      const {cloudAction,checkExecution,executionOptions}=await import(new URL('mobile-cloud.mjs',projection))
-      if (body?.name===catalog || body?.name===configure) checkExecution(body)
+      const {cloudAction,checkManageTask,checkExecution,executionOptions,mobileQueueMutation}=await import(new URL('mobile-cloud.mjs',projection))
+      if (body?.name===manageTask) checkManageTask(body)
+      else if (body?.name===catalog || body?.name===configure) checkExecution(body)
       else checkBody(body)
       const {name,input}=body
       if ((!allPages && input.pageId!==undefined && input.pageId!==pageId) ||
@@ -130,7 +141,7 @@ export function hubDevices(file,auth) {
           (name!==snapshot && (!valid(input.pageId) || !valid(input.nodeId) ||
             typeof input.expectedSessionId!=='string')) ||
           (name===send && !valid(input.requestId,128))) forbidden()
-      const write=name===send || name===stop || name===configure
+      const write=name===manageTask || name===queue || name===send || name===stop || name===configure
       if (active>=8 || (name===send && device.sent.size>=65536)) fail(429,'当前请求过多，请稍后核对')
       active++
       const guard=()=>{
@@ -141,8 +152,8 @@ export function hubDevices(file,auth) {
         let selection,previous
         const call=async(action,args)=>{
           guard()
-          authorize(body,action,args,device.id,selection)
-          if (action===configure) selection=undefined
+          authorize(body,action,args,name===manageTask?taskScope:device.id,selection)
+          if (action===configure || action===queue) selection=undefined
           if (action===read && args.cursor!==undefined) {
             if (name!==read || !Number.isSafeInteger(previous) || previous<0 ||
                 args.cursor?.previous!==previous || Object.keys(args.cursor).length!==1) forbidden()
@@ -151,6 +162,7 @@ export function hubDevices(file,auth) {
           const result=await rpc(config,action,args,signal)
           guard()
           if (action===read && !args.cursor) previous=result.cursor?.previous
+          if (action===snapshot && name===queue) selection=mobileQueueMutation(result,input,device)
           if (action===catalog && name===configure)
             selection=executionOptions(result,args,device).resolve(input)
           return result
@@ -164,6 +176,7 @@ export function hubDevices(file,auth) {
         }
         if (!record(output)) unavailable()
         if (name===snapshot) output.connectionId=key('connection')
+        if (name===manageTask) output.snapshot.connectionId=key('connection')
         const json=JSON.stringify(output,(_,v)=>typeof v==='string' && secrets.some(k=>v.includes(k))?'[已隐藏]':v)
         if (Buffer.byteLength(json)>maxBody-64) unavailable()
         return {ok:true,output:JSON.parse(json)}

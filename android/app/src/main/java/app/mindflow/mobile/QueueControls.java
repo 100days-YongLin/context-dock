@@ -1,0 +1,125 @@
+package app.mindflow.mobile;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
+import static app.mindflow.mobile.WorkspaceProtocol.*;
+
+/** Only a complete projection may grant controls. Preview text is never an identifier. */
+final class QueueControls {
+    private static final Pattern HANDLE=Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern UNSAFE=Pattern.compile("[\\p{C}]");
+    private final String key;
+    private final long revision;
+    final List<Item> items=new ArrayList<>();
+    final Change resume;
+
+    static final class Item {
+        final String preview;
+        final List<Change> actions=new ArrayList<>();
+        Item(String preview) { this.preview=preview; }
+    }
+
+    final class Change {
+        final String label,prompt;
+        private final String op,id,dir;
+        Change(String label,String prompt,String op,String id,String dir) {
+            this.label=label;
+            this.prompt=prompt;
+            this.op=op;
+            this.id=id;
+            this.dir=dir;
+        }
+
+        JSONObject request(JSONObject page,JSONObject node) {
+            if (!QueueControls.this.equals(read(node))) return null;
+            try {
+                JSONObject input=target(page,node).put("op",op).put("expectedQueueRevision",revision);
+                if (id!=null) input.put("itemId",id);
+                if (dir!=null) input.put("dir",dir);
+                return valid(input)?input:null;
+            } catch (JSONException e) { return null; }
+        }
+    }
+
+    private static boolean identifier(String id) {
+        return id.length()<=256 && !id.trim().isEmpty() && !UNSAFE.matcher(id).find();
+    }
+
+    private static long revision(Object value) {
+        if (!(value instanceof Integer || value instanceof Long)) return -1;
+        long number=((Number)value).longValue();
+        return number>=0 && number<9007199254740991L?number:-1;
+    }
+
+    static boolean valid(JSONObject input) {
+        if (input==null || !identifier(str(input,"pageId")) || !identifier(str(input,"nodeId"))
+                || !identifier(str(input,"expectedSessionId")) || revision(input.opt("expectedQueueRevision"))<0) return false;
+        String op=str(input,"op");
+        if ("resume".equals(op)) return input.length()==5;
+        if (!HANDLE.matcher(str(input,"itemId")).matches()) return false;
+        if ("reorder".equals(op)) return input.length()==7 &&
+            ("up".equals(input.opt("dir")) || "down".equals(input.opt("dir")));
+        return ("remove".equals(op) || "sendNow".equals(op)) && input.length()==6;
+    }
+
+    static boolean acknowledged(JSONObject input,JSONObject updated) {
+        if (updated==null || !direct(updated) || !str(input,"nodeId").equals(str(updated,"id"))
+                || !str(input,"expectedSessionId").equals(str(updated,"orcaSessionId"))
+                || revision(updated.opt("queueCount"))<0) return false;
+        // Empty queues and queues no longer safe to manage lose the optional projection.
+        if ((updated.has("queueItems") || updated.has("queueRevision"))
+                && revision(updated.opt("queueRevision"))<=revision(input.opt("expectedQueueRevision"))) return false;
+        return !"resume".equals(input.opt("op")) || Boolean.FALSE.equals(updated.opt("queuePaused"));
+    }
+
+    private QueueControls(JSONObject node,JSONArray rows,long revision,boolean paused) {
+        this.revision=revision;
+        key=new JSONArray().put(str(node,"id")).put(str(node,"orcaSessionId")).put(str(node,"agent"))
+            .put(str(node,"liveState")).put(revision).put(paused).put(rows).toString();
+        resume=paused?new Change("恢复队列","确认继续按顺序发送这 "+rows.length()+" 条待发消息？","resume",null,null):null;
+    }
+
+    static QueueControls read(JSONObject node) {
+        if (node==null || !node.has("queueItems") || !direct(node) || !identifier(str(node,"id"))
+                || !identifier(str(node,"orcaSessionId")) || node.optBoolean("queueFailed")
+                || node.optBoolean("blocked") || node.optBoolean("sessionBlocked") || node.optBoolean("hasPendingQuestion")
+                || !str(node,"pendingQuestionKey").isEmpty() || !str(node,"planId").isEmpty()
+                || node.optBoolean("executionPending") || node.optBoolean("executionUnconfirmed")) return null;
+        String state=str(node,"liveState");
+        boolean working="working".equals(state);
+        if (!working && !"idle".equals(state) && !"done".equals(state) && !"interrupted".equals(state)) return null;
+        JSONArray rows=node.optJSONArray("queueItems");
+        long rev=revision(node.opt("queueRevision"));
+        if (rows==null || rows.length()==0 || rows.length()>20 || rev<0 ||
+                revision(node.opt("queueCount"))!=rows.length()) return null;
+        boolean paused=Boolean.TRUE.equals(node.opt("canResumeQueue")) && Boolean.TRUE.equals(node.opt("queuePaused"));
+        QueueControls controls=new QueueControls(node,rows,rev,paused);
+        Set<String> ids=new HashSet<>();
+        for (int i=0;i<rows.length();i++) {
+            JSONObject row=rows.optJSONObject(i);
+            String id=str(row,"itemId"), text=str(row,"text").trim();
+            if (!HANDLE.matcher(id).matches() || !ids.add(id) || text.isEmpty() || text.length()>160
+                    || text.codePointCount(0,text.length())>80 || UNSAFE.matcher(text).find()) return null;
+            Item item=new Item((i+1)+".  "+text);
+            if (i>0 && Boolean.TRUE.equals(row.opt("canMoveUp")))
+                item.actions.add(controls.new Change("上移","","reorder",id,"up"));
+            if (i+1<rows.length() && Boolean.TRUE.equals(row.opt("canMoveDown")))
+                item.actions.add(controls.new Change("下移","","reorder",id,"down"));
+            if (!working && Boolean.TRUE.equals(row.opt("canSendNow")))
+                item.actions.add(controls.new Change("立即发送","跳过等待，立即发送这条消息？\n\n"+item.preview,"sendNow",id,null));
+            if (Boolean.TRUE.equals(row.opt("canRemove")))
+                item.actions.add(controls.new Change("移除","从队列移除这条消息？此操作无法撤销。\n\n"+item.preview,"remove",id,null));
+            controls.items.add(item);
+        }
+        return controls;
+    }
+
+    @Override public boolean equals(Object other) { return other instanceof QueueControls && key.equals(((QueueControls)other).key); }
+    @Override public int hashCode() { return key.hashCode(); }
+}

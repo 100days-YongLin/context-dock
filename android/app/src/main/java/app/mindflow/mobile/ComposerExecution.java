@@ -6,6 +6,9 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -28,6 +31,49 @@ final class ComposerExecution extends LinearLayout {
     private WorkspaceComposer.Execution actions;
     private boolean enabled,attachments;
     private AlertDialog dialog;
+
+    /** Shared by the shield and the full execution form. Never offers a device grant. */
+    static final class TaskAccess extends LinearLayout {
+        private final TextView ceiling;
+        private final RadioButton limited,inherit;
+        private final String original;
+
+        TaskAccess(WorkspaceWidgets w,JSONObject catalog) {
+            super(w.activity);
+            original=taskLimit(catalog);
+            setOrientation(VERTICAL);
+            addView(w.text("任务权限",14,w.fg,true));
+            ceiling=w.text("",13,w.muted,false);
+            addView(ceiling);
+            RadioGroup choices=new RadioGroup(w.activity);
+            limited=choice(w,choices,"仅使用默认权限");
+            inherit=choice(w,choices,"遵循执行机本机授权");
+            choices.check(("default".equals(original)?limited:inherit).getId());
+            addView(choices);
+            addView(w.text("下轮生效。遵循本机授权时仍受 Hub 限制，手机不能开启设备的完全访问权限。",13,w.muted,false));
+        }
+
+        private RadioButton choice(WorkspaceWidgets w,RadioGroup group,String label) {
+            RadioButton b=new RadioButton(w.activity);
+            b.setId(generateViewId());
+            b.setText(label);
+            b.setTextSize(14);
+            b.setTextColor(w.fg);
+            b.setMinHeight(w.dp(44));
+            group.addView(b,-1,-2);
+            return b;
+        }
+
+        void worker(JSONObject row) {
+            ceiling.setText(str(row,"label")+" · "+deviceLimit(row));
+        }
+
+        JSONObject apply(JSONObject input,JSONObject catalog) {
+            String selected=limited.isChecked()?"default":inherit.isChecked()?"inherit":original;
+            // A change of model alone must not reset restrictions on descendants.
+            return original.equals(selected)?input:withTaskLimit(input,catalog,selected);
+        }
+    }
 
     ComposerExecution(WorkspaceWidgets widgets) {
         super(widgets.activity);

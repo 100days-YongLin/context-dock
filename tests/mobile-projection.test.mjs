@@ -295,8 +295,16 @@ test('only a matching online Hub device can supply the effective direct mode',as
     assert.equal((await card()).accessLimit,undefined)
     host.accessMode='full'
     assert.equal((await card()).accessMode,'full')
+    f.node.effectiveAccessLimit='default'
+    assert.equal((await card()).accessMode,'default')
+    assert.equal((await f.lan('getSnapshot',{})).pages[0].nodes[0].accessMode,'default')
+    assert.equal((await card()).effectiveAccessLimit,undefined)
     host.accessMode='default'
+    f.node.effectiveAccessLimit='full'
+    assert.equal((await card()).accessMode,'default')
+    delete f.node.effectiveAccessLimit
   }
+  f.node.effectiveAccessLimit='default'
   for (const [row,key,wrong] of [[host,'accessMode','other'],[host,'accessMode',undefined],[host,'online',false],
     [live,'agent','antigravity'],[live,'host','wrong'],[live,'runtime','orca'],[f.node,'runtime','orca'],
     [f.node,'sessionHost','wrong'],[f.node,'launchedHost','wrong'],[f.node,'host','wrong']]) {

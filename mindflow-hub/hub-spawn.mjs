@@ -9,6 +9,7 @@ import {compactInputs,cleanNodeOutputs} from './context.mjs'
 import {resolveNodeTeam,teamPromptPrefix,fallbackParent,bindLaunchedSession} from './team.mjs'
 import {configureNewTask} from './subagent.mjs'
 import {spawnSettings,runtimeOf} from './direct-worker.mjs'
+import {taskScope} from './hub-access.mjs'
 
 export async function spawnHubTask(input,{nativeOnly=false,workers,readState,saveState,collectLiveSessionMap,
   uid,shortTitle,pickAutoWorker,isWorkerOnline,broadcastChanged,runningNodeLocks,
@@ -181,6 +182,7 @@ export async function spawnHubTask(input,{nativeOnly=false,workers,readState,sav
     const team = resolveNodeTeam(buildSnapshot(),{pageId:targetPageId,nodeId:childId})
     const childSnapshotNode = team.selfNode
     const execRes = await dispatchJobToWorker(chosenWorker.id, 'runNode', {
+      [taskScope]:{pageId:targetPageId,nodeId:childId,expectedSessionId:''},
       workDir: execDir,
       pageTitle: team.page.title,subagentLaunch:true,
       node: {

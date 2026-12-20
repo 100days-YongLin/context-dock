@@ -80,12 +80,18 @@ public final class MainActivity extends Activity implements LanClient.Listener {
             return true;
         }, this::leaveLan);
         cloud = new CloudClient(getApplicationContext());
-        account = new CloudView(ui, cloud, this::enterCloud, this::openLan);
+        account = new CloudView(ui, cloud, this::enterCloud, this::openLan,
+            saved == null || saved.getBoolean("waitingForComputer"));
         root.addView(account);
         root.addView(pairing);
         account.setVisibility(connection.lan ? View.GONE : View.VISIBLE);
         pairing.setVisibility(connection.lan ? View.VISIBLE : View.GONE);
         setContentView(root);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("waitingForComputer", account.waitingForComputer());
     }
 
     @Override public Object onRetainNonConfigurationInstance() {

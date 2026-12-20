@@ -35,13 +35,16 @@ final class CloudView extends ScrollView {
     private String account = "", signature;
     private int generation, loginAttempt;
     private boolean active, loggingIn;
+    // Only the first non-empty result after launch or login can select a computer.
+    private boolean autoEnter;
 
-    CloudView(WorkspaceWidgets ui, CloudClient client, Consumer<String> enter, Runnable nearby) {
+    CloudView(WorkspaceWidgets ui, CloudClient client, Consumer<String> enter, Runnable nearby, boolean autoEnter) {
         super(ui.activity);
         this.ui = ui;
         this.client = client;
         this.enter = enter;
         this.nearby = nearby;
+        this.autoEnter = autoEnter;
         setSaveFromParentEnabled(false);
         setBackgroundColor(ui.bg);
         setFillViewport(true);
@@ -63,6 +66,10 @@ final class CloudView extends ScrollView {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
         p.topMargin = ui.dp(top);
         body.addView(v, p);
+    }
+
+    boolean waitingForComputer() {
+        return autoEnter;
     }
 
     void pause() {
@@ -122,6 +129,7 @@ final class CloudView extends ScrollView {
             }
             if (password != null) password.setText("");
             hideKeyboard();
+            autoEnter = false;
             nearby.run();
         });
         lan.setMinHeight(ui.dp(48));
@@ -150,7 +158,7 @@ final class CloudView extends ScrollView {
         reset("");
         add(hero = PairingView.illustration(ui, true), 10);
         add(ui.text("登录 MindFlow", 28, ui.fg, true), 14);
-        add(ui.text("请先在 Mac 创建账号并分享画布。\n在这里使用同一账号登录。", 15, ui.muted, false), 6);
+        add(ui.text("请先在 Mac 创建账号，再用同一账号登录。\n仅一台电脑在线时，将自动进入画布。", 15, ui.muted, false), 6);
         user = field("账号", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         user.setAutofillHints(AUTOFILL_HINT_USERNAME);
         user.setImeOptions(EditorInfo.IME_ACTION_NEXT);
@@ -169,6 +177,7 @@ final class CloudView extends ScrollView {
         login.setMinHeight(ui.dp(52));
         add(login, 18);
         setLoginBusy(loggingIn);
+        add(ui.text("账号连接经服务中转，中转服务可读取传输内容。", 14, ui.muted, false), 10);
         addLan();
         message(error, true);
     }
@@ -201,6 +210,7 @@ final class CloudView extends ScrollView {
         }
         hideKeyboard();
         message("", false);
+        autoEnter = true;
         loggingIn = true;
         setLoginBusy(true);
         int attempt = ++loginAttempt;
@@ -241,7 +251,7 @@ final class CloudView extends ScrollView {
         add(ui.text("同一账号 · " + name, 16, ui.muted, false), 4);
         add(notice, 12);
         add(list = ui.box(true), 8);
-        add(ui.text("只显示在线且已分享的电脑。账号连接经服务中转，中转服务可读取传输内容。", 14, ui.muted, false), 18);
+        add(ui.text("仅显示同账号的在线电脑。中转服务可读取传输内容。", 14, ui.muted, false), 18);
         addLan();
     }
 
@@ -254,7 +264,7 @@ final class CloudView extends ScrollView {
         }
         int request = ++generation;
         refresh.setEnabled(false);
-        if (signature == null) message("正在查找共享画布…", false);
+        if (signature == null) message("正在查找在线电脑…", false);
         client.devices((result, error) -> {
             if (!active || request != generation) return;
             refresh.setEnabled(true);
@@ -268,11 +278,24 @@ final class CloudView extends ScrollView {
                 list.removeAllViews();
                 message(error != null ? error : "暂时无法获取电脑列表，请刷新。", true);
             } else if (!devices.toString().equals(signature)) {
+                if (autoEnter && devices.length() > 0) {
+                    // Consume before navigating. Opening the workspace pauses this view.
+                    autoEnter = false;
+                    String only = devices.length() == 1 ? str(devices.optJSONObject(0), "id") : "";
+                    if (!only.isEmpty()) {
+                        enter.accept(only);
+                        return;
+                    }
+                }
                 signature = devices.toString();
                 list.removeAllViews();
                 for (int i = 0; i < devices.length(); i++) addDevice(devices.optJSONObject(i));
-                message(list.getChildCount() == 0 ?
-                    "暂无在线分享。请在 Mac 打开「连接手机」，选择一张画布并开启账号分享。" : "", false);
+                if (list.getChildCount() == 0) {
+                    message("正在等待电脑上线。请在 Mac 打开 MindFlow 并登录同一账号。"
+                        + (autoEnter ? "仅一台上线时会自动进入。" : "列表会自动刷新。"), false);
+                } else {
+                    message("请选择要进入的画布。", false);
+                }
             }
             postDelayed(poll, 5000);
         });

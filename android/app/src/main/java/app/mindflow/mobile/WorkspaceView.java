@@ -75,7 +75,7 @@ public final class WorkspaceView extends FrameLayout {
         LinearLayout header=w.box(false);
         header.setBackgroundColor(w.surface);
         w.pad(header,12,10);
-        back=w.button("退出",false,()->{ if (!back()) leave(); });
+        back=w.button(exitLabel(),false,()->{ if (!back()) leave(); });
         header.addView(back);
         LinearLayout titles=w.box(true);
         w.pad(titles,10,0);
@@ -142,7 +142,7 @@ public final class WorkspaceView extends FrameLayout {
         w.pad(coverText,0,16);
         cover.addView(coverText);
         LinearLayout actions=w.box(false);
-        actions.addView(w.button("退出",false,this::leave));
+        actions.addView(w.button(exitLabel(),false,this::leave));
         actions.addView(w.button("重新连接",true,this::refresh));
         cover.addView(actions,-2,-2);
         addView(cover,-1,-1);
@@ -166,6 +166,10 @@ public final class WorkspaceView extends FrameLayout {
         coverText.setText(text);
         content.setVisibility(GONE);
         cover.setVisibility(VISIBLE);
+    }
+
+    private String exitLabel() {
+        return cloud==null?"退出":"电脑列表";
     }
 
     private void leave() {
@@ -277,7 +281,7 @@ public final class WorkspaceView extends FrameLayout {
 
     private void disconnected() {
         reading=false;
-        String hint=cloud==null?"请检查电脑和局域网。":"请检查网络和电脑上的画布分享。";
+        String hint=cloud==null?"请检查电脑和局域网。":"请检查网络和原电脑的登录状态。";
         mask((uncertain.contains(owner())?UNCERTAIN+"\n":"")+"连接中断，正在重试。"+hint);
         schedule();
     }
@@ -351,7 +355,7 @@ public final class WorkspaceView extends FrameLayout {
         cover.setVisibility(GONE);
         content.setVisibility(VISIBLE);
         boolean tasks=node==null;
-        back.setText(tasks?"退出":"返回");
+        back.setText(tasks?exitLabel():"返回");
         title.setText(str(tasks?page:node,"title"));
         feed.show(page,node,chat,follow);
         follow=false;

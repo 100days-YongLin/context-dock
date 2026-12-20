@@ -74,13 +74,15 @@ for (const agent of ['codex','antigravity']) test(agent+' uses device policy per
   fs.writeFileSync(path.join(cwd,codex?'codex':'agy'),'#!'+process.execPath+'\n'+fake,{mode:0o700})
   const policy=path.join(cwd,'.mindflow-access-v1')
   fs.mkdirSync(policy,{mode:0o700})
-  for (const [full,resume] of [[false,false],[true,true],[true,false],[false,true]]) {
+  for (const [local,resume,accessLimit] of [[false,false],[true,true],[true,false],[false,true],
+    [true,true,'default'],[false,false,'full']]) {
+    const full=local && accessLimit!=='default'
     const questions=[]
-    fs.writeFileSync(path.join(policy,'mode.json'),JSON.stringify({version:1,mode:full?'full':'default'})+'\n',{mode:0o600})
+    fs.writeFileSync(path.join(policy,'mode.json'),JSON.stringify({version:1,mode:local?'full':'default'})+'\n',{mode:0o600})
     const log=path.join(cwd,'calls')
     fs.writeFileSync(log,'')
     await runProvider({agent,cwd,sid:'fixture',prompt:'test',providerId:resume?'session':'',
-      accessMode:full?'default':'full',signal:AbortSignal.timeout(8000),
+      accessLimit,accessMode:full?'default':'full',signal:AbortSignal.timeout(8000),
       onSession:id=>assert.equal(id,'session'),onEvent(){},
       onQuestion:({title,options})=>{questions.push(title);return options[0]}})
     const [launch,...rows]=fs.readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line))

@@ -3,7 +3,7 @@ import {assertAvailable,reviewSession,busy} from './delivery.mjs'
 import {claimDispatch} from './mindflow-lock.mjs'
 import {dispatchSource,dispatchQueueInput} from './parents.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
-import { handoffBusy } from './handoff.mjs'
+import { handoffBusy,resolveSessionOwnerHost } from './handoff.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash,randomUUID } from 'node:crypto'
@@ -22,8 +22,12 @@ function delegationBody({text,dispatchedBy,targetWorkDir}) {
   return digest([dispatchedBy?.nodeId,dispatchedBy?.sessionId,prompt,targetWorkDir || ''])
 }
 
+const mobileKey=id=>typeof id==='string' && /^q_mobile_[a-f0-9]{40}$/.test(id)
+const mobileBody=item=>digest([item.expectedSessionId || '',item.text?.trim()])
+
 function receipt(input,item,status) {
   const owner=receiptOwner(input)
+  if (mobileKey(input.itemId)) return {owner,...(item.expectedSessionId!==undefined && {mobileBody:mobileBody(item)}),status}
   return item.dispatchedBy && input.itemId.startsWith('q_mcp_')
     ? {owner,body:delegationBody(item),status} : owner
 }
@@ -34,6 +38,8 @@ function duplicate(state,node,input) {
   const owner=record?.owner || record
   const pending=node.messageQueue?.find(q=>q.id===itemId)
   if (owner===receiptOwner(input) || pending) {
+    const fingerprint=record?.mobileBody || (pending && mobileKey(itemId) && pending.expectedSessionId && mobileBody(pending))
+    if (fingerprint && fingerprint!==mobileBody(input)) throw Error('请求标识已用于另一条消息，请核对会话')
     const body=record?.body || (pending?.dispatchedBy && itemId.startsWith('q_mcp_') && delegationBody(pending))
     if (body && body!==delegationBody(input)) throw Error('委派请求标识已用于另一条指令')
     return pending?'queued':record.status || 'settled'
@@ -44,7 +50,7 @@ function duplicate(state,node,input) {
 }
 
 // Store binary payloads outside the graph, scoped to one Hub or vault.
-export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
+export function createMessageQueue({hub=false,dir,read,save,send,changed=()=>{}}) {
   const cache = new Map(), sending = new Set()
   const payloadPath = id => {
     if (!/^q_[a-z0-9_-]+$/i.test(id)) throw Error('无效的排队消息标识')
@@ -137,8 +143,14 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
   // Reserve in the same graph transaction as enqueue/withdraw. A queue consumer
   // already owns its item and must be allowed through exactly once.
   function claimDelegation(input,source,queueId) {
-    if (!source || queueId || input.requestId===undefined || input.subagentLaunch || input.answerQuestion) return
-    const entry=dispatchQueueInput(input,source)
+    if (queueId || input.requestId===undefined || input.subagentLaunch || input.answerQuestion) return
+    // The same phone request may arrive via runNode when idle and enqueue
+    // when busy. Share one persisted reservation across both routes.
+    const mobile=hub && !source && typeof input.requestId==='string' && input.requestId.startsWith('mobile:')
+    if (!source && !mobile) return
+    const entry=mobile ? {...input,text:input.promptOverride,
+      itemId:'q_mobile_'+createHash('sha256').update(input.requestId).digest('hex').slice(0,40)}
+      : dispatchQueueInput(input,source)
     const key=receiptKey(entry.itemId)
     const current=read()
     let replay=duplicate(current,target(current,entry),entry)
@@ -146,7 +158,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     let attempted=false
     save(state=>{
       const node=target(state,entry)
-      dispatchSource(state.pages.find(p=>p.id===entry.pageId),node,source)
+      if (source) dispatchSource(state.pages.find(p=>p.id===entry.pageId),node,source)
       replay=duplicate(state,node,entry)
       if (!replay) {
         state.queueReceipts ??= {}
@@ -156,7 +168,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     })
     if (replay) return {replay}
     return {
-      itemId:entry.itemId,
+      itemId:mobile ? input.requestId : entry.itemId,
       attempt(){ attempted=true },
       finish(error) {
         if (error && attempted && !error.notSent) return
@@ -209,6 +221,18 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     try { return await fn() } finally { release() }
   }
   const deliver=(input,steer=false)=>exclusive(input,()=>sendItem(input,steer))
+  function binding(node) {
+    if (!hub || !node.orcaSessionId) return {}
+    const host=resolveSessionOwnerHost(node,new Map())
+    return {expectedSessionId:node.orcaSessionId,...(!['auto','local'].includes(host) && {expectedHost:host})}
+  }
+  function checkBinding(node,item) {
+    if (item.expectedHost!==undefined && item.expectedHost!==binding(node).expectedHost)
+      throw Error('待发消息所属设备已切换，请撤回核对')
+    if (item?.expectedSessionId!==undefined && item.expectedSessionId!==(node.orcaSessionId ?? ''))
+      throw Error('待发消息所属会话已切换，请撤回核对')
+  }
+
   async function sendItem(input,steer) {
     const {pageId,nodeId,itemId}=input
     const state=read()
@@ -222,6 +246,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     let marked=false
     sending.add(itemId)
     try {
+      checkBinding(target(state,input),item)
       requireCurrentPrompt(item.text)
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
       const payload=load(item)
@@ -233,12 +258,14 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
         const items=queue(s,input,true)
         const current=items.find(q=>q.id===itemId)
         if (!current || (!steer && (current!==items[0] || current.sendError || node.queuePaused))) throw busy()
+        checkBinding(node,current)
         delete node.queueResumeKey
         current.sendError='投递结果待核对，请检查原会话'
         return s
       })
       marked=true
       await send({pageId,nodeId,promptOverride:item.text,...payload,steer,
+        ...(item.expectedSessionId!==undefined && {expectedSessionId:item.expectedSessionId}),
         ...(item.dispatchedBy && {dispatchedBy:item.dispatchedBy}),
         ...(item.targetWorkDir && {targetWorkDir:item.targetWorkDir})},item.id)
       remove(input)
@@ -256,7 +283,7 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
         const pending=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue?.find(q=>q.id===itemId)
         if (pending && (!target(state,input).queuePaused || target(state,input).sessionBlocked)) {
           queue(state,input,true)
-          pending.sendError=target(state,input).sessionBlocked ? target(state,input).sessionBlockReason : /无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
+          pending.sendError=target(state,input).sessionBlocked ? target(state,input).sessionBlockReason : /^待发消息所属|无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
             ? err.message.slice(0,220) : '发送失败，请检查附件或重试'
         }
         return state
@@ -325,7 +352,8 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
           const imgs=validateIncomingImages(images), fls=validateIncomingFiles(files)
           const text=String(input.text || '').trim()
           if (!text && !imgs.length && !fls.length) throw Error('不能加入空消息')
-          added={id:clientId ? itemId : 'q_'+randomUUID(),text,createdAt:Date.now(),
+          added={...binding(node),
+            id:clientId ? itemId : 'q_'+randomUUID(),text,createdAt:Date.now(),
             imageMeta:imgs.map(({name})=>({name})),fileMeta:fls.map(({name,size})=>({name,size}))}
           if (input.dispatchedBy!==undefined) {
             added.dispatchedBy=dispatchSource(state.pages.find(p=>p.id===input.pageId),node,input.dispatchedBy)
@@ -346,5 +374,20 @@ export function createMessageQueue({dir,read,save,send,changed=()=>{}}) {
     if (op!=='enqueue' || added) changed()
     return null
   }
-  return {mutate,deliver,setPaused,guardFailure,claimDelegation}
+  // Keep the Hub's optimistic checks and reservation synchronous, before
+  // the first await. Legacy callers need not supply either precondition.
+  async function mutateHub(input) {
+    const mobile=input.op==='enqueue' && mobileKey(input.itemId)
+    if (input.expectedSessionId!==undefined || input.expectedQueueRevision!==undefined || mobile) {
+      const state=read(),node=target(state,input)
+      if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId ?? ''))
+        throw Error('会话已切换，请刷新核对')
+      if (input.expectedQueueRevision!==undefined && input.expectedQueueRevision!==(node.queueRevision ?? 0))
+        throw Error('待发队列已变化，请刷新')
+      const replay=mobile && duplicate(state,node,input)
+      if (replay) return {withdrawn:null,dispatchReplay:replay,dispatchQueued:replay==='queued'}
+    }
+    return {withdrawn:await mutate(input),...(mobile && {dispatchQueued:true})}
+  }
+  return {mutate,deliver,setPaused,guardFailure,claimDelegation,mutateHub}
 }

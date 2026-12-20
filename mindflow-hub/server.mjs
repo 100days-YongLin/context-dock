@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress} from './hub-progress.mjs'
+import {hubAccess,executionPayload} from './hub-access.mjs'
 import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
 import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
@@ -142,6 +143,7 @@ function rebuildMergedShelf(st) {
 export function createStandaloneHub({
   dataDir = process.env.MINDFLOW_DATA_DIR || path.join(__dirname, 'data'),
   authToken = process.env.MINDFLOW_TOKEN || '',
+  adminToken = process.env.MINDFLOW_ADMIN_TOKEN || '',
   botFetch = globalThis.fetch, botSettleMs = 3500,
   htmlPath = fs.existsSync(BUNDLED_HTML_PATH) ? BUNDLED_HTML_PATH : DEFAULT_HTML_PATH
 } = {}) {
@@ -276,7 +278,7 @@ export function createStandaloneHub({
   }
   const pendingJobs = new Map()
   const runningNodeLocks = new Set()
-  const messageQueue=createMessageQueue({
+  const messageQueue=createMessageQueue({hub:true,
     dir:path.join(dataDir,'queue-payloads'),read:readState,save:saveState,send:executeNodeRun,changed:broadcastChanged
   })
   const browserSseClients = new Set()
@@ -301,7 +303,9 @@ export function createStandaloneHub({
     return onlineList[0]
   }
 
-  const routing=hubRouting({workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
+  const access=hubAccess({dataDir,write:writeJsonAtomic,authToken,adminToken,fresh:freshHeartbeat,
+    known:id=>workers.has(id) || Object.hasOwn(readState(false).knownWorkers || {},id)})
+  const routing=hubRouting({restrict:access.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
   function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false, refreshed=false) {
     if (type==='runNode') {
       requireManaged(payload.node)
@@ -326,7 +330,9 @@ export function createStandaloneHub({
     const warm=type==='runNode' && !refreshed && routing.warm(target,payload)
     if (warm) return warm.then(()=>submitJob(target.id,type,payload,timeoutMs,strict,true))
     const jobId = uid('job')
+    if (type==='runNode') payload=executionPayload(payload)
     const job = wireJob({jobId,type,payload},target)
+    access.restrict(job,target)
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -437,6 +443,7 @@ export function createStandaloneHub({
         id: wid,
         label,
         online,
+        ...access.view(live),
         directEngines: capabilities(online && live.directEngines),...modelCatalog(online && live),
         orcaAvailable: online && live.orcaAvailable!==false,
         managedInputs: online && Boolean(live?.managedInputs),
@@ -1051,6 +1058,7 @@ export function createStandaloneHub({
           if (a?.state==='working' && a.hasPendingQuestion && !isDirectSid(a.orcaSessionId) && !isCodexThread(a))
             a.state='waiting'
         }
+        const accessChanged=access.report(entry,body.capabilities)
         receiveHeartbeat(entry,body,wid)
         routing.observeQueue(entry,body.agents)
         entry.activity=reportedActivity(body.activity)
@@ -1194,7 +1202,7 @@ export function createStandaloneHub({
           return st
         })
 
-        if (!wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
+        if (accessChanged || !wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
         else if (updatedState.botTargets?.length) broadcastChanged(true)
         const agents=collectLiveSessionMap()
         if (updatedState.deliveryChecks) void recheckSessions({read:readState,save:saveState,agents,
@@ -1277,6 +1285,9 @@ export function createStandaloneHub({
           if (input.forceCatalog===true || input.refreshDirect===true)
             await refreshWorkers(input,workers,isWorkerOnline,submitJob)
           output = buildSnapshot()
+        } else if (name === 'mindflow.setAccessLimit') {
+          output=access.set(req,input)
+          broadcastChanged()
         } else if (name === 'mindflow.plan') {
           await routing.warmPlan(plans,input)
           output = await plans.action(input)
@@ -1312,9 +1323,9 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
-          const withdrawn=await messageQueue.mutate(input)
-          if (input.op!=='sendNow') queueMicrotask(drainMessageQueues)
-          output = { snapshot: buildSnapshot(), withdrawn }
+          const result=await messageQueue.mutateHub(input)
+          if (input.op!=='sendNow' && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
+          output = {snapshot:buildSnapshot(),...result}
         } else if (name==='mindflow.createCanvasFileNode' || name==='mindflow.inspectFeishuResource') {
           output = await canvasAction(name,input,{
             snapshot:buildSnapshot(), mutate:mutateGraph,
@@ -1801,7 +1812,7 @@ export function createStandaloneHub({
     if (locked) throw busy()
     if (queueId && !node.messageQueue?.some(q=>q.id===queueId)) throw Error('该排队消息已发送或不存在')
     const claim=messageQueue.claimDelegation(input,source,queueId)
-    if (claim?.replay) return {...buildSnapshot(),dispatchReplay:claim.replay}
+    if (claim?.replay) return {...buildSnapshot(),dispatchReplay:claim.replay,dispatchQueued:claim.replay==='queued'}
     runningNodeLocks.add(lockKey)
 
     try {
@@ -1888,7 +1899,7 @@ export function createStandaloneHub({
         modelChanged, chatHandoff,
         forceNewLaunch: Boolean(!answer && input.forceNewLaunch)
       }
-      if (queueId && !input.steer) routing.guardQueue(payload,page.id,node,queueId)
+      if (queueId) routing.guardQueue(payload,page.id,node,queueId,input.steer)
       claim?.attempt()
       const relay=compatibility ? await legacy.run(lockKey,page.id,target,payload) : null
       const execRes=relay ? relay.result : await dispatchJobToWorker(target?.id || targetHost,'runNode',payload,CHAT_JOB_MS)

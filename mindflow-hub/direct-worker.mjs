@@ -133,6 +133,11 @@ export function workerJob(job) {
   if (type==='renameOrca' && isDirectSid(payload.id)) throw refuse('直连会话不支持 Orca 改名')
   const direct=runtimeOf(payload.node || payload)==='direct'
   if (direct && type==='focusNative') throw refuse('直连会话无法在 Orca 中打开')
+  if (type==='direct:restricted') {
+    if (!direct || !payload.node || payload.accessLimit!=='default' || payload.answerQuestion)
+      throw refuse('直连权限上限无效')
+    return workerJob({payload,type:payload.taskHandoff?'direct:handoff':payload.command?'direct:command':'direct:runNode'})
+  }
   if (type==='direct:handoff') {
     checkTaskHandoff(payload)
     return 'runNode'
@@ -195,7 +200,7 @@ export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId}) {
   if (sid && !payload.questionRelay) await sync(sid,node,cwd)
   signal.throwIfAborted()
   const browserPrompt=command || payload.workflow || payload.questionRelay || payload.subagentLaunch?'':payload.browserPrompt || ''
-  const result=await directSend({node,prompt,command,cwd,sid,images,signal,vaultDir,browserPrompt,requestId:payload.requestId || jobId})
+  const result=await directSend({accessLimit:payload.accessLimit,node,prompt,command,cwd,sid,images,signal,vaultDir,browserPrompt,requestId:payload.requestId || jobId})
   const id=result.orcaSessionId
   if (!isDirectSid(id) || (sid && sid!==id) || (!sid && id===old)) throw Error('直连回执不匹配，请核对会话')
   if (!sid) await sync(id,node,cwd)

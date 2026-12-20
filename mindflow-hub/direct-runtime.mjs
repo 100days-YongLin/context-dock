@@ -97,7 +97,7 @@ function newSid(key) {
   return [raw.slice(0,8),raw.slice(8,12),'8'+raw.slice(13,16),'a'+raw.slice(17,20),raw.slice(20,32)].join('-')
 }
 
-export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId,command,vaultDir,browserPrompt=''}) {
+export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],signal,requestId,command,vaultDir,browserPrompt=''}) {
   // Only the router knows which text is an explicit user command. Context,
   // prompts, queued payloads and approval answers are never scanned here.
   if (command!=null && command!=='') validateCommand(command)
@@ -163,7 +163,7 @@ export async function directSend({node,prompt,cwd,sid,images=[],signal,requestId
       Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid,goal,start:d.entries.length}})
       append(d,{kind:'message',role:'user',text,...(files.length && {images:files})})
       save(d)
-      const params={sid,agent,model,effort,cwd,images:files,providerId:d.providerId,vaultDir,
+      const params={accessLimit,sid,agent,model,effort,cwd,images:files,providerId:d.providerId,vaultDir,
         browserPrompt:!command && typeof browserPrompt==='string'?browserPrompt:'',
         ...(command?{command,prompt:''}:{prompt})}
       execute(params,token,signal,deadline,release,pending)

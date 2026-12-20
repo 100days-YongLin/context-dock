@@ -1,3 +1,4 @@
+import {readAccessMode} from './direct-access.mjs'
 import {directCapabilities} from './direct-runtime.mjs'
 import {directCatalog,refreshDirectCatalog} from './direct-catalog.mjs'
 import {modelCatalog} from './direct-models.mjs'
@@ -9,7 +10,7 @@ let priming
 export function directDevice() {
   const directEngines=directCapabilities()
   const catalog=directCatalog()
-  const device={directEngines,...modelCatalog(catalog)}
+  const device={accessMode:readAccessMode(),accessLimit:true,directEngines,...modelCatalog(catalog)}
   if (!priming && Object.keys(directEngines).some(k=>cold(device,k))) {
     // Join the initial background probe, without delaying the first snapshot.
     priming=refreshDirectCatalog().then(next=>{

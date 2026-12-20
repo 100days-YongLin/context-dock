@@ -57,7 +57,7 @@ export function directBinding(node,live,owner) {
 }
 
 const queueCheck=Symbol('bound queue guard')
-export function hubRouting({workers,online,read,dispatch,pendingJobs,submit,freshHeartbeat}) {
+export function hubRouting({restrict,workers,online,read,dispatch,pendingJobs,submit,freshHeartbeat}) {
   const loading=new Set()
   // receiveHeartbeat may keep agents from an older report or replace a
   // stale row with an optimistic launch. Neither is fresh idle evidence.
@@ -94,15 +94,30 @@ export function hubRouting({workers,online,read,dispatch,pendingJobs,submit,fres
   }
   // Retain the pin through catalog refresh, retries and poll/heartbeat claim.
   // Symbol keys survive object spread but never cross the worker wire.
-  function guardQueue(payload,pageId,node,itemId) {
-    if (!node.orcaSessionId) return
+  function guardQueue(payload,pageId,node,itemId,steer=false) {
+    const bound=(current,worker)=>{
+      const item=current?.messageQueue?.find(q=>q.id===itemId)
+      return item && (item.expectedHost===undefined || item.expectedHost===worker.id) &&
+        (item.expectedSessionId===undefined || item.expectedSessionId===current.orcaSessionId)
+    }
+    if (!node.orcaSessionId || steer) {
+      // Explicit sendNow may override pause, never a changed binding.
+      payload[queueCheck]=worker=>{
+        const current=read(false).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===node.id)
+        if (!bound(current,worker) || current.sessionBlocked || current.orcaSessionId!==node.orcaSessionId ||
+            current.host!==node.host || current.launchedHost!==node.launchedHost ||
+            (!steer && (current.queuePaused || current.messageQueue?.[0]?.id!==itemId || !freshHeartbeat(worker))))
+          throw Object.assign(refuse('待发会话已变化，请刷新'),{sessionBusy:true})
+      }
+      return
+    }
     const initial=queueSession(node)
     const failure=live=>live?.state==='failed' && (live.failureKey || live.lastError || 'failed')
     const expectedFailure=failure(initial?.live)
     payload[queueCheck]=worker=>{
       const current=read(false).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===node.id)
       const proof=current && queueSession(current)
-      if (!initial || initial.target!==worker || proof?.target!==worker ||
+      if (!initial || initial.target!==worker || proof?.target!==worker || !bound(current,worker) ||
           current.orcaSessionId!==node.orcaSessionId || current.queuePaused || current.sessionBlocked ||
           current.messageQueue?.[0]?.id!==itemId || failure(proof.live)!==expectedFailure)
         throw Object.assign(refuse('待发会话状态已变化，等待最新心跳'),{sessionBusy:true})
@@ -241,12 +256,13 @@ export function hubRouting({workers,online,read,dispatch,pendingJobs,submit,fres
   // Recheck before handing the transcript to a newly registered worker.
   function claim(worker) {
     return worker.queue.splice(0).filter(job=>{
-      if (job.type!=='direct:handoff' && !job.payload?.[queueCheck]) return true
+      if (!job.type.startsWith('direct:') && !job.payload?.[queueCheck]) return true
       const pending=pendingJobs.get(job.jobId)
       if (!pending) return false
       try {
         checkQueue(job.payload,worker)
-        if (job.type==='direct:handoff') verifyTarget(job.payload.pageId,job.payload.node,worker)
+        restrict?.(job,worker)
+        if (job.payload?.taskHandoff) verifyTarget(job.payload.pageId,job.payload.node,worker)
         return true
       } catch (error) {
         clearTimeout(pending.timer)
@@ -304,7 +320,7 @@ export function hubRouting({workers,online,read,dispatch,pendingJobs,submit,fres
   function cancelQueuedRun(host,nodeId,planId) {
     if (waiting.delete(keyOf(host,nodeId,planId))) return true
     const queue=workers.get(host)?.queue
-    const index=queue?.findIndex(job=>['runNode','direct:runNode','direct:handoff','direct:command'].includes(job.type) &&
+    const index=queue?.findIndex(job=>['runNode','direct:runNode','direct:handoff','direct:command','direct:restricted'].includes(job.type) &&
       job.payload.node.id===nodeId && job.payload.planId===planId)
     if (!(index>=0)) return false
     const [job]=queue.splice(index,1)

@@ -137,8 +137,20 @@
 
     const relations=nodes.some(n=>n.extraParentIds?.length)?taskChildren(nodes):byParent;
     const roots = byParent.get('__root__') || [];
+    // In a tree each child contributes once. Shared descendants still need per-root deduplication.
+    const counts=relations===byParent ? new Map() : null;
+    function countBelow(node) {
+      let total=0;
+      for (const child of byParent.get(node.id) || []) {
+        if (selfNodeRunning(child,taskHost(child,page))) total++;
+        total+=countBelow(child);
+      }
+      counts.set(node.id,total);
+      return total;
+    }
+    if (counts) roots.forEach(countBelow);
     const unread=unreadRootIds(page.id);
-    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id), relations)).join('') + resources.free + (ui.client?.cards(page) || '');
+    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id), relations, counts)).join('') + resources.free + (ui.client?.cards(page) || '');
   }
 
   function shortNodeModel(node) {
@@ -149,7 +161,7 @@
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false, relations=byParent) {
+  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false, relations=byParent, counts) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
@@ -161,7 +173,7 @@
     const legacy=isLegacyCodex(node);
     const model = legacy?'Codex':shortNodeModel(node);
     const engine = legacy || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
-    const {state,label,dot} = cardStatus(node,host,plan,page,relations);
+    const {state,label,dot} = cardStatus(node,host,plan,page,relations,counts);
     const isWorking = executing(node,host,plan);
     const title=displayTaskTitle(node);
     const finished = unreadRoot && !isWorking && state==='done';
@@ -205,7 +217,7 @@
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page, false, relations)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page, false, relations, counts)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -400,7 +412,7 @@
       if (card.dataset.clientCard!==undefined) return;
       const nodeId = card.dataset.nodeId;
       restore(card,page,nodes.get(nodeId));
-      if (!ui.activeOverview) { if (!isLegacyCodex(nodes.get(nodeId))) bindMove(card,page); }
+      if (!ui.activeOverview) { if (!isLegacyCodex(nodes.get(nodeId))) bindMove(card,page,nodes.get(nodeId)); }
       else card.addEventListener('click',ev=>{
         if (!ui.linkingFromId && !ev.target.closest('a,.unlink-port,[data-action=remove-resource]')) useOverviewOwner(page.id,{
           keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port')

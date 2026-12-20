@@ -84,6 +84,10 @@ final class CloudView extends ScrollView {
 
     void resume() {
         active = true;
+        if (client.awaitingRestore(() -> { if (active) resume(); })) {
+            if (body.getChildCount() == 0) add(ui.text("正在恢复登录…", 16, ui.muted, false), 24);
+            return;
+        }
         String current = client.username();
         if (current.isEmpty()) {
             if (user == null) showLogin(account.isEmpty() ? "" : "登录已失效，请重新登录。");

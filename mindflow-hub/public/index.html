@@ -6775,10 +6775,11 @@ SOFTWARE.
       }
     }
     const chats = new Map((ui.snap.orcaSessions || []).map(s=>[deskKey(s),s]));
+    const index = projectSessionIndex(ui.snap);
     for (const row of rows) row.session = chats.get(row.key);
     for (const group of groups) for (const item of group.items) {
       const page = item.page || {workDir:item.dir,projectHost:item.host,nodes:[]};
-      for (const session of projectSessions(page)) {
+      for (const session of projectSessions(page,index)) {
         const key = deskKey(session);
         if (linked.has(key)) continue;
         linked.add(key);
@@ -7828,7 +7829,7 @@ SOFTWARE.
     return status.label;
   }
 
-  function cardStatus(node,host,plan,page=activePage(),children) {
+  function cardStatus(node,host,plan,page=activePage(),children,counts) {
     if (isLegacyCodex(node)) return {state:'idle',label:'只读历史',dot:'idle'};
     const recovery=node.recovery && recoveryNotice(node);
     if (recovery) return {state:recovery.kind,label:recovery.reason,dot:recovery.kind};
@@ -7842,7 +7843,7 @@ SOFTWARE.
     const working = selfNodeRunning(node,host,plan);
     const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
     const offline = node.liveState==='offline' || host.online===false;
-    const waiting = !working && !offline && runningDescendants(page,node,children).length;
+    const waiting = !working && !offline && (counts?.get(node.id) ?? runningDescendants(page,node,children).length);
     const state = working ? (node.liveState==='waiting'?'waiting':'working') : offline ? 'offline' : waiting ? 'waiting-children' : done ? 'done' : 'idle';
     // Direct sessions report turn completion, not goal fulfillment.
     let label = state==='done' ? (isDirectTask(node) && !plan?'本轮结束':'已完成') : stateLabels[state];
@@ -8133,8 +8134,7 @@ SOFTWARE.
     } finally { renderAll(true); }
   }
 
-  function bindMove(card,page) {
-    const node = page.nodes.find(n => n.id === card.dataset.nodeId);
+  function bindMove(card,page,node) {
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
       if (e.target.closest('.resource-tools,.card-hover-tools,.card-shortcut,.link-port,.in-port,.unlink-port')) return;
@@ -9049,22 +9049,46 @@ SOFTWARE.
   }
 
   // Worktree paths are machine-specific. Never match by display name.
-  function projectSessions(page) {
+  const sessionDirectory = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
+
+  // Scope the index to one render. Preserve catalog order across direct and worktree matches.
+  function projectSessionIndex(snapshot) {
+    const projects = new Map(), repos = new Map(), sessions = new Map();
+    function append(map,key,value) {
+      if (!map.has(key)) map.set(key,[]);
+      map.get(key).push(value);
+    }
+    for (const p of snapshot.catalog?.projects || []) {
+      const dir = sessionDirectory(p.workDir);
+      append(projects,dir,p);
+      const key = JSON.stringify([p.hostId || 'local',p.id]);
+      if (!repos.has(key)) repos.set(key,new Set());
+      repos.get(key).add(dir);
+    }
+    for (const s of snapshot.orcaSessions || snapshot.unboundLiveSessions || []) {
+      if (!s.orcaSessionId || isLegacyCodex(s)) continue;
+      const dir = sessionDirectory(s.workDir);
+      append(sessions,dir,s);
+      if (!s.worktreeId) continue;
+      const [repo,path] = String(s.worktreeId).split('::');
+      if (!repo || !path || projects.get(sessionDirectory(path))?.some(p=>(p.hostId || 'local')===s.host)) continue;
+      for (const parent of repos.get(JSON.stringify([s.host,repo])) || []) {
+        if (parent!==dir) append(sessions,parent,s);
+      }
+    }
+    return {projects,sessions};
+  }
+
+  function projectSessions(page,index) {
     if (!page?.workDir) return [];
-    const normalize = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
-    const directory = normalize(page.workDir);
-    const projects = (ui.snap.catalog?.projects || []).filter(p => normalize(p.workDir) === directory);
+    index ||= projectSessionIndex(ui.snap);
+    const directory = sessionDirectory(page.workDir);
+    const projects = index.projects.get(directory) || [];
     const host = page.projectHost || (projects.length === 1 ? projects[0].hostId : page.nodes[0]?.host);
     const seen = new Set();
-    return (ui.snap.orcaSessions || ui.snap.unboundLiveSessions || []).filter(s => {
+    return (index.sessions.get(directory) || []).filter(s => {
       if (host && !['auto','local'].includes(host) && s.host !== host) return false;
       if (host === 'local' && ui.snap.hubMode === 'local' && s.host !== host) return false;
-      if (!s.orcaSessionId || isLegacyCodex(s)) return false;
-      if (normalize(s.workDir) !== directory) {
-        const [repo, path] = String(s.worktreeId || '').split('::');
-        if (!repo || !path || !projects.some(p => p.id === repo && (p.hostId || 'local') === s.host)) return false;
-        if (ui.snap.catalog.projects.some(p => (p.hostId || 'local') === s.host && normalize(p.workDir) === normalize(path))) return false;
-      }
       const key = JSON.stringify([s.host,s.orcaSessionId]);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -9220,15 +9244,26 @@ SOFTWARE.
     (snapshot.customGroups || []).forEach((g,i)=>register('custom:'+g.id,g.title,950+i,'自建',true));
     register('custom','其他工作区',1000,'自建');
     const remaining = new Set(snapshot.pages);
+    const counts = new Map(), candidates = new Map();
+    for (const p of projects) {
+      const dir = directoryKey(p.workDir);
+      counts.set(dir,(counts.get(dir) || 0)+1);
+    }
+    for (const page of remaining) {
+      if (page.customPage || assignments['page:'+page.id]) continue;
+      const dir = directoryKey(page.workDir);
+      if (!candidates.has(dir)) candidates.set(dir,[]);
+      candidates.get(dir).push(page);
+    }
     for (const p of projects) {
       const host = p.hostId || 'local', dir = directoryKey(p.workDir);
       const defaultGroupKey = JSON.stringify([host,p.groupId || p.groupName || '']);
       register(defaultGroupKey,p.groupName || p.hostLabel || '未分组',p.groupOrder ?? 999,p.hostLabel || host);
       if (!dir) continue;
-      const unique = projects.filter(other => directoryKey(other.workDir) === dir).length === 1;
+      const unique = counts.get(dir) === 1;
       // A catalog entry owns at most one page, even when several pages share its directory.
-      const matches = [...remaining].filter(page => !page.customPage && !assignments['page:'+page.id] &&
-        directoryKey(page.workDir) === dir && (page.projectHost ? page.projectHost === host : unique || page.nodes?.[0]?.host === host));
+      const matches = (candidates.get(dir) || []).filter(page => remaining.has(page) &&
+        (page.projectHost ? page.projectHost === host : unique || page.nodes?.[0]?.host === host));
       const page = matches.find(page=>page.title===p.title) || matches[0] || null;
       if (page) remaining.delete(page);
       items.push({project:p,page,title:p.title,editKey:'project:'+JSON.stringify([host,p.id || dir]),
@@ -9246,20 +9281,30 @@ SOFTWARE.
     }
     const sorted = [...groups.values()].filter(g=>includeEmpty || g.isCustomGroup || g.items.length)
       .sort(tabComparator(orders.groups));
-    const names = sorted.map(g=>g.label);
+    function duplicates(items,key) {
+      const seen = new Set(), repeated = new Set();
+      for (const item of items) {
+        if (seen.has(item[key])) repeated.add(item[key]);
+        seen.add(item[key]);
+      }
+      return repeated;
+    }
+    const names = duplicates(sorted,'label');
     for (const g of sorted) {
-      if (names.indexOf(g.label) !== names.lastIndexOf(g.label)) g.label += ' · '+g.hostLabel;
+      if (names.has(g.label)) g.label += ' · '+g.hostLabel;
       g.items.sort(tabComparator(orders['items:'+g.key]));
       for (const item of g.items) {
         item.original = item.title;
         item.title = labels[item.editKey] || item.title;
       }
+      const titles = duplicates(g.items,'title'), used = new Set();
       g.items.forEach((item,i)=>{
         item.label = item.title;
-        if (g.items.some(other => other !== item && other.title === item.title)) {
+        if (titles.has(item.title)) {
           item.label += ' · ' + (item.dir.split('/').at(-2) || i+1);
         }
-        if (g.items.slice(0,i).some(other => other.label === item.label)) item.label += ' ('+(i+1)+')';
+        if (used.has(item.label)) item.label += ' ('+(i+1)+')';
+        used.add(item.label);
       });
     }
     return sorted;
@@ -11616,8 +11661,20 @@ SOFTWARE.
 
     const relations=nodes.some(n=>n.extraParentIds?.length)?taskChildren(nodes):byParent;
     const roots = byParent.get('__root__') || [];
+    // In a tree each child contributes once. Shared descendants still need per-root deduplication.
+    const counts=relations===byParent ? new Map() : null;
+    function countBelow(node) {
+      let total=0;
+      for (const child of byParent.get(node.id) || []) {
+        if (selfNodeRunning(child,taskHost(child,page))) total++;
+        total+=countBelow(child);
+      }
+      counts.set(node.id,total);
+      return total;
+    }
+    if (counts) roots.forEach(countBelow);
     const unread=unreadRootIds(page.id);
-    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id), relations)).join('') + resources.free + (ui.client?.cards(page) || '');
+    return roots.map((r) => renderBranchHtml(r, byParent, selectedId, resources.positions, page, unread.has(r.id), relations, counts)).join('') + resources.free + (ui.client?.cards(page) || '');
   }
 
   function shortNodeModel(node) {
@@ -11628,7 +11685,7 @@ SOFTWARE.
     return String(meta.cleanLabel || model || agentLabel(agent)).replace(/^Codex\s*·\s*/i, '').trim();
   }
 
-  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false, relations=byParent) {
+  function renderBranchHtml(node, byParent, selectedId, positions, page, unreadRoot=false, relations=byParent, counts) {
     const {upstream=[],downstream=[]} = positions.get(node.id) || {};
     const children = byParent.get(node.id) || [];
     const isSelected = selectedId === node.id;
@@ -11640,7 +11697,7 @@ SOFTWARE.
     const legacy=isLegacyCodex(node);
     const model = legacy?'Codex':shortNodeModel(node);
     const engine = legacy || (node.launchedAgent || node.agent)==='codex' ? 'codex' : 'ag';
-    const {state,label,dot} = cardStatus(node,host,plan,page,relations);
+    const {state,label,dot} = cardStatus(node,host,plan,page,relations,counts);
     const isWorking = executing(node,host,plan);
     const title=displayTaskTitle(node);
     const finished = unreadRoot && !isWorking && state==='done';
@@ -11684,7 +11741,7 @@ SOFTWARE.
       </div>
         ${children.length || downstream.length ? `
           <div class="tree-children">
-            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page, false, relations)).join('')}
+            ${children.map((ch) => renderBranchHtml(ch, byParent, selectedId, positions, page, false, relations, counts)).join('')}
             ${downstream.join('')}
           </div>
         ` : ''}
@@ -11879,7 +11936,7 @@ SOFTWARE.
       if (card.dataset.clientCard!==undefined) return;
       const nodeId = card.dataset.nodeId;
       restore(card,page,nodes.get(nodeId));
-      if (!ui.activeOverview) { if (!isLegacyCodex(nodes.get(nodeId))) bindMove(card,page); }
+      if (!ui.activeOverview) { if (!isLegacyCodex(nodes.get(nodeId))) bindMove(card,page,nodes.get(nodeId)); }
       else card.addEventListener('click',ev=>{
         if (!ui.linkingFromId && !ev.target.closest('a,.unlink-port,[data-action=remove-resource]')) useOverviewOwner(page.id,{
           keepInspector:!card.classList.contains('resource-node') && !ev.target.closest('.card-hover-tools,.link-port')
@@ -14913,6 +14970,11 @@ SOFTWARE.
         {runtime,quiet:status.quiet,readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
     }
+    function transcriptKey(owner,current,chat,status) {
+      return JSON.stringify([modelMeta.cleanLabel,status.state,status.quiet,isNodeStoppable(owner,current),
+        chatRuntime(current),isLegacyCodex(current),!!box.stepSid,node.launchedModel,chat.offlineHostLabel,
+        ui.snap.catalog?.models?.map(m=>[m.value,m.model,m.label]),chat.epoch,chat.cursor,chat.entries]);
+    }
     const cached = recentChats.get(stream);
     if (switching && cached) box.history=cached.history;
     // Repaint before the request: a slow or failed read must not freeze old controls.
@@ -14920,7 +14982,10 @@ SOFTWARE.
       const history={...box.history,state:node.liveState};
       const status=inspectorStatus(node,history);
       renderPendingQuestion(page,node,{...history,pendingQuestion:status.question});
-      if (box.history) paintChat(box,transcript(page,node,history,status),history.entries);
+      if (box.history) {
+        const reuse=cached && cached.signature===transcriptKey(page,node,history,status);
+        paintChat(box,reuse ? cached.html : transcript(page,node,history,status),history.entries);
+      }
     }
     if (!older && !switching && !force && box.reading === ui.chatReqSeq) return;
     const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.pageId===page.id &&
@@ -14973,7 +15038,7 @@ SOFTWARE.
       box.version=changed ? null : chatVersion(current);
       box.checkedAt=Date.now();
 
-      const signature=JSON.stringify([modelMeta.cleanLabel,status.state,status.quiet,isNodeStoppable(owner,current),chat.epoch,chat.cursor,chat.entries]);
+      const signature=transcriptKey(owner,current,chat,status);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html,cached.messages);
         turnFiles.show(owner,current,chat);

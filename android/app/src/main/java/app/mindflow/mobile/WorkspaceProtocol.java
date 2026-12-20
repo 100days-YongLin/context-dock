@@ -24,6 +24,23 @@ final class WorkspaceProtocol {
         return rows == null ? new JSONArray() : rows;
     }
 
+    // Gateway projections are immutable, flat rows. Unknown nested values
+    // conservatively trigger a redraw. Avoid encoding entire feeds on the UI thread.
+    static boolean sameRows(JSONArray a, JSONArray b) {
+        if (a==b) return true;
+        if (a==null || b==null || a.length()!=b.length()) return false;
+        for (int i=0;i<a.length();i++) {
+            JSONObject left=a.optJSONObject(i), right=b.optJSONObject(i);
+            if (left==null || right==null || left.length()!=right.length()) return false;
+            java.util.Iterator<String> keys=left.keys();
+            while (keys.hasNext()) {
+                String key=keys.next();
+                if (!right.has(key) || !java.util.Objects.equals(left.opt(key),right.opt(key))) return false;
+            }
+        }
+        return true;
+    }
+
     static JSONObject find(JSONArray rows, String id) {
         if (id.isEmpty()) return null;
         JSONObject found = null;

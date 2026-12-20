@@ -80,7 +80,7 @@ final class CanvasPicker extends LinearLayout {
     }
 
     void update(JSONArray index, String selected) {
-        if (selected.equals(current) && index.toString().equals(pages.toString())) return;
+        if (selected.equals(current) && WorkspaceProtocol.sameRows(index,pages)) return;
         current = selected;
         pages = index;
         filter();

@@ -782,6 +782,11 @@
         {runtime,quiet:status.quiet,readOnly:isLegacyCodex(current),atStart:!chat.cursor,epoch:chat.epoch,modelId:node.launchedModel,models:ui.snap.catalog?.models}
       );
     }
+    function transcriptKey(owner,current,chat,status) {
+      return JSON.stringify([modelMeta.cleanLabel,status.state,status.quiet,isNodeStoppable(owner,current),
+        chatRuntime(current),isLegacyCodex(current),!!box.stepSid,node.launchedModel,chat.offlineHostLabel,
+        ui.snap.catalog?.models?.map(m=>[m.value,m.model,m.label]),chat.epoch,chat.cursor,chat.entries]);
+    }
     const cached = recentChats.get(stream);
     if (switching && cached) box.history=cached.history;
     // Repaint before the request: a slow or failed read must not freeze old controls.
@@ -789,7 +794,10 @@
       const history={...box.history,state:node.liveState};
       const status=inspectorStatus(node,history);
       renderPendingQuestion(page,node,{...history,pendingQuestion:status.question});
-      if (box.history) paintChat(box,transcript(page,node,history,status),history.entries);
+      if (box.history) {
+        const reuse=cached && cached.signature===transcriptKey(page,node,history,status);
+        paintChat(box,reuse ? cached.html : transcript(page,node,history,status),history.entries);
+      }
     }
     if (!older && !switching && !force && box.reading === ui.chatReqSeq) return;
     const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.pageId===page.id &&
@@ -842,7 +850,7 @@
       box.version=changed ? null : chatVersion(current);
       box.checkedAt=Date.now();
 
-      const signature=JSON.stringify([modelMeta.cleanLabel,status.state,status.quiet,isNodeStoppable(owner,current),chat.epoch,chat.cursor,chat.entries]);
+      const signature=transcriptKey(owner,current,chat,status);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html,cached.messages);
         turnFiles.show(owner,current,chat);

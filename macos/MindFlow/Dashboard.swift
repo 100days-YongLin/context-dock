@@ -33,13 +33,33 @@ enum Dashboard {
     }
 
     static func check() async throws {
-        for delay in [350, 900] {
+        try await check(probe: probe)
+    }
+
+    static func check(probe: () async throws -> Void) async throws {
+        // A refused loopback connection can become ready as soon as launchd
+        // finishes starting the server. Keep the original 350/1250 ms checks.
+        let start = ContinuousClock.now
+        var attempts = 0
+        let checkpoints = [75, 175, 350, 500, 700, 950, 1250]
+        while true {
+            try Task.checkCancellation()
+            attempts += 1
             do { return try await probe() }
-            catch let error as URLError where [.cannotConnectToHost, .networkConnectionLost, .timedOut].contains(error.code) {
-                try await Task.sleep(for: .milliseconds(delay))
+            catch let error as URLError {
+                switch error.code {
+                case .cannotConnectToHost:
+                    let elapsed = start.duration(to: .now)
+                    guard let next = checkpoints.first(where: { .milliseconds($0) > elapsed }) else { throw error }
+                    try await Task.sleep(until: start + .milliseconds(next), clock: .continuous)
+                case .networkConnectionLost, .timedOut:
+                    guard attempts < 3 else { throw error }
+                    try await Task.sleep(for: .milliseconds(attempts == 1 ? 350 : 900))
+                default:
+                    throw error
+                }
             }
         }
-        try await probe()
     }
 
     private static func probe() async throws {

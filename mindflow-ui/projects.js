@@ -81,15 +81,26 @@
     (snapshot.customGroups || []).forEach((g,i)=>register('custom:'+g.id,g.title,950+i,'自建',true));
     register('custom','其他工作区',1000,'自建');
     const remaining = new Set(snapshot.pages);
+    const counts = new Map(), candidates = new Map();
+    for (const p of projects) {
+      const dir = directoryKey(p.workDir);
+      counts.set(dir,(counts.get(dir) || 0)+1);
+    }
+    for (const page of remaining) {
+      if (page.customPage || assignments['page:'+page.id]) continue;
+      const dir = directoryKey(page.workDir);
+      if (!candidates.has(dir)) candidates.set(dir,[]);
+      candidates.get(dir).push(page);
+    }
     for (const p of projects) {
       const host = p.hostId || 'local', dir = directoryKey(p.workDir);
       const defaultGroupKey = JSON.stringify([host,p.groupId || p.groupName || '']);
       register(defaultGroupKey,p.groupName || p.hostLabel || '未分组',p.groupOrder ?? 999,p.hostLabel || host);
       if (!dir) continue;
-      const unique = projects.filter(other => directoryKey(other.workDir) === dir).length === 1;
+      const unique = counts.get(dir) === 1;
       // A catalog entry owns at most one page, even when several pages share its directory.
-      const matches = [...remaining].filter(page => !page.customPage && !assignments['page:'+page.id] &&
-        directoryKey(page.workDir) === dir && (page.projectHost ? page.projectHost === host : unique || page.nodes?.[0]?.host === host));
+      const matches = (candidates.get(dir) || []).filter(page => remaining.has(page) &&
+        (page.projectHost ? page.projectHost === host : unique || page.nodes?.[0]?.host === host));
       const page = matches.find(page=>page.title===p.title) || matches[0] || null;
       if (page) remaining.delete(page);
       items.push({project:p,page,title:p.title,editKey:'project:'+JSON.stringify([host,p.id || dir]),
@@ -107,20 +118,30 @@
     }
     const sorted = [...groups.values()].filter(g=>includeEmpty || g.isCustomGroup || g.items.length)
       .sort(tabComparator(orders.groups));
-    const names = sorted.map(g=>g.label);
+    function duplicates(items,key) {
+      const seen = new Set(), repeated = new Set();
+      for (const item of items) {
+        if (seen.has(item[key])) repeated.add(item[key]);
+        seen.add(item[key]);
+      }
+      return repeated;
+    }
+    const names = duplicates(sorted,'label');
     for (const g of sorted) {
-      if (names.indexOf(g.label) !== names.lastIndexOf(g.label)) g.label += ' · '+g.hostLabel;
+      if (names.has(g.label)) g.label += ' · '+g.hostLabel;
       g.items.sort(tabComparator(orders['items:'+g.key]));
       for (const item of g.items) {
         item.original = item.title;
         item.title = labels[item.editKey] || item.title;
       }
+      const titles = duplicates(g.items,'title'), used = new Set();
       g.items.forEach((item,i)=>{
         item.label = item.title;
-        if (g.items.some(other => other !== item && other.title === item.title)) {
+        if (titles.has(item.title)) {
           item.label += ' · ' + (item.dir.split('/').at(-2) || i+1);
         }
-        if (g.items.slice(0,i).some(other => other.label === item.label)) item.label += ' ('+(i+1)+')';
+        if (used.has(item.label)) item.label += ' ('+(i+1)+')';
+        used.add(item.label);
       });
     }
     return sorted;

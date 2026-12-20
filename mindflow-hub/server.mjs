@@ -9,7 +9,7 @@ import {mutateParents,detachSubtree,dispatchSource,recordSender,shouldQueue,enqu
 import {mergePage, mergedDestination, openWorkspace, visibleProjects} from './merge-page.mjs'
 import { legacyHandoffs } from './legacy-handoff.mjs'
 import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
-import { gzipSync } from 'node:zlib'
+import { hubResponses } from './hub-response.mjs'
 import {serveDelivery} from './direct-delivery-files.mjs'
 import { canHaveQuestion, journalState } from './history.mjs'
 import { stopTarget, stopPlan } from './stop.mjs'
@@ -372,12 +372,14 @@ export function createStandaloneHub({
     })
   }
 
-  function collectLiveSessionMap() {
+  function collectLiveSessionMap() { return liveSessionsFor() }
+
+  function liveSessionsFor(sid) {
     const liveSessionMap = new Map()
     for (const [wid, live] of workers.entries()) {
       if (!isWorkerOnline(live)) continue
       for (const a of live.agents || []) {
-        if (a?.orcaSessionId) {
+        if (a?.orcaSessionId && (!sid || a.orcaSessionId===sid)) {
           liveSessionMap.set(a.orcaSessionId, { ...a, _workerId: wid })
         }
       }
@@ -398,6 +400,22 @@ export function createStandaloneHub({
   const plans=workflows({onPlanSync:planTree(saveState,runningNodeLocks,n=>cleanNodeOutputs(n.outputs)),dataDir,write:writeJsonAtomic,dispatch:dispatchPlan,
     worker:id=>freshHeartbeat(workers.get(id)) ? workers.get(id) : null,
     pages:()=>readState().pages,changed:()=>queueMicrotask(broadcastChanged)})
+  // Heartbeats replace agent objects. Only reuse the two text-derived
+  // fields, and check the exact message in case of an in-place update.
+  const previews=new WeakMap()
+  function sessionPreview(a) {
+    const text=a.lastAssistantMessage
+    if (!text) return {messageVersion:'',lastPreview:''}
+    const cached=previews.get(a)
+    if (cached?.text===text) return cached.fields
+    const fields={
+      messageVersion:crypto.createHash('sha256').update(text).digest('hex').slice(0,16),
+      lastPreview:String(text).replace(/\s+/g,' ').trim().slice(0,96)
+    }
+    previews.set(a,{text,fields})
+    return fields
+  }
+
   function buildSnapshot(raw=readState()) {
     const hosts = []
     const allProjects = []
@@ -405,7 +423,7 @@ export function createStandaloneHub({
     const modelMap = new Map(DEFAULT_MODELS.map((m) => [m.value, m]))
 
     const liveSessionMap = new Map()
-    const sessionsByWorker = new Map()
+    const sessions = []
     const knownMeta = raw.knownWorkers || {}
     const allWorkerIds = new Set([...Object.keys(knownMeta), ...workers.keys()])
 
@@ -445,15 +463,13 @@ export function createStandaloneHub({
       }
       // 仅在线机器的实时会话才计入活跃运行态，杜绝笔记本合盖后残留僵尸 working 状态
       if (live && online) {
-        const wSessions = []
         for (const a of live.agents || []) {
           if (a?.orcaSessionId) {
             const enriched = { ...a, _workerId: wid, _workerLabel: label }
             liveSessionMap.set(a.orcaSessionId, enriched)
-            wSessions.push(enriched)
+            sessions.push({agent:a,host:wid,hostLabel:label})
           }
         }
-        sessionsByWorker.set(wid, wSessions)
       }
     }
 
@@ -519,12 +535,11 @@ export function createStandaloneHub({
     }
 
     // Filter by workspace on the client before limiting any visible list.
-    const orcaSessions = [...sessionsByWorker.values()].flat()
-      .filter(a => a.orcaSessionId && (!a.repoHidden || boundIds.has(a.orcaSessionId)))
-      .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      .map(a => ({
-        messageVersion: a.lastAssistantMessage ? crypto.createHash('sha256').update(a.lastAssistantMessage).digest('hex').slice(0,16) : '',
-        lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
+    const orcaSessions = sessions
+      .filter(({agent:a}) => !a.repoHidden || boundIds.has(a.orcaSessionId))
+      .sort((a,b) => (b.agent.updatedAt || 0) - (a.agent.updatedAt || 0))
+      .map(({agent:a,host,hostLabel}) => ({
+        ...sessionPreview(a),
         kind: a.kind,
         parentSessionId: a.parentSessionId || '',
         worktreeId: a.worktreeId || '',
@@ -539,8 +554,7 @@ export function createStandaloneHub({
         state: a.state || 'done', lastError:a.lastError, failureKey:a.failureKey,
         hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
         repo: a.repo || '',
-        host: a._workerId,
-        hostLabel: a._workerLabel
+        host,hostLabel
       }))
 
     return {
@@ -569,14 +583,7 @@ export function createStandaloneHub({
     }
   }
 
-  function sendPageOrResult(req,res,type,text) {
-    const headers={'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',Vary:'Accept-Encoding'}
-    const compress=text.length>4096 && (req.headers['accept-encoding'] || '').split(',').some(v=>v.trim().toLowerCase()==='gzip')
-    if (compress) headers['Content-Encoding']='gzip'
-    const bytes=compress?gzipSync(text,{level:3}):Buffer.from(text)
-    res.writeHead(200,{...headers,'Content-Length':bytes.length})
-    res.end(bytes)
-  }
+  const responses=hubResponses(htmlPath)
 
   function broadcastChanged(onlyBots = false) {
     if (!browserSseClients.size && !fs.existsSync(botFile)) return
@@ -1006,9 +1013,7 @@ export function createStandaloneHub({
           `mf_token=${encodeURIComponent(authToken)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`
         )
       }
-      const html = fs.readFileSync(htmlPath, 'utf8')
-      sendPageOrResult(req,res,'text/html',html)
-      return
+      return responses.page(req,res)
     }
 
     if (req.method === 'GET' && urlObj.pathname === '/api/events') {
@@ -1613,7 +1618,7 @@ export function createStandaloneHub({
             output = { orcaSessionId: '', state: 'idle', entries: [] }
           } else {
             if (input.expectedSessionId && input.expectedSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新')
-            const liveMap = collectLiveSessionMap()
+            const liveMap = liveSessionsFor(node.orcaSessionId)
             if (isCodexThread(node) && (!node.orcaSessionId.startsWith('codex-native:') || !desktopOwner(req,node.host))) throw Error('独立 Codex 历史仅限所属本机 Dashboard 只读查看')
             const sessionHost = resolveSessionOwnerHost(node, liveMap)
             const hostWorker = sessionHost !== 'auto' ? workers.get(sessionHost) : pickAutoWorker()
@@ -1720,7 +1725,7 @@ export function createStandaloneHub({
           throw new Error(`Hub action not supported: ${name}`)
         }
 
-        sendPageOrResult(req,res,'application/json',JSON.stringify({ok:true,output}))
+        await responses.result(req,res,output)
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })

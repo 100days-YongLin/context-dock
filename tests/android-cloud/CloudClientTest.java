@@ -310,13 +310,29 @@ public final class CloudClientTest extends Instrumentation {
         snapshot(true);
     }
 
+    private void reopen(Context ctx) throws Exception {
+        CountDownLatch ready=new CountDownLatch(1);
+        runOnMainSync(()->{
+            if (client!=null) client.close();
+            client=new CloudClient(ctx);
+            check(client.awaitingRestore(ready::countDown),"restore must yield the main thread");
+        });
+        check(ready.await(5,TimeUnit.SECONDS),"restore callback");
+    }
+
     private void test() throws Exception {
         URL.setURLStreamHandlerFactory(protocol->!"https".equals(protocol)?null:new URLStreamHandler() {
             protected URLConnection openConnection(URL url) { return new Fake(url); }
         });
+        org.json.JSONArray rows=new org.json.JSONArray("[{\"id\":1,\"text\":\"hello\"}]");
+        org.json.JSONArray copy=new org.json.JSONArray(rows.toString());
+        check(WorkspaceProtocol.sameRows(rows,copy),"equal projection");
+        copy.getJSONObject(0).put("text","new");
+        check(!WorkspaceProtocol.sameRows(rows,copy),"updated message");
+        check(!WorkspaceProtocol.sameRows(rows,new org.json.JSONArray()),"removed row");
         Context ctx=getTargetContext();
         check(!ctx.getPackageName().equals("app.mindflow.mobile"),"standalone test package required");
-        runOnMainSync(()->client=new CloudClient(ctx));
+        reopen(ctx);
         this.<JSONObject>await(cb->client.register("User.1",SECRET,cb),false);
         this.<JSONObject>await(cb->client.login("x",SECRET,cb),false);
         check(total.get()==0,"Mac-only registration and input validation");
@@ -337,7 +353,7 @@ public final class CloudClientTest extends Instrumentation {
         check(!info.has("token") && info.getString("username").equals("user.1"),"redacted login");
         String saved=ctx.getSharedPreferences("app.mindflow.mobile.cloud.v1",0).getString("grant","");
         check(!saved.isEmpty() && !saved.contains(TOKEN) && !saved.contains(SECRET) && !saved.contains("user.1"),"encrypted");
-        runOnMainSync(()->{client.close(); client=new CloudClient(ctx);});
+        reopen(ctx);
         check(client.username().equals("user.1"),"keystore restore");
         check(await(client::devices,true).getJSONArray("devices").length()==1,"device list");
         runOnMainSync(()->client.select("mac"));
@@ -404,12 +420,12 @@ public final class CloudClientTest extends Instrumentation {
         this.<JSONObject>await(cb->client.login("User.1",SECRET,cb),true);
         status=0;
         this.<JSONObject>await(cb->client.logout(cb),false);
-        runOnMainSync(()->{client.close();client=new CloudClient(ctx);});
+        reopen(ctx);
         check(client.username().isEmpty() && revoked.getCount()==1,"offline sign-out is local only");
         status=200;
         this.<JSONObject>await(cb->client.login("User.1",SECRET,cb),true);
         this.<JSONObject>await(cb->client.logout(cb),true);
-        runOnMainSync(()->{client.close();client=new CloudClient(ctx);});
+        reopen(ctx);
         check(revoked.await(5,TimeUnit.SECONDS) && client.username().isEmpty(),"logout revoked and removed");
     }
 

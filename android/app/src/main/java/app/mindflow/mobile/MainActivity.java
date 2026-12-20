@@ -73,19 +73,11 @@ public final class MainActivity extends Activity implements LanClient.Listener {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
-        pairing = new PairingView(this, ui, ip -> {
-            if (!foreground || !connection.lan || !discovering() || !connection.client.probe(ip)) return false;
-            notice = "";
-            pairing.discover(notice, peers, connection.client::connect);
-            return true;
-        }, this::leaveLan);
         cloud = new CloudClient(getApplicationContext());
         account = new CloudView(ui, cloud, this::enterCloud, this::openLan,
             saved == null || saved.getBoolean("waitingForComputer"));
         root.addView(account);
-        root.addView(pairing);
         account.setVisibility(connection.lan ? View.GONE : View.VISIBLE);
-        pairing.setVisibility(connection.lan ? View.VISIBLE : View.GONE);
         setContentView(root);
     }
 
@@ -118,7 +110,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         foreground = false;
         root.setVisibility(View.INVISIBLE);
         account.pause();
-        pairing.dismissHelp();
+        if (pairing != null) pairing.dismissHelp();
         maskWorkspace();
         root.removeCallbacks(checkExpiry);
         connection.listener = null;
@@ -134,10 +126,21 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         super.onDestroy();
     }
 
+    private void createPairing() {
+        pairing = new PairingView(this, new WorkspaceWidgets(this), ip -> {
+            if (!foreground || !connection.lan || !discovering() || !connection.client.probe(ip)) return false;
+            notice = "";
+            pairing.discover(notice, peers, connection.client::connect);
+            return true;
+        }, this::leaveLan);
+        root.addView(pairing);
+    }
+
     private void openLan() {
         if (!foreground || (!connection.lan && workspace != null)) return;
         account.pause();
         account.setVisibility(View.GONE);
+        if (pairing == null) createPairing();
         pairing.setVisibility(View.VISIBLE);
         connection.lan = true;
         connection.listener = this;

@@ -355,7 +355,7 @@
     return status.label;
   }
 
-  function cardStatus(node,host,plan,page=activePage(),children) {
+  function cardStatus(node,host,plan,page=activePage(),children,counts) {
     if (isLegacyCodex(node)) return {state:'idle',label:'只读历史',dot:'idle'};
     const recovery=node.recovery && recoveryNotice(node);
     if (recovery) return {state:recovery.kind,label:recovery.reason,dot:recovery.kind};
@@ -369,7 +369,7 @@
     const working = selfNodeRunning(node,host,plan);
     const done = node.orcaSessionId || node.planStepState==='done' || plan?.state==='done';
     const offline = node.liveState==='offline' || host.online===false;
-    const waiting = !working && !offline && runningDescendants(page,node,children).length;
+    const waiting = !working && !offline && (counts?.get(node.id) ?? runningDescendants(page,node,children).length);
     const state = working ? (node.liveState==='waiting'?'waiting':'working') : offline ? 'offline' : waiting ? 'waiting-children' : done ? 'done' : 'idle';
     // Direct sessions report turn completion, not goal fulfillment.
     let label = state==='done' ? (isDirectTask(node) && !plan?'本轮结束':'已完成') : stateLabels[state];

@@ -16,10 +16,11 @@
       }
     }
     const chats = new Map((ui.snap.orcaSessions || []).map(s=>[deskKey(s),s]));
+    const index = projectSessionIndex(ui.snap);
     for (const row of rows) row.session = chats.get(row.key);
     for (const group of groups) for (const item of group.items) {
       const page = item.page || {workDir:item.dir,projectHost:item.host,nodes:[]};
-      for (const session of projectSessions(page)) {
+      for (const session of projectSessions(page,index)) {
         const key = deskKey(session);
         if (linked.has(key)) continue;
         linked.add(key);

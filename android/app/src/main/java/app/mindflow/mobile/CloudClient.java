@@ -64,14 +64,39 @@ public final class CloudClient implements AutoCloseable {
         }
     }
 
+    private boolean restoring=true;
+    private Runnable onReady;
+
     public CloudClient(Context context) {
         prefs=context.getApplicationContext().getSharedPreferences(ALIAS,Context.MODE_PRIVATE);
-        try {
-            String encrypted=prefs.getString("grant",null);
-            if (encrypted!=null) session=restore(encrypted);
-        } catch (Exception unavailable) {
-            prefs.edit().remove("grant").apply();
-        }
+        io.execute(()->{
+            Session loaded=null;
+            boolean invalid=false;
+            try {
+                String encrypted=prefs.getString("grant",null);
+                if (encrypted!=null) loaded=restore(encrypted);
+            } catch (Exception unavailable) { invalid=true; }
+            Session restored=loaded;
+            boolean discard=invalid;
+            main.post(()->{
+                if (closed) return;
+                // A newer login or logout always wins over a late disk read.
+                if (loginAttempt==0) {
+                    session=restored;
+                    if (discard) prefs.edit().remove("grant").apply();
+                }
+                restoring=false;
+                Runnable ready=onReady;
+                onReady=null;
+                if (ready!=null) ready.run();
+            });
+        });
+    }
+
+    // One account screen per client. A resume replaces the previous waiter.
+    boolean awaitingRestore(Runnable resume) {
+        if (restoring) onReady=resume;
+        return restoring;
     }
 
     private static synchronized SecretKey key(boolean create) throws Exception {
@@ -447,6 +472,7 @@ public final class CloudClient implements AutoCloseable {
     @Override public void close() {
         if (closed) return;
         closed=true;
+        onReady=null;
         loginAttempt++;
         cancelCalls();
         session=null;
@@ -492,7 +518,8 @@ public final class CloudClient implements AutoCloseable {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type","application/json; charset=utf-8");
                 conn.setRequestProperty("Accept","application/json");
-                conn.setRequestProperty("Accept-Encoding","identity");
+                // Let Android negotiate transparent gzip for JSON. Limit decoded bytes below.
+                if (file) conn.setRequestProperty("Accept-Encoding","identity");
                 conn.setRequestProperty("Cache-Control","no-store");
                 if (owner!=null) conn.setRequestProperty("Authorization","Bearer "+owner.token);
                 // Stream once. Do not let the HTTP stack buffer a replayable write.

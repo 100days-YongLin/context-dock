@@ -1,20 +1,44 @@
   // Worktree paths are machine-specific. Never match by display name.
-  function projectSessions(page) {
+  const sessionDirectory = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
+
+  // Scope the index to one render. Preserve catalog order across direct and worktree matches.
+  function projectSessionIndex(snapshot) {
+    const projects = new Map(), repos = new Map(), sessions = new Map();
+    function append(map,key,value) {
+      if (!map.has(key)) map.set(key,[]);
+      map.get(key).push(value);
+    }
+    for (const p of snapshot.catalog?.projects || []) {
+      const dir = sessionDirectory(p.workDir);
+      append(projects,dir,p);
+      const key = JSON.stringify([p.hostId || 'local',p.id]);
+      if (!repos.has(key)) repos.set(key,new Set());
+      repos.get(key).add(dir);
+    }
+    for (const s of snapshot.orcaSessions || snapshot.unboundLiveSessions || []) {
+      if (!s.orcaSessionId || isLegacyCodex(s)) continue;
+      const dir = sessionDirectory(s.workDir);
+      append(sessions,dir,s);
+      if (!s.worktreeId) continue;
+      const [repo,path] = String(s.worktreeId).split('::');
+      if (!repo || !path || projects.get(sessionDirectory(path))?.some(p=>(p.hostId || 'local')===s.host)) continue;
+      for (const parent of repos.get(JSON.stringify([s.host,repo])) || []) {
+        if (parent!==dir) append(sessions,parent,s);
+      }
+    }
+    return {projects,sessions};
+  }
+
+  function projectSessions(page,index) {
     if (!page?.workDir) return [];
-    const normalize = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
-    const directory = normalize(page.workDir);
-    const projects = (ui.snap.catalog?.projects || []).filter(p => normalize(p.workDir) === directory);
+    index ||= projectSessionIndex(ui.snap);
+    const directory = sessionDirectory(page.workDir);
+    const projects = index.projects.get(directory) || [];
     const host = page.projectHost || (projects.length === 1 ? projects[0].hostId : page.nodes[0]?.host);
     const seen = new Set();
-    return (ui.snap.orcaSessions || ui.snap.unboundLiveSessions || []).filter(s => {
+    return (index.sessions.get(directory) || []).filter(s => {
       if (host && !['auto','local'].includes(host) && s.host !== host) return false;
       if (host === 'local' && ui.snap.hubMode === 'local' && s.host !== host) return false;
-      if (!s.orcaSessionId || isLegacyCodex(s)) return false;
-      if (normalize(s.workDir) !== directory) {
-        const [repo, path] = String(s.worktreeId || '').split('::');
-        if (!repo || !path || !projects.some(p => p.id === repo && (p.hostId || 'local') === s.host)) return false;
-        if (ui.snap.catalog.projects.some(p => (p.hostId || 'local') === s.host && normalize(p.workDir) === normalize(path))) return false;
-      }
       const key = JSON.stringify([s.host,s.orcaSessionId]);
       if (seen.has(key)) return false;
       seen.add(key);

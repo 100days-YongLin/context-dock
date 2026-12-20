@@ -18,8 +18,7 @@
     } finally { renderAll(true); }
   }
 
-  function bindMove(card,page) {
-    const node = page.nodes.find(n => n.id === card.dataset.nodeId);
+  function bindMove(card,page,node) {
     card.addEventListener('pointerdown',e => {
       if (e.button !== 0 || !e.isPrimary || draggingTask) return;
       if (e.target.closest('.resource-tools,.card-hover-tools,.card-shortcut,.link-port,.in-port,.unlink-port')) return;

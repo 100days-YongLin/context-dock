@@ -45,6 +45,8 @@ public final class WorkspaceView extends FrameLayout {
     private final WorkspaceFeed feed;
     private final Map<String,String> drafts=new HashMap<>();
     private final Set<String> uncertain=new HashSet<>(), answered=new HashSet<>();
+    private static final long POLL_MS=3500;
+    private long snapshotUntil;
     private final Runnable poll=this::refresh;
     private JSONObject page,node,chat;
     private JSONArray canvasIndex;
@@ -199,6 +201,7 @@ public final class WorkspaceView extends FrameLayout {
         if (downloading) status("领取中断，请核对保存结果。");
         generation++;
         handler.removeCallbacks(poll);
+        snapshotUntil=0;
         paused=true;
         if (cloud!=null) cloud.pauseWorkspace();
         reading=writing=downloading=false;
@@ -291,7 +294,19 @@ public final class WorkspaceView extends FrameLayout {
         changing=false;
         status("");
         if (node==null) paint();
-        else mask("正在读取对话…");
+        else {
+            mask("正在读取对话…");
+            // readChat itself resolves the live page/node and expected session.
+            // Only reuse a just-validated list for this tap, never for resume or polling.
+            if (cloud!=null && android.os.SystemClock.elapsedRealtime()<snapshotUntil
+                    && !str(node,"orcaSessionId").isEmpty() && str(node,"planId").isEmpty()
+                    && find(array(page,"nodes"),str(node,"id"))!=null) {
+                handler.removeCallbacks(poll);
+                reading=true;
+                readHistory(node,true);
+                return;
+            }
+        }
         refresh();
     }
 
@@ -302,7 +317,7 @@ public final class WorkspaceView extends FrameLayout {
 
     private void schedule() {
         handler.removeCallbacks(poll);
-        if (!closed && !paused) handler.postDelayed(poll,3500);
+        if (!closed && !paused) handler.postDelayed(poll,POLL_MS);
     }
 
     // CloudClient clears credentials before delivering a 401. Check the account
@@ -387,7 +402,7 @@ public final class WorkspaceView extends FrameLayout {
             feed.clear();
             status("");
         }
-        int token=generation;
+        snapshotUntil=android.os.SystemClock.elapsedRealtime()+POLL_MS;
         if (node==null) { completeRead(null,null); return; }
         JSONObject next=find(array(page,"nodes"),str(node,"id"));
         String sid=str(node,"orcaSessionId");
@@ -401,8 +416,19 @@ public final class WorkspaceView extends FrameLayout {
         }
         String session=str(next,"orcaSessionId");
         if (session.isEmpty() || !str(next,"planId").isEmpty()) { completeRead(next,null); return; }
+        readHistory(next,false);
+    }
+
+    private void readHistory(JSONObject next,boolean fromList) {
+        int token=generation;
+        String session=str(next,"orcaSessionId");
         api("mindflow.readChat",target(page,next),(history,problem)->{
             if (token!=generation) return;
+            if (fromList && (problem!=null || history==null || !session.equals(str(history,"orcaSessionId")))) {
+                reading=false;
+                refresh();
+                return;
+            }
             if ((problem!=null || history==null) && !guidance(next,str(next,"liveState")).isEmpty()) {
                 try {
                     completeRead(next,new JSONObject().put("unavailable",true).put("state",str(next,"liveState")));

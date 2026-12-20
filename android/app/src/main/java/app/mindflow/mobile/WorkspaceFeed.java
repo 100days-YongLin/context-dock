@@ -27,7 +27,8 @@ final class WorkspaceFeed extends BaseAdapter {
     private final Consumer<JSONObject> open, save;
     private final List<JSONObject> rows = new ArrayList<>();
     private int messages;
-    private String owner="", engine="", signature="", empty="", hint="";
+    private JSONArray previousItems, previousFiles;
+    private String owner="", engine="", empty="", hint="";
     private boolean tasks;
     private int revision;
 
@@ -59,7 +60,8 @@ final class WorkspaceFeed extends BaseAdapter {
 
     void clear() {
         revision++;
-        owner=signature=hint=empty="";
+        owner=hint=empty="";
+        previousItems=previousFiles=null;
         rows.clear();
         notifyDataSetInvalidated();
     }
@@ -90,9 +92,9 @@ final class WorkspaceFeed extends BaseAdapter {
         String nextEmpty=isList?"暂无任务，请在电脑上新建。":
             !str(node,"planId").isEmpty()?"请在电脑上查看计划详情。":
             chat!=null && chat.optBoolean("unavailable")?"对话暂不可用，请稍后刷新。":"暂无对话记录";
-        String next=items.toString()+files+nextHint+nextEmpty;
         boolean switched=!nextOwner.equals(owner);
-        if (!switched && signature.equals(next)) {
+        if (!switched && hint.equals(nextHint) && empty.equals(nextEmpty)
+                && sameRows(previousItems,items) && sameRows(previousFiles,files)) {
             if (follow && !isList) latest();
             return;
         }
@@ -101,7 +103,8 @@ final class WorkspaceFeed extends BaseAdapter {
         boolean stick=switched || follow || bottom();
         long ordinal=first>=0 && first<rows.size()?rows.get(first).optLong("ordinal",-1):-1;
         owner=nextOwner;
-        signature=next;
+        previousItems=items;
+        previousFiles=files;
         tasks=isList;
         engine=engine(node);
         empty=nextEmpty;

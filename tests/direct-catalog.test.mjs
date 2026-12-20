@@ -115,6 +115,7 @@ test('test contexts and inherited child environments never launch catalog CLIs i
   cli('codex',marker)
   cli('agy',marker)
   delete process.env.MINDFLOW_TEST_DIRECT_CATALOG
+  process.env.MINDFLOW_TEST_CODEX='1' // allow fixture discovery, keep catalog probing disabled
   process.env.NODE_TEST_CONTEXT='child-v8'
   assert.deepEqual(directCatalog().directStatus,{codex:'unknown',antigravity:'unknown'})
   await refreshDirectCatalog()

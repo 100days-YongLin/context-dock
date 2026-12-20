@@ -102,7 +102,7 @@ test('MCP over stdio and Hub: refresh roster, launch a remote role, enqueue, ste
   assert.equal(buildSnapshot().pages[0].nodes[0].prompt,'开始')
 
   const child=spawn(process.execPath,['context-dock-plugin/src/mcp-server.mjs'],{env:{
-    ...process.env,ORCA_AGENT_SESSION_ID:'',CONTEXT_DOCK_VAULT:dir,CONTEXT_DOCK_TAB_ID:'structured-agent-session-'+sid,
+    HOME:dir,PATH:'',NODE_TEST_CONTEXT:'fixture',CONTEXT_DOCK_VAULT:dir,CONTEXT_DOCK_TAB_ID:'structured-agent-session-'+sid,
     CONTEXT_DOCK_DISABLE_ORCA_DB:'1',ORCA_CLI_COMMAND:'/nonexistent/orca'
   },stdio:['pipe','pipe','inherit']})
   t.after(()=>child.kill())

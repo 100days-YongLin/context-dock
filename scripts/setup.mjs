@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url'
 import {spawnSync} from 'node:child_process'
 import {configure,currentManifest,manifestPath,plugin,root,script,template} from './configure-mcp-path.mjs'
 
+import {resolveCodexBin} from '../mindflow-hub/direct-codex-path.mjs'
 import {initializePersonal} from '../context-dock-plugin/src/client-git.mjs'
 
 const usage='node scripts/setup.mjs [--standalone] [--check | --doctor]'
@@ -55,16 +56,19 @@ function verifyVault(home,job,existing) {
 
 function enginePath(env) {
   const dirs=[path.dirname(process.execPath),'/usr/local/bin','/opt/homebrew/bin','/usr/bin','/bin','/usr/sbin','/sbin']
-  for (const name of ['codex','agy']) {
-    const dir=env.PATH.split(':').find(d=>{
-      if (!path.isAbsolute(d)) return false
-      try {
-        const file=path.join(d,name)
-        fs.accessSync(file,fs.constants.X_OK)
-        return fs.statSync(file).isFile()
-      } catch {return false}
-    })
-    if (dir) dirs.push(dir)
+  const codex=resolveCodexBin(env)
+  if (codex) dirs.unshift(path.dirname(codex))
+  if (env.CODEX_BIN) {
+    if (!codex) fail('请核对 CODEX_BIN 配置。')
+    env.CODEX_BIN=codex
+  }
+  for (const dir of env.PATH.split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue
+    try {
+      const file=path.join(dir,'agy')
+      fs.accessSync(file,fs.constants.X_OK)
+      if (fs.statSync(file).isFile()) { dirs.push(dir);break }
+    } catch {}
   }
   return [...new Set(dirs)].join(':')
 }
@@ -196,7 +200,7 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
     if (!jobConfig) env.MINDFLOW_INSTALL_PATH=PATH
     const probe=run(jobConfig?.ProgramArguments[0] || process.execPath,['--input-type=module','-e',
       "import {directCapabilities} from './mindflow-hub/direct-runtime.mjs'; console.log(JSON.stringify(directCapabilities()))"],
-      {env:{HOME:home,PATH,...jobConfig?.EnvironmentVariables}})
+      {env:{HOME:home,PATH,...(!jobConfig && env.CODEX_BIN && {CODEX_BIN:env.CODEX_BIN}),...jobConfig?.EnvironmentVariables}})
     const caps=parse(probe.stdout)
     if (probe.status || !caps) fail('无法加载直连模块，请核对仓库版本和 Dashboard 使用的 Node。')
     console.log('独立模式 · Dashboard '+service+' · Codex '+(caps.codex?'可用':'未找到')+' · Antigravity '+(caps.antigravity?'可用':'未找到'))

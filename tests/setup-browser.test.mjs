@@ -55,10 +55,14 @@ function fixture(t) {
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'browser test ')))
   t.after(()=>fs.rmSync(home,{force:true,recursive:true}))
   const base=path.join(home,'.local/share/mindflow-browser/v'+version)
-  const entry=path.join(home,'setup-browser.mjs')
+  fs.mkdirSync(path.join(home,'scripts'))
+  fs.mkdirSync(path.join(home,'mindflow-hub'))
+  const resolver='mindflow-hub/direct-codex-path.mjs'
+  fs.copyFileSync(new URL('../'+resolver,import.meta.url),path.join(home,resolver))
+  const entry=path.join(home,'scripts/setup-browser.mjs')
   fs.copyFileSync(script,entry)
-  fs.copyFileSync(path.join(path.dirname(script),'browser-mcp.mjs'),path.join(home,'browser-mcp.mjs'))
-  fs.writeFileSync(path.join(home,'browser-doctor.mjs'),`
+  fs.copyFileSync(path.join(path.dirname(script),'browser-mcp.mjs'),path.join(home,'scripts/browser-mcp.mjs'))
+  fs.writeFileSync(path.join(home,'scripts/browser-doctor.mjs'),`
     import fs from 'node:fs'
     export async function doctor(launcher,{quiet}) {
       fs.appendFileSync('diagnostics','doctor\\n')
@@ -151,7 +155,7 @@ test('ensure caches success only, repairs missing components independently and n
   ensure(false)
   const counts=()=>fs.readFileSync(path.join(home,'diagnostics'),'utf8').trim().split('\n').length
   assert.equal(counts(),2)
-  fs.appendFileSync(path.join(home,'browser-mcp.mjs'),'\n// new launcher')
+  fs.appendFileSync(path.join(home,'scripts/browser-mcp.mjs'),'\n// new launcher')
   ensure(false)
   assert.equal(counts(),3)
   assert.equal(read('installer/installs'),'npm\n')
@@ -172,7 +176,7 @@ test('ensure caches success only, repairs missing components independently and n
 test('cached login refreshes only a known launcher under lock without setup or registration changes',t=>{
   const {home,base,run}=fixture(t)
   assert.equal(run('--ensure').status,0)
-  const source=path.join(home,'browser-mcp.mjs')
+  const source=path.join(home,'scripts/browser-mcp.mjs')
   const launcher=path.join(base,'browser-mcp.mjs')
   const registration=path.join(home,'registration')
   const read=file=>fs.readFileSync(file,'utf8')
@@ -212,7 +216,7 @@ test('login preserves custom launchers and registrations and never repairs depen
   const launcher=path.join(base,'browser-mcp.mjs')
   const registration=path.join(home,'registration')
   const original=fs.readFileSync(launcher,'utf8'), registered=fs.readFileSync(registration)
-  fs.appendFileSync(path.join(home,'browser-mcp.mjs'),'\n// update')
+  fs.appendFileSync(path.join(home,'scripts/browser-mcp.mjs'),'\n// update')
   const refuse=expected=>{
     assert.equal(run('--dashboard-login').status,1)
     assert.equal(fs.readFileSync(launcher,'utf8'),expected)
@@ -273,9 +277,18 @@ test('Dashboard PATH prefers listed user Codex and stale setup lock recovers wit
   const userBin=path.join(home,'.npm-global/bin')
   fs.mkdirSync(userBin,{recursive:true})
   fs.renameSync(path.join(home,'codex'),path.join(userBin,'codex'))
-  fs.writeFileSync(path.join(home,'codex'),'#!/bin/sh\nexit 9\n',{mode:0o700})
-  const run=()=>spawnSync(process.execPath,[path.join(home,'setup-browser.mjs'),'--ensure'],
-    {cwd:home,encoding:'utf8',timeout:15000,env:{HOME:home,PATH:[home,userBin].join(path.delimiter)}})
+  for (const [prefix,version] of [['old','0.117.0'],['.npm-global','0.177.4']]) {
+    const pkg=path.join(home,prefix,'lib/node_modules/@openai/codex')
+    const entry=path.join(pkg,'bin/codex.js'),bin=path.join(home,prefix,'bin/codex')
+    fs.mkdirSync(path.dirname(entry),{recursive:true})
+    fs.mkdirSync(path.dirname(bin),{recursive:true})
+    fs.writeFileSync(path.join(pkg,'package.json'),JSON.stringify({name:'@openai/codex',version,bin:{codex:'bin/codex.js'}}))
+    if (prefix==='old') fs.writeFileSync(entry,'#!/bin/sh\nexit 9\n',{mode:0o700})
+    else fs.renameSync(bin,entry)
+    fs.symlinkSync(entry,bin)
+  }
+  const run=()=>spawnSync(process.execPath,[path.join(home,'scripts/setup-browser.mjs'),'--ensure'],
+    {cwd:home,encoding:'utf8',timeout:15000,env:{HOME:home,PATH:[path.join(home,'old/bin'),home,userBin].join(path.delimiter)}})
   privateDir(path.dirname(base))
   fs.symlinkSync('2147483647',path.join(path.dirname(base),'setup.lock'))
   const first=run()

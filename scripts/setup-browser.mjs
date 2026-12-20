@@ -7,12 +7,10 @@ import {createHash,randomUUID} from 'node:crypto'
 import {spawnSync} from 'node:child_process'
 import {privateDir,version} from './browser-mcp.mjs'
 
+import {resolveCodexBin} from '../mindflow-hub/direct-codex-path.mjs'
+
 const name='mindflow_browser'
-// Match the current per-user Codex installation even when a LaunchAgent
-// puts an older global binary first. Never search outside the supplied PATH.
-const userBin=path.join(os.homedir(),'.npm-global/bin')
-const userCodex=path.join(userBin,'codex')
-const codex=(process.env.PATH || '').split(path.delimiter).includes(userBin) && fs.existsSync(userCodex)?userCodex:'codex'
+let codex
 const root=path.join(os.homedir(),'.local/share/mindflow-browser')
 const base=path.join(root,'v'+version)
 const launcher=path.join(base,'browser-mcp.mjs')
@@ -26,6 +24,8 @@ function run(command,args,env=process.env,cwd=base) {
   return r.stdout
 }
 function registration(){
+  codex ??= resolveCodexBin()
+  if (!codex) throw Error('未找到 Codex，未修改注册')
   const r=spawnSync(codex,['mcp','get',name,'--json'],{cwd:os.homedir(),encoding:'utf8',timeout:15000})
   if (r.status!==0) {
     if (r.stderr?.includes("No MCP server named 'mindflow_browser'")) return 'missing'

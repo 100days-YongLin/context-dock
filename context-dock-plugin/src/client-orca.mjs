@@ -3,7 +3,8 @@ import {promisify} from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import {CODEX_BIN,resolveOrcaBin} from './macos-bridge.mjs'
+import {resolveCodexBin} from './direct-codex-path.mjs'
+import {resolveOrcaBin} from './macos-bridge.mjs'
 
 const execute=promisify(execFile)
 async function local(args,cwd=os.homedir()) {
@@ -22,7 +23,9 @@ async function login(agent) {
   const options={cwd:os.homedir(),timeout:5000}
   try {
     if (agent==='codex') {
-      const {stdout,stderr}=await execute(CODEX_BIN,['login','status'],options).catch(e=>e)
+      const file=resolveCodexBin()
+      if (!file) return 'unknown'
+      const {stdout,stderr}=await execute(file,['login','status'],options).catch(e=>e)
       const message=String(stdout||stderr||'').trim()
       if (/^logged in\b/i.test(message)) return 'signed-in'
       if (/^not logged in\b/i.test(message)) return 'signed-out'

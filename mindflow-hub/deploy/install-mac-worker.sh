@@ -98,7 +98,10 @@ const id=WORKER_ID || previous('--id') || prior.MINDFLOW_WORKER_ID || host.toLow
 const original=process.env.PATH
 const existing=(prior.PATH || '').split(':').filter(p=>path.isAbsolute(p))
 process.env.PATH=[original,...existing,path.join(HOME,'.local/bin'),path.join(HOME,'.npm-global/bin')].join(':')
-const engines=['codex','agy'].map(executable).filter(Boolean)
+if (!process.env.CODEX_BIN && prior.CODEX_BIN) process.env.CODEX_BIN=prior.CODEX_BIN
+const codex=executable('codex')
+if (process.env.CODEX_BIN && !codex) throw Error('Check CODEX_BIN before installing')
+const engines=[codex,executable('agy')].filter(Boolean)
 const engineDirs=engines.map(file=>path.dirname(file))
 const preferred=process.env.PATH.split(':').filter(dir=>engineDirs.includes(dir))
 process.env.PATH=original
@@ -108,6 +111,7 @@ if (engines.length && !ORCA_BIN && !fs.existsSync('../context-dock-plugin/src/mc
 const standard=['/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin']
 const PATH=[...new Set([...preferred,path.dirname(process.execPath),...existing,...standard])].join(':')
 const env={...prior,PATH,MINDFLOW_TOKEN:token || ''}
+if (process.env.CODEX_BIN) env.CODEX_BIN=codex
 if (ORCA_BIN) env.ORCA_CLI_COMMAND=ORCA_BIN
 else delete env.ORCA_CLI_COMMAND
 for (const key of ['CONTEXT_DOCK_VAULT','ORCA_USER_DATA_PATH']) {

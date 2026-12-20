@@ -26,7 +26,7 @@ test('MCP stdio retries cross the local run-to-queue fallback without using the 
     const args={nodeId:'a',role:'writer',prompt:'同一段文字',requestId}
     const input=JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name:'dispatch_to_child_agent',arguments:args}})+'\n'
     const res=JSON.parse(execFileSync(process.execPath,['context-dock-plugin/src/mcp-server.mjs'],{
-      input,encoding:'utf8',timeout:15000,env:{HOME:dir,PATH:'/usr/bin:/bin',CONTEXT_DOCK_VAULT:dir,
+      input,encoding:'utf8',timeout:15000,env:{HOME:dir,PATH:'',NODE_TEST_CONTEXT:'fixture',CONTEXT_DOCK_VAULT:dir,
         CONTEXT_DOCK_DISABLE_ORCA_DB:'1',ORCA_USER_DATA_PATH:dir,ORCA_CLI_COMMAND:'/nonexistent/orca'}
     }))
     assert.match(res.result?.content[0].text || res.error?.message,/待发队列/)
@@ -149,7 +149,7 @@ esac`,{mode:0o755})
     const args={nodeId:'a',role:'writer',prompt:'原始任务',requestId,steer}
     const input=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'dispatch_to_child_agent',arguments:args}})+'\n'
     const res=JSON.parse(execFileSync(process.execPath,['context-dock-plugin/src/mcp-server.mjs'],{
-      input,encoding:'utf8',timeout:15000,env:{HOME:dir,PATH:'/usr/bin:/bin',CONTEXT_DOCK_VAULT:dir,
+      input,encoding:'utf8',timeout:15000,env:{HOME:dir,PATH:'',NODE_TEST_CONTEXT:'fixture',CONTEXT_DOCK_VAULT:dir,
         CONTEXT_DOCK_DISABLE_ORCA_DB:'1',ORCA_USER_DATA_PATH:dir,ORCA_CLI_COMMAND:bin}
     }))
     assert.ok(res.result,res.error?.message)

@@ -13,7 +13,7 @@ function sandbox(t) {
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'first run-'))
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
   const vault=path.join(home,'空白资料库')
-  const env={HOME:home,PATH:'/usr/bin:/bin',TMPDIR:home,CONTEXT_DOCK_VAULT:vault,
+  const env={HOME:home,PATH:'',NODE_TEST_CONTEXT:'fixture',TMPDIR:home,CONTEXT_DOCK_VAULT:vault,
     ORCA_CLI_COMMAND:path.join(home,'missing-orca'),ORCA_USER_DATA_PATH:path.join(home,'orca-data'),
     CONTEXT_DOCK_DISABLE_ORCA_DB:'1',PORT:'0'}
   return {env,cwd:home}

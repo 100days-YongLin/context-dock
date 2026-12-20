@@ -13,7 +13,7 @@ function fixture(t,mode) {
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'mcp-spawn-'))
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
   const file=name=>path.join(home,name)
-  const env={HOME:home,PATH:'/usr/bin:/bin',TMPDIR:home,ORCA_CLI_COMMAND:file('orca'),
+  const env={HOME:home,PATH:'',NODE_TEST_CONTEXT:'fixture',TMPDIR:home,ORCA_CLI_COMMAND:file('orca'),
     CONTEXT_DOCK_VAULT:home,CONTEXT_DOCK_DISABLE_ORCA_DB:'1',ORCA_USER_DATA_PATH:file('profile'),MODE:mode}
   const page={id:'page',workDir:home,nodes:[{id:'root',title:'示例任务',host:'local',inputs:[],outputs:[]}]}
   fs.writeFileSync(file('mindflow.json'),JSON.stringify({pages:[page],activePageId:'page'}))

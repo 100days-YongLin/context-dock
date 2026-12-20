@@ -62,7 +62,8 @@ function installer(t,platform) {
   const file=path.join(home,'deploy','install.sh')
   fs.mkdirSync(path.dirname(file))
   if (platform==='mac-worker') {
-    fs.copyFileSync(new URL('../mindflow-hub/direct-catalog-cli.mjs',import.meta.url),path.join(home,'direct-catalog-cli.mjs'))
+    for (const name of ['direct-catalog-cli.mjs','direct-codex-path.mjs'])
+      fs.copyFileSync(new URL('../mindflow-hub/'+name,import.meta.url),path.join(home,name))
     fs.writeFileSync(path.join(home,'worker-agent.mjs'),'')
   }
   fs.writeFileSync(file,script)

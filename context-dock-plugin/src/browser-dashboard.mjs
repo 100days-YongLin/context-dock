@@ -1,3 +1,4 @@
+import {resolveCodexBin} from './direct-codex-path.mjs'
 import {spawn} from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
@@ -15,6 +16,9 @@ function start(login,direct) {
       '/usr/local/bin','/opt/homebrew/bin','/usr/bin','/bin','/usr/sbin','/sbin'].join(path.delimiter),
     LANG:'en_US.UTF-8',TMPDIR:os.tmpdir()
   }
+  const codex=resolveCodexBin()
+  if (!codex) throw Error('未找到 Codex')
+  env.CODEX_BIN=codex
   if (process.env.CODEX_HOME) env.CODEX_HOME=process.env.CODEX_HOME
   const mode=direct ? (login?'--direct-login':'--direct-ensure') : (login?'--dashboard-login':'--ensure')
   return spawn(process.execPath,[script,mode],{

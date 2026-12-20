@@ -3,7 +3,7 @@ import {createInterface} from 'node:readline'
 import {setTimeout as delay} from 'node:timers/promises'
 
 // One stdio process per turn. Server requests have their own ID namespace.
-export async function withRpc({file,args,cwd,env,signal},run) {
+export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
   const child=spawn(file,args,{cwd,env,detached:true,stdio:['pipe','pipe','ignore']})
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity})
   const pending=new Map()
@@ -12,7 +12,8 @@ export async function withRpc({file,args,cwd,env,signal},run) {
   let sequence=0,closed=false,cancelling
   const fail=error=>failed.reject(error)
   const disconnected=()=>fail(Error('直连引擎连接中断，请检查安装与登录状态'))
-  child.on('error',disconnected)
+  let spawnError
+  child.on('error',error=>{spawnError=error;disconnected()})
   child.stdin.on('error',disconnected)
   lines.on('error',disconnected)
   lines.on('close',disconnected)
@@ -68,6 +69,9 @@ export async function withRpc({file,args,cwd,env,signal},run) {
     child.stdin.end()
     // Let the interrupt reach the engine before reaping its private process group.
     await Promise.race([exited,delay(signal?.aborted?600:200,undefined,{ref:false})])
+    // Inspect only external termination before our own cleanup signals.
+    if (!signal?.aborted && (spawnError || child.signalCode))
+      onLaunchFailure?.(spawnError || {signal:child.signalCode})
     if (child.pid) {
       try { process.kill(-child.pid,'SIGTERM') } catch {}
       if (child.exitCode===null && !child.signalCode) {

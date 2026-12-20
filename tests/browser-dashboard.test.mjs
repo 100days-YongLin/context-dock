@@ -43,7 +43,7 @@ else if(mode==='--ensure') {
 async function fixture(t) {
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'mf browser ')))
   const src=path.join(home,'context-dock-plugin/src')
-  const overrides={HOME:home,PATH:'/usr/bin:/bin',CODEX_HOME:home+'/.codex',
+  const overrides={MINDFLOW_TEST_CODEX:'1',CODEX_BIN:home+'/.npm-global/bin/codex',HOME:home,PATH:'/usr/bin:/bin',CODEX_HOME:home+'/.codex',
     CONTEXT_DOCK_VAULT:home+'/vault',ORCA_USER_DATA_PATH:home+'/profile',ORCA_CLI_COMMAND:home+'/missing',
     ORCA_SECRET:'PRIVATE',NODE_OPTIONS:'--no-warnings'}
   const saved=Object.keys(overrides).map(key=>[key,process.env[key]])
@@ -57,6 +57,8 @@ async function fixture(t) {
     fs.rmSync(home,{recursive:true,force:true})
   })
   Object.assign(process.env,overrides)
+  fs.mkdirSync(home+'/.npm-global/bin',{recursive:true})
+  fs.writeFileSync(home+'/.npm-global/bin/codex','#!/bin/sh\nexit 99\n',{mode:0o700})
   fs.writeFileSync(home+'/node-path',process.execPath)
   fs.mkdirSync(src,{recursive:true})
   const original=new URL('../context-dock-plugin/src/',import.meta.url)

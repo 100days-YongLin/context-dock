@@ -12,10 +12,10 @@ import {createQuestionRelay,questionRef} from '../mindflow-hub/question-relay.mj
 import {runDirect} from '../mindflow-hub/direct-worker.mjs'
 import {workerPrompt} from '../mindflow-hub/context.mjs'
 
-function fixture(t) {
+function fixture(t,extraEnv={}) {
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'direct recovery '))
   const cwd=fs.realpathSync(home)
-  const env={HOME:home,PATH:cwd,MINDFLOW_DIRECT_TIMEOUT_MS:'8000'}
+  const env={HOME:home,PATH:cwd,MINDFLOW_DIRECT_TIMEOUT_MS:'8000',...extraEnv}
   for (const [key,value] of Object.entries(env)) {
     const previous=process.env[key]
     process.env[key]=value
@@ -120,7 +120,7 @@ test('direct session discovery preserves the exact directory and uses only decod
 })
 
 test('real RPC adapters classify resume failures without replay, thread replacement or leaking provider details',async t=>{
-  const {cwd,seed}=fixture(t)
+  const {cwd,seed}=fixture(t,{MINDFLOW_TEST_CODEX:'1'})
   const log=path.join(cwd,'methods')
   const script=`#!${process.execPath}
     const fs=require('node:fs')

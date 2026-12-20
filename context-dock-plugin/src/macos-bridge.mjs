@@ -33,20 +33,6 @@ export function resolveOrcaBin() {
 
 export const ORCA_BIN = resolveOrcaBin()
 
-function resolveCodexBin() {
-  const candidates = [
-    process.env.CODEX_BIN,
-    path.join(process.env.HOME || '', '.npm-global/bin/codex'),
-    '/opt/homebrew/bin/codex',
-    '/usr/local/bin/codex'
-  ].filter(Boolean)
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c
-  }
-  return 'codex'
-}
-export const CODEX_BIN = resolveCodexBin()
-
 function cleanOrcaEnv() {
   const env = { ...process.env }
   delete env.ORCA_SHARED_TOOL_PROCESS_PROVIDER

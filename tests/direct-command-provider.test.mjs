@@ -66,7 +66,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 function setup(t) {
   const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'direct-commands-'))
   const old=process.env
-  process.env={HOME:cwd,PATH:cwd}
+  process.env={HOME:cwd,PATH:cwd,MINDFLOW_TEST_CODEX:'1'}
   t.after(()=>{process.env=old;fs.rmSync(cwd,{recursive:true,force:true})})
   for (const file of ['codex','agy']) fs.writeFileSync(path.join(cwd,file),'#!'+process.execPath+'\n'+engine,{mode:0o700})
   const events=[],catalogs=[]

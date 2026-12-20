@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {resolveCodexBin} from './direct-codex-path.mjs'
 
 const macSystemBins=new Set(['/usr/local/bin','/opt/homebrew/bin','/usr/bin','/bin','/usr/sbin','/sbin'])
 
@@ -19,6 +20,7 @@ function searchPath() {
 }
 
 export function executable(name) {
+  if (name==='codex') return resolveCodexBin()
   for (const dir of searchPath()) {
     const file=path.join(dir,name)
     try {

@@ -3,6 +3,7 @@ import {promisify} from 'node:util'
 import {mkdtemp,rm} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import {codexVersion,launchDenied,probeCodexOnce} from './direct-catalog-guard.mjs'
 import {withRpc} from './direct-rpc.mjs'
 import {cliEnvironment,executable} from './direct-catalog-cli.mjs'
 
@@ -68,11 +69,12 @@ async function codexLogin(file,cwd,env) {
     const {stdout,stderr}=await run(file,['login','status'],{cwd,env,timeout:6000,killSignal:'SIGKILL',maxBuffer:65536})
     return signedOut.test(stdout+'\n'+stderr)?'signed-out':'ready'
   } catch (e) {
+    if (launchDenied(e)) return 'blocked'
     return signedOut.test([e.stdout,e.stderr].join('\n'))?'signed-out':'unknown'
   }
 }
 
-async function probe(agent,file) {
+async function probe(agent,file,version) {
   if (!file) return {status:'missing',models:[]}
   let cwd
   const env=cliEnvironment(os.tmpdir())
@@ -81,15 +83,22 @@ async function probe(agent,file) {
     env.PWD=cwd
     let models=[],status='unknown'
     if (agent==='codex') {
-      const list=withRpc({file,args:['app-server','--stdio'],cwd,env,signal:AbortSignal.timeout(timeout)},async rpc=>{
-        await rpc.call('initialize',{clientInfo:{name:'mindflow',version:'1.0.0'}})
-        rpc.notify('initialized',{})
-        models=await codexModels(rpc)
-      })
-      // Keep successful pages even if the separate login check times out.
-      const [login,catalog]=await Promise.allSettled([codexLogin(file,cwd,env),list])
-      status=login.status==='fulfilled'?login.value:'unknown'
-      if (catalog.status==='rejected' && status!=='signed-out') throw catalog.reason
+      // Never start two copies while macOS is deciding whether to allow launch.
+      status=await codexLogin(file,cwd,env)
+      if (status==='blocked') return {blocked:true}
+      if (codexVersion(file)!==version) return {status:'error',models:[]}
+      let denied=false
+      try {
+        await withRpc({file,args:['app-server','--stdio'],cwd,env,signal:AbortSignal.timeout(timeout),
+          onLaunchFailure:failure=>{denied=launchDenied(failure)}},async rpc=>{
+          await rpc.call('initialize',{clientInfo:{name:'mindflow',version:'1.0.0'}})
+          rpc.notify('initialized',{})
+          models=await codexModels(rpc)
+        })
+      } catch (e) {
+        if (denied || launchDenied(e)) return {blocked:true}
+        if (status!=='signed-out') throw e
+      }
     } else {
       const {stdout}=await run(file,['models'],{cwd,env,timeout,killSignal:'SIGKILL',maxBuffer:512*1024})
       models=agyModelRows(stdout)
@@ -108,8 +117,9 @@ let state
 function current() {
   const files=[executable('codex'),executable('agy')]
   const disabled=(testContext || !!process.env.NODE_TEST_CONTEXT) && process.env.MINDFLOW_TEST_DIRECT_CATALOG!=='1'
-  const key=JSON.stringify([disabled,process.env.HOME,process.env.CODEX_HOME,...files])
-  if (state?.key!==key) state={key,files,disabled,directModels:{codex:[],antigravity:[]},
+  const version=codexVersion(files[0])
+  const key=JSON.stringify([disabled,version,process.env.HOME,process.env.CODEX_HOME,...files])
+  if (state?.key!==key) state={key,files,version,disabled,directModels:{codex:[],antigravity:[]},
     directStatus:Object.fromEntries(agents.map((agent,i)=>[agent,files[i]?'unknown':'missing'])),expires:0}
   return state
 }
@@ -117,7 +127,9 @@ const snapshot=({directModels,directStatus})=>structuredClone({directModels,dire
 function refresh(cache) {
   if (cache.disabled) return
   if (!cache.pending) cache.pending=Promise.all(agents.map(async(agent,i)=>{
-    const {status,models}=await probe(agent,cache.files[i])
+    const file=cache.files[i]
+    const runProbe=()=>probe(agent,file,cache.version)
+    const {status,models}=await (agent==='codex' && file?probeCodexOnce(file,cache.version,runProbe):runProbe())
     cache.directModels[agent]=models
     cache.directStatus[agent]=status
   })).finally(()=>{

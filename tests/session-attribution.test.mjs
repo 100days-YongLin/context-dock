@@ -119,7 +119,7 @@ test('MCP archive follows the live tool call instead of the focused parent or pr
   const input=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'record_task_output',
     arguments:{title:'Fixture',summary:'assigned to child'}}})+'\n'
   const response=JSON.parse(execFileSync(process.execPath,['context-dock-plugin/src/mcp-server.mjs'],{
-    input,timeout:5000,env:{PATH:process.env.PATH,HOME:dir,ORCA_CLI_COMMAND:'/nonexistent/orca',
+    input,timeout:5000,env:{PATH:'',HOME:dir,NODE_TEST_CONTEXT:'fixture',ORCA_CLI_COMMAND:'/nonexistent/orca',
       CONTEXT_DOCK_VAULT:vault,ORCA_USER_DATA_PATH:dir,ORCA_SHARED_TOOL_PROCESS_PROVIDER:'codex'}
   }))
   assert.ok(response.result.content[0].text.includes('session/structured-agent-session-'+b))

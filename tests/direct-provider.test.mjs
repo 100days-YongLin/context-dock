@@ -9,7 +9,7 @@ const sid='00000000-0000-8000-8000-000000000001'
 function fixture(t) {
   const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'direct-provider-'))
   const env=process.env
-  process.env={HOME:cwd,PATH:cwd,ORCA_AGENT_SESSION_ID:'wrong',CODEX_THREAD_ID:'wrong',
+  process.env={HOME:cwd,PATH:cwd,MINDFLOW_TEST_CODEX:'1',ORCA_AGENT_SESSION_ID:'wrong',CODEX_THREAD_ID:'wrong',
     CONTEXT_DOCK_WORKSPACE_ID:'wrong',ANTIGRAVITY_CONVERSATION_ID:'wrong'}
   t.after(()=>{process.env=env;fs.rmSync(cwd,{recursive:true,force:true})})
   const file=path.join(cwd,'image.png')

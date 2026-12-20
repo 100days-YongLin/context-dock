@@ -22,7 +22,7 @@ function fixture(t) {
   const mcp=path.join(repo,'context-dock-plugin/src/mcp-server.mjs')
   const local=path.join(home,'.local/bin')
   for (const dir of [bin,local,custom,agents,path.dirname(mcp),path.dirname(program)+'/deploy']) fs.mkdirSync(dir,{recursive:true})
-  for (const file of [script,'mindflow-hub/direct-catalog-cli.mjs']) fs.copyFileSync(new URL('../'+file,import.meta.url),path.join(repo,file))
+  for (const file of [script,'mindflow-hub/direct-catalog-cli.mjs','mindflow-hub/direct-codex-path.mjs']) fs.copyFileSync(new URL('../'+file,import.meta.url),path.join(repo,file))
   fs.writeFileSync(program,'')
   fs.writeFileSync(mcp,'')
   fs.symlinkSync(process.execPath,path.join(bin,'node'))

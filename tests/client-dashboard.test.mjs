@@ -81,19 +81,51 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 })
 `
 
-test('本机 HTTP 定制从独立 Git 工作区验证、应用、撤回，不改变普通任务',async t=>{
-  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'client test ')))
-  const repo=path.join(home,'install'),src='context-dock-plugin/src/'
-  const env={HOME:home,PATH:path.dirname(process.execPath)+':/usr/bin:/bin',TMPDIR:home,
+function clientFixture(t,stop) {
+  const tmp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'client test ')))
+  const home=path.join(tmp,'home'),bin=path.join(home,'bin')
+  fs.mkdirSync(bin,{recursive:true})
+  const env={HOME:home,PATH:bin,TMPDIR:tmp,NODE_TEST_CONTEXT:'fixture',MINDFLOW_TEST_CODEX:'1',
     CONTEXT_DOCK_VAULT:home+'/vault',ORCA_USER_DATA_PATH:home+'/profile',
     ORCA_CLI_COMMAND:home+'/orca',CODEX_BIN:home+'/codex',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}
-  let child
   t.after(async()=>{
-    if(child && child.exitCode===null && !child.signalCode){child.kill();await once(child,'exit')}
-    fs.rmSync(home,{recursive:true,force:true})
+    await stop?.()
+    fs.rmSync(tmp,{recursive:true,force:true})
   })
+  // Node may be installed alongside real engines. Expose only the tools this fixture needs.
+  fs.symlinkSync(process.execPath,path.join(bin,'node'))
+  fs.symlinkSync('/usr/bin/git',path.join(bin,'git'))
   fs.writeFileSync(env.ORCA_CLI_COMMAND,stub,{mode:0o700})
-  fs.writeFileSync(env.CODEX_BIN,'#!/bin/sh\necho "Logged in" >&2\n',{mode:0o700})
+  fs.writeFileSync(env.CODEX_BIN,`#!/bin/sh
+if [ "$*" != "login status" ]; then
+  echo unexpected >> "$HOME/unexpected-cli"
+  exit 1
+fi
+echo "Logged in" >&2
+`,{mode:0o700})
+  return {home,bin,env}
+}
+
+test('Dashboard child sees only fixture tools and keeps catalog discovery disabled',t=>{
+  const {env}=clientFixture(t)
+  execFileSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict'
+    import fs from 'node:fs'
+    const {HOME,PATH,CODEX_BIN,NODE_TEST_CONTEXT,MINDFLOW_TEST_DIRECT_CATALOG}=process.env
+    assert.equal(NODE_TEST_CONTEXT,'fixture')
+    assert.equal(MINDFLOW_TEST_DIRECT_CATALOG,undefined)
+    assert.equal(PATH,HOME+'/bin')
+    assert.deepEqual(fs.readdirSync(PATH).sort(),['git','node'])
+    assert.equal(fs.realpathSync(CODEX_BIN),HOME+'/codex')
+  `],{env,timeout:5000})
+})
+
+test('本机 HTTP 定制从独立 Git 工作区验证、应用、撤回，不改变普通任务',async t=>{
+  let child
+  const {home,bin,env}=clientFixture(t,async()=>{
+    if(child && child.exitCode===null && !child.signalCode){child.kill();await once(child,'exit')}
+  })
+  const repo=path.join(home,'install'),src='context-dock-plugin/src/'
   fs.writeFileSync(home+'/state','waiting')
   for(const dir of [src,'mindflow-ui','scripts','tests']) fs.mkdirSync(path.join(repo,dir),{recursive:true})
   const original=new URL('../'+src,import.meta.url)
@@ -115,6 +147,9 @@ test('本机 HTTP 定制从独立 Git 工作区验证、应用、撤回，不改
       import {ensureDashboardServer} from './${src}dashboard-server.mjs'
       import {dispatchHubAction} from './${src}action-router.mjs'
       import assert from 'node:assert/strict'
+      assert.equal(process.env.NODE_TEST_CONTEXT,'fixture')
+      assert.equal(process.env.PATH,process.env.HOME+'/bin')
+      assert.equal(process.env.MINDFLOW_TEST_DIRECT_CATALOG,process.env.CODEX_BIN ? undefined : '1')
       await assert.rejects(dispatchHubAction('mindflow.client',{op:'prepare'}),/Unsupported/)
       process.send((await ensureDashboardServer({preferredPort:0,onMountChange(){}})).url)
     `],{cwd:repo,env,stdio:['ignore','ignore','inherit','ipc']})
@@ -181,10 +216,12 @@ test('本机 HTTP 定制从独立 Git 工作区验证、应用、撤回，不改
   child.kill()
   await once(child,'close')
   fs.unlinkSync(env.ORCA_CLI_COMMAND)
-  fs.symlinkSync(process.execPath,home+'/node')
-  env.PATH=home+':/usr/bin:/bin'
+  assert.equal(fs.existsSync(home+'/unexpected-cli'),false)
+  fs.unlinkSync(env.CODEX_BIN)
+  delete env.CODEX_BIN
+  delete env.MINDFLOW_TEST_CODEX
   env.MINDFLOW_TEST_DIRECT_CATALOG='1'
-  fs.writeFileSync(home+'/agy',agy,{mode:0o700})
+  fs.writeFileSync(path.join(bin,'agy'),agy,{mode:0o700})
   url=await startServer()
   async function waitFor(check) {
     for (let i=0;i<50;i++) {
@@ -196,7 +233,8 @@ test('本机 HTTP 定制从独立 Git 工作区验证、应用、撤回，不改
     assert.fail('未收到直连定制状态')
   }
   await request(bind)
-  await waitFor(s=>s.directStatus.antigravity==='ready')
+  const ready=await waitFor(s=>s.directStatus.antigravity==='ready')
+  assert.equal(ready.directStatus.codex,'missing')
   const direct={...start,runtime:'direct',agent:'antigravity',model:'local',effort:'high'}
   await assert.rejects(request({...direct,effort:'invalid'}),/思考强度/)
   const started=await request(direct)

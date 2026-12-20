@@ -121,7 +121,7 @@ async function exercise() {
         const item=path.join(root,file)
         if (fs.statSync(item,{throwIfNoEntry:false})?.isFile()) assert.ok(!fs.readFileSync(item).includes(token))
       }
-      assert.equal(fs.readdirSync(root).some(name=>name.startsWith('mf-mcp-')),false)
+      assert.equal(fs.readdirSync(os.tmpdir()).some(name=>name.startsWith('mf-mcp-')),false)
     }
   } finally {source.stop();server.closeAllConnections();server.close()}
 }
@@ -130,7 +130,10 @@ if (process.argv[2]==='fixture') await exercise()
 else for (const agent of ['codex','antigravity']) test(agent+' standalone Worker MCP uses its own Hub and vault for delegation and history',async t=>{
   const dir=fs.realpathSync(fs.mkdtempSync(path.join(process.platform==='darwin'?'/tmp':os.tmpdir(),'worker-mcp-')))
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
-  await promisify(execFile)(process.execPath,[fileURLToPath(import.meta.url),'fixture',agent],{cwd:dir,timeout:25000,
-    env:{HOME:dir,TMPDIR:dir,PATH:dir,ORCA_CLI_COMMAND:path.join(dir,'missing'),ORCA_USER_DATA_PATH:dir,
-      CONTEXT_DOCK_VAULT:path.join(dir,'other'),CONTEXT_DOCK_DISABLE_ORCA_DB:'1',NODE_TEST_CONTEXT:'fixture'}})
+  const home=path.join(dir,'home')
+  fs.mkdirSync(home)
+  await promisify(execFile)(process.execPath,[fileURLToPath(import.meta.url),'fixture',agent],{cwd:home,timeout:25000,
+    env:{HOME:home,TMPDIR:dir,PATH:home,ORCA_CLI_COMMAND:path.join(home,'missing'),ORCA_USER_DATA_PATH:home,
+      MINDFLOW_TEST_CODEX:agent==='codex'?'1':'0',
+      CONTEXT_DOCK_VAULT:path.join(home,'other'),CONTEXT_DOCK_DISABLE_ORCA_DB:'1',NODE_TEST_CONTEXT:'fixture'}})
 })

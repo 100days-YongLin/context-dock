@@ -26,7 +26,7 @@ public final class CloudClientTest extends Instrumentation {
     private static final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
     private static volatile int status=200;
     private static volatile boolean hold;
-    private static volatile String op;
+    private static volatile String op,canvas="A",requestedPage;
     private CloudClient client;
 
     private static void check(boolean value,String message) {
@@ -74,12 +74,19 @@ public final class CloudClientTest extends Instrumentation {
                     } else {
                         check("request".equals(path) && body.getString("deviceId").equals("mac"),"device binding");
                         op=body.getJSONObject("body").getString("name");
+                        requestedPage=body.getJSONObject("body").getJSONObject("input").optString("pageId");
                         if (hold) {
                             entered.countDown();
                             check(release.await(5,TimeUnit.SECONDS),"release");
                         }
+                        if (result==0) throw new IOException();
+                        JSONObject snapshot=new JSONObject().put("activePageId",canvas)
+                            .put("pages",new org.json.JSONArray().put(new JSONObject().put("id",canvas).put("title","demo")));
+                        JSONObject out=new JSONObject().put("fixture",true);
+                        if (op.equals("mindflow.stopNode")) out.put("snapshot",snapshot);
+                        else if (!op.equals("mindflow.readChat")) out=snapshot.put("fixture",true);
                         response=op.equals("mindflow.claimDelivery")?"{\"ok\":true,\"base64\":\"YWJj\"}":
-                            "{\"ok\":true,\"output\":{\"fixture\":true}}";
+                            new JSONObject().put("ok",true).put("output",out).toString();
                     }
                 }
             } catch (Exception e) { throw new IOException(); }
@@ -134,19 +141,47 @@ public final class CloudClientTest extends Instrumentation {
         runOnMainSync(()->client.select("mac"));
         int before=total.get();
         this.<JSONObject>await(cb->client.api("unshare",null,cb),false);
-        JSONObject large=new JSONObject().put("promptOverride",new String(new char[1048577]).replace('\0','a'));
+        JSONObject large=new JSONObject().put("pageId","A").put("promptOverride",new String(new char[1048577]).replace('\0','a'));
+        JSONObject target=new JSONObject().put("pageId","A");
+        this.<JSONObject>await(cb->client.api("runNode",target,cb),false);
+        check(total.get()==before,"no write before a verified snapshot");
+        this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),true);
+        check(requestedPage.isEmpty(),"unbound initial snapshot");
+        before=total.get();
         this.<JSONObject>await(cb->client.api("runNode",large,cb),false);
         check(total.get()==before,"allowlist and size limit");
         for (String name:new String[]{"getSnapshot","readChat","runNode","stopNode"}) {
-            JSONObject output=this.<JSONObject>await(cb->client.api(name,new JSONObject(),cb),true);
+            JSONObject output=this.<JSONObject>await(cb->client.api(name,name.equals("getSnapshot")?new JSONObject():target,cb),true);
             check(output.getBoolean("fixture") && op.equals("mindflow."+name),"projection");
         }
-        byte[] file=this.<byte[]>await(cb->client.download(new JSONObject(),cb),true);
+        byte[] file=this.<byte[]>await(cb->client.download(target,cb),true);
         check("abc".equals(new String(file,UTF_8)),"download");
         before=total.get();
         status=307;
-        this.<JSONObject>await(cb->client.api("runNode",null,cb),false);
+        this.<JSONObject>await(cb->client.api("runNode",target,cb),false);
         check(total.get()==before+1,"redirect not followed and write not replayed");
+        status=0;
+        this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),false);
+        check(requestedPage.equals("A") && client.hasSelection(),"outage keeps original canvas");
+        status=200;
+        this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),true);
+        check(requestedPage.equals("A"),"same canvas reconnect");
+        JSONObject wrong=new JSONObject().put("pageId","B");
+        before=total.get();
+        for (String name:new String[]{"getSnapshot","readChat","runNode","stopNode"})
+            this.<JSONObject>await(cb->client.api(name,wrong,cb),false);
+        this.<byte[]>await(cb->client.download(wrong,cb),false);
+        check(total.get()==before,"foreign page blocked locally");
+        canvas="B";
+        this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),false);
+        check(!client.hasSelection() && requestedPage.equals("A"),"same label and device cannot replace page");
+        before=total.get();
+        this.<JSONObject>await(cb->client.api("runNode",target,cb),false);
+        this.<byte[]>await(cb->client.download(target,cb),false);
+        check(total.get()==before,"old drafts and files cannot follow a changed page");
+        runOnMainSync(()->client.select("mac"));
+        this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),true);
+        check(requestedPage.isEmpty() && client.hasSelection(),"explicit reselection allows a different canvas");
         status=401;
         hold=true;
         AtomicInteger stale=new AtomicInteger();

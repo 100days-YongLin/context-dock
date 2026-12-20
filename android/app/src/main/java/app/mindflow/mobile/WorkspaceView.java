@@ -175,7 +175,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     public boolean back() {
-        if (closed || node==null) return false;
+        if (closed || node==null || cover.getVisibility()==VISIBLE) return false;
         if (writing || downloading) { status("操作处理中，请稍候。"); return true; }
         open(null);
         return true;
@@ -257,7 +257,7 @@ public final class WorkspaceView extends FrameLayout {
     private <T> LanClient.Callback<T> cloudReply(LanClient.Callback<T> callback) {
         return (value,error)->{
             if (closed) return;
-            if (cloud.username().isEmpty()) {
+            if (cloud.username().isEmpty() || !cloud.hasSelection()) {
                 leave();
                 return;
             }

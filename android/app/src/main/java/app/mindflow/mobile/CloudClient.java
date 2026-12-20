@@ -38,7 +38,7 @@ public final class CloudClient implements AutoCloseable {
     private final ExecutorService io=Executors.newFixedThreadPool(4);
     private final Set<Call> calls=new HashSet<>();
     private Session session;
-    private String device="";
+    private String device="",pageId="";
     private boolean closed;
     private int loginAttempt;
 
@@ -140,7 +140,7 @@ public final class CloudClient implements AutoCloseable {
                         if (closed || attempt!=loginAttempt) { revoke(accepted); return; }
                         Session previous=session;
                         cancel(false);
-                        device="";
+                        device=pageId="";
                         session=accepted;
                         prefs.edit().putString("grant",encrypted).apply();
                         if (previous!=null && !previous.token.equals(accepted.token)) revoke(previous);
@@ -159,7 +159,23 @@ public final class CloudClient implements AutoCloseable {
     public void select(String deviceId) {
         if (closed) return;
         cancel(true);
+        pageId="";
         device=validId(deviceId)?deviceId:"";
+    }
+
+    boolean hasSelection() { return !device.isEmpty(); }
+
+    // Only a fresh user selection can change the canvas. A transient outage
+    // never resets the pin or resolves a different share by its display name.
+    private boolean matchesCanvas(JSONObject snapshot) {
+        JSONArray pages=snapshot.optJSONArray("pages");
+        JSONObject page=pages!=null && pages.length()==1?pages.optJSONObject(0):null;
+        if (page==null || !(page.opt("id") instanceof String)) return false;
+        String id=page.optString("id");
+        if (id.isEmpty() || !id.equals(snapshot.opt("activePageId")) ||
+                (!pageId.isEmpty() && !pageId.equals(id))) return false;
+        pageId=id;
+        return true;
     }
 
     private static boolean validId(String id) {
@@ -187,7 +203,18 @@ public final class CloudClient implements AutoCloseable {
         if (!write && !"mindflow.getSnapshot".equals(op) && !"mindflow.readChat".equals(op)) {
             reject(cb,"不支持的操作"); return;
         }
-        request(op,input,false,write,cb,raw->((JSONObject)raw).getJSONObject("output"));
+        boolean snapshot="mindflow.getSnapshot".equals(op);
+        request(op,input,false,write,(JSONObject output,String error)->{
+            if (error==null && (snapshot || write)) {
+                JSONObject view="mindflow.stopNode".equals(op)?output.optJSONObject("snapshot"):output;
+                if (view==null || !matchesCanvas(view)) {
+                    select("");
+                    cb.complete(null,"共享画布已变化，请重新选择");
+                    return;
+                }
+            }
+            cb.complete(output,error);
+        },raw->((JSONObject)raw).getJSONObject("output"));
     }
 
     public void download(JSONObject input,LanClient.Callback<byte[]> cb) {
@@ -199,6 +226,15 @@ public final class CloudClient implements AutoCloseable {
     private <T> void request(String op,JSONObject input,boolean file,boolean write,LanClient.Callback<T> cb,Decode<T> decode) {
         if (device.isEmpty()) { reject(cb,"请先选择分享中的电脑"); return; }
         try {
+            if ("mindflow.getSnapshot".equals(op)) {
+                if (!pageId.isEmpty() && (input==null || input.length()==0))
+                    input=new JSONObject().put("pageId",pageId);
+            } else if (pageId.isEmpty()) {
+                reject(cb,"请先读取共享画布"); return;
+            }
+            if (!pageId.isEmpty() && (input==null || !pageId.equals(input.opt("pageId")))) {
+                reject(cb,"请重新核对共享画布"); return;
+            }
             JSONObject body=new JSONObject().put("name",op).put("input",input==null?new JSONObject():input);
             submit("request",new JSONObject().put("deviceId",device).put("body",body),file,write,cb,decode);
         } catch (Exception e) { reject(cb,"请求格式不正确"); }
@@ -259,7 +295,7 @@ public final class CloudClient implements AutoCloseable {
     private void forget() {
         cancel(false);
         session=null;
-        device="";
+        device=pageId="";
         prefs.edit().remove("grant").apply();
     }
 
@@ -299,7 +335,7 @@ public final class CloudClient implements AutoCloseable {
         loginAttempt++;
         cancel(false);
         session=null;
-        device="";
+        device=pageId="";
         io.shutdown();
     }
 

@@ -38,3 +38,41 @@ python3 -B tests/android-speed/summary.py "$work/baseline" "$work/legacy" "$work
 每阶段输出毫秒数及启动的设备列表、快照、会话读取请求数。切换测试延迟释放 A 的响应，检查 B 会话未被覆盖，然后切回 A 再次核对。stale 在恢复时挂起快照，让旧会话历史先到，再返回已换绑的快照，验证核对前后均不显示旧消息。prefetched 表示挂起快照时发起的新增历史请求数。
 
 统计为可见视图树采样，约 5 ms 一次，不含进程创建、准备数据和真实出帧。恢复通过 Instrumentation 生命周期回调模拟，不代表系统后台杀进程。没有公网、TLS、局域网发现、真实引擎或服务端排队。三组顺序运行，调度与模拟器负载可能造成波动。
+
+## 单独复测列表点击至正文
+
+沿用上面的专用模拟器、独立 ADB 和工具环境。以下命令在仓库根目录执行，使用当前测试代码构建指定提交的 Android 源码。对比时每次用新输出目录，沿用同一测试签名。
+
+```bash
+set -eu
+run=$(mktemp -d /private/tmp/mf-body.XXXXXXXX)
+mkdir "$run/tmp"
+export TMPDIR="$run/tmp"
+git rev-parse HEAD > "$run/commit"
+git archive "$(cat "$run/commit")" android | tar -xf - -C "$run"
+bash tests/android-load/build.sh "$run/android" "$run/body.apk" android-speed
+bash tests/android-speed/body.sh "$run/body.apk" "$run/results"
+cat "$run/results/summary.txt"
+```
+
+每轮交替注入 0、180、900 ms 的 readChat 延时，其他请求固定 180 ms。每档预热一轮后默认采集 5 轮，可用 COUNT 调整。每轮新进程加载虚构画布，首次从列表点击任务，返回同一列表后立即再次点击，两个阶段的末条消息分别为 A Message 0、A Message 1。点击回调前开始计时，排除返回列表和查找控件时间。检查正文 TextView 完整可见，再用 Android 帧提交回调计时。测量不含手指输入分发、实际屏幕扫描及公网链路。
+
+- visible_ms 为首个可见正文的中位数，允许再次打开时先展示本会话旧正文。current_ms 要求本轮新正文。最小值和最大值针对新正文。
+- 单轮 first 和 again 各记录新正文总耗时、请求前耗时、模拟传输耗时、响应后至画面提交耗时、快照次数和历史次数。各列独立取中位数。响应后耗时包括客户端解码、布局和绘制。
+- mismatch 首次返回 B 会话的正文，检查未出现在 A 的绘制帧中，直至重新读取正确正文。stale 验证前台恢复时会话替换，isolate 验证跨画布切换时迟到的快照。三项单独运行，不计入延时统计。
+
+### 区分快照摘要、缓存和最新正文
+
+在上述专用模拟器上，用相同测试代码和签名分别构建两个 APK。按以下方式对照，输出目录须尚不存在。
+
+```bash
+PREVIEW=baseline bash tests/android-speed/body.sh "$run/body.apk" "$run/before"
+bash tests/android-load/build.sh android "$run/candidate.apk" android-speed
+PREVIEW=required bash tests/android-speed/body.sh "$run/candidate.apk" "$run/after"
+```
+
+两组都在任务 n0 的 lastAssistantMessage 放入 “A Snapshot”，并增加一轮 5000 ms 慢响应（首开、重开各一次，无预热）。不指定 PREVIEW 时沿用无摘要样例。会话页必须出现返回按钮，避免把任务列表的摘要误计为预览。firstSource 和 againSource 表示首个可见内容来源。
+
+- snapshot 表示首开看到快照摘要，cache 表示再次打开看到已读取的 A Message 0，history 表示直接看到本轮新正文。current_ms 始终等到新正文提交。0 ms 和短延时下允许直接显示新正文。
+- required 在 900 和 5000 ms 下要求预览帧早于历史响应。swap 先打开 A 建立缓存，再切到同节点 ID、不同会话的 B，逐帧检查加载期间不得显示 A 的摘要或正文，并要求看到 B 的摘要及新正文。
+- sources 给出各来源的样本数。模拟延时仅施加于历史请求，时间包括模拟器调度误差。5000 ms 单次值只用于复现慢响应，无统计推断意义。

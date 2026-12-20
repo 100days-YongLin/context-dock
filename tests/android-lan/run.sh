@@ -10,7 +10,7 @@ work=$(mktemp -d)
 git show "52bf707:$src" > "$work/LanClient.java"
 measure() {
     echo "$1"
-    javac --release 17 -cp "$jar" -d "$work/$1" "$2" "$fixture"/*.java "$fixture"/android/*/*.java
+    javac --release 17 -cp "$jar" -d "$work/$1" "$2" "${src%/*}"/{HistoryPreview,WorkspaceProtocol}.java "$fixture"/*.java "$fixture"/android/*/*.java
     java -cp "$work/$1:$jar" app.mindflow.mobile.LanBench "$3"
 }
 jar=$1

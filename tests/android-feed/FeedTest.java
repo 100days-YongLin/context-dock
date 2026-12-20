@@ -187,6 +187,77 @@ public final class FeedTest extends Instrumentation {
         paint.invoke(workspace);
     }
 
+    private static Object field(Object view,String name) throws Exception {
+        Field field=view.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(view);
+    }
+
+    private void composer(Host host,String theme) throws Exception {
+        ui(()->{
+            android.widget.EditText input=(android.widget.EditText)field(workspace,"editor");
+            input.setText("/status");
+            check(!find(workspace,"引用文件").isEnabled(),"file in command");
+            check(!find(workspace,"排队发送").isEnabled(),"queued command");
+            check(!find(workspace,"/ 指令").isShown(),"queue exposes commands");
+            input.setText("");
+            check(find(workspace,"引用文件").isEnabled(),"queue file draft");
+            JSONObject idle=new JSONObject(task.toString()).put("liveState","done")
+                .put("queueCount",0).put("guidance","").put("model","codex-test");
+            set(workspace,"node",idle);
+            set(workspace,"chat",new JSONObject(history.toString()).put("state","done")
+                .put("commandsKnown",true).put("commands",new JSONArray().put("goal").put("status")));
+            paint();
+        });
+        shot(host,workspace,"composer-"+theme,"/ 指令","引用文件","更多");
+        ui(()->{
+            android.widget.EditText input=(android.widget.EditText)field(workspace,"editor");
+            Object toolbar=field(workspace,"toolbar");
+            find(workspace,"/ 指令").performClick();
+            android.widget.PopupMenu menu=(android.widget.PopupMenu)field(toolbar,"menu");
+            check(menu.getMenu().size()==2,"command whitelist");
+            menu.getMenu().performIdentifierAction(menu.getMenu().getItem(0).getItemId(),0);
+            check("/goal ".contentEquals(input.getText()),"command insertion");
+            check(!find(workspace,"引用文件").isEnabled(),"file in goal");
+            input.append("整理访谈");
+            find(workspace,"转普通").performClick();
+            check("整理访谈".contentEquals(input.getText()),"draft lost");
+            find(workspace,"设目标").performClick();
+            input.setSelection(7);
+            paint();
+            check(input.hasFocus() && input.getSelectionStart()==7 && "/goal 整理访谈".contentEquals(input.getText()),"poll disturbed draft");
+            find(workspace,"更多").performClick();
+            menu=(android.widget.PopupMenu)field(toolbar,"menu");
+            check(menu.getMenu().size()==5 && "直连权限说明".contentEquals(menu.getMenu().getItem(4).getTitle()),
+                "direct access info missing");
+            menu.dismiss();
+        });
+        shot(host,workspace,"goal-"+theme,"转普通","发送");
+        ui(()->{
+            set(workspace,"node",task);
+            set(workspace,"chat",history);
+            paint();
+            check(!find(workspace,"排队发送").isEnabled(),"goal sent as queue");
+            android.widget.EditText input=(android.widget.EditText)field(workspace,"editor");
+            input.setText("");
+            find(workspace,"更多").performClick();
+            Object toolbar=field(workspace,"toolbar");
+            set(workspace,"node",new JSONObject(task.toString()).put("runtime","orca")
+                .put("liveState","done").put("queueCount",0).put("guidance",""));
+            set(workspace,"chat",new JSONObject(history.toString()).put("state","done"));
+            paint();
+            check(field(toolbar,"menu")==null,"stale menu");
+            check(!find(workspace,"/ 指令").isShown(),"Orca slash");
+            check(find(workspace,"引用文件").isEnabled(),"Orca file draft");
+            find(workspace,"更多").performClick();
+            android.widget.PopupMenu menu=(android.widget.PopupMenu)field(toolbar,"menu");
+            check(menu.getMenu().size()==3 && "直连权限说明".contentEquals(menu.getMenu().getItem(2).getTitle()),
+                "Orca parent access info missing");
+            menu.dismiss();
+        });
+        shot(host,workspace,"orca-"+theme,"引用文件","更多");
+    }
+
     private void render(Host host,boolean dark) throws Exception {
         String theme=dark?"dark":"light";
         try {
@@ -215,9 +286,10 @@ public final class FeedTest extends Instrumentation {
             ui(()->{
                 set(workspace,"node",task);
                 set(workspace,"chat",history);
+                set(workspace,"paused",false);
                 paint();
             });
-            shot(host,workspace,"chat-"+theme,"停止","刷新");
+            shot(host,workspace,"chat-"+theme,"停止","刷新","引用文件");
             ui(()->{
                 check(!labels(workspace).contains("误报"),"unverified hint");
                 check(find(workspace,"排队发送").isShown(),"missing queue action");
@@ -230,11 +302,13 @@ public final class FeedTest extends Instrumentation {
                 shot(host,workspace,"chat-expanded");
                 ui(()->check(labels(workspace).contains("统计表.csv"),"expanded file section"));
             }
+            composer(host,theme);
             ui(()->{
                 set(workspace,"node",new JSONObject(task.toString()).put("queueFailed",true)
                     .put("queuePaused",true).put("canQueue",false).put("guidance",""));
                 paint();
                 check(find(workspace,"请在电脑核对并恢复队列。").isShown(),"missing queue failure warning");
+                check(!find(workspace,"引用文件").isEnabled(),"failed queue file");
             });
         } finally {
             ui(()->{

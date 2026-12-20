@@ -42,6 +42,7 @@ public final class WorkspaceView extends FrameLayout {
     private final TextView title, subtitle, details, guidance, notice, coverText;
     private final Button stop, send, back, latest;
     private final EditText editor;
+    private final WorkspaceComposer toolbar;
     private final WorkspaceOverview overview;
     private final WorkspaceFeed feed;
     private final Map<String,View> pendingForms=new HashMap<>();
@@ -63,6 +64,8 @@ public final class WorkspaceView extends FrameLayout {
     private volatile int generation;
     private String formKey="", pendingFile="", pendingOwner="";
     private Uri destination;
+    private WorkspaceTextFile textFile;
+    private int textFileGeneration;
     private AlertDialog dialog;
 
     public WorkspaceView(Activity activity, LanClient client, Runnable onExit) {
@@ -153,24 +156,15 @@ public final class WorkspaceView extends FrameLayout {
         commands=w.box(false);
         suggestions.addView(commands);
         content.addView(suggestions,-1,-2);
-        bar=w.box(false);
+        bar=w.box(true);
         bar.setBackgroundColor(w.surface);
-        w.pad(bar,12,10);
-        // Keep the longer queue action visible even in a narrow split-screen window.
-        Button accessInfo=w.button("权限",false,this::showAccessInfo);
-        accessInfo.setContentDescription("查看直连权限范围说明");
-        accessInfo.setTooltipText("直连权限范围");
-        w.pad(accessInfo,7,4);
-        accessInfo.setMinWidth(w.dp(48));
-        LinearLayout.LayoutParams accessParams=new LinearLayout.LayoutParams(-2,-2);
-        accessParams.rightMargin=w.dp(5);
-        bar.addView(accessInfo,accessParams);
+        w.pad(bar,10,5);
         editor=w.editor("输入消息",this::edited);
-        LinearLayout.LayoutParams editParams=grow();
-        editParams.rightMargin=w.dp(8);
-        bar.addView(editor,editParams);
+        editor.setMaxLines(3);
+        bar.addView(editor,-1,-2);
         send=w.button("发送",true,this::sendMessage);
-        bar.addView(send);
+        toolbar=new WorkspaceComposer(w,editor,send,this::showAccessInfo,this::pickTextFile);
+        bar.addView(toolbar,-1,-2);
         content.addView(bar,-1,-2);
         cover=w.box(true);
         cover.setGravity(Gravity.CENTER);
@@ -199,6 +193,11 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void mask(String text) {
+        if (node!=null && task==null) feed.clear();
+        if (textFile!=null && textFile.active() && !textFile.awaitingPicker()) {
+            textFile.cancel();
+            status("连接状态已变化，请重新选择文本文件。");
+        }
         hideKeyboard();
         if (dialog!=null) dialog.dismiss();
         dismissPicker();
@@ -254,6 +253,7 @@ public final class WorkspaceView extends FrameLayout {
 
     public void close() {
         if (closed) return;
+        if (textFile!=null) textFile.cancel();
         pause();
         closed=true;
         overview.clear();
@@ -319,10 +319,22 @@ public final class WorkspaceView extends FrameLayout {
     private void open(JSONObject next) {
         if (paused || closed || writing || downloading || picker!=null) return;
         if (next!=null && (node!=null || content.getVisibility()!=VISIBLE)) return;
+        if (next!=null) {
+            // A tap can be delivered from a row retained across overview polls.
+            JSONObject current=find(array(page,"nodes"),str(next,"id"));
+            if (current==null || !str(current,"orcaSessionId").equals(str(next,"orcaSessionId"))
+                    || !str(current,"runtime").equals(str(next,"runtime"))
+                    || !str(current,"agent").equals(str(next,"agent"))) {
+                status("任务或会话已变化，请重新选择。");
+                refresh();
+                return;
+            }
+            next=current;
+        }
         boolean bound=next!=null && !str(next,"orcaSessionId").isEmpty()
-            && str(next,"planId").isEmpty() && find(array(page,"nodes"),str(next,"id"))!=null;
+            && str(next,"planId").isEmpty();
         boolean polling=next!=null && reading && node==null;
-        boolean superseded=polling && bound && cloud!=null && cloud.supersedeOverview();
+        boolean superseded=polling && bound && (cloud!=null?cloud.supersedeOverview():lan.supersedeOverview());
         boolean join=polling && !superseded;
         if (!join) generation++;
         opening=null;
@@ -352,7 +364,11 @@ public final class WorkspaceView extends FrameLayout {
                 return;
             }
         } else {
-            mask("正在读取对话…");
+            JSONObject preview=null;
+            if (bound && pendingFile.isEmpty() && !uncertain.contains(owner()))
+                preview=cloud!=null?cloud.preview(page,node):lan.preview(page,node);
+            if (preview==null) mask("正在读取对话…");
+            else paint(preview);
             // A bound readChat verifies page, task and session on both transports.
             if (join) return; // Existing snapshot will resolve the selected task.
             if (bound && (superseded || android.os.SystemClock.elapsedRealtime()<snapshotUntil)) {
@@ -362,7 +378,9 @@ public final class WorkspaceView extends FrameLayout {
                 return;
             }
         }
-        refresh();
+        // An expired overview still needs a fresh snapshot. For a pinned
+        // selection overlap the two reads using the same gate as resume.
+        refresh(bound);
     }
 
     private void status(String text) {
@@ -430,7 +448,7 @@ public final class WorkspaceView extends FrameLayout {
 
     private void refresh() { refresh(false); }
 
-    private void refresh(boolean resuming) {
+    private void refresh(boolean overlapHistory) {
         if (closed || paused || reading || writing || downloading) return;
         handler.removeCallbacks(poll);
         reading=true;
@@ -440,9 +458,8 @@ public final class WorkspaceView extends FrameLayout {
             if (error!=null || snap==null) { disconnected(); return; }
             applySnapshot(snap,"");
         });
-        // On foreground return the workspace is masked; only prefetch a bound
-        // read. Files, writes, new selections and unpinned legacy sessions stay serial.
-        if (resuming && cloud!=null && cloud.pinnedWorkspace() && node!=null
+        // Files, writes and unpinned legacy sessions stay serial.
+        if (overlapHistory && cloud!=null && cloud.pinnedWorkspace() && node!=null
                 && pendingFile.isEmpty() && !uncertain.contains(owner())
                 && !str(node,"orcaSessionId").isEmpty() && str(node,"planId").isEmpty()) {
             WorkspaceRead read=new WorkspaceRead(this::finishHistory);
@@ -503,7 +520,7 @@ public final class WorkspaceView extends FrameLayout {
         // Apply new restrictions before waiting for history. Never reveal a masked
         // workspace or carry a question over to a new session.
         if (!session.equals(sid)) mask("正在核对新会话…");
-        else if (content.getVisibility()==VISIBLE) {
+        else if (task!=null && content.getVisibility()==VISIBLE) {
             node=next;
             paintControls();
         }
@@ -517,6 +534,7 @@ public final class WorkspaceView extends FrameLayout {
         api("mindflow.readChat",target(page,next),(history,problem)->{
             if (token!=generation) return;
             if (fromList && (problem!=null || history==null || !session.equals(str(history,"orcaSessionId")))) {
+                mask("正在重新核对会话…");
                 reading=false;
                 refresh();
                 return;
@@ -569,6 +587,7 @@ public final class WorkspaceView extends FrameLayout {
         paint();
         schedule();
         if (destination!=null) download();
+        if (textFile!=null && textFile.waitingForGrant()) importTextFile();
     }
 
     private boolean active() {
@@ -579,7 +598,11 @@ public final class WorkspaceView extends FrameLayout {
         return owner()+"\n"+str(question,"id")+"\n"+question.optLong("ordinal",-1);
     }
 
-    private void paint() {
+    private void paint() { paint(null); }
+
+    // Preview text goes only to the feed. Leave chat and task unset until
+    // finishHistory verifies the session, including during a snapshot poll.
+    private void paint(JSONObject preview) {
         cover.setVisibility(GONE);
         content.setVisibility(picker==null?VISIBLE:GONE);
         boolean tasks=node==null;
@@ -595,12 +618,13 @@ public final class WorkspaceView extends FrameLayout {
         if (tasks) overview.submit(page);
         else {
             overview.setVisibility(GONE);
-            feed.show(page,node,chat,follow);
+            feed.show(page,node,preview==null?chat:preview,follow);
         }
         follow=false;
         updateJump();
-        if (tasks) {
-            subtitle.setText((selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
+        if (tasks || preview!=null) {
+            subtitle.setText(preview!=null?"近期消息 · 正在刷新…":
+                (selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
             for (View v : new View[]{bar,stop,suggestions,approval,guidance,details}) v.setVisibility(GONE);
             return;
         }
@@ -659,7 +683,7 @@ public final class WorkspaceView extends FrameLayout {
         boolean compose=task.compose();
         if (!compose && editor.hasFocus()) hideKeyboard();
         bar.setVisibility(compose?VISIBLE:GONE);
-        String hintText=task.queue?"输入待发消息":direct(node)?"输入消息或 / 指令":"输入消息";
+        String hintText=task.queue?"输入待发消息":!commands(node,chat).isEmpty()?"输入消息或 / 指令":"输入消息";
         if (!TextUtils.equals(editor.getHint(),hintText)) editor.setHint(hintText);
         String action=checkingWrite?"核对中…":task.queue?"排队发送":"发送";
         if (!TextUtils.equals(send.getText(),action)) send.setText(action);
@@ -691,6 +715,11 @@ public final class WorkspaceView extends FrameLayout {
 
     private void edited() {
         if (changing || closed || node==null) return;
+        toolbar.dismiss();
+        if (textFile!=null && textFile.active()) {
+            textFile.cancel();
+            status("草稿已修改，未导入文件。");
+        }
         String text=editor.getText().toString();
         if (text.isEmpty()) drafts.remove(owner());
         else drafts.put(owner(),text);
@@ -702,14 +731,19 @@ public final class WorkspaceView extends FrameLayout {
         String text=editor.getText().toString();
         boolean available=!writing && !downloading && !checkingWrite && bar.getVisibility()==VISIBLE
             && task.issue("").isEmpty();
-        enable(send,available && !text.trim().isEmpty());
+        java.util.List<String> names=commands(node,chat);
+        String prompt=text.trim();
+        boolean queueConflict=task.queue && !task.issue(prompt).isEmpty();
+        boolean canQuote=available && !queueConflict && !(direct(node) && prompt.startsWith("/"))
+            && !prompt.startsWith("【后台浏览器") && canImportText();
+        toolbar.bind(owner(),node,names,available && !task.queue,text,queueConflict,canQuote);
+        enable(send,available && !prompt.isEmpty() && !queueConflict);
         if (!available || task.queue || !direct(node) || !text.matches("/[a-z]*(?: [a-z]*)?")) {
             suggestions.setVisibility(GONE);
             suggestionKey="";
             return;
         }
         // Keep the actual buttons under the user's finger during identical polls.
-        java.util.List<String> names=commands(node,chat);
         String signature=owner()+"\n"+str(node,"agent")+"\n"+text+"\n"+names;
         if (signature.equals(suggestionKey)) return;
         suggestionKey=signature;
@@ -724,10 +758,9 @@ public final class WorkspaceView extends FrameLayout {
 
     private void command(String prefix,String cmd) {
         if (!cmd.startsWith(prefix) || cmd.equals(prefix)) return;
+        String key=suggestionKey;
         commands.addView(w.button(cmd,false,()->{
-            editor.setText(cmd.equals("/goal")?cmd+" ":cmd);
-            editor.setSelection(editor.length());
-            editor.requestFocus();
+            if (key.equals(suggestionKey) && suggestions.isShown()) toolbar.insertCommand(cmd);
         }));
     }
 
@@ -820,7 +853,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void chooseFile(JSONObject file) {
-        if (closed || paused || writing || downloading || !pendingFile.isEmpty() || node==null) return;
+        if (closed || paused || writing || downloading || !pendingFile.isEmpty() || node==null || task==null) return;
         String id=str(file,"id");
         if (id.isEmpty() || find(array(chat,"files"),id)==null) return;
         String name=str(file,"name").replaceAll("[/\\\\\\p{Cntrl}\\u202a-\\u202e\\u2066-\\u2069]","_");
@@ -837,7 +870,48 @@ public final class WorkspaceView extends FrameLayout {
         }
     }
 
+    private boolean canImportText() {
+        return !closed && !paused && node!=null && task!=null && task.compose() && bar.isShown()
+            && !writing && !checkingWrite && !downloading && pendingFile.isEmpty() && editor.isEnabled()
+            && (cloud==null || (cloud.hasSelection() && !cloud.username().isEmpty()));
+    }
+
+    void pickTextFile() {
+        if (!canImportText() || (textFile!=null && textFile.active())) return;
+        textFile=new WorkspaceTextFile(page,node,editor.getText().toString(),this::status);
+        textFile.pick(activity);
+    }
+
+    private boolean validImport(WorkspaceTextFile file) {
+        if (file==textFile && textFileGeneration==generation && canImportText()
+                && file.matches(page,node,editor.getText())) return true;
+        file.cancel();
+        if (!closed && !paused) status("任务或草稿已变化，未导入文件。");
+        return false;
+    }
+
+    private void importTextFile() {
+        WorkspaceTextFile file=textFile;
+        if (!validImport(file)) return;
+        file.read(activity.getApplicationContext().getContentResolver(),text->{
+            if (!validImport(file)) return;
+            textFile=null;
+            editor.setText(text);
+            editor.setSelection(editor.length());
+            status("文件内容已加入草稿，请核对后手动发送。");
+        });
+    }
+
     public void onActivityResult(int requestCode,int resultCode,Intent data) {
+        if (requestCode==WorkspaceTextFile.REQUEST) {
+            if (!closed && textFile!=null && textFile.receive(resultCode,data)) {
+                // Activity results usually precede resume. Only completeRead may
+                // release this URI after the workspace has verified its grant.
+                textFileGeneration=generation;
+                if (!paused) refresh();
+            }
+            return;
+        }
         if (closed || requestCode!=SAVE_FILE || pendingFile.isEmpty()) return;
         Uri uri=data==null?null:data.getData();
         if (resultCode!=Activity.RESULT_OK || uri==null || !"content".equals(uri.getScheme())) {

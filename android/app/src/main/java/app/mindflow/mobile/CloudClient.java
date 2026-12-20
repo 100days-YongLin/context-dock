@@ -38,6 +38,7 @@ public final class CloudClient implements AutoCloseable {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newFixedThreadPool(4);
     private final Set<Call> calls=new HashSet<>();
+    private final HistoryPreview previews=new HistoryPreview();
     private Session session;
     // Only live inside the devices callback. The first select consumes the
     // offer and only a matching device may pass its output to the workspace.
@@ -214,11 +215,16 @@ public final class CloudClient implements AutoCloseable {
             && !pageId.isEmpty() && !connectionId.isEmpty();
     }
 
+    JSONObject preview(JSONObject page,JSONObject node) {
+        if (!pinnedWorkspace() || session==null || session.expiresAt<=System.currentTimeMillis()) return null;
+        return previews.preview(page,node,android.os.SystemClock.elapsedRealtime());
+    }
+
     // A user tap may supersede only a single read on the current grant.
     // Never cancel a write, a recovery probe, or an outstanding download.
     boolean supersedeOverview() {
         if (!pinnedWorkspace() || calls.size()!=1 || !calls.iterator().next().snapshot) return false;
-        cancelCalls();
+        cancelTransport();
         return true;
     }
 
@@ -263,6 +269,7 @@ public final class CloudClient implements AutoCloseable {
         if (first) connectionId=pin; // Legacy selections cannot acquire a pin later.
         canvasIds=ids;
         pageId=id;
+        if (!pin.isEmpty()) previews.snapshot(view,android.os.SystemClock.elapsedRealtime());
         return true;
     }
 
@@ -345,6 +352,8 @@ public final class CloudClient implements AutoCloseable {
             }
             // Invalid optional output falls back to the original bound read.
         }
+        if (write) previews.clear();
+        HistoryPreview.Read read="mindflow.readChat".equals(op)?previews.begin(input):null;
         request(op,input,false,write,snapshot?()->recover(mask,pageId,cb):null,(JSONObject output,String error)->{
             if (error==null && (snapshot || write)) {
                 JSONObject view="mindflow.stopNode".equals(op)?output.optJSONObject("snapshot"):output;
@@ -353,6 +362,7 @@ public final class CloudClient implements AutoCloseable {
                     return;
                 }
             }
+            if (read!=null) read.complete(error==null?output:null);
             cb.complete(output,error);
         },raw->((JSONObject)raw).getJSONObject("output"));
     }
@@ -370,6 +380,7 @@ public final class CloudClient implements AutoCloseable {
             chooseAgain("无法核验原连接",cb);
             return;
         }
+        previews.clear();
         recovering=true;
         devices((list,error)->{
             if (error!=null) { recovering=false; cb.complete(null,error); return; }
@@ -400,7 +411,7 @@ public final class CloudClient implements AutoCloseable {
                     chooseAgain("电脑已变化或画布已删除",cb);
                     return;
                 }
-                cancelCalls();
+                cancelTransport();
                 device=candidate;
                 cb.complete(view,null);
             },raw->((JSONObject)raw).optJSONObject("output"),missing);
@@ -487,6 +498,11 @@ public final class CloudClient implements AutoCloseable {
     }
 
     private void cancelCalls() {
+        previews.clear();
+        cancelTransport();
+    }
+
+    private void cancelTransport() {
         offered=initialOutput=null;
         selection++;
         recovering=false;

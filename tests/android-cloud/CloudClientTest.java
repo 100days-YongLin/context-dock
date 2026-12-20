@@ -128,9 +128,12 @@ public final class CloudClientTest extends Instrumentation {
                             if (op.equals("mindflow.getSnapshot"))
                                 snapshot.put("allPages",true).put("canvasIndex",index);
                         }
+                        JSONObject task=new JSONObject().put("id","n").put("orcaSessionId","s")
+                            .put("runtime","direct").put("lastAssistantMessage","fixture-"+active);
                         snapshot.put("connectionId",op.equals("mindflow.getSnapshot")?identity:null)
                             .put("activePageId",active)
-                            .put("pages",new org.json.JSONArray().put(new JSONObject().put("id",active).put("title","demo")));
+                            .put("pages",new org.json.JSONArray().put(new JSONObject().put("id",active).put("title","demo")
+                                .put("nodes",new org.json.JSONArray().put(task))));
                         JSONObject out=new JSONObject().put("fixture",true);
                         if (op.equals("mindflow.stopNode")) out.put("snapshot",snapshot);
                         else if (!op.equals("mindflow.readChat")) out=snapshot.put("fixture",true);
@@ -308,15 +311,19 @@ public final class CloudClientTest extends Instrumentation {
         snapshot(false);
         check(!client.hasSelection(),"old session cannot expand its scope");
         runOnMainSync(()->client.select("mac"));
-        snapshot(true);
+        JSONObject initialPage=this.<JSONObject>await(cb->client.api("getSnapshot",null,cb),true)
+            .getJSONArray("pages").getJSONObject(0);
+        JSONObject initialTask=initialPage.getJSONArray("nodes").getJSONObject(0);
         check(requestedPage.isEmpty(),"initial snapshot uses desktop preference");
         before=total.get();
+        runOnMainSync(()->check(client.preview(initialPage,initialTask)!=null,"verified snapshot preview"));
         this.<JSONObject>await(cb->client.switchCanvas("unknown",cb),false);
         JSONObject b=new JSONObject().put("pageId","B");
         this.<JSONObject>await(cb->client.api("getSnapshot",b,cb),false);
         check(total.get()==before,"only known IDs through switchCanvas");
 
         runOnMainSync(client::pauseWorkspace);
+        runOnMainSync(()->check(client.preview(initialPage,initialTask)==null,"no preview after pause"));
         this.<JSONObject>await(cb->client.switchCanvas("B",cb),false);
         check(total.get()==before,"no switching while paused");
         runOnMainSync(client::resumeWorkspace);
@@ -332,6 +339,12 @@ public final class CloudClientTest extends Instrumentation {
         check(oldChat.await(5,TimeUnit.SECONDS),"old chat started");
         runOnMainSync(()->check(!client.supersedeOverview(),"cannot cancel a chat as an overview"));
         JSONObject switched=this.<JSONObject>await(cb->client.switchCanvas("B",cb),true);
+        JSONObject replacement=switched.getJSONArray("pages").getJSONObject(0);
+        runOnMainSync(()->{
+            check(client.preview(initialPage,initialTask)==null,"old page rejected even with matching node/session IDs");
+            JSONObject preview=client.preview(replacement,replacement.optJSONArray("nodes").optJSONObject(0));
+            check(preview!=null && preview.toString().contains("fixture-B"),"preview from selected canvas only");
+        });
         check(switched.getString("activePageId").equals("B") && requestedPage.equals("B"),"same-title switch");
         delayChat=false;
         finishChat.countDown();

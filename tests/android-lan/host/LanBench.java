@@ -22,6 +22,7 @@ class LanDiscovery implements Runnable {
   boolean probe(String x){return false;}
 }
 class LanTransport {
+  static int delay,reads;
   static class Denied extends Exception {int status;}
   static class Reply {String cookie; byte[] bytes;JSONObject body;}
   static int count;
@@ -29,6 +30,21 @@ class LanTransport {
   void cancel(){}
   void cancelAsync(ScheduledThreadPoolExecutor t){}
   Reply post(Object f,InetAddress ip,int port,String fp,String op,String cookie,byte[] body,int timeout) throws Exception {
+    if (delay>0 && "fixture".equals(cookie)) {
+      boolean chat=op.equals("mindflow.readChat");
+      if (!chat && !op.equals("mindflow.getSnapshot")) throw new AssertionError(op);
+      if (chat) reads++;
+      if (chat || count++>0) Thread.sleep(delay);
+      JSONObject task=new JSONObject().put("id","n").put("orcaSessionId","s").put("runtime","direct")
+          .put("lastAssistantMessage","snapshot text");
+      JSONObject page=new JSONObject().put("id","p").put("nodes",new JSONArray().put(task));
+      JSONObject out=chat?new JSONObject().put("orcaSessionId","s").put("entries",new JSONArray()
+          .put(new JSONObject().put("role","assistant").put("text","fresh text"))):
+          new JSONObject().put("activePageId","p").put("pages",new JSONArray().put(page));
+      Reply r=new Reply();
+      r.body=new JSONObject().put("remainingMs",60000).put("output",out);
+      return r;
+    }
     if (!op.equals("mindflow.getSnapshot") || !"fixture".equals(cookie)) throw new AssertionError(op);
     count++;
     Thread.sleep(180);
@@ -53,7 +69,7 @@ public class LanBench implements LanClient.Listener {
     Field f=LanClient.class.getDeclaredField(field); f.setAccessible(true); f.set(client,value);
   }
   void drain() throws Exception {
-    Runnable task=Handler.queue.poll(3,TimeUnit.SECONDS);
+    Runnable task=Handler.queue.poll(10,TimeUnit.SECONDS);
     if (task==null) throw new AssertionError("no callback");
     task.run();
   }

@@ -12,13 +12,15 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** In-process transport, never opens a socket. Only fixture login and read operations. */
 final class Relay extends HttpsURLConnection {
     static int delay;
+    static volatile int historyDelay;
+    static volatile long requested,responded;
     static String profile,mode;
     static final AtomicInteger devices=new AtomicInteger(),snapshots=new AtomicInteger(),chats=new AtomicInteger();
     static volatile boolean hold, changed;
     static final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1),late=new CountDownLatch(1);
     static volatile String error="";
     static volatile String revision="0";
-    static boolean seeding;
+    static boolean seeding,summary;
     private final ByteArrayOutputStream sent=new ByteArrayOutputStream();
     private byte[] response;
     private static final ConcurrentMap<String,byte[]> samples=new ConcurrentHashMap<>();
@@ -34,6 +36,7 @@ final class Relay extends HttpsURLConnection {
             for(int i=0;i<300;i++) nodes.put(new JSONObject().put("id","n"+i).put("title",page+" Task"+i)
                 .put("runtime","direct").put("agent","codex").put("liveState","done")
                 .put("parentId",i==0?"":"n"+((i-1)/4)).put("orcaSessionId",page+"-s"+i));
+            if (summary) nodes.getJSONObject(0).put("lastAssistantMessage",page+" Snapshot");
             for(String version:new String[]{"0","1","2","3","late"}) {
                 JSONObject canvas=new JSONObject().put("id",page).put("title","Canvas "+page+" "+version).put("nodes",nodes);
                 JSONObject snap=new JSONObject().put("allPages",true).put("canvasIndex",index).put("activePageId",page)
@@ -87,6 +90,7 @@ final class Relay extends HttpsURLConnection {
     public InputStream getInputStream() {return new ByteArrayInputStream(response);}
     public int getResponseCode() throws IOException {
         try {
+            boolean history=false;
             String endpoint=url.getPath();
             JSONObject body=new JSONObject(sent.toString("UTF-8"));
             JSONObject reply=new JSONObject().put("ok",true);
@@ -112,17 +116,21 @@ final class Relay extends HttpsURLConnection {
                             response=samples.get(changed && page.equals("A")?"replacement":page+version);
                             break;
                         case "mindflow.readChat":
+                            history=true;
+                            requested=android.os.SystemClock.elapsedRealtime();
                             chats.incrementAndGet();
                             if (!in.getString("pageId").equals(page) || !in.getString("nodeId").equals("n0")
                                 || !in.getString("expectedSessionId").equals(page+"-s0")) throw new IOException("wrong binding");
-                            response=samples.get("chat"+page+version);
+                            response=mode.equals("mismatch") && chats.get()==1
+                                ? samples.get("chatB0") : samples.get("chat"+page+version);
                             break;
                         default: throw new IOException("unexpected action");
                     }
                     if (response==null) throw new IOException("wrong canvas");
                 } else throw new IOException("unexpected endpoint");
             }
-            android.os.SystemClock.sleep(delay);
+            android.os.SystemClock.sleep(history?historyDelay:delay);
+            if (history) responded=android.os.SystemClock.elapsedRealtime();
             if (response==null) response=reply.toString().getBytes(UTF_8);
             if (response==samples.get("Alate") && response!=null) late.countDown();
             return 200;

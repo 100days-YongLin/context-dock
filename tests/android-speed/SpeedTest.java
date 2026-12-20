@@ -11,7 +11,7 @@ import org.json.JSONObject;
 
 public final class SpeedTest extends Instrumentation {
     private Activity activity;
-    private String mode;
+    private String mode,previewPolicy;
     private final StringBuilder report=new StringBuilder();
     private int devices,snaps,chats;
     private long start;
@@ -41,9 +41,11 @@ public final class SpeedTest extends Instrumentation {
         } while (SystemClock.elapsedRealtime()<until && Relay.error.isEmpty());
         throw new AssertionError("missing "+label+" "+Relay.error+" "+report);
     }
-    private void tap(String label) {
+    private void tap(String label) { tap(label,()->{}); }
+    private void tap(String label,Runnable before) {
         View target=await(label);
         runOnMainSync(()->{
+            before.run();
             for(View v=target;v!=null;v=v.getParent() instanceof View parent?parent:null) {
                 if (v.isClickable()) {v.performClick();return;}
                 if (v.getParent() instanceof ListView list) {
@@ -109,6 +111,87 @@ public final class SpeedTest extends Instrumentation {
         end("reopen","A Message 2");
         tap("返回");
         await("Canvas A 2");
+    }
+    // Observe the frame submitted to the compositor, not just a populated adapter.
+    private boolean fullyVisible(View root,String text) {
+        View v=find(root,text);
+        android.graphics.Rect rect=new android.graphics.Rect();
+        return v!=null && v.getHeight()>0 && v.getGlobalVisibleRect(rect)
+            && rect.height()==v.getHeight() && rect.width()==v.getWidth();
+    }
+    private void bodyFrame(String stage,String version,String page) throws Exception {
+        Relay.revision=version;
+        View root=activity.getWindow().getDecorView();
+        CompletableFuture<Long> committed=new CompletableFuture<>();
+        CompletableFuture<Long> firstBody=new CompletableFuture<>();
+        String marker=page+" Message "+version;
+        String other=page.equals("A")?"B":"A";
+        boolean again=stage.equals("again");
+        String expected=again?page+" Message 0":page+" Snapshot";
+        ViewTreeObserver.OnPreDrawListener watcher=new ViewTreeObserver.OnPreDrawListener() {
+            boolean registered,preview;
+            public boolean onPreDraw() {
+                if (find(root,other+" Message 0")!=null || find(root,other+" Snapshot")!=null
+                        || find(root,other+" Message 1")!=null)
+                    committed.completeExceptionally(new AssertionError("foreign session drawn"));
+                boolean current=fullyVisible(root,marker);
+                // The overview itself also contains lastAssistantMessage.
+                if (!preview && !current && find(root,"返回")!=null && fullyVisible(root,expected)) {
+                    preview=true;
+                    root.getViewTreeObserver().registerFrameCommitCallback(
+                        ()->firstBody.complete(SystemClock.elapsedRealtime()));
+                }
+                if (!registered && current) {
+                    registered=true;
+                    root.getViewTreeObserver().registerFrameCommitCallback(
+                        ()->committed.complete(SystemClock.elapsedRealtime()));
+                }
+                return true;
+            }
+        };
+        waitForIdleSync();
+        tap(page+" Task0",()->{
+            root.getViewTreeObserver().addOnPreDrawListener(watcher);
+            Relay.requested=Relay.responded=0;
+            begin();
+        });
+        long frame;
+        try {frame=committed.get(10,TimeUnit.SECONDS);}
+        finally {runOnMainSync(()->root.getViewTreeObserver().removeOnPreDrawListener(watcher));}
+        report.append(" ").append(stage).append("Visible=").append(firstBody.getNow(frame)-start);
+        report.append(" ").append(stage).append("Source=")
+            .append(firstBody.isDone()?(again?"cache":"snapshot"):"history");
+        if (previewPolicy.equals("required") && Relay.historyDelay>=900)
+            require(firstBody.isDone() && firstBody.getNow(frame)<Relay.responded,"missing early preview "+report);
+        int reads=Relay.chats.get()-chats, snapshots=Relay.snapshots.get()-snaps;
+        long sent=Relay.requested,received=Relay.responded;
+        report.append(" ").append(stage).append("=").append(frame-start).append(",")
+            .append(sent-start).append(",").append(received-sent).append(",").append(frame-received)
+            .append(",").append(snapshots).append(",").append(reads);
+        require(sent>=start && received>=sent && frame>=received && Relay.devices.get()==devices,
+            "unexpected history timing "+report);
+        require(reads==(mode.equals("mismatch")?2:1),"wrong read count "+report);
+        require(visible(marker)!=null && visible(other+" Message 0")==null && visible(expected)==null,"wrong session "+report);
+    }
+    private void body() throws Exception {
+        Relay.prepare();
+        activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        await("Canvas A 0");
+        tap("列表");
+        await("A Task0");
+        bodyFrame("first","0","A");
+        if (mode.equals("mismatch")) return;
+        tap("返回");
+        await("A Task0");
+        if (mode.equals("swap")) {
+            tap("Canvas A 0");
+            tap("Canvas B");
+            await("Canvas B 0");
+            tap("列表");
+            bodyFrame("other","0","B");
+            return;
+        }
+        bodyFrame("again","1","A");
     }
     private void compatibility() throws Exception {
         Relay.prepare();
@@ -189,8 +272,11 @@ public final class SpeedTest extends Instrumentation {
         super.onCreate(args);
         mode=args.getString("mode");
         Relay.mode=mode;
+        previewPolicy=args.getString("preview","none");
+        Relay.summary=!previewPolicy.equals("none");
         Relay.profile=args.getString("profile","bundled");
         Relay.delay=Integer.parseInt(args.getString("delay","180"));
+        Relay.historyDelay=Integer.parseInt(args.getString("historyDelay",String.valueOf(Relay.delay)));
         start();
     }
     @Override public void onStart() {
@@ -201,6 +287,7 @@ public final class SpeedTest extends Instrumentation {
                 protected URLConnection openConnection(URL url){return new Relay(url);}
             });
             if (mode.equals("seed")) seed();
+            else if (mode.equals("body") || mode.equals("mismatch") || mode.equals("swap")) body();
             else if (mode.equals("isolate")) isolation();
             else if (mode.equals("stale")) staleHistory();
             else if (mode.equals("cold") || mode.equals("restart")) measure();

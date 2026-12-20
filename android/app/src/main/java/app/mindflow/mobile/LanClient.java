@@ -39,6 +39,8 @@ public final class LanClient implements AutoCloseable {
     private final String name;
     private String phone;
     private JSONObject readySnapshot;
+    private final HistoryPreview previews=new HistoryPreview();
+    private LanTransport overview;
     private String claim,staged,session,pairId,code="",state="idle",hint="";
     private Peer target;
     private long deadline,next,grantEnd;
@@ -113,6 +115,8 @@ public final class LanClient implements AutoCloseable {
         if (session==null && claim==null && staged==null) { target=null; deadline=0; main.removeCallbacks(expire); }
     }
     private void cancelCalls() {
+        previews.clear();
+        overview=null;
         generation++;
         probing=false;
         for (LanTransport call:calls) call.cancelAsync(timer);
@@ -242,6 +246,21 @@ public final class LanClient implements AutoCloseable {
             if (discovery!=null) main.postDelayed(this,500);
         }
     };
+    JSONObject preview(JSONObject page,JSONObject node) {
+        if (discovery==null || session==null || !"ready".equals(state) || now()>=deadline) return null;
+        return previews.preview(page,node,now());
+    }
+
+    // Only the WorkspaceView overview read is replaceable. Pairing, grant
+    // heartbeats, mutations and downloads are never tagged as overview reads.
+    boolean supersedeOverview() {
+        if (overview==null || discovery==null || session==null || !"ready".equals(state)
+                || now()>=deadline || !calls.remove(overview)) return false;
+        overview.cancelAsync(timer);
+        overview=null;
+        return true;
+    }
+
     public void api(String name,JSONObject input,Callback<JSONObject> cb) {
         String op=name.startsWith("mindflow.")?name:"mindflow."+name;
         if (!Arrays.asList("mindflow.getSnapshot","mindflow.readChat","mindflow.runNode","mindflow.stopNode").contains(op)) {
@@ -255,12 +274,18 @@ public final class LanClient implements AutoCloseable {
             main.post(()->{
                 if (epoch!=generation || !"ready".equals(state)) return;
                 if (now()>=deadline) { finish("closed","授权已过期"); return; }
+                previews.snapshot(snapshot,now());
                 cb.complete(snapshot,null);
             });
             return;
         }
-        send(op,input,(reply,error)->{
+        boolean snapshot="mindflow.getSnapshot".equals(op);
+        if ("mindflow.runNode".equals(op) || "mindflow.stopNode".equals(op)) previews.clear();
+        HistoryPreview.Read read="mindflow.readChat".equals(op)?previews.begin(input):null;
+        send(op,input,snapshot,(reply,error)->{
             JSONObject output=reply==null?null:reply.body.optJSONObject("output");
+            if (snapshot) previews.snapshot(error==null?output:null,now());
+            if (read!=null) read.complete(error==null?output:null);
             cb.complete(output,error!=null?error:output==null?"响应无效":null);
         });
     }
@@ -268,6 +293,9 @@ public final class LanClient implements AutoCloseable {
         send("mindflow.claimDelivery",input,(reply,error)->cb.complete(reply==null?null:reply.bytes,error));
     }
     private void send(String op,JSONObject input,Callback<LanTransport.Reply> cb) {
+        send(op,input,false,cb);
+    }
+    private void send(String op,JSONObject input,boolean replaceable,Callback<LanTransport.Reply> cb) {
         boolean api=op.startsWith("mindflow.");
         boolean write=op.equals("mindflow.runNode") || op.equals("mindflow.stopNode");
         boolean file=op.equals("mindflow.claimDelivery");
@@ -291,6 +319,7 @@ public final class LanClient implements AutoCloseable {
         int timeout=write?125000:file?65000:12000;
         String cookie=api?session:claim;
         LanTransport call=new LanTransport();
+        if (replaceable) overview=call;
         calls.add(call);
         ScheduledFuture<?> abort=timer.schedule(call::cancel,timeout+5000L,TimeUnit.MILLISECONDS);
         io.execute(()->{
@@ -313,6 +342,7 @@ public final class LanClient implements AutoCloseable {
             main.post(()->{
                 abort.cancel(false);
                 if (generation!=epoch || !calls.remove(call)) return;
+                if (overview==call) overview=null;
                 if (now()>=deadline || status==401 || status==410 || status==-1 || (status>=300 && status<400)) {
                     String reason=status==-1?"无法验证 Mac 证书，请重新配对":"连接已失效，请重新配对";
                     finish("closed",reason);

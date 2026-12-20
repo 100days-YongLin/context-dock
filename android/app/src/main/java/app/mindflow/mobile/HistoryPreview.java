@@ -1,0 +1,139 @@
+package app.mindflow.mobile;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+
+import static app.mindflow.mobile.WorkspaceProtocol.*;
+
+/** Main-thread, per-client display data. Never used to answer an API call or authorize a write. */
+final class HistoryPreview {
+    private static final long MAX_AGE_MS=30_000;
+    private final LinkedHashMap<String,JSONArray> recent=new LinkedHashMap<>();
+    private final HashSet<String> ambiguousSummary=new HashSet<>();
+    private JSONObject page;
+    private long verifiedAt, serial;
+
+    void clear() {
+        serial++;
+        page=null;
+        recent.clear();
+        ambiguousSummary.clear();
+    }
+
+    void snapshot(JSONObject output,long now) {
+        serial++;
+        JSONArray pages=array(output,"pages");
+        JSONObject current=pages.length()==1?pages.optJSONObject(0):null;
+        String id=str(current,"id");
+        if (id.isEmpty() || !id.equals(str(output,"activePageId"))) { clear(); return; }
+        if (!id.equals(str(page,"id"))) clear();
+        if (now-verifiedAt>MAX_AGE_MS) recent.clear();
+        if (page!=null) {
+            // The host can fall back to a stored node summary. If a task was
+            // rebound but its text did not change, wait for verified history.
+            HashMap<String,JSONObject> prior=new HashMap<>();
+            JSONArray previous=array(page,"nodes");
+            for (int i=0;i<previous.length();i++) {
+                JSONObject old=previous.optJSONObject(i);
+                String key=str(old,"id");
+                prior.put(key,prior.containsKey(key)?null:old);
+            }
+            JSONArray nodes=array(current,"nodes");
+            for (int i=0;i<nodes.length();i++) {
+                JSONObject next=nodes.optJSONObject(i);
+                String key=str(next,"id");
+                boolean existed=prior.containsKey(key);
+                JSONObject old=prior.remove(key);
+                String last=str(next,"lastAssistantMessage");
+                boolean changed=!last.equals(str(old,"lastAssistantMessage"));
+                boolean rebound=!sameTask(next,old);
+                if (changed || rebound) recent.remove(key);
+                if (existed && (old==null || (rebound && !changed && !last.isEmpty()))) ambiguousSummary.add(key);
+                else if (changed || last.isEmpty()) ambiguousSummary.remove(key);
+            }
+            for (String removed:prior.keySet()) {
+                recent.remove(removed);
+                ambiguousSummary.remove(removed);
+            }
+        }
+        page=current;
+        verifiedAt=now;
+    }
+
+    private static boolean sameTask(JSONObject a,JSONObject b) {
+        return a!=null && b!=null && !str(a,"orcaSessionId").isEmpty()
+            && str(a,"orcaSessionId").equals(str(b,"orcaSessionId"))
+            && str(a,"runtime").equals(str(b,"runtime")) && str(a,"agent").equals(str(b,"agent"))
+            && str(a,"planId").isEmpty() && str(b,"planId").isEmpty();
+    }
+
+    // Only the newest read on the currently verified snapshot may populate the cache.
+    // Capture request strings now, never a mutable caller-owned input at completion.
+    final class Read {
+        private final long ticket=++serial;
+        private final String id,session;
+        private Read(String id,String session) { this.id=id; this.session=session; }
+
+        void complete(JSONObject history) {
+            if (ticket!=serial) return;
+            serial++;
+            recent.remove(id);
+            if (!session.equals(str(history,"orcaSessionId")) || history.optBoolean("unavailable")) return;
+            JSONArray entries=array(history,"entries");
+            JSONArray messages=new JSONArray();
+            for (int i=entries.length()-1;i>=0 && messages.length()<6;i--) {
+                JSONObject entry=entries.optJSONObject(i);
+                String kind=str(entry,"kind"), role=str(entry,"role"), text=str(entry,"text");
+                if (entry==null || (entry.has("kind") && !"message".equals(kind)) ||
+                        !("assistant".equals(role) || "user".equals(role)) || text.isEmpty()) continue;
+                JSONObject row=messageRow(role,text,entry.optLong("ordinal",i));
+                if (row!=null) messages.put(row);
+            }
+            if (messages.length()==0) return;
+            JSONArray ordered=new JSONArray();
+            for (int i=messages.length()-1;i>=0;i--) ordered.put(messages.opt(i));
+            recent.put(id,ordered);
+            if (recent.size()>8) recent.remove(recent.keySet().iterator().next());
+        }
+    }
+
+    Read begin(JSONObject input) {
+        if (page==null || !str(page,"id").equals(str(input,"pageId"))) return null;
+        String id=str(input,"nodeId"), sid=str(input,"expectedSessionId");
+        JSONObject node=find(array(page,"nodes"),id);
+        if (sid.isEmpty() || !sid.equals(str(node,"orcaSessionId")) || !str(node,"planId").isEmpty()) return null;
+        return new Read(id,sid);
+    }
+
+    private static JSONObject messageRow(String role,String text,long ordinal) {
+        if (text.length()>2048) {
+            int end=Character.isHighSurrogate(text.charAt(2047))?2047:2048;
+            text=text.substring(0,end)+"…";
+        }
+        try {
+            return new JSONObject().put("kind","message").put("role",role).put("text",text).put("ordinal",ordinal);
+        } catch (JSONException invalid) { return null; }
+    }
+
+    JSONObject preview(JSONObject source,JSONObject selected,long now) {
+        if (page==null || page!=source || now<verifiedAt || now-verifiedAt>MAX_AGE_MS) return null;
+        String id=str(selected,"id");
+        JSONObject current=find(array(page,"nodes"),id);
+        if (!sameTask(current,selected)) return null;
+        JSONArray rows=recent.get(id);
+        if (rows==null) {
+            if (ambiguousSummary.contains(id)) return null;
+            String last=str(current,"lastAssistantMessage");
+            if (last.trim().isEmpty()) return null;
+            rows=new JSONArray().put(messageRow("assistant",last,-1));
+        }
+        try {
+            return new JSONObject().put("orcaSessionId",str(current,"orcaSessionId")).put("entries",rows);
+        } catch (JSONException invalid) { return null; }
+    }
+}

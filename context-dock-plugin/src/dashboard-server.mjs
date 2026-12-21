@@ -16,6 +16,10 @@ import { getFullSnapshot, getMountedVaultDir, readVaultState, saveVaultState } f
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const EDITOR_HTML_PATH = path.join(__dirname, 'editor.html')
+const desktopSnapshotActions=new Set([
+  'mindflow.getSnapshot','mindflow.mutate','mindflow.runNode','mindflow.queue','mindflow.stopNode',
+  'mindflow.spawnSubagent','mindflow.createCanvasFileNode','feishu.addUrl'
+])
 
 const accessActions=new Set(['mindflow.getAccessMode','mindflow.setAccessMode'])
 const executionActions=new Set(['mindflow.executionCatalog','mindflow.configureExecution'])
@@ -171,17 +175,35 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
     dispatch:(name,input)=>dispatchHubAction(name,input,{localDashboard:false}),
     changed() { pendingSnapshot=null; broadcastVaultSnapshot(); onVaultChange?.() }
   }
+  const sameScope=(a,b)=>Object.keys(a).every(k=>a[k]===b[k])
+  // Project only at the HTTP boundary, leaving cached snapshots and job receipts intact.
+  async function desktopOutput(output,scope) {
+    const nested=!Array.isArray(output?.pages)
+    const snap=nested ? output?.snapshot : output
+    const projects=snap?.catalog?.projects
+    if (!scope?.enabled || snap?.remoteUnavailable || !Array.isArray(snap?.pages) || !Array.isArray(projects)) return output
+    try {
+      const {desktopProjects}=await import('./desktop-project-catalog.mjs')
+      if (!sameScope(scope,mobileOptions.scope())) return output
+      const display=desktopProjects(projects,scope.workerId,snap.pages)
+      if (display===projects) return output
+      const projected={...snap,desktopProjects:display}
+      return nested ? {...output,snapshot:projected} : projected
+    } catch {
+      // An optional display failure must never turn a completed action into a retry.
+      return output
+    }
+  }
   // Share only concurrent, ordinary PC reads. Never reuse a completed
   // snapshot, a catalog refresh, or a mobile grant's authorization check.
-  function desktopSnapshot() {
-    const scope=mobileOptions.scope()
+  function desktopSnapshot(scope) {
     if (!scope.enabled) return
-    const matches=other=>Object.keys(scope).every(k=>scope[k]===other[k])
-    if (pendingSnapshot && matches(pendingSnapshot.scope)) return pendingSnapshot.promise
+    if (pendingSnapshot && sameScope(scope,pendingSnapshot.scope)) return pendingSnapshot.promise
     const request={scope}
     request.promise=dispatchHubAction('mindflow.getSnapshot',{},{localDashboard:true})
+      .then(output=>desktopOutput(output,scope))
       .then(output=>{
-        if (!matches(mobileOptions.scope())) throw Error('工作区或连接已切换，请刷新')
+        if (!sameScope(scope,mobileOptions.scope())) throw Error('工作区或连接已切换，请刷新')
         return Buffer.from(JSON.stringify({ok:true,output}))
       }).finally(()=>{ if (pendingSnapshot===request) pendingSnapshot=null })
     pendingSnapshot=request
@@ -311,8 +333,10 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             ['127.0.0.1:'+req.socket.localPort,'localhost:'+req.socket.localPort].includes(host) &&
             origin==='http://'+host && (!site || site==='same-origin') &&
             !Object.keys(req.headers).some(k=>k==='forwarded' || k.startsWith('x-forwarded-'))
-          if (localDashboard && actionName==='mindflow.getSnapshot' && !Object.keys(body.input || {}).length) {
-            const pending=desktopSnapshot()
+          const desktopScope=localDashboard && body.name===actionName && desktopSnapshotActions.has(actionName) &&
+            !['authorization','via','x-real-ip','x-mindflow-desktop'].some(key=>key in req.headers) && mobileOptions.scope()
+          if (desktopScope && actionName==='mindflow.getSnapshot' && !Object.keys(body.input || {}).length) {
+            const pending=desktopSnapshot(desktopScope)
             if (pending) {
               const bytes=await pending
               res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
@@ -354,7 +378,13 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
               throw Object.assign(Error('仅限本机 Dashboard 操作后台浏览器'),{statusCode:403})
             }
             output=browserDashboard(body.input)
-          } else output=await dispatchHubAction(actionName,body.input || {},{localDashboard})
+          } else {
+            output=await dispatchHubAction(actionName,body.input || {},{localDashboard})
+            if (desktopScope) {
+              output=await desktopOutput(output,desktopScope)
+              res.setHeader('Cache-Control','no-store')
+            }
+          }
         }
         if (actionName==='vault.switchMount' || actionName==='mindflow.setHubConfig') stopSharing(true)
         if (actionName === 'vault.switchMount') {

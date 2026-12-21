@@ -75,7 +75,9 @@ export async function embeddedProjects({cfg,headers,runOrcaJson,config}) {
 
   return {
     capabilities:roots.size?{snapshotProjects:[...roots.keys()],projectSync:!!sync}:{},
-    catalog:items=>[...roots].map(([id,workDir])=>({id,title:id,workDir})).concat(items.filter(p=>!roots.has(p.id))),
+    catalog:items=>[...roots].map(([id,workDir])=>({
+      id,workDir,title:/^mf-[0-9a-f]{24}$/i.test(id) ? path.basename(workDir).normalize('NFC').replace(/^mf-[0-9a-f]{24}$/i,'') : id
+    })).concat(items.filter(p=>!roots.has(p.id))),
     observe,run,
     capture(payload) {
       if (!roots.size || stop.signal.aborted) throw denied()

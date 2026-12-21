@@ -169,10 +169,11 @@
     }
     updateHint();
     query.oninput = () => {
-      const key = query.value.trim().toLowerCase();
+      const key = query.value.trim().normalize('NFC').toLowerCase();
       document.querySelectorAll('[data-proj-idx]').forEach((button,i) => {
         const item = sorted[i];
-        button.hidden = ![item.group,item.label,item.dir,item.project?.fullName].join(' ').toLowerCase().includes(key);
+        button.hidden = ![item.group,item.label,item.original,item.dir,item.project?.fullName,item.page?.title]
+          .join(' ').normalize('NFC').toLowerCase().includes(key);
       });
       updateHint();
     };

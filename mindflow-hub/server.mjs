@@ -5,6 +5,7 @@ import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} fro
 import {hubNativePolicy} from './hub-native-policy.mjs'
 import {hubManageTask} from './hub-manage-task.mjs'
 import {hubExecution} from './hub-execution.mjs'
+import {nativeProjectCatalog} from './hub-project-catalog.mjs'
 import {hubProjects} from './hub-projects.mjs'
 import {spawnHubTask} from './hub-spawn.mjs'
 import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
@@ -498,7 +499,13 @@ export function createStandaloneHub({
         for (const m of live?.models || []) {
           if (m?.value) modelMap.set(m.value, {...modelMap.get(m.value),...m})
         }
-        for (const p of live?.projects?.length ? live.projects : knownMeta[wid]?.projects || []) {
+        const saved=knownMeta[wid]?.projects || []
+        const nativeCatalog=nativeOnly || knownMeta[wid]?.nativeCatalog
+        const catalog=nativeCatalog
+          ? nativeProjectCatalog(live?.projects,saved,raw,wid)
+          : live?.projects?.length ? live.projects : saved
+        const current=nativeCatalog && new Set(live?.projects?.map(p=>p?.workDir))
+        for (const p of catalog) {
           const pk = `${wid}::${p.workDir}`
           if (p?.workDir && !seenProj.has(pk)) {
             seenProj.add(pk)
@@ -507,7 +514,7 @@ export function createStandaloneHub({
               displayWorkDir: p.displayWorkDir || compactRemoteHome(p.workDir),
               hostId: wid,
               hostLabel: label,
-              hostOnline: online
+              hostOnline: online && (!nativeCatalog || current.has(p.workDir))
             })
           }
         }
@@ -1128,6 +1135,8 @@ export function createStandaloneHub({
         if (!wid) throw new Error('Missing workerId')
         const prev = workers.get(wid)
         const wasOnline = isWorkerOnline(prev)
+        const nativeCatalog=nativeOnly || body.capabilities?.nativeOnly===true || body.capabilities?.nativeCatalog===true
+        const previousRoots=prev?.projects || []
         const prevStatesSig = agentSignature(prev?.agents)
         const prevTurns=JSON.stringify(prev?.agents?.map(a=>a.steerTurnId))
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
@@ -1147,7 +1156,8 @@ export function createStandaloneHub({
         workers.set(wid, entry)
         const selections = []
         let shelfChanged = false
-        let graphChanged = false
+        let graphChanged = nativeCatalog && (previousRoots.length!==entry.projects.length ||
+          previousRoots.some((p,i)=>p?.workDir!==entry.projects[i]?.workDir))
         const updatedState = saveState((st) => {
           const agentBySid=currentAgents(st,entry)
           for (const [sid,agent] of agentBySid) observeSession(st,sid,agent)
@@ -1161,9 +1171,13 @@ export function createStandaloneHub({
           }
           st.knownWorkers = st.knownWorkers || {}
           const previous = st.knownWorkers[wid]
-          entry.projects = preserveProjectGroups(entry.projects,previous?.projects)
-          const registeredProjects = entry.projects.length ? entry.projects : previous?.projects || []
-          st.knownWorkers[wid] = { label: entry.label, lastSeenAt: entry.lastSeenAt, projects:registeredProjects }
+          if (!nativeCatalog) entry.projects = preserveProjectGroups(entry.projects,previous?.projects)
+          const registeredProjects = nativeCatalog
+            ? nativeProjectCatalog(entry.projects,previous?.projects)
+            : entry.projects.length ? entry.projects : previous?.projects || []
+          if (nativeCatalog && JSON.stringify(registeredProjects)!==JSON.stringify(previous?.projects || [])) graphChanged=true
+          st.knownWorkers[wid] = { label: entry.label, lastSeenAt: entry.lastSeenAt, projects:registeredProjects,
+            ...(nativeCatalog && {nativeCatalog:true}) }
 
           if (Array.isArray(body.shelf) && (body.shelfAuthoritative || body.shelf.length > 0)) {
             st.shelfByWorker = st.shelfByWorker || {}

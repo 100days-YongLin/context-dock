@@ -18,6 +18,9 @@ test('native-only Dashboard and Workers isolate legacy state and retain direct r
   for (const key of Object.keys(process.env)) if (/^(ORCA_|MINDFLOW_|CONTEXT_DOCK_|CODEX_|AGY_)/.test(key)) delete process.env[key]
   Object.assign(process.env,{HOME:home,PATH:home,MINDFLOW_NATIVE_ONLY:'1',MINDFLOW_DEFAULT_WORKER:'macbook-pro',
     ORCA_USER_DATA_PATH:profile,ORCA_CLI_COMMAND:cli,CONTEXT_DOCK_VAULT:vaultDir})
+  const projectId='mf-'+'a'.repeat(24),workDir=path.join(home,'项目')
+  fs.mkdirSync(workDir)
+  process.env.MINDFLOW_WORKER_PROJECTS=JSON.stringify({[projectId]:workDir})
   fs.mkdirSync(profile)
   fs.writeFileSync(cli,'#!/bin/sh\necho called > "$HOME/probe"\nexit 1\n',{mode:0o700})
   const probes=[]
@@ -87,7 +90,9 @@ test('native-only Dashboard and Workers isolate legacy state and retain direct r
   } finally { bridge.stopEmbeddedRemoteWorker() }
   assert.deepEqual([...new Set(beats.map(b=>b.workerId))],['mini','macbook-pro'])
   assert.deepEqual(polls,[['mini','GET','1'],['macbook-pro','GET','1']])
-  for (const {capabilities:c,models} of beats) {
+  for (const {capabilities:c,models,projects} of beats) {
+    assert.deepEqual(c.snapshotProjects,[projectId])
+    assert.deepEqual(projects,[{id:projectId,title:'项目',workDir}])
     assert.equal(c.nativeOnly,true)
     assert.equal(c.orcaAvailable,false)
     assert.equal(c.chatHandoff,false)

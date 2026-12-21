@@ -645,7 +645,7 @@ export function startMindflowWorkerConnector({
           label: defaultLabel,
           activity:transport.activity(),
           selectionAck,
-          capabilities: { directCommands:true, refreshDirect:true, ...device, nativeOnly, orcaAvailable:!agentRes.offline,
+          capabilities: { directCommands:true, refreshDirect:true, ...device, nativeOnly, nativeCatalog:nativeOnly || nativeCodex, orcaAvailable:!agentRes.offline,
             backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
             ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
             chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
@@ -653,7 +653,9 @@ export function startMindflowWorkerConnector({
           },
           agents,
           models: cat.models,
-          projects: [...projects].map(([id,workDir])=>({id,title:id,workDir}))
+          projects: [...projects].map(([id,workDir])=>({
+            id,workDir,title:/^mf-[0-9a-f]{24}$/i.test(id) ? path.basename(workDir).normalize('NFC').replace(/^mf-[0-9a-f]{24}$/i,'') : id
+          }))
             .concat((index?.projects || cat.projects).filter(p=>!projects.has(p.id))),
           shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
           shelfAuthoritative: vaultTel.shelfAuthoritative,

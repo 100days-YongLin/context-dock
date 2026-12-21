@@ -1,6 +1,48 @@
   const groupHistory = new Map();
   const directoryKey = path => String(path || '').trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim().normalize('NFC').replace(/\/+$/, '');
   const groupTitle = text => text.split(' - ')[0].trim();
+  // Native sync IDs are stable routing keys, not user-facing workspace names.
+  function readableTabName(value) {
+    const name = String(value || '').trim();
+    return /^mf-[0-9a-f]{24}$/i.test(name) ? '' : name;
+  }
+
+  function workspaceTabName(project,page,dir) {
+    return readableTabName(project?.title) || readableTabName(project?.fullName)
+      || readableTabName(page?.title) || readableTabName(dir.split('/').pop());
+  }
+
+  // Only suppress unused sync destinations after page ownership has been resolved.
+  // A shared ID is evidence for display only. Never substitute a peer's host, key or path.
+  function handoffTabs(items,snapshot) {
+    const sources = new Map(), targets = new Map();
+    for (const item of items) {
+      const id = item.project?.id;
+      if (!/^mf-[0-9a-f]{24}$/.test(id)) continue;
+      if (item.dir.endsWith('/'+id)) {
+        targets.set(item,id);
+      } else if (item.title) {
+        if (!sources.has(id)) sources.set(id,[]);
+        sources.get(id).push(item);
+      }
+    }
+    const hidden = new Set();
+    if (!targets.size) return hidden;
+    const occupied = new Set();
+    for (const s of snapshot.orcaSessions || snapshot.unboundLiveSessions || []) {
+      if (s.orcaSessionId && s.workDir) occupied.add(JSON.stringify([s.host || 'local',directoryKey(s.workDir)]));
+    }
+    for (const [item,id] of targets) {
+      const peers = (sources.get(id) || []).filter(source=>source.host!==item.host);
+      if (!peers.length && !/^\.?mindflow-handoffs$/i.test(item.dir.split('/').at(-2))) continue;
+      if (!item.page && !snapshot.tabLabels?.[item.editKey] && !occupied.has(JSON.stringify([item.host,item.dir]))) {
+        hidden.add(item);
+        continue;
+      }
+      if (!item.title) item.title = peers.length===1 ? peers[0].title : '接手工作区';
+    }
+    return hidden;
+  }
   let pendingProject = null;
   let navigationVersion = 0;
   let nextSelection = null;
@@ -68,10 +110,15 @@
       || a.order - b.order;
   }
 
+  // Display only. Execution pickers must continue to use catalog.projects.
+  function tabProjects(snapshot) {
+    return snapshot.desktopProjects ?? snapshot.catalog?.projects ?? [];
+  }
+
   function projectGroups(snapshot, includeEmpty = false) {
     const orders = snapshot.tabOrders || {}, labels = snapshot.tabLabels || {};
     const assignments = snapshot.tabGroups || {};
-    const projects = snapshot.catalog?.projects || [];
+    const projects = tabProjects(snapshot);
     const groups = new Map(), items = [];
     function register(key,title,order,hostLabel,isCustomGroup=false) {
       if (groups.has(key)) return;
@@ -95,7 +142,7 @@
     for (const p of projects) {
       const host = p.hostId || 'local', dir = directoryKey(p.workDir);
       const defaultGroupKey = JSON.stringify([host,p.groupId || p.groupName || '']);
-      register(defaultGroupKey,p.groupName || p.hostLabel || '未分组',p.groupOrder ?? 999,p.hostLabel || host);
+      register(defaultGroupKey,readableTabName(p.groupName) || p.hostLabel || '未分组',p.groupOrder ?? 999,p.hostLabel || host);
       if (!dir) continue;
       const unique = counts.get(dir) === 1;
       // A catalog entry owns at most one page, even when several pages share its directory.
@@ -103,14 +150,18 @@
         (page.projectHost ? page.projectHost === host : unique || page.nodes?.[0]?.host === host));
       const page = matches.find(page=>page.title===p.title) || matches[0] || null;
       if (page) remaining.delete(page);
-      items.push({project:p,page,title:p.title,editKey:'project:'+JSON.stringify([host,p.id || dir]),
+      items.push({project:p,page,title:workspaceTabName(p,page,dir),editKey:'project:'+JSON.stringify([host,p.id || dir]),
         order:p.projectOrder ?? 999,host,dir,defaultGroupKey});
     }
     for (const page of remaining) {
-      items.push({page,editKey:'page:'+page.id,title:page.title,dir:directoryKey(page.workDir),order:999,
+      const dir = directoryKey(page.workDir);
+      items.push({page,editKey:'page:'+page.id,title:workspaceTabName(null,page,dir),dir,order:999,
         host:page.projectHost || page.nodes?.[0]?.host || 'local',defaultGroupKey:'custom'});
     }
+    const hidden = handoffTabs(items,snapshot);
     for (const item of items) {
+      if (hidden.has(item)) continue;
+      item.title ||= '工作区';
       const assigned = assignments[item.editKey];
       item.currentGroupKey = groups.has(assigned) ? assigned : item.defaultGroupKey;
       item.hasGroupOverride = item.currentGroupKey !== item.defaultGroupKey;
@@ -138,7 +189,7 @@
       g.items.forEach((item,i)=>{
         item.label = item.title;
         if (titles.has(item.title)) {
-          item.label += ' · ' + (item.dir.split('/').at(-2) || i+1);
+          item.label += ' · ' + (readableTabName(item.dir.split('/').at(-2)) || i+1);
         }
         if (used.has(item.label)) item.label += ' ('+(i+1)+')';
         used.add(item.label);
@@ -165,7 +216,7 @@
     loading.hidden = false;
     loading.textContent = '正在打开 '+item.label+'…';
     renderChrome();
-    void saveSelection({op:'addPage',reuseProject:true,title:p.title,
+    void saveSelection({op:'addPage',reuseProject:true,title:item.original || p.title,
       workDir:p.workDir,host:p.hostId || 'local'},++navigationVersion,session);
   }
 
@@ -240,14 +291,14 @@
   function editTab(entry,kind,scope) {
     const key = entry.editKey, group = kind === '项目', page = entry.page;
     const current = ui.snap.tabLabels?.[key];
-    const project = ui.snap.catalog.projects.find(p => p.id && key === 'project:'+JSON.stringify([p.hostId || 'local',p.id]));
-    const source = project?.fullName || entry.original;
+    const project = tabProjects(ui.snap).find(p => p.id && key === 'project:'+JSON.stringify([p.hostId || 'local',p.id]));
+    const source = readableTabName(project?.fullName) || entry.original;
     openModal(`${formHead(group?'管理项目分组':'管理子项目与归属','pencil')}
       <div class="mf-body tab-editor">
         <section class="mf-section">
           <label for="tab-name">显示名称</label>
           <input data-autofocus id="tab-name" class="finder" maxlength="100" value="${esc(current || source)}">
-          ${project ? renameOption(project.hostId || 'local','子项目') : ''}
+          ${project && !project.desktopOnly ? renameOption(project.hostId || 'local','子项目') : ''}
           ${group ? '' : groupFields('tab-parent-group','tab-new-group-name',entry.currentGroupKey,entry.hasGroupOverride)}
         </section>
         ${page ? `<section class="mf-section">
@@ -312,7 +363,7 @@
           await mutate({op:'updatePageMeta',pageId:page.id,...(changed && {title:label}),workDir,host});
         }
       } else if (changed) {
-        const syncOrca = !ui.snap.nativeOnly && label !== source && !!byId('sync-orca')?.checked;
+        const syncOrca = !project?.desktopOnly && !ui.snap.nativeOnly && label !== source && !!byId('sync-orca')?.checked;
         await mutate({op:'setTabLabel',key,label:label===source?'':label,syncOrca});
         if (syncOrca) showToast('已同步到 Orca');
       }
@@ -589,20 +640,24 @@
     if (ui.activeOverview) ui.overviewParts=pinOverviewParts(ui.overviewParts,ui.overviewPinnedPageIds);
     document.body.classList.toggle('active-overview',ui.activeOverview);
     byId('overview-empty').hidden=!ui.activeOverview || Boolean(ui.overviewParts.length);
-    const matches = i => pendingProject
-      ? i.editKey === pendingProject.editKey : i.page === page;
+    // A catalog refresh can remove a pending entry before addPage returns.
+    const pendingVisible = pendingProject && groups.some(g=>g.items.some(i=>i.editKey===pendingProject.editKey));
+    const matches = i => pendingVisible ? i.editKey === pendingProject.editKey : i.page === page;
     const selected = groups.find(g => g.items.some(matches));
     if (!selected) return;
     if (!pendingProject && !ui.activeOverview) groupHistory.set(selected.key,page.id);
     const preferred = group => group.items.find(i=>i.page?.id && i.page.id === groupHistory.get(group.key))
       || group.items.find(i=>i.page) || group.items[0];
-    paintTabs(byId('group-tabs'),groups.map(g=>({
-      editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target:preferred(g)?.page?.id || preferred(g)?.dir,
-      key:g.key,busy:g.busy,done:g.done,failed:g.failed
-    })),ui.activeOverview?-1:groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
+    paintTabs(byId('group-tabs'),groups.map(g=>{
+      const item = preferred(g);
+      // Invalidate cached click handlers when the same directory changes catalog identity or name.
+      const target = item?.page?.id || (item && [item.editKey,item.dir,item.original,item.label]);
+      return {editKey:g.editKey,original:g.original,label:g.label,tooltip:g.title,count:g.items.length,target,
+        key:g.key,busy:g.busy,done:g.done,failed:g.failed};
+    }),ui.activeOverview?-1:groups.indexOf(selected),i=>groups[i].items.length ? openProject(preferred(groups[i])) : openAddWorkspaceModal(groups[i].key),'groups');
     if (ui.activeOverview) return paintPartitionTabs(byId('ws-tabs'),ui.overviewParts);
     paintTabs(byId('ws-tabs'),selected.items.map(i=>({
-      editKey:i.editKey,original:i.original,label:i.label,tooltip:[i.project?.fullName || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
+      editKey:i.editKey,original:i.original,label:i.label,tooltip:[readableTabName(i.project?.fullName) || i.title,i.dir,i.project?.hostLabel].filter(Boolean).join('\n'),
       currentGroupKey:i.currentGroupKey,defaultGroupKey:i.defaultGroupKey,hasGroupOverride:i.hasGroupOverride,host:i.host,
       workspaceId:i.page?.id,page:i.project ? null : {id:i.page.id,workDir:i.page.workDir,projectHost:i.page.projectHost},
       key:i.page?.id || i.host + i.dir,busy:i.busy,done:i.done,failed:i.failed

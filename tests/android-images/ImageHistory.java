@@ -14,11 +14,14 @@ final class ImageHistory {
     private static final ConcurrentMap<String,String> data=new ConcurrentHashMap<>();
     static final String CAPTION="核对蓝色色卡";
 
-    static void seed(boolean blue,byte[] bytes) {
+    static boolean seed(boolean blue,byte[] bytes) {
         switch (mode) {
-            case "night", "missing", "foreign", "late", "oversize", "mime" ->
+            case "earlier", "earlier-late", "night", "missing", "foreign", "late", "oversize", "mime" -> {
                 data.put(blue?A:B,(blue?"data:image/png;base64,":"data:image/jpeg;base64,")+
                     android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP));
+                return true;
+            }
+            default -> { return false; }
         }
     }
 
@@ -47,19 +50,37 @@ final class ImageHistory {
         }
     }
 
+    static final String FIRST="older_0123456789", SECOND="next-page_123456", NEW="refreshed_123456";
+    static final AtomicInteger recent=new AtomicInteger(),pages=new AtomicInteger();
+
+    static JSONObject earlier(JSONObject input) throws Exception {
+        int index=pages.incrementAndGet();
+        check(input.length()==4 && "card".equals(input.get("nodeId")) && index<=2 &&
+            (index==1?FIRST:SECOND).equals(input.get("historyToken")),"wrong history page");
+        JSONObject result=new JSONObject().put("orcaSessionId",sid("card"));
+        JSONArray entries=new JSONArray();
+        if (index==1) {
+            entries.put(message(1,"旧页色卡",A));
+            result.put("olderToken",SECOND);
+        } else entries.put(message(0,"",B));
+        return result.put("entries",entries);
+    }
+
     static JSONObject fetch(JSONObject in) throws Exception {
         String id=in.getString("imageId");
         check("card".equals(in.getString("nodeId")) && id.matches("[a-f0-9]{64}") && data.containsKey(id)
-            && (id.equals(A) || mode.equals("history") || mode.equals("night")),"unadvertised image");
-        check(in.length()==4,"unexpected image fields");
+            && (id.equals(A) || mode.equals("history") || mode.equals("night") || mode.startsWith("earlier")),"unadvertised image");
+        if (mode.startsWith("earlier")) check(in.length()==5 && (id.equals(A)?FIRST:SECOND).equals(in.get("historyToken")),
+            "image used another page grant");
+        else check(in.length()==4,"unexpected image fields");
         requests.incrementAndGet();
         if (mode.equals("missing")) return null;
-        if (mode.equals("late")) check(release.await(12,TimeUnit.SECONDS),"late response not released");
+        if (mode.equals("late") || mode.equals("earlier-late")) check(release.await(12,TimeUnit.SECONDS),"late response not released");
         String uri=data.get(id);
-        if (mode.equals("oversize")) {
+        if (mode.equals("oversize") || mode.equals("night") && id.equals(A)) {
             byte[] bytes=android.util.Base64.decode(uri.substring(uri.indexOf(',')+1),android.util.Base64.NO_WRAP);
             uri="data:image/png;base64,"+android.util.Base64.encodeToString(
-                java.util.Arrays.copyOf(bytes,1048577),android.util.Base64.NO_WRAP);
+                java.util.Arrays.copyOf(bytes,5*1024*1024+(mode.equals("oversize")?1:0)),android.util.Base64.NO_WRAP);
         }
         if (mode.equals("mime")) uri=uri.replace("image/png","image/jpeg");
         JSONObject result=new JSONObject().put("pageId","canvas").put("nodeId","card")

@@ -26,11 +26,11 @@ device shell input keyevent WAKEUP
 device shell wm dismiss-keyguard
 device shell svc power stayon true
 device shell settings put secure show_ime_with_hard_keyboard 1
-if (( !$# )); then set -- history night queue missing foreign oversize mime late standard handoff limit revoke; fi
+if (( !$# )); then set -- earlier earlier-late history night queue missing foreign oversize mime late standard handoff limit revoke; fi
 status=0
 for mode in "$@"; do
     case "$mode" in
-        history|missing|foreign|oversize|mime|late|standard|handoff|limit|revoke) device shell cmd uimode night no ;;
+        earlier|earlier-late|history|missing|foreign|oversize|mime|late|standard|handoff|limit|revoke) device shell cmd uimode night no ;;
         queue|night) device shell cmd uimode night yes ;;
         *) exit 2 ;;
     esac

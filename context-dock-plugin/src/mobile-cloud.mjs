@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as pause} from 'node:timers/promises'
-export {mobileImageMutation,mobileQueueMutation,mobileSteerMutation} from './mobile-actions.mjs'
+export {mobileHistoryCursor,mobileImageMutation,mobileQueueMutation,mobileSteerMutation} from './mobile-actions.mjs'
 import {findMobilePage,mobileAction} from './mobile-actions.mjs'
 
 const base='https://teuriwrjljmy.sealoshzh.site/mindflow/'
@@ -243,7 +243,7 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
     // only their in-flight graph read within this grant. Never reuse a result,
     // a history, a write preflight, an image check or a file-claim check.
     const reading=body?.name==='mindflow.getSnapshot' ||
-      (body?.name==='mindflow.readChat' && body.input?.imageId===undefined)
+      (body?.name==='mindflow.readChat' && body.input?.imageId===undefined && body.input?.historyToken===undefined)
     if (!reading) s.pendingSnapshot=null
     const call=async(name,input)=>{
       if (!guard(s)) fail(invalid)

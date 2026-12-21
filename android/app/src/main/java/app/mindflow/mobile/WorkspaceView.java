@@ -339,7 +339,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void mask(String text) {
-        feed.pictures.clear();
+        feed.clearHistory();
         images.dismiss();
         retained=false;
         if (node!=null && task==null) feed.clear();
@@ -375,7 +375,7 @@ public final class WorkspaceView extends FrameLayout {
 
     public void pause() {
         if (paused || closed) return;
-        feed.pictures.clear();
+        feed.clearHistory();
         images.dismiss();
         // Keep the mounted hierarchy (including the ListView anchor), never a
         // screen bitmap. Only previously verified, visible content qualifies.
@@ -838,6 +838,7 @@ public final class WorkspaceView extends FrameLayout {
             status("任务或会话已变化，请重新选择。");
             return;
         }
+        feed.verifyHistory(next);
         String session=str(next,"orcaSessionId");
         if (session.isEmpty() || !str(next,"planId").isEmpty()) { opening=null; completeRead(next,null); return; }
         // Apply new restrictions before waiting for history. Never reveal a masked
@@ -977,7 +978,7 @@ public final class WorkspaceView extends FrameLayout {
         }
         else {
             overview.setVisibility(GONE);
-            feed.pictures.bind(owner(),page,node,syncing?null:chat,generation);
+            feed.bindHistory(owner(),page,node,syncing?null:chat,generation);
             if (!syncing || preview!=null) feed.show(page,node,syncing?preview:chat,follow);
         }
         follow=false;

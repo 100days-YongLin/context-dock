@@ -162,6 +162,18 @@ export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath
       const bytes=migratedImageBytes(filePath,orcaSessionId,archiveHost)
       return imageResult(file,bytes)
     }
+    // Reserve both spellings so a vault alias cannot bypass the session
+    // check. Legacy non-paste previews retain their existing directory rules.
+    if (orcaSessionId && [filePath,file].some(p=>/^mindflow-paste-/i.test(path.basename(p)))) {
+      const {isDirectSid}=await import('./direct-store.mjs')
+      if (isDirectSid(orcaSessionId)) {
+        const {desktopImageBytes}=await import('./direct-migration-images.mjs')
+        const bytes=desktopImageBytes(filePath,orcaSessionId,vaultDir || os.tmpdir())
+        const result=imageResult(filePath,bytes)
+        if (path.extname(filePath)!=='.'+extensions[result.mimeType]) throw Error()
+        return result
+      }
+    }
     const isolated=process.env.MINDFLOW_NATIVE_ONLY==='1' || process.env.ORCA_PLUGIN_CHECK || process.env.CONTEXT_DOCK_DISABLE_ORCA_DB==='1'
     // Direct workers explicitly disable Orca lookups. Apply that boundary
     // to native attachment directories as well as journal references.

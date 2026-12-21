@@ -268,12 +268,13 @@ public final class LanClient implements AutoCloseable {
 
     public void api(String name,JSONObject input,Callback<JSONObject> cb) {
         String op=name.startsWith("mindflow.")?name:"mindflow."+name;
-        if (input!=null && input.has("imageId")) {
-            HistoryPreview.Image image="mindflow.readChat".equals(op)?previews.image(input):null;
-            if (image==null) { cb.complete(null,WorkspaceProtocol.IMAGE_ERROR); return; }
-            send(op,image.input,(reply,error)->{
-                JSONObject output=error==null && reply!=null && image.current()?reply.body.optJSONObject("output"):null;
-                cb.complete(output,output==null?WorkspaceProtocol.IMAGE_ERROR:null);
+        if (WorkspaceProtocol.detailRead(input)) {
+            String reason=input.has("imageId")?WorkspaceProtocol.IMAGE_ERROR:WorkspaceProtocol.HISTORY_ERROR;
+            HistoryPreview.Detail detail="mindflow.readChat".equals(op)?previews.detail(input):null;
+            if (detail==null) { cb.complete(null,reason); return; }
+            send(op,detail.input,(reply,error)->{
+                JSONObject output=error==null && reply!=null && detail.current()?reply.body.optJSONObject("output"):null;
+                cb.complete(output,output==null?reason:null);
             });
             return;
         }
@@ -328,7 +329,7 @@ public final class LanClient implements AutoCloseable {
                 (api && (session==null || (!"ready".equals(state) && !op.equals("mindflow.getSnapshot"))))) {
             cb.complete(null,"请先连接 Mac"); return;
         }
-        boolean image="mindflow.readChat".equals(op) && input!=null && input.has("imageId");
+        boolean image="mindflow.readChat".equals(op) && WorkspaceProtocol.detailRead(input);
         Set<LanTransport> active=image?imageCalls:calls;
         if (active.size()>=4) { cb.complete(null,"请求处理中，请稍后重试"); return; }
         boolean photos="mindflow.runNode".equals(op) && input!=null && input.optJSONArray("images")!=null;
@@ -342,7 +343,7 @@ public final class LanClient implements AutoCloseable {
             if (!photos && body.length>65536) throw new IllegalArgumentException();
         } catch (Exception e) { cb.complete(null,"请求格式或大小超出限制"); return; }
         int epoch=generation;
-        int timeout=write?125000:file?65000:12000;
+        int timeout=write?125000:file?65000:image?55000:12000;
         String cookie=api?session:claim;
         LanTransport call=new LanTransport();
         if (replaceable) overview=call;
@@ -358,7 +359,7 @@ public final class LanClient implements AutoCloseable {
                 byte[] payload=photos?data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8):body;
                 if (photos && payload.length>4*1024*1024) throw new java.io.IOException();
                 response=call.post(peer.link.network.getSocketFactory(),peer.ip,peer.port,peer.fp,op,cookie,payload,timeout);
-                if (image && WorkspaceProtocol.imageReply(input,response.body.optJSONObject("output"))==null)
+                if (image && WorkspaceProtocol.detailReply(input,response.body.optJSONObject("output"))==null)
                     failure=-2;
             } catch (LanTransport.Denied e) { failure=e.status; }
             catch (SSLException e) {

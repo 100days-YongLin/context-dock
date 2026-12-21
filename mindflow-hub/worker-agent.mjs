@@ -134,7 +134,7 @@ export function startMindflowWorkerConnector({
   const finalWorkerId = workerId || slugifyHost(defaultLabel)
 
   const projects=workerProjects(projectDirs)
-  const projectAccess=nativeProjects(projects)
+  const projectAccess=nativeProjects(projects,vaultDir || os.tmpdir())
   const native=nativeCodex ? projectAccess : null
   const restoreProject=({projectId,snapshot},requestId,signal)=>restoreCheckout({
     root:projects.get(projectId),projectId,snapshot,requestId,signal
@@ -562,7 +562,7 @@ export function startMindflowWorkerConnector({
         result = await readChatImageDataUrl(payload.path,{archiveHost:finalWorkerId,vaultDir,orcaSessionId:payload.orcaSessionId,dbPath:isDirectSid(payload.orcaSessionId)?'':undefined})
       } else if (type === 'readChat') {
         const sid = String(payload.orcaSessionId || '').trim()
-        result = await (isDirectSid(sid)?directHistory(sid,payload.cursor):readOrcaHistory(runOrcaJson,sid,payload.cursor,'',{archiveHost:finalWorkerId}))
+        result = await (isDirectSid(sid)?directHistory(sid,payload.cursor,vaultDir || os.tmpdir()):readOrcaHistory(runOrcaJson,sid,payload.cursor,'',{archiveHost:finalWorkerId}))
       } else if (type === 'focusNative') {
         requireManaged(payload)
         const expanded = expandLocalHome(payload.workDir)

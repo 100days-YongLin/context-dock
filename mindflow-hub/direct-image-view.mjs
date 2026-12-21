@@ -12,34 +12,46 @@ export function isPhoneUploadPath(file,root=uploadRoot()) {
     /^[a-f0-9]{64}\.(png|jpg)$/.test(file.slice(root.length+1))
 }
 
-// A page contains at most 100 entries. Check at most four phone uploads per
-// message, once per distinct name, and never stat a path supplied by the PC.
-export function markMissingUploads(entries,imported) {
+export function isDesktopUploadPath(file,vaultDir) {
+  if (typeof file!=='string' || !vaultDir || !path.isAbsolute(vaultDir)) return false
+  const name=path.basename(file)
+  return /^mindflow-paste-\d+-[a-f0-9]{8}\.(png|jpg|gif|webp)$/.test(name) &&
+    file===path.join(vaultDir,'attachments',name)
+}
+
+// Only stat generated names under the two trusted roots. Never probe a path
+// from the message body or infer a vault from a historical attachment.
+export function markMissingUploads(entries,imported,vaultDir) {
   const root=uploadRoot()
   const checked=new Map()
-  let ready
+  const roots=new Map()
   const owned=s=>!(s.mode & 0o077) && (!process.getuid || s.uid===process.getuid())
-  function present(file) {
+  function present(file,phone) {
     try {
-      if (ready===undefined) {
-        ready=false
-        const dir=fs.lstatSync(root)
-        ready=dir.isDirectory() && owned(dir)
+      const folder=path.dirname(file)
+      if (!roots.has(folder)) {
+        roots.set(folder,false)
+        const dir=fs.lstatSync(folder)
+        roots.set(folder,dir.isDirectory() && (phone?owned(dir):!(dir.mode & 0o022)))
       }
-      if (!ready) return false
+      if (!roots.get(folder)) return false
       const st=fs.lstatSync(file)
-      return st.isFile() && owned(st) && st.nlink===1 && st.size>0 && st.size<=1024*1024
+      return st.isFile() && owned(st) && st.nlink===1 && st.size>0 && st.size<=(phone?1:5)*1024*1024
     } catch { return false }
   }
   return entries.map((entry,i)=>{
-    if (entry?.kind!=='message' || entry.role!=='user' || entry.answerQuestion ||
+    const view=entry?.kind==='imageView' && entry.role==='assistant' && entry.imageOperation==='view'
+    if (!view && (entry?.kind!=='message' || entry.role!=='user' || entry.answerQuestion) ||
         !Array.isArray(entry.images) || !entry.images.length) return entry
     let images
     entry.images.forEach((image,index)=>{
       const file=image?.path
-      if (typeof file!=='string' || !file.includes('/.mindflow-mobile-images/') || image.unavailable) return
-      if (i>=imported && index<4 && isPhoneUploadPath(file,root)) {
-        if (!checked.has(file)) checked.set(file,present(file))
+      if (typeof file!=='string' || image.unavailable) return
+      const phone=file.includes('/.mindflow-mobile-images/')
+      if (!phone && (!vaultDir || !path.basename(file).startsWith('mindflow-paste-'))) return
+      if (i>=imported && (phone ? !view && index<4 && isPhoneUploadPath(file,root)
+          : index<10 && isDesktopUploadPath(file,vaultDir))) {
+        if (!checked.has(file)) checked.set(file,present(file,phone))
         if (checked.get(file)) return
       }
       images ??= entry.images.slice()

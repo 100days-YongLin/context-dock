@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mobileAction,mobileImageMutation} from '../context-dock-plugin/src/mobile-actions.mjs'
 import {cloudAction} from '../context-dock-plugin/src/mobile-cloud.mjs'
-import {png,jpeg} from './photo-fixture.mjs'
+import {png,jpeg,gif,webp} from './photo-fixture.mjs'
 
 const target={pageId:'page',nodeId:'task',expectedSessionId:'sid'}
 const read='mindflow.readChat',image='mindflow.readImage',snapshot='mindflow.getSnapshot'
@@ -58,7 +58,7 @@ test('hidden messages, tool payloads, forged text references and old bindings ca
     ...[{hidden:true},{private:true},{reasoning:true},{subagentRow:true},{channel:'analysis'},
       {role:'assistant',kind:'tool',name:'shell'},{args:{}},{answerQuestion:true},
       {text:'【本节点挂载的输入上下文】secret'},{imageUnavailable:true},{images:[{path:'/bad/../x.jpg'}]},
-      {images:[{path:'relative.png'}]},{images:[{path:'/fixture/sample.gif'}]},{images:[{path,size:1048577}]}]
+      {images:[{path:'relative.png'}]},{images:[{path:'/fixture/sample.svg'}]},{images:[{path,size:5*1024*1024+1}]}]
       .map((patch,i)=>({...user,ordinal:i+2,...patch}))]
   f.chat.cursor={previous:1}
   f.previous={readOnly:true,offline:true,orcaSessionId:'sid',entries:[user]}
@@ -96,24 +96,27 @@ test('a delayed image cannot escape after visibility, epoch, worker or attachmen
 
 test('image response limits and metadata checks never return raw bytes or internal errors on failure',async()=>{
   const f=fixture(),handle=await f.handle()
-  for (const result of [jpeg(1048577),{...png,workerId:'other'},{...png,orcaSessionId:'wrong'},
+  for (const result of [jpeg(5*1024*1024+1),{...png,workerId:'other'},{...png,orcaSessionId:'wrong'},
       {...png,mimeType:'image/jpeg'},{dataUrl:png.dataUrl+'='},{dataUrl:'data:image/png;base64,AA=='},
       {dataUrl:'data:image/gif;base64,AAAA'},{dataUrl:path}]) {
     f.result=result
     await assert.rejects(f.get(handle),{statusCode:409})
   }
-  f.result=jpeg(1048576)
+  f.result=jpeg(5*1024*1024)
   assert.equal((await f.get(handle)).dataUrl,f.result.dataUrl)
   f.change=()=>{throw Error(path)}
   await assert.rejects(f.get(handle),e=>e.statusCode===409 && !e.message.includes(path))
 })
 
-test('maximum four handles per row and safe queue totals without attachment content',async()=>{
+test('maximum ten handles per row and safe queue totals without attachment content',async()=>{
   const f=fixture()
-  f.chat.entries[0].images=Array.from({length:6},(_,i)=>({path:'/fixture/'+i+'.png'}))
+  f.chat.entries[0].images=Array.from({length:11},(_,i)=>({path:'/fixture/'+i+'.png'}))
   const [row]=(await f.get()).entries
-  assert.equal(row.imageCount,6)
-  assert.equal(new Set(row.imageIds).size,4)
+  assert.equal(row.imageCount,11)
+  assert.equal(new Set(row.imageIds).size,10)
+  assert.equal(row.imageIds.length,10)
+  for (const [i,imageId] of row.imageIds.entries())
+    assert.equal(mobileImageMutation(f.snap,f.chat,{...target,imageId},f.device).path,'/fixture/'+i+'.png')
   f.node.messageQueue=[{imageMeta:[photo,photo],images:[photo,photo]},{images:[photo]},
     ...[{dispatchedBy:{}},{private:true},{expectedHost:'other'},{expectedSessionId:'other'},
       {id:'q_mcp_fixture'},{workflow:true}].map(p=>({...p,imageMeta:[photo]}))]
@@ -139,4 +142,73 @@ test('legacy footers, missing uploads and offline history retain counts without 
   assert.doesNotMatch(JSON.stringify(offline),/imageIds|sensitive|fixture/)
   await assert.rejects(f.get({imageId}),{statusCode:409})
   assert.ok(f.calls.every(c=>c.name!==image))
+})
+
+test('cloud chat previews GIF and WebP from structured history only, checking signature and canonical encoding',async()=>{
+  const f=fixture()
+  for (const pic of [gif,webp]) {
+    f.chat.entries[0].images=[{path:'/fixture/'+pic.name,mimeType:pic.mimeType}]
+    const handle=await f.handle()
+    f.result=pic
+    assert.equal((await f.cloud(handle)).dataUrl,pic.dataUrl)
+    for (const dataUrl of [pic.dataUrl+'=',png.dataUrl.replace('image/png',pic.mimeType),
+      'data:image/webp;base64,'+Buffer.from('RIFF1234FAKE').toString('base64')]) {
+      f.result={dataUrl}
+      await assert.rejects(f.cloud(handle),{statusCode:409})
+    }
+    f.chat.entries[0].images=[]
+    f.chat.entries[0].text='![x](/fixture/'+pic.name+')'
+    await assert.rejects(f.cloud(handle),{statusCode:409})
+  }
+})
+
+function paged() {
+  const f=fixture()
+  f.previous={...structuredClone(f.chat),cursor:{previous:0},pendingQuestion:{text:'no actions'},commands:['help']}
+  f.chat.cursor={epoch:'epoch',before:2}
+  f.chat.entries=[{role:'assistant',kind:'message',ordinal:2,text:'recent'}]
+  return f
+}
+
+test('history is read-only and stops before archived sessions, even when an older page has a previous link',async()=>{
+  const f=paged()
+  const {olderToken:historyToken}=await f.cloud()
+  assert.match(historyToken,/^[a-zA-Z0-9_-]{16,256}$/)
+  f.calls.length=0
+  const page=await f.get({historyToken})
+  assert.deepEqual(Object.keys(page).sort(),['entries','orcaSessionId'])
+  assert.deepEqual(f.calls.map(c=>c.name),[snapshot,read,read,snapshot])
+  assert.deepEqual(f.calls[2].input,{...target,cursor:{epoch:'epoch',before:2}})
+  const [imageId]=page.entries[0].imageIds
+  assert.equal((await f.cloud({historyToken,imageId})).dataUrl,png.dataUrl)
+  assert.ok(!f.calls.some(c=>c.input.cursor?.previous!==undefined))
+  f.chat.entries=[user]
+  await assert.rejects(f.get({imageId}),{statusCode:409})
+  const latest=await f.handle()
+  await assert.rejects(f.get({historyToken,...latest}),{statusCode:409})
+  f.change=()=>{f.previous.epoch='other'}
+  await assert.rejects(f.get({historyToken,imageId}),{statusCode:409})
+})
+
+test('history grants reject forged positions, changed bindings and stale epochs before paging',async()=>{
+  for (const change of [f=>f.device.id='other',f=>f.device.hash='other',f=>f.chat.epoch='reset',
+    f=>f.chat.cursor={previous:0},f=>f.node.runtime='orca',f=>f.node.executionPending=true,
+    f=>f.node.archived=true,f=>f.chat.offline=true,f=>f.chat.readOnly=true,
+    f=>{f.node.host=f.node.sessionHost=f.live.host=f.snap.catalog.hosts[0].id='other'}]) {
+    const f=paged(),{olderToken:historyToken}=await f.get()
+    change(f)
+    f.calls.length=0
+    await assert.rejects(f.get({historyToken}),{statusCode:409})
+    assert.ok(!f.calls.some(c=>c.input.cursor || c.name===image))
+  }
+  const f=paged(),{olderToken:historyToken}=await f.get()
+  for(const patch of [{historyToken:'x'.repeat(54)},{historyToken:null},{historyToken:''},{historyToken:historyToken+'='},
+    {historyToken:'a'.repeat(257)},{cursor:{epoch:'epoch',before:2}},{expectedSessionId:''},{path}])
+    await assert.rejects(f.get({historyToken,...patch}))
+  assert.ok(!f.calls.some(c=>c.input.cursor || c.name===image))
+  for(const patch of [{epoch:'changed'},{orcaSessionId:'other'},{readOnly:true},{offline:true},{workerId:'other'}]){
+    const fresh=paged()
+    Object.assign(fresh.previous,patch)
+    await assert.rejects(fresh.cloud({historyToken}),{statusCode:409})
+  }
 })

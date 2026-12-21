@@ -39,17 +39,22 @@ public final class ChatImageReadTest {
         for (String bad:new String[]{PIXEL.replace("png","jpeg"),PIXEL.replace("png","gif"),PNG+"AAAA",PIXEL+"\n","file:///invalid"})
             check(imageReply(input,response(bad))==null,"bad format");
         byte[] pixel=Base64.getDecoder().decode(PIXEL.substring(PNG.length()));
-        for (int n:new int[]{1048576,1048577,1048578}) {
+        final int limit=5*1024*1024;
+        for (int n:new int[]{1048577,limit-1,limit,limit+1,limit+2}) {
             String data=PNG+Base64.getEncoder().encodeToString(java.util.Arrays.copyOf(pixel,n));
-            check((imageReply(input,response(data))!=null)==(n==1048576),"byte limit "+n);
+            if (n==limit) check(response(data).toString().length()+128<IMAGE_REPLY_LIMIT,"transport envelope");
+            check((imageReply(input,response(data))!=null)==(n<=limit),"byte limit "+n);
         }
+        for (String bad:new String[]{PIXEL.replace("png","webp"),PIXEL.replace("png","bmp"),
+                PIXEL.substring(0,PIXEL.length()-2)+"J=",PIXEL.replace("iVB","i=B"),PIXEL+"===="})
+            check(imageReply(input,response(bad))==null,"invalid encoding");
         HistoryPreview cache=new HistoryPreview();
         cache.snapshot(snap,1);
         HistoryPreview.Read normal=cache.begin(target(page,node));
-        HistoryPreview.Image image=cache.image(input);
+        HistoryPreview.Detail image=cache.detail(input);
         check(cache.begin(input)==null && image.current(),"image cannot consume history ticket");
         input.put("nodeId","other");
-        check(cache.image(input)==null && image.current() && "n".equals(image.input.opt("nodeId")),"capture target");
+        check(cache.detail(input)==null && image.current() && "n".equals(image.input.opt("nodeId")),"capture target");
         JSONObject pure=row("").put("imageCount",2).put("imageIds",new JSONArray().put(ID)).put("dataUrl",PIXEL);
         JSONObject missing=row("").put("imageCount",1);
         JSONArray entries=new JSONArray().put(pure).put(missing).put(row("caption").put("imageIds",new JSONArray().put(OTHER)));
@@ -64,7 +69,17 @@ public final class ChatImageReadTest {
         JSONArray wire=new JSONArray(rows.toString());
         check(sameRows(wire,new JSONArray(rows.toString())),"same image handles");
         check(!sameRows(wire,new JSONArray(rows.toString().replace(ID,OTHER))),"changed image handle");
-        check(imageIds(row("").put("imageIds",new JSONArray().put(ID).put(ID).put(ID).put(ID).put(ID))).length()==0,"at most four");
+        JSONArray ten=new JSONArray();
+        for (int i=0;i<10;i++) ten.put(String.valueOf(i).repeat(64));
+        JSONObject album=row("").put("imageIds",ten);
+        JSONArray original=new JSONArray().put(album), copy=new JSONArray(original.toString());
+        check(imageIds(album).length()==10 && sameRows(original,copy),"ten images survive polling");
+        cache.begin(target(page,node)).complete(new JSONObject().put("orcaSessionId","s").put("entries",original));
+        check(imageIds(array(cache.preview(page,node,2),"entries").getJSONObject(0)).length()==10,"pure album preview");
+        ten.put(9,OTHER);
+        check(!sameRows(original,copy),"tenth handle changed");
+        ten.put(ID);
+        check(imageIds(album).length()==0 && !sameRows(original,new JSONArray(original.toString())),"reject eleven");
         check(imageIds(row("").put("imageIds",new JSONArray().put(7))).length()==0,"bad handle type");
         check(queuedImageCount(node.put("queuedImageCount",3))==3 && queuedImageCount(node.put("queuedImageCount","3"))==0,"integer only");
         cache.snapshot(new JSONObject(snap.toString()),3);
@@ -76,6 +91,43 @@ public final class ChatImageReadTest {
         cache.clear();
         cache.snapshot(snap,5);
         check(!image.current(),"late image after reconnect");
+        String token="0123456789-ab_CD";
+        node.put("runtime","direct").put("workerId","one");
+        cache.clear();
+        cache.snapshot(snap,6);
+        JSONObject older=target(page,node).put("historyToken",token);
+        JSONObject photo=imageRequest(page,node,ID).put("historyToken",token);
+        for (String bad:new String[]{"",token.substring(1),"a".repeat(257),token+"/",token+"="," "+token})
+            check(checkedDetailInput(target(page,node).put("historyToken",bad))==null,"invalid cursor");
+        check(checkedDetailInput(target(page,node).put("historyToken","_".repeat(256)))!=null,"max cursor");
+        check(checkedDetailInput(new JSONObject(older.toString()).put("path","not allowed"))==null,"no path");
+        check(checkedDetailInput(new JSONObject(older.toString()).put("imageId","bad"))==null,"invalid scoped photo");
+        check(cache.begin(older)==null && cache.begin(photo)==null,"not a recent-page read");
+        HistoryPreview.Detail prior=cache.detail(older), oldPhoto=cache.detail(photo);
+        check(prior.current() && oldPhoto.current() && token.equals(oldPhoto.input.getString("historyToken")),"bound cursor");
+        JSONObject batch=new JSONObject().put("orcaSessionId","s").put("entries",new JSONArray());
+        check(detailReply(older,batch)==batch && detailReply(photo,response(PIXEL))!=null,"valid detail responses");
+        check(detailReply(older,response(PIXEL))==null && detailReply(photo,batch)==null,"response type swap");
+        check(detailReply(older,new JSONObject(batch.toString()).put("orcaSessionId","other"))==null,"foreign batch");
+        for (String key:new String[]{"pendingQuestion","files","commands","state","previous","historyToken"})
+            check(detailReply(older,new JSONObject(batch.toString()).put(key,"bad"))==null,"no "+key);
+        check(detailReply(older,batch.put("olderToken",token))==null,"looping cursor");
+        check(detailReply(older,batch.put("olderToken","bad"))==null,"invalid next page");
+        check(detailReply(older,batch.put("olderToken",OTHER))==batch,"next cursor");
+        cache.snapshot(new JSONObject(snap.toString()),7);
+        check(prior.current() && oldPhoto.current(),"poll does not cancel history");
+        for (String key:new String[]{"workerId","archived","historical","runtime","executionPending"}) {
+            JSONObject replacement=new JSONObject(snap.toString());
+            JSONObject changed=array(array(replacement,"pages").getJSONObject(0),"nodes").getJSONObject(0);
+            changed.put(key,key.equals("workerId")?"two":key.equals("runtime")?"orca":true);
+            cache.snapshot(replacement,8);
+            check(!prior.current() && !oldPhoto.current(),"lost binding "+key);
+            if (!key.equals("workerId")) check(cache.detail(older)==null && cache.detail(photo)==null,"no paging "+key);
+            cache.snapshot(snap,9);
+            check(!prior.current() && !oldPhoto.current(),"restored binding must not revive reads");
+            prior=cache.detail(older);
+            oldPhoto=cache.detail(photo);
+        }
         System.out.println("ChatImageReadTest passed "+checks+" checks");
     }
 }

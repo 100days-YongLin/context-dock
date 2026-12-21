@@ -29,7 +29,12 @@ final class ChatPictures {
     private final ExecutorService decoder=Executors.newSingleThreadExecutor();
     private final Set<Tile> visible=new LinkedHashSet<>();
     private final Set<String> allowed=new HashSet<>(),failed=new HashSet<>();
-    private final LruCache<String,ChatPicture> cache=new LruCache<>(4*1024*1024) {
+    // Keep thumbnails across list recycling even when several 5 MiB originals
+    // displace each other. Neither cache survives the verified conversation.
+    private final LruCache<String,Bitmap> thumbs=new LruCache<>(4*1024*1024) {
+        @Override protected int sizeOf(String id,Bitmap bitmap) { return bitmap.getAllocationByteCount(); }
+    };
+    private final LruCache<String,ChatPicture> cache=new LruCache<>(IMAGE_BYTES+1024*1024) {
         @Override protected int sizeOf(String id,ChatPicture picture) { return picture.size(); }
     };
     Reader reader;
@@ -72,7 +77,7 @@ final class ChatPictures {
             if (pending!=null && !next.contains(pending.id)) cancel();
             if (!next.contains(previewId)) dismiss();
             if (expandAfterLoad!=null && !next.contains(expandAfterLoad.id)) expandAfterLoad=null;
-            for (String id:allowed) if (!next.contains(id)) cache.remove(id);
+            for (String id:allowed) if (!next.contains(id)) { cache.remove(id); thumbs.remove(id); }
             failed.retainAll(next);
             allowed.clear();
             allowed.addAll(next);
@@ -93,6 +98,7 @@ final class ChatPictures {
         allowed.clear();
         failed.clear();
         cache.evictAll();
+        thumbs.evictAll();
     }
 
     void close() { clear(); decoder.shutdownNow(); }
@@ -105,15 +111,27 @@ final class ChatPictures {
 
     private final Runnable pump=()->{
         if (pending!=null || node==null) return;
+        if (expandAfterLoad!=null && expandAfterLoad.valid()) {
+            pending=new Request(expandAfterLoad.id);
+            pending.start();
+            return;
+        }
         for (Tile tile:visible) {
             if (!tile.valid() || tile.loaded || failed.contains(tile.id)) continue;
-            ChatPicture hit=cache.get(tile.id);
+            Bitmap hit=thumbnail(tile.id);
             if (hit!=null) { tile.show(hit); continue; }
             pending=new Request(tile.id);
             pending.start();
             return;
         }
     };
+
+    private Bitmap thumbnail(String id) {
+        Bitmap thumb=thumbs.get(id);
+        if (thumb!=null) return thumb;
+        ChatPicture picture=cache.get(id);
+        return picture==null?null:picture.thumbnail;
+    }
 
     private final class Request implements Runnable {
         final String id;
@@ -122,7 +140,7 @@ final class ChatPictures {
         void start() {
             JSONObject input=imageRequest(page,node,id);
             if (input==null) { finish(null); return; }
-            main.postDelayed(this,30000);
+            main.postDelayed(this,70000);
             reader.read("mindflow.readChat",input,(reply,error)->{
                 if (pending!=this) return;
                 if (error!=null || reply==null || !id.equals(reply.opt("imageId")) ||
@@ -144,9 +162,14 @@ final class ChatPictures {
             if (pending!=this) return;
             main.removeCallbacks(this);
             pending=null;
-            if (picture==null) failed.add(id);
-            else cache.put(id,picture);
-            for (Tile tile:visible) if (tile.id.equals(id)) tile.show(picture);
+            if (picture==null) {
+                failed.add(id);
+                thumbs.remove(id);
+            } else {
+                cache.put(id,picture);
+                thumbs.put(id,picture.thumbnail);
+            }
+            for (Tile tile:visible) if (tile.id.equals(id)) tile.show(picture==null?null:picture.thumbnail);
             if (expandAfterLoad!=null && id.equals(expandAfterLoad.id)) {
                 Tile tile=expandAfterLoad;
                 expandAfterLoad=null;
@@ -167,16 +190,20 @@ final class ChatPictures {
         else if (node==null) label+=" · 等待同步";
         strip.addView(w.text(label,12,w.muted,false),-2,-2);
         if (node!=null && ids.length()>0) {
-            LinearLayout row=w.box(false);
-            row.setPadding(0,w.dp(5),0,0);
-            int size=ids.length()==1?100:ids.length()==2?88:ids.length()==3?60:48;
+            int columns=ids.length()==4?4:3;
+            int size=ids.length()==1?100:ids.length()==2?88:columns==4?48:60;
+            LinearLayout row=null;
             for (int i=0;i<ids.length();i++) {
+                if (i%columns==0) {
+                    row=w.box(false);
+                    row.setPadding(0,w.dp(5),0,0);
+                    strip.addView(row,-2,-2);
+                }
                 Tile tile=new Tile(ids.optString(i),i+1,count);
                 LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(w.dp(size),w.dp(Math.max(48,size*3/4)));
-                if (i>0) p.setMarginStart(w.dp(4));
+                if (i%columns!=0) p.setMarginStart(w.dp(4));
                 row.addView(tile,p);
             }
-            strip.addView(row,-2,-2);
         }
         return strip;
     }
@@ -218,7 +245,7 @@ final class ChatPictures {
             super.onAttachedToWindow();
             if (binding!=epoch || !allowed.contains(id)) return;
             visible.add(this);
-            show(cache.get(id));
+            show(thumbnail(id));
             main.post(pump);
         }
         @Override protected void onDetachedFromWindow() {
@@ -234,10 +261,10 @@ final class ChatPictures {
             hint.setVisibility(VISIBLE);
             setEnabled(false);
         }
-        void show(ChatPicture picture) {
+        void show(Bitmap picture) {
             loaded=picture!=null;
             boolean retry=!loaded && failed.contains(id);
-            if (loaded) image.setImageBitmap(picture.thumbnail);
+            if (loaded) image.setImageBitmap(picture);
             else image.setImageDrawable(null);
             hint.setVisibility(loaded?GONE:VISIBLE);
             hint.setTextColor(retry?w.accent:w.muted);

@@ -10,7 +10,8 @@ import static app.mindflow.mobile.WorkspaceProtocol.*;
 public final class ImageBench extends LanBench {
     private JSONObject page,node;
     private int images,failures;
-    private boolean fresh;
+    private boolean fresh,older,photo;
+    private static final String TOKEN="older-page_12345";
     private final CountDownLatch entered=new CountDownLatch(2), release=new CountDownLatch(1);
     private static final String ID="ab".repeat(32);
     private static final String PIXEL="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -70,6 +71,28 @@ public final class ImageBench extends LanBench {
             if (images!=0) throw new AssertionError("unexpected early reply");
             release.countDown();
             while (images<4) drain();
+            LanTransport.imageReply=in->{
+                try {
+                    boolean picture=in.has("imageId");
+                    if (!TOKEN.equals(in.opt("historyToken")) || in.length()!=(picture?5:4)) throw new AssertionError("wrong token");
+                    JSONObject output=new JSONObject().put("orcaSessionId","s");
+                    if (picture) output.put("nodeId","n").put("pageId","p").put("imageId",ID).put("dataUrl",PIXEL);
+                    else output.put("entries",new org.json.JSONArray().put(new JSONObject().put("role","user").put("text","older")));
+                    LanTransport.Reply reply=new LanTransport.Reply();
+                    reply.body=new JSONObject().put("remainingMs",55000).put("output",output);
+                    return reply;
+                } catch (Exception e) { throw new AssertionError(e); }
+            };
+            client.api("readChat",target(page,node).put("historyToken",TOKEN),(out,error)->{
+                if (error!=null || !out.has("entries")) throw new AssertionError("older page failed");
+                older=true;
+            });
+            while (!older) drain();
+            client.api("readChat",imageRequest(page,node,ID).put("historyToken",TOKEN),(out,error)->{
+                if (error!=null || !PIXEL.equals(str(out,"dataUrl"))) throw new AssertionError("older photo failed");
+                photo=true;
+            });
+            while (!photo) drain();
             JSONObject preview=client.preview(page,node);
             if (preview==null || !preview.toString().contains("fresh text") || preview.toString().contains("dataUrl"))
                 throw new AssertionError("image polluted history");
@@ -79,7 +102,7 @@ public final class ImageBench extends LanBench {
                     failures++;
                 });
             if (failures!=3) throw new AssertionError("invalid input not rejected locally");
-            System.out.println("ImageBench passed: 4 image reads, independent poll and history, 3 rejected inputs");
+            System.out.println("ImageBench passed: older page and scoped photo, 4 image reads, independent poll and history, 3 rejected inputs");
         } finally { release.countDown(); client.close(); }
     }
 

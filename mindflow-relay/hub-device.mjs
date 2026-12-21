@@ -57,9 +57,9 @@ function authorize(body,name,input,deviceId,selection) {
   const target=body.input
   if (body.name===snapshot || input.pageId!==target.pageId || input.nodeId!==target.nodeId ||
       input.expectedSessionId!==target.expectedSessionId) forbidden()
-  if (body.name===read && target.imageId) {
-    if (name===read && Object.keys(input).length===3) return
-    if (name===image && selection && Object.keys(input).length===4 && input.path===selection.path) return
+  if (body.name===read && (target.imageId || target.historyToken)) {
+    if (name===read && (Object.keys(input).length===3 || target.historyToken && input.cursor && Object.keys(input).length===4)) return
+    if (name===image && target.imageId && selection && Object.keys(input).length===4 && input.path===selection.path) return
     forbidden()
   }
   if (name===manageTask && body.name===manageTask) {
@@ -142,7 +142,7 @@ export function hubDevices(file,auth) {
     const scope={enabled:true,token:config.token,execution:true}
     let active=0
     async function request(body,token,signal) {
-      const {cloudAction,checkManageTask,checkExecution,executionOptions,mobileImageMutation,mobileQueueMutation,mobileSteerMutation}=await import(new URL('mobile-cloud.mjs',projection))
+      const {cloudAction,checkManageTask,checkExecution,executionOptions,mobileHistoryCursor,mobileImageMutation,mobileQueueMutation,mobileSteerMutation}=await import(new URL('mobile-cloud.mjs',projection))
       if (body?.name===manageTask) checkManageTask(body)
       else if (body?.name===catalog || body?.name===configure) checkExecution(body)
       else checkBody(body)
@@ -161,7 +161,8 @@ export function hubDevices(file,auth) {
       }
       try {
         const preview=name===read && input.imageId!==undefined
-        let selection,previous,graph,redeemed=false
+        const paging=name===read && input.historyToken!==undefined
+        let selection,previous,graph,position,redeemed=false
         const call=async(action,args)=>{
           guard()
           authorize(body,action,args,name===manageTask?taskScope:device.id,selection)
@@ -170,19 +171,23 @@ export function hubDevices(file,auth) {
             redeemed=true
           }
           if (action===configure || action===queue || action===send) selection=undefined
-          if (action===read && args.cursor!==undefined) {
+          if (action===read && paging && args.cursor!==undefined) {
+            if (!position || args.cursor?.epoch!==position.epoch || args.cursor.before!==position.before ||
+                Object.keys(args.cursor).length!==2) forbidden()
+          } else if (action===read && args.cursor!==undefined) {
             if (name!==read || !Number.isSafeInteger(previous) || previous<0 ||
                 args.cursor?.previous!==previous || Object.keys(args.cursor).length!==1) forbidden()
             previous=undefined
           }
           const result=await rpc(config,action,args,signal)
           guard()
-          if (preview && !redeemed) {
+          if ((preview || paging) && !redeemed) {
             if (action===snapshot) {
               graph=result
               selection=undefined
             }
-            if (action===read) selection=mobileImageMutation(graph,result,input,device)
+            if (action===read && paging && !args.cursor) position=mobileHistoryCursor(graph,result,input,device)
+            else if (action===read && preview) selection=mobileImageMutation(graph,result,input,device)
           }
           if (action===read && !args.cursor) previous=result.cursor?.previous
           if (action===snapshot && name===queue) selection=mobileQueueMutation(result,input,device)

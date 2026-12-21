@@ -1,4 +1,4 @@
-import {attachImages,imageBinding,imageData,imageHandle,queuedImages,unavailableImage} from './mobile-chat-images.mjs'
+import {historyHandle,historyPosition,olderToken,attachImages,imageBinding,imageData,imageHandle,queuedImages,unavailableImage} from './mobile-chat-images.mjs'
 import {restricted,staleItem,steerFields,steerMutation} from './mobile-steer.mjs'
 import {canvasId,pageTitle} from './mobile-canvases.mjs'
 import {manageTask,checkManageTask,taskControls,taskMutation} from './mobile-manage-task.mjs'
@@ -412,8 +412,35 @@ function findTask(page,id) {
   return matches[0]
 }
 
-// Redeem only a handle generated from the current visible 100 rows. The relay
-// can derive the same exact RPC independently from its authenticated reads.
+// Both gateway and mapped relay derive the permitted cursor from a live head.
+export function mobileHistoryCursor(snap,head,input,device) {
+  const node=findTask(findMobilePage(snap,input.pageId),input.nodeId)
+  const binding=imageBinding(node,lookup(snap)(node),head,input,device)
+  const cursor=historyPosition(binding,input.historyToken)
+  if (!olderToken(binding,head.cursor) || cursor.before>head.cursor.before) deny('历史位置已变化，请刷新对话',409)
+  return cursor
+}
+
+async function earlierPage(snap,node,target,input,device,scope,call) {
+  try {
+    const cursor=mobileHistoryCursor(snap,await call(read,target),input,device)
+    const query={...target,cursor}
+    if (input.imageId!==undefined) return previewImage(snap,node,target,input,device,scope,call,query)
+    const raw=await call(read,query)
+    const fresh=await call(snapshot,{})
+    const current=findTask(findMobilePage(fresh,target.pageId),target.nodeId)
+    const binding=imageBinding(current,lookup(fresh)(current),raw,target,device)
+    historyPosition(binding,input.historyToken)
+    const {entries}=chatView(raw,target,binding)
+    const next=olderToken(binding,raw.cursor,cursor.before)
+    return {orcaSessionId:target.expectedSessionId,entries,...(next && {olderToken:next})}
+  } catch (err) {
+    if (err?.mobileSafe && err.statusCode===401) throw err
+    deny('历史位置已变化，请刷新对话',409)
+  }
+}
+
+// Redeem only a handle from the same visible page, never a text-derived path.
 export function mobileImageMutation(snap,chat,input,device) {
   const {pageId,nodeId,expectedSessionId,imageId}=input
   if (!imageHandle(imageId)) unavailableImage()
@@ -421,19 +448,20 @@ export function mobileImageMutation(snap,chat,input,device) {
   const target={pageId,nodeId,expectedSessionId}
   const binding=imageBinding(node,lookup(snap)(node),chat,target,device)
   if (!binding) unavailableImage()
+  if (input.historyToken!==undefined) historyPosition(binding,input.historyToken)
   chatView(chat,target,binding)
   const path=binding.paths.get(imageId)
   if (!path) unavailableImage()
   return {...target,path}
 }
 
-async function previewImage(snap,node,target,imageId,device,scope,call) {
+async function previewImage(snap,node,target,input,device,scope,call,query=target) {
   try {
-    const input={...target,imageId}
-    const request=mobileImageMutation(snap,await call(read,target),input,device)
+    const {imageId}=input
+    const request=mobileImageMutation(snap,await call(read,query),input,device)
     const result=await call('mindflow.readImage',request)
     const dataUrl=imageData(result,target,lookup(snap)(node).host || 'local',scope)
-    const chat=await call(read,target)
+    const chat=await call(read,query)
     const fresh=await call(snapshot,{})
     if (mobileImageMutation(fresh,chat,input,device).path!==request.path) unavailableImage()
     return {pageId:target.pageId,nodeId:target.nodeId,orcaSessionId:target.expectedSessionId,imageId,dataUrl}
@@ -559,6 +587,10 @@ export async function mobileAction(body,pageId,call,device,scope={},owner=device
   if (input.pageId!==undefined && input.pageId!==pageId) deny()
   const keys=name===snapshot?['pageId']:['pageId','nodeId','expectedSessionId']
   if (name===claim) keys.push('fileId')
+  if (name===read && Object.hasOwn(input,'historyToken')) {
+    if (!historyHandle(input.historyToken) || input.pageId!==pageId || !valid(input.expectedSessionId)) deny()
+    keys.push('historyToken')
+  }
   if (name===read && Object.hasOwn(input,'imageId')) {
     if (!imageHandle(input.imageId) || input.pageId!==pageId || !valid(input.expectedSessionId)) deny()
     keys.push('imageId')
@@ -624,9 +656,13 @@ async function projectAction(name,input,pageId,call,device,scope) {
     return file
   }
   if (name===read) {
-    if (input.imageId!==undefined) return previewImage(snap,node,target,input.imageId,device,scope,call)
+    if (input.historyToken!==undefined) return earlierPage(snap,node,target,input,device,scope,call)
+    if (input.imageId!==undefined) return previewImage(snap,node,target,input,device,scope,call)
     const raw=await call(read,target)
-    const chat=chatView(raw,target,imageBinding(node,lookup(snap)(node),raw,target,device))
+    const binding=imageBinding(node,lookup(snap)(node),raw,target,device)
+    const chat=chatView(raw,target,binding)
+    const next=olderToken(binding,raw.cursor)
+    if (next) chat.olderToken=next
     if (scope.execution===true && node.executionPending && chat.state==='offline' &&
         configurable(node,lookup(snap)(node))) chat.state='idle'
     // Follow only the Hub's previous binding. Never treat historical entries

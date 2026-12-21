@@ -9,7 +9,7 @@ import {once} from 'node:events'
 import {checkBody,createBroker} from './broker.mjs'
 import {hubDevices} from './hub-device.mjs'
 import {createMobileGateway} from '../context-dock-plugin/src/mobile-gateway.mjs'
-import {png,jpeg} from '../tests/photo-fixture.mjs'
+import {png,jpeg,gif,webp} from '../tests/photo-fixture.mjs'
 
 const target={pageId:'board',nodeId:'task',expectedSessionId:'session'}
 const read=input=>({name:'mindflow.readChat',input:{...target,...input}})
@@ -29,7 +29,9 @@ test('relay accepts only pinned readChat handles and checks paired Mac receipts'
   const share={name:'Mac',label:'fixture',shareId:randomUUID()}
   const signal=AbortSignal.timeout(5000)
   for (const [extra,ok] of [[{dataUrl:jpeg(1024*1024).dataUrl},true],[{dataUrl:png.dataUrl},true],
-    [{dataUrl:jpeg(1024*1024+1).dataUrl}],[{orcaSessionId:'old'}],[{imageId:'c'.repeat(64)}],
+    [{dataUrl:gif.dataUrl},true],[{dataUrl:webp.dataUrl},true],[{dataUrl:jpeg(5*1024*1024).dataUrl},true],
+    [{dataUrl:gif.dataUrl.replace('image/gif','image/webp')}],[{dataUrl:webp.dataUrl+'='}],
+    [{dataUrl:jpeg(5*1024*1024+1).dataUrl}],[{orcaSessionId:'old'}],[{imageId:'c'.repeat(64)}],
     [{dataUrl:'data:image/png;base64,AAAA'}],[{path:file}]]) {
     const poll=broker.poll(owner,share,signal,1)
     const deviceId=broker.devices(owner).devices[0].id
@@ -50,18 +52,24 @@ test('relay accepts only pinned readChat handles and checks paired Mac receipts'
 function fixture() {
   const calls=[]
   const node={id:'task',orcaSessionId:'session',agent:'codex',runtime:'direct'}
+  const large=jpeg(5*1024*1024)
   const chat={orcaSessionId:'session',entries:[{kind:'message',role:'user',text:'',images:[{path:file}]}]}
   function dispatch(name,input) {
     calls.push({name,input})
     if (name==='mindflow.getSnapshot') return {pages:[{id:'board',nodes:[node]}]}
+    if (name==='mindflow.readChat' && input.cursor) {
+      assert.deepEqual(input.cursor,{epoch:'first',before:2})
+      return {orcaSessionId:'session',epoch:'first',cursor:{previous:0},pendingQuestion:{text:'old'},
+        entries:[{role:'user',kind:'message',text:'',images:[{path:file}]}]}
+    }
     if (name==='mindflow.readChat') return chat
-    if (name==='mindflow.readImage') return {dataUrl:png.dataUrl}
+    if (name==='mindflow.readImage') return {dataUrl:input.path===file?png.dataUrl:large.dataUrl}
     assert.fail('unexpected dispatch')
   }
-  return {chat,calls,dispatch}
+  return {chat,calls,dispatch,large}
 }
 
-async function verify(request,{calls,chat}) {
+async function verify(request,{calls,chat,large}) {
   const history=await request(read())
   assert.equal(history.output.entries[0].imageCount,1)
   const [id]=history.output.entries[0].imageIds
@@ -75,6 +83,27 @@ async function verify(request,{calls,chat}) {
   assert.equal((await request(body)).ok,false)
   assert.deepEqual(calls.filter(c=>c.name==='mindflow.readImage'),[
     {name:'mindflow.readImage',input:{...target,path:file}}])
+  chat.entries[0].images=Array.from({length:10},(_,i)=>({path:'/fixture/'+i+'.jpg',mimeType:'image/jpeg',size:5*1024*1024}))
+  const history10=await request(read())
+  const row=history10.output.entries[0]
+  assert.equal(row.imageCount,10)
+  assert.equal(new Set(row.imageIds).size,10)
+  assert.doesNotMatch(JSON.stringify(row),/fixture|data:image/)
+  const tenth=row.imageIds[9]
+  const preview=await request(read({imageId:tenth}))
+  assert.equal(preview.output.imageId,tenth)
+  assert.ok(preview.output.dataUrl===large.dataUrl)
+  assert.deepEqual(calls.filter(c=>c.name==='mindflow.readImage').at(-1).input,{...target,path:'/fixture/9.jpg'})
+  Object.assign(chat,{epoch:'first',cursor:{epoch:'first',before:2}})
+  const historyToken=(await request(read())).output.olderToken
+  assert.match(historyToken,/^[a-zA-Z0-9_-]{16,256}$/)
+  const prior=(await request(read({historyToken}))).output
+  assert.deepEqual(Object.keys(prior).sort(),['entries','orcaSessionId'])
+  const [olderId]=prior.entries[0].imageIds
+  assert.deepEqual((await request(read({historyToken,imageId:olderId}))).output,{...binding,imageId:olderId,dataUrl:png.dataUrl})
+  chat.epoch='second'
+  assert.equal((await request(read({historyToken,imageId:olderId}))).ok,false)
+  assert.equal(calls.filter(c=>c.input.cursor).length,3)
   assert.ok(calls.every(c=>['mindflow.getSnapshot','mindflow.readChat','mindflow.readImage'].includes(c.name)))
 }
 
@@ -134,4 +163,31 @@ test('paired LAN grants read-only preview without a write notification',async t=
   const before=changes
   await verify(body=>post('/api/request',body),f)
   assert.equal(changes,before)
+})
+
+test('paired relay rejects raw cursors and active or mismatched responses to historical reads',async t=>{
+  const historyToken='x'.repeat(54)
+  for(const patch of [{cursor:{before:2}},{historyToken:null},{historyToken:'short'},{historyToken:'x'.repeat(257)},
+    {path:file},{expectedSessionId:''},{historyToken:'a/b'.repeat(10)}])
+    assert.throws(()=>checkBody(read({historyToken,...patch})))
+  const broker=createBroker()
+  t.after(broker.close)
+  const owner={key:'mac',username:'fixture',expiresAt:Date.now()+60000}
+  const share={name:'Mac',label:'fixture',shareId:randomUUID()}
+  const signal=AbortSignal.timeout(5000)
+  for (const patch of [{pendingQuestion:{}},{orcaSessionId:'other'},{olderToken:historyToken},{cursor:{}},null]) {
+    const poll=broker.poll(owner,share,signal,1)
+    const deviceId=broker.devices(owner).devices[0].id
+    const response=broker.request(owner,{deviceId,body:read({historyToken})},signal,null,2)
+    const {job}=await poll
+    const output={orcaSessionId:'session',entries:[],olderToken:'z'.repeat(54),...patch}
+    const finish=()=>broker.result(owner,{id:job.id,response:{ok:true,output}})
+    if (patch) {
+      assert.throws(finish)
+      await assert.rejects(response)
+    } else {
+      finish()
+      assert.deepEqual((await response).output,output)
+    }
+  }
 })

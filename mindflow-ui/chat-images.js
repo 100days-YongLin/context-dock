@@ -173,6 +173,13 @@
   }
 
   if (lbDialog) {
+    lbDialog.addEventListener('close',()=>{
+      if (lbDialog.open) return;
+      lbState.items=[];
+      lbImg.onload=null;
+      lbImg.removeAttribute('src');
+      lbStrip.replaceChildren();
+    });
     lbDialog.addEventListener('click', (ev) => {
       const stripBtn = ev.target.closest('[data-lb-idx]');
       if (stripBtn) {
@@ -650,52 +657,104 @@
 
   function imageMarkup(images,viewId) {
     if (!images?.length) return '';
-    const cards = images.map((img, idx) => {
-      const rawName = img.name || img.path.split('/').pop() || '';
+    const cards = images.slice(0,10).map((img, idx) => {
+      if (img?.unavailable || typeof img?.path!=='string' || !img.path.startsWith('/') ||
+          img.path.length>4096 || /[\x00-\x1f\\]|(?:^|\/)\.{1,2}(?:\/|$)/.test(img.path))
+        return `<span class="image-thumb is-error"><span class="img-skeleton">${ICONS.image}<span>附图 ${idx+1} 暂不可用</span></span>`;
+      const rawName = img.path.includes('/.mindflow-mobile-images/') ? '' : img.name || img.path.split('/').pop() || '';
       const friendly = cleanImageDisplayName(rawName, idx);
       return `<button type="button" disabled class="image-thumb is-loading" data-preview="${esc(img.path)}"${viewId==null?'':' data-view-id="'+esc(viewId)+'"'} data-name="${esc(rawName)}" data-idx="${idx}" aria-label="${esc(friendly)}">
         <span class="img-skeleton">${ICONS.image}<span>${esc(friendly)}</span></span>
       </button>`;
     }).join('');
-    return `<div class="msg-gallery" data-count="${images.length}">${cards}</div>`;
+    return `<div class="msg-gallery" data-count="${Math.min(images.length,10)}">${cards}</div>`;
   }
 
-  async function loadPreviews(box,root=box) {
-    const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
-    if (!node) return;
+  function previewRequest(box) {
+    const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    if (!node || !ui.inspectorOpen) return;
     const sessionHost=box.stepSid ? box.panelPlan?.steps?.find(s=>s.sid===box.stepSid)?.host : node.sessionHost || node.host;
-    const request={pageId:activePage().id,nodeId:node.id,sessionHost,expectedSessionId:box.stepSid || node.orcaSessionId};
-    for (const button of root.querySelectorAll('[data-preview]')) {
-      if (root===box ? button.closest('.image-views') : !root.open) continue;
-      if (!button.isConnected) continue;
-      if (button._imgItem) continue;
+    const expectedSessionId=box.stepSid || node.orcaSessionId;
+    if (expectedSessionId) return {pageId:page.id,nodeId:node.id,sessionHost,expectedSessionId};
+  }
+
+  function previewScope(box) {
+    return JSON.stringify([box.dataset.stream,box.history?.epoch,previewRequest(box),
+      ui.snap.hubMode,ui.snap.hubConfig?.hubUrl,ui.snap.hubConfig?.workerId]);
+  }
+
+  function syncPreviewScope(box) {
+    const scope=previewScope(box);
+    if (box.previewScope===scope) return false;
+    box.previewScope=scope;
+    imagePreviewCache.clear();
+    return true;
+  }
+
+  const previewCacheKey=button=>JSON.stringify([button.dataset.viewId,button.dataset.preview]);
+  function prunePreviews(box) {
+    const buttons=[...box.querySelectorAll('[data-preview]')];
+    const keys=new Set(buttons.map(previewCacheKey));
+    for (const key of imagePreviewCache.keys()) if (!keys.has(key)) imagePreviewCache.delete(key);
+    if (lbDialog?.open && lbState.items.some(item=>item.history && !buttons.some(b=>b._imgItem===item)))
+      lbDialog.close();
+  }
+
+  function validPreview(dataUrl) {
+    const max=5*1024*1024;
+    if (typeof dataUrl!=='string' || dataUrl.length>4*Math.ceil(max/3)+23) return false;
+    const prefix=/^data:(image\/(?:png|jpeg|webp|gif));base64,/.exec(dataUrl);
+    if (!prefix) return false;
+    const body=dataUrl.slice(prefix[0].length);
+    const bytes=body.length/4*3-(body.endsWith('==')?2:body.endsWith('=')?1:0);
+    return bytes<=max && body.length%4===0 && sniffBase64ImageMime(body)===prefix[1];
+  }
+
+  async function loadPreviews(box,root=box,retry=false) {
+    const request=previewRequest(box),scope=box.previewScope;
+    if (!request || scope!==previewScope(box)) return;
+    const targets=root.matches?.('[data-preview]')?[root]:root.querySelectorAll('[data-preview]');
+    for (const button of targets) {
+      if (!button.isConnected || button._imgItem || button._loading || button.classList.contains('is-error')!==retry) continue;
+      const group=button.closest('.image-views');
+      if (group && (!group.open || root===box && !retry)) continue;
+      const current=()=>button.isConnected && box.contains(button) && box.previewScope===scope && previewScope(box)===scope;
+      if (!current()) return;
       const path=button.dataset.preview;
       const idx=Number(button.dataset.idx) || 0;
       const hintName=button.dataset.name || '';
-      const key=JSON.stringify([box.dataset.stream,request.expectedSessionId,box.history?.epoch,button.dataset.viewId,path]);
+      const key=previewCacheKey(button);
+      button._loading=true;
+      button.disabled=true;
+      button.classList.remove('is-error');
+      button.classList.add('is-loading');
+      let pending=imagePreviewCache.get(key);
       try {
-        if (!imagePreviewCache.has(key)) {
+        if (!pending) {
           if (imagePreviewCache.size>=16) imagePreviewCache.delete(imagePreviewCache.keys().next().value);
-          imagePreviewCache.set(key,callHub('mindflow.readImage',{...request,path}));
+          pending=callHub('mindflow.readImage',{...request,path});
+          imagePreviewCache.set(key,pending);
         }
-        const {dataUrl,name}=await imagePreviewCache.get(key);
-        if (!button.isConnected) return;
-        if (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(dataUrl)) throw Error();
+        const {dataUrl,name}=await pending;
+        if (!current()) continue;
+        if (!validPreview(dataUrl)) throw Error();
         const rawName = hintName && !/^image(?:\.[a-z0-9]+)?$/i.test(hintName) ? hintName : (name || hintName);
         const displayName = cleanImageDisplayName(rawName, idx);
         const img=new Image();
         img.alt=displayName;
+        button.setAttribute('aria-label',displayName);
         img.src=dataUrl;
         await img.decode();
-        if (!button.isConnected) continue;
+        if (!current()) continue;
         const badge=document.createElement('span');
         badge.className='img-zoom-badge';
         badge.innerHTML=ICONS.zoomIn;
         button.classList.remove('is-loading','is-error');
         button.disabled=false;
-        button._imgItem={dataUrl,name:displayName,rawName};
+        button._imgItem={dataUrl,name:displayName,rawName,history:true};
         button.replaceChildren(img,badge);
         button.onclick=()=>{
+          if (!current()) return;
           const gallery=button.closest('.msg-gallery');
           const peers=gallery?[...gallery.querySelectorAll('.image-thumb')].filter(b=>b._imgItem):[button];
           const items=peers.map(b=>b._imgItem);
@@ -703,12 +762,15 @@
           openLightbox(items,pos);
         };
       } catch {
-        imagePreviewCache.delete(key);
-        if (button.isConnected) {
+        if (imagePreviewCache.get(key)===pending) imagePreviewCache.delete(key);
+        if (current()) {
           button.classList.remove('is-loading');
           button.classList.add('is-error');
-          button.innerHTML=`<span class="img-skeleton">${ICONS.image}<span>图片暂不可用</span></span>`;
+          button.disabled=false;
+          button.setAttribute('aria-label','重试加载附图 '+(idx+1));
+          button.innerHTML=`<span class="img-skeleton">${ICONS.image}<span>图片暂不可用 · 重试</span></span>`;
+          button.onclick=()=>{ if (current()) void loadPreviews(box,button,true); };
         }
-      }
+      } finally { button._loading=false; }
     }
   }

@@ -279,6 +279,52 @@ public final class ImageTest extends Instrumentation {
         check(attempts==(sendPhotos?2:0) && attempts==accepted,"unexpected replay");
     }
 
+    private void dialogText(String text) {
+        for (int i=0;i<120 && failure==null;i++) {
+            AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+            if (root!=null) for (AccessibilityNodeInfo item:root.findAccessibilityNodeInfosByText(text))
+                if (item.isVisibleToUser()) return;
+            SystemClock.sleep(75);
+        }
+        throw new AssertionError("missing "+text);
+    }
+
+    private void earlier() throws Exception {
+        runOnMainSync(()->editor.setText("保留当前草稿"));
+        click(text("查看更早消息"));
+        dialogText("旧页色卡");
+        if (mode.equals("earlier-late")) {
+            await("older image pending",v->ImageHistory.requests.get()==1);
+            systemClick("返回当前对话");
+            click(text("返回"));
+            open("只读图片权限测试","独立任务");
+            ImageHistory.release.countDown();
+            await("late image",v->ImageHistory.returned);
+            SystemClock.sleep(500);
+            text("独立任务");
+            noPhoto();
+            check(attempts==0,"unexpected write");
+            return;
+        }
+        dialogText("查看大图");
+        shot("older");
+        int count=ImageHistory.recent.get();
+        await("live poll",v->ImageHistory.recent.get()>count);
+        systemClick("查看大图");
+        dialogText("关闭");
+        shot("older-preview");
+        systemClick("关闭");
+        systemClick("查看更早消息");
+        dialogText("已到最早消息");
+        dialogText("查看大图");
+        shot("oldest");
+        systemClick("返回当前对话");
+        text("请提供色卡样本");
+        runOnMainSync(()->check("保留当前草稿".contentEquals(editor.getText()),"lost draft"));
+        check(attempts==0 && ImageHistory.pages.get()==2 && ImageHistory.requests.get()==2,"unexpected request");
+        noPhoto();
+    }
+
     private void unavailable() throws Exception {
         await("image fetch",v->ImageHistory.requests.get()>0);
         if (mode.equals("late")) {
@@ -310,6 +356,7 @@ public final class ImageTest extends Instrumentation {
     private void verify() throws Exception {
         login();
         switch (mode) {
+            case "earlier", "earlier-late" -> { earlier(); return; }
             case "history", "night" -> { history(); return; }
             case "missing", "foreign", "late", "oversize", "mime" -> { unavailable(); return; }
         }

@@ -128,12 +128,18 @@ final class ImageRelay extends HttpsURLConnection {
                     status=404;
                     return new JSONObject().put("ok",false).put("error","图片不存在");
                 }
+                if (mode.startsWith("earlier") && input.has("historyToken")) return result.put("output",ImageHistory.earlier(input));
                 JSONObject entry=new JSONObject().put("ordinal",1).put("role","assistant").put("kind","message")
                     .put("text",id.equals("other")?"独立任务":"请提供色卡样本");
                 JSONArray entries=new JSONArray().put(entry);
                 if (id.equals("card")) ImageHistory.append(entries);
-                return result.put("output",new JSONObject().put("orcaSessionId",sid(id))
-                    .put("state",queue()?"working":"idle").put("entries",entries));
+                JSONObject head=new JSONObject().put("orcaSessionId",sid(id))
+                    .put("state",queue()?"working":"idle").put("entries",entries);
+                if (mode.startsWith("earlier") && id.equals("card")) {
+                    ImageHistory.recent.incrementAndGet();
+                    head.put("olderToken",ImageHistory.pages.get()==0?ImageHistory.FIRST:ImageHistory.NEW);
+                }
+                return result.put("output",head);
             case "mindflow.executionCatalog": return result.put("output",catalog());
             case "mindflow.runNode":
                 check(id.equals("card"),"sent to other card");

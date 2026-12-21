@@ -147,7 +147,7 @@ export function directAgents() {
   })
 }
 
-export async function directHistory(sid,cursor) {
+export async function directHistory(sid,cursor,vaultDir=process.env.CONTEXT_DOCK_VAULT) {
   const {page,imported}=transaction(sid,d=>{
     if (cursor && (cursor.epoch!==d.epoch || !Number.isSafeInteger(cursor.before) ||
         cursor.before<1 || cursor.before>d.entries.length+1)) throw Error('直连历史位置已变更，请刷新')
@@ -161,7 +161,7 @@ export async function directHistory(sid,cursor) {
     Object.defineProperty(page,'cwd',{value:sessionDirectory(d)})
     return {page,imported:d.migration ? d.migration.entryCount-start : 0}
   })
-  page.entries=markMissingUploads(page.entries,imported)
+  page.entries=markMissingUploads(page.entries,imported,vaultDir)
   return page
 }
 

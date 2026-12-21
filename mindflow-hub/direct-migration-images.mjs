@@ -2,14 +2,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {isDirectSid} from './direct-store.mjs'
-import {isPhoneUploadPath} from './direct-image-view.mjs'
+import {isPhoneUploadPath,isDesktopUploadPath} from './direct-image-view.mjs'
 import {digest,privateDirectory,validId} from './direct-orca-archive.mjs'
 
 const denied=()=>{ throw Error('迁移图片不可用') }
 
 // A preview must never acquire an executor lease or recover a stale turn.
 // Direct records are atomically replaced, so read one private inode throughout.
-function privateBytes(file,limit=Infinity) {
+function privateBytes(file,limit=Infinity,base=os.homedir()) {
   const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK)
   try {
     const stat=fs.fstatSync(fd)
@@ -17,7 +17,7 @@ function privateBytes(file,limit=Infinity) {
         (process.getuid && (stat.uid!==process.getuid() || stat.mode & 0o077))) denied()
     // O_NOFOLLOW protects the final component. Check parent resolution and
     // descriptor identity too in case a directory changed during open.
-    const expected=path.join(fs.realpathSync(os.homedir()),path.relative(os.homedir(),file))
+    const expected=path.join(fs.realpathSync(base),path.relative(base,file))
     const current=fs.lstatSync(file)
     if (fs.realpathSync(file)!==expected || current.dev!==stat.dev || current.ino!==stat.ino) denied()
     const bytes=Buffer.alloc(stat.size)
@@ -55,21 +55,39 @@ function checkUpload(bytes,png) {
   denied()
 }
 
-// Phone uploads live outside the migration archive. Authorize against a
-// single read-only snapshot of the entire local history, including old pages.
-export function uploadedImageBytes(requested,sid) {
-  const name=path.basename(requested)
-  const folder=path.join(os.homedir(),'.mindflow-mobile-images')
-  if (!isDirectSid(sid) || !isPhoneUploadPath(requested)) denied()
+// Only structured references created after import can authorize a local
+// upload. Text, including a syntactically valid attachment footer, cannot.
+function requireImageReference(requested,sid,phone) {
+  if (!isDirectSid(sid)) denied()
   const root=path.join(os.homedir(),'.mindflow-direct-v1')
   privateDirectory(root)
-  privateDirectory(folder)
   const data=JSON.parse(privateBytes(path.join(root,sid+'.json')))
   const imported=data.migration ? data.migration.entryCount : 0
   if (data.version!==1 || data.sid!==sid || !Array.isArray(data.entries) ||
       !Number.isSafeInteger(imported) || imported<0 ||
-      !data.entries.some((e,i)=>i>=imported && e?.kind==='message' && e.role==='user' &&
-        !e.answerQuestion && Array.isArray(e.images) && e.images.some(image=>image?.path===requested))) denied()
+      !data.entries.some((e,i)=>{
+        if (i<imported || !e || e.answerQuestion || e.hidden || e.removed || e.deleted ||
+            e.imageUnavailable || !Array.isArray(e.images)) return false
+        const view=!phone && e.kind==='imageView' && e.role==='assistant' && e.imageOperation==='view'
+        if (!view && (e.kind!=='message' || e.role!=='user')) return false
+        return e.images.slice(0,phone?4:10).some(image=>image?.path===requested &&
+          !image.unavailable && !image.imageUnavailable)
+      })) denied()
+}
+
+export function desktopImageBytes(requested,sid,vaultDir) {
+  if (!isDesktopUploadPath(requested,vaultDir)) denied()
+  requireImageReference(requested,sid,false)
+  const folder=fs.lstatSync(path.dirname(requested))
+  if (!folder.isDirectory() || folder.mode & 0o022) denied()
+  return privateBytes(requested,5*1024*1024,vaultDir)
+}
+
+export function uploadedImageBytes(requested,sid) {
+  const name=path.basename(requested)
+  if (!isPhoneUploadPath(requested)) denied()
+  requireImageReference(requested,sid,true)
+  privateDirectory(path.join(os.homedir(),'.mindflow-mobile-images'))
   const bytes=privateBytes(requested,1024*1024)
   checkUpload(bytes,name.endsWith('.png'))
   return bytes

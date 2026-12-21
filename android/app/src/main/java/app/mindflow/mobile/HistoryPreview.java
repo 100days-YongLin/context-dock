@@ -16,10 +16,12 @@ final class HistoryPreview {
     private final LinkedHashMap<String,JSONArray> recent=new LinkedHashMap<>();
     private final HashSet<String> ambiguousSummary=new HashSet<>();
     private JSONObject page;
-    private long verifiedAt, serial, grant;
+    private long verifiedAt, serial;
+    // Per-node grants survive unchanged polls but never a remove/rebind/restore cycle.
+    private final HashMap<String,Object> detailGrants=new HashMap<>();
 
     void clear() {
-        grant++;
+        detailGrants.clear();
         serial++;
         page=null;
         recent.clear();
@@ -54,10 +56,12 @@ final class HistoryPreview {
                 boolean changed=!last.equals(str(old,"lastAssistantMessage"));
                 boolean rebound=!sameTask(next,old);
                 if (changed || rebound) recent.remove(key);
+                if (rebound || canPage(old)!=canPage(next)) detailGrants.remove(key);
                 if (existed && (old==null || (rebound && !changed && !last.isEmpty()))) ambiguousSummary.add(key);
                 else if (changed || last.isEmpty()) ambiguousSummary.remove(key);
             }
             for (String removed:prior.keySet()) {
+                detailGrants.remove(removed);
                 recent.remove(removed);
                 ambiguousSummary.remove(removed);
             }
@@ -69,7 +73,7 @@ final class HistoryPreview {
     private static boolean sameTask(JSONObject a,JSONObject b) {
         return a!=null && b!=null && !str(a,"orcaSessionId").isEmpty()
             && str(a,"orcaSessionId").equals(str(b,"orcaSessionId"))
-            && str(a,"host").equals(str(b,"host"))
+            && str(a,"host").equals(str(b,"host")) && str(a,"workerId").equals(str(b,"workerId"))
             && str(a,"runtime").equals(str(b,"runtime")) && str(a,"agent").equals(str(b,"agent"))
             && str(a,"planId").isEmpty() && str(b,"planId").isEmpty();
     }
@@ -114,7 +118,7 @@ final class HistoryPreview {
     }
 
     Read begin(JSONObject input) {
-        if (input==null || input.has("imageId") || page==null || !str(page,"id").equals(str(input,"pageId"))) return null;
+        if (input==null || detailRead(input) || page==null || !str(page,"id").equals(str(input,"pageId"))) return null;
         String id=str(input,"nodeId"), sid=str(input,"expectedSessionId");
         JSONObject node=find(array(page,"nodes"),id);
         if (sid.isEmpty() || !sid.equals(str(node,"orcaSessionId")) || !str(node,"planId").isEmpty()) return null;
@@ -123,27 +127,34 @@ final class HistoryPreview {
 
     // Check the verified snapshot, never the six-row display cache. Only the
     // gateway can resolve a handle against the current authorized transcript.
-    private JSONObject imageNode(JSONObject input) {
+    private JSONObject detailNode(JSONObject input) {
         if (input==null || page==null || !str(page,"id").equals(input.opt("pageId"))) return null;
         JSONObject node=find(array(page,"nodes"),str(input,"nodeId"));
-        if (node==null || !str(node,"orcaSessionId").equals(input.opt("expectedSessionId"))
+        if (node==null || input.has("historyToken") && !canPage(node)
+                || !str(node,"orcaSessionId").equals(input.opt("expectedSessionId"))
                 || !str(node,"planId").isEmpty() || handoff(node) || unconfirmed(node)
                 || "offline".equals(node.opt("liveState"))) return null;
         return node;
     }
 
-    final class Image {
+    final class Detail {
         final JSONObject input;
-        private final long epoch=grant;
+        private final Object grant;
         private final JSONObject node;
-        private Image(JSONObject input,JSONObject node) { this.input=input; this.node=node; }
-        boolean current() { return epoch==grant && sameTask(node,imageNode(input)); }
+        private Detail(JSONObject input,JSONObject node) {
+            this.input=input;
+            this.node=node;
+            grant=detailGrants.computeIfAbsent(str(input,"nodeId"),ignored->new Object());
+        }
+        boolean current() {
+            return grant==detailGrants.get(str(input,"nodeId")) && sameTask(node,detailNode(input));
+        }
     }
 
-    Image image(JSONObject request) {
-        JSONObject input=checkedImageInput(request);
-        JSONObject node=imageNode(input);
-        return node==null?null:new Image(input,node);
+    Detail detail(JSONObject request) {
+        JSONObject input=checkedDetailInput(request);
+        JSONObject node=detailNode(input);
+        return node==null?null:new Detail(input,node);
     }
 
     private static JSONObject messageRow(String role,String text,long ordinal) {

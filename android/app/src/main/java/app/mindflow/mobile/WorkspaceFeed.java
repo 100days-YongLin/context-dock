@@ -44,6 +44,7 @@ final class WorkspaceFeed extends BaseAdapter {
     private final WorkspaceWidgets w;
     final ChatPictures pictures;
     private int imageEpoch;
+    private EarlierMessages earlier;
     private final Consumer<JSONObject> open, save;
     private final List<JSONObject> rows = new ArrayList<>();
     private Map<Long,MarkdownMessage.Position> positions=new HashMap<>();
@@ -108,8 +109,26 @@ final class WorkspaceFeed extends BaseAdapter {
         stopSource=source;
     }
 
-    void clear() {
+    void bindHistory(String key,JSONObject page,JSONObject node,JSONObject chat,int generation) {
+        pictures.bind(key,page,node,chat,generation);
+        if (earlier==null && pictures.reader!=null) earlier=new EarlierMessages(w,pictures.reader);
+        if (earlier==null) return;
+        boolean shown=earlier.available();
+        earlier.bind(key,page,node,chat,generation);
+        if (shown!=earlier.available()) previousItems=null;
+    }
+
+    void verifyHistory(JSONObject current) {
+        if (earlier!=null && earlier.available() && !earlier.matches(current)) clearHistory();
+    }
+
+    void clearHistory() {
+        if (earlier!=null) earlier.clear();
         pictures.clear();
+    }
+
+    void clear() {
+        clearHistory();
         processing=false;
         revision++;
         owner=empty="";
@@ -234,6 +253,16 @@ final class WorkspaceFeed extends BaseAdapter {
     @Override public boolean isEnabled(int i) { return tasks && i<rows.size(); }
 
     @Override public View getView(int i, View recycled, ViewGroup parent) {
+        if (i==0 && !tasks && earlier!=null && earlier.available()) {
+            LinearLayout first=w.box(true);
+            first.addView(earlier.entry(),-1,-2);
+            first.addView(rowView(i),-1,-2);
+            return first;
+        }
+        return rowView(i);
+    }
+
+    private View rowView(int i) {
         if (i>=Math.max(1,rows.size())) return footerView();
         // Keep the adapter positions stable for scroll anchors, even as live state changes.
         if (processing && i==Math.max(0,rows.size()-1)) {

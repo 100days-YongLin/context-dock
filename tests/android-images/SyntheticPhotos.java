@@ -41,7 +41,8 @@ final class SyntheticPhotos implements AutoCloseable {
                     || buffer.size()>1048576) throw new AssertionError("fixture image size");
             content=buffer.toByteArray();
         } finally { bitmap.recycle(); }
-        ImageHistory.seed(blue,content);
+        // Read-only history fixtures need no picker or MediaStore access.
+        if (ImageHistory.seed(blue,content)) return;
         ContentValues values=new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME,blue?"MFBlue.png":"MFGold.jpg");
         values.put(MediaStore.Images.Media.MIME_TYPE,blue?"image/png":"image/jpeg");

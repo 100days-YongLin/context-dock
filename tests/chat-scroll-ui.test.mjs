@@ -134,6 +134,37 @@ test('chat reading position in isolated Chromium',{
 },async t=>{
   const browser=await launchChromium({scrollbars:true})
   t.after(()=>browser.close())
+  await t.test('phone photo survives refresh, retries explicitly and drops the old preview on revocation',async t=>{
+    const {p,entries,update,reads,pictures,decode}=await fixture(t,browser,2)
+    const path='/fixture/.mindflow-mobile-images/'+'a'.repeat(64)+'.png'
+    const photo={ordinal:3,role:'user',kind:'message',text:'请查看图片',images:[{path}]}
+    entries.push(photo)
+    pictures.set(path,'data:image/png;base64,AAAA')
+    decode()
+    await update('首次读取')
+    const card=p.locator(pane+' article[data-index="2"].media-only')
+    const retry=card.getByRole('button',{name:'重试加载附图 1'})
+    await retry.waitFor()
+    await update('刷新保留重试入口')
+    assert.deepEqual(reads,[path])
+    pictures.delete(path)
+    await retry.click()
+    await card.locator('img').waitFor()
+    await update('刷新保留缩略图')
+    assert.deepEqual(reads,[path,path])
+    await card.locator('.image-thumb').click()
+    await p.locator('#image-lightbox[open]').waitFor()
+    assert.equal(await p.innerText('#lb-title'),'附图 1')
+    photo.images[0].unavailable=true
+    await update('原图失效')
+    await p.locator('#image-lightbox[open]').waitFor({state:'hidden'})
+    assert.equal(await card.locator('[data-preview]').count(),0)
+    assert.match(await card.innerText(),/暂不可用/)
+    delete photo.images[0].unavailable
+    await update('重新授权')
+    await card.locator('img').waitFor()
+    assert.deepEqual(reads,[path,path,path])
+  })
   await t.test('view operations fold only paired shells, load on demand and stay expanded during streaming',async t=>{
     const {p,entries,update,reads,pictures,decode}=await fixture(t,browser,2)
     const samples=await p.evaluate(()=>Array.from({length:7},(_,i)=>{

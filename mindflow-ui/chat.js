@@ -110,7 +110,7 @@
       }
 
       const rawText = String(e.text || e.content || e.summary || '').trim();
-      if (!rawText && !e.images?.length && !views.has(index)) continue;
+      if (!rawText && !e.images?.length && !e.imageUnavailable && !e.imageCount && !views.has(index)) continue;
 
       flushTools();
 
@@ -133,15 +133,16 @@
         unpacked.text.includes('\n【MindFlow 对话接力】\n') && text!==unpacked.text;
       if (relayEnvelope && firstUser) blocks.push(renderRelayHistory(unpacked.text,modelLabel,modelId,models));
       if (isUser) firstUser=false;
-      const seenImgPaths=new Set();
-      const images=[];
-      for (const candidate of [...unpacked.images,...(e.images || [])]) {
-        if (typeof candidate?.path!=='string' || !candidate.path || seenImgPaths.has(candidate.path)) continue;
-        seenImgPaths.add(candidate.path);
-        images.push(candidate);
-      }
+      // Text may supply a display name, never a file to request.
+      const images=(Array.isArray(e.images)?e.images:[]).slice(0,10).map(img=>{
+        if (e.imageUnavailable || img?.unavailable || typeof img?.path!=='string') return {unavailable:true};
+        return {...img,name:img.name || unpacked.images.find(ref=>ref.path===img.path)?.name};
+      });
+      const count=Number.isSafeInteger(e.imageCount)?e.imageCount:0;
+      const expected=Math.min(10,Math.max(count,e.imageUnavailable?1:0,images.length?0:unpacked.images.length));
+      while (images.length<expected) images.push({unavailable:true});
       const files=[...(e.files || []),...(unpacked.files || [])].filter(f=>typeof f?.path==='string');
-      const visibleText = isUser && images.length && text.trim() === '请查看附图。' ? '' : text;
+      const visibleText = isUser && images.length && /^(请查看附图。|请查看图片)$/.test(text.trim()) ? '' : text;
       blocks.push(`<article data-chat-row="msg-${rowKey(index)}" data-index="${original(index)}" class="msg-card ${isUser ? 'user' : 'assistant'}${images.length && !visibleText.trim() ? ' media-only' : ''}" aria-label="${isUser ? '你' : esc(modelLabel)}">
         ${visibleText.trim() ? `<div class="msg-body">${isUser && !visibleText.includes('](') ? esc(visibleText) : formatMessageBodyHtml(visibleText)}</div>` : ''}
         ${views.has(index) ? viewPreview(e,index) : previews(images)}
@@ -544,20 +545,21 @@
     const optHtml = renderOptimisticBubblesHtml(nodeId,pageId);
     const effectiveBase = optHtml && box.isPlaceholder ? '' : html;
     const fullHtml = effectiveBase + optHtml;
-    const changed=box.lastHtml !== fullHtml;
+    const newScope=syncPreviewScope(box);
+    const changed=newScope || box.lastHtml !== fullHtml;
     if (changed) {
       // Keep long transcripts, previews and expanded tools mounted on delivery changes.
-      if (box.lastHtml!=null && box.renderedBase===effectiveBase) {
+      if (!newScope && box.lastHtml!=null && box.renderedBase===effectiveBase) {
         for (const el of box.querySelectorAll(':scope > .optimistic')) el.remove();
         box.insertAdjacentHTML('beforeend',optHtml);
       } else {
         const detailKey=d=>d.dataset.chatRow || d.textContent;
         const opened=new Set(box.lastHtml==null ? [] : [...box.querySelectorAll('details[open]')].map(detailKey));
         // Replacing a tall image with a skeleton can clamp the scroll position.
-        const previewKey=el=>JSON.stringify([el.dataset.viewId,el.dataset.preview]);
+        const previewKey=el=>JSON.stringify([el.dataset.viewId,el.dataset.preview,el.dataset.idx,el.dataset.name]);
         const previews=new Map();
-        if (box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
-          if (el._imgItem) previews.set(previewKey(el),el);
+        if (!newScope && box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
+          if (el._imgItem || el.classList.contains('is-error')) previews.set(previewKey(el),el);
         }
         box.innerHTML = fullHtml;
         box.renderedBase=effectiveBase;
@@ -571,6 +573,7 @@
           }
           d.open=opened.has(detailKey(d));
         }
+        prunePreviews(box);
         void loadPreviews(box);
       }
       box.lastHtml = fullHtml;
@@ -743,7 +746,8 @@
     const modelMeta = isDirectTask(node)?{cleanLabel:chatRuntime(node)}:isLegacyCodex(node)?{cleanLabel:'Codex'}:findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
     showTaskDetails(page,node);
     const box = document.getElementById('ins-messages');
-    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId,isLegacyCodex(node)]);
+    const stream = JSON.stringify([page.id,node.id,node.sessionHost || node.host,node.orcaSessionId,node.planId,isLegacyCodex(node),
+      ui.snap.hubMode,ui.snap.hubConfig?.hubUrl,ui.snap.hubConfig?.workerId]);
     const switching = box.dataset.stream !== stream;
     if (switching) {
       renderPendingQuestion(page,node,null);
@@ -870,6 +874,8 @@
       box.checkedAt=Date.now();
 
       const signature=transcriptKey(owner,current,chat,status);
+      if (force && !older && chat.state!=='offline' && cached?.signature===signature &&
+          box.querySelector?.('[data-preview].is-error')) void loadPreviews(box,box,true);
       if (chat.state!=='offline' && cached?.signature===signature) {
         paintChat(box,cached.html,cached.messages);
         turnFiles.show(owner,current,chat);

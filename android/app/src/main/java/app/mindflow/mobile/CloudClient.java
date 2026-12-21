@@ -430,16 +430,17 @@ public final class CloudClient implements AutoCloseable {
 
     void api(String name,JSONObject input,BooleanSupplier mask,LanClient.Callback<JSONObject> cb) {
         String op=name!=null && name.startsWith("mindflow.")?name:"mindflow."+name;
-        if (input!=null && input.has("imageId")) {
-            HistoryPreview.Image image="mindflow.readChat".equals(op)?previews.image(input):null;
-            if (image==null || snapshotRequired || awaitingView || !pinnedWorkspace()) {
-                reject(cb,WorkspaceProtocol.IMAGE_ERROR); return;
+        if (WorkspaceProtocol.detailRead(input)) {
+            String reason=input.has("imageId")?WorkspaceProtocol.IMAGE_ERROR:WorkspaceProtocol.HISTORY_ERROR;
+            HistoryPreview.Detail detail="mindflow.readChat".equals(op)?previews.detail(input):null;
+            if (detail==null || snapshotRequired || awaitingView || !pinnedWorkspace()) {
+                reject(cb,reason); return;
             }
-            request(op,image.input,false,false,null,(JSONObject value,String error)->{
-                if (error!=null || value==null || !image.current() || !pinnedWorkspace())
-                    cb.complete(null,WorkspaceProtocol.IMAGE_ERROR);
+            request(op,detail.input,false,false,null,(JSONObject value,String error)->{
+                if (error!=null || value==null || !detail.current() || !pinnedWorkspace())
+                    cb.complete(null,reason);
                 else cb.complete(value,null);
-            },raw->WorkspaceProtocol.imageReply(image.input,((JSONObject)raw).optJSONObject("output")));
+            },raw->WorkspaceProtocol.detailReply(detail.input,((JSONObject)raw).optJSONObject("output")));
             return;
         }
         if (!TurnSteer.valid(op,input) || (input!=null && input.has("steerToken") && !pinnedWorkspace())) {
@@ -608,7 +609,7 @@ public final class CloudClient implements AutoCloseable {
         if (username().isEmpty()) { reject(cb,LOGIN); return; }
         JSONObject operation=body.optJSONObject("body");
         boolean image=operation!=null && "mindflow.readChat".equals(operation.opt("name"))
-            && operation.optJSONObject("input")!=null && operation.optJSONObject("input").has("imageId");
+            && WorkspaceProtocol.detailRead(operation.optJSONObject("input"));
         Set<Call> active=image?imageCalls:calls;
         if (active.size()>=4) { reject(cb,"请求处理中，请稍后重试"); return; }
         boolean photos=write && operation!=null && "mindflow.runNode".equals(operation.opt("name"))

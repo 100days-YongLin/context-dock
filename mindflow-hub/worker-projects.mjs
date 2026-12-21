@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto'
 import {createProjectSnapshot,restoreProjectSnapshot} from './project-snapshot.mjs'
 import {directReceipt} from './direct-receipt.mjs'
 import {isDirectSid} from './direct-store.mjs'
-import {isPhoneUploadPath} from './direct-image-view.mjs'
+import {isPhoneUploadPath,isDesktopUploadPath} from './direct-image-view.mjs'
 import {checkedProof} from './direct-delivery-proof.mjs'
 import {claimDispatch} from './mindflow-lock.mjs'
 
@@ -106,7 +106,7 @@ export async function restoreCheckout({root,requestId,projectId,snapshot,signal}
 }
 
 // Standalone workers expose only local Codex sessions in declared projects.
-export function nativeProjects(projects) {
+export function nativeProjects(projects,vaultDir) {
   function owns({cwd,agent}) {
     if (agent!=='codex' || typeof cwd!=='string') return false
     try {
@@ -121,11 +121,12 @@ export function nativeProjects(projects) {
       // file and its reference in this session before returning any bytes.
       const sid=payload?.orcaSessionId
       if (isDirectSid(sid) && Object.keys(payload).length===2 &&
-          Object.hasOwn(payload,'orcaSessionId') && Object.hasOwn(payload,'path') && isPhoneUploadPath(payload.path)) {
+          Object.hasOwn(payload,'orcaSessionId') && Object.hasOwn(payload,'path') &&
+          (isPhoneUploadPath(payload.path) || isDesktopUploadPath(payload.path,vaultDir))) {
         const matches=agents().filter(a=>a.orcaSessionId===sid)
         if (matches.length===1 && matches[0].runtime==='direct' && owns(matches[0])) return
       }
-      throw refuse('仅可读取本机授权 Codex 会话的手机附图')
+      throw refuse('仅可读取本机授权 Codex 会话的附图')
     }
     const node=payload.node
     const sid=node?.orcaSessionId || payload.orcaSessionId

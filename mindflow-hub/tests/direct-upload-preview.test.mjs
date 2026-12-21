@@ -6,7 +6,7 @@ import path from 'node:path'
 import {once} from 'node:events'
 import {pathToFileURL} from 'node:url'
 import {createStandaloneHub} from '../server.mjs'
-import {readChatImageDataUrl} from '../images.mjs'
+import {readChatImageDataUrl,saveIncomingImages,formatPromptWithImages} from '../images.mjs'
 import {phoneImages,savePhoneImages} from '../direct-mobile-images.mjs'
 import {directHistory} from '../direct-runtime.mjs'
 import {nativeProjects,workerProjects} from '../worker-projects.mjs'
@@ -82,6 +82,65 @@ test('only exact structured user uploads after the imported prefix grant a previ
   await denied(read())
 })
 
+test('desktop paste requires an exact structured reference, never a copied footer or another session',async t=>{
+  const {home,record,data,entry,read}=fixture(t)
+  const [saved]=saveIncomingImages([png],{attachmentDir:path.join(home,'attachments')})
+  const file=saved.path
+  const text=formatPromptWithImages('quoted',[saved])
+  for (const row of [
+    {...entry,text,images:[]},{...entry,text,images:[{path:file}],role:'assistant'},
+    {...entry,images:[saved],answerQuestion:true},{...entry,images:[saved],hidden:true},
+    {...entry,images:[{path:file,unavailable:true}]}
+  ]) {
+    write(record,{...data,entries:[row]})
+    await denied(read(file))
+  }
+  const row={...entry,text,images:[{path:file}]}
+  write(record,{...data,entries:[row],migration:{entryCount:1}})
+  await denied(read(file))
+  write(record,{...data,entries:[row]})
+  assert.equal((await read(file)).dataUrl,png.dataUrl)
+  await denied(read(file,other))
+  await denied(read(path.dirname(file)+'/./'+path.basename(file)))
+  await denied(readChatImageDataUrl(file,{orcaSessionId:sid,dbPath:'',vaultDir:path.join(home,'other')}))
+  write(record,{...data,entries:[{kind:'imageView',role:'assistant',imageOperation:'view',images:[saved]}]})
+  assert.equal((await read(file)).dataUrl,png.dataUrl)
+})
+
+test('desktop previews reject links, changed types, oversized bytes and missing originals independently',async t=>{
+  const {home,record,data,entry,read}=fixture(t)
+  const folder=path.join(home,'attachments')
+  const images=saveIncomingImages([png,jpg],{attachmentDir:folder})
+  const file=images[0].path
+  write(record,{...data,entries:[{...entry,images}]})
+  const history=async()=> (await directHistory(sid,undefined,home)).entries[0].images
+  const before=fs.readFileSync(record)
+  const backup=path.join(home,'backup')
+  fs.linkSync(file,backup)
+  await denied(read(file))
+  fs.unlinkSync(backup)
+  fs.renameSync(file,backup)
+  assert.deepEqual(await history(),[{...images[0],unavailable:true},images[1]])
+  assert.equal((await read(images[1].path)).dataUrl,jpg.dataUrl)
+  fs.symlinkSync(backup,file)
+  await denied(read(file))
+  fs.unlinkSync(file)
+  fs.renameSync(backup,file)
+  assert.deepEqual(await history(),images)
+  fs.renameSync(folder,backup)
+  fs.symlinkSync(backup,folder)
+  await denied(read(file))
+  fs.unlinkSync(folder)
+  fs.renameSync(backup,folder)
+  fs.writeFileSync(file,jpeg)
+  await denied(read(file))
+  fs.writeFileSync(file,Buffer.from(png.dataUrl.split(',')[1],'base64'))
+  fs.truncateSync(file,5*1024*1024+1)
+  await denied(read(file))
+  assert.equal((await history())[0].unavailable,true)
+  assert.deepEqual(fs.readFileSync(record),before)
+})
+
 test('history marks only the missing upload and clears the flag when it returns',async t=>{
   const {record,file,entry,data}=fixture(t)
   data.entries.push(...Array.from({length:100},(_,i)=>({ordinal:i+2,kind:'message',role:'assistant',text:'ok'})))
@@ -137,6 +196,26 @@ test('project scope allows only an owned session and exact mobile upload names',
     assert.throws(()=>prepare(target))
 })
 
+test('scoped desktop reads are pinned to the connector vault and owning Codex project',t=>{
+  const {home}=fixture(t)
+  const cwd=path.join(home,'project'),vault=path.join(home,'vault')
+  fs.mkdirSync(cwd)
+  const scope=nativeProjects(workerProjects({demo:cwd}),vault)
+  const row={runtime:'direct',agent:'codex',cwd,orcaSessionId:sid}
+  const prepare=(file,patch={},agents=[row])=>scope.prepare('readImage',{orcaSessionId:sid,path:file,...patch},()=>agents)
+  const folder=path.join(vault,'attachments')
+  for (const ext of ['gif','webp','jpg','png']) {
+    const name='mindflow-paste-1700000000000-abcd1234.'+ext
+    const file=path.join(folder,name)
+    prepare(file)
+    for (const target of [folder+'/./'+name,path.join(cwd,name),path.join(folder,'other.'+ext),
+      path.join(home,'attachments',name),path.join(folder,'nested',name)]) assert.throws(()=>prepare(target))
+    assert.throws(()=>prepare(file,{vaultDir:vault}))
+    assert.throws(()=>prepare(file,{},[{...row,cwd:home}]))
+    assert.throws(()=>prepare(file,{},[row,row]))
+  }
+})
+
 test('JPEG needs a real frame and scan and cannot exceed one MiB',async t=>{
   const {entry,read}=fixture(t)
   const file=entry.images[1].path
@@ -188,9 +267,12 @@ test('rejects aliases, links, unsafe modes, bad bytes, oversized and missing ima
 })
 
 for (const embedded of [false,true]) test((embedded?'embedded':'standalone')+' Worker returns the original through Hub readImage',async t=>{
-  const {home,file,entry}=fixture(t)
+  const {home,file,entry,data,record}=fixture(t)
   const base=path.join(home,'worker'),vaultDir=path.join(home,'vault')
   for (const dir of [base,vaultDir]) fs.mkdirSync(dir)
+  const [desktop]=saveIncomingImages([png],{attachmentDir:path.join(vaultDir,'attachments')})
+  data.entries.push({...entry,ordinal:2,images:[{path:desktop.path}]})
+  write(record,data)
   const hub=new URL('../',import.meta.url)
   const src=embedded?new URL('../../context-dock-plugin/src/',import.meta.url):hub
   for (const name of fs.readdirSync(src).filter(n=>n.endsWith('.mjs')))
@@ -232,6 +314,9 @@ for (const embedded of [false,true]) test((embedded?'embedded':'standalone')+' W
     const chat=await request('readChat')
     assert.equal(chat.ok,true,chat.error)
     assert.deepEqual(chat.output.entries[0].images,entry.images)
+    const [pc]=chat.output.entries[1].images
+    assert.equal(pc.path,desktop.path)
+    assert.equal((await request('readImage',{path:pc.path})).output.dataUrl,png.dataUrl)
     const preview=await request('readImage',{path:file})
     assert.equal(preview.ok,true,preview.error)
     assert.deepEqual(preview.output,{dataUrl:png.dataUrl})

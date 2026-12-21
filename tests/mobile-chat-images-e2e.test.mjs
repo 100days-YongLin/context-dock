@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
 import {createAuth} from '../mindflow-relay/auth.mjs'
 import {createServer} from '../mindflow-relay/server.mjs'
-import {png} from './photo-fixture.mjs'
+import {png,jpeg,gif,webp} from './photo-fixture.mjs'
 
 const pageId='board',workerId='mini'
 const red={name:'image-2.png',mimeType:'image/png',
@@ -108,10 +108,11 @@ async function worker(t,home,config) {
         transaction(sid,(data,save)=>{
           if (data.state!=='done') throw Error('fixture session is not idle')
           const images=data.entries.find(e=>e.role==='user' && e.images?.length).images
-          append(data,{kind:'message',role:'user',text:'',images})
+          if (missingSid) append(data,{kind:'message',role:'user',text:'',images})
+          else for(let i=0;i<205;i++) append(data,{kind:'message',role:'assistant',text:'filler '+i})
           save(data)
         })
-        transaction(missingSid,data=>{
+        if (missingSid) transaction(missingSid,data=>{
           if (data.state!=='done') throw Error('fixture session is not idle')
           const file=data.entries.find(e=>e.role==='user' && e.images?.length).images[0].path
           if (!fs.realpathSync(file).startsWith(process.env.HOME+'/')) throw Error('outside fixture')
@@ -158,7 +159,7 @@ async function fixture(t,root,nativeCodex) {
   fs.writeFileSync(path.join(home,'events'),'')
   const {server}=createStandaloneHub({dataDir,authToken:token,adminToken:''})
   const url=await listen(t,server)
-  const seed=await worker(t,home,{hubUrl:url,token,nativeCodex,projectDirs:{demo:workDir},vaultDir:dir('vault')})
+  const seed=await worker(t,home,{hubUrl:url,token,nativeCodex,projectDirs:{demo:workDir},vaultDir:dir('worker/vault')})
   const relayDir=path.join(root,'relay'),username='tester',password=randomUUID()
   await createAuth({dir:relayDir}).register(username,password)
   const hubConfig=path.join(root,'mapping.json')
@@ -210,7 +211,8 @@ async function fixture(t,root,nativeCodex) {
     assert.deepEqual(r.output,{pageId,nodeId:target.nodeId,orcaSessionId:target.expectedSessionId,
       imageId,dataUrl:image.dataUrl})
   }
-  return {phone,guest,send,history,photo,completed,card,events,seed,release:()=>fs.writeFileSync(path.join(home,'release'),'')}
+  const desktop=(name,input)=>post(url+'/api/request',{name:'mindflow.'+name,input},token)
+  return {desktop,phone,guest,send,history,photo,completed,card,events,seed,release:()=>fs.writeFileSync(path.join(home,'release'),'')}
 }
 
 const empty=nodeId=>({pageId,nodeId,expectedSessionId:''})
@@ -306,8 +308,65 @@ check('mobile queue counts photos separately from messages and serves each deliv
   assert.notEqual(entry.imageIds[0],entry.imageIds[1])
   await f.photo(target,entry.imageIds[0],png)
   await f.photo(target,entry.imageIds[1],red)
+  const desktop=await f.desktop('readChat',target)
+  assert.equal(desktop.status,200)
+  const pictures=desktop.output.entries.find(e=>e.role==='user' && e.images?.length)?.images
+  assert.equal(pictures?.length,2)
+  for (const [index,picture] of pictures.entries()) {
+    const preview=await f.desktop('readImage',{...target,path:picture.path})
+    assert.equal(preview.status,200)
+    assert.ok(preview.output.dataUrl===[png,red][index].dataUrl)
+  }
   const events=f.events()
   assert.equal(events.length,2)
   assert.equal(events[0].threadId,events[1].threadId)
   assert.deepEqual(events.map(e=>e.hashes),[[],[digest(png),digest(red)]])
+})
+
+check('desktop ten-image turn reaches phone through Worker, Hub and relay with a 5 MiB final JPEG',async f=>{
+  const images=[png,red,gif,webp,...Array.from({length:5},(_,i)=>jpeg(32+i)),jpeg(5*1024*1024)]
+  const sent=await f.desktop('runNode',{...empty('first'),runtime:'direct',promptOverride:'desktop photos',
+    requestId:randomUUID(),images})
+  assert.equal(sent.status,200,'desktop send')
+  const target=await f.completed('first',1)
+  assert.deepEqual(f.events()[0].hashes,images.map(digest))
+  const [row]=await f.history(target)
+  assert.equal(row.imageCount,10)
+  assert.equal(row.imageIds?.length,10)
+  for (const [i,id] of row.imageIds.entries()) await f.photo(target,id,images[i])
+  assert.equal(f.events().length,1)
+})
+
+
+check('relay pages through 205 newer entries and binds a desktop photo to the original direct page',async f=>{
+  const sent=await f.desktop('runNode',{...empty('first'),runtime:'direct',promptOverride:'older photo',
+    requestId:randomUUID(),images:[png]})
+  assert.equal(sent.status,200)
+  const target=await f.completed('first',1)
+  await f.seed(target.expectedSessionId)
+  const read=async extra=>{
+    const r=await f.phone('readChat',{...target,...extra})
+    assert.equal(r.status,200)
+    return r.output
+  }
+  const head=await read({})
+  assert.match(head.olderToken,/^[a-zA-Z0-9_-]{16,256}$/)
+  assert.equal(head.entries.length,100)
+  const middle=await read({historyToken:head.olderToken})
+  assert.deepEqual(Object.keys(middle).sort(),['entries','olderToken','orcaSessionId'])
+  assert.equal(middle.entries.length,100)
+  assert.notEqual(middle.olderToken,head.olderToken)
+  const historyToken=middle.olderToken
+  const first=await read({historyToken})
+  assert.deepEqual(Object.keys(first).sort(),['entries','orcaSessionId'])
+  const all=[...first.entries,...middle.entries,...head.entries]
+  assert.deepEqual(all.filter(e=>e.text.startsWith('filler ')).map(e=>e.text),Array.from({length:205},(_,i)=>'filler '+i))
+  const [imageId]=first.entries.find(e=>e.role==='user').imageIds
+  assert.equal((await read({historyToken,imageId})).dataUrl,png.dataUrl)
+  for(const extra of [{imageId},{imageId,historyToken:head.olderToken},{historyToken:'Z'.repeat(54)},
+    {historyToken,cursor:{previous:0}},{historyToken,imageId,path:'untrusted.png'}]){
+    const r=await f.phone('readChat',{...target,...extra})
+    assert.ok(r.status>=400 && !r.output)
+  }
+  assert.equal(f.events().length,1)
 })

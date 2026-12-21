@@ -25,8 +25,11 @@ final class WorkspaceProtocol {
     }
 
     private static final Pattern IMAGE_ID=Pattern.compile("[0-9a-f]{64}");
-    private static final int IMAGE_BYTES=1024*1024;
-    static final int IMAGE_REPLY_LIMIT=2*1024*1024;
+    // History reads are independent of the smaller composer upload limits.
+    private static final int HISTORY_IMAGES=10;
+    static final int IMAGE_BYTES=5*1024*1024;
+    private static final String[] IMAGE_TYPES={"image/png","image/jpeg","image/gif","image/webp"};
+    static final int IMAGE_REPLY_LIMIT=8*1024*1024;
     static final String IMAGE_ERROR="图片不可用，请刷新对话后重试";
 
     static boolean validImageId(Object id) {
@@ -51,7 +54,7 @@ final class WorkspaceProtocol {
     // A count is useful even if the server withheld some or all handles.
     static JSONArray imageIds(JSONObject entry) {
         JSONArray source=array(entry,"imageIds"), copy=new JSONArray();
-        if (source.length()>4 || (entry!=null && entry.has("imageCount")
+        if (source.length()>HISTORY_IMAGES || (entry!=null && entry.has("imageCount")
                 && source.length()>count(entry.opt("imageCount")))) return copy;
         for (int i=0;i<source.length();i++) {
             if (!validImageId(source.opt(i))) return new JSONArray();
@@ -68,18 +71,54 @@ final class WorkspaceProtocol {
         return checkedImageInput(input);
     }
 
-    // Freeze all four fields before crossing a thread or a polling boundary.
+    private static final Pattern HISTORY_TOKEN=Pattern.compile("[a-zA-Z0-9_-]{16,256}");
+    static final String HISTORY_ERROR="无法读取更早消息，请返回并刷新当前对话";
+    static boolean historyToken(String token) { return HISTORY_TOKEN.matcher(token).matches(); }
+
+    static boolean canPage(JSONObject node) {
+        return direct(node) && !historical(node) && !handoff(node) && !unconfirmed(node)
+            && !node.optBoolean("archived") && !str(node,"orcaSessionId").isEmpty()
+            && str(node,"planId").isEmpty() && !"offline".equals(node.opt("liveState"));
+    }
+
+    static boolean detailRead(JSONObject input) {
+        return input!=null && (input.has("imageId") || input.has("historyToken"));
+    }
+
     static JSONObject checkedImageInput(JSONObject input) {
-        if (input==null || input.length()!=4 || !validImageId(input.opt("imageId"))) return null;
+        return input!=null && input.has("imageId")?checkedDetailInput(input):null;
+    }
+
+    // Freeze exact bindings before crossing a thread or polling boundary.
+    static JSONObject checkedDetailInput(JSONObject input) {
+        if (!detailRead(input)) return null;
         JSONObject copy=new JSONObject();
         try {
-            for (String field:new String[]{"pageId","nodeId","expectedSessionId","imageId"}) {
+            for (String field:new String[]{"pageId","nodeId","expectedSessionId"}) {
                 String id=str(input,field);
                 if (id.isEmpty() || id.length()>256 || !id.equals(id.trim()) || id.indexOf('\0')>=0) return null;
                 copy.put(field,id);
             }
-            return copy;
+            if (input.has("historyToken")) {
+                if (!historyToken(str(input,"historyToken"))) return null;
+                copy.put("historyToken",input.opt("historyToken"));
+            }
+            if (input.has("imageId")) {
+                if (!validImageId(input.opt("imageId"))) return null;
+                copy.put("imageId",input.opt("imageId"));
+            }
+            return input.length()==copy.length()?copy:null;
         } catch (JSONException invalid) { return null; }
+    }
+
+    static JSONObject detailReply(JSONObject input,JSONObject output) {
+        if (input.has("imageId")) return imageReply(input,output);
+        if (checkedDetailInput(input)==null || output==null || output.optJSONArray("entries")==null
+                || !input.opt("expectedSessionId").equals(output.opt("orcaSessionId"))) return null;
+        boolean more=output.has("olderToken");
+        if (output.length()!=(more?3:2) || more && (!historyToken(str(output,"olderToken"))
+                || input.opt("historyToken").equals(output.opt("olderToken")))) return null;
+        return output;
     }
 
     // Called on the transport thread. Never return a partial or legacy chat response.
@@ -89,24 +128,43 @@ final class WorkspaceProtocol {
                 || !input.opt("nodeId").equals(output.opt("nodeId"))
                 || !input.opt("expectedSessionId").equals(output.opt("orcaSessionId"))
                 || !input.opt("imageId").equals(output.opt("imageId"))) return null;
-        String url=str(output,"dataUrl");
-        String png="data:image/png;base64,", jpeg="data:image/jpeg;base64,";
-        boolean isPng=url.startsWith(png);
-        if (!isPng && !url.startsWith(jpeg)) return null;
-        int offset=isPng?png.length():jpeg.length(), n=url.length()-offset;
-        if (n<=0 || n%4!=0 || n>4*((IMAGE_BYTES+2)/3)) return null;
-        int bytes=n/4*3-(url.endsWith("==")?2:url.endsWith("=")?1:0);
-        if (bytes>IMAGE_BYTES) return null;
-        try {
-            String data=url.substring(offset);
-            byte[] raw=java.util.Base64.getDecoder().decode(data);
-            if (raw.length!=bytes || !java.util.Base64.getEncoder().encodeToString(raw).equals(data)) return null;
-            if (isPng) {
-                if (bytes<33 || java.nio.ByteBuffer.wrap(raw).getLong()!=0x89504e470d0a1a0aL
-                        || java.nio.ByteBuffer.wrap(raw).getInt(12)!=0x49484452) return null;
-            } else if (bytes<4 || raw[0]!=(byte)0xff || raw[1]!=(byte)0xd8 || raw[2]!=(byte)0xff) return null;
-            return output;
-        } catch (IllegalArgumentException invalid) { return null; }
+        return historyMime(str(output,"dataUrl"))==null?null:output;
+    }
+
+    // Validate canonical base64 and the declared container without allocating a
+    // second multi-MiB copy. Only the decoder thread expands the complete body.
+    static String historyMime(String url) {
+        for (String mime:IMAGE_TYPES) {
+            String prefix="data:"+mime+";base64,";
+            if (!url.startsWith(prefix)) continue;
+            int start=prefix.length(), n=url.length()-start;
+            if (n<8 || n%4!=0 || n>4*((IMAGE_BYTES+2)/3)) return null;
+            int pad=url.endsWith("==")?2:url.endsWith("=")?1:0;
+            int bytes=n/4*3-pad, end=url.length()-pad;
+            if (bytes>IMAGE_BYTES) return null;
+            for (int i=start;i<end;i++) {
+                char c=url.charAt(i);
+                if (!(c>='A' && c<='Z' || c>='a' && c<='z' || c>='0' && c<='9' || c=='+' || c=='/')) return null;
+            }
+            if (pad>0) {
+                int last="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(url.charAt(end-1));
+                if ((last & (pad==2?15:3))!=0) return null;
+            }
+            byte[] header=java.util.Base64.getDecoder().decode(url.substring(start,start+Math.min(24,n)));
+            java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(header);
+            boolean matches=switch (mime) {
+                case "image/png" -> bytes>=33 && b.getLong()==0x89504e470d0a1a0aL && b.getInt(12)==0x49484452;
+                case "image/jpeg" -> bytes>=4 && b.getShort()==(short)0xffd8 && b.get()==(byte)0xff;
+                case "image/gif" -> bytes>=13 && b.getInt()==0x47494638 && (header[4]=='7' || header[4]=='9') && header[5]=='a';
+                case "image/webp" -> bytes>=16 && b.getInt()==0x52494646 && b.getInt(8)==0x57454250 && switch (b.getInt(12)) {
+                    case 0x56503820,0x5650384c,0x56503858 -> true;
+                    default -> false;
+                };
+                default -> false;
+            };
+            return matches?mime:null;
+        }
+        return null;
     }
 
     private static final int MAX_QUEUE_PREVIEWS=20;
@@ -169,7 +227,7 @@ final class WorkspaceProtocol {
         if ("imageIds".equals(key) || "extraParentIds".equals(key) || "queuePreview".equals(key) || "taskAgents".equals(key)) {
             if (!(left instanceof JSONArray) || !(right instanceof JSONArray)) return false;
             JSONArray a=(JSONArray)left, b=(JSONArray)right;
-            if ("imageIds".equals(key) && a.length()>4) return false;
+            if ("imageIds".equals(key) && a.length()>HISTORY_IMAGES) return false;
             if (a.length()!=b.length() || ("queuePreview".equals(key) && a.length()>MAX_QUEUE_PREVIEWS)) return false;
             for (int i=0;i<a.length();i++) {
                 Object id=a.opt(i);

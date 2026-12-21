@@ -45,6 +45,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
 
     private Connection connection;
     private FrameLayout root;
+    private WorkspaceWidgets ui;
     private final ColorDrawable navigationSurface = new ColorDrawable();
     private int safeBottom, gestureAllowance, sharedGap;
     private PairingView pairing;
@@ -64,7 +65,8 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         cloud = new CloudClient(getApplicationContext());
         connection = (Connection) getLastNonConfigurationInstance();
         if (connection == null) connection = new Connection(this, saved);
-        WorkspaceWidgets ui = new WorkspaceWidgets(this);
+        ui = new WorkspaceWidgets(this);
+        AppTheme.apply(this,ui.dark);
         root = new FrameLayout(this);
         root.setBackgroundColor(ui.bg);
         root.setSaveFromParentEnabled(false);
@@ -177,8 +179,26 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         return connection;
     }
 
+    void refreshTheme() {
+        boolean dark=AppTheme.dark(this);
+        if (ui==null) return;
+        if (dark==ui.dark) {
+            applySystemBars(ui);
+            return;
+        }
+        ui.palette(dark);
+        AppTheme.apply(this,dark);
+        root.setBackgroundColor(ui.bg);
+        applySystemBars(ui);
+        account.refreshTheme();
+        if (pairing!=null) pairing.refreshTheme(dark);
+        if (workspace!=null) workspace.refreshTheme(dark);
+        syncNavigationSurface(ui.bg);
+    }
+
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
+        refreshTheme();
         root.requestApplyInsets();
         root.requestLayout();
     }

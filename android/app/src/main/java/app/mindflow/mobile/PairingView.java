@@ -28,7 +28,8 @@ final class PairingView extends ScrollView {
     private final WorkspaceWidgets ui;
     private final LinearLayout body;
     private LinearLayout nearby;
-    private final ConnectionStyle style;
+    private ConnectionStyle style;
+    private Runnable redraw;
     private final Predicate<String> probe;
     private final Runnable account;
     private AlertDialog help;
@@ -81,7 +82,16 @@ final class PairingView extends ScrollView {
         return fp.substring(0, 12).toUpperCase(Locale.ROOT);
     }
 
+    void refreshTheme(boolean dark) {
+        ui.palette(dark);
+        style=new ConnectionStyle(ui);
+        setBackgroundColor(style.background);
+        screen="";
+        if (redraw!=null) redraw.run();
+    }
+
     void discover(String message, List<LanClient.Peer> peers, Consumer<LanClient.Peer> connect) {
+        redraw=()->discover(message,peers,connect);
         String key = "home:" + message;
         if (!screen.equals(key)) {
             screen = key;
@@ -134,6 +144,7 @@ final class PairingView extends ScrollView {
         String key = state + ":" + code + ":" + fp + ":" + message;
         if (screen.equals(key)) return;
         screen = key;
+        redraw=()->progress(state,message,code,fp,confirm,cancel);
         boolean pending = state.equals("pending");
         boolean confirmed = state.equals("confirmed");
         boolean retry = state.equals("reconnecting");
@@ -177,6 +188,7 @@ final class PairingView extends ScrollView {
     }
 
     void clear() {
+        redraw=null;
         dismissHelp();
         screen = "";
         nearby = null;

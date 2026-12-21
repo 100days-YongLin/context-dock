@@ -51,7 +51,7 @@ final class ConnectionStyle {
         border.addState(new int[]{android.R.attr.state_focused}, outline(8, true));
         border.addState(new int[]{}, outline(8, false));
         input.setBackground(border);
-        input.setTextColor(ink);
+        ui.editorInk(input);
         input.setHintTextColor(muted);
         input.setTextSize(16);
         input.setMinimumHeight(ui.dp(48));

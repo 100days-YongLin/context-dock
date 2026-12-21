@@ -194,6 +194,11 @@ final class WorkspaceImages {
         if (!closed) changed.run();
     }
 
+    void refreshTheme() {
+        warning.setTextColor(w.warning);
+        render();
+    }
+
     private void render() {
         row.removeAllViews();
         int i=0;

@@ -79,6 +79,15 @@ final class TabsRelay extends HttpsURLConnection {
                 .put("runtime","direct").put("agent","codex").put("liveState","idle")
                 .put("orcaSessionId","same-session").put("queueCount",0);
             JSONObject page=new JSONObject().put("id",id).put("title",title).put("nodes",new JSONArray().put(node));
+            if (mode.equals("theme")) {
+                node.put("title","夏季出行调研");
+                String[] labels={"访谈提纲","问卷整理","数据复核","撰写报告"};
+                String[] states={"done","working","waiting","idle"};
+                for (int i=0;i<labels.length;i++) page.getJSONArray("nodes").put(new JSONObject()
+                    .put("id","child-"+i).put("parentId","same-card").put("title",labels[i])
+                    .put("agent","codex").put("runtime","direct").put("liveState",states[i])
+                    .put("hasPendingQuestion",i==2));
+            }
             data.put("activePageId",id).put("connectionId","c".repeat(64)).put("pages",new JSONArray().put(page));
             if (!active.equals(id)) visited.add(id);
             active=id;

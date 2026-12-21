@@ -35,7 +35,8 @@ public final class MindMapView extends FrameLayout {
     private final Board board;
     private final TextView summary;
     private int barWidth;
-    private final Button fit, home;
+    private final Button theme, fit, home;
+    private final LinearLayout bar;
     private MindMapLayout graph=new MindMapLayout(null);
     private final HashMap<Card,Labels> labels=new HashMap<>();
     private final HashMap<Card,Labels> enlarged=new HashMap<>();
@@ -49,8 +50,7 @@ public final class MindMapView extends FrameLayout {
         board=new Board(activity);
         LinearLayout column=w.box(true);
         column.addView(board,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout bar=w.box(false);
-        bar.setBackgroundColor(w.surface);
+        bar=w.box(false);
         w.pad(bar,8,6);
         bar.setBaselineAligned(false);
         summary=w.text("",13,w.muted,true);
@@ -69,23 +69,65 @@ public final class MindMapView extends FrameLayout {
         summary.setGravity(Gravity.CENTER_VERTICAL);
         summary.setOnClickListener(v->board.showLastColumn());
         bar.addView(summary,new LinearLayout.LayoutParams(0,-2,1));
+        theme=w.button("",false,()->changeTheme(!w.dark));
+        theme.setOnLongClickListener(v->{
+            changeTheme(null);
+            android.widget.Toast.makeText(activity,"已恢复跟随系统",android.widget.Toast.LENGTH_SHORT).show();
+            return true;
+        });
         fit=w.button("适配全图",false,()->board.place(true));
         home=w.button("回到根节点",false,()->{
             if (!graph.roots.isEmpty()) selected=graph.roots.get(0).id;
             board.place(false);
         });
-        for (Button button:new Button[]{fit,home}) {
+        for (Button button:new Button[]{theme,fit,home}) {
             button.setTextSize(13);
-            button.setBackground(w.outlined(w.surface,9));
-            button.setTextColor(w.fg);
-            ActionIcon.apply(button,button==fit?ActionIcon.Symbol.FIT:ActionIcon.Symbol.ROOT);
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(w.dp(48),-2);
             params.leftMargin=w.dp(4);
             bar.addView(button,params);
         }
         column.addView(bar,new LinearLayout.LayoutParams(-1,-2));
         addView(column,new LayoutParams(-1,-1,Gravity.CENTER));
+        styleBar();
         clear();
+    }
+
+    private void changeTheme(Boolean dark) {
+        AppTheme.choose(w.activity,dark);
+        // A standalone map can also be embedded outside the workspace.
+        refreshTheme(AppTheme.dark(w.activity));
+    }
+
+    private void styleBar() {
+        bar.setBackgroundColor(w.surface);
+        summary.setTextColor(w.muted);
+        theme.setText(w.dark?"切换到浅色模式":"切换到深色模式");
+        for (Button button:new Button[]{theme,fit,home}) {
+            button.setBackground(w.outlined(w.surface,9));
+            button.setTextColor(w.fg);
+            ActionIcon.apply(button,button==fit?ActionIcon.Symbol.FIT:button==home?ActionIcon.Symbol.ROOT:
+                w.dark?ActionIcon.Symbol.SUN:ActionIcon.Symbol.MOON);
+        }
+        theme.setTooltipText(theme.getText()+"，长按恢复跟随系统");
+        theme.setAccessibilityDelegate(new AccessibilityDelegate(){
+            @Override public void onInitializeAccessibilityNodeInfo(View v,android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(v,info);
+                info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK,"恢复跟随系统"));
+            }
+        });
+    }
+
+    void refreshTheme(boolean dark) {
+        if (dark==w.dark) return;
+        w.palette(dark);
+        setBackgroundColor(w.bg);
+        styleBar();
+        labels.clear();
+        enlarged.clear();
+        board.style=new WorkspaceCardStyle(w);
+        updateBar();
+        board.invalidate();
     }
 
     public void submit(JSONObject page) {
@@ -214,12 +256,10 @@ public final class MindMapView extends FrameLayout {
         private final TextPaint text=new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         private final Path path=new Path();
         private final DashPathEffect dash=new DashPathEffect(new float[]{5,4},0);
-        private final WorkspaceCardStyle style=new WorkspaceCardStyle(w);
+        private WorkspaceCardStyle style=new WorkspaceCardStyle(w);
         private float[] dots=new float[0];
         private int dotColumns;
-        private final int link=w.dark?0x70bcbdc6:0x703f3f46;
-        private final int workingWire=w.dark?0xffcab43e:0xffb38b1c;
-        private final int subagentWire=w.dark?0xff74996e:0xff82a177;
+        private int link() { return w.dark?0x70bcbdc6:0x703f3f46; }
         private float tx,ty,scale=1,downX,downY,lastX,lastY,span;
         private boolean placed,fitted,moved;
         private String pressed="",pressedSession="",pressedRuntime="";
@@ -358,10 +398,10 @@ public final class MindMapView extends FrameLayout {
             boolean active=wire==Wire.WORKING;
             paint.setStrokeWidth(Math.max(wire==Wire.IDLE?1.1f:1.4f,1/scale));
             paint.setColor(switch (wire) {
-                case WORKING -> workingWire;
+                case WORKING -> w.dark?0xffcab43e:0xffb38b1c;
                 case SELECTED -> w.bubble;
-                case SUBAGENT -> subagentWire;
-                case IDLE -> link;
+                case SUBAGENT -> w.dark?0xff74996e:0xff82a177;
+                case IDLE -> link();
             });
             if (active && scale>.35f*density) {
                 paint.setStrokeCap(Paint.Cap.ROUND);
@@ -380,7 +420,7 @@ public final class MindMapView extends FrameLayout {
         }
 
         private void port(Canvas canvas,float x,boolean focused) {
-            paint.setColor(focused?w.bubble:link);
+            paint.setColor(focused?w.bubble:link());
             canvas.drawCircle(x,HEIGHT/2f,3.6f,paint);
             paint.setColor(w.surface);
             canvas.drawCircle(x,HEIGHT/2f,3.1f,paint);

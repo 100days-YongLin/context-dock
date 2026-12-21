@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -23,7 +24,9 @@ import static app.mindflow.mobile.WorkspaceProtocol.str;
 /** A temporary, searchable list. Selecting a row is the only way to change canvases. */
 final class CanvasPicker extends LinearLayout {
     private final WorkspaceWidgets ui;
-    private final TextView count, empty;
+    private final TextView title, count, empty;
+    private final Button close;
+    private final LinearLayout head;
     private final EditText search;
     private final ListView list;
     private final Rows rows = new Rows();
@@ -40,14 +43,16 @@ final class CanvasPicker extends LinearLayout {
         setFocusableInTouchMode(true);
         setDefaultFocusHighlightEnabled(false);
 
-        LinearLayout head = ui.box(false);
+        head = ui.box(false);
         ui.pad(head, 14, 10);
         head.setBackgroundColor(ui.surface);
-        head.addView(ui.text("切换画布", 17, ui.fg, true));
+        title=ui.text("切换画布", 17, ui.fg, true);
+        head.addView(title);
         count = ui.text("", 12, ui.muted, false);
         ui.pad(count, 10, 0);
         head.addView(count, new LayoutParams(0, -2, 1));
-        head.addView(ActionIcon.apply(ui.button("取消", false, cancel), ActionIcon.Symbol.CLOSE, "取消切换画布"));
+        close=ActionIcon.apply(ui.button("取消", false, cancel), ActionIcon.Symbol.CLOSE, "取消切换画布");
+        head.addView(close);
         addView(head, -1, -2);
 
         search = ui.editor("搜索画布名称", this::filter);
@@ -80,6 +85,20 @@ final class CanvasPicker extends LinearLayout {
             if (key.equals(view.getTag())) choose.accept(key);
         });
         addView(list, new LayoutParams(-1, 0, 1));
+    }
+
+    void refreshTheme() {
+        setBackgroundColor(ui.surface);
+        head.setBackgroundColor(ui.surface);
+        title.setTextColor(ui.fg);
+        ui.style(close,false);
+        ActionIcon.apply(close,ActionIcon.Symbol.CLOSE,"取消切换画布");
+        count.setTextColor(ui.muted);
+        empty.setTextColor(ui.muted);
+        ui.editorInk(search);
+        search.setBackground(ui.outlined(ui.recessed,9));
+        ActionIcon.leading(search,ActionIcon.Symbol.SEARCH,ui.muted);
+        rows.notifyDataSetChanged();
     }
 
     void update(JSONArray index, String selected) {

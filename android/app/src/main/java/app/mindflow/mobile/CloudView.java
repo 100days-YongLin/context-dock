@@ -29,7 +29,7 @@ final class CloudView extends ScrollView {
     private final Runnable poll = this::refresh;
     private LinearLayout list;
     private TextView notice;
-    private final ConnectionStyle style;
+    private ConnectionStyle style;
     private Button refresh, login, update;
     private String updateVersion = "";
     private EditText user, password;
@@ -183,15 +183,50 @@ final class CloudView extends ScrollView {
         return input;
     }
 
+    // Keep the active request, login fields and directory polling untouched.
+    void refreshTheme() {
+        boolean warning=notice!=null && notice.getCurrentTextColor()!=style.muted;
+        style=new ConnectionStyle(ui);
+        setBackgroundColor(style.background);
+        if (body.getChildCount()==0) return;
+        body.removeAllViews();
+        LinearLayout header=style.header();
+        add(header,0);
+        if (notice==null) {
+            add(ui.text("正在恢复登录…",14,style.muted,false),18);
+            return;
+        }
+        notice.setTextColor(warning?ui.warning:style.muted);
+        if (user!=null) {
+            drawLogin();
+        } else if (list!=null) {
+            showDevices(account,header);
+            WorkspaceWidgets.enable(refresh,!loading);
+            if (signature!=null) {
+                try {
+                    JSONArray devices=new JSONArray(signature);
+                    for (int i=0;i<devices.length();i++) addDevice(devices.optJSONObject(i));
+                } catch (org.json.JSONException invalid) { signature=null; }
+            }
+        }
+    }
+
     private void showLogin(String error) {
         reset("");
+        drawLogin();
+        message(error,true);
+    }
+
+    private void drawLogin() {
         add(style.title("登录 MindFlow", "使用在 Mac 上创建的账号登录。"), 18);
         add(ui.text("仅一台电脑在线时，将自动进入画布。", 14, style.secondary, false), 16);
-        user = field("账号", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (user==null) user = field("账号", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        else style.field(user);
         user.setAutofillHints(AUTOFILL_HINT_USERNAME);
         user.setImeOptions(EditorInfo.IME_ACTION_NEXT);
         add(user, 12);
-        password = field("密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (password==null) password = field("密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        else style.field(password);
         password.setAutofillHints(AUTOFILL_HINT_PASSWORD);
         password.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         password.setOnEditorActionListener((v, action, event) -> {
@@ -206,7 +241,6 @@ final class CloudView extends ScrollView {
         setLoginBusy(loggingIn);
         add(ui.text("账号连接时，中转服务可读取传输内容。", 14, style.muted, false), 10);
         addLan();
-        message(error, true);
     }
 
     private void hideKeyboard() {

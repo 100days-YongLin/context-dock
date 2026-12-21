@@ -32,6 +32,8 @@ final class CanvasTabs extends LinearLayout {
     private final WorkspaceWidgets w;
     private final Consumer<String> choose;
     private final Track groups,pages;
+    private final Button find;
+    private final View divider,edge;
     private final CanvasTabState state=new CanvasTabState();
     private JSONArray index;
     private String current="";
@@ -49,15 +51,25 @@ final class CanvasTabs extends LinearLayout {
         addView(groups,-1,-2);
         LinearLayout lower=w.box(false);
         lower.addView(pages,new LayoutParams(0,-2,1));
-        View divider=new View(w.activity);
+        divider=new View(w.activity);
         divider.setBackgroundColor(w.border);
         lower.addView(divider,Math.max(1,w.dp(1)),w.dp(20));
-        Button find=ActionIcon.apply(w.button("搜索画布",false,search),ActionIcon.Symbol.SEARCH,"搜索全部画布");
+        find=ActionIcon.apply(w.button("搜索画布",false,search),ActionIcon.Symbol.SEARCH,"搜索全部画布");
         lower.addView(find,w.dp(48),w.dp(48));
         addView(lower,-1,-2);
-        View edge=new View(w.activity);
+        edge=new View(w.activity);
         edge.setBackgroundColor(w.border);
         addView(edge,-1,Math.max(1,w.dp(1)));
+    }
+
+    void refreshTheme() {
+        setBackgroundColor(w.surface);
+        divider.setBackgroundColor(w.border);
+        edge.setBackgroundColor(w.border);
+        w.style(find,false);
+        ActionIcon.apply(find,ActionIcon.Symbol.SEARCH,"搜索全部画布");
+        groups.restyle(state.groups);
+        pages.restyle(state.pages);
     }
 
     void clear() {
@@ -105,7 +117,7 @@ final class CanvasTabs extends LinearLayout {
             super(w.activity);
             this.upper=upper;
             setHorizontalScrollBarEnabled(false);
-            setBackgroundColor(upper?(w.dark?0xff22242b:0xffe8edf4):w.surface);
+
             row=w.box(false);
             w.pad(row,upper?10:6,0);
             addView(row);
@@ -117,7 +129,14 @@ final class CanvasTabs extends LinearLayout {
             reveal=true;
         }
 
+        void restyle(List<Tab> tabs) {
+            boolean pending=reveal;
+            bind(tabs);
+            reveal=pending;
+        }
+
         void bind(List<Tab> tabs) {
+            setBackgroundColor(upper?(w.dark?0xff22242b:0xffe8edf4):w.surface);
             reset();
             for (Tab tab:tabs) addTab(tab.label,tab.target,tab.count,tab.selected);
         }

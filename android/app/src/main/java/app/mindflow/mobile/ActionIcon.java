@@ -16,7 +16,7 @@ import android.widget.TextView;
 final class ActionIcon extends Drawable {
     enum Symbol {
         BACK, REFRESH, STOP, DEVICES, EXIT, SWITCH, MORE, UPDATE, MAP, LIST,
-        FIT, ROOT, CLOSE, SEARCH, CHECK, ENTER, WIFI, HELP
+        MOON, SUN, FIT, ROOT, CLOSE, SEARCH, CHECK, ENTER, WIFI, HELP
     }
 
     private static final TransformationMethod ICON_ONLY=new TransformationMethod() {
@@ -75,6 +75,20 @@ final class ActionIcon extends Drawable {
         pen.setStrokeJoin(Paint.Join.ROUND);
         pen.setStyle(Paint.Style.STROKE);
         switch (symbol) {
+            case MOON -> {
+                path.moveTo(10,3);
+                path.cubicTo(1,5,1,18,10,21);
+                path.cubicTo(15,22.5f,20,19,21,14);
+                path.cubicTo(14,17,7,10,10,3);
+                path.close();
+            }
+            case SUN -> {
+                circle(12,12,4.25f);
+                for (int i=0;i<8;i++) {
+                    float x=(float)Math.cos(i*Math.PI/4),y=(float)Math.sin(i*Math.PI/4);
+                    line(12+7.5f*x,12+7.5f*y,12+10*x,12+10*y);
+                }
+            }
             case BACK -> {
                 line(20,12,4,12);
                 line(11,5,4,12,11,19);

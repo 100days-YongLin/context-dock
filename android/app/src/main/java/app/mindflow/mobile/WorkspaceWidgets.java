@@ -1,7 +1,6 @@
 package app.mindflow.mobile;
 
 import android.app.Activity;
-import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -43,13 +42,16 @@ import static app.mindflow.mobile.WorkspaceProtocol.*;
 
 final class WorkspaceWidgets {
     final Activity activity;
-    final int bg, surface, fg, muted, accent, soft, warning, bubble, recessed, border;
-    final boolean dark;
+    int bg, surface, fg, muted, accent, soft, warning, bubble, recessed, border;
+    boolean dark;
 
     WorkspaceWidgets(Activity activity) {
         this.activity = activity;
-        dark = (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
+        palette(AppTheme.dark(activity));
+    }
+
+    void palette(boolean dark) {
+        this.dark=dark;
         // Match the inspector palette in mindflow-ui/theme.css.
         bg = dark ? 0xff070708 : 0xfff7f7f8;
         surface = dark ? 0xff131317 : 0xffffffff;
@@ -217,6 +219,7 @@ final class WorkspaceWidgets {
     }
 
     void style(Button b, boolean primary) {
+        b.setForeground(new RippleDrawable(ColorStateList.valueOf(dark?0x28ffffff:0x202454cd),null,pill(0xffffffff,11)));
         b.setTextColor(primary ? 0xffffffff : accent);
         b.setBackground(primary?pill(bubble,12):new InsetDrawable(pill(recessed,9),dp(3),dp(3),dp(3),dp(3)));
         pad(b,13,7);
@@ -227,7 +230,6 @@ final class WorkspaceWidgets {
         // Keep adjacent controls visually separate without shrinking their touch targets.
         b.setStateListAnimator(null);
         b.setElevation(0);
-        b.setForeground(new RippleDrawable(ColorStateList.valueOf(dark?0x28ffffff:0x202454cd),null,pill(0xffffffff,11)));
         b.setAllCaps(false);
         b.setText(title);
         b.setTextSize(14);
@@ -247,15 +249,8 @@ final class WorkspaceWidgets {
     EditText editor(String hint, Runnable changed) {
         EditText input = new EditText(activity);
         input.setHint(hint);
-        input.setTextColor(fg);
-        input.setHintTextColor(muted);
         input.setTextSize(16);
-        StateListDrawable background=new StateListDrawable();
-        GradientDrawable focused=pill(recessed,12);
-        focused.setStroke(Math.max(1,dp(1)),bubble);
-        background.addState(new int[]{android.R.attr.state_focused},focused);
-        background.addState(new int[0],outlined(recessed,12));
-        input.setBackground(background);
+        styleEditor(input);
         input.setMinHeight(dp(46));
         input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
@@ -277,12 +272,66 @@ final class WorkspaceWidgets {
         return new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1);
     }
 
-    /** Kept alive across identical polls so selections and composing text survive. */
-    LinearLayout form(JSONObject pending, boolean direct, Consumer<String> submit) {
-        LinearLayout form = box(true);
+    void editorInk(EditText input) {
+        input.setTextColor(fg);
+        input.setHintTextColor(muted);
+        input.setHighlightColor(dark?0x6689baff:0x403d83d3);
+        if (android.os.Build.VERSION.SDK_INT>=29 && input.getTextCursorDrawable()!=null)
+            input.getTextCursorDrawable().mutate().setTint(accent);
+    }
+
+    void styleEditor(EditText input) {
+        editorInk(input);
+        StateListDrawable background=new StateListDrawable();
+        GradientDrawable focused=pill(recessed,12);
+        focused.setStroke(Math.max(1,dp(1)),bubble);
+        background.addState(new int[]{android.R.attr.state_focused},focused);
+        background.addState(new int[0],outlined(recessed,12));
+        input.setBackground(background);
+    }
+
+    void refreshBadge(TextView badge) {
+        if (!(badge.getTag() instanceof String state)) return;
+        CharSequence label=badge.getText();
+        badge.setTag(null);
+        stateBadge(badge,state);
+        badge.setText(label);
+    }
+
+    private void styleCard(LinearLayout form) {
         GradientDrawable card = pill(dark ? 0xff20232b : 0xffffffff,14);
         card.setStroke(Math.max(1,dp(1)),dark ? 0x65e5cd63 : 0x66815f08);
         form.setBackground(new InsetDrawable(card,dp(10),dp(4),dp(10),dp(8)));
+    }
+
+    private void styleOption(Button option) {
+        GradientDrawable chosen = pill(soft,9);
+        chosen.setStroke(Math.max(1,dp(1)),bubble);
+        StateListDrawable rows = new StateListDrawable();
+        rows.addState(new int[]{android.R.attr.state_selected},chosen);
+        rows.addState(new int[]{android.R.attr.state_focused},outlined(soft,9));
+        rows.addState(new int[0],pill(0,9));
+        option.setBackground(new InsetDrawable(rows,0,dp(2),0,dp(2)));
+    }
+
+    void refreshForm(LinearLayout form) {
+        styleCard(form);
+        for (int i=0;i<form.getChildCount();i++) {
+            View child=form.getChildAt(i);
+            if (child instanceof EditText field) styleEditor(field);
+            else if (child instanceof Button button && i==form.getChildCount()-1)
+                button.setBackground(new InsetDrawable(pill(bubble,8),0,dp(6),0,dp(6)));
+            else if (child instanceof TextView label) {
+                label.setTextColor(fg);
+                if (label instanceof Button option) styleOption(option);
+            } else child.setBackgroundColor(border);
+        }
+    }
+
+    /** Kept alive across identical polls so selections and composing text survive. */
+    LinearLayout form(JSONObject pending, boolean direct, Consumer<String> submit) {
+        LinearLayout form = box(true);
+        styleCard(form);
         form.setPadding(dp(22),dp(14),dp(22),dp(12));
         JSONArray questions = array(pending,"questions");
         List<Answer> answers = new ArrayList<>();
@@ -357,13 +406,7 @@ final class WorkspaceWidgets {
                 option.setTypeface(Typeface.DEFAULT);
                 option.setSingleLine(false);
                 marker(option,String.valueOf(i+1));
-                GradientDrawable chosen = pill(soft,9);
-                chosen.setStroke(Math.max(1,dp(1)),bubble);
-                StateListDrawable rows = new StateListDrawable();
-                rows.addState(new int[]{android.R.attr.state_selected},chosen);
-                rows.addState(new int[]{android.R.attr.state_focused},outlined(soft,9));
-                rows.addState(new int[0],pill(0,9));
-                option.setBackground(new InsetDrawable(rows,0,dp(2),0,dp(2)));
+                styleOption(option);
                 pad(option,7,8);
                 options.add(option);
                 form.addView(option,new LinearLayout.LayoutParams(-1,-2));

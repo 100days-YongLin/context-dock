@@ -16,7 +16,7 @@ import static app.mindflow.mobile.WorkspaceProtocol.queuePreviews;
 /** The mobile projection can omit private queue entries. Never infer indices or item IDs. */
 final class ComposerQueue extends LinearLayout {
     private final WorkspaceWidgets w;
-    private final TextView state,summary;
+    private final TextView state,summary,arrow;
     private final Button entry;
     private String detail="";
     interface Handler { void apply(QueueControls.Change change); }
@@ -43,11 +43,19 @@ final class ComposerQueue extends LinearLayout {
         summary.setBackground(w.pill(w.recessed,7));
         w.pad(summary,7,4);
         addView(summary,WorkspaceWidgets.grow());
-        TextView arrow=w.text("›",18,w.muted,false);
+        arrow=w.text("›",18,w.muted,false);
         w.pad(arrow,5,0);
         addView(arrow);
         setOnClickListener(v->show());
         setVisibility(GONE);
+    }
+
+    void refreshTheme() {
+        setBackground(w.outlined(w.surface,11));
+        state.setTextColor(bound!=null && WorkspaceWidgets.queueIssue(bound)?w.warning:w.accent);
+        summary.setTextColor(w.fg);
+        summary.setBackground(w.pill(w.recessed,7));
+        arrow.setTextColor(w.muted);
     }
 
     void bind(JSONObject node,boolean queueMode) {

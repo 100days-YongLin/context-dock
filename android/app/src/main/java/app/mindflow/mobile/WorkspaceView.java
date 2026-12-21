@@ -42,7 +42,7 @@ public final class WorkspaceView extends FrameLayout {
     private final HorizontalScrollView suggestions;
     private final TextView title, subtitle, badge, details, guidance, notice, coverText;
     private final View headerRule;
-    private final Button stop, send, back, latest, continueCodex;
+    private final Button stop, send, back, latest, continueCodex, refresh, leaveButton, reconnect;
     private final EditText editor;
     private final WorkspaceComposer toolbar;
     private final WorkspaceImages images;
@@ -50,7 +50,7 @@ public final class WorkspaceView extends FrameLayout {
     private boolean fittingComposer;
     private final WorkspaceOverview overview;
     private final WorkspaceFeed feed;
-    private final Map<String,View> pendingForms=new HashMap<>();
+    private final Map<String,LinearLayout> pendingForms=new HashMap<>();
     private final Map<String,String> drafts=new HashMap<>();
     private final Set<String> uncertain=new HashSet<>(), answered=new HashSet<>();
     private static final long POLL_MS=3500;
@@ -139,7 +139,7 @@ public final class WorkspaceView extends FrameLayout {
         stop=w.button("停止",false,this::confirmStop);
         stop.setTextColor(w.warning);
         header.addView(ActionIcon.apply(stop,ActionIcon.Symbol.STOP));
-        Button refresh=w.button("刷新",false,this::refresh);
+        refresh=w.button("刷新",false,this::refresh);
         header.addView(ActionIcon.apply(refresh,ActionIcon.Symbol.REFRESH));
         taskMenu=new WorkspaceTaskMenu(w,opened->{
             dialog=opened;
@@ -222,12 +222,47 @@ public final class WorkspaceView extends FrameLayout {
         w.pad(coverText,0,16);
         cover.addView(coverText);
         LinearLayout actions=w.box(false);
-        actions.addView(w.button(exitLabel(),false,this::leave));
-        actions.addView(w.button("重新连接",true,this::refresh));
+        actions.addView(leaveButton=w.button(exitLabel(),false,this::leave));
+        actions.addView(reconnect=w.button("重新连接",true,this::refresh));
         cover.addView(actions,-2,-2);
         addView(cover,-1,-1);
         content.setVisibility(GONE);
         if (cloud==null) resume();
+    }
+
+    // Repaint in place. Do not run paintControls, resume, poll or rebind a session here.
+    void refreshTheme(boolean dark) {
+        boolean warning=details.getCurrentTextColor()==w.warning;
+        w.palette(dark);
+        setBackgroundColor(w.bg);
+        content.setBackgroundColor(node==null?w.bg:w.surface);
+        header.setBackgroundColor(w.surface);
+        headerRule.setBackgroundColor(w.border);
+        approval.setBackgroundColor(w.surface);
+        title.setTextColor(w.fg);
+        subtitle.setTextColor(node==null && canvasIndex!=null?w.accent:w.muted);
+        details.setBackgroundColor(w.surface);
+        details.setTextColor(warning?w.warning:w.muted);
+        guidance.setTextColor(w.warning);
+        notice.setTextColor(w.muted);
+        coverText.setTextColor(w.fg);
+        w.refreshBadge(badge);
+        for (Button b:new Button[]{back,stop,refresh,taskActions,leaveButton,latest}) w.style(b,false);
+        stop.setTextColor(w.warning);
+        ActionIcon.apply(stop,ActionIcon.Symbol.STOP);
+        ActionIcon.apply(refresh,ActionIcon.Symbol.REFRESH);
+        ActionIcon.apply(taskActions,ActionIcon.Symbol.MORE);
+        ActionIcon.apply(back,node!=null?ActionIcon.Symbol.BACK:cloud==null?ActionIcon.Symbol.EXIT:ActionIcon.Symbol.DEVICES);
+        w.style(continueCodex,true);
+        w.style(reconnect,true);
+        for (int i=0;i<commands.getChildCount();i++) w.style((Button)commands.getChildAt(i),false);
+        for (LinearLayout form:pendingForms.values()) w.refreshForm(form);
+        toolbar.refreshTheme();
+        images.refreshTheme();
+        canvasTabs.refreshTheme();
+        if (picker!=null) picker.refreshTheme();
+        overview.refreshTheme();
+        feed.notifyDataSetChanged();
     }
 
     // MainActivity consumes the insets at the root. Read them there, including
@@ -1094,7 +1129,7 @@ public final class WorkspaceView extends FrameLayout {
         if (!pending) pendingForms.remove(owner());
         if (answer) {
             String signature=key+"\n"+direct(node)+"\n"+array(q,"questions");
-            View form=pendingForms.get(owner());
+            LinearLayout form=pendingForms.get(owner());
             if (form==null || !signature.equals(form.getTag())) {
                 form=w.form(q,direct(node),text->{
                     if (!key.equals(formKey) || approval.getVisibility()!=VISIBLE || answered.contains(key)) return;

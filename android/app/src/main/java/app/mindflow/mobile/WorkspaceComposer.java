@@ -30,7 +30,7 @@ import static app.mindflow.mobile.WorkspaceProtocol.*;
 final class WorkspaceComposer extends LinearLayout {
     private final WorkspaceWidgets w;
     private final EditText editor;
-    private final Button slash, file, photo, more, permission, send, stopAction, steer;
+    private final Button queue, slash, file, photo, more, permission, send, stopAction, steer;
     private final LinearLayout context, tools, actions;
     private final TextView status;
 
@@ -46,7 +46,8 @@ final class WorkspaceComposer extends LinearLayout {
     private String steerTurn;
     private Runnable steerAction;
     private static final String PHOTOS="从相册选择图片";
-    private boolean canQuote,syncing;
+    private boolean canQuote,syncing,statusWarning;
+    private ComposerIcon.Symbol slashSymbol=COMMAND;
     private Button stop;
     private List<String> names;
     private String key="", sendLabel="";
@@ -75,34 +76,27 @@ final class WorkspaceComposer extends LinearLayout {
         more=tool(tools,"更多",this::showMore);
         more.setContentDescription("更多草稿工具");
         more.setTooltipText("更多草稿工具");
-        more.setBackground(new InsetDrawable(w.outlined(w.recessed,16),w.dp(6)));
-        ComposerIcon.apply(more,MORE,w.fg,w.dp(18));
         file=tool(tools,"引用文件",()->{
             if (execution.canAttach()) execution.attach();
             else if (canQuote) quote.run();
         });
         file.setTooltipText("将 UTF-8 文本追加到草稿");
         file.setContentDescription("引用文件，将 UTF-8 文本追加到草稿");
-        ComposerIcon.apply(file,FILE,w.muted,w.dp(19));
         WorkspaceWidgets.enable(file,false);
 
         photo=tool(tools,PHOTOS,()->{ if (pickImages!=null) pickImages.run(); });
         photo.setContentDescription(PHOTOS);
         photo.setTooltipText(PHOTOS);
         photo.setVisibility(GONE);
-        ComposerIcon.apply(photo,PHOTO,w.muted,w.dp(20));
 
         permission=tool(context,"权限",access);
         permission.setContentDescription("查看直连权限范围与电脑设置方法");
         permission.setTooltipText("直连权限说明");
-        permission.setBackground(new InsetDrawable(w.pill(w.soft,8),w.dp(4),w.dp(8),w.dp(4),w.dp(8)));
-        ComposerIcon.apply(permission,SHIELD,w.accent,w.dp(17));
         status=w.line("",12,w.muted,false);
         w.pad(status,4,0);
         context.addView(status,WorkspaceWidgets.grow());
         context.addView(execution,WorkspaceWidgets.grow());
-        Button queue=tool(tools,"发送队列",this::showQueue);
-        ComposerIcon.apply(queue,QUEUE_LIST,w.muted,w.dp(19));
+        queue=tool(tools,"发送队列",this::showQueue);
         tray=new ComposerQueue(w,queue);
 
         slash=tool(actions,"/ 指令",this::chooseCommand);
@@ -112,20 +106,15 @@ final class WorkspaceComposer extends LinearLayout {
         });
         stopAction.setContentDescription("停止当前运行");
         stopAction.setTooltipText("停止当前运行");
-        GradientDrawable stopBg=w.pill(w.dark?0x2eef4444:0x1cdc2626,20);
-        stopBg.setStroke(w.dp(1),w.dark?0x6bf87171:0x4ddc2626);
-        stopAction.setBackground(new InsetDrawable(stopBg,w.dp(6)));
-        ComposerIcon.apply(stopAction,STOP,w.warning,w.dp(18));
         stopAction.setVisibility(GONE);
         steer=tool(actions,"插队",()->{ if (steerAction!=null) steerAction.run(); });
         steer.setContentDescription("插队，发送到当前轮");
         steer.setTooltipText("插队到当前轮，普通发送仍排队");
-        steer.setBackground(new InsetDrawable(w.pill(w.soft,18),w.dp(5)));
-        ComposerIcon.apply(steer,STEER,w.accent,w.dp(21));
         steer.setVisibility(GONE);
         actions.addView(send,w.dp(44),w.dp(44));
         send.setBackground(null);
         send.setMinWidth(w.dp(44));
+        styleTools();
         updateAction();
         // The original button remains the single guarded dispatch path.
         editor.setOnKeyListener((v,code,event)->{
@@ -137,6 +126,34 @@ final class WorkspaceComposer extends LinearLayout {
                     && send.isShown() && send.isEnabled() && editor.isEnabled()) send.performClick();
             return true;
         });
+    }
+
+    private void styleTools() {
+        more.setBackground(new InsetDrawable(w.outlined(w.recessed,16),w.dp(6)));
+        ComposerIcon.apply(more,MORE,w.fg,w.dp(18));
+        ComposerIcon.apply(file,FILE,w.muted,w.dp(19));
+        ComposerIcon.apply(photo,PHOTO,w.muted,w.dp(20));
+        permission.setBackground(new InsetDrawable(w.pill(w.soft,8),w.dp(4),w.dp(8),w.dp(4),w.dp(8)));
+        ComposerIcon.apply(permission,SHIELD,w.accent,w.dp(17));
+        ComposerIcon.apply(queue,QUEUE_LIST,w.muted,w.dp(19));
+        GradientDrawable stopBg=w.pill(w.dark?0x2eef4444:0x1cdc2626,20);
+        stopBg.setStroke(w.dp(1),w.dark?0x6bf87171:0x4ddc2626);
+        stopAction.setBackground(new InsetDrawable(stopBg,w.dp(6)));
+        ComposerIcon.apply(stopAction,STOP,w.warning,w.dp(18));
+        steer.setBackground(new InsetDrawable(w.pill(w.soft,18),w.dp(5)));
+        ComposerIcon.apply(steer,STEER,w.accent,w.dp(21));
+    }
+
+    void refreshTheme() {
+        styleTools();
+        execution.refreshTheme();
+        tray.refreshTheme();
+        status.setTextColor(statusWarning?w.warning:w.muted);
+        w.editorInk(editor);
+        ComposerIcon.apply(slash,slashSymbol,w.accent,w.dp(19));
+        sendLabel="";
+        updateAction();
+        styleEditor();
     }
 
     private Button tool(LinearLayout row,String text,Runnable click) {
@@ -173,11 +190,8 @@ final class WorkspaceComposer extends LinearLayout {
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         getViewTreeObserver().addOnPreDrawListener(syncActions);
-        // The input and toolbar share a single focus border, like the PC composer.
-        if (getParent()!=editor.getParent() || !(getParent() instanceof LinearLayout)) return;
-        LinearLayout bar=(LinearLayout)getParent();
-        GradientDrawable surface=w.outlined(w.recessed,16);
-        bar.setBackground(surface);
+        if (getParent()!=editor.getParent() || !(getParent() instanceof LinearLayout bar)) return;
+        styleEditor();
         if (bar.getLayoutParams() instanceof MarginLayoutParams) {
             MarginLayoutParams margins=(MarginLayoutParams)bar.getLayoutParams();
             margins.setMargins(w.dp(8),w.dp(4),w.dp(8),w.dp(8));
@@ -188,6 +202,13 @@ final class WorkspaceComposer extends LinearLayout {
         editor.setTextSize(15);
         editor.setMinHeight(w.dp(38));
         w.pad(editor,10,7);
+    }
+
+    // Preserve compact keyboard margins and composing text when only the palette changes.
+    private void styleEditor() {
+        if (getParent()!=editor.getParent() || !(getParent() instanceof LinearLayout bar)) return;
+        GradientDrawable surface=w.outlined(w.recessed,16);
+        bar.setBackground(surface);
         surface.setStroke(w.dp(1),editor.hasFocus()?w.bubble:w.border);
         editor.setOnFocusChangeListener((v,focused)->surface.setStroke(w.dp(1),focused?w.bubble:w.border));
     }
@@ -334,11 +355,13 @@ final class WorkspaceComposer extends LinearLayout {
             slash.setText(title);
             slash.setContentDescription(title);
             slash.setTooltipText(title);
-            ComposerIcon.apply(slash,goal?PLAIN:wrap?GOAL:COMMAND,w.accent,w.dp(19));
+            slashSymbol=goal?PLAIN:wrap?GOAL:COMMAND;
+            ComposerIcon.apply(slash,slashSymbol,w.accent,w.dp(19));
         }
         String model=str(node,"model");
         String label=syncing?"同步后可发送":conflict?"仅普通消息可排队":goal && directMode?"目标指令":
             model.isEmpty()?engine(node):model;
+        statusWarning=conflict;
         status.setTextColor(conflict?w.warning:w.muted);
         if (!TextUtils.equals(status.getText(),label)) {
             status.setText(label);

@@ -2,6 +2,10 @@
 
 这是独立的 Android Java 工程。用 Android Studio 打开本目录，或从仓库根目录进入 `android/` 执行以下命令。入口为 `app/src/main/java/app/mindflow/mobile/MainActivity.java`。应用 ID 为 `app.mindflow.mobile`，最低支持 Android 8.0（API 26），编译和目标版本均为 API 35。
 
+## 1.6.4 切换深浅色
+
+默认跟随系统外观。脑图底栏的主题按钮就在「适配全图」左侧。短按可在深色和浅色之间切换，重新打开应用后仍会保留你的选择。长按按钮可恢复跟随系统。
+
 ## 1.6.2 排队、插队与撤回修改
 
 - **按顺序发送**。任务运行中，右下角显示「排队发送」时，点普通发送按钮将消息加入队尾，等当前轮结束后按顺序发送。

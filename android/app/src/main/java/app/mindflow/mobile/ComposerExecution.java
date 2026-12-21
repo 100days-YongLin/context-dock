@@ -86,11 +86,18 @@ final class ComposerExecution extends LinearLayout {
             b.setSingleLine();
             b.setEllipsize(TextUtils.TruncateAt.END);
             b.setTextSize(12);
+            addView(b,new LayoutParams(0,w.dp(44),i==0?1.32f:i==3?1.3f:1f));
+            controls[i]=b;
+        }
+        refreshTheme();
+    }
+
+    void refreshTheme() {
+        for (int i=0;i<controls.length;i++) {
+            Button b=controls[i];
             b.setTextColor(i==1 || i==3?w.accent:w.fg);
             b.setBackground(i==3?new InsetDrawable(w.pill(w.soft,8),0,w.dp(7),0,w.dp(7)):null);
             w.pad(b,3,0);
-            addView(b,new LayoutParams(0,w.dp(44),i==0?1.32f:i==3?1.3f:1f));
-            controls[i]=b;
         }
     }
 

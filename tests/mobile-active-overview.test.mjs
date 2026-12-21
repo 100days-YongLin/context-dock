@@ -107,3 +107,57 @@ test('LAN and cloud overview expose only boolean queue and blocking flags matchi
     assert.equal(paused.queuePaused,true)
   }
 })
+
+test('overview matches PC host precedence for auto and repeated SIDs without granting a route',async t=>{
+  const now=1800000000000
+  t.mock.method(Date,'now',()=>now)
+  for (const patch of [{host:'auto'},{host:'book'},{host:'mini',sessionHost:'book'}]) {
+    const node={id:'task',orcaSessionId:'same',runtime:'direct',agent:'codex',liveState:'done',...patch}
+    const page={id:'p',projectHost:patch.host==='auto'?'book':'mini',nodes:[node]}
+    const matching={host:'book',orcaSessionId:'same',lastActivityAt:now-1000}
+    const other={host:'mini',orcaSessionId:'same',updatedAt:now,title:'secret'}
+    for (const sessions of [[matching],[other,matching],[matching,other]]) {
+      const snap={pages:[page],orcaSessions:sessions,hubMode:'standalone'}
+      const [expected]=pc.collectActiveOverviewPartitions(snap,now,{groups:[{items:[{page}]}]})
+      for (const view of [await lan(snap),await cloud(snap,false),await cloud(snap)]) {
+        assert.equal(view.activeOverview.count,expected.roots.length)
+        assert.equal(view.activeOverview.parts[0].nodes[0].lastActivityAt,expected.latestAt)
+        assert.doesNotMatch(JSON.stringify(view.activeOverview),/secret|book|mini/)
+        if (sessions.length===2 || patch.host==='auto') {
+          assert.equal(view.pages[0].nodes[0].lastActivityAt,'')
+          assert.equal(view.pages[0].nodes[0].canQueue,false)
+        }
+      }
+    }
+  }
+})
+
+test('overview never borrows activity from another host, ambiguous records or restricted sessions',async()=>{
+  const row={host:'book',orcaSessionId:'same',updatedAt:Date.now()}
+  const other={...row,host:'mini'}
+  for (const [projectHost,sessions] of [['book',[other]],['book',[row,row]],['book',[{...row,host:undefined}]],
+    [undefined,[row]],['auto',[{...row,host:'auto'}]],['book',[other,{...row,private:true}]],
+    ['book',[{...row,updatedAt:1},other]]]) {
+    const node={id:'task',host:'auto',orcaSessionId:'same',liveState:'done'}
+    const snap={pages:[{id:'p',projectHost,nodes:[node]}],orcaSessions:sessions}
+    assert.deepEqual((await cloud(snap)).activeOverview,{count:0,parts:[]})
+  }
+})
+
+test('working tasks keep routing guards and cannot expose a restricted host match',async()=>{
+  const node={id:'task',host:'auto',orcaSessionId:'same',runtime:'direct',agent:'codex',liveState:'working'}
+  const row={host:'book',orcaSessionId:'same',updatedAt:Date.now()}
+  const other={...row,host:'mini'}
+  const snap={pages:[{id:'p',projectHost:'book',nodes:[node]}],hubMode:'standalone',
+    catalog:{hosts:[{id:'book',online:true},{id:'mini',online:true}]}}
+  for (const host of ['auto','book']) {
+    node.host=host
+    const view=await lan({...snap,orcaSessions:[row,other]})
+    assert.equal(view.activeOverview.count,1)
+    assert.equal(view.pages[0].nodes[0].canQueue,false)
+    for (const sibling of [row,other]) {
+      const hidden={...snap,orcaSessions:[sibling,{...row,private:true}]}
+      assert.deepEqual((await cloud(hidden)).activeOverview,{count:0,parts:[]})
+    }
+  }
+})

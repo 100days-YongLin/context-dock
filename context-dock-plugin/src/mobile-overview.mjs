@@ -1,5 +1,21 @@
 // Mirror mindflow-ui/overview.js on an already authorized, page-local forest.
 // Browser-only optimistic sends, dismissed questions and seen times stay local.
+const overviewHost=(node,page)=>node.sessionHost || (node.host && node.host!=='auto'?node.host:page.projectHost)
+
+// A timestamp is scoped to a single host and SID. This index is never used
+// for routing, and a lone session on another host is not a fallback.
+function activityIndex(sessions) {
+  const hosts=new Map()
+  for (const session of sessions) {
+    const host=session?.host,sid=session?.orcaSessionId
+    if (typeof host!=='string' || !host.trim() || host==='auto' || !sid) continue
+    if (!hosts.has(host)) hosts.set(host,new Map())
+    const index=hosts.get(host)
+    index.set(sid,index.has(sid)?null:session)
+  }
+  return (node,page)=>hosts.get(overviewHost(node,page))?.get(node.orcaSessionId)
+}
+
 const hour=60*60*1000
 const stamp=value=>{
   const ms=typeof value==='number'?value:typeof value==='string'?Number(value)||Date.parse(value):0
@@ -16,10 +32,11 @@ function live(n,plan,host) {
 export function activeOverview(snap,pages,project,now=Date.now()) {
   const hosts=new Map((snap.catalog?.hosts || []).map(h=>[h.id,h]))
   const plans=new Map((snap.plans || []).map(p=>[p.id,p]))
+  const activity=activityIndex(snap.orcaSessions || [])
   const parts=[]
   let count=0
   for (const page of pages) {
-    const nodes=project(page)
+    const nodes=project(page,activity)
     const children=new Map(),owners=new Map(),included=new Set()
     for (const n of nodes) {
       if (!children.has(n.parentId)) children.set(n.parentId,[])
@@ -34,7 +51,7 @@ export function activeOverview(snap,pages,project,now=Date.now()) {
         owners.set(n.id,tree)
         for (const child of children.get(n.id) || []) stack.push(child)
         const {source,session}=n
-        const host=source.sessionHost || (source.host && source.host!=='auto'?source.host:page.projectHost)
+        const host=overviewHost(source,page)
         const plan=source.planId && plans.get(source.planId)
         const localPlan=plan && (!plan.pageId || plan.pageId===page.id)?plan:null
         n.lastActivityAt=Math.max(stamp(session?.updatedAt),stamp(session?.lastActivityAt),

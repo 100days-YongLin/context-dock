@@ -328,7 +328,7 @@ function executionView(n,pageId,snap,source,scope,device,receipt) {
 // directory pages exclusively after checking an explicit all-pages grant.
 export function mobileSnapshot(snap,pageId,scope,device,pages=[findMobilePage(snap,pageId)]) {
   const owner=lookup(snap)
-  const overview=activeOverview(snap,pages,page=>{
+  const overview=activeOverview(snap,pages,(page,activity)=>{
     if (restricted(page)) return []
     const rows=new Map(),seen=new Set()
     for (const n of page.nodes) {
@@ -339,8 +339,8 @@ export function mobileSnapshot(snap,pageId,scope,device,pages=[findMobilePage(sn
       }
       seen.add(n.id)
       if (!allowed(n) || restricted(n) || n.orcaSessionId && !canvasId(n.orcaSessionId)) continue
-      const source=owner(n),session=source.session
-      if (restricted(session)) continue
+      const source=owner(n),session=activity(n,page)
+      if (session===null || restricted(source.session) || restricted(session)) continue
       const flags=queueStatus(n)
       if (scope.execution===true && n.executionPending && !handoffSelection(n,source,false)) flags.blocked=true
       rows.set(n.id,{source:n,session,id:n.id,title:canvasTitle(n.title,'未命名任务'),

@@ -3254,7 +3254,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #mobile-pair :is(.pair-confirm button,.pair-link,.pair-modes button) { min-height:40px; }
 }
 
-.model-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.model-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+#task-login-direct { margin-left:auto; color:var(--accent-fg); background:var(--accent-soft); }
 #pop-menu:has(.direct-jumps) { scroll-padding-top:42px; overscroll-behavior:contain; }
 #pop-menu .direct-jumps {
   position:sticky; top:-5px; z-index:1; display:flex; flex:none; gap:2px;
@@ -3265,7 +3266,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .direct-choice span { min-width:0; overflow-wrap:anywhere; white-space:normal; text-align:left; }
 .direct-choice small { display:block; color:var(--muted); font-size:12px; }
 #direct-actual { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--muted); }
-#task-login { overflow-wrap:anywhere; }
+#task-login { overflow-wrap:anywhere; user-select:text; }
+#orca-options:has(#task-login-direct:not([hidden])) > #task-login { grid-row:2; }
 .direct-login-hint { padding:3px 10px 7px; font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
   .resource-node.kind-client {
     background:linear-gradient(132deg,light-dark(#f4f7ff,#232d46),light-dark(#dee8ff,#192238));
@@ -6378,6 +6380,12 @@ SOFTWARE.
     }
     const client=name==='mindflow.client', browser=name==='mindflow.browser', mobile=name==='mindflow.mobile';
     const access=name==='mindflow.getAccessMode' || name==='mindflow.setAccessMode';
+    const directLogin=name==='mindflow.loginDirect';
+    if (directLogin) {
+      if (input?.agent!=='antigravity' || !canOpenDirectLogin(input.host) || Object.keys(input).length!==2)
+        throw Error('请在目标设备运行 agy login');
+      input={agent:'antigravity',host:input.host};
+    }
     const execution=name==='mindflow.executionCatalog' || name==='mindflow.configureExecution';
     if (access) {
       if (!accessDashboard()) throw Error('仅限本机 Dashboard 管理直连权限');
@@ -6423,7 +6431,7 @@ SOFTWARE.
     // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
     const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
     // The local Dashboard waits up to 55 seconds for the macOS permission dialog.
-    const timeoutMs=name==='mindflow.setAccessMode' ? 65000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
+    const timeoutMs=name==='mindflow.setAccessMode' ? 65000 : directLogin ? 35000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
       isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
       ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
@@ -6443,8 +6451,8 @@ SOFTWARE.
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
-      ...((mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
+      redirect: directLogin || access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
+      ...((directLogin || mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),
@@ -8228,8 +8236,56 @@ SOFTWARE.
   }
 
   function directLoginHint(host,agent) {
-    const command=agent==='codex'?'codex login':'agy';
+    const command=agent==='codex'?'codex login':'agy login';
     return '请在「'+host.label+'」的终端运行 '+command+'，按提示登录后刷新模型。';
+  }
+
+  function canOpenDirectLogin(id) {
+    const snap=ui.snap;
+    return accessDashboard() && !!id && id!=='auto' && (snap.hubMode==='local' ? id==='local' :
+      snap.hubConfig?.enabled!==false && id===snap.hubConfig?.workerId);
+  }
+
+  // Scope the terminal acknowledgement to this dialog and the selected device.
+  function bindTaskLogin(button,refresh,selected,agent) {
+    const command='agy login', states=new Map();
+    const eligible=h=>agent()==='antigravity' && h.online && h.directEngines?.antigravity===true &&
+      !['ready','missing'].includes(h.directStatus?.antigravity);
+    function sync() {
+      const h=selected(), show=eligible(h);
+      button.hidden=!show;
+      if (!refresh.disabled) refresh.textContent=show?'重新检测':'刷新直连模型';
+      if (!show) {
+        if (h.directStatus?.antigravity==='ready') states.delete(h.id);
+        return '';
+      }
+      const state=states.get(h.id);
+      const local=canOpenDirectLogin(h.id) && state!=='fallback';
+      button.dataset.host=h.id;
+      button.dataset.mode=local?'open':'copy';
+      button.disabled=state==='opening' || state==='opened';
+      button.textContent=state==='opening'?'正在打开…':state==='opened'?'已打开终端':local?'登录 Antigravity':'复制登录命令';
+      button.title=local?'在本机终端运行 '+command:'复制 '+command+'，在「'+h.label+'」的终端运行';
+      if (state==='opened') return '请在本机终端完成登录，然后点「重新检测」。';
+      const status=h.directStatus?.antigravity;
+      const reason=state==='fallback'?'未确认终端已打开':status==='signed-out'?'未登录':
+        status==='error'?'探测失败，登录状态未知':'登录状态未确认';
+      return reason+'。'+(local?'需要登录时可打开本机终端运行 ':'请在「'+h.label+'」的终端运行 ')+command+'，完成后点「重新检测」。';
+    }
+    button.onclick=async()=>{
+      const h=selected();
+      if (button.disabled || button.hidden || !eligible(h) || h.id!==button.dataset.host) return;
+      if (button.dataset.mode==='copy') return copyText(command,'已复制，请在「'+h.label+'」的终端运行');
+      if (!canOpenDirectLogin(h.id)) return sync();
+      states.set(h.id,'opening');
+      sync();
+      try {
+        const result=await callHub('mindflow.loginDirect',{agent:'antigravity',host:h.id});
+        states.set(h.id,result?.opened===true?'opened':'fallback');
+      } catch { states.set(h.id,'fallback'); }
+      if (button.isConnected && selected().id===h.id && eligible(selected())) byId('task-login').textContent=sync();
+    };
+    return {sync,recheck(id){if (states.get(id)==='opened') states.delete(id);}};
   }
 
   function directChoices(host,agent) {
@@ -8949,6 +9005,7 @@ SOFTWARE.
         </section>
         <section class="mf-section">
           <div id="orca-options"><div class="model-heading"><strong>运行设置</strong>
+          <button class="mini-tool" type="button" id="task-login-direct" aria-describedby="task-login" hidden></button>
           <button class="mini-tool" type="button" id="refresh-models" hidden>刷新直连模型</button></div>
           ${locked?'<small>会话已绑定设备和引擎。模型与强度从下一条消息生效，换设备或引擎请新建接力任务。</small>':''}
           <label class="group-fields">运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
@@ -8981,6 +9038,8 @@ SOFTWARE.
     if ((locked || nativeDefault) && !hosts.includes(initialHost)) device.add(new Option(initialHost.label+' (离线)',initialHost.id));
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
+    const refresh=byId('refresh-models');
+    const taskLogin=bindTaskLogin(byId('task-login-direct'),refresh,host,()=>engine);
     const engines=byId('task-engines');
     const login=()=>engine==='orca' && root?clientUI.login(device.value,model.value):'';
     const example=byId('task-example');
@@ -9018,11 +9077,13 @@ SOFTWARE.
       const unavailable=direct && directIssue({runtime:'direct',agent:engine,model:id,effort},host());
       const mismatch=direct && directMismatch(host(),engine,id,effort);
       const note=byId('task-login');
+      const loginHint=taskLogin.sync();
       note.hidden=!direct && !root;
       if (direct) {
         note.textContent=online && !editing && !preferredDirectAgent(host())?directSetupHint(host()):unavailable || (host().directStatus?.[engine]==='ready'?
           directAgentName(engine)+' · '+(id==='default'?'跟随 CLI 默认模型':id):
           directStatusLabel(host(),engine)+' · 请先在运行设备确认 CLI 登录状态。');
+        if (loginHint) note.textContent=loginHint;
       } else if (root) {
         note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
@@ -9055,7 +9116,7 @@ SOFTWARE.
       const deviceHost=host();
       const {available,selected}=taskModelOptions(deviceHost,models,preferred);
       const direct=engine!=='orca';
-      byId('refresh-models').hidden=!deviceHost.directEngines;
+      refresh.hidden=!deviceHost.directEngines;
       engines.hidden=bound || (editing && !deviceHost.directEngines && !direct);
       const choices=handoff?['codex','antigravity']:['codex','antigravity','orca'];
       engines.innerHTML=engines.hidden?'':'<span aria-hidden="true">运行方式</span>'+choices.map(key=>{
@@ -9123,14 +9184,17 @@ SOFTWARE.
       paintModels(model.value,false,true);
     }
     watchDirectCatalog(model,()=>[host()],refreshSelection);
-    byId('refresh-models').onclick=async e=>{
-      const btn=e.currentTarget;
+    refresh.onclick=async e=>{
+      const btn=e.currentTarget, id=device.value;
       btn.disabled=true;btn.textContent='正在刷新…';
       try {
-        await refreshModelCatalog(device.value);
-        if (model.isConnected && modal.open) refreshSelection();
-      } catch {showToast('刷新失败，请检查设备连接');}
-      finally {btn.disabled=false;btn.textContent='刷新直连模型';}
+        await refreshModelCatalog(id);
+        if (model.isConnected && modal.open && device.value===id) {
+          taskLogin.recheck(id);
+          refreshSelection();
+        }
+      } catch {if (model.isConnected && modal.open && device.value===id) showToast('刷新失败，请检查设备连接');}
+      finally {btn.disabled=false;if (model.isConnected && modal.open) taskLogin.sync();}
     };
     if (root && models.length && clientLocal(ui.snap)) clientUI.read().then(()=>{
       if (model.isConnected && modal.open) paintModels(model.value,first && !configDirty && !text.value.trim(),configDirty);
@@ -16420,14 +16484,20 @@ SOFTWARE.
       ta.value = txt;
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      if (ok) {
-        showToast(customToast);
-        return true;
+      // A modal makes the document body inert. Keep the fallback inside it.
+      const container=document.querySelector('dialog[open]') || document.body;
+      container.appendChild(ta);
+      const previous=document.activeElement;
+      try {
+        ta.focus({preventScroll:true});
+        ta.select();
+        if (document.execCommand('copy')) {
+          showToast(customToast);
+          return true;
+        }
+      } finally {
+        ta.remove();
+        previous?.focus({preventScroll:true});
       }
     } catch {}
 

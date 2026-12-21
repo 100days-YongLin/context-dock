@@ -8,8 +8,56 @@
   }
 
   function directLoginHint(host,agent) {
-    const command=agent==='codex'?'codex login':'agy';
+    const command=agent==='codex'?'codex login':'agy login';
     return '请在「'+host.label+'」的终端运行 '+command+'，按提示登录后刷新模型。';
+  }
+
+  function canOpenDirectLogin(id) {
+    const snap=ui.snap;
+    return accessDashboard() && !!id && id!=='auto' && (snap.hubMode==='local' ? id==='local' :
+      snap.hubConfig?.enabled!==false && id===snap.hubConfig?.workerId);
+  }
+
+  // Scope the terminal acknowledgement to this dialog and the selected device.
+  function bindTaskLogin(button,refresh,selected,agent) {
+    const command='agy login', states=new Map();
+    const eligible=h=>agent()==='antigravity' && h.online && h.directEngines?.antigravity===true &&
+      !['ready','missing'].includes(h.directStatus?.antigravity);
+    function sync() {
+      const h=selected(), show=eligible(h);
+      button.hidden=!show;
+      if (!refresh.disabled) refresh.textContent=show?'重新检测':'刷新直连模型';
+      if (!show) {
+        if (h.directStatus?.antigravity==='ready') states.delete(h.id);
+        return '';
+      }
+      const state=states.get(h.id);
+      const local=canOpenDirectLogin(h.id) && state!=='fallback';
+      button.dataset.host=h.id;
+      button.dataset.mode=local?'open':'copy';
+      button.disabled=state==='opening' || state==='opened';
+      button.textContent=state==='opening'?'正在打开…':state==='opened'?'已打开终端':local?'登录 Antigravity':'复制登录命令';
+      button.title=local?'在本机终端运行 '+command:'复制 '+command+'，在「'+h.label+'」的终端运行';
+      if (state==='opened') return '请在本机终端完成登录，然后点「重新检测」。';
+      const status=h.directStatus?.antigravity;
+      const reason=state==='fallback'?'未确认终端已打开':status==='signed-out'?'未登录':
+        status==='error'?'探测失败，登录状态未知':'登录状态未确认';
+      return reason+'。'+(local?'需要登录时可打开本机终端运行 ':'请在「'+h.label+'」的终端运行 ')+command+'，完成后点「重新检测」。';
+    }
+    button.onclick=async()=>{
+      const h=selected();
+      if (button.disabled || button.hidden || !eligible(h) || h.id!==button.dataset.host) return;
+      if (button.dataset.mode==='copy') return copyText(command,'已复制，请在「'+h.label+'」的终端运行');
+      if (!canOpenDirectLogin(h.id)) return sync();
+      states.set(h.id,'opening');
+      sync();
+      try {
+        const result=await callHub('mindflow.loginDirect',{agent:'antigravity',host:h.id});
+        states.set(h.id,result?.opened===true?'opened':'fallback');
+      } catch { states.set(h.id,'fallback'); }
+      if (button.isConnected && selected().id===h.id && eligible(selected())) byId('task-login').textContent=sync();
+    };
+    return {sync,recheck(id){if (states.get(id)==='opened') states.delete(id);}};
   }
 
   function directChoices(host,agent) {

@@ -3,6 +3,8 @@ import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
 import * as canvasFeishu from './feishu-sync.mjs'
 import { execFile } from 'node:child_process'
+import os from 'node:os'
+import { executable } from './direct-catalog-cli.mjs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
@@ -102,6 +104,38 @@ function localFileDirectory(vaultDir,input,extra) {
   return route.workDir
 }
 
+// Only the strict same-origin Dashboard route supplies the login flag.
+async function dashboardLogin(vaultDir,input,extra) {
+  const denied=()=>Object.assign(Error('仅限本机 Dashboard 登录，请在目标设备运行 agy login'),{statusCode:403})
+  if (extra.localDashboard!==true || extra.directLogin!==true || extra.clientOnly || extra.workerHub) throw denied()
+  if (!input || typeof input!=='object' || Array.isArray(input) || Object.keys(input).length!==2 ||
+      !Object.hasOwn(input,'agent') || !Object.hasOwn(input,'host') || input.agent!=='antigravity' ||
+      typeof input.host!=='string' || !input.host || input.host==='auto') throw Error('无效的登录请求')
+  const cfg=getHubConfig(vaultDir)
+  if (input.host!==(cfg.enabled ? cfg.workerId : 'local')) throw denied()
+
+  // Match the catalog, but never launch a custom PATH wrapper or a command from the request.
+  const file=executable('agy')
+  if (process.platform!=='darwin' || !file || !path.isAbsolute(file) ||
+      ![path.join(os.homedir(),'.local/bin/agy'),'/opt/homebrew/bin/agy','/usr/local/bin/agy'].includes(file))
+    throw Error('无法打开本机登录，请在目标设备运行 agy login')
+  const script=`on run argv
+  set cli to quoted form of (item 1 of argv)
+  tell application id "com.apple.Terminal"
+    do script (cli & " login")
+    activate
+  end tell
+end run`
+  try {
+    await execFileAsync('/usr/bin/osascript',['-e',script,file],{
+      env:{PATH:'/usr/bin:/bin'},timeout:30000
+    })
+  } catch {
+    throw Error('无法确认终端已打开，请检查终端或在目标设备运行 agy login')
+  }
+  return {opened:true}
+}
+
 async function dashboardExecution(vaultDir,action,input,extra) {
   if (extra.localDashboard!==true || extra.clientOnly || extra.workerHub)
     throw Object.assign(Error('仅限本机 Dashboard 选择执行设备'),{statusCode:403})
@@ -155,6 +189,8 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
   let vaultDir = getMountedVaultDir()
 
   switch (action) {
+    case 'mindflow.loginDirect':
+      return dashboardLogin(vaultDir,payload,extra)
     case 'mindflow.executionCatalog':
     case 'mindflow.configureExecution':
       return dashboardExecution(vaultDir,action,payload,extra)

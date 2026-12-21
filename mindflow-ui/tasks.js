@@ -104,6 +104,7 @@
         </section>
         <section class="mf-section">
           <div id="orca-options"><div class="model-heading"><strong>运行设置</strong>
+          <button class="mini-tool" type="button" id="task-login-direct" aria-describedby="task-login" hidden></button>
           <button class="mini-tool" type="button" id="refresh-models" hidden>刷新直连模型</button></div>
           ${locked?'<small>会话已绑定设备和引擎。模型与强度从下一条消息生效，换设备或引擎请新建接力任务。</small>':''}
           <label class="group-fields">运行设备<select id="task-host" ${locked?'disabled':''}>${hosts.map(h=>`<option value="${esc(h.id)}">${esc(stripLeadingEmoji(h.label))} (${h.online?'在线':'离线'})</option>`).join('') || '<option value="auto">自动选择 (离线)</option>'}</select></label>
@@ -136,6 +137,8 @@
     if ((locked || nativeDefault) && !hosts.includes(initialHost)) device.add(new Option(initialHost.label+' (离线)',initialHost.id));
     if (initialHost) device.value=initialHost.id;
     const host=()=>findHostMeta(device.value);
+    const refresh=byId('refresh-models');
+    const taskLogin=bindTaskLogin(byId('task-login-direct'),refresh,host,()=>engine);
     const engines=byId('task-engines');
     const login=()=>engine==='orca' && root?clientUI.login(device.value,model.value):'';
     const example=byId('task-example');
@@ -173,11 +176,13 @@
       const unavailable=direct && directIssue({runtime:'direct',agent:engine,model:id,effort},host());
       const mismatch=direct && directMismatch(host(),engine,id,effort);
       const note=byId('task-login');
+      const loginHint=taskLogin.sync();
       note.hidden=!direct && !root;
       if (direct) {
         note.textContent=online && !editing && !preferredDirectAgent(host())?directSetupHint(host()):unavailable || (host().directStatus?.[engine]==='ready'?
           directAgentName(engine)+' · '+(id==='default'?'跟随 CLI 默认模型':id):
           directStatusLabel(host(),engine)+' · 请先在运行设备确认 CLI 登录状态。');
+        if (loginHint) note.textContent=loginHint;
       } else if (root) {
         note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
@@ -210,7 +215,7 @@
       const deviceHost=host();
       const {available,selected}=taskModelOptions(deviceHost,models,preferred);
       const direct=engine!=='orca';
-      byId('refresh-models').hidden=!deviceHost.directEngines;
+      refresh.hidden=!deviceHost.directEngines;
       engines.hidden=bound || (editing && !deviceHost.directEngines && !direct);
       const choices=handoff?['codex','antigravity']:['codex','antigravity','orca'];
       engines.innerHTML=engines.hidden?'':'<span aria-hidden="true">运行方式</span>'+choices.map(key=>{
@@ -278,14 +283,17 @@
       paintModels(model.value,false,true);
     }
     watchDirectCatalog(model,()=>[host()],refreshSelection);
-    byId('refresh-models').onclick=async e=>{
-      const btn=e.currentTarget;
+    refresh.onclick=async e=>{
+      const btn=e.currentTarget, id=device.value;
       btn.disabled=true;btn.textContent='正在刷新…';
       try {
-        await refreshModelCatalog(device.value);
-        if (model.isConnected && modal.open) refreshSelection();
-      } catch {showToast('刷新失败，请检查设备连接');}
-      finally {btn.disabled=false;btn.textContent='刷新直连模型';}
+        await refreshModelCatalog(id);
+        if (model.isConnected && modal.open && device.value===id) {
+          taskLogin.recheck(id);
+          refreshSelection();
+        }
+      } catch {if (model.isConnected && modal.open && device.value===id) showToast('刷新失败，请检查设备连接');}
+      finally {btn.disabled=false;if (model.isConnected && modal.open) taskLogin.sync();}
     };
     if (root && models.length && clientLocal(ui.snap)) clientUI.read().then(()=>{
       if (model.isConnected && modal.open) paintModels(model.value,first && !configDirty && !text.value.trim(),configDirty);

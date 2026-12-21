@@ -120,6 +120,12 @@ SOFTWARE.
     }
     const client=name==='mindflow.client', browser=name==='mindflow.browser', mobile=name==='mindflow.mobile';
     const access=name==='mindflow.getAccessMode' || name==='mindflow.setAccessMode';
+    const directLogin=name==='mindflow.loginDirect';
+    if (directLogin) {
+      if (input?.agent!=='antigravity' || !canOpenDirectLogin(input.host) || Object.keys(input).length!==2)
+        throw Error('请在目标设备运行 agy login');
+      input={agent:'antigravity',host:input.host};
+    }
     const execution=name==='mindflow.executionCatalog' || name==='mindflow.configureExecution';
     if (access) {
       if (!accessDashboard()) throw Error('仅限本机 Dashboard 管理直连权限');
@@ -165,7 +171,7 @@ SOFTWARE.
     // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
     const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
     // The local Dashboard waits up to 55 seconds for the macOS permission dialog.
-    const timeoutMs=name==='mindflow.setAccessMode' ? 65000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
+    const timeoutMs=name==='mindflow.setAccessMode' ? 65000 : directLogin ? 35000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
       isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
       ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
@@ -185,8 +191,8 @@ SOFTWARE.
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
-      ...((mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
+      redirect: directLogin || access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
+      ...((directLogin || mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),

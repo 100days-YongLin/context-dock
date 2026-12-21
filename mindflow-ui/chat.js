@@ -1787,14 +1787,20 @@
       ta.value = txt;
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      if (ok) {
-        showToast(customToast);
-        return true;
+      // A modal makes the document body inert. Keep the fallback inside it.
+      const container=document.querySelector('dialog[open]') || document.body;
+      container.appendChild(ta);
+      const previous=document.activeElement;
+      try {
+        ta.focus({preventScroll:true});
+        ta.select();
+        if (document.execCommand('copy')) {
+          showToast(customToast);
+          return true;
+        }
+      } finally {
+        ta.remove();
+        previous?.focus({preventScroll:true});
       }
     } catch {}
 

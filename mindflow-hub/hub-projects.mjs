@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import {projectPull} from './hub-project-sync.mjs'
 import {sessionDir} from './hub-worker-routing.mjs'
 import {observeChatProgress,progressFor} from './hub-progress.mjs'
@@ -42,6 +43,30 @@ function matchesSession(w,n,root) {
     (!live.agent || live.agent===(n.launchedAgent || n.agent))
 }
 
+// Only an operator on the Hub can install this file. Read on every check,
+// including claim and commit, so removing it revokes an outstanding selection.
+function localHistoryGrant(dataDir,source,workDir,history) {
+  let fd
+  try {
+    const dir=fs.lstatSync(dataDir)
+    if (!dir.isDirectory() || dir.uid!==process.getuid() || (dir.mode & 0o022)) return
+    const {O_RDONLY,O_NOFOLLOW,O_NONBLOCK}=fs.constants
+    fd=fs.openSync(path.join(dataDir,'local-history-grant.json'),O_RDONLY|O_NOFOLLOW|O_NONBLOCK)
+    const st=fs.fstatSync(fd)
+    if (!st.isFile() || st.uid!==dir.uid || (st.mode & 0o7777)!==0o600 ||
+        st.nlink!==1 || !st.size || st.size>16384) return
+    const bytes=Buffer.alloc(st.size+1)
+    if (fs.readSync(fd,bytes)!==st.size) return
+    const grant=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,st.size)))
+    if (grant?.version!==1 || Object.keys(grant).length!==7 || grant.workDir!==workDir ||
+        !Object.entries(source).every(([k,v])=>grant[k]===v) ||
+        typeof grant.historyHash!=='string') return
+    const historyHash=createHash('sha256').update(history.handoff(source),'utf8').digest('hex')
+    if (grant.historyHash!==historyHash) return
+    return {localOnly:true,workDir,historyHash}
+  } catch { return } finally { if (fd!==undefined) fs.closeSync(fd) }
+}
+
 // Never trust a path, account or repository supplied by the control client.
 // History and project bytes live outside the graph, scoped by the exact binding.
 export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dispatch,
@@ -60,14 +85,32 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
   }
   // A native-only heartbeat contains no legacy sessions. Absence cannot
   // establish idleness or a directory. Only reuse evidence from the exact
-  // archived binding, and only under a current Worker grant.
+  // archived binding with a Worker root or explicit Hub-local authorization.
   function archived(state,page,node) {
     if (!nativeOnly || !eligible(node) || isDirectSid(node.orcaSessionId) || node.runtime==='direct' ||
         !idle(progressFor(state,node))) return
     const source=sourceOf(page,node),row=saved(state,source)
-    if (!row || !valid(row.projectId) || uploading.has(ref(source)) ||
+    if (uploading.has(ref(source)) ||
         !source.host || ['auto','local'].includes(source.host)) return
     const w=workers.get(source.host)
+    if (!Object.hasOwn(state.projectBindings || {},ref(source))) {
+      const dir=node.workDir || page.workDir
+      if (!w || !fresh(w) || !w.historyOnly || !w.accessMode || !visible(node) ||
+          !dir || typeof dir!=='string' || dir==='/' || !path.isAbsolute(dir) || path.resolve(dir)!==dir ||
+          dir.trim()!==dir || /[\x00-\x1f\x7f]/.test(dir) ||
+          (node.workDirHost && node.workDirHost!==source.host) ||
+          (!node.workDir && page.projectHost && page.projectHost!==source.host) ||
+          [node.host,node.sessionHost,node.launchedHost].some(h=>h && !['auto','local',source.host].includes(h)) ||
+          node.executionHistory?.some(h=>h.orcaSessionId===source.orcaSessionId)) return
+      const grant=localHistoryGrant(dataDir,source,dir,history)
+      if (!grant || state.pages.filter(p=>p.id===page.id).length!==1 ||
+          page.nodes.filter(n=>n.id===node.id).length!==1 ||
+          state.pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId===source.orcaSessionId).length!==1 ||
+          [...workers.values()].some(other=>fresh(other) && (other.queueRows?.has(source.orcaSessionId) ||
+            other.agents.some(a=>a.orcaSessionId===source.orcaSessionId)))) return
+      return grant
+    }
+    if (!row || !valid(row.projectId)) return
     if (fresh(w) && (!w.historyOnly || w.queueRows?.has(source.orcaSessionId) ||
         w.agents.some(a=>a.orcaSessionId===source.orcaSessionId) ||
         !w.snapshotProjects.includes(row.projectId))) return
@@ -83,7 +126,7 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     const prior=saved(state,source)
     if (nativeOnly && source.host===w.id && !w.queueRows?.has(node.orcaSessionId)) {
       const proof=archived(state,page,node)
-      if (!proof) return
+      if (!proof || proof.localOnly) return proof
       const root=originalRoot(page,node,w,!page.projectHost && page.workDir)
       if (root?.projectId===proof.projectId && prior.localIdle===key([root.workDir])) return root
       // Without path evidence, even the original machine must restore in isolation.
@@ -163,7 +206,7 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     const active=new Map(w.agents.map(a=>[a.orcaSessionId,a]))
     const projectSync=[]
     for (const p of state.pages) for (const n of p.nodes) {
-      if (!eligible(n) || owner(n)!==w.id || !visible(active.get(n.orcaSessionId)) ||
+      if (!eligible(n) || n.executionHistory?.some(h=>h.localOnly) || owner(n)!==w.id || !visible(active.get(n.orcaSessionId)) ||
           nativeOnly && !isDirectSid(n.orcaSessionId)) continue
       const source=sourceOf(p,n)
       const projectId=saved(state,source)?.projectId
@@ -180,7 +223,8 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     const w=workers.get(workerId)
     const page=st.pages.find(p=>p.id===pageId)
     const node=page?.nodes.find(n=>n.id===nodeId)
-    if ((nativeOnly && !isDirectSid(orcaSessionId)) || !eligible(node) || !fresh(w) || !w.snapshotProjects?.includes(projectId) ||
+    if ((nativeOnly && !isDirectSid(orcaSessionId)) || !eligible(node) || node.executionHistory?.some(h=>h.localOnly) ||
+        !fresh(w) || !w.snapshotProjects?.includes(projectId) ||
         owner(node)!==workerId || node.orcaSessionId!==orcaSessionId ||
         w.agents.filter(a=>a.orcaSessionId===orcaSessionId).length!==1) deny()
     if (st.pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId===orcaSessionId).length!==1 ||

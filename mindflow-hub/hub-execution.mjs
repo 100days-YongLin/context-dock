@@ -88,9 +88,10 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     return ''
   }
   function authorized(state,page,n,w) {
-    if (!w) return false
+    if (!w || (n.executionHistory?.some(h=>h.localOnly) && owner(n)!==w.id)) return false
     if (legacy(n)) {
       const proof=projects.archived(state,page,n)
+      if (proof?.localOnly) return w.id===owner(n)
       if (!proof || !w.snapshotProjects?.includes(proof.projectId)) return false
       if (owner(n)!==w.id) return !!proof.id
     }
@@ -115,6 +116,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     const src=sourceOf(page,node),history=projects.handoff(src)
     if (!history) fail('请先同步原会话历史')
     const local=projects.local(state,page,node,workers.get(config.workerId))
+    if (local?.localOnly && digest(history)!==local.historyHash) fail('原会话历史已变化')
     const meta=projects.saved(state,src)
     return {...config,...src,...(local?.workDir ? {...local,historyHash:digest(history)}
       : {projectId:meta.projectId,id:meta.id,...(legacy(node) && {contextHash:digest(history)})})}
@@ -196,7 +198,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
       fail('接力来源或项目快照已变化，请重新选择')
     if (pin.historyHash) {
       const local=projects.local(state,page,node,w)
-      if (!local || local.workDir!==pin.workDir || local.projectId!==pin.projectId ||
+      if (!local || local.localOnly!==pin.localOnly || local.workDir!==pin.workDir || local.projectId!==pin.projectId ||
           digest(projects.handoff(pin))!==pin.historyHash) fail('原目录授权或对话历史已变化，请重新选择')
     } else if (!meta?.id || meta.projectId!==pin.projectId || meta.id!==pin.id)
       fail('接力来源或项目快照已变化，请重新选择')
@@ -285,10 +287,10 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     }
     if (pin.historyHash) {
       const grant=projects.local(st,page,node,workers.get(pin.workerId))
-      if (grant?.workDir!==pin.workDir || grant.projectId!==pin.projectId)
+      if (grant?.workDir!==pin.workDir || grant.localOnly!==pin.localOnly || grant.projectId!==pin.projectId)
         throw Error('原目录授权已变化，请核对新会话')
     }
-    ;(node.executionHistory ??= []).push(sourceOf(page,node))
+    ;(node.executionHistory ??= []).push({...sourceOf(page,node),...(pin.localOnly && {localOnly:true})})
     Object.assign(node,{host:pin.workerId,workDir:result.execWorkDir,workDirHost:pin.workerId,
       runtime:'direct',agent:'codex',model:pin.model,effort:pin.effort,backgroundBrowser:pin.backgroundBrowser,
       sessionHost:pin.workerId,launchedHost:pin.workerId,launchedAgent:'codex',launchedModel:pin.model,

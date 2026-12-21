@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
+import {createProjectHistory} from '../mindflow-hub/project-history.mjs'
 import {hubExecution} from '../mindflow-hub/hub-execution.mjs'
 import {hubProjects} from '../mindflow-hub/hub-projects.mjs'
 import {hubAccess} from '../mindflow-hub/hub-access.mjs'
@@ -61,7 +62,7 @@ async function fixture(t,{local=false,source=mac,state='done'}={}) {
     beforeCommit()
     save(st=>{execution.commit(st,st.pages[0],task(st),pin,receipt);return st})
   }
-  return {read,save,show,prepare,send,jobs,execution,workers,projects}
+  return {dataDir,read,save,show,prepare,send,jobs,execution,workers,projects}
 }
 
 test('native-only previews without persisting, then restores a hostless legacy snapshot on the default machine',async t=>{
@@ -174,4 +175,137 @@ test('an offline former owner is not required to select MacBook via the authoriz
   await send()
   assert.equal(jobs[0].workerId,mac)
   assert.equal(jobs[0].type,'direct:snapshot')
+})
+
+async function localGrantFixture(t) {
+  const hub=await fixture(t,{local:true})
+  const {save,workers,projects,dataDir}=hub
+  save(st=>{delete st.projectBindings;return st})
+  const worker=workers.get(mac)
+  worker.projects=[]
+  worker.snapshotProjects=[]
+  const source={pageId:'board',nodeId:'main',host:mac,orcaSessionId:old}
+  const file=path.join(dataDir,'local-history-grant.json')
+  const historyHash=createHash('sha256').update(projects.handoff(source),'utf8').digest('hex')
+  const grant={version:1,...source,workDir,historyHash}
+  const install=(patch={})=>fs.writeFileSync(file,JSON.stringify({...grant,...patch}),{mode:0o600})
+  return {...hub,worker,grant,install,file}
+}
+
+test('private history grant is local only, expires on rebind and never schedules project bytes',async t=>{
+  const {show,read,prepare,send,jobs,execution,worker,projects,install,grant}=await localGrantFixture(t)
+  assert.equal(show().executionPending,undefined)
+  assert.throws(()=>execution.action({...query,grant},true))
+  install()
+  assert.deepEqual(execution.action(query,false).workers.map(w=>w.workerId),[mac])
+  assert.throws(()=>execution.action({...query,workerId:mini,model:'default'},true))
+  assert.equal(show().executionWorkerId,mac)
+  assert.equal(show().historyHash,undefined)
+  assert.throws(()=>prepare({...request,targetWorkDir:'/other'}))
+  assert.throws(()=>prepare(request,'queued'))
+  assert.equal(jobs.length,0)
+  const pin=prepare()
+  assert.equal(pin.historyHash,grant.historyHash)
+  await send(pin)
+  assert.equal(jobs.length,1)
+  assert.equal(jobs[0].type,'direct:runNode')
+  assert.equal(jobs[0].workerId,mac)
+  assert.equal(jobs[0].payload.workDir,workDir)
+  assert.equal(jobs[0].payload.projectSnapshot,undefined)
+  assert.match(jobs[0].payload.node.teamRoster,/previous background/)
+  const st=read(),n=task(st)
+  assert.equal(n.orcaSessionId,next)
+  assert.equal(st.projectBindings,undefined)
+  assert.equal(projects.previous(st.pages[0],n,{previous:0}).entries[0].text,'previous background')
+  await assert.rejects(send(pin))
+  assert.equal(jobs.length,1)
+  const live={orcaSessionId:next,agent:'codex',workDir,state:'done'}
+  worker.agents=[live]
+  worker.queueRows.set(next,{live})
+  worker.snapshotProjects=['fixture']
+  worker.projects=[{id:'fixture',workDir}]
+  assert.deepEqual(projects.targets(st,worker).projectSync,[])
+  await assert.rejects(projects.sync({...query,workerId:mac,projectId:'fixture',orcaSessionId:next,
+    chat:{orcaSessionId:next,state:'done'}}))
+  assert.deepEqual(execution.action({...query,expectedSessionId:next},false).workers.map(w=>w.workerId),[mac])
+})
+
+test('private grant refuses wrong scope, stale archive, unsafe files and revocation before claim',async t=>{
+  const {show,prepare,send,jobs,worker,workers,install,file,save,read}=await localGrantFixture(t)
+  for (const patch of [{pageId:'wrong'},{nodeId:'wrong'},{host:mini},{orcaSessionId:'wrong'},
+    {workDir:'/other'},{historyHash:'a'.repeat(64)},{version:2},{projectId:'fixture'}]) {
+    install(patch)
+    assert.equal(show().executionPending,undefined)
+  }
+  install()
+  fs.chmodSync(file,0o644)
+  assert.throws(()=>prepare())
+  fs.chmodSync(file,0o600)
+  fs.linkSync(file,file+'.copy')
+  assert.throws(()=>prepare())
+  fs.unlinkSync(file)
+  fs.symlinkSync(file+'.copy',file)
+  assert.throws(()=>prepare())
+  fs.unlinkSync(file)
+  install()
+  worker.historyOnly=false
+  assert.throws(()=>prepare())
+  worker.historyOnly=true
+  workers.get(mini).agents.push({orcaSessionId:old,state:'done'})
+  assert.throws(()=>prepare())
+  workers.get(mini).agents=[]
+  const original=read()
+  for (const change of [st=>st.pages[0].nodes.push({...task(st),id:'other'}),
+    st=>st.sessionProgress={},st=>Object.values(st.sessionProgress)[0].state='working',
+    st=>task(st).workDir='/changed',st=>task(st).hasPendingQuestion=true,
+    st=>task(st).messageQueue=[{id:'keep'}],st=>task(st).sessionBlocked=true]) {
+    save(st=>{change(st);return st})
+    assert.throws(()=>prepare())
+    save(()=>structuredClone(original))
+  }
+  const pin=prepare()
+  fs.unlinkSync(file)
+  await assert.rejects(send(pin))
+  assert.equal(jobs.length,0)
+})
+
+test('grant revoked before receipt preserves uncertain launch and never retries',async t=>{
+  const {prepare,send,jobs,read,install,file}=await localGrantFixture(t)
+  install()
+  const pin=prepare()
+  await assert.rejects(send(pin,()=>fs.unlinkSync(file)))
+  assert.equal(task(read()).orcaSessionId,old)
+  assert.ok(task(read()).executionAttempt)
+  install()
+  await assert.rejects(send(pin))
+  assert.equal(jobs.length,1)
+})
+
+test('a newly archived turn invalidates the grant even if the original binding is unchanged',async t=>{
+  const {dataDir,grant,install,prepare,send,jobs}=await localGrantFixture(t)
+  install()
+  const pin=prepare()
+  const history=createProjectHistory({dataDir})
+  assert.ok(history.record(grant,{orcaSessionId:old,state:'done',updatedAt:40,epoch:1,
+    entries:[{kind:'message',role:'user',text:'later turn',ordinal:2}]}))
+  assert.throws(()=>prepare())
+  await assert.rejects(send(pin))
+  assert.equal(jobs.length,0)
+})
+
+test('grant requires raw UTF-8 history and a current device access report in a non-writable data directory',async t=>{
+  const {dataDir,projects,grant,install,prepare,worker}=await localGrantFixture(t)
+  install({historyHash:createHash('sha256').update(JSON.stringify(projects.handoff(grant))).digest('hex')})
+  assert.throws(()=>prepare())
+  install()
+  fs.chmodSync(dataDir,0o775)
+  assert.throws(()=>prepare())
+  fs.chmodSync(dataDir,0o755)
+  const access=hubAccess({dataDir,fresh:Boolean})
+  access.report(worker,{accessMode:'default'})
+  assert.throws(()=>prepare())
+  for (const accessMode of ['default','full']) {
+    access.report(worker,{accessLimit:true,accessMode})
+    assert.equal(prepare().historyHash,grant.historyHash)
+  }
 })

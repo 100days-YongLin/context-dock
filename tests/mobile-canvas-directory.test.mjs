@@ -76,7 +76,7 @@ test('no directory on single-page grants, no page expansion, no raw paths, dupli
   snap.pages[2].title='/private/path'
   const single={...share,allPages:false}
   const one=await get(snap,{},single)
-  assert.deepEqual(one,{pages:[{id:'match',title:'',nodes:[]}],activePageId:'match'})
+  assert.deepEqual(one,{activeOverview:{count:0,parts:[]},pages:[{id:'match',title:'',nodes:[]}],activePageId:'match'})
   await assert.rejects(get(snap,{pageId:'manual'},single))
   await assert.rejects(get(snap,{allPages:true},single))
   await assert.rejects(get(snap,{groupId:'custom:private-team'}))

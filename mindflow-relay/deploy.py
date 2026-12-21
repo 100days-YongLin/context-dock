@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 SOURCES = ('server.mjs', 'auth.mjs', 'broker.mjs', 'hub-device.mjs', 'mobile/mobile-cloud.mjs',
-           'mobile/mobile-actions.mjs', 'mobile/mobile-chat-images.mjs')
+           'mobile/mobile-actions.mjs', 'mobile/mobile-chat-images.mjs', 'mobile/mobile-overview.mjs')
 
 
 def bundle():

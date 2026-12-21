@@ -13,7 +13,7 @@ const send={...target,promptOverride:' ordinary ',requestId:'one',runtime:'direc
 function fixture() {
   const node={id:'n',host:'w',sessionHost:'w',orcaSessionId:'s',liveState:'working',runtime:'direct',agent:'codex'}
   const page={id:'p',title:'fixture',nodes:[node],workDir:'/private'}
-  const snap={pages:[page,{id:'b',nodes:[{...node,title:'private-other'}]}],
+  const snap={pages:[page,{id:'b',nodes:[{...node,title:'Other task',prompt:'private-other',lastAssistantMessage:'private-other'}]}],
     catalog:{hosts:[{id:'w',label:'Work Mac',online:true}]},
     orcaSessions:[{host:'wrong',orcaSessionId:'different',lastActivityAt:100},
       {host:'w',orcaSessionId:'s',lastActivityAt:1700000000000}]}
@@ -44,6 +44,8 @@ test('phone projections share one snapshot revision, scoped device activity and 
   const all=await cloud('getSnapshot',{})
   assert.deepEqual(all.pages,view.pages)
   assert.equal(all.canvasIndex.length,2)
+  assert.deepEqual(view.activeOverview.parts.map(p=>p.pageId),['p'])
+  assert.equal(all.activeOverview.parts.find(p=>p.pageId==='b').nodes[0].title,'Other task')
   const [n]=view.pages[0].nodes
   assert.equal(n.host,'Work Mac')
   assert.equal(n.lastActivityAt,'2023-11-14T22:13:20.000Z')

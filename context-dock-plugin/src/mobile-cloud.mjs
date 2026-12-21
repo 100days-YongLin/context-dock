@@ -9,7 +9,7 @@ import path from 'node:path'
 import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as pause} from 'node:timers/promises'
 export {mobileHistoryCursor,mobileImageMutation,mobileQueueMutation,mobileSteerMutation} from './mobile-actions.mjs'
-import {findMobilePage,mobileAction} from './mobile-actions.mjs'
+import {findMobilePage,mobileAction,mobileSnapshot} from './mobile-actions.mjs'
 
 const base='https://teuriwrjljmy.sealoshzh.site/mindflow/'
 const MiB=1024*1024
@@ -117,8 +117,9 @@ async function projectCloud(s,body,call,scope) {
   if (input.pageId && input.pageId!==page.id && snap.pages.some(p=>p?.id===input.pageId))
     fail('画布标识不唯一或画布不可用，请在 Mac 核对')
   // Use the same revision for the directory and the single-page projection.
-  const view=await mobileAction({name,input:{pageId:page.id}},page.id,()=>snap,s.device,scope)
   const directory=canvasDirectory(snap,pages,s.device.canvasSecret || s.device.hash)
+  const byId=new Map(pages.map(p=>[p.id,p]))
+  const view=mobileSnapshot(snap,page.id,scope,s.device,directory.canvasIndex.map(row=>byId.get(row.id)))
   view.pages[0].title=directory.canvasIndex.find(row=>row.id===page.id).title
   return {...view,allPages:true,...directory}
 }

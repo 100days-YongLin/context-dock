@@ -135,6 +135,22 @@ test('revoke while preflighting prevents write, and unsafe mappings cannot grant
   assert.throws(()=>createServer({dir,hubConfig}),/配置无效/)
 })
 
+test('cold start and snapshot keep overview partitions within the authenticated grant',async t=>{
+  for (const all of [false,true]) {
+    const {post,request,snapshot,calls}=await fixture(t,all)
+    for (const page of snapshot.pages) page.nodes[0].liveState='working'
+    const {initialSnapshot}=await post('devices',{initialSnapshot:true})
+    const view=initialSnapshot.output.activeOverview
+    assert.equal(view.count,all?2:1)
+    assert.deepEqual(view.parts.map(p=>p.pageId),all?['p','second']:['p'])
+    assert.equal(calls.length,1)
+    assert.deepEqual((await request('getSnapshot')).output.activeOverview,view)
+    assert.equal(calls.length,2)
+    if (!all) assert.doesNotMatch(JSON.stringify(view),/second/)
+    assert.equal((await request('getSnapshot',{activeOverview:{}})).ok,false)
+  }
+})
+
 test('only an explicit all-pages grant can change boards, returning one graph at a time',async t=>{
   const {request}=await fixture(t,true)
   const first=(await request('getSnapshot')).output

@@ -97,6 +97,7 @@ class Binding(unittest.TestCase):
         self.assertIn(f'{release}/app:/app:ro', options)
         self.assertTrue((release/'app/hub-device.mjs').is_file())
         self.assertTrue((release/'mobile/mobile-cloud.mjs').is_file())
+        self.assertTrue((release/'mobile/mobile-overview.mjs').is_file())
         self.assertTrue(all(f.suffix == '.mjs' for f in (release/'mobile').iterdir()))
         self.assertNotIn(str(self.vault), str(options))
         self.assertNotIn('MINDFLOW_RELAY_HUB_CONFIG', str(options))
@@ -121,6 +122,7 @@ class Binding(unittest.TestCase):
             path.write_text(source)
         self.assertTrue((out/'mobile/direct-orca-archive.mjs').is_file())
         self.assertTrue((out/'mobile/mobile-chat-images.mjs').is_file())
+        self.assertTrue((out/'mobile/mobile-overview.mjs').is_file())
         subprocess.run(['node', '--input-type=module', '-e',
                         "await import('./server.mjs'); const m=await import('./mobile/mobile-cloud.mjs');"
                         "if(typeof m.cloudAction!=='function') process.exit(1)"],

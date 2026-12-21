@@ -1,6 +1,7 @@
 import {historyHandle,historyPosition,olderToken,attachImages,imageBinding,imageData,imageHandle,queuedImages,unavailableImage} from './mobile-chat-images.mjs'
 import {restricted,staleItem,steerFields,steerMutation} from './mobile-steer.mjs'
-import {canvasId,pageTitle} from './mobile-canvases.mjs'
+import {activeOverview} from './mobile-overview.mjs'
+import {canvasId,canvasTitle,pageTitle} from './mobile-canvases.mjs'
 import {manageTask,checkManageTask,taskControls,taskMutation} from './mobile-manage-task.mjs'
 import {queueAction,checkQueue,queueControls,resolveQueue,verifyQueueResult} from './mobile-queue.mjs'
 import {catalog,configure,checkExecution,engine,pendingSelection,matchesExpectedEngine,executionFields,executionOptions,workerHandle} from './mobile-execution.mjs'
@@ -182,6 +183,11 @@ function accessInfo(n,{hub,host,device,session,uncertain}) {
   return taskAccess(n,device)
 }
 
+function queueStatus(n) {
+  return {queueCount:backlog(n).length,queuePaused:!!n.queuePaused,queueFailed:failedQueue(n),
+    blocked:blocked(n) || n.liveState==='blocked'}
+}
+
 function nodeInfo(n,owner) {
   const {host,session,device}=owner
   const label=text(device?.label || session?.hostLabel || n.hostLabel,96).trim()
@@ -189,7 +195,7 @@ function nodeInfo(n,owner) {
     ...accessInfo(n,owner),
     host:label && label!==host && !/[\\/\p{C}]/u.test(label)?label:host==='local'?'本机':host==='auto'?'自动选择':'',
     lastActivityAt:isoTime(session?.lastActivityAt,n.lastActivityAt,n.lastProgress?.lastActivityAt,session?.updatedAt,n.updatedAt),
-    ...queuedImages(n,owner),queueCount:backlog(n).length,queuePaused:!!n.queuePaused,queueFailed:failedQueue(n),
+    ...queuedImages(n,owner),...queueStatus(n),
     queuePreview:owner.mismatch || owner.executionConflict || restricted(n) || restricted(session)?[]:queuePreview(n),canQueue:canQueue(n,owner)
   }
 }
@@ -229,15 +235,19 @@ export function findMobilePage(snap,pageId) {
   return pages[0]
 }
 
-function taskLayout(n,visibleIds) {
+function taskParents(n,visibleIds) {
   const visible=id=>id!==n.id && visibleIds.has(id)
   const parentId=visible(n.parentId)?n.parentId:null
   const extra=Array.isArray(n.extraParentIds)?n.extraParentIds:[]
   const extraParentIds=[...new Set(extra.filter(id=>visible(id) && id!==parentId))]
+  return {parentId,extraParentIds}
+}
+
+function taskLayout(n,visibleIds) {
   // Offsets are relative to the automatic tree, not absolute screen positions.
   const {x,y}=n.offset || {}
   const placed=[x,y].every(v=>Number.isFinite(v) && Math.abs(v)<=100000)
-  return {parentId,extraParentIds,...(placed && {offset:{x,y}})}
+  return {...taskParents(n,visibleIds),...(placed && {offset:{x,y}})}
 }
 
 function configurable(n,owner) {
@@ -314,11 +324,39 @@ function executionView(n,pageId,snap,source,scope,device,receipt) {
     ...(fields.canConfigureExecution && {guidance:'已选择接手设备。发送普通消息后将新建 '+(agent==='codex'?'Codex':'Antigravity')+' 会话，保留原历史。'})}
 }
 
+// Only snapshot reads may include the overview. The cloud connector supplies
+// directory pages exclusively after checking an explicit all-pages grant.
+export function mobileSnapshot(snap,pageId,scope,device,pages=[findMobilePage(snap,pageId)]) {
+  const owner=lookup(snap)
+  const overview=activeOverview(snap,pages,page=>{
+    if (restricted(page)) return []
+    const rows=new Map(),seen=new Set()
+    for (const n of page.nodes) {
+      if (!canvasId(n?.id)) continue
+      if (seen.has(n.id)) {
+        rows.delete(n.id)
+        continue
+      }
+      seen.add(n.id)
+      if (!allowed(n) || restricted(n) || n.orcaSessionId && !canvasId(n.orcaSessionId)) continue
+      const source=owner(n),session=source.session
+      if (restricted(session)) continue
+      const flags=queueStatus(n)
+      if (scope.execution===true && n.executionPending && !handoffSelection(n,source,false)) flags.blocked=true
+      rows.set(n.id,{source:n,session,id:n.id,title:canvasTitle(n.title,'未命名任务'),
+        liveState:state(n.liveState),...flags,hasPendingQuestion:pending(n),
+        orcaSessionId:value(n.orcaSessionId)})
+    }
+    for (const row of rows.values()) Object.assign(row,taskParents(row.source,rows))
+    return [...rows.values()]
+  })
+  return {...view(snap,pageId,scope,device,undefined,owner),activeOverview:overview}
+}
+
 // Project every response, including mutation receipts. Never serialize Hub
 // configuration, tools, file paths, upstream inputs or unrelated sessions.
-function view(snap,pageId,scope,device,receipt) {
+function view(snap,pageId,scope,device,receipt,owner=lookup(snap)) {
   const page=findMobilePage(snap,pageId)
-  const owner=lookup(snap)
   const visible=page.nodes.filter(allowed)
   const visibleIds=new Set(visible.map(n=>n.id).filter(id=>valid(id)))
   const nodes=visible.map(n=>({
@@ -326,7 +364,7 @@ function view(snap,pageId,scope,device,receipt) {
     agent:value(n.agent),...executionFields(n),runtime:runtime(n),liveState:state(n.liveState),
     orcaSessionId:value(n.orcaSessionId),hasPendingQuestion:pending(n),
     pendingQuestionKey:value(n.pendingQuestionKey),pendingQuestionTitle:text(n.pendingQuestionTitle,300),
-    guidance:guidance(n),sessionBlocked:blocked(n),blocked:blocked(n) || n.liveState==='blocked',planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200),
+    guidance:guidance(n),sessionBlocked:blocked(n),planId:value(n.planId),lastAssistantMessage:text(n.lastAssistantMessage,1200),
     canSendImages:photoTarget(n,owner(n),scope),
     ...steerFields(n,owner(n),pageId,device),
     ...queueControls(n,owner(n),pageId,device,queueText),
@@ -684,8 +722,8 @@ export async function mobileAction(body,pageId,call,device,scope={},owner=device
 
 async function projectAction(name,input,pageId,call,device,scope) {
   const snap=await call(snapshot,{})
+  if (name===snapshot) return mobileSnapshot(snap,pageId,scope,device)
   const page=findMobilePage(snap,pageId)
-  if (name===snapshot) return view(snap,pageId,scope,device)
   const node=findTask(page,input.nodeId)
   const sid=value(node.orcaSessionId)
   if (input.expectedSessionId!==undefined && input.expectedSessionId!==sid) deny('会话已切换，请刷新')

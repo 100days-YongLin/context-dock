@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto'
 import {resolveSessionOwnerHost} from './handoff.mjs'
 import {isCodexThread} from './codex-native.mjs'
 import {isDirectSid} from './direct-store.mjs'
+import {restoredProject} from './worker-projects.mjs'
 import {createProjectHistory} from './project-history.mjs'
 import {loadProjectSnapshot,saveProjectSnapshot} from './project-snapshot.mjs'
 
@@ -134,6 +135,29 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     if (snapshot && (row.idle===true || row.archiveIdle===key([dir,row.id])))
       return {projectId:row.projectId,id:row.id}
     if (dir && row.localIdle===key([dir])) return {projectId:row.projectId}
+  }
+  // An active native session attests only its own exact directory. This
+  // proof is never a snapshot root, a cross-device grant or an offline grant.
+  function engineRoot(state,page,node,w) {
+    const sid=node.orcaSessionId
+    if (!w || w.id!==owner(node) || !fresh(w) || !w.accessMode || !eligible(node) ||
+        !visible(node) || ['auto','local'].includes(w.id)) return
+    if (!isDirectSid(sid)) {
+      if (!nativeOnly) return
+      const grant=local(state,page,node,w)
+      return grant?.workDir ? grant : undefined
+    }
+    const live=w.queueRows?.get(sid)?.live
+    const dir=node.workDir || (page.projectHost===w.id && page.workDir)
+    if (!live || !visible(live) || !idle(live) || live.orcaSessionId!==sid ||
+        !w.agents.includes(live) || w.agents.filter(a=>a.orcaSessionId===sid).length!==1 ||
+        live.agent!==node.agent || (node.launchedAgent && node.launchedAgent!==live.agent) ||
+        (node.runtime && node.runtime!=='direct') || (live.runtime && live.runtime!=='direct') ||
+        (node.workDirHost && node.workDirHost!==w.id) || live.steerTurnId ||
+        typeof dir!=='string' || !path.isAbsolute(dir) || path.resolve(dir)!==dir || dir==='/' ||
+        dir.trim()!==dir || /[\x00-\x1f\x7f]/.test(dir) || restoredProject(dir) ||
+        sessionDir(live)!==dir || [live.cwd,live.folderPath,live.workDir].some(d=>d && d!==dir)) return
+    return {workDir:dir,sourceAgent:live.agent,sourceStamp:Math.max(live.updatedAt || 0,live.lastActivityAt || 0)}
   }
   function local(state,page,node,w) {
     if (!w || !fresh(w) || !w.accessMode) return
@@ -363,6 +387,6 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     // The transcript identifies the old binding for local audit only.
     return {projectId:meta.projectId,snapshot,context:context.replaceAll(source.orcaSessionId,'[原会话]')}
   }
-  return {saved,sync,report,observe,targets,transfer,archive,record,previous,link,local,archived,
+  return {saved,sync,report,observe,targets,transfer,archive,record,previous,link,local,engineRoot,archived,
     handoff:source=>history.handoff(source),uploading:source=>uploading.has(ref(source))}
 }

@@ -3,6 +3,7 @@ import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgre
 import {hubAccess,executionPayload,taskScope} from './hub-access.mjs'
 import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {hubNativePolicy} from './hub-native-policy.mjs'
+import {validModelId} from './direct-catalog.mjs'
 import {hubManageTask} from './hub-manage-task.mjs'
 import {hubExecution} from './hub-execution.mjs'
 import {nativeProjectCatalog} from './hub-project-catalog.mjs'
@@ -389,6 +390,8 @@ export function createStandaloneHub({
       }, timeoutMs)
 
       pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type, target,steer:job.type==='direct:steer',
+        launch:type==='runNode' && payload[taskScope]?.fresh && payload.node.runtime==='direct' && !payload.node.orcaSessionId
+          ? {agent:payload.node.agent,effort:payload.node.effort,workDir:payload.workDir} : undefined,
         directRun:type==='runNode' && job.type!==type, expectedWorker:(strict || job.type!==type) && target.id })
 
       if (target.pollRes) {
@@ -1393,7 +1396,13 @@ export function createStandaloneHub({
           output=tasks.manage(input)
         } else if (name==='mindflow.executionCatalog' || name==='mindflow.configureExecution') {
           if (!authToken || req.headers.authorization!=='Bearer '+authToken) throw Error('需要 Hub 管理连接')
-          output=execution.action(input,name==='mindflow.configureExecution')
+          const write=name==='mindflow.configureExecution'
+          const key=write && typeof input?.model==='string' && input.model.includes('::')
+          const [agent,model,extra]=key ? input.model.split('::') : []
+          if (key && (!nativeOnly || input.includeChildren!==false || Object.hasOwn(input,'agent') ||
+              !['codex','antigravity'].includes(agent) || extra!==undefined || !validModelId(model))) throw Error('无效的引擎模型键')
+          output=execution.action(key ? {...input,agent,model} : input,write)
+          if (key) output.effective.model=output.effective.agent+'::'+output.effective.model
         } else if (name === 'mindflow.setAccessLimit') {
           output=access.set(req,input)
           broadcastChanged()
@@ -1792,7 +1801,8 @@ export function createStandaloneHub({
         const activeSid=receipt.result.orcaSessionId
         if (target && !target.agents.some(a=>a.orcaSessionId===activeSid))
           target.agents.unshift({orcaSessionId:activeSid,dispatchAt:Date.now(),state:'working',
-            agent:'codex',model:pin.model,title:node.title,updatedAt:Date.now()})
+            agent:pin.agent ?? 'codex',model:pin.model,effort:pin.effort,folderPath:receipt.result.execWorkDir,
+            title:node.title,updatedAt:Date.now()})
         if (node.parentId) questions.arm(activeSid)
         broadcastChanged()
         return buildSnapshot()

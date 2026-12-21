@@ -392,6 +392,19 @@ export function settleWorkerResult(pendingJobs,body) {
       (body.result?.workerId!=null && body.result.workerId!==id))
     return pending.reject(Error('接力回执设备不匹配，结果未知，请核对原会话'))
   if (body.workerId===id) pending.target.lastSeenAt=Date.now()
+  // A fresh local launch must never be retried on a contradictory receipt.
+  // Older direct Workers omit the engine; check it when supplied.
+  if (pending.launch) {
+    const r=body.result,launch=pending.launch
+    const inconsistent=body.ok===true
+      ? !r || body.error || r.notSent || r.delivered===false || r.remappedWorkDir ||
+        r.delivery!=='confirmed' || r.execWorkDir!==launch.workDir ||
+        (r.mode!==undefined && r.mode!=='launched') ||
+        (r.agent!==undefined && r.agent!==launch.agent) ||
+        (r.launchedEffort!==undefined && r.launchedEffort!==(launch.effort || ''))
+      : body.ok!==false || r?.notSent && (r.orcaSessionId || r.delivery || r.mode || r.delivered)
+    if (inconsistent) return pending.reject(Error('新线程回执矛盾，请核对原会话和执行设备'))
+  }
   if (pending.steer && (body.ok!==true && body.ok!==false ||
       body.ok && (body.result?.notSent || body.result?.delivered===false || body.error) ||
       !body.ok && body.result?.notSent && (body.result.delivery || body.result.mode || body.result.delivered)))

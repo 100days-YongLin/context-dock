@@ -315,7 +315,7 @@ export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId,res
   const id=result.orcaSessionId
   if (!isDirectSid(id) || (sid && sid!==id) || (!sid && id===old)) throw Error('直连回执不匹配，请核对会话')
   if (!sid) await sync(id,node,cwd)
-  return {orcaSessionId:id,workerId,mode:sid?'sent':'launched',delivery:'confirmed',
+  return {orcaSessionId:id,workerId,agent:node.agent,mode:sid?'sent':'launched',delivery:'confirmed',
     execWorkDir:cwd,remappedWorkDir:false,launchedEffort:node.effort || ''}
 }
 

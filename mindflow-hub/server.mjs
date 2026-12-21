@@ -1434,14 +1434,22 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
-          if (nativeOnly && ['enqueue','sendNow','resume'].includes(input.op))
-            policy.guardQueue(readState(false).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId))
-          if (['enqueue','sendNow','resume'].includes(input.op) &&
-              readState(false).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId)?.executionTarget)
-            throw Error('跨机接力首发请直接发送普通消息')
-          const result=await messageQueue.mutateHub(input,routing.mobileSeen)
-          if (!['sendNow','recoverArchived'].includes(input.op) && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
-          output = {snapshot:buildSnapshot(),...result}
+          const dispatch=['enqueue','sendNow','resume'].includes(input.op)
+          const node=dispatch && readState(false).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId)
+          if (nativeOnly && input.op==='resume' && node && runtimeOf(node)==='orca') {
+            const key=input.pageId+'::'+input.nodeId
+            saveState(state=>policy.reviewHistory(state,input,sid=>
+              runningNodeLocks.has(key) || dispatchHosts.has(key) || dispatchJobToWorker.busy(sid) ||
+              [...workers.values()].some(w=>isWorkerOnline(w) && w.agents.some(a=>a.orcaSessionId===sid))))
+            broadcastChanged()
+            output={snapshot:buildSnapshot(),withdrawn:null}
+          } else {
+            if (nativeOnly && dispatch) policy.guardQueue(node)
+            if (node?.executionTarget) throw Error('跨机接力首发请直接发送普通消息')
+            const result=await messageQueue.mutateHub(input,routing.mobileSeen)
+            if (!['sendNow','recoverArchived'].includes(input.op) && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
+            output = {snapshot:buildSnapshot(),...result}
+          }
         } else if (name==='mindflow.createCanvasFileNode' || name==='mindflow.inspectFeishuResource') {
           output = await canvasAction(name,input,{
             snapshot:buildSnapshot(), mutate:mutateGraph,

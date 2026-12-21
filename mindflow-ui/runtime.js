@@ -101,11 +101,19 @@ SOFTWARE.
         throw Error('请先为原计划选择直连执行机和模型，未提交旧步骤');
       if (run || queue) {
         const node=ui.snap.pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId);
+        // A reviewed hold is bound to the original SID. Never allow a plain resume
+        // (which can drain the queue) or a message through the historical path.
+        const review=queue && input.op==='resume' && input.reviewed===true && node?.sessionBlocked &&
+          node.orcaSessionId===input.expectedSessionId && historicalQueue(node) && !historyReviewIssue(node) &&
+          input.expectedQueueRevision===(node.queueRevision ?? 0) &&
+          Object.keys(input).every(k=>['op','pageId','nodeId','expectedSessionId','expectedQueueRevision','reviewed'].includes(k));
+        if (queue && input.op==='resume' && node && historicalQueue(node) && !review)
+          throw Error('历史暂停或会话已变化，请刷新核对。原队列不能直接恢复派发。');
         if (!node || changingHosts.has(node.id) || node.executionUnconfirmed ||
             uncheckedSelections.has(selectionKey(input.pageId,node)) ||
-            (nativePending(node) ? queue || input.expectedSessionId!==node.orcaSessionId ||
+            (!review && (nativePending(node) ? queue || input.expectedSessionId!==node.orcaSessionId ||
               nativeSwitchIssue(node) || input.steer || input.answerQuestion || !input.promptOverride?.trim() ||
-              /^\s*(?:\/|【后台浏览器)/.test(input.promptOverride) || input.files?.length : !isDirectTask(node)))
+              /^\s*(?:\/|【后台浏览器)/.test(input.promptOverride) || input.files?.length : !isDirectTask(node))))
           throw Error('请先核对原会话、执行设备和队列，消息未发送');
         if (run) input={...input,runtime:'direct'};
       }

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {once} from 'node:events'
 import {createHash} from 'node:crypto'
+import {bindProof,correlation,scheduleCheck,reconcile} from '../mindflow-hub/direct-delivery-proof.mjs'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
 
 const book='macbook-pro',mini='mac-mini',old='legacy-session',workDir='/fixture/project'
@@ -13,10 +14,10 @@ const target={pageId:'p',nodeId:'n',expectedSessionId:old}
 const base={id:'n',agent:'codex',model:'default',inputs:[],outputs:[],host:book,orcaSessionId:old}
 const ok=r=>{assert.equal(r.ok,true,r.error);return r.output}
 
-async function fixture(t,nodes=[base],nativeOnly=true){
+async function fixture(t,nodes=[base],nativeOnly=true,extra={}){
   const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-policy-'))
   const file=path.join(dataDir,'hub-state.json')
-  fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',title:'Fixture',workDir,nodes}]}))
+  fs.writeFileSync(file,JSON.stringify({...extra,pages:[{id:'p',title:'Fixture',workDir,nodes}]}))
   let server
   async function close(){
     if (!server) return
@@ -98,8 +99,9 @@ test('native Hub never drains, answers, probes or stops a legacy queue via an ol
   assert.equal(read()[0].queuePaused,undefined)
 })
 
-test('native upgrade reads a hostless page from archive and only an explicit message claims the verified project',async t=>{
-  const {call,api,beat,restart,graph,finish,read}=await fixture(t,[base],false)
+async function archivedFixture(t,node) {
+  const hub=await fixture(t,[node],false)
+  const {beat,api,restart}=hub
   ok(await beat(book,[{orcaSessionId:old,state:'done',agent:'codex',updatedAt:10,worktreeId:'demo::'+workDir}],true))
   const snapshot={version:1,files:[{path:'demo.txt',executable:false,base64:'YQ=='}]}
   snapshot.id=createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
@@ -107,6 +109,11 @@ test('native upgrade reads a hostless page from archive and only an explicit mes
     snapshot,chat:{orcaSessionId:old,state:'done',updatedAt:10,epoch:1,snapshotId:snapshot.id,
       entries:[{kind:'message',role:'user',text:'context',ordinal:1}]}}))
   await restart(true,true)
+  return hub
+}
+
+test('native upgrade reads a hostless page from archive and only an explicit message claims the verified project',async t=>{
+  const {call,api,beat,restart,graph,finish,read}=await archivedFixture(t,base)
   const archived=graph()
   for (const caps of [undefined,{}, {orcaAvailable:true},{orcaAvailable:false},
     {nativeOnly:false,orcaAvailable:false},{nativeOnly:'true',orcaAvailable:false},
@@ -222,4 +229,101 @@ test('strict gate is opt-in with native mode, compatible native heartbeats can s
   assert.equal(jobs[0].type,'direct:runNode')
   ok(await finish(book,jobs[0]))
   ok(await sent)
+})
+
+const paused={...base,sessionBlocked:true,queuePaused:true,sessionBlockCause:'queued',sessionBlockKey:'incident',
+  sessionBlockedAt:1234,sessionBlockReason:'Orca 已排队',recovery:{reason:'receipt',state:'failed'},
+  queueRevision:138,messageQueue:[],delivery:'unconfirmed'}
+const review={...target,op:'resume',reviewed:true,expectedQueueRevision:138}
+
+test('native Hub reviews an empty historical queue without sending, changing delivery or granting a project',async t=>{
+  const {call,read,beat,api,graph,restart}=await fixture(t,[paused])
+  ok(await beat(book))
+  const before=graph()
+  for (const patch of [{reviewed:false},{reviewed:1},{expectedSessionId:undefined},{expectedSessionId:'other'},
+    {expectedQueueRevision:137},{expectedQueueRevision:undefined},{expectedQueueRevision:'138'},
+    {text:'extra'},{itemId:'extra'},{expectedHost:book},{images:[]},{dispatchedBy:'other'},{expectedTurnId:'turn'},{op:'enqueue',text:'new'},{op:'sendNow'}]){
+    assert.equal((await call('queue',{...review,...patch})).ok,false)
+    assert.equal(graph(),before)
+  }
+  const replies=await Promise.all([call('queue',review),call('queue',review)])
+  assert.equal(replies.filter(r=>r.ok).length,1)
+  const {snapshot,withdrawn}=ok(replies.find(r=>r.ok))
+  assert.equal(withdrawn,null)
+  assert.equal(snapshot.pages[0].nodes[0].sessionBlocked,undefined)
+  const [n]=read()
+  assert.equal(n.orcaSessionId,old)
+  assert.equal(n.delivery,'unconfirmed')
+  assert.equal(n.sessionReviewed,'incident')
+  assert.equal(n.queueRevision,139)
+  assert.deepEqual(n.messageQueue,[])
+  for (const key of ['sessionBlocked','queuePaused','queueResumeKey','recovery','executionTarget']) assert.equal(n[key],undefined)
+  assert.equal((await call('runNode',{...target,promptOverride:'new'})).ok,false)
+  assert.equal((await api('worker/activity?workerId='+book)).unclaimed,0)
+  await restart()
+  assert.deepEqual(read()[0],n)
+})
+
+test('historical review rejects pending work, aliases, active recovery and changed bindings atomically',async t=>{
+  for (const patch of [{messageQueue:[{id:'hold'}]},{messageQueue:{}},{queueFailure:'keep'},{queueResumeKey:'keep'},
+    {hasPendingQueue:true},{pendingQuestion:true},{pendingApproval:true},{state:'working'},{executionTarget:{workerId:mini}},
+    {executionAttempt:{}},{executionUnconfirmed:true},{recovery:{reason:'receipt',state:'checking'}},{recovery:{reason:'auth',state:'failed'}},
+    {readOnly:true},{sessionBlocked:false},{queuePaused:false},{kind:'resource'},null]){
+    const nodes=patch?[{...paused,...patch}]:[paused,{...base,id:'alias'}]
+    const {call,graph}=await fixture(t,nodes)
+    const before=graph()
+    assert.equal((await call('queue',review)).ok,false,JSON.stringify(patch))
+    assert.equal(graph(),before)
+  }
+})
+
+test('review restores authorized archive handoff eligibility without claiming a job or changing the thread',async t=>{
+  const {call,beat,api,read}=await archivedFixture(t,paused)
+  ok(await beat(book))
+  const before=ok(await call('getSnapshot')).pages[0].nodes[0]
+  assert.equal(before.executionPending,undefined)
+  const view=ok(await call('queue',review)).snapshot.pages[0].nodes[0]
+  assert.equal(view.executionPending,true)
+  assert.equal(view.executionWorkerId,book)
+  assert.equal(view.orcaSessionId,old)
+  assert.equal(read()[0].executionTarget,undefined)
+  assert.equal(read()[0].delivery,'unconfirmed')
+  assert.equal((await api('worker/activity?workerId='+book)).unclaimed,0)
+  assert.ok(ok(await call('executionCatalog',target)).workers.some(w=>w.workerId===book && w.ready))
+})
+
+test('old cards without a stored queue revision require an explicit numeric zero',async t=>{
+  const {call,read}=await fixture(t,[{...paused,queueRevision:undefined}])
+  for (const expectedQueueRevision of [undefined,null,false,'0',1,-1])
+    assert.equal((await call('queue',{...review,expectedQueueRevision})).ok,false)
+  ok(await call('queue',{...review,expectedQueueRevision:0}))
+  assert.equal(read()[0].queueRevision,1)
+})
+
+test('failed queued receipt at revision 138 can be reviewed only against its original proof',async t=>{
+  const node={...paused,launchedHost:book},state={pages:[{id:'p',nodes:[node]}]}
+  const proof=bindProof(old,correlation(old,{sessionId:old,epoch:'epoch',operationId:'op'}),book)
+  scheduleCheck(state,old,[node],proof)
+  assert.equal(node.recovery.state,'checking')
+  await reconcile({read:()=>state,save:fn=>fn(state),agents:new Map(),probe:()=>assert.fail('no probe')})
+  assert.deepEqual(node.recovery,{state:'failed',reason:'receipt'})
+  const [[key,check]]=Object.entries(state.deliveryChecks)
+  const other={id:'unrelated'}
+  for (const change of [{version:'stale'},{host:mini},{id:'invalid'}]) {
+    const {call,graph}=await fixture(t,[node],true,{deliveryChecks:{[key]:{...check,...change}}})
+    const before=graph()
+    assert.equal((await call('queue',review)).ok,false)
+    assert.equal(graph(),before)
+  }
+  const {call,read,graph}=await fixture(t,[node],true,{deliveryChecks:{[key]:check,other},queueReceipts:{keep:other}})
+  const before=graph()
+  assert.equal((await call('queue',{...review,expectedQueueRevision:137})).ok,false)
+  assert.equal(graph(),before)
+  ok(await call('queue',review))
+  assert.deepEqual(JSON.parse(graph()).deliveryChecks,{other})
+  assert.deepEqual(JSON.parse(graph()).queueReceipts,{keep:other})
+  assert.equal(read()[0].queueRevision,139)
+  assert.equal(read()[0].delivery,'unconfirmed')
+  assert.equal(read()[0].queueResumeKey,undefined)
+  assert.equal(read()[0].sessionBlocked,undefined)
 })

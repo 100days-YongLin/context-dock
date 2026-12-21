@@ -325,9 +325,10 @@
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!node.sessionBlocked || !!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
     steerBtn.dataset.available=String(isSessionActive && !carry && !node.sessionBlocked);
-    const label=node.sessionBlocked ? '派发已暂停' : launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
+    const historical=node.sessionBlocked && historicalQueue(node);
+    const label=historical ? '历史暂停' : node.sessionBlocked ? '派发已暂停' : launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
       carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : node.handoffFrom?'发送并接力':'启动任务';
-    send.title = node.sessionBlocked ? '请先核对会话并手动恢复派发' :
+    send.title = historical ? '请先核对原会话的历史暂停' : node.sessionBlocked ? '请先核对会话并手动恢复派发' :
       isSessionActive && hasPausedBacklog(node) ? '队列已暂停 · Enter 加入队尾，核对后点「继续」恢复派发' :
       isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :
       isSessionActive

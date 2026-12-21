@@ -1,8 +1,13 @@
+import {canReviewHistoricalCheck} from './direct-delivery-proof.mjs'
+import {requireManaged} from './codex-native.mjs'
+import {reviewSession} from './delivery.mjs'
+import {idle,owner} from './hub-projects.mjs'
 import {isDirectSid,runtimeOf} from './direct-worker.mjs'
 
 const explicit=id=>id && !['auto','local'].includes(id)
 const refuse=message=>{throw Object.assign(Error(message),{notSent:true})}
 const legacy='已停用 Orca，原会话和队列已保留，请在空闲时选择原生执行设备接手'
+const reviewFields=new Set(['pageId','nodeId','op','expectedSessionId','expectedQueueRevision','reviewed'])
 const sessionJobs=new Set(['readChat','readImage','readTaskFile','verifyDelivery','stopNode'])
 
 export function hubNativePolicy(nativeOnly,defaultWorker) {
@@ -50,8 +55,38 @@ export function hubNativePolicy(nativeOnly,defaultWorker) {
   function guardQueue(node) {
     if (nativeOnly && node && (runtimeOf(node)!=='direct' || node.executionTarget)) refuse(legacy)
   }
+  // This is an acknowledgement only. Never put an archived SID through the
+  // dispatch queue, or carry a failed-turn retry permission into a new thread.
+  function reviewHistory(state,input,busy) {
+    requireManaged(input)
+    const pages=state.pages.filter(p=>p.id===input.pageId)
+    const matches=pages[0]?.nodes.filter(n=>n.id===input.nodeId)
+    const node=matches?.[0],sid=node?.orcaSessionId
+    if (!nativeOnly || input.op!=='resume' || input.reviewed!==true ||
+        Object.keys(input).some(key=>!reviewFields.has(key)) ||
+        ![input.pageId,input.nodeId].every(id=>typeof id==='string' && id.trim()) ||
+        pages.length!==1 || matches?.length!==1 || typeof sid!=='string' || !sid.trim() ||
+        input.expectedSessionId!==sid || runtimeOf(node)!=='orca' ||
+        state.pages.flatMap(p=>p.nodes).filter(n=>n.orcaSessionId===sid).length!==1)
+      refuse('请刷新并重新核对历史会话')
+    requireManaged(node)
+    const revision=input.expectedQueueRevision
+    if (!Number.isSafeInteger(revision) || revision<0 || revision===Number.MAX_SAFE_INTEGER ||
+        revision!==(node.queueRevision ?? 0))
+      refuse('待发队列已变化，请刷新')
+    if (node.kind==='resource' || node.readOnly || node.planId || node.parentPlanId || node.executionTarget ||
+        node.executionAttempt || node.executionUnconfirmed || node.handoffFrom || node.sessionBlocked!==true || node.queuePaused!==true ||
+        node.queueFailure || node.queueResumeKey || !canReviewHistoricalCheck(state,node,owner(node)) ||
+        (node.messageQueue!==undefined && (!Array.isArray(node.messageQueue) || node.messageQueue.length)) ||
+        (node.recovery && !(node.recovery.reason==='receipt' && node.recovery.state==='failed')) ||
+        !idle({...node,state:node.liveState || node.state || 'idle'}) || busy(sid))
+      refuse('请先核对历史会话、待发队列和送达状态')
+    reviewSession(state,node,input)
+    delete node.queueResumeKey
+    return state
+  }
   function requireOnline(worker,id) {
     if (nativeOnly && !worker) refuse((id===defaultWorker?'默认':'目标')+'执行设备「'+id+'」离线，请恢复连接或明确选择其他设备')
   }
-  return {host,create,empty,plan,before,wire,guardQueue,requireOnline}
+  return {host,create,empty,plan,before,wire,guardQueue,reviewHistory,requireOnline}
 }

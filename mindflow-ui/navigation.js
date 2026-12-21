@@ -69,8 +69,37 @@
     return ui.snap?.nativeOnly===true && node?.executionPending===true;
   }
 
+  function historicalQueue(node) {
+    return ui.snap?.nativeOnly===true && !isDirectTask(node) && !nativePending(node);
+  }
+
+  function historyReviewIssue(node) {
+    if (node.messageQueue?.length) return '原队列仍有待发项，请逐条核对后撤回修改或移除。不会自动发送。';
+    const revision=node.queueRevision ?? 0;
+    if (!Number.isSafeInteger(revision) || revision<0 || revision>=Number.MAX_SAFE_INTEGER ||
+        !node.orcaSessionId?.trim() || node.sessionBlocked!==true || node.queuePaused!==true || node.queueFailure || node.queueResumeKey ||
+        node.executionAttempt || node.executionTarget || node.executionUnconfirmed || node.readOnly || node.planId ||
+        node.parentPlanId || node.handoffFrom || isLegacyCodex(node) || node.kind==='resource')
+      return '原会话或队列状态不支持解除历史暂停，请刷新核对。';
+    if (node.hasPendingQuestion || node.pendingQuestion || node.pendingQuestionKey || node.pendingApproval || node.hasPendingApproval)
+      return '原会话有待答或待审批事项，请先核对。';
+    if (node.recovery && !(node.recovery.state==='failed' && node.recovery.reason==='receipt'))
+      return '请先核对原会话的恢复状态。';
+    if (node.sessionOccupied || node.hasPendingQueue || node.journal?.hasPendingQueue || node.busy || node.working ||
+        node.running || node.dispatching || node.launching || node.dispatchAt || ui.busyNodes?.has(node.id) ||
+        ['working','waiting','running','sending'].includes(node.liveState))
+      return '原会话仍有活动或排队记录，请先核对。';
+    return '';
+  }
+
+  function historyReviewHint(node) {
+    return historyReviewIssue(node) || '当前没有待发项。核对只解除历史暂停，不会重发消息或授权执行。';
+  }
+
   function nativeSwitchIssue(node) {
     if (node.executionUnconfirmed) return '接手结果未确认，请刷新核对，勿重复发送。';
+    if (historicalQueue(node) && node.sessionBlocked) return '请先核对原会话的历史暂停，再选择执行设备。';
+    if (historicalQueue(node) && node.messageQueue?.length) return historyReviewHint(node);
     if (node.readOnly || node.planId || node.parentPlanId || node.handoffFrom || node.recovery ||
         node.pendingApproval || node.hasPendingQuestion || node.pendingQuestion || node.sessionBlocked ||
         node.messageQueue?.length || node.queueFailure || node.queuePaused ||
@@ -108,6 +137,11 @@
   }
 
   function directIssue(node,host) {
+    if (historicalQueue(node)) {
+      if (node.sessionBlocked) return historyReviewIssue(node) || '请先核对原会话记录。继续执行仍需选择有项目授权的设备。';
+      if (node.messageQueue?.length) return historyReviewHint(node);
+      if (node.queuePaused || node.queueFailure) return '原队列已暂停，当前没有待发项。请刷新核对任务状态。';
+    }
     if (nativePending(node)) {
       if (!node.orcaSessionId || !node.executionWorkerId || node.executionWorkerId!==host?.id)
         return '接手设备未确认，请刷新核对。';
@@ -134,7 +168,7 @@
   function deliveryIssue(reason) {
     if (!reason) return '';
     if (/conversationOpenElsewhere|active[ _-]?writer|another (?:codex )?window.{0,55}conversation open|conversation (?:is )?(?:already )?open (?:elsewhere|in another)|会话被其他窗口|会话(?:已)?被占用|会话被.{1,16}占用/i.test(reason)) return '会话被占用';
-    if (/Orca 已排队|回执显示答复已排队/.test(reason)) return 'Orca 已排队';
+    if (/Orca\s*已排队|回执显示答复已排队/.test(reason)) return 'Orca 已排队';
     if (/Orca 已退回/.test(reason)) return 'Orca 已退回';
     if (!/消息未发送/.test(reason) && /等待\s*Hub\s*回执超时|Hub\s*回执异常|已领取任务，结果尚未确认/i.test(reason)) return '送达未确认';
     if (/投递结果未知|结果未确认|结果不确定|尚未确认送达|operation_unknown|ownership_unknown/.test(reason)) return '送达未确认';
@@ -146,6 +180,8 @@
   }
 
   function sessionPauseLabel(node) {
+    if (historicalQueue(node) && (node.sessionBlockCause==='queued' ||
+        deliveryIssue(node.sessionBlockReason || node.lastError)==='Orca 已排队')) return '原会话曾排队，送达未确认';
     return deliveryIssue(node.sessionBlockReason || node.lastError) || '送达未确认';
   }
 
@@ -264,7 +300,8 @@
     const {state,reason}=node.recovery;
     if (!['checking','failed'].includes(state)) return null;
     // A terminal receipt can carry a failed reconciliation marker as well.
-    if (reason==='receipt' && node.sessionBlocked && ['occupied','returned'].includes(node.sessionBlockCause)) return null;
+    if (reason==='receipt' && node.sessionBlocked && (['occupied','returned'].includes(node.sessionBlockCause) ||
+        (state==='failed' && historicalQueue(node)))) return null;
     const checking=state==='checking';
     let label,action;
     if (reason==='auth') {
@@ -345,7 +382,7 @@
     if (node.sessionBlocked) {
       const cause=downstreamPauseCauses.get(node.sessionBlockCause) ||
         downstreamFailure(node.sessionBlockReason || node.lastError) || sessionPauseLabel(node);
-      return blocked(cause+' · 已暂停派发');
+      return blocked(historicalQueue(node) ? sessionPauseLabel(node)+' · 历史暂停' : cause+' · 已暂停派发');
     }
     if (ui.hasUnconfirmedSend?.(page,node)) return blocked('送达未确认 · 待核对');
     const queue=node.messageQueue;

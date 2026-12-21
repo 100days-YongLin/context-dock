@@ -150,6 +150,16 @@ function eligible(state,sid) {
   return {group,proof,host:stored.host,version:stored.version}
 }
 
+// A failed lookup can retain its proof for later polling. Only manual review
+// of the same failed incident may retire it without a terminal delivery result.
+export function canReviewHistoricalCheck(state,node,host) {
+  const sid=node.orcaSessionId
+  if (!Object.hasOwn(state.deliveryChecks ?? {},index(sid))) return true
+  if (isDirectSid(sid) || node.recovery?.state!=='failed') return false
+  const current=eligible(state,sid)
+  return current?.group.length===1 && current.group[0]===node && current.host===host
+}
+
 // Revalidate inside the transaction. A late response must not undo a manual
 // pause, queue edit, new incident or changed session/worker binding.
 function update(save,sid,candidate,delivery,changed) {

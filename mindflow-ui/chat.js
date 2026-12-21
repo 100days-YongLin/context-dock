@@ -323,7 +323,7 @@
   function renderOptimisticBubblesHtml(nodeId,pageId) {
     const list=getNodeOptimisticSends(nodeId).filter(o=>o.pageId===pageId && !o.stopped);
     if (!list.length) return '';
-    const blocked=activePage()?.nodes.find(n=>n.id===nodeId)?.sessionBlocked;
+    const task=activePage()?.nodes.find(n=>n.id===nodeId), blocked=task?.sessionBlocked;
     return list.map(opt => {
       const hasMediaOnly = (opt.images?.length || 0) > 0 && !String(opt.text || '').trim();
       const galleryHtml = opt.images?.length ? `<div class="msg-gallery" data-count="${opt.images.length}">${
@@ -348,7 +348,7 @@
         statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已提交 · 等待对话同步…</span></div>`;
       } else if (opt.state==='failed' || opt.state==='unconfirmed') {
         const review=blocked || opt.manualReview;
-        const action=blocked?'核对并恢复':review?'核对会话':opt.state==='unconfirmed'?'核对后重试':'重试';
+        const action=blocked && !historicalQueue(task)?'核对并恢复':review?'核对会话':opt.state==='unconfirmed'?'核对后重试':'重试';
         const label=opt.state==='unconfirmed' || opt.deliveryIssue ? opt.error : /已取消派发/.test(opt.error)?'已取消派发':'发送失败：'+(opt.error || '网络异常');
         statusHtml = `<div class="msg-delivery ${opt.state}" role="alert">
           <span class="msg-delivery-err">${esc(label)}</span>
@@ -985,20 +985,25 @@
 
   async function resumeMessageQueue(page,node) {
     if (node.recovery && recoveryNotice(node)?.checking) return showToast('自动核对中，请稍候');
+    const history=historicalQueue(node);
+    if (history && historyReviewIssue(node)) return showToast(historyReviewIssue(node));
+    const revision=node.queueRevision ?? 0, reason=node.sessionBlockReason;
     if (!node.sessionBlocked) return writeQueue(page,node,{op:'resume'});
     const expectedSessionId=node.orcaSessionId;
     if (!expectedSessionId) return showToast('请先刷新并核对会话绑定');
     const at=node.sessionBlockedAt;
     const time=Number.isFinite(at) && at>0 ? '暂停时间 '+new Date(at).toLocaleString()+'。' : '';
-    const detail=time+sessionPauseHint(sessionPauseLabel(node),chatRuntime(node))+' 恢复不会自动重发。'+
+    const detail=history ? time+sessionPauseLabel(node)+'。请核对原会话记录，避免重复发送。'+historyReviewHint(node) :
+      time+sessionPauseHint(sessionPauseLabel(node),chatRuntime(node))+' 恢复不会自动重发。'+
       (node.messageQueue?.length?'原有待发项请逐条核对，已收到或已在排队的请移除，确认未收到再手动插队。':
         '当前没有待发项。请逐条核对原会话，确认未收到后再恢复草稿、手动发送。');
-    if (!await askAction('已核对会话和待发项？',detail,'已核对，恢复派发')) return;
+    if (!await askAction(history?'已核对原会话记录？':'已核对会话和待发项？',detail,history?'已核对，解除历史暂停':'已核对，恢复派发')) return;
     const current=activePage(), live=current?.nodes.find(n=>n.id===node.id);
     if (current?.id!==page.id || ui.inspectorNodeId!==node.id || !live?.sessionBlocked ||
-        (live.recovery && recoveryNotice(live)?.checking) || live.orcaSessionId!==expectedSessionId || live.sessionBlockedAt!==at || live.sessionBlockReason!==node.sessionBlockReason ||
-        live.queueRevision!==node.queueRevision) return showToast('会话或待发项已变化，请重新核对');
-    return writeQueue(current,live,{op:'resume',expectedSessionId,reviewed:true});
+        (live.recovery && recoveryNotice(live)?.checking) || live.orcaSessionId!==expectedSessionId || live.sessionBlockedAt!==at || live.sessionBlockReason!==reason ||
+        historicalQueue(live)!==history || (live.queueRevision ?? 0)!==revision || (history && historyReviewIssue(live)))
+      return showToast('会话或待发项已变化，请重新核对');
+    return writeQueue(current,live,{op:'resume',expectedSessionId,reviewed:true,...(history && {expectedQueueRevision:revision})});
   }
 
   // Serialize dependent writes only within a task. The UI replays them synchronously.
@@ -1025,6 +1030,11 @@
         const before=ui.snap;
         const {snapshot,withdrawn} = await callHub('mindflow.queue',input);
         if (op==='resume' && input.reviewed) {
+          if (input.expectedQueueRevision!==undefined) {
+            const result=snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
+            if (result?.orcaSessionId!==input.expectedSessionId || result.sessionBlocked || result.queuePaused ||
+                !(result.queueRevision>input.expectedQueueRevision)) throw Error('会话状态未更新');
+          }
           // A push may already have superseded this response or rebound the node.
           if (before===ui.snap) {
             acceptChatSnapshot(snapshot);
@@ -1076,7 +1086,9 @@
         }
         if (op==='sendNow' || op==='resume' || (op==='enqueue' && !ambiguous)) void reloadSnapshot();
         const issue=op!=='reorder' && deliveryIssue(err.message);
-        if (ambiguous && op==='enqueue' && ledger.base.some(q=>q.id===itemId)) {
+        if (input.reviewed && historicalQueue(node)) {
+          showToast('历史暂停未确认解除，请刷新核对。未重发消息。'+(issue?'':err.message));
+        } else if (ambiguous && op==='enqueue' && ledger.base.some(q=>q.id===itemId)) {
           showToast('已在待发队列中找到这条消息，无需重复添加');
         } else if (issue || ambiguous) {
           showToast(issue && issue!=='送达未确认' ? issue+'。'+sessionPauseHint(issue,chatRuntime(node)) :
@@ -1094,7 +1106,7 @@
         if (op==='resume') {
           showTaskDetails(current,live);
           if (reviewed && live.orcaSessionId===input.expectedSessionId && !live.sessionBlocked) {
-            showToast('已恢复派发，未重发消息');
+            showToast(historicalQueue(live)?'已解除历史暂停，未重发消息':'已恢复派发，未重发消息');
             void refreshInspectorChat(true);
           }
         }
@@ -1206,8 +1218,11 @@
     const wait=node.hasPendingQuestion?'等你答复后继续':node.liveState==='offline'?'等待设备上线':
       ['working','waiting','blocked'].includes(node.liveState)?'等待当前轮结束':'等待派发';
     const recovery=node.recovery && recoveryNotice(node);
-    const hideNow=carry || blocked || recovery?.checking;
-    const sig = JSON.stringify([key,wait,hideNow,recovery?.reason,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const history=ui.snap?.nativeOnly && historicalQueue(node);
+    const hideNow=history || carry || blocked || recovery?.checking;
+    const issue=blocked && sessionPauseLabel(node);
+    const unavailable=history && historyReviewIssue(node);
+    const sig = JSON.stringify([key,wait,hideNow,history,issue,unavailable,!!node.orcaSessionId,recovery?.reason,recovery?.checking,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
     if (blocked && !reviewing) tray.scrollTop=0;
@@ -1225,15 +1240,16 @@
     const focused = tray.contains(document.activeElement) && document.activeElement.closest('.queue-card')?.dataset.qid;
     const movable = queue.length>1;
     tray.hidden = false;
-    tray.title = node.queuePaused?'已暂停自动发送':queue.some(q=>q.sendError)?'异常项请手动核对':'当前轮完成后按序自动发送';
-    const issue=blocked && sessionPauseLabel(node);
+    tray.title = history?'原会话记录 · 不会自动发送':node.queuePaused?'已暂停自动发送':queue.some(q=>q.sendError)?'异常项请手动核对':'当前轮完成后按序自动发送';
     const pause=blocked ? `<div class="session-pause">
-      <header><strong>${issue} · 已暂停派发</strong>
-      <button type="button" class="mini-tool" data-action="resume-message-queue" ${reviewing?'disabled':''}>${reviewing?'恢复中…':'核对并恢复派发'}</button></header>
-      <p role="status">${sessionPauseHint(issue,chatRuntime(node))}${queue.length?'':' 当前没有待发项，恢复不会重发消息。'}</p></div>` : '';
+      <header><strong>${issue} · ${history?'历史暂停':'已暂停派发'}</strong>
+      ${unavailable?'':`<button type="button" class="mini-tool" data-action="resume-message-queue" ${reviewing || !node.orcaSessionId?'disabled':''}>${history?(reviewing?'核对中…':'核对历史暂停'):(reviewing?'恢复中…':'核对并恢复派发')}</button>`}</header>
+      <p role="status">${history?historyReviewHint(node):sessionPauseHint(issue,chatRuntime(node))+(queue.length?'':' 当前没有待发项，恢复不会重发消息。')}</p></div>` : '';
     const notice=recovery?`<div class="queue-head" role="status">${esc(recovery.reason)} · ${esc(recovery.action)}</div>`:'';
     let header=recovery?.checking?notice:pause;
-    if (!header && node.queuePaused) {
+    if (!header && history) {
+      header='<div class="queue-head">'+historyReviewHint(node)+'</div>';
+    } else if (!header && node.queuePaused) {
       header='<button class="mini-tool" data-action="resume-message-queue">'+
         (node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>';
     } else if (!header && queue.some(q=>q.sendError && queueErrorLabel(q.sendError)==='待核对')) {
@@ -1247,7 +1263,7 @@
         const visible=text.includes('【') ? queueDisplayText(q) : text;
         const pending=ledger.enqueuing.has(q.id);
         const state=q.sendError ? (blocked?'待核对':queueErrorLabel(q.sendError))
-          : pending?'正在加入队列…':node.queuePaused?'已暂停':movable?'排队中':'待发 · '+wait;
+          : history?'历史待发':pending?'正在加入队列…':node.queuePaused?'已暂停':movable?'排队中':'待发 · '+wait;
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
         const attNames = [...(q.imageMeta || []), ...(q.fileMeta || [])].map(a => a.name).join('、');
         return `<div class="queue-card${q.sendError?' review':''}${movable?' movable':''}" data-qid="${esc(q.id)}" tabindex="0"
@@ -1474,7 +1490,7 @@
       page=activePage();
       node=page.nodes.find(n=>n.id===targetNodeId);
     }
-    if (node?.sessionBlocked) return showToast(sessionPauseLabel(node)+'，请先核对会话并恢复派发');
+    if (node?.sessionBlocked) return showToast(sessionPauseLabel(node)+(historicalQueue(node)?'，请先核对历史暂停':'，请先核对会话并恢复派发'));
     const allAttachments=pendingImages(imageKey);
     if (node.planId || (!text && !allAttachments.length) || !checkTarget(node)) return;
     if (!checkAttachmentLimits([],allAttachments)) return;
@@ -1811,7 +1827,7 @@
     const node=activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
     const recovery=node?.recovery && recoveryNotice(node);
     if (op==='retry' && recovery && (recovery.checking || node.recovery.reason==='receipt')) return showToast(recovery.action);
-    if (node?.sessionBlocked && op==='retry') return showToast('请先核对会话并恢复派发');
+    if (node?.sessionBlocked && op==='retry') return showToast('请先核对会话暂停状态');
     if (ui.hasUnconfirmedSend?.(activePage(),node) && op==='retry') return showToast('仍有未确认的发送，请先核对会话');
     if (!node || isLegacyCodex(node) || node.liveState!=='failed' || box.stepSid || chat?.state!=='failed' ||
         chat.orcaSessionId!==node.orcaSessionId || (node.failureKey && chat.failureKey!==node.failureKey) || ui.busyNodes.has(node.id)) return;
@@ -1921,7 +1937,7 @@
             return showToast('请核对本机任务和后台浏览器状态后重试');
           }
         }
-        if (activePage()?.nodes.find(n=>n.id===nodeId)?.sessionBlocked) return showToast('请先核对会话并恢复派发');
+        if (activePage()?.nodes.find(n=>n.id===nodeId)?.sessionBlocked) return showToast('请先核对会话暂停状态');
         const entries=byId('ins-messages').messages || [];
         opt.previousSid=relay?node.orcaSessionId:'';
         opt.originSid=relay?'':node?.orcaSessionId;

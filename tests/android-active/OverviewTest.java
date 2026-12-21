@@ -104,7 +104,7 @@ public final class OverviewTest extends Instrumentation {
         checkTabs();
         shot("overview");
 
-        tap(text("待答"));
+        tap(filter("待答"));
         rows("核对发布清单");
         tap(text("核对发布清单"));
         text("交付组专属正文");
@@ -114,7 +114,22 @@ public final class OverviewTest extends Instrumentation {
         rows("核对发布清单");
         checkTabs();
         shot("back");
+
+        // The partition strip and the status filter both have a visible 全部.
+        tap(description("活跃分区，交付"));
+        rows("核对发布清单");
+        tap(filter("全部"));
+        rows("核对发布清单","回归报告","整理附件");
+        require(description("活跃分区，交付").isSelected() && filter("全部").isSelected(),"filter changed partition");
+        shot("all-statuses");
+        tap(filter("运行中"));
+        await(v->v instanceof TextView t && t.getText().toString().startsWith("没有符合条件"));
         tap(description("活跃分区，全部"));
+        rows("汇总访谈");
+        require(description("活跃分区，全部").isSelected() && filter("运行中").isSelected(),"partition changed filter");
+        shot("all-canvases");
+        tap(filter("全部"));
+        rows("春季调研","汇总访谈","核对发布清单","回归报告","整理附件");
         tap(description("活跃分区，交付"));
         rows("核对发布清单","回归报告","整理附件");
         refresh("refresh");
@@ -153,13 +168,13 @@ public final class OverviewTest extends Instrumentation {
         text("列表");
         require(active.equals("A") && reads.get()==before,"canvas shortcut opened history");
         tap(description("活跃总览，4 个活跃任务树"));
-        tap(text("待答"));
+        tap(filter("待答"));
         rows("核对发布清单");
         rebindOnSwitch=true;
         tap(text("核对发布清单"));
         until("target page revalidated",()->active.equals("B") && version.equals("rebound"));
         await(v->v instanceof TextView t && t.getText().toString().startsWith("没有符合条件"));
-        tap(description("活跃分区，全部"));
+        tap(filter("全部"));
         text("换绑后的任务");
         shot("rebound");
         refresh("paused");
@@ -200,6 +215,10 @@ public final class OverviewTest extends Instrumentation {
                     && tab.isSelected()==(i==0),"partition order or selection");
             }
         });
+    }
+
+    private View filter(String label) {
+        return await(v->v instanceof Button b && label.contentEquals(b.getText()));
     }
 
     private View description(String prefix) {

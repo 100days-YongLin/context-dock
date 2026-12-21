@@ -129,6 +129,7 @@ export async function cloudAction(s,body,call,scope={}) {
   if (!record(body) || !pageKey(s.pageId)) fail('请求无效，请刷新当前画布')
   const {name,input={}}=body
   if (!actions.has(name) || !record(input) || Object.keys(body).some(k=>!['name','input'].includes(k)) ||
+      (input.expectedEngine!==undefined && scope.execution!==true) ||
       (('pageId' in input || name!=='mindflow.getSnapshot') && !pageKey(input.pageId)) ||
       (name!=='mindflow.getSnapshot' && typeof input.expectedSessionId!=='string') ||
       (name==='mindflow.runNode' && !valid(input.requestId))) fail('请求无效，请刷新当前画布')

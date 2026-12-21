@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import {createHash,createHmac} from 'node:crypto'
-import {checkBody,checkImageResult,fail} from './broker.mjs'
+import {checkBody,checkImageResult,enginePin,fail} from './broker.mjs'
 
 const snapshot='mindflow.getSnapshot',read='mindflow.readChat',send='mindflow.runNode'
 const stop='mindflow.stopNode',claim='mindflow.claimDelivery',queue='mindflow.queue'
@@ -57,6 +57,12 @@ function authorize(body,name,input,deviceId,selection) {
   const target=body.input
   if (body.name===snapshot || input.pageId!==target.pageId || input.nodeId!==target.nodeId ||
       input.expectedSessionId!==target.expectedSessionId) forbidden()
+  if (target.expectedEngine!==undefined || input.expectedEngine!==undefined) {
+    const pin=input.expectedEngine
+    if (body.name!==send || name!==send || !target.expectedEngine || !enginePin(pin) ||
+        input.steer || input.answerQuestion || input.questionId!==undefined ||
+        !['agent','model','effort'].every(k=>pin[k]===target.expectedEngine[k])) forbidden()
+  }
   if (body.name===read && (target.imageId || target.historyToken)) {
     if (name===read && (Object.keys(input).length===3 || target.historyToken && input.cursor && Object.keys(input).length===4)) return
     if (name===image && target.imageId && selection && Object.keys(input).length===4 && input.path===selection.path) return
@@ -69,10 +75,21 @@ function authorize(body,name,input,deviceId,selection) {
     forbidden()
   }
   if (name===catalog && [catalog,configure].includes(body.name)) {
+    // The explicit single-node query and its write must use the same engine.
+    // A dropped agent would silently select the legacy Codex catalog.
+    if (target.agent!==undefined) {
+      if (input.agent!==target.agent || !['codex','antigravity'].includes(input.agent) ||
+          target.includeChildren===true || input.includeChildren!==undefined && input.includeChildren!==false ||
+          Object.keys(input).length!==(input.includeChildren===false?5:4)) forbidden()
+      return
+    }
     const subtree=body.name===configure && target.includeChildren
     if (Object.keys(input).length===(subtree?4:3) && input.includeChildren===(subtree?true:undefined)) return
     forbidden()
   }
+  if (name===configure && (input.agent!==target.agent || target.agent!==undefined &&
+      (input.includeChildren!==false || input.accessLimit!==undefined || input.model!==target.model ||
+        target.agent==='antigravity' && input.backgroundBrowser!==false))) forbidden()
   const turn=body.name===send && target.steer===true && target.answerQuestion!==true
   if ((name===configure || name===queue || name===send && turn) && body.name===name && selection &&
       Object.keys(input).length===Object.keys(selection).length &&
@@ -100,12 +117,31 @@ function authorize(body,name,input,deviceId,selection) {
   forbidden()
 }
 
+// Only the current binding can link to a previous thread. Its source SID
+// belongs to the archive, while the outer SID must still be the phone's.
+function archiveLink(result,target,index) {
+  const prior=index!==undefined
+  const cursor=result.cursor
+  if (!prior && cursor?.previous===undefined) return
+  if (!valid(target.expectedSessionId) || result.orcaSessionId!==target.expectedSessionId ||
+      result.pageId!==undefined && result.pageId!==target.pageId ||
+      result.nodeId!==undefined && result.nodeId!==target.nodeId ||
+      result.source!==undefined && (result.source?.pageId!==target.pageId || result.source?.nodeId!==target.nodeId) ||
+      prior && (result.readOnly!==true || result.offline!==true)) forbidden()
+  // Nested cursors page within an archive. Do not follow them or infer links.
+  if (!record(cursor) || Object.keys(cursor).length!==1 || !Number.isSafeInteger(cursor.previous) ||
+      cursor.previous<0 || prior && cursor.previous!==index-1) return
+  return cursor.previous
+}
+
 async function rpc(settings,name,input,signal) {
   const res=await fetch(settings.endpoint,{method:'POST',redirect:'error',cache:'no-store',signal,
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+settings.token},
     body:JSON.stringify({name,input})})
   if (!res.ok || Number(res.headers.get('content-length'))>maxBody) {
     await res.body?.cancel()
+    if (name===send && input.expectedEngine && res.status===409)
+      fail(409,'接手目标已变化或不可用，请刷新核对，勿重复发送')
     throw Error()
   }
   let size=0
@@ -162,7 +198,8 @@ export function hubDevices(file,auth) {
       try {
         const preview=name===read && input.imageId!==undefined
         const paging=name===read && input.historyToken!==undefined
-        let selection,previous,graph,position,redeemed=false
+        const history=name===read && !preview && !paging
+        let selection,previous,graph,position,redeemed=false,archiveReads=0,headRead=false
         const call=async(action,args)=>{
           guard()
           authorize(body,action,args,name===manageTask?taskScope:device.id,selection)
@@ -171,16 +208,25 @@ export function hubDevices(file,auth) {
             redeemed=true
           }
           if (action===configure || action===queue || action===send) selection=undefined
-          if (action===read && paging && args.cursor!==undefined) {
+          if (history && action===read && args.cursor===undefined) {
+            if (headRead || Object.keys(args).length!==3) forbidden()
+            headRead=true
+          } else if (action===read && paging && args.cursor!==undefined) {
             if (!position || args.cursor?.epoch!==position.epoch || args.cursor.before!==position.before ||
                 Object.keys(args.cursor).length!==2) forbidden()
           } else if (action===read && args.cursor!==undefined) {
-            if (name!==read || !Number.isSafeInteger(previous) || previous<0 ||
-                args.cursor?.previous!==previous || Object.keys(args.cursor).length!==1) forbidden()
+            if (!history || archiveReads>=8 || previous===undefined || !record(args.cursor) ||
+                args.cursor.previous!==previous || Object.keys(args.cursor).length!==1 ||
+                Object.keys(args).length!==4) forbidden()
             previous=undefined
+            archiveReads++
           }
           const result=await rpc(config,action,args,signal)
           guard()
+          // An older Hub may return the current Codex catalog regardless of
+          // the requested engine. Never relabel it or retry a configuration.
+          if ((action===catalog || action===configure) && args.agent!==undefined && result.agent!==args.agent)
+            fail(409,action===catalog?'引擎目录未确认，请刷新核对':'引擎设置未确认，请先刷新核对，勿重复操作')
           if ((preview || paging) && !redeemed) {
             if (action===snapshot) {
               graph=result
@@ -189,7 +235,7 @@ export function hubDevices(file,auth) {
             if (action===read && paging && !args.cursor) position=mobileHistoryCursor(graph,result,input,device)
             else if (action===read && preview) selection=mobileImageMutation(graph,result,input,device)
           }
-          if (action===read && !args.cursor) previous=result.cursor?.previous
+          if (history && action===read) previous=archiveLink(result,input,args.cursor?.previous)
           if (action===snapshot && name===queue) selection=mobileQueueMutation(result,input,device)
           if (action===snapshot && name===send && input.steer===true && input.answerQuestion!==true)
             selection=mobileSteerMutation(result,input,device)

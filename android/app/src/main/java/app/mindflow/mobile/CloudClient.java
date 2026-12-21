@@ -610,6 +610,10 @@ public final class CloudClient implements AutoCloseable {
         JSONObject operation=body.optJSONObject("body");
         boolean image=operation!=null && "mindflow.readChat".equals(operation.opt("name"))
             && WorkspaceProtocol.detailRead(operation.optJSONObject("input"));
+        // Older relays reject the optional engine catalog. A failed capability
+        // probe must not discard a working selection or retry a write.
+        boolean engineProbe=operation!=null && "mindflow.executionCatalog".equals(operation.opt("name"))
+            && operation.optJSONObject("input")!=null && operation.optJSONObject("input").has("agent");
         Set<Call> active=image?imageCalls:calls;
         if (active.size()>=4) { reject(cb,"请求处理中，请稍后重试"); return; }
         boolean photos=write && operation!=null && "mindflow.runNode".equals(operation.opt("name"))
@@ -649,7 +653,7 @@ public final class CloudClient implements AutoCloseable {
                 if (code==401 || session.expiresAt<=System.currentTimeMillis()) {
                     forget();
                     cb.complete(null,LOGIN);
-                } else if (code==403 && !image && !file && !write && endpoint.equals("request")) {
+                } else if (code==403 && !engineProbe && !image && !file && !write && endpoint.equals("request")) {
                     select("");
                     cb.complete(null,"共享权限已变化，请重新选择电脑");
                 } else if (code==404 && missing!=null) missing.run();

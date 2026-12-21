@@ -56,6 +56,11 @@ function checkPhotos({images,pageId,nodeId,requestId,expectedSessionId,answerQue
 }
 
 const pageToken=t=>typeof t==='string' && /^[a-zA-Z0-9_-]{16,256}$/.test(t)
+export function enginePin(pin) {
+  return object(pin) && Object.keys(pin).length===3 && ['codex','antigravity'].includes(pin.agent) &&
+    typeof pin.model==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,159}$/.test(pin.model) &&
+    typeof pin.effort==='string' && (pin.effort==='' || /^[a-z][a-z0-9_-]{0,31}$/.test(pin.effort))
+}
 export function checkBody(body) {
   if (!object(body) || !actions.has(body.name) || !object(body.input) ||
       Object.keys(body).some(k=>k!=='name' && k!=='input')) fail(403,'手机端不支持该操作')
@@ -92,6 +97,13 @@ export function checkBody(body) {
       keys.push('images')
     }
     const {steer,steerToken,answerQuestion,questionId,images,runtime,promptOverride}=body.input
+    if (Object.hasOwn(body.input,'expectedEngine')) {
+      if (!enginePin(body.input.expectedEngine) || steer || answerQuestion || questionId!==undefined ||
+          runtime!==undefined && runtime!=='direct' || !['pageId','nodeId','expectedSessionId','requestId'].every(k=>
+            typeof body.input[k]==='string' && body.input[k].trim() && body.input[k].length<=(k==='requestId'?128:256)))
+        fail(403,'请核对接手引擎和原会话')
+      keys.push('expectedEngine')
+    }
     if (steer===true && answerQuestion!==true) {
       if (typeof steerToken!=='string' || !/^[a-f0-9]{64}$/.test(steerToken) ||
           questionId!==undefined || images!==undefined || runtime!==undefined && runtime!=='direct' ||
@@ -102,7 +114,8 @@ export function checkBody(body) {
       keys.push('steerToken')
     }
   }
-  if (Object.keys(body.input).some(k=>!keys.includes(k) || (k!=='images' && typeof body.input[k]==='object'))) fail(403,'手机端不支持该操作')
+  if (Object.keys(body.input).some(k=>!keys.includes(k) ||
+      (k!=='images' && k!=='expectedEngine' && typeof body.input[k]==='object'))) fail(403,'手机端不支持该操作')
 }
 
 // A single-image read never accepts an ordinary history response, a path

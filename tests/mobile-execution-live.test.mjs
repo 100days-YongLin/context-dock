@@ -8,16 +8,25 @@ import path from 'node:path'
 import {hubDevices} from '../mindflow-relay/hub-device.mjs'
 import {createStandaloneHub} from '../mindflow-hub/server.mjs'
 
-for (const [binding,destination,preselected] of [
+function legacyCatalog(card) {
+  assert.equal(card.executionPending,true)
+  assert.equal(card.agent,'codex')
+  for (const key of ['executionAgent','executionModel','executionEffort','executionEngineSwitch'])
+    assert.equal(Object.hasOwn(card,key),false,key+' must not select the explicit engine catalog')
+}
+
+for (const [binding,destination,preselected,runtime='orca'] of [
+  [{host:'src',launchedHost:'src'},'mini',false,'direct'],
   [{host:'src',launchedHost:'src'},'mini',false],
   [{host:'auto',sessionHost:'src',launchedHost:'local'},'mini',true],
   [{host:'src',launchedHost:'src'},'laptop',true]
 ])
-test('Ubuntu relay hands an offline Orca task to '+destination+' and keeps prior messages on the same card (host='+binding.host+')',{timeout:15000},async t=>{
+test('Ubuntu relay hands an offline '+runtime+' task to '+destination+' and keeps prior messages on the same card (host='+binding.host+')',{timeout:15000},async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'mf-mobile-handoff-'))
-  const old='11111111-1111-4111-8111-111111111111',next='22222222-2222-8222-8222-222222222222'
+  const old=runtime==='direct'?'11111111-1111-8111-8111-111111111111':'11111111-1111-4111-8111-111111111111'
+  const next='22222222-2222-8222-8222-222222222222'
   const target={pageId:'p',nodeId:'n',expectedSessionId:old}
-  const node={id:'n',...binding,orcaSessionId:old,agent:'codex',runtime:'orca',
+  const node={id:'n',...binding,orcaSessionId:old,agent:'codex',runtime,
     workDir:'/fixture/source',model:'legacy',inputs:[],outputs:[]}
   const file=path.join(root,'hub-state.json')
   fs.writeFileSync(file,JSON.stringify({pages:[{id:'p',nodes:[node],projectHost:'src',workDir:node.workDir}]}))
@@ -44,7 +53,7 @@ test('Ubuntu relay hands an offline Orca task to '+destination+' and keeps prior
     return data
   }
   await start()
-  await worker('heartbeat',{workerId:'src',agents:[{orcaSessionId:old,state:'done',agent:'codex',runtime:'orca',updatedAt:100}],
+  await worker('heartbeat',{workerId:'src',agents:[{orcaSessionId:old,state:'done',agent:'codex',runtime,updatedAt:100}],
     capabilities:{orcaAvailable:true,snapshotProjects:['repo']}})
   const files=[{path:'readme.txt',executable:false,base64:Buffer.from('demo').toString('base64')}]
   const snapshot={version:1,files,id:createHash('sha256').update(JSON.stringify({version:1,files})).digest('hex')}
@@ -72,10 +81,11 @@ test('Ubuntu relay hands an offline Orca task to '+destination+' and keeps prior
   const catalog=await phone('executionCatalog')
   if (preselected) {
     assert.equal(before.executionPending,true)
+    legacyCatalog(before)
     assert.equal(before.workerId,catalog.workerId)
     assert.equal(before.host,'MacBook Pro')
     assert.equal(before.canQueue,false)
-  } else assert.equal(before.runtime,'orca')
+  } else assert.equal(before.runtime,runtime)
   const {workerId}=catalog.workers.find(w=>w.ready && w.label===(destination==='mini'?'Test Mini':'MacBook Pro'))
   const pending=destination==='laptop'?before:card(await phone('configureExecution',{...settings,workerId}))
   assert.equal(pending.executionPending,true)
@@ -84,7 +94,13 @@ test('Ubuntu relay hands an offline Orca task to '+destination+' and keeps prior
   assert.equal(pending.orcaSessionId,old)
   assert.equal(pending.workerId,workerId)
   assert.equal(pending.backgroundBrowser,destination==='mini')
+  legacyCatalog(pending)
+  const refreshed=card(await phone('getSnapshot',{}))
+  legacyCatalog(refreshed)
+  assert.equal(refreshed.workerId,pending.workerId)
+  assert.equal(refreshed.orcaSessionId,old)
   const selected=await phone('executionCatalog')
+  assert.equal(Object.hasOwn(selected,'agent'),false)
   assert.equal(selected.workers.find(w=>w.workerId===workerId).accessMode,'full')
   assert.equal(selected.workerId,pending.workerId)
   assert.equal(selected.backgroundBrowser,pending.backgroundBrowser)

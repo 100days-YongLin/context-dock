@@ -151,6 +151,18 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
   function suggestion(state,page,node) {
     try { return preview(state,page,node) } catch { return undefined }
   }
+  // Check the persisted selection before prepare can suggest a new target.
+  function checkExpectedEngine(node,input,queueId) {
+    const expected=input.expectedEngine,pin=node.executionTarget
+    if (!nativeOnly || queueId || !isDirectSid(node.orcaSessionId) || input.expectedSessionId!==node.orcaSessionId ||
+        (node.runtime ?? 'direct')!=='direct' || !['codex','antigravity'].includes(node.agent) ||
+        !expected || typeof expected!=='object' || Array.isArray(expected) || Object.keys(expected).length!==3 ||
+        !['agent','model','effort'].every(k=>Object.hasOwn(expected,k) && typeof expected[k]==='string') ||
+        !['codex','antigravity'].includes(expected.agent) || expected.agent===node.agent ||
+        !pin || pin.workerId!==owner(node) || pin.agent!==expected.agent || pin.model!==expected.model ||
+        (pin.effort ?? '')!==expected.effort)
+      throw Object.assign(Error('接手引擎或模型已变化，请刷新核对'),{statusCode:409,notSent:true})
+  }
   function prepare(state,page,node,input,queueId) {
     if (!legacy(node) && !node.executionTarget?.agent) return
     if (queueId || !input.promptOverride?.trim() || input.expectedSessionId!==node.orcaSessionId ||
@@ -211,7 +223,9 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
       const auto=!configure && suggestion(state,page,node)
       const accessLimit=node.accessLimit ?? 'inherit'
       const effective=publicSetting(auto ? {executionTarget:auto} : node)
-      result={workers:available,accessLimit,effective:{...effective,accessLimit},affectedCount:nodes.length}
+      // Browsing another engine's catalog does not change the selected engine.
+      result={...(agent!==undefined && {agent}),workers:available,accessLimit,
+        effective:{...effective,accessLimit},affectedCount:nodes.length}
       return state
     }
     if (configure) { save(apply); changed() } else apply(read(false))
@@ -345,7 +359,9 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
         node.effectiveAccessLimit='default'
     }
     if (executionTarget) Object.assign(node,{executionPending:true,executionWorkerId:executionTarget.workerId,
-      executionAgent:executionTarget.agent || 'codex',executionModel:executionTarget.model,executionEffort:executionTarget.effort || ''})
+      executionEngineSwitch:executionTarget.agent!==undefined,
+      executionAgent:executionTarget.agent || 'codex',executionModel:executionTarget.model,executionEffort:executionTarget.effort || '',
+      executionBackgroundBrowser:executionTarget.backgroundBrowser===true})
     if (executionAttempt) node.executionUnconfirmed=true
     return node
   }
@@ -422,5 +438,5 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     }
     return {mode:'aborted',snapshot:snapshot()}
   }
-  return {action,prepare,launch,commit,publicNode,restrict,stop,guardImages}
+  return {action,checkExpectedEngine,prepare,launch,commit,publicNode,restrict,stop,guardImages}
 }

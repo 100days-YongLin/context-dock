@@ -31,12 +31,42 @@ final class ExecutionRelay extends HttpsURLConnection {
     public String getContentType() { return "application/json"; }
     public long getContentLengthLong() { return -1; }
     public InputStream getInputStream() { return new ByteArrayInputStream(response); }
+    private int code=200;
+    public InputStream getErrorStream() { return getInputStream(); }
     public int getResponseCode() throws IOException {
-        try { response=reply().toString().getBytes(UTF_8); return 200; }
+        try {
+            response=reply().toString().getBytes(UTF_8);
+            if (mode.equals("engine403") && sent.toString("UTF-8").contains("antigravity")) return 403;
+            return code;
+        }
         catch (Throwable t) { failure=t; throw new IOException(t); }
     }
 
     static void require(boolean ok,String reason) { if (!ok) throw new AssertionError(reason); }
+
+    static boolean engine() { return mode.startsWith("engine"); }
+    static String targetAgent() { return mode.equals("engineGPT")?"codex":"antigravity"; }
+    static String current() { return phase==0?(mode.equals("engineGPT")?"antigravity":"codex"):targetAgent(); }
+    static String model(String a) { return a.equals("codex")?"gpt-test":"gemini-test"; }
+    static String effort(String a) { return mode.equals("engineEmpty")?"":a.equals("codex")?"medium":"high"; }
+    static String photo;
+    static volatile boolean changed;
+
+    private JSONObject engineCatalog(JSONObject input) throws JSONException {
+        String agent=input.optString("agent","codex");
+        require(input.has("agent") || current().equals("codex") && phase!=1,"implicit fallback");
+        String host=mode.equals("engineHost") && agent.equals(targetAgent())?SOURCE:MINI;
+        JSONObject model=new JSONObject().put("model",model(agent)).put("efforts",new JSONArray().put(effort(agent)))
+            .put("defaultEffort",effort(agent));
+        if (effort(agent).isEmpty()) model.put("efforts",new JSONArray()).remove("defaultEffort");
+        JSONObject worker=new JSONObject().put("workerId",host).put("label","Mini").put("online",true)
+            .put("ready",true).put("models",new JSONArray().put(model));
+        JSONObject result=new JSONObject().put("workers",new JSONArray().put(worker)).put("workerId",host)
+            .put("model",agent.equals(current())?model(agent):"").put("effort",agent.equals(current())?effort(agent):"")
+            .put("backgroundBrowser",false).put("affectedCount",1);
+        if (input.has("agent") && !mode.equals("engineOld")) result.put("agent",agent);
+        return result;
+    }
 
     private JSONObject snapshot() throws JSONException {
         boolean legacy=mode.equals("legacy") || mode.equals("raw");
@@ -48,6 +78,13 @@ final class ExecutionRelay extends HttpsURLConnection {
             .put("orcaSessionId",phase==2?"new-thread":"old-thread")
             .put("liveState",phase==0 || mode.equals("raw") && phase==1?"offline":"idle");
         if (phase==1) node.put("executionPending",true).put(mode.equals("raw")?"executionWorkerId":"workerId",MINI);
+        if (engine()) {
+            node.put("agent",current()).put("model",model(current())).put("effort",effort(current()))
+                .put("liveState","idle").put("host","Mini").put("canSendImages",true);
+            if (phase==1) node.put("executionAgent",current()).put("executionModel",model(current()))
+                .put("executionEffort",effort(current()));
+        }
+        if (changed) node.put("executionModel","unrelated");
         if (phase==1 && mode.equals("uncertain")) {
             node.remove("canConfigureExecution");
             node.put("blocked",true).put("sessionBlocked",true).put("guidance","接手结果未确认");
@@ -92,12 +129,24 @@ final class ExecutionRelay extends HttpsURLConnection {
                 JSONArray entries=new JSONArray().put(message(phase==2?-1:1,"原卡历史"));
                 if (phase==2) entries.put(message(2,"新线程正文"));
                 return result.put("output",new JSONObject().put("orcaSessionId",sid)
-                    .put("state",phase==0 || phase==1 && mode.equals("raw")?"offline":"idle").put("entries",entries));
+                    .put("state",!engine() && phase==0 || phase==1 && mode.equals("raw")?"offline":"idle").put("entries",entries));
             case "mindflow.executionCatalog":
-                require(input.length()==3,"catalog payload");
+                require(input.length()==3 || input.length()==4 && input.has("agent"),"catalog payload");
                 if (catalogs.incrementAndGet()==1) require(release.await(12,TimeUnit.SECONDS),"blocked history");
-                return result.put("output",catalog());
+                return result.put("output",engine()?engineCatalog(input):catalog());
             case "mindflow.configureExecution":
+                if (engine()) {
+                    String agent=targetAgent();
+                    require(writes.incrementAndGet()==1 && phase==0 && input.length()==9 && agent.equals(input.opt("agent"))
+                        && MINI.equals(input.getString("workerId")) && model(agent).equals(input.opt("model"))
+                        && effort(agent).equals(input.opt("effort")) && !input.getBoolean("backgroundBrowser")
+                        && !input.getBoolean("includeChildren"),"wrong engine configuration");
+                    phase=1;
+                    JSONObject receipt=snapshot().put("agent",agent).put("affectedCount",1);
+                    if (mode.equals("engineWrong")) receipt.getJSONArray("pages").getJSONObject(0)
+                        .getJSONArray("nodes").getJSONObject(0).put("executionAgent","codex");
+                    return result.put("output",receipt);
+                }
                 require(writes.incrementAndGet()==1 && phase==0 && input.length()==8,"unexpected config");
                 require(MINI.equals(input.getString("workerId")) && "fixture-model".equals(input.getString("model"))
                     && "medium".equals(input.getString("effort")) && !input.getBoolean("backgroundBrowser")
@@ -105,8 +154,21 @@ final class ExecutionRelay extends HttpsURLConnection {
                 phase=1;
                 return result.put("output",snapshot().put("affectedCount",1));
             case "mindflow.runNode":
-                require(phase==1 && runs.incrementAndGet()==1 && input.length()==6 && "direct".equals(input.getString("runtime"))
+                require(phase==1 && runs.incrementAndGet()==1 && input.length()==(engine()?8:6) && "direct".equals(input.getString("runtime"))
                     && !input.getString("requestId").isEmpty() && input.getString("promptOverride").equals("继续调研"),"unsafe send");
+                if (engine()) {
+                    require(photo.equals(input.getJSONArray("images").getJSONObject(0).getString("dataUrl")),"photo changed");
+                    JSONObject pin=input.getJSONObject("expectedEngine");
+                    require(pin.length()==3 && current().equals(pin.opt("agent")) && model(current()).equals(pin.opt("model"))
+                        && effort(current()).equals(pin.opt("effort")),"missing or wrong engine binding");
+                    if (mode.equals("engineCancel") || mode.equals("engineConflict")) {
+                        // The last snapshot still matched. Simulate a concurrent write before dispatch.
+                        if (mode.equals("engineCancel")) phase=0;
+                        else changed=true;
+                        code=409;
+                        return result.put("ok",false).put("error","接手目标已变化");
+                    }
+                } else require(!input.has("expectedEngine"),"legacy handoff must remain unpinned");
                 if (!mode.equals("stale")) phase=2;
                 return result.put("output",snapshot().put("dispatchQueued",false));
             default: throw new AssertionError("unexpected operation");

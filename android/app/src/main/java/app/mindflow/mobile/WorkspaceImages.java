@@ -101,6 +101,15 @@ final class WorkspaceImages {
         for (int i=0;i<row.getChildCount();i++) row.getChildAt(i).setEnabled(editable && !busy());
     }
 
+    // Called only for a locally selected same-worker target verified by fresh snapshot.
+    boolean moveDraft(String from,String to) {
+        if (from.equals(to)) return true;
+        if (busy() || drafts.containsKey(to)) return false;
+        List<WorkspaceImage> photos=drafts.remove(from);
+        if (photos!=null) drafts.put(to,photos);
+        return true;
+    }
+
     void discard() {
         if (drafts.remove(owner)!=null) { generation++; render(); }
     }

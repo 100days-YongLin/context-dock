@@ -216,7 +216,9 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
       try {
         const body=await jsonBody(req,4*1024*1024)
         check(s,device)
-        const write=['mindflow.runNode','mindflow.stopNode','mindflow.queue'].includes(body.name)
+        const grant=scope()
+        if (body.input?.expectedEngine!==undefined && grant.execution!==true) deny()
+        const write=['mindflow.runNode','mindflow.stopNode','mindflow.queue','mindflow.configureExecution'].includes(body.name)
         const preview=body.name==='mindflow.readChat' && body.input?.imageId!==undefined
         const download=body.name==='mindflow.claimDelivery'
         if (download) limit(s.rates,'download:'+device.id,12,now())
@@ -229,7 +231,7 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
           const value=await dispatch(name,input)
           check(s,device)
           return value
-        },device,scope(),s)
+        },device,grant,s)
         check(s,device)
         if (download) {
           res.setHeader('Content-Type','application/octet-stream')

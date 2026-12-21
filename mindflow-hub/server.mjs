@@ -1443,6 +1443,7 @@ export function createStandaloneHub({
         } else if (name === 'mindflow.runNode') {
           output = await executeNodeRun(input)
         } else if (name === 'mindflow.queue') {
+          if (Object.hasOwn(input,'expectedEngine')) throw Error('接手首发不能进入待发队列')
           const dispatch=['enqueue','sendNow','resume'].includes(input.op)
           const node=dispatch && readState(false).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId)
           if (nativeOnly && input.op==='resume' && node && runtimeOf(node)==='orca') {
@@ -1697,15 +1698,15 @@ export function createStandaloneHub({
   }
 
   async function executeNodeRun(input,queueId) {
-    const st = readState()
+    const st = readState(input.expectedEngine===undefined)
     const page = st.pages.find((p) => p.id === input.pageId)
     const node = page?.nodes?.find((n) => n.id === input.nodeId)
     if (!page || !node || node.kind==='resource') throw new Error('未找到目标节点')
     requireManaged(node)
     requireManaged(input)
-    if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId ?? '')) {
+    if (input.expectedEngine!==undefined) execution.checkExpectedEngine(node,input,queueId)
+    if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId ?? ''))
       throw Error('会话已切换，请刷新')
-    }
     if (nativeOnly) {
       if (node.orcaSessionId && !isDirectSid(node.orcaSessionId) && !node.executionTarget &&
           input.expectedSessionId===node.orcaSessionId && input.promptOverride?.trim() && !input.answerQuestion)

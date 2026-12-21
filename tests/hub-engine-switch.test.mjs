@@ -71,21 +71,55 @@ function fixture(t,agent='codex',sid=first){
     after()
     save(st=>{exec.commit(st,st.pages[0],st.pages[0].nodes[0],pin,receipt);return st})
   }
-  return {w,live,current,choose,view,jobs,send,archive,read,projects,claim:fn=>{beforeClaim=fn}}
+  const catalog=agent=>exec.action({...query,...(agent && {agent})},false)
+  return {w,live,current,choose,catalog,view,jobs,send,archive,read,projects,claim:fn=>{beforeClaim=fn}}
 }
+
+test('pending browser selection reflects only the target and disappears on cancellation',t=>{
+  const {w,choose,view,current,jobs}=fixture(t,'antigravity')
+  w.backgroundBrowser=true
+  for (const backgroundBrowser of [true,false]) {
+    const original=current().backgroundBrowser
+    choose('codex',{backgroundBrowser})
+    assert.equal(view().executionBackgroundBrowser,backgroundBrowser)
+    assert.equal(current().backgroundBrowser,original)
+    choose('antigravity')
+    assert.equal(Object.hasOwn(view(),'executionBackgroundBrowser'),false)
+  }
+  assert.equal(jobs.length,0)
+})
+
+test('old catalog and configuration omit the top-level engine',t=>{
+  const {catalog,choose}=fixture(t)
+  for (const result of [catalog(),choose('codex',{agent:undefined})]) {
+    assert.equal(Object.hasOwn(result,'agent'),false)
+    assert.equal(result.effective.agent,'codex')
+  }
+})
 
 for (const [from,to] of [['codex','antigravity'],['antigravity','codex']]) {
   test(from+' to '+to+' saves, cancels and starts only on an explicit ordinary turn',async t=>{
-    const {current,choose,view,jobs,send,projects,read}=fixture(t,from)
+    const {current,choose,catalog,view,jobs,send,projects,read}=fixture(t,from)
     const before=read()
-    assert.equal(choose(to).effective.agent,to)
+    const options=catalog(to)
+    assert.equal(options.agent,to)
+    assert.equal(options.effective.agent,from)
+    assert.deepEqual(read(),before)
+    const saved=choose(to)
+    assert.equal(saved.agent,to)
+    assert.equal(saved.effective.agent,to)
+    assert.equal(view().executionEngineSwitch,true)
+    assert.equal(catalog(from).effective.agent,to)
     assert.deepEqual([view().executionPending,view().executionWorkerId,view().executionAgent,view().executionModel,
       view().executionEffort],[true,host,to,to+'-model','high'])
     assert.equal(current().orcaSessionId,first)
     assert.equal(current().agent,from)
     assert.equal(current().prompt,'draft')
     assert.equal(view().executionTarget,undefined)
-    assert.equal(choose(from).effective.agent,from)
+    const cancelled=choose(from)
+    assert.equal(cancelled.agent,from)
+    assert.equal(cancelled.effective.agent,from)
+    assert.equal(Object.hasOwn(view(),'executionEngineSwitch'),false)
     assert.equal(current().executionTarget,undefined)
     assert.equal(current().orcaSessionId,first)
     choose(to)
@@ -107,6 +141,7 @@ for (const [from,to] of [['codex','antigravity'],['antigravity','codex']]) {
     assert.equal(current().launchedAgent,to)
     assert.equal(current().agent,to)
     assert.equal(view().executionPending,undefined)
+    assert.equal(Object.hasOwn(view(),'executionEngineSwitch'),false)
     assert.equal(current().executionHistory[0].orcaSessionId,first)
     assert.equal(projects.previous(before.pages[0],current(),{previous:0}).entries[0].text,'prior context 10')
   })
@@ -115,7 +150,15 @@ for (const [from,to] of [['codex','antigravity'],['antigravity','codex']]) {
 test('verified original device for unbound archived directory can change pending engine',async t=>{
   const {view,choose,send,current,jobs}=fixture(t,'antigravity',old)
   assert.equal(view().executionAgent,'codex')
+  assert.equal(view().executionEngineSwitch,false)
+  choose('codex',{agent:undefined})
+  assert.equal(view().executionEngineSwitch,false)
+  assert.equal(view().executionAgent,'codex')
+  choose('codex')
+  assert.equal(view().executionEngineSwitch,true)
+  assert.equal(view().executionAgent,'codex')
   choose('antigravity')
+  assert.equal(view().executionEngineSwitch,true)
   assert.equal(view().executionAgent,'antigravity')
   assert.equal(current().workDir,undefined)
   assert.equal(jobs.length,0)

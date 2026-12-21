@@ -258,3 +258,250 @@ test('only the mapped Hub exposes handoff and concrete device conflicts still de
   await assert.rejects(request(catalog),{statusCode:403})
   assert.equal(calls.filter(c=>c.name===catalog).length,1)
 })
+
+function switching(from,to) {
+  const host='internal-one',session={host,agent:from,runtime:'direct',state:'done',orcaSessionId:'session'}
+  const node={...session,id:'task',liveState:'done',sessionHost:host,model:'source',effectiveAccessLimit:'default'}
+  const snapshot={nativeOnly:true,hubMode:'standalone',pages:[{id:'board',nodes:[node]}],orcaSessions:[session],
+    catalog:{hosts:[{id:host,online:true,label:'Book',accessMode:'full'}]}}
+  const device={id:'fixture',hash:'fixture-hash',sent:new Set()}
+  const share={pageId:'board',device},calls=[]
+  const query={...target,agent:to}
+  const configured={workerId:host,agent:to,model:'shared',effort:'high',backgroundBrowser:false}
+  const workers=[{workerId:host,online:true,ready:true,models:[{id:'shared',efforts:['high']}]}]
+  const f={node,session,snapshot,calls,query,configured,workers,receipt:{},after:{},sent:{}}
+  function call(name,input) {
+    calls.push({name,input})
+    if (name==='mindflow.getSnapshot') return structuredClone(snapshot)
+    if (name===catalog) {
+      assert.ok([from,to].includes(input.agent))
+      assert.deepEqual(input,{...target,agent:input.agent})
+      return {agent:input.agent,...f.catalogPatch,workers,affectedCount:1,effective:node.executionPending?configured:{agent:from,workerId:host,model:'source'}}
+    }
+    if (name===configure) {
+      assert.deepEqual(input,{...target,...configured,includeChildren:false})
+      Object.assign(node,{executionPending:true,executionWorkerId:host,executionEngineSwitch:true,executionAgent:to,
+        executionModel:'shared',executionEffort:'high'},f.after)
+      return {agent:to,workers,affectedCount:1,effective:{...configured,...f.receipt}}
+    }
+    assert.equal(name,'mindflow.runNode')
+    Object.assign(node,{executionPending:false,orcaSessionId:'new-session',agent:to,model:'shared',effort:'high'},f.sent)
+    return structuredClone(snapshot)
+  }
+  f.request=(name,input)=>cloudAction(share,{name,input},call,{execution:true})
+  f.input=async()=>({...query,...choice,backgroundBrowser:false,includeChildren:false,model:'shared',
+    workerId:(await f.request(catalog,query)).workerId})
+  return f
+}
+
+for (const [from,to] of [['codex','antigravity'],['antigravity','codex']])
+test('mobile '+from+' to '+to+' keeps the binding until an ordinary photo turn',async()=>{
+  const f=switching(from,to)
+  const input=await f.input()
+  assert.equal((await f.request(catalog,f.query)).agent,to)
+  assert.equal((await f.request(catalog,{...target,agent:from})).workerId,input.workerId)
+  const result=await f.request(configure,input)
+  assert.equal(result.agent,to)
+  const read=()=>f.request('mindflow.getSnapshot',{})
+  for (const response of [result,await read()]) {
+    const card=response.pages[0].nodes[0]
+    assert.equal(card.executionPending,true)
+    assert.equal(card.orcaSessionId,'session')
+    assert.equal(card.workerId,input.workerId)
+    assert.deepEqual([card.agent,card.model,card.effort],[to,'shared','high'])
+    assert.equal(card.executionAgent,to)
+    assert.equal(card.executionModel,'shared')
+    assert.equal(card.executionEffort,'high')
+    assert.equal(card.canQueue,false)
+    assert.equal(card.canSendImages,true)
+    assert.equal(card.accessMode,'default')
+    assert.doesNotMatch(JSON.stringify(card),/internal-one/)
+  }
+  f.session.state='working'
+  const busy=(await read()).pages[0].nodes[0]
+  assert.deepEqual([busy.executionAgent,busy.executionModel,busy.executionEffort],[to,'shared','high'])
+  assert.equal(busy.canConfigureExecution,false)
+  assert.equal(busy.canSendImages,false)
+  f.session.state='done'
+  const expectedEngine={agent:to,model:input.model,effort:input.effort}
+  const send='mindflow.runNode',turn={...target,promptOverride:'continue',requestId:'one',expectedEngine}
+  for (const patch of [{model:'other'},{agent:from},{effort:'low'},{extra:1}])
+    await assert.rejects(f.request(send,{...turn,expectedEngine:{...expectedEngine,...patch}}),{statusCode:409})
+  for (const patch of [{steer:true},{answerQuestion:true},{promptOverride:'/goal'},{agent:to}])
+    await assert.rejects(f.request(send,{...turn,...patch}))
+  assert.ok(!f.calls.some(c=>c.name===send))
+  const images=[{name:'photo.png',mimeType:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgo='}]
+  const next=(await f.request(send,{...turn,images})).pages[0].nodes[0]
+  assert.equal(next.agent,to)
+  assert.equal(next.orcaSessionId,'new-session')
+  assert.deepEqual(f.calls.filter(c=>c.name===send).map(c=>c.input),
+    [{...target,promptOverride:'continue',requestId:'mobile:fixture:one',runtime:'direct',images,expectedEngine}])
+})
+
+test('explicit mobile engine requests fail closed on permissions, state, ownership and stale receipts',async()=>{
+  const f=switching('codex','antigravity')
+  const input=await f.input()
+  for (const patch of [{includeChildren:true},{accessLimit:'inherit'},{agent:'unknown'},{backgroundBrowser:true},
+    {model:'antigravity::shared'},{workerId:'0'.repeat(64)},{expectedSessionId:''}])
+    await assert.rejects(f.request(configure,{...input,...patch}))
+  for (const agent of [undefined,'codex']) {
+    f.catalogPatch={agent}
+    await assert.rejects(f.request(configure,input))
+  }
+  delete f.catalogPatch
+  for (const [obj,key,val] of [[f.snapshot,'nativeOnly',false],[f.node,'queuePaused',true],[f.node,'hasPendingQueue',true],
+    [f.node,'pendingQuestionKey','q'],[f.node,'hasPendingApproval',true],[f.node,'workDirHost','other'],
+    [f.node,'sessionOccupied',true],[f.session,'state','working'],[f.workers[0],'ready',false]]) {
+    const saved=obj[key]
+    obj[key]=val
+    await assert.rejects(f.request(configure,input))
+    obj[key]=saved
+  }
+  assert.ok(!f.calls.some(c=>c.name===configure))
+  for (const [part,patch] of [['receipt',{agent:'codex'}],['receipt',{model:'wrong'}],
+    ['after',{executionEngineSwitch:false}],['after',{executionAgent:'codex'}],['after',{executionWorkerId:'other'}],['after',{executionEffort:'low'}],
+    ['after',{executionModel:undefined}],['after',{executionPending:false}]]) {
+    const g=switching('codex','antigravity')
+    g[part]=patch
+    await assert.rejects(g.request(configure,await g.input()),{statusCode:409})
+    assert.equal(g.calls.filter(c=>c.name===configure).length,1)
+    assert.ok(!g.calls.some(c=>c.name==='mindflow.runNode'))
+  }
+})
+
+test('invalid pending engine and incorrect first-turn confirmation never fall back or replay',async()=>{
+  const f=switching('codex','antigravity')
+  await f.request(configure,await f.input())
+  const send=()=>f.request('mindflow.runNode',{...target,promptOverride:'continue',requestId:'one'})
+  for (const agent of [undefined,'unknown']) {
+    f.node.executionAgent=agent
+    await assert.rejects(send())
+    const card=(await f.request('mindflow.getSnapshot',{})).pages[0].nodes[0]
+    assert.equal(card.executionUnconfirmed,true)
+    assert.equal(card.canSendImages,false)
+  }
+  f.node.executionAgent='antigravity'
+  f.sent.agent='codex'
+  await assert.rejects(send(),{statusCode:409})
+  await assert.rejects(send())
+  assert.equal(f.calls.filter(c=>c.name==='mindflow.runNode').length,1)
+})
+
+function archiveChain(start=1) {
+  const read='mindflow.readChat'
+  const node={id:'task',orcaSessionId:'session',runtime:'direct',agent:'codex'}
+  const device={id:'phone',hash:'fixture'}
+  const f={calls:[],rows:i=>[{role:'user',text:'archive '+i,ordinal:1,images:[{path:'/fixture/old.png'}]}],
+    link:i=>i?{previous:i-1}:null}
+  const call=async(name,input)=>{
+    if (name==='mindflow.getSnapshot') return {pages:[{id:'board',nodes:[node]}]}
+    assert.equal(name,read)
+    if (!input.cursor) return {orcaSessionId:'session',cursor:{previous:start},state:'done',
+      entries:[{role:'assistant',ordinal:1,text:'current'}],...f.head}
+    const i=input.cursor.previous
+    assert.deepEqual(input,{...target,cursor:{previous:i}})
+    f.calls.push(i)
+    return {orcaSessionId:'session',readOnly:true,offline:true,source:{pageId:'board',nodeId:'task',orcaSessionId:'private'},
+      commands:['help'],pendingQuestion:{text:'private'},entries:f.rows(i),cursor:f.link(i),...f.patch?.(i)}
+  }
+  f.get=(extra={},execution=true)=>cloudAction({device,pageId:'board'},{name:read,input:{...target,...extra}},call,{execution})
+  return f
+}
+
+test('successive engine archives are ordered once without disclosing cursors, old handles or controls',async()=>{
+  const f=archiveChain()
+  const chat=await f.get()
+  assert.deepEqual(f.calls,[1,0])
+  assert.deepEqual(chat.entries.map(e=>[e.ordinal,e.text]),[[-2,'archive 0'],[-1,'archive 1'],[1,'current']])
+  assert.equal(chat.entries[0].imageCount,1)
+  assert.doesNotMatch(JSON.stringify(chat),/private|imageIds|fixture|previous|cursor|olderToken|help/)
+  assert.equal(chat.state,'done')
+  await assert.rejects(f.get({cursor:{previous:0}}))
+  assert.equal((await f.get({},false)).entries.length,1)
+  assert.deepEqual(f.calls,[1,0])
+})
+
+test('the gateway stops at legacy, repeated, skipped or nested archive links and checks every binding',async()=>{
+  const wrong=archiveChain()
+  wrong.head={nodeId:'other'}
+  await assert.rejects(wrong.get(),{statusCode:403})
+  assert.deepEqual(wrong.calls,[])
+  for (const cursor of [undefined,{previous:3},{previous:1},{previous:4},{previous:2,cursor:{before:4}}]) {
+    const f=archiveChain(3)
+    f.link=()=>cursor
+    assert.equal((await f.get()).entries.length,2)
+    assert.deepEqual(f.calls,[3])
+  }
+  for (const patch of [{source:{pageId:'other',nodeId:'task'}},{source:{pageId:'board',nodeId:'other'}},
+    {orcaSessionId:'other'},{readOnly:false},{offline:false}]) {
+    const f=archiveChain()
+    f.patch=i=>i===0?patch:{}
+    await assert.rejects(f.get(),{statusCode:403})
+    assert.deepEqual(f.calls,[1,0])
+  }
+})
+
+test('archive traversal caps calls, visible rows and encoded bytes while keeping the latest messages',async()=>{
+  const f=archiveChain(100)
+  assert.equal((await f.get()).entries.length,9)
+  assert.equal(f.calls.length,8)
+  for (const [body,large] of [['short',false],['\u0001'.repeat(32000),true]]) {
+    const g=archiveChain()
+    g.rows=()=>Array.from({length:100},(_,i)=>({role:'assistant',text:body+i,ordinal:i+1}))
+    const {entries}=await g.get()
+    assert.deepEqual(g.calls,[1])
+    assert.equal(entries.at(-1).text,'current')
+    assert.ok(Buffer.byteLength(JSON.stringify(entries))<=4*1024*1024)
+    if (large) assert.ok(entries.length>1 && entries.length<100)
+    else assert.deepEqual([entries.length,entries[0].text],[100,'short1'])
+  }
+})
+
+test('same-device ordinary Codex handoffs never require an explicit engine catalog',async()=>{
+  for (const flag of [false,undefined]) {
+    const f=switching('antigravity','codex')
+    Object.assign(f.node,{executionPending:true,executionWorkerId:f.node.host,executionAgent:'codex',
+      executionModel:'shared',executionEffort:'high',executionEngineSwitch:flag,liveState:'offline'})
+    const card=(await f.request('mindflow.getSnapshot',{})).pages[0].nodes[0]
+    assert.equal(card.executionPending,true)
+    assert.equal(card.canConfigureExecution,true)
+    assert.equal(card.liveState,'idle')
+    assert.equal(card.agent,'codex')
+    for (const key of ['executionAgent','executionModel','executionEffort','executionEngineSwitch'])
+      assert.ok(!Object.hasOwn(card,key))
+    await assert.rejects(f.request('mindflow.runNode',{...target,promptOverride:'continue',requestId:'one',
+      expectedEngine:{agent:'codex',model:'shared',effort:'high'}}),{statusCode:409})
+    const result=await f.request('mindflow.runNode',{...target,promptOverride:'continue',requestId:'one'})
+    assert.equal(result.pages[0].nodes[0].orcaSessionId,'new-session')
+  }
+})
+
+test('a stale first-turn pin cannot fall through to direct send or queue, or consume a request ID',async()=>{
+  const f=switching('codex','antigravity')
+  await f.request(configure,await f.input())
+  f.calls.length=0
+  const expectedEngine={effort:'high',model:'shared',agent:'antigravity'}
+  const turn={...target,expectedEngine,promptOverride:'continue',requestId:'same-id'}
+  const run='mindflow.runNode'
+  for (const pin of [null,false,[],{},'antigravity',{agent:'antigravity',model:'shared'},
+    {...expectedEngine,effort:['high']},{...expectedEngine,workerId:'other'}])
+    await assert.rejects(f.request(run,{...turn,expectedEngine:pin}),{statusCode:409})
+  const saved={...f.node}
+  for (const patch of [{executionPending:false},{executionPending:false,liveState:'working'},
+    {executionWorkerId:'other'},{executionModel:'changed'},{executionEffort:'low'},
+    {executionUnconfirmed:true},{executionEngineSwitch:false},{messageQueue:[{id:'already-queued'}]}]) {
+    Object.assign(f.node,patch)
+    await assert.rejects(f.request(run,turn),{statusCode:409})
+    for (const key of Object.keys(patch)) delete f.node[key]
+    Object.assign(f.node,saved)
+  }
+  f.snapshot.nativeOnly=false
+  await assert.rejects(f.request(run,turn),{statusCode:409})
+  f.snapshot.nativeOnly=true
+  f.node.agent=f.session.agent='antigravity'
+  await assert.rejects(f.request(run,turn),{statusCode:409})
+  f.node.agent=f.session.agent='codex'
+  assert.ok(f.calls.every(c=>c.name==='mindflow.getSnapshot'))
+  await f.request(run,turn)
+  assert.deepEqual(f.calls.filter(c=>c.name===run).map(c=>c.input.expectedEngine),[expectedEngine])
+})

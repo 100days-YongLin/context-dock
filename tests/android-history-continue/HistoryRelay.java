@@ -98,7 +98,7 @@ final class HistoryRelay extends HttpsURLConnection {
                 return result.put("output",new JSONObject().put("orcaSessionId",sid)
                     .put("state",state()).put("entries",entries));
             case "mindflow.executionCatalog":
-                require(authorized() && input.length()==3,"catalog payload");
+                require(authorized() && (input.length()==3 || input.length()==4 && "antigravity".equals(input.opt("agent"))),"catalog payload");
                 if (catalogs.incrementAndGet()==1) require(release.await(12,TimeUnit.SECONDS),"blocked history");
                 return result.put("output",catalog());
             case "mindflow.configureExecution":

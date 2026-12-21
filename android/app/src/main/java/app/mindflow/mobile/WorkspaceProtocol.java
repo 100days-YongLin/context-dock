@@ -389,6 +389,7 @@ final class WorkspaceProtocol {
             JSONObject setting=effective(catalog);
             String host=str(setting,"workerId");
             JSONObject groups=new JSONObject().put("host",group(host,workers));
+            if (catalog.has("explicitEngine")) groups.put("singleEngineTask",true);
             JSONObject worker=option(workers,host);
             if (worker==null) return groups;
             JSONArray models=array(worker,"models");
@@ -409,7 +410,12 @@ final class WorkspaceProtocol {
         if (input==null) return false;
         boolean limited=input.has("accessLimit");
         if (limited && (!configure || taskLimit(input).isEmpty())) return false;
-        if (input.length()!=(configure?(limited?9:8):3) || str(input,"pageId").trim().isEmpty()
+        boolean explicit=input.has("agent");
+        if (explicit && (!("codex".equals(input.opt("agent")) || "antigravity".equals(input.opt("agent")))
+                || str(input,"expectedSessionId").trim().isEmpty() || limited
+                || configure && (!Boolean.FALSE.equals(input.opt("includeChildren"))
+                    || "antigravity".equals(input.opt("agent")) && !Boolean.FALSE.equals(input.opt("backgroundBrowser"))))) return false;
+        if (input.length()!=(configure?(limited?9:8):3)+(explicit?1:0) || str(input,"pageId").trim().isEmpty()
                 || str(input,"nodeId").trim().isEmpty() || !(input.opt("expectedSessionId") instanceof String)) return false;
         return !configure || (str(input,"workerId").matches("[0-9a-f]{64}") && str(input,"model").matches("[a-zA-Z0-9][a-zA-Z0-9._+-]{0,159}")
             && input.opt("effort") instanceof String && str(input,"effort").matches("(?:[a-z][a-z0-9_-]{0,31})?")
@@ -475,9 +481,9 @@ final class WorkspaceProtocol {
         return node!=null && node.optBoolean("executionUnconfirmed");
     }
 
-    static boolean newThread(JSONObject next,String previous) {
+    static boolean newThread(JSONObject next,String previous,String agent) {
         String sid=str(next,"orcaSessionId");
-        return !sid.isEmpty() && !previous.equals(sid) && direct(next) && "codex".equals(str(next,"agent"))
+        return !sid.isEmpty() && !previous.equals(sid) && direct(next) && ("codex".equals(agent) || "antigravity".equals(agent)) && agent.equals(str(next,"agent"))
             && !handoff(next) && !unconfirmed(next) && !historical(next) && str(next,"planId").isEmpty();
     }
 

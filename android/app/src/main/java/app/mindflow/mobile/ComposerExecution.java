@@ -160,7 +160,7 @@ final class ComposerExecution extends LinearLayout {
                 b.setVisibility(GONE);
                 continue;
             }
-            Group group=new Group(source,true);
+            Group group=new Group(source,!catalog.optBoolean("singleEngineTask"));
             if (!group.same(groups[i])) {
                 dismiss();
                 groups[i]=group;
@@ -219,13 +219,14 @@ final class ComposerExecution extends LinearLayout {
 
     private void confirm(int index,Group group,int position) {
         String label=group.labels.get(position);
+        boolean children=group.children && !group.ids.get(position).contains("::");
         AlertDialog.Builder builder=new AlertDialog.Builder(w.activity)
             .setTitle(TITLES[index]+" · "+label)
-            .setMessage(group.children?"选择应用范围":"仅应用于当前任务")
+            .setMessage(children?"选择应用范围":"仅应用于当前任务")
             .setNegativeButton("取消",null);
         if (!group.selected.equals(group.ids.get(position)))
             builder.setPositiveButton("仅当前任务",(source,which)->apply(source,index,group,position,false));
-        if (group.children) builder.setNeutralButton("包含子任务",(source,which)->apply(source,index,group,position,true));
+        if (children) builder.setNeutralButton("包含子任务",(source,which)->apply(source,index,group,position,true));
         dialog=builder.show();
         watchDismiss();
     }

@@ -394,3 +394,72 @@ test('paired LAN steer is turn-bound and text only, never replayed or silently q
   assert.equal(f.server.listening,false)
   assert.equal(writes.length,1)
 })
+
+test('a paired LAN device cannot grant itself engine selection',async t=>{
+  const f=fixture(t)
+  await f.open()
+  const {cookie}=await f.authorize()
+  const before=f.calls.length
+  const query={...target,agent:'antigravity'}
+  for (const body of [{name:'mindflow.executionCatalog',input:query},
+    {name:'mindflow.runNode',input:{...target,promptOverride:'test',requestId:'denied',
+      expectedEngine:{agent:'antigravity',model:'gemini-fixture',effort:''}}},
+    {name:'mindflow.executionCatalog',input:{...query,execution:true}},
+    {name:'mindflow.configureExecution',input:{...query,workerId:'a'.repeat(64),includeChildren:false,
+      backgroundBrowser:false,model:'gemini-fixture',effort:''}}]) {
+    assert.equal((await f.send('/api/request',body,{cookie})).status,403)
+  }
+  assert.equal(f.calls.length,before)
+})
+
+test('LAN with an explicit execution grant preserves the engine across preflight and a single write',async t=>{
+  const workerId='worker-private',agent='antigravity',model='gemini-fixture'
+  const node={id:'n',host:workerId,agent:'codex',runtime:'direct',orcaSessionId:'sid',liveState:'done'}
+  const graph={nativeOnly:true,hubMode:'standalone',pages:[{id:pageId,nodes:[node]}],
+    catalog:{hosts:[{id:workerId,online:true}]},orcaSessions:[{...node,state:'done'}]}
+  const options={agent,workers:[{workerId,online:true,ready:true,models:[{id:model,efforts:[]}]}],
+    effective:{workerId,agent:'codex',model:'gpt-fixture',effort:'',backgroundBrowser:false},affectedCount:1}
+  const calls=[]
+  let changes=0
+  const f=fixture(t,{scope:()=>({vault:'fixture',enabled:true,execution:true}),changed:()=>changes++,
+    dispatch:async(name,input)=>{
+      if (name==='mindflow.getSnapshot') return structuredClone(graph)
+      calls.push({name,input})
+      if (name==='mindflow.executionCatalog') return structuredClone(options)
+      if (name==='mindflow.runNode') {
+        Object.assign(node,{agent,model,executionPending:false,orcaSessionId:'new-session'})
+        graph.orcaSessions=[{...node,state:'done'}]
+        return structuredClone(graph)
+      }
+      assert.equal(name,'mindflow.configureExecution')
+      Object.assign(node,{executionPending:true,executionAgent:agent,executionModel:model,executionEffort:'',executionWorkerId:workerId})
+      return {...options,effective:{...options.effective,agent,model}}
+    }})
+  await f.open()
+  const {cookie}=await f.authorize()
+  const api=async(name,input)=>{
+    const r=await f.send('/api/request',{name,input},{cookie})
+    assert.equal(r.status,200,r.body.error)
+    assert.ok(!r.raw.includes(workerId))
+    return r.body.output
+  }
+  const query={...target,agent}
+  const result=await api('mindflow.executionCatalog',query)
+  assert.equal(result.agent,agent)
+  const input={...query,workerId:result.workerId,model,effort:'',includeChildren:false,backgroundBrowser:false}
+  const before=changes
+  const saved=await api('mindflow.configureExecution',input)
+  assert.equal(changes,before+1)
+  assert.equal(saved.pages[0].nodes[0].executionAgent,agent)
+  assert.deepEqual(calls,[{name:'mindflow.executionCatalog',input:query},{name:'mindflow.executionCatalog',input:query},
+    {name:'mindflow.configureExecution',input:{...input,workerId}}])
+  const expectedEngine={agent,model,effort:''}
+  const first={...target,promptOverride:'fixture',requestId:'first',expectedEngine}
+  const sent=await api('mindflow.runNode',first)
+  assert.equal(sent.dispatchQueued,false)
+  assert.deepEqual(calls.at(-1).input.expectedEngine,expectedEngine)
+  const stale=await f.send('/api/request',{name:'mindflow.runNode',input:{...first,expectedSessionId:'new-session',
+    requestId:'stale'}},{cookie})
+  assert.ok([403,409].includes(stale.status))
+  assert.equal(calls.filter(c=>c.name==='mindflow.runNode').length,1)
+})

@@ -3,7 +3,7 @@ import {restricted,staleItem,steerFields,steerMutation} from './mobile-steer.mjs
 import {canvasId,pageTitle} from './mobile-canvases.mjs'
 import {manageTask,checkManageTask,taskControls,taskMutation} from './mobile-manage-task.mjs'
 import {queueAction,checkQueue,queueControls,resolveQueue,verifyQueueResult} from './mobile-queue.mjs'
-import {catalog,configure,checkExecution,executionFields,executionOptions,workerHandle} from './mobile-execution.mjs'
+import {catalog,configure,checkExecution,engine,pendingSelection,matchesExpectedEngine,executionFields,executionOptions,workerHandle} from './mobile-execution.mjs'
 import {hubDeliveries,hubBytes} from './mobile-hub-files.mjs'
 import {mobileFiles} from './mobile-files.mjs'
 import {createHash,randomUUID} from 'node:crypto'
@@ -118,7 +118,7 @@ function canQueue(n,owner) {
 
 function photoTarget(n,owner,scope) {
   if (n.canSendImages===false) return false
-  if (n.executionPending) return scope.execution===true && valid(n.executionWorkerId) && configurable(n,owner)
+  if (n.executionPending) return scope.execution===true && !!handoffSelection(n,owner) && configurable(n,owner)
   if (!native(n,owner)) return false
   if (n.orcaSessionId && owner.hub && owner.uncertain) return false
   return owner.device?.pasteImages!==false && !n.planId && !blocked(n) && !pending(n) && !n.queuePaused &&
@@ -246,24 +246,72 @@ function configurable(n,owner) {
     !['waiting','blocked','paused'].includes(n.liveState) && (runtime(n)==='direct' || !!n.orcaSessionId)
 }
 
+function engineIdle(n,owner) {
+  const {host,session}=owner
+  const idle=row=>!row || (!restricted(row) && !pending(row) && !blocked(row) && !row.hasPendingApproval &&
+    !row.pendingApproval && !row.hasPendingQueue && !row.journal?.hasPendingQueue && !row.queueResumeKey &&
+    !row.steerTurnId && !row.dispatchAt && !row.running && !row.busy && !row.working && !row.dispatching && !row.launching &&
+    ['idle','done','interrupted','cancelled','stopped'].includes(row.liveState || row.state || 'idle'))
+  return configurable(n,owner) && valid(n.orcaSessionId) && valid(host) && !['local','auto'].includes(host) &&
+    !owner.uncertain && owner.device?.online===true && (!n.workDirHost || n.workDirHost===host) &&
+    (!n.executionPending || n.executionWorkerId===host) && idle(n) && idle(session) &&
+    (!session?.agent || session.agent===n.agent) && (!session?.runtime || session.runtime==='direct') &&
+    (!n.launchedAgent || n.launchedAgent===n.agent) && runtime(n)==='direct' && engine(n.agent)
+}
+
+function handoffSelection(n,owner,requireIdle=true) {
+  if (!valid(n.executionWorkerId)) return null
+  const selection=pendingSelection(n)
+  if (!selection) return null
+  // Older Hubs also attached the full Codex tuple to ordinary transfers.
+  // Only an explicit engine choice can ever target Antigravity.
+  const explicit=n.executionEngineSwitch ?? (selection.agent==='antigravity')
+  if (typeof explicit!=='boolean' || !explicit && selection.agent!=='codex') return null
+  if (explicit && (!n.executionAgent || n.executionAgent===n.agent || n.executionWorkerId!==owner.host ||
+      runtime(n)!=='direct' || (requireIdle && !engineIdle(n,owner)))) return null
+  return {...selection,explicit}
+}
+
+function confirmEngine(input,receipt,current,owner,original) {
+  const pending=original!==input.agent
+  const selected=pending?handoffSelection(current,owner):current
+  if (!receipt || !engineIdle(current,owner) || current.agent!==original ||
+      !!current.executionPending!==pending || selected?.agent!==input.agent || pending && !selected.explicit ||
+      selected.model!==input.model || (selected.effort ?? '')!==input.effort ||
+      receipt.agent!==input.agent || receipt.model!==input.model || receipt.effort!==input.effort ||
+      receipt.backgroundBrowser!==input.backgroundBrowser ||
+      (!pending && !!current.backgroundBrowser!==input.backgroundBrowser))
+    deny('引擎切换未确认，请刷新核对',409)
+}
+
 // The old binding remains authoritative until the Hub confirms the new thread.
 // Only the selected destination supplies the pending card's display metadata.
 function executionView(n,pageId,snap,source,scope,device,receipt) {
   if (scope?.execution!==true) return {}
   const fields={canConfigureExecution:configurable(n,source),...(n.executionUnconfirmed && {executionUnconfirmed:true})}
-  if (!n.executionPending || !valid(n.executionWorkerId)) return fields
+  if (!n.executionPending) return fields
+  // Preserve a verified destination while the original session is temporarily
+  // busy. Its readiness controls writes, not the identity shown on refresh.
+  const selection=handoffSelection(n,source,false)
+  if (!selection) return {...fields,executionPending:true,executionUnconfirmed:true,canConfigureExecution:false,
+    canQueue:false,blocked:true,sessionBlocked:true,guidance:'接手目标未确认，请刷新核对。'}
+  if (!handoffSelection(n,source)) fields.canConfigureExecution=false
   const target={pageId,nodeId:n.id,expectedSessionId:value(n.orcaSessionId)}
   const workerId=workerHandle(target,device,n.executionWorkerId)
   const hosts=snap.catalog?.hosts?.filter(w=>w.id===n.executionWorkerId) || []
   const host=hosts.length===1?hosts[0]:null
   const label=value(host?.label).trim()
   const selected=receipt?.nodeId===n.id && receipt.workerId===workerId?receipt:null
-  return {...fields,executionPending:true,workerId,runtime:'direct',agent:'codex',canQueue:false,
+  const {agent,model,effort}=selection
+  return {...fields,executionPending:true,workerId,runtime:'direct',agent,canQueue:false,
+    // Legacy and cross-device Codex transfers use the original catalog.
+    ...(selection.explicit && {executionAgent:agent,executionModel:model,executionEffort:effort}),
     host:label && label!==host?.id && !/[\\/\p{C}]/u.test(label)?label.slice(0,96):'目标设备',
-    ...executionFields(selected || n.executionEffective || {}),
+    ...executionFields(n.executionAgent ? selection : selected || selection),
+    ...(selected && {backgroundBrowser:selected.backgroundBrowser}),
     ...(host?.online && taskAccess(n,host)),
     ...(fields.canConfigureExecution && n.liveState==='offline' && {liveState:'idle'}),
-    ...(fields.canConfigureExecution && {guidance:'已选择接手设备。发送普通消息后将新建 Codex 会话，保留原历史。'})}
+    ...(fields.canConfigureExecution && {guidance:'已选择接手设备。发送普通消息后将新建 '+(agent==='codex'?'Codex':'Antigravity')+' 会话，保留原历史。'})}
 }
 
 // Project every response, including mutation receipts. Never serialize Hub
@@ -404,6 +452,35 @@ function chatView(chat,target,binding) {
   return {orcaSessionId:sid,state:state(chat.state),entries,pendingQuestion:visibleQuestion(chat.pendingQuestion),
     commandsKnown:Array.isArray(chat.commands) && chat.commandsKnown!==false,
     commands:Array.isArray(chat.commands)?[...new Set(chat.commands.filter(c=>commands.has(c)))]:[]}
+}
+
+// Only follow explicit Hub links. Never manufacture a missing previous index
+// or reuse a prior thread's cursor, image handles, questions or deliveries.
+async function prependArchives(entries,head,target,call) {
+  const bound=page=>page?.orcaSessionId===target.expectedSessionId &&
+    (page.pageId===undefined || page.pageId===target.pageId) &&
+    (page.nodeId===undefined || page.nodeId===target.nodeId) &&
+    (page.source===undefined || page.source?.pageId===target.pageId && page.source?.nodeId===target.nodeId)
+  if (!bound(head)) deny()
+  let cursor=head.cursor
+  const older=[]
+  let bytes=4*MiB-Buffer.byteLength(JSON.stringify(entries))
+  for (let hop=0;hop<8 && entries.length+older.length<100 && bytes>0;hop++) {
+    const previous=cursor?.previous
+    if (!Number.isSafeInteger(previous) || previous<0 || Object.keys(cursor).length!==1) break
+    const prior=await call(read,{...target,cursor:{previous}})
+    if (!bound(prior) || prior.readOnly!==true || prior.offline!==true) deny()
+    const rows=chatView(prior,target).entries
+    for (let i=rows.length-1;i>=0 && entries.length+older.length<100;i--) {
+      const row={...rows[i],ordinal:-1-older.length}
+      bytes-=Buffer.byteLength(JSON.stringify(row))+1
+      if (bytes<0) break
+      older.push(row)
+    }
+    cursor=prior.cursor
+    if (!previous || cursor?.previous!==previous-1) break
+  }
+  entries.unshift(...older.reverse())
 }
 
 function findTask(page,id) {
@@ -595,7 +672,7 @@ export async function mobileAction(body,pageId,call,device,scope={},owner=device
     if (!imageHandle(input.imageId) || input.pageId!==pageId || !valid(input.expectedSessionId)) deny()
     keys.push('imageId')
   }
-  if (name===send) keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer','steerToken','images')
+  if (name===send) keys.push('expectedEngine','promptOverride','requestId','runtime','answerQuestion','questionId','steer','steerToken','images')
   if (Object.keys(input).some(k=>!keys.includes(k))) deny()
   if (name===send && input.steerToken!==undefined && (input.steer!==true || input.answerQuestion===true)) deny()
   if (name===send || name===stop) {
@@ -635,17 +712,30 @@ async function projectAction(name,input,pageId,call,device,scope) {
     return {snapshot:view(result.snapshot,pageId,scope,device),...(mutation.op==='withdraw' && {withdrawnText})}
   }
   if (name===catalog || name===configure) {
-    if (!configurable(node,lookup(snap)(node))) deny()
-    const query=input.includeChildren?{...target,includeChildren:true}:target
-    const options=executionOptions(await call(catalog,query),target,device)
+    const source=lookup(snap)(node),original=node.agent
+    if (!configurable(node,source)) deny()
+    if (input.agent && (snap.nativeOnly!==true || !engineIdle(node,source) ||
+        node.executionPending && !handoffSelection(node,source))) deny()
+    const binding=input.agent?{...target,agent:input.agent}:target
+    const query=input.includeChildren?{...target,includeChildren:true}:binding
+    const options=executionOptions(await call(catalog,query),binding,device)
+    if (input.agent && options.view.workerId!==workerHandle(target,device,source.host)) deny()
     if (name===catalog) return options.view
     const result=await call(configure,options.resolve(input))
-    const receipt=result?.workers?executionOptions(result,target,device).view:null
+    const receipt=result?.workers?executionOptions(result,binding,device).view:null
     if (receipt && receipt.workerId!==input.workerId) deny('执行设备已变化，请刷新核对',409)
     const updated=result?.snapshot ?? (result?.pages?result:await call(snapshot,{}))
     const current=findTask(findMobilePage(updated,pageId),node.id)
     if (value(current.orcaSessionId)!==sid) deny('会话已切换，请刷新',409)
+    if (input.agent) {
+      const after=lookup(updated)(current)
+      if (updated.nativeOnly!==true || after.host!==source.host || result?.effective?.agent!==input.agent ||
+          result.effective.effort!==input.effort || result.effective.backgroundBrowser!==input.backgroundBrowser)
+        deny('执行目标已变化，请刷新核对',409)
+      confirmEngine(input,receipt,current,after,original)
+    }
     return {...view(updated,pageId,scope,device,{...receipt,nodeId:node.id}),
+      ...(input.agent && {agent:input.agent}),
       ...(receipt && {affectedCount:receipt.affectedCount})}
   }
   if (name===claim) {
@@ -665,15 +755,8 @@ async function projectAction(name,input,pageId,call,device,scope) {
     if (next) chat.olderToken=next
     if (scope.execution===true && node.executionPending && chat.state==='offline' &&
         configurable(node,lookup(snap)(node))) chat.state='idle'
-    // Follow only the Hub's previous binding. Never treat historical entries
-    // as live questions, commands or file deliveries.
-    const previous=raw.cursor?.previous
-    if (scope.execution===true && Number.isSafeInteger(previous) && previous>=0 && chat.entries.length<100) {
-      const prior=await call(read,{...target,cursor:{previous}})
-      if (prior?.orcaSessionId!==sid || !prior.readOnly || !prior.offline) deny()
-      const older=chatView(prior,target).entries.slice(chat.entries.length-100)
-      chat.entries.unshift(...older.map((entry,i)=>({...entry,ordinal:i-older.length})))
-    }
+    if (scope.execution===true && sid && raw.orcaSessionId===sid && raw.cursor?.previous!==undefined)
+      await prependArchives(chat.entries,raw,target,call)
     const archive=await mobileFiles(page,node,scope,device)
     const current=scope.enabled?currentFiles(page,node,raw,device):[]
     if (!current.length) return {...chat,...archive}
@@ -696,7 +779,15 @@ async function projectAction(name,input,pageId,call,device,scope) {
   const photos=input.images?.length?{images:input.images}:{}
   if (photos.images && (input.expectedSessionId!==sid || !photoTarget(node,source,scope)))
     deny('当前任务不能发送图片，请核对原会话和设备')
-  if (transfer && (scope.execution!==true || !valid(node.executionWorkerId) || !sid ||
+  const destination=transfer && handoffSelection(node,source)
+  const destinationHost=node.executionWorkerId
+  // A PC can cancel a switch without changing the source SID. Carry the
+  // phone's exact selection to the Hub for a final check before dispatch.
+  const {expectedEngine}=input
+  if (Object.hasOwn(input,'expectedEngine') && (snap.nativeOnly!==true || !valid(input.requestId,128) ||
+      input.pageId!==pageId || !matchesExpectedEngine(expectedEngine,destination)))
+    deny('接手引擎或模型已变化，请刷新核对',409)
+  if (transfer && (scope.execution!==true || !destination || !sid ||
       !configurable(node,source) || input.answerQuestion || input.steer ||
       input.questionId!==undefined || /^\/|^【后台浏览器/.test(prompt))) deny('接手首发仅支持普通消息，请刷新核对',409)
   if (node.planId || blocked(node) || (!transfer && node.liveState==='offline') ||
@@ -725,7 +816,7 @@ async function projectAction(name,input,pageId,call,device,scope) {
   if (!answer && !steering && needsQueue(node)) return enqueue(call,target,{text:prompt,requestId,...photos},
     node.sessionHost || node.launchedHost || node.host,scope,device)
   const result=await call(send,steering || {...target,runtime:'direct',promptOverride:prompt,...photos,
-    requestId,...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
+    requestId,...(expectedEngine && {expectedEngine}),...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
   if (steering) {
     const next=findTask(findMobilePage(result,pageId),node.id)
     if (next.orcaSessionId!==sid || next.runtime!=='direct' || next.agent!=='codex' ||
@@ -735,8 +826,10 @@ async function projectAction(name,input,pageId,call,device,scope) {
   if (transfer) {
     const next=findTask(findMobilePage(result,pageId),node.id)
     if (next.executionPending || next.executionUnconfirmed || !valid(next.orcaSessionId) || next.orcaSessionId===sid ||
-        runtime(next)!=='direct' || next.agent!=='codex' ||
-        (next.sessionHost || next.launchedHost || next.host)!==node.executionWorkerId)
+        runtime(next)!=='direct' || next.agent!==destination.agent || queuedReceipt(result,false) ||
+        (destination.model && (next.model!==destination.model || (next.effort ?? '')!==destination.effort)) ||
+        lookup(result)(next).executionConflict ||
+        (next.sessionHost || next.launchedHost || next.host)!==destinationHost)
       deny('接手结果未确认，请刷新核对，勿重复发送',409)
   }
   return {...view(result,pageId,scope,device),dispatchQueued:queuedReceipt(result,false),

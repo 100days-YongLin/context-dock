@@ -137,7 +137,7 @@ final class ControlsRelay extends HttpsURLConnection {
             .put("entries",new JSONArray().put(new JSONObject().put("ordinal",1).put("kind","message")
                 .put("role","assistant").put("text","原卡历史")))));
         if (op.equals("mindflow.executionCatalog")) {
-            require(settings() && in.length()==3,"unexpected catalog");
+            require(settings() && (in.length()==3 || in.length()==4 && "antigravity".equals(in.opt("agent"))),"unexpected catalog");
             return ok.put("output",catalog());
         }
         if (refreshQueue()) {

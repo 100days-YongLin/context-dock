@@ -64,11 +64,14 @@ export function checkBody(body) {
   if (body.name==='mindflow.queue') {
     const {op,itemId,dir,expectedQueueRevision:rev}=body.input
     keys.push('op','expectedQueueRevision')
-    if (op!=='resume') keys.push('itemId')
+    const perItem=op!=='resume' && op!=='merge'
+    const binding=['pageId','nodeId']
+    if (op!=='merge' || Object.hasOwn(body.input,'expectedSessionId')) binding.push('expectedSessionId')
+    if (perItem) keys.push('itemId')
     if (op==='reorder') keys.push('dir')
-    if (!['resume','remove','withdraw','reorder','sendNow'].includes(op) || !Number.isSafeInteger(rev) || rev<0 ||
-        !['pageId','nodeId','expectedSessionId'].every(k=>typeof body.input[k]==='string' && body.input[k].trim() && body.input[k].length<=256) ||
-        (op!=='resume' && (typeof itemId!=='string' || !/^[0-9a-f]{64}$/.test(itemId))) ||
+    if (!['resume','merge','remove','withdraw','reorder','sendNow'].includes(op) || !Number.isSafeInteger(rev) || rev<0 || rev>=Number.MAX_SAFE_INTEGER ||
+        !binding.every(k=>typeof body.input[k]==='string' && body.input[k].trim() && body.input[k].length<=256) ||
+        (perItem && (typeof itemId!=='string' || !/^[0-9a-f]{64}$/.test(itemId))) ||
         (op==='reorder' && !['up','down'].includes(dir))) fail(403,'请核对待发操作')
   }
   if (body.name==='mindflow.claimDelivery') keys.push('fileId')

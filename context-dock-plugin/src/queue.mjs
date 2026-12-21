@@ -11,8 +11,10 @@ import path from 'node:path'
 import { createHash,randomUUID } from 'node:crypto'
 import { validateIncomingImages, validateIncomingFiles } from './images.mjs'
 import { reorderMessageQueue } from './layout.mjs'
+import { referenceMetadata } from './attachments-local.mjs'
 
 const clientKey=id=>typeof id==='string' && /^q_[a-z0-9_]{6,48}$/i.test(id)
+const generatedKey=id=>typeof id==='string' && /^q_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('base64url')
 const receiptKey=id=>digest(id.toLowerCase())
 const receiptOwner=({pageId,nodeId,itemId})=>digest([pageId,nodeId,itemId])
@@ -27,6 +29,9 @@ function delegationBody({text,dispatchedBy,targetWorkDir,supersedesItemId}) {
 const delegationKey=id=>typeof id==='string' && /^q_mcp_[a-f0-9]{44}$/.test(id)
 const mobileKey=id=>typeof id==='string' && /^q_mobile_[a-f0-9]{40}$/.test(id)
 const mobileItem=id=>'q_mobile_'+createHash('sha256').update(id).digest('hex').slice(0,40)
+const mergeFields=new Set(['id','text','createdAt','role','kind','expectedHost','expectedSessionId','imageMeta','fileMeta','accessLimit'])
+const mergeInputs=new Set(['op','pageId','nodeId','expectedQueueRevision','expectedSessionId'])
+const mergeInvalid=()=>{throw Error('仅可合并普通待发，请核对来源、附件和投递状态')}
 function mobileBody(item) {
   const fields=[item.expectedSessionId || '',item.text?.trim()]
   // Preserve pre-image text receipts. Include order, type, name and exact
@@ -289,7 +294,7 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
       removed=items.splice(idx,1)[0]
       const node=target(state,input)
       if (!items.length && !node.queueFailure && !node.sessionBlocked) delete node.queuePaused
-      if (clientKey(removed.id)) {
+      if (clientKey(removed.id) || generatedKey(removed.id)) {
         state.queueReceipts ??= {}
         const key=receiptKey(removed.id)
         const terminal=receipt(input,removed,input.op==='withdraw' || input.op==='remove'?'withdrawn':'sent')
@@ -328,6 +333,141 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
       throw Error('待发消息所属设备已切换，请撤回核对')
     if (item?.expectedSessionId!==undefined && item.expectedSessionId!==(node.orcaSessionId ?? ''))
       throw Error('待发消息所属会话已切换，请撤回核对')
+  }
+
+  // Never trust a warm cache when replacing the only durable attachment copy.
+  function mergePayload(item,prior) {
+    const {imageMeta=[],fileMeta=[]}=item
+    if (!Array.isArray(imageMeta) || !Array.isArray(fileMeta)) mergeInvalid()
+    if (!imageMeta.length && !fileMeta.length) {
+      if (prior?.payloadHash || cache.has(item.id) || dir && fs.existsSync(payloadPath(item.id))) mergeInvalid()
+      return {images:[],files:[]}
+    }
+    try {
+      const fd=fs.openSync(payloadPath(item.id),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK)
+      let data
+      try {
+        const stat=fs.fstatSync(fd)
+        if (!stat.isFile() || stat.nlink!==1 || stat.size>64*1024*1024) mergeInvalid()
+        data=JSON.parse(fs.readFileSync(fd,'utf8'))
+      } finally { fs.closeSync(fd) }
+      const {images,files}=data
+      const hash=digest(data)
+      if (!Array.isArray(images) || !Array.isArray(files) || images.length!==imageMeta.length ||
+          files.length!==fileMeta.length || prior?.payloadHash && prior.payloadHash!==hash ||
+          cache.has(item.id) && digest(cache.get(item.id))!==hash) mergeInvalid()
+      const imgs=validateIncomingImages(images),fls=validateIncomingFiles(files)
+      if (imgs.some((img,i)=>img.name!==imageMeta[i].name) ||
+          fls.some((f,i)=>f.name!==fileMeta[i].name || f.size!==fileMeta[i].size)) mergeInvalid()
+      for (const [i,f] of fls.entries()) {
+        if (f.localPath) {
+          if (path.resolve(f.localPath).startsWith(path.resolve(dir)+path.sep)) mergeInvalid()
+          if (!hub) referenceMetadata(f.localPath)
+        } else {
+          const url=typeof files[i]==='string'?files[i]:files[i].dataUrl
+          if (url.slice(url.indexOf(',')+1)!==f.bytes.toString('base64')) mergeInvalid()
+        }
+      }
+      return data
+    } catch { throw Error('待发附件缺失或损坏，未合并') }
+  }
+
+  // Hold every existing send/withdraw lease until the graph commit and
+  // cleanup have finished. A contended lease fails immediately, never waits.
+  function merge(input) {
+    const rev=input.expectedQueueRevision
+    if (Object.keys(input).some(k=>!mergeInputs.has(k)) || !Number.isSafeInteger(rev) ||
+        rev<0 || rev>=Number.MAX_SAFE_INTEGER) throw Error('合并需要有效的待发队列版本')
+    const releases=[]
+    let added,original
+    try {
+      save(state=>{
+        const node=target(state,input)
+        if ((node.queueRevision ?? 0)!==rev) throw Error('待发队列已变化，请刷新')
+        if (input.expectedSessionId!==undefined && input.expectedSessionId!==(node.orcaSessionId ?? ''))
+          throw Error('会话已切换，请刷新核对')
+        assertAvailable(state,node.orcaSessionId)
+        const items=node.messageQueue
+        if (!Array.isArray(items) || items.length<2 || items.length>20 || node.planId || node.readOnly ||
+            node.archived || node.executionTarget || node.executionAttempt || node.recovery) mergeInvalid()
+        const page=state.pages.find(p=>p.id===input.pageId)
+        const bind=binding(node),keys=new Set(),receipts={...state.queueReceipts}
+        const images=[],files=[],texts=[]
+        let textSize=2*(items.length-1)
+        let restricted=queueLimited?.(page,node,bind.expectedHost),mobilePhotos=false
+        for (const q of items) {
+          if (!q || typeof q.id!=='string' || !/^q_[a-z0-9_-]{1,96}$/i.test(q.id) || /^q_mcp_/i.test(q.id) ||
+              keys.has(q.id.toLowerCase()) || Object.keys(q).some(k=>!mergeFields.has(k) && q[k]!==undefined) ||
+              q.role!==undefined && q.role!=='user' || q.kind!==undefined && q.kind!=='message' ||
+              q.accessLimit!==undefined && q.accessLimit!=='default' || typeof q.text!=='string' ||
+              q.text.includes('\0') || /^\s*(?:\/|【后台浏览器)/.test(q.text)) mergeInvalid()
+          keys.add(q.id.toLowerCase())
+          if ((textSize+=q.text.length)>12000) throw Error('合并后超过 12000 字，请精简待发消息')
+          requireCurrentPrompt(q.text)
+          checkBinding(node,q)
+          if (hub && q.expectedHost!==bind.expectedHost) mergeInvalid()
+          if (sending.has(q.id)) throw Error('该消息正在发送')
+          if (dir) {
+            fs.mkdirSync(dir,{recursive:true,mode:0o700})
+            const release=claimDispatch(dir,null,q.id)
+            if (!release) throw Error('该消息正在发送')
+            releases.push(release)
+          }
+          const source={...input,itemId:q.id},key=receiptKey(q.id),prior=receipts[key]
+          if (prior && (prior.owner!==receiptOwner(source) || prior.status!=='queued' || prior.body || prior.steerHash)) mergeInvalid()
+          const data=mergePayload(q,prior)
+          if (!q.text.trim() && !data.images.length && !data.files.length) mergeInvalid()
+          texts.push(q.text)
+          if (q.accessLimit==='default') restricted=true
+          const terminal=receipt(source,{...q,images:data.images},'withdrawn')
+          if (mobileKey(q.id)) {
+            if (prior?.mobileBody && prior.mobileBody!==terminal.mobileBody ||
+                prior?.workerRequestId && mobileItem(prior.workerRequestId)!==q.id) mergeInvalid()
+            if (data.images.length) {
+              if (!prior?.workerRequestId || !prior.mobileBody || !hub) mergeInvalid()
+              mobilePhotos=true
+            }
+          }
+          receipts[key]=terminal
+          images.push(...data.images)
+          files.push(...data.files)
+          if (data.images.length) validateIncomingImages(images)
+          if (data.files.length) validateIncomingFiles(files)
+        }
+        if (state.pages.some(p=>p.nodes.some(n=>n!==node &&
+            n.messageQueue?.some(other=>keys.has(other.id.toLowerCase()))))) mergeInvalid()
+        const text=texts.join('\n\n')
+        const requestId=mobilePhotos?'mobile:merge:'+randomUUID():null
+        if (mobilePhotos) {
+          if (files.length || !isDirectSid(node.orcaSessionId)) mergeInvalid()
+          phoneImages(images)
+        }
+        const id=requestId?mobileItem(requestId):'q_'+randomUUID().replaceAll('-','')
+        const key=receiptKey(id)
+        if (receipts[key]) mergeInvalid()
+        added={...bind,expectedSessionId:node.orcaSessionId || '',id,text,createdAt:Date.now(),
+          imageMeta:items.flatMap(q=>q.imageMeta || []),fileMeta:items.flatMap(q=>q.fileMeta || []),
+          ...(restricted && {accessLimit:'default'})}
+        if (images.length || files.length) {
+          const data={images,files}
+          persist(id,data)
+          receipts[key]={owner:receiptOwner({...input,itemId:id}),status:'queued',payloadHash:digest(data),
+            ...(requestId && {workerRequestId:requestId,mobileBody:mobileBody({...added,images})})}
+        }
+        original=items
+        const next={...node,messageQueue:[added],queueRevision:rev+1}
+        const updated={...page,nodes:page.nodes.map(n=>n===node?next:n)}
+        return {...state,queueReceipts:receipts,pages:state.pages.map(p=>p===page?updated:p)}
+      })
+      for (const q of original) cleanup(q)
+    } catch (error) {
+      if (added && cache.has(added.id)) cleanup(added)
+      throw error
+    } finally {
+      for (const release of releases) release()
+    }
+    changed()
+    return null
   }
 
   async function sendItem(input,steer) {
@@ -429,8 +569,9 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
       requireCurrentPrompt(input.text)
     }
     const {op,itemId}=input
+    if (op==='merge') return merge(input)
     if (op==='enqueue' && (input.answerQuestion || input.questionId!=null)) throw Error('问题答复不能排队，请直接回复原会话')
-    const clientId=op==='enqueue' && clientKey(itemId)
+    const clientId=op==='enqueue' && (clientKey(itemId) || generatedKey(itemId))
     if (clientId) {
       const state=read()
       if (duplicate(state,mutationTarget(state,input),input)) return null
@@ -522,6 +663,10 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
           if (hub && mobileKey(itemId) && isDirectSid(node.orcaSessionId) && input.requestId) {
             state.queueReceipts ??= {}
             state.queueReceipts[receiptKey(itemId)]={...receipt(input,{...added,images},'queued'),workerRequestId:input.requestId}
+          }
+          if ((imgs.length || fls.length) && !added.dispatchedBy && !mobileKey(added.id)) {
+            state.queueReceipts ??= {}
+            state.queueReceipts[receiptKey(added.id)]={owner:receiptOwner({...input,itemId:added.id}),status:'queued',payloadHash:digest({images,files})}
           }
           items.push(added)
         } else throw Error('未知队列操作: '+op)

@@ -915,18 +915,19 @@ function refusedBeforeSend(cause) {
   return cause?.code==='ECONNREFUSED' && cause.syscall==='connect'
 }
 
-async function postChat(url,options,queued) {
+async function postChat(url,options,queued,merge=false) {
   // One deadline includes upload, the 65s Hub job and snapshot download.
   // A refused connection may reconnect once, never reset the original deadline.
   const signal=AbortSignal.timeout(105000)
-  const unknown=reason=>Error(reason+'，发送结果未确认。请先核对'+(queued?'待发队列和':'')+'原会话，避免重复发送')
+  const unknown=reason=>merge ? Error(reason+'，合并结果未确认，请刷新待发列表后核对') :
+    Error(reason+'，发送结果未确认。请先核对'+(queued?'待发队列和':'')+'原会话，避免重复发送')
   let res
   for (let attempt=0;attempt<2;attempt++) {
     try {
       res=await fetch(url,{...options,signal})
       break
     } catch (error) {
-      if (!refusedBeforeSend(error.cause)) {
+      if (merge || !refusedBeforeSend(error.cause)) {
         throw unknown(signal.aborted || error.name==='AbortError' ? '等待 Hub 回执超时' : '与 Hub 的连接中断')
       }
       if (attempt || signal.aborted) throw Error('Hub 拒绝连接，消息未发送。请确认 Hub 已恢复后再试')
@@ -1012,7 +1013,9 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     const local=await tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard)
     if (local) return local
   }
-  if (!clientOnly && !activeConnector) {
+  // Starting a Worker here can trigger a heartbeat and drain the edited queue.
+  const merge=type==='queue' && input?.op==='merge'
+  if (!merge && !clientOnly && !activeConnector) {
     void syncEmbeddedRemoteWorker(vaultDir)
   }
 
@@ -1033,7 +1036,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   const options={method:'POST',headers,redirect:'error',body:JSON.stringify({name:actionName,input})}
   let out
   if (type==='runNode' || type==='queue') {
-    out=await postChat(url,options,type==='queue')
+    out=await postChat(url,options,type==='queue',merge)
   } else {
     const timeoutMs = type==='replyChildQuestion' ? 90000 : (type==='getSnapshot' && (input.forceCatalog || input.refreshDirect)) || ['mindflow.sendBotNotification','mindflow.testBotTarget','mindflow.inspectFeishuResource','mindflow.createCanvasFileNode','mindflow.stopNode','mindflow.spawnSubagent'].includes(actionName) ? 35000 : 12000
     // The header timer ends as soon as fetch resolves. A stalled snapshot

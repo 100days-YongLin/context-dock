@@ -256,7 +256,7 @@ public final class ControlsTest extends Instrumentation {
             return;
         }
         if (readonly()) {
-            for (String name:new String[]{"恢复队列","立即发送","移除","上移","下移"}) {
+            for (String name:new String[]{"合并待发","恢复队列","立即发送","移除","上移","下移"}) {
                 View action=inside(list,name);
                 require(action==null || !action.isEnabled(),"unexpected "+name);
             }
@@ -266,6 +266,7 @@ public final class ControlsTest extends Instrumentation {
             return;
         }
         String label=switch(mode) {
+            case "merge" -> "合并待发";
             case "resume" -> "恢复队列";
             case "up" -> "上移";
             case "down" -> "下移";
@@ -273,7 +274,7 @@ public final class ControlsTest extends Instrumentation {
             default -> "移除";
         };
         click(inside(list,label));
-        if (!move()) {
+        if (!move() && !mode.equals("merge")) {
             AlertDialog confirm=sheet(tray,"confirmation");
             shot("confirm");
             require(writes.get()==0,"no explicit confirmation");
@@ -296,6 +297,11 @@ public final class ControlsTest extends Instrumentation {
             t.getText().toString().endsWith(expected))!=null,"refreshed preview missing");
         if (move()) require(inside(updated,"1.  乙号样例")!=null && inside(updated,"2.  甲号样例")!=null,
             "reorder did not change both positions");
+        if (mode.equals("merge")) {
+            org.json.JSONObject node=(org.json.JSONObject)field(workspace,"node");
+            require(node.getBoolean("queuePaused") && node.getInt("queueCount")==1 &&
+                node.getInt("queuedImageCount")==2 && writes.get()==1,"merge changed pause, attachments or write count");
+        }
         if (mode.equals("resume")) require(!((org.json.JSONObject)field(workspace,"node")).optBoolean("queuePaused"),"still paused");
         if (applied && !move() && !mode.equals("resume"))
             require(inside(updated,"1.  甲号样例")==null,"retired entry still visible");

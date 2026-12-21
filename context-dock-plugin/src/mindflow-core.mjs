@@ -441,7 +441,7 @@ export async function pollLocalQuestions(root,reply,pages=readJsonSafe(mindflowF
   return reply ? relay.reply(reply,agents) : relay.observe(pages,agents)
 }
 
-export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false,refreshDirect=false,host,notifyBots=true } = {}) {
+export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { forceCatalog = false,refreshDirect=false,host,notifyBots=true,passive=false } = {}) {
   const root = ensureVault(vaultDir)
   const [vaultSnap, catalog] = await Promise.all([
     Promise.resolve(getFullSnapshot(root)),
@@ -454,7 +454,7 @@ export async function getMindflowSnapshot(vaultDir = getMountedVaultDir(), { for
   const local = [...liveAgentMap.values()].filter(a => a._hostKey === 'local')
   const index = await indexOrca(catalog.projects || [], local)
   for (const agent of index.agents) liveAgentMap.set(agent.orcaSessionId, {...agent,_hostKey:'local'})
-  if (catalogOnly) {
+  if (catalogOnly || passive) {
     const raw=readJsonSafe(mindflowFilePath(root),null) || {pages:[]}
     return buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,schedulers.get(root)?.list() || [],false)
   }
@@ -821,7 +821,8 @@ export async function manageLocalMindflowQueue(
   if (nativeOnly && !['withdraw','remove'].includes(input.op))
     requireNativeTask(readMindflowRaw(root).pages.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId))
   const withdrawn=await localQueue(root).mutate(input)
-  return { snapshot: await getMindflowSnapshot(root), withdrawn }
+  // A merge only edits the FIFO. Do not schedule delivery from its response.
+  return { snapshot: await getMindflowSnapshot(root,{passive:input.op==='merge'}), withdrawn }
 }
 
 export async function runOrSteerMindflowNode(

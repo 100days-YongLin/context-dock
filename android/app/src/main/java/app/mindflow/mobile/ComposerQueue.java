@@ -90,7 +90,8 @@ final class ComposerQueue extends LinearLayout {
         if (images>0) label=labelWithImages(node);
         List<String> snippets=queuePreviews(node,count);
         QueueControls current=handler==null?null:QueueControls.read(node);
-        String first=current!=null?current.items.get(0).preview:
+        boolean hasRows=current!=null && !current.items.isEmpty();
+        String first=hasRows?current.items.get(0).preview:
             snippets.isEmpty()?"查看队列详情":snippets.get(0);
         StringBuilder body=new StringBuilder();
         if (count<0) body.append("服务器未提供待发数量。");
@@ -101,11 +102,11 @@ final class ComposerQueue extends LinearLayout {
             if (accepts) body.append("输入普通消息，点右下角的叠层按钮加入队尾。当前轮结束后按顺序发送。");
             else if (count>0 || "working".equals(node.optString("liveState"))) body.append("暂不可继续排队。");
         }
-        if (current==null && !snippets.isEmpty()) {
+        if (!hasRows && !snippets.isEmpty()) {
             body.append("\n\n待发摘要");
             for (String text:snippets) body.append("\n\n•  ").append(text);
         }
-        if (current==null && snippets.size()<count) body.append("\n\n仅展示服务器提供的摘要。");
+        if (!hasRows && snippets.size()<count) body.append("\n\n仅展示服务器提供的摘要。");
         String next=body.toString();
         if (detail.equals(next) && TextUtils.equals(state.getText(),label)
                 && java.util.Objects.equals(current,controls)) return;
@@ -163,6 +164,7 @@ final class ComposerQueue extends LinearLayout {
                 buttons.addView(action(change),new LinearLayout.LayoutParams(0,-2,1));
             }
         }
+        if (controls.merge!=null) rows.addView(action(controls.merge),-1,-2);
     }
 
     private Button action(QueueControls.Change change) {

@@ -21,7 +21,7 @@ final class QueueControls {
     private final long revision;
     private final boolean working;
     final List<Item> items=new ArrayList<>();
-    final Change resume;
+    final Change resume,merge;
 
     static final class Item {
         final String preview;
@@ -69,7 +69,7 @@ final class QueueControls {
         if (input==null || !identifier(str(input,"pageId")) || !identifier(str(input,"nodeId"))
                 || !identifier(str(input,"expectedSessionId")) || revision(input.opt("expectedQueueRevision"))<0) return false;
         String op=str(input,"op");
-        if ("resume".equals(op)) return input.length()==5;
+        if ("resume".equals(op) || "merge".equals(op)) return input.length()==5;
         if (!HANDLE.matcher(str(input,"itemId")).matches()) return false;
         if ("reorder".equals(op)) return input.length()==7 &&
             ("up".equals(input.opt("dir")) || "down".equals(input.opt("dir")));
@@ -97,19 +97,21 @@ final class QueueControls {
                 || array(updated,"queueItems").length()!=revision(updated.opt("queueCount")))) return false;
         if ((updated.has("queueItems") || updated.has("queueRevision"))
                 && revision(updated.opt("queueRevision"))<=revision(input.opt("expectedQueueRevision"))) return false;
+        if ("merge".equals(input.opt("op"))) return revision(updated.opt("queueCount"))==1;
         return !"resume".equals(input.opt("op")) || Boolean.FALSE.equals(updated.opt("queuePaused"));
     }
 
-    private QueueControls(JSONObject node,JSONArray rows,long revision,boolean paused) {
+    private QueueControls(JSONObject node,JSONArray rows,long revision,boolean paused,boolean mergeable) {
         this.revision=revision;
         working="working".equals(node.opt("liveState"));
         key=new JSONArray().put(str(node,"id")).put(str(node,"orcaSessionId")).put(str(node,"agent"))
-            .put(str(node,"host")).put(str(node,"liveState")).put(revision).put(paused).put(rows).toString();
+            .put(str(node,"host")).put(str(node,"liveState")).put(revision).put(paused).put(mergeable).put(node.optBoolean("queuePaused")).put(rows).toString();
+        merge=mergeable?new Change("合并待发","","merge",null,null):null;
         resume=paused?new Change("恢复队列","确认继续按顺序发送这 "+rows.length()+" 条待发消息？","resume",null,null):null;
     }
 
     static QueueControls read(JSONObject node) {
-        if (node==null || !node.has("queueItems") || !direct(node) || !identifier(str(node,"id"))
+        if (node==null || !direct(node) || !identifier(str(node,"id"))
                 || !identifier(str(node,"orcaSessionId")) || node.optBoolean("queueFailed")
                 || node.optBoolean("blocked") || node.optBoolean("sessionBlocked") || node.optBoolean("hasPendingQuestion")
                 || !str(node,"pendingQuestionKey").isEmpty() || !str(node,"planId").isEmpty()
@@ -119,10 +121,15 @@ final class QueueControls {
         if (!working && !"idle".equals(state) && !"done".equals(state) && !"interrupted".equals(state)) return null;
         JSONArray rows=node.optJSONArray("queueItems");
         long rev=revision(node.opt("queueRevision"));
-        if (rows==null || rows.length()==0 || rows.length()>20 || rev<0 ||
-                revision(node.opt("queueCount"))!=rows.length()) return null;
+        long count=revision(node.opt("queueCount"));
+        if (rev<0 || count<1 || count>20) return null;
+        boolean mergeable=count>1 && Boolean.TRUE.equals(node.opt("canMergeQueue"));
+        // A whole-queue capability never grants item handles for attachment rows.
+        if (!node.has("queueItems") && mergeable)
+            return new QueueControls(node,null,rev,false,true);
+        if (rows==null || count!=rows.length()) return null;
         boolean paused=Boolean.TRUE.equals(node.opt("canResumeQueue")) && Boolean.TRUE.equals(node.opt("queuePaused"));
-        QueueControls controls=new QueueControls(node,rows,rev,paused);
+        QueueControls controls=new QueueControls(node,rows,rev,paused,mergeable);
         Set<String> ids=new HashSet<>();
         for (int i=0;i<rows.length();i++) {
             JSONObject row=rows.optJSONObject(i);

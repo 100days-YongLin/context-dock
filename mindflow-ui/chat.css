@@ -155,7 +155,9 @@
   .att-file-chip.msg-chip { height:25px; background:var(--pill); border-color:var(--border); }
   .steer-btn { height:28px; padding:0 9px; border-radius:999px; border:1px solid var(--amber); background:var(--amber-soft); color:var(--amber-fg); font-weight:600; flex:none; }
   .steer-btn:hover:not(:disabled) { background:color-mix(in srgb,var(--amber) 26%,transparent); color:var(--amber-fg); }
-  .compose-queue { display:flex; flex-direction:column; gap:5px; margin:8px 10px 2px; padding:7px 9px; border-radius:11px; background:var(--card); border:1px solid var(--border); max-height:145px; overflow-y:auto; }
+  .compose-queue { display:flex; flex-direction:column; gap:5px; margin:8px 10px 2px; padding:7px 9px; border-radius:11px; background:var(--card); border:1px solid var(--border); max-height:145px; overflow:hidden; }
+  .queue-scroll { display:flex; flex-direction:column; gap:5px; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+  .queue-scroll > * { flex:none; }
   .session-pause { color:var(--fg); font-size:13px; line-height:1.45; }
   .session-pause header { display:flex; align-items:center; justify-content:space-between; gap:6px; color:var(--amber-fg); }
   .session-pause button,.msg-delivery .opt-act.review {
@@ -168,6 +170,10 @@
   .queue-card { position:relative; flex:none; display:flex; align-items:center; gap:7px; padding:4px 6px; border-radius:7px; background:var(--recessed); font-size:12px; }
   .queue-state { flex:none; color:var(--muted); font-size:11px; }
   .queue-card.movable { cursor:grab; user-select:none; touch-action:none; }
+  @media (any-pointer:coarse) {
+    .queue-card.movable { touch-action:pan-y; }
+    .queue-card.movable .queue-idx { touch-action:none; }
+  }
   .queue-card:focus-visible { outline:1px solid var(--accent); outline-offset:1px; }
   .queue-card.dragging { opacity:.45; }
   .reordering-queue,.reordering-queue .queue-card { cursor:grabbing; }
@@ -186,6 +192,20 @@
   .queue-ops .danger:hover { color:var(--danger); }
   .queue-card .ico { width:13px; height:13px; }
   .queue-ops .queue-now { color:var(--amber-fg); font-weight:600; }
+  .compose-queue:has(.queue-merge) { max-height:clamp(104px,34dvh,180px); }
+  .compose-queue .queue-merge {
+    flex:none; align-self:flex-end; justify-content:center; min-height:27px; padding:0 11px;
+    background:var(--accent-soft); color:var(--accent-fg); font-size:12px; font-weight:600;
+  }
+  .queue-merge:enabled:hover { background:var(--pill-hover); color:var(--fg); }
+  .queue-merge:disabled { color:var(--muted); background:var(--pill); cursor:default; }
+  @media (max-width:768px) {
+    .compose-queue:has(.queue-merge) { max-height:clamp(104px,34dvh,224px); }
+  }
+  @media (max-width:600px) {
+    .compose-queue .queue-merge { align-self:stretch; min-height:34px; }
+    .compose-queue:has(.queue-merge) .queue-card { gap:4px; padding-inline:4px; }
+  }
   .at-file-popover { position:absolute; left:10px; right:10px; bottom:calc(100% + 6px); z-index:40; background:var(--card); border:1px solid var(--border-strong); border-radius:11px; padding:4px; box-shadow:var(--shadow-pop); display:flex; flex-direction:column; gap:2px; max-height:220px; overflow-y:auto; }
   .at-item { display:flex; align-items:center; gap:7px; padding:6px 9px; border:0; border-radius:7px; background:none; color:var(--fg); text-align:left; cursor:pointer; font-size:12px; }
   .at-item.active,.at-item:hover { background:var(--accent-soft); color:var(--accent-fg); }

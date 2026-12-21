@@ -35,6 +35,16 @@ final class QueueProjectionChecks {
         require(QueueControls.read(node)==null,"duplicate handle");
         node.put("queueItems",new JSONArray().put(row)).put("queueCount",1);
         require(QueueControls.read(node.put("queueRevision","10"))==null,"non-numeric revision");
+        node.put("queueRevision",10).put("canMergeQueue",true);
+        require(QueueControls.read(node).merge==null,"single item merge");
+        node.put("queueCount",2).getJSONArray("queueItems").put(new JSONObject().put("itemId",SECOND).put("text","另一条"));
+        QueueControls.Change merge=QueueControls.read(node).merge;
+        JSONObject request=merge.request(page,node);
+        require(request.length()==5 && "merge".equals(request.getString("op")) && !request.has("itemId")
+            && request.getLong("expectedQueueRevision")==10 && merge.prompt.isEmpty(),"merge request");
+        require(!QueueControls.valid(request.put("itemId",FIRST)),"merge cannot target one item");
+        require(merge.request(page,node.put("canMergeQueue","true"))==null,"nonboolean capability");
+        require(merge.request(page,node.put("canMergeQueue",true).put("queueRevision",11))==null,"stale merge");
         row.put("itemId","raw");
         require(QueueControls.read(node.put("queueRevision",10))==null,"raw item id");
     }

@@ -1,19 +1,24 @@
 import {restricted,steerFields} from './mobile-steer.mjs'
+import {isDeepStrictEqual} from 'node:util'
 import {createHmac} from 'node:crypto'
 
 export const queueAction='mindflow.queue'
 const valid=s=>typeof s==='string' && !!s.trim() && s.length<=256 && !/[\p{C}]/u.test(s)
 const revision=v=>Number.isSafeInteger(v) && v>=0 && v<Number.MAX_SAFE_INTEGER
 const refuse=()=>{throw Object.assign(Error('请刷新并核对原会话及待发队列，勿重复操作'),{statusCode:409,mobileSafe:true})}
-const keys=['pageId','nodeId','expectedSessionId','expectedQueueRevision','op']
+const keys=['pageId','nodeId','expectedQueueRevision','op']
 
 export function checkQueue(input) {
   if (!input || typeof input!=='object' || Array.isArray(input) ||
-      !['resume','remove','withdraw','reorder','sendNow'].includes(input.op) ||
-      !valid(input.pageId) || !valid(input.nodeId) || !valid(input.expectedSessionId) ||
+      !['resume','merge','remove','withdraw','reorder','sendNow'].includes(input.op) ||
+      !valid(input.pageId) || !valid(input.nodeId) ||
       !revision(input.expectedQueueRevision)) refuse()
   const fields=[...keys]
-  if (input.op!=='resume') {
+  if (input.op!=='merge' || Object.hasOwn(input,'expectedSessionId')) {
+    if (!valid(input.expectedSessionId)) refuse()
+    fields.push('expectedSessionId')
+  }
+  if (input.op!=='resume' && input.op!=='merge') {
     if (typeof input.itemId!=='string' || !/^[a-f0-9]{64}$/.test(input.itemId)) refuse()
     fields.push('itemId')
   }
@@ -50,28 +55,39 @@ export function queueControls(n,owner,pageId,device,preview) {
       n.queueFailure || !revision(rev) || !Array.isArray(items) || !items.length || items.length>20 ||
       ![n.liveState,session.state].every(s=>idle(s) || s==='working') ||
       new Set(items.map(q=>q?.id)).size!==items.length) return
+  const attachments=items.some(q=>q?.imageMeta?.length || q?.fileMeta?.length)
+  const texts=[]
+  for (const q of items) {
+    if (!valid(q?.id) || /^q_mcp_/i.test(q.id) || q.expectedSessionId!==n.orcaSessionId ||
+        q.expectedHost!==host || q.accessLimit!==undefined && q.accessLimit!=='default' ||
+        q.role!==undefined && q.role!=='user' || q.kind!==undefined && q.kind!=='message' ||
+        Object.keys(q).some(k=>!plainFields.has(k)) || typeof q.text!=='string' ||
+        [q.imageMeta,q.fileMeta].some(a=>a!==undefined && !Array.isArray(a))) return
+    // Apply the same content checks without ever projecting attachment names or bodies.
+    const text=preview(n,attachments?{...q,imageMeta:[],fileMeta:[]}:q)
+    if (!text && (q.text.trim() || !(q.imageMeta?.length || q.fileMeta?.length))) return
+    texts.push(text)
+  }
+  const merge=items.length>1 && !n.executionTarget && !n.executionAttempt &&
+    items.map(q=>q.text).join('\n\n').length<=12000 && {canMergeQueue:true}
+  // A whole-queue capability never grants per-item handles or resume.
+  if (attachments) return merge?{queueRevision:rev,...merge}:undefined
   const turn=steerFields(n,owner,pageId,device)
   const ready=idle(n.liveState) && idle(session.state)
   // A busy handle must expire even if a turn ends without changing the queue.
   const binding=ready?[]:[turn?.steerToken || 'busy']
   const rows=[]
   for (const q of items) {
-    if (!valid(q?.id) || q.expectedSessionId!==n.orcaSessionId ||
-        q.expectedHost!==host || q.accessLimit!==undefined && q.accessLimit!=='default' ||
-        Object.keys(q).some(k=>!plainFields.has(k)) ||
-        [q.imageMeta,q.fileMeta].some(a=>a!==undefined && (!Array.isArray(a) || a.length))) return
-    const text=preview(n,q)
-    if (!text) return
+    const text=texts[rows.length]
     const itemId=createHmac('sha256',device.hash)
       .update(JSON.stringify(['queue',pageId,n.id,n.orcaSessionId,host,rev,q.id,...binding,...(q.accessLimit?['limit:default']:[])])).digest('hex')
     // A preview folds whitespace and strips controls. Only return safe original text verbatim.
-    const canWithdraw=(q.role===undefined || q.role==='user') && (q.kind===undefined || q.kind==='message') &&
-      !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(q.text.replace(/[\t\r\n]/g,''))
+    const canWithdraw=!/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(q.text.replace(/[\t\r\n]/g,''))
     rows.push({itemId,text,canRemove:true,...(canWithdraw && {canWithdraw:true}),
       canMoveUp:rows.length>0,canMoveDown:rows.length+1<items.length,
       canSendNow:ready || !!turn,...(turn && {canSteer:true})})
   }
-  return {queueRevision:rev,canResumeQueue:n.queuePaused===true,queueItems:rows}
+  return {...merge,queueRevision:rev,canResumeQueue:n.queuePaused===true,queueItems:rows}
 }
 
 export function resolveQueue(input,node,controls) {
@@ -79,10 +95,15 @@ export function resolveQueue(input,node,controls) {
   if (!controls || node.orcaSessionId!==input.expectedSessionId ||
       controls.queueRevision!==input.expectedQueueRevision) refuse()
   const {op}=input
+  if (op==='merge') {
+    if (!controls.canMergeQueue) refuse()
+    return {...input}
+  }
   if (op==='resume') {
     if (!controls.canResumeQueue) refuse()
     return {...input}
   }
+  if (!controls.queueItems) refuse()
   const index=controls.queueItems.findIndex(row=>row.itemId===input.itemId)
   const row=controls.queueItems[index]
   if (!row || !(op==='remove'?row.canRemove:op==='withdraw'?row.canWithdraw:op==='sendNow'?row.canSendNow:
@@ -97,7 +118,16 @@ export function verifyQueueResult(input,before,after,withdrawn,owner) {
       !revision(after.queueRevision) || after.queueRevision<=input.expectedQueueRevision) refuse()
   const items=after.messageQueue ?? []
   if (!Array.isArray(items)) refuse()
-  if (input.op==='resume') {
+  if (input.op==='merge') {
+    const originals=before.messageQueue, merged=items[0]
+    // The Hub can tighten permissions at merge time, never relax a prior limit.
+    const limited=originals.some(q=>q.accessLimit==='default')
+    if (items.length!==1 || !merged || !!after.queuePaused!==!!before.queuePaused ||
+        merged.expectedHost!==originals[0].expectedHost || merged.expectedSessionId!==input.expectedSessionId ||
+        merged.text!==originals.map(q=>q.text).join('\n\n') ||
+        (merged.accessLimit!=='default' && (limited || merged.accessLimit!==undefined)) ||
+        ['imageMeta','fileMeta'].some(k=>!isDeepStrictEqual(merged[k] ?? [],originals.flatMap(q=>q[k] ?? [])))) refuse()
+  } else if (input.op==='resume') {
     if (after.queuePaused) refuse()
   } else if (input.op==='reorder') {
     const order=before.messageQueue.map(q=>q.id)

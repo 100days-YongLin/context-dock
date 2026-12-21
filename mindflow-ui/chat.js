@@ -915,6 +915,7 @@
   const queueKey = (pageId,nodeId)=>JSON.stringify([pageId,nodeId]);
 
   function applyQueueOp(items,{op,itemId,toIndex},item) {
+    if (op==='merge') return; // Only the Hub can combine attachment payloads and permissions.
     const index = items.findIndex(q=>q.id===itemId);
     if (op==='enqueue') {
       if (index<0 && item) items.push(item);
@@ -936,7 +937,9 @@
     if ((!ledger.view || node.messageQueue!==ledger.view) && revision>=ledger.revision) {
       const next = node.messageQueue || [];
       for (const q of ledger.base) {
-        if (!next.some(x=>x.id===q.id)) localQueuedAttachments.delete(q.id);
+        const kept=next.find(x=>x.id===q.id);
+        if (!kept || kept.text!==q.text || kept.imageMeta?.length!==q.imageMeta?.length ||
+            kept.fileMeta?.length!==q.fileMeta?.length) localQueuedAttachments.delete(q.id);
       }
       for (const q of next) ledger.enqueuing.delete(q.id);
       for (const id of ledger.unconfirmed || []) if (!next.some(q=>q.id===id)) ledger.unconfirmed.delete(id);
@@ -1010,7 +1013,10 @@
   async function writeQueue(page,node,change,draft) {
     const pageId=page.id, nodeId=node.id;
     const ledger = reconcileNodeQueue(pageId,node);
+    if (change.op==='merge' && (ledger.writes.length || node.messageQueue.length<2)) return;
+    if (change.op!=='enqueue' && ledger.writes.some(w=>w.input.op==='merge')) return;
     if (change.op==='resume' && ledger.writes.some(w=>w.input.op==='resume')) return;
+    const merging=change.op==='merge' && {items:ledger.base,paused:ledger.paused};
     ledger.writes.push({input:{pageId,nodeId,...change},draft});
     renderQueueTray(page,node);
     refreshQueueCanvas();
@@ -1051,6 +1057,19 @@
           transfer.sentAt=Date.now();
         }
         const saved = snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
+        if (op==='merge') {
+          const current=ui.snap.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
+          const merged=saved?.messageQueue?.[0];
+          if (!saved || !current || (current.orcaSessionId || '')!==(input.expectedSessionId || '') ||
+              (saved.orcaSessionId || '')!==(input.expectedSessionId || '') ||
+              !Number.isSafeInteger(saved.queueRevision) || saved.queueRevision<=input.expectedQueueRevision ||
+              saved.messageQueue?.length!==1 || !merged?.id || merging.paused && !saved.queuePaused ||
+              merged.text!==merging.items.map(q=>q.text || '').filter(t=>t.trim()).join('\n\n') ||
+              ['imageMeta','fileMeta'].some(k=>merging.items.flatMap(q=>q[k] || []).length!==(merged[k]?.length || 0)))
+            throw Error('请刷新核对待发列表');
+          // A retained first ID must never restore just its original attachments.
+          localQueuedAttachments.delete(merged.id);
+        }
         if (saved?.queueRevision && (!input.reviewed || saved.orcaSessionId===ledger.session?.sid)) reconcileNodeQueue(pageId,saved);
         else applyQueueOp(ledger.base,input,ledger.enqueuing.get(itemId));
         if (removing && !snapshot.dispatchQueued) {
@@ -1086,7 +1105,10 @@
         }
         if (op==='sendNow' || op==='resume' || (op==='enqueue' && !ambiguous)) void reloadSnapshot();
         const issue=op!=='reorder' && deliveryIssue(err.message);
-        if (input.reviewed && historicalQueue(node)) {
+        if (op==='merge') {
+          showToast('合并待发未确认 · '+err.message);
+          void reloadSnapshot(true);
+        } else if (input.reviewed && historicalQueue(node)) {
           showToast('历史暂停未确认解除，请刷新核对。未重发消息。'+(issue?'':err.message));
         } else if (ambiguous && op==='enqueue' && ledger.base.some(q=>q.id===itemId)) {
           showToast('已在待发队列中找到这条消息，无需重复添加');
@@ -1128,81 +1150,18 @@
     return writeQueue(page,node,{op:'reorder',itemId,toIndex});
   }
 
-  function bindQueueReorder(tray) {
-    tray.addEventListener('keydown',e=>{
-      if (!e.altKey || !['ArrowUp','ArrowDown'].includes(e.key) || !e.target.matches('.queue-card')) return;
-      e.preventDefault();
-      if (tray.classList.contains('reordering-queue')) return;
-      const page = activePage(), node = page?.nodes.find(n=>n.id===ui.inspectorNodeId);
-      const id = e.target.dataset.qid;
-      const from = node?.messageQueue?.findIndex(q=>q.id===id);
-      if (from>=0) void moveQueueItem(page,node,id,from+(e.key==='ArrowUp'?-1:1));
-    });
-
-    tray.addEventListener('pointerdown',e=>{
-      const card = e.target.closest('.queue-card.movable');
-      if (!card || e.button!==0 || !e.isPrimary || e.target.closest('.queue-ops')) return;
-      const cards = [...tray.querySelectorAll('.queue-card')];
-      const from = cards.indexOf(card), key = tray.dataset.key;
-      let y = e.clientY, to = from, marker, frame, dragging = false;
-      function indicate() {
-        marker?.classList.remove('drop-before','drop-after');
-        const slot = cards.findIndex(row=>{
-          const rect = row.getBoundingClientRect();
-          return y < rect.top+rect.height/2;
-        });
-        const index = slot<0 ? cards.length : slot;
-        to = index>from ? index-1 : index;
-        marker = cards[index] || cards.at(-1);
-        if (to!==from) marker.classList.add(slot<0?'drop-after':'drop-before');
-      }
-      function scroll() {
-        if (!card.isConnected || key!==tray.dataset.key || !ui.inspectorOpen) return finish();
-        const {top,bottom} = tray.getBoundingClientRect();
-        const speed = y<top+24 ? y-top-24 : y>bottom-24 ? y-bottom+24 : 0;
-        const before = tray.scrollTop;
-        tray.scrollTop += Math.max(-10,Math.min(10,speed/3));
-        if (tray.scrollTop!==before) indicate();
-        frame = requestAnimationFrame(scroll);
-      }
-      function move(ev) {
-        if (ev.pointerId!==e.pointerId) return;
-        y = ev.clientY;
-        if (!dragging) {
-          if (Math.abs(y-e.clientY)<5) return;
-          dragging = true;
-          tray.classList.add('reordering-queue');
-          card.classList.add('dragging');
-          frame = requestAnimationFrame(scroll);
-        }
-        indicate();
-      }
-      function finish(ev) {
-        if (ev && ev.pointerId!==e.pointerId) return;
-        card.onpointermove = card.onpointerup = card.onpointercancel = card.onlostpointercapture = null;
-        if (!dragging) return;
-        cancelAnimationFrame(frame);
-        if (ev?.type==='pointerup') { y=ev.clientY; indicate(); }
-        marker?.classList.remove('drop-before','drop-after');
-        card.classList.remove('dragging');
-        tray.classList.remove('reordering-queue');
-        const page = activePage(), node = page?.nodes.find(n=>n.id===ui.inspectorNodeId);
-        if (!node || JSON.stringify([page.id,node.id])!==key) return;
-        const unchanged = node.messageQueue?.length===cards.length &&
-          cards.every((row,i)=>row.dataset.qid===node.messageQueue[i].id);
-        if (ev?.type==='pointerup' && to!==from && unchanged) {
-          void moveQueueItem(page,node,card.dataset.qid,to);
-        } else {
-          renderQueueTray(page,node);
-          if (!unchanged && ev?.type==='pointerup') showToast('待发队列已更新，请重新拖动');
-        }
-      }
-      card.setPointerCapture(e.pointerId);
-      card.onpointermove = move;
-      card.onpointerup = card.onpointercancel = card.onlostpointercapture = finish;
-    });
+  function queueMergeIssue(node,ledger) {
+    if (ledger.writes.length || ledger.enqueuing.size) return '正在更新待发列表';
+    if (ui.hubDisconnected || ui.snap?.remoteUnavailable || ledger.session?.sid!==node.orcaSessionId ||
+        !Number.isSafeInteger(ledger.revision) || ledger.revision<0 || ledger.base.length!==node.messageQueue.length)
+      return '请刷新核对待发列表';
+    if (node.recovery || node.planId || node.readOnly || node.archived || node.executionPending)
+      return '当前任务状态不允许合并待发';
+    if (node.messageQueue.some(q=>q.sendError || q.dispatchedBy || /^q_mcp_/i.test(q.id) ||
+        q.role && q.role!=='user' || q.kind && q.kind!=='message' || /^\s*(?:\/|【后台浏览器)/.test(q.text)))
+      return '仅可合并普通待发，请先核对异常、委派或特殊指令';
+    return '';
   }
-  if (queueTray) bindQueueReorder(queueTray);
 
   function renderQueueTray(page,node) {
     const tray = queueTray;
@@ -1215,6 +1174,8 @@
     const carry=Boolean(node.orcaSessionId && sessionRelay(node)==='conversation');
     const blocked=Boolean(node.sessionBlocked);
     const reviewing=ledger.writes.some(w=>w.input.op==='resume');
+    const merging=ledger.writes.some(w=>w.input.op==='merge');
+    const mergeIssue=queue.length>1 && queueMergeIssue(node,ledger);
     const wait=node.hasPendingQuestion?'等你答复后继续':node.liveState==='offline'?'等待设备上线':
       ['working','waiting','blocked'].includes(node.liveState)?'等待当前轮结束':'等待派发';
     const recovery=node.recovery && recoveryNotice(node);
@@ -1222,10 +1183,12 @@
     const hideNow=history || carry || blocked || recovery?.checking;
     const issue=blocked && sessionPauseLabel(node);
     const unavailable=history && historyReviewIssue(node);
-    const sig = JSON.stringify([key,wait,hideNow,history,issue,unavailable,!!node.orcaSessionId,recovery?.reason,recovery?.checking,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
+    const sig = JSON.stringify([key,wait,hideNow,history,issue,unavailable,node.orcaSessionId,ledger.revision,merging,mergeIssue,
+      recovery?.reason,recovery?.checking,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.dataset.sig === sig) return;
     tray.dataset.sig = sig;
-    if (blocked && !reviewing) tray.scrollTop=0;
+    const scrollTop=tray.mergeTarget?.key===key && tray.mergeTarget.sid===node.orcaSessionId &&
+      (!blocked || reviewing) ? tray.firstElementChild?.scrollTop || 0 : 0;
     // A pause can arrive on a snapshot without a transcript change.
     if (blocked!==(tray.dataset.blocked==='true')) {
       tray.dataset.blocked=String(blocked);
@@ -1257,7 +1220,8 @@
     } else if (!header && queue.some(q=>q.sendError)) {
       header='<div class="queue-head">发送失败 · 核对后插队或撤回修改</div>';
     } else if (!header && movable) header=`<div class="queue-head">排队 · ${queue.length} 条待发 · ${wait}</div>`;
-    tray.innerHTML = (recovery?.checking?'':notice) + header +
+    const hint=mergeIssue || '按列表顺序合为一条，消息间留一个空行，保留附件和暂停状态，不立即发送';
+    tray.innerHTML = '<div class="queue-scroll">' + (recovery?.checking?'':notice) + header +
       queue.map((q, idx) => {
         const text=browserText(q.text || '');
         const visible=text.includes('【') ? queueDisplayText(q) : text;
@@ -1278,7 +1242,11 @@
             <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除" aria-label="移除">×</button>
           </span>
         </div>`;
-      }).join('');
+      }).join('') + '</div>' + (movable?`<button type="button" class="mini-tool queue-merge" data-queue-op="merge"
+        title="${esc(hint)}" ${mergeIssue?'disabled':''}>${merging?'合并中…':'合并待发'}</button>`:'');
+    tray.mergeTarget={key,sid:node.orcaSessionId,revision:ledger.revision};
+    if (scrollTop) tray.firstElementChild.scrollTop=scrollTop;
+    if (merging) for (const button of tray.querySelectorAll('button')) button.disabled=true;
     if (focused) {
       const row = [...tray.querySelectorAll('.queue-card')].find(el=>el.dataset.qid===focused);
       row?.focus({preventScroll:true});
@@ -1298,6 +1266,17 @@
     if (!node || queueTray.dataset.key!==queueKey(page.id,nodeId)) return;
     if (op==='sendNow' && ((node.recovery && recoveryNotice(node)?.checking) || node.sessionBlocked || sessionRelay(node)==='conversation')) return;
     const ledger = reconcileNodeQueue(page.id,node);
+    if (ledger.writes.some(w=>w.input.op==='merge')) return;
+    if (op==='merge') {
+      if (btn.disabled || !queueTray.contains(btn) || node.messageQueue.length<2) return;
+      if (queueTray.mergeTarget.sid!==node.orcaSessionId || queueTray.mergeTarget.revision!==ledger.revision ||
+          queueMergeIssue(node,ledger)) {
+        renderQueueTray(page,node);
+        return showToast('待发列表已变化，请重新核对');
+      }
+      return writeQueue(page,node,{op:'merge',expectedQueueRevision:ledger.revision,
+        ...(node.orcaSessionId && {expectedSessionId:node.orcaSessionId})});
+    }
     const q = node.messageQueue.find(item=>item.id===itemId);
     if (!q) return;
     if (op==='sendNow' && hasBrowserRule(q.text)) return showToast('请先撤回修改，确认后台浏览器状态后再发送');

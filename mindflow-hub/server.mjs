@@ -1456,7 +1456,7 @@ export function createStandaloneHub({
             if (nativeOnly && dispatch) policy.guardQueue(node)
             if (node?.executionTarget) throw Error('跨机接力首发请直接发送普通消息')
             const result=await messageQueue.mutateHub(input,routing.mobileSeen)
-            if (!['sendNow','recoverArchived'].includes(input.op) && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
+            if (!['sendNow','recoverArchived','merge'].includes(input.op) && !result.dispatchReplay) queueMicrotask(drainMessageQueues)
             output = {snapshot:buildSnapshot(),...result}
           }
         } else if (name==='mindflow.createCanvasFileNode' || name==='mindflow.inspectFeishuResource') {

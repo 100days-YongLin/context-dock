@@ -19,7 +19,7 @@ device install --no-incremental -r -d -t "$out/test.apk"
 steer=(steer-direct steer-ordinary steer-row steer-row-old steer-row-denied
        steer-error steer-lost steer-wrong-receipt steer-pending steer-narrow
        steer-legacy steer-bad-case steer-bad-length steer-bad-missing steer-disabled)
-all=(queue-refresh resume remove up down sendNow stale lost denied protected legacy
+all=(queue-refresh merge resume remove up down sendNow stale lost denied protected legacy
      missing no-revision wrong-receipt access-invalid access-default access-inherit
      access-legacy access-lost "${steer[@]}")
 if (( $# == 0 )); then set -- "${all[@]}"; elif [[ $# == 1 && $1 == steer ]]; then set -- "${steer[@]}"; fi

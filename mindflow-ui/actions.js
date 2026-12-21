@@ -212,6 +212,84 @@
   }
 
   /* ================= 统一事件委托中枢（零行内 onclick 字符串拼接） ================= */
+  function bindQueueReorder(tray) {
+    tray.addEventListener('keydown',e=>{
+      if (!e.altKey || !['ArrowUp','ArrowDown'].includes(e.key) || !e.target.matches('.queue-card')) return;
+      e.preventDefault();
+      if (tray.classList.contains('reordering-queue')) return;
+      const page = activePage(), node = page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+      const id = e.target.dataset.qid;
+      const from = node?.messageQueue?.findIndex(q=>q.id===id);
+      if (from>=0) void moveQueueItem(page,node,id,from+(e.key==='ArrowUp'?-1:1));
+    });
+
+    tray.addEventListener('pointerdown',e=>{
+      const card = e.target.closest('.queue-card.movable');
+      if (!card || e.button!==0 || !e.isPrimary || e.target.closest('.queue-ops')) return;
+      if (e.pointerType==='touch' && !e.target.closest('.queue-idx')) return;
+      const list=card.closest('.queue-scroll');
+      const cards = [...tray.querySelectorAll('.queue-card')];
+      const from = cards.indexOf(card), key = tray.dataset.key;
+      let y = e.clientY, to = from, marker, frame, dragging = false;
+      function indicate() {
+        marker?.classList.remove('drop-before','drop-after');
+        const slot = cards.findIndex(row=>{
+          const rect = row.getBoundingClientRect();
+          return y < rect.top+rect.height/2;
+        });
+        const index = slot<0 ? cards.length : slot;
+        to = index>from ? index-1 : index;
+        marker = cards[index] || cards.at(-1);
+        if (to!==from) marker.classList.add(slot<0?'drop-after':'drop-before');
+      }
+      function scroll() {
+        if (!card.isConnected || key!==tray.dataset.key || !ui.inspectorOpen) return finish();
+        const {top,bottom} = list.getBoundingClientRect();
+        const speed = y<top+24 ? y-top-24 : y>bottom-24 ? y-bottom+24 : 0;
+        const before = list.scrollTop;
+        list.scrollTop += Math.max(-10,Math.min(10,speed/3));
+        if (list.scrollTop!==before) indicate();
+        frame = requestAnimationFrame(scroll);
+      }
+      function move(ev) {
+        if (ev.pointerId!==e.pointerId) return;
+        y = ev.clientY;
+        if (!dragging) {
+          if (Math.abs(y-e.clientY)<5) return;
+          dragging = true;
+          tray.classList.add('reordering-queue');
+          card.classList.add('dragging');
+          frame = requestAnimationFrame(scroll);
+        }
+        indicate();
+      }
+      function finish(ev) {
+        if (ev && ev.pointerId!==e.pointerId) return;
+        card.onpointermove = card.onpointerup = card.onpointercancel = card.onlostpointercapture = null;
+        if (!dragging) return;
+        cancelAnimationFrame(frame);
+        if (ev?.type==='pointerup') { y=ev.clientY; indicate(); }
+        marker?.classList.remove('drop-before','drop-after');
+        card.classList.remove('dragging');
+        tray.classList.remove('reordering-queue');
+        const page = activePage(), node = page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+        if (!node || JSON.stringify([page.id,node.id])!==key) return;
+        const unchanged = node.messageQueue?.length===cards.length &&
+          cards.every((row,i)=>row.dataset.qid===node.messageQueue[i].id);
+        if (ev?.type==='pointerup' && to!==from && unchanged) {
+          void moveQueueItem(page,node,card.dataset.qid,to);
+        } else {
+          renderQueueTray(page,node);
+          if (!unchanged && ev?.type==='pointerup') showToast('待发队列已更新，请重新拖动');
+        }
+      }
+      card.setPointerCapture(e.pointerId);
+      card.onpointermove = move;
+      card.onpointerup = card.onpointercancel = card.onlostpointercapture = finish;
+    });
+  }
+  if (queueTray) bindQueueReorder(queueTray);
+
   document.addEventListener('click', async (ev) => {
     if (ev.target.closest('[data-action="retry-hub-connect"]')) return void reloadSnapshot(true);
     if (ui.linkingFromId) {

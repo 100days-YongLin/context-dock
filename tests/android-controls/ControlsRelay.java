@@ -69,7 +69,7 @@ final class ControlsRelay extends HttpsURLConnection {
     }
 
     private JSONObject snapshot() throws JSONException {
-        boolean paused=mode.equals("resume") && !applied || readonly();
+        boolean paused=mode.equals("merge") || mode.equals("resume") && !applied || readonly();
         JSONObject n=new JSONObject().put("id","card").put("title","调研任务").put("runtime","direct")
             .put("agent","codex").put("model","fixture-model").put("effort","medium")
             .put("host","MacBook Pro").put("orcaSessionId","fixture-thread").put("canConfigureExecution",settings())
@@ -77,7 +77,8 @@ final class ControlsRelay extends HttpsURLConnection {
         JSONArray items=new JSONArray(), previews=new JSONArray();
         if (!settings()) {
             JSONObject a=item(FIRST,"甲号样例"),b=item(SECOND,conflict?"电脑已更新":"乙号样例");
-            if (refreshQueue()) {
+            if (mode.equals("merge") && applied) items.put(item(FIRST,"甲号样例 乙号样例"));
+            else if (refreshQueue()) {
                 if (revision<30) items.put(a.put("canRemove",true));
                 if (revision<31) items.put(b.put("canRemove",revision==30));
             } else if (applied && move()) items.put(b).put(a);
@@ -89,7 +90,8 @@ final class ControlsRelay extends HttpsURLConnection {
             if (SteerCases.active()) SteerCases.project(n,items);
             for (int i=0;i<items.length();i++) previews.put(items.getJSONObject(i).getString("text"));
             if (!mode.equals("legacy") && !(refreshQueue() && revision==28)) {
-                n.put("queueItems",items);
+                if (mode.equals("merge")) n.put("canMergeQueue",!applied).put("queuedImageCount",2);
+                else n.put("queueItems",items);
                 if (!mode.equals("no-revision")) n.put("queueRevision",revision);
                 if (!mode.equals("missing")) n.put("canResumeQueue",mode.equals("resume") && paused);
             }
@@ -131,7 +133,7 @@ final class ControlsRelay extends HttpsURLConnection {
         require("canvas".equals(in.getString("pageId")) && "card".equals(in.getString("nodeId"))
             && "fixture-thread".equals(in.getString("expectedSessionId")),"wrong binding");
         if (op.equals("mindflow.readChat")) return ok.put("output",SteerCases.history(new JSONObject()
-            .put("orcaSessionId","fixture-thread").put("state",settings() || mode.equals("sendNow") || mode.equals("resume") || readonly()?"idle":"working")
+            .put("orcaSessionId","fixture-thread").put("state",settings() || mode.equals("sendNow") || mode.equals("resume") || mode.equals("merge") || readonly()?"idle":"working")
             .put("entries",new JSONArray().put(new JSONObject().put("ordinal",1).put("kind","message")
                 .put("role","assistant").put("text","原卡历史")))));
         if (op.equals("mindflow.executionCatalog")) {
@@ -180,7 +182,7 @@ final class ControlsRelay extends HttpsURLConnection {
         } else {
             require(op.equals("mindflow.queue") && operation().equals(in.get("op"))
                 && Integer.valueOf(revision).equals(in.get("expectedQueueRevision")),"queue operation or revision");
-            if (mode.equals("resume")) require(in.length()==5,"resume payload");
+            if (mode.equals("resume") || mode.equals("merge")) require(in.length()==5 && !in.has("itemId"),"whole queue payload");
             else require(in.length()==(move()?7:6) && (mode.equals("up")?SECOND:FIRST).equals(in.get("itemId"))
                 && (!move() || mode.equals(in.get("dir"))),"wrong item or direction");
             revision++;

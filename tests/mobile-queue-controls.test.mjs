@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {once} from 'node:events'
+import {png} from './photo-fixture.mjs'
 import {mobileAction} from '../context-dock-plugin/src/mobile-actions.mjs'
 import {cloudAction} from '../context-dock-plugin/src/mobile-cloud.mjs'
 import {hubDevices} from '../mindflow-relay/hub-device.mjs'
@@ -29,8 +30,8 @@ function fixture(t) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'queue-test-'))
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
   const graphState=graph(),writes=[],sends=[],device={id:'one',hash:'fixture-one',sent:new Set()}
-  const q=createMessageQueue({hub:true,dir,read:()=>graphState,save:fn=>fn(graphState),send:async x=>sends.push(x)})
-  const f={graphState,node:card(graphState),writes,sends}
+  const q=createMessageQueue({hub:true,dir,read:()=>graphState,save:fn=>Object.assign(graphState,fn(graphState)),send:async x=>sends.push(x)})
+  const f={graphState,get node(){return card(graphState)},writes,sends,dir}
   const call=async(name,args)=>{
     if (name===read) return structuredClone(graphState)
     assert.equal(name,queue)
@@ -168,7 +169,7 @@ test('same queue revision across Codex turns invalidates every previous item han
   assert.equal(f.writes.length,1)
 })
 
-test('authenticated relay sends one idle item through the real Hub, leaves the rest paused and rejects replay',async t=>{
+async function relayFixture(t) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'queue-relay-'))
   const state=graph()
   card(state).workDir=dir
@@ -201,6 +202,24 @@ test('authenticated relay sends one idle item through the real Hub, leaves the r
     assert.doesNotMatch(JSON.stringify(result),/q_fixture_|internal-worker|expectedHost|withdrawn/)
     return result.output
   }
+  return {phone,worker,beat}
+}
+
+test('authenticated relay merges only the current revision without resuming the real Hub queue',async t=>{
+  const {phone}=await relayFixture(t)
+  const first=card(await phone())
+  assert.equal(first.canMergeQueue,true)
+  const args=input(first,'merge')
+  const after=card((await phone(args)).snapshot)
+  assert.equal(after.queueCount,1)
+  assert.equal(after.queuePaused,true)
+  assert.equal(after.queueRevision,first.queueRevision+1)
+  assert.deepEqual(after.queuePreview,['first second third'])
+  await assert.rejects(phone(args))
+})
+
+test('authenticated relay sends one idle item through the real Hub, leaves the rest paused and rejects replay',async t=>{
+  const {phone,worker,beat}=await relayFixture(t)
   const first=card(await phone())
   const move=input(first,'reorder',0,'down')
   await assert.rejects(phone(move,'two'))
@@ -242,4 +261,82 @@ test('a lost sendNow receipt never retries or sends the next queued prompt',asyn
   assert.deepEqual(f.sends.map(a=>a.promptOverride),['second'])
   assert.deepEqual(card(await f.phone()).queuePreview,['first','third'])
   assert.equal(f.node.queuePaused,true)
+})
+
+test('merge is a single bound operation, without handles or draft content, including attachment queues',async t=>{
+  for (const attached of [false,true]) {
+    const f=fixture(t)
+    f.node.queuePaused=attached
+    const [first,second,third]=f.node.messageQueue
+    if (attached) {
+      first.imageMeta=[{name:'private-first'}]
+      second.fileMeta=[{name:'private-file',size:5}]
+      third.imageMeta=[{name:'private-last'}]
+      second.accessLimit='default'
+      second.text=''
+      for (const q of f.node.messageQueue) fs.writeFileSync(path.join(f.dir,q.id+'.json'),JSON.stringify({
+        images:q.imageMeta.map(({name})=>({...png,name})),
+        files:q.fileMeta.map(({name})=>({name,dataUrl:'data:text/plain;base64,aGVsbG8='}))}))
+    }
+    const view=card(await f.phone())
+    assert.equal(view.canMergeQueue,true)
+    if (attached) {
+      assert.equal(view.queueItems,undefined)
+      assert.equal(view.canResumeQueue,undefined)
+      assert.equal(view.queuedImageCount,2)
+      await assert.rejects(f.phone(input(view,'resume')))
+    }
+    const args=input(view,'merge')
+    checkBody({name:queue,input:args})
+    const result=await (attached?f.cloud(args):f.phone(args))
+    assert.deepEqual(f.writes,[{...target,op:'merge',expectedQueueRevision:7}])
+    const next=card(result.snapshot),[merged]=f.node.messageQueue
+    assert.equal(next.queuePaused,attached)
+    assert.equal(next.queueCount,1)
+    assert.equal(next.canMergeQueue,undefined)
+    assert.equal(merged.text,attached?'first\n\n\n\nthird':'first\n\nsecond\n\nthird')
+    assert.equal(merged.accessLimit,attached?'default':undefined)
+    if (attached) {
+      const data=JSON.parse(fs.readFileSync(path.join(f.dir,merged.id+'.json')))
+      assert.deepEqual(data.images.map(q=>q.name),['private-first','private-last'])
+      assert.equal(data.files[0].dataUrl,'data:text/plain;base64,aGVsbG8=')
+    }
+    assert.doesNotMatch(JSON.stringify([view,result]),/private-|q_fixture|accessLimit|base64/)
+    await assert.rejects(f.phone(args))
+    assert.equal(f.writes.length,1)
+    assert.equal(f.sends.length,0)
+  }
+})
+
+test('merge refuses malformed payloads, protected items, stale bindings and incorrect receipts',async t=>{
+  const f=fixture(t),merge=input(card(await f.phone()),'merge')
+  for (const patch of [{itemId:'a'.repeat(64)},{dir:'up'},{text:'draft'},{expectedQueueRevision:'7'},
+      {expectedQueueRevision:undefined},{expectedQueueRevision:-1},{expectedQueueRevision:7.5}]) {
+    const args={...merge,...patch}
+    assert.throws(()=>checkBody({name:queue,input:args}))
+    await assert.rejects(f.phone(args))
+  }
+  const unbound={...merge}
+  delete unbound.expectedSessionId
+  for (const args of [unbound,{...merge,expectedSessionId:'other'},{...merge,expectedQueueRevision:6}])
+    await assert.rejects(f.cloud(args))
+  for (const patch of [{sendError:'lost'},{hidden:true},{role:'assistant'},{dispatchedBy:{}},{expectedHost:'other'},
+      {expectedSessionId:'other'},{id:'q_mcp_delegation'},{accessLimit:'full'},{text:'【后台浏览器】'}]) {
+    const old=f.node.messageQueue[1]
+    f.node.messageQueue[1]={...old,...patch}
+    assert.equal(card(await f.phone()).canMergeQueue,undefined)
+    await assert.rejects(f.cloud(merge))
+    f.node.messageQueue[1]=old
+  }
+  assert.equal(f.writes.length,0)
+  const before=graph()
+  card(before).messageQueue[0].imageMeta=[{name:'photo'}]
+  for (const patch of [{queuePaused:false},{queueRevision:7},{queueRevision:8}]) {
+    const after=structuredClone(before)
+    Object.assign(card(after),{queueRevision:8},patch)
+    card(after).messageQueue=[{...card(after).messageQueue[0],text:'first\n\nsecond\n\nthird',
+      imageMeta:patch.queueRevision===8?[]:[{name:'photo'}]}]
+    await assert.rejects(mobileAction({name:queue,input:merge},'board',async name=>name===read?before:{snapshot:after},
+      {hash:'fixture-merge',id:'one'}),{statusCode:409})
+  }
 })

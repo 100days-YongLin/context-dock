@@ -11,7 +11,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Isolated HTTPS transport. Serve only projected snapshots and the one authorized test conversation. */
 final class OverviewRelay extends HttpsURLConnection {
     static volatile String version="base",active="";
-    static volatile boolean rebindOnSwitch;
+    static volatile boolean rebindOnSwitch,expireOnSwitch,rotated;
     static final AtomicInteger snapshots=new AtomicInteger(),reads=new AtomicInteger();
     static final java.util.List<String> visited=new java.util.concurrent.CopyOnWriteArrayList<>();
     static volatile Throwable failure;
@@ -53,8 +53,9 @@ final class OverviewRelay extends HttpsURLConnection {
             String id=in.optString("pageId",active.isEmpty()?"A":active);
             require(in.length()==(in.has("pageId")?1:0),"unexpected snapshot inputs");
             if (rebindOnSwitch && id.equals("B") && version.equals("base")) version="rebound";
+            if(expireOnSwitch && id.equals("B") && !active.equals("B")) version="expired";
             boolean legacy=version.equals("legacy");
-            JSONObject data=new JSONObject(Scenario.data((legacy?"paused":version)+id)).put("connectionId","c".repeat(64));
+            JSONObject data=new JSONObject(Scenario.data((legacy?"paused":version)+id)).put("connectionId",(rotated?"d":"c").repeat(64));
             if (legacy) data.remove("activeOverview");
             if (!active.equals(id)) visited.add(id);
             active=id;
@@ -62,7 +63,7 @@ final class OverviewRelay extends HttpsURLConnection {
             return ok.put("output",data);
         }
         require(op.equals("mindflow.readChat"),"unexpected write or operation");
-        require(!rebindOnSwitch && active.equals("B") && in.getString("pageId").equals(active)
+        require(!rebindOnSwitch && !rotated && (version.equals("base") || version.equals("shifted")) && active.equals("B") && in.getString("pageId").equals(active)
             && in.getString("nodeId").equals("shared")
             && in.getString("expectedSessionId").equals("sid-B-shared"),"cross-canvas history");
         reads.incrementAndGet();

@@ -2,6 +2,7 @@ package app.mindflow.mobile;
 
 import android.app.*;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -12,8 +13,9 @@ import static app.mindflow.mobile.OverviewRelay.*;
 
 public final class OverviewTest extends Instrumentation {
     private Activity activity;
+    private boolean narrow;
 
-    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); narrow="narrow".equals(arguments.getString("mode")); start(); }
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
@@ -104,6 +106,7 @@ public final class OverviewTest extends Instrumentation {
         checkTabs();
         shot("overview");
 
+        if(narrow){ verifyNarrow(); return; }
         tap(filter("待答"));
         rows("核对发布清单");
         tap(text("核对发布清单"));
@@ -127,6 +130,9 @@ public final class OverviewTest extends Instrumentation {
         tap(description("活跃分区，全部"));
         rows("汇总访谈");
         require(description("活跃分区，全部").isSelected() && filter("运行中").isSelected(),"partition changed filter");
+        tap(description("活跃分区，全部"));
+        rows("汇总访谈");
+        require(filter("运行中").isSelected(),"repeated partition tap cleared filter");
         shot("all-canvases");
         tap(filter("全部"));
         rows("春季调研","汇总访谈","核对发布清单","回归报告","整理附件");
@@ -199,6 +205,112 @@ public final class OverviewTest extends Instrumentation {
         rows("整理附件");
         shot("recovered");
         require(reads.get()==before && visited.toString().equals("[A, B, A, B]"),"stale chat opened");
+    }
+
+    private void verifyNarrow() throws Exception {
+        var config=activity.getResources().getConfiguration();
+        require(config.screenWidthDp<=320 && (config.uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES,"expected narrow night configuration");
+        scrollFilter(true);
+        tap(filter("异常"));
+        await(v->v instanceof TextView t && t.getText().toString().startsWith("没有符合条件"));
+        shot("filter-end");
+        scrollFilter(false);
+        tap(filter("全部"));
+        rows("春季调研","汇总访谈","核对发布清单","回归报告","整理附件");
+        // Between tap and fresh projection, a recently finished task ages out.
+        // It remains on the destination canvas with the same node and session.
+        expireOnSwitch=true;
+        tap(text("回归报告"));
+        rows("春季调研","汇总访谈","核对发布清单","整理附件");
+        require(active.equals("B") && reads.get()==0,"expired summary opened history");
+        shot("expired");
+        expireOnSwitch=false;
+        refresh("base");
+        rows("春季调研","汇总访谈","核对发布清单","回归报告","整理附件");
+        tap(description("活跃分区，交付"));
+        tap(filter("待答"));
+        rows("核对发布清单");
+        tap(text("核对发布清单"));
+        text("交付组专属正文");
+        require(reads.get()>0,"missing authorized history");
+        shot("chat");
+        tap(description("返回"));
+        rows("核对发布清单");
+        require(description("活跃分区，交付").isSelected() && filter("待答").isSelected(),"return lost selection");
+        shot("back");
+        int before=reads.get();
+        refresh("refresh");
+        await(v->v instanceof TextView t && t.getText().toString().startsWith("没有符合条件"));
+        require(description("活跃分区，交付").isSelected() && filter("待答").isSelected(),"refresh lost selection");
+        shot("filtered-empty");
+        tap(filter("全部"));
+        tap(description("活跃分区，研发"));
+        rows("春季调研","汇总访谈");
+        refresh("pruned");
+        rows("核对发布清单","回归报告","整理附件");
+        View all=description("活跃分区，全部");
+        require(all.isSelected() && ((ViewGroup)all.getParent()).getChildCount()==2,"revoked partition retained");
+        shot("pruned");
+        refresh("base");
+        rows("春季调研","汇总访谈","核对发布清单","回归报告","整理附件");
+        checkTabs();
+        refresh("reverse");
+        rows("春季调研","汇总访谈","核对发布清单","回归报告","整理附件");
+        checkTabs();
+        tap(description("返回"));
+        text("列表");
+        tap(description("活跃总览，4 个活跃任务树"));
+        rows("核对发布清单","回归报告","整理附件","春季调研","汇总访谈");
+        shot("reordered");
+        tap(description("活跃分区，交付"));
+        tap(filter("待答"));
+        refresh("long");
+        ListView list=(ListView)await(v->v instanceof ListView l && l.getCount()==13);
+        runOnMainSync(()->list.setSelectionFromTop(5,-12));
+        anchor(list,5);
+        shot("scroll-before");
+        refresh("shifted");
+        anchor(list,6);
+        shot("scroll-after");
+        require(reads.get()==before,"refresh fetched chat");
+        tap(text("核对发布清单"));
+        text("交付组专属正文");
+        tap(description("返回"));
+        anchor(list,6);
+        require(filter("待答").isSelected() && description("活跃分区，交付").isSelected(),"lost filters after scroll");
+        shot("scroll-return");
+        before=reads.get();
+        rotated=true;
+        refresh("base");
+        await(v->v instanceof TextView t && t.getText().toString().contains("请选择要连接的电脑"));
+        runOnMainSync(()->require(find(activity.getWindow().getDecorView(),v->v instanceof TextView t &&
+            java.util.Set.of("核验项 0","交付组专属正文","核对发布清单","汇总访谈","回归报告","整理附件","春季调研")
+                .contains(t.getText().toString()))==null,"stale data after pin change"));
+        shot("rotated");
+        require(reads.get()==before && visited.toString().equals("[A, B]"),"unexpected history or canvas");
+    }
+
+    private void scrollFilter(boolean end) {
+        View track=(View)filter("待答").getParent().getParent();
+        android.graphics.Rect rect=new android.graphics.Rect();
+        require(track.getGlobalVisibleRect(rect),"filter track not visible");
+        if(!track.canScrollHorizontally(end?1:-1)) return;
+        long start=SystemClock.uptimeMillis();
+        int from=end?rect.right-20:rect.left+20, to=rect.left+rect.right-from;
+        touch(start,0,from,rect.centerY());
+        for(int i=1;i<=10;i++){
+            SystemClock.sleep(18);
+            touch(start,2,from+(to-from)*i/10,rect.centerY());
+        }
+        touch(start,1,to,rect.centerY());
+        until("filter scroll",()->!track.canScrollHorizontally(end?1:-1));
+        SystemClock.sleep(300);
+    }
+
+    private void anchor(ListView list,int index) {
+        until("same top task and offset "+index,()->list.isShown() && list.getFirstVisiblePosition()==index
+            && list.getChildCount()>0 && Math.abs(list.getChildAt(0).getTop()+12)<=1
+            && find(list.getChildAt(0),v->v instanceof TextView t && "核验项 0".contentEquals(t.getText()))!=null);
     }
 
     private void checkTabs() {

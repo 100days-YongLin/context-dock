@@ -16,10 +16,23 @@ device shell dumpsys connectivity | grep 'Active default network: none'
 node scenario.mjs > "$out/build/Scenario.java"
 bash "$out/build/build.sh" "$src" "$out/test.apk" "$out/../active-fixture.p12"
 device install --no-incremental -r -d -t "$out/test.apk"
-device shell pm clear "$pkg"
-device shell am instrument -w "$pkg/app.mindflow.mobile.OverviewTest" | tee "$out/log"
-for f in $(device shell run-as "$pkg" ls files | tr -d '\r'); do
-    [[ $f =~ ^[a-z0-9-]+\.png$ ]] || continue
-    device exec-out run-as "$pkg" cat files/"$f" > "$out/$f"
-done
-grep -q 'result=passed' "$out/log"
+run_case() {
+    local mode=$1 dir=$2 f
+    mkdir -p "$dir"
+    device shell pm clear "$pkg"
+    device shell am instrument -w -e mode "$mode" "$pkg/app.mindflow.mobile.OverviewTest" | tee "$dir/log"
+    for f in $(device shell run-as "$pkg" ls files | tr -d '\r'); do
+        [[ $f =~ ^[a-z0-9-]+\.png$ ]] || continue
+        device exec-out run-as "$pkg" cat files/"$f" > "$dir/$f"
+    done
+    grep -q 'result=passed' "$dir/log" || status=1
+}
+status=0
+run_case standard "$out"
+[[ $(device shell wm size) != *Override* && $(device shell wm density) == *420* ]]
+[[ $(device shell cmd uimode night | tr -d '\r') == 'Night mode: no' ]]
+trap 'device shell wm size reset; device shell cmd uimode night no' EXIT
+device shell wm size 840x1680
+device shell cmd uimode night yes
+run_case narrow "$out/narrow"
+exit "$status"

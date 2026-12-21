@@ -24,18 +24,21 @@ final class ActiveOverview extends LinearLayout {
     private final TextView empty;
     private final LinearLayout tools,filters;
     private final Button sort;
+    final Button singleEntry;
+    private boolean single;
     private final Consumer<Task> open;
     private final Consumer<String> canvas;
     private ActiveTasks data;
     private JSONArray directory;
     private JSONObject snapshot;
-    private String partition="";
-    private Filter filter=Filter.ALL;
+    private final ActiveTasks.Selection selection=new ActiveTasks.Selection();
     private Order order=Order.PROJECT;
     private List<CanvasTabState.Tab> strip;
     private List<Task> rows=new ArrayList<>();
     boolean selected;
-    private boolean showing;
+    private boolean showing,dirty;
+    private Task anchor;
+    private int anchorTop;
 
     ActiveOverview(WorkspaceWidgets w,CanvasTabs tabs,Runnable enter,Consumer<Task> open,Consumer<String> canvas) {
         super(w.activity);
@@ -43,6 +46,8 @@ final class ActiveOverview extends LinearLayout {
         this.tabs=tabs;
         this.open=open;
         this.canvas=canvas;
+        singleEntry=w.button("活跃总览",false,enter);
+        singleEntry.setVisibility(GONE);
         tabs.overviewActions(enter,this::partition);
         setOrientation(VERTICAL);
         setVisibility(GONE);
@@ -53,8 +58,7 @@ final class ActiveOverview extends LinearLayout {
         filters=w.box(false);
         for (Filter value:Filter.values()) {
             Button b=w.button(value.title,false,()->{
-                filter=value;
-                render(true);
+                if (selection.filter(value)) render(true);
             });
             filters.addView(b,-2,w.dp(48));
         }
@@ -80,6 +84,7 @@ final class ActiveOverview extends LinearLayout {
     private void chooseOrder() {
         PopupMenu popup=new PopupMenu(w.activity,sort);
         for (Order option:Order.values()) popup.getMenu().add(option.title).setOnMenuItemClickListener(item->{
+            if (order==option) return true;
             order=option;
             render(true);
             return true;
@@ -88,6 +93,7 @@ final class ActiveOverview extends LinearLayout {
     }
 
     void refreshTheme() {
+        w.style(singleEntry,false);
         tools.setBackgroundColor(w.surface);
         empty.setTextColor(w.muted);
         list.setDivider(new ColorDrawable(w.border));
@@ -100,7 +106,7 @@ final class ActiveOverview extends LinearLayout {
     private void style() {
         for (int i=0;i<filters.getChildCount();i++) {
             Button b=(Button)filters.getChildAt(i);
-            b.setSelected(filter.ordinal()==i);
+            b.setSelected(selection.status().ordinal()==i);
             w.style(b,b.isSelected());
             w.pad(b,10,0);
         }
@@ -110,14 +116,27 @@ final class ActiveOverview extends LinearLayout {
         sort.setContentDescription("排序，"+order.title);
     }
 
-    void submit(JSONArray index,JSONObject overview) {
+    boolean singleAvailable() { return single && data!=null; }
+
+    boolean fastPoll(JSONObject page) { return ActiveTasks.fastPoll(showing,data,page); }
+
+    void submit(JSONArray index,JSONObject overview,JSONObject page) {
+        single=index==null;
+        if (single) index=ActiveTasks.singleScope(page,overview);
         if (ActiveTasks.same(snapshot,overview) && WorkspaceProtocol.sameRows(index,directory)) return;
         snapshot=overview;
         directory=index;
-        data=ActiveTasks.read(index,overview);
+        data=ActiveTasks.read(index,overview,selected?data:null);
+        singleEntry.setVisibility(singleAvailable()?VISIBLE:GONE);
+        if (singleAvailable()) {
+            singleEntry.setText("活跃总览 · "+data.count);
+            singleEntry.setContentDescription("活跃总览，"+data.count+" 个活跃任务树");
+        }
+        if (selection.reconcile(index,data)) anchor=null;
         if (data==null) {
-            if (index==null) selected=false;
-            partition="";
+            if (single) selected=false;
+            anchor=null;
+            dirty=false;
             rebuildStrip();
             tools.setVisibility(GONE);
             empty.setText(ActiveTasks.unavailable(overview));
@@ -125,45 +144,49 @@ final class ActiveOverview extends LinearLayout {
             adapter.notifyDataSetInvalidated();
         } else {
             tools.setVisibility(VISIBLE);
-            if (!data.partitions.containsKey(partition)) partition="";
             rebuildStrip();
-            if (selected) render(false);
+            dirty=true;
         }
         syncTabs();
     }
 
     private void rebuildStrip() {
         List<CanvasTabState.Tab> next=new ArrayList<>();
-        next.add(new CanvasTabState.Tab("全部","",0,partition.isEmpty()));
-        if (data!=null) data.partitions.forEach((id,title)->next.add(new CanvasTabState.Tab(title,id,0,id.equals(partition))));
+        next.add(new CanvasTabState.Tab("全部","",0,data==null || selection.page().isEmpty()));
+        if (data!=null) data.partitions.forEach((id,title)->next.add(new CanvasTabState.Tab(title,id,0,id.equals(selection.page()))));
         strip=CanvasTabState.reuse(strip==null?new ArrayList<>():strip,next);
     }
 
     private void partition(String id) {
-        if (data==null || !selected || !isShown() || !id.isEmpty() && !data.partitions.containsKey(id)) return;
-        if (id.isEmpty() && partition.isEmpty()) filter=Filter.ALL;
-        partition=id;
+        if (!selected || !isShown() || !selection.partition(id,data)) return;
         rebuildStrip();
         syncTabs();
         render(true);
     }
 
     private void syncTabs() {
+        if (single) return;
         tabs.overview(data==null?-1:data.count,data!=null && data.live,data!=null && data.failed,selected && showing?strip:null);
     }
 
     // Keep the panel as the back destination while chat uses its own canvas tabs.
     void display(boolean visible) {
+        if (visible && (dirty || !showing)) render(false);
         if (visible==showing) return;
+        if (!visible && data!=null) rememberPosition();
         showing=visible;
         setVisibility(visible?VISIBLE:GONE);
         syncTabs();
     }
 
     void select(boolean show) {
+        if (show && !selected && data!=null) {
+            // A fresh visit follows the current project order again.
+            data=ActiveTasks.read(directory,snapshot);
+            rebuildStrip();
+        }
         selected=show && directory!=null;
         syncTabs();
-        if (selected) render(false);
     }
 
     JSONObject resolve(Task target,JSONObject page) {
@@ -174,23 +197,30 @@ final class ActiveOverview extends LinearLayout {
         return data==null?"总览暂不可用":data.partitions.size()+" 张画布  ·  "+data.tasks.size()+" 个任务";
     }
 
+    private void rememberPosition() {
+        // While hidden the ListView still holds its last laid-out children.
+        // Their tags, not the new adapter indices, identify the visible task.
+        View first=list.getChildAt(0);
+        anchor=first!=null && first.getTag() instanceof Task t?t:null;
+        if (anchor!=null) anchorTop=first.getTop()-list.getPaddingTop();
+    }
+
     private void render(boolean reset) {
         if (data==null) return;
+        dirty=false;
         style();
-        int first=list.getFirstVisiblePosition(),top=0;
-        Task anchor=null;
-        if (!reset && first>=0 && first<rows.size() && list.getChildCount()>0) {
-            anchor=rows.get(first);
-            top=list.getChildAt(0).getTop();
-        }
-        rows=data.rows(partition,filter,order);
+        if (reset) anchor=null;
+        else if (showing) rememberPosition();
+        rows=data.rows(selection.page(),selection.status(),order);
         empty.setText(data.tasks.isEmpty()?"暂无活跃任务\n运行中、待发或最近一小时活跃的任务会显示在这里。":"没有符合条件的任务");
         adapter.notifyDataSetChanged();
         if (reset) list.setSelection(0);
-        else if (anchor!=null) for (int i=0;i<rows.size();i++) if (anchor.same(rows.get(i))) {
-            if (i!=first) list.setSelectionFromTop(i,top);
-            break;
+        else if (anchor!=null) {
+            int index=ActiveTasks.position(rows,anchor);
+            if (index>=0 && (!showing || index!=list.getFirstVisiblePosition()))
+                list.setSelectionFromTop(index,anchorTop);
         }
+        anchor=null;
     }
 
     private final class Rows extends BaseAdapter {

@@ -171,6 +171,7 @@ public final class WorkspaceView extends FrameLayout {
         body.addView(overview,-1,-1);
         activeOverview=new ActiveOverview(w,canvasTabs,this::showActive,
             target->switchCanvas(target.pageId,target),this::switchCanvas);
+        overview.addView(activeOverview.singleEntry,0,new LinearLayout.LayoutParams(-1,w.dp(48)));
         body.addView(activeOverview,-1,-1);
         body.addView(feed.list,-1,-1);
         latest=w.button("↓ 最新",false,feed::latest);
@@ -377,7 +378,7 @@ public final class WorkspaceView extends FrameLayout {
         if (node==null) {
             if (!activeOverview.selected) return false;
             activeOverview.select(false);
-            paint();
+            paintNavigation();
             return true;
         }
         if (writing || configuring || managing || downloading) { status("操作处理中，请稍候。"); return true; }
@@ -482,7 +483,7 @@ public final class WorkspaceView extends FrameLayout {
         node=chat=page=null;
         badgeNodes=null;
         canvasIndex=null;
-        activeOverview.submit(null,null);
+        activeOverview.submit(null,null,null);
         canvasTabs.clear();
         feed.clear();
         editor.setText("");
@@ -505,8 +506,10 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private boolean canNavigateCanvases() {
-        if (closed || paused || verifying || cloud==null || canvasIndex==null ||
-                !cloud.canRetain(workspaceKey,str(page,"id")) || cover.getVisibility()==VISIBLE ||
+        if (closed || paused || verifying || cover.getVisibility()==VISIBLE ||
+                (canvasIndex==null && !activeOverview.singleAvailable()) ||
+                (cloud!=null && (cloud.workspaceKey()!=workspaceKey || !cloud.hasSelection() || cloud.grantRemaining()==0)) ||
+                (canvasIndex!=null && !cloud.canRetain(workspaceKey,str(page,"id"))) ||
                 (picker==null && content.getVisibility()!=VISIBLE)) return false;
         if (writing || checkingWrite || configuring || managing || downloading || !pendingFile.isEmpty()
                 || images.busy() || (textFile!=null && textFile.active())) {
@@ -517,7 +520,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void showPicker() {
-        if (picker!=null || !canNavigateCanvases()) return;
+        if (canvasIndex==null || picker!=null || !canNavigateCanvases()) return;
         hideKeyboard();
         toolbar.dismiss();
         picker=new CanvasPicker(w,this::dismissPicker,this::switchCanvas);
@@ -537,25 +540,35 @@ public final class WorkspaceView extends FrameLayout {
 
     private void showActive() {
         if (!canNavigateCanvases() || picker!=null) return;
+        if (node==null && activeOverview.selected) return;
         activeOverview.select(true);
         if (node!=null) open(null);
         else {
             status("");
-            paint();
-            if (android.os.SystemClock.elapsedRealtime()>=snapshotUntil) refresh();
+            paintNavigation();
         }
+    }
+
+    private void paintNavigation() {
+        paint();
+        if (reading) return;
+        long remaining=snapshotUntil-android.os.SystemClock.elapsedRealtime();
+        if (remaining<=0) refresh();
+        else schedule(remaining);
     }
 
     private void switchCanvas(String id) { switchCanvas(id,null); }
 
     private void switchCanvas(String id,ActiveTasks.Task target) {
-        if (!canNavigateCanvases() || find(canvasIndex,id)==null) return;
+        boolean local=canvasIndex==null;
+        if (!canNavigateCanvases()) return;
+        if (local ? !id.equals(str(page,"id")) : find(canvasIndex,id)==null) return;
         if (target==null && id.equals(str(page,"id"))) {
             dismissPicker();
             if (activeOverview.selected) {
                 activeOverview.select(false);
                 if (node!=null) open(null);
-                else paint();
+                else paintNavigation();
             }
             return;
         }
@@ -566,23 +579,26 @@ public final class WorkspaceView extends FrameLayout {
         clearExecution();
         toolbar.dismiss();
         reading=true;
-        mask("正在切换画布…");
-        cloud.switchCanvas(id,cloudReply((snap,error)->{
+        mask(local?"正在核对任务…":"正在切换画布…");
+        LanClient.Callback<JSONObject> reply=(snap,error)->{
             if (token!=generation) return;
             if (error!=null || snap==null) {
                 reading=false;
-                Toast.makeText(activity,error!=null?error:"未能切换画布，正在核对原连接。",Toast.LENGTH_LONG).show();
+                Toast.makeText(activity,error!=null?error:"未能核对画布，正在重试。",Toast.LENGTH_LONG).show();
                 refresh();
                 return;
             }
             if (target==null) activeOverview.select(false);
-            applySnapshot(snap,id);
+            // Revalidate same-page taps without resetting that canvas's map and list.
+            applySnapshot(snap,target!=null && id.equals(str(page,"id"))?"":id);
             if (target!=null && !closed && !paused && node==null && activeOverview.selected) {
                 JSONObject actual=activeOverview.resolve(target,page);
                 if (actual!=null) open(actual);
                 else status("任务或会话已变化，请刷新总览后重新选择。");
             }
-        }));
+        };
+        if (local) api("mindflow.getSnapshot",new JSONObject(),reply);
+        else cloud.switchCanvas(id,cloudReply(reply));
     }
 
     private void open(JSONObject next) {
@@ -629,8 +645,7 @@ public final class WorkspaceView extends FrameLayout {
             // Returning does not extend freshness. Keep the original deadline.
             long remaining=snapshotUntil-android.os.SystemClock.elapsedRealtime();
             if (!verifying && remaining>0 && pendingFile.isEmpty()) {
-                handler.removeCallbacks(poll);
-                handler.postDelayed(poll,remaining);
+                schedule(remaining);
                 return;
             }
         } else {
@@ -658,19 +673,13 @@ public final class WorkspaceView extends FrameLayout {
         notice.setVisibility(text.isEmpty()?GONE:VISIBLE);
     }
 
-    private void schedule() {
+    private void schedule() { schedule(POLL_MS); }
+
+    private void schedule(long remaining) {
         handler.removeCallbacks(poll);
-        if (!closed && !paused) {
-            boolean live=task!=null && (task.running || task.count>0);
-            if (node==null && page!=null) {
-                JSONArray tasks=array(page,"nodes");
-                for (int i=0;i<tasks.length() && !live;i++) {
-                    JSONObject row=tasks.optJSONObject(i);
-                    live=row!=null && ("working".equals(str(row,"liveState")) || row.optInt("queueCount")>0);
-                }
-            }
-            handler.postDelayed(poll,live && content.getVisibility()==VISIBLE?1800:POLL_MS);
-        }
+        if (closed || paused) return;
+        boolean live=node==null?activeOverview.fastPoll(page):task!=null && (task.running || task.count>0);
+        handler.postDelayed(poll,live && content.getVisibility()==VISIBLE?Math.min(1800,remaining):remaining);
     }
 
     // CloudClient clears credentials before delivering a 401. Check the account
@@ -793,7 +802,7 @@ public final class WorkspaceView extends FrameLayout {
         JSONArray canvasGroups=all?snap.optJSONArray("canvasGroups"):null;
         JSONArray tabs=CanvasDirectory.tabs(canvasIndex,canvasGroups);
         canvasTabs.submit(tabs,id);
-        activeOverview.submit(tabs,all?snap.optJSONObject("activeOverview"):null);
+        activeOverview.submit(tabs,snap.optJSONObject("activeOverview"),current);
         snapshotConnection=str(snap,"connectionId");
         executionSupported=Boolean.TRUE.equals(snap.opt("canConfigureExecution"));
         page=current;

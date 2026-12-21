@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,6 +24,35 @@ final class ActiveTasks {
         final String title;
         Filter(String title) { this.title=title; }
     }
+    // The two "全部" controls have independent state. Refresh may only
+    // invalidate a partition, never a user's status filter.
+    static final class Selection {
+        private String page="";
+        private Filter status=Filter.ALL;
+
+        String page() { return page; }
+        Filter status() { return status; }
+
+        boolean filter(Filter next) {
+            if (status==next) return false;
+            status=next;
+            return true;
+        }
+
+        boolean partition(String id,ActiveTasks data) {
+            if (data==null || page.equals(id) || !id.isEmpty() && !data.partitions.containsKey(id)) return false;
+            page=id;
+            return true;
+        }
+
+        boolean reconcile(JSONArray directory,ActiveTasks data) {
+            if (page.isEmpty()) return false;
+            if (directory!=null && (data==null ? find(directory,page)!=null : data.partitions.containsKey(page))) return false;
+            page="";
+            return true;
+        }
+    }
+
     enum Order {
         PROJECT("项目顺序"), RECENT("最近活跃"), STATUS("状态优先");
         final String title;
@@ -70,16 +100,19 @@ final class ActiveTasks {
             }
         }
         int priority() { return waiting?0:failed?1:working?2:queued?3:4; }
-        boolean same(Task other) { return other!=null && pageId.equals(other.pageId) && id.equals(other.id); }
+        boolean same(Task other) {
+            return other!=null && pageId.equals(other.pageId) && id.equals(other.id) && session.equals(other.session);
+        }
         JSONObject resolve(JSONObject page) {
             if (!pageId.equals(str(page,"id"))) return null;
             JSONObject node=find(array(page,"nodes"),id);
             if (node==null || "resource".equals(node.opt("kind")) || node.optBoolean("archived")) return null;
-            if (!session.equals(str(node,"orcaSessionId"))) return null;
+            if (!session.equals(node.opt("orcaSessionId"))) return null;
             return node;
         }
     }
 
+    private final Set<String> authorized=new HashSet<>();
     final Map<String,String> partitions=new LinkedHashMap<>();
     final List<Task> tasks=new ArrayList<>();
     int count;
@@ -90,7 +123,30 @@ final class ActiveTasks {
             :"活跃总览数据不完整，请刷新后重试。";
     }
 
+    // Display scope only. Never turn a single-page grant into a switchable directory.
+    static JSONArray singleScope(JSONObject page,JSONObject overview) {
+        if (overview==null || str(page,"id").isEmpty()) return null;
+        Map<String,String> tab=new HashMap<>();
+        tab.put("id",str(page,"id"));
+        tab.put("title",str(page,"title"));
+        return new JSONArray().put(new JSONObject(tab));
+    }
+
+    static boolean fastPoll(boolean dashboard,ActiveTasks data,JSONObject page) {
+        if (dashboard) return data!=null && data.live;
+        JSONArray tasks=array(page,"nodes");
+        for (int i=0;i<tasks.length();i++) {
+            JSONObject row=tasks.optJSONObject(i);
+            if (row!=null && ("working".equals(str(row,"liveState")) || row.optInt("queueCount")>0)) return true;
+        }
+        return false;
+    }
+
     static ActiveTasks read(JSONArray directory,JSONObject overview) {
+        return read(directory,overview,null);
+    }
+
+    static ActiveTasks read(JSONArray directory,JSONObject overview,ActiveTasks previous) {
         if (directory==null || overview==null) return null;
         JSONArray parts=overview.optJSONArray("parts");
         if (parts==null || parts.length()>directory.length()) return null;
@@ -101,9 +157,21 @@ final class ActiveTasks {
             if (id.isEmpty() || byPage.put(id,part)!=null) return null;
         }
         ActiveTasks result=new ActiveTasks();
+        // Match PC pinOverviewParts: retain surviving partitions, append new ones.
+        Map<String,JSONObject> tabs=new LinkedHashMap<>();
         for (int i=0;i<directory.length();i++) {
             JSONObject tab=directory.optJSONObject(i);
-            String page=str(tab,"id");
+            String id=str(tab,"id");
+            if (id.isEmpty() || tabs.put(id,tab)!=null) return null;
+        }
+        result.authorized.addAll(tabs.keySet());
+        Set<String> order=new LinkedHashSet<>();
+        // Scope changes invalidate the old ordering, even if page IDs later reappear.
+        if (previous!=null && previous.authorized.equals(result.authorized))
+            order.addAll(previous.partitions.keySet());
+        order.addAll(tabs.keySet());
+        for (String page:order) {
+            JSONObject tab=tabs.get(page);
             JSONObject part=byPage.remove(page);
             if (part==null) continue;
             String group=str(tab,"groupTitle"), name=str(tab,"title");
@@ -115,7 +183,7 @@ final class ActiveTasks {
                 JSONObject row=nodes.optJSONObject(j);
                 String id=str(row,"id");
                 if (id.trim().isEmpty() || !ids.add(id) || row.has("pageId") && !page.equals(row.opt("pageId"))
-                        || row.has("orcaSessionId") && !(row.opt("orcaSessionId") instanceof String)) return null;
+                        || !(row.opt("orcaSessionId") instanceof String)) return null;
                 Task task=new Task(page,location,row);
                 result.tasks.add(task);
                 result.live|="waiting".equals(task.state) || task.working || "blocked".equals(task.state) || task.queued && !row.optBoolean("queuePaused") && !task.failed;
@@ -133,9 +201,14 @@ final class ActiveTasks {
     // Recheck membership against the fresh snapshot too. A task may be
     // removed from the authorized overview while its page still exists.
     JSONObject resolve(Task selected,JSONObject page) {
-        for (Task current:tasks) if (current.same(selected) && current.session.equals(selected.session))
+        for (Task current:tasks) if (current.same(selected))
             return current.resolve(page);
         return null;
+    }
+
+    static int position(List<Task> rows,Task anchor) {
+        for (int i=0;i<rows.size();i++) if (rows.get(i).same(anchor)) return i;
+        return -1;
     }
 
     static boolean same(JSONObject previous,JSONObject next) {

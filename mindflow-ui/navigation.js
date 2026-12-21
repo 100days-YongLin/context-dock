@@ -233,6 +233,82 @@
     return Boolean(node.queuePaused && node.messageQueue?.length);
   }
 
+  // A live turn is issued by the Hub, never inferred from progress rows.
+  // Even an idle send carries a revision so it cannot turn into a busy steer.
+  function codexQueueAction(node,item,ledger) {
+    const sid=node.orcaSessionId, worker=node.sessionHost || node.launchedHost || node.host;
+    const revision=ledger.revision, turn=node.steerTurnId;
+    const busy=node.liveState==='working';
+    const hub=ui.snap.hubMode!=='local';
+    const hold=(issue,state)=>({issue,state});
+    if (ledger.writes.length || ledger.enqueuing.size) return hold('正在保存待发队列');
+    if (ui.hubDisconnected || ui.snap.remoteUnavailable || node.executionPending || node.executionUnconfirmed ||
+        node.sessionBlocked || node.sessionOccupied || node.blocked || node.readOnly || node.recovery ||
+        node.hasPendingQueue || node.journal?.hasPendingQueue || node.archived || node.hidden || node.private || node.repoHidden)
+      return hold('请先核对当前会话和待发队列');
+    if (item.sendError) return hold('请先核对原会话，确认未收到再撤回修改');
+    if (node.hasPendingQuestion || node.pendingQuestion || node.pendingQuestionKey || node.hasPendingApproval ||
+        node.pendingApproval || node.liveState==='waiting')
+      return hold('请先处理当前提问或审批',node.hasPendingQuestion || node.pendingQuestion ? '待发 · 等你答复后继续' : '等待确认');
+    if (!sid || ledger.session?.sid!==sid || !Number.isSafeInteger(revision) || revision<0 ||
+        (hub || item.expectedSessionId!==undefined) && item.expectedSessionId!==sid ||
+        item.expectedHost!==undefined && item.expectedHost!==worker)
+      return hold('待发项所属会话或设备未确认，请撤回核对');
+    const input={expectedSessionId:sid,expectedQueueRevision:revision};
+    if (!busy) {
+      if (turn || !['idle','done','failed'].includes(node.liveState)) return hold('请刷新核对当前轮次');
+      return {input,worker,label:'立即发送'};
+    }
+    if (node.queuePaused || node.queueFailure || node.messageQueue.some(q=>q.sendError || q.expectedSessionId && q.expectedSessionId!==sid))
+      return hold('请先核对暂停或异常待发项');
+    // Only the saved queue item owns the payload. Never re-upload the draft cache.
+    const cached=localQueuedAttachments.get(item.id);
+    const images=item.imageMeta?.length || 0, files=item.fileMeta?.length || 0;
+    if ((images || files) && (!worker || item.expectedHost!==worker))
+      return hold('待发附件所属设备未确认，请刷新核对','附件待核对');
+    if (item.images?.length || item.files?.length || cached &&
+        ((cached.images?.length || 0)!==images || (cached.files?.length || 0)!==files))
+      return hold('附件与待发记录不一致，请刷新核对','附件待核对');
+    if (cached && [...(cached.images || []),...(cached.files || [])].some(a=>
+        a.localPath!==undefined || a.path!==undefined || a.filePath!==undefined || a.host!==undefined))
+      return hold('路径引用不能插队，请保留待发或撤回后上传附件','路径不可插队');
+    if (typeof item.text!=='string' || (!item.text.trim() && !images && !files) ||
+        item.text.includes('\0') || /^\s*(?:\/|【后台浏览器)/.test(item.text) || item.dispatchedBy || item.workflow ||
+        item.questionRelay || item.subagentLaunch || item.targetWorkDir || item.answerQuestion || item.questionId!=null ||
+        item.role && item.role!=='user' || item.kind && item.kind!=='message')
+      return hold('当前轮仅支持普通待发消息插队');
+    if (!hub || node.planId || node.parentPlanId || node.handoffFrom || node.executionTarget || node.executionAttempt ||
+        typeof turn!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(turn))
+      return hold('当前 Codex 轮次未确认，请刷新后再试','轮次待核对');
+    return {input:{...input,expectedTurnId:turn},worker,label:'插队到当前轮'};
+  }
+
+  function confirmQueueReview(node,withdraw) {
+    const action=withdraw?'撤回修改':'插队发送';
+    const detail='请先核对 '+chatRuntime(node)+' 历史。已收到请移除待发项，确认未收到再'+action+'。';
+    return askAction('确认这条消息尚未送达？',detail+(withdraw?'不会自动重发。':''),'确认未收到，'+action);
+  }
+
+  function verifyQueueNow(snapshot,input) {
+    const result=snapshot?.pages?.find(p=>p.id===input.pageId)?.nodes.find(n=>n.id===input.nodeId);
+    if (result?.orcaSessionId!==input.expectedSessionId || !Number.isSafeInteger(result.queueRevision) ||
+        result.queueRevision<=input.expectedQueueRevision || !Array.isArray(result.messageQueue) || result.messageQueue.some(q=>q.id===input.itemId))
+      throw Error('插队回执异常，请核对原会话和队列');
+  }
+
+  function checkedQueueAction(tray,button,page,node,id,ledger) {
+    const item=node.messageQueue.find(q=>q.id===id);
+    const shown=tray.queueActions?.get(id);
+    if (!shown && !(node.agent==='codex' && (node.orcaSessionId || node.liveState==='working') && isDirectTask(node))) return {};
+    const now=item && node.agent==='codex' && isDirectTask(node) && codexQueueAction(node,item,ledger);
+    if (!tray.contains(button) || !now?.input || JSON.stringify(now)!==JSON.stringify(shown) ||
+        activePage()?.id!==page.id || ui.inspectorNodeId!==node.id) {
+      showToast(now?.issue || '会话、轮次或待发队列已变化，请重新核对');
+      return null;
+    }
+    return now.input;
+  }
+
   function queueNextMessage(node,relay) {
     if (ui.snap?.nativeOnly && (nativePending(node) || !isDirectTask(node))) return false;
     if (isLegacyCodex(node)) return false;

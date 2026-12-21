@@ -19,6 +19,11 @@ test('chat recovery with isolated direct sessions',{skip:process.env.MINDFLOW_DI
     snap.catalog.hosts[0].directEngines={codex:true}
     Object.assign(node,{runtime:'direct',agent:'codex',model:'default',sessionHost:'local',title:'路线复核',
       orcaSessionId:sid,liveState:'failed',lastError:entries.at(-1)?.text,failureKey:'sample:4',...props})
+    if (props.steerTurnId) {
+      snap.activePageId=page.id
+      snap.selectedNodeId=node.id
+      snap.catalog.hosts[0].id=node.host=node.sessionHost='book'
+    }
     const calls=[],errors=[]
     t.after(async()=>{await context.close();assert.deepEqual(errors,[])})
     await context.route('**/*',async route=>{
@@ -87,14 +92,28 @@ test('chat recovery with isolated direct sessions',{skip:process.env.MINDFLOW_DI
     assert.equal(await p.locator('.turn-error').count(),0)
     assert.deepEqual(calls,[])
   })
-  await t.test('lost sendNow receipt survives a stale snapshot and requires review',async t=>{
-    const {p,calls}=await fixture(t,[user],{liveState:'working',queuePaused:true,queueRevision:1,messageQueue:[{id:'later',text:'下一步'}]})
-    await locate(p)
+  for(const busy of [false,true])await t.test('lost sendNow receipt survives a stale snapshot and requires review'+(busy?' during a turn':''),async t=>{
+    const turn='bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb'
+    const {p,calls}=await fixture(t,[user],{liveState:busy?'working':'done',queuePaused:!busy,
+      ...(busy && {steerTurnId:turn}),queueRevision:7,messageQueue:[{id:'later',text:'下一步',
+        expectedSessionId:sid,...(busy && {expectedHost:'book'})}]})
+    if (busy) await p.click('#wf-node-target0 .task-row')
+    else await locate(p)
     const send=p.locator('[data-queue-op=sendNow]')
+    const stale=p.waitForResponse(r=>r.request().postDataJSON()?.name==='mindflow.getSnapshot' && calls.length>0)
     await send.click()
+    await stale
     await p.locator('.queue-state').filter({hasText:'待核对'}).waitFor()
-    await send.click()
+    assert.ok(await send.isDisabled())
+    await send.evaluate(button=>button.click())
+    assert.match(await p.innerText('#compose-queue'),/不会自动重发.*确认未收到再撤回修改/)
+    assert.deepEqual(calls,[{name:'mindflow.queue',pageId:'target',nodeId:'target0',op:'sendNow',itemId:'later',
+      expectedSessionId:sid,expectedQueueRevision:7,...(busy && {expectedTurnId:turn})}])
+    await p.click('[data-queue-op=withdraw]')
     await p.locator('#confirm-detail').filter({hasText:'Codex 直连'}).waitFor()
+    assert.match(await p.innerText('#confirm-detail'),/确认未收到再撤回修改.*不会自动重发/)
+    await p.click('#action-confirm [value=cancel]')
+    assert.match(await p.innerText('#compose-queue'),/下一步/)
     assert.deepEqual(calls.map(c=>c.op),['sendNow'])
   })
   await t.test('lost approval receipt can only be checked, not resubmitted',async t=>{
@@ -103,6 +122,7 @@ test('chat recovery with isolated direct sessions',{skip:process.env.MINDFLOW_DI
       pendingQuestionKey:sid+':2',messageQueue:[{id:'future',text:'下一步'}]})
     await locate(p)
     assert.match(await p.innerText('#compose-queue'),/待发.*等你答复/)
+    assert.ok(await p.locator('[data-queue-op=sendNow]').isDisabled())
     const form=p.locator('#pending-question-card')
     await form.locator('button.question-option').click()
     await form.locator('.question-submit').click()

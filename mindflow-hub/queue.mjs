@@ -335,12 +335,13 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
       throw Error('待发消息所属会话已切换，请撤回核对')
   }
 
-  // Never trust a warm cache when replacing the only durable attachment copy.
-  function mergePayload(item,prior) {
+  // Verify the durable copy even with a warm cache before merging or steering.
+  function verifiedPayload(item,prior,action='合并') {
     const {imageMeta=[],fileMeta=[]}=item
-    if (!Array.isArray(imageMeta) || !Array.isArray(fileMeta)) mergeInvalid()
+    const invalid=()=>{throw Error('待发附件缺失或损坏，未'+action)}
+    if (!Array.isArray(imageMeta) || !Array.isArray(fileMeta)) invalid()
     if (!imageMeta.length && !fileMeta.length) {
-      if (prior?.payloadHash || cache.has(item.id) || dir && fs.existsSync(payloadPath(item.id))) mergeInvalid()
+      if (prior?.payloadHash || cache.has(item.id) || dir && fs.existsSync(payloadPath(item.id))) invalid()
       return {images:[],files:[]}
     }
     try {
@@ -348,28 +349,28 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
       let data
       try {
         const stat=fs.fstatSync(fd)
-        if (!stat.isFile() || stat.nlink!==1 || stat.size>64*1024*1024) mergeInvalid()
+        if (!stat.isFile() || stat.nlink!==1 || stat.size>64*1024*1024) invalid()
         data=JSON.parse(fs.readFileSync(fd,'utf8'))
       } finally { fs.closeSync(fd) }
       const {images,files}=data
       const hash=digest(data)
       if (!Array.isArray(images) || !Array.isArray(files) || images.length!==imageMeta.length ||
           files.length!==fileMeta.length || prior?.payloadHash && prior.payloadHash!==hash ||
-          cache.has(item.id) && digest(cache.get(item.id))!==hash) mergeInvalid()
+          cache.has(item.id) && digest(cache.get(item.id))!==hash) invalid()
       const imgs=validateIncomingImages(images),fls=validateIncomingFiles(files)
       if (imgs.some((img,i)=>img.name!==imageMeta[i].name) ||
-          fls.some((f,i)=>f.name!==fileMeta[i].name || f.size!==fileMeta[i].size)) mergeInvalid()
+          fls.some((f,i)=>f.name!==fileMeta[i].name || f.size!==fileMeta[i].size)) invalid()
       for (const [i,f] of fls.entries()) {
         if (f.localPath) {
-          if (path.resolve(f.localPath).startsWith(path.resolve(dir)+path.sep)) mergeInvalid()
+          if (path.resolve(f.localPath).startsWith(path.resolve(dir)+path.sep)) invalid()
           if (!hub) referenceMetadata(f.localPath)
         } else {
           const url=typeof files[i]==='string'?files[i]:files[i].dataUrl
-          if (url.slice(url.indexOf(',')+1)!==f.bytes.toString('base64')) mergeInvalid()
+          if (url.slice(url.indexOf(',')+1)!==f.bytes.toString('base64')) invalid()
         }
       }
-      return data
-    } catch { throw Error('待发附件缺失或损坏，未合并') }
+      return {images,files}
+    } catch { invalid() }
   }
 
   // Hold every existing send/withdraw lease until the graph commit and
@@ -415,7 +416,7 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
           }
           const source={...input,itemId:q.id},key=receiptKey(q.id),prior=receipts[key]
           if (prior && (prior.owner!==receiptOwner(source) || prior.status!=='queued' || prior.body || prior.steerHash)) mergeInvalid()
-          const data=mergePayload(q,prior)
+          const data=verifiedPayload(q,prior)
           if (!q.text.trim() && !data.images.length && !data.files.length) mergeInvalid()
           texts.push(q.text)
           if (q.accessLimit==='default') restricted=true
@@ -480,6 +481,9 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
     if (!steer && (!item || item!==items[0] || item.sendError || sending.has(itemId))) return
     if (!item || sending.has(itemId)) throw Error('消息正在发送或已移除')
     const turn=steer && queueTurn?.(target(state,input),item,input)
+    const attached=item.imageMeta?.length || item.fileMeta?.length
+    if (turn && attached && (mobileKey(itemId) || delegationKey(itemId)))
+      throw Error('附件插队仅限桌面用户普通待发消息')
     const previous=item.sendError,priorState=item.deliveryState
     let marked=false
     sending.add(itemId)
@@ -489,8 +493,16 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
         throw Object.assign(Error('替代委派尚待核对'),{sessionBusy:true,notSent:true})
       requireCurrentPrompt(item.text)
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
-      const payload=load(item)
-      const record=hub && mobileKey(itemId) && state.queueReceipts?.[receiptKey(itemId)]
+      const prior=hub && state.queueReceipts?.[receiptKey(itemId)]
+      if (turn && (prior && (prior.owner!==receiptOwner(input) || prior.status!=='queued' || prior.body || prior.steerHash) ||
+          attached && !prior?.payloadHash))
+        throw Error('待发回执不匹配，未插队')
+      const payload=turn ? verifiedPayload(item,prior,'插队') : load(item)
+      // An active turn may receive uploaded bytes, never a path chosen by a client.
+      if (turn && [...payload.images,...payload.files].some(a=>a.localPath!==undefined ||
+          a.path!==undefined || a.filePath!==undefined || a.host!==undefined))
+        throw Object.assign(Error('路径引用不能插队，请撤回并重新上传附件'),{notSent:true})
+      const record=mobileKey(itemId) && prior
       if (hub && mobileKey(itemId) && payload.images.length && !record?.workerRequestId)
         throw Error('手机图片请求缺少原回执，请撤回核对')
       if (record?.workerRequestId) {
@@ -522,6 +534,7 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
         ...(item.targetWorkDir && {targetWorkDir:item.targetWorkDir})},item.id)
       remove(input)
     } catch (err) {
+      if (turn && !marked && err.notSent) throw err
       // A fresh journal can still be busy after a stale idle heartbeat. Nothing was launched.
       if (!steer && (err.sessionBusy || err.message?.endsWith(handoffBusy))) {
         if (marked) save(s=>{

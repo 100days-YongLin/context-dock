@@ -22,31 +22,37 @@ function steerable(d,turn) {
     d.providerId===turn.providerId && Date.now()<d.active.deadline
 }
 
-export async function directSteer({sid,expectedTurnId,node,text,requestId,signal,accessLimit}) {
+export async function directSteer({sid,expectedTurnId,node,text,requestId,signal,accessLimit,attachments,vaultDir}) {
   const turn=turns.get(sid)
   if (!turn || turn.id!==expectedTurnId || !node || node.agent!=='codex' || node.orcaSessionId!==sid ||
       turn.nodeId && node.id!==turn.nodeId || signal?.aborted || turn.full && accessLimit==='default' ||
       typeof text!=='string' || !text.trim() || /^\s*\//.test(text) || text.includes('\0') ||
       typeof requestId!=='string' || !requestId || requestId.length>512) throw refuseSteer()
-  const key=hash(['direct',requestId]),fingerprint=hash(['steer',sid,expectedTurnId,text])
+  const identity=['steer',sid,expectedTurnId,text]
+  if (attachments) identity.push(attachments.identity)
+  const key=hash(['direct',requestId]),fingerprint=hash(identity)
   const receipt={orcaSessionId:sid,mode:'steered',delivery:'confirmed'}
   // A transport duplicate is not another instruction. Never describe an
   // outstanding or ambiguous original as safe to submit again.
   if (turn.uncertainKey===key) throw uncertainSteer()
   if (turn.pending && turn.pendingKey===key && turn.pendingFingerprint===fingerprint)
     return turn.pending
-  let sent
+  let sent,message={prompt:text,images:[]}
   try {
     turn.flush()
     transaction(sid,(d,save)=>{
       if (!steerable(d,turn)) throw refuseSteer()
       if (d.requests[key]===fingerprint) return
       if (d.requests[key]) throw refuseSteer()
+      if (attachments) {
+        message=attachments.save(text,vaultDir)
+        if (signal?.aborted || !steerable(d,turn)) throw refuseSteer()
+      }
       // Reserve before writing to stdin. An ambiguous failure must never
       // become a positive receipt or allow replay through directSend.
       d.requests[key]='steer-pending'
       save(d)
-      sent=turn.send(text)
+      sent=turn.send(message.prompt,message.images)
     })
   } catch (error) {
     if (!sent) throw refuseSteer()
@@ -62,7 +68,8 @@ export async function directSteer({sid,expectedTurnId,node,text,requestId,signal
     transaction(sid,(d,save)=>{
       if (d.active?.token!==turn.token || d.requests[key]!=='steer-pending') throw uncertainSteer()
       d.requests[key]=fingerprint
-      append(d,{kind:'message',role:'user',text,steer:true})
+      append(d,{kind:'message',role:'user',text:message.prompt,steer:true,
+        ...(message.images.length && {images:message.images})})
       save(d)
     })
     return receipt

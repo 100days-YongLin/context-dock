@@ -1772,9 +1772,7 @@ export function createStandaloneHub({
       requireCurrentPrompt(instruction)
       if (steer) {
         const host=steer.worker.id
-        const payload={steer:true,expectedTurnId:steer.turn,requestId:input.requestId ?? queueId,
-          node:{id:node.id,orcaSessionId:node.orcaSessionId,agent:'codex',runtime:'direct',prompt:instruction}}
-        steering.bind(payload,page.id,node,queueId)
+        const payload=steering.bind(input,steer,page.id,node,queueId)
         dispatchHosts.set(lockKey,host)
         claim?.attempt()
         const result=await dispatchJobToWorker(host,'runNode',payload,CHAT_JOB_MS)

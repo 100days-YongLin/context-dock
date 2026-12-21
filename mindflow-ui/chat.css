@@ -192,6 +192,7 @@
   .queue-ops .danger:hover { color:var(--danger); }
   .queue-card .ico { width:13px; height:13px; }
   .queue-ops .queue-now { color:var(--amber-fg); font-weight:600; }
+  .queue-card .queue-ops .queue-now:disabled { color:var(--muted); opacity:.45; cursor:not-allowed; }
   .compose-queue:has(.queue-merge) { max-height:clamp(104px,34dvh,180px); }
   .compose-queue .queue-merge {
     flex:none; align-self:flex-end; justify-content:center; min-height:27px; padding:0 11px;

@@ -1,3 +1,4 @@
+import {png,gif} from './photo-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -15,13 +16,13 @@ const turn='11111111-1111-4111-8111-111111111111'
 const run={...target,promptOverride:'adjust now',runtime:'direct',requestId:'mobile:test:one',steer:true,expectedTurnId:turn}
 const now={...target,op:'sendNow',itemId:'q_second',expectedTurnId:turn,expectedQueueRevision:3}
 const agent={orcaSessionId:sid,runtime:'direct',agent:'codex',state:'working',steerTurnId:turn,updatedAt:200}
-async function fixture(t,patch={},extraPages=[],pageId='p') {
+async function fixture(t,patch={},extraPages=[],pageId='p',siblings=[]) {
   const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-steer-'))
   const file=path.join(dataDir,'hub-state.json')
   const node={id:'n',agent:'codex',runtime:'direct',host:'book',launchedHost:'book',model:'default',
     orcaSessionId:sid,prompt:'original',inputs:[],queueRevision:3,
     messageQueue:['first','second'].map(text=>({text,id:'q_'+text,expectedSessionId:sid,expectedHost:'book'})),...patch}
-  fs.writeFileSync(file,JSON.stringify({activePageId:pageId,pages:[{id:pageId,nodes:[node]},...extraPages]}))
+  fs.writeFileSync(file,JSON.stringify({activePageId:pageId,pages:[{id:pageId,nodes:[node,...siblings]},...extraPages]}))
   let server
   async function stop() {
     if (!server) return
@@ -48,8 +49,8 @@ async function fixture(t,patch={},extraPages=[],pageId='p') {
       signal:AbortSignal.timeout(4000)})
     return res.json()
   }
-  const beat=(row=agent,workerId='book',accessMode='full')=>api('worker/heartbeat',{workerId,
-    agents:Array.isArray(row)?row:[row],capabilities:{orcaAvailable:false,accessLimit:true,accessMode,directEngines:{codex:true}}})
+  const beat=(row=agent,workerId='book',accessMode='full',caps={})=>api('worker/heartbeat',{workerId,
+    agents:Array.isArray(row)?row:[row],capabilities:{orcaAvailable:false,accessLimit:true,accessMode,directEngines:{codex:true},...caps}})
   const limit=async mode=>assert.equal((await api('request',{name:'mindflow.setAccessLimit',
     input:{host:'book',mode}},{'x-mindflow-admin':'fixture-admin'})).ok,true)
   const call=input=>api('request',{name:input.op?'mindflow.queue':'mindflow.runNode',input})
@@ -71,7 +72,7 @@ async function fixture(t,patch={},extraPages=[],pageId='p') {
   const finish=(job,patch={})=>api('worker/result',{workerId:'book',jobId:job.jobId,ok:true,
     result:{workerId:'book',orcaSessionId:sid,delivery:'confirmed',mode:'steered'},...patch})
   await beat()
-  return {start,api,call,beat,limit,read,snapshot,unclaimed,take,finish}
+  return {dataDir,start,api,call,beat,limit,read,snapshot,unclaimed,take,finish}
 }
 
 test('only a fresh, unique working Codex heartbeat advertises a turn',async t=>{
@@ -115,6 +116,148 @@ test('composer pins a pure text turn, preserves task settings and shares durable
   await beat()
   assert.equal((await call(run)).output.dispatchReplay,'sent')
   assert.equal((await call({...run,promptOverride:'different'})).ok,false)
+})
+
+test('even the bound parent cannot steer a direct delegation or a delegated queue item',async t=>{
+  const parent={id:'parent',orcaSessionId:'12345678-1111-8111-8111-111111111112',agent:'codex',runtime:'direct',host:'book'}
+  const dispatchedBy={nodeId:parent.id,sessionId:parent.orcaSessionId}
+  const {call,read,api}=await fixture(t,{parentId:parent.id,dispatchedBy,
+    messageQueue:[{id:now.itemId,text:'delegated',expectedSessionId:sid,expectedHost:'book',dispatchedBy}]},[],'p',[parent])
+  const before=read()
+  for (const expectedTurnId of [undefined,turn]) {
+    const res=await call({...run,expectedTurnId,requestId:'parent-request',dispatchedBy})
+    assert.match(res.error,/无法确认当前 Codex 轮次/)
+  }
+  assert.match((await call(now)).error,/无法确认当前 Codex 轮次/)
+  assert.deepEqual(read(),before)
+  assert.equal((await api('worker/activity?workerId=book')).pendingMutations,0)
+})
+
+const caps={pasteImages:true}
+const attachments={images:[gif,png]}
+const enqueue={...target,op:'enqueue',itemId:'q_desktop',text:'review',...attachments}
+const desktop={pageId:'p',nodeId:'n',op:'sendNow',itemId:enqueue.itemId}
+
+test('desktop attachment steer excludes mobile and delegated request namespaces',async t=>{
+  const {call,beat,read}=await fixture(t,{messageQueue:['q_mobile_'+'a'.repeat(40),'q_mcp_'+'b'.repeat(44)]
+    .map(id=>({id,text:'review',imageMeta:[{name:png.name}],expectedHost:'book',expectedSessionId:sid}))})
+  await beat(agent,'book','full',caps)
+  const before=read()
+  for (const {id} of before.messageQueue)
+    assert.match((await call({...now,itemId:id})).error,/仅限桌面/)
+  assert.deepEqual(read(),before)
+})
+
+test('desktop sendNow steers only the stored attachments and removes them only on confirmation',async t=>{
+  const {call,beat,take,finish,read}=await fixture(t)
+  await beat(agent,'book','full',caps)
+  assert.equal((await call(enqueue)).ok,true)
+  const pending=call(desktop)
+  const job=await take(pending)
+  assert.equal(job.type,'direct:steer')
+  assert.equal(workerJob(job),'runNode')
+  assert.equal(job.payload.expectedTurnId,turn)
+  assert.equal(job.payload.requestId,desktop.itemId)
+  assert.deepEqual(job.payload.images,attachments.images)
+  assert.equal(job.payload.files,undefined)
+  assert.equal(job.payload.node.prompt,enqueue.text)
+  assert.equal(read().messageQueue.length,3)
+  assert.equal((await call(desktop)).ok,false)
+  await finish(job)
+  assert.equal((await pending).ok,true)
+  assert.deepEqual(read().messageQueue.map(q=>q.id),['q_first','q_second'])
+  assert.equal((await call(desktop)).ok,false)
+})
+
+test('desktop attachment steer fails closed on stale turn, waiting, missing capability and corrupt sidecar',async t=>{
+  const {call,beat,read,api,dataDir}=await fixture(t)
+  assert.equal((await call(enqueue)).ok,true)
+  const revision=read().queueRevision
+  await beat(agent,'book','full',{pasteFiles:true})
+  assert.equal((await call(desktop)).ok,false)
+  await beat({...agent,hasPendingQuestion:true},'book','full',caps)
+  assert.equal((await call(desktop)).ok,false)
+  await beat(agent,'book','full',caps)
+  assert.equal((await call({...now,itemId:desktop.itemId,expectedTurnId:'stale',expectedQueueRevision:revision})).ok,false)
+  assert.equal((await call({...desktop,images:[png]})).ok,false)
+  assert.equal(read().queueRevision,revision)
+  const file=path.join(dataDir,'queue-payloads',desktop.itemId+'.json')
+  fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace(png.dataUrl,gif.dataUrl))
+  assert.match((await call(desktop)).error,/附件缺失或损坏/)
+  assert.equal(read().messageQueue.at(-1).imageMeta.length,2)
+  assert.equal((await api('worker/activity?workerId=book')).pendingMutations,0)
+})
+
+test('pinned desktop attachment-only sendNow restores bytes after restart without reusing the task prompt',async t=>{
+  const {call,beat,take,finish,read,start}=await fixture(t)
+  assert.equal((await call({...enqueue,text:''})).ok,true)
+  const pinned={...now,itemId:desktop.itemId,expectedQueueRevision:read().queueRevision}
+  await start()
+  await beat(agent,'book','full',caps)
+  const pending=call(pinned)
+  const job=await take(pending)
+  assert.equal(job.type,'direct:steer')
+  assert.equal(job.payload.node.prompt,'请查看附图。')
+  assert.deepEqual(job.payload.images,[gif,png])
+  assert.equal(job.payload.files,undefined)
+  await finish(job)
+  assert.equal((await pending).ok,true)
+})
+
+test('attachment-only steer never reuses the original task and rechecks questions at pickup',async t=>{
+  const {call,beat,unclaimed,read}=await fixture(t)
+  await beat(agent,'book','full',caps)
+  assert.equal((await call({...enqueue,text:''})).ok,true)
+  const pending=call(desktop)
+  await unclaimed()
+  assert.deepEqual((await beat({...agent,hasPendingQuestion:true,updatedAt:300},'book','full',caps)).jobs,[])
+  assert.equal((await pending).ok,false)
+  assert.ok(read().messageQueue.at(-1).sendError)
+  assert.equal(read().prompt,'original')
+})
+
+test('pinned desktop steer preserves uploaded files and mixed attachments in order',async t=>{
+  const {call,beat,read,take,finish}=await fixture(t)
+  const files=[{name:'a.txt',dataUrl:'data:text/plain;base64,QQ=='},{name:'b.txt',dataUrl:'data:text/plain;base64,Qg=='}]
+  for (const [i,images] of [[],[gif,png]].entries()) {
+    const itemId='q_document_'+i,text=i?'review':''
+    await beat(agent,'book','full',caps)
+    assert.equal((await call({...enqueue,itemId,images,files,text})).ok,true)
+    const before=read()
+    const send={...now,itemId,expectedQueueRevision:before.queueRevision}
+    assert.match((await call(send)).error,/未确认支持文件附件/)
+    assert.deepEqual(read(),before)
+    await beat(agent,'book','full',{...caps,pasteFiles:true})
+    const pending=call(send)
+    const job=await take(pending)
+    assert.equal(job.type,'direct:steer')
+    assert.equal(job.payload.requestId,itemId)
+    assert.equal(job.payload.expectedTurnId,turn)
+    assert.equal(job.payload.node.prompt,text || '请查看并处理所附文件。')
+    assert.deepEqual(job.payload.files,files)
+    assert.deepEqual(job.payload.images || [],images)
+    assert.equal(read().messageQueue.length,3)
+    await finish(job)
+    assert.equal((await pending).ok,true)
+    assert.equal(read().messageQueue.length,2)
+  }
+})
+
+test('desktop mixed steer refuses path references before marking or claiming the queue item',async t=>{
+  const {call,beat,read,api}=await fixture(t)
+  await beat(agent,'book','full',{...caps,pasteFiles:true})
+  for (const host of ['book','other']) {
+    const itemId='q_reference_'+host
+    const files=[{localPath:'/fixture/note.txt',host,size:1}]
+    assert.equal((await call({...enqueue,itemId,files})).ok,true)
+    const before=read()
+    assert.match((await call({...desktop,itemId})).error,/路径引用不能插队/)
+    assert.deepEqual(read(),before)
+    assert.equal((await api('worker/activity?workerId=book')).pendingMutations,0)
+    const {withdrawn}= (await call({...desktop,op:'withdraw',itemId})).output
+    assert.deepEqual(withdrawn.files,files)
+    assert.deepEqual(withdrawn.images,enqueue.images)
+  }
 })
 
 test('sendNow confirms only the selected item and never starts the next turn',async t=>{

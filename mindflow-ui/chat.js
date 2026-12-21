@@ -1041,6 +1041,7 @@
         if (transfer && ledger.session?.blocked) throw Error('派发已暂停，请核对会话');
         const before=ui.snap;
         const {snapshot,withdrawn} = await callHub('mindflow.queue',input);
+        if (op==='sendNow' && input.expectedQueueRevision!==undefined) verifyQueueNow(snapshot,input);
         if (op==='resume' && input.reviewed) {
           if (input.expectedQueueRevision!==undefined) {
             const result=snapshot.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId);
@@ -1187,12 +1188,15 @@
     const recovery=node.recovery && recoveryNotice(node);
     const history=ui.snap?.nativeOnly && historicalQueue(node);
     const hideNow=history || carry || blocked || recovery?.checking;
+    const actions=!hideNow && node.agent==='codex' && (node.orcaSessionId || node.liveState==='working') && isDirectTask(node)
+      ? new Map(queue.map(q=>[q.id,codexQueueAction(node,q,ledger)])) : null;
     const issue=blocked && sessionPauseLabel(node);
     const unavailable=history && historyReviewIssue(node);
-    const sig = JSON.stringify([key,wait,hideNow,history,issue,unavailable,node.orcaSessionId,ledger.revision,merging,mergeIssue,
+    const sig = JSON.stringify([key,wait,actions && [...actions],hideNow,history,issue,unavailable,node.orcaSessionId,ledger.revision,merging,mergeIssue,
       recovery?.reason,recovery?.checking,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
-    if (tray.dataset.sig === sig) return;
-    tray.dataset.sig = sig;
+    if (tray.queueSignature === sig) return;
+    tray.queueActions=actions;
+    tray.queueSignature = sig;
     const scrollTop=tray.mergeTarget?.key===key && tray.mergeTarget.sid===node.orcaSessionId &&
       (!blocked || reviewing) ? tray.firstElementChild?.scrollTop || 0 : 0;
     // A pause can arrive on a snapshot without a transcript change.
@@ -1221,6 +1225,9 @@
     } else if (!header && node.queuePaused) {
       header='<button class="mini-tool" data-action="resume-message-queue">'+
         (node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>';
+    }
+    if (actions && queue.some(q=>q.sendError)) {
+      header+='<div class="queue-head">异常项不会自动重发。已收到请移除，确认未收到再撤回修改。</div>';
     } else if (!header && queue.some(q=>q.sendError && queueErrorLabel(q.sendError)==='待核对')) {
       header='<div class="queue-head">待核对项不会自动发送。已收到请移除，确认未收到再'+(carry?'撤回修改':'插队')+'。</div>';
     } else if (!header && queue.some(q=>q.sendError)) {
@@ -1232,6 +1239,7 @@
         const text=browserText(q.text || '');
         const visible=text.includes('【') ? queueDisplayText(q) : text;
         const pending=ledger.enqueuing.has(q.id);
+        const action=actions?.get(q.id), label=action?.issue || action?.label;
         const state=q.sendError ? (blocked?'待核对':queueErrorLabel(q.sendError))
           : history?'历史待发':pending?'正在加入队列…':node.queuePaused?'已暂停':movable?'排队中':'待发 · '+wait;
         const attCount = (q.imageMeta?.length || 0) + (q.fileMeta?.length || 0);
@@ -1241,10 +1249,11 @@
           <span class="queue-idx">${idx+1}</span>
           <span class="queue-text" title="${esc(q.sendError || visible || attNames)}">${q.sendError?'⚠ ':''}${esc(visible || attNames)}</span>
           ${attCount?`<span class="queue-att-tag" title="${esc(attNames)}">${ICONS.paperclip}${attCount>1?attCount:''}</span>`:''}
-          <span class="queue-state" role="status">${state}</span>
+          <span class="queue-state" role="status" title="${esc(action?.issue || state)}">${q.sendError || node.queuePaused ? state : action?.state || state}</span>
           <span class="queue-ops">
             <button type="button" class="mini-tool" data-queue-op="withdraw" data-qid="${esc(q.id)}" title="撤回修改" aria-label="撤回修改">${ICONS.pencil}</button>
-            ${hideNow?'':`<button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}" title="立即插队发送" aria-label="立即插队发送">${ICONS.bolt}</button>`}
+            ${hideNow?'':`<button type="button" class="mini-tool queue-now" data-queue-op="sendNow" data-qid="${esc(q.id)}"
+              ${action?.issue?'disabled':''} ${label?`title="${esc(label)}" aria-label="${esc(label)}"`:'title="立即插队发送" aria-label="立即插队发送"'}>${ICONS.bolt}</button>`}
             <button type="button" class="mini-tool danger" data-queue-op="remove" data-qid="${esc(q.id)}" title="移除" aria-label="移除">×</button>
           </span>
         </div>`;
@@ -1270,7 +1279,7 @@
     const itemId = btn.dataset.qid;
     let node = page.nodes.find(n=>n.id===nodeId);
     if (!node || queueTray.dataset.key!==queueKey(page.id,nodeId)) return;
-    if (op==='sendNow' && ((node.recovery && recoveryNotice(node)?.checking) || node.sessionBlocked || sessionRelay(node)==='conversation')) return;
+    if (op==='sendNow' && (btn.disabled || (node.recovery && recoveryNotice(node)?.checking) || node.sessionBlocked || sessionRelay(node)==='conversation')) return;
     const ledger = reconcileNodeQueue(page.id,node);
     if (ledger.writes.some(w=>w.input.op==='merge')) return;
     if (op==='merge') {
@@ -1286,15 +1295,18 @@
     const q = node.messageQueue.find(item=>item.id===itemId);
     if (!q) return;
     if (op==='sendNow' && hasBrowserRule(q.text)) return showToast('请先撤回修改，确认后台浏览器状态后再发送');
-    if (op==='sendNow' && q.sendError) {
-      if (!await askAction('确认这条消息尚未送达？','请先核对 '+chatRuntime(node)+' 历史。已收到请移除待发项，确认未收到才插队发送。','确认未收到，插队发送')) return;
+    const review=op==='withdraw' && q.sendError && node.agent==='codex' && isDirectTask(node) && !node.sessionBlocked;
+    if (review || op==='sendNow' && q.sendError) {
+      if (!await confirmQueueReview(node,review)) return;
       const live=activePage()?.nodes.find(n=>n.id===nodeId);
-      if (activePage()?.id!==page.id || ui.inspectorNodeId!==nodeId || !live || live.sessionBlocked ||
+      if (!queueTray.contains(btn) || activePage()?.id!==page.id || ui.inspectorNodeId!==nodeId || !live || live.sessionBlocked ||
           (live.recovery && recoveryNotice(live)?.checking) || sessionRelay(live)==='conversation' || live.orcaSessionId!==node.orcaSessionId || live.queueRevision!==node.queueRevision ||
           !live.messageQueue?.some(item=>item.id===itemId && item.sendError===q.sendError)) return showToast('待发项已变化，请重新核对');
       page=activePage();
       node=live;
     }
+    const pin=op==='sendNow' ? checkedQueueAction(queueTray,btn,page,node,itemId,ledger) : {};
+    if (!pin) return;
     const cached = localQueuedAttachments.get(itemId) ||
       ledger.writes.find(w=>w.input.op==='enqueue' && w.input.itemId===itemId)?.input;
     const draft = {key:composer.dataset.key,imageKey:composer.dataset.images,
@@ -1315,7 +1327,7 @@
     if (op==='withdraw') restoreQueueDraft(draft,q.text,cached,true);
     ledger.suppressed.set(itemId,Infinity);
     const action = op==='withdraw' && cached ? 'remove' : op;
-    void writeQueue(page,node,{op:action,itemId},draft);
+    return writeQueue(page,node,{op:action,itemId,...pin},draft);
   });
 
   async function dispatchOptimisticSend(optEntry) {

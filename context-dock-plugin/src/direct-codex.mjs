@@ -119,8 +119,9 @@ export async function runCodex(rpc,options) {
   if (validModelId(actual)) await options.onModel?.(actual)
   options.signal?.throwIfAborted()
   if (command) return runCodexCommand(rpc,{command,threadId,message,answer:respond,render})
-  const input=[{type:'text',text:prompt,text_elements:[]},...images.map(({path})=>({type:'localImage',path}))]
-  const turnParams={threadId,input}
+  const turnInput=(text,pictures)=>[{type:'text',text,text_elements:[]},
+    ...pictures.map(({path})=>({type:'localImage',path}))]
+  const turnParams={threadId,input:turnInput(prompt,images)}
   if (model) turnParams.model=model
   if (level) turnParams.effort=level
   startTurn=rpc.call('turn/start',turnParams).then(({turn})=>{
@@ -133,9 +134,9 @@ export async function runCodex(rpc,options) {
   const available=()=>!finished && !requests && !options.signal?.aborted
   const close=!finished && turn.status==='inProgress' && nonempty(turnId) && options.onSteer?.({
     available,full,
-    async send(text) {
+    async send(text,pictures=[]) {
       const result=await rpc.call('turn/steer',{threadId,expectedTurnId:turn.id,
-        input:[{type:'text',text,text_elements:[]}]},8000)
+        input:turnInput(text,pictures)},8000)
       if (result?.turnId!==turn.id) throw Error('插队回执不匹配')
     }
   })

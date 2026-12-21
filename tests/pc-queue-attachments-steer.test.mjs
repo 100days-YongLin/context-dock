@@ -1,0 +1,306 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {spawn} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+import {once} from 'node:events'
+import {setTimeout as delay} from 'node:timers/promises'
+import {createStandaloneHub} from '../mindflow-hub/server.mjs'
+import {png} from './photo-fixture.mjs'
+const pageId='board',nodeId='task',workerId='mini'
+const threadId=randomUUID(),turnId=randomUUID()
+
+// This program runs in a separate process. Only the test can end the open turn.
+function appServer(threadId,turnId) {
+  if (process.argv[2]==='login' && process.argv[3]==='status') return
+  if (process.argv[2]!=='app-server') process.exit(1)
+  const fs=require('node:fs'),home=process.env.HOME
+  const send=data=>console.log(JSON.stringify({jsonrpc:'2.0',...data}))
+  const event=(method,params)=>send({method,params:{threadId,turnId,...params}})
+  const model='fixture'
+  let running=false
+  require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+    const {method,id,params}=JSON.parse(line)
+    if (id==null) return
+    const reply=result=>send({id,result})
+    if (method==='initialize') return reply({})
+    if (method==='model/list') return reply({data:[{id:model,model,isDefault:true,
+      defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium'}]}]})
+    const text=params.input?.filter(i=>i.type==='text').map(i=>i.text).join('\n')
+    // Record only fixture bytes that reached the real app-server boundary.
+    const bytes=file=>{
+      const actual=fs.realpathSync(file)
+      if(!actual.startsWith(home+'/'))throw Error('unexpected attachment location')
+      return fs.readFileSync(actual).toString('base64')
+    }
+    const images=(params.input || []).filter(i=>i.type==='localImage').map(i=>bytes(i.path))
+    const files=Array.from((text || '').matchAll(/^- \[附件 \d+: [^\]]+\] (.+)$/gm),m=>bytes(m[1]))
+    const row={images,files,method,pid:process.pid,thread:params.threadId,expected:params.expectedTurnId,text}
+    fs.appendFileSync(home+'/events',JSON.stringify(row)+'\n')
+    if (method==='thread/start') return reply({thread:{id:threadId},model,reasoningEffort:'medium'})
+    if (method==='turn/start' && !running && params.threadId===threadId) {
+      running=true
+      const turn={id:turnId,status:'inProgress'}
+      reply({turn})
+      event('turn/started',{turn})
+      for(let i=1;i<=14;i++)
+        event('item/completed',{item:{type:'commandExecution',id:'step-'+i,status:'completed'}})
+      let asked=false
+      const timer=setInterval(()=>{
+        if(!asked && fs.existsSync(home+'/ask')){
+          asked=true
+          send({id:99,method:'item/tool/requestUserInput',params:{threadId,turnId,
+            questions:[{id:'q',question:'Choose',options:[{label:'Blue'},{label:'Red'}]}]}})
+        }
+        if (!fs.existsSync(home+'/finish')) return
+        clearInterval(timer)
+        running=false
+        event('item/completed',{item:{type:'agentMessage',id:'reply',text:'fixture complete'}})
+        event('turn/completed',{turn:{id:turnId,status:'completed'}})
+      },25)
+      timer.unref()
+      return
+    }
+    if (method==='turn/steer' && running && params.threadId===threadId && params.expectedTurnId===turnId)
+      return setInterval(function(){
+        if(!fs.existsSync(home+'/ack'))return
+        clearInterval(this)
+        reply({turnId})
+      },15).unref()
+    send({id,error:{code:-32602,message:'unexpected thread, turn or method'}})
+  })
+}
+
+async function until(label,probe) {
+  const deadline=Date.now()+10000
+  do {
+    const value=await probe()
+    if (value) return value
+    await delay(80)
+  } while (Date.now()<deadline)
+  assert.fail('Timed out waiting for '+label)
+}
+
+async function listen(t,server) {
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(async()=>{
+    const closed=once(server,'close')
+    server.close()
+    server.closeAllConnections()
+    await closed
+  })
+  return 'http://127.0.0.1:'+server.address().port
+}
+
+async function post(url,body,token) {
+  const res=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+    headers:{'Content-Type':'application/json',...(token && {Authorization:'Bearer '+token})},
+    body:JSON.stringify(body)})
+  return {...await res.json(),status:res.status}
+}
+
+async function worker(t,home,config) {
+  const exe=path.join(home,'codex')
+  fs.writeFileSync(exe,'#!'+process.execPath+'\n('+appServer.toString()+')('+JSON.stringify(threadId)+','+JSON.stringify(turnId)+')\n',{mode:0o700})
+  const module=new URL('../mindflow-hub/worker-agent.mjs',import.meta.url)
+  const child=spawn(process.execPath,['--input-type=module','-e',`
+    import {startMindflowWorkerConnector} from ${JSON.stringify(module.href)}
+    process.once('message',async config=>{
+      const w=startMindflowWorkerConnector(config)
+      process.once('disconnect',()=>{w.stop();process.exit(0)})
+      await w.triggerHeartbeat()
+      process.send('ready')
+    })`],{cwd:home,stdio:['ignore','ignore','ignore','ipc'],env:{
+      HOME:home,TMPDIR:path.dirname(home),PATH:home,CODEX_BIN:exe,MINDFLOW_NATIVE_ONLY:'1',
+      MINDFLOW_TEST_CODEX:'1',MINDFLOW_TEST_DIRECT_CATALOG:'1',NODE_TEST_CONTEXT:'child-v8',
+      CONTEXT_DOCK_DISABLE_ORCA_DB:'1',CONTEXT_DOCK_VAULT:config.vaultDir
+    }})
+  const exited=once(child,'exit')
+  t.after(async()=>{
+    if (child.connected) child.disconnect()
+    const timer=setTimeout(()=>child.kill(),1500)
+    try {await exited} finally {clearTimeout(timer)}
+  })
+  const ready=once(child,'message',{signal:AbortSignal.timeout(10000)})
+  child.send({...config,workerId,nativeCodex:false,heartbeatIntervalMs:250})
+  assert.equal((await ready)[0],'ready')
+}
+
+async function fixture(t,root) {
+  function dir(name) {
+    const p=path.join(root,name)
+    fs.mkdirSync(p,{mode:0o700})
+    return p
+  }
+  const dataDir=dir('hub'),home=dir('worker'),workDir=dir('project'),token=randomUUID()
+  const node={id:nodeId,title:'Task',agent:'codex',runtime:'direct',model:'default',host:workerId,
+    workDir,workDirHost:workerId,orcaSessionId:'',inputs:[],outputs:[],messageQueue:[]}
+  const page={id:pageId,title:'Board',projectId:'demo',projectHost:workerId,workDir,nodes:[node]}
+  fs.writeFileSync(path.join(dataDir,'hub-state.json'),JSON.stringify({activePageId:pageId,pages:[page]}))
+  fs.writeFileSync(path.join(home,'events'),'')
+  const {server}=createStandaloneHub({dataDir,authToken:token,adminToken:'',nativeOnly:true,defaultWorker:workerId})
+  const url=await listen(t,server)
+  await worker(t,home,{hubUrl:url,token,projectDirs:{demo:workDir},vaultDir:dir('worker/vault')})
+  const pc=(op,input)=>post(url+'/api/request',{name:'mindflow.'+op,input},token)
+  const card=async()=>{
+    const res=await pc('getSnapshot',{})
+    assert.equal(res.status,200)
+    return res.output.pages[0].nodes[0]
+  }
+  const events=()=>fs.readFileSync(path.join(home,'events'),'utf8').split('\n').filter(Boolean).map(JSON.parse)
+  const opened=await pc('runNode',{pageId,nodeId,expectedSessionId:'',runtime:'direct',promptOverride:'hold-open'})
+  assert.equal(opened.status,200,opened.error)
+  const active=await until('live Worker turn',async()=>{
+    const n=await card()
+    return n.steerTurnId && n.liveState==='working' && n
+  })
+  assert.notEqual(active.steerTurnId,turnId)
+  const target={pageId,nodeId,expectedSessionId:active.orcaSessionId}
+  const history=async()=>(await pc('readChat',target)).output
+  const queue=input=>pc('queue',{pageId,nodeId,...input})
+  async function enqueue(text,attachments={}){
+    const itemId='q_'+randomUUID()
+    const res=await queue({op:'enqueue',itemId,text,...attachments})
+    assert.equal(res.status,200,res.error)
+    const queued=await card()
+    assert.equal(queued.steerTurnId,active.steerTurnId)
+    assert.equal(queued.messageQueue.at(-1).id,itemId)
+    return itemId
+  }
+  const signal=name=>fs.writeFileSync(path.join(home,name),'')
+  return {card,queue,active,events,history,enqueue,signal}
+}
+
+const red={name:'red.png',mimeType:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'}
+const file=text=>({name:text+'.txt',mimeType:'text/plain',size:text.length,
+  dataUrl:'data:text/plain;base64,'+Buffer.from(text).toString('base64')})
+const payloads=[
+  ['text control',[],[]],
+  ['two images (legacy PC)',[red,png],[],true],
+  ['two images without text',[png,red],[],false,''],
+  ['two images with pinned turn',[red,png],[]],
+  ['PNG uploads in files',[],[red,png]],
+  ['two files',[],[file('second'),file('first')]],
+  ['two files without text',[],[file('left'),file('right')],false,''],
+  ['one image and one file',[png],[file('notes')]],
+  ['two images and two files',[png,red],[file('z'),file('a')]]
+]
+function check(title,run){
+  test('PC queued steer: '+title,{timeout:30000},async t=>{
+    const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pc-queue-steer-')))
+    try{await run(await fixture(t,root))}
+    finally{t.after(()=>fs.rmSync(root,{recursive:true,force:true}))}
+  })
+}
+
+function pinned(card,itemId){
+  return {op:'sendNow',itemId,expectedSessionId:card.orcaSessionId,
+    expectedQueueRevision:card.queueRevision,expectedTurnId:card.steerTurnId}
+}
+
+for(const [name,images,files,legacy,message='fixture insert'] of payloads)check(name,async f=>{
+  const text=message || (files.length?'请查看并处理所附文件。':'请查看附图。')
+  const itemId=await f.enqueue(message,{images,files})
+  const before=await f.card()
+  const [queued]=before.messageQueue
+  assert.deepEqual(queued.imageMeta.map(i=>i.name),images.map(i=>i.name))
+  assert.deepEqual(queued.fileMeta.map(i=>i.name),files.map(i=>i.name))
+  assert.deepEqual(f.events().map(e=>e.method),['thread/start','turn/start'])
+  // The old PC sends just the ID. The new button also pins the displayed state.
+  const input=legacy?{op:'sendNow',itemId}:pinned(before,itemId)
+  const now=()=>f.queue(input)
+  const bytes=item=>item.dataUrl.split(',')[1]
+  let settled=false
+  const first=now().then(r=>{settled=true;return r})
+  await until('Worker steer or early refusal',()=>settled || f.events().length>2)
+  const early=settled
+  const held=await f.card()
+  const second=now()
+  await delay(40)
+  f.signal('ack')
+  const results=await Promise.all([first,second])
+  const done=results.filter(r=>r.ok)
+  if(!done.length){
+    const queue=(await f.card()).messageQueue
+    assert.equal(f.events().length,2,'unacknowledged delivery reached the provider')
+    assert.deepEqual(queue,[queued],results[0].error+' / '+queue[0]?.sendError)
+    assert.fail('live turn, item retained, zero steer calls: '+results[0].error)
+  }
+  // Hub marks delivery uncertain until the matching provider acknowledgement.
+  assert.deepEqual(held.messageQueue,[{...queued,sendError:'投递结果待核对，请检查原会话'}])
+  assert.equal(early,false)
+  assert.equal(done.length,1)
+  assert.equal((await now()).ok,false)
+  const after=await f.card()
+  assert.equal(after.messageQueue.length,0)
+  assert.ok(after.queueRevision>before.queueRevision)
+  assert.equal(after.orcaSessionId,f.active.orcaSessionId)
+  // A mutation can temporarily hide the lease until the next Worker heartbeat.
+  const lease=after.steerTurnId || await until('same live lease after acknowledgement',
+    async()=>(await f.card()).steerTurnId)
+  assert.equal(lease,f.active.steerTurnId)
+  const events=f.events()
+  assert.deepEqual(events.map(e=>e.method),['thread/start','turn/start','turn/steer'])
+  const steer=events[2]
+  assert.equal(steer.pid,events[1].pid)
+  assert.equal(steer.thread,threadId)
+  assert.equal(steer.expected,turnId)
+  assert.ok(steer.text.startsWith(text))
+  const pictures=files.filter(i=>i.mimeType==='image/png')
+  assert.deepEqual(steer.images,[...images,...pictures].map(bytes))
+  assert.deepEqual(steer.files,files.filter(i=>i.mimeType==='text/plain').map(bytes))
+  f.signal('finish')
+  await until('original turn finished',async()=>(await f.card()).liveState==='done')
+  const rows=(await f.history()).entries.filter(e=>e.role==='user')
+  assert.equal(rows.length,2)
+  assert.match(rows[0].text,/hold-open/)
+  assert.ok(rows[1].text.startsWith(text))
+  assert.deepEqual(f.events(),events)
+})
+
+check('wrong turn and pending question retain both attachments',async f=>{
+  const images=[red,png]
+  const itemId=await f.enqueue('wait for answer',{images})
+  const before=await f.card()
+  const input=pinned(before,itemId)
+  for(const change of [{expectedTurnId:randomUUID()},{expectedSessionId:randomUUID()},
+    {expectedQueueRevision:before.queueRevision+1},{images:[png]},{files:[file('extra')]}]){
+    const stale=await f.queue({...input,...change})
+    assert.equal(stale.ok,false,Object.keys(change)[0])
+    assert.deepEqual((await f.card()).messageQueue,before.messageQueue)
+    assert.equal(f.events().length,2)
+  }
+  f.signal('ask')
+  const pending=await until('pending question',async()=>(await f.history()).pendingQuestion)
+  assert.equal((await f.queue(input)).ok,false)
+  assert.equal((await f.history()).pendingQuestion.id,pending.id)
+  assert.deepEqual((await f.card()).messageQueue,before.messageQueue)
+  const withdrawn=await f.queue({op:'withdraw',itemId})
+  assert.deepEqual(withdrawn.output.withdrawn.images.map(i=>i.dataUrl),images.map(i=>i.dataUrl))
+  assert.equal(f.events().length,2)
+})
+
+check('local and foreign path references block the whole mixed item',async f=>{
+  for(const host of [workerId,'other']){
+    const images=[red]
+    const files=[{localPath:'/fixture/note.txt',host,size:1}]
+    const itemId=await f.enqueue('do not send partially',{images,files})
+    const before=await f.card()
+    const result=await f.queue(pinned(before,itemId))
+    assert.equal(result.ok,false)
+    assert.match(result.error,/路径引用不能插队/)
+    const after=await f.card()
+    assert.equal(after.queueRevision,before.queueRevision)
+    assert.deepEqual(after.messageQueue,before.messageQueue)
+    assert.equal(f.events().length,2)
+    const {output}=await f.queue({op:'withdraw',itemId})
+    assert.deepEqual(output.withdrawn.files,files)
+    assert.deepEqual(output.withdrawn.images.map(i=>i.dataUrl),images.map(i=>i.dataUrl))
+  }
+  f.signal('finish')
+  await until('original turn finished',async()=>(await f.card()).liveState==='done')
+  assert.deepEqual(f.events().map(e=>e.method),['thread/start','turn/start'])
+})

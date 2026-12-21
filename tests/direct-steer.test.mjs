@@ -6,6 +6,8 @@ import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {directSend,directAgents,directHistory,directAnswer,directStop} from '../mindflow-hub/direct-runtime.mjs'
 import {wireJob,workerJob,runDirect} from '../mindflow-hub/direct-worker.mjs'
+import {png,gif,webp,jpeg} from './photo-fixture.mjs'
+import {readChatImageDataUrl} from '../mindflow-hub/images.mjs'
 import {hubAccess} from '../mindflow-hub/hub-access.mjs'
 
 const fake=String.raw`
@@ -23,7 +25,7 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
   if (method==='turn/start') return reply({turn:{id:turnId,status:'inProgress'}})
   if (method==='turn/interrupt') return reply({})
   if (method!=='turn/steer') process.exit(8)
-  const text=params.input[0].text
+  const text=params.input[0].text.split('\n')[0]
   if (text==='old') return send({id,error:{code:-32601,message:'not supported'}})
   if (text==='bad') return reply({turnId:'different'})
   if (text==='race') { done(); return setTimeout(()=>reply({turnId}),30) }
@@ -68,14 +70,14 @@ async function fixture(t,full=false,accessLimit) {
   const start=sid=>directSend({node,cwd,sid,prompt:'first',accessLimit})
   sid=(await start()).orcaSessionId
   const agent=()=>directAgents().find(a=>a.orcaSessionId===sid)
-  const history=()=>directHistory(sid)
+  const history=()=>directHistory(sid,undefined,cwd)
   const marker=()=>agent()?.steerTurnId
   const trace=()=>fs.readFileSync(path.join(cwd,'trace'),'utf8').trim().split('\n').map(s=>JSON.parse(s))
   const turn=await until(marker)
   const send=(text,patch={},id=text)=>{
     const payload={node:{...node,orcaSessionId:sid,prompt:text},expectedSessionId:sid,steer:true,
       expectedTurnId:turn,requestId:id,...patch}
-    return runDirect(payload,{signal:t.signal,workerId:'test'})
+    return runDirect(payload,{signal:t.signal,workerId:'test',vaultDir:cwd})
   }
   return {cwd,sid,turn,send,agent,history,marker,trace,policy,resume:()=>start(sid)}
 }
@@ -203,4 +205,114 @@ test('an ambiguous steer receipt remains unknown on duplicate submission',async 
   const {send,trace}=await fixture(t)
   for(let i=0;i<2;i++) await assert.rejects(send('bad'),e=>!e.notSent)
   assert.equal(trace().filter(row=>row.method==='turn/steer').length,1)
+})
+
+for (const [name,patch] of [
+  ['PC images',{images:[png,gif]}],
+  ['PC image files',{files:[png,gif]}],
+  ['mixed PC image fields',{images:[png],files:[gif]}]
+]) test(name+' reach the active Codex turn and its history in order exactly once',async t=>{
+  const {cwd,sid,turn,trace,history,send}=await fixture(t)
+  const payload={node:{id:'task',agent:'codex',runtime:'direct',orcaSessionId:sid,prompt:'slow'},
+    expectedTurnId:turn,steer:true,requestId:'q_images',...patch}
+  const job=wireJob({type:'runNode',payload},{directEngines:{codex:true}})
+  assert.equal(job.type,'direct:steer')
+  assert.equal(workerJob(JSON.parse(JSON.stringify(job))),'runNode')
+  const submit=body=>send('slow',body,'q_images')
+  const [a,b]=await Promise.all([submit(patch),submit(structuredClone(patch))])
+  assert.equal(a.delivery,'confirmed')
+  assert.deepEqual(a,b)
+  assert.deepEqual(await submit(patch),a)
+  for (const images of [[],[gif,png],[png,{...webp,name:gif.name}]])
+    await assert.rejects(submit({images}),{notSent:true})
+  const calls=trace()
+  assert.deepEqual(calls.map(r=>r.method),['thread/start','turn/start','turn/steer'])
+  const {input,threadId,expectedTurnId}=calls[2].params
+  assert.equal(threadId,'private-thread')
+  assert.equal(expectedTurnId,'private-turn')
+  assert.deepEqual(input.map(i=>i.type),['text','localImage','localImage'])
+  assert.match(input[0].text,/^slow\n\n【附图】/)
+  const entries=(await history()).entries.filter(e=>e.steer)
+  assert.equal(entries.length,1)
+  assert.deepEqual(entries[0].images,input.slice(1).map(({path})=>({path})))
+  assert.equal(fs.readdirSync(path.join(cwd,'attachments')).length,2)
+  for (const [i,picture] of [png,gif].entries()) {
+    const file=input[i+1].path
+    assert.equal(path.dirname(file),path.join(cwd,'attachments'))
+    assert.equal((await readChatImageDataUrl(file,{vaultDir:cwd,orcaSessionId:sid})).dataUrl,picture.dataUrl)
+    const other='11111111-1111-8111-8111-111111111111'
+    await assert.rejects(readChatImageDataUrl(file,{vaultDir:cwd,orcaSessionId:other}))
+  }
+})
+
+test('invalid, stale and untrusted steer attachments fail before storage or provider dispatch',async t=>{
+  const {cwd,send,trace,history}=await fixture(t)
+  const document={name:'test.txt',mimeType:'text/plain',dataUrl:'data:text/plain;base64,QQ=='}
+  const bad={...png,dataUrl:'data:image/png;base64,WA=='}
+  for (const patch of [{files:[{...document,dataUrl:'data:text/plain;base64,QQ==!'}]},
+    {images:[png],files:[{...document,localPath:'/fixture'}]},{images:[png,bad]},{images:[png],files:[bad]},{images:null},{files:{}},
+    {images:[png],files:[{localPath:path.join(cwd,'trace')}]},{files:[{...png,localPath:'/fixture'}]},
+    {images:[{...png,path:'/fixture'}]},{images:Array(10).fill(png),files:[gif]},
+    {images:[jpeg(4*1024*1024)],files:[jpeg(4*1024*1024+1)]},
+    {images:[png],expectedTurnId:'expired'},{images:[png],answerQuestion:true}])
+    await assert.rejects(send('invalid',patch),{notSent:true})
+  assert.equal(fs.existsSync(path.join(cwd,'attachments')),false)
+  assert.deepEqual(trace().map(e=>e.method),['thread/start','turn/start'])
+  assert.equal((await history()).entries.length,1)
+  await send('ask')
+  await until(async()=>!!(await history()).pendingQuestion)
+  await assert.rejects(send('blocked',{images:[png,gif]}),{notSent:true})
+  assert.equal(fs.existsSync(path.join(cwd,'attachments')),false)
+})
+
+test('a mismatched image steer receipt cannot authorize history or replay the upload',async t=>{
+  const {cwd,send,trace,history}=await fixture(t)
+  for (let i=0;i<2;i++) await assert.rejects(send('bad',{images:[png]}),/未确认/)
+  assert.equal(trace().filter(e=>e.method==='turn/steer').length,1)
+  assert.ok(!(await history()).entries.some(e=>e.images))
+  assert.equal(fs.readdirSync(path.join(cwd,'attachments')).length,1)
+})
+
+test('steer deduplication binds bytes and file order, never random storage names',async t=>{
+  const {send,trace,cwd}=await fixture(t)
+  const submit=files=>send('inspect',{files},'q_order')
+  const images=[jpeg(16),jpeg(17)]
+  const files=[images[0],gif,images[1]]
+  const result=await submit(files)
+  assert.deepEqual(await submit(structuredClone(files)),result)
+  for (const other of [[images[0],images[1],gif],[images[1],gif,images[0]],
+      [images[0],gif,jpeg(18)]])
+    await assert.rejects(submit(other),{notSent:true})
+  assert.equal(trace().filter(e=>e.method==='turn/steer').length,1)
+  assert.equal(fs.readdirSync(path.join(cwd,'attachments')).length,3)
+})
+
+for (const mixed of [false,true]) test('uploaded documents retain order, history and identity / '+(mixed?'with pictures':'files only'),async t=>{
+  const {cwd,send,trace,history}=await fixture(t)
+  const file=value=>({name:'same.txt',mimeType:'text/plain',dataUrl:'data:text/plain;base64,'+Buffer.from(value).toString('base64')})
+  const files=[file('first'),file('second')]
+  const images=mixed?[png,gif]:[]
+  const submit=parts=>send('inspect',{images,files:parts},'q_documents')
+  const receipt=await submit(files)
+  assert.equal(receipt.delivery,'confirmed')
+  assert.deepEqual(await submit(structuredClone(files)),receipt)
+  for (const changed of [[files[1],files[0]],[files[0],file('changed')],[files[0]]])
+    await assert.rejects(submit(changed),{notSent:true})
+  const calls=trace().filter(row=>row.method==='turn/steer')
+  assert.equal(calls.length,1)
+  const {input}=calls[0].params
+  assert.deepEqual(input.map(row=>row.type),['text',...images.map(()=>'localImage')])
+  const prompt=input[0].text
+  assert.ok(prompt.startsWith('inspect\n'))
+  const paths=[...prompt.matchAll(/^- \[附件 (\d+): same\.txt\] (.+)$/gm)]
+  assert.deepEqual(paths.map(m=>m[1]),['1','2'])
+  assert.deepEqual(paths.map(m=>{
+    assert.equal(path.dirname(m[2]),path.join(cwd,'attachments'))
+    return fs.readFileSync(m[2],'utf8')
+  }),['first','second'])
+  const rows=(await history()).entries.filter(e=>e.steer)
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].text,prompt)
+  assert.deepEqual(rows[0].images || [],input.slice(1).map(({path})=>({path})))
+  assert.equal(fs.readdirSync(path.join(cwd,'attachments')).length,2+images.length)
 })

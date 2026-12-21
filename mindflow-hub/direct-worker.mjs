@@ -1,3 +1,4 @@
+import {steerAttachments} from './direct-worker-attachments.mjs'
 import {mobileRequest,phoneImages,savePhoneImages} from './direct-mobile-images.mjs'
 import {directQuery,modelCatalog,validateDirectModel} from './direct-models.mjs'
 import {isCodexThread} from './codex-native.mjs'
@@ -101,9 +102,10 @@ function checkSteer(payload) {
       payload.command || payload.answerQuestion || payload.questionId!=null || payload.questionRelay ||
       payload.modelChanged || payload.forceNewLaunch || payload.workflow || payload.subagentLaunch ||
       payload.taskHandoff || payload.chatHandoff || payload.projectSnapshot || payload.backgroundBrowser ||
-      payload.targetWorkDir || payload.dispatchedBy || payload.images?.length || payload.files?.length ||
+      payload.targetWorkDir || payload.dispatchedBy || node.images!==undefined || node.files!==undefined ||
       typeof node.prompt!=='string' || !node.prompt.trim() || /^\s*(?:\/|【后台浏览器)/.test(node.prompt))
-    throw refuse('仅支持当前直连 Codex 轮次的纯文本插队')
+    throw refuse('仅支持当前直连 Codex 轮次的普通消息插队')
+  return steerAttachments(payload)
 }
 
 function checkCommand(payload) {
@@ -240,8 +242,8 @@ export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId,res
   const {directHistory,directAnswer,directSend,directSteer}=await import('./direct-runtime.mjs')
   const {node,modelChanged,forceNewLaunch,command}=payload
   if (steerRequest(payload)) {
-    checkSteer(payload)
-    const receipt=await directSteer({sid:node.orcaSessionId,node,text:node.prompt,signal,
+    const attachments=checkSteer(payload)
+    const receipt=await directSteer({attachments,vaultDir,sid:node.orcaSessionId,node,text:node.prompt,signal,
       expectedTurnId:payload.expectedTurnId,requestId:payload.requestId,accessLimit:payload.accessLimit})
     return {...receipt,workerId}
   }

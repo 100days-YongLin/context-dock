@@ -22,6 +22,8 @@ class LanDiscovery implements Runnable {
   boolean probe(String x){return false;}
 }
 class LanTransport {
+  boolean image;
+  static java.util.function.Function<JSONObject,Reply> imageReply;
   static int delay,reads;
   static class Denied extends Exception {int status;}
   static class Reply {String cookie; byte[] bytes;JSONObject body;}
@@ -30,6 +32,10 @@ class LanTransport {
   void cancel(){}
   void cancelAsync(ScheduledThreadPoolExecutor t){}
   Reply post(Object f,InetAddress ip,int port,String fp,String op,String cookie,byte[] body,int timeout) throws Exception {
+    if (image) {
+      if (!"mindflow.readChat".equals(op) || !"fixture".equals(cookie)) throw new AssertionError("wrong image route");
+      return imageReply.apply(new JSONObject(new String(body,java.nio.charset.StandardCharsets.UTF_8)).getJSONObject("input"));
+    }
     if (delay>0 && "fixture".equals(cookie)) {
       boolean chat=op.equals("mindflow.readChat");
       if (!chat && !op.equals("mindflow.getSnapshot")) throw new AssertionError(op);

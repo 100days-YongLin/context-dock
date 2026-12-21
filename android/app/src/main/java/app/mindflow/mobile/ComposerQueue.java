@@ -58,6 +58,12 @@ final class ComposerQueue extends LinearLayout {
         arrow.setTextColor(w.muted);
     }
 
+    static String labelWithImages(JSONObject node) {
+        String label=WorkspaceWidgets.queueLabel(node);
+        int count=WorkspaceProtocol.queuedImageCount(node);
+        return count==0?label:(label.isEmpty()?"待发":label)+" · 图片 "+count+" 张";
+    }
+
     void bind(JSONObject node,boolean queueMode) {
         // Snapshot rows are replaced on refresh. Typing rebinds the same row on each keystroke.
         if (node!=null && node==bound && queueMode==boundMode) return;
@@ -80,6 +86,8 @@ final class ComposerQueue extends LinearLayout {
         boolean accepts=queueMode && Boolean.TRUE.equals(node.opt("canQueue")) && !issue;
         String label=issue?WorkspaceWidgets.queueLabel(node):count>=0?"待发 "+count:"数量未知";
         if (issue && count==0) label+=" · 0";
+        int images=WorkspaceProtocol.queuedImageCount(node);
+        if (images>0) label=labelWithImages(node);
         List<String> snippets=queuePreviews(node,count);
         QueueControls current=handler==null?null:QueueControls.read(node);
         String first=current!=null?current.items.get(0).preview:
@@ -109,7 +117,7 @@ final class ComposerQueue extends LinearLayout {
         setContentDescription("查看"+title()+"，"+first);
         entry.setTooltipText(title());
         entry.setContentDescription("查看"+title());
-        setVisibility(issue || count>0?VISIBLE:GONE);
+        setVisibility(issue || count>0 || images>0?VISIBLE:GONE);
         // An open sheet follows verified polls without resetting the draft or
         // showing a retired queue after a session change.
         if (dialog!=null) {

@@ -16,6 +16,19 @@ function display(value) {
   return [...text].slice(0,128).join('')
 }
 
+function pictureBytes(dataUrl,png,invalid) {
+  const MiB=1024*1024
+  const prefix=png?'data:image/png;base64,':'data:image/jpeg;base64,'
+  if (typeof dataUrl!=='string' || !dataUrl.startsWith(prefix)) invalid()
+  const encoded=dataUrl.slice(prefix.length)
+  if (encoded.length>4*Math.ceil(MiB/3)) fail(413,'单张图片不能超过 1 MiB')
+  const bytes=Buffer.from(encoded,'base64')
+  if (bytes.length>MiB) fail(413,'单张图片不能超过 1 MiB')
+  if (bytes.toString('base64')!==encoded ||
+      bytes.toString('hex',0,png?8:3)!==(png?'89504e470d0a1a0a':'ffd8ff')) invalid()
+  return bytes.length
+}
+
 // Reject malformed uploads before they enter the transient Mac queue.
 // The projection independently checks live page, session and node rights.
 function checkPhotos({images,pageId,nodeId,requestId,expectedSessionId,answerQuestion,questionId,steer}) {
@@ -34,14 +47,7 @@ function checkPhotos({images,pageId,nodeId,requestId,expectedSessionId,answerQue
     if (!png && mimeType!=='image/jpeg') invalid()
     if (typeof name!=='string' || name.length>120 || !/^[\p{L}\p{N}_-][\p{L}\p{N} ._()-]*\.(?:png|jpe?g)$/iu.test(name) ||
         name.includes('..') || png!==/\.png$/i.test(name)) invalid()
-    const prefix='data:'+mimeType+';base64,'
-    if (typeof dataUrl!=='string' || !dataUrl.startsWith(prefix)) invalid()
-    const encoded=dataUrl.slice(prefix.length)
-    if (encoded.length>4*Math.ceil(MiB/3)) fail(413,'单张图片不能超过 1 MiB')
-    const bytes=Buffer.from(encoded,'base64')
-    if (bytes.length>MiB || (total+=bytes.length)>2*MiB) fail(413,'单张图片上限 1 MiB，合计上限 2 MiB')
-    if (bytes.toString('base64')!==encoded ||
-        bytes.toString('hex',0,png?8:3)!==(png?'89504e470d0a1a0a':'ffd8ff')) invalid()
+    if ((total+=pictureBytes(dataUrl,png,invalid))>2*MiB) fail(413,'单张图片上限 1 MiB，合计上限 2 MiB')
   }
 }
 
@@ -49,6 +55,12 @@ export function checkBody(body) {
   if (!object(body) || !actions.has(body.name) || !object(body.input) ||
       Object.keys(body).some(k=>k!=='name' && k!=='input')) fail(403,'手机端不支持该操作')
   const keys=body.name==='mindflow.getSnapshot'?['pageId']:['pageId','nodeId','expectedSessionId']
+  if (body.name==='mindflow.readChat' && Object.hasOwn(body.input,'imageId')) {
+    if (!keys.every(k=>typeof body.input[k]==='string' && body.input[k].trim() && body.input[k].length<=256) ||
+        typeof body.input.imageId!=='string' || !/^[a-f0-9]{64}$/.test(body.input.imageId))
+      fail(403,'请核对图片所属任务和会话')
+    keys.push('imageId')
+  }
   if (body.name==='mindflow.queue') {
     const {op,itemId,dir,expectedQueueRevision:rev}=body.input
     keys.push('op','expectedQueueRevision')
@@ -78,6 +90,18 @@ export function checkBody(body) {
     }
   }
   if (Object.keys(body.input).some(k=>!keys.includes(k) || (k!=='images' && typeof body.input[k]==='object'))) fail(403,'手机端不支持该操作')
+}
+
+// A single-image read never accepts an ordinary history response, a path
+// or a different binding, even from a paired Mac running an older gateway.
+export function checkImageResult(body,output) {
+  if (body.name!=='mindflow.readChat' || body.input.imageId===undefined) return
+  const invalid=()=>fail(409,'图片不可用，请刷新原会话')
+  const {pageId,nodeId,expectedSessionId,imageId}=body.input
+  if (!object(output) || Object.keys(output).length!==5 || output.pageId!==pageId ||
+      output.nodeId!==nodeId || output.orcaSessionId!==expectedSessionId || output.imageId!==imageId ||
+      typeof output.dataUrl!=='string') invalid()
+  pictureBytes(output.dataUrl,output.dataUrl.startsWith('data:image/png;'),invalid)
 }
 
 function checkResponse(response,download) {
@@ -206,6 +230,7 @@ export function createBroker({pollMs=15000,requestMs=45000,offlineMs=35000}={}) 
     return new Promise((resolve,reject)=>{
       const id=randomBytes(16).toString('hex')
       const job={id,share,body,owner,signal,resolve,reject,flushed,deadline:Date.now()+requestMs,
+        preview:body.name==='mindflow.readChat' && body.input.imageId?{name:body.name,input:{...body.input}}:null,
         download:body.name==='mindflow.claimDelivery'}
       job.cancel=()=>finish(job,message(499,'连接已断开'))
       job.timer=setTimeout(()=>finish(job,job.claimed?lost():message(504,'电脑未领取，已取消发送')),requestMs)
@@ -220,6 +245,10 @@ export function createBroker({pollMs=15000,requestMs=45000,offlineMs=35000}={}) 
     if (!job?.claimed || job.share.key!==owner.key || job.share.username!==owner.username)
       fail(404,'请求不存在或已失效')
     checkResponse(response,job.download)
+    if (response.ok && job.preview) {
+      try { checkImageResult(job.preview,response.output) }
+      catch (error) { finish(job,error); throw error }
+    }
     finish(job,null,response)
     return job.flushed
   }

@@ -1,3 +1,4 @@
+import {attachImages,imageBinding,imageData,imageHandle,queuedImages,unavailableImage} from './mobile-chat-images.mjs'
 import {restricted,staleItem,steerFields,steerMutation} from './mobile-steer.mjs'
 import {canvasId,pageTitle} from './mobile-canvases.mjs'
 import {manageTask,checkManageTask,taskControls,taskMutation} from './mobile-manage-task.mjs'
@@ -188,7 +189,7 @@ function nodeInfo(n,owner) {
     ...accessInfo(n,owner),
     host:label && label!==host && !/[\\/\p{C}]/u.test(label)?label:host==='local'?'本机':host==='auto'?'自动选择':'',
     lastActivityAt:isoTime(session?.lastActivityAt,n.lastActivityAt,n.lastProgress?.lastActivityAt,session?.updatedAt,n.updatedAt),
-    queueCount:backlog(n).length,queuePaused:!!n.queuePaused,queueFailed:failedQueue(n),
+    ...queuedImages(n,owner),queueCount:backlog(n).length,queuePaused:!!n.queuePaused,queueFailed:failedQueue(n),
     queuePreview:owner.mismatch || owner.executionConflict || restricted(n) || restricted(session)?[]:queuePreview(n),canQueue:canQueue(n,owner)
   }
 }
@@ -370,6 +371,8 @@ function chatEntry(e,running,target) {
   if (!publicEntry(e)) return
   const ordinal=Number.isSafeInteger(e.ordinal)?e.ordinal:null
   const summary=progress(!e.kind && e.type?{...e,kind:e.type}:e,running)
+  if (e.role==='assistant' && (e.kind==='imageView' || e.imageOperation==='view' && (!e.kind || e.kind==='message')))
+    return {ordinal,kind:'message',role:'assistant',text:'查看图片'}
   if (summary) return {ordinal,kind:'progress',role:'assistant',text:summary}
   if (!['user','assistant'].includes(e.role) || (e.kind && e.kind!=='message') ||
       (e.type && !['text','message','input_text','output_text'].includes(e.type))) return
@@ -382,13 +385,20 @@ function chatEntry(e,running,target) {
   return {ordinal,kind:'message',role:e.role,text:text(body)}
 }
 
-function chatView(chat,target) {
+function chatView(chat,target,binding) {
   const sid=target.expectedSessionId
   if (!chat || (chat.orcaSessionId && chat.orcaSessionId!==sid)) deny('会话已切换，请刷新')
   const raw=Array.isArray(chat.entries)?chat.entries:[]
   const lastUser=raw.findLastIndex(e=>e?.role==='user')
   const running=chat.state==='working' && !chat.pendingQuestion
-  const entries=raw.map((e,i)=>chatEntry(e,running && i>lastUser,target)).filter(Boolean).slice(-100)
+  const entries=[]
+  for (let i=raw.length-1;i>=0 && entries.length<100;i--) {
+    const row=chatEntry(raw[i],running && i>lastUser,target)
+    if (!row) continue
+    attachImages(row,raw[i],i,binding)
+    entries.push(row)
+  }
+  entries.reverse()
   if (chat.state==='failed' && !raw.some(e=>e?.kind==='error'))
     entries.push({ordinal:Number.isSafeInteger(chat.journal?.errorEntry?.ordinal)?chat.journal.errorEntry.ordinal:null,kind:'progress',role:'assistant',text:'本轮执行失败'})
   return {orcaSessionId:sid,state:state(chat.state),entries,pendingQuestion:visibleQuestion(chat.pendingQuestion),
@@ -400,6 +410,37 @@ function findTask(page,id) {
   const matches=page.nodes.filter(n=>n.id===id)
   if (!valid(id) || matches.length!==1 || !allowed(matches[0])) deny()
   return matches[0]
+}
+
+// Redeem only a handle generated from the current visible 100 rows. The relay
+// can derive the same exact RPC independently from its authenticated reads.
+export function mobileImageMutation(snap,chat,input,device) {
+  const {pageId,nodeId,expectedSessionId,imageId}=input
+  if (!imageHandle(imageId)) unavailableImage()
+  const node=findTask(findMobilePage(snap,pageId),nodeId)
+  const target={pageId,nodeId,expectedSessionId}
+  const binding=imageBinding(node,lookup(snap)(node),chat,target,device)
+  if (!binding) unavailableImage()
+  chatView(chat,target,binding)
+  const path=binding.paths.get(imageId)
+  if (!path) unavailableImage()
+  return {...target,path}
+}
+
+async function previewImage(snap,node,target,imageId,device,scope,call) {
+  try {
+    const input={...target,imageId}
+    const request=mobileImageMutation(snap,await call(read,target),input,device)
+    const result=await call('mindflow.readImage',request)
+    const dataUrl=imageData(result,target,lookup(snap)(node).host || 'local',scope)
+    const chat=await call(read,target)
+    const fresh=await call(snapshot,{})
+    if (mobileImageMutation(fresh,chat,input,device).path!==request.path) unavailableImage()
+    return {pageId:target.pageId,nodeId:target.nodeId,orcaSessionId:target.expectedSessionId,imageId,dataUrl}
+  } catch (error) {
+    if (error?.mobileSafe && error.statusCode===401) throw error
+    unavailableImage()
+  }
 }
 
 // Apply the same public-message boundary when issuing and redeeming handles.
@@ -518,6 +559,10 @@ export async function mobileAction(body,pageId,call,device,scope={},owner=device
   if (input.pageId!==undefined && input.pageId!==pageId) deny()
   const keys=name===snapshot?['pageId']:['pageId','nodeId','expectedSessionId']
   if (name===claim) keys.push('fileId')
+  if (name===read && Object.hasOwn(input,'imageId')) {
+    if (!imageHandle(input.imageId) || input.pageId!==pageId || !valid(input.expectedSessionId)) deny()
+    keys.push('imageId')
+  }
   if (name===send) keys.push('promptOverride','requestId','runtime','answerQuestion','questionId','steer','steerToken','images')
   if (Object.keys(input).some(k=>!keys.includes(k))) deny()
   if (name===send && input.steerToken!==undefined && (input.steer!==true || input.answerQuestion===true)) deny()
@@ -579,8 +624,9 @@ async function projectAction(name,input,pageId,call,device,scope) {
     return file
   }
   if (name===read) {
+    if (input.imageId!==undefined) return previewImage(snap,node,target,input.imageId,device,scope,call)
     const raw=await call(read,target)
-    const chat=chatView(raw,target)
+    const chat=chatView(raw,target,imageBinding(node,lookup(snap)(node),raw,target,device))
     if (scope.execution===true && node.executionPending && chat.state==='offline' &&
         configurable(node,lookup(snap)(node))) chat.state='idle'
     // Follow only the Hub's previous binding. Never treat historical entries

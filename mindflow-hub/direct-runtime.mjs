@@ -3,7 +3,7 @@ import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {acquire,append,finish,isDirectSid,listSessions,revision,transaction} from './direct-store.mjs'
 import {unpackPrompt} from './prompt-decoder.mjs'
-import {imageViewEntry} from './direct-image-view.mjs'
+import {imageViewEntry,markMissingUploads} from './direct-image-view.mjs'
 import {directCapabilities,runProvider} from './direct-provider.mjs'
 
 export {isDirectSid,directCapabilities}
@@ -148,7 +148,7 @@ export function directAgents() {
 }
 
 export async function directHistory(sid,cursor) {
-  return transaction(sid,d=>{
+  const {page,imported}=transaction(sid,d=>{
     if (cursor && (cursor.epoch!==d.epoch || !Number.isSafeInteger(cursor.before) ||
         cursor.before<1 || cursor.before>d.entries.length+1)) throw Error('直连历史位置已变更，请刷新')
     const end=cursor?cursor.before-1:d.entries.length
@@ -158,8 +158,11 @@ export async function directHistory(sid,cursor) {
       pendingQuestion:cursor?null:d.pendingQuestion,cursor:start?{epoch:d.epoch,before:start+1}:null}
     // Local import verifies the stored cwd directly. Only discovery advertises
     // it over the wire, not ordinary chat responses or their spread copies.
-    return Object.defineProperty(page,'cwd',{value:sessionDirectory(d)})
+    Object.defineProperty(page,'cwd',{value:sessionDirectory(d)})
+    return {page,imported:d.migration ? d.migration.entryCount-start : 0}
   })
+  page.entries=markMissingUploads(page.entries,imported)
+  return page
 }
 
 // A supplied request ID gives an initial launch a stable, local UUIDv8 even

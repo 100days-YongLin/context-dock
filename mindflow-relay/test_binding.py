@@ -120,6 +120,7 @@ class Binding(unittest.TestCase):
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_text(source)
         self.assertTrue((out/'mobile/direct-orca-archive.mjs').is_file())
+        self.assertTrue((out/'mobile/mobile-chat-images.mjs').is_file())
         subprocess.run(['node', '--input-type=module', '-e',
                         "await import('./server.mjs'); const m=await import('./mobile/mobile-cloud.mjs');"
                         "if(typeof m.cloudAction!=='function') process.exit(1)"],

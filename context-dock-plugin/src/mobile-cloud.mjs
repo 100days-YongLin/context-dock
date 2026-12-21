@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as pause} from 'node:timers/promises'
-export {mobileQueueMutation,mobileSteerMutation} from './mobile-actions.mjs'
+export {mobileImageMutation,mobileQueueMutation,mobileSteerMutation} from './mobile-actions.mjs'
 import {findMobilePage,mobileAction} from './mobile-actions.mjs'
 
 const base='https://teuriwrjljmy.sealoshzh.site/mindflow/'
@@ -241,8 +241,9 @@ export function createMobileCloud({dispatch,scope,changed=()=>{}}) {
   async function run(s,{id,body}) {
     // Android can request the overview and pinned history together. Share
     // only their in-flight graph read within this grant. Never reuse a result,
-    // a history, a write preflight or a file-claim check.
-    const reading=body?.name==='mindflow.getSnapshot' || body?.name==='mindflow.readChat'
+    // a history, a write preflight, an image check or a file-claim check.
+    const reading=body?.name==='mindflow.getSnapshot' ||
+      (body?.name==='mindflow.readChat' && body.input?.imageId===undefined)
     if (!reading) s.pendingSnapshot=null
     const call=async(name,input)=>{
       if (!guard(s)) fail(invalid)

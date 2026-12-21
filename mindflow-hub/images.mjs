@@ -149,6 +149,12 @@ export async function readChatImageDataUrl(filePath,{vaultDir,allowedDirs,dbPath
   try {
     if (typeof filePath!=='string' || !path.isAbsolute(filePath) || filePath.length>4096) throw Error()
     const file=fs.realpathSync(filePath)
+    // Never fall through to an allowed PC directory through a store alias.
+    if ([filePath,file].some(p=>p.toLowerCase().split(path.sep).includes('.mindflow-mobile-images'))) {
+      const {uploadedImageBytes}=await import('./direct-migration-images.mjs')
+      const bytes=uploadedImageBytes(filePath,orcaSessionId)
+      return {dataUrl:imageResult(file,bytes).dataUrl}
+    }
     // Reserve both the requested and resolved store paths. A link must not
     // turn a rejected migration lookup into an ordinary vault/Orca preview.
     if ([filePath,file].some(p=>p.split(path.sep).includes('.mindflow-direct-v1'))) {

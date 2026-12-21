@@ -37,7 +37,9 @@ public final class CloudClient implements AutoCloseable {
     private final SharedPreferences prefs;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newFixedThreadPool(4);
+    private final ExecutorService imageIo=Executors.newFixedThreadPool(2);
     private final Set<Call> calls=new HashSet<>();
+    private final Set<Call> imageCalls=new HashSet<>();
     private final HistoryPreview previews=new HistoryPreview();
     private Session session;
     private CloudDevice preference, expectedDevice;
@@ -428,6 +430,18 @@ public final class CloudClient implements AutoCloseable {
 
     void api(String name,JSONObject input,BooleanSupplier mask,LanClient.Callback<JSONObject> cb) {
         String op=name!=null && name.startsWith("mindflow.")?name:"mindflow."+name;
+        if (input!=null && input.has("imageId")) {
+            HistoryPreview.Image image="mindflow.readChat".equals(op)?previews.image(input):null;
+            if (image==null || snapshotRequired || awaitingView || !pinnedWorkspace()) {
+                reject(cb,WorkspaceProtocol.IMAGE_ERROR); return;
+            }
+            request(op,image.input,false,false,null,(JSONObject value,String error)->{
+                if (error!=null || value==null || !image.current() || !pinnedWorkspace())
+                    cb.complete(null,WorkspaceProtocol.IMAGE_ERROR);
+                else cb.complete(value,null);
+            },raw->WorkspaceProtocol.imageReply(image.input,((JSONObject)raw).optJSONObject("output")));
+            return;
+        }
         if (!TurnSteer.valid(op,input) || (input!=null && input.has("steerToken") && !pinnedWorkspace())) {
             reject(cb,"请刷新核对当前轮次，插队未发送"); return;
         }
@@ -592,8 +606,11 @@ public final class CloudClient implements AutoCloseable {
     private <T> void submit(String endpoint,JSONObject body,boolean file,boolean write,LanClient.Callback<T> cb,Decode<T> decode,Runnable missing) {
         if (closed) return;
         if (username().isEmpty()) { reject(cb,LOGIN); return; }
-        if (calls.size()>=4) { reject(cb,"请求处理中，请稍后重试"); return; }
         JSONObject operation=body.optJSONObject("body");
+        boolean image=operation!=null && "mindflow.readChat".equals(operation.opt("name"))
+            && operation.optJSONObject("input")!=null && operation.optJSONObject("input").has("imageId");
+        Set<Call> active=image?imageCalls:calls;
+        if (active.size()>=4) { reject(cb,"请求处理中，请稍后重试"); return; }
         boolean photos=write && operation!=null && "mindflow.runNode".equals(operation.opt("name"))
             && operation.optJSONObject("input")!=null && operation.optJSONObject("input").optJSONArray("images")!=null;
         byte[] data;
@@ -602,8 +619,9 @@ public final class CloudClient implements AutoCloseable {
         Call call=new Call(endpoint,session);
         call.writeOrDownload=write || file;
         call.snapshot=operation!=null && "mindflow.getSnapshot".equals(operation.opt("name"));
-        calls.add(call);
-        io.execute(()->{
+        call.image=image;
+        active.add(call);
+        (image?imageIo:io).execute(()->{
             T value=null;
             String error=null;
             int status=0;
@@ -626,11 +644,11 @@ public final class CloudClient implements AutoCloseable {
             String problem=error;
             int code=status;
             main.post(()->{
-                if (closed || !calls.remove(call) || session!=call.owner) return;
+                if (closed || !active.remove(call) || session!=call.owner) return;
                 if (code==401 || session.expiresAt<=System.currentTimeMillis()) {
                     forget();
                     cb.complete(null,LOGIN);
-                } else if (code==403 && !file && !write && endpoint.equals("request")) {
+                } else if (code==403 && !image && !file && !write && endpoint.equals("request")) {
                     select("");
                     cb.complete(null,"共享权限已变化，请重新选择电脑");
                 } else if (code==404 && missing!=null) missing.run();
@@ -650,6 +668,8 @@ public final class CloudClient implements AutoCloseable {
         recovering=false;
         for (Call call:calls) cancel(call);
         calls.clear();
+        for (Call call:imageCalls) cancel(call);
+        imageCalls.clear();
     }
 
     private void cancel(Call call) {
@@ -705,6 +725,7 @@ public final class CloudClient implements AutoCloseable {
         session=null;
         clearSelection();
         io.shutdown();
+        imageIo.shutdown();
     }
 
     private static String string(JSONObject json,String key) throws IOException {
@@ -727,7 +748,7 @@ public final class CloudClient implements AutoCloseable {
     private static final class Call {
         final String endpoint;
         final Session owner;
-        boolean snapshot,writeOrDownload;
+        boolean snapshot,writeOrDownload,image;
         volatile HttpsURLConnection active;
         volatile boolean cancelled;
         Call(String endpoint,Session owner) { this.endpoint=endpoint; this.owner=owner; }
@@ -766,7 +787,7 @@ public final class CloudClient implements AutoCloseable {
                 String type=conn.getContentType();
                 if (type==null || !"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()))
                     throw new IOException();
-                int max=ok?(endpoint.equals("request")?48*MIB:MIB):16384;
+                int max=ok?(image?WorkspaceProtocol.IMAGE_REPLY_LIMIT:endpoint.equals("request")?48*MIB:MIB):16384;
                 if (conn.getContentLengthLong()>max) throw new IOException();
                 try (InputStream stream=ok?conn.getInputStream():conn.getErrorStream()) {
                     if (stream==null) throw new IOException();

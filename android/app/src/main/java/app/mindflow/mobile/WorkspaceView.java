@@ -164,6 +164,7 @@ public final class WorkspaceView extends FrameLayout {
         content.addView(guidance);
         overview=new WorkspaceOverview(w,this::open);
         feed=new WorkspaceFeed(w,this::open,this::chooseFile);
+        feed.pictures.reader=this::api;
         FrameLayout body=new FrameLayout(activity);
         body.addView(overview,-1,-1);
         body.addView(feed.list,-1,-1);
@@ -338,6 +339,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void mask(String text) {
+        feed.pictures.clear();
         images.dismiss();
         retained=false;
         if (node!=null && task==null) feed.clear();
@@ -373,6 +375,7 @@ public final class WorkspaceView extends FrameLayout {
 
     public void pause() {
         if (paused || closed) return;
+        feed.pictures.clear();
         images.dismiss();
         // Keep the mounted hierarchy (including the ListView anchor), never a
         // screen bitmap. Only previously verified, visible content qualifies.
@@ -455,6 +458,7 @@ public final class WorkspaceView extends FrameLayout {
         pause();
         closed=true;
         images.close();
+        feed.pictures.close();
         handler.removeCallbacks(checkGrant);
         overview.clear();
         pendingForms.clear();
@@ -973,6 +977,7 @@ public final class WorkspaceView extends FrameLayout {
         }
         else {
             overview.setVisibility(GONE);
+            feed.pictures.bind(owner(),page,node,syncing?null:chat,generation);
             if (!syncing || preview!=null) feed.show(page,node,syncing?preview:chat,follow);
         }
         follow=false;
@@ -1098,7 +1103,7 @@ public final class WorkspaceView extends FrameLayout {
         if (!info.isEmpty()) info=(historical(node)?"历史来源 · ":"执行机 · ")+info;
         if (!time.isEmpty()) info+=(info.isEmpty()?"":" · ")+"最近活动 "+time;
         // The queue tray is a child of the composer, so it disappears with it.
-        String queue=task.plan || task.pending?WorkspaceWidgets.queueLabel(node):"";
+        String queue=task.plan || task.pending?ComposerQueue.labelWithImages(node):"";
         if (!queue.isEmpty()) info+=(info.isEmpty()?"":"\n")+queue+task.preview(node);
         details.setTextColor(!queue.isEmpty() && WorkspaceWidgets.queueIssue(node)?w.warning:w.muted);
         setLabel(details,info);

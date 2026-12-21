@@ -42,6 +42,8 @@ import static app.mindflow.mobile.WorkspaceWidgets.RowIcon.*;
 final class WorkspaceFeed extends BaseAdapter {
     final ListView list;
     private final WorkspaceWidgets w;
+    final ChatPictures pictures;
+    private int imageEpoch;
     private final Consumer<JSONObject> open, save;
     private final List<JSONObject> rows = new ArrayList<>();
     private Map<Long,MarkdownMessage.Position> positions=new HashMap<>();
@@ -60,6 +62,7 @@ final class WorkspaceFeed extends BaseAdapter {
 
     WorkspaceFeed(WorkspaceWidgets widgets, Consumer<JSONObject> open, Consumer<JSONObject> save) {
         w=widgets;
+        pictures=new ChatPictures(w);
         this.open=open;
         this.save=save;
         list=new ListView(w.activity) {
@@ -106,6 +109,7 @@ final class WorkspaceFeed extends BaseAdapter {
     }
 
     void clear() {
+        pictures.clear();
         processing=false;
         revision++;
         owner=empty="";
@@ -154,7 +158,7 @@ final class WorkspaceFeed extends BaseAdapter {
             && new WorkspaceTaskState(node,chat).running;
         boolean switched=!nextOwner.equals(owner);
         boolean sameFiles=!switched && sameRows(previousFiles,files);
-        if (live==processing && sameFiles && empty.equals(nextEmpty) && sameRows(previousItems,items)) {
+        if (imageEpoch==pictures.epoch && live==processing && sameFiles && empty.equals(nextEmpty) && sameRows(previousItems,items)) {
             if (follow && !isList) latest();
             return;
         }
@@ -163,6 +167,7 @@ final class WorkspaceFeed extends BaseAdapter {
         boolean stick=switched || follow || bottom();
         long ordinal=first>=0 && first<rows.size()?rows.get(first).optLong("ordinal",-1):-1;
         owner=nextOwner;
+        imageEpoch=pictures.epoch;
         previousItems=items;
         previousFiles=files;
         tasks=isList;
@@ -274,6 +279,13 @@ final class WorkspaceFeed extends BaseAdapter {
                 }
             }
         }
+        if (imageCount(item)>0) {
+            LinearLayout media=w.box(true);
+            media.setGravity(user?Gravity.END:Gravity.START);
+            if (!source.trim().isEmpty()) media.addView(body);
+            media.addView(pictures.strip(item,user),-2,-2);
+            body=media;
+        }
         if (user) {
             body.setBackground(w.messageBubble());
             w.pad(body,14,8);
@@ -282,7 +294,8 @@ final class WorkspaceFeed extends BaseAdapter {
             row.addView(new android.widget.Space(w.activity),new LinearLayout.LayoutParams(0,0,.15f));
             LinearLayout slot=w.box(true);
             slot.setGravity(Gravity.END);
-            slot.addView(body);
+            if (imageCount(item)>0) slot.addView(body,-2,-2);
+            else slot.addView(body);
             if (!source.trim().isEmpty()) slot.addView(copyButton(source),-2,-2);
             row.addView(slot,new LinearLayout.LayoutParams(0,-2,.85f));
         } else {

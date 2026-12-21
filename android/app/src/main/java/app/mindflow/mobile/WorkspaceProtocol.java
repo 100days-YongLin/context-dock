@@ -24,6 +24,91 @@ final class WorkspaceProtocol {
         return rows == null ? new JSONArray() : rows;
     }
 
+    private static final Pattern IMAGE_ID=Pattern.compile("[0-9a-f]{64}");
+    private static final int IMAGE_BYTES=1024*1024;
+    static final int IMAGE_REPLY_LIMIT=2*1024*1024;
+    static final String IMAGE_ERROR="图片不可用，请刷新对话后重试";
+
+    static boolean validImageId(Object id) {
+        return id instanceof String && IMAGE_ID.matcher((String)id).matches();
+    }
+
+    private static int count(Object value) {
+        if (!(value instanceof Integer || value instanceof Long)) return 0;
+        long n=((Number)value).longValue();
+        return n>0 && n<=Integer.MAX_VALUE?(int)n:0;
+    }
+
+    static int queuedImageCount(JSONObject node) {
+        return node==null?0:count(node.opt("queuedImageCount"));
+    }
+
+    static int imageCount(JSONObject entry) {
+        if (entry==null) return 0;
+        return entry.has("imageCount")?count(entry.opt("imageCount")):imageIds(entry).length();
+    }
+
+    // A count is useful even if the server withheld some or all handles.
+    static JSONArray imageIds(JSONObject entry) {
+        JSONArray source=array(entry,"imageIds"), copy=new JSONArray();
+        if (source.length()>4 || (entry!=null && entry.has("imageCount")
+                && source.length()>count(entry.opt("imageCount")))) return copy;
+        for (int i=0;i<source.length();i++) {
+            if (!validImageId(source.opt(i))) return new JSONArray();
+            copy.put(source.opt(i));
+        }
+        return copy;
+    }
+
+    static JSONObject imageRequest(JSONObject page,JSONObject node,String imageId) {
+        if (!validImageId(imageId)) return null;
+        JSONObject input=target(page,node);
+        try { input.put("imageId",imageId); }
+        catch (JSONException invalid) { return null; }
+        return checkedImageInput(input);
+    }
+
+    // Freeze all four fields before crossing a thread or a polling boundary.
+    static JSONObject checkedImageInput(JSONObject input) {
+        if (input==null || input.length()!=4 || !validImageId(input.opt("imageId"))) return null;
+        JSONObject copy=new JSONObject();
+        try {
+            for (String field:new String[]{"pageId","nodeId","expectedSessionId","imageId"}) {
+                String id=str(input,field);
+                if (id.isEmpty() || id.length()>256 || !id.equals(id.trim()) || id.indexOf('\0')>=0) return null;
+                copy.put(field,id);
+            }
+            return copy;
+        } catch (JSONException invalid) { return null; }
+    }
+
+    // Called on the transport thread. Never return a partial or legacy chat response.
+    static JSONObject imageReply(JSONObject input,JSONObject output) {
+        if (checkedImageInput(input)==null || output==null || output.length()!=5
+                || !input.opt("pageId").equals(output.opt("pageId"))
+                || !input.opt("nodeId").equals(output.opt("nodeId"))
+                || !input.opt("expectedSessionId").equals(output.opt("orcaSessionId"))
+                || !input.opt("imageId").equals(output.opt("imageId"))) return null;
+        String url=str(output,"dataUrl");
+        String png="data:image/png;base64,", jpeg="data:image/jpeg;base64,";
+        boolean isPng=url.startsWith(png);
+        if (!isPng && !url.startsWith(jpeg)) return null;
+        int offset=isPng?png.length():jpeg.length(), n=url.length()-offset;
+        if (n<=0 || n%4!=0 || n>4*((IMAGE_BYTES+2)/3)) return null;
+        int bytes=n/4*3-(url.endsWith("==")?2:url.endsWith("=")?1:0);
+        if (bytes>IMAGE_BYTES) return null;
+        try {
+            String data=url.substring(offset);
+            byte[] raw=java.util.Base64.getDecoder().decode(data);
+            if (raw.length!=bytes || !java.util.Base64.getEncoder().encodeToString(raw).equals(data)) return null;
+            if (isPng) {
+                if (bytes<33 || java.nio.ByteBuffer.wrap(raw).getLong()!=0x89504e470d0a1a0aL
+                        || java.nio.ByteBuffer.wrap(raw).getInt(12)!=0x49484452) return null;
+            } else if (bytes<4 || raw[0]!=(byte)0xff || raw[1]!=(byte)0xd8 || raw[2]!=(byte)0xff) return null;
+            return output;
+        } catch (IllegalArgumentException invalid) { return null; }
+    }
+
     private static final int MAX_QUEUE_PREVIEWS=20;
     private static final Pattern PREVIEW_SPACING=Pattern.compile("[\\p{C}\\s]+");
 
@@ -81,12 +166,14 @@ final class WorkspaceProtocol {
     // Only compare known nested shapes projected by mobile-actions.
     // Unknown or malformed nested values must still trigger a redraw.
     private static boolean sameField(String key, Object left, Object right) {
-        if ("extraParentIds".equals(key) || "queuePreview".equals(key) || "taskAgents".equals(key)) {
+        if ("imageIds".equals(key) || "extraParentIds".equals(key) || "queuePreview".equals(key) || "taskAgents".equals(key)) {
             if (!(left instanceof JSONArray) || !(right instanceof JSONArray)) return false;
             JSONArray a=(JSONArray)left, b=(JSONArray)right;
+            if ("imageIds".equals(key) && a.length()>4) return false;
             if (a.length()!=b.length() || ("queuePreview".equals(key) && a.length()>MAX_QUEUE_PREVIEWS)) return false;
             for (int i=0;i<a.length();i++) {
                 Object id=a.opt(i);
+                if ("imageIds".equals(key) && !validImageId(id)) return false;
                 if (!(id instanceof String) || !id.equals(b.opt(i))) return false;
             }
             return true;

@@ -38,9 +38,11 @@ public final class ImageTest extends Instrumentation {
                 verify();
                 check(failure==null,"unexpected request");
             }
-            result.putString("result","passed "+mode+" attempts="+attempts+" accepted="+accepted);
+            result.putString("result","passed "+mode+" attempts="+attempts+" accepted="+accepted+" fetches="+ImageHistory.requests);
             finish(-1,result);
         } catch (Throwable problem) {
+            ImageHistory.release.countDown();
+            try { shot("failure"); } catch (Throwable ignored) {}
             Throwable cause=failure==null?problem:failure;
             // Keep request and response bodies out of instrumentation logs.
             result.putString("failure",cause.getClass().getSimpleName()+" "+
@@ -90,6 +92,12 @@ public final class ImageTest extends Instrumentation {
         SystemClock.sleep(480);
         Bitmap photo=getUiAutomation().takeScreenshot();
         try (OutputStream out=getTargetContext().openFileOutput(name+".png",0)) {
+            if (name.equals("history")) {
+                long total=0,count=0;
+                for (int y=photo.getHeight()/5;y<photo.getHeight()*4/5;y+=12)
+                    for (int x=0;x<photo.getWidth()/2;x+=12) { total+=Color.green(photo.getPixel(x,y)); count++; }
+                check(mode.equals("night")?total/count<80:total/count>175,"wrong rendered theme");
+            }
             check(photo.compress(Bitmap.CompressFormat.PNG,100,out),"capture");
         } finally { photo.recycle(); }
     }
@@ -104,7 +112,9 @@ public final class ImageTest extends Instrumentation {
 
     private void open(String name,String history) {
         click(text(name));
-        text(history);
+        // With two large rows the first message can be outside the ListView viewport.
+        if (history!=null) text(history);
+        else thumb(false);
         editor=(EditText)await("composer",v->v instanceof EditText && v.isEnabled());
     }
 
@@ -114,7 +124,12 @@ public final class ImageTest extends Instrumentation {
         runOnMainSync(()->{user.setText("fixture");pass.setText("offline");});
         click(text("登录"));
         click(text("列表"));
-        open("色彩校对","请提供色卡样本");
+        open("色彩校对",switch (mode) {
+            case "night" -> null;
+            case "missing" -> "图片已失效";
+            case "late", "foreign", "oversize", "mime" -> "校对样例";
+            default -> "请提供色卡样本";
+        });
     }
 
     private void systemClick(String label) {
@@ -200,12 +215,104 @@ public final class ImageTest extends Instrumentation {
         await("acknowledged",v->v instanceof EditText e && e.isEnabled() && e.length()==0 && accepted==count);
         SystemClock.sleep(500);
         check(!text(queue()?"排队发送":"发送").isEnabled(),"image remained sendable after receipt");
-        check(find(activity.getWindow().getDecorView(),v->"预览图片 1".equals(v.getContentDescription()))==null,
+        check(find(activity.getWindow().getDecorView(),v->"移除图片 1".equals(v.getContentDescription()))==null,
             "stale thumbnail after receipt");
+    }
+
+    private static boolean swatch(View v,boolean blue) {
+        if (!(v instanceof ImageView thumb) || !(thumb.getDrawable() instanceof android.graphics.drawable.BitmapDrawable d)) return false;
+        Bitmap b=d.getBitmap();
+        return b!=null && !b.isRecycled() && b.getWidth()>=32 &&
+            near(b.getPixel(b.getWidth()/2,b.getHeight()/2),blue?0xff2061c9:0xffda5522);
+    }
+
+    private View thumb(boolean blue) {
+        return await(blue?"blue thumbnail":"orange thumbnail",v->swatch(v,blue) && v.getGlobalVisibleRect(new Rect()));
+    }
+
+    private void noPhoto() {
+        runOnMainSync(()->check(find(activity.getWindow().getDecorView(),v->swatch(v,true)||swatch(v,false))==null,
+            "unauthorized or stale image"));
+    }
+
+    private void history() throws Exception {
+        boolean sendPhotos=mode.equals("history");
+        if (sendPhotos) {
+            pick(true,1);
+            runOnMainSync(()->editor.setText(ImageHistory.CAPTION));
+            expect("A",ImageHistory.CAPTION);
+            shot("caption-draft");
+            click(send());
+            settled(1);
+            thumb(true);
+            pick(false,1);
+            expect("B","请查看图片");
+            click(send());
+            settled(2);
+        }
+        text(ImageHistory.CAPTION);
+        thumb(true);
+        thumb(false);
+        check(ImageHistory.requests.get()>=2,"image bytes must come from separate reads");
+        for (View image:new View[]{thumb(true),thumb(false)}) {
+            visible(image);
+            check(((ImageView)image).getScaleType()==ImageView.ScaleType.FIT_CENTER,"cropped history");
+        }
+        shot("history");
+        click(thumb(false));
+        SystemClock.sleep(600);
+        Bitmap preview=getUiAutomation().takeScreenshot();
+        try {
+            int hits=0;
+            for (int y=0;y<preview.getHeight();y+=4) for(int x=0;x<preview.getWidth();x+=4)
+                if (near(preview.getPixel(x,y),0xffda5522)) hits++;
+            check(hits*16>preview.getWidth()*preview.getHeight()/12,"image did not expand");
+        } finally { preview.recycle(); }
+        shot("expanded");
+        systemClick("关闭");
+        click(text("返回"));
+        open("只读图片权限测试","独立任务");
+        noPhoto();
+        shot("other");
+        click(text("返回"));
+        open("色彩校对",null);
+        check(attempts==(sendPhotos?2:0) && attempts==accepted,"unexpected replay");
+    }
+
+    private void unavailable() throws Exception {
+        await("image fetch",v->ImageHistory.requests.get()>0);
+        if (mode.equals("late")) {
+            click(text("返回"));
+            open("只读图片权限测试","独立任务");
+            ImageHistory.release.countDown();
+            await("delayed result",v->ImageHistory.returned);
+            SystemClock.sleep(900);
+            text("独立任务");
+        } else {
+            if (mode.equals("missing")) {
+                text("仅保留附图记录");
+                await("count without handle",v->v instanceof TextView t &&
+                    t.getText().toString().contains("无查看权限或图片已失效"));
+            }
+            View retry=await("failed image",v->String.valueOf(v.getContentDescription()).contains("加载失败"));
+            check(ImageHistory.requests.get()==1,"unrequested retry");
+            if (mode.equals("missing")) {
+                click(retry);
+                await("manual retry result",v->ImageHistory.requests.get()==2 &&
+                    String.valueOf(v.getContentDescription()).contains("加载失败"));
+            }
+        }
+        noPhoto();
+        shot("result");
+        check(attempts==0,"read dispatched a message");
     }
 
     private void verify() throws Exception {
         login();
+        switch (mode) {
+            case "history", "night" -> { history(); return; }
+            case "missing", "foreign", "late", "oversize", "mime" -> { unavailable(); return; }
+        }
         if (!queue()) {
             visible(text("Demo"));
             visible(text("medium"));
@@ -219,6 +326,10 @@ public final class ImageTest extends Instrumentation {
         visible(add());
         pick(true,1);
         visible(remove(1));
+        View preview=await("draft thumbnail",v->"预览图片 1".equals(v.getContentDescription()));
+        visible(preview);
+        check(swatch(preview,true) && ((ImageView)preview).getScaleType()==ImageView.ScaleType.FIT_CENTER,
+            "missing or cropped draft");
         visible(send());
         shot("02-preview");
         check(attempts==0,"automatic upload");
@@ -250,7 +361,8 @@ public final class ImageTest extends Instrumentation {
             return;
         }
         if (queue() || transfer()) {
-            expect("A","请查看图片");
+            if (queue()) pick(false,2);
+            expect(queue()?"AB":"A","请查看图片");
             click(send());
             if (mode.equals("handoff")) {
                 check(attempts==0,"unconfirmed handoff");
@@ -258,7 +370,10 @@ public final class ImageTest extends Instrumentation {
                 systemClick("接手并发送");
             }
             settled(1);
-            if (queue()) text("待发 1");
+            if (queue()) {
+                visible(text("待发 1 · 图片 2 张"));
+                check(ImageHistory.requests.get()==0,"queued images requested before delivery");
+            }
             shot("04-result");
             check(attempts==1,"repeated send");
             return;

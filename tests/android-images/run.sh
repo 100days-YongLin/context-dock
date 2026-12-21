@@ -8,9 +8,12 @@ shift
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 device() { adb -P "${ANDROID_ADB_SERVER_PORT:?}" -s "${ANDROID_SERIAL:?}" "$@"; }
-[[ $ANDROID_SERIAL == emulator-* && ${LIVE_AVD:?} == ImageFixture* ]]
+[[ $ANDROID_ADB_SERVER_PORT =~ ^[0-9]+$ && $ANDROID_ADB_SERVER_PORT != 5037 ]]
+[[ $ANDROID_SERIAL =~ ^emulator-[0-9]+$ && ${LIVE_AVD:?} == ImageFixture* ]]
 [[ $(device emu avd name | tr -d '\r' | head -1) == "$LIVE_AVD" ]]
 [[ $(device shell getprop ro.build.version.sdk | tr -d '\r') == 35 ]]
+[[ $(device shell settings get global airplane_mode_on | tr -d '\r') == 1 ]]
+device shell dumpsys connectivity | grep 'Active default network: none'
 work=$(mktemp -d)
 export TMPDIR="$work"
 trap 'rm -rf "$work"' EXIT
@@ -23,14 +26,21 @@ device shell input keyevent WAKEUP
 device shell wm dismiss-keyguard
 device shell svc power stayon true
 device shell settings put secure show_ime_with_hard_keyboard 1
-device shell wm density 440
-device shell wm size 880x1800
-if (( !$# )); then set -- standard queue handoff limit revoke; fi
+if (( !$# )); then set -- history night queue missing foreign oversize mime late standard handoff limit revoke; fi
+status=0
 for mode in "$@"; do
     case "$mode" in
-        standard|handoff|limit|revoke) device shell cmd uimode night no ;;
-        queue) device shell cmd uimode night yes ;;
+        history|missing|foreign|oversize|mime|late|standard|handoff|limit|revoke) device shell cmd uimode night no ;;
+        queue|night) device shell cmd uimode night yes ;;
         *) exit 2 ;;
+    esac
+    case "$mode" in
+        history|night|missing|foreign|late|oversize|mime)
+            device shell wm density 420
+            device shell wm size 1080x2400 ;;
+        *)
+            device shell wm density 440
+            device shell wm size 880x1800 ;;
     esac
     mkdir -p "$out/$mode"
     device shell pm clear "$pkg"
@@ -39,5 +49,6 @@ for mode in "$@"; do
         [[ $f =~ ^[a-z0-9-]+\.png$ ]] || continue
         device exec-out run-as "$pkg" cat files/"$f" >"$out/$mode/$f"
     done
-    grep -q 'result=passed' "$out/$mode/log"
+    grep -q "result=passed $mode " "$out/$mode/log" || status=1
 done
+exit "$status"

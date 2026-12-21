@@ -4,7 +4,7 @@
     <application android:allowBackup="false" android:debuggable="true" android:testOnly="true"
         android:theme="@style/Theme.MindFlow">
         <activity android:name="app.mindflow.mobile.MainActivity" android:exported="false"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:windowSoftInputMode="adjustResize"/>
     </application>
     <instrumentation android:name="app.mindflow.mobile.ImageTest" android:targetPackage="app.mindflow.imagetest"/>

@@ -13,12 +13,14 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class ImageRelay extends HttpsURLConnection {
     static String mode;
     static volatile String expectedColors,expectedPrompt;
-    static volatile int attempts,accepted;
+    static volatile int attempts,accepted,queuedPhotos;
     static volatile boolean loseReceipt,revoked;
     static volatile Throwable failure;
     static final String MINI="a".repeat(64);
     private final ByteArrayOutputStream sent=new ByteArrayOutputStream();
     private byte[] response;
+    private int status=200;
+    public InputStream getErrorStream() { return new ByteArrayInputStream(response); }
 
     ImageRelay(URL url) { super(url); }
     public void connect() {}
@@ -36,7 +38,7 @@ final class ImageRelay extends HttpsURLConnection {
             JSONObject output=reply();
             if (output==null) throw new IOException("simulated lost receipt");
             response=output.toString().getBytes(UTF_8);
-            return 200;
+            return status;
         } catch (IOException e) { throw e; }
         catch (Throwable t) { failure=t; throw new IOException("unexpected fixture request"); }
     }
@@ -54,6 +56,7 @@ final class ImageRelay extends HttpsURLConnection {
             .put("orcaSessionId",sid(id)).put("liveState",busy?"working":"idle")
             .put("canConfigureExecution",true).put("canSendImages",allowed)
             .put("canQueue",busy).put("queueCount",busy?accepted:0);
+        if (busy) n.put("queuedImageCount",queuedPhotos);
         if (revoked) n.remove("canSendImages");
         if (allowed && transfer()) n.put("executionPending",true);
         return n;
@@ -119,16 +122,26 @@ final class ImageRelay extends HttpsURLConnection {
             && sid(id).equals(input.getString("expectedSessionId")),"wrong target");
         switch (op) {
             case "mindflow.readChat":
+                if (input.has("imageId")) {
+                    JSONObject image=ImageHistory.fetch(input);
+                    if (image!=null) return result.put("output",image);
+                    status=404;
+                    return new JSONObject().put("ok",false).put("error","图片不存在");
+                }
                 JSONObject entry=new JSONObject().put("ordinal",1).put("role","assistant").put("kind","message")
                     .put("text",id.equals("other")?"独立任务":"请提供色卡样本");
+                JSONArray entries=new JSONArray().put(entry);
+                if (id.equals("card")) ImageHistory.append(entries);
                 return result.put("output",new JSONObject().put("orcaSessionId",sid(id))
-                    .put("state",queue()?"working":"idle").put("entries",new JSONArray().put(entry)));
+                    .put("state",queue()?"working":"idle").put("entries",entries));
             case "mindflow.executionCatalog": return result.put("output",catalog());
             case "mindflow.runNode":
                 check(id.equals("card"),"sent to other card");
                 verify(input);
                 attempts++;
                 if (loseReceipt) { loseReceipt=false; return null; }
+                if (queue()) queuedPhotos+=input.getJSONArray("images").length();
+                ImageHistory.record(input);
                 expectedColors=null;
                 accepted++;
                 return result.put("output",snapshot().put("dispatchQueued",queue()));

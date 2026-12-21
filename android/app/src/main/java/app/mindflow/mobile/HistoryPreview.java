@@ -16,9 +16,10 @@ final class HistoryPreview {
     private final LinkedHashMap<String,JSONArray> recent=new LinkedHashMap<>();
     private final HashSet<String> ambiguousSummary=new HashSet<>();
     private JSONObject page;
-    private long verifiedAt, serial;
+    private long verifiedAt, serial, grant;
 
     void clear() {
+        grant++;
         serial++;
         page=null;
         recent.clear();
@@ -68,6 +69,7 @@ final class HistoryPreview {
     private static boolean sameTask(JSONObject a,JSONObject b) {
         return a!=null && b!=null && !str(a,"orcaSessionId").isEmpty()
             && str(a,"orcaSessionId").equals(str(b,"orcaSessionId"))
+            && str(a,"host").equals(str(b,"host"))
             && str(a,"runtime").equals(str(b,"runtime")) && str(a,"agent").equals(str(b,"agent"))
             && str(a,"planId").isEmpty() && str(b,"planId").isEmpty();
     }
@@ -83,15 +85,24 @@ final class HistoryPreview {
             if (ticket!=serial) return;
             serial++;
             recent.remove(id);
-            if (!session.equals(str(history,"orcaSessionId")) || history.optBoolean("unavailable")) return;
+            if (!session.equals(str(history,"orcaSessionId")) || history.optBoolean("unavailable")
+                    || history.has("dataUrl") || history.has("imageId")) return;
             JSONArray entries=array(history,"entries");
             JSONArray messages=new JSONArray();
             for (int i=entries.length()-1;i>=0 && messages.length()<6;i--) {
                 JSONObject entry=entries.optJSONObject(i);
                 String kind=str(entry,"kind"), role=str(entry,"role"), text=str(entry,"text");
+                int count=imageCount(entry);
                 if (entry==null || (entry.has("kind") && !"message".equals(kind)) ||
-                        !("assistant".equals(role) || "user".equals(role)) || text.isEmpty()) continue;
+                        !("assistant".equals(role) || "user".equals(role)) || (text.isEmpty() && count==0)) continue;
                 JSONObject row=messageRow(role,text,entry.optLong("ordinal",i));
+                if (row!=null && count>0) {
+                    try {
+                        row.put("imageCount",count);
+                        JSONArray ids=imageIds(entry);
+                        if (ids.length()>0) row.put("imageIds",ids);
+                    } catch (JSONException invalid) { continue; }
+                }
                 if (row!=null) messages.put(row);
             }
             if (messages.length()==0) return;
@@ -103,11 +114,36 @@ final class HistoryPreview {
     }
 
     Read begin(JSONObject input) {
-        if (page==null || !str(page,"id").equals(str(input,"pageId"))) return null;
+        if (input==null || input.has("imageId") || page==null || !str(page,"id").equals(str(input,"pageId"))) return null;
         String id=str(input,"nodeId"), sid=str(input,"expectedSessionId");
         JSONObject node=find(array(page,"nodes"),id);
         if (sid.isEmpty() || !sid.equals(str(node,"orcaSessionId")) || !str(node,"planId").isEmpty()) return null;
         return new Read(id,sid);
+    }
+
+    // Check the verified snapshot, never the six-row display cache. Only the
+    // gateway can resolve a handle against the current authorized transcript.
+    private JSONObject imageNode(JSONObject input) {
+        if (input==null || page==null || !str(page,"id").equals(input.opt("pageId"))) return null;
+        JSONObject node=find(array(page,"nodes"),str(input,"nodeId"));
+        if (node==null || !str(node,"orcaSessionId").equals(input.opt("expectedSessionId"))
+                || !str(node,"planId").isEmpty() || handoff(node) || unconfirmed(node)
+                || "offline".equals(node.opt("liveState"))) return null;
+        return node;
+    }
+
+    final class Image {
+        final JSONObject input;
+        private final long epoch=grant;
+        private final JSONObject node;
+        private Image(JSONObject input,JSONObject node) { this.input=input; this.node=node; }
+        boolean current() { return epoch==grant && sameTask(node,imageNode(input)); }
+    }
+
+    Image image(JSONObject request) {
+        JSONObject input=checkedImageInput(request);
+        JSONObject node=imageNode(input);
+        return node==null?null:new Image(input,node);
     }
 
     private static JSONObject messageRow(String role,String text,long ordinal) {

@@ -1,9 +1,53 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {saveIncomingImages} from './images.mjs'
 
 const types=new Map([['.jpg','jpeg'],['.jpeg','jpeg'],['.png','png'],['.webp','webp'],['.gif','gif']])
 const missing=()=>({kind:'imageView',role:'assistant',text:'Viewed image',imageOperation:'view',imageUnavailable:true})
+
+const uploadRoot=()=>path.join(os.homedir(),'.mindflow-mobile-images')
+export function isPhoneUploadPath(file,root=uploadRoot()) {
+  return typeof file==='string' && file.startsWith(root+path.sep) &&
+    /^[a-f0-9]{64}\.(png|jpg)$/.test(file.slice(root.length+1))
+}
+
+// A page contains at most 100 entries. Check at most four phone uploads per
+// message, once per distinct name, and never stat a path supplied by the PC.
+export function markMissingUploads(entries,imported) {
+  const root=uploadRoot()
+  const checked=new Map()
+  let ready
+  const owned=s=>!(s.mode & 0o077) && (!process.getuid || s.uid===process.getuid())
+  function present(file) {
+    try {
+      if (ready===undefined) {
+        ready=false
+        const dir=fs.lstatSync(root)
+        ready=dir.isDirectory() && owned(dir)
+      }
+      if (!ready) return false
+      const st=fs.lstatSync(file)
+      return st.isFile() && owned(st) && st.nlink===1 && st.size>0 && st.size<=1024*1024
+    } catch { return false }
+  }
+  return entries.map((entry,i)=>{
+    if (entry?.kind!=='message' || entry.role!=='user' || entry.answerQuestion ||
+        !Array.isArray(entry.images) || !entry.images.length) return entry
+    let images
+    entry.images.forEach((image,index)=>{
+      const file=image?.path
+      if (typeof file!=='string' || !file.includes('/.mindflow-mobile-images/') || image.unavailable) return
+      if (i>=imported && index<4 && isPhoneUploadPath(file,root)) {
+        if (!checked.has(file)) checked.set(file,present(file))
+        if (checked.get(file)) return
+      }
+      images ??= entry.images.slice()
+      images[index]={...image,unavailable:true}
+    })
+    return images ? {...entry,images} : entry
+  })
+}
 
 // Capture once on item/completed. The UI receives only the immutable attachment
 // reference, never a new permission to read a model-supplied filesystem path.

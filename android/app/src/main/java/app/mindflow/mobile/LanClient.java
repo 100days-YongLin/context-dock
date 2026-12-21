@@ -34,8 +34,10 @@ public final class LanClient implements AutoCloseable {
     private final Context context;
     private final Listener listener;
     private final ExecutorService io=Executors.newFixedThreadPool(4);
+    private final ExecutorService imageIo=Executors.newFixedThreadPool(2);
     private final ScheduledThreadPoolExecutor timer=new ScheduledThreadPoolExecutor(1);
     private final Set<LanTransport> calls=new HashSet<>();
+    private final Set<LanTransport> imageCalls=new HashSet<>();
     private final String name;
     private String phone;
     private JSONObject readySnapshot;
@@ -121,6 +123,8 @@ public final class LanClient implements AutoCloseable {
         probing=false;
         for (LanTransport call:calls) call.cancelAsync(timer);
         calls.clear();
+        for (LanTransport call:imageCalls) call.cancelAsync(timer);
+        imageCalls.clear();
     }
     public void disconnect() {
         finish("closed","已断开连接");
@@ -141,6 +145,7 @@ public final class LanClient implements AutoCloseable {
         stop();
         disconnect();
         io.shutdown();
+        imageIo.shutdown();
         timer.shutdown();
     }
     private final Runnable expire=()->{
@@ -263,6 +268,15 @@ public final class LanClient implements AutoCloseable {
 
     public void api(String name,JSONObject input,Callback<JSONObject> cb) {
         String op=name.startsWith("mindflow.")?name:"mindflow."+name;
+        if (input!=null && input.has("imageId")) {
+            HistoryPreview.Image image="mindflow.readChat".equals(op)?previews.image(input):null;
+            if (image==null) { cb.complete(null,WorkspaceProtocol.IMAGE_ERROR); return; }
+            send(op,image.input,(reply,error)->{
+                JSONObject output=error==null && reply!=null && image.current()?reply.body.optJSONObject("output"):null;
+                cb.complete(output,output==null?WorkspaceProtocol.IMAGE_ERROR:null);
+            });
+            return;
+        }
         if (!TurnSteer.valid(op,input)) {
             cb.complete(null,"请刷新核对当前轮次，插队未发送"); return;
         }
@@ -314,7 +328,9 @@ public final class LanClient implements AutoCloseable {
                 (api && (session==null || (!"ready".equals(state) && !op.equals("mindflow.getSnapshot"))))) {
             cb.complete(null,"请先连接 Mac"); return;
         }
-        if (calls.size()>=4) { cb.complete(null,"请求处理中，请稍后重试"); return; }
+        boolean image="mindflow.readChat".equals(op) && input!=null && input.has("imageId");
+        Set<LanTransport> active=image?imageCalls:calls;
+        if (active.size()>=4) { cb.complete(null,"请求处理中，请稍后重试"); return; }
         boolean photos="mindflow.runNode".equals(op) && input!=null && input.optJSONArray("images")!=null;
         JSONObject data=new JSONObject();
         byte[] body;
@@ -330,9 +346,10 @@ public final class LanClient implements AutoCloseable {
         String cookie=api?session:claim;
         LanTransport call=new LanTransport();
         if (replaceable) overview=call;
-        calls.add(call);
+        call.image=image;
+        active.add(call);
         ScheduledFuture<?> abort=timer.schedule(call::cancel,timeout+5000L,TimeUnit.MILLISECONDS);
-        io.execute(()->{
+        (image?imageIo:io).execute(()->{
             LanTransport.Reply response=null;
             int failure=0;
             try {
@@ -341,6 +358,8 @@ public final class LanClient implements AutoCloseable {
                 byte[] payload=photos?data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8):body;
                 if (photos && payload.length>4*1024*1024) throw new java.io.IOException();
                 response=call.post(peer.link.network.getSocketFactory(),peer.ip,peer.port,peer.fp,op,cookie,payload,timeout);
+                if (image && WorkspaceProtocol.imageReply(input,response.body.optJSONObject("output"))==null)
+                    failure=-2;
             } catch (LanTransport.Denied e) { failure=e.status; }
             catch (SSLException e) {
                 failure=-2;
@@ -353,7 +372,7 @@ public final class LanClient implements AutoCloseable {
             int status=failure;
             main.post(()->{
                 abort.cancel(false);
-                if (generation!=epoch || !calls.remove(call)) return;
+                if (generation!=epoch || !active.remove(call)) return;
                 if (overview==call) overview=null;
                 if (now()>=deadline || status==401 || status==410 || status==-1 || (status>=300 && status<400)) {
                     String reason=status==-1?"无法验证 Mac 证书，请重新配对":"连接已失效，请重新配对";
@@ -362,7 +381,7 @@ public final class LanClient implements AutoCloseable {
                     return;
                 }
                 if (status!=0) {
-                    if (status<0 && session!=null && !"reconnecting".equals(state)) {
+                    if (!image && status<0 && session!=null && !"reconnecting".equals(state)) {
                         next=now()+2500;
                         emit("reconnecting","连接中断，正在重新核对授权");
                     }
@@ -383,7 +402,7 @@ public final class LanClient implements AutoCloseable {
                         limit(Math.min(deadline,end));
                     }
                 }
-                if (api && "ready".equals(state)) next=now()+20000;
+                if (api && !image && "ready".equals(state)) next=now()+20000;
                 cb.complete(reply,null);
             });
         });

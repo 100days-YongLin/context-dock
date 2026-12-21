@@ -4,6 +4,8 @@ import os from 'node:os'
 import {createHash} from 'node:crypto'
 import {createProjectSnapshot,restoreProjectSnapshot} from './project-snapshot.mjs'
 import {directReceipt} from './direct-receipt.mjs'
+import {isDirectSid} from './direct-store.mjs'
+import {isPhoneUploadPath} from './direct-image-view.mjs'
 import {checkedProof} from './direct-delivery-proof.mjs'
 import {claimDispatch} from './mindflow-lock.mjs'
 
@@ -114,6 +116,17 @@ export function nativeProjects(projects) {
   function prepare(type,payload,agents) {
     if (type==='refreshDirectCatalog' || type==='projectSnapshot') return
     if (type==='runNode' && payload.projectSnapshot) return
+    if (type==='readImage') {
+      // Accept only the Hub's two-field job. images.mjs checks the private
+      // file and its reference in this session before returning any bytes.
+      const sid=payload?.orcaSessionId
+      if (isDirectSid(sid) && Object.keys(payload).length===2 &&
+          Object.hasOwn(payload,'orcaSessionId') && Object.hasOwn(payload,'path') && isPhoneUploadPath(payload.path)) {
+        const matches=agents().filter(a=>a.orcaSessionId===sid)
+        if (matches.length===1 && matches[0].runtime==='direct' && owns(matches[0])) return
+      }
+      throw refuse('仅可读取本机授权 Codex 会话的手机附图')
+    }
     const node=payload.node
     const sid=node?.orcaSessionId || payload.orcaSessionId
     const session=sid && agents().find(a=>a.orcaSessionId===sid && owns(a))

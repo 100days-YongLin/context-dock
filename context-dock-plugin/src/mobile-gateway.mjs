@@ -217,12 +217,15 @@ export function createMobileGateway({dispatch,scope,changed=()=>{},addresses=mob
         const body=await jsonBody(req,4*1024*1024)
         check(s,device)
         const write=['mindflow.runNode','mindflow.stopNode','mindflow.queue'].includes(body.name)
+        const preview=body.name==='mindflow.readChat' && body.input?.imageId!==undefined
         const download=body.name==='mindflow.claimDelivery'
         if (download) limit(s.rates,'download:'+device.id,12,now())
         if (write) limit(s.rates,'write:'+device.id,20,now())
         const output=await mobileAction(body,s.pageId,async(name,input)=>{
           check(s,device)
           if (res.destroyed) deny()
+          if (name==='mindflow.readImage' && (!preview || input.pageId!==s.pageId ||
+              input.nodeId!==body.input.nodeId || input.expectedSessionId!==body.input.expectedSessionId)) deny()
           const value=await dispatch(name,input)
           check(s,device)
           return value

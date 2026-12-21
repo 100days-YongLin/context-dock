@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {isDirectSid} from './direct-store.mjs'
+import {isPhoneUploadPath} from './direct-image-view.mjs'
 import {digest,privateDirectory,validId} from './direct-orca-archive.mjs'
 
 const denied=()=>{ throw Error('迁移图片不可用') }
@@ -23,6 +24,55 @@ function privateBytes(file,limit=Infinity) {
     if (fs.readSync(fd,bytes)!==stat.size || fs.fstatSync(fd).size!==stat.size) denied()
     return bytes
   } finally { fs.closeSync(fd) }
+}
+
+// Check the container and require actual image data, not just a magic prefix.
+function checkUpload(bytes,png) {
+  if (png) {
+    if (bytes.toString('hex',0,16)!=='89504e470d0a1a0a0000000d49484452' ||
+        !bytes.readUInt32BE(16) || !bytes.readUInt32BE(20)) denied()
+    let data=false
+    for (let p=33;p+12<=bytes.length;) {
+      const size=bytes.readUInt32BE(p),kind=bytes.toString('latin1',p+4,p+8)
+      p+=size+12
+      if (kind==='IDAT' && size) data=true
+      if (kind==='IEND' && !size && data && p===bytes.length &&
+          bytes.readUInt32BE(p-4)===0xae426082) return
+    }
+  } else if (bytes.toString('hex',0,3)==='ffd8ff' && bytes.subarray(-2).toString('hex')==='ffd9') {
+    let frame=false
+    for (let p=2;p+4<=bytes.length;) {
+      if (bytes[p++]!==0xff) denied()
+      while (bytes[p]===0xff) p++
+      const marker=bytes[p++],size=bytes.readUInt16BE(p)
+      if (size<2 || p+size>=bytes.length-2) denied()
+      if (marker>=0xc0 && marker<=0xc3 && size>=11 &&
+          bytes.readUInt16BE(p+3) && bytes.readUInt16BE(p+5)) frame=true
+      if (marker===0xda && frame && size>=8) return
+      p+=size
+    }
+  }
+  denied()
+}
+
+// Phone uploads live outside the migration archive. Authorize against a
+// single read-only snapshot of the entire local history, including old pages.
+export function uploadedImageBytes(requested,sid) {
+  const name=path.basename(requested)
+  const folder=path.join(os.homedir(),'.mindflow-mobile-images')
+  if (!isDirectSid(sid) || !isPhoneUploadPath(requested)) denied()
+  const root=path.join(os.homedir(),'.mindflow-direct-v1')
+  privateDirectory(root)
+  privateDirectory(folder)
+  const data=JSON.parse(privateBytes(path.join(root,sid+'.json')))
+  const imported=data.migration ? data.migration.entryCount : 0
+  if (data.version!==1 || data.sid!==sid || !Array.isArray(data.entries) ||
+      !Number.isSafeInteger(imported) || imported<0 ||
+      !data.entries.some((e,i)=>i>=imported && e?.kind==='message' && e.role==='user' &&
+        !e.answerQuestion && Array.isArray(e.images) && e.images.some(image=>image?.path===requested))) denied()
+  const bytes=privateBytes(requested,1024*1024)
+  checkUpload(bytes,name.endsWith('.png'))
+  return bytes
 }
 
 export function migratedImageBytes(requested,sid,host) {

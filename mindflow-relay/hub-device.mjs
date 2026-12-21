@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import {createHash,createHmac} from 'node:crypto'
-import {checkBody,fail} from './broker.mjs'
+import {checkBody,checkImageResult,fail} from './broker.mjs'
 
 const snapshot='mindflow.getSnapshot',read='mindflow.readChat',send='mindflow.runNode'
 const stop='mindflow.stopNode',claim='mindflow.claimDelivery',queue='mindflow.queue'
+const image='mindflow.readImage'
 const manageTask='mindflow.manageTask'
 const catalog='mindflow.executionCatalog',configure='mindflow.configureExecution'
 const maxBody=48*1024*1024
@@ -56,6 +57,11 @@ function authorize(body,name,input,deviceId,selection) {
   const target=body.input
   if (body.name===snapshot || input.pageId!==target.pageId || input.nodeId!==target.nodeId ||
       input.expectedSessionId!==target.expectedSessionId) forbidden()
+  if (body.name===read && target.imageId) {
+    if (name===read && Object.keys(input).length===3) return
+    if (name===image && selection && Object.keys(input).length===4 && input.path===selection.path) return
+    forbidden()
+  }
   if (name===manageTask && body.name===manageTask) {
     const expected={...target,requestId:'mobile:'+deviceId+':'+target.requestId}
     if (Object.keys(input).length===Object.keys(expected).length &&
@@ -136,7 +142,7 @@ export function hubDevices(file,auth) {
     const scope={enabled:true,token:config.token,execution:true}
     let active=0
     async function request(body,token,signal) {
-      const {cloudAction,checkManageTask,checkExecution,executionOptions,mobileQueueMutation,mobileSteerMutation}=await import(new URL('mobile-cloud.mjs',projection))
+      const {cloudAction,checkManageTask,checkExecution,executionOptions,mobileImageMutation,mobileQueueMutation,mobileSteerMutation}=await import(new URL('mobile-cloud.mjs',projection))
       if (body?.name===manageTask) checkManageTask(body)
       else if (body?.name===catalog || body?.name===configure) checkExecution(body)
       else checkBody(body)
@@ -154,10 +160,15 @@ export function hubDevices(file,auth) {
         if (auth.verify(token).username!==username) forbidden()
       }
       try {
-        let selection,previous
+        const preview=name===read && input.imageId!==undefined
+        let selection,previous,graph,redeemed=false
         const call=async(action,args)=>{
           guard()
           authorize(body,action,args,name===manageTask?taskScope:device.id,selection)
+          if (action===image) {
+            selection=undefined
+            redeemed=true
+          }
           if (action===configure || action===queue || action===send) selection=undefined
           if (action===read && args.cursor!==undefined) {
             if (name!==read || !Number.isSafeInteger(previous) || previous<0 ||
@@ -166,6 +177,13 @@ export function hubDevices(file,auth) {
           }
           const result=await rpc(config,action,args,signal)
           guard()
+          if (preview && !redeemed) {
+            if (action===snapshot) {
+              graph=result
+              selection=undefined
+            }
+            if (action===read) selection=mobileImageMutation(graph,result,input,device)
+          }
           if (action===read && !args.cursor) previous=result.cursor?.previous
           if (action===snapshot && name===queue) selection=mobileQueueMutation(result,input,device)
           if (action===snapshot && name===send && input.steer===true && input.answerQuestion!==true)
@@ -186,7 +204,10 @@ export function hubDevices(file,auth) {
         if (name===manageTask) output.snapshot.connectionId=key('connection')
         const json=JSON.stringify(output,(_,v)=>typeof v==='string' && secrets.some(k=>v.includes(k))?'[已隐藏]':v)
         if (Buffer.byteLength(json)>maxBody-64) unavailable()
-        return {ok:true,output:JSON.parse(json)}
+        const projected=JSON.parse(json)
+        if (preview && !redeemed) forbidden()
+        checkImageResult(body,projected)
+        return {ok:true,output:projected}
       } catch (e) {
         if (e?.mobileSafe && ![token,config.token].some(k=>e.message.includes(k))) throw e
         if (write) fail(504,'操作未确认，请核对原会话，勿重复发送')

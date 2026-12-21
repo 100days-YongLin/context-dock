@@ -14,6 +14,7 @@ import javax.net.ssl.*;
 // One pinned HTTP/1.1 exchange per socket. No process cookie handler, proxy,
 // shared TLS session cache, redirect handling or implicit POST replay.
 final class LanTransport {
+    boolean image;
     static final class Denied extends IOException {
         final int status;
         Denied(int status) { this.status = status; }
@@ -87,7 +88,7 @@ final class LanTransport {
                 out.write(headers.getBytes(StandardCharsets.US_ASCII));
                 out.write(body);
                 out.flush();
-                return read(new DataInputStream(new BufferedInputStream(tls.getInputStream())),op);
+                return read(new DataInputStream(new BufferedInputStream(tls.getInputStream())),op,image);
             }
         } finally { active = null; }
     }
@@ -103,6 +104,9 @@ final class LanTransport {
         throw new IOException();
     }
     static Reply read(DataInputStream in,String op) throws Exception {
+        return read(in,op,false);
+    }
+    static Reply read(DataInputStream in,String op,boolean image) throws Exception {
         String status=line(in);
         if (!status.matches("HTTP/1\\.1 [0-9]{3} .*")) throw new IOException();
         int code=Integer.parseInt(status.substring(9,12));
@@ -138,7 +142,7 @@ final class LanTransport {
             }
         }
         boolean file=op.equals("mindflow.claimDelivery");
-        if (length<0 || length>(file?16:8)*1024*1024 ||
+        if (length<0 || length>(image?WorkspaceProtocol.IMAGE_REPLY_LIMIT:(file?16:8)*1024*1024) ||
             !(file?"application/octet-stream":"application/json").equalsIgnoreCase(type)) throw new IOException();
         byte[] bytes=new byte[length];
         in.readFully(bytes);

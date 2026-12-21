@@ -207,11 +207,11 @@ final class WorkspaceImages {
             ImageView thumb=new ImageView(w.activity);
             thumb.setImageBitmap(photo.thumbnail);
             thumb.setContentDescription("预览图片 "+index);
-            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
             thumb.setBackground(w.pill(w.recessed,8));
             thumb.setClipToOutline(true);
             thumb.setOnClickListener(v->{ if (editable && !busy() && items().contains(photo)) show(photo,index); });
-            row.addView(thumb,w.dp(50),w.dp(50));
+            row.addView(thumb,w.dp(64),w.dp(48));
             Button remove=w.button("×",false,()->{
                 if (!editable || busy() || !items().contains(photo)) return;
                 items().remove(photo);

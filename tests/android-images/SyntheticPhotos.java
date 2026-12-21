@@ -35,6 +35,13 @@ final class SyntheticPhotos implements AutoCloseable {
         ink.setTextSize(225);
         ink.setColor(Color.WHITE);
         canvas.drawText(blue?"A":"B",165,360,ink);
+        byte[] content;
+        try (var buffer=new java.io.ByteArrayOutputStream()) {
+            if (!bitmap.compress(blue?Bitmap.CompressFormat.PNG:Bitmap.CompressFormat.JPEG,94,buffer)
+                    || buffer.size()>1048576) throw new AssertionError("fixture image size");
+            content=buffer.toByteArray();
+        } finally { bitmap.recycle(); }
+        ImageHistory.seed(blue,content);
         ContentValues values=new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME,blue?"MFBlue.png":"MFGold.jpg");
         values.put(MediaStore.Images.Media.MIME_TYPE,blue?"image/png":"image/jpeg");
@@ -43,9 +50,8 @@ final class SyntheticPhotos implements AutoCloseable {
         Uri uri=resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
         own.add(uri);
         try (OutputStream out=resolver.openOutputStream(uri)) {
-            if (!bitmap.compress(blue?Bitmap.CompressFormat.PNG:Bitmap.CompressFormat.JPEG,94,out))
-                throw new AssertionError("asset encoding");
-        } finally { bitmap.recycle(); }
+            out.write(content);
+        }
         values.clear();
         values.put(MediaStore.Images.Media.IS_PENDING,0);
         resolver.update(uri,values,null,null);

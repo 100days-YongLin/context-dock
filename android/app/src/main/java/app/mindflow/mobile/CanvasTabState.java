@@ -82,7 +82,7 @@ final class CanvasTabState {
 
     // Preserve the view, scroll position and accessibility focus of an unchanged
     // strip. Equal labels alone do not imply equal click targets.
-    private static List<Tab> reuse(List<Tab> old,List<Tab> next) {
+    static List<Tab> reuse(List<Tab> old,List<Tab> next) {
         if (old.size()!=next.size()) return next;
         for (int i=0;i<old.size();i++) {
             Tab a=old.get(i),b=next.get(i);

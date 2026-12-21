@@ -175,9 +175,14 @@ final class WorkspaceWidgets {
     static String activityTime(JSONObject node) {
         String raw=str(node,"lastActivityAt");
         if (raw.isEmpty()) return "";
+        try { return activityTime(Instant.parse(raw)); }
+        catch (DateTimeException invalid) { return ""; }
+    }
+
+    static String activityTime(Instant instant) {
         try {
             ZoneId zone=ZoneId.systemDefault();
-            ZonedDateTime when=Instant.parse(raw).atZone(zone), now=ZonedDateTime.now(zone);
+            ZonedDateTime when=instant.atZone(zone), now=ZonedDateTime.now(zone);
             if (when.getYear()!=now.getYear()) return YEAR.format(when);
             return (when.getDayOfYear()==now.getDayOfYear()?CLOCK:DATE).format(when);
         } catch (DateTimeException invalid) { return ""; }

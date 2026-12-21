@@ -139,9 +139,13 @@ test('cold start and snapshot keep overview partitions within the authenticated 
   for (const all of [false,true]) {
     const {post,request,snapshot,calls}=await fixture(t,all)
     for (const page of snapshot.pages) page.nodes[0].liveState='working'
+    Object.assign(snapshot.pages[0].nodes[0],{liveState:'done',queuePaused:true,messageQueue:[{text:'private-prompt',dispatchedBy:{}}]})
     const {initialSnapshot}=await post('devices',{initialSnapshot:true})
     const view=initialSnapshot.output.activeOverview
     assert.equal(view.count,all?2:1)
+    const paused=view.parts.find(p=>p.pageId==='p').nodes[0]
+    assert.deepEqual([paused.liveState,paused.queueCount,paused.queuePaused,paused.queueFailed,paused.blocked],
+      ['done',1,true,false,false])
     assert.deepEqual(view.parts.map(p=>p.pageId),all?['p','second']:['p'])
     assert.equal(calls.length,1)
     assert.deepEqual((await request('getSnapshot')).output.activeOverview,view)

@@ -37,6 +37,29 @@ final class CanvasTabs extends LinearLayout {
     private final CanvasTabState state=new CanvasTabState();
     private JSONArray index;
     private String current="";
+    private int activeCount=-1;
+    private boolean working,failed;
+    private Runnable enterOverview;
+    private Consumer<String> selectPartition;
+    private List<Tab> partitions;
+
+    void overviewActions(Runnable enter,Consumer<String> select) {
+        enterOverview=enter;
+        selectPartition=select;
+    }
+
+    // A null partition strip means the regular canvas is visible. An empty
+    // overview still has its own first tab and never invents a canvas ID.
+    void overview(int count,boolean live,boolean failure,List<Tab> strip) {
+        boolean upper=count!=activeCount || working!=live || failed!=failure || (strip==null)!=(partitions==null);
+        boolean lower=strip!=partitions;
+        activeCount=count;
+        working=live;
+        failed=failure;
+        partitions=strip;
+        if (upper) groups.bind(state.groups);
+        if (lower) pages.bind(state.pages);
+    }
 
     CanvasTabs(WorkspaceWidgets widgets,Runnable search,Consumer<String> choose) {
         super(widgets.activity);
@@ -75,6 +98,8 @@ final class CanvasTabs extends LinearLayout {
     void clear() {
         current="";
         index=null;
+        activeCount=-1;
+        partitions=null;
         state.clear();
         groups.reset();
         pages.reset();
@@ -138,19 +163,27 @@ final class CanvasTabs extends LinearLayout {
         void bind(List<Tab> tabs) {
             setBackgroundColor(upper?(w.dark?0xff22242b:0xffe8edf4):w.surface);
             reset();
-            for (Tab tab:tabs) addTab(tab.label,tab.target,tab.count,tab.selected);
+            if (upper && index!=null && enterOverview!=null)
+                addTab("活跃总览","",activeCount,partitions!=null,true);
+            if (!upper && partitions!=null) tabs=partitions;
+            for (Tab tab:tabs) addTab(tab.label,tab.target,tab.count,tab.selected && (!upper || partitions==null),false);
         }
 
-        void addTab(String label,String id,int count,boolean selected) {
+        void addTab(String label,String id,int count,boolean selected,boolean overview) {
             LinearLayout tab=w.box(false);
             tab.setGravity(Gravity.CENTER);
             tab.setMinimumHeight(w.dp(48));
             tab.setMinimumWidth(w.dp(48));
             w.pad(tab,upper?12:10,0);
             TextView title=w.line(label,13,selected?(upper?w.fg:w.accent):w.muted,selected);
+            if (overview && (working || failed)) {
+                TextView indicator=w.line("●",10,failed?w.warning:w.accent,true);
+                indicator.setPadding(0,0,w.dp(5),0);
+                tab.addView(indicator);
+            }
             title.setMaxWidth(w.dp(upper?138:174));
             tab.addView(title);
-            if (upper) {
+            if (upper && count>=0) {
                 TextView badge=w.line(String.valueOf(count),11,selected?w.accent:w.muted,true);
                 badge.setBackground(w.pill(selected?w.soft:w.border,12));
                 badge.setGravity(Gravity.CENTER);
@@ -162,7 +195,9 @@ final class CanvasTabs extends LinearLayout {
             }
             tab.setSelected(selected);
             tab.setFocusable(true);
-            tab.setContentDescription((upper?"分组，":"画布，")+label+(upper?"，"+count+" 张画布":""));
+            tab.setContentDescription(overview && count<0?"活跃总览，数据不可用":
+                overview?"活跃总览，"+count+" 个活跃任务树"+(working?"，运行中":"")+(failed?"，有失败":""):
+                !upper && partitions!=null?"活跃分区，"+label:(upper?"分组，":"画布，")+label+(upper?"，"+count+" 张画布":""));
             tab.setTooltipText(label);
             tab.setForeground(new RippleDrawable(ColorStateList.valueOf(w.border),null,w.pill(0xffffffff,10)));
             tab.setAccessibilityDelegate(new AccessibilityDelegate(){
@@ -173,7 +208,10 @@ final class CanvasTabs extends LinearLayout {
                 }
             });
             tab.setOnClickListener(v->{
-                if (v.getParent()==row && v.isShown() && !id.equals(current)) choose.accept(id);
+                if (v.getParent()!=row || !v.isShown()) return;
+                if (overview) enterOverview.run();
+                else if (!upper && partitions!=null) selectPartition.accept(id);
+                else if (partitions!=null || !id.equals(current)) choose.accept(id);
             });
             row.addView(tab);
             if (selected) active=tab;

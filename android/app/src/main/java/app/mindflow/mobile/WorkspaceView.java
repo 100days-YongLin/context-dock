@@ -49,6 +49,7 @@ public final class WorkspaceView extends FrameLayout {
     private final View[] optionalRows;
     private boolean fittingComposer;
     private final WorkspaceOverview overview;
+    private final ActiveOverview activeOverview;
     private final WorkspaceFeed feed;
     private final Map<String,LinearLayout> pendingForms=new HashMap<>();
     private final Map<String,String> drafts=new HashMap<>();
@@ -168,6 +169,9 @@ public final class WorkspaceView extends FrameLayout {
         feed.pictures.reader=this::api;
         FrameLayout body=new FrameLayout(activity);
         body.addView(overview,-1,-1);
+        activeOverview=new ActiveOverview(w,canvasTabs,this::showActive,
+            target->switchCanvas(target.pageId,target),this::switchCanvas);
+        body.addView(activeOverview,-1,-1);
         body.addView(feed.list,-1,-1);
         latest=w.button("↓ 最新",false,feed::latest);
         latest.setVisibility(GONE);
@@ -264,6 +268,7 @@ public final class WorkspaceView extends FrameLayout {
         canvasTabs.refreshTheme();
         if (picker!=null) picker.refreshTheme();
         overview.refreshTheme();
+        activeOverview.refreshTheme();
         feed.notifyDataSetChanged();
     }
 
@@ -368,7 +373,13 @@ public final class WorkspaceView extends FrameLayout {
 
     public boolean back() {
         if (picker!=null) { dismissPicker(); return true; }
-        if (closed || node==null || cover.getVisibility()==VISIBLE) return false;
+        if (closed || cover.getVisibility()==VISIBLE) return false;
+        if (node==null) {
+            if (!activeOverview.selected) return false;
+            activeOverview.select(false);
+            paint();
+            return true;
+        }
         if (writing || configuring || managing || downloading) { status("操作处理中，请稍候。"); return true; }
         open(null);
         return true;
@@ -471,6 +482,7 @@ public final class WorkspaceView extends FrameLayout {
         node=chat=page=null;
         badgeNodes=null;
         canvasIndex=null;
+        activeOverview.submit(null,null);
         canvasTabs.clear();
         feed.clear();
         editor.setText("");
@@ -523,9 +535,30 @@ public final class WorkspaceView extends FrameLayout {
         content.setVisibility(VISIBLE);
     }
 
-    private void switchCanvas(String id) {
+    private void showActive() {
+        if (!canNavigateCanvases() || picker!=null) return;
+        activeOverview.select(true);
+        if (node!=null) open(null);
+        else {
+            status("");
+            paint();
+            if (android.os.SystemClock.elapsedRealtime()>=snapshotUntil) refresh();
+        }
+    }
+
+    private void switchCanvas(String id) { switchCanvas(id,null); }
+
+    private void switchCanvas(String id,ActiveTasks.Task target) {
         if (!canNavigateCanvases() || find(canvasIndex,id)==null) return;
-        if (id.equals(str(page,"id"))) { dismissPicker(); return; }
+        if (target==null && id.equals(str(page,"id"))) {
+            dismissPicker();
+            if (activeOverview.selected) {
+                activeOverview.select(false);
+                if (node!=null) open(null);
+                else paint();
+            }
+            return;
+        }
         int token=++generation;
         handler.removeCallbacks(poll);
         opening=null;
@@ -542,7 +575,13 @@ public final class WorkspaceView extends FrameLayout {
                 refresh();
                 return;
             }
+            if (target==null) activeOverview.select(false);
             applySnapshot(snap,id);
+            if (target!=null && !closed && !paused && node==null && activeOverview.selected) {
+                JSONObject actual=activeOverview.resolve(target,page);
+                if (actual!=null) open(actual);
+                else status("任务或会话已变化，请刷新总览后重新选择。");
+            }
         }));
     }
 
@@ -752,7 +791,9 @@ public final class WorkspaceView extends FrameLayout {
         if (canvasIndex!=null) pruneRemoved(index);
         canvasIndex=index;
         JSONArray canvasGroups=all?snap.optJSONArray("canvasGroups"):null;
-        canvasTabs.submit(CanvasDirectory.tabs(canvasIndex,canvasGroups),id);
+        JSONArray tabs=CanvasDirectory.tabs(canvasIndex,canvasGroups);
+        canvasTabs.submit(tabs,id);
+        activeOverview.submit(tabs,all?snap.optJSONObject("activeOverview"):null);
         snapshotConnection=str(snap,"connectionId");
         executionSupported=Boolean.TRUE.equals(snap.opt("canConfigureExecution"));
         page=current;
@@ -978,23 +1019,26 @@ public final class WorkspaceView extends FrameLayout {
         boolean tasks=node==null;
         content.setBackgroundColor(tasks?w.bg:w.surface);
         headerRule.setVisibility(tasks?GONE:VISIBLE);
-        boolean selectable=tasks && canvasIndex!=null;
+        boolean dashboard=tasks && activeOverview.selected;
+        activeOverview.display(dashboard);
+        boolean selectable=tasks && canvasIndex!=null && !dashboard;
         titles.setOnClickListener(selectable?v->showPicker():null);
         titles.setClickable(selectable);
         titles.setFocusable(selectable);
         subtitle.setTextColor(selectable?w.accent:w.muted);
         if (picker!=null) picker.update(canvasIndex,str(page,"id"));
-        String navigation=tasks?exitLabel():"返回";
+        String navigation=tasks && !dashboard?exitLabel():"返回";
         if (!navigation.contentEquals(back.getText())) {
             back.setText(navigation);
-            ActionIcon.apply(back,!tasks?ActionIcon.Symbol.BACK:
+            ActionIcon.apply(back,!tasks || dashboard?ActionIcon.Symbol.BACK:
                 cloud==null?ActionIcon.Symbol.EXIT:ActionIcon.Symbol.DEVICES);
         }
-        setLabel(title,str(tasks?page:node,"title"));
+        setLabel(title,dashboard?"活跃总览":str(tasks?page:node,"title"));
         feed.list.setVisibility(tasks?GONE:VISIBLE);
         if (tasks) {
             badgeNodes=null;
-            overview.submit(page);
+            if (dashboard) overview.setVisibility(GONE);
+            else overview.submit(page);
         }
         else {
             overview.setVisibility(GONE);
@@ -1007,7 +1051,7 @@ public final class WorkspaceView extends FrameLayout {
             taskActions.setVisibility(GONE);
             badge.setVisibility(GONE);
             subtitle.setTooltipText(null);
-            setLabel(subtitle,syncing?(preview==null?"正在同步对话…":"近期消息 · 正在同步…"):
+            setLabel(subtitle,dashboard?activeOverview.subtitle():syncing?(preview==null?"正在同步对话…":"近期消息 · 正在同步…"):
                 (selectable?"切换画布 ▾":"当前画布")+"  ·  "+array(page,"nodes").length()+" 个任务");
             for (View v : new View[]{stop,suggestions,approval,guidance,details}) v.setVisibility(GONE);
             boolean draft=syncing && str(node,"planId").isEmpty();

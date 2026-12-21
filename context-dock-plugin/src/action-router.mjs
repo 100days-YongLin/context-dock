@@ -106,12 +106,14 @@ async function dashboardExecution(vaultDir,action,input,extra) {
   if (extra.localDashboard!==true || extra.clientOnly || extra.workerHub)
     throw Object.assign(Error('仅限本机 Dashboard 选择执行设备'),{statusCode:403})
   const write=action==='mindflow.configureExecution'
-  const fields=['pageId','nodeId','expectedSessionId','includeChildren']
+  const fields=['pageId','nodeId','expectedSessionId','includeChildren','agent']
   if (write) fields.push('workerId','model','effort','backgroundBrowser')
   const id=value=>typeof value==='string' && value.length>0 && value.length<=256 && value.trim()===value
   if (!input || typeof input!=='object' || Array.isArray(input) || Object.keys(input).some(k=>!fields.includes(k)) ||
       !id(input.pageId) || !id(input.nodeId) || (input.expectedSessionId!=='' && !id(input.expectedSessionId)) ||
       (input.includeChildren!==undefined && typeof input.includeChildren!=='boolean') ||
+      (input.agent!==undefined && (!['codex','antigravity'].includes(input.agent) ||
+        input.includeChildren===true || (write && input.includeChildren!==false))) ||
       (write && (!id(input.workerId) || !id(input.model) ||
         (input.effort!==undefined && typeof input.effort!=='string') ||
         (input.backgroundBrowser!==undefined && typeof input.backgroundBrowser!=='boolean'))))
@@ -126,7 +128,8 @@ async function dashboardExecution(vaultDir,action,input,extra) {
     if (getMountedVaultDir()!==vaultDir) throw Error()
     const current=readRemoteHubConfig(vaultDir)
     if (['enabled','hubUrl','token','workerId'].some(k=>cfg[k]!==current[k]) ||
-        !Array.isArray(result?.workers) || !result.effective || (write && result.effective.workerId!==input.workerId))
+        !Array.isArray(result?.workers) || !result.effective || (write && result.effective.workerId!==input.workerId) ||
+        (write && input.agent!==undefined && result.effective.agent!==input.agent))
       throw Error()
     const safeText=value=>{
       if (typeof value!=='string') return false
@@ -140,7 +143,7 @@ async function dashboardExecution(vaultDir,action,input,extra) {
       models:(w.models || []).map(m=>({...pick(m,['id','label','isDefault','defaultEffort']),
         efforts:(m.efforts || []).filter(safeText)}))
     }))
-    const effective=pick(result.effective,['workerId','model','effort','backgroundBrowser'])
+    const effective=pick(result.effective,['workerId','agent','model','effort','backgroundBrowser'])
     return {workers,effective,affectedCount:Number.isSafeInteger(result.affectedCount)?result.affectedCount:1}
   } catch {
     throw Error(write?'设备切换未确认，请刷新核对后再发送':'无法读取执行设备，请检查 Hub 管理连接和会话绑定')

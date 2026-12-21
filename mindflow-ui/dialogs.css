@@ -563,6 +563,13 @@
 }
 
 .model-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+#pop-menu:has(.direct-jumps) { scroll-padding-top:42px; overscroll-behavior:contain; }
+#pop-menu .direct-jumps {
+  position:sticky; top:-5px; z-index:1; display:flex; flex:none; gap:2px;
+  margin-top:-5px; padding-top:5px;
+  background:light-dark(#f9f9fb,#262629); border-bottom:1px solid var(--line); padding-bottom:3px;
+}
+#pop-menu .direct-jumps .pop-item { flex:1; justify-content:center; font-weight:600; }
 .direct-choice span { min-width:0; overflow-wrap:anywhere; white-space:normal; text-align:left; }
 .direct-choice small { display:block; color:var(--muted); font-size:12px; }
 #direct-actual { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--muted); }

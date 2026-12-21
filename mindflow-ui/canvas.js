@@ -566,8 +566,10 @@
   function openEffortPopover(anchor,nodeId) {
     const node=activePage()?.nodes.find(n=>n.id===nodeId);
     if (!node || isLegacyCodex(node)) return;
-    const model=isDirectTask(node)?directMeta(taskHost(node,activePage()),node.agent,node.model):findModelMeta(node.agent,node.model);
-    const current=node.effort || model.defaultEffort || (model.direct?'':'medium');
+    const active=composerEngine(node);
+    const host=nativePending(node)?findHostMeta(node.executionWorkerId):taskHost(node,activePage());
+    const model=isDirectTask(node) || nativePending(node)?directMeta(host,active.agent,active.model):findModelMeta(node.agent,node.model);
+    const current=active.effort || model.defaultEffort || (model.direct?'':'medium');
     const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
     const rows=(model.efforts || []).map(option=>{
       const value=option.value || option;
@@ -577,21 +579,23 @@
         ${value===current?ICONS.check:''}</button>`;
     }).join('');
     openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+rows);
+    if (ui.snap.nativeOnly && node.orcaSessionId) byId('pop-menu').engineBinding=engineBinding(activePage(),node);
   }
 
   function openModelPopover(anchorEl, nodeId) {
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === nodeId);
     if (!node || isLegacyCodex(node)) return;
-    const host=isDirectTask(node)?taskHost(node,page):findHostMeta(relayTargetHost(node));
+    const host=isDirectTask(node) && !nativePending(node)?taskHost(node,page):findHostMeta(relayTargetHost(node));
     const {id:hostId,modelKeys:keys}=host;
     const direct=directMenu(host,node);
     function openPicker(html) {
       openPopMenuAt(anchorEl,'model:'+nodeId,html);
+      if (ui.snap.nativeOnly && node.orcaSessionId) byId('pop-menu').engineBinding=engineBinding(page,node);
       const refresh=byId('pop-menu').querySelector('[data-action=refresh-models]');
       if (refresh && ui.menuOpen) watchDirectCatalog(refresh,()=>[findHostMeta(hostId)],()=>reopenModelMenu(nodeId));
     }
-    if (isDirectTask(node) && (node.orcaSessionId || node.handoffFrom)) return openPicker(direct);
+    if (nativePending(node) || isDirectTask(node) && (node.orcaSessionId || node.handoffFrom)) return openPicker(direct);
     const models = (host.orcaAvailable===false?[]:ui.snap?.catalog?.models || []).filter(m=>!keys?.length || keys.includes(m.value)).map(m=>{
       const [agent,model]=(m.value||'').split('::');
       return {...m,agent:m.agent||agent,model:m.model??model};

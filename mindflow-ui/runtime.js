@@ -138,6 +138,29 @@ SOFTWARE.
     if (ui.snap?.remoteUnavailable && ['mindflow.executionCatalog','mindflow.configureExecution','mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
+    let engineKey,selection;
+    if (execution && input?.agent!==undefined && ui.snap?.hubMode==='remote-bridged') {
+      const {agent,...wire}=input;
+      if (ui.snap.nativeOnly!==true || !accessDashboard() || input.includeChildren!==false ||
+          !['codex','antigravity'].includes(agent) || Object.hasOwn(input,'accessLimit'))
+        throw Error('仅可在本机 Dashboard 为当前原生任务切换引擎');
+      // Older Dashboard bridges accept neither agent nor model on catalog reads.
+      // Preview the source device only. The Hub revalidates everything on save.
+      if (name==='mindflow.executionCatalog') {
+        const page=ui.snap.pages.find(p=>p.id===input.pageId);
+        const node=page?.nodes.find(n=>n.id===input.nodeId);
+        if (!node || node.orcaSessionId!==input.expectedSessionId) throw Error('原会话已变化，请刷新核对');
+        const host=findHostMeta(relayTargetHost(node));
+        const issue=engineSwitchIssue(page,node,host,agent);
+        if (issue) throw Error(issue);
+        return {workers:[{workerId:host.id,online:host.online,ready:true,models:host.directModels[agent]}]};
+      }
+      if (typeof wire.model!=='string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,159}$/.test(wire.model) || wire.model.includes('::'))
+        throw Error('无效的直连模型');
+      selection={agent,model:wire.model};
+      engineKey=agent+'::'+wire.model;
+      input={...wire,model:engineKey};
+    }
     const dispatch=name==='mindflow.runNode' || name==='mindflow.queue';
     // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
     const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
@@ -147,6 +170,13 @@ SOFTWARE.
       ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
     function checked(output) {
+      if (engineKey) {
+        const ack=output?.effective;
+        if (ack?.model!==engineKey || ack.workerId!==input.workerId ||
+            (ack.agent!==undefined && ack.agent!==selection.agent) || ack.effort!==(input.effort ?? ''))
+          throw Error('引擎切换未确认，请刷新核对。草稿已保留');
+        return {...output,effective:{...ack,...selection}};
+      }
       if (access && (!['default','full'].includes(output?.mode) || (input.mode && input.mode!==output.mode)))
         throw Error('无法确认本机直连权限，请刷新核查');
       if (dispatch && !Array.isArray((name==='mindflow.queue'?output?.snapshot:output)?.pages))
@@ -174,6 +204,7 @@ SOFTWARE.
     if (access && data?.ok!==true && data?.ok!==false) throw Error('无法确认本机直连权限，请重新读取');
     if (!data) throw Error(`HTTP ${resp.status}`);
     if (!resp.ok || !data.ok) throw new Error(data.error || `请求失败 (HTTP ${resp.status})`);
+    if (engineKey && data.ok!==true) throw Error('引擎切换未确认，请刷新核对。草稿已保留');
     return checked(data.output);
   }
 

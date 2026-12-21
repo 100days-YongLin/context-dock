@@ -33,17 +33,108 @@
   }
 
   const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:value;
+
+  // The source SID and transcript stay bound to the original engine until first send.
+  function composerEngine(node) {
+    return nativePending(node) ? {agent:node.executionAgent || 'codex',
+      model:node.executionModel || 'default',effort:node.executionEffort || ''} : node;
+  }
+
+  function engineSource(page,node) {
+    return JSON.stringify([selectionKey(page.id,node),node.orcaSessionId,node.sessionHost,node.launchedHost,node.host,
+      node.workDirHost,node.workDir,page.projectHost,page.workDir,node.agent,node.runtime]);
+  }
+
+  function engineBinding(page,node) {
+    return JSON.stringify([engineSource(page,node),node.model,node.effort,
+      node.executionPending,node.executionWorkerId,node.executionAgent,node.executionModel,node.executionEffort]);
+  }
+
+  function engineSwitchIssue(page,node,host,agent) {
+    if (!ui.snap.nativeOnly || !node.orcaSessionId || !(isDirectTask(node) || nativePending(node)) ||
+        !['codex','antigravity'].includes(agent)) return '请先确认原会话和执行设备。';
+    const owners=[node.sessionHost,node.launchedHost,node.host,node.workDirHost].filter(h=>h && !['local','auto'].includes(h));
+    if (!host?.id || ['local','auto'].includes(host.id) || (!owners.length && !nativePending(node)) || owners.some(h=>h!==host.id) ||
+        nativePending(node) && node.executionWorkerId!==host.id) return '只能在原执行设备上切换引擎。';
+    if (ui.hubDisconnected || ui.snap.remoteUnavailable || !host.online) return '原执行设备离线，请恢复连接。';
+    if (node.messageQueue?.length || node.hasPendingQueue || node.queuePaused || node.queueFailure || node.queueResumeKey || node.journal?.hasPendingQueue)
+      return '请先处理待发队列，再切换引擎。';
+    if (ui.busyNodes.has(node.id) || pendingNodeEdits.has(node.id) || node.sessionOccupied || node.pendingQuestionKey ||
+        (isDirectTask(node) && node.liveState==='offline') ||
+        node.hasPendingApproval || node.busy || node.running || node.working || node.dispatching || node.launching || node.dispatchAt ||
+        ['running','sending'].includes(node.planStepState) || !['idle','done','interrupted','cancelled','stopped','offline'].includes(node.liveState || node.state || 'idle'))
+      return '请等待原会话空闲后再切换引擎。';
+    const issue=nativeSwitchIssue(node);
+    if (issue) return issue;
+    if (isDirectTask(node)) {
+      const dir=node.workDir || (page.projectHost===host.id && page.workDir);
+      if (typeof dir!=='string' || !dir.startsWith('/') || dir.trim()!==dir || /\/($|\/|\.{1,2}(\/|$))|[\x00-\x1f\x7f]/.test(dir))
+        return '请先核对原会话的工作目录。';
+    }
+    if (!host.directEngines?.[agent] || host.directStatus?.[agent]!=='ready' ||
+        !host.directModels?.[agent]?.length) return '请刷新原设备的直连模型目录。';
+    return '';
+  }
+
+  function engineMatches(config,selection) {
+    return config?.agent===selection.agent && config.model===selection.model && config.effort===selection.effort;
+  }
+
+  function verifyEngineHistory(chat,target,workerId,agent) {
+    if (chat?.orcaSessionId!==target.expectedSessionId ||
+        [chat.host,chat.sessionHost,chat.workerId,chat.source?.host].some(id=>id && id!==workerId) ||
+        (chat.pageId && chat.pageId!==target.pageId) || (chat.nodeId && chat.nodeId!==target.nodeId) ||
+        (chat.agent && chat.agent!==agent) || chat.offline || chat.archived || chat.private || chat.hidden ||
+        chat.readOnly || !Array.isArray(chat.entries))
+      throw Error('未能核对原设备上的会话历史，请刷新后再切换。');
+    if (!['idle','done','stopped','interrupted','cancelled'].includes(chat.state) ||
+        chat.hasPendingQuestion || chat.pendingQuestion || chat.pendingQuestionKey || chat.hasPendingApproval ||
+        chat.pendingApproval || chat.sessionOccupied || chat.hasPendingQueue || chat.journal?.hasPendingQueue)
+      throw Error('原会话尚未确认空闲，请先核对运行状态和待办。');
+  }
+
+  function engineSnapshotMatches(page,node,pending) {
+    const {workerId,engine:selection,source}=pending;
+    const host=findHostMeta(workerId);
+    if (source!==engineSource(page,node) || engineSwitchIssue(page,node,host,selection.agent) ||
+        directMismatch(host,selection.agent,selection.model,selection.effort)) return false;
+    if (isDirectTask(node) && node.agent===selection.agent) return !nativePending(node) && engineMatches(node,selection);
+    return nativePending(node) && node.executionAgent===selection.agent && node.executionModel===selection.model &&
+      node.executionEffort===selection.effort;
+  }
+
+  function selectComposerEngine(page,node,agent,model,effort,binding) {
+    if (!binding || engineBinding(page,node)!==binding) throw Error('原会话或执行设备已变化，请重新选择。');
+    const host=nativePending(node)?findHostMeta(node.executionWorkerId):taskHost(node,page);
+    const issue=engineSwitchIssue(page,node,host,agent);
+    if (issue) throw Error(issue);
+    const current=composerEngine(node);
+    const previous=current.agent===agent?current.effort:node.agent===agent?node.effort:'';
+    effort ??= taskEffortOptions(directMeta(host,agent,model),previous).selected;
+    const mismatch=directMismatch(host,agent,model,effort);
+    if (!model || mismatch) throw Error(mismatch || '请重新选择模型。');
+    return selectNativeWorker(page,node,host.id,{agent,model,effort},binding);
+  }
+
   function directMenu(host,node) {
     const bound=!!(node.orcaSessionId || node.handoffFrom);
-    if (bound && !isDirectTask(node) || !host.directEngines && !bound) return '';
-    const agents=bound?[node.agent]:['codex','antigravity'];
+    const switchable=ui.snap.nativeOnly && node.orcaSessionId && (isDirectTask(node) || nativePending(node));
+    if (bound && !isDirectTask(node) && !switchable || !host.directEngines && !bound) return '';
+    const active=composerEngine(node);
+    const agents=bound && !switchable?[node.agent]:['codex','antigravity'];
+    const jumps=agents.length===2?'<div class="direct-jumps" role="group" aria-label="跳转到引擎分组">'+agents.map(agent=>
+      `<button type="button" class="pop-item" data-action="jump-direct-group" aria-controls="direct-group-${agent}"
+        aria-label="跳转到 ${directAgentName(agent)} 模型">${directAgentName(agent)}</button>`).join('')+'</div>':'';
     const rows=agents.map(agent=>{
-      const enabled=host.online && host.directEngines?.[agent] && !['signed-out','missing'].includes(host.directStatus?.[agent]);
+      const change=switchable && (nativePending(node) || agent!==node.agent);
+      const issue=change && engineSwitchIssue(activePage(),node,host,agent);
+      const enabled=!issue && !changingHosts.has(node.id) && host.online && host.directEngines?.[agent] && !['signed-out','missing'].includes(host.directStatus?.[agent]);
       const title=directAgentName(agent)+' 直连 · '+directStatusLabel(host,agent);
-      const hint=host.directStatus?.[agent]==='signed-out'?directLoginHint(host,agent):'';
-      return '<div class="pop-group-label">'+esc(title)+'</div>'+
+      const hint=host.directStatus?.[agent]==='signed-out'?directLoginHint(host,agent):issue || (change ?
+        isDirectTask(node) && agent===node.agent?'切回原引擎，取消待接手设置，继续原会话。':'仅保存设置。下条普通消息将在原设备新建线程，保留原历史。':'');
+      return '<div class="pop-group-label" id="direct-group-'+esc(agent)+'">'+esc(title)+'</div>'+
         (hint?'<div class="direct-login-hint">'+esc(hint)+'</div>':'')+directChoices(host,agent).map(m=>{
-        const selected=isDirectTask(node) && node.agent===agent && (node.model || 'default')===m.id;
+        const selected=(isDirectTask(node) || nativePending(node)) && active.agent===agent && (active.model || 'default')===m.id;
         const info=m.efforts?.map(effortName).join(' / ');
         return `<button class="pop-item direct-choice ${selected?'active':''}" data-action="pick-node-model" data-runtime="direct"
           data-node-id="${esc(node.id)}" data-agent="${esc(agent)}" data-model="${esc(m.id)}" ${enabled?'':'disabled'}>
@@ -51,9 +142,21 @@
       }).join('');
     }).join('');
     const id=esc(node.id);
-    return '<button class="pop-item" data-action="refresh-models" data-host="'+esc(host.id)+'" data-node-id="'+id+'">刷新直连模型</button>'+rows+
-      (bound?'<button class="pop-item" data-action="new-handoff" data-node-id="'+id+'">换引擎或设备 · 新建接力任务</button>':
+    return jumps+'<button class="pop-item" data-action="refresh-models" data-host="'+esc(host.id)+'" data-node-id="'+id+'">刷新直连模型</button>'+rows+
+      (bound?'<button class="pop-item" data-action="new-handoff" data-node-id="'+id+'">'+(switchable?'':'换引擎或设备 · ')+'新建接力任务</button>':
         host.orcaAvailable!==false && ui.snap.catalog.models?.length?'<div class="pop-group-label">Orca 模型</div>':'');
+  }
+
+  function jumpDirectGroup(button) {
+    const menu=button.closest('#pop-menu');
+    const label=menu?.querySelector('#'+button.getAttribute('aria-controls'));
+    if (!label) return;
+    const bar=button.parentElement;
+    menu.scrollTop+=label.getBoundingClientRect().top-bar.getBoundingClientRect().bottom-2;
+    // Continue arrow-key navigation inside the group without scrolling the page.
+    let first=label.nextElementSibling;
+    if (first?.classList.contains('direct-login-hint')) first=first.nextElementSibling;
+    if (first?.matches('.direct-choice:enabled')) first.focus({preventScroll:true});
   }
 
   async function refreshModelCatalog(host) {

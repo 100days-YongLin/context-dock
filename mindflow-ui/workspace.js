@@ -147,7 +147,8 @@
     const id = esc(node.id);
     const direct=isDirectTask(node), locked=direct && node.orcaSessionId;
     const host = locked && !nativePending(node)?taskHost(node,page):findHostMeta(relayTargetHost(node));
-    const model = direct?directMeta(host,node.agent,node.model):findModelMeta(node.agent,node.model);
+    const active=composerEngine(node);
+    const model = direct || nativePending(node)?directMeta(host,active.agent,active.model):findModelMeta(node.agent,node.model);
     const parents=taskParentIds(node);
     const parent = page.nodes.find(n => n.id === node.parentId);
     const relay=sessionRelay(node);
@@ -248,7 +249,7 @@
     const historyBox=byId('ins-messages');
     if (locked && historyBox?.ownerKey===queueKey(page.id,node.id)) refreshDirectModelLabel(node,historyBox.history);
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
-      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(node.effort || model.defaultEffort || (direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
+      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(active.effort || model.defaultEffort || (model.direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" ${locked && !ui.snap.nativeOnly?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
     const ref=node.handoffFrom;
@@ -264,7 +265,7 @@
     const signedOut=auth==='signed-out';
     const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    const loginUnknown=direct && host.directStatus?.[node.agent]==='unknown';
+    const loginUnknown=model.direct && host.directStatus?.[active.agent]==='unknown';
     note.hidden = !loginUnknown && !ref && !issue && !relay && !missing && !signedOut && !unknown && !locked;
     note.textContent = issue || (loginUnknown?'登录未确认。':'')+(ref?handoffNotice(source,host,node.agent):locked?'下条消息使用 '+model.cleanLabel+(ui.snap.nativeOnly?'。':'。换设备或引擎请新建接力。')
       : loginUnknown?'请在运行设备确认 CLI 登录状态。'
@@ -274,7 +275,8 @@
       : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。');
     if (nativePending(node) && !issue) {
       note.hidden=false;
-      note.textContent='下条普通消息将在 '+host.label+' 新建 Codex 会话，保留原历史。';
+      note.textContent='下条普通消息将在 '+host.label+' 新建 '+directAgentName(active.agent)+' 会话，保留原历史。'+
+        (readDraft('mf-browser-turn:'+composer.dataset.key)==='on'?'接手首条消息不启用后台浏览器。':'');
     }
     const destination = byId('target-project');
     const directory = byId('target-directory');

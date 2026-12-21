@@ -35,12 +35,17 @@
     return browserText(value);
   }
   function browserTurnEnabled() {
-    return Boolean(ui.inspectorOpen && readDraft('mf-browser-turn:'+composer.dataset.key)==='on');
+    if (!ui.inspectorOpen || readDraft('mf-browser-turn:'+composer.dataset.key)!=='on') return false;
+    // The first takeover message must be ordinary text. Keep the override
+    // on the original draft in case the user cancels the switch.
+    const node=ui.snap?.nativeOnly && activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+    return !node || !nativePending(node);
   }
 
   function browserTarget(page,node) {
     const snap=ui.snap;
-    if (!page || node?.agent!=='codex' || changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
+    if (!page || node?.agent!=='codex' || (snap?.nativeOnly && nativePending(node)) ||
+        changingHosts.has(node.id) || isLegacyCodex(node) || node.planId || ui.hubDisconnected ||
         snap?.remoteUnavailable || !['local','remote-bridged'].includes(snap?.hubMode) ||
         (!isOrcaFrame && !clientLocal(snap))) return '';
     if (isDirectTask(node) && isOrcaFrame) return '';

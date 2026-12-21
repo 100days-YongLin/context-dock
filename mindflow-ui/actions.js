@@ -452,6 +452,16 @@
         const {nodeId,effort}=actionEl.dataset;
         closePopMenu();
         const node=activePage()?.nodes.find(n=>n.id===nodeId);
+        if (!node || changingHosts.has(nodeId)) return;
+        if (ui.snap.nativeOnly && node.orcaSessionId && byId('pop-menu').engineBinding!==engineBinding(activePage(),node))
+          return showToast('会话或模型已变化，请重新选择强度。');
+        const hold=ui.snap.nativeOnly && uncheckedSelections.get(selectionKey(activePage().id,node));
+        if (hold?.engine && (hold.sessionChanged || hold.sid!==node.orcaSessionId))
+          return showToast('会话已变化，请核对当前会话并重新选择模型。');
+        if (nativePending(node) || hold?.engine) {
+          const {agent,model}=composerEngine(node);
+          return void runUiTask(()=>selectComposerEngine(activePage(),node,agent,model,effort,byId('pop-menu').engineBinding));
+        }
         if (isDirectTask(node)) {
           const issue=directIssue({...node,effort},taskHost(node,activePage()));
           if (issue) return showToast(issue);
@@ -477,6 +487,7 @@
         ev.stopPropagation();
         return openHostPopover(actionEl, actionEl.dataset.nodeId);
       }
+      if (act === 'jump-direct-group') return jumpDirectGroup(actionEl);
       if (act === 'pick-node-model') {
         const { nodeId, agent, model } = actionEl.dataset;
         closePopMenu();
@@ -484,8 +495,13 @@
         const node=page?.nodes.find(n=>n.id===nodeId);
         if (!node) return;
         const runtime=actionEl.dataset.runtime;
-        if (ui.snap.nativeOnly && (runtime!=='direct' || nativePending(node))) return;
+        if (changingHosts.has(nodeId) || ui.snap.nativeOnly && runtime!=='direct') return;
         if (runtime==='direct') {
+          if (ui.snap.nativeOnly && node.orcaSessionId && byId('pop-menu').engineBinding!==engineBinding(page,node))
+            return showToast('会话或设备已变化，请重新选择模型。');
+          if (ui.snap.nativeOnly && node.orcaSessionId && (nativePending(node) || node.agent!==agent ||
+              uncheckedSelections.get(selectionKey(page.id,node))?.engine))
+            return void runUiTask(()=>selectComposerEngine(page,node,agent,model,undefined,byId('pop-menu').engineBinding));
           if (node.orcaSessionId && (!isDirectTask(node) || node.agent!==agent)) return;
           const host=taskHost(node,page);
           const issue=directIssue({runtime,agent,model},host);
@@ -566,7 +582,7 @@
     overlayPendingNodes();
     for (const page of ui.snap?.pages || []) for (const node of page.nodes) {
       if (node.queueRevision || clientQueueLedger.has(queueKey(page.id,node.id))) reconcileNodeQueue(page.id,node);
-      if (uncheckedSelections.size && ui.snap.nativeOnly) verifyWorkerSelection(page.id,node);
+      if (uncheckedSelections.size && ui.snap.nativeOnly) verifyWorkerSelection(page,node);
     }
     syncConnectionOverlay();
     trackChanges();
@@ -580,13 +596,20 @@
   // After an ambiguous configuration write the old snapshot is unsafe.
   // Only a verified selection for this same card and SID clears the hold.
   const uncheckedSelections=new Map();
-  const selectionKey=(pageId,node)=>JSON.stringify([ui.snap.hubMode,ui.snap.hubConfig?.hubUrl,pageId,node.id,node.orcaSessionId]);
+  // The send hold follows the card. The SID belongs to the proof, not the lookup.
+  const selectionKey=(pageId,node)=>JSON.stringify([ui.snap.hubMode,ui.snap.hubConfig?.hubUrl,pageId,node.id]);
 
   // A lost write needs explicit re-selection. Only an acknowledged target can
   // be verified by a later snapshot (e.g. when a background read was in flight).
-  function verifyWorkerSelection(pageId,node) {
-    const key=selectionKey(pageId,node), pending=uncheckedSelections.get(key);
-    if (!pending || pending.before===node || ui.hubDisconnected || ui.snap.remoteUnavailable ||
+  function verifyWorkerSelection(page,node) {
+    const key=selectionKey(page.id,node), pending=uncheckedSelections.get(key);
+    if (!pending || ui.hubDisconnected || ui.snap.remoteUnavailable) return;
+    if (pending.sid!==node.orcaSessionId) {
+      if (pending.engine) pending.sessionChanged=true;
+      return;
+    }
+    if (pending.sessionChanged || pending.unconfirmed || pending.before===node ||
+        (pending.engine && !engineSnapshotMatches(page,node,pending)) ||
         nativeSwitchIssue(node) || !(nativePending(node) || isDirectTask(node)) ||
         relayTargetHost(node)!==pending.workerId) return;
     uncheckedSelections.delete(key);
@@ -594,41 +617,64 @@
 
   // Bound cards require a Hub-issued target. A plain updateNode would
   // overwrite the source host without proving access to its project.
-  async function selectNativeWorker(page,node,workerId) {
+  async function selectNativeWorker(page,node,workerId,engine,binding) {
     if (changingHosts.has(node.id) || ui.busyNodes.has(node.id)) return;
     const key=selectionKey(page.id,node);
+    const source=engine && engineSource(page,node);
+    if (!engine && uncheckedSelections.get(key)?.engine) throw Error('请先在模型菜单核对原设备的引擎设置。');
     const target={pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId};
     const current=()=>activePage()?.id===page.id && activePage().nodes.find(n=>n.id===node.id);
     const check=()=>{
       const n=current();
       if (!ui.snap.nativeOnly || ui.hubDisconnected || ui.snap.remoteUnavailable || !n || selectionKey(page.id,n)!==key ||
+          n.orcaSessionId!==target.expectedSessionId ||
           (n.executionWorkerId!==node.executionWorkerId && n.executionWorkerId!==workerId) || ui.busyNodes.has(node.id))
         throw Error('会话或执行设备已变化，请刷新核对');
       const issue=nativeSwitchIssue(n);
       if (issue) throw Error(issue);
+      if (engine) {
+        const host=findHostMeta(workerId);
+        if (engineBinding(activePage(),n)!==binding || ui.inspectorNodeId!==n.id) throw Error('会话或目录已变化，请重新选择。');
+        const problem=engineSwitchIssue(activePage(),n,host,engine.agent) || directMismatch(host,engine.agent,engine.model,engine.effort);
+        if (problem) throw Error(problem);
+      }
       return n;
     };
     check();
     changingHosts.add(node.id);
     // Never silently fall back to a previously sendable device after a failed switch.
-    if (nativePending(node) || isDirectTask(node)) uncheckedSelections.set(key,null);
+    if (!engine && (nativePending(node) || isDirectTask(node))) uncheckedSelections.set(key,null);
     try {
       if (ui.inspectorOpen && ui.inspectorNodeId===node.id) showTaskDetails(page,node);
-      const catalog=await callHub('mindflow.executionCatalog',target);
+      // The device picker may only list Codex. For same-host switches use
+      // the snapshot checked below and let configureExecution authorize it.
+      const catalog=engine?null:await callHub('mindflow.executionCatalog',target);
       const live=check();
-      const worker=catalog.workers?.find(w=>w.workerId===workerId);
-      if (!worker) throw Error('目标设备未获当前项目授权');
-      if (worker.online!==true || worker.ready!==true) throw Error(worker.reason || '目标设备未就绪');
-      if (workerId===catalog.effective?.workerId && workerId===relayTargetHost(live) &&
-          (nativePending(live) || isDirectTask(live))) {
-        uncheckedSelections.delete(key);
-        return;
+      if (engine) {
+        // A live read records the source history on the Hub. Do not replace
+        // the inspector transcript or read an archived Orca session here.
+        if (isDirectTask(live) && live.agent!==engine.agent) {
+          const chat=await callHub('mindflow.readChat',{...target,sessionHost:workerId});
+          check();
+          verifyEngineHistory(chat,target,workerId,live.agent);
+        }
+      } else {
+        const worker=catalog.workers?.find(w=>w.workerId===workerId);
+        if (!worker) throw Error('目标设备未获当前项目授权');
+        if (worker.online!==true || worker.ready!==true) throw Error(worker.reason || '目标设备未就绪');
+        if (workerId===catalog.effective?.workerId && workerId===relayTargetHost(live) &&
+            (nativePending(live) || isDirectTask(live))) {
+          uncheckedSelections.delete(key);
+          return;
+        }
       }
-      uncheckedSelections.set(key,null);
+      const hold={engine,sid:target.expectedSessionId,unconfirmed:true};
+      uncheckedSelections.set(key,engine?hold:null);
       const result=await callHub('mindflow.configureExecution',{...target,workerId,
-        model:'default',effort:'',backgroundBrowser:false,includeChildren:false});
-      if (result?.effective?.workerId!==workerId) throw Error('执行设备未确认，请刷新核对');
-      uncheckedSelections.set(key,{workerId,before:live});
+        ...(engine || {model:'default',effort:''}),backgroundBrowser:false,includeChildren:false});
+      if (result?.effective?.workerId!==workerId || engine && !engineMatches(result.effective,engine))
+        throw Error('执行配置未确认，请刷新核对。草稿已保留');
+      uncheckedSelections.set(key,{...hold,unconfirmed:false,workerId,before:live,source});
       // Do not keep the selector locked while a history read completes.
       if (ui.reloadInFlight) ui.retryAfterReload=true;
       else void reloadSnapshot(true);

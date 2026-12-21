@@ -110,10 +110,14 @@
 
   function nativeSelectionIssue(page,node) {
     if (!ui.snap?.nativeOnly) return '';
-    if (changingHosts.has(node.id)) return '正在切换执行设备，草稿已保留';
+    if (changingHosts.has(node.id)) return '正在切换执行配置，草稿已保留';
     const key=selectionKey(page.id,node);
     if (!uncheckedSelections.has(key)) return '';
-    return uncheckedSelections.get(key) ? '正在核验已保存的执行设备，草稿已保留。可重新选择设备核对。' :
+    const hold=uncheckedSelections.get(key);
+    if (hold?.engine && (hold.sessionChanged || hold.sid!==node.orcaSessionId))
+      return '会话已变化，发送已暂停，草稿已保留。请核对当前会话并重新选择模型。';
+    if (hold?.engine) return '引擎和模型尚未核验，草稿已保留。请刷新或重新选择模型。';
+    return hold ? '正在核验已保存的执行设备，草稿已保留。可重新选择设备核对。' :
       '执行设备切换未确认，请重新选择设备核对，草稿已保留';
   }
 
@@ -131,7 +135,8 @@
     const switching=Boolean(relay || takeover);
     return {
       launching:!node.orcaSessionId || switching,
-      ...(takeover && {executionWorkerId:node.executionWorkerId}),
+      ...(takeover && {executionWorkerId:node.executionWorkerId,executionAgent:node.executionAgent,
+        executionModel:node.executionModel,executionEffort:node.executionEffort}),
       previousSid:switching?node.orcaSessionId:'',
       originSid:switching?'':node.orcaSessionId
     };
@@ -139,7 +144,8 @@
 
   function verifyTakeover(node,entry) {
     if (!nativePending(node) || node.orcaSessionId!==entry.previousSid ||
-        node.executionWorkerId!==entry.executionWorkerId || nativeSwitchIssue(node))
+        node.executionWorkerId!==entry.executionWorkerId || node.executionAgent!==entry.executionAgent ||
+        node.executionModel!==entry.executionModel || node.executionEffort!==entry.executionEffort || nativeSwitchIssue(node))
       throw Error('接手设备或会话已变化，请核对后再发送');
   }
 
@@ -152,7 +158,10 @@
     if (nativePending(node)) {
       if (!node.orcaSessionId || !node.executionWorkerId || node.executionWorkerId!==host?.id)
         return '接手设备未确认，请刷新核对。';
-      return nativeSwitchIssue(node) || (!host.online?'接手设备离线，请检查连接或重新选择。':'');
+      if (node.executionAgent && (!['codex','antigravity'].includes(node.executionAgent) ||
+          !node.executionModel || typeof node.executionEffort!=='string')) return '接手模型未确认，请刷新核对。';
+      return nativeSwitchIssue(node) || (!host.online?'接手设备离线，请检查连接或重新选择。':'') ||
+        (node.executionAgent ? directIssue({runtime:'direct',...composerEngine(node)},host) : '');
     }
     if (ui.snap?.nativeOnly && !isDirectTask(node)) return '原会话已保留，请先选择有项目授权的执行设备。';
     if (!isDirectTask(node)) {

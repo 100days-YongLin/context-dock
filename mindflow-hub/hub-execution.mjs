@@ -118,6 +118,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     const local=projects.local(state,page,node,workers.get(config.workerId))
     if (local?.localOnly && digest(history)!==local.historyHash) fail('原会话历史已变化')
     const meta=projects.saved(state,src)
+    if (!local?.workDir && !meta?.id) fail('缺少原机目录授权或项目快照，请重新核对')
     return {...config,...src,...(local?.workDir ? {...local,historyHash:digest(history)}
       : {projectId:meta.projectId,id:meta.id,...(legacy(node) && {contextHash:digest(history)})})}
   }

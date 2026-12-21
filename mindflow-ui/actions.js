@@ -566,6 +566,7 @@
     overlayPendingNodes();
     for (const page of ui.snap?.pages || []) for (const node of page.nodes) {
       if (node.queueRevision || clientQueueLedger.has(queueKey(page.id,node.id))) reconcileNodeQueue(page.id,node);
+      if (uncheckedSelections.size && ui.snap.nativeOnly) verifyWorkerSelection(page.id,node);
     }
     syncConnectionOverlay();
     trackChanges();
@@ -578,8 +579,18 @@
 
   // After an ambiguous configuration write the old snapshot is unsafe.
   // Only a verified selection for this same card and SID clears the hold.
-  const uncheckedSelections=new Set();
-  const selectionKey=(pageId,node)=>JSON.stringify([pageId,node.id,node.orcaSessionId]);
+  const uncheckedSelections=new Map();
+  const selectionKey=(pageId,node)=>JSON.stringify([ui.snap.hubMode,ui.snap.hubConfig?.hubUrl,pageId,node.id,node.orcaSessionId]);
+
+  // A lost write needs explicit re-selection. Only an acknowledged target can
+  // be verified by a later snapshot (e.g. when a background read was in flight).
+  function verifyWorkerSelection(pageId,node) {
+    const key=selectionKey(pageId,node), pending=uncheckedSelections.get(key);
+    if (!pending || pending.before===node || ui.hubDisconnected || ui.snap.remoteUnavailable ||
+        nativeSwitchIssue(node) || !(nativePending(node) || isDirectTask(node)) ||
+        relayTargetHost(node)!==pending.workerId) return;
+    uncheckedSelections.delete(key);
+  }
 
   // Bound cards require a Hub-issued target. A plain updateNode would
   // overwrite the source host without proving access to its project.
@@ -590,36 +601,41 @@
     const current=()=>activePage()?.id===page.id && activePage().nodes.find(n=>n.id===node.id);
     const check=()=>{
       const n=current();
-      if (!ui.snap.nativeOnly || n?.orcaSessionId!==target.expectedSessionId ||
-          n.executionWorkerId!==node.executionWorkerId || ui.busyNodes.has(node.id))
+      if (!ui.snap.nativeOnly || ui.hubDisconnected || ui.snap.remoteUnavailable || !n || selectionKey(page.id,n)!==key ||
+          (n.executionWorkerId!==node.executionWorkerId && n.executionWorkerId!==workerId) || ui.busyNodes.has(node.id))
         throw Error('会话或执行设备已变化，请刷新核对');
       const issue=nativeSwitchIssue(n);
       if (issue) throw Error(issue);
+      return n;
     };
     check();
     changingHosts.add(node.id);
-    uncheckedSelections.add(key);
+    // Never silently fall back to a previously sendable device after a failed switch.
+    if (nativePending(node) || isDirectTask(node)) uncheckedSelections.set(key,null);
     try {
+      if (ui.inspectorOpen && ui.inspectorNodeId===node.id) showTaskDetails(page,node);
       const catalog=await callHub('mindflow.executionCatalog',target);
-      check();
+      const live=check();
       const worker=catalog.workers?.find(w=>w.workerId===workerId);
       if (!worker) throw Error('目标设备未获当前项目授权');
       if (worker.online!==true || worker.ready!==true) throw Error(worker.reason || '目标设备未就绪');
-      if (workerId===catalog.effective?.workerId && workerId===relayTargetHost(node) &&
-          (nativePending(node) || isDirectTask(node))) {
+      if (workerId===catalog.effective?.workerId && workerId===relayTargetHost(live) &&
+          (nativePending(live) || isDirectTask(live))) {
         uncheckedSelections.delete(key);
         return;
       }
+      uncheckedSelections.set(key,null);
       const result=await callHub('mindflow.configureExecution',{...target,workerId,
         model:'default',effort:'',backgroundBrowser:false,includeChildren:false});
       if (result?.effective?.workerId!==workerId) throw Error('执行设备未确认，请刷新核对');
-      await reloadSnapshot(true);
-      const fresh=current();
-      if (!fresh || fresh.orcaSessionId!==target.expectedSessionId || relayTargetHost(fresh)!==workerId ||
-          !(nativePending(fresh) || isDirectTask(fresh))) throw Error('设备切换待核对，请刷新后再发送');
-      uncheckedSelections.delete(key);
+      uncheckedSelections.set(key,{workerId,before:live});
+      // Do not keep the selector locked while a history read completes.
+      if (ui.reloadInFlight) ui.retryAfterReload=true;
+      else void reloadSnapshot(true);
     } finally {
       changingHosts.delete(node.id);
+      const fresh=current();
+      if (fresh && ui.inspectorOpen && ui.inspectorNodeId===node.id) showTaskDetails(activePage(),fresh);
     }
   }
 
@@ -663,7 +679,7 @@
       ui.reloadInFlight = false;
       if (ui.retryAfterReload) {
         ui.retryAfterReload=false;
-        if (ui.hubDisconnected || ui.snap?.remoteUnavailable) void reloadSnapshot(true);
+        if (ui.hubDisconnected || ui.snap?.remoteUnavailable || uncheckedSelections.size) void reloadSnapshot(true);
       }
     }
   }

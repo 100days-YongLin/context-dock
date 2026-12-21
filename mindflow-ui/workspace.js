@@ -257,7 +257,8 @@
       handoffIssue(page,ref,ref.host || handoffOwner(source)));
     const guard=!node.orcaSessionId && readDraft(draftKey(node.id,'handoff-check',page.id));
     const missingRef=guard==='pending' || (guard && !ref);
-    const issue=invalid || missingRef?'服务未确认接力来源或设备。请核对上级会话、设备连接和服务版本后重新接力。':directIssue(node,host);
+    const issue=invalid || missingRef?'服务未确认接力来源或设备。请核对上级会话、设备连接和服务版本后重新接力。':
+      nativeSelectionIssue(page,node) || directIssue(node,host);
     const missing = !ui.snap.nativeOnly && !direct && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const auth=!direct && !node.orcaSessionId && ui.client?.login(host.id,node.agent+'::'+node.model);
     const signedOut=auth==='signed-out';

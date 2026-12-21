@@ -43,28 +43,45 @@ function matchesSession(w,n,root) {
     (!live.agent || live.agent===(n.launchedAgent || n.agent))
 }
 
-// Only an operator on the Hub can install this file. Read on every check,
-// including claim and commit, so removing it revokes an outstanding selection.
-function localHistoryGrant(dataDir,source,workDir,history) {
-  let fd
+function privateGrant(file,uid) {
+  const {O_RDONLY,O_NOFOLLOW,O_NONBLOCK}=fs.constants
+  const fd=fs.openSync(file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK)
   try {
-    const dir=fs.lstatSync(dataDir)
-    if (!dir.isDirectory() || dir.uid!==process.getuid() || (dir.mode & 0o022)) return
-    const {O_RDONLY,O_NOFOLLOW,O_NONBLOCK}=fs.constants
-    fd=fs.openSync(path.join(dataDir,'local-history-grant.json'),O_RDONLY|O_NOFOLLOW|O_NONBLOCK)
     const st=fs.fstatSync(fd)
-    if (!st.isFile() || st.uid!==dir.uid || (st.mode & 0o7777)!==0o600 ||
+    if (!st.isFile() || st.uid!==uid || (st.mode & 0o7777)!==0o600 ||
         st.nlink!==1 || !st.size || st.size>16384) return
     const bytes=Buffer.alloc(st.size+1)
     if (fs.readSync(fd,bytes)!==st.size) return
-    const grant=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,st.size)))
-    if (grant?.version!==1 || Object.keys(grant).length!==7 || grant.workDir!==workDir ||
-        !Object.entries(source).every(([k,v])=>grant[k]===v) ||
-        typeof grant.historyHash!=='string') return
+    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,st.size)))
+  } finally { fs.closeSync(fd) }
+}
+
+// Operator files only. Re-read on preview, claim and commit. A scoped file
+// takes precedence and a malformed one cannot fall through to the legacy file.
+function localHistoryGrant(dataDir,source,recordedDir,history) {
+  try {
+    const dir=fs.lstatSync(dataDir)
+    if (!dir.isDirectory() || dir.uid!==process.getuid() || (dir.mode & 0o022)) return
+    const root=path.join(dataDir,'local-history-grants')
+    const parent=fs.lstatSync(root,{throwIfNoEntry:false})
+    const safe=parent?.isDirectory() && parent.uid===dir.uid && (parent.mode & 0o7777)===0o700
+    const file=path.join(root,ref(source)+'.json')
+    const scoped=safe && fs.lstatSync(file,{throwIfNoEntry:false})
+    if (!scoped && !recordedDir) return
+    const grant=privateGrant(scoped?file:path.join(dataDir,'local-history-grant.json'),dir.uid)
+    if (grant?.version!==(scoped?2:1) || !Object.entries(source).every(([k,v])=>grant[k]===v)) return
+    const verified=scoped && Object.hasOwn(grant,'workDirVerifiedBy')
+    if (Object.keys(grant).length!==(verified?8:7) || (verified && grant.workDirVerifiedBy!==source.host)) return
+    // Missing paths require an operator's explicit original-machine attestation.
+    // Never infer a directory from another card, worker catalog or request.
+    const workDir=grant.workDir
+    if (recordedDir ? recordedDir!==workDir : !verified) return
+    if (typeof workDir!=='string' || workDir==='/' || !path.isAbsolute(workDir) || path.resolve(workDir)!==workDir ||
+        workDir.trim()!==workDir || /[\x00-\x1f\x7f]/.test(workDir)) return
     const historyHash=createHash('sha256').update(history.handoff(source),'utf8').digest('hex')
     if (grant.historyHash!==historyHash) return
     return {localOnly:true,workDir,historyHash}
-  } catch { return } finally { if (fd!==undefined) fs.closeSync(fd) }
+  } catch { return }
 }
 
 // Never trust a path, account or repository supplied by the control client.
@@ -96,8 +113,6 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     if (!Object.hasOwn(state.projectBindings || {},ref(source))) {
       const dir=node.workDir || page.workDir
       if (!w || !fresh(w) || !w.historyOnly || !w.accessMode || !visible(node) ||
-          !dir || typeof dir!=='string' || dir==='/' || !path.isAbsolute(dir) || path.resolve(dir)!==dir ||
-          dir.trim()!==dir || /[\x00-\x1f\x7f]/.test(dir) ||
           (node.workDirHost && node.workDirHost!==source.host) ||
           (!node.workDir && page.projectHost && page.projectHost!==source.host) ||
           [node.host,node.sessionHost,node.launchedHost].some(h=>h && !['auto','local',source.host].includes(h)) ||

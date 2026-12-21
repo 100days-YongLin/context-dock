@@ -108,11 +108,18 @@
     return '';
   }
 
-  function nativeDraftIssue(page,node,{text,browser,steer}) {
+  function nativeSelectionIssue(page,node) {
     if (!ui.snap?.nativeOnly) return '';
     if (changingHosts.has(node.id)) return '正在切换执行设备，草稿已保留';
-    if (uncheckedSelections.has(selectionKey(page.id,node)))
-      return '执行设备切换未确认，请重新选择设备核对，草稿已保留';
+    const key=selectionKey(page.id,node);
+    if (!uncheckedSelections.has(key)) return '';
+    return uncheckedSelections.get(key) ? '正在核验已保存的执行设备，草稿已保留。可重新选择设备核对。' :
+      '执行设备切换未确认，请重新选择设备核对，草稿已保留';
+  }
+
+  function nativeDraftIssue(page,node,{text,browser,steer}) {
+    const issue=nativeSelectionIssue(page,node);
+    if (issue) return issue;
     if (nativePending(node) && (browser || steer || text.startsWith('/') || !text))
       return '接手首发请发送普通文本，草稿已保留';
     return '';

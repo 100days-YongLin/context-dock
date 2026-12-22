@@ -636,7 +636,8 @@
   /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
   function syncConnectionOverlay() {
     const overlay=byId('sync-note');
-    const offline=Boolean(ui.connecting || ui.snap?.remoteUnavailable || ui.hubDisconnected);
+    // Only startup has no trusted workspace to read. Never make a live drawer inert.
+    const offline=!ui.hasLiveSnapshot && Boolean(ui.connecting || ui.snap?.remoteUnavailable || ui.hubDisconnected);
     overlay.hidden=!offline;
     if (!offline) {
       if (overlay.open) overlay.close();
@@ -763,6 +764,27 @@
     }
   }
 
+  function snapshotUnavailable(fallback) {
+    if (!ui.hasLiveSnapshot && fallback) ui.snap=fallback;
+    if (ui.hubDisconnected) {
+      if (!ui.hasLiveSnapshot && fallback) syncConnectionOverlay();
+      return;
+    }
+    ui.hubDisconnected=true;
+    ui.wakePoll?.();
+    if (ui.hasLiveSnapshot) {
+      // Block writes immediately, but keep the last good graph and the reader's focus.
+      ui.outageTimer=setTimeout(()=>{
+        ui.outageVisible=true;
+        byId('ins-connection').hidden=false;
+        renderDeviceStatus();
+      },6000);
+      if (ui.inspectorOpen) updateSendAvailability();
+    }
+    syncConnectionOverlay();
+    if (ui.snap) renderDeviceStatus();
+  }
+
   let hiddenSnapDirty = false;
   async function refreshVisibleChat(resume=false) {
     if (document.hidden || !ui.inspectorOpen || ui.hubDisconnected || ui.snap?.remoteUnavailable) return;
@@ -801,26 +823,23 @@
         snapshot=await callHub('mindflow.getSnapshot',{});
       } catch {
         if (stale()) return;
-        ui.hubDisconnected=true;
-        syncConnectionOverlay();
-        if (ui.snap) renderDeviceStatus();
-        return;
+        return snapshotUnavailable();
       }
       if (stale()) return;
+      if (snapshot?.remoteUnavailable || !Array.isArray(snapshot?.pages))
+        return snapshotUnavailable(snapshot?.remoteUnavailable ? snapshot : null);
+      const recovered=ui.hubDisconnected;
+      clearTimeout(ui.outageTimer);
+      ui.outageVisible=false;
+      byId('ins-connection').hidden=true;
+      ui.hasLiveSnapshot=true;
       ui.hubDisconnected=false;
-      if (snapshot.remoteUnavailable) {
-        // Never replace the user's active workspace with the read-only fallback.
-        ui.snap=ui.snap ? {...ui.snap,remoteUnavailable:true,hubConfig:snapshot.hubConfig || ui.snap.hubConfig} : snapshot;
-        syncConnectionOverlay();
-        if (ui.snap) renderDeviceStatus();
-        return;
-      }
       ui.connecting=false;
       ui.snap = snapshot;
       ui.snapshotReceived?.();
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
-      if (previous === ui.inspectorNodeId || !previous) void refreshVisibleChat();
+      if (previous === ui.inspectorNodeId || !previous) void refreshVisibleChat(recovered);
     } catch (err) {
       console.warn('Snapshot refresh warning:', err);
     } finally {
@@ -932,7 +951,11 @@
               next.hubMode = 'remote-bridged';
               next.hubConfig = ui.snap.hubConfig;
             }
-            ui.hubDisconnected=false;
+            // A local event is not proof that the remote Hub is reachable again.
+            if (ui.hubDisconnected || next.remoteUnavailable) {
+              scheduleDebouncedReload();
+              return;
+            }
             ui.snap = next;
             ui.snapshotReceived();
             if (document.hidden) { hiddenSnapDirty = true; return; }

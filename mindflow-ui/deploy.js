@@ -111,7 +111,9 @@
   function deviceSummary(snap,cfg={}) {
     const standalone=snap.hubMode==='standalone' || cfg.mode==='standalone';
     const remote=!standalone && (snap.hubMode==='remote-bridged' || cfg.enabled);
-    const retrying=ui.hubDisconnected || snap.remoteUnavailable || (remote && (cfg.connected===false || cfg.lastError));
+    // cfg.connected tracks the embedded Worker heartbeat, not the Dashboard read path.
+    const retrying=ui.hasLiveSnapshot ? ui.outageVisible :
+      ui.hubDisconnected || snap.remoteUnavailable || (remote && (cfg.connected===false || cfg.lastError));
     const hosts=deviceHosts(snap);
     const label=standalone?'独立 Hub':remote?(retrying?'远程 Hub':'已连接 Hub'):'本机直连';
     // An Orca environment can share the same machine and has no device heartbeat.
@@ -205,8 +207,14 @@
       modal.addEventListener('cancel',block);
       try {
         await callHub('mindflow.setHubConfig',input);
+        // A response already in flight belongs to the previous connection.
+        navigationVersion++;
+        clearTimeout(ui.outageTimer);
+        ui.hasLiveSnapshot=false;
+        ui.hubDisconnected=true;
         clear();
         closeModal();
+        syncConnectionOverlay();
         await reloadSnapshot(true);
         showToast(input.enabled?'连接设置已保存':'已切回本机');
       } catch (err) {

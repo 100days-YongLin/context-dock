@@ -10,7 +10,7 @@ const frames=p=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>re
 const pane='#ins-messages'
 const gap=p=>p.locator(pane).evaluate(el=>Math.round(el.scrollHeight-el.clientHeight-el.scrollTop))
 
-async function fixture(t,browser,length=48,running=false,paired=false) {
+async function fixture(t,browser,length=48,running=false,paired=false,hub=null) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const errors=[],reads=[],pictures=new Map()
   const preview=Promise.withResolvers()
@@ -18,6 +18,7 @@ async function fixture(t,browser,length=48,running=false,paired=false) {
   const receipt=Promise.withResolvers()
   t.after(async()=>{receipt.resolve();await context.close();assert.deepEqual(errors,[])})
   const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
+  if (hub) Object.assign(snap,{hubMode:'remote-bridged',hubConfig:hub.config})
   snap.pages=[page]
   page.nodes=[node]
   snap.tabLabels={}
@@ -46,6 +47,12 @@ async function fixture(t,browser,length=48,running=false,paired=false) {
     if (req.url()!==origin+'/api/request') return route.abort()
     const {name,input}=req.postDataJSON()
     const respond=output=>route.fulfill({json:{ok:true,output}})
+    if (hub && name==='mindflow.getSnapshot') {
+      hub.reads++
+      if (hub.failure==='network') return route.abort()
+      if (hub.failure==='fallback') return respond({remoteUnavailable:true,pages:[],hubConfig:{connected:false}})
+    }
+    if (hub && name==='mindflow.runNode') errors.push('unexpected dispatch')
     if (name==='mindflow.getSnapshot' || (name==='mindflow.mutate' && input.op==='selectNode')) return respond(snap)
     if (name==='mindflow.readChat') {
       const outage=offline.get(input.nodeId)
@@ -177,6 +184,56 @@ for (const engine of ['chromium','webkit']) test('drawer history follows the lat
     t.diagnostic(phase+' top='+top+' gap='+distance)
     assert.ok(top>0 && Math.abs(distance)<=2 && (await position(p,text))?.visible,phase+' must show the last message')
   }
+  await t.test('Dashboard heartbeat, brief disconnect and sustained outage preserve the reader',async t=>{
+    const hub={reads:0,config:{enabled:true,connected:false,lastError:'模拟心跳丢失'}}
+    const {p,push,entries}=await fixture(t,browser,80,false,true,hub)
+    const send=p.locator('#ins-send-btn'),status=p.locator('#ins-connection')
+    const tick=()=>p.evaluate(()=>window.feed.dispatchEvent(new Event('vault.changed')))
+    const draft='未发送的笔记'
+    await p.fill('#ins-input',draft)
+    await wheel(p,-900)
+    const anchor=await position(p)
+    await p.locator(pane+' .msg-body').filter({hasText:anchor.text}).evaluate(el=>{
+      const range=document.createRange()
+      range.selectNodeContents(el)
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+    })
+    const check=async()=>{
+      assert.equal(await p.isVisible('#sync-note'),false)
+      assert.equal(await p.inputValue('#ins-input'),draft)
+      assert.equal(await p.evaluate(()=>getSelection().toString().trim()),anchor.text)
+      assert.ok(Math.abs((await position(p,anchor.text)).y-anchor.y)<=2)
+    }
+    assert.doesNotMatch(await p.textContent('#hub-status-btn'),/重连/)
+    assert.ok(await send.isEnabled())
+    hub.failure='network'
+    await tick()
+    await p.waitForSelector('#ins-send-btn:disabled')
+    await check()
+    assert.equal(await status.isVisible(),false)
+    assert.doesNotMatch(await p.textContent('#hub-status-btn'),/重连/)
+    hub.failure=null
+    await tick()
+    await p.waitForSelector('#ins-send-btn:enabled')
+    await check()
+    hub.failure='fallback'
+    await tick()
+    await p.waitForSelector('#ins-send-btn:disabled')
+    const start=hub.reads
+    await push()
+    await status.waitFor({timeout:10000})
+    assert.ok(hub.reads>start)
+    assert.ok(await send.isDisabled())
+    assert.match(await p.textContent('#hub-status-btn'),/重连/)
+    await check()
+    entries.push({ordinal:entries.length+1,role:'assistant',text:'恢复后的新进展'})
+    hub.failure=null
+    await status.waitFor({state:'hidden'})
+    await p.waitForFunction(()=>document.querySelector('#ins-messages').history?.entries.at(-1)?.text==='恢复后的新进展')
+    assert.ok(await send.isEnabled())
+    await check()
+  })
   for (const mode of ['offline snapshot','offline uncached reply','short read failure']) await t.test(mode+' preserves the reading position through reconnect',async t=>{
     const {p,node,entries,offline,push,update}=await fixture(t,browser,80,false,true)
     const box=p.locator(pane)

@@ -1734,6 +1734,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   .mini-tool.tab-edit { flex:none; padding:4px 6px; }
   .reset-layout { width:auto; padding:0 10px; }
   #map-area { position:absolute; inset:0; overflow:clip; }
+  #ins-connection { flex:none; font-size:12px; color:var(--muted); }
   .ins-title { font-size:17px; font-weight:650; }
   .ins-title-row { justify-content:flex-start; gap:4px; }
   .ins-edit-btn { display:grid; place-items:center; flex:none; width:24px; height:24px; padding:0; }
@@ -3519,6 +3520,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
         <div class="ins-title-row">
           <button id="ins-title" class="ins-title" data-action="edit-task" title="编辑任务"></button>
           <button class="mini-tool ins-edit-btn" data-action="edit-task" title="编辑任务名称与备注" aria-label="编辑任务名称与备注"></button>
+          <span id="ins-connection" role="status" hidden>离线 · 正在重连</span>
           <div class="ins-tools">
             <button id="ins-copy-sid-btn" class="icon-pill-btn" data-action="copy-orca-id" title="复制 Orca 会话 ID（粘贴到其他对话即可让 AI 自动读取本对话内容）" hidden></button>
             <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
@@ -6406,7 +6408,7 @@ SOFTWARE.
       input={op:input.op};
     }
     if ((client || mobile) && !clientLocal(ui.snap)) throw Error('请在本机 Dashboard 操作');
-    if (ui.snap?.remoteUnavailable && ['mindflow.executionCatalog','mindflow.configureExecution','mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
+    if ((ui.hubDisconnected || ui.snap?.remoteUnavailable) && ['feishu.addUrl','mindflow.executionCatalog','mindflow.configureExecution','mindflow.previewBotCard','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource','mindflow.plan','mindflow.stopNode','mindflow.runNode','mindflow.queue','mindflow.spawnSubagent','mindflow.mutate','mindflow.readChat','mindflow.readTaskFile','mindflow.readImage','mindflow.focusNative'].includes(name)) {
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     let engineKey,selection;
@@ -8267,7 +8269,7 @@ SOFTWARE.
     const steer=byId('ins-steer-btn');
     const images=pendingImages(composer.dataset.images);
     const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
-    const disabled=!!browserDraftIssue(page,node,composer.value,browserTurnEnabled()) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
+    const disabled=!!ui.hubDisconnected || !!browserDraftIssue(page,node,composer.value,browserTurnEnabled()) || send.dataset.blocked==='true' || (!composer.value.trim() && !images.length) || images.some(i=>!i.dataUrl && !i.localPath);
     send.disabled=disabled;
     const stop=byId('ins-stop-btn'), visible=isNodeStoppable(page,node);
     const stopping=visible && ui.stoppingNodes.has(node.id);
@@ -10773,7 +10775,9 @@ SOFTWARE.
   function deviceSummary(snap,cfg={}) {
     const standalone=snap.hubMode==='standalone' || cfg.mode==='standalone';
     const remote=!standalone && (snap.hubMode==='remote-bridged' || cfg.enabled);
-    const retrying=ui.hubDisconnected || snap.remoteUnavailable || (remote && (cfg.connected===false || cfg.lastError));
+    // cfg.connected tracks the embedded Worker heartbeat, not the Dashboard read path.
+    const retrying=ui.hasLiveSnapshot ? ui.outageVisible :
+      ui.hubDisconnected || snap.remoteUnavailable || (remote && (cfg.connected===false || cfg.lastError));
     const hosts=deviceHosts(snap);
     const label=standalone?'独立 Hub':remote?(retrying?'远程 Hub':'已连接 Hub'):'本机直连';
     // An Orca environment can share the same machine and has no device heartbeat.
@@ -10867,8 +10871,14 @@ SOFTWARE.
       modal.addEventListener('cancel',block);
       try {
         await callHub('mindflow.setHubConfig',input);
+        // A response already in flight belongs to the previous connection.
+        navigationVersion++;
+        clearTimeout(ui.outageTimer);
+        ui.hasLiveSnapshot=false;
+        ui.hubDisconnected=true;
         clear();
         closeModal();
+        syncConnectionOverlay();
         await reloadSnapshot(true);
         showToast(input.enabled?'连接设置已保存':'已切回本机');
       } catch (err) {
@@ -14243,6 +14253,7 @@ SOFTWARE.
     let checking=false;
     submit.onclick=async ()=>{
       if (checking || submit.disabled) return;
+      if (ui.hubDisconnected) return showToast('连接尚未恢复，答复未提交');
       if (sendingQuestions.has(key)) return showToast('正在提交答复，请勿重复操作');
       if (dismissedQuestions.has(key)) return showToast('该提问已处理，请刷新对话核对');
       const current=currentTarget();
@@ -16206,6 +16217,7 @@ SOFTWARE.
 
   // Serialize dependent writes only within a task. The UI replays them synchronously.
   async function writeQueue(page,node,change,draft) {
+    if (ui.hubDisconnected) return showToast('连接尚未恢复，待发队列未修改');
     const pageId=page.id, nodeId=node.id;
     const ledger = reconcileNodeQueue(pageId,node);
     if (change.op==='merge' && (ledger.writes.length || node.messageQueue.length<2)) return;
@@ -16657,20 +16669,20 @@ SOFTWARE.
   }
 
   async function sendInspectorPrompt({ steer = false } = {}) {
+    if (ui.hubDisconnected) return showToast('连接尚未恢复，草稿已保留');
     let page = activePage();
     const targetNodeId = ui.inspectorNodeId;
     if (!page || !targetNodeId) return;
-    if (!page.nodes.some((n) => n.id === targetNodeId)) {
+    let node=page.nodes.find(n=>n.id===targetNodeId);
+    if (!node) {
       showToast('当前抽屉节点不属于激活工作区，已自动收起');
-      closeInspector();
-      return;
+      return closeInspector();
     }
     const inp = document.getElementById('ins-input');
     const raw = inp.value.trim();
     const browser=browserTurnEnabled() || hasBrowserRule(raw);
     const text=browserText(raw).trim();
     const imageKey=inp.dataset.images;
-    let node=page.nodes.find(n=>n.id===targetNodeId);
     if (isLegacyCodex(node)) return;
     const issue=nativeDraftIssue(page,node,{text,browser,steer}) || browserDraftIssue(page,node,text,browser);
     if (issue) return showToast(issue);
@@ -20006,7 +20018,8 @@ SOFTWARE.
   /* ================= 串行防重入主刷新循环与实时事件订阅 ================= */
   function syncConnectionOverlay() {
     const overlay=byId('sync-note');
-    const offline=Boolean(ui.connecting || ui.snap?.remoteUnavailable || ui.hubDisconnected);
+    // Only startup has no trusted workspace to read. Never make a live drawer inert.
+    const offline=!ui.hasLiveSnapshot && Boolean(ui.connecting || ui.snap?.remoteUnavailable || ui.hubDisconnected);
     overlay.hidden=!offline;
     if (!offline) {
       if (overlay.open) overlay.close();
@@ -20133,6 +20146,27 @@ SOFTWARE.
     }
   }
 
+  function snapshotUnavailable(fallback) {
+    if (!ui.hasLiveSnapshot && fallback) ui.snap=fallback;
+    if (ui.hubDisconnected) {
+      if (!ui.hasLiveSnapshot && fallback) syncConnectionOverlay();
+      return;
+    }
+    ui.hubDisconnected=true;
+    ui.wakePoll?.();
+    if (ui.hasLiveSnapshot) {
+      // Block writes immediately, but keep the last good graph and the reader's focus.
+      ui.outageTimer=setTimeout(()=>{
+        ui.outageVisible=true;
+        byId('ins-connection').hidden=false;
+        renderDeviceStatus();
+      },6000);
+      if (ui.inspectorOpen) updateSendAvailability();
+    }
+    syncConnectionOverlay();
+    if (ui.snap) renderDeviceStatus();
+  }
+
   let hiddenSnapDirty = false;
   async function refreshVisibleChat(resume=false) {
     if (document.hidden || !ui.inspectorOpen || ui.hubDisconnected || ui.snap?.remoteUnavailable) return;
@@ -20171,26 +20205,23 @@ SOFTWARE.
         snapshot=await callHub('mindflow.getSnapshot',{});
       } catch {
         if (stale()) return;
-        ui.hubDisconnected=true;
-        syncConnectionOverlay();
-        if (ui.snap) renderDeviceStatus();
-        return;
+        return snapshotUnavailable();
       }
       if (stale()) return;
+      if (snapshot?.remoteUnavailable || !Array.isArray(snapshot?.pages))
+        return snapshotUnavailable(snapshot?.remoteUnavailable ? snapshot : null);
+      const recovered=ui.hubDisconnected;
+      clearTimeout(ui.outageTimer);
+      ui.outageVisible=false;
+      byId('ins-connection').hidden=true;
+      ui.hasLiveSnapshot=true;
       ui.hubDisconnected=false;
-      if (snapshot.remoteUnavailable) {
-        // Never replace the user's active workspace with the read-only fallback.
-        ui.snap=ui.snap ? {...ui.snap,remoteUnavailable:true,hubConfig:snapshot.hubConfig || ui.snap.hubConfig} : snapshot;
-        syncConnectionOverlay();
-        if (ui.snap) renderDeviceStatus();
-        return;
-      }
       ui.connecting=false;
       ui.snap = snapshot;
       ui.snapshotReceived?.();
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
-      if (previous === ui.inspectorNodeId || !previous) void refreshVisibleChat();
+      if (previous === ui.inspectorNodeId || !previous) void refreshVisibleChat(recovered);
     } catch (err) {
       console.warn('Snapshot refresh warning:', err);
     } finally {
@@ -20302,7 +20333,11 @@ SOFTWARE.
               next.hubMode = 'remote-bridged';
               next.hubConfig = ui.snap.hubConfig;
             }
-            ui.hubDisconnected=false;
+            // A local event is not proof that the remote Hub is reachable again.
+            if (ui.hubDisconnected || next.remoteUnavailable) {
+              scheduleDebouncedReload();
+              return;
+            }
             ui.snap = next;
             ui.snapshotReceived();
             if (document.hidden) { hiddenSnapDirty = true; return; }

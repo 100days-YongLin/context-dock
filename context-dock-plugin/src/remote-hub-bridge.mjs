@@ -12,6 +12,7 @@ import {downloadDelivery} from './direct-delivery-files.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory, journalState, querySqliteJson } from './history.mjs'
+import {workerLink} from './direct-worker-link.mjs'
 import {workerTransport,answerWorkerQuestion,checkAnswer} from './direct-worker-transport.mjs'
 import { buildHandoff } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
@@ -217,8 +218,6 @@ function createEmbeddedConnector(cfg, vaultDir) {
   const key=connectorKey(cfg,vaultDir)
   let projects
   let stopped = false
-  let heartbeatTimer = null
-  let pollAbort = null
   let selectionAck = []
   let seededPagesSent = false
   let acknowledgedShelf, nextShelfSync=0
@@ -430,7 +429,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         result=await verifyDelivery(payload)
       } else if (type==='refreshDirectCatalog') {
         result=await refreshDevice()
-        if (heartbeatInFlight) await heartbeatInFlight
+        if (link.pending) await link.pending
       } else if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
@@ -438,7 +437,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         result=isDirectSid(payload.orcaSessionId) ? await stopDirect(dispatches,payload)
           : await interruptSession(runOrcaJson,dispatches,payload)
         // A heartbeat already on the wire may still contain pre-stop state.
-        if (heartbeatInFlight) await heartbeatInFlight
+        if (link.pending) await link.pending
         await sendHeartbeat()
       } else if (type==='runNode' && runtimeOf(payload.node)==='direct') {
         result=await projects.run(payload,{workerId:cfg.workerId,sync:syncInputsToVault,
@@ -559,139 +558,81 @@ function createEmbeddedConnector(cfg, vaultDir) {
   }
 
   const onCatalog=async()=>{
-    if (heartbeatInFlight) await heartbeatInFlight
+    if (link.pending) await link.pending
     if (!stopped) void sendHeartbeat()
   }
-  let heartbeatInFlight
+  const link=workerLink({
+    heartbeat:pushHeartbeat,transport,
+    hubUrl:cfg.hubUrl,workerId:cfg.workerId,
+    headers:()=>({...headers(),...(nativeOnly && {'x-mindflow-native-worker':'1'})}),
+    unregistered(){acknowledgedShelf=undefined},
+    failed(error) {
+      acknowledgedShelf=undefined
+      liveBridgeStatus={connected:false,error}
+    }
+  })
   function sendHeartbeat() {
-    if (!projects) return initialPromise
-    heartbeatInFlight ??= pushHeartbeat().finally(()=>{ heartbeatInFlight=null })
-    return heartbeatInFlight
+    return projects?link.send():initialPromise
   }
 
-  async function pushHeartbeat() {
+  async function pushHeartbeat(receive) {
     if (stopped) return
-    try {
-      const [cat, agentRes] = await Promise.all([
-        nativeOnly ? {projects:[],models:[]} : collectCatalog(),
-        nativeOnly ? {agents:[],offline:true} : orcaPresence(runOrcaJson,!seededPagesSent)
-      ])
-      const index = nativeOnly ? {agents:[],projects:[]} : await indexOrca(cat.projects, agentRes.agents || [])
-      const vaultTel = collectVaultTelemetry()
+    const [cat, agentRes] = await Promise.all([
+      nativeOnly ? {projects:[],models:[]} : collectCatalog(),
+      nativeOnly ? {agents:[],offline:true} : orcaPresence(runOrcaJson,!seededPagesSent)
+    ])
+    const index = nativeOnly ? {agents:[],projects:[]} : await indexOrca(cat.projects, agentRes.agents || [])
+    const vaultTel = collectVaultTelemetry()
 
-      if (stopped) return
-      // Hub retains shelfByWorker when shelf is omitted. Retry a lost ACK
-      // and periodically send a full copy even if no item has changed.
-      const shelfHash=vaultTel.shelf && crypto.createHash('sha256').update(JSON.stringify(vaultTel.shelf)).digest('hex')
-      const sendShelf=shelfHash && (shelfHash!==acknowledgedShelf || Date.now()>=nextShelfSync)
-      const agents=index.agents.filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents())
-      const device=directDevice()
-      const heartbeat=new AbortController()
-      const res = await fetchWithTimeout(
-        `${cfg.hubUrl}/api/worker/heartbeat`,
-        {
-          method: 'POST',redirect:'error',
-          headers: {...headers(),'x-mindflow-desktop':desktopKey},
-          body: JSON.stringify({
-            workerId: cfg.workerId,
-            label: cfg.workerName,
-            activity:transport.activity(),
-            selectionAck,
-            capabilities: { directCommands:true, refreshDirect:true, ...device, ...projects.capabilities, nativeOnly,
-              backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(), orcaAvailable:!agentRes.offline, chatHandoff:!nativeOnly, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: !nativeOnly, managedInputs: true,
-              feishuSync: true
-            },
-            agents,
-            models: cat.models,
-            projects: projects.catalog(index.projects),
-            ...(sendShelf && {shelf:vaultTel.shelf,shelfAuthoritative:true}),
-            outputsBySession: vaultTel.outputsBySession,
-            seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
-          })
-        },7000,heartbeat
-      )
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      // Preserve the short heartbeat header timeout while allowing a job body.
-      const bodyTimer=setTimeout(()=>heartbeat.abort(),30000)
-      const data=await res.json().finally(()=>clearTimeout(bodyTimer))
-      if (stopped) return
-      if (data?.ok===false) throw Error('Hub 未确认心跳')
-      projects.observe(data.projectSync,agents)
-      if (sendShelf) {
-        acknowledgedShelf=shelfHash
-        nextShelfSync=Date.now()+60000
-      }
-      if (vaultTel.shelf) seededPagesSent = true
-      liveBridgeStatus = { connected: true, error: '' }
-      transport.flush()
-      selectionAck = []
-      for (const change of data.selections || []) {
-        if (nativeOnly && !isDirectSid(change.sid)) continue
-        try {
-          syncInputsToVault(change.sid,change,change.workDir)
-          selectionAck.push(change.revision)
-        } catch {
-          // Leave this revision unacknowledged. Other jobs must still be delivered.
-          console.warn('MindFlow 资料未能写入，将在下次心跳重试')
-        }
-      }
-      if (Array.isArray(data.jobs)) {
-        for (const job of data.jobs) void transport.accept(job)
-      }
-    } catch (err) {
-      if (stopped) return
-      acknowledgedShelf=undefined
-      liveBridgeStatus = {
-        connected: false,
-        error: err instanceof Error ? err.message : String(err)
+    if (stopped) return
+    // Hub retains shelfByWorker when shelf is omitted. Retry a lost ACK
+    // and periodically send a full copy even if no item has changed.
+    const shelfHash=vaultTel.shelf && crypto.createHash('sha256').update(JSON.stringify(vaultTel.shelf)).digest('hex')
+    const sendShelf=shelfHash && (shelfHash!==acknowledgedShelf || Date.now()>=nextShelfSync)
+    const agents=index.agents.filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents())
+    const device=directDevice()
+    const data=await receive({
+      method:'POST',
+      headers: {...headers(),'x-mindflow-desktop':desktopKey},
+      body: JSON.stringify({
+        workerId: cfg.workerId,
+        label: cfg.workerName,
+        activity:transport.activity(),
+        selectionAck,
+        capabilities: { directCommands:true, refreshDirect:true, ...device, ...projects.capabilities, nativeOnly,
+          backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(), orcaAvailable:!agentRes.offline, chatHandoff:!nativeOnly, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: !nativeOnly, managedInputs: true,
+          feishuSync: true
+        },
+        agents,
+        models: cat.models,
+        projects: projects.catalog(index.projects),
+        ...(sendShelf && {shelf:vaultTel.shelf,shelfAuthoritative:true}),
+        outputsBySession: vaultTel.outputsBySession,
+        seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
+      })
+    })
+    if (stopped) return
+    projects.observe(data.projectSync,agents)
+    if (sendShelf) {
+      acknowledgedShelf=shelfHash
+      nextShelfSync=Date.now()+60000
+    }
+    if (vaultTel.shelf) seededPagesSent = true
+    liveBridgeStatus = { connected: true, error: '' }
+    transport.flush()
+    selectionAck = []
+    for (const change of data.selections || []) {
+      if (nativeOnly && !isDirectSid(change.sid)) continue
+      try {
+        syncInputsToVault(change.sid,change,change.workDir)
+        selectionAck.push(change.revision)
+      } catch {
+        // Leave this revision unacknowledged. Other jobs must still be delivered.
+        console.warn('MindFlow 资料未能写入，将在下次心跳重试')
       }
     }
-  }
-
-  async function longPollLoop() {
-    while (!stopped) {
-      let pollTimeout = null
-      try {
-        pollAbort = new AbortController()
-        const ctrl = pollAbort
-        pollTimeout = setTimeout(() => ctrl.abort(), 20000)
-        pollTimeout.unref?.()
-        const res = await fetch(
-          `${cfg.hubUrl}/api/worker/poll?workerId=${encodeURIComponent(cfg.workerId)}`,
-          {
-            method: 'GET', redirect:'error',
-            headers: {...headers(),...(nativeOnly && {'x-mindflow-native-worker':'1'})},
-            signal: ctrl.signal
-          }
-        )
-        if (!res.ok) {
-          await new Promise((r) => setTimeout(r, 1200))
-          continue
-        }
-        // The Hub may hold headers for 15s. Give claimed attachments a fresh
-        // transfer budget, rather than aborting the body with the idle timer.
-        clearTimeout(pollTimeout)
-        pollTimeout=setTimeout(()=>ctrl.abort(),30000)
-        pollTimeout.unref?.()
-        const data = await res.json()
-        clearTimeout(pollTimeout)
-        if (stopped) break
-        if (data?.unregistered) {
-          acknowledgedShelf=undefined
-          await sendHeartbeat()
-          await new Promise((r) => setTimeout(r, 200))
-          continue
-        }
-        transport.flush()
-        if (Array.isArray(data.jobs) && data.jobs.length > 0) {
-          for (const job of data.jobs) void transport.accept(job)
-        }
-      } catch {
-        if (stopped) break
-        await new Promise((r) => setTimeout(r, 600))
-      } finally {
-        if (pollTimeout) clearTimeout(pollTimeout)
-      }
+    if (Array.isArray(data.jobs)) {
+      for (const job of data.jobs) void transport.accept(job)
     }
   }
 
@@ -700,10 +641,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       if (stopped) return loaded.close()
       projects=loaded
       catalogEvents.addEventListener('ready',onCatalog,{once:true})
-      heartbeatTimer=setInterval(()=>{void sendHeartbeat()},4500)
-      heartbeatTimer.unref?.()
-      await sendHeartbeat()
-      if (!stopped) void longPollLoop()
+      await link.start()
     },()=>{
       if (!stopped) liveBridgeStatus={connected:false,error:'请检查内嵌 Worker 项目配置及安装文件'}
     })
@@ -716,13 +654,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
       catalogEvents.removeEventListener('ready',onCatalog)
       stopped = true
       projects?.close()
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer)
-        heartbeatTimer = null
-      }
-      try {
-        pollAbort?.abort()
-      } catch {}
+      link.stop()
     }
   }
 }

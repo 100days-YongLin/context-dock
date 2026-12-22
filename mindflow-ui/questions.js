@@ -147,6 +147,7 @@
     let checking=false;
     submit.onclick=async ()=>{
       if (checking || submit.disabled) return;
+      if (ui.hubDisconnected) return showToast('连接尚未恢复，答复未提交');
       if (sendingQuestions.has(key)) return showToast('正在提交答复，请勿重复操作');
       if (dismissedQuestions.has(key)) return showToast('该提问已处理，请刷新对话核对');
       const current=currentTarget();

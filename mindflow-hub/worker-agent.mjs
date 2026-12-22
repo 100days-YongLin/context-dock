@@ -17,6 +17,7 @@ import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import {downloadDelivery} from './direct-delivery-files.mjs'
+import {workerLink} from './direct-worker-link.mjs'
 import {workerTransport,answerWorkerQuestion,checkAnswer} from './direct-worker-transport.mjs'
 import { buildHandoff } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
@@ -142,8 +143,6 @@ export function startMindflowWorkerConnector({
   })
 
   let stopped = false
-  let heartbeatTimer = null
-  let pollAbort = null
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
   let modelsFetchedAt = 0
   let dynamicModels = DEFAULT_MODELS
@@ -460,7 +459,7 @@ export function startMindflowWorkerConnector({
         result=scoped ? scoped.verifyDelivery(payload) : await verifyDelivery(payload)
       } else if (type==='refreshDirectCatalog') {
         result=await withWorkerHub({nativeCodex},refreshDevice)
-        if (heartbeatInFlight) await heartbeatInFlight
+        if (link.pending) await link.pending
       } else if (type === 'renameOrca') {
         result = await renameOrca(runOrcaJson, payload)
         catalogCache.fetchedAt = 0
@@ -468,7 +467,7 @@ export function startMindflowWorkerConnector({
         result=isDirectSid(payload.orcaSessionId) ? await stopDirect(dispatches,payload)
           : await interruptSession(runOrcaJson,dispatches,payload)
         // A heartbeat already on the wire may still contain pre-stop state.
-        if (heartbeatInFlight) await heartbeatInFlight
+        if (link.pending) await link.pending
         await sendHeartbeat()
       } else if (type==='runNode' && runtimeOf(payload.node)==='direct') {
         const route={hubUrl:cleanHub,token,workerId:finalWorkerId,workerName:defaultLabel,nativeCodex:!!scoped || !!payload.projectSnapshot}
@@ -612,149 +611,86 @@ export function startMindflowWorkerConnector({
   }
 
   const onCatalog=async()=>{
-    if (heartbeatInFlight) await heartbeatInFlight
+    if (link.pending) await link.pending
     if (!stopped) void sendHeartbeat()
   }
   catalogEvents.addEventListener('ready',onCatalog,{once:true})
-  let heartbeatInFlight
-  function sendHeartbeat() {
-    heartbeatInFlight ??= pushHeartbeat().finally(()=>{ heartbeatInFlight=null })
-    return heartbeatInFlight
-  }
-
-  async function pushHeartbeat() {
-    if (stopped) return
-    try {
-      const [cat, agentRes, vaultTel] = await Promise.all([
-        nativeOnly || nativeCodex ? {models:[],projects:[]} : refreshLocalCatalogIfNeeded(),
-        nativeOnly || nativeCodex ? {agents:[],offline:true} : orcaPresence(runOrcaJson,!seededPagesSent),
-        collectVaultTelemetry()
-      ])
-
-      const { indexOrca } = await helpersPromise
-      const index = indexOrca ? await indexOrca(cat.projects,agentRes.agents || []) : null
-      if (stopped) return
-      const device=withWorkerHub({nativeCodex},directDevice)
-      const agents=(index?.agents || agentRes.agents || [])
-        .filter(a=>!JSON.stringify(a).includes('/.mindflow-custom-'))
-        .filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(native ? directAgents().filter(native.owns) : directAgents())
-      const res = await fetch(`${cleanHub}/api/worker/heartbeat`, {
-        method: 'POST',redirect:'error',signal:AbortSignal.timeout(37000),
-        headers: authHeaders(),
-        body: JSON.stringify({
-          workerId: finalWorkerId,
-          label: defaultLabel,
-          activity:transport.activity(),
-          selectionAck,
-          capabilities: { directCommands:true, refreshDirect:true, ...device, nativeOnly, nativeCatalog:nativeOnly || nativeCodex, orcaAvailable:!agentRes.offline,
-            backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
-            ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
-            chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
-            feishuSync: vaultTel.hasFeishuSync
-          },
-          agents,
-          models: cat.models,
-          projects: [...projects].map(([id,workDir])=>({
-            id,workDir,title:/^mf-[0-9a-f]{24}$/i.test(id) ? path.basename(workDir).normalize('NFC').replace(/^mf-[0-9a-f]{24}$/i,'') : id
-          }))
-            .concat((index?.projects || cat.projects).filter(p=>!projects.has(p.id))),
-          shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
-          shelfAuthoritative: vaultTel.shelfAuthoritative,
-          outputsBySession: vaultTel.outputsBySession,
-          seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
-        })
-      })
-
-      if (!res.ok) {
-        throw new Error(`Hub HTTP ${res.status}`)
-      }
-      const data = await res.json()
-      if (stopped) return
-      if (data?.ok===false) throw Error('Hub 未确认心跳')
-      if (projectSync) {
-        advertised=new Map(agents.map(a=>[a.orcaSessionId,a]))
-        void projectSync.observe(data.projectSync)
-      }
-      seededPagesSent = true
-      onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
-      transport.flush()
-      selectionAck = []
-      for (const change of data.selections || []) {
-        if (nativeOnly && !isDirectSid(change.sid)) continue
-        try {
-          await syncInputsIntoLocalVaultIfAvailable(change.sid,change,change.workDir)
-          selectionAck.push(change.revision)
-        } catch {
-          // Leave this revision unacknowledged. Other jobs must still be delivered.
-          console.warn('MindFlow 资料未能写入，将在下次心跳重试')
-        }
-      }
-      if (Array.isArray(data.jobs)) {
-        for (const job of data.jobs) void transport.accept(job)
-      }
-    } catch (err) {
-      onStatusChange?.({
-        connected: false,
-        hubUrl: cleanHub,
-        workerId: finalWorkerId,
-        error: err instanceof Error ? err.message : String(err)
-      })
+  const link=workerLink({
+    heartbeat:pushHeartbeat,transport,
+    hubUrl:cleanHub,workerId:finalWorkerId,interval:heartbeatIntervalMs,
+    headers:()=>({...authHeaders(),...(nativeOnly && {'x-mindflow-native-worker':'1'})}),
+    failed(error) {
+      onStatusChange?.({connected:false,hubUrl:cleanHub,workerId:finalWorkerId,error})
     }
-  }
-
-  async function longPollLoop() {
-    while (!stopped) {
-      let pollTimeout = null
-      try {
-        pollAbort = new AbortController()
-        const ctrl = pollAbort
-        pollTimeout = setTimeout(() => ctrl.abort(), 20000)
-        pollTimeout.unref?.()
-        const res = await fetch(
-          `${cleanHub}/api/worker/poll?workerId=${encodeURIComponent(finalWorkerId)}`,
-          {
-            method: 'GET', redirect:'error',
-            headers: {...authHeaders(),...(nativeOnly && {'x-mindflow-native-worker':'1'})},
-            signal: ctrl.signal
-          }
-        )
-        if (!res.ok) {
-          await new Promise((r) => setTimeout(r, 1200))
-          continue
-        }
-        // The Hub may hold headers for 15s. Give claimed attachments a fresh
-        // transfer budget, rather than aborting the body with the idle timer.
-        clearTimeout(pollTimeout)
-        pollTimeout=setTimeout(()=>ctrl.abort(),30000)
-        pollTimeout.unref?.()
-        const data = await res.json()
-        clearTimeout(pollTimeout)
-        if (stopped) break
-        if (data?.unregistered) {
-          await sendHeartbeat()
-          await new Promise((r) => setTimeout(r, 200))
-          continue
-        }
-        transport.flush()
-        if (Array.isArray(data.jobs) && data.jobs.length > 0) {
-          for (const job of data.jobs) void transport.accept(job)
-        }
-      } catch {
-        if (stopped) break
-        await new Promise((r) => setTimeout(r, 600))
-      } finally {
-        if (pollTimeout) clearTimeout(pollTimeout)
-      }
-    }
-  }
-
-  void sendHeartbeat().then(() => {
-    if (!stopped) void longPollLoop()
   })
-  heartbeatTimer = setInterval(() => {
-    void sendHeartbeat()
-  }, heartbeatIntervalMs)
-  heartbeatTimer.unref?.()
+  function sendHeartbeat() { return link.send() }
+
+  async function pushHeartbeat(receive) {
+    if (stopped) return
+    const [cat, agentRes, vaultTel] = await Promise.all([
+      nativeOnly || nativeCodex ? {models:[],projects:[]} : refreshLocalCatalogIfNeeded(),
+      nativeOnly || nativeCodex ? {agents:[],offline:true} : orcaPresence(runOrcaJson,!seededPagesSent),
+      collectVaultTelemetry()
+    ])
+
+    const { indexOrca } = await helpersPromise
+    const index = indexOrca ? await indexOrca(cat.projects,agentRes.agents || []) : null
+    if (stopped) return
+    const device=withWorkerHub({nativeCodex},directDevice)
+    const agents=(index?.agents || agentRes.agents || [])
+      .filter(a=>!JSON.stringify(a).includes('/.mindflow-custom-'))
+      .filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(native ? directAgents().filter(native.owns) : directAgents())
+    const data=await receive({
+      method:'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        workerId: finalWorkerId,
+        label: defaultLabel,
+        activity:transport.activity(),
+        selectionAck,
+        capabilities: { directCommands:true, refreshDirect:true, ...device, nativeOnly, nativeCatalog:nativeOnly || nativeCodex, orcaAvailable:!agentRes.offline,
+          backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
+          ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
+          chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          feishuSync: vaultTel.hasFeishuSync
+        },
+        agents,
+        models: cat.models,
+        projects: [...projects].map(([id,workDir])=>({
+          id,workDir,title:/^mf-[0-9a-f]{24}$/i.test(id) ? path.basename(workDir).normalize('NFC').replace(/^mf-[0-9a-f]{24}$/i,'') : id
+        }))
+          .concat((index?.projects || cat.projects).filter(p=>!projects.has(p.id))),
+        shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
+        shelfAuthoritative: vaultTel.shelfAuthoritative,
+        outputsBySession: vaultTel.outputsBySession,
+        seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
+      })
+    })
+    if (stopped) return
+    if (projectSync) {
+      advertised=new Map(agents.map(a=>[a.orcaSessionId,a]))
+      void projectSync.observe(data.projectSync)
+    }
+    seededPagesSent = true
+    onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
+    transport.flush()
+    selectionAck = []
+    for (const change of data.selections || []) {
+      if (nativeOnly && !isDirectSid(change.sid)) continue
+      try {
+        await syncInputsIntoLocalVaultIfAvailable(change.sid,change,change.workDir)
+        selectionAck.push(change.revision)
+      } catch {
+        // Leave this revision unacknowledged. Other jobs must still be delivered.
+        console.warn('MindFlow 资料未能写入，将在下次心跳重试')
+      }
+    }
+    if (Array.isArray(data.jobs)) {
+      for (const job of data.jobs) void transport.accept(job)
+    }
+  }
+
+  void link.start()
 
   return {
     workerId: finalWorkerId,
@@ -767,13 +703,7 @@ export function startMindflowWorkerConnector({
       projectSync?.close()
       syncStop.abort()
       if (drain) transport.drain()
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer)
-        heartbeatTimer = null
-      }
-      try {
-        pollAbort?.abort()
-      } catch {}
+      link.stop()
     }
   }
 }
@@ -794,17 +724,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     vaultDir: args.vaultDir || process.env.CONTEXT_DOCK_VAULT || '',
     orcaBin: args.orcaBin || DEFAULT_ORCA_BIN,
     nativeCodex: args.nativeCodex,
-    onStatusChange(st) {
-      if (!st.connected) {
-        console.warn(`[MindFlow Worker] Waiting for Hub (${st.hubUrl}): ${st.error}`)
-      }
-    }
   })
 
   // Let pending I/O and receipt timers finish naturally; a forced exit here
   // would turn a successful send into an unconfirmed Hub timeout.
   process.once('SIGTERM',()=>handle.stop({drain:true}))
-  console.log(
-    `[MindFlow Worker] Started "${handle.workerName}" (${handle.workerId}) -> ${handle.hubUrl}`
-  )
+  console.log(new Date().toISOString()+' [MindFlow Worker] started')
 }

@@ -1017,6 +1017,7 @@
 
   // Serialize dependent writes only within a task. The UI replays them synchronously.
   async function writeQueue(page,node,change,draft) {
+    if (ui.hubDisconnected) return showToast('连接尚未恢复，待发队列未修改');
     const pageId=page.id, nodeId=node.id;
     const ledger = reconcileNodeQueue(pageId,node);
     if (change.op==='merge' && (ledger.writes.length || node.messageQueue.length<2)) return;
@@ -1468,20 +1469,20 @@
   }
 
   async function sendInspectorPrompt({ steer = false } = {}) {
+    if (ui.hubDisconnected) return showToast('连接尚未恢复，草稿已保留');
     let page = activePage();
     const targetNodeId = ui.inspectorNodeId;
     if (!page || !targetNodeId) return;
-    if (!page.nodes.some((n) => n.id === targetNodeId)) {
+    let node=page.nodes.find(n=>n.id===targetNodeId);
+    if (!node) {
       showToast('当前抽屉节点不属于激活工作区，已自动收起');
-      closeInspector();
-      return;
+      return closeInspector();
     }
     const inp = document.getElementById('ins-input');
     const raw = inp.value.trim();
     const browser=browserTurnEnabled() || hasBrowserRule(raw);
     const text=browserText(raw).trim();
     const imageKey=inp.dataset.images;
-    let node=page.nodes.find(n=>n.id===targetNodeId);
     if (isLegacyCodex(node)) return;
     const issue=nativeDraftIssue(page,node,{text,browser,steer}) || browserDraftIssue(page,node,text,browser);
     if (issue) return showToast(issue);

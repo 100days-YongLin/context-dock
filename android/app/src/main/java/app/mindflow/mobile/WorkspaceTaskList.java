@@ -93,7 +93,6 @@ final class WorkspaceTaskList extends BaseAdapter {
         final TextView title=w.text("",14,w.fg,true),status=w.line("",11,style.secondary,true);
         final TextView meta=w.line("",12,w.muted,false),time=w.line("",11,w.muted,false);
         final TextView summary=w.text("",12,style.secondary,false),queue=w.line("",12,w.accent,true);
-        final GradientDrawable dot=w.pill(style.secondary,4);
 
         Row() {
             super(w.activity);
@@ -103,8 +102,6 @@ final class WorkspaceTaskList extends BaseAdapter {
             LinearLayout head=w.box(false);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
-            dot.setBounds(0,0,w.dp(6),w.dp(6));
-            title.setCompoundDrawablesRelative(dot,null,null,null);
             title.setCompoundDrawablePadding(w.dp(6));
             head.addView(title,WorkspaceWidgets.grow());
             w.pad(status,6,1);
@@ -142,7 +139,8 @@ final class WorkspaceTaskList extends BaseAdapter {
             status.setText(WorkspaceWidgets.taskStatus(c));
             status.setTextColor(ink);
             ((GradientDrawable)status.getBackground()).setColor(style.fill(ink));
-            dot.setColor(ink);
+            RunningLight.row(this,w,c.executing);
+            RunningLight.indicator(title,w,c.executing,ink);
             String model=WorkspaceCardStyle.model(c);
             String machine=str(node,"host").trim();
             meta.setText(machine.isEmpty()?model:model+"  ·  "+machine);

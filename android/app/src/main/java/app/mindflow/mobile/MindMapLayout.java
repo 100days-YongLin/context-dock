@@ -24,7 +24,7 @@ final class MindMapLayout {
     static final class Card {
         final JSONObject node;
         final String id, title, state;
-        final boolean pending;
+        final boolean pending,executing;
         final List<Card> children=new ArrayList<>();
         final LinkedHashSet<Card> extra=new LinkedHashSet<>();
         Card parent;
@@ -39,6 +39,7 @@ final class MindMapLayout {
             title=name.isEmpty() ? "未命名任务" : name;
             state=str(node,"liveState");
             pending=node.optBoolean("hasPendingQuestion") && !terminal();
+            executing=RunningState.executing(node);
         }
 
         boolean terminal() {

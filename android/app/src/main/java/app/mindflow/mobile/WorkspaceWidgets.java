@@ -113,8 +113,8 @@ final class WorkspaceWidgets {
         return icon;
     }
 
-    void stateBadge(TextView badge,String state) {
-        if (state.equals(badge.getTag())) return;
+    void stateBadge(TextView badge,String state,boolean running) {
+        if (state.equals(badge.getTag()) && running==RunningLight.hasOrbit(badge)) return;
         badge.setTag(state);
         int color=muted, fill=recessed;
         switch (state) {
@@ -134,9 +134,7 @@ final class WorkspaceWidgets {
         badge.setText(WorkspaceProtocol.label(state));
         badge.setTextColor(color);
         badge.setBackground(pill(fill,12));
-        GradientDrawable dot=pill(color,4);
-        dot.setBounds(0,0,dp(6),dp(6));
-        badge.setCompoundDrawablesRelative(dot,null,null,null);
+        RunningLight.indicator(badge,this,running,color);
         badge.setCompoundDrawablePadding(dp(5));
         pad(badge,8,2);
     }
@@ -299,7 +297,7 @@ final class WorkspaceWidgets {
         if (!(badge.getTag() instanceof String state)) return;
         CharSequence label=badge.getText();
         badge.setTag(null);
-        stateBadge(badge,state);
+        stateBadge(badge,state,RunningLight.hasOrbit(badge));
         badge.setText(label);
     }
 

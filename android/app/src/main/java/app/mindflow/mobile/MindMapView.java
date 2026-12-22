@@ -22,6 +22,7 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.function.Consumer;
 
@@ -127,7 +128,7 @@ public final class MindMapView extends FrameLayout {
         enlarged.clear();
         board.style=new WorkspaceCardStyle(w);
         updateBar();
-        board.invalidate();
+        board.redraw();
     }
 
     public void submit(JSONObject page) {
@@ -142,7 +143,7 @@ public final class MindMapView extends FrameLayout {
             selected=graph.roots.isEmpty()?"":graph.roots.get(0).id;
         if (reset || graph.roots.isEmpty()) board.reset();
         updateBar();
-        board.invalidate();
+        board.redraw();
     }
 
     MindMapLayout layoutSnapshot() { return graph; }
@@ -154,7 +155,7 @@ public final class MindMapView extends FrameLayout {
         pageId=selected="";
         board.reset();
         updateBar();
-        board.invalidate();
+        board.redraw();
     }
 
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
@@ -217,7 +218,7 @@ public final class MindMapView extends FrameLayout {
             text.setTextScaleX(BADGE_SCALE);
             text.setTextSize(badgeSize);
             status=WorkspaceWidgets.taskStatus(c);
-            statusWidth=text.measureText(status)+8;
+            statusWidth=text.measureText(status)+(c.executing?12:8);
             String machine=str(c.node,"host").trim();
             String value=WorkspaceCardStyle.model(c);
             // Keep status intact. Shorten the engine name before dropping any device text.
@@ -249,7 +250,10 @@ public final class MindMapView extends FrameLayout {
         }
     }
 
-    private final class Board extends View {
+    private final class Board extends FrameLayout {
+        // This child has its own display list. Its frames never rebuild labels, edges or the grid.
+        private final View lights;
+        private final ArrayList<Card> visibleRuns=new ArrayList<>();
         private final float density=getResources().getDisplayMetrics().density;
         private final int slop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -266,8 +270,41 @@ public final class MindMapView extends FrameLayout {
 
         Board(Activity activity) {
             super(activity);
+            setWillNotDraw(false);
+            lights=new View(activity);
+            lights.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            lights.setBackground(new RunningLight(w,false) {
+                private final RunningLight orbit=new RunningLight(w,true);
+
+                @Override protected boolean paint(Canvas canvas,long now) {
+                    if (visibleRuns.isEmpty()) return false;
+                    Paint pen=brush(now),ring=orbit.brush(now);
+                    ring.setStrokeWidth(.95f);
+                    canvas.save();
+                    canvas.translate(tx,ty);
+                    canvas.scale(scale,scale);
+                    pen.setStrokeWidth(1.45f);
+                    for (int i=0;i<visibleRuns.size();i++) {
+                        Card card=visibleRuns.get(i);
+                        canvas.save();
+                        canvas.translate(card.x+WIDTH/2f,card.y+HEIGHT/2f);
+                        canvas.drawRoundRect(-WIDTH/2f,-HEIGHT/2f,WIDTH/2f,HEIGHT/2f,6,6,pen);
+                        canvas.translate(11-WIDTH/2f,30-HEIGHT/2f);
+                        canvas.drawCircle(0,0,3.25f,ring);
+                        canvas.restore();
+                    }
+                    canvas.restore();
+                    return true;
+                }
+            });
+            addView(lights,-1,-1);
             setClickable(true);
             setContentDescription("任务导图，拖动平移，双指缩放，点按任务打开");
+        }
+
+        void redraw() {
+            lights.invalidate();
+            invalidate();
         }
 
         void reset() {
@@ -300,7 +337,7 @@ public final class MindMapView extends FrameLayout {
                 ty=getHeight()/2f-(root.y+HEIGHT/2f)*scale;
                 if (graph.height*scale<=getHeight()-32*density) ty=(getHeight()-graph.height*scale)/2-graph.top*scale;
             }
-            invalidate();
+            redraw();
         }
 
         void showLastColumn() {
@@ -312,7 +349,7 @@ public final class MindMapView extends FrameLayout {
             ty=getHeight()/2f-(target.y+HEIGHT/2f)*scale;
             fitted=false;
             placed=true;
-            invalidate();
+            redraw();
         }
 
         @Override protected void onSizeChanged(int width,int height,int oldW,int oldH) {
@@ -346,6 +383,7 @@ public final class MindMapView extends FrameLayout {
         }
 
         @Override protected void onDraw(Canvas canvas) {
+            visibleRuns.clear();
             grid(canvas);
             if (graph.roots.isEmpty()) {
                 font(15,w.muted,false);
@@ -367,6 +405,7 @@ public final class MindMapView extends FrameLayout {
                 if (c.x>right+4 || c.x+WIDTH<left-4 || c.y>bottom+4 || c.y+HEIGHT<top-4) continue;
                 canvas.save();
                 canvas.translate(c.x,c.y);
+                if (c.executing && scale>=.35f*density) visibleRuns.add(c);
                 drawCard(canvas,c);
                 canvas.restore();
             }
@@ -466,11 +505,12 @@ public final class MindMapView extends FrameLayout {
             paint.setColor(style.fill(row.ink));
             canvas.drawRoundRect(6,24,6+row.statusWidth,36,6,6,paint);
             paint.setColor(row.ink);
-            canvas.drawCircle(9,30,1.55f,paint);
+            if (c.executing) canvas.drawCircle(11,30,1,paint);
+            else canvas.drawCircle(9,30,1.55f,paint);
             font(row.badgeSize,row.ink,false);
             text.setTextScaleX(BADGE_SCALE);
             float baseline=30+row.badgeSize*.34f;
-            canvas.drawText(row.status,12,baseline,text);
+            canvas.drawText(row.status,c.executing?16:12,baseline,text);
             float x=8+row.statusWidth;
             paint.setColor(style.fill(row.modelInk));
             canvas.drawRoundRect(x,24,x+row.modelWidth,36,6,6,paint);
@@ -526,7 +566,7 @@ public final class MindMapView extends FrameLayout {
                 ty=y-(lastY-ty)*next/scale;
                 scale=next;
                 fitted=false;
-                invalidate();
+                redraw();
             }
             lastX=x; lastY=y; span=distance;
         }
@@ -560,7 +600,7 @@ public final class MindMapView extends FrameLayout {
                             && pressedSession.equals(str(target.node,"orcaSessionId"))
                             && pressedRuntime.equals(str(target.node,"runtime"))) {
                         selected=target.id;
-                        invalidate();
+                        redraw();
                         performClick();
                     }
                     pressed="";

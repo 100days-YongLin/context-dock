@@ -1155,14 +1155,14 @@ public final class WorkspaceView extends FrameLayout {
         String state=task.state;
         badge.setVisibility(VISIBLE);
         boolean children=waitingForChildren();
-        w.stateBadge(badge,children?"waiting":state);
+        w.stateBadge(badge,children?"waiting":state,task.running && !task.unavailable && RunningState.executing(node));
         // Both statuses share the amber style. Restore the real question label
         // even when stateBadge reuses its cached style.
         setLabel(badge,children?"等待子任务":label(state));
         boolean settings=canConfigure();
         boolean transfer=handoff(node), ready=canStartThread();
         if (transfer || unconfirmed(node)) {
-            w.stateBadge(badge,"waiting");
+            w.stateBadge(badge,"waiting",false);
             setLabel(badge,unconfirmed(node) || task.blocked?"待核对":"待接手");
         }
         setLabel(subtitle,settings && (historical(node) || task.unavailable || transfer)

@@ -272,7 +272,9 @@ final class ActiveOverview extends LinearLayout {
             meta.setVisibility(meta.length()>0?VISIBLE:GONE);
             meta.setTextColor(WorkspaceWidgets.queueIssue(task.summary)?w.warning:w.muted);
             status.setTag(null);
-            w.stateBadge(status,task.state);
+            boolean running=RunningState.executing(task.summary);
+            RunningLight.row(this,w,running);
+            w.stateBadge(status,task.state,running);
             if (task.waiting) status.setText("待答");
             w.style(jump,false);
             w.pad(jump,9,0);

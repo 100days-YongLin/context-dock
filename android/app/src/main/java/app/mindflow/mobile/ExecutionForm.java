@@ -3,6 +3,7 @@ package app.mindflow.mobile;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,7 +31,7 @@ final class ExecutionForm {
         selectedWorker=worker;
         selectedModel=model;
         this.catalog=catalog;
-        w.pad(form,20,8);
+        form.setPadding(w.dp(20),w.dp(6),w.dp(20),w.dp(16));
         workers=choice("执行机");
         access=taskLimit(catalog).isEmpty()?null:new ComposerExecution.TaskAccess(w,catalog);
         if (access!=null) form.addView(access,-1,-2);
@@ -44,12 +45,15 @@ final class ExecutionForm {
     }
 
     Spinner choice(String title) {
-        TextView caption=w.text(title,13,w.muted,true);
+        TextView caption=w.text(title,14,w.fg,true);
+        caption.setPadding(0,w.dp(11),0,w.dp(5));
         form.addView(caption);
         Spinner spinner=new Spinner(activity);
         spinner.setTag(caption);
         spinner.setContentDescription(title);
-        form.addView(spinner,-1,w.dp(48));
+        spinner.setMinimumHeight(w.dp(48));
+        spinner.setPopupBackgroundDrawable(w.outlined(w.surface,12));
+        form.addView(spinner,-1,-2);
         return spinner;
     }
 
@@ -58,6 +62,7 @@ final class ExecutionForm {
         box.setText(text);
         box.setTextColor(w.fg);
         box.setChecked(checked);
+        box.setMinHeight(w.dp(48));
         form.addView(box,-1,-2);
         return box;
     }
@@ -74,8 +79,19 @@ final class ExecutionForm {
             if (id.equals(selected)) index=i;
         }
         spinner.setOnItemSelectedListener(null);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(activity,android.R.layout.simple_spinner_item,labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(activity,android.R.layout.simple_spinner_item,labels) {
+            private TextView value(int i,boolean popup) {
+                boolean selected=!popup || i==spinner.getSelectedItemPosition();
+                TextView value=w.text(getItem(i),15,selected?w.accent:w.fg,selected);
+                value.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                value.setMinHeight(w.dp(48));
+                w.pad(value,popup?16:4,8);
+                if (popup && selected) value.setBackground(w.pill(w.soft,10));
+                return value;
+            }
+            @Override public View getView(int i,View recycled,ViewGroup parent) { return value(i,false); }
+            @Override public View getDropDownView(int i,View recycled,ViewGroup parent) { return value(i,true); }
+        };
         spinner.setAdapter(adapter);
         spinner.setEnabled(!labels.isEmpty());
         spinner.setSelection(index,false);
@@ -120,27 +136,39 @@ final class ExecutionForm {
     AlertDialog show(java.util.function.Consumer<JSONObject> save) {
         workerRows=onlineWorkers(catalog);
         if (workerRows.length()==0) {
-            return new AlertDialog.Builder(activity).setTitle("暂无可用的执行机")
-                .setMessage(unavailableWorkers(catalog)).setPositiveButton("知道了",null).show();
+            WorkspaceSheet empty=new WorkspaceSheet(w,"暂无可用的执行机");
+            String reason=unavailableWorkers(catalog);
+            TextView message=w.text(reason.isEmpty()?"请检查执行设备的连接，刷新任务后重试。":reason,15,w.fg,false);
+            w.pad(message,20,18);
+            empty.content(message);
+            empty.action(AlertDialog.BUTTON_POSITIVE,"知道了",empty::dismiss);
+            empty.show();
+            return empty;
         }
         fill(workers,workerRows,selectedWorker,this::loadModels);
-        ScrollView scroll=new ScrollView(activity);
-        scroll.addView(form);
-        AlertDialog opened=new AlertDialog.Builder(activity).setTitle("执行设置").setView(scroll)
-            .setNegativeButton("取消",null).setPositiveButton("应用",null).show();
-        opened.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+        WorkspaceSheet opened=new WorkspaceSheet(w,"执行设置");
+        TextView error=w.text("",14,w.warning,false);
+        error.setVisibility(GONE);
+        error.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        form.addView(error,-1,-2);
+        opened.content(form);
+        opened.action(AlertDialog.BUTTON_NEGATIVE,"取消",opened::cancel);
+        opened.action(AlertDialog.BUTTON_POSITIVE,"应用",()->{
             if (!opened.isShowing()) return;
             String worker=optionId(workerRows,workers.getSelectedItemPosition());
             String model=optionId(modelRows,models.getSelectedItemPosition());
             String effort=optionId(effortRows,efforts.getSelectedItemPosition());
             if (worker.isEmpty() || model.isEmpty() || effort.isEmpty() && effortRows.length()>0) {
-                Toast.makeText(activity,"请选择可用的执行机、模型和推理强度。",Toast.LENGTH_SHORT).show();
+                error.setText("请选择可用的执行机、模型和推理强度。");
+                error.setVisibility(VISIBLE);
+                error.post(()->error.requestRectangleOnScreen(new android.graphics.Rect(0,0,error.getWidth(),error.getHeight())));
                 return;
             }
             opened.dismiss();
             JSONObject input=EngineCatalog.selection(page,node,catalog,worker,model,effort,browser.isChecked(),children.isChecked());
             save.accept(input==null || input.has("agent") || access==null?input:access.apply(input,catalog));
         });
+        opened.show();
         return opened;
     }
 }

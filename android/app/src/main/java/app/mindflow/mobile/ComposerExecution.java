@@ -59,7 +59,7 @@ final class ComposerExecution extends LinearLayout {
             b.setText(label);
             b.setTextSize(14);
             b.setTextColor(w.fg);
-            b.setMinHeight(w.dp(44));
+            b.setMinHeight(w.dp(48));
             group.addView(b,-1,-2);
             return b;
         }
@@ -101,7 +101,7 @@ final class ComposerExecution extends LinearLayout {
         }
     }
 
-    private static final class Group {
+    static final class Group {
         final ArrayList<String> ids=new ArrayList<>(), labels=new ArrayList<>();
         final boolean children;
         String current="";
@@ -125,13 +125,17 @@ final class ComposerExecution extends LinearLayout {
                 }
                 if (id.equals(selected)) {
                     current=label;
-                    if (!children) continue;
+                    if (!children || id.contains("::")) continue;
                 }
                 if (item.has("disabled") && !Boolean.FALSE.equals(item.opt("disabled"))) continue;
                 ids.add(id);
                 labels.add(label);
             }
         }
+        boolean allowsChildren(int index) {
+            return children && !ids.get(index).contains("::");
+        }
+
         boolean same(Group other) {
             return other!=null && children==other.children && selected.equals(other.selected) && current.equals(other.current)
                 && ids.equals(other.ids) && labels.equals(other.labels);
@@ -140,7 +144,7 @@ final class ComposerExecution extends LinearLayout {
 
     void bind(JSONObject catalog,boolean available,WorkspaceComposer.Execution handler) {
         boolean active=available && handler!=null && catalog!=null;
-        if (!active) dismiss();
+        if (!active || actions!=handler) dismiss();
         actions=handler;
         enabled=active;
         attachments=active && Boolean.TRUE.equals(catalog.opt("canAttach"));
@@ -183,13 +187,12 @@ final class ComposerExecution extends LinearLayout {
         if (!canMount() || !isAttachedToWindow() || w.activity.isFinishing() || w.activity.isDestroyed()) return;
         dismiss();
         Group items=context;
-        dialog=new AlertDialog.Builder(w.activity).setTitle("添加上下文资料到当前任务")
-            .setItems(items.labels.toArray(new String[0]),(source,position)->{
-                if (source!=dialog || !canMount() || items!=context) return;
-                dialog=null;
-                actions.apply("context",items.ids.get(position),false);
-            }).setNegativeButton("取消",null).show();
-        watchDismiss();
+        show(ExecutionSheets.options(w,"添加上下文资料",items,true,(source,position)->{
+            if (source!=dialog || !canMount() || items!=context || !isAttachedToWindow()
+                    || w.activity.isFinishing() || w.activity.isDestroyed()) return;
+            dismiss();
+            actions.apply("context",items.ids.get(position),false);
+        }));
     }
 
     boolean canAttach() { return attachments; }
@@ -208,37 +211,22 @@ final class ComposerExecution extends LinearLayout {
         Group group=groups[index];
         if (!ready(index,group)) return;
         dismiss();
-        String title=TITLES[index]+(group.current.isEmpty()?"":" · "+group.current);
-        dialog=new AlertDialog.Builder(w.activity).setTitle(title)
-            .setItems(group.labels.toArray(new String[0]),(source,position)->{
-                if (source!=dialog || !ready(index,group)) return;
-                confirm(index,group,position);
-            }).setNegativeButton("取消",null).show();
-        watchDismiss();
+        show(ExecutionSheets.options(w,TITLES[index],group,false,(source,position)->{
+            if (source!=dialog || !ready(index,group)) return;
+            dismiss();
+            show(ExecutionSheets.confirmation(w,TITLES[index],group,position,(confirm,children)->{
+                if (confirm!=dialog || !confirm.isShowing() || !ready(index,group)
+                        || (children && !group.allowsChildren(position))) return;
+                dismiss();
+                actions.apply(FIELDS[index],group.ids.get(position),children);
+            }));
+        }));
     }
 
-    private void confirm(int index,Group group,int position) {
-        String label=group.labels.get(position);
-        boolean children=group.children && !group.ids.get(position).contains("::");
-        AlertDialog.Builder builder=new AlertDialog.Builder(w.activity)
-            .setTitle(TITLES[index]+" · "+label)
-            .setMessage(children?"选择应用范围":"仅应用于当前任务")
-            .setNegativeButton("取消",null);
-        if (!group.selected.equals(group.ids.get(position)))
-            builder.setPositiveButton("仅当前任务",(source,which)->apply(source,index,group,position,false));
-        if (children) builder.setNeutralButton("包含子任务",(source,which)->apply(source,index,group,position,true));
-        dialog=builder.show();
-        watchDismiss();
-    }
-
-    private void apply(Object source,int index,Group group,int position,boolean children) {
-        if (source!=dialog || !ready(index,group) || children && !group.children) return;
-        dialog=null;
-        actions.apply(FIELDS[index],group.ids.get(position),children);
-    }
-
-    private void watchDismiss() {
-        dialog.setOnDismissListener(source->{ if (source==dialog) dialog=null; });
+    private void show(WorkspaceSheet sheet) {
+        dialog=sheet;
+        sheet.setOnDismissListener(source->{ if (source==dialog) dialog=null; });
+        sheet.show();
     }
 
     void dismiss() {

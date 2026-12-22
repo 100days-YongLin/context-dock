@@ -653,6 +653,9 @@ export function createStandaloneHub({
   }
 
   const responses=hubResponses(htmlPath)
+  // This Hub has a single bearer principal. Never share its base with
+  // cookie, query-token or unauthenticated local access.
+  const snapshotScope=Symbol('hub bearer')
 
   function broadcastChanged(onlyBots = false) {
     if (!browserSseClients.size && !fs.existsSync(botFile)) return
@@ -1647,8 +1650,10 @@ export function createStandaloneHub({
           throw new Error(`Hub action not supported: ${name}`)
         }
 
-        await responses.result(req,res,output,name==='mindflow.getSnapshot' &&
-          input.forceCatalog!==true && input.refreshDirect!==true)
+        const snapshot=name==='mindflow.getSnapshot' && input.forceCatalog!==true && input.refreshDirect!==true
+        const delta=snapshot && authToken && req.headers.authorization==='Bearer '+authToken &&
+          body.input && typeof body.input==='object' && !Array.isArray(body.input) && !Object.keys(body.input).length
+        await responses.result(req,res,output,snapshot,delta?snapshotScope:undefined)
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })

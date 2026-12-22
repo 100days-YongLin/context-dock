@@ -1,4 +1,5 @@
 import {withDeliveryRule} from './prompt-decoder.mjs'
+import {deltaHeader,deltaFormat,packetLimit,InvalidDelta,boundedBody,digest,restoreSnapshot} from './snapshot-delta.mjs'
 import {createSnapshotReader} from './ssh-snapshot.mjs'
 import {nativeOnly,legacyReadOnly,standaloneInput} from './standalone.mjs'
 import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
@@ -901,7 +902,9 @@ function beginSnapshot(scope,cfg,workerHub,headers) {
   if (snapshotMemo?.key!==key) snapshotMemo=undefined
   const prior=snapshotMemo
   headers[snapshotHeader]=prior?.version || 'v1'
-  return {key,prior,epoch:++snapshotEpoch}
+  const delta=Boolean(cfg.token) && (!prior || prior.bytes.length<=8*1024*1024)
+  if (delta) headers[deltaHeader]=deltaFormat
+  return {key,prior,delta,epoch:++snapshotEpoch}
 }
 
 async function readSnapshotResponse(res,request) {
@@ -912,18 +915,24 @@ async function readSnapshotResponse(res,request) {
       if (request.epoch===snapshotEpoch) invalidateSnapshot()
       throw Error('Hub 快照版本不匹配，请刷新')
     }
-    return JSON.parse(prior.text)
+    return JSON.parse(prior.bytes)
   }
-  if (!res.ok || !/^[a-f0-9]{64}$/.test(version)) {
+  const format=res.headers?.get?.(deltaHeader)
+  if (!res.ok || (!version && !format && !res.body)) {
     if (request.epoch===snapshotEpoch) snapshotMemo=undefined
     return res.json().catch(()=>null)
   }
-  const text=await res.text()
-  const parsed=JSON.parse(text)
-  if (request.epoch===snapshotEpoch) {
-    snapshotMemo=parsed?.ok===true && Array.isArray(parsed.output?.pages)
-      ? {key:request.key,version,text} : undefined
-  }
+  const patch=format!=null
+  const data=await boundedBody(res.body,patch?packetLimit:32*1024*1024)
+  if (patch && (!request.delta || format!==deltaFormat || !request.prior || snapshotMemo!==request.prior))
+    throw new InvalidDelta()
+  const bytes=patch?restoreSnapshot(data,request.prior,version):data
+  if (!patch && version!=null && digest(bytes)!==version) throw Error('Hub 快照摘要不匹配')
+  const parsed=JSON.parse(bytes)
+  const valid=parsed?.ok===true && Array.isArray(parsed.output?.pages)
+  if (patch && !valid) throw new InvalidDelta()
+  if (request.epoch===snapshotEpoch)
+    snapshotMemo=version && valid?{key:request.key,version,bytes}:undefined
   return parsed
 }
 
@@ -965,7 +974,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   // Node fetch otherwise omits Brotli on plain HTTP links to a private Hub.
   if (type==='getSnapshot') headers['Accept-Encoding']='br, gzip'
   const conditional=type==='getSnapshot' && input && !Array.isArray(input) &&
-    typeof input==='object' && !Object.keys(input).length
+    typeof input==='object' && Object.getPrototypeOf(input)===Object.prototype && !Reflect.ownKeys(input).length
   if (!conditional && !sessionJobs.has(type)) invalidateSnapshot()
   const request=conditional && beginSnapshot(scope,cfg,workerHub,headers)
   const epoch=snapshotEpoch
@@ -981,11 +990,21 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     const timer=type==='getSnapshot' && setTimeout(()=>controller.abort(),Math.max(15000,timeoutMs))
     let res,parsed
     try {
-      if (request && localDashboard===true && !clientOnly && !workerHub &&
-          Object.getPrototypeOf(input)===Object.prototype && !Reflect.ownKeys(input).length)
-        res=await privateSnapshots.read(cfg,headers[snapshotHeader])
-      res??=await fetchWithTimeout(url,options,timeoutMs,controller)
-      parsed=request ? await readSnapshotResponse(res,request) : await res.json().catch(()=>null)
+      try {
+        if (request && localDashboard===true && !clientOnly && !workerHub)
+          res=await privateSnapshots.read(cfg,headers[snapshotHeader],request.delta)
+        res??=await fetchWithTimeout(url,options,timeoutMs,controller)
+        parsed=request ? await readSnapshotResponse(res,request) : await res.json().catch(()=>null)
+      } catch (error) {
+        // Never replay a mutation, denial, stale scope, or invalid 204.
+        if (!request?.delta || controller.signal.aborted || request.epoch!==snapshotEpoch ||
+            (!(error instanceof InvalidDelta) && res?.status!==200)) throw error
+        snapshotMemo=undefined
+        const full={...headers,[snapshotHeader]:'v1'}
+        delete full[deltaHeader]
+        res=await fetchWithTimeout(url,{...options,headers:full},timeoutMs,controller)
+        parsed=await readSnapshotResponse(res,{...request,delta:false,prior:undefined})
+      }
       if (controller.signal.aborted) throw Error('Hub 快照响应超时')
     } finally {
       if (timer) clearTimeout(timer)

@@ -1,5 +1,6 @@
 // Opt-in Mac Dashboard transport. The pinned SSH tunnel ends at the same
 // authenticated ingress on Ubuntu loopback, never at the raw Hub port.
+import {deltaHeader,deltaFormat,packetLimit,InvalidDelta,boundedBody} from './snapshot-delta.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import {isIPv4} from 'node:net'
@@ -38,10 +39,12 @@ function binding(cfg) {
 function tunnel(c) {
   const dir=fs.mkdtempSync('/tmp/mf-snap-')
   const socketPath=dir+'/s',keys=dir+'/hosts'
+  const lifetime=new AbortController()
   let child,closed=false
   function close() {
     if (closed) return
     closed=true
+    lifetime.abort()
     process.off('exit',close)
     if (child?.exitCode===null && !child.signalCode) child.kill()
     for (const f of [socketPath,keys]) try { fs.unlinkSync(f) } catch {}
@@ -52,22 +55,23 @@ function tunnel(c) {
     child=childProcess.spawn('/usr/bin/ssh',['-F','/dev/null','-NT','-a','-x','-S','none',
       '-oBatchMode=yes','-oIdentitiesOnly=yes','-oStrictHostKeyChecking=yes','-oUpdateHostKeys=no',
       '-oHostKeyAlias=snapshot','-oHostKeyAlgorithms=ssh-ed25519','-oGlobalKnownHostsFile=/dev/null',
-      '-oUserKnownHostsFile='+keys,'-oExitOnForwardFailure=yes','-oConnectTimeout=2',
+      '-oUserKnownHostsFile='+keys,'-oExitOnForwardFailure=yes','-oConnectTimeout=8',
       '-oStreamLocalBindMask=0177','-oServerAliveInterval=10','-oServerAliveCountMax=2',
       '-L',socketPath+':127.0.0.1:'+c.port,'-i',c.identity,'-l',c.user,c.host],
       {stdio:'ignore',env:{PATH:'/usr/bin:/bin'}})
     child.once('error',close).once('exit',close)
     child.unref()
     process.once('exit',close)
-    return {socketPath,close,get closed(){return closed}}
+    return {socketPath,close,signal:lifetime.signal,get closed(){return closed}}
   } catch (error) { close(); throw error }
 }
 
-async function receive(link,url,signal,auth,version) {
+async function receive(link,url,signal,auth,version,delta) {
   const path=url.pathname+(auth?'/api/request':'/api/health')
   const headers={Host:url.host,'X-Original-URI':path}
   if (auth) Object.assign(headers,{'Content-Type':'application/json',Authorization:'Bearer '+auth,
     'Accept-Encoding':'br, gzip',[header]:version,'Content-Length':Buffer.byteLength(body)})
+  if (auth && delta) headers[deltaHeader]=deltaFormat
   const res=await new Promise((resolve,reject)=>{
     const req=http.request({socketPath:link.socketPath,path,method:auth?'POST':'GET',
       headers,agent:false,signal},resolve)
@@ -80,17 +84,24 @@ async function receive(link,url,signal,auth,version) {
     return new Response(null,{status:204,headers:{[header]:hash}})
   }
   if (res.statusCode!==200) { res.destroy(); throw Error('ingress') }
-  const chunks=[]
-  let size=0
-  for await (const chunk of res) {
-    size+=chunk.length
-    if (size>(auth?limit:4096)) throw Error('size')
-    chunks.push(chunk)
+  const format=res.headers[deltaHeader.toLowerCase()]
+  const patch=auth && format!==undefined
+  const max=patch?packetLimit:auth?limit:4096
+  let bytes
+  try {
+    const data=await boundedBody(res,max)
+    const encoding=res.headers['content-encoding']
+    bytes=encoding?await decode.get(encoding)(data,{maxOutputLength:max}):data
+    signal.throwIfAborted()
+    if (patch) {
+      if (!delta || format!==deltaFormat || !hash) throw Error('format')
+      // The bridge verifies and expands this packet against its scoped memo.
+      return new Response(bytes,{headers:{[header]:hash,[deltaHeader]:format}})
+    }
+  } catch (error) {
+    if (patch) throw new InvalidDelta()
+    throw error
   }
-  const encoding=res.headers['content-encoding']
-  const data=Buffer.concat(chunks)
-  const bytes=encoding?await decode.get(encoding)(data,{maxOutputLength:limit}):data
-  signal.throwIfAborted()
   const parsed=JSON.parse(bytes)
   if (parsed?.ok!==true || (auth?!Array.isArray(parsed.output?.pages):parsed.service!=='mindflow-hub')) throw Error('schema')
   if (!auth) return
@@ -102,39 +113,46 @@ export function createSnapshotReader(timeout=2000) {
   let link,cooldown=0,idle
   function close() {
     clearTimeout(idle)
-    link?.close()
+    const old=link
     link=undefined
+    old?.close()
   }
-  async function read(cfg,version) {
+  function fail(current) {
+    if (current && current!==link) return
+    close()
+    cooldown=Date.now()+15000
+  }
+  async function warm(current,url) {
+    // Never retain a pending snapshot or its bearer in the background job.
+    const signal=AbortSignal.any([current.signal,AbortSignal.timeout(12000)])
+    while (!fs.existsSync(current.socketPath)) await delay(20,null,{signal})
+    await receive(current,url,signal)
+    if (current===link && !current.closed) current.ready=true
+  }
+  async function read(cfg,version,delta=false) {
     if (!process.env.MINDFLOW_SNAPSHOT_SSH) { close(); return }
     if (Date.now()<cooldown) return
     let current
     try {
       const c=binding(cfg)
       if (!c || !(version==='v1' || /^[a-f0-9]{64}$/.test(version))) { close(); return }
-      const signal=AbortSignal.timeout(timeout)
-      if (!link || link.closed || link.pin!==c.pin) {
+      if (!link || link.pin!==c.pin) {
         close()
         current=link=tunnel(c)
         current.pin=c.pin
-        current.ready=(async()=>{
-          while (!current.closed && !fs.existsSync(current.socketPath)) await delay(20,null,{signal})
-          if (current.closed) throw Error('closed')
-          await receive(current,c.url,signal)
-        })()
+        current.signal.addEventListener('abort',()=>fail(current),{once:true})
+        void warm(current,c.url).catch(()=>fail(current))
       }
       current=link
       clearTimeout(idle)
       idle=setTimeout(close,60000)
       idle.unref()
-      await current.ready
-      if (link!==current || current.closed || binding(cfg)?.pin!==current.pin) return
-      return await receive(current,c.url,signal,cfg.token,version)
-    } catch {
-      if (!current || current===link) {
-        close()
-        cooldown=Date.now()+15000
-      }
+      if (!current.ready || current.closed) return
+      const signal=AbortSignal.any([current.signal,AbortSignal.timeout(timeout)])
+      return await receive(current,c.url,signal,cfg.token,version,delta)
+    } catch (error) {
+      if (error instanceof InvalidDelta) throw error
+      fail(current)
     }
   }
   return {read,close}

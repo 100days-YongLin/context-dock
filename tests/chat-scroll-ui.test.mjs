@@ -28,6 +28,7 @@ async function fixture(t,browser,length=48,running=false,paired=false) {
   }
   const entries=Array.from({length},(_,i)=>({ordinal:i+1,role:i%2?'assistant':'user',text:'历史记录第 '+(i+1)+' 条，核对站点。'}))
   const other=entries.slice(0,42).map(e=>({...e,text:'另一节点 '+e.ordinal+' 条。'}))
+  const offline=new Map()
   const gate=Promise.withResolvers()
   if (paired) {
     Object.assign(node,{runtime:'direct',agent:'codex',model:'default'})
@@ -47,6 +48,12 @@ async function fixture(t,browser,length=48,running=false,paired=false) {
     const respond=output=>route.fulfill({json:{ok:true,output}})
     if (name==='mindflow.getSnapshot' || (name==='mindflow.mutate' && input.op==='selectNode')) return respond(snap)
     if (name==='mindflow.readChat') {
+      const outage=offline.get(input.nodeId)
+      if (outage) {
+        await outage.wait
+        if (outage.failed) return route.fulfill({status:503,json:{ok:false,error:'临时不可用'}})
+        return respond({orcaSessionId:input.expectedSessionId,state:'offline',offlineHostLabel:'MacBook Pro',entries:[]})
+      }
       if (paired && input.nodeId==='source1') {
         await gate.promise
         return respond({entries:other,state:'done',epoch:'second',orcaSessionId:'second'})
@@ -92,9 +99,10 @@ async function fixture(t,browser,length=48,running=false,paired=false) {
   await p.evaluate(()=>document.fonts.ready.then(()=>true))
   await frames(p)
   if (!paired) assert.ok(Math.abs(await gap(p))<=2,'initial history opens at bottom')
+  const push=()=>p.evaluate(s=>window.feed.dispatchEvent(new MessageEvent('mindflow.changed',{data:JSON.stringify(s)})),snap)
   const notify=async text=>{
     append(text)
-    await p.evaluate(s=>window.feed.dispatchEvent(new MessageEvent('mindflow.changed',{data:JSON.stringify(s)})),snap)
+    await push()
   }
   const update=async (text,held=false)=>{
     await notify(text)
@@ -103,7 +111,7 @@ async function fixture(t,browser,length=48,running=false,paired=false) {
       await frames(p)
     } else await rendered(text)
   }
-  return {p,node,entries,other,release:gate.resolve,append,rendered,update,notify,reads,pictures,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
+  return {p,node,entries,other,offline,push,release:gate.resolve,append,rendered,update,notify,reads,pictures,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
 }
 
 // Use a wheel gesture and a text range. Measuring scrollTop alone misses a
@@ -169,6 +177,101 @@ for (const engine of ['chromium','webkit']) test('drawer history follows the lat
     t.diagnostic(phase+' top='+top+' gap='+distance)
     assert.ok(top>0 && Math.abs(distance)<=2 && (await position(p,text))?.visible,phase+' must show the last message')
   }
+  for (const mode of ['offline snapshot','offline uncached reply','short read failure']) await t.test(mode+' preserves the reading position through reconnect',async t=>{
+    const {p,node,entries,offline,push,update}=await fixture(t,browser,80,false,true)
+    const box=p.locator(pane)
+    if (mode==='offline uncached reply') {
+      // Exceed the 500k rendered transcript cache with ordinary escaped text.
+      for (const e of entries.slice(0,48)) e.text+=' & '.repeat(1800)
+      await update('长记录末尾')
+      assert.ok(await box.evaluate(b=>b.innerHTML.length>500000))
+    }
+    const draft='尚未发送的路线备注'
+    await p.fill('#ins-input',draft)
+    await wheel(p,-900)
+    const anchor=await position(p)
+    assert.ok(anchor?.visible)
+    await box.locator('.msg-body').filter({hasText:anchor.text}).evaluate(el=>{
+      const range=document.createRange()
+      range.selectNodeContents(el)
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+    })
+    const check=async phase=>{
+      const after=await position(p,anchor.text)
+      const selected=await p.evaluate(()=>getSelection().toString().trim())
+      const count=await box.locator('.msg-body').count()
+      t.diagnostic(phase+' rows='+count+' selection='+selected.length+' shift='+(after?after.y-anchor.y:'missing'))
+      assert.equal(count,entries.length,phase+' lost history')
+      assert.ok(after?.visible && Math.abs(after.y-anchor.y)<=2)
+      assert.equal(selected,anchor.text)
+      assert.equal(await p.inputValue('#ins-input'),draft)
+      assert.equal(await p.locator('#sync-note').isVisible(),false)
+    }
+    await check('online')
+    // A snapshot may arrive before the matching history response. Observe
+    // the intermediate paint too, even if the final cached reply repairs it.
+    const held=Promise.withResolvers()
+    const isChat=req=>req.url()===origin+'/api/request' && req.postDataJSON().name==='mindflow.readChat'
+    offline.set(node.id,{wait:held.promise,failed:mode==='short read failure'})
+    if (mode==='offline snapshot') node.liveState='offline'
+    else node.lastAssistantMessage='状态更新'
+    const request=p.waitForRequest(isChat)
+    try {
+      await push()
+      await request
+      // Wait past the chat renderer's coalescing window before releasing readChat.
+      await p.waitForTimeout(250)
+      await check('snapshot')
+    } finally {
+      held.resolve()
+      const response=await (await request).response()
+      await response.finished()
+      assert.equal(response.status(),mode==='short read failure'?503:200)
+    }
+    await p.waitForTimeout(250)
+    await check('reply')
+    assert.equal(await box.getByText(mode==='short read failure'?/重试/:/离线/).count(),1)
+    offline.delete(node.id)
+    node.liveState='done'
+    await update('恢复连接后的新消息')
+    await check('reconnected')
+    assert.equal(await box.getByText(/离线|正在重试/).count(),0)
+  })
+  await t.test('offline replacement session cannot inherit the same node’s previous history',async t=>{
+    const {p,node,offline,push,entries}=await fixture(t,browser,80,false,true)
+    offline.set(node.id,{})
+    node.orcaSessionId='replacement'
+    await push()
+    const box=p.locator(pane)
+    await box.getByText(/离线/).first().waitFor()
+    assert.equal(await box.locator('.msg-body').count(),0)
+    assert.ok(!(await box.innerText()).includes(entries.at(-1).text))
+  })
+  await t.test('first offline read after switching nodes never shows another transcript or draft',async t=>{
+    const {p,entries,other,offline,release,rendered}=await fixture(t,browser,80,false,true)
+    const draft='仅属于第一个节点'
+    await p.fill('#ins-input',draft)
+    offline.set('source1',{})
+    await p.click('#ins-close-btn')
+    await p.click('#wf-node-source1 .task-row')
+    const box=p.locator(pane)
+    await box.getByText(/离线/).first().waitFor()
+    assert.equal(await box.locator('.msg-body').count(),0)
+    assert.equal(await p.inputValue('#ins-input'),'')
+    assert.ok(!(await box.innerText()).includes(entries.at(-1).text))
+    offline.delete('source1')
+    release()
+    // Recovery must not require a click or a changed snapshot.
+    await rendered(other.at(-1).text)
+    assert.equal(await box.getByText(/离线/).count(),0)
+    assert.ok(!(await box.innerText()).includes(entries.at(-1).text))
+    await p.click('#ins-close-btn')
+    await p.click('#wf-node-source0 .task-row')
+    await rendered(entries.at(-1).text)
+    assert.equal(await p.inputValue('#ins-input'),draft)
+    assert.ok(!(await box.innerText()).includes(other.at(-1).text))
+  })
   await t.test('first open, same node reopen without selection, delayed switch and cached return',async t=>{
     const {p,entries,other,release,rendered}=await fixture(t,browser,100,false,true)
     const latest=entries.at(-1).text

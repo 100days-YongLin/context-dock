@@ -24,9 +24,17 @@ final class QueueControls {
     final Change resume,merge;
 
     static final class Item {
-        final String preview;
+        final String text,preview;
         final List<Change> actions=new ArrayList<>();
-        Item(String preview) { this.preview=preview; }
+        Item(int number,String text) {
+            this.text=text;
+            preview=number+".  "+text;
+        }
+
+        Change primary() {
+            for (Change change:actions) if ("sendNow".equals(change.op)) return change;
+            return null;
+        }
     }
 
     final class Change {
@@ -136,7 +144,7 @@ final class QueueControls {
             String id=str(row,"itemId"), text=str(row,"text").trim();
             if (!HANDLE.matcher(id).matches() || !ids.add(id) || text.isEmpty() || text.length()>160
                     || text.codePointCount(0,text.length())>80 || UNSAFE.matcher(text).find()) return null;
-            Item item=new Item((i+1)+".  "+text);
+            Item item=new Item(i+1,text);
             if (i>0 && Boolean.TRUE.equals(row.opt("canMoveUp")))
                 item.actions.add(controls.new Change("上移","","reorder",id,"up"));
             if (i+1<rows.length() && Boolean.TRUE.equals(row.opt("canMoveDown")))

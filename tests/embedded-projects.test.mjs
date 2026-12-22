@@ -161,6 +161,8 @@ test('embedded cross-device first turn delivers the selected image to native Cod
   const [text,...locals]=turns[0].params.input
   assert.match(text.text,/请查看图片/)
   assert.doesNotMatch(text.text,/data:image|mindflow-mobile-images/)
+  const {deliveryRule}=await import('../mindflow-hub/prompt-decoder.mjs')
+  assert.deepEqual(locals.pop(),{type:'text',text:deliveryRule(),text_elements:[]})
   assert.equal(locals.length,images.length)
   for (const [i,local] of locals.entries()) {
     assert.equal(local.type,'localImage')

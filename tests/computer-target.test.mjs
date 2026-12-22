@@ -57,7 +57,9 @@ if [ "$1 $2" = "agent send" ]; then echo '{"delivery":"confirmed"}'; else echo '
   assert.doesNotMatch(fs.readFileSync(bin+'.calls','utf8'),/agent (launch|send)/)
   save({orcaSessionId:'bound'})
   await run({...ids,promptOverride:'normal reply'})
-  assert.match(fs.readFileSync(bin+'.calls','utf8'),/agent send orca_session_id:bound normal reply/)
+  const {withDeliveryRule}=await import('../mindflow-hub/prompt-decoder.mjs')
+  const expected='agent send orca_session_id:bound '+withDeliveryRule('normal reply')+' --json\n'
+  assert.ok(fs.readFileSync(bin+'.calls','utf8').includes(expected), 'send must preserve the bound session, delivery rule and original reply')
   assert.doesNotMatch(fs.readFileSync(bin+'.calls','utf8'),/agent launch|电脑操控/)
 })
 

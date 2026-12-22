@@ -80,7 +80,7 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   if (command && !catalogs.get(sessionId)?.includes(command.name)) throw unsupported()
   await selectAgyModel(rpc,session,sessionId,model,effort,onModel)
   const blocks=command?[{type:'text',text:command.raw}]:[{type:'text',text:prompt},...await Promise.all(images.map(imageBlock))]
-  const prompts=agyPrompts({rpc,sessionId,signal,agentInfo,accessMode,onSteer:command?undefined:onSteer,
+  const prompts=agyPrompts({command,rpc,sessionId,signal,agentInfo,accessMode,onSteer:command?undefined:onSteer,
     imageBlock:caps?.promptCapabilities?.image?imageBlock:undefined})
   rpc.request=async(method,p)=>{
     if (p.sessionId!==sessionId) return method==='session/request_permission'?{outcome:{outcome:'cancelled'}}:undefined

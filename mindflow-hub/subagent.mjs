@@ -1,3 +1,4 @@
+import {withDeliveryRule} from './prompt-decoder.mjs'
 import { requireManaged } from './codex-native.mjs'
 import path from 'node:path'
 import { normalizeDuty } from './labels.mjs'
@@ -58,6 +59,11 @@ export function exactWorktreeSelector(worktrees,dir) {
 }
 
 export async function launchWithEffort(run,args,options,node) {
+  const promptIndex=args.indexOf('--prompt')+1
+  if (promptIndex && args[promptIndex]) {
+    args=args.slice()
+    args[promptIndex]=withDeliveryRule(args[promptIndex])
+  }
   try {
     return await attemptLaunch(run,args,options,node)
   } catch (err) {

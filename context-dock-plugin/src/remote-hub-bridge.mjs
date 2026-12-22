@@ -1,3 +1,4 @@
+import {withDeliveryRule} from './prompt-decoder.mjs'
 import {nativeOnly,legacyReadOnly,standaloneInput} from './standalone.mjs'
 import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
 import {embeddedProjects} from './embedded-projects.mjs'
@@ -464,7 +465,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         if (payload.workflow && remapped) throw Error('计划目录发生变化，请核对设备与项目')
         if (node.orcaSessionId && !modelChanged && !forceNewLaunch) {
           if (!payload.questionRelay) syncInputsToVault(node.orcaSessionId, node, execDir)
-          const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, instruction]
+          const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, payload.questionRelay?instruction:withDeliveryRule(instruction)]
           if (payload.steer || payload.workflow) sendArgs.push('--now')
           await sendVerified(runOrcaJson,sendArgs,{signal:dispatch.signal,cwd:execDir,timeoutMs:18000,
             requestId:payload.requestId,forwardRetry:true,retryStamp:payload.retryStamp},payload.sessionReviewed)

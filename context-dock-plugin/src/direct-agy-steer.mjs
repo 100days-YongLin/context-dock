@@ -1,3 +1,5 @@
+import {deliveryRule} from './prompt-decoder.mjs'
+
 // agy ACP 1.6.2 hands an active prompt to a second session/prompt on the
 // same stream. The superseded request ends without usage. The successor
 // owns the remaining output, permissions and final usage. No session/steer.
@@ -5,11 +7,13 @@ const progress=new Set(['agent_message_chunk','agent_thought_chunk','tool_call',
 const ambiguous=()=>Error('Antigravity 插队结果未确认')
 const refused=()=>Object.assign(Error('Antigravity 当前轮次不可插队'),{beforeAgyPrompt:true})
 
-export function agyPrompts({rpc,sessionId,signal,agentInfo,accessMode,onSteer,imageBlock}) {
+export function agyPrompts({command,rpc,sessionId,signal,agentInfo,accessMode,onSteer,imageBlock}) {
   const supported=agentInfo?.name==='Antigravity ACP Server' && agentInfo.version==='1.6.2' && onSteer
   let current,next,ack,close,blocked=0,epoch=0,closed=false
   const available=()=>!closed && current?.live && !current.done && !next && !ack && !blocked && !signal?.aborted
-  function start(prompt) {
+  function start(blocks) {
+    // Each ACP handoff replaces the active prompt. Keep slash commands exact.
+    const prompt=command?blocks:[...blocks,{type:'text',text:deliveryRule()}]
     const ticket={live:false,done:false}
     ticket.result=rpc.call('session/prompt',{sessionId,prompt},0).then(result=>{
       ticket.done=true

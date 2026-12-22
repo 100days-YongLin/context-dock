@@ -1,3 +1,4 @@
+import {withDeliveryRule} from './prompt-decoder.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import fs from 'node:fs'
@@ -75,7 +76,7 @@ export async function launch(workDir,{agent,model,prompt}) {
       worktree.hostId!=='local' || worktree.connectionId || worktree.remoteId) throw Error('无法确认本机定制工作区，已停止启动')
   const instruction=customInstruction(prompt)
   const result=await local(['agent','launch','--surface','chat','--worktree',selector,
-    '--agent',agent,'--model',model,'--prompt',instruction],workDir)
+    '--agent',agent,'--model',model,'--prompt',withDeliveryRule(instruction)],workDir)
   if (result.worktreeId!==worktree.id || result.outcome?.kind!=='structured') {
     throw Error('未确认本机定制会话，请在 Orca 核实，勿重复启动')
   }

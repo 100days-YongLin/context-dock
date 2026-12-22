@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {sendVerified} from './delivery.mjs'
 import { isCodexThread, requireManaged } from './codex-native.mjs'
-import { unpackPrompt } from './prompt-decoder.mjs'
+import { unpackPrompt,stripDeliveryRule } from './prompt-decoder.mjs'
 import { effortChanged } from './subagent.mjs'
 import { readOrcaHistory } from './history.mjs'
 
@@ -153,9 +153,10 @@ function decodePage(rows,task=false) {
   for (const row of rows) {
     if (task && (row.answerQuestion || row.imageOperation || row.questionId!=null)) continue
     if ((row.kind && row.kind!=='message') || !['user','assistant'].includes(row.role)) continue
-    const raw=row.text ?? row.content
-    if (typeof raw!=='string' || !raw.trim()) continue
-    const text=row.role==='user'?unpackPrompt(raw):raw
+    const body=row.text ?? row.content
+    if (typeof body!=='string' || !body.trim()) continue
+    const raw=row.role==='user'?stripDeliveryRule(body):body
+    const text=row.role==='user'?unpackPrompt(body):raw
     if (row.role==='user' && raw.startsWith('【上游/前序节点接力背景】\n') && raw!==text) {
       const header=raw.split(/\n【(?:本节点挂载的输入上下文|当前节点团队拓扑|当前节点任务：[^\n]+)】\n/,1)[0]
       const line=header.split('\n'+marker,2)[1]?.split('\n',1)[0]

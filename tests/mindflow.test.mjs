@@ -1167,6 +1167,7 @@ test('missing queue payload never silently degrades to a text-only send',async t
 })
 
 test('ambiguous launch selects the matching main worktree once and preserves prompt and effort',async()=>{
+  const {withDeliveryRule}=await import('../mindflow-hub/prompt-decoder.mjs')
   const {launchWithEffort,exactWorktreeSelector}=await import('../mindflow-hub/subagent.mjs')
   const dir='/Users/test/博士 开题'
   const virtual={path:dir,worktreeId:'repo::'+dir+'::workspace:sub'}
@@ -1191,7 +1192,7 @@ test('ambiguous launch selects the matching main worktree once and preserves pro
   assert.equal(result.orcaSessionId,'ok')
   assert.equal(calls.length,3)
   assert.deepEqual(calls[1],['worktree','ps','--limit','200'])
-  assert.deepEqual(calls[2],['agent','launch','--model','m','--effort','high','--worktree','id:'+main.worktreeId,'--prompt','path:'+dir])
+  assert.deepEqual(calls[2],['agent','launch','--model','m','--effort','high','--worktree','id:'+main.worktreeId,'--prompt',withDeliveryRule('path:'+dir)])
   assert.equal(args[5],'path:'+dir)
   let launches=0
   await assert.rejects(launchWithEffort(async cmd=>{

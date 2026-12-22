@@ -67,7 +67,7 @@ for (const name of ['context-dock-plugin/src/editor.html', 'mindflow-hub/public/
 }
 
 // Share the browser's envelope decoder with the MCP chat reader, without markdown-it.
-const decoder = read('messages.js').split('  const markdown =')[0] + 'export { unpackPrompt }\n'
+const decoder = read('messages.js').split('  const markdown =')[0] + 'export { unpackPrompt, deliveryRule, withDeliveryRule, stripDeliveryRule }\n'
 for (const name of ['context-dock-plugin/src/prompt-decoder.mjs','mindflow-hub/prompt-decoder.mjs']) {
   const decoderFile = new URL(name, root)
   if (process.argv.includes('--check')) {

@@ -184,6 +184,7 @@ echo '{"ok":true,"result":{"orcaSessionId":"local-sid"}}'
   for (const promptOverride of ['启动','继续']) {
     await runOrSteerMindflowNode(dir,{pageId:'p',nodeId:'self',promptOverride})
     const sent=fs.readFileSync(log,'utf8')
+    assert.equal(sent.split('【MindFlow 交付约定】').length,2)
     assert.match(sent,/【当前节点团队拓扑】[\s\S]*CodingAgent/)
     assert.match(sent,promptOverride==='启动'?/【当前节点任务：主控】\n启动/:/【当前节点指令】\n继续$/)
     assert.equal(JSON.parse(fs.readFileSync(file)).pages[0].nodes[0].prompt,promptOverride)

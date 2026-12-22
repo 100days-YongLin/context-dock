@@ -1,3 +1,4 @@
+import {withDeliveryRule} from './prompt-decoder.mjs'
 import {localTurn,localSteer,localQueueTurn} from './local-steer.mjs'
 import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
 import {directSelection,modelCatalog,validateDirectModel} from './direct-models.mjs'
@@ -672,7 +673,7 @@ async function runPlanStep(root,node,workDir,signal,requestId) {
   }
   const options={cwd:workDir,timeoutMs:25000,signal}
   if (node.orcaSessionId) {
-    await sendVerified(runOrcaJson,['agent','send','orca_session_id:'+node.orcaSessionId,node.prompt,'--now'],options,node.sessionReviewed)
+    await sendVerified(runOrcaJson,['agent','send','orca_session_id:'+node.orcaSessionId,withDeliveryRule(node.prompt),'--now'],options,node.sessionReviewed)
     return {orcaSessionId:node.orcaSessionId,execWorkDir:workDir}
   }
   const result=await launchWithEffort(runOrcaJson,['agent','launch','--agent',node.agent,'--model',node.model,
@@ -961,7 +962,7 @@ async function runLocked(root,
     if (direct) {
       await sendDirect(node,taskDir,prefix+instruction,{command,images:savedImages,signal:dispatch.signal,requestId,vaultDir:root,browserPrompt})
     } else {
-      const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, prefix + instruction]
+      const sendArgs = ['agent', 'send', `orca_session_id:${node.orcaSessionId}`, questionRelay?prefix+instruction:withDeliveryRule(prefix+instruction)]
       if (steer) sendArgs.push('--now')
       if (envSelector) sendArgs.push('--environment', envSelector)
       await sendVerified(runOrcaJson,sendArgs,{signal:dispatch.signal,cwd:taskDir,timeoutMs:15000,requestId,
@@ -1005,7 +1006,7 @@ async function runLocked(root,
 
   const header = contextHeader(resolveInputs(root,inputs), prevNote)
   const defaultTaskPrompt = savedImages.length && !savedFiles.length ? '请查看附图。' : '请查看并处理所附文件。'
-  const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：若上下文较多可调用 context_dock MCP 的 get_active_context；完成后请调用 record_task_output 归档核心结论与产出文件。${nodeIdentityHint(node,true)}）`,savedImages,savedFiles)
+  const fullPrompt = formatPromptWithAttachments(`${header}${prefix}【当前节点任务：${node.title}】\n${text || defaultTaskPrompt}\n\n（注：可调用 context_dock MCP 的 get_active_context。${nodeIdentityHint(node,true)}）`,savedImages,savedFiles)
 
   claim?.attempt()
   const launchRes=direct

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import {deliveryRule} from '../mindflow-hub/prompt-decoder.mjs'
 import {runProvider,directCapabilities} from '../mindflow-hub/direct-provider.mjs'
 
 const sid='00000000-0000-8000-8000-000000000001'
@@ -126,6 +127,9 @@ for (const agent of ['codex','antigravity']) {
     assert.equal(identity.CONTEXT_DOCK_SESSION_ID,sid)
     assert.equal(identity.CONTEXT_DOCK_WORKDIR,cwd)
     assert.equal(identity.CONTEXT_DOCK_TAB_ID,'structured-agent-session-'+sid)
+    const blocks=codex?get('turn/start').input:get('session/prompt').prompt
+    assert.equal(blocks[0].text,options.prompt)
+    assert.deepEqual(blocks.filter(b=>b.type==='text').map(b=>b.text),[options.prompt,deliveryRule()])
     const reply=calls.find(c=>c.result).result
     if (codex) {
       assert.equal(start.model,resume?'custom':undefined)

@@ -90,7 +90,7 @@ const TOOLS = [
         files: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Absolute or workspace-relative file paths created or modified in this task'
+          description: 'Unique paths to final deliverables only. Prefer absolute paths inside the authorized working directory. Exclude inputs and intermediate files.'
         },
         detailsMarkdown: {
           type: 'string',
@@ -102,7 +102,7 @@ const TOOLS = [
         },
         nodeId: {
           type: 'string',
-          description: 'Optional explicit ContextDock nodeId'
+          description: 'Omit for a bound session. Do not copy a project ID from get_active_context.'
         },
         cwd: {
           type: 'string',
@@ -371,11 +371,11 @@ function tryUpdateOrcaWorkspaceCard(workDir, title, summary) {
   )
 }
 
-function extractEnvSessionTabId() {
+function extractEnvSessionTabId(agentSessionId = '') {
   if (standalone && !isDirectSid(process.env.CONTEXT_DOCK_SESSION_ID)) return ''
   const raw =
     (isDirectSid(process.env.CONTEXT_DOCK_SESSION_ID) && process.env.CONTEXT_DOCK_SESSION_ID) ||
-    process.env.CONTEXT_DOCK_TAB_ID ||
+    agentSessionId || process.env.CONTEXT_DOCK_TAB_ID ||
     process.env.ORCA_SESSION_ID ||
     process.env.ORCA_STRUCTURED_SESSION ||
     ''
@@ -442,9 +442,15 @@ async function handleToolCall(name, args = {}) {
   }
 
   if (name === 'record_task_output') {
+    // A context selection is not an archive target. Only trust process
+    // bindings here, never a caller-supplied parent or a guessed active tab.
+    const bound = extractEnvSessionTabId(process.env.ORCA_AGENT_SESSION_ID)
+    if (bound && String(args.nodeId || '').startsWith('session/') && args.nodeId !== 'session/'+bound) {
+      throw Error('当前会话与指定归档会话不匹配')
+    }
     const res = recordTaskOutput(vaultDir, {
-      nodeId: args.nodeId || '',
-      tabId: envTabId,
+      nodeId: bound ? '' : args.nodeId || '',
+      tabId: bound || envTabId,
       workspaceId: fallbackWsId,
       cwd: args.cwd || fallbackCwd,
       title: args.title || '任务产出归档',

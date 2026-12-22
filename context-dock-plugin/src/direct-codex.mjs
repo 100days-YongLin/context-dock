@@ -1,3 +1,4 @@
+import {deliveryRule} from './prompt-decoder.mjs'
 import {browserConfig} from './direct-browser.mjs'
 import {codexModels,modelMismatch,validModelId} from './direct-catalog.mjs'
 import {codexQuery,runCodexCommand} from './direct-command-codex.mjs'
@@ -122,6 +123,9 @@ export async function runCodex(rpc,options) {
   const turnInput=(text,pictures)=>[{type:'text',text,text_elements:[]},
     ...pictures.map(({path})=>({type:'localImage',path}))]
   const turnParams={threadId,input:turnInput(prompt,images)}
+  // Keep the raw instruction and localImage order intact. A steer inherits
+  // this same turn; commands and permission replies keep their native shape.
+  turnParams.input.push({type:'text',text:deliveryRule(),text_elements:[]})
   if (model) turnParams.model=model
   if (level) turnParams.effort=level
   startTurn=rpc.call('turn/start',turnParams).then(({turn})=>{

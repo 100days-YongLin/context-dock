@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {setTimeout as wait} from 'node:timers/promises'
 import {startMindflowWorkerConnector} from '../mindflow-hub/worker-agent.mjs'
+import {deliveryRule} from '../mindflow-hub/prompt-decoder.mjs'
 import {workerProjects} from '../mindflow-hub/worker-projects.mjs'
 import {isDirectSid,wireJob,receiveHeartbeat,workerJob} from '../mindflow-hub/direct-worker.mjs'
 
@@ -439,6 +440,7 @@ test('native Codex receives mobile bytes on snapshot and resume exactly once per
     const [text,...parts]=index.params.input
     assert.doesNotMatch(text.text,/data:image|mindflow-mobile-images/)
     const expected=turn?follow.images:first.images
+    assert.deepEqual(parts.pop(),{type:'text',text:deliveryRule(),text_elements:[]})
     assert.equal(parts.length,4)
     for (const [i,part] of parts.entries()) {
       assert.equal(part.type,'localImage')

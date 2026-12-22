@@ -1,3 +1,4 @@
+import {withDeliveryRule} from './prompt-decoder.mjs'
 import { standalone,nativeOnly,legacyReadOnly } from './standalone.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { execFile } from 'node:child_process'
@@ -253,9 +254,9 @@ export async function launchWithContext({
   const agentId = target.includes('codex') ? 'codex' : 'antigravity'
   const shouldFocus = target === 'orca-bg-codex' || target === 'orca-bg-agy' ? false : focus
 
-  // Notice: Zero wall-of-text stuffing! Just the user's natural instruction + 1 short MCP/brief pointer if task given
+  // Opening a blank chat must not start a task.
   const conciseOrcaPrompt = cleanUserTask
-    ? `${cleanUserTask} (上下文已通过 context_dock MCP 激活，工作完成后请调用 record_task_output 归档产出)`
+    ? withDeliveryRule(cleanUserTask)
     : ''
 
   if (!fs.existsSync(ORCA_BIN)) {
@@ -378,7 +379,7 @@ export async function launchAiContextBootstrap({
         '   - 调用 save_context_markdown（传入对应子项目的 nodeId，checked=false 避免一次性勾选过多）创建 1~2 张高信息密度的项目核心脉络与规范说明卡片；',
         '   - 调用 add_context_file（传入对应子项目的 nodeId，checked=false）挂载该项目最关键的 2~4 个核心入口/规范/大纲文件，并写明简短 note 用途说明；',
         '   - 如某个项目明显包含多个独立子工作流（例如论文项目的“文章撰写/实验图表”或全栈项目的“前端/后端”），可按需调用 create_context_node 建立清晰子切面。',
-        `3. 全部填充完成后，调用 record_task_output（nodeId="${targetNode.id}"）简要汇报本次自动生成的上下文概况。`
+        `3. 全部填充完成后，调用 record_task_output（已绑定会话时省略 nodeId，仅未绑定时传 nodeId="${targetNode.id}"）简要汇报本次自动生成的上下文概况。`
       ].join('\n')
     } else {
       prompt = [
@@ -390,7 +391,7 @@ export async function launchAiContextBootstrap({
         '请执行：',
         '1. 快速扫描上述项目的 README、文档或目录特征，归纳出适用于整个分组的通用业务/科研背景、统一术语或工程规范；',
         `2. 直接调用 context_dock MCP 的 save_context_markdown 工具（传入 nodeId="${targetNode.id}"）创建 1~2 张精炼、可直接复用的组级公共 Markdown 上下文卡片；`,
-        `3. 完成后调用 record_task_output（nodeId="${targetNode.id}"）汇报提炼结果。`
+        `3. 完成后调用 record_task_output（已绑定会话时省略 nodeId，仅未绑定时传 nodeId="${targetNode.id}"）汇报提炼结果。`
       ].join('\n')
     }
   } else {
@@ -405,7 +406,7 @@ export async function launchAiContextBootstrap({
       `1. 浏览当前目录结构、README/说明文档/配置文件/核心代码或论文大纲，提炼最关键的项目背景、目录职责与工作规范，调用 context_dock MCP 的 save_context_markdown（传入 nodeId="${targetNode.id}"）写入 1~3 张精炼实用的 Markdown 上下文卡片（拒绝冗长废话，只留后续 AI 干活真正需要知道的核心信息）。`,
       `2. 挑选当前项目中最核心的 2~5 个必读文件（如核心配置、总大纲、Schema、关键入口文件等），调用 add_context_file（传入 nodeId="${targetNode.id}"）挂载为文件上下文，并在 note 字段用一句话写清该文件的参考价值。`,
       `3. 如果该项目规模较大且天然分成 2~3 个不同工作切面（例如“前端界面/后端接口”或“文章撰写/插图绘制”），你也可以调用 create_context_node（parentNodeId="${targetNode.id}"）自动建好子切面并分别挂载对应上下文。`,
-      `4. 完成后调用 record_task_output（nodeId="${targetNode.id}"）记录本次上下文初始化清单。`
+      `4. 完成后调用 record_task_output（已绑定会话时省略 nodeId，仅未绑定时传 nodeId="${targetNode.id}"）记录本次上下文初始化清单。`
     ].join('\n')
   }
 
@@ -419,7 +420,7 @@ export async function launchAiContextBootstrap({
     '--worktree',
     `path:${launchWorkDir}`,
     '--prompt',
-    prompt,
+    withDeliveryRule(prompt),
     '--json'
   ]
   if (focus) args.push('--focus')

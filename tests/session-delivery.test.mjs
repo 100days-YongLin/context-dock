@@ -6,6 +6,7 @@ import path from 'node:path'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {setTimeout as delay} from 'node:timers/promises'
+import {withDeliveryRule} from '../mindflow-hub/prompt-decoder.mjs'
 import {hubDispatch,journalDelivery,sendVerified,reviewSession,observeSession} from '../mindflow-hub/delivery.mjs'
 
 function fixture(t) {
@@ -108,10 +109,10 @@ test('two local processes and different pages share one session claim, errors re
   fs.writeFileSync(bin,`#!/bin/sh
 if [ "$1 $2" = "agent send" ]; then
   echo send >> "$HOME/jobs"
-  if [ "$4" = "first" ]; then
+  if [ "$4" = "$FIRST_TASK" ]; then
     while [ ! -e "$HOME/release" ]; do sleep .1; done
     echo '{"status":"refused"}'
-  elif [ "$4" = "conflict" ]; then echo '{"status":"refused","code":"conversationOpenElsewhere"}'
+  elif [ "$4" = "$CONFLICT_TASK" ]; then echo '{"status":"refused","code":"conversationOpenElsewhere"}'
   else echo '{"delivery":"confirmed"}'; fi
 else echo '{}'; fi`,{mode:0o700})
   const call=(id,text)=>promisify(execFile)(process.execPath,['--input-type=module','-e',`
@@ -119,7 +120,8 @@ else echo '{}'; fi`,{mode:0o700})
     const id=process.env.ID
     await runOrSteerMindflowNode(process.env.HOME,{nodeId:id,pageId:id,promptOverride:process.env.TEXT,steer:true})`],
     {timeout:12000,env:{...process.env,HOME:dir,ORCA_USER_DATA_PATH:dir,CONTEXT_DOCK_DISABLE_ORCA_DB:'1',
-      CONTEXT_DOCK_VAULT:dir,ORCA_CLI_COMMAND:bin,ID:id,TEXT:text}})
+      CONTEXT_DOCK_VAULT:dir,ORCA_CLI_COMMAND:bin,ID:id,TEXT:text,
+      FIRST_TASK:withDeliveryRule('first'),CONFLICT_TASK:withDeliveryRule('conflict')}})
   const pending=assert.rejects(call('a','first'),/拒绝派发/)
   for (let i=0;i<200 && !fs.existsSync(path.join(dir,'jobs'));i++) await delay(20)
   try { await assert.rejects(call('b','second'),/正在派发/) }

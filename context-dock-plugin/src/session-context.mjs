@@ -79,7 +79,7 @@ export function formatContext(root,targetNode,mdSections,fileEntries) {
   lines.push(
     '## 三、 产出归档约定',
     '',
-    `- 完成任务交付物或得出核心结论后，请调用 \`context_dock\` MCP 的 \`record_task_output\` 工具（传入 \`nodeId: "${targetNode.id}"\`、简明 \`title\`、核心结论 \`summary\` 以及新增/修改的 \`files\` 路径数组），以便自动归档至该节点的「产出文件」栏。`
+    '- 完成任务交付物或得出核心结论后，请调用 `context_dock` MCP 的 `record_task_output`，传简明 `title`、核心结论 `summary` 和本轮成品的去重绝对路径数组 `files`，不含输入和中间文件。已绑定会话时省略 `nodeId`，由当前会话归档。焦点项目仅用于读取上下文。'
   )
 
   return {

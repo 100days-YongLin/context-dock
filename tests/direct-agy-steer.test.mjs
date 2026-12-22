@@ -1,3 +1,4 @@
+import {deliveryRule} from '../mindflow-hub/prompt-decoder.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -41,7 +42,8 @@ test('ACP only exposes verified servers and waits for progress on the successor'
   let confirmed=false
   const send=f.channel.send('more',[{}]).then(()=>{confirmed=true})
   await delay(0)
-  assert.deepEqual(f.calls[1].params.prompt.map(x=>x.type),['text','image'])
+  assert.deepEqual(f.calls[1].params.prompt.map(x=>x.type),['text','image','text'])
+  for (const call of f.calls) assert.equal(call.params.prompt.at(-1).text,deliveryRule())
   f.api.observe(chunk)
   f.calls[0].resolve(yielded)
   await delay(0)

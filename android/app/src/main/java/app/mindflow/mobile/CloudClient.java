@@ -280,6 +280,11 @@ public final class CloudClient implements AutoCloseable {
         return key==workspaceKey && pinnedWorkspace() && pageId.equals(page) && grantRemaining()>0;
     }
 
+    boolean deliveryReady(Object key,String page) {
+        return !closed && !workspacePaused && !recovering && !snapshotRequired && !awaitingView
+            && key==workspaceKey && hasSelection() && pageId.equals(page) && grantRemaining()>0;
+    }
+
     boolean verifyView(Object key,String page) {
         if (closed || workspacePaused || recovering || snapshotRequired || key!=workspaceKey
                 || !hasSelection() || !pageId.equals(page) || grantRemaining()==0) return false;

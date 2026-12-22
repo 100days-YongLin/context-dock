@@ -44,6 +44,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
     }
 
     private Connection connection;
+    private PreviewCleanup cleanup;
     private FrameLayout root;
     private WorkspaceWidgets ui;
     private final ColorDrawable navigationSurface = new ColorDrawable();
@@ -61,6 +62,8 @@ public final class MainActivity extends Activity implements LanClient.Listener {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        cleanup=new PreviewCleanup(this);
+        cleanup.run();
         // Overlap encrypted grant restoration with the rest of activity creation.
         cloud = new CloudClient(getApplicationContext());
         connection = (Connection) getLastNonConfigurationInstance();
@@ -235,6 +238,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
             updates().cancel();
             connection.client.close();
         }
+        cleanup.stop();
         super.onDestroy();
     }
 
@@ -376,6 +380,7 @@ public final class MainActivity extends Activity implements LanClient.Listener {
         if (workspace == null) return;
         workspaceGeneration++;
         workspace.close();
+        cleanup.sweep();
         root.removeView(workspace);
         workspace = null;
     }

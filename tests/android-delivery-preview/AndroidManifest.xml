@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.mindflow.deliveryfixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <!-- No INTERNET. Only the emulator's shell may collect private fixture screenshots. -->
+    <application android:allowBackup="false" android:debuggable="true" android:testOnly="true"
+        android:theme="@style/Theme.MindFlow">
+        <provider android:name="app.mindflow.mobile.SaveSink" android:authorities="app.mindflow.deliveryfixture.saved" android:exported="false"/>
+        <activity android:name="app.mindflow.mobile.MainActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"/>
+    </application>
+    <instrumentation android:name="app.mindflow.mobile.DeliveryTest" android:targetPackage="app.mindflow.deliveryfixture"/>
+</manifest>

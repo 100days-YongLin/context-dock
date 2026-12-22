@@ -45,7 +45,7 @@ final class WorkspaceFeed extends BaseAdapter {
     final ChatPictures pictures;
     private int imageEpoch;
     private EarlierMessages earlier;
-    private final Consumer<JSONObject> open, save;
+    private final Consumer<JSONObject> open, preview, save;
     private final List<JSONObject> rows = new ArrayList<>();
     private Map<Long,MarkdownMessage.Position> positions=new HashMap<>();
     private final Map<Integer,List<JSONObject>> progress=new HashMap<>();
@@ -62,6 +62,12 @@ final class WorkspaceFeed extends BaseAdapter {
     private int alignRevision=-1;
 
     WorkspaceFeed(WorkspaceWidgets widgets, Consumer<JSONObject> open, Consumer<JSONObject> save) {
+        this(widgets,open,save,save);
+    }
+
+    WorkspaceFeed(WorkspaceWidgets widgets, Consumer<JSONObject> open,
+            Consumer<JSONObject> preview, Consumer<JSONObject> save) {
+        this.preview=preview;
         w=widgets;
         pictures=new ChatPictures(w);
         this.open=open;
@@ -406,8 +412,8 @@ final class WorkspaceFeed extends BaseAdapter {
         boolean tools=batch!=null;
         LinearLayout row=w.box(false);
         w.pad(row,tools?0:8,3);
-        row.setMinimumHeight(w.dp(44));
-        TextView label=w.line(title,tools?12:13,color,false);
+        row.setMinimumHeight(w.dp(tools?44:48));
+        TextView label=w.line(title,tools?12:14,color,!tools);
         View arrow=new View(w.activity);
         arrow.setBackground(w.rowIcon(color,shown?EXPANDED:COLLAPSED));
         arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -422,7 +428,6 @@ final class WorkspaceFeed extends BaseAdapter {
             description=batch.heading+"，"+title;
         } else {
             label.setCompoundDrawablesRelative(attachmentIcon(color),null,null,null);
-            if (!shown && deliveries.size()==1) description="交付文件，"+title;
         }
         row.setContentDescription(description+(shown?"，已展开，收起":"，已收起，展开"));
         row.setFocusable(true);
@@ -555,21 +560,44 @@ final class WorkspaceFeed extends BaseAdapter {
 
     private View footerView() {
         LinearLayout section=w.box(true);
-        section.setBackground(w.outlined(w.surface,10));
-        String title=!filesOpen && deliveries.size()==1?fileLabel(deliveries.get(0)):"交付文件 · "+deliveries.size();
+        section.setBackground(w.outlined(w.surface,12));
+        String title="交付文件 · "+deliveries.size();
+        if (!filesOpen && deliveries.size()==1) title="交付文件 · "+fileLabel(deliveries.get(0));
         section.addView(disclosure(title,w.accent,filesOpen,()->filesOpen=!filesOpen,null),-1,-2);
         if (filesOpen) for (JSONObject file:deliveries) {
-            TextView line=w.text(fileLabel(file),14,w.accent,false);
-            line.setCompoundDrawablesRelative(null,null,w.rowIcon(w.accent,DOWNLOAD),null);
-            line.setCompoundDrawablePadding(w.dp(8));
-            line.setContentDescription("领取文件 "+line.getText());
-            line.setMaxLines(2);
-            line.setEllipsize(TextUtils.TruncateAt.END);
-            w.pad(line,10,6);
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setMinHeight(w.dp(44));
-            line.setOnClickListener(v->{ if (filesOpen && deliveries.contains(file)) save.accept(file); });
-            section.addView(line,-1,-2);
+            boolean supported=FilePreview.supports(str(file,"name"));
+            LinearLayout row=w.box(false);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            w.pad(row,10,4);
+            TextView name=w.text(fileLabel(file),14,w.fg,false);
+            name.setMaxLines(3);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(name,WorkspaceWidgets.grow());
+            row.setMinimumHeight(w.dp(52));
+            row.setFocusable(true);
+            row.setContentDescription((supported?"预览文件 ":"下载文件 ")+fileLabel(file));
+            int version=revision;
+            row.setOnClickListener(v->{
+                if (revision==version && filesOpen && deliveries.contains(file))
+                    (supported?preview:save).accept(file);
+            });
+            TextView action=w.text(supported?"预览":"下载",14,w.accent,true);
+            w.pad(action,8,6);
+            row.addView(action,-2,-2);
+            if (supported) {
+                TextView export=w.text("另存为",13,w.accent,false);
+                w.pad(export,6,4);
+                export.setMinimumHeight(w.dp(48));
+                export.setMinimumWidth(w.dp(48));
+                export.setGravity(Gravity.CENTER);
+                export.setFocusable(true);
+                export.setContentDescription("另存为 "+str(file,"name"));
+                export.setOnClickListener(v->{
+                    if (revision==version && filesOpen && deliveries.contains(file)) save.accept(file);
+                });
+                row.addView(export,-2,-2);
+            }
+            section.addView(row,-1,-2);
         }
         return section;
     }

@@ -251,8 +251,12 @@ public final class LanClient implements AutoCloseable {
             if (discovery!=null) main.postDelayed(this,500);
         }
     };
+    boolean deliveryReady() {
+        return discovery!=null && session!=null && "ready".equals(state) && now()<deadline;
+    }
+
     JSONObject preview(JSONObject page,JSONObject node) {
-        if (discovery==null || session==null || !"ready".equals(state) || now()>=deadline) return null;
+        if (!deliveryReady()) return null;
         return previews.preview(page,node,now());
     }
 

@@ -3,7 +3,6 @@ package app.mindflow.mobile;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -17,8 +16,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.OutputStream;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -29,7 +26,6 @@ import static app.mindflow.mobile.WorkspaceWidgets.*;
 
 /** One approved canvas at a time. The activity owns the connection and its grant lifetime. */
 public final class WorkspaceView extends FrameLayout {
-    private static final int SAVE_FILE=0x4d46;
     private static final String UNCERTAIN="操作结果未确认，请先核对会话，勿重复发送。";
     private final Activity activity;
     private final LanClient lan;
@@ -76,8 +72,8 @@ public final class WorkspaceView extends FrameLayout {
     private CanvasPicker picker;
     private boolean paused=true, closed, reading, writing, downloading, follow, changing;
     private volatile int generation;
-    private String formKey="", pendingFile="", pendingOwner="";
-    private Uri destination;
+    private String formKey="";
+    private final WorkspaceDeliveries files;
     private WorkspaceTextFile textFile;
     private int textFileGeneration;
     private AlertDialog dialog;
@@ -165,7 +161,8 @@ public final class WorkspaceView extends FrameLayout {
         w.pad(guidance,16,6);
         content.addView(guidance);
         overview=new WorkspaceOverview(w,this::open);
-        feed=new WorkspaceFeed(w,this::open,this::chooseFile);
+        files=new WorkspaceDeliveries(this,w);
+        feed=new WorkspaceFeed(w,this::open,file->files.choose(file,true),file->files.choose(file,false));
         feed.pictures.reader=this::api;
         FrameLayout body=new FrameLayout(activity);
         body.addView(overview,-1,-1);
@@ -346,6 +343,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void mask(String text) {
+        files.dismiss();
         feed.clearHistory();
         images.dismiss();
         retained=false;
@@ -388,6 +386,7 @@ public final class WorkspaceView extends FrameLayout {
 
     public void pause() {
         if (paused || closed) return;
+        files.pause();
         feed.clearHistory();
         images.dismiss();
         // Keep the mounted hierarchy (including the ListView anchor), never a
@@ -395,7 +394,7 @@ public final class WorkspaceView extends FrameLayout {
         retained=page!=null && content.getVisibility()==VISIBLE && cover.getVisibility()!=VISIBLE
             && (node==null || (task!=null && (!task.unavailable || handoff(node) || historical(node)) && !str(node,"orcaSessionId").isEmpty()))
             && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")))
-            && pendingFile.isEmpty() && (textFile==null || !textFile.active());
+            && !files.pending() && (textFile==null || !textFile.active());
         if (managing) {
             managing=false;
             status("任务变更结果未确认，请恢复后核对。");
@@ -479,7 +478,7 @@ public final class WorkspaceView extends FrameLayout {
         uncertain.clear();
         writes.prune("");
         answered.clear();
-        clearFile();
+        files.clear();
         node=chat=page=null;
         badgeNodes=null;
         canvasIndex=null;
@@ -511,7 +510,7 @@ public final class WorkspaceView extends FrameLayout {
                 (cloud!=null && (cloud.workspaceKey()!=workspaceKey || !cloud.hasSelection() || cloud.grantRemaining()==0)) ||
                 (canvasIndex!=null && !cloud.canRetain(workspaceKey,str(page,"id"))) ||
                 (picker==null && content.getVisibility()!=VISIBLE)) return false;
-        if (writing || checkingWrite || configuring || managing || downloading || !pendingFile.isEmpty()
+        if (writing || checkingWrite || configuring || managing || downloading || files.pending()
                 || images.busy() || (textFile!=null && textFile.active())) {
             Toast.makeText(activity,"操作处理中，请稍后切换画布。",Toast.LENGTH_SHORT).show();
             return false;
@@ -619,6 +618,7 @@ public final class WorkspaceView extends FrameLayout {
         boolean polling=next!=null && reading && node==null;
         boolean superseded=polling && bound && (cloud!=null?cloud.supersedeOverview():lan.supersedeOverview());
         boolean join=polling && !superseded;
+        files.clear();
         if (!join) generation++;
         configuring=catalogPending=openCatalog=false;
         confirmedThread="";
@@ -644,13 +644,13 @@ public final class WorkspaceView extends FrameLayout {
             paint();
             // Returning does not extend freshness. Keep the original deadline.
             long remaining=snapshotUntil-android.os.SystemClock.elapsedRealtime();
-            if (!verifying && remaining>0 && pendingFile.isEmpty()) {
+            if (!verifying && remaining>0 && !files.pending()) {
                 schedule(remaining);
                 return;
             }
         } else {
             JSONObject preview=null;
-            if (bound && pendingFile.isEmpty() && !uncertain.contains(owner()))
+            if (bound && !files.pending() && !uncertain.contains(owner()))
                 preview=cloud!=null?cloud.preview(page,node):lan.preview(page,node);
             if (bound) paint(true,preview);
             else mask("正在读取对话…");
@@ -712,12 +712,13 @@ public final class WorkspaceView extends FrameLayout {
         }
     }
 
-    private void fetchFile(JSONObject input,LanClient.Callback<byte[]> callback) {
+    void fetchFile(JSONObject input,LanClient.Callback<byte[]> callback) {
         if (cloud==null) lan.download(input,callback);
         else cloud.download(input,cloudReply(callback));
     }
 
     private void disconnected() {
+        files.interrupted();
         opening=null;
         reading=false;
         String hint=cloud==null?"请检查电脑和局域网。":"请检查网络和原电脑的登录状态。";
@@ -739,7 +740,7 @@ public final class WorkspaceView extends FrameLayout {
         });
         // Files, writes and unpinned legacy sessions stay serial.
         if (overlapHistory && cloud!=null && cloud.pinnedWorkspace() && node!=null
-                && pendingFile.isEmpty() && !uncertain.contains(owner())
+                && !files.pending() && !uncertain.contains(owner())
                 && !str(node,"orcaSessionId").isEmpty() && str(node,"planId").isEmpty()) {
             WorkspaceRead read=new WorkspaceRead(this::finishHistory);
             opening=read;
@@ -809,7 +810,7 @@ public final class WorkspaceView extends FrameLayout {
         if (switched) {
             generation++;
             dismissPicker();
-            clearFile();
+            files.clear();
             node=chat=null;
             task=null;
             draftSource=draftTarget=confirmedThread="";
@@ -834,7 +835,7 @@ public final class WorkspaceView extends FrameLayout {
                 engines.forget(page,node);
                 clearExecution();
                 pendingForms.remove(owner());
-                clearFile();
+                files.clear();
                 feed.clear();
                 chat=null;
                 task=null;
@@ -886,7 +887,7 @@ public final class WorkspaceView extends FrameLayout {
         // invalidate the visible composer, even if both hosts report the same SID.
         if (next!=null && !handoff(node) && !handoff(next)
                 && !str(node,"host").equals(str(next,"host")) && sid.equals(str(next,"orcaSessionId"))) {
-            clearFile();
+            files.clear();
             if (textFile!=null) textFile.cancel();
             if (!verifyWorkspace()) return;
             open(null);
@@ -902,7 +903,7 @@ public final class WorkspaceView extends FrameLayout {
             if (verifying || task!=null || next==null) { drafts.remove(owner()); images.discard(); }
             pendingForms.remove(owner());
             if (textFile!=null) textFile.cancel();
-            clearFile();
+            files.clear();
             if (!verifyWorkspace()) return;
             open(null);
             status("任务或会话已变化，请重新选择。");
@@ -1006,7 +1007,7 @@ public final class WorkspaceView extends FrameLayout {
         if (canConfigure() && !executionKey().equals(catalogKey)) loadExecution(false);
         if (!writing && !configuring && (!handoff(node) || !catalogPending)) editor.setEnabled(true);
         if (!handoff(node) || !catalogPending) images.verified(canPickImages());
-        if (destination!=null) download();
+        if (node!=null) files.verified(target(page,node));
         if (textFile!=null && textFile.waitingForGrant()) importTextFile();
     }
 
@@ -1100,7 +1101,7 @@ public final class WorkspaceView extends FrameLayout {
     private boolean canManage() {
         return node!=null && task!=null && !paused && !closed && !verifying && !checkingWrite
             && !managing && !writing && !configuring && !downloading && !images.busy()
-            && pendingFile.isEmpty() && (textFile==null || !textFile.active())
+            && !files.pending() && (textFile==null || !textFile.active())
             && content.getVisibility()==VISIBLE && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")));
     }
 
@@ -1265,13 +1266,13 @@ public final class WorkspaceView extends FrameLayout {
 
     private boolean emptyForWithdrawal() {
         return editor.length()==0 && !drafts.containsKey(owner()) && !images.any() && !images.busy()
-            && (textFile==null || !textFile.active()) && pendingFile.isEmpty();
+            && (textFile==null || !textFile.active()) && !files.pending();
     }
 
     private void changeQueue(QueueControls.Change change) {
         if (paused || closed || node==null || task==null || !bar.isShown()) return;
         if (writing || checkingWrite || configuring || downloading || verifying || images.busy()
-                || !pendingFile.isEmpty() || (textFile!=null && textFile.active())) {
+                || files.pending() || (textFile!=null && textFile.active())) {
             status("操作处理中，请稍后核对队列。");
             return;
         }
@@ -1386,7 +1387,7 @@ public final class WorkspaceView extends FrameLayout {
             && executionAllowed() && !"paused".equals(str(node,"liveState"))
             && !paused && !closed && !verifying
             && !writing && !checkingWrite && !downloading && !task.plan && !task.pending
-            && !task.running && task.count==0 && !task.paused && !task.failed && pendingFile.isEmpty()
+            && !task.running && task.count==0 && !task.paused && !task.failed && !files.pending()
             && (textFile==null || !textFile.active()) && content.getVisibility()==VISIBLE
             && cloud.canRetain(workspaceKey,str(page,"id"));
     }
@@ -1587,7 +1588,7 @@ public final class WorkspaceView extends FrameLayout {
 
     private boolean maySendImages() {
         if (paused || closed || verifying || checkingWrite || writing || downloading || task==null || node==null
-                || unconfirmed(node) || !bar.isShown() || !editor.isEnabled() || !pendingFile.isEmpty()
+                || unconfirmed(node) || !bar.isShown() || !editor.isEnabled() || files.pending()
                 || (textFile!=null && textFile.active())
                 || !Boolean.TRUE.equals(node.opt("canSendImages"))) return false;
         if (cloud!=null && (!cloud.hasSelection() || workspaceKey!=cloud.workspaceKey() || cloud.grantRemaining()<=0))
@@ -1612,7 +1613,7 @@ public final class WorkspaceView extends FrameLayout {
         String text=editor.getText().toString();
         boolean transfer=handoff(node);
         images.bind(owner(),!paused && !verifying && !writing && !checkingWrite && !downloading);
-        boolean available=!engines.blocked(page,node) && !images.busy() && !writing && !downloading && !checkingWrite && bar.getVisibility()==VISIBLE
+        boolean available=!engines.blocked(page,node) && !images.busy() && !writing && !downloading && !files.pending() && !checkingWrite && bar.getVisibility()==VISIBLE
             && (transfer?canStartThread():!historical(node) && !unconfirmed(node) && task.issue("").isEmpty());
         java.util.List<String> names=commands(node,chat);
         String prompt=text.trim();
@@ -1661,7 +1662,7 @@ public final class WorkspaceView extends FrameLayout {
     private boolean canSteer(String turn,String prompt) {
         return turn.equals(TurnSteer.token(node,task)) && TurnSteer.plain(prompt)
             && !paused && !closed && !verifying && !checkingWrite && !writing && !configuring && !managing
-            && !downloading && pendingFile.isEmpty() && (textFile==null || !textFile.active())
+            && !downloading && !files.pending() && (textFile==null || !textFile.active())
             && !images.any() && !images.busy() && bar.getVisibility()==VISIBLE
             && (cloud==null || cloud.canRetain(workspaceKey,str(page,"id")));
     }
@@ -1754,7 +1755,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void write(String op,String prompt,String questionId,String turn) {
-        if (paused || closed || writing || downloading || managing || configuring || node==null
+        if (paused || closed || writing || downloading || files.pending() || managing || configuring || node==null
                 || content.getVisibility()!=VISIBLE) return;
         boolean stopping=op.equals("stopNode"), answer=!questionId.isEmpty();
         boolean transfer=handoff(node);
@@ -1859,28 +1860,9 @@ public final class WorkspaceView extends FrameLayout {
         });
     }
 
-    private void chooseFile(JSONObject file) {
-        if (closed || paused || writing || downloading || checkingWrite || !pendingFile.isEmpty()
-                || node==null || task==null || !feed.list.isShown()) return;
-        String id=str(file,"id");
-        if (id.isEmpty() || find(array(chat,"files"),id)==null) return;
-        String name=str(file,"name").replaceAll("[/\\\\\\p{Cntrl}\\u202a-\\u202e\\u2066-\\u2069]","_");
-        if (name.isEmpty() || name.startsWith(".")) name="MindFlow-"+name;
-        pendingFile=id;
-        pendingOwner=owner();
-        try {
-            Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
-            activity.startActivityForResult(create,SAVE_FILE);
-        } catch (RuntimeException e) {
-            clearFile();
-            status("无法打开系统文件选择器。");
-        }
-    }
-
     private boolean canImportText() {
         return !closed && !paused && !images.busy() && node!=null && !handoff(node) && !historical(node) && !unconfirmed(node) && task!=null && task.compose() && bar.isShown()
-            && !writing && !checkingWrite && !downloading && pendingFile.isEmpty() && editor.isEnabled()
+            && !writing && !checkingWrite && !downloading && !files.pending() && editor.isEnabled()
             && (cloud==null || (cloud.hasSelection() && !cloud.username().isEmpty()));
     }
 
@@ -1927,64 +1909,43 @@ public final class WorkspaceView extends FrameLayout {
             }
             return;
         }
-        if (closed || requestCode!=SAVE_FILE || pendingFile.isEmpty()) return;
-        Uri uri=data==null?null:data.getData();
-        if (resultCode!=Activity.RESULT_OK || uri==null || !"content".equals(uri.getScheme())) {
-            clearFile();
-            return;
-        }
-        // The picker pauses the activity. Revalidate the live grant, task and
-        // delivery before asking for bytes, even when the client reconnected.
-        destination=uri;
+        if (!closed) files.result(requestCode,resultCode,data);
+    }
+
+    String fileOwner() { return owner(); }
+    String fileConnection() { return snapshotConnection; }
+    void fileNotice(String message) { status(message); }
+
+    boolean fileAvailable() {
+        return !closed && !paused && !verifying && !writing && !managing && !configuring
+            && !downloading && !checkingWrite && node!=null && task!=null && feed.list.isShown()
+            && !images.busy() && (textFile==null || !textFile.active());
+    }
+
+    boolean fileMatches(String domain,DeliveryGrant grant) {
+        String session=str(node,"orcaSessionId");
+        return !closed && !paused && !verifying && !session.isEmpty()
+            && session.equals(str(chat,"orcaSessionId"))
+            && grant.matches(domain,owner(),snapshotConnection,chat)
+            && (cloud==null?lan.deliveryReady():cloud.deliveryReady(workspaceKey,str(page,"id")));
+    }
+
+    void verifyFile() {
+        if (paused) return; // SAF result arrived before resume; resume always refreshes.
+        updateSend();
+        status("正在核对交付授权…");
         refresh();
     }
 
-    private void clearFile() {
-        destination=null;
-        pendingOwner=pendingFile="";
-    }
-
-    private void download() {
-        String id=pendingFile, expected=pendingOwner;
-        Uri uri=destination;
-        clearFile();
-        if (node==null || !expected.equals(owner()) || find(array(chat,"files"),id)==null) {
-            status("交付已变化，请重新选择文件。");
-            return;
-        }
-        JSONObject input=target(page,node);
-        try { input.put("fileId",id); } catch (JSONException e) { return; }
+    void fileStart() {
         downloading=true;
-        int token=generation;
         enable(stop,false);
         updateSend();
-        status("正在领取…");
-        fetchFile(input,(bytes,error)->{
-            if (generation!=token) return;
-            if (error!=null || bytes==null || bytes.length>16*1024*1024) { saved(false); return; }
-            new Thread(()->{
-                boolean ok=false;
-                try {
-                    if (generation!=token) return;
-                    try (OutputStream stream=activity.getContentResolver().openOutputStream(uri,"wt")) {
-                        if (stream==null || generation!=token) return;
-                        stream.write(bytes);
-                    }
-                    ok=true;
-                } catch (Exception ignored) {
-                    // Provider messages can contain document paths.
-                } finally {
-                    Arrays.fill(bytes,(byte)0);
-                    boolean success=ok;
-                    handler.post(()->{ if (generation==token) saved(success); });
-                }
-            },"MindFlow-save").start();
-        });
     }
 
-    private void saved(boolean success) {
+    void fileEnd(String message) {
         downloading=false;
-        status(success?"交付已保存。":"领取失败，请刷新后重试或到执行电脑领取。");
+        status(message);
         paint();
         schedule();
     }

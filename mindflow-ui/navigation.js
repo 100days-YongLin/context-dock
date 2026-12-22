@@ -129,6 +129,40 @@
     return '';
   }
 
+  function directSessionIssue(node) {
+    if (ui.snap.hubMode==='local' && [node.host,node.sessionHost,node.launchedHost].some(h=>h && !['auto','local'].includes(h)))
+      return '请先核对当前轮次所属的执行设备';
+    if (ui.hubDisconnected || ui.snap.remoteUnavailable || node.executionPending || node.executionUnconfirmed ||
+        node.sessionBlocked || node.sessionOccupied || node.blocked || node.readOnly || node.recovery ||
+        node.hasPendingQueue || node.journal?.hasPendingQueue || node.archived || node.hidden || node.private || node.repoHidden)
+      return '请先核对当前会话和待发队列';
+    return '';
+  }
+
+  // A Worker advertises a lease for one steerable turn. A running status or
+  // a model name alone cannot authorize a new request on that turn.
+  function directTurnIssue(node) {
+    if (node.hasPendingQuestion || node.pendingQuestion || node.pendingQuestionKey || node.hasPendingApproval ||
+        node.pendingApproval || node.liveState==='waiting') return '请先处理当前提问或审批';
+    if (node.queuePaused || node.queueFailure || node.messageQueue?.some(q=>q.sendError ||
+        q.expectedSessionId && q.expectedSessionId!==node.orcaSessionId)) return '请先核对暂停或异常待发项';
+    if (node.planId || node.parentPlanId || node.handoffFrom || node.executionTarget || node.executionAttempt ||
+        node.launchedAgent && node.launchedAgent!==node.agent || ui.stoppingNodes?.has(node.id))
+      return '请先核对当前会话和待发队列';
+    if (!node.orcaSessionId || node.liveState!=='working' ||
+        !['codex','antigravity'].includes(node.agent) || typeof node.steerTurnId!=='string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(node.steerTurnId))
+      return node.agent==='codex'?'当前 Codex 轮次未确认，请刷新后再试':'当前 Antigravity 轮次未确认支持插队，请使用待发队列';
+    return '';
+  }
+
+  function composerSteerIssue(node,text,attachments,browser) {
+    if (node.agent==='codex' && text==='/goal pause') return '';
+    return directSessionIssue(node) || directTurnIssue(node) || (attachments.length || browser || !text.trim() ||
+        text.includes('\0') || /^\s*(?:\/|【后台浏览器)/.test(text)
+      ? '当前输入栏仅支持普通文本插队，请使用待发队列' : '');
+  }
+
   // Keep the previous SID for a new thread, including an explicit retry.
   function sendBinding(node,relay) {
     const takeover=nativePending(node);
@@ -187,7 +221,7 @@
     if (/Orca\s*已排队|回执显示答复已排队/.test(reason)) return 'Orca 已排队';
     if (/Orca 已退回/.test(reason)) return 'Orca 已退回';
     if (!/消息未发送/.test(reason) && /等待\s*Hub\s*回执超时|Hub\s*回执异常|已领取任务，结果尚未确认/i.test(reason)) return '送达未确认';
-    if (/投递结果未知|结果未确认|结果不确定|尚未确认送达|operation_unknown|ownership_unknown/.test(reason)) return '送达未确认';
+    if (/投递结果未知|结果未确认|未确认本轮插队|插队回执异常|结果不确定|尚未确认送达|operation_unknown|ownership_unknown/.test(reason)) return '送达未确认';
     return '';
   }
 
@@ -235,23 +269,26 @@
 
   // A live turn is issued by the Hub, never inferred from progress rows.
   // Even an idle send carries a revision so it cannot turn into a busy steer.
-  function codexQueueAction(node,item,ledger) {
-    const sid=node.orcaSessionId, worker=node.sessionHost || node.launchedHost || node.host;
+  function directQueueOwner(node) {
+    return isDirectTask(node) && (node.orcaSessionId || node.liveState==='working');
+  }
+
+  function directQueueAction(node,item,ledger) {
+    const sid=node.orcaSessionId, owner=node.sessionHost || node.launchedHost || node.host;
     const revision=ledger.revision, turn=node.steerTurnId;
     const busy=node.liveState==='working';
     const hub=ui.snap.hubMode!=='local';
+    const worker=!hub && (!owner || owner==='auto') ? 'local' : owner;
     const hold=(issue,state)=>({issue,state});
     if (ledger.writes.length || ledger.enqueuing.size) return hold('正在保存待发队列');
-    if (ui.hubDisconnected || ui.snap.remoteUnavailable || node.executionPending || node.executionUnconfirmed ||
-        node.sessionBlocked || node.sessionOccupied || node.blocked || node.readOnly || node.recovery ||
-        node.hasPendingQueue || node.journal?.hasPendingQueue || node.archived || node.hidden || node.private || node.repoHidden)
-      return hold('请先核对当前会话和待发队列');
+    const issue=directSessionIssue(node);
+    if (issue) return hold(issue);
     if (item.sendError) return hold('请先核对原会话，确认未收到再撤回修改');
     if (node.hasPendingQuestion || node.pendingQuestion || node.pendingQuestionKey || node.hasPendingApproval ||
         node.pendingApproval || node.liveState==='waiting')
       return hold('请先处理当前提问或审批',node.hasPendingQuestion || node.pendingQuestion ? '待发 · 等你答复后继续' : '等待确认');
     if (!sid || ledger.session?.sid!==sid || !Number.isSafeInteger(revision) || revision<0 ||
-        (hub || item.expectedSessionId!==undefined) && item.expectedSessionId!==sid ||
+        (busy || hub || item.expectedSessionId!==undefined) && item.expectedSessionId!==sid ||
         item.expectedHost!==undefined && item.expectedHost!==worker)
       return hold('待发项所属会话或设备未确认，请撤回核对');
     const input={expectedSessionId:sid,expectedQueueRevision:revision};
@@ -259,11 +296,14 @@
       if (turn || !['idle','done','failed'].includes(node.liveState)) return hold('请刷新核对当前轮次');
       return {input,worker,label:'立即发送'};
     }
-    if (node.queuePaused || node.queueFailure || node.messageQueue.some(q=>q.sendError || q.expectedSessionId && q.expectedSessionId!==sid))
-      return hold('请先核对暂停或异常待发项');
+    const problem=directTurnIssue(node);
+    if (problem) return hold(problem,node.agent==='antigravity'?'本轮不可插队':'轮次待核对');
     // Only the saved queue item owns the payload. Never re-upload the draft cache.
     const cached=localQueuedAttachments.get(item.id);
     const images=item.imageMeta?.length || 0, files=item.fileMeta?.length || 0;
+    // The live turn does not advertise Antigravity attachment capabilities.
+    if (node.agent==='antigravity' && (images || files))
+      return hold('当前 Antigravity 轮次仅开放普通文本插队，附件将保留在待发队列','附件等待派发');
     if ((images || files) && (!worker || item.expectedHost!==worker))
       return hold('待发附件所属设备未确认，请刷新核对','附件待核对');
     if (item.images?.length || item.files?.length || cached &&
@@ -277,9 +317,6 @@
         item.questionRelay || item.subagentLaunch || item.targetWorkDir || item.answerQuestion || item.questionId!=null ||
         item.role && item.role!=='user' || item.kind && item.kind!=='message')
       return hold('当前轮仅支持普通待发消息插队');
-    if (!hub || node.planId || node.parentPlanId || node.handoffFrom || node.executionTarget || node.executionAttempt ||
-        typeof turn!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(turn))
-      return hold('当前 Codex 轮次未确认，请刷新后再试','轮次待核对');
     return {input:{...input,expectedTurnId:turn},worker,label:'插队到当前轮'};
   }
 
@@ -299,8 +336,8 @@
   function checkedQueueAction(tray,button,page,node,id,ledger) {
     const item=node.messageQueue.find(q=>q.id===id);
     const shown=tray.queueActions?.get(id);
-    if (!shown && !(node.agent==='codex' && (node.orcaSessionId || node.liveState==='working') && isDirectTask(node))) return {};
-    const now=item && node.agent==='codex' && isDirectTask(node) && codexQueueAction(node,item,ledger);
+    if (!shown && !directQueueOwner(node)) return {};
+    const now=item && directQueueOwner(node) && directQueueAction(node,item,ledger);
     if (!tray.contains(button) || !now?.input || JSON.stringify(now)!==JSON.stringify(shown) ||
         activePage()?.id!==page.id || ui.inspectorNodeId!==node.id) {
       showToast(now?.issue || '会话、轮次或待发队列已变化，请重新核对');
@@ -660,7 +697,10 @@
     const icon=stopping?'spinner':'stop';
     if (stop.dataset.icon!==icon) { stop.innerHTML=ICONS[icon]; stop.dataset.icon=icon; }
     send.hidden=isLegacyCodex(node) || visible && Boolean(node.planId || (!composer.value.trim() && !images.length));
-    steer.disabled=disabled;
+    const issue=visible && steer.dataset.available==='true' && isDirectTask(node)
+      ? composerSteerIssue(node,composer.value.trim(),images,browserTurnEnabled()) : '';
+    steer.title=issue || '插队到当前轮（⌘Enter）';
+    steer.disabled=disabled || !!issue;
     steer.hidden=!visible || send.hidden || steer.dataset.available!=='true';
     if (send.queueAction) {
       const pause=visible && composer.value.trim()==='/goal pause' && !images.length;

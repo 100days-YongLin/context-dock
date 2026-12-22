@@ -1,3 +1,4 @@
+import {localTurn,localSteer,localQueueTurn} from './local-steer.mjs'
 import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
 import {directSelection,modelCatalog,validateDirectModel} from './direct-models.mjs'
 import {directDevice,deviceForChoice,refreshDevice} from './direct-device.mjs'
@@ -535,7 +536,7 @@ function buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,summar
       }
 
       return {
-        planId:'',...node,
+        planId:'',...node,steerTurnId:localTurn(node,live),
         ...(directNode(node) && {runtime:'direct'}),
         ...(nativeOnly && !directNode(node) && {readOnly:true}),
         sessionHost: node.orcaSessionId ? owner : node.host,
@@ -773,7 +774,7 @@ const recentlySent=node=>Date.now()-node.localDispatchAt<2500
 const localQueues = new Map()
 function localQueue(root) {
   if (!localQueues.has(root)) localQueues.set(root,createMessageQueue({
-    dir:path.join(root,'.queue-payloads'),read:()=>readMindflowRaw(root),
+    dir:path.join(root,'.queue-payloads'),queueTurn:localQueueTurn,read:()=>readMindflowRaw(root),
     save:fn=>saveMindflowRaw(root,fn),send:(input,id)=>runOrSteerMindflowNode(root,input,id)
   }))
   return localQueues.get(root)
@@ -861,6 +862,15 @@ export async function runOrSteerMindflowNode(
     if (source && live?.hasPendingQuestion) throw Error('请先答复子代理问题')
     if (!unlock) throw busy()
     assertAvailable(readMindflowRaw(root),node.orcaSessionId)
+    const steer=localSteer(node,input,queueId)
+    if (steer) {
+      requireCurrentPrompt(input.promptOverride)
+      const dispatch=localDispatches.begin(node)
+      try {
+        await steer(root,dispatch.signal)
+        return await getMindflowSnapshot(root,{passive:true})
+      } finally { dispatch.release() }
+    }
     const claim=source && localQueue(root).claimDelegation(input,source,queueId)
     if (claim?.replay) return {...await getMindflowSnapshot(root),dispatchReplay:claim.replay}
     try {

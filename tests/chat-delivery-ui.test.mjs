@@ -13,7 +13,10 @@ const question={id:'choice',ordinal:7,questions:[{title:'采用哪种方案？',
 const entry=(role,text,ordinal)=>({role,text,ordinal})
 const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
 
-async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=false,asking=false,prior=false,start=''}={}) {
+const sid='11111111-1111-8111-8111-111111111111'
+const turn='22222222-2222-4222-8222-222222222222'
+
+async function fixture(t,browser,{direct='',liveTurn=turn,working=false,queued=0,blocked='',conflict=false,asking=false,prior=false,start=''}={}) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const snap=sampleSnapshot(), page=snap.pages[0], [node,other]=page.nodes
   snap.pages=[page]
@@ -34,6 +37,17 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
   if (blocked) {
     Object.assign(node,{sessionBlocked:true,sessionBlockReason:blocked,queuePaused:true})
     if (!queued) delete node.messageQueue
+  }
+  if (direct) {
+    const model=direct==='codex'?'gpt-5':'gemini-4-carbon'
+    const label=direct==='codex'?'GPT-5':'Gemini Carbon'
+    Object.assign(snap,{nativeOnly:true,hubMode:'remote-bridged',totalRunning:1})
+    page.runningCount=1
+    Object.assign(snap.catalog.hosts[0],{id:'book',label:'MacBook Pro',directEngines:{[direct]:true},
+      directStatus:{[direct]:'ready'},directModels:{[direct]:[{id:model,label}]}})
+    Object.assign(node,{agent:direct,model,runtime:'direct',host:'book',sessionHost:'book',orcaSessionId:sid,
+      launchedAgent:direct,launchedModel:model,...(liveTurn && {steerTurnId:liveTurn})})
+    for (const item of node.messageQueue) Object.assign(item,{expectedSessionId:sid,expectedHost:'book'})
   }
   node.queueRevision=1
   const entries=[entry('user',prior?message:'开始调研',1),entry('assistant','就绪',2)]
@@ -89,8 +103,26 @@ async function fixture(t,browser,{working=false,queued=0,blocked='',conflict=fal
       errors.push('unexpected '+name)
       return route.abort()
     }
-    calls.push({op,input})
+    calls.push({op,input,...(direct && {name})})
     await pause(op)
+    if (direct && state.unchangedReceipt && op==='sendNow') return respond({snapshot:snap})
+    // The browser receives a snapshot or Hub error, never a raw Worker reply.
+    if (direct) {
+      if (state.rebound && name==='mindflow.runNode') {
+        const stale=structuredClone(snap)
+        stale.pages[0].nodes[0].orcaSessionId='33333333-3333-8333-8333-333333333333'
+        return respond(stale)
+      }
+      const receipt=state.workerReceipt
+      if (!receipt || calls.length!==1) return route.fulfill({json:{ok:false,notSent:true,
+        error:'直连会话正在执行，请加入待发队列'}})
+      if (receipt.mode!=='steered' || receipt.delivery!=='confirmed' || receipt.workerId!==node.sessionHost ||
+          receipt.orcaSessionId!==node.orcaSessionId || input.expectedSessionId!==node.orcaSessionId ||
+          !node.steerTurnId || input.expectedTurnId!==node.steerTurnId)
+        return route.fulfill({json:{ok:false,error:'未确认本轮插队，请先核对原会话'}})
+      const text=op==='sendNow'?node.messageQueue.find(q=>q.id===input.itemId)?.text:input.promptOverride
+      entries.push(entry('user',text,entries.length+1))
+    }
     if (op==='enqueue' && state.persistQueue) {
       node.messageQueue.push({id:input.itemId,text:input.text,imageMeta:input.images.map(({name})=>({name}))})
       node.queueRevision++
@@ -182,6 +214,138 @@ async function reopen(p,id='source0') {
   await p.click('#wf-node-'+id+' .task-row')
   await p.locator('#ins-messages article.assistant').filter({hasText:id==='source0'?'就绪':'另一条对话'}).waitFor()
 }
+
+test('direct steering in isolated Chromium',{
+  skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' && 'Set MINDFLOW_DIALOG_TESTS=1 for Chromium'
+},async t=>{
+  const browser=await launchChromium()
+  t.after(()=>browser.close())
+  const draft='未提交的路线修改'
+  const confirmed={mode:'steered',delivery:'confirmed',workerId:'book',orcaSessionId:sid}
+  const queuedCommand={name:'mindflow.queue',op:'sendNow',input:{
+    pageId:'source',nodeId:'source0',op:'sendNow',itemId:'queued-0',
+    expectedSessionId:sid,expectedQueueRevision:1,expectedTurnId:turn}}
+  await t.test('Carbon without a live turn blocks both buttons and the keyboard shortcut',async t=>{
+    const {p,calls}=await fixture(t,browser,{direct:'antigravity',working:true,queued:1,liveTurn:null})
+    await p.fill('#ins-input',draft)
+    for (const selector of [sendNow,'#ins-steer-btn']) {
+      const button=p.locator(selector)
+      if (await button.isVisible()) {
+        assert.ok(await button.isDisabled(),selector+' must not issue an unbound send')
+        await button.dispatchEvent('click')
+      }
+    }
+    await p.press('#ins-input','Meta+Enter')
+    await frames(p)
+    assert.ok(await p.locator('#ins-send-btn').isEnabled())
+    assert.equal(await p.inputValue('#ins-input'),draft)
+    assert.equal(await p.locator(queue).getAttribute('data-qid'),'queued-0')
+    assert.deepEqual(calls,[])
+  })
+  await t.test('Carbon refusal restores the saved item without a runNode fallback',async t=>{
+    const {p,calls,hold,node}=await fixture(t,browser,{direct:'antigravity',working:true,queued:1})
+    await p.fill('#ins-input',draft)
+    const ack=hold('sendNow')
+    await p.click(sendNow)
+    await ack.entered()
+    node.messageQueue[0].sendError='发送失败，请检查附件或重试'
+    node.queueRevision++
+    ack()
+    await p.locator('#toast').filter({hasText:'直连会话正在执行'}).waitFor()
+    await p.locator(queue+'.review').waitFor()
+    await reopen(p)
+    assert.equal(await p.locator(queue).getAttribute('data-qid'),'queued-0')
+    assert.ok((await p.innerText(queue)).includes(message))
+    assert.ok(await p.locator(sendNow).isDisabled())
+    assert.ok(await p.locator(queue+' [data-queue-op="withdraw"]').isEnabled())
+    assert.equal(await count(p),0)
+    assert.equal(await p.inputValue('#ins-input'),draft)
+    assert.deepEqual(calls,[queuedCommand])
+  })
+  await t.test('Carbon does not treat a receipt still listing the item as a successful steer',async t=>{
+    const f=await fixture(t,browser,{direct:'antigravity',working:true,queued:1})
+    f.unchangedReceipt=true
+    await f.p.click(sendNow)
+    await f.p.locator('#toast').filter({hasText:'发送结果未确认'}).waitFor()
+    await reopen(f.p)
+    assert.equal(await f.p.locator(queue).getAttribute('data-qid'),'queued-0')
+    assert.equal(await count(f.p),0)
+    assert.deepEqual(f.calls,[queuedCommand])
+  })
+  for (const field of ['mode','delivery']) await t.test('Carbon retains the item when Hub rejects missing '+field,async t=>{
+    const f=await fixture(t,browser,{direct:'antigravity',working:true,queued:1})
+    f.workerReceipt={...confirmed,[field]:undefined}
+    await f.p.click(sendNow)
+    await f.p.locator('#toast').filter({hasText:'未确认本轮插队'}).waitFor()
+    await reopen(f.p)
+    assert.equal(await f.p.locator(queue).getAttribute('data-qid'),'queued-0')
+    assert.equal(await count(f.p),0)
+    assert.deepEqual(f.calls,[queuedCommand])
+  })
+  await t.test('Carbon composer rejects a snapshot bound to another session',async t=>{
+    const f=await fixture(t,browser,{direct:'antigravity',working:true})
+    f.rebound=true
+    await f.p.fill('#ins-input',draft)
+    await f.p.click('#ins-steer-btn')
+    await f.p.locator('.msg-delivery.unconfirmed').waitFor()
+    assert.equal(await f.p.locator('.msg-delivery.sent').count(),0)
+    await reopen(f.p)
+    assert.equal(f.calls.length,1)
+  })
+  await t.test('Carbon composer reconciles a confirmed text steer exactly once',async t=>{
+    const f=await fixture(t,browser,{direct:'antigravity',working:true})
+    const ack=f.hold('mindflow.runNode')
+    await f.p.fill('#ins-input',message)
+    await f.p.press('#ins-input','Meta+Enter')
+    await ack.entered()
+    const {input}=f.calls[0]
+    assert.equal(input.steer,true)
+    assert.equal(input.expectedSessionId,sid)
+    assert.equal(input.expectedTurnId,turn)
+    assert.ok(input.requestId)
+    f.workerReceipt=confirmed
+    ack()
+    await f.p.locator('#ins-messages article.user[data-index="2"]').waitFor()
+    await reopen(f.p)
+    assert.equal(await count(f.p),1)
+    assert.equal(f.calls.length,1)
+  })
+  for (const direct of ['antigravity','codex']) {
+    await t.test(direct+' sends the saved item once with its displayed turn and revision',async t=>{
+      const f=await fixture(t,browser,{direct,working:true,queued:1})
+      const {p,calls,hold}=f
+      await p.fill('#ins-input',draft)
+      const ack=hold('sendNow')
+      await p.locator(sendNow).evaluate(button=>{button.click();button.click()})
+      await ack.entered()
+      assert.deepEqual(calls,[queuedCommand])
+      f.workerReceipt=confirmed
+      ack()
+      await p.locator('#ins-messages article.user[data-index="2"]').waitFor()
+      await reopen(p)
+      assert.equal(await count(p),1)
+      assert.equal(await p.locator(queue).count(),0)
+      assert.equal(await p.inputValue('#ins-input'),draft)
+      assert.deepEqual(calls,[queuedCommand])
+    })
+    await t.test(direct+' composer pins the live turn and does not replay on rejection',async t=>{
+      const {p,calls}=await fixture(t,browser,{direct,working:true})
+      await p.fill('#ins-input',draft)
+      await p.click('#ins-steer-btn')
+      await p.locator('#toast').filter({hasText:'直连会话正在执行'}).waitFor()
+      assert.equal(calls.length,1)
+      const {name,input}=calls[0]
+      assert.equal(name,'mindflow.runNode')
+      assert.ok(input.requestId)
+      assert.deepEqual(input,{pageId:'source',nodeId:'source0',promptOverride:draft,runtime:'direct',
+        steer:true,expectedSessionId:sid,expectedTurnId:turn,requestId:input.requestId,images:[],files:[]})
+      await reopen(p)
+      await p.click('#ins-messages [data-opt-op=restore]')
+      assert.equal(await p.inputValue('#ins-input'),draft)
+      assert.equal(calls.length,1)
+    })
+  }
+})
 
 test('chat delivery in isolated Chromium',{
   skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' && 'Set MINDFLOW_DIALOG_TESTS=1 for Chromium'

@@ -104,13 +104,13 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
         item.expectedSessionId===(current.orcaSessionId ?? '')
     }
     if (!node.orcaSessionId || steer) {
-      const idleCodex=steer && node.agent==='codex' && isDirectSid(node.orcaSessionId)
+      const idleDirect=steer && isDirectSid(node.orcaSessionId)
       // Explicit sendNow may override pause, never a changed binding.
       payload[queueCheck]=worker=>{
         const current=read(false).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===node.id)
         if (!bound(current,worker) || current.sessionBlocked || current.orcaSessionId!==node.orcaSessionId ||
             current.host!==node.host || current.launchedHost!==node.launchedHost ||
-            (idleCodex && queueSession(current)?.target!==worker) ||
+            (idleDirect && queueSession(current)?.target!==worker) ||
             (!steer && (current.queuePaused || current.messageQueue?.[0]?.id!==itemId || !freshHeartbeat(worker))))
           throw Object.assign(refuse('待发会话已变化，请刷新'),{sessionBusy:true})
       }

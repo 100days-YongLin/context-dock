@@ -1,3 +1,4 @@
+import {agyPrompts} from './direct-agy-steer.mjs'
 import {selectAgyModel} from './direct-agy-model.mjs'
 import {nativeCommands,unsupported} from './direct-command.mjs'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -27,8 +28,8 @@ async function permission({options,toolCall},ask,full) {
   return {outcome:choice?{outcome:'selected',optionId:choice.optionId}:{outcome:'cancelled'}}
 }
 
-export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands,onModel,signal,beforeRetry,accessMode}) {
-  const {agentCapabilities:caps}=await rpc.call('initialize',{
+export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands,onModel,onSteer,signal,beforeRetry,accessMode}) {
+  const {agentCapabilities:caps,agentInfo}=await rpc.call('initialize',{
     protocolVersion:1,clientCapabilities:{},clientInfo:{name:'mindflow',version:'1.0.0'}
   })
   if (images.length && !caps?.promptCapabilities?.image) throw Error('当前 agy 不支持图片')
@@ -79,9 +80,15 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   if (command && !catalogs.get(sessionId)?.includes(command.name)) throw unsupported()
   await selectAgyModel(rpc,session,sessionId,model,effort,onModel)
   const blocks=command?[{type:'text',text:command.raw}]:[{type:'text',text:prompt},...await Promise.all(images.map(imageBlock))]
-  rpc.request=(method,p)=>{
-    if (method==='session/request_permission')
-      return !signal?.aborted && p.sessionId===sessionId?permission(p,ask,accessMode==='full'):{outcome:{outcome:'cancelled'}}
+  const prompts=agyPrompts({rpc,sessionId,signal,agentInfo,accessMode,onSteer:command?undefined:onSteer,
+    imageBlock:caps?.promptCapabilities?.image?imageBlock:undefined})
+  rpc.request=async(method,p)=>{
+    if (p.sessionId!==sessionId) return method==='session/request_permission'?{outcome:{outcome:'cancelled'}}:undefined
+    const release=prompts.block()
+    try {
+      if (method==='session/request_permission')
+        return !signal?.aborted?await permission(p,ask,accessMode==='full'):{outcome:{outcome:'cancelled'}}
+    } finally { release() }
   }
   rpc.cancel=()=>rpc.notify('session/cancel',{sessionId})
   let received=false
@@ -90,6 +97,7 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
     discover(method,p)
     if (method!=='session/update' || p.sessionId!==sessionId) return
     const u=p.update
+    prompts.observe(u)
     if (u.sessionUpdate==='agent_message_chunk' && u.content?.type==='text' && u.content.text) {
       received=true
       emit({kind:'message',role:'assistant',text:u.content.text})
@@ -101,7 +109,7 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   }
   if (command && !catalogs.get(sessionId)?.includes(command.name)) throw unsupported()
   signal?.throwIfAborted()
-  const result=await rpc.call('session/prompt',{sessionId,prompt:blocks},0)
+  const result=await prompts.run(blocks)
   await updates
   if (result.stopReason!=='end_turn') throw Error('Antigravity 本轮未正常完成')
   if (command && !received) emit({kind:'message',role:'assistant',text:'Antigravity 已结束 /'+command.name+' 指令，未返回文本。'})

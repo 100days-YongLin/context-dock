@@ -36,8 +36,8 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
   if (text==='finish') done()
 })
 `
-async function until(read){
-  for(let n=0;n<300;n++){const value=await read();if(value) return value;await delay(10)}
+async function until(read,attempts=300){
+  for(let n=0;n<attempts;n++){const value=await read();if(value) return value;await delay(10)}
   assert.fail('missing fixture state')
 }
 async function fixture(t,full=false,accessLimit) {
@@ -73,7 +73,8 @@ async function fixture(t,full=false,accessLimit) {
   const history=()=>directHistory(sid,undefined,cwd)
   const marker=()=>agent()?.steerTurnId
   const trace=()=>fs.readFileSync(path.join(cwd,'trace'),'utf8').trim().split('\n').map(s=>JSON.parse(s))
-  const turn=await until(marker)
+  // Allow a cold fake CLI launch without extending any in-turn checks.
+  const turn=await until(marker,1500)
   const send=(text,patch={},id=text)=>{
     const payload={node:{...node,orcaSessionId:sid,prompt:text},expectedSessionId:sid,steer:true,
       expectedTurnId:turn,requestId:id,...patch}
@@ -121,7 +122,7 @@ test('one native turn accepts new and selected queue text, with one receipt per 
   for (const [index,{params}] of rows.slice(2).entries()) assert.deepEqual(params,{
     threadId:'private-thread',expectedTurnId:'private-turn',input:[{type:'text',text:['now','slow','race'][index],text_elements:[]}]})
   await resume()
-  const next=await until(marker)
+  const next=await until(marker,1500)
   assert.notEqual(next,turn)
   await assert.rejects(send('stale'),{notSent:true})
   await send('finish',{expectedTurnId:next})

@@ -315,6 +315,8 @@ for (const [reason,receipt] of Object.entries({
   refused:{ok:false,result:{notSent:true}},
   unknown:{ok:false,error:'fixture unconfirmed'},
   launched:{result:{workerId:'book',mode:'launched',delivery:'confirmed',orcaSessionId:sid}},
+  wrongEngine:{result:{workerId:'book',mode:'steered',delivery:'confirmed',orcaSessionId:sid,agent:'antigravity'}},
+  wrongTurn:{result:{workerId:'book',mode:'steered',delivery:'confirmed',orcaSessionId:sid,expectedTurnId:'stale'}},
   otherSession:{result:{workerId:'book',mode:'steered',delivery:'confirmed',orcaSessionId:'22222222-2222-8222-8222-222222222222'}}
 })) test('sendNow preserves the item and original session on '+reason,async t=>{
   const {call,take,finish,read,start,beat}=await fixture(t)
@@ -538,4 +540,69 @@ test('queue restrictions stay private on snapshots and withdrawal',async t=>{
   const result=await call({...target,op:'withdraw',itemId})
   assert.equal(result.output.withdrawn.text,'private ceiling')
   assert.ok(!Object.hasOwn(result.output.withdrawn,'accessLimit'))
+})
+
+const carbon={...agent,agent:'antigravity',model:'gemini-4-carbon',updatedAt:300}
+const agyCaps={directEngines:{antigravity:true},pasteImages:true,pasteFiles:true}
+const agyNode={agent:'antigravity',launchedAgent:'antigravity',model:carbon.model}
+test('Carbon composer and sendNow require a live same-engine turn, preserving identity and access',async t=>{
+  const {beat,snapshot,call,take,finish,read,api}=await fixture(t,{...agyNode,accessLimit:'default'})
+  const pc={...run,requestId:'pc:carbon'}
+  for(const [row,cap] of [[carbon,{}],[agent,agyCaps],[{...carbon,steerTurnId:undefined},agyCaps],
+    [{...carbon,hasPendingQuestion:true},agyCaps],[{...carbon,state:'waiting'},agyCaps]]){
+    await beat(row,'book','full',cap)
+    assert.equal((await snapshot()).steerTurnId,undefined)
+    assert.equal((await call(pc)).ok,false)
+    assert.equal((await call(now)).ok,false)
+    assert.equal(read().queueRevision,3)
+    assert.equal((await api('worker/activity?workerId=book')).unclaimed,0)
+  }
+  await beat(carbon,'book','full',agyCaps)
+  assert.equal((await snapshot()).steerTurnId,turn)
+  for(const input of [pc,now]){
+    const keys=['expectedSessionId','expectedTurnId',...(input.op?['expectedQueueRevision']:[])]
+    for(const key of keys) for(const value of [undefined,key==='expectedQueueRevision'?2:'stale'])
+      assert.equal((await call({...input,[key]:value})).ok,false)
+  }
+  assert.equal((await api('worker/activity?workerId=book')).unclaimed,0)
+  assert.equal(read().queueRevision,3)
+  assert.ok(read().messageQueue.every(q=>!q.sendError))
+  for(const input of [pc,now]){
+    const pending=call(input)
+    const job=await take(pending)
+    assert.equal(job.type,'direct:steer')
+    assert.equal(workerJob(job),'runNode')
+    assert.equal(job.payload.node.agent,'antigravity')
+    assert.equal(job.payload.node.orcaSessionId,sid)
+    assert.equal(job.payload.expectedTurnId,turn)
+    assert.equal(job.payload.requestId,input.requestId || input.itemId)
+    assert.equal(job.payload.accessLimit,'default')
+    assert.equal(read().messageQueue.length,2)
+    assert.equal((await call(input)).ok,false)
+    await finish(job)
+    assert.equal((await pending).ok,true)
+    if(input===pc) assert.equal((await call(pc)).output.dispatchReplay,'sent')
+  }
+  assert.equal(read().model,carbon.model)
+  assert.equal(read().prompt,'original')
+  assert.deepEqual(read().messageQueue.map(q=>q.text),['first'])
+})
+
+test('Carbon queue retains the original message on an ambiguous provider result or changed lease',async t=>{
+  for(const changed of [false,true]){
+    const {beat,call,take,finish,unclaimed,read}=await fixture(t,agyNode)
+    await beat(carbon,'book','full',agyCaps)
+    const pending=call(now)
+    if(changed){
+      await unclaimed()
+      assert.deepEqual((await beat({...carbon,updatedAt:400,steerTurnId:undefined},'book','full',agyCaps)).jobs,[])
+    }else{
+      const job=await take(pending)
+      await finish(job,{ok:false,error:'Antigravity 插队结果未确认'})
+    }
+    assert.equal((await pending).ok,false)
+    assert.equal(read().orcaSessionId,sid)
+    assert.deepEqual(read().messageQueue.map(q=>q.text),['first','second'])
+    assert.ok(read().messageQueue[1].sendError)
+  }
 })

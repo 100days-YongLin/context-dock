@@ -16,15 +16,18 @@ const turns=new Map()
 const refuseSteer=()=>Object.assign(Error('当前轮次不可插队，请刷新核对'),{notSent:true})
 const uncertainSteer=()=>Error('插队结果未确认，请核对当前轮次，勿重复发送')
 function steerable(d,turn) {
-  return turn && !turn.pending && !turn.disabled && turn.available() &&
-    d.agent==='codex' && d.state==='working' && !d.pendingQuestion &&
+  return turn && !turn.pending && liveChannel(d,turn)
+}
+function liveChannel(d,turn) {
+  return !turn.disabled && turn.available() &&
+    d.agent===turn.agent && d.state==='working' && !d.pendingQuestion &&
     d.active?.token===turn.token && !d.active.stop && !d.active.answer &&
     d.providerId===turn.providerId && Date.now()<d.active.deadline
 }
 
 export async function directSteer({sid,expectedTurnId,node,text,requestId,signal,accessLimit,attachments,vaultDir}) {
   const turn=turns.get(sid)
-  if (!turn || turn.id!==expectedTurnId || !node || node.agent!=='codex' || node.orcaSessionId!==sid ||
+  if (!turn || turn.id!==expectedTurnId || !node || node.agent!==turn.agent || node.orcaSessionId!==sid ||
       turn.nodeId && node.id!==turn.nodeId || signal?.aborted || turn.full && accessLimit==='default' ||
       typeof text!=='string' || !text.trim() || /^\s*\//.test(text) || text.includes('\0') ||
       typeof requestId!=='string' || !requestId || requestId.length>512) throw refuseSteer()
@@ -52,7 +55,11 @@ export async function directSteer({sid,expectedTurnId,node,text,requestId,signal
       // become a positive receipt or allow replay through directSend.
       d.requests[key]='steer-pending'
       save(d)
-      sent=turn.send(message.prompt,message.images)
+      // ACP image encoding is asynchronous. Recheck the persisted lease,
+      // stop flag and current device permission before writing the prompt.
+      const recheck=()=>!signal?.aborted && turns.get(sid)===turn &&
+        transaction(sid,row=>row.requests[key]==='steer-pending' && liveChannel(row,turn))
+      sent=turn.send(message.prompt,message.images,recheck)
     })
   } catch (error) {
     if (!sent) throw refuseSteer()
@@ -75,10 +82,11 @@ export async function directSteer({sid,expectedTurnId,node,text,requestId,signal
     return receipt
   }).catch(error=>{
     turn.disabled=true
-    if (error.resumeRejection==='unsupported') {
+    if (error.resumeRejection==='unsupported' || error.beforeAgyPrompt===true) {
       transaction(sid,(d,save)=>{
         if (d.requests[key]==='steer-pending') { delete d.requests[key]; save(d) }
       })
+      if (error.beforeAgyPrompt) throw refuseSteer()
       throw Object.assign(Error('当前 Codex 不支持原生插队，未发送'),{notSent:true})
     }
     turn.uncertainKey=key
@@ -306,8 +314,8 @@ function execute(params,token,signal,deadline,release,pending,nodeId) {
   let confirmed=false
   const callbacks={
     onSteer(channel) {
-      if (ended || reason || !confirmed || params.command || params.agent!=='codex') return
-      const turn={...channel,id:randomUUID(),token,nodeId,providerId:sync().providerId,flush:sync}
+      if (ended || reason || !confirmed || params.command || !['codex','antigravity'].includes(params.agent)) return
+      const turn={...channel,agent:params.agent,id:randomUUID(),token,nodeId,providerId:sync().providerId,flush:sync}
       turns.set(sid,turn)
       return async()=>{
         turns.delete(sid)

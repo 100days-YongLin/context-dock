@@ -319,7 +319,8 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
   }
   const deliver=(input,steer=false)=>exclusive(input,()=>sendItem(input,steer))
   function binding(node) {
-    if (!hub) return {}
+    if (!hub) return queueTurn && isDirectSid(node.orcaSessionId)
+      ? {expectedSessionId:node.orcaSessionId,expectedHost:'local'} : {}
     if (!node.orcaSessionId) return {expectedSessionId:''}
     const host=resolveSessionOwnerHost(node,new Map())
     return {expectedSessionId:node.orcaSessionId,...(!['auto','local'].includes(host) && {expectedHost:host})}
@@ -493,7 +494,7 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
         throw Object.assign(Error('替代委派尚待核对'),{sessionBusy:true,notSent:true})
       requireCurrentPrompt(item.text)
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
-      const prior=hub && state.queueReceipts?.[receiptKey(itemId)]
+      const prior=(hub || turn) && state.queueReceipts?.[receiptKey(itemId)]
       if (turn && (prior && (prior.owner!==receiptOwner(input) || prior.status!=='queued' || prior.body || prior.steerHash) ||
           attached && !prior?.payloadHash))
         throw Error('待发回执不匹配，未插队')

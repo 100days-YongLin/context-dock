@@ -1776,8 +1776,7 @@ export function createStandaloneHub({
         dispatchHosts.set(lockKey,host)
         claim?.attempt()
         const result=await dispatchJobToWorker(host,'runNode',payload,CHAT_JOB_MS)
-        if (result.mode!=='steered' || result.delivery!=='confirmed' || result.workerId!==host)
-          throw Error('未确认本轮插队，请先核对原会话')
+        steering.confirm(payload,result,host)
         claim?.finish()
         broadcastChanged()
         return buildSnapshot()
@@ -1881,7 +1880,7 @@ export function createStandaloneHub({
         ...(taskHandoff && {taskHandoff,pageId:page.id}),
         images: input.images,
         files: input.files,
-        steer: Boolean(input.steer && !(direct && node.agent==='codex')),
+        steer: Boolean(input.steer && !direct),
         node: {
           ...execution.publicNode(node),
           inputs: target?.managedInputs ? inputs : compactInputs(inputs),

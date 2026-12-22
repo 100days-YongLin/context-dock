@@ -349,12 +349,14 @@
     const launchBusyBlock = !node.orcaSessionId && ui.busyNodes.has(node.id);
     send.dataset.blocked = String(!!node.sessionBlocked || !!missing || launchBusyBlock || !host.online || !!ui.snap.remoteUnavailable);
     steerBtn.dataset.available=String(isSessionActive && !carry && !node.sessionBlocked);
+    const steerIssue=isSessionActive && !carry && isDirectTask(node) && directTurnIssue(node);
     const historical=node.sessionBlocked && historicalQueue(node);
     const label=historical ? '历史暂停' : node.sessionBlocked ? '派发已暂停' : launchBusyBlock ? '启动中' : isSessionActive ? '加入待发队列' :
       carry ? '接续对话' : relay ? '新会话接力' : node.orcaSessionId ? '发送' : node.handoffFrom?'发送并接力':'启动任务';
     send.title = historical ? '请先核对原会话的历史暂停' : node.sessionBlocked ? '请先核对会话并手动恢复派发' :
       isSessionActive && hasPausedBacklog(node) ? '队列已暂停 · Enter 加入队尾，核对后点「继续」恢复派发' :
       isSessionActive && carry ? '加入待发队列 · 轮到时用新配置接续对话' :
+      steerIssue ? '加入待发队列 (Enter) · '+steerIssue :
       isSessionActive
       ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
       : label + ' · Enter 发送，Shift + Enter 换行';

@@ -85,10 +85,10 @@ export function userCommand(input) {
 }
 
 // Approval answers and goal pause already use the legacy "steer" flag.
-// A plain Codex steer without its pin must never fall through to directSend.
+// A plain direct steer without its pin must never fall through to directSend.
 function steerRequest(payload) {
   return payload.expectedTurnId!==undefined || payload.steer===true && !payload.answerQuestion &&
-    payload.command!=='/goal pause' && payload.node?.agent==='codex' && runtimeOf(payload.node)==='direct'
+    !(payload.node?.agent==='codex' && payload.command==='/goal pause') && runtimeOf(payload.node)==='direct'
 }
 
 function checkSteer(payload) {
@@ -96,7 +96,7 @@ function checkSteer(payload) {
   if (payload.steer!==true || typeof expectedTurnId!=='string' || !expectedTurnId.trim() ||
       typeof requestId!=='string' || !requestId.trim() || requestId.length>512 ||
       payload.accessLimit!==undefined && payload.accessLimit!=='default' ||
-      expectedTurnId.length>512 || !node?.id || node.agent!=='codex' || runtimeOf(node)!=='direct' ||
+      expectedTurnId.length>512 || !node?.id || !engines.includes(node.agent) || runtimeOf(node)!=='direct' ||
       !isDirectSid(node.orcaSessionId) || expectedSessionId!==undefined && expectedSessionId!==node.orcaSessionId ||
       node.executionTarget || node.executionAttempt || node.handoffFrom || node.readOnly ||
       payload.command || payload.answerQuestion || payload.questionId!=null || payload.questionRelay ||
@@ -104,7 +104,7 @@ function checkSteer(payload) {
       payload.taskHandoff || payload.chatHandoff || payload.projectSnapshot || payload.backgroundBrowser ||
       payload.targetWorkDir || payload.dispatchedBy || node.images!==undefined || node.files!==undefined ||
       typeof node.prompt!=='string' || !node.prompt.trim() || /^\s*(?:\/|【后台浏览器)/.test(node.prompt))
-    throw refuse('仅支持当前直连 Codex 轮次的普通消息插队')
+    throw refuse('仅支持当前直连轮次的普通消息插队')
   return steerAttachments(payload)
 }
 
@@ -147,7 +147,7 @@ export function wireJob(job,target) {
   const {type,payload}=job
   if (steerRequest(payload)) {
     checkSteer(payload)
-    if (type!=='runNode' || !target.directEngines?.codex) throw refuse('当前设备无法执行原生插队')
+    if (type!=='runNode' || target.directEngines?.[payload.node.agent]!==true) throw refuse('当前设备无法执行原生插队')
     // Old Workers must never interpret this as an ordinary runNode.
     return {...job,type:'direct:steer'}
   }

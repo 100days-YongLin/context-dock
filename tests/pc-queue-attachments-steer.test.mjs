@@ -102,9 +102,35 @@ async function post(url,body,token) {
   return {...await res.json(),status:res.status}
 }
 
-async function worker(t,home,config) {
-  const exe=path.join(home,'codex')
-  fs.writeFileSync(exe,'#!'+process.execPath+'\n('+appServer.toString()+')('+JSON.stringify(threadId)+','+JSON.stringify(turnId)+')\n',{mode:0o700})
+// Emulate the two ACP events independently. A yielded first prompt alone
+// must not authorize the Hub to remove a queued instruction.
+function acp(sessionId) {
+  if (process.argv[2]==='models') return console.log('gemini-4-carbon\tGemini 4 Carbon')
+  if (process.argv[2]!=='acp') process.exit(1)
+  const fs=require('node:fs'),home=process.env.HOME
+  const send=value=>console.log(JSON.stringify({jsonrpc:'2.0',...value}))
+  const progress=()=>send({method:'session/update',params:{sessionId,update:{
+    sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'working'}}}})
+  let first
+  require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+    const {method,id,params}=JSON.parse(line)
+    if (method==='initialize') return send({id,result:{agentInfo:{name:'Antigravity ACP Server',version:'1.6.2'},agentCapabilities:{}}})
+    if (method==='session/new') return send({id,result:{sessionId,models:{currentModelId:'gemini-4-carbon'}}})
+    if (method!=='session/prompt' || params.sessionId!==sessionId) process.exit(1)
+    fs.appendFileSync(home+'/events',JSON.stringify({pid:process.pid,sessionId,text:params.prompt[0].text})+'\n')
+    if (first===undefined) {first=id;return progress()}
+    send({id:first,result:{stopReason:'end_turn'}})
+    const timer=setInterval(()=>{
+      if (!fs.existsSync(home+'/progress')) return
+      clearInterval(timer)
+      progress()
+    },20)
+  })
+}
+
+async function worker(t,home,config,agent) {
+  const exe=path.join(home,agent==='antigravity'?'agy':'codex')
+  fs.writeFileSync(exe,'#!'+process.execPath+'\n('+(agent==='antigravity'?acp:appServer).toString()+')('+JSON.stringify(threadId)+','+JSON.stringify(turnId)+')\n',{mode:0o700})
   const module=new URL('../mindflow-hub/worker-agent.mjs',import.meta.url)
   const child=spawn(process.execPath,['--input-type=module','-e',`
     import {startMindflowWorkerConnector} from ${JSON.stringify(module.href)}
@@ -114,7 +140,7 @@ async function worker(t,home,config) {
       await w.triggerHeartbeat()
       process.send('ready')
     })`],{cwd:home,stdio:['ignore','ignore','ignore','ipc'],env:{
-      HOME:home,TMPDIR:path.dirname(home),PATH:home,CODEX_BIN:exe,MINDFLOW_NATIVE_ONLY:'1',
+      HOME:home,TMPDIR:path.dirname(home),PATH:home,CODEX_BIN:path.join(home,'codex'),MINDFLOW_NATIVE_ONLY:'1',
       MINDFLOW_TEST_CODEX:'1',MINDFLOW_TEST_DIRECT_CATALOG:'1',NODE_TEST_CONTEXT:'child-v8',
       CONTEXT_DOCK_DISABLE_ORCA_DB:'1',CONTEXT_DOCK_VAULT:config.vaultDir
     }})
@@ -129,21 +155,21 @@ async function worker(t,home,config) {
   assert.equal((await ready)[0],'ready')
 }
 
-async function fixture(t,root) {
+async function fixture(t,root,agent='codex') {
   function dir(name) {
     const p=path.join(root,name)
     fs.mkdirSync(p,{mode:0o700})
     return p
   }
   const dataDir=dir('hub'),home=dir('worker'),workDir=dir('project'),token=randomUUID()
-  const node={id:nodeId,title:'Task',agent:'codex',runtime:'direct',model:'default',host:workerId,
+  const node={id:nodeId,title:'Task',agent,runtime:'direct',model:agent==='antigravity'?'gemini-4-carbon':'default',host:workerId,
     workDir,workDirHost:workerId,orcaSessionId:'',inputs:[],outputs:[],messageQueue:[]}
   const page={id:pageId,title:'Board',projectId:'demo',projectHost:workerId,workDir,nodes:[node]}
   fs.writeFileSync(path.join(dataDir,'hub-state.json'),JSON.stringify({activePageId:pageId,pages:[page]}))
   fs.writeFileSync(path.join(home,'events'),'')
   const {server}=createStandaloneHub({dataDir,authToken:token,adminToken:'',nativeOnly:true,defaultWorker:workerId})
   const url=await listen(t,server)
-  await worker(t,home,{hubUrl:url,token,projectDirs:{demo:workDir},vaultDir:dir('worker/vault')})
+  await worker(t,home,{hubUrl:url,token,projectDirs:{demo:workDir},vaultDir:dir('worker/vault')},agent)
   const pc=(op,input)=>post(url+'/api/request',{name:'mindflow.'+op,input},token)
   const card=async()=>{
     const res=await pc('getSnapshot',{})
@@ -303,4 +329,30 @@ check('local and foreign path references block the whole mixed item',async f=>{
   f.signal('finish')
   await until('original turn finished',async()=>(await f.card()).liveState==='done')
   assert.deepEqual(f.events().map(e=>e.method),['thread/start','turn/start'])
+})
+
+test('Carbon PC sendNow waits for successor progress on the original ACP stream',{timeout:30000},async t=>{
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pc-carbon-')))
+  try {
+    const f=await fixture(t,root,'antigravity')
+    const id=await f.enqueue('adjust carbon')
+    const input=pinned(await f.card(),id)
+    let settled=false
+    const pending=f.queue(input).finally(()=>{settled=true})
+    await until('second ACP prompt',()=>f.events().length===2 || settled)
+    assert.equal(settled,false)
+    assert.equal((await f.card()).messageQueue[0].id,id)
+    assert.equal((await f.queue(input)).ok,false)
+    f.signal('progress')
+    const result=await pending
+    assert.ok(result.ok,result.error)
+    const after=await f.card()
+    assert.equal(after.orcaSessionId,f.active.orcaSessionId)
+    assert.equal(after.messageQueue.length,0)
+    const events=f.events()
+    assert.equal(events.length,2)
+    assert.equal(events[1].sessionId,events[0].sessionId)
+    assert.equal(events[1].pid,events[0].pid)
+    assert.equal(events[1].text,'adjust carbon')
+  } finally {t.after(()=>fs.rmSync(root,{recursive:true,force:true}))}
 })

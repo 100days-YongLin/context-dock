@@ -29,7 +29,7 @@ async function standalone(t) {
   fs.writeFileSync(path.join(src,'direct-provider.mjs'),`
     import fs from 'node:fs'
     export const directCapabilities=()=>({codex:true,antigravity:true})
-    export async function runProvider({cwd,prompt,agent,providerId,model,browserPrompt,vaultDir,effort,onSession,onQuestion,onEvent,signal,command,onCommands}) {
+    export async function runProvider({cwd,prompt,agent,providerId,model,browserPrompt,vaultDir,effort,onSession,onQuestion,onEvent,signal,command,onCommands,onSteer}) {
       await onCommands(['goal','help','status'])
       if (command) {
         if (prompt) throw Error('command leaked to prompt')
@@ -38,6 +38,14 @@ async function standalone(t) {
       }
       fs.appendFileSync(cwd+'/calls',JSON.stringify([agent,providerId,model])+'\\n')
       onSession(providerId || 'private-id')
+      if (prompt==='fixture steering') {
+        const close=onSteer({available:()=>!signal.aborted,send:async text=>{
+          fs.appendFileSync(cwd+'/steers',JSON.stringify(text)+'\\n')
+        }})
+        await new Promise(resolve=>signal.addEventListener('abort',resolve))
+        await close?.()
+        return
+      }
       if (prompt==='hold' || prompt.includes('wait-until-stop')) return new Promise(resolve=>signal.addEventListener('abort',resolve))
       const text=prompt==='verify local'?[model,effort,browserPrompt,!!vaultDir,!!providerId].join('|'):prompt==='approve'?await onQuestion({title:'Continue?',options:['No','Yes']}):'ok'
       const receipt=prompt.match(/MF_[a-f0-9]+ PASS/)?.[0]
@@ -248,4 +256,42 @@ test('local forceCatalog is read only and direct changes apply to the next turn 
   assert.equal((await run('verify local')).pages.at(-1).nodes[0].orcaSessionId,sid)
   for (let i=0;i<100 && (await api('readChat',ids)).state==='working';i++) await delay(15)
   assert.equal((await api('readChat',ids)).entries.at(-1).text,'second|ultra|verify local|true|true')
+})
+
+for (const agent of ['antigravity','codex']) test('local '+agent+' steers the leased turn without a second launch',async t=>{
+  const {api,mutate,cwd}=await standalone(t)
+  const page=(await mutate('addPage',{workDir:cwd})).pages.at(-1)
+  const task={pageId:page.id,nodeId:page.nodes[0].id}
+  await mutate('updateNode',{...task,agent,runtime:'direct',model:'default'})
+  const node=s=>s.pages.at(-1).nodes[0]
+  const run=input=>api('runNode',{...task,runtime:'direct',...input})
+  const first=node(await run({promptOverride:'start',requestId:'start'}))
+  const sid=first.orcaSessionId
+  const snap=async()=>node(await api('getSnapshot',{}))
+  for(let i=0;i<80 && (await snap()).liveState==='working';i++) await delay(15)
+  await run({promptOverride:'fixture steering',requestId:'turn'})
+  const active=await snap()
+  assert.ok(active.steerTurnId)
+  const pin={expectedTurnId:active.steerTurnId,expectedSessionId:sid}
+  const send={...pin,steer:true,requestId:'pc:one',promptOverride:'adjust'}
+  try {
+    for(const bad of [{expectedTurnId:'stale'},{expectedSessionId:'other'},{steer:false},{steer:'true'},{forceNewLaunch:true}])
+      await assert.rejects(run({...send,...bad}))
+    if(agent==='antigravity') await assert.rejects(run({...send,expectedTurnId:undefined}))
+    await run(send)
+    await run(send)
+    await assert.rejects(run({...send,promptOverride:'changed'}))
+    const add=await api('queue',{...task,op:'enqueue',itemId:'q_steer_local',text:'queued'})
+    const queued=node(add.snapshot)
+    const now={...task,...pin,op:'sendNow',itemId:'q_steer_local',expectedQueueRevision:queued.queueRevision}
+    if(agent==='antigravity') for(const key of ['expectedSessionId','expectedTurnId','expectedQueueRevision'])
+      await assert.rejects(api('queue',{...now,[key]:undefined}))
+    await assert.rejects(api('queue',{...now,expectedQueueRevision:0}))
+    await assert.rejects(api('queue',{...now,expectedTurnId:'old'}))
+    const result=node((await api('queue',now)).snapshot)
+    assert.equal(result.orcaSessionId,sid)
+    assert.equal(result.messageQueue?.length || 0,0)
+    assert.equal(fs.readFileSync(path.join(cwd,'calls'),'utf8').trim().split('\n').length,2)
+    assert.deepEqual(fs.readFileSync(path.join(cwd,'steers'),'utf8').trim().split('\n').map(JSON.parse),['adjust','queued'])
+  } finally { await api('stopNode',{...task,expectedSessionId:sid}) }
 })

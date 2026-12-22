@@ -54,8 +54,12 @@
     ui.access?.sync();
     const button=byId('hub-status-btn');
     const {label,count,retrying,online}=deviceSummary(ui.snap,ui.snap.hubConfig);
-    button.title=button.ariaLabel='运行设备 · '+label+' · '+count;
-    button.innerHTML=`<span class="dot ${retrying?'working':online?'online':'offline'}"></span><span class="hide-mobile-text">${label} · </span><span>${retrying?'重连中':count}</span>`;
+    const title='运行设备 · '+label+' · '+count;
+    const html=`<span class="dot ${retrying?'working':online?'online':'offline'}"></span><span class="hide-mobile-text">${label} · </span><span>${retrying?'重连中':count}</span>`;
+    if (button.dataset.status===html) return;
+    button.dataset.status=html;
+    button.title=button.ariaLabel=title;
+    button.innerHTML=html;
   }
 
   /* ================= 思维导图工作流树构建与渲染 ================= */
@@ -65,7 +69,7 @@
     return JSON.stringify({
       pageId: page.id,client:ui.client?.signature(page),projectHost:page.projectHost,unreadRoots:[...unreadRootIds(page.id)],
       sel: selNode?.id || '',
-      busy: [...ui.busyNodes],
+      busy: [...ui.busyNodes].filter(id=>page.nodes.some(n=>n.id===id)),
       expIn: [...ui.expandedInputs],
       expOut: [...ui.expandedOutputs],
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),

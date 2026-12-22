@@ -68,6 +68,7 @@
     resetViewport();
     byId('canvas-plane').scrollTop = 0;
     renderAll(true);
+    ui.wakePoll?.(true);
   }
 
   async function saveSelection(input,version,session) {

@@ -276,6 +276,7 @@ SOFTWARE.
   function beginDispatch(id) {
     clearDispatch(id);
     ui.busyNodes.add(id);
+    ui.wakePoll?.();
     const timer=setTimeout(()=>{
       finish();
       renderAll(true);

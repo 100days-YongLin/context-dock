@@ -121,6 +121,7 @@
     savePersistedNavState();
     resetViewport();
     renderAll(true);
+    ui.wakePoll?.(true);
   }
 
   function focusPartition(pageId) {

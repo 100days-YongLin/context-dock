@@ -817,6 +817,7 @@
       }
       ui.connecting=false;
       ui.snap = snapshot;
+      ui.snapshotReceived?.();
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
       if (previous === ui.inspectorNodeId || !previous) void refreshVisibleChat();
@@ -833,7 +834,8 @@
 
   let debounceReloadTimer = null;
   function scheduleDebouncedReload() {
-    if (debounceReloadTimer) clearTimeout(debounceReloadTimer);
+    // A continuous stream of vault writes must not postpone the read forever.
+    if (debounceReloadTimer) return;
     debounceReloadTimer = setTimeout(() => {
       debounceReloadTimer = null;
       if (!document.hidden) void reloadSnapshot(false,true);
@@ -906,6 +908,13 @@
 
   function startLiveUpdates() {
     let eventsLive = false;
+    let lastSnapshot=Date.now(), lastTick=lastSnapshot, lastWake=-Infinity;
+    ui.snapshotReceived=()=>{
+      lastSnapshot=Date.now();
+      // A newly active card should not inherit the idle timer's deadline.
+      if (!document.hidden && ui.snap?.pages?.some(p=>p.nodes?.some(n=>n.liveState==='working')))
+        schedule(ui.inspectorOpen ? 1250 : 1800);
+    };
     if (isOrcaFrame && window.orca?.plugin?.on) {
       try {
         window.orca.plugin.on('vault.changed', () => scheduleDebouncedReload());
@@ -925,6 +934,7 @@
             }
             ui.hubDisconnected=false;
             ui.snap = next;
+            ui.snapshotReceived();
             if (document.hidden) { hiddenSnapDirty = true; return; }
             renderAll(false);
             void refreshVisibleChat();
@@ -938,7 +948,6 @@
 
     // Visible but unfocused windows still need updates. Each lane owns its
     // in-flight guard, so a slow snapshot cannot stall history or vice versa.
-    let lastSnapshot=Date.now(), lastTick=lastSnapshot, lastWake=-Infinity;
     function resume(event) {
       if (document.hidden) { lastWake=-Infinity; return; }
       const now=Date.now();
@@ -958,15 +967,21 @@
       if (Date.now()-lastTick>3200) resume();
     },true);
 
+    let timer, due=Infinity;
     function schedule(delay) {
-      const timer=setTimeout(poll,delay);
-      ui.wakePoll=()=>{
-        clearTimeout(timer);
-        if (ui.snap?.remoteUnavailable || ui.hubDisconnected) lastSnapshot=Date.now();
-        schedule(1250);
-      };
+      const at=Date.now()+delay;
+      if (at>=due) return;
+      if (timer!=null) clearTimeout(timer);
+      due=at;
+      timer=setTimeout(poll,delay);
     }
+    ui.wakePoll=(transition=false)=>{
+      if (document.hidden) return;
+      if (transition) scheduleDebouncedReload();
+      schedule(1250);
+    };
     function poll() {
+      timer=null; due=Infinity;
       lastTick=Date.now();
       let delay=3000;
       try {
@@ -974,14 +989,20 @@
         const offline=ui.snap?.remoteUnavailable || ui.hubDisconnected;
         const current=ui.inspectorOpen && activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
         const running=current && (chatBusy(current.liveState) || ui.busyNodes.has(current.id));
-        // Aggregates can lag even with the inspector closed.
-        const busy=running || ui.snap?.totalRunning || ui.busyNodes.size ||
-          ui.snap?.pages?.some(p=>p.runningCount>0 || p.nodes?.some(n=>n.liveState==='working'));
-        const interval=offline ? 1800 : running ? 2500 : busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
+        // Dashboard SSE reports local vault changes, not every remote turn.
+        // Even an idle card can be started by another device without a push.
+        const pages=ui.snap?.pages;
+        const watching=pages?.some(p=>p.nodes?.some(n=>n.kind!=='resource'));
+        const busy=running || ui.busyNodes.size || pages?.some(p=>p.nodes?.some(n=>
+          n.liveState==='working' || !n.orcaSessionId && ['running','sending'].includes(n.planStepState)));
+        const interval=offline ? 1800 : busy ? 1800 : watching ? 3000 :
+          ui.snap?.totalRunning ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
         if (lastTick-lastSnapshot>=interval || lastTick<lastSnapshot) {
           lastSnapshot=lastTick;
           void reloadSnapshot();
         }
+        // The snapshot lane refreshes changed bindings. Keep an independent
+        // history tick for running turns even if the snapshot is slow.
         if (current && !offline) void refreshVisibleChat();
         delay=Math.min(running ? 1250 : 3000,interval-(lastTick-lastSnapshot));
       } finally {

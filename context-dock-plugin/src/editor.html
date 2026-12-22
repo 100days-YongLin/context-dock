@@ -851,8 +851,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   @keyframes flowStroke {
     to { stroke-dashoffset: -28; }
   }
+  /* Animate the masked ring itself. WebKit can freeze a composited child
+     transform inside a mask even while its animation clock advances. */
+  @property --mf-beam-angle {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 0deg;
+  }
   @keyframes mfBeamSpin {
-    to { transform:translate(-50%,-50%) rotate(1turn); }
+    to { --mf-beam-angle: 360deg; }
   }
 
   .trees-stack {
@@ -943,17 +950,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     -webkit-mask-composite:xor;
     mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
     mask-composite:exclude;
-  }
-  .beam-clip::before {
-    content:""; position:absolute; left:50%; top:50%; width:125%; aspect-ratio:1;
-    background:conic-gradient(transparent 0deg 96deg,var(--beam-counter-tail) 136deg,
+    background:conic-gradient(from var(--mf-beam-angle,0deg),transparent 0deg 96deg,var(--beam-counter-tail) 136deg,
       var(--beam-counter-peak) 172deg,transparent 182deg 246deg,var(--beam-tail) 284deg,
       var(--beam-mid) 330deg,var(--beam-peak) 354deg,transparent 360deg);
-    transform:translate(-50%,-50%) rotate(0turn); will-change:transform;
     animation:mfBeamSpin 3.2s linear infinite;
   }
   @media (prefers-reduced-motion: reduce) {
-    .beam-clip::before,
+    .beam-clip,
     .dot.run-orbit::before {
       animation: none;
     }
@@ -6538,6 +6541,7 @@ SOFTWARE.
   function beginDispatch(id) {
     clearDispatch(id);
     ui.busyNodes.add(id);
+    ui.wakePoll?.();
     const timer=setTimeout(()=>{
       finish();
       renderAll(true);
@@ -9925,6 +9929,7 @@ SOFTWARE.
     resetViewport();
     byId('canvas-plane').scrollTop = 0;
     renderAll(true);
+    ui.wakePoll?.(true);
   }
 
   async function saveSelection(input,version,session) {
@@ -12059,6 +12064,7 @@ SOFTWARE.
     savePersistedNavState();
     resetViewport();
     renderAll(true);
+    ui.wakePoll?.(true);
   }
 
   function focusPartition(pageId) {
@@ -12327,8 +12333,12 @@ SOFTWARE.
     ui.access?.sync();
     const button=byId('hub-status-btn');
     const {label,count,retrying,online}=deviceSummary(ui.snap,ui.snap.hubConfig);
-    button.title=button.ariaLabel='运行设备 · '+label+' · '+count;
-    button.innerHTML=`<span class="dot ${retrying?'working':online?'online':'offline'}"></span><span class="hide-mobile-text">${label} · </span><span>${retrying?'重连中':count}</span>`;
+    const title='运行设备 · '+label+' · '+count;
+    const html=`<span class="dot ${retrying?'working':online?'online':'offline'}"></span><span class="hide-mobile-text">${label} · </span><span>${retrying?'重连中':count}</span>`;
+    if (button.dataset.status===html) return;
+    button.dataset.status=html;
+    button.title=button.ariaLabel=title;
+    button.innerHTML=html;
   }
 
   /* ================= 思维导图工作流树构建与渲染 ================= */
@@ -12338,7 +12348,7 @@ SOFTWARE.
     return JSON.stringify({
       pageId: page.id,client:ui.client?.signature(page),projectHost:page.projectHost,unreadRoots:[...unreadRootIds(page.id)],
       sel: selNode?.id || '',
-      busy: [...ui.busyNodes],
+      busy: [...ui.busyNodes].filter(id=>page.nodes.some(n=>n.id===id)),
       expIn: [...ui.expandedInputs],
       expOut: [...ui.expandedOutputs],
       hosts: (ui.snap.catalog?.hosts || []).map((h) => `${h.id}:${h.online}:${h.label}`),
@@ -20158,6 +20168,7 @@ SOFTWARE.
       }
       ui.connecting=false;
       ui.snap = snapshot;
+      ui.snapshotReceived?.();
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
       if (previous === ui.inspectorNodeId || !previous) void refreshVisibleChat();
@@ -20174,7 +20185,8 @@ SOFTWARE.
 
   let debounceReloadTimer = null;
   function scheduleDebouncedReload() {
-    if (debounceReloadTimer) clearTimeout(debounceReloadTimer);
+    // A continuous stream of vault writes must not postpone the read forever.
+    if (debounceReloadTimer) return;
     debounceReloadTimer = setTimeout(() => {
       debounceReloadTimer = null;
       if (!document.hidden) void reloadSnapshot(false,true);
@@ -20247,6 +20259,13 @@ SOFTWARE.
 
   function startLiveUpdates() {
     let eventsLive = false;
+    let lastSnapshot=Date.now(), lastTick=lastSnapshot, lastWake=-Infinity;
+    ui.snapshotReceived=()=>{
+      lastSnapshot=Date.now();
+      // A newly active card should not inherit the idle timer's deadline.
+      if (!document.hidden && ui.snap?.pages?.some(p=>p.nodes?.some(n=>n.liveState==='working')))
+        schedule(ui.inspectorOpen ? 1250 : 1800);
+    };
     if (isOrcaFrame && window.orca?.plugin?.on) {
       try {
         window.orca.plugin.on('vault.changed', () => scheduleDebouncedReload());
@@ -20266,6 +20285,7 @@ SOFTWARE.
             }
             ui.hubDisconnected=false;
             ui.snap = next;
+            ui.snapshotReceived();
             if (document.hidden) { hiddenSnapDirty = true; return; }
             renderAll(false);
             void refreshVisibleChat();
@@ -20279,7 +20299,6 @@ SOFTWARE.
 
     // Visible but unfocused windows still need updates. Each lane owns its
     // in-flight guard, so a slow snapshot cannot stall history or vice versa.
-    let lastSnapshot=Date.now(), lastTick=lastSnapshot, lastWake=-Infinity;
     function resume(event) {
       if (document.hidden) { lastWake=-Infinity; return; }
       const now=Date.now();
@@ -20299,15 +20318,21 @@ SOFTWARE.
       if (Date.now()-lastTick>3200) resume();
     },true);
 
+    let timer, due=Infinity;
     function schedule(delay) {
-      const timer=setTimeout(poll,delay);
-      ui.wakePoll=()=>{
-        clearTimeout(timer);
-        if (ui.snap?.remoteUnavailable || ui.hubDisconnected) lastSnapshot=Date.now();
-        schedule(1250);
-      };
+      const at=Date.now()+delay;
+      if (at>=due) return;
+      if (timer!=null) clearTimeout(timer);
+      due=at;
+      timer=setTimeout(poll,delay);
     }
+    ui.wakePoll=(transition=false)=>{
+      if (document.hidden) return;
+      if (transition) scheduleDebouncedReload();
+      schedule(1250);
+    };
     function poll() {
+      timer=null; due=Infinity;
       lastTick=Date.now();
       let delay=3000;
       try {
@@ -20315,14 +20340,20 @@ SOFTWARE.
         const offline=ui.snap?.remoteUnavailable || ui.hubDisconnected;
         const current=ui.inspectorOpen && activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
         const running=current && (chatBusy(current.liveState) || ui.busyNodes.has(current.id));
-        // Aggregates can lag even with the inspector closed.
-        const busy=running || ui.snap?.totalRunning || ui.busyNodes.size ||
-          ui.snap?.pages?.some(p=>p.runningCount>0 || p.nodes?.some(n=>n.liveState==='working'));
-        const interval=offline ? 1800 : running ? 2500 : busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
+        // Dashboard SSE reports local vault changes, not every remote turn.
+        // Even an idle card can be started by another device without a push.
+        const pages=ui.snap?.pages;
+        const watching=pages?.some(p=>p.nodes?.some(n=>n.kind!=='resource'));
+        const busy=running || ui.busyNodes.size || pages?.some(p=>p.nodes?.some(n=>
+          n.liveState==='working' || !n.orcaSessionId && ['running','sending'].includes(n.planStepState)));
+        const interval=offline ? 1800 : busy ? 1800 : watching ? 3000 :
+          ui.snap?.totalRunning ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
         if (lastTick-lastSnapshot>=interval || lastTick<lastSnapshot) {
           lastSnapshot=lastTick;
           void reloadSnapshot();
         }
+        // The snapshot lane refreshes changed bindings. Keep an independent
+        // history tick for running turns even if the snapshot is slow.
         if (current && !offline) void refreshVisibleChat();
         delay=Math.min(running ? 1250 : 3000,interval-(lastTick-lastSnapshot));
       } finally {

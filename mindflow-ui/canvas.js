@@ -234,17 +234,47 @@
     if (!ui.snap) return;
     ui.snap.selectedNodeId = nodeId;
     const page = activePage();
-    if (page) page.selectedNodeId = nodeId;
+    if (page) {
+      const selected=page.selectedNodeId;
+      page.selectedNodeId=nodeId;
+      if (!pendingNodeCreates.has(nodeId)) persistNodeSelection(page,nodeId,selected);
+    }
     document.querySelectorAll('.wf-node').forEach((el) => {
       el.classList.toggle('selected', el.dataset.nodeId === nodeId &&
         (!ui.activeOverview || el.closest('.overview-partition')?.dataset.pageId===page?.id));
     });
     drawEdges();
-    // 异步持久化选中节点到后端，杜绝 3.5s 轮询将选区跳回旧节点
-    if (page && !pendingNodeCreates.has(nodeId)) {
-      callHub('mindflow.mutate', { op: 'selectNode', pageId: page.id, nodeId }).catch(() => {});
-    }
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
+  }
+
+  // One writer per connection and page. A later click replaces the waiting
+  // selection, never the inspector or the snapshot with an older receipt.
+  const nodeSelections=new Map(), unsavedSelections=new WeakSet();
+  function persistNodeSelection(page,nodeId,selected) {
+    const pageId=page.id;
+    const scope=()=>JSON.stringify([ui.snap?.hubMode,ui.snap?.hubConfig?.hubUrl,ui.snap?.hubConfig?.workerId,pageId]);
+    const key=scope(), pending=nodeSelections.get(key);
+    if (pending) { pending.latest=nodeId; return; }
+    if (selected===nodeId && !unsavedSelections.has(page)) return;
+    const write={latest:nodeId};
+    nodeSelections.set(key,write);
+    // Start the foreground history request before the selection write.
+    queueMicrotask(async()=>{
+      try {
+        while (key===scope() && !ui.hubDisconnected && !ui.snap?.remoteUnavailable) {
+          const target=write.latest;
+          const current=ui.snap.pages.find(p=>p.id===pageId);
+          if (!current?.nodes.some(n=>n.id===target)) return;
+          try {
+            await callHub('mindflow.mutate',{op:'selectNode',pageId,nodeId:target});
+            unsavedSelections.delete(current);
+          } catch {
+            unsavedSelections.add(current);
+          }
+          if (write.latest===target) return;
+        }
+      } finally { nodeSelections.delete(key); }
+    });
   }
 
   function cancelLinkMode() {

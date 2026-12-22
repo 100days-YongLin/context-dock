@@ -597,8 +597,7 @@
   async function openNodeChat(nodeId,{autoPan=false}={}) {
     if (ui.activeOverview && !activePage()?.nodes.some(n=>n.id===nodeId)) useOverviewOwner(findNodeOwnerPage(nodeId)?.id,{keepInspector:true});
     const page = activePage();
-    if (!page) return;
-    if (!page.nodes.some(n => n.id === nodeId)) return;
+    if (!page?.nodes.some(n => n.id === nodeId)) return;
     const finished = currentNotifItems.find(hit=>hit.kind==='finished' && !hit.muted &&
       hit.members.some(row=>row.page?.id===page.id && row.node.id===nodeId));
     if (finished) dismissNotification(finished.key);
@@ -608,7 +607,6 @@
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
-    if (typeof savePersistedNavState === 'function') savePersistedNavState();
     if (autoPan && !mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
       const scope=ui.activeOverview ? [...byId('trees-root').children].find(el=>el.dataset.pageId===page.id) : document;
@@ -732,10 +730,7 @@
     if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === ui.inspectorNodeId);
-    if (!node) {
-      closeInspector();
-      return;
-    }
+    if (!node) return closeInspector();
     restoreComposer(node.id);
     const modelMeta = isDirectTask(node)?{cleanLabel:chatRuntime(node)}:isLegacyCodex(node)?{cleanLabel:'Codex'}:findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
     showTaskDetails(page,node);
@@ -817,7 +812,8 @@
       }
     }
     if (!older && !switching && !force && box.reading === ui.chatReqSeq) {
-      if (resume) box.recheck=box.reading;
+      if (resume==='focus') box.focusRead=box.reading;
+      else if (resume) box.recheck=box.reading;
       return;
     }
     const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.pageId===page.id &&
@@ -912,7 +908,9 @@
       paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[]);
     } finally {
       if (box.reading === reqSeq) box.reading = null;
-      if (box.recheck===reqSeq && ui.chatReqSeq===reqSeq && stream===box.dataset.stream) void refreshVisibleChat(true);
+      const staleFocus=box.focusRead===reqSeq && (older || box.retryRead || box.version!==version);
+      if ((box.recheck===reqSeq || staleFocus) && ui.chatReqSeq===reqSeq && stream===box.dataset.stream)
+        void refreshVisibleChat(true);
     }
   }
 

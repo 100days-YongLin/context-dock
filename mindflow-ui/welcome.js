@@ -218,7 +218,19 @@
       if (!ui.snap?.pages || ui.connecting) return;
       if (!scheduled && clientLocal(ui.snap)) {
         scheduled=true;
-        setTimeout(()=>clientUI.read().catch(()=>{}),0);
+        // Let the restored transcript paint before probing optional client tools.
+        const probe=()=>{
+          ui.afterFirstChat=null;
+          if (clientLocal(ui.snap) && !ui.hubDisconnected) void clientUI.read().catch(()=>{});
+        };
+        if (ui.inspectorOpen) {
+          const timer=setTimeout(probe,1500);
+          ui.afterFirstChat=()=>{
+            clearTimeout(timer);
+            ui.afterFirstChat=null;
+            setTimeout(probe,0);
+          };
+        } else setTimeout(probe,0);
       }
       if (!stage) {
         try {stage=localStorage.getItem(key);} catch {}

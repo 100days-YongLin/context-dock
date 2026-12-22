@@ -12523,17 +12523,47 @@ SOFTWARE.
     if (!ui.snap) return;
     ui.snap.selectedNodeId = nodeId;
     const page = activePage();
-    if (page) page.selectedNodeId = nodeId;
+    if (page) {
+      const selected=page.selectedNodeId;
+      page.selectedNodeId=nodeId;
+      if (!pendingNodeCreates.has(nodeId)) persistNodeSelection(page,nodeId,selected);
+    }
     document.querySelectorAll('.wf-node').forEach((el) => {
       el.classList.toggle('selected', el.dataset.nodeId === nodeId &&
         (!ui.activeOverview || el.closest('.overview-partition')?.dataset.pageId===page?.id));
     });
     drawEdges();
-    // 异步持久化选中节点到后端，杜绝 3.5s 轮询将选区跳回旧节点
-    if (page && !pendingNodeCreates.has(nodeId)) {
-      callHub('mindflow.mutate', { op: 'selectNode', pageId: page.id, nodeId }).catch(() => {});
-    }
     if (typeof savePersistedNavState === 'function') savePersistedNavState();
+  }
+
+  // One writer per connection and page. A later click replaces the waiting
+  // selection, never the inspector or the snapshot with an older receipt.
+  const nodeSelections=new Map(), unsavedSelections=new WeakSet();
+  function persistNodeSelection(page,nodeId,selected) {
+    const pageId=page.id;
+    const scope=()=>JSON.stringify([ui.snap?.hubMode,ui.snap?.hubConfig?.hubUrl,ui.snap?.hubConfig?.workerId,pageId]);
+    const key=scope(), pending=nodeSelections.get(key);
+    if (pending) { pending.latest=nodeId; return; }
+    if (selected===nodeId && !unsavedSelections.has(page)) return;
+    const write={latest:nodeId};
+    nodeSelections.set(key,write);
+    // Start the foreground history request before the selection write.
+    queueMicrotask(async()=>{
+      try {
+        while (key===scope() && !ui.hubDisconnected && !ui.snap?.remoteUnavailable) {
+          const target=write.latest;
+          const current=ui.snap.pages.find(p=>p.id===pageId);
+          if (!current?.nodes.some(n=>n.id===target)) return;
+          try {
+            await callHub('mindflow.mutate',{op:'selectNode',pageId,nodeId:target});
+            unsavedSelections.delete(current);
+          } catch {
+            unsavedSelections.add(current);
+          }
+          if (write.latest===target) return;
+        }
+      } finally { nodeSelections.delete(key); }
+    });
   }
 
   function cancelLinkMode() {
@@ -15797,8 +15827,7 @@ SOFTWARE.
   async function openNodeChat(nodeId,{autoPan=false}={}) {
     if (ui.activeOverview && !activePage()?.nodes.some(n=>n.id===nodeId)) useOverviewOwner(findNodeOwnerPage(nodeId)?.id,{keepInspector:true});
     const page = activePage();
-    if (!page) return;
-    if (!page.nodes.some(n => n.id === nodeId)) return;
+    if (!page?.nodes.some(n => n.id === nodeId)) return;
     const finished = currentNotifItems.find(hit=>hit.kind==='finished' && !hit.muted &&
       hit.members.some(row=>row.page?.id===page.id && row.node.id===nodeId));
     if (finished) dismissNotification(finished.key);
@@ -15808,7 +15837,6 @@ SOFTWARE.
     ui.inspectorOpen = true;
     document.getElementById('inspector').classList.remove('closed');
     highlightSelectedNodeDomOnly(nodeId);
-    if (typeof savePersistedNavState === 'function') savePersistedNavState();
     if (autoPan && !mobileMedia.matches) {
       const bounds = byId('map-area').getBoundingClientRect();
       const scope=ui.activeOverview ? [...byId('trees-root').children].find(el=>el.dataset.pageId===page.id) : document;
@@ -15932,10 +15960,7 @@ SOFTWARE.
     if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === ui.inspectorNodeId);
-    if (!node) {
-      closeInspector();
-      return;
-    }
+    if (!node) return closeInspector();
     restoreComposer(node.id);
     const modelMeta = isDirectTask(node)?{cleanLabel:chatRuntime(node)}:isLegacyCodex(node)?{cleanLabel:'Codex'}:findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
     showTaskDetails(page,node);
@@ -16017,7 +16042,8 @@ SOFTWARE.
       }
     }
     if (!older && !switching && !force && box.reading === ui.chatReqSeq) {
-      if (resume) box.recheck=box.reading;
+      if (resume==='focus') box.focusRead=box.reading;
+      else if (resume) box.recheck=box.reading;
       return;
     }
     const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.pageId===page.id &&
@@ -16112,7 +16138,9 @@ SOFTWARE.
       paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[]);
     } finally {
       if (box.reading === reqSeq) box.reading = null;
-      if (box.recheck===reqSeq && ui.chatReqSeq===reqSeq && stream===box.dataset.stream) void refreshVisibleChat(true);
+      const staleFocus=box.focusRead===reqSeq && (older || box.retryRead || box.version!==version);
+      if ((box.recheck===reqSeq || staleFocus) && ui.chatReqSeq===reqSeq && stream===box.dataset.stream)
+        void refreshVisibleChat(true);
     }
   }
 
@@ -18811,7 +18839,19 @@ SOFTWARE.
       if (!ui.snap?.pages || ui.connecting) return;
       if (!scheduled && clientLocal(ui.snap)) {
         scheduled=true;
-        setTimeout(()=>clientUI.read().catch(()=>{}),0);
+        // Let the restored transcript paint before probing optional client tools.
+        const probe=()=>{
+          ui.afterFirstChat=null;
+          if (clientLocal(ui.snap) && !ui.hubDisconnected) void clientUI.read().catch(()=>{});
+        };
+        if (ui.inspectorOpen) {
+          const timer=setTimeout(probe,1500);
+          ui.afterFirstChat=()=>{
+            clearTimeout(timer);
+            ui.afterFirstChat=null;
+            setTimeout(probe,0);
+          };
+        } else setTimeout(probe,0);
       }
       if (!stage) {
         try {stage=localStorage.getItem(key);} catch {}
@@ -20174,12 +20214,15 @@ SOFTWARE.
       await refreshInspectorChat(false,false,false,resume);
     } catch (err) {
       console.warn('Chat refresh warning:',err);
+    } finally {
+      if (ui.afterFirstChat && !byId('ins-messages').reading) ui.afterFirstChat();
     }
   }
 
   async function reloadSnapshot(forceTree = false, reconcile = false) {
     if (ui.reloadInFlight) {
-      if (reconcile) ui.reconcileAfterReload=true;
+      if (reconcile==='focus') ui.retryAfterReload=true;
+      else if (reconcile) ui.reconcileAfterReload=true;
       if (forceTree && (ui.hubDisconnected || ui.snap?.remoteUnavailable)) ui.retryAfterReload=true;
       return;
     }
@@ -20362,8 +20405,9 @@ SOFTWARE.
       }
       if (now-lastWake<500) return;
       lastWake=lastTick=lastSnapshot=now;
-      void reloadSnapshot(event?.type==='online',true);
-      if (ui.inspectorOpen) void refreshVisibleChat(true);
+      const online=event?.type==='online';
+      void reloadSnapshot(online,online || 'focus');
+      if (ui.inspectorOpen) void refreshVisibleChat(online || 'focus');
     }
     document.addEventListener('visibilitychange',resume);
     for (const name of ['online','focus','pageshow']) window.addEventListener(name,resume);

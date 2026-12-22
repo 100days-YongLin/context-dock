@@ -792,12 +792,15 @@
       await refreshInspectorChat(false,false,false,resume);
     } catch (err) {
       console.warn('Chat refresh warning:',err);
+    } finally {
+      if (ui.afterFirstChat && !byId('ins-messages').reading) ui.afterFirstChat();
     }
   }
 
   async function reloadSnapshot(forceTree = false, reconcile = false) {
     if (ui.reloadInFlight) {
-      if (reconcile) ui.reconcileAfterReload=true;
+      if (reconcile==='focus') ui.retryAfterReload=true;
+      else if (reconcile) ui.reconcileAfterReload=true;
       if (forceTree && (ui.hubDisconnected || ui.snap?.remoteUnavailable)) ui.retryAfterReload=true;
       return;
     }
@@ -980,8 +983,9 @@
       }
       if (now-lastWake<500) return;
       lastWake=lastTick=lastSnapshot=now;
-      void reloadSnapshot(event?.type==='online',true);
-      if (ui.inspectorOpen) void refreshVisibleChat(true);
+      const online=event?.type==='online';
+      void reloadSnapshot(online,online || 'focus');
+      if (ui.inspectorOpen) void refreshVisibleChat(online || 'focus');
     }
     document.addEventListener('visibilitychange',resume);
     for (const name of ['online','focus','pageshow']) window.addEventListener(name,resume);

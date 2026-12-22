@@ -1,4 +1,5 @@
 import {withDeliveryRule} from './prompt-decoder.mjs'
+import {createSnapshotReader} from './ssh-snapshot.mjs'
 import {nativeOnly,legacyReadOnly,standaloneInput} from './standalone.mjs'
 import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
 import {embeddedProjects} from './embedded-projects.mjs'
@@ -660,6 +661,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
 }
 
 export function stopEmbeddedRemoteWorker() {
+  privateSnapshots.close()
   invalidateSnapshot()
   if (activeConnector) {
     activeConnector.stop()
@@ -887,6 +889,7 @@ async function postChat(url,options,queued,merge=false) {
 // One in-memory copy of the wire envelope, never a mutable graph or the
 // Dashboard decoration. Every hit still requires a new authenticated Hub RPC.
 const snapshotHeader='X-MindFlow-Snapshot'
+const privateSnapshots=createSnapshotReader()
 let snapshotMemo, snapshotEpoch=0
 function invalidateSnapshot() {
   snapshotMemo=undefined
@@ -978,7 +981,10 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     const timer=type==='getSnapshot' && setTimeout(()=>controller.abort(),Math.max(15000,timeoutMs))
     let res,parsed
     try {
-      res=await fetchWithTimeout(url,options,timeoutMs,controller)
+      if (request && localDashboard===true && !clientOnly && !workerHub &&
+          Object.getPrototypeOf(input)===Object.prototype && !Reflect.ownKeys(input).length)
+        res=await privateSnapshots.read(cfg,headers[snapshotHeader])
+      res??=await fetchWithTimeout(url,options,timeoutMs,controller)
       parsed=request ? await readSnapshotResponse(res,request) : await res.json().catch(()=>null)
       if (controller.signal.aborted) throw Error('Hub 快照响应超时')
     } finally {

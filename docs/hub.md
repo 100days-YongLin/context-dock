@@ -27,6 +27,24 @@
 3. 在执行任务的 Mac 上按下文[安装常驻 Worker](#安装常驻-worker)。可直接使用 Codex CLI 或 Antigravity CLI，无需安装 Orca。已经通过本机 Dashboard 接入同一 Hub 的设备无需重复安装。
 4. 在本机 MindFlow 的 Hub 设置中填写同一地址和令牌。确认目标机在线，再用不改文件的任务核对执行目录和结果。跨机接力携带摘要，文件路径不会自动复制。
 
+## Mac Dashboard 可选的 SSH 快照通道
+
+仅适用于已通过 HTTPS 连接、带路径前缀的 Hub。保持原 Hub 配置。管理员须先确认私网 SSH 主机、主机公钥和远端回环端口对应同一 Hub 的认证入口。该入口必须校验原 Bearer，支持相同路径和 `X-Original-URI`。不要指向裸 Hub 或关闭证书验证。
+
+在仓库及挂载目录外准备当前用户独占的 JSON 文件（权限 0600），包含以下字段。
+
+| 字段 | 值 |
+| --- | --- |
+| `host`、`user` | SSH 私网 IPv4 地址和登录名，使用默认 SSH 端口 |
+| `hostKey` | 已独立核验的 `ssh-ed25519` 主机公钥，保留算法和公钥两段 |
+| `identity` | 已授权 SSH 身份文件的绝对路径，使用非交互登录 |
+| `port` | Ubuntu 上认证入口的回环端口，整数 |
+| `binding` | 对原连接的 `JSON.stringify([hubUrl,workerId,token])` 的 UTF-8 字节取 SHA-256 小写十六进制。使用桥接读取的规范化值，在本机内存中计算，不写入令牌 |
+
+仅给 Dashboard 进程设置 `MINDFLOW_SNAPSHOT_SSH` 为该文件绝对路径，`MINDFLOW_SNAPSHOT_SSH_SHA256` 为文件原始字节的 SHA-256 小写十六进制。文件或原连接变化后须重新确认绑定。移除文件即可让后续读取走原 HTTPS。
+
+本机桌面仅对空参数 `mindflow.getSnapshot` 使用该通道。SSH 固定主机密钥，使用私有 Unix 套接字，先匿名核对健康接口，再发送认证快照。支持 Brotli、gzip 和快照版本复用。直连预算 2 秒，故障后回退原 HTTPS，15 秒内不再尝试直连，空闲 60 秒关闭。心跳、消息、队列和强制刷新仍走原连接。
+
 ## 安装常驻 Worker
 
 在目标 Mac 的登录用户下准备 Node.js 22+ 和完整仓库。直连需要仓库中的 `context-dock-plugin/src/mcp-server.mjs`，请保留源码和业务工作目录。先在同一账号下安装并登录 `codex` 或 `agy`，用 `command -v codex` 或 `command -v agy` 核对路径。只用 Orca 时保留原有 Orca CLI 即可。

@@ -14,7 +14,7 @@ const models=[{value:'codex::sample',label:'Codex · Sample',agent:'codex',model
 test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
   const browser=await launchChromium()
   t.after(()=>browser.close())
-  async function fixture(t,{width=1440,engines=cli,status,orca=false,fallback=false,orcaAvailable,session='',questionId,rejectFirst=false,legacy=false,queued=false,gate}={}) {
+  async function fixture(t,{width=1440,engines=cli,status,orca=false,fallback=false,orcaAvailable,session='',questionId,rejectFirst=false,turnOnAccept,legacy=false,queued=false,gate}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?667:920}})
     t.after(()=>context.close())
     const host={id:'local',label:'演示设备',online:true,directStatus:status,...(engines && {directEngines:engines})}
@@ -73,6 +73,7 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
         const child=page.nodes.find(n=>n.id===input.nodeId)
         delete child.handoffFrom
         Object.assign(child,{orcaSessionId:sid,sessionHost:child.host})
+        if (turnOnAccept && !input.steer) Object.assign(child,{liveState:'working',steerTurnId:turnOnAccept})
       }
       return reply(snap)
     })
@@ -430,24 +431,45 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
     assert.equal(calls.length,1)
   })
   await t.test('retry retains the request ID and a new identical message gets a new ID',async t=>{
-    const {p,calls}=await fixture(t,{session:sid,rejectFirst:true})
+    const turn='22222222-2222-4222-8222-222222222222'
+    const {p,calls}=await fixture(t,{session:sid,rejectFirst:true,turnOnAccept:turn})
     await p.click('.wf-node .task-row')
     await p.fill('#ins-input','重复文本')
     await p.click('#ins-send-btn')
     await p.click('[data-opt-op=retry]')
     // Response headers arrive before the UI consumes the receipt and releases the send lock.
     await p.waitForSelector('#ins-messages article.user.state-sent')
+    assert.equal(calls.length,2)
+    assert.equal(calls[0].name,'mindflow.runNode')
+    assert.equal(calls[0].steer,false)
+    assert.equal(calls[0].expectedTurnId,undefined)
+    assert.deepEqual(calls[1],calls[0])
     await p.fill('#ins-input','重复文本')
+    await p.locator('#ins-steer-btn:enabled').waitFor()
     const response=p.waitForResponse(r=>r.request().postDataJSON()?.name==='mindflow.runNode')
-    // The fixture has no history echo, so a plain Enter may correctly enqueue this turn.
+    // The accepted retry started this turn. A second identical prompt is a distinct steer.
     await p.press('#ins-input','Control+Enter')
     await response
     assert.equal(calls.length,3)
+    assert.equal(calls[2].name,'mindflow.runNode')
+    assert.equal(calls[2].promptOverride,'重复文本')
+    assert.equal(calls[2].promptOverride,calls[0].promptOverride)
     assert.equal(calls[2].steer,true)
+    assert.equal(calls[2].expectedSessionId,sid)
+    assert.equal(calls[2].expectedTurnId,turn)
     assert.ok(calls[0].requestId)
     assert.equal(calls[0].requestId,calls[1].requestId)
     assert.ok(calls[2].requestId)
     assert.notEqual(calls[1].requestId,calls[2].requestId)
+  })
+  await t.test('Ctrl+Enter without a live turn keeps the draft and issues no request',async t=>{
+    const {p,calls}=await fixture(t,{session:sid})
+    await p.click('.wf-node .task-row')
+    await p.fill('#ins-input','没有可插队的轮次')
+    await p.press('#ins-input','Control+Enter')
+    await p.locator('#toast').filter({hasText:'轮次未确认'}).waitFor()
+    assert.equal(await p.inputValue('#ins-input'),'没有可插队的轮次')
+    assert.deepEqual(calls,[])
   })
   await t.test('legacy worker requires an explicit Orca choice for new tasks',async t=>{
     const {p,calls,shot}=await fixture(t,{width:375,engines:null,orca:true})

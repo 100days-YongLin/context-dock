@@ -282,6 +282,29 @@ public final class CloudClientTest extends Instrumentation {
         runOnMainSync(()->client.select(""));
         await(client::devices,true);
         check(!requestedInitial && !client.hasSelection(),"back stays in device list");
+        // No read failure may authorize a new device or trigger an implicit write.
+        for (int temporary:new int[]{502,503,504}) {
+            runOnMainSync(()->check(client.enterWorkspace("mac",false),"restore preference"));
+            before=total.get();
+            status=temporary;
+            snapshot(false);
+            check(client.hasSelection() && !client.pinnedWorkspace() && total.get()==before+1
+                && "mac".equals(lastDevice),"transient restore retained only the unverified choice");
+            status=200;
+            snapshot(true);
+            check(client.pinnedWorkspace() && "mac".equals(lastDevice),"verify original device on retry");
+            Object key=client.workspaceKey();
+            runOnMainSync(()->check(client.holdVerifiedView(key,"A"),"read-only grace"));
+            before=total.get();
+            this.<JSONObject>await(cb->client.api("runNode",target,cb),false);
+            this.<byte[]>await(cb->client.download(target,cb),false);
+            check(total.get()==before,"no sends or claims during grace");
+            snapshot(true);
+            this.<JSONObject>await(cb->client.api("runNode",target,cb),false);
+            check(total.get()==before+1,"snapshot alone cannot unblock");
+            runOnMainSync(()->check(client.verifyView(key,"A"),"verified screen"));
+            runOnMainSync(()->client.select(""));
+        }
         directory="A,B";
         runOnMainSync(()->check(client.enterWorkspace("mac",false),"scope probe"));
         snapshot(false);

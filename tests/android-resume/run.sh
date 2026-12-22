@@ -14,10 +14,13 @@ device install --no-incremental -r -d -t "$out/test.apk"
 if [ $# = 0 ]; then
     set -- wake late revoked rebind queue
     if ! grep -q "versionName = '1.5.5'" "$src/app/build.gradle"; then set -- "$@" unshare early anchor; fi
+    if [[ $(awk '/versionCode =/{print $3}' "$src/app/build.gradle") -ge 32 ]]; then
+        set -- "$@" snapshot502 history503 timeout prolonged retryDenied uncertain
+    fi
 fi
 status=0
 for mode in "$@"; do
-    case "$mode" in wake|late|revoked|rebind|queue|unshare|early|anchor) ;; *) exit 2;; esac
+    case "$mode" in snapshot502|history503|timeout|prolonged|retryDenied|uncertain|wake|late|revoked|rebind|queue|unshare|early|anchor) ;; *) exit 2;; esac
     mkdir -p "$out/$mode"
     device shell pm clear "$pkg"
     device shell am instrument -w -e mode "$mode" "$pkg/app.mindflow.mobile.ResumeTest" | tee "$out/$mode/log"

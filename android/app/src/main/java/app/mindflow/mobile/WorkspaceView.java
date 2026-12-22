@@ -62,6 +62,8 @@ public final class WorkspaceView extends FrameLayout {
     // the same page, connection, task, runtime and session.
     private WorkspaceRead opening;
     private final Runnable poll=this::refresh;
+    private final WorkspaceRetry retry=new WorkspaceRetry();
+    private String verifiedOwner="";
     private JSONObject page,node,chat;
     private String snapshotConnection="";
     private JSONArray badgeNodes;
@@ -343,6 +345,7 @@ public final class WorkspaceView extends FrameLayout {
     }
 
     private void mask(String text) {
+        retry.cancel();
         files.dismiss();
         feed.clearHistory();
         images.dismiss();
@@ -386,6 +389,7 @@ public final class WorkspaceView extends FrameLayout {
 
     public void pause() {
         if (paused || closed) return;
+        retry.cancel();
         files.pause();
         feed.clearHistory();
         images.dismiss();
@@ -717,12 +721,30 @@ public final class WorkspaceView extends FrameLayout {
         else cloud.download(input,cloudReply(callback));
     }
 
-    private void disconnected() {
+    private void disconnected(String error) {
+        boolean temporary=cloud!=null && CloudClient.transientRead(error);
+        boolean readingVerified=node==null || task!=null && chat!=null && feed.list.isShown()
+            && verifiedOwner.equals(owner()) && !str(node,"orcaSessionId").isEmpty()
+            && str(node,"orcaSessionId").equals(str(chat,"orcaSessionId"));
+        if (temporary && !closed && !paused && page!=null && content.isShown()
+                && cover.getVisibility()!=VISIBLE && readingVerified && !files.pending()
+                && !writing && !managing && !configuring && !downloading
+                && cloud.holdVerifiedView(workspaceKey,str(page,"id"))) {
+            opening=null;
+            reading=false;
+            verifying=checkingWrite=true;
+            snapshotUntil=0;
+            enable(stop,false);
+            updateSend();
+            setLabel(subtitle,"网络波动 · 正在重连");
+            schedule(retry.next(()->mask("连接仍未恢复，正在自动重试…")));
+            return;
+        }
         files.interrupted();
         opening=null;
         reading=false;
         String hint=cloud==null?"请检查电脑和局域网。":"请检查网络和原电脑的登录状态。";
-        mask((uncertain.contains(owner())?UNCERTAIN+"\n":"")+"连接中断，正在重试。"+hint);
+        mask((uncertain.contains(owner())?UNCERTAIN+"\n":"")+(temporary?error:"连接中断，正在重试。"+hint));
         schedule();
     }
 
@@ -735,7 +757,7 @@ public final class WorkspaceView extends FrameLayout {
         int token=generation;
         api("mindflow.getSnapshot",new JSONObject(),(snap,error)->{
             if (token!=generation) return;
-            if (error!=null || snap==null) { disconnected(); return; }
+            if (error!=null || snap==null) { disconnected(error); return; }
             applySnapshot(snap,"");
         });
         // Files, writes and unpinned legacy sessions stay serial.
@@ -746,7 +768,7 @@ public final class WorkspaceView extends FrameLayout {
             opening=read;
             api("mindflow.readChat",target(page,node),(history,error)->{
                 if (opening!=read) return;
-                if (verifying && snapshotUntil==0 && content.getVisibility()==VISIBLE) {
+                if (verifying && snapshotUntil==0 && content.getVisibility()==VISIBLE && !CloudClient.transientRead(error)) {
                     if (error!=null || history==null ||
                             !str(node,"orcaSessionId").equals(str(history,"orcaSessionId"))) {
                         mask("正在核对原会话…");
@@ -941,14 +963,15 @@ public final class WorkspaceView extends FrameLayout {
     private void finishHistory(JSONObject next,JSONObject history,String problem) {
         opening=null;
         String session=str(next,"orcaSessionId");
+        if (CloudClient.transientRead(problem)) { disconnected(problem); return; }
         if ((problem!=null || history==null) && (historical(next) || !guidance(next,str(next,"liveState")).isEmpty())) {
             try {
                 completeRead(next,new JSONObject().put("unavailable",true).put("state",str(next,"liveState")));
-            } catch (JSONException e) { disconnected(); }
+            } catch (JSONException e) { disconnected(problem); }
             return;
         }
         if (problem!=null || history==null || !session.equals(str(history,"orcaSessionId"))) {
-            disconnected();
+            disconnected(problem);
             return;
         }
         completeRead(next,history);
@@ -985,6 +1008,7 @@ public final class WorkspaceView extends FrameLayout {
             checkExpiry();
             if (closed) return false;
         }
+        retry.cancel();
         verifying=false;
         return true;
     }
@@ -1002,6 +1026,7 @@ public final class WorkspaceView extends FrameLayout {
         reading=false;
         checkingWrite=configuring;
         chat=history;
+        verifiedOwner=history==null?"":owner();
         paint();
         schedule();
         if (canConfigure() && !executionKey().equals(catalogKey)) loadExecution(false);

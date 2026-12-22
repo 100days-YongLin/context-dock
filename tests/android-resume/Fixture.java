@@ -12,7 +12,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class Fixture extends HttpsURLConnection {
     private final ByteArrayOutputStream sent=new ByteArrayOutputStream();
     private byte[] reply;
-    static volatile int denied;
+    static volatile int denied, historyError, writeError;
+    private JSONObject failure(int code) throws IOException {
+        if (code==-1) throw new SocketTimeoutException();
+        status=code;
+        return new JSONObject();
+    }
     static volatile String unexpected="";
     Fixture(URL url) {super(url);}
     public void connect() {}
@@ -22,7 +27,7 @@ final class Fixture extends HttpsURLConnection {
     public Certificate[] getServerCertificates() {return null;}
     public String getCipherSuite() {return "fixture";}
     public OutputStream getOutputStream() {return sent;}
-    public String getContentType() {return "application/json";}
+    public String getContentType() {return status>=500?"text/html":"application/json";}
     public long getContentLengthLong() {return -1;}
     public InputStream getInputStream() {return new ByteArrayInputStream(reply);}
     public int getResponseCode() throws IOException {
@@ -59,6 +64,7 @@ final class Fixture extends HttpsURLConnection {
             snapshots.incrementAndGet();
             if (fresh && gated) hold();
             android.os.SystemClock.sleep(delay);
+            if (denied==-1) return failure(-1);
             if (denied!=0) {
                 status=denied;
                 return new JSONObject().put("ok",false).put("error","expired");
@@ -71,6 +77,7 @@ final class Fixture extends HttpsURLConnection {
             !(sid.equals("session"+id) || a && rebound && sid.equals("replacement"))) throw new JSONException("target");
         if ("mindflow.readChat".equals(op)) {
             reads.incrementAndGet();
+            if (historyError!=0) return failure(historyError);
             String msg=!a?"乙正文":sid.equals("replacement")?"替换正文":denied!=0 || rebound?"禁止展示":fresh?"甲新正文":"甲旧正文";
             if (holdRead.compareAndSet(true,false)) {
                 hold();
@@ -91,6 +98,7 @@ final class Fixture extends HttpsURLConnection {
         writes.incrementAndGet();
         if (!"mindflow.runNode".equals(op) || !a || input.getString("requestId").isEmpty()
                 || !"排队样例".equals(input.getString("promptOverride"))) throw new JSONException("unexpected write");
+        if (writeError!=0) return failure(writeError);
         JSONObject receipt=snapshot().put("dispatchQueued",true);
         hold();
         return result.put("output",receipt);

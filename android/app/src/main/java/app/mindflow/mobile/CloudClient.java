@@ -30,6 +30,11 @@ public final class CloudClient implements AutoCloseable {
     private static final String BASE="https://teuriwrjljmy.sealoshzh.site/mindflow/";
     private static final String LOGIN="请重新登录 MindFlow 账号";
     private static final String INVALID="账号服务响应无效，请稍后重试";
+    // Local identity marker for the existing String callback. A relay-supplied
+    // error with identical text must never authorize retaining a visible view.
+    private static final String TRANSIENT=new String("网络波动，正在自动重试…");
+    static boolean transientRead(String error) { return error==TRANSIENT; }
+
     private static final String UNKNOWN="操作结果未确认，请刷新核对，勿重复发送";
     private static final int MIB=1024*1024;
     private static final String ALIAS="app.mindflow.mobile.cloud.v1";
@@ -280,6 +285,12 @@ public final class CloudClient implements AutoCloseable {
         return key==workspaceKey && pinnedWorkspace() && pageId.equals(page) && grantRemaining()>0;
     }
 
+    boolean holdVerifiedView(Object key,String page) {
+        if (!canRetain(key,page) || snapshotRequired) return false;
+        awaitingView=true; // Block all mutations and file reads until verifyView.
+        return true;
+    }
+
     boolean deliveryReady(Object key,String page) {
         return !closed && !workspacePaused && !recovering && !snapshotRequired && !awaitingView
             && key==workspaceKey && hasSelection() && pageId.equals(page) && grantRemaining()>0;
@@ -491,7 +502,7 @@ public final class CloudClient implements AutoCloseable {
         HistoryPreview.Read read="mindflow.readChat".equals(op)?previews.begin(input):null;
         boolean restoringDevice=snapshot && expectedDevice!=null;
         request(op,input,false,write,snapshot && !restoringDevice?()->recover(mask,pageId,cb):null,(JSONObject output,String error)->{
-            if (restoringDevice && error!=null && session!=null) {
+            if (restoringDevice && error!=null && !transientRead(error) && session!=null) {
                 chooseAgain("无法核验上次选择的电脑",cb);
                 return;
             }
@@ -630,6 +641,8 @@ public final class CloudClient implements AutoCloseable {
         call.writeOrDownload=write || file;
         call.snapshot=operation!=null && "mindflow.getSnapshot".equals(operation.opt("name"));
         call.image=image;
+        call.pollRead=call.snapshot || "devices".equals(endpoint) || (!image && operation!=null
+            && "mindflow.readChat".equals(operation.opt("name")));
         active.add(call);
         (image?imageIo:io).execute(()->{
             T value=null;
@@ -649,6 +662,8 @@ public final class CloudClient implements AutoCloseable {
                 else if (status==403) error="Mac 未允许此操作，请核对连接";
                 else if (status==429) error="请求过于频繁，请稍后重试";
                 else error=UNKNOWN;
+            } catch (java.net.SocketTimeoutException e) {
+                error=write?UNKNOWN:call.pollRead?TRANSIENT:"连接超时，请重试";
             } catch (Exception e) { error=write?UNKNOWN:"连接失败，请检查网络和电脑分享状态"; }
             T result=value;
             String problem=error;
@@ -758,7 +773,7 @@ public final class CloudClient implements AutoCloseable {
     private static final class Call {
         final String endpoint;
         final Session owner;
-        boolean snapshot,writeOrDownload,image;
+        boolean snapshot,writeOrDownload,image,pollRead;
         volatile HttpsURLConnection active;
         volatile boolean cancelled;
         Call(String endpoint,Session owner) { this.endpoint=endpoint; this.owner=owner; }
@@ -789,6 +804,8 @@ public final class CloudClient implements AutoCloseable {
                     out.write(body);
                 }
                 int status=conn.getResponseCode();
+                // A proxy may return HTML, an empty body or JSON for the same outage.
+                if (pollRead && (status==502 || status==503 || status==504)) throw new Failure(status,TRANSIENT);
                 if (status>=300 && status<400) throw new Failure(status,"账号服务地址异常，已拒绝跳转");
                 if (status==404 && endpoint.equals("request")) throw new Failure(status,"电脑未分享或已离线");
                 if (status==401) throw new Failure(status,owner==null?"账号或密码不正确":LOGIN);

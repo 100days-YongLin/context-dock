@@ -172,7 +172,63 @@ public final class ResumeTest extends Instrumentation {
             && offset==feed.getChildAt(0).getTop() && "甲草稿".contentEquals(editor.getText()));
         check(ok[0],"scroll or cursor changed");
     }
+    private void outage() throws Exception {
+        boolean write=mode.equals("uncertain");
+        Fixture.anchor=!write;
+        login();
+        draft(write?"排队样例":"甲草稿");
+        if (write) {
+            Fixture.writeError=503;
+            click("排队发送");
+            await("unknown outcome",contains("未确认"));
+            int after=Fixture.snapshots.get();
+            for (int i=0;i<100 && Fixture.snapshots.get()<=after;i++) SystemClock.sleep(60);
+            check(Fixture.snapshots.get()>after && Fixture.writes.get()==1 && shown("排队样例"),"replayed write or lost draft");
+            shot("uncertain");
+            return;
+        }
+        position();
+        if (mode.equals("history503")) Fixture.historyError=503;
+        else Fixture.denied=mode.equals("timeout")?-1:502;
+        click("刷新");
+        if (getTargetContext().getPackageManager().getPackageInfo(getTargetContext().getPackageName(),0).getLongVersionCode()==31) {
+            await("old blocking cover",contains("连接中断"));
+            check(!feed.isShown(),"old feed still visible");
+            shot("blocking");
+            metrics=" baselineCovered=true";
+            return;
+        }
+        await("retained read",contains("网络波动"));
+        verifyPosition();
+        View send=text("排队发送");
+        check(!send.isEnabled(),"send enabled during outage");
+        runOnMainSync(send::performClick);
+        check(Fixture.writes.get()==0,"stale send callback");
+        shot("retry");
+        if (mode.equals("retryDenied")) {
+            Fixture.denied=403;
+            text("调研电脑");
+            check(!shown("甲旧正文") && !shown("甲草稿") && Fixture.writes.get()==0,"retained after revocation");
+            return;
+        }
+        if (mode.equals("prolonged")) {
+            SystemClock.sleep(13000);
+            check(!shown("甲旧正文") && shown("重新连接"),"unbounded retention");
+        }
+        long restored=SystemClock.elapsedRealtime();
+        Fixture.denied=Fixture.historyError=0;
+        await("automatic recovery",v->v instanceof TextView t && "排队发送".contentEquals(t.getText()) && t.isEnabled());
+        if (!mode.equals("prolonged")) verifyPosition();
+        check(!shown("网络波动") && !shown("禁止展示") && Fixture.writes.get()==0,"unexpected recovery");
+        metrics=" recoveryMs="+(SystemClock.elapsedRealtime()-restored)+" writes="+Fixture.writes;
+        shot("recovered");
+    }
+
     private void verify() throws Exception {
+        if (java.util.Arrays.asList("snapshot502","history503","timeout","prolonged","retryDenied","uncertain").contains(mode)) {
+            outage();
+            return;
+        }
         Fixture.anchor=mode.equals("anchor");
         Fixture.gated=Fixture.anchor || mode.equals("early");
         login();

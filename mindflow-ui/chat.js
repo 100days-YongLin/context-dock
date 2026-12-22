@@ -733,7 +733,7 @@
     return {...chat,entries};
   }
 
-  async function refreshInspectorChat(force = false, older = false, opening = false) {
+  async function refreshInspectorChat(force = false, older = false, opening = false, resume = false) {
     if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
     const page = activePage();
     const node = page?.nodes?.find((n) => n.id === ui.inspectorNodeId);
@@ -741,7 +741,6 @@
       closeInspector();
       return;
     }
-
     restoreComposer(node.id);
     const modelMeta = isDirectTask(node)?{cleanLabel:chatRuntime(node)}:isLegacyCodex(node)?{cleanLabel:'Codex'}:findModelMeta(node.launchedAgent || node.agent,node.launchedModel || node.model);
     showTaskDetails(page,node);
@@ -789,7 +788,6 @@
       return;
     }
     if (!switching && force) repaintOptimisticInPlace(node.id);
-
     if (older && (switching || !box.history?.cursor)) return;
     const version = chatVersion(node);
     function transcript(owner,current,chat,status) {
@@ -822,19 +820,22 @@
         paintChat(box,reuse ? cached.html : transcript(page,node,history,status),history.entries);
       }
     }
-    if (!older && !switching && !force && box.reading === ui.chatReqSeq) return;
+    if (!older && !switching && !force && box.reading === ui.chatReqSeq) {
+      if (resume) box.recheck=box.reading;
+      return;
+    }
     const hasActiveOpt = getNodeOptimisticSends(node.id).some(o => o.pageId===page.id &&
       (o.state==='sending' || o.state==='sent' || (o.state==='unconfirmed' && Date.now()-o.uncertainAt<60000)));
     const busy = chatBusy(node.liveState) || ui.busyNodes.has(node.id) || hasActiveOpt;
-    if (!older && !force && !switching && box.version===version &&
-        Date.now()-box.checkedAt < (busy ? 2000 : 15000)) return;
+    if (opening && busy) ui.wakePoll?.();
+    if (!older && !force && !resume && !switching && box.version===version &&
+        Date.now()-box.checkedAt < (busy ? 1100 : 15000)) return;
     const reqSeq = ++ui.chatReqSeq;
     box.reading = reqSeq;
     if (switching && !cached) {
       box.isPlaceholder = true;
       paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, []);
     }
-
     try {
       const next = await callHub('mindflow.readChat', {
         pageId:page.id,nodeId:node.id,sessionHost:node.sessionHost || node.host,expectedSessionId:node.orcaSessionId,
@@ -872,7 +873,6 @@
       if (previousState===current.liveState) trackChanges();
       box.version=changed ? null : chatVersion(current);
       box.checkedAt=Date.now();
-
       const signature=transcriptKey(owner,current,chat,status);
       if (force && !older && chat.state!=='offline' && cached?.signature===signature &&
           box.querySelector?.('[data-preview].is-error')) void loadPreviews(box,box,true);
@@ -913,6 +913,7 @@
       paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[]);
     } finally {
       if (box.reading === reqSeq) box.reading = null;
+      if (box.recheck===reqSeq && ui.chatReqSeq===reqSeq && stream===box.dataset.stream) void refreshVisibleChat(true);
     }
   }
 
@@ -1972,10 +1973,7 @@
     const action = button.dataset.chat;
     if (action === 'verify') {
       button.disabled=true;
-      const stream=ev.currentTarget.dataset.stream;
-      return void reloadSnapshot(true).then(()=>{
-        if (byId('ins-messages').dataset.stream===stream) return refreshInspectorChat(true);
-      }).finally(()=>{button.disabled=false;});
+      return void Promise.all([reloadSnapshot(true),refreshVisibleChat(true)]).finally(()=>{button.disabled=false;});
     }
     if (action === 'older') {
       const runtime=chatRuntime(activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId));

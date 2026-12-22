@@ -764,8 +764,18 @@
   }
 
   let hiddenSnapDirty = false;
-  async function reloadSnapshot(forceTree = false) {
+  async function refreshVisibleChat(resume=false) {
+    if (document.hidden || !ui.inspectorOpen || ui.hubDisconnected || ui.snap?.remoteUnavailable) return;
+    try {
+      await refreshInspectorChat(false,false,false,resume);
+    } catch (err) {
+      console.warn('Chat refresh warning:',err);
+    }
+  }
+
+  async function reloadSnapshot(forceTree = false, reconcile = false) {
     if (ui.reloadInFlight) {
+      if (reconcile) ui.reconcileAfterReload=true;
       if (forceTree && (ui.hubDisconnected || ui.snap?.remoteUnavailable)) ui.retryAfterReload=true;
       return;
     }
@@ -774,15 +784,29 @@
       const previous = ui.inspectorNodeId;
       const version = navigationVersion;
       const before=ui.snap;
+      const owner=previous && activePage();
+      const observed=owner?.nodes?.find(n=>n.id===previous);
+      const state=observed?.liveState;
+      const stale=()=>{
+        if (version!==navigationVersion || hiddenSnapDirty || before!==ui.snap) return true;
+        // History can update the active node in place while a snapshot is in transit.
+        if (!observed || state===observed.liveState) return false;
+        const incoming=snapshot?.pages?.find(p=>p.id===owner.id)?.nodes.find(n=>n.id===previous);
+        if (incoming && incoming.orcaSessionId===observed.orcaSessionId && incoming.liveState===observed.liveState) return false;
+        ui.reconcileAfterReload=true;
+        return true;
+      };
       let snapshot;
       try {
         snapshot=await callHub('mindflow.getSnapshot',{});
       } catch {
+        if (stale()) return;
         ui.hubDisconnected=true;
         syncConnectionOverlay();
         if (ui.snap) renderDeviceStatus();
         return;
       }
+      if (stale()) return;
       ui.hubDisconnected=false;
       if (snapshot.remoteUnavailable) {
         // Never replace the user's active workspace with the read-only fallback.
@@ -791,20 +815,19 @@
         if (ui.snap) renderDeviceStatus();
         return;
       }
-      if (version !== navigationVersion || hiddenSnapDirty || before!==ui.snap) return;
       ui.connecting=false;
       ui.snap = snapshot;
       restoreInitialNavFromSnapshot();
       renderAll(forceTree);
-      if (ui.inspectorOpen && (previous === ui.inspectorNodeId || !previous)) await refreshInspectorChat(false);
+      if (previous === ui.inspectorNodeId || !previous) void refreshVisibleChat();
     } catch (err) {
       console.warn('Snapshot refresh warning:', err);
     } finally {
       ui.reloadInFlight = false;
-      if (ui.retryAfterReload) {
-        ui.retryAfterReload=false;
-        if (ui.hubDisconnected || ui.snap?.remoteUnavailable || uncheckedSelections.size) void reloadSnapshot(true);
-      }
+      const retry=ui.retryAfterReload && (ui.hubDisconnected || ui.snap?.remoteUnavailable || uncheckedSelections.size);
+      const followUp=ui.reconcileAfterReload && !document.hidden;
+      ui.retryAfterReload=ui.reconcileAfterReload=false;
+      if (retry || followUp) void reloadSnapshot(!!retry);
     }
   }
 
@@ -813,7 +836,7 @@
     if (debounceReloadTimer) clearTimeout(debounceReloadTimer);
     debounceReloadTimer = setTimeout(() => {
       debounceReloadTimer = null;
-      void reloadSnapshot(false);
+      if (!document.hidden) void reloadSnapshot(false,true);
     }, 180);
   }
 
@@ -904,7 +927,7 @@
             ui.snap = next;
             if (document.hidden) { hiddenSnapDirty = true; return; }
             renderAll(false);
-            if (ui.inspectorOpen) void refreshInspectorChat(false);
+            void refreshVisibleChat();
           } catch {}
         });
         es.addEventListener('vault.changed', () => {
@@ -913,35 +936,57 @@
       } catch {}
     }
 
-    // SSE keeps the catalog current. Poll the active stream independently.
-    document.addEventListener('visibilitychange',()=>{
-      if (document.hidden) return;
+    // Visible but unfocused windows still need updates. Each lane owns its
+    // in-flight guard, so a slow snapshot cannot stall history or vice versa.
+    let lastSnapshot=Date.now(), lastTick=lastSnapshot, lastWake=-Infinity;
+    function resume(event) {
+      if (document.hidden) { lastWake=-Infinity; return; }
+      const now=Date.now();
       if (hiddenSnapDirty) {
-        hiddenSnapDirty = false;
+        hiddenSnapDirty=false;
         renderAll(false);
       }
-      void reloadSnapshot();
-    });
-    window.addEventListener('online',()=>void reloadSnapshot(true));
-    async function serialPollLoop() {
-      let last = Date.now();
-      while (true) {
-        const busy = Boolean(ui.snap?.totalRunning || ui.busyNodes.size);
+      if (now-lastWake<500) return;
+      lastWake=lastTick=lastSnapshot=now;
+      void reloadSnapshot(event?.type==='online',true);
+      if (ui.inspectorOpen) void refreshVisibleChat(true);
+    }
+    document.addEventListener('visibilitychange',resume);
+    for (const name of ['online','focus','pageshow']) window.addEventListener(name,resume);
+    // Some hosts suspend timers without a visibility event.
+    for (const name of ['pointerdown','keydown']) document.addEventListener(name,()=>{
+      if (Date.now()-lastTick>3200) resume();
+    },true);
+
+    function schedule(delay) {
+      const timer=setTimeout(poll,delay);
+      ui.wakePoll=()=>{
+        clearTimeout(timer);
+        if (ui.snap?.remoteUnavailable || ui.hubDisconnected) lastSnapshot=Date.now();
+        schedule(1250);
+      };
+    }
+    function poll() {
+      lastTick=Date.now();
+      let delay=3000;
+      try {
+        if (document.hidden) { lastSnapshot=lastTick; return; }
         const offline=ui.snap?.remoteUnavailable || ui.hubDisconnected;
-        const interval = offline ? 1800 : busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
-        // Interrupt an idle sleep when a manual refresh detects an outage.
-        const interrupted=await new Promise(resolve=>{
-          const timer=setTimeout(()=>resolve(false),Math.min(3000,Math.max(0,interval-(Date.now()-last))));
-          ui.wakePoll=()=>{ clearTimeout(timer); resolve(true); };
-        });
-        ui.wakePoll=null;
-        if (interrupted) { last=Date.now(); continue; }
-        if (document.hidden) { last=Date.now(); continue; }
-        if (Date.now()-last >= interval) {
-          last=Date.now();
-          await reloadSnapshot();
-        } else if (!offline && ui.inspectorOpen) await refreshInspectorChat();
+        const current=ui.inspectorOpen && activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
+        const running=current && (chatBusy(current.liveState) || ui.busyNodes.has(current.id));
+        // Aggregates can lag even with the inspector closed.
+        const busy=running || ui.snap?.totalRunning || ui.busyNodes.size ||
+          ui.snap?.pages?.some(p=>p.runningCount>0 || p.nodes?.some(n=>n.liveState==='working'));
+        const interval=offline ? 1800 : running ? 2500 : busy ? (eventsLive ? 4500 : 3000) : (eventsLive ? 18000 : 9000);
+        if (lastTick-lastSnapshot>=interval || lastTick<lastSnapshot) {
+          lastSnapshot=lastTick;
+          void reloadSnapshot();
+        }
+        if (current && !offline) void refreshVisibleChat();
+        delay=Math.min(running ? 1250 : 3000,interval-(lastTick-lastSnapshot));
+      } finally {
+        schedule(delay);
       }
     }
-    void serialPollLoop();
+    poll();
   }

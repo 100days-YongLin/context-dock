@@ -258,25 +258,41 @@
       handoffIssue(page,ref,ref.host || handoffOwner(source)));
     const guard=!node.orcaSessionId && readDraft(draftKey(node.id,'handoff-check',page.id));
     const missingRef=guard==='pending' || (guard && !ref);
-    const issue=invalid || missingRef?'服务未确认接力来源或设备。请核对上级会话、设备连接和服务版本后重新接力。':
-      nativeSelectionIssue(page,node) || directIssue(node,host);
+    const selectionIssue=invalid || missingRef?'服务未确认接力来源或设备。请核对上级会话、设备连接和服务版本后重新接力。':
+      nativeSelectionIssue(page,node);
+    const issue=selectionIssue || directIssue(node,host);
     const missing = !ui.snap.nativeOnly && !direct && node.launchOptions?.modelMissing && (!node.orcaSessionId || relay);
     const auth=!direct && !node.orcaSessionId && ui.client?.login(host.id,node.agent+'::'+node.model);
     const signedOut=auth==='signed-out';
     const unknown=auth==='unknown' && !hasGuideTask(page);
     const note = byId('relay-note');
-    const loginUnknown=model.direct && host.directStatus?.[active.agent]==='unknown';
-    note.hidden = !loginUnknown && !ref && !issue && !relay && !missing && !signedOut && !unknown && !locked;
-    note.textContent = issue || (loginUnknown?'登录未确认。':'')+(ref?handoffNotice(source,host,node.agent):locked?'下条消息使用 '+model.cleanLabel+(ui.snap.nativeOnly?'。':'。换设备或引擎请新建接力。')
-      : loginUnknown?'请在运行设备确认 CLI 登录状态。'
-      : missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
-      : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
-      : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
-      : relay==='conversation' ? conversationRelayNote(node) : '将在 '+host.label+' 以新模型/强度新建会话接力。');
-    if (nativePending(node) && !issue) {
-      note.hidden=false;
-      note.textContent='下条普通消息将在 '+host.label+' 新建 '+directAgentName(active.agent)+' 会话，保留原历史。'+
+    const cliStatus=model.direct && host.directStatus?.[active.agent];
+    const warning=cliStatus==='unknown'?'登录未确认。':cliStatus==='error'?'模型探测失败，登录状态未知。':'';
+    let message=issue;
+    if (!issue && nativePending(node)) {
+      message='下条普通消息将在 '+host.label+' 新建 '+directAgentName(active.agent)+' 会话，保留原历史。'+
         (readDraft('mf-browser-turn:'+composer.dataset.key)==='on'?'接手首条消息不启用后台浏览器。':'');
+    } else if (!issue) {
+      message=ref?handoffNotice(source,host,node.agent)
+        : missing ? host.label+' 未列出 '+node.model+'，请点击下方模型重新选择。'
+        : signedOut ? '当前模型未登录。点击下方模型切换，或在 Orca 登录后刷新。'
+        : unknown ? '登录状态未知，请先在 Orca 确认模型能正常对话。'
+        : relay==='conversation' ? conversationRelayNote(node)
+        : relay ? '将在 '+host.label+' 以新模型/强度新建会话接力。' : '';
+    }
+    const recover=model.direct && host.online && host.id && !selectionIssue &&
+      (!nativePending(node) || !nativeSwitchIssue(node) && node.executionWorkerId===host.id) &&
+      (warning || cliStatus==='signed-out' || cliStatus==='missing' ||
+        issue && directMismatch(host,active.agent,active.model,active.effort)===issue);
+    if (warning && (!issue || recover)) message=warning+message;
+    note.modelNotice=message?null:modelNoticeFor(page,node,host);
+    if (note.modelNotice) message='下条消息使用 '+model.cleanLabel+'。';
+    note.hidden=!message;
+    if (recover) renderModelRecovery(note,page,node,host,active.agent,message);
+    else {
+      note.recoveryKey=null;
+      note.loginFallback=null;
+      note.textContent=message;
     }
     const destination = byId('target-project');
     const directory = byId('target-directory');

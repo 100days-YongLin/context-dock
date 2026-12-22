@@ -7,8 +7,12 @@
     return ({ready:'目录就绪', 'signed-out':'未登录',error:'探测失败',unknown:'登录未确认'})[status] || '已检测';
   }
 
+  function directLoginCommand(agent) {
+    return agent==='codex'?'codex login':'agy login';
+  }
+
   function directLoginHint(host,agent) {
-    const command=agent==='codex'?'codex login':'agy login';
+    const command=directLoginCommand(agent);
     return '请在「'+host.label+'」的终端运行 '+command+'，按提示登录后刷新模型。';
   }
 
@@ -18,9 +22,17 @@
       snap.hubConfig?.enabled!==false && id===snap.hubConfig?.workerId);
   }
 
+  async function openLocalAgyLogin(host) {
+    if (!canOpenDirectLogin(host)) return 'fallback';
+    try {
+      const result=await callHub('mindflow.loginDirect',{agent:'antigravity',host});
+      return result?.opened===true?'opened':'fallback';
+    } catch { return 'fallback'; }
+  }
+
   // Scope the terminal acknowledgement to this dialog and the selected device.
   function bindTaskLogin(button,refresh,selected,agent) {
-    const command='agy login', states=new Map();
+    const command=directLoginCommand('antigravity'), states=new Map();
     const eligible=h=>agent()==='antigravity' && h.online && h.directEngines?.antigravity===true &&
       !['ready','missing'].includes(h.directStatus?.antigravity);
     function sync() {
@@ -51,10 +63,7 @@
       if (!canOpenDirectLogin(h.id)) return sync();
       states.set(h.id,'opening');
       sync();
-      try {
-        const result=await callHub('mindflow.loginDirect',{agent:'antigravity',host:h.id});
-        states.set(h.id,result?.opened===true?'opened':'fallback');
-      } catch { states.set(h.id,'fallback'); }
+      states.set(h.id,await openLocalAgyLogin(h.id));
       if (button.isConnected && selected().id===h.id && eligible(selected())) byId('task-login').textContent=sync();
     };
     return {sync,recheck(id){if (states.get(id)==='opened') states.delete(id);}};
@@ -78,6 +87,55 @@
     if (!row) return '此设备未列出模型 '+id+'，请刷新或重新选择。';
     if (effort && !row.efforts?.includes(effort)) return '此设备不支持已选强度 '+effort+'，请重新选择。';
     return '';
+  }
+
+  // A catalog's default is an alias. Compare provider IDs, never labels or effort.
+  function effectiveDirectModel(host,{agent,model}) {
+    if (model && model!=='default') return model;
+    return host.directModels?.[agent]?.find(row=>row.isDefault)?.id;
+  }
+
+  function modelScope(page,node,host) {
+    return JSON.stringify([sessionIntent,selectionKey(page.id,node),node.orcaSessionId,host.id]);
+  }
+
+  function modelChangeTarget(page,node,patch) {
+    const host=taskHost(node,page);
+    const before=effectiveDirectModel(host,node), after=effectiveDirectModel(host,patch);
+    if (!after || (node.agent===patch.agent && (!before || before===after))) return;
+    return {scope:modelScope(page,node,host),agent:patch.agent,id:after};
+  }
+
+  function clearModelNotice() {
+    if (!ui.modelNotice) return;
+    clearTimeout(ui.modelNotice.timer);
+    ui.modelNotice=null;
+  }
+
+  function confirmModelNotice(page,saved,pick) {
+    if (!ui.inspectorOpen || ui.inspectorNodeId!==saved.id || activePage()?.id!==page.id ||
+        modelScope(page,saved,taskHost(saved,page))!==pick.scope) return;
+    clearModelNotice();
+    ui.modelNotice=pick;
+    pick.timer=setTimeout(()=>{
+      if (ui.modelNotice!==pick) return;
+      clearModelNotice();
+      const note=byId('relay-note');
+      if (note.modelNotice===pick) {
+        note.hidden=true;
+        note.textContent='';
+        note.modelNotice=null;
+      }
+    },2600);
+  }
+
+  function modelNoticeFor(page,node,host) {
+    const pick=ui.modelNotice;
+    if (!pick) return null;
+    if (pick.scope===modelScope(page,node,host) && node.agent===pick.agent &&
+        effectiveDirectModel(host,node)===pick.id) return pick;
+    clearModelNotice();
+    return null;
   }
 
   const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:value;
@@ -207,9 +265,99 @@
     if (first?.matches('.direct-choice:enabled')) first.focus({preventScroll:true});
   }
 
-  async function refreshModelCatalog(host) {
+  // Keep keyboard focus and in-flight button state across identical heartbeats.
+  function renderModelRecovery(note,page,node,host,agent,message) {
+    const command=directLoginCommand(agent);
+    const scope=modelScope(page,node,host);
+    const fallback=agent==='antigravity' && note.loginFallback===scope;
+    const local=!fallback && agent==='antigravity' && host.directEngines?.[agent]===true &&
+      host.directStatus?.[agent]!=='missing' && canOpenDirectLogin(host.id) &&
+      (nativePending(node)?node.executionWorkerId:node.sessionHost || node.launchedHost || node.host || page.projectHost)===host.id;
+    const key=JSON.stringify([scope,agent,composerEngine(node).model,host.label,local,fallback,message]);
+    if (note.recoveryKey===key) return;
+    note.recoveryKey=key;
+    note.textContent=fallback?message.replace(directLoginHint(host,agent),''):message;
+    if (fallback) {
+      const guide=document.createElement('div');
+      guide.setAttribute('role','status');
+      guide.textContent='未确认终端已打开。请先检查终端，若未打开，请在「'+host.label+'」的终端运行 '+command+'，登录后点「刷新模型」。';
+      note.append(guide);
+    }
+    const current=()=>{
+      const p=activePage(), n=p?.nodes.find(row=>row.id===node.id);
+      if (!n || !ui.inspectorOpen || ui.inspectorNodeId!==n.id || note.recoveryKey!==key ||
+          ui.hubDisconnected || ui.snap.remoteUnavailable || changingHosts.has(n.id) ||
+          composerEngine(n).agent!==agent) return;
+      const h=isDirectTask(n) && n.orcaSessionId && !nativePending(n)?taskHost(n,p):findHostMeta(relayTargetHost(n));
+      if (modelScope(p,n,h)===scope) return n;
+    };
+    const button=(action,label)=>{
+      const b=document.createElement('button');
+      b.type='button';
+      b.className='mini-tool';
+      b.dataset.action=action;
+      b.dataset.host=host.id;
+      b.dataset.agent=agent;
+      b.textContent=label;
+      note.append(b);
+      return b;
+    };
+    const refresh=button('refresh-models','刷新模型');
+    const login=button('login-direct',local?'登录 Antigravity':'复制登录命令');
+    const copy=()=>{
+      login.dataset.mode='copy';
+      login.textContent='复制登录命令';
+      login.title='复制 '+command+'，在「'+host.label+'」的终端运行';
+    };
+    if (local) {
+      login.dataset.mode='open';
+      login.title='在本机终端运行 '+command;
+    } else copy();
+    login.onclick=async()=>{
+      if (!current() || login.disabled || !login.isConnected || !findHostMeta(host.id).online) return;
+      if (!local || login.dataset.mode==='copy')
+        return copyText(command,'已复制 '+command+'，请在「'+host.label+'」运行后刷新模型');
+      login.disabled=true;
+      refresh.disabled=true;
+      login.textContent='正在打开…';
+      const state=await openLocalAgyLogin(host.id);
+      refresh.disabled=false;
+      const n=current();
+      if (!n || !login.isConnected) return;
+      if (state==='opened') {
+        login.textContent='已打开终端';
+        showToast('请在本机终端完成登录后刷新模型');
+      } else {
+        note.loginFallback=scope;
+        showTaskDetails(activePage(),n);
+      }
+    };
+    refresh.onclick=async ev=>{
+      ev.stopPropagation();
+      if (!current() || refresh.disabled || !refresh.isConnected) return;
+      refresh.disabled=true;
+      const wasDisabled=login.disabled;
+      login.disabled=true;
+      refresh.textContent='正在刷新…';
+      try {
+        await refreshModelCatalog(host.id,current);
+        const n=current();
+        if (!n) return;
+        note.recoveryKey=null;
+        showTaskDetails(activePage(),n);
+      } catch {
+        refresh.textContent='刷新失败，点击重试';
+      } finally {
+        refresh.disabled=false;
+        login.disabled=wasDisabled;
+      }
+    };
+  }
+
+  async function refreshModelCatalog(host,stillCurrent) {
     // Merge only the requested device. Never replace in-flight edits with a refresh snapshot.
     const result=await callHub('mindflow.getSnapshot',{forceCatalog:true,host});
+    if (stillCurrent && !stillCurrent()) return;
     const fresh=result.catalog?.hosts?.find(h=>h.id===host);
     const current=ui.snap.catalog.hosts.find(h=>h.id===host);
     if (result.remoteUnavailable || !fresh || !current) throw Error('无法刷新模型，请检查设备连接');

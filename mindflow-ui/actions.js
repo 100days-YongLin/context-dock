@@ -586,7 +586,7 @@
           if (issue) return showToast(issue);
           const meta=directMeta(host,agent,model);
           const effort=taskEffortOptions(meta,isDirectTask(node) && node.agent===agent?node.effort:'').selected;
-          return updateTaskOptimistically(page,nodeId,{runtime,agent,model,effort});
+          return updateTaskOptimistically(page,nodeId,{runtime,agent,model,effort},{modelPick:true});
         }
         if (node.orcaSessionId && isDirectTask(node)) return;
         // Serialize rapid model/effort edits with the next send, including queued sends.

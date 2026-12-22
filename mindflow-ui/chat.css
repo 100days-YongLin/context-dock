@@ -56,7 +56,8 @@
   #ins-send-btn,#add-chat-context,#add-chat-image { width:32px; height:32px; border-radius:50%; justify-content:center; padding:0; flex:none; }
   #add-chat-context { border:1px solid var(--border); color:var(--fg); }
   #ins-send-btn .ico,#add-chat-context .ico,#add-chat-image .ico { width:18px; height:18px; }
-  #relay-note { margin:8px 14px 0; color:var(--accent-fg); font-size:12px; }
+  #relay-note { margin:8px 14px 0; color:var(--accent-fg); font-size:12px; overflow-wrap:anywhere; }
+  #relay-note .mini-tool { margin-inline-start:4px; padding:3px 7px; font-size:inherit; background:var(--accent-soft); color:inherit; white-space:nowrap; }
   @container (max-width:470px) {
     .chat-bar { gap:4px; padding:4px 7px 8px; }
     .chat-bar .tactile-pill { font-size:11px; gap:3px; }

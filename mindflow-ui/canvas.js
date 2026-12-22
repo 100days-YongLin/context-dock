@@ -696,10 +696,12 @@
     }
   }
 
-  function updateTaskOptimistically(page,id,patch) {
+  function updateTaskOptimistically(page,id,patch,{modelPick=false}={}) {
     const node=page?.nodes.find(n=>n.id===id);
     if (isLegacyCodex(node) || isLegacyCodex(patch)) return;
     if (!node) return showToast('任务已移除');
+    if ('model' in patch || 'effort' in patch) clearModelNotice();
+    const picked=modelPick && modelChangeTarget(page,node,patch);
     const entry=pendingNodeEdits.get(id) || {id,pageId:page.id,base:{...node},patches:[],tail:pendingNodeCreates.get(id)?.promise};
     const before=entry.tail;
     entry.patches.push(patch);
@@ -713,6 +715,7 @@
         const saved=result.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
         if (patch.runtime==='direct' && !confirmedDirectSelection(saved,patch))
           throw Error('设备未确认直连配置，已保留原设置');
+        if (picked && entry.patches.length===1) confirmModelNotice(page,saved,picked);
         if (saved && 'model' in patch) {
           const current=ui.snap.pages.find(p=>p.id===page.id)?.nodes.find(n=>n.id===id);
           if (current) current.launchOptions=saved.launchOptions;

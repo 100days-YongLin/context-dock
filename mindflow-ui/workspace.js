@@ -238,7 +238,11 @@
       ${summary ? `<button class="mini-tool ins-meta-toggle" data-action="toggle-ins-meta" aria-expanded="${ui.insMetaOpen}" title="${summary}"><span>${summary}</span>${ui.insMetaOpen?'▾':'▸'}</button>` : ''}
       ${page.nodes.length > 1 || node.planId ? `<button class="mini-tool danger" data-action="remove-node" data-node-id="${id}">删除</button>` : ''}
     </div>${blockersHtml}${rows?`<div class="ins-meta-grid">${rows}</div>`:''}`;
+    const historyBox=byId('ins-messages');
     if (byId('task-details').dataset.sig !== detail) {
+      // A transiently empty header clamps the transcript offset before the
+      // replacement is laid out. Keep the user's pre-update scroll intent.
+      historyBox?.viewport?.before();
       const past=byId('task-details').querySelector('.past-failures');
       const keepOpen=past?.open && byId('task-details').dataset.owner===node.id;
       byId('task-details').dataset.owner=node.id;
@@ -246,8 +250,8 @@
       if (keepOpen) byId('task-details').querySelector('.past-failures')?.setAttribute('open','');
       byId('task-details').dataset.sig = detail;
       bindOutputs(page);
+      historyBox?.viewport?.after(false);
     }
-    const historyBox=byId('ins-messages');
     if (locked && historyBox?.ownerKey===queueKey(page.id,node.id)) refreshDirectModelLabel(node,historyBox.history);
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
       ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(active.effort || model.defaultEffort || (model.direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}

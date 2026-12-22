@@ -395,6 +395,14 @@
     // Changing scrollHeight while the native thumb is held moves the reader
     // even with a stationary pointer. Coalesce only the visual update.
     let dragging=false, pending=null, timer, wheelUntil=0;
+    let settleFrame=0;
+    function cancelSettle() {
+      if (settleFrame) cancelAnimationFrame(settleFrame);
+      settleFrame=0;
+    }
+    for (const type of ['pointerdown','touchstart','keydown','wheel']) {
+      box.addEventListener(type,cancelSettle,{passive:true,capture:true});
+    }
     function flush() {
       clearTimeout(timer);
       if (dragging) return;
@@ -451,6 +459,8 @@
     function readScroll() {
       // A render can precede the next scroll event.
       if (box.scrollTop===top) return;
+      // WebKit can report a temporary zero while replacing the scroll contents.
+      if (settleFrame && following && box.scrollTop===0 && !hasChatSelection(box)) return;
       const atEnd=box.scrollHeight-box.clientHeight-box.scrollTop<1;
       // Shrinking content may clamp scrollTop without any user gesture.
       if (box.scrollTop<top && atEnd) return;
@@ -497,17 +507,20 @@
       },
       before(mode) {
         if (mode) {
+          cancelSettle();
           clearTimeout(timer);
           wheelUntil=0;
           dragging=false;
           pending=null;
         }
         readScroll();
-        if (mode==='end' || mode==='start') {
-          following=mode==='end';
+        if (mode==='open' || mode==='end' || mode==='start') {
+          if (mode==='open' && hasChatSelection(box)) window.getSelection().removeAllRanges();
+          following=mode!=='start';
           top=box.scrollTop;
           anchor=null;
           if (!following) box.scrollTop=top=0;
+          else if (mode==='open') restore();
         } else if (mode==='older') {
           following=false;
           remember();
@@ -521,6 +534,11 @@
           for (const row of box.children) observer.observe(row);
         }
         restore();
+        if (changed && following && !settleFrame) settleFrame=requestAnimationFrame(()=>{
+          readScroll();
+          settleFrame=0;
+          if (following && ui.inspectorOpen) restore();
+        });
       }
     };
   }
@@ -554,29 +572,8 @@
         for (const el of box.querySelectorAll(':scope > .optimistic')) el.remove();
         box.insertAdjacentHTML('beforeend',optHtml);
       } else {
-        const detailKey=d=>d.dataset.chatRow || d.textContent;
-        const opened=new Set(box.lastHtml==null ? [] : [...box.querySelectorAll('details[open]')].map(detailKey));
-        // Replacing a tall image with a skeleton can clamp the scroll position.
-        const previewKey=el=>JSON.stringify([el.dataset.viewId,el.dataset.preview,el.dataset.idx,el.dataset.name]);
-        const previews=new Map();
-        if (!newScope && box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
-          if (el._imgItem || el.classList.contains('is-error')) previews.set(previewKey(el),el);
-        }
-        if (newScope || box.lastHtml==null) box.innerHTML=fullHtml;
-        else patchTranscript(box,fullHtml);
+        updateTranscript(box,fullHtml,newScope);
         box.renderedBase=effectiveBase;
-        if (previews.size) for (const el of box.querySelectorAll('[data-preview]')) {
-          const image=previews.get(previewKey(el));
-          if (image && !image.isConnected) el.replaceWith(image);
-        }
-        for (const d of box.querySelectorAll('details')) {
-          if (d.classList.contains('image-views')) {
-            d.ontoggle=()=>{ if (d.open && d.isConnected) void loadPreviews(box,d); };
-          }
-          if (!d.open && opened.has(detailKey(d))) d.open=true;
-        }
-        prunePreviews(box);
-        void loadPreviews(box);
       }
       box.lastHtml = fullHtml;
       updateSendAvailability();
@@ -625,7 +622,7 @@
         applyViewportTransform();
       }
     }
-    await refreshInspectorChat(isSwitchingNode,false,isSwitchingNode);
+    await refreshInspectorChat(isSwitchingNode,false,true);
   }
 
   function closeInspector() {
@@ -763,7 +760,7 @@
       directCommands.hide();
       box.stepSid='';box.panelPlan=null;
     }
-    if (switching || opening) chatViewport(box).before(node.planId && !box.stepSid?'start':'end');
+    if (switching || opening) chatViewport(box).before(node.planId && !box.stepSid?'start':'open');
     if (node.planId && !isLegacyCodex(node)) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,force); }
     if (isLegacyCodex(node) && !node.orcaSessionId) {
       box.isPlaceholder=true;
@@ -789,7 +786,7 @@
       paintChat(box,empty,[]);
       return;
     }
-    if (!switching && force) repaintOptimisticInPlace(node.id);
+    if (!switching && (force || opening)) repaintOptimisticInPlace(node.id);
     if (older && (switching || !box.history?.cursor)) return;
     const version = chatVersion(node);
     function transcript(owner,current,chat,status) {

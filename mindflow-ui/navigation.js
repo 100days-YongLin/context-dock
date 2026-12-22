@@ -630,8 +630,12 @@
     } catch {}
   }
   function resizeComposer(el) {
+    // Measuring at auto height can temporarily enlarge the transcript in WebKit.
+    const viewport=byId('ins-messages')?.viewport;
+    viewport?.before();
     el.style.height = 'auto';
     el.style.height = Math.min(144,el.scrollHeight + 2) + 'px';
+    viewport?.after(false);
     requestAnimationFrame(drawEdges);
   }
   const composer = byId('ins-input');

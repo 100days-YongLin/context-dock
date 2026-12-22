@@ -127,6 +127,31 @@
     return html;
   }
 
+  function updateTranscript(box,fullHtml,newScope) {
+    const detailKey=d=>d.dataset.chatRow || d.textContent;
+    const opened=new Set(box.lastHtml==null ? [] : [...box.querySelectorAll('details[open]')].map(detailKey));
+    // Replacing a tall image with a skeleton can clamp the scroll position.
+    const previewKey=el=>JSON.stringify([el.dataset.viewId,el.dataset.preview,el.dataset.idx,el.dataset.name]);
+    const previews=new Map();
+    if (!newScope && box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
+      if (el._imgItem || el.classList.contains('is-error')) previews.set(previewKey(el),el);
+    }
+    if (newScope || box.lastHtml==null) box.innerHTML=fullHtml;
+    else patchTranscript(box,fullHtml);
+    if (previews.size) for (const el of box.querySelectorAll('[data-preview]')) {
+      const image=previews.get(previewKey(el));
+      if (image && !image.isConnected) el.replaceWith(image);
+    }
+    for (const d of box.querySelectorAll('details')) {
+      if (d.classList.contains('image-views')) {
+        d.ontoggle=()=>{ if (d.open && d.isConnected) void loadPreviews(box,d); };
+      }
+      if (!d.open && opened.has(detailKey(d))) d.open=true;
+    }
+    prunePreviews(box);
+    void loadPreviews(box);
+  }
+
   // Reconcile by journal ordinal within one stream. Never detach an unchanged
   // paragraph: doing so discards native selections and nested scroll positions.
   function patchTranscript(box,html) {

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
+import {existsSync,readFileSync} from 'node:fs'
 import {launchChromium,sampleSnapshot} from '../scripts/check-mindflow-dialogs.mjs'
 
 const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
@@ -9,7 +10,7 @@ const frames=p=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>re
 const pane='#ins-messages'
 const gap=p=>p.locator(pane).evaluate(el=>Math.round(el.scrollHeight-el.clientHeight-el.scrollTop))
 
-async function fixture(t,browser,length=48,running=false) {
+async function fixture(t,browser,length=48,running=false,paired=false) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const errors=[],reads=[],pictures=new Map()
   const preview=Promise.withResolvers()
@@ -26,6 +27,14 @@ async function fixture(t,browser,length=48,running=false) {
     snap.totalRunning=page.runningCount=1
   }
   const entries=Array.from({length},(_,i)=>({ordinal:i+1,role:i%2?'assistant':'user',text:'历史记录第 '+(i+1)+' 条，核对站点。'}))
+  const other=entries.slice(0,42).map(e=>({...e,text:'另一节点 '+e.ordinal+' 条。'}))
+  const gate=Promise.withResolvers()
+  if (paired) {
+    Object.assign(node,{runtime:'direct',agent:'codex',model:'default'})
+    Object.assign(snap.catalog.hosts[0],{directEngines:{codex:true},directStatus:{codex:'ready'},directModels:{codex:[]}})
+    page.nodes.push({...node,id:'source1',title:'另一节点',orcaSessionId:'second'})
+    t.after(()=>gate.resolve())
+  }
   const append=(text,role='assistant')=>{
     entries.push({ordinal:entries.length+1,role,text})
     node.lastAssistantMessage=text
@@ -37,7 +46,13 @@ async function fixture(t,browser,length=48,running=false) {
     const {name,input}=req.postDataJSON()
     const respond=output=>route.fulfill({json:{ok:true,output}})
     if (name==='mindflow.getSnapshot' || (name==='mindflow.mutate' && input.op==='selectNode')) return respond(snap)
-    if (name==='mindflow.readChat') return respond({entries,state:node.liveState,epoch:'demo',orcaSessionId:node.orcaSessionId})
+    if (name==='mindflow.readChat') {
+      if (paired && input.nodeId==='source1') {
+        await gate.promise
+        return respond({entries:other,state:'done',epoch:'second',orcaSessionId:'second'})
+      }
+      return respond({entries,state:node.liveState,epoch:'demo',orcaSessionId:node.orcaSessionId})
+    }
     if (name==='mindflow.plan' && node.planId) {
       if (input.op==='list') return respond({plans:[],templates:[]})
       if (input.op==='get') return respond({id:node.planId,title:'核对图片',state:'done',steps:[
@@ -76,7 +91,7 @@ async function fixture(t,browser,length=48,running=false) {
   await rendered(entries.at(-1).text)
   await p.evaluate(()=>document.fonts.ready.then(()=>true))
   await frames(p)
-  assert.ok(Math.abs(await gap(p))<=2,'initial history opens at bottom')
+  if (!paired) assert.ok(Math.abs(await gap(p))<=2,'initial history opens at bottom')
   const notify=async text=>{
     append(text)
     await p.evaluate(s=>window.feed.dispatchEvent(new MessageEvent('mindflow.changed',{data:JSON.stringify(s)})),snap)
@@ -88,7 +103,7 @@ async function fixture(t,browser,length=48,running=false) {
       await frames(p)
     } else await rendered(text)
   }
-  return {p,node,entries,append,rendered,update,notify,reads,pictures,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
+  return {p,node,entries,other,release:gate.resolve,append,rendered,update,notify,reads,pictures,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
 }
 
 // Use a wheel gesture and a text range. Measuring scrollTop alone misses a
@@ -132,6 +147,148 @@ async function stable(t,f,rounds) {
   t.diagnostic('initial gap='+distance+'px, text shifts='+shifts.join(',')+'px')
   assert.ok(await gap(f.p)>distance,'new content should grow below the reader')
 }
+
+for (const engine of ['chromium','webkit']) test('drawer history follows the latest message in '+engine,{
+  skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' && 'Set MINDFLOW_DIALOG_TESTS=1 for browser tests'
+},async t=>{
+  let browser
+  if (engine==='webkit') {
+    const require=createRequire(import.meta.url)
+    let webkit
+    try { ({webkit}=require('playwright')) } catch (err) {
+      if (err.code==='MODULE_NOT_FOUND') return t.skip('Set NODE_PATH to Playwright for WebKit')
+      throw err
+    }
+    if (!existsSync(webkit.executablePath())) return t.skip('Install Playwright WebKit to cover the Mac engine')
+    browser=await webkit.launch()
+  } else browser=await launchChromium({scrollbars:true})
+  t.after(()=>browser.close())
+  async function bottom(t,p,phase,text) {
+    await frames(p)
+    const distance=await gap(p),top=await p.locator(pane).evaluate(b=>b.scrollTop)
+    t.diagnostic(phase+' top='+top+' gap='+distance)
+    assert.ok(top>0 && Math.abs(distance)<=2 && (await position(p,text))?.visible,phase+' must show the last message')
+  }
+  await t.test('first open, same node reopen without selection, delayed switch and cached return',async t=>{
+    const {p,entries,other,release,rendered}=await fixture(t,browser,100,false,true)
+    const latest=entries.at(-1).text
+    await bottom(t,p,'first',latest)
+    const open=async index=>{
+      await p.click('#ins-close-btn')
+      await p.click('#wf-node-source'+index+' .task-row')
+    }
+    await wheel(p,-12000)
+    assert.equal(await p.locator(pane).evaluate(b=>b.scrollTop),0)
+    assert.ok(await p.evaluate(()=>getSelection().isCollapsed))
+    await open(0)
+    await rendered(latest)
+    await bottom(t,p,'reopen without selection',latest)
+    await open(1)
+    await p.locator(pane).getByText('正在加载对话记录…').waitFor()
+    await frames(p)
+    assert.equal(await p.locator(pane+' .msg-body').count(),0)
+    release()
+    await rendered(other.at(-1).text)
+    await bottom(t,p,'delayed',other.at(-1).text)
+    await wheel(p,-650)
+    await open(0)
+    await rendered(latest)
+    await bottom(t,p,'cached',latest)
+  })
+  await t.test('same node reopen with a retained selection in the oldest messages starts at the bottom',async t=>{
+    const {p,entries,rendered,update}=await fixture(t,browser,100,false,true)
+    await wheel(p,-12000)
+    assert.equal(await p.locator(pane).evaluate(b=>b.scrollTop),0)
+    const old=entries[1].text
+    assert.ok((await position(p,old)).visible)
+    await p.locator(pane+' .msg-body').filter({hasText:old}).evaluate(el=>{
+      const range=document.createRange()
+      range.selectNodeContents(el)
+      const selection=getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })
+    // A pointer press can clear the selection before the app receives click.
+    // Dispatch only click to reproduce the retained WKWebView selection.
+    const selected=()=>p.evaluate(()=>getSelection().toString().trim())
+    assert.equal(await selected(),old)
+    await p.dispatchEvent('#ins-close-btn','click')
+    await p.locator('#inspector.closed').waitFor({state:'attached'})
+    await frames(p)
+    assert.equal(await selected(),old)
+    await p.dispatchEvent('#wf-node-source0 .task-row','click')
+    await p.locator('#inspector:not(.closed)').waitFor()
+    const latest=entries.at(-1).text
+    await rendered(latest)
+    await bottom(t,p,'reopen with selection',latest)
+    assert.equal(await selected(),'')
+    await update('重开后的新消息')
+    await bottom(t,p,'append after reopen','重开后的新消息')
+  })
+  await t.test('explicitly clicking the open task again returns to the latest entry',async t=>{
+    const {p,entries}=await fixture(t,browser,100,false,true)
+    await wheel(p,-12000)
+    assert.equal(await p.locator(pane).evaluate(b=>b.scrollTop),0)
+    await p.click('#wf-node-source0 .task-row')
+    await bottom(t,p,'repeat click',entries.at(-1).text)
+  })
+  await t.test('a transient layout clamp during replacement must not look like scrolling up',async t=>{
+    const {p,update}=await fixture(t,browser,100,false,true)
+    // Simulate a layout pass with temporarily empty content. The browser
+    // clamps the offset itself, without wheel, pointer or keyboard input.
+    await p.locator(pane).evaluate(box=>{
+      const observer=new MutationObserver(()=>{
+        observer.disconnect()
+        const style=document.createElement('style')
+        style.textContent='#ins-messages > * { display:none !important }'
+        document.head.append(style)
+        box.dataset.clamp=String(box.scrollTop)
+        style.remove()
+        void box.scrollHeight
+      })
+      observer.observe(box,{childList:true})
+    })
+    await update('重绘后的最新消息')
+    assert.equal(await p.locator(pane).getAttribute('data-clamp'),'0')
+    await bottom(t,p,'layout recovery','重绘后的最新消息')
+  })
+  await t.test('a forced refresh on delayed send acknowledgement respects intervening scroll',async t=>{
+    const f=await fixture(t,browser)
+    await f.p.fill('#ins-input','下一轮')
+    await f.p.click('#ins-send-btn')
+    await f.p.locator(pane+' article.optimistic').waitFor()
+    await wheel(f.p,-900)
+    const anchor=await position(f.p)
+    assert.ok(anchor?.visible)
+    await f.ack()
+    const after=await position(f.p,anchor.text)
+    t.diagnostic('ack text shift='+Math.round(after.y-anchor.y)+'px')
+    assert.ok(after.visible && Math.abs(after.y-anchor.y)<=2)
+  })
+  await t.test('reload, live update and delayed send receipt follow unless scrolled up',async t=>{
+    const {p,entries,rendered,update,ack}=await fixture(t,browser,100,false,true)
+    await p.reload()
+    await rendered(entries.at(-1).text)
+    await bottom(t,p,'reload',entries.at(-1).text)
+    await update('刷新后的进展')
+    await bottom(t,p,'refresh','刷新后的进展')
+    await p.fill('#ins-input','确认进度')
+    await p.click('#ins-send-btn')
+    await p.locator(pane+' article.optimistic').waitFor()
+    await frames(p)
+    const pendingGap=await gap(p)
+    t.diagnostic('optimistic top='+await p.locator(pane).evaluate(b=>b.scrollTop)+' gap='+pendingGap)
+    await ack()
+    await bottom(t,p,'receipt','已收到这一轮')
+    assert.ok(Math.abs(pendingGap)<=2,'optimistic message gap='+pendingGap)
+    await wheel(p,-1000)
+    const anchor=await position(p)
+    await update('保持上翻位置')
+    const after=await position(p,anchor.text)
+    t.diagnostic('reading shift='+(after.y-anchor.y))
+    assert.ok(after.visible && Math.abs(after.y-anchor.y)<=2)
+  })
+})
 
 test('chat reading position in isolated Chromium',{
   skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' && 'Set MINDFLOW_DIALOG_TESTS=1 for Chromium'
@@ -483,19 +640,6 @@ test('chat reading position in isolated Chromium',{
     await f.p.locator(pane+' .msg-body').filter({hasText:'已核实步行时间'}).waitFor({state:'attached'})
     const after=await position(f.p,anchor.text)
     t.diagnostic('reflow text shift='+Math.round(after.y-anchor.y)+'px')
-    assert.ok(after.visible && Math.abs(after.y-anchor.y)<=2)
-  })
-  await t.test('a forced refresh on delayed send acknowledgement respects intervening scroll',async t=>{
-    const f=await fixture(t,browser)
-    await f.p.fill('#ins-input','下一轮')
-    await f.p.click('#ins-send-btn')
-    await f.p.locator(pane+' article.optimistic').waitFor()
-    await wheel(f.p,-900)
-    const anchor=await position(f.p)
-    assert.ok(anchor?.visible)
-    await f.ack()
-    const after=await position(f.p,anchor.text)
-    t.diagnostic('ack text shift='+Math.round(after.y-anchor.y)+'px')
     assert.ok(after.visible && Math.abs(after.y-anchor.y)<=2)
   })
 })

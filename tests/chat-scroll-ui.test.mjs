@@ -9,7 +9,7 @@ const frames=p=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>re
 const pane='#ins-messages'
 const gap=p=>p.locator(pane).evaluate(el=>Math.round(el.scrollHeight-el.clientHeight-el.scrollTop))
 
-async function fixture(t,browser,length=48) {
+async function fixture(t,browser,length=48,running=false) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const errors=[],reads=[],pictures=new Map()
   const preview=Promise.withResolvers()
@@ -21,6 +21,10 @@ async function fixture(t,browser,length=48) {
   page.nodes=[node]
   snap.tabLabels={}
   Object.assign(node,{title:'调研记录',orcaSessionId:'demo',sessionHost:'local',liveState:'done',prompt:'',note:''})
+  if (running) {
+    Object.assign(node,{liveState:'working',agent:'codex',runtime:'direct'})
+    snap.totalRunning=page.runningCount=1
+  }
   const entries=Array.from({length},(_,i)=>({ordinal:i+1,role:i%2?'assistant':'user',text:'历史记录第 '+(i+1)+' 条，核对站点。'}))
   const append=(text,role='assistant')=>{
     entries.push({ordinal:entries.length+1,role,text})
@@ -84,7 +88,7 @@ async function fixture(t,browser,length=48) {
       await frames(p)
     } else await rendered(text)
   }
-  return {p,node,entries,update,notify,reads,pictures,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
+  return {p,node,entries,append,rendered,update,notify,reads,pictures,decode:preview.resolve,ack:async()=>{receipt.resolve();await rendered('已收到这一轮')}}
 }
 
 // Use a wheel gesture and a text range. Measuring scrollTop alone misses a
@@ -134,6 +138,79 @@ test('chat reading position in isolated Chromium',{
 },async t=>{
   const browser=await launchChromium({scrollbars:true})
   t.after(()=>browser.close())
+  // No EventSource notifications here. Only the running-node timers can
+  // deliver these changes, including the refresh with unchanged history.
+  const nextRead=p=>p.waitForResponse(r=>r.url()===origin+'/api/request' &&
+    r.request().postDataJSON().name==='mindflow.readChat',{timeout:10000})
+  const selectLine=async p=>{
+    const anchor=await position(p)
+    const line=await p.locator(pane+' .msg-body').filter({hasText:anchor.text}).evaluate(el=>{
+      const range=document.createRange()
+      range.selectNodeContents(el)
+      const r=range.getClientRects()[range.getClientRects().length-1]
+      return {x:r.left+1,y:r.top+r.height/2,end:r.right-1}
+    })
+    await p.mouse.move(line.x,line.y)
+    await p.mouse.down()
+    await p.mouse.move(line.end,line.y,{steps:8})
+    await p.mouse.up()
+    const selection=()=>p.evaluate(()=>getSelection().toString().trim())
+    const selected=await selection()
+    assert.equal(selected,anchor.text)
+    return {anchor,selection,selected}
+  }
+  await t.test('a selection at the bottom pauses following until the reader scrolls back',async t=>{
+    const {p,update}=await fixture(t,browser,80,true)
+    const {anchor,selection,selected}=await selectLine(p)
+    assert.ok(Math.abs(await gap(p))<=2)
+    await update('选中时追加')
+    const after=await position(p,anchor.text)
+    t.diagnostic('selected at bottom shift='+(after.y-anchor.y)+'px, selected='+(await selection()).length+'/'+selected.length)
+    assert.ok(after.visible && Math.abs(after.y-anchor.y)<=2)
+    assert.equal(await selection(),selected)
+    await p.evaluate(()=>getSelection().removeAllRanges())
+    await wheel(p,20000)
+    await update('恢复跟随')
+    assert.ok(Math.abs(await gap(p))<=2)
+  })
+  await t.test('silent polls preserve a released text selection while reading older messages',async t=>{
+    const {p,append,rendered}=await fixture(t,browser,80,true)
+    await wheel(p,-1300)
+    const {anchor,selection,selected}=await selectLine(p)
+    const latest='静默追加的进度'
+    for (const phase of ['unchanged','appended']) {
+      if (phase==='appended') append(latest)
+      await nextRead(p)
+      await frames(p)
+      // Allow the coalesced transcript paint to run before checking selection.
+      await nextRead(p)
+      await frames(p)
+      const after=await position(p,anchor.text)
+      const actual=await selection()
+      t.diagnostic(phase+' shift='+(after.y-anchor.y)+'px, selected='+actual.length+'/'+selected.length)
+      assert.ok(after.visible && Math.abs(after.y-anchor.y)<=2)
+      assert.equal(actual,selected,phase+' poll discarded the selection')
+    }
+    await p.evaluate(()=>getSelection().removeAllRanges())
+    await rendered(latest)
+    assert.ok(Math.abs((await position(p,anchor.text)).y-anchor.y)<=2)
+  })
+  await t.test('silent appends stay below the reader and follow again at the bottom',async t=>{
+    const {p,append,rendered}=await fixture(t,browser,80,true)
+    await wheel(p,-1100)
+    const anchor=await position(p),distance=await gap(p)
+    append('上翻时静默追加')
+    await rendered('上翻时静默追加')
+    const after=await position(p,anchor.text)
+    assert.ok(after.visible && Math.abs(after.y-anchor.y)<=2)
+    assert.ok(await gap(p)>distance)
+    await wheel(p,20000)
+    append('底部静默追加')
+    await rendered('底部静默追加')
+    t.diagnostic('reading shift='+(after.y-anchor.y)+'px, bottom gap='+await gap(p)+'px')
+    assert.ok((await position(p,'底部静默追加')).visible)
+    assert.ok(Math.abs(await gap(p))<=2)
+  })
   await t.test('phone photo survives refresh, retries explicitly and drops the old preview on revocation',async t=>{
     const {p,entries,update,reads,pictures,decode}=await fixture(t,browser,2)
     const path='/fixture/.mindflow-mobile-images/'+'a'.repeat(64)+'.png'

@@ -460,6 +460,7 @@
     function restore() {
       // Even writing the current offset can interrupt a native scroll gesture.
       let target=top;
+      if (following && box.scrollHeight-box.clientHeight-box.scrollTop>1 && hasChatSelection(box)) following=false;
       if (following) target=Math.max(0,box.scrollHeight-box.clientHeight);
       else if (anchor) {
         const row=anchor.row.isConnected ? anchor.row :
@@ -561,7 +562,8 @@
         if (!newScope && box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
           if (el._imgItem || el.classList.contains('is-error')) previews.set(previewKey(el),el);
         }
-        box.innerHTML = fullHtml;
+        if (newScope || box.lastHtml==null) box.innerHTML=fullHtml;
+        else patchTranscript(box,fullHtml);
         box.renderedBase=effectiveBase;
         if (previews.size) for (const el of box.querySelectorAll('[data-preview]')) {
           const image=previews.get(previewKey(el));
@@ -571,7 +573,7 @@
           if (d.classList.contains('image-views')) {
             d.ontoggle=()=>{ if (d.open && d.isConnected) void loadPreviews(box,d); };
           }
-          d.open=opened.has(detailKey(d));
+          if (!d.open && opened.has(detailKey(d))) d.open=true;
         }
         prunePreviews(box);
         void loadPreviews(box);

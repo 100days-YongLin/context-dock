@@ -662,14 +662,16 @@
       const pause=visible && composer.value.trim()==='/goal pause' && !images.length;
       send.title=pause?'立即请求暂停当前目标，不加入队列':send.queueAction.title;
       send.setAttribute('aria-label',pause?'暂停目标':send.queueAction.label);
-      send.innerHTML=pause?ICONS.arrowUp:ICONS.stack;
+      const icon=pause?'arrowUp':'stack';
+      if (send.dataset.icon!==icon) { send.innerHTML=ICONS[icon]; send.dataset.icon=icon; }
       if (pause) steer.hidden=true;
     }
     const inline=byId('ins-messages').querySelector('.chat-stop-inline');
     if (inline) {
       inline.hidden=!visible;
       inline.disabled=stopping;
-      inline.querySelector('span').textContent=stopping?'停止中…':'停止';
+      const label=stopping?'停止中…':'停止', span=inline.querySelector('span');
+      if (span.textContent!==label) span.textContent=label;
     }
   }
   composer.oninput = () => {

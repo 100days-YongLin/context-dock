@@ -126,3 +126,80 @@
     }
     return html;
   }
+
+  // Reconcile by journal ordinal within one stream. Never detach an unchanged
+  // paragraph: doing so discards native selections and nested scroll positions.
+  function patchTranscript(box,html) {
+    const template=document.createElement('template');
+    template.innerHTML=html;
+    const rows=[...template.content.children];
+    const keyed=new Map([...box.children].filter(el=>el.dataset.chatRow).map(el=>[el.dataset.chatRow,el]));
+    const keep=new Set();
+    for (const [i,row] of rows.entries()) {
+      const old=keyed.get(row.dataset.chatRow);
+      if (!old || old.tagName!==row.tagName) continue;
+      keyed.delete(row.dataset.chatRow);
+      // Loading earlier history shifts copy/reuse indices without changing text.
+      if (row.hasAttribute('data-index') && row.dataset.index!==old.dataset.index) old.dataset.index=row.dataset.index;
+      if (old.open) row.open=true;
+      if (old.isEqualNode(row)) {
+        rows[i]=old;
+        keep.add(old);
+      }
+    }
+    const restore=bookmarkChatSelection(box,keep);
+    for (const el of [...box.childNodes]) if (!keep.has(el)) el.remove();
+    let cursor=box.firstChild;
+    for (const row of rows) {
+      if (row===cursor) cursor=cursor.nextSibling;
+      else box.insertBefore(row,cursor);
+    }
+    restore?.();
+  }
+
+  function hasChatSelection(box) {
+    const selection=window.getSelection();
+    return selection && !selection.isCollapsed && box.contains(selection.anchorNode);
+  }
+
+  // A streaming reply can change its own markup (e.g. Markdown closes a span).
+  // Recover endpoints only within the same rows and only for identical text.
+  function bookmarkChatSelection(box,keep) {
+    if (!hasChatSelection(box)) return;
+    const selection=window.getSelection(), range=selection.getRangeAt(0);
+    const rowOf=node=>(node.nodeType===1?node:node.parentElement)?.closest('[data-chat-row]');
+    if (keep.has(rowOf(range.startContainer)) && keep.has(rowOf(range.endContainer))) return;
+    const locate=(node,offset,trim=0)=>{
+      const row=rowOf(node);
+      if (!row || row.parentElement!==box) return;
+      if (keep.has(row)) return ()=>[node,offset];
+      const prefix=document.createRange();
+      prefix.selectNodeContents(row);
+      prefix.setEnd(node,offset);
+      let left=prefix.toString().length-trim;
+      return ()=>{
+        const replacement=box.querySelector('[data-chat-row="'+CSS.escape(row.dataset.chatRow)+'"]');
+        if (!replacement) return;
+        const walker=document.createTreeWalker(replacement,NodeFilter.SHOW_TEXT);
+        for (let part; (part=walker.nextNode()); left-=part.length) {
+          if (left<=part.length) return [part,left];
+        }
+      };
+    };
+    // Markdown inserts a trailing newline after a paragraph. A selection of
+    // the whole block should not absorb the next character during streaming.
+    const raw=range.toString(), text=raw.replace(/\n+$/,'');
+    if (!text) return;
+    const start=locate(range.startContainer,range.startOffset);
+    const end=locate(range.endContainer,range.endOffset,raw.length-text.length);
+    if (!start || !end) return;
+    const backwards=selection.anchorNode===range.endContainer && selection.anchorOffset===range.endOffset;
+    return ()=>{
+      const a=start(), b=end();
+      if (!a || !b) return;
+      const check=document.createRange();
+      check.setStart(...a);
+      check.setEnd(...b);
+      if (check.toString()===text) selection.setBaseAndExtent(...(backwards?b:a),...(backwards?a:b));
+    };
+  }

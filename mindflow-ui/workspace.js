@@ -177,7 +177,8 @@
       : '';
 
     const outputs = cleanNodeOutputs(node.outputs);
-    byId('ins-title').textContent = displayTaskTitle(node);
+    const title=displayTaskTitle(node);
+    if (byId('ins-title').textContent!==title) byId('ins-title').textContent=title;
     const legacy=isLegacyCodex(node);
     const compose=document.querySelector('.compose');
     composer.readOnly=legacy;
@@ -292,7 +293,7 @@
     else {
       note.recoveryKey=null;
       note.loginFallback=null;
-      note.textContent=message;
+      if (note.textContent!==message || note.childElementCount) note.textContent=message;
     }
     const destination = byId('target-project');
     const directory = byId('target-directory');
@@ -322,7 +323,7 @@
     }
     const add = byId('add-chat-context');
     add.dataset.nodeId = node.id;
-    add.innerHTML = ICONS.plus;
+    if (!add.firstElementChild) add.innerHTML=ICONS.plus;
 
     for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),inputsHtml]]) {
       if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }
@@ -354,7 +355,8 @@
       ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
       : label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label', label);
-    send.innerHTML = launchBusyBlock ? ICONS.spinner : isSessionActive ? ICONS.stack : relay ? ICONS.relay : ICONS.arrowUp;
+    const icon=launchBusyBlock?'spinner':isSessionActive?'stack':relay?'relay':'arrowUp';
+    if (send.dataset.icon!==icon) { send.innerHTML=ICONS[icon]; send.dataset.icon=icon; }
     send.queueAction=isSessionActive && node.agent==='codex' && isDirectTask(node) && !node.sessionBlocked
       ? {label,title:send.title} : null;
     updateSendAvailability();

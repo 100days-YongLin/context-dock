@@ -8238,14 +8238,16 @@ SOFTWARE.
       const pause=visible && composer.value.trim()==='/goal pause' && !images.length;
       send.title=pause?'立即请求暂停当前目标，不加入队列':send.queueAction.title;
       send.setAttribute('aria-label',pause?'暂停目标':send.queueAction.label);
-      send.innerHTML=pause?ICONS.arrowUp:ICONS.stack;
+      const icon=pause?'arrowUp':'stack';
+      if (send.dataset.icon!==icon) { send.innerHTML=ICONS[icon]; send.dataset.icon=icon; }
       if (pause) steer.hidden=true;
     }
     const inline=byId('ins-messages').querySelector('.chat-stop-inline');
     if (inline) {
       inline.hidden=!visible;
       inline.disabled=stopping;
-      inline.querySelector('span').textContent=stopping?'停止中…':'停止';
+      const label=stopping?'停止中…':'停止', span=inline.querySelector('span');
+      if (span.textContent!==label) span.textContent=label;
     }
   }
   composer.oninput = () => {
@@ -8898,7 +8900,8 @@ SOFTWARE.
       : '';
 
     const outputs = cleanNodeOutputs(node.outputs);
-    byId('ins-title').textContent = displayTaskTitle(node);
+    const title=displayTaskTitle(node);
+    if (byId('ins-title').textContent!==title) byId('ins-title').textContent=title;
     const legacy=isLegacyCodex(node);
     const compose=document.querySelector('.compose');
     composer.readOnly=legacy;
@@ -9013,7 +9016,7 @@ SOFTWARE.
     else {
       note.recoveryKey=null;
       note.loginFallback=null;
-      note.textContent=message;
+      if (note.textContent!==message || note.childElementCount) note.textContent=message;
     }
     const destination = byId('target-project');
     const directory = byId('target-directory');
@@ -9043,7 +9046,7 @@ SOFTWARE.
     }
     const add = byId('add-chat-context');
     add.dataset.nodeId = node.id;
-    add.innerHTML = ICONS.plus;
+    if (!add.firstElementChild) add.innerHTML=ICONS.plus;
 
     for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),inputsHtml]]) {
       if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }
@@ -9075,7 +9078,8 @@ SOFTWARE.
       ? '加入待发队列 (Enter) · 当前轮结束后自动发送；按 ⌘Enter 或点「插队」立即插入当前轮'
       : label + ' · Enter 发送，Shift + Enter 换行';
     send.setAttribute('aria-label', label);
-    send.innerHTML = launchBusyBlock ? ICONS.spinner : isSessionActive ? ICONS.stack : relay ? ICONS.relay : ICONS.arrowUp;
+    const icon=launchBusyBlock?'spinner':isSessionActive?'stack':relay?'relay':'arrowUp';
+    if (send.dataset.icon!==icon) { send.innerHTML=ICONS[icon]; send.dataset.icon=icon; }
     send.queueAction=isSessionActive && node.agent==='codex' && isDirectTask(node) && !node.sessionBlocked
       ? {label,title:send.title} : null;
     updateSendAvailability();
@@ -13132,6 +13136,83 @@ SOFTWARE.
     return html;
   }
 
+  // Reconcile by journal ordinal within one stream. Never detach an unchanged
+  // paragraph: doing so discards native selections and nested scroll positions.
+  function patchTranscript(box,html) {
+    const template=document.createElement('template');
+    template.innerHTML=html;
+    const rows=[...template.content.children];
+    const keyed=new Map([...box.children].filter(el=>el.dataset.chatRow).map(el=>[el.dataset.chatRow,el]));
+    const keep=new Set();
+    for (const [i,row] of rows.entries()) {
+      const old=keyed.get(row.dataset.chatRow);
+      if (!old || old.tagName!==row.tagName) continue;
+      keyed.delete(row.dataset.chatRow);
+      // Loading earlier history shifts copy/reuse indices without changing text.
+      if (row.hasAttribute('data-index') && row.dataset.index!==old.dataset.index) old.dataset.index=row.dataset.index;
+      if (old.open) row.open=true;
+      if (old.isEqualNode(row)) {
+        rows[i]=old;
+        keep.add(old);
+      }
+    }
+    const restore=bookmarkChatSelection(box,keep);
+    for (const el of [...box.childNodes]) if (!keep.has(el)) el.remove();
+    let cursor=box.firstChild;
+    for (const row of rows) {
+      if (row===cursor) cursor=cursor.nextSibling;
+      else box.insertBefore(row,cursor);
+    }
+    restore?.();
+  }
+
+  function hasChatSelection(box) {
+    const selection=window.getSelection();
+    return selection && !selection.isCollapsed && box.contains(selection.anchorNode);
+  }
+
+  // A streaming reply can change its own markup (e.g. Markdown closes a span).
+  // Recover endpoints only within the same rows and only for identical text.
+  function bookmarkChatSelection(box,keep) {
+    if (!hasChatSelection(box)) return;
+    const selection=window.getSelection(), range=selection.getRangeAt(0);
+    const rowOf=node=>(node.nodeType===1?node:node.parentElement)?.closest('[data-chat-row]');
+    if (keep.has(rowOf(range.startContainer)) && keep.has(rowOf(range.endContainer))) return;
+    const locate=(node,offset,trim=0)=>{
+      const row=rowOf(node);
+      if (!row || row.parentElement!==box) return;
+      if (keep.has(row)) return ()=>[node,offset];
+      const prefix=document.createRange();
+      prefix.selectNodeContents(row);
+      prefix.setEnd(node,offset);
+      let left=prefix.toString().length-trim;
+      return ()=>{
+        const replacement=box.querySelector('[data-chat-row="'+CSS.escape(row.dataset.chatRow)+'"]');
+        if (!replacement) return;
+        const walker=document.createTreeWalker(replacement,NodeFilter.SHOW_TEXT);
+        for (let part; (part=walker.nextNode()); left-=part.length) {
+          if (left<=part.length) return [part,left];
+        }
+      };
+    };
+    // Markdown inserts a trailing newline after a paragraph. A selection of
+    // the whole block should not absorb the next character during streaming.
+    const raw=range.toString(), text=raw.replace(/\n+$/,'');
+    if (!text) return;
+    const start=locate(range.startContainer,range.startOffset);
+    const end=locate(range.endContainer,range.endOffset,raw.length-text.length);
+    if (!start || !end) return;
+    const backwards=selection.anchorNode===range.endContainer && selection.anchorOffset===range.endOffset;
+    return ()=>{
+      const a=start(), b=end();
+      if (!a || !b) return;
+      const check=document.createRange();
+      check.setStart(...a);
+      check.setEnd(...b);
+      if (check.toString()===text) selection.setBaseAndExtent(...(backwards?b:a),...(backwards?a:b));
+    };
+  }
+
   const imageDrafts=new Map(),imagePreviewCache=new Map(),wsFileCache=new Map();
   const compose=document.querySelector('.compose');
   const imagePicker=byId('chat-image-input');
@@ -15464,6 +15545,7 @@ SOFTWARE.
     function restore() {
       // Even writing the current offset can interrupt a native scroll gesture.
       let target=top;
+      if (following && box.scrollHeight-box.clientHeight-box.scrollTop>1 && hasChatSelection(box)) following=false;
       if (following) target=Math.max(0,box.scrollHeight-box.clientHeight);
       else if (anchor) {
         const row=anchor.row.isConnected ? anchor.row :
@@ -15565,7 +15647,8 @@ SOFTWARE.
         if (!newScope && box.lastHtml!=null) for (const el of box.querySelectorAll('[data-preview]')) {
           if (el._imgItem || el.classList.contains('is-error')) previews.set(previewKey(el),el);
         }
-        box.innerHTML = fullHtml;
+        if (newScope || box.lastHtml==null) box.innerHTML=fullHtml;
+        else patchTranscript(box,fullHtml);
         box.renderedBase=effectiveBase;
         if (previews.size) for (const el of box.querySelectorAll('[data-preview]')) {
           const image=previews.get(previewKey(el));
@@ -15575,7 +15658,7 @@ SOFTWARE.
           if (d.classList.contains('image-views')) {
             d.ontoggle=()=>{ if (d.open && d.isConnected) void loadPreviews(box,d); };
           }
-          d.open=opened.has(detailKey(d));
+          if (!d.open && opened.has(detailKey(d))) d.open=true;
         }
         prunePreviews(box);
         void loadPreviews(box);

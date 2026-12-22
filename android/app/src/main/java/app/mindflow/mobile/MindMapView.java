@@ -34,6 +34,8 @@ public final class MindMapView extends FrameLayout {
     private final WorkspaceWidgets w;
     private final Consumer<JSONObject> open;
     private final Board board;
+    private OverviewGraph overview;
+    private Consumer<ActiveTasks.Task> openTask;
     private final TextView summary;
     private int barWidth;
     private final Button theme, fit, home;
@@ -93,6 +95,39 @@ public final class MindMapView extends FrameLayout {
         clear();
     }
 
+    static MindMapView overview(Activity activity,Consumer<ActiveTasks.Task> open) {
+        MindMapView map=new MindMapView(activity,null);
+        map.openTask=open;
+        map.board.setContentDescription("活跃总览脑图，拖动平移，双指缩放，点按任务打开");
+        return map;
+    }
+
+    void showOverview(OverviewGraph next) {
+        if (next==overview) return;
+        boolean reset=overview==null || graph.roots.isEmpty();
+        if (!reset) {
+            board.retain(next);
+            ActiveTasks.Task old=overview.owner(graph.cards.get(selected));
+            if (old==null || !old.same(next.owner(next.graph.cards.get(selected)))) selected="";
+        }
+        overview=next;
+        graph=next.graph;
+        labels.clear();
+        enlarged.clear();
+        if (reset) selected="";
+        if (reset || graph.roots.isEmpty()) board.reset();
+        else if (board.fitted) board.place(true);
+        updateBar();
+        board.redraw();
+    }
+
+    void focusPartition(String page) {
+        if (overview==null) return;
+        OverviewGraph.Band band=overview.bands.get(page);
+        if (band==null) board.place(false);
+        else board.focus(band);
+    }
+
     private void changeTheme(Boolean dark) {
         AppTheme.choose(w.activity,dark);
         // A standalone map can also be embedded outside the workspace.
@@ -149,6 +184,7 @@ public final class MindMapView extends FrameLayout {
     MindMapLayout layoutSnapshot() { return graph; }
 
     public void clear() {
+        overview=null;
         graph=new MindMapLayout(null);
         labels.clear();
         enlarged.clear();
@@ -307,7 +343,28 @@ public final class MindMapView extends FrameLayout {
             invalidate();
         }
 
+        void retain(OverviewGraph next) {
+            if (!placed || fitted || next.graph.roots.isEmpty()) return;
+            Card old=overview.anchor(next,-tx/scale,-ty/scale,getWidth()/scale,getHeight()/scale);
+            if (old!=null) {
+                Card now=next.graph.cards.get(old.id);
+                tx+=(old.x-now.x)*scale;
+                ty+=(old.y-now.y)*scale;
+            } else if (ty+next.graph.height*scale<0 || tx+next.graph.width*scale<0) {
+                placed=false;
+            }
+        }
+
+        void focus(OverviewGraph.Band band) {
+            fitted=false;
+            placed=true;
+            tx=8*density;
+            ty=8*density-band.top*scale;
+            redraw();
+        }
+
         void reset() {
+            visibleRuns.clear();
             placed=false;
             fitted=false;
             pressed="";
@@ -328,6 +385,11 @@ public final class MindMapView extends FrameLayout {
                 scale=Math.min(1.8f*density,fitScale());
                 tx=(getWidth()-graph.width*scale)/2-graph.left*scale;
                 ty=(getHeight()-graph.height*scale)/2-graph.top*scale;
+            } else if (overview!=null) {
+                float viewport=getWidth()/density-16;
+                scale=density*Math.max(1,Math.min(1.65f,viewport/Math.min(graph.width,DX+WIDTH+2*OverviewGraph.INSET)));
+                tx=Math.max(8*density,(getWidth()-graph.width*scale)/2);
+                ty=Math.max(8*density,(getHeight()-graph.height*scale)/2);
             } else {
                 Card root=graph.roots.get(0);
                 float viewport=getWidth()/density-14;
@@ -397,6 +459,7 @@ public final class MindMapView extends FrameLayout {
             canvas.translate(tx,ty);
             canvas.scale(scale,scale);
             float left=-tx/scale,top=-ty/scale,right=left+getWidth()/scale,bottom=top+getHeight()/scale;
+            if (overview!=null) drawBands(canvas,top,bottom);
             for (Card c:graph.cards.values()) {
                 if (c.parent!=null) edge(canvas,c.parent,c,left,top,right,bottom);
                 for (Card from:c.extra) edge(canvas,from,c,left,top,right,bottom);
@@ -410,6 +473,28 @@ public final class MindMapView extends FrameLayout {
                 canvas.restore();
             }
             canvas.restore();
+        }
+
+        private void drawBands(Canvas canvas,float top,float bottom) {
+            for (OverviewGraph.Band band:overview.bands.values()) {
+                if (band.top>bottom) break;
+                if (band.bottom<top) continue;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(w.dark?0x99191921:0x99ffffff);
+                canvas.drawRoundRect(0,band.top,band.width,band.bottom,9,9,paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(.85f);
+                paint.setColor(w.border);
+                canvas.drawRoundRect(0,band.top,band.width,band.bottom,9,9,paint);
+                paint.setStyle(Paint.Style.FILL);
+                font(12,w.accent,true);
+                float room=Math.min(band.width-18,getWidth()/scale-34);
+                if (band.label==null || band.room!=room) {
+                    band.room=room;
+                    band.label=Labels.fit(band.title,text,Math.max(48,room));
+                }
+                canvas.drawText(band.label,OverviewGraph.INSET,band.top+19,text);
+            }
         }
 
         private void edge(Canvas canvas,Card from,Card to,float l,float t,float r,float b) {
@@ -511,6 +596,11 @@ public final class MindMapView extends FrameLayout {
             text.setTextScaleX(BADGE_SCALE);
             float baseline=30+row.badgeSize*.34f;
             canvas.drawText(row.status,c.executing?16:12,baseline,text);
+            // Overview snapshots have no model or execution host. Never infer either.
+            if (overview!=null) {
+                text.setTextScaleX(1);
+                return;
+            }
             float x=8+row.statusWidth;
             paint.setColor(style.fill(row.modelInk));
             canvas.drawRoundRect(x,24,x+row.modelWidth,36,6,6,paint);
@@ -618,7 +708,11 @@ public final class MindMapView extends FrameLayout {
             super.performClick();
             Card card=graph.cards.get(selected);
             if (card==null) return false;
-            open.accept(card.node);
+            if (openTask!=null) {
+                ActiveTasks.Task task=overview==null?null:overview.owner(card);
+                if (task==null || !isShown()) return false;
+                openTask.accept(task);
+            } else open.accept(card.node);
             return true;
         }
     }

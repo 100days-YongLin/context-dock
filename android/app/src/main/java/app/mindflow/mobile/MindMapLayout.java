@@ -32,9 +32,11 @@ final class MindMapLayout {
         float x,y;
         boolean activeBelow;
 
-        Card(JSONObject node) {
+        Card(JSONObject node) { this(node,str(node,"id")); }
+
+        Card(JSONObject node,String key) {
             this.node=node;
-            id=str(node,"id");
+            id=key;
             String name=str(node,"title").trim().replace('\n',' ').replace('\r',' ');
             title=name.isEmpty() ? "未命名任务" : name;
             state=str(node,"liveState");
@@ -64,21 +66,26 @@ final class MindMapLayout {
     }
 
     MindMapLayout(JSONObject page) {
-        JSONArray nodes=array(page,"nodes");
+        this(array(page,"nodes"),"");
+    }
+
+    // A partition resolves all links locally before joining the overview. Only
+    // the drawing keys are scoped; node and session IDs stay untouched.
+    MindMapLayout(JSONArray nodes,String prefix) {
         for (int i=0;i<nodes.length();i++) {
             JSONObject node=nodes.optJSONObject(i);
-            String id=str(node,"id");
-            if (id.isEmpty() || cards.containsKey(id) || "resource".equals(str(node,"kind"))) continue;
-            Card card=new Card(node);
+            String raw=str(node,"id"),id=prefix+raw;
+            if (raw.isEmpty() || cards.containsKey(id) || "resource".equals(str(node,"kind"))) continue;
+            Card card=new Card(node,id);
             cards.put(id,card);
             if (card.pending) questions++;
         }
         for (Card card:cards.values()) {
-            Card parent=cards.get(str(card.node,"parentId"));
+            Card parent=cards.get(prefix+str(card.node,"parentId"));
             if (parent!=card) card.parent=parent;
             JSONArray ids=card.node.optJSONArray("extraParentIds");
             for (int i=0;ids!=null && i<ids.length();i++) {
-                Card other=cards.get(ids.opt(i));
+                Card other=ids.opt(i) instanceof String id?cards.get(prefix+id):null;
                 if (other!=null && other!=card && other!=parent) card.extra.add(other);
             }
         }
@@ -98,7 +105,7 @@ final class MindMapLayout {
             else card.parent.children.add(card);
         }
         position();
-        applyOffsets();
+        measure(prefix.isEmpty());
         propagateActivity();
     }
 
@@ -129,12 +136,12 @@ final class MindMapLayout {
     }
 
     // Desktop drag offsets are relative to the automatic position of a 316px card.
-    private void applyOffsets() {
+    private void measure(boolean offsets) {
         if (cards.isEmpty()) return;
         left=top=Float.POSITIVE_INFINITY;
         float right=Float.NEGATIVE_INFINITY,bottom=Float.NEGATIVE_INFINITY;
         for (Card c:cards.values()) {
-            JSONObject offset=c.node.optJSONObject("offset");
+            JSONObject offset=offsets?c.node.optJSONObject("offset"):null;
             if (offset!=null) {
                 double dx=offset.optDouble("x"),dy=offset.optDouble("y");
                 if (Math.abs(dx)<=100000 && Math.abs(dy)<=100000) {

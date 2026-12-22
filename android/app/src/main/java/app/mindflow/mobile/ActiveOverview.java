@@ -20,6 +20,11 @@ final class ActiveOverview extends LinearLayout {
     private final WorkspaceWidgets w;
     private final CanvasTabs tabs;
     private final ListView list;
+    private final MindMapView map;
+    private final LinearLayout modes;
+    private final Button mapTab,listTab,jumpPage;
+    private boolean listing,focusPending,resetList;
+    private ActiveTasks mapped;
     private final Rows adapter=new Rows();
     private final TextView empty;
     private final LinearLayout tools,filters;
@@ -52,6 +57,24 @@ final class ActiveOverview extends LinearLayout {
         setOrientation(VERTICAL);
         setVisibility(GONE);
         setSaveFromParentEnabled(false);
+        modes=w.box(false);
+        w.pad(modes,8,2);
+        mapTab=w.button("脑图",true,()->mode(false));
+        listTab=w.button("列表",false,()->mode(true));
+        mapTab.setContentDescription("总览脑图");
+        listTab.setContentDescription("总览列表");
+        modes.addView(mapTab,new LayoutParams(0,-2,1));
+        modes.addView(listTab,new LayoutParams(0,-2,1));
+        jumpPage=w.button("进入画布",false,()->{
+            if (isShown() && data!=null && data.partitions.containsKey(selection.page()))
+                canvas.accept(selection.page());
+        });
+        modes.addView(jumpPage,-2,-2);
+        addView(modes,-1,-2);
+        map=MindMapView.overview(w.activity,task->{
+            if (selected && showing && !listing && data==mapped) open.accept(task);
+        });
+        addView(map,new LayoutParams(-1,0,1));
         tools=w.box(false);
         HorizontalScrollView scroll=new HorizontalScrollView(w.activity);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -73,12 +96,33 @@ final class ActiveOverview extends LinearLayout {
         addView(empty,new LayoutParams(-1,0,1));
         list=new ListView(w.activity);
         list.setAdapter(adapter);
-        list.setEmptyView(empty);
+
         list.setOnItemClickListener((parent,v,i,id)->{
             if (isShown() && i>=0 && i<rows.size() && rows.get(i)==v.getTag()) open.accept(rows.get(i));
         });
         addView(list,new LayoutParams(-1,0,1));
         refreshTheme();
+        visibility();
+    }
+
+    private void mode(boolean showList) {
+        if (data==null || listing==showList) return;
+        if (listing) rememberPosition();
+        listing=showList;
+        style();
+        render(listing && resetList);
+        resetList=false;
+    }
+
+    private void visibility() {
+        boolean hasMap=data!=null && !listing && !data.tasks.isEmpty();
+        boolean hasRows=data!=null && listing && !rows.isEmpty();
+        modes.setVisibility(data==null?GONE:VISIBLE);
+        jumpPage.setVisibility(hasMap && data.partitions.containsKey(selection.page())?VISIBLE:GONE);
+        map.setVisibility(hasMap?VISIBLE:GONE);
+        tools.setVisibility(data!=null && listing?VISIBLE:GONE);
+        list.setVisibility(hasRows?VISIBLE:GONE);
+        empty.setVisibility(hasMap || hasRows?GONE:VISIBLE);
     }
 
     private void chooseOrder() {
@@ -93,6 +137,8 @@ final class ActiveOverview extends LinearLayout {
     }
 
     void refreshTheme() {
+        map.refreshTheme(w.dark);
+        modes.setBackgroundColor(w.surface);
         w.style(singleEntry,false);
         tools.setBackgroundColor(w.surface);
         empty.setTextColor(w.muted);
@@ -104,6 +150,16 @@ final class ActiveOverview extends LinearLayout {
     }
 
     private void style() {
+        mapTab.setSelected(!listing);
+        listTab.setSelected(listing);
+        w.style(mapTab,!listing);
+        w.style(listTab,listing);
+        w.style(jumpPage,false);
+        w.pad(mapTab,6,0);
+        w.pad(listTab,6,0);
+        w.pad(jumpPage,8,0);
+        ActionIcon.leading(mapTab,ActionIcon.Symbol.MAP,!listing?0xffffffff:w.accent);
+        ActionIcon.leading(listTab,ActionIcon.Symbol.LIST,listing?0xffffffff:w.accent);
         for (int i=0;i<filters.getChildCount();i++) {
             Button b=(Button)filters.getChildAt(i);
             b.setSelected(selection.status().ordinal()==i);
@@ -132,18 +188,26 @@ final class ActiveOverview extends LinearLayout {
             singleEntry.setText("活跃总览 · "+data.count);
             singleEntry.setContentDescription("活跃总览，"+data.count+" 个活跃任务树");
         }
-        if (selection.reconcile(index,data)) anchor=null;
+        if (selection.reconcile(index,data)) {
+            anchor=null;
+            resetList=true;
+            focusPending=false;
+        }
+        if (data==null || data.tasks.isEmpty()) {
+            map.clear();
+            mapped=null;
+            focusPending=false;
+        }
         if (data==null) {
             if (single) selected=false;
             anchor=null;
             dirty=false;
             rebuildStrip();
-            tools.setVisibility(GONE);
+            visibility();
             empty.setText(ActiveTasks.unavailable(overview));
             rows.clear();
             adapter.notifyDataSetInvalidated();
         } else {
-            tools.setVisibility(VISIBLE);
             rebuildStrip();
             dirty=true;
         }
@@ -158,10 +222,20 @@ final class ActiveOverview extends LinearLayout {
     }
 
     private void partition(String id) {
-        if (!selected || !isShown() || !selection.partition(id,data)) return;
-        rebuildStrip();
-        syncTabs();
-        render(true);
+        if (!selected || !isShown() || data==null || !id.isEmpty() && !data.partitions.containsKey(id)) return;
+        boolean changed=selection.partition(id,data);
+        if (changed) {
+            anchor=null;
+            rebuildStrip();
+            syncTabs();
+        }
+        if (listing) {
+            if (changed) { focusPending=true; render(true); }
+        } else {
+            if (changed) resetList=true;
+            map.focusPartition(id);
+            visibility();
+        }
     }
 
     private void syncTabs() {
@@ -173,7 +247,7 @@ final class ActiveOverview extends LinearLayout {
     void display(boolean visible) {
         if (visible && (dirty || !showing)) render(false);
         if (visible==showing) return;
-        if (!visible && data!=null) rememberPosition();
+        if (!visible && data!=null && listing) rememberPosition();
         showing=visible;
         setVisibility(visible?VISIBLE:GONE);
         syncTabs();
@@ -208,16 +282,30 @@ final class ActiveOverview extends LinearLayout {
     private void render(boolean reset) {
         if (data==null) return;
         dirty=false;
-        style();
+        if (reset) style();
+        if (data.tasks.isEmpty()) empty.setText("暂无活跃任务\n运行中、待发或最近一小时活跃的任务会显示在这里。");
+        if (!listing) {
+            if (mapped!=data && !data.tasks.isEmpty()) {
+                map.showOverview(new OverviewGraph(data));
+                mapped=data;
+            }
+            if (focusPending) map.focusPartition(selection.page());
+            focusPending=false;
+            visibility();
+            return;
+        }
+        reset|=resetList;
+        resetList=false;
         if (reset) anchor=null;
-        else if (showing) rememberPosition();
+        else if (showing && list.getVisibility()==VISIBLE) rememberPosition();
         rows=data.rows(selection.page(),selection.status(),order);
-        empty.setText(data.tasks.isEmpty()?"暂无活跃任务\n运行中、待发或最近一小时活跃的任务会显示在这里。":"没有符合条件的任务");
+        if (!data.tasks.isEmpty()) empty.setText("没有符合条件的任务");
+        visibility();
         adapter.notifyDataSetChanged();
         if (reset) list.setSelection(0);
         else if (anchor!=null) {
             int index=ActiveTasks.position(rows,anchor);
-            if (index>=0 && (!showing || index!=list.getFirstVisiblePosition()))
+            if (index>=0 && (!showing || !list.isShown() || index!=list.getFirstVisiblePosition()))
                 list.setSelectionFromTop(index,anchorTop);
         }
         anchor=null;

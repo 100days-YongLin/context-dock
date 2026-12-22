@@ -101,6 +101,7 @@ public final class OverviewTest extends Instrumentation {
         runOnMainSync(text("登录")::performClick);
         text("列表");
         tap(description("活跃总览，4 个活跃任务树"));
+        tap(description("总览列表"));
         rows("春季调研","汇总访谈","核对发布清单","回归报告","整理附件");
         require(reads.get()==0 && visited.toString().equals("[A]"),"overview fetched other pages");
         checkTabs();

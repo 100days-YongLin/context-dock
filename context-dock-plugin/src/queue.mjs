@@ -90,18 +90,6 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
     } finally { fs.rmSync(tmp,{force:true}) }
   }
 
-  function load(item) {
-    const images=item.imageMeta?.length || 0, files=item.fileMeta?.length || 0
-    if (!images && !files) return {images:[],files:[]}
-    try {
-      const data=cache.get(item.id) || JSON.parse(fs.readFileSync(payloadPath(item.id),'utf8'))
-      if (Array.isArray(data.images) && data.images.length===images && Array.isArray(data.files) && data.files.length===files) {
-        return {images:data.images,files:data.files}
-      }
-    } catch { /* Never silently send only the text if the sidecar is missing. */ }
-    throw Error('待发附件缺失或损坏，请移除此条并重新添加附件')
-  }
-
   function cleanup(item) {
     if (!item.imageMeta?.length && !item.fileMeta?.length) return
     // Only our ID-derived JSON sidecar is disposable. Never unlink any attachment path.
@@ -348,7 +336,7 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
       throw Error('待发消息所属会话已切换，请撤回核对')
   }
 
-  // Verify the durable copy even with a warm cache before merging or steering.
+  // Verify the durable copy even with a warm cache. Legacy items may lack a digest.
   function verifiedPayload(item,prior,action='合并') {
     const {imageMeta=[],fileMeta=[]}=item
     const invalid=()=>{throw Error('待发附件缺失或损坏，未'+action)}
@@ -493,6 +481,10 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
     const item=items.find(q=>q.id===itemId)
     if (!steer && (!item || item!==items[0] || item.sendError || sending.has(itemId))) return
     if (!item || sending.has(itemId)) throw Error('消息正在发送或已移除')
+    const owner=target(state,input)
+    const direct=isDirectSid(owner.orcaSessionId) || owner.runtime==='direct'
+    if (direct && (item.sendError || item.deliveryState) && item.deliveryState!=='notSent')
+      throw Error('投递结果未确认，请核对原会话，勿重复发送')
     const turn=steer && queueTurn?.(target(state,input),item,input)
     const attached=item.imageMeta?.length || item.fileMeta?.length
     if (turn && attached && (mobileKey(itemId) || delegationKey(itemId)))
@@ -506,11 +498,11 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
         throw Object.assign(Error('替代委派尚待核对'),{sessionBusy:true,notSent:true})
       requireCurrentPrompt(item.text)
       // Commit removal only after acknowledgement. A failed send remains available for manual retry.
-      const prior=(hub || turn) && state.queueReceipts?.[receiptKey(itemId)]
+      const prior=state.queueReceipts?.[receiptKey(itemId)]
       if (turn && (prior && (prior.owner!==receiptOwner(input) || prior.status!=='queued' || prior.body || prior.steerHash) ||
           attached && !prior?.payloadHash))
         throw Error('待发回执不匹配，未插队')
-      const payload=turn ? verifiedPayload(item,prior,'插队') : load(item)
+      const payload=verifiedPayload(item,prior,turn?'插队':'发送')
       // An active turn may receive uploaded bytes, never a path chosen by a client.
       if (turn && [...payload.images,...payload.files].some(a=>a.localPath!==undefined ||
           a.path!==undefined || a.filePath!==undefined || a.host!==undefined))
@@ -536,6 +528,8 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
           dispatchSource(s.pages.find(p=>p.id===pageId),node,current.dispatchedBy)
           current.deliveryState='sending'
         }
+        // A prior definite refusal cannot authorize replay of a new attempt after a crash.
+        if (direct && !current.dispatchedBy) delete current.deliveryState
         delete node.queueResumeKey
         current.sendError='投递结果待核对，请检查原会话'
         return s
@@ -557,7 +551,8 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
           const pending=queue(s,input,true).find(q=>q.id===itemId)
           if (pending && !target(s,input).sessionBlocked && pending.sendError==='投递结果待核对，请检查原会话') {
             pending.sendError=previous
-            if (pending.dispatchedBy) pending.deliveryState=priorState
+            if (priorState) pending.deliveryState=priorState
+            else delete pending.deliveryState
           }
           return s
         })
@@ -566,15 +561,17 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
       }
       save(state=>{
         const pending=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)?.messageQueue?.find(q=>q.id===itemId)
-        if (pending && (!target(state,input).queuePaused || target(state,input).sessionBlocked)) {
+        if (pending && (direct || !target(state,input).queuePaused || target(state,input).sessionBlocked)) {
           queue(state,input,true)
-          if (pending.dispatchedBy) {
+          if (pending.dispatchedBy || direct) {
             const definite=!marked || (err.notSent===true && !err.receipt && !err.deliveryProof && !err.accepted &&
               !err.requestSent && !err.delivered && !err.queued && !err.orchestrationRequestId)
             pending.deliveryState=definite && (!previous || priorState==='notSent')?'notSent':'unknown'
           }
-          pending.sendError=target(state,input).sessionBlocked ? target(state,input).sessionBlockReason : /^待发消息所属|无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
-            ? err.message.slice(0,220) : turn && marked ? '插队结果未确认，请核对原会话，勿重复发送' : '发送失败，请检查附件或重试'
+          pending.sendError=target(state,input).sessionBlocked ? target(state,input).sessionBlockReason :
+            direct && pending.deliveryState==='unknown' ? (turn?'插队':'投递')+'结果未确认，请核对原会话，勿重复发送' :
+            /^待发附件缺失|^待发消息所属|无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
+            ? err.message.slice(0,220) : direct ? '消息未送达，请核对后撤回修改' : '发送失败，请检查附件或重试'
         }
         return state
       })
@@ -622,9 +619,9 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
     }
     if (op==='sendNow') { await deliver(input,true); return null }
     if (op==='remove' || op==='withdraw') return exclusive(input,()=>{
-      const item=queue(read(),input).find(q=>q.id===itemId)
+      const state=read(),item=queue(state,input).find(q=>q.id===itemId)
       if (!item) throw Error('该排队消息已发送或不存在')
-      const withdrawn=op==='withdraw' ? {...item,...load(item)} : null
+      const withdrawn=op==='withdraw' ? {...item,...verifiedPayload(item,state.queueReceipts?.[receiptKey(itemId)],'撤回')} : null
       if (hub && withdrawn) delete withdrawn.accessLimit
       remove(input)
       return withdrawn

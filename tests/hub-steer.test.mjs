@@ -658,3 +658,112 @@ test('downgrade before pickup releases the reservation without losing bytes or r
   assert.equal((await call(desktop)).ok,false)
   await unclaimed(0)
 })
+
+const idle={...agent,state:'done',steerTurnId:undefined,updatedAt:600}
+const idleSend={...desktop,expectedSessionId:sid}
+const wrongSid='12345678-1111-8111-8111-222222222222'
+async function refuseWithoutPickup(f,input) {
+  const pending=f.call(input)
+  const early=await Promise.race([pending,f.unclaimed().then(()=>null)])
+  if (!early) {
+    const [job]=(await f.api('worker/poll?workerId=book')).jobs
+    await f.finish(job,{ok:false,error:'unexpected dispatch'})
+    await pending
+    assert.fail('unexpected dispatch')
+  }
+  assert.equal(early.ok,false)
+  return early.error
+}
+
+for (const patch of [{orcaSessionId:wrongSid},{delivery:undefined},{delivery:'unknown'},{notSent:true},{mode:'launched'},{agent:'antigravity'},{ok:false}])
+  test('ordinary queue never consumes an invalid continuation receipt '+JSON.stringify(patch),async t=>{
+    const f=await fixture(t)
+    await f.beat(idle,'book','full',oldWorker)
+    await f.call(enqueue)
+    const pending=f.call(idleSend)
+    const job=await f.take(pending)
+    await f.finish(job,{result:{workerId:'book',orcaSessionId:sid,delivery:'confirmed',...patch}})
+    assert.equal((await pending).ok,false)
+    assert.equal(f.read().orcaSessionId,sid)
+    assert.match(f.read().messageQueue.at(-1).sendError,/未确认|结果未知/)
+    assert.deepEqual((await f.call({...idleSend,op:'withdraw'})).output.withdrawn.images,attachments.images)
+  })
+
+test('unknown steer cannot be replayed as idle sendNow after restart',async t=>{
+  const f=await fixture(t)
+  await f.beat(agent,'book','full',caps)
+  await f.call(enqueue)
+  const pending=f.call(desktop)
+  await f.finish(await f.take(pending),{ok:false,error:'lost receipt'})
+  assert.equal((await pending).ok,false)
+  await f.start()
+  await f.beat(idle,'book','full',oldWorker)
+  const before=f.read()
+  assert.match(await refuseWithoutPickup(f,idleSend),/核对/)
+  assert.deepEqual(f.read(),before)
+})
+
+test('ordinary queued delivery rejects same-count substituted image after restart',async t=>{
+  const f=await fixture(t)
+  await f.call(enqueue)
+  await f.start()
+  await f.beat(idle,'book','full',oldWorker)
+  const file=path.join(f.dataDir,'queue-payloads',desktop.itemId+'.json')
+  const data=JSON.parse(fs.readFileSync(file))
+  data.images[0]={...png,name:gif.name}
+  fs.writeFileSync(file,JSON.stringify(data))
+  assert.match(await refuseWithoutPickup(f,idleSend),/附件/)
+  assert.equal(f.read().messageQueue.at(-1).imageMeta.length,2)
+  assert.ok(fs.existsSync(file))
+})
+
+test('explicit non-delivery permits only a manual retry and a second ambiguous result stays protected',async t=>{
+  const f=await fixture(t)
+  await f.beat(idle,'book','full',oldWorker)
+  await f.call(enqueue)
+  const refused=f.call(idleSend)
+  await f.finish(await f.take(refused),{ok:false,result:{notSent:true}})
+  assert.equal((await refused).ok,false)
+  assert.equal(f.read().messageQueue.at(-1).deliveryState,'notSent')
+  await f.unclaimed(0)
+  const next=f.call(idleSend)
+  const job=await f.take(next)
+  assert.deepEqual(job.payload.images,attachments.images)
+  assert.equal(f.read().messageQueue.at(-1).deliveryState,undefined)
+  await f.finish(job,{ok:false,error:'unknown',result:{}})
+  assert.equal((await next).ok,false)
+  assert.equal(f.read().messageQueue.at(-1).deliveryState,'unknown')
+  assert.match(await refuseWithoutPickup(f,idleSend),/核对/)
+})
+
+test('ordinary legacy queue without a digest accepts validated attachments and an older confirmed Worker receipt',async t=>{
+  const f=await fixture(t,{messageQueue:[{id:desktop.itemId,expectedSessionId:sid,expectedHost:'book',
+    text:'legacy',imageMeta:[{name:png.name}],fileMeta:[]}]})
+  const dir=path.join(f.dataDir,'queue-payloads')
+  fs.mkdirSync(dir,{recursive:true})
+  fs.writeFileSync(path.join(dir,desktop.itemId+'.json'),JSON.stringify({images:[png],files:[]}))
+  await f.beat(idle,'book','full',oldWorker)
+  const pending=f.call(idleSend)
+  const job=await f.take(pending)
+  assert.deepEqual(job.payload.images,[png])
+  await f.finish(job,{result:{orcaSessionId:sid,delivery:'confirmed'}})
+  assert.equal((await pending).ok,true)
+  assert.equal(f.read().messageQueue.length,0)
+})
+
+test('a valid late ordinary receipt cannot overwrite a changed session binding',async t=>{
+  const f=await fixture(t)
+  await f.beat(idle,'book','full',oldWorker)
+  await f.call(enqueue)
+  const pending=f.call(idleSend)
+  const job=await f.take(pending)
+  const file=path.join(f.dataDir,'hub-state.json')
+  const state=JSON.parse(fs.readFileSync(file))
+  state.pages[0].nodes[0].orcaSessionId=wrongSid
+  fs.writeFileSync(file,JSON.stringify(state))
+  await f.finish(job,{result:{workerId:'book',orcaSessionId:sid,delivery:'confirmed',mode:'sent'}})
+  assert.equal((await pending).ok,false)
+  assert.equal(f.read().orcaSessionId,wrongSid)
+  assert.equal(f.read().messageQueue.at(-1).expectedSessionId,sid)
+  assert.equal(f.read().messageQueue.at(-1).deliveryState,'unknown')
+})

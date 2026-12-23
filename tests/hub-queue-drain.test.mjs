@@ -267,3 +267,18 @@ test('a later interruption before claim invalidates the previous resume',async t
   assert.equal(read().queuePaused,true)
   assert.deepEqual(read().messageQueue,stoppedItems)
 })
+
+test('a new ordinary direct thread requires delivery confirmation before consuming its first queued prompt',async t=>{
+  const {beat,api,read,pending}=await fixture(t,{runtime:'direct',orcaSessionId:'',workDir:'/fixture'})
+  await beat([])
+  const [job]=(await api('worker/poll?workerId=owner')).jobs
+  assert.equal(job.type,'direct:runNode')
+  await api('worker/result',{jobId:job.jobId,workerId:'owner',ok:true,
+    result:{workerId:'owner',orcaSessionId:direct}})
+  for(let i=0;i<50 && !read().messageQueue?.[0]?.deliveryState;i++) await delay(10)
+  assert.equal(read().orcaSessionId,'')
+  assert.equal(read().messageQueue[0].deliveryState,'unknown')
+  assert.equal(read().messageQueue[0].text,'fixture')
+  await beat([])
+  assert.equal((await pending()).unclaimed,0)
+})

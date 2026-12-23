@@ -101,3 +101,20 @@ test('enqueue and withdraw while paused cannot release the older head, even afte
   await open().deliver(input)
   assert.deepEqual(calls,[input.itemId])
 })
+
+test('an automatic local drain never sends a same-length changed attachment even with a warm cache',async t=>{
+  const {png,gif}=await import('./photo-fixture.mjs')
+  const {open,node,calls}=fixture(t)
+  const dir=temp(t)
+  const q=open({dir})
+  await q.mutate({...input,images:[png,gif]})
+  const file=path.join(dir,input.itemId+'.json')
+  const stored=JSON.parse(fs.readFileSync(file))
+  stored.images[0]={...gif,name:png.name}
+  fs.writeFileSync(file,JSON.stringify(stored))
+  await assert.rejects(q.deliver(input),/附件缺失或损坏/)
+  await assert.rejects(q.mutate({...input,op:'withdraw'}),/附件缺失或损坏/)
+  assert.deepEqual(calls,[])
+  assert.equal(node().messageQueue[0].id,input.itemId)
+  assert.ok(fs.existsSync(file))
+})

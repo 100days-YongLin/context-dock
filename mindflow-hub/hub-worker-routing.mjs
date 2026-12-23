@@ -397,6 +397,14 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
     cancelQueuedRun,cancel:key=>loading.delete(key)}
 }
 
+export function directMessageBinding(type,payload) {
+  if (type!=='runNode' || !payload[taskScope] || runtimeOf(payload.node)!=='direct' ||
+      payload.answerQuestion || payload.command || payload.expectedTurnId) return
+  const {orcaSessionId:sid,agent}=payload.node
+  return {sid,agent,fresh:!sid || payload.forceNewLaunch || payload.modelChanged,
+    handoff:!sid && !!payload.taskHandoff}
+}
+
 export function settleWorkerResult(pendingJobs,body) {
   const pending=pendingJobs.get(body.jobId)
   if (!pending) return
@@ -407,6 +415,23 @@ export function settleWorkerResult(pendingJobs,body) {
       (body.result?.workerId!=null && body.result.workerId!==id))
     return pending.reject(Error('接力回执设备不匹配，结果未知，请核对原会话'))
   if (body.workerId===id) pending.target.lastSeenAt=Date.now()
+  // Ordinary direct messages resume exactly one SID. Older Workers may omit
+  // mode and agent, but a syntactically valid SID alone is not a receipt.
+  if (pending.directMessage && !pending.launch) {
+    const {sid,agent,fresh,handoff}=pending.directMessage,r=body.result
+    // Legacy direct:handoff acknowledges the first launch with the pinned
+    // Worker and newly allocated session only. Never accept this for a resume.
+    const legacy=handoff && r?.workerId===id && r.delivery===undefined && r.mode===undefined
+    // Earlier connectors omit the envelope flag on a successful confirmed result.
+    const success=body.ok===true || (body.ok===undefined && r?.workerId===id && r.delivery==='confirmed')
+    const inconsistent=body.ok===false
+      ? r?.notSent && (r.delivery || r.mode || r.delivered || r.accepted || r.queued || r.deliveryProof || r.receipt || r.requestSent || r.orcaSessionId)
+      : !success || body.error || !isDirectSid(r?.orcaSessionId) || r.ok===false || r.error || r.returned ||
+        (fresh ? r.orcaSessionId===sid : r.orcaSessionId!==sid) ||
+        (!legacy && r.delivery!=='confirmed') || r.notSent || r.delivered===false || r.accepted===false || r.queued ||
+        (r.agent!==undefined && r.agent!==agent) || (r.mode!==undefined && r.mode!==(fresh?'launched':'sent'))
+    if (inconsistent) return pending.reject(Error('直连回执矛盾或缺失，结果未知，请核对原会话'))
+  }
   // A fresh local launch must never be retried on a contradictory receipt.
   // Older direct Workers omit the engine; check it when supplied.
   if (pending.launch) {

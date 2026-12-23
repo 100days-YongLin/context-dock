@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress} from './hub-progress.mjs'
 import {hubAccess,executionPayload,taskScope} from './hub-access.mjs'
-import {freshHeartbeat,isWorkerOnline,openPoll,hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
+import {directMessageBinding,freshHeartbeat,isWorkerOnline,openPoll,hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {hubNativePolicy} from './hub-native-policy.mjs'
 import {validModelId} from './direct-catalog.mjs'
 import {hubManageTask} from './hub-manage-task.mjs'
@@ -384,6 +384,7 @@ export function createStandaloneHub({
       }, timeoutMs)
 
       pendingJobs.set(jobId, { resolve, reject, timer, label:target.label, type, target,steer:job.type==='direct:steer',
+        directMessage:directMessageBinding(type,payload),
         launch:type==='runNode' && payload[taskScope]?.fresh && payload.node.runtime==='direct' && !payload.node.orcaSessionId
           ? {agent:payload.node.agent,effort:payload.node.effort,workDir:payload.workDir} : undefined,
         directRun:type==='runNode' && job.type!==type, expectedWorker:(strict || job.type!==type) && target.id })
@@ -1906,6 +1907,8 @@ export function createStandaloneHub({
         relay?.commit(s)
         const p = s.pages.find((x) => x.id === input.pageId)
         const n = p?.nodes?.find((x) => x.id === input.nodeId)
+        if (direct && (!n || (n.orcaSessionId || '')!==(node.orcaSessionId || '')))
+          throw Error('回执到达时任务会话已变化，结果未知，请核对原会话')
         if (n) {
           recordSender(n,source)
           n.prompt = instruction || (hasImages && !hasFiles ? '［附图］' : '［附件］')

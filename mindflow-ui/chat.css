@@ -274,6 +274,7 @@
   .compose.plan-stop > :not(.chat-bar), .plan-stop .chat-bar > :not(#ins-stop-btn),
   #ins-stop-btn[hidden], #ins-send-btn[hidden], #ins-steer-btn[hidden], .chat-stop-inline[hidden] { display:none !important; }
   .plan-stop .chat-bar { justify-content:flex-end; }
+  #ins-messages:has(> .optimistic [data-await-echo]) > .chat-working { display:none; }
   .chat-progress { display:flex; align-items:center; gap:6px; }
   #ins-stop-btn,.chat-stop-inline {
     display:inline-flex; align-items:center; justify-content:center; flex:none;

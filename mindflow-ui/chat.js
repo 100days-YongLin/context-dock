@@ -68,7 +68,7 @@
 
     const latestFailure=chatState==='failed' ? entries.findLast(e=>e.kind==='error') : null;
     function errorCard(e) {
-      if (stopped(e)) return stopNote;
+      if (stopped(e)) return e===entries.at(-1) ? stopNote : '<div class="sys-note-pill">该轮已停止</div>';
       const issue=deliveryIssue(e.text) || deliveryIssue(e.detail);
       if (issue) {
         return `<div class="turn-error" role="group" aria-label="${issue}">
@@ -157,7 +157,7 @@
       <button type="button" class="mini-tool" data-chat="verify">刷新核查</button></div>`);
     if (chatState==='offline') blocks.push('<div class="sys-note-pill" role="status">设备离线 · 显示已读取的记录，连接后自动更新</div>');
     if (!blocks.length && !progress) return '<div class="history-empty">暂无消息。</div>';
-    if (progress) blocks.push(`<div class="chat-progress">${ICONS.spinner} 正在处理…
+    if (progress) blocks.push(`<div class="chat-progress chat-working">${ICONS.spinner} 正在处理…
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
     </div>`);
     return blocks.join('');
@@ -342,7 +342,7 @@
           opt.launching ? `正在启动会话并发送${sizeNote}…` : opt.steer ? `正在插队发送${sizeNote}…` : `正在发送${sizeNote}…`;
         statusHtml = `<div class="msg-delivery sending" role="status">${ICONS.spinner}<span>${esc(label)}</span></div>`;
       } else if (opt.state === 'sent') {
-        statusHtml = `<div class="msg-delivery sent" role="status">${ICONS.check}<span>已提交 · 等待对话同步…</span></div>`;
+        statusHtml = `<div class="msg-delivery sent" ${!opt.steer && !opt.answerQuestion && !opt.stopped ? 'data-await-echo' : ''} role="status">${ICONS.check}<span>已提交 · 等待对话同步…</span></div>`;
       } else if (opt.state==='failed' || opt.state==='unconfirmed') {
         const review=blocked || opt.manualReview;
         const action=blocked && !historicalQueue(task)?'核对并恢复':review?'核对会话':opt.state==='unconfirmed'?'核对后重试':'重试';
@@ -639,10 +639,16 @@
   }
 
   const chatBusy=state=>['working','waiting','blocked'].includes(state);
-  const chatVersion=node=>JSON.stringify([node.liveState,node.liveState==='interrupted' && !!node.messageQueue?.length,node.failureKey,node.lastError,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
+  const chatVersion=node=>JSON.stringify([node.liveState,node.stopTurnId,node.steerTurnId,node.liveState==='interrupted' && !!node.messageQueue?.length,node.failureKey,node.lastError,node.sessionHost,node.hasPendingQuestion,node.pendingQuestionKey,node.lastAssistantMessage,node.agent,node.model]);
 
   function ownerSession(node) {
     return ui.snap.orcaSessions?.find(s=>s.orcaSessionId===node.orcaSessionId && (!node.sessionHost || !s.host || s.host===node.sessionHost));
+  }
+
+  function staleHistory(node,chat,session) {
+    if (chat.journal?.lastActivityAt) return chat.journal.lastActivityAt<session?.lastActivityAt;
+    const at=Number(chat.lastActivityAt || chat.updatedAt);
+    return node.runtime==='direct' && at>0 && at<Number(session?.lastActivityAt || session?.updatedAt);
   }
 
   function inspectorStatus(node,chat,fresh=false) {
@@ -669,7 +675,7 @@
     const ended=!journal?.newTurn && ['completed','failed','interrupted','cancelled'].includes(journal?.lastTurnState);
     const resolved=ended && !chat.pendingQuestion && !chatBusy(state) && journal.lastActivityAt>=snapshotAt;
     // A running tool alone cannot revive a finished turn or supersede a live question.
-    if (chat.archived || chat.readOnly || (journal?.lastActivityAt && journal.lastActivityAt<session?.lastActivityAt)) return node.liveState;
+    if (chat.archived || chat.readOnly || staleHistory(node,chat,session)) return node.liveState;
     if (!newer && state==='working' && ['waiting','blocked'].includes(node.liveState)) return node.liveState;
     if (!newer && chatBusy(state) && ['done','failed','interrupted','cancelled','stopped','offline'].includes(node.liveState) &&
         chat.entries?.some(e=>e.kind==='tool' && e.state==='running') && !journal?.newTurn && journal?.lastTurnState!=='running') return node.liveState;
@@ -841,8 +847,7 @@
       const owner=ui.snap.pages.find(p=>p.id===page.id);
       const current=owner?.nodes.find(n=>n.id===node.id);
       if (!current || streamKey(owner,current)!==stream) return;
-      const changed=version!==chatVersion(current) || (next.journal?.lastActivityAt &&
-        next.journal.lastActivityAt<ownerSession(current)?.lastActivityAt);
+      const changed=version!==chatVersion(current) || staleHistory(current,next,ownerSession(current));
       const previousState=current.liveState;
       if (!older) {
         // Reading history can be the first observation of an external Codex writer.

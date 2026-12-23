@@ -1,3 +1,4 @@
+import {createRequire} from 'node:module'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -16,7 +17,7 @@ const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.
 const sid='11111111-1111-8111-8111-111111111111'
 const turn='22222222-2222-4222-8222-222222222222'
 
-async function fixture(t,browser,{direct='',liveTurn=turn,working=false,queued=0,blocked='',conflict=false,asking=false,prior=false,start=''}={}) {
+async function fixture(t,browser,{followUp=false,direct='',liveTurn=turn,working=false,queued=0,blocked='',conflict=false,asking=false,prior=false,start=''}={}) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const snap=sampleSnapshot(), page=snap.pages[0], [node,other]=page.nodes
   snap.pages=[page]
@@ -75,6 +76,11 @@ async function fixture(t,browser,{direct='',liveTurn=turn,working=false,queued=0
     assert.deepEqual(errors,[])
   })
   const state={fail:'',node,entries,calls,hold}
+  if (followUp) {
+    node.liveState='interrupted'
+    entries.push({kind:'error',text:'直连任务已停止',ordinal:3})
+    state.history={state:'interrupted',updatedAt:Date.now()-60000}
+  }
   await context.route('**/*',async route=>{
     const req=route.request()
     if (req.url()==='https://mindflow.invalid/') return route.fulfill({contentType:'text/html',body:html})
@@ -96,8 +102,12 @@ async function fixture(t,browser,{direct='',liveTurn=turn,working=false,queued=0
         return respond({entries,state:'failed',sessionOccupied:true,orcaSessionId:node.orcaSessionId,
           failureKey:'demo:3',lastError:'conversationOpenElsewhere',epoch:'demo'})
       }
-      return respond({state:node.liveState,orcaSessionId:node.orcaSessionId,epoch:'demo',entries,
+      return respond({state:node.liveState,orcaSessionId:node.orcaSessionId,epoch:'demo',entries,...state.history,
         pendingQuestion:state.historyQuestion===undefined?(node.hasPendingQuestion || asking==='lag'?question:null):state.historyQuestion})
+    }
+    if (followUp && name==='mindflow.stopNode') {
+      calls.push({op,input,name})
+      return respond({snapshot:snap,mode:'requested'})
     }
     if (!['mindflow.queue','mindflow.runNode'].includes(name)) {
       errors.push('unexpected '+name)
@@ -107,7 +117,7 @@ async function fixture(t,browser,{direct='',liveTurn=turn,working=false,queued=0
     await pause(op)
     if (direct && state.unchangedReceipt && op==='sendNow') return respond({snapshot:snap})
     // The browser receives a snapshot or Hub error, never a raw Worker reply.
-    if (direct) {
+    if (direct && !followUp) {
       if (state.rebound && name==='mindflow.runNode') {
         const stale=structuredClone(snap)
         stale.pages[0].nodes[0].orcaSessionId='33333333-3333-8333-8333-333333333333'
@@ -140,6 +150,10 @@ async function fixture(t,browser,{direct='',liveTurn=turn,working=false,queued=0
         return respond({...snap,dispatchQueued:true})
       }
       node.liveState='working'
+      if (followUp) {
+        node.stopTurnId=turn
+        snap.orcaSessions=[{orcaSessionId:sid,state:'working',host:'book',updatedAt:Date.now()}]
+      }
       node.hasPendingQuestion=false
       node.pendingQuestionKey=''
       return respond(snap)
@@ -1042,4 +1056,42 @@ test('question submission in isolated Chromium',{skip:process.env.MINDFLOW_DIALO
     assert.equal(calls.length,2)
     assert.deepEqual(calls[0],calls[1])
   })
+})
+
+for (const engine of ['chromium','webkit']) test(engine+' follow-up survives repeated pointer click and older interrupted history',{
+  skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' || engine==='webkit' && process.env.MF_TEST_WEBKIT!=='1'
+},async t=>{
+  const browser=engine==='chromium'?await launchChromium():await createRequire(import.meta.url)('playwright').webkit.launch()
+  t.after(()=>browser.close())
+  const f=await fixture(t,browser,{direct:'codex',liveTurn:null,followUp:true})
+  const {p,calls,entries}=f
+  const stopped=p.getByText('当前轮已停止',{exact:true})
+  await stopped.waitFor()
+  await p.fill('#ins-input','继续')
+  const b=await p.locator('#ins-send-btn').boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2
+  await p.mouse.click(x,y)
+  await p.waitForTimeout(150)
+  assert.equal(await p.evaluate(({x,y})=>document.elementFromPoint(x,y).closest('button')?.id,{x,y}),'ins-stop-btn')
+  await p.mouse.click(x,y)
+  await p.locator('.msg-delivery.sent').waitFor()
+  await stopped.waitFor({state:'hidden'})
+  assert.equal(await p.isVisible('.chat-progress'),false)
+  assert.equal(await p.isVisible('#ins-stop-btn'),true)
+  entries.push(entry('user','继续',4))
+  f.history={state:'working',updatedAt:Date.now()}
+  await p.locator('.msg-delivery.sent').waitFor({state:'detached'})
+  await p.locator('.chat-progress').waitFor()
+  assert.equal(await p.locator(user).filter({hasText:'继续'}).count(),1)
+  assert.deepEqual(calls.map(c=>c.name),['mindflow.runNode'])
+  await p.waitForTimeout(550)
+  await p.click('#ins-stop-btn')
+  await p.waitForFunction(()=>!document.querySelector('#ins-stop-btn').disabled)
+  assert.deepEqual(calls.map(c=>c.name),['mindflow.runNode','mindflow.stopNode'])
+  assert.equal(calls[1].input.expectedSessionId,sid)
+  assert.equal(calls[1].input.expectedStopTurnId,turn)
+  assert.equal(calls[1].input.stopSource,'button')
+  f.history={state:'interrupted',updatedAt:Date.now()}
+  entries.push({kind:'error',text:'直连任务已停止',ordinal:5})
+  await stopped.waitFor()
+  await p.locator('#ins-stop-btn').waitFor({state:'hidden'})
 })

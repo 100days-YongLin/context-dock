@@ -290,6 +290,7 @@
   }
   if (queueTray) bindQueueReorder(queueTray);
 
+  let lastSendPointer;
   document.addEventListener('click', async (ev) => {
     if (ev.target.closest('[data-action="retry-hub-connect"]')) return void reloadSnapshot(true);
     if (ui.linkingFromId) {
@@ -428,7 +429,21 @@
         return;
       }
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
-      if (act === 'stop-inspector-prompt') return void stopInspectorPrompt();
+      // Clearing the composer can put Stop directly under the pointer that sent the message.
+      if (ev.detail>0 && (act==='send-inspector-prompt' || act==='steer-inspector-prompt')) {
+        lastSendPointer={page:activePage()?.id,node:ui.inspectorNodeId,at:ev.timeStamp,rect:actionEl.getBoundingClientRect()};
+      }
+      if (act === 'stop-inspector-prompt') {
+        const sent=lastSendPointer;
+        if (ev.detail>0 && actionEl.id==='ins-stop-btn' && sent && sent.page===activePage()?.id &&
+            sent.node===ui.inspectorNodeId && ev.timeStamp-sent.at<500 &&
+            ev.clientX>=sent.rect.left && ev.clientX<=sent.rect.right &&
+            ev.clientY>=sent.rect.top && ev.clientY<=sent.rect.bottom) {
+          sent.at=ev.timeStamp;
+          return showToast('已忽略发送后的连续点击，如需停止请稍后再点');
+        }
+        return void stopInspectorPrompt();
+      }
       if (act === 'resume-message-queue') {
         const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
         if (actionEl.disabled) return;

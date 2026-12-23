@@ -128,11 +128,23 @@ function acp(sessionId) {
   })
 }
 
-async function worker(t,home,config,agent) {
+async function worker(t,home,config,agent,embedded) {
   const exe=path.join(home,agent==='antigravity'?'agy':'codex')
   fs.writeFileSync(exe,'#!'+process.execPath+'\n('+(agent==='antigravity'?acp:appServer).toString()+')('+JSON.stringify(threadId)+','+JSON.stringify(turnId)+')\n',{mode:0o700})
   const module=new URL('../mindflow-hub/worker-agent.mjs',import.meta.url)
-  const child=spawn(process.execPath,['--input-type=module','-e',`
+  const bridge=new URL('../context-dock-plugin/src/remote-hub-bridge.mjs',import.meta.url)
+  // Exercise the Dashboard's own heartbeat and job decoder, not a synthetic
+  // capability declaration or the standalone Worker on both sides.
+  const child=spawn(process.execPath,['--input-type=module','-e',embedded?`
+    import {syncEmbeddedRemoteWorker,stopEmbeddedRemoteWorker,triggerEmbeddedHeartbeat} from ${JSON.stringify(bridge.href)}
+    import fs from 'node:fs'
+    process.once('message',async ({hubUrl,token,workerId,vaultDir})=>{
+      fs.writeFileSync(vaultDir+'/remote-hub.json',JSON.stringify({enabled:true,hubUrl,token,workerId}))
+      process.once('disconnect',()=>{stopEmbeddedRemoteWorker();process.exit(0)})
+      await syncEmbeddedRemoteWorker(vaultDir)
+      setInterval(()=>triggerEmbeddedHeartbeat(vaultDir),250).unref()
+      process.send('ready')
+    })`:`
     import {startMindflowWorkerConnector} from ${JSON.stringify(module.href)}
     process.once('message',async config=>{
       const w=startMindflowWorkerConnector(config)
@@ -155,7 +167,7 @@ async function worker(t,home,config,agent) {
   assert.equal((await ready)[0],'ready')
 }
 
-async function fixture(t,root,agent='codex') {
+async function fixture(t,root,agent='codex',embedded=false) {
   function dir(name) {
     const p=path.join(root,name)
     fs.mkdirSync(p,{mode:0o700})
@@ -169,7 +181,7 @@ async function fixture(t,root,agent='codex') {
   fs.writeFileSync(path.join(home,'events'),'')
   const {server}=createStandaloneHub({dataDir,authToken:token,adminToken:'',nativeOnly:true,defaultWorker:workerId})
   const url=await listen(t,server)
-  await worker(t,home,{hubUrl:url,token,projectDirs:{demo:workDir},vaultDir:dir('worker/vault')},agent)
+  await worker(t,home,{hubUrl:url,token,projectDirs:{demo:workDir},vaultDir:dir('worker/vault')},agent,embedded)
   const pc=(op,input)=>post(url+'/api/request',{name:'mindflow.'+op,input},token)
   const card=async()=>{
     const res=await pc('getSnapshot',{})
@@ -208,16 +220,17 @@ const payloads=[
   ['two images (legacy PC)',[red,png],[],true],
   ['two images without text',[png,red],[],false,''],
   ['two images with pinned turn',[red,png],[]],
+  ['embedded Mac Worker receives pinned image',[red],[],false,'fixture image',true],
   ['PNG uploads in files',[],[red,png]],
   ['two files',[],[file('second'),file('first')]],
   ['two files without text',[],[file('left'),file('right')],false,''],
   ['one image and one file',[png],[file('notes')]],
   ['two images and two files',[png,red],[file('z'),file('a')]]
 ]
-function check(title,run){
+function check(title,run,embedded=false){
   test('PC queued steer: '+title,{timeout:30000},async t=>{
     const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pc-queue-steer-')))
-    try{await run(await fixture(t,root))}
+    try{await run(await fixture(t,root,'codex',embedded))}
     finally{t.after(()=>fs.rmSync(root,{recursive:true,force:true}))}
   })
 }
@@ -227,10 +240,11 @@ function pinned(card,itemId){
     expectedQueueRevision:card.queueRevision,expectedTurnId:card.steerTurnId}
 }
 
-for(const [name,images,files,legacy,message='fixture insert'] of payloads)check(name,async f=>{
+for(const [name,images,files,legacy,message='fixture insert',embedded] of payloads)check(name,async f=>{
   const text=message || (files.length?'请查看并处理所附文件。':'请查看附图。')
   const itemId=await f.enqueue(message,{images,files})
   const before=await f.card()
+  if (images.length || files.length) assert.equal(before.steerAttachments,true)
   const [queued]=before.messageQueue
   assert.deepEqual(queued.imageMeta.map(i=>i.name),images.map(i=>i.name))
   assert.deepEqual(queued.fileMeta.map(i=>i.name),files.map(i=>i.name))
@@ -285,7 +299,7 @@ for(const [name,images,files,legacy,message='fixture insert'] of payloads)check(
   assert.match(rows[0].text,/hold-open/)
   assert.ok(rows[1].text.startsWith(text))
   assert.deepEqual(f.events(),events)
-})
+},embedded)
 
 check('wrong turn and pending question retain both attachments',async f=>{
   const images=[red,png]

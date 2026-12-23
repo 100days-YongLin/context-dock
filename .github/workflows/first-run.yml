@@ -1,8 +1,10 @@
 name: First-run checks
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
 
@@ -10,6 +12,26 @@ permissions:
   contents: read
 
 jobs:
+  queue-release:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify Hub, embedded and standalone Workers, and desktop queue controls
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/queue-browsers
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/queue-tools"
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --save-exact playwright@1.61.1
+          "$tools/node_modules/.bin/playwright" install --no-shell chromium
+          NODE_PATH="$tools/node_modules" node scripts/check-queue-release.mjs
+
   verify:
     runs-on: macos-latest
     timeout-minutes: 10

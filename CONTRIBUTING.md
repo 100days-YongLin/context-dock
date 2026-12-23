@@ -43,3 +43,21 @@ node scripts/setup.mjs --doctor
 
 
 仅验证打包与本机临时签名时，运行 `node scripts/setup-macos.mjs --build-only "$(mktemp -d)"`。该构建关联当前仓库，不能作为独立发行包发给其他机器。原生窗口测试按 [Smoke.swift](macos/MindFlow/Smoke.swift) 开头的命令在已登录桌面的 Mac 上运行。
+
+## 待发队列发布检查
+
+发布 Hub、Mac Dashboard 或独立 Worker 前，在同一候选版本的仓库根目录运行以下检查。使用 Node.js 22 和[临时安装的 Playwright 与 Chromium](docs/dialog-review.md)，沿用该指南设置的两个路径。
+
+```sh
+NODE_PATH="${tools_dir:?请先准备 Playwright}/node_modules" \
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:?请先准备 Chromium}" \
+node scripts/check-queue-release.mjs
+```
+
+[First-run checks](.github/workflows/first-run.yml) 的 `queue-release` 在面向 main 的 PR、main 推送、v 开头的标签和手动触发时执行。脚本先检查已生成页面与共享模块，再用临时 HOME、回环 Hub、虚构队列和模拟模型验证以下行为。
+
+- 旧 Worker 仅支持普通图片时保留附件待发，领取任务前能力降级也不得误发。
+- 停止后合并仍暂停，点击「继续」必须核对会话和队列版本，旧恢复请求不能放行下一次中断。
+- Mac 内嵌 Worker 与独立 Worker 在模拟模型入口按字节核验附件。重复点击只能插队一次，回执不明或重启后不得擅自补发。
+
+任何失败、跳过、TODO 或关键用例缺失均阻止通过。重命名关键用例时同步更新脚本清单。检查只覆盖候选代码。发布验收还应分别核对实际运行的 Hub、Dashboard 和 Worker 版本及能力，尤其注意[升级后保留的后台进程](docs/setup.md#更新)。普通图片能力不能证明支持带图插队。不要用用户待发消息试发。

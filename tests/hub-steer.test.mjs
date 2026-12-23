@@ -413,6 +413,30 @@ for (const [before,after] of [['default','full'],['full','default']]) test('Work
   assert.equal((await pending).ok,true)
 })
 
+test('Hub checks the displayed stop lease before pausing and again at Worker pickup',async t=>{
+  const {api,read,beat,snapshot,unclaimed,take,finish}=await fixture(t)
+  const first='a'.repeat(64),next='b'.repeat(64)
+  const stop=input=>api('request',{name:'mindflow.stopNode',input:{...target,...input}})
+  await beat({...agent,stopTurnId:first})
+  assert.equal((await snapshot()).stopTurnId,first)
+  const before=read()
+  for(const expectedStopTurnId of [null,'',next]){
+    assert.equal((await stop({expectedStopTurnId})).ok,false)
+    assert.deepEqual(read(),before)
+  }
+  const pending=stop({expectedStopTurnId:first})
+  await unclaimed()
+  assert.deepEqual((await beat({...agent,stopTurnId:next,updatedAt:300})).jobs,[])
+  assert.equal((await pending).ok,false)
+  const legacy=stop({stopSource:'untrusted source'})
+  const job=await take(legacy)
+  assert.equal(job.type,'direct:stopTurn')
+  assert.equal(job.payload.expectedStopTurnId,next)
+  assert.equal(job.payload.stopSource,'unknown')
+  await finish(job,{result:{workerId:'book',mode:'requested',orcaSessionId:sid}})
+  assert.equal((await legacy).ok,true)
+})
+
 test('stop cancels a queued steer before pickup and only interrupts the original session',async t=>{
   const {call,api,unclaimed,take,finish,read,beat}=await fixture(t)
   const pending=call(now)

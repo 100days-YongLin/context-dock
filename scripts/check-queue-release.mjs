@@ -9,6 +9,7 @@ import {run} from 'node:test'
 const root=fileURLToPath(new URL('../',import.meta.url))
 const required={
   'hub-steer':[
+    'Hub checks the displayed stop lease before pausing and again at Worker pickup',
     'pasteImages alone never authorizes attachment steering, but text steer and ordinary images still work',
     'downgrade before pickup releases the reservation without losing bytes or retrying',
     'unknown steer cannot be replayed as idle sendNow after restart',
@@ -21,7 +22,12 @@ const required={
     'a later interruption before claim invalidates the previous resume'
   ],
   'queue-restart':['overlapping consumers and a lost receipt leave one protected attempt'],
-  'direct-steer':['a mismatched image steer receipt cannot authorize history or replay the upload'],
+  'direct-steer':[
+    'a mismatched image steer receipt cannot authorize history or replay the upload',
+    'a late stop cannot abort a successor on the same SID, even after pickup'
+  ],
+  'direct-worker':['embedded direct Worker without Orca','standalone direct Worker without Orca'],
+  'phone-commands-ui':['PC Escape never stops; only intentional shortcuts and buttons pin the displayed turn'],
   'pc-queue-attachments-steer':[
     'PC queued steer: embedded Mac Worker receives pinned image',
     'PC queued steer: two images with pinned turn',

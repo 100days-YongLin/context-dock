@@ -580,7 +580,7 @@
   }, { capture: true });
 
   document.addEventListener('keydown', (e) => {
-    if (document.querySelector('dialog[open]')) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode===229 || document.querySelector('dialog[open]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && ui.snap) { e.preventDefault(); browseTasks(); return; }
     if (e.key === 'Escape') {
       if (!dropCreate.hidden) closeDropCreate();

@@ -14,7 +14,7 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
   const browser=await launchChromium()
   t.after(()=>browser.close())
   async function fixture(t,{mobile=false,hub=false,width=mobile?375:1440,agent='codex',running=false,question=null,
-    commands=['goal','compact','unsafe'],claim=false,light=false,ttl=900000,empty=false}={}) {
+    commands=['goal','compact','unsafe'],claim=false,light=false,ttl=900000,empty=false,stopTurnId}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?730:880},
       colorScheme:light?'light':'dark',hasTouch:mobile,isMobile:mobile})
     t.after(()=>context.close())
@@ -22,7 +22,7 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
     snap.hubMode=hub?'standalone':'local'
     snap.pages=[page];page.nodes=[node];page.title='StarNote · 版本发布';snap.tabLabels={}
     Object.assign(snap.catalog.hosts[0],{label:'演示 Mac',directEngines:{codex:true,antigravity:true}})
-    Object.assign(node,{parentId:null,title:'离线编辑验收',runtime:'direct',agent,model:'default',host:'local',
+    Object.assign(node,{parentId:null,title:'离线编辑验收',runtime:'direct',agent,model:'default',host:'local',stopTurnId,
       prompt:'',note:'',orcaSessionId:sid,liveState:question?'waiting':running?'working':'done',hasPendingQuestion:!!question})
     const chat={state:node.liveState,commands,pendingQuestion:question,orcaSessionId:sid,
       entries:[{ordinal:1,role:'user',text:'检查离线保存'},{ordinal:2,role:'assistant',text:'已通过 8 项检查。还有 1 项待确认。'}]}
@@ -135,6 +135,52 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
     const posted=p.waitForRequest(req=>req.postDataJSON()?.name==='mindflow.runNode')
     await p.press('#ins-input','Enter')
     assert.equal((await posted).postDataJSON().input.promptOverride,'/tmp/demo.md')
+  })
+  await t.test('PC Escape never stops; only intentional shortcuts and buttons pin the displayed turn',async t=>{
+    const {p,open,node,calls}=await fixture(t,{hub:true,running:true,stopTurnId:'a'.repeat(64)})
+    await open()
+    const input=p.locator('#ins-input')
+    await input.focus()
+    await input.dispatchEvent('keydown',{key:'Escape',isComposing:true,bubbles:true})
+    assert.equal(await p.locator('#inspector.closed').count(),0)
+    await input.press('Escape')
+    await p.waitForSelector('#inspector.closed',{state:'attached'})
+    assert.deepEqual(calls,[])
+    await open()
+    await input.focus()
+    await input.evaluate(el=>{
+      const key={bubbles:true,cancelable:true,code:'Period',key:'>',ctrlKey:true,shiftKey:true}
+      for(const extra of [{isComposing:true},{repeat:true},{keyCode:229}]){
+        el.dispatchEvent(new KeyboardEvent('keydown',{...key,...extra}))
+      }
+      const event=new KeyboardEvent('keydown',key)
+      event.preventDefault()
+      el.dispatchEvent(event)
+      const modal=document.createElement('dialog')
+      document.body.append(modal)
+      modal.show()
+      el.focus()
+      el.dispatchEvent(new KeyboardEvent('keydown',key))
+      modal.remove()
+    })
+    await input.fill('/')
+    await p.waitForSelector('#command-menu')
+    await input.press('Control+Shift+Period')
+    await input.press('Escape')
+    await p.waitForSelector('#command-menu',{state:'hidden'})
+    assert.deepEqual(calls,[])
+    await input.fill('保留草稿')
+    for (const stopSource of ['keyboard','button']) {
+      const receipt=p.waitForResponse(r=>r.request().postDataJSON()?.name==='mindflow.stopNode',{timeout:3500})
+      if (stopSource==='keyboard') await input.press('Control+Shift+Period')
+      else await p.click('#ins-stop-btn')
+      await receipt
+      await p.waitForFunction(()=>!document.querySelector('#ins-stop-btn').disabled)
+      assert.deepEqual(calls.shift(),{name:'mindflow.stopNode',pageId:'source',nodeId:node.id,
+        expectedSessionId:sid,expectedStopTurnId:node.stopTurnId,stopSource})
+      assert.equal(await input.inputValue(),'保留草稿')
+    }
+    assert.deepEqual(calls,[])
   })
   await t.test('running Codex goal pause never goes to queue or prompt',async t=>{
     const {p,open,calls}=await fixture(t,{running:true})

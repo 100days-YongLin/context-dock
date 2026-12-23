@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {directSend,directAgents,directHistory,directAnswer,directStop} from '../mindflow-hub/direct-runtime.mjs'
-import {wireJob,workerJob,runDirect} from '../mindflow-hub/direct-worker.mjs'
+import {wireJob,workerJob,runDirect,stopDirect} from '../mindflow-hub/direct-worker.mjs'
 import {png,gif,webp,jpeg} from './photo-fixture.mjs'
 import {readChatImageDataUrl} from '../mindflow-hub/images.mjs'
 import {hubAccess} from '../mindflow-hub/hub-access.mjs'
@@ -129,6 +129,40 @@ test('one native turn accepts new and selected queue text, with one receipt per 
   await until(()=>agentDone(history))
 })
 async function agentDone(history){return (await history()).state==='done'}
+
+test('a late stop cannot abort a successor on the same SID, even after pickup',async t=>{
+  const {sid,agent,send,resume,marker,history,cwd,trace}=await fixture(t)
+  const first=agent().stopTurnId
+  assert.match(first,/^[a-f0-9]{64}$/)
+  const job=wireJob({type:'stopNode',payload:{orcaSessionId:sid,expectedStopTurnId:first,
+    stopSource:'keyboard'}},{directEngines:{codex:true}})
+  assert.equal(job.type,'direct:stopTurn')
+  assert.equal(workerJob(job),'stopNode')
+  assert.throws(()=>workerJob({...job,payload:{orcaSessionId:sid}}))
+  await send('finish')
+  await until(()=>agentDone(history))
+  await resume()
+  const turn=await until(marker,1500)
+  const current=agent().stopTurnId
+  assert.notEqual(first,current)
+  const registry={abort:()=>assert.fail('broad abort')}
+  await assert.rejects(stopDirect(registry,job.payload),/轮次/)
+  assert.equal(marker(),turn)
+  assert.equal(trace().filter(e=>e.method==='turn/interrupt').length,0)
+  await send('ask',{expectedTurnId:turn})
+  await until(async()=>(await history()).pendingQuestion)
+  assert.equal(agent().stopTurnId,current)
+  const record=()=>JSON.parse(fs.readFileSync(path.join(cwd,'.mindflow-direct-v1',sid+'.json')))
+  assert.equal(record().lastStop,undefined)
+  const before=Date.now()
+  await stopDirect(registry,{...job.payload,expectedStopTurnId:current})
+  await until(async()=>(await history()).state==='interrupted')
+  const audit=record().lastStop
+  assert.deepEqual(audit,{source:'keyboard',at:audit.at})
+  assert.ok(audit.at>=before && audit.at<=Date.now())
+  assert.equal(trace().filter(e=>e.method==='turn/interrupt').length,1)
+  assert.equal(agent().stopTurnId,undefined)
+})
 
 test('pending input and stop close the steer window without answering or launching',async t=>{
   const {sid,send,marker,history,trace}=await fixture(t)

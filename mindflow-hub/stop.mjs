@@ -69,11 +69,24 @@ export async function interruptSession(run,registry,{nodeId,orcaSessionId:sid,en
   return result('requested')
 }
 
-export function stopTarget(state,{pageId,nodeId,expectedSessionId}) {
+// Never trust a graph's saved progress as a stop lease. A legacy Worker
+// advertises only its steer handle, which the Hub can check up to pickup.
+export function bindStop(input,live) {
+  const expected=input.expectedStopTurnId
+  const pin=live?.stopTurnId
+  if (expected!==undefined && (!input.expectedSessionId || typeof expected!=='string' ||
+      !expected || expected!==(pin || live?.steerTurnId))) throw Error('停止目标轮次已变化，请刷新')
+  const stopSource=['button','keyboard','mobile','plan'].includes(input.stopSource)?input.stopSource:'unknown'
+  return {stopSource,...(pin && {expectedStopTurnId:pin})}
+}
+
+export function stopTarget(state,{pageId,nodeId,expectedSessionId,expectedStopTurnId}) {
   const node=state.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===nodeId)
   if (!node || node.kind==='resource') throw Error('未找到目标任务节点')
   requireManaged(node)
   if (expectedSessionId && node.orcaSessionId!==expectedSessionId) throw Error('会话已切换，请刷新')
+  if (expectedStopTurnId!==undefined && (node.planId || node.executionTarget || !expectedSessionId))
+    throw Error('停止目标已变化，请刷新')
   return node
 }
 

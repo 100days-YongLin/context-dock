@@ -145,6 +145,10 @@ function checkSnapshot(payload) {
 // Distinct wire types make old executors reject these jobs before invoking Orca.
 export function wireJob(job,target) {
   const {type,payload}=job
+  if (type==='stopNode' && payload.expectedStopTurnId!==undefined) {
+    if (!isDirectSid(payload.orcaSessionId) || !target.directEngines) throw refuse('停止目标未确认')
+    return {...job,type:'direct:stopTurn'}
+  }
   if (steerRequest(payload)) {
     checkSteer(payload)
     if (type!=='runNode' || target.directEngines?.[payload.node.agent]!==true) throw refuse('当前设备无法执行原生插队')
@@ -185,6 +189,11 @@ export function wireJob(job,target) {
 
 export function workerJob(job) {
   const {type,payload={}}=job
+  if (type==='direct:stopTurn') {
+    if (!isDirectSid(payload.orcaSessionId) || typeof payload.expectedStopTurnId!=='string' ||
+        !/^[a-f0-9]{64}$/.test(payload.expectedStopTurnId)) throw refuse('停止目标未确认')
+    return 'stopNode'
+  }
   if (type==='direct:steer' || steerRequest(payload)) {
     if (type!=='direct:steer') throw refuse('插队需要专用派发')
     checkSteer(payload)
@@ -231,10 +240,12 @@ export function workerJob(job) {
   return type.slice(7)
 }
 
-export async function stopDirect(registry,{nodeId,orcaSessionId:sid}) {
-  registry.abort(nodeId,sid)
+export async function stopDirect(registry,payload) {
+  const {nodeId,orcaSessionId:sid}=payload
+  // A SID-wide abort before the locked comparison could kill a newer run.
+  if (payload.expectedStopTurnId===undefined) registry.abort(nodeId,sid)
   const {directStop}=await import('./direct-runtime.mjs')
-  const result=await directStop(sid)
+  const result=await directStop(sid,payload)
   return {ok:true,mode:result?.mode || 'interrupt',orcaSessionId:sid}
 }
 
@@ -336,8 +347,8 @@ export function preserveProjectGroups(projects,previous=[]) {
 }
 
 export function agentSignature(agents=[]) {
-  return JSON.stringify(agents.map(({orcaSessionId,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
-    [orcaSessionId,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+  return JSON.stringify(agents.map(({orcaSessionId,stopTurnId,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
+    [orcaSessionId,stopTurnId,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
 }
 
 export function receiveHeartbeat(entry,body,wid) {

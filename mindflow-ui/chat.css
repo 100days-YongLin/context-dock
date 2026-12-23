@@ -157,6 +157,16 @@
   .steer-btn { height:28px; padding:0 9px; border-radius:999px; border:1px solid var(--amber); background:var(--amber-soft); color:var(--amber-fg); font-weight:600; flex:none; }
   .steer-btn:hover:not(:disabled) { background:color-mix(in srgb,var(--amber) 26%,transparent); color:var(--amber-fg); }
   .compose-queue { display:flex; flex-direction:column; gap:5px; margin:8px 10px 2px; padding:7px 9px; border-radius:11px; background:var(--card); border:1px solid var(--border); max-height:145px; overflow:hidden; }
+  .queue-resume { display:flex; flex:none; align-items:center; justify-content:space-between; gap:8px; }
+  .queue-resume [role=status] { min-width:0; font-size:12px; line-height:1.4; overflow-wrap:anywhere; }
+  .queue-resume strong { display:block; color:var(--amber-fg); }
+  .queue-resume span { color:var(--muted); }
+  .queue-resume button {
+    flex:none; padding:6px 13px; min-height:34px; border:0; border-radius:9px;
+    font-size:13px; font-weight:600; background:var(--accent); color:white; cursor:pointer;
+  }
+  .queue-resume button:disabled { background:var(--pill); color:var(--muted); cursor:default; }
+  .queue-resume button:enabled:hover { filter:brightness(1.08); }
   .queue-scroll { display:flex; flex-direction:column; gap:5px; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
   .queue-scroll > * { flex:none; }
   .session-pause { color:var(--fg); font-size:13px; line-height:1.45; }

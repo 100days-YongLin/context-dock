@@ -88,7 +88,8 @@ test('chat recovery with isolated direct sessions',{skip:process.env.MINDFLOW_DI
   await t.test('an interrupted turn without a legacy error row still explains the stop',async t=>{
     const {p,calls}=await fixture(t,[user],{liveState:'interrupted',queuePaused:true,messageQueue:[{id:'later',text:'下一步'}]})
     await locate(p)
-    assert.match(await p.innerText('#ins-messages'),/当前轮已停止/)
+    assert.match(await p.innerText('#ins-messages'),/上一轮已停止/)
+    assert.doesNotMatch(await p.innerText('#ins-messages'),/当前轮已停止/)
     assert.equal(await p.locator('.turn-error').count(),0)
     assert.deepEqual(calls,[])
   })

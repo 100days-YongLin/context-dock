@@ -807,7 +807,8 @@ async function projectAction(name,input,pageId,call,device,scope) {
     if (!native(node,source) && !(transfer && scope.execution===true && node.executionUnconfirmed===true &&
         valid(node.executionWorkerId) && sid && input.expectedSessionId===sid)) deny('请核对当前执行会话',409)
     if (!sid && !node.planId) deny('没有可停止的会话')
-    const result=await call(stop,target)
+    const result=await call(stop,{...target,stopSource:'mobile',
+      ...(!transfer && !node.planId && node.stopTurnId && {expectedStopTurnId:node.stopTurnId})})
     return {mode:text(result.mode,32),snapshot:view(result.snapshot,pageId,scope,device)}
   }
   const prompt=value(input.promptOverride).trim()

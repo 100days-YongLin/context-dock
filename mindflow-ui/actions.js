@@ -431,6 +431,13 @@
       if (act === 'stop-inspector-prompt') return void stopInspectorPrompt();
       if (act === 'resume-message-queue') {
         const page=activePage(), node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+        if (actionEl.disabled) return;
+        if (actionEl.hasAttribute('data-stopped-resume')) {
+          const shown=queueTray.mergeTarget;
+          if (!queueTray.contains(actionEl) || !node?.queuePaused || node.sessionBlocked || node.liveState!=='interrupted' ||
+              shown?.key!==queueKey(page.id,node.id) || shown.sid!==node.orcaSessionId || shown.revision!==node.queueRevision)
+            return showToast('会话或待发队列已变化，请重新核对');
+        }
         if (node?.queuePaused || node?.sessionBlocked) void resumeMessageQueue(page,node);
         return;
       }

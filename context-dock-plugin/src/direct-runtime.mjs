@@ -9,6 +9,9 @@ import {directCapabilities,runProvider} from './direct-provider.mjs'
 export {isDirectSid,directCapabilities}
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+// Stable throughout a run, including questions and non-steerable phases.
+// Neither the lock token nor a provider identifier leaves the executor.
+const stopId=d=>d.active?.token ? hash(['stop',d.sid,d.active.token]) : undefined
 const running=new Map()
 // Only the lease owner has the live stdio connection. Never persist or
 // advertise provider thread/turn IDs, or infer steerability from "working".
@@ -158,7 +161,7 @@ export function directAgents() {
   return listSessions(d=>{
     const cwd=sessionDirectory(d)
     const turn=turns.get(d.sid)
-    return {...summary(d),cwd,folderPath:cwd,title:conversationTitle(d.entries),
+    return {...summary(d),cwd,folderPath:cwd,title:conversationTitle(d.entries),stopTurnId:stopId(d),
       ...(steerable(d,turn) && {steerTurnId:turn.id})}
   })
 }
@@ -227,7 +230,7 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
       if (d.agent!=='codex' || command!=='/goal pause' || !d.active.goal || d.active.stop) throw busy()
       if (key) d.requests[key]=fingerprint
       append(d,{kind:'message',role:'user',text})
-      requestStop(d,save)
+      requestStop(d,save,'goal-pause')
       return {orcaSessionId:sid,state:d.state,mode:'requested'}
     }
     // A failed initialization or a sessionless native command can leave only
@@ -448,17 +451,20 @@ export async function directAnswer(sid,questionId,answer) {
   return {orcaSessionId:sid,mode:'steered',answerDelivery:'confirmed',delivery:'confirmed'}
 }
 
-function requestStop(d,save) {
+function requestStop(d,save,source) {
+  if (!d.active.stop) d.lastStop={source,at:Date.now()}
   d.active.stop=true
   d.pendingQuestion=null
   d.state='working'
   save(d)
 }
 
-export async function directStop(sid) {
+export async function directStop(sid,{expectedStopTurnId,stopSource}={}) {
   const mode=transaction(sid,(d,save)=>{
+    if (expectedStopTurnId!==undefined && (typeof expectedStopTurnId!=='string' ||
+        expectedStopTurnId!==stopId(d))) throw Error('停止目标轮次已变化，请刷新')
     if (!d.active) return 'already_done'
-    requestStop(d,save)
+    requestStop(d,save,['button','keyboard','mobile','plan'].includes(stopSource)?stopSource:'unknown')
     return 'requested'
   })
   running.get(sid)?.()

@@ -20,7 +20,7 @@ import { hubQuestionRelay, dispatchQuestionAnswer } from './question-relay.mjs'
 import { hubResponses } from './hub-response.mjs'
 import {serveDelivery} from './direct-delivery-files.mjs'
 import { canHaveQuestion, journalState } from './history.mjs'
-import { stopTarget, stopPlan } from './stop.mjs'
+import { bindStop, stopTarget, stopPlan } from './stop.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import {mobileRequest,phoneImages} from './direct-mobile-images.mjs'
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
@@ -32,7 +32,7 @@ import { webReference, compactInputs, cleanNodeOutputs } from './context.mjs'
  */
 import { wouldCreateCycle,guardMutation, resourceOps, deployOps, mutateDeployTargets, mutateResources, taskInputs, resolveNodeTeam, teamPromptPrefix, syncLiveModel, hasLaunchingChild, bindLaunchedSession } from './team.mjs'
 import { normalizeDuty, setDeskFlag, tabMutations, clearPageTabs, normalizePagePaths, renameTarget } from './labels.mjs'
-import {hubSteer} from './hub-steer.mjs'
+import {hubSteer,turnGuard} from './hub-steer.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, configureNewTask, updateEffort } from './subagent.mjs'
@@ -579,6 +579,7 @@ export function createStandaloneHub({
           launchOptions: {...launchOptions(p,n,ownerHost,workers.get(effectiveHost),isWorkerOnline),...(runtimeOf(n)==='direct' && {modelMissing:false})},
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
+          stopTurnId:isDirectSid(n.orcaSessionId)?live?.stopTurnId:undefined,
           steerTurnId:steer?.turn,steerAttachments:steer?.worker.steerAttachments,
           ...status,...(lastProgress && {lastProgress}),
           pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
@@ -1671,6 +1672,15 @@ export function createStandaloneHub({
   const dispatchHosts=new Map()
   async function executeNodeStop(input) {
     const node=stopTarget(readState(),input)
+    const sid=node.orcaSessionId
+    const live=!node.planId && !node.executionTarget && isDirectSid(sid) ? liveSessionsFor(sid).get(sid) : undefined
+    const fields=bindStop(input,live)
+    const pin=live?.stopTurnId || live?.steerTurnId
+    if (pin) fields[turnGuard]=worker=>{
+      const row=worker.agents?.find(a=>a.orcaSessionId===sid)
+      if (worker.id!==live._workerId || (row?.stopTurnId || row?.steerTurnId)!==pin)
+        throw Error('停止目标轮次已变化，请刷新')
+    }
     if (nativeOnly && !node.executionTarget && node.orcaSessionId && !isDirectSid(node.orcaSessionId))
       throw Error('旧会话只读，未向原设备发送停止指令')
     dispatchJobToWorker.cancelRetry(node.orcaSessionId)
@@ -1683,7 +1693,9 @@ export function createStandaloneHub({
       if (routing.cancelQueuedRun(host,payload.nodeId,node.planId)) return {mode:'aborted'}
       const receipt=planDispatches.get(node.planId+':'+payload.nodeId)
       const sid=receipt ? (await receipt).orcaSessionId : payload.orcaSessionId
-      return interrupt(host,isDirectSid(sid) ? {orcaSessionId:sid} : payload)
+      if (!isDirectSid(sid)) return interrupt(host,payload)
+      const step=liveSessionsFor(sid).get(sid)
+      return interrupt(host,{orcaSessionId:sid,...(step?.stopTurnId && bindStop({stopSource:'plan'},step))})
     })
     else {
       const nodeId=node.id, orcaSessionId=node.orcaSessionId
@@ -1692,8 +1704,8 @@ export function createStandaloneHub({
       const cancelling=legacy?.cancel(input.pageId+'::'+nodeId)
       const owner=!cancelling && orcaSessionId && resolveSessionOwnerHost(node,collectLiveSessionMap())
       if (routing.cancel(input.pageId+'::'+nodeId) || routing.cancelQueuedRun(target,nodeId,undefined,input.pageId)) result={mode:'aborted'}
-      else if (target && target!==owner) result=await interrupt(target,{nodeId})
-      if (owner) result=await interrupt(owner,{nodeId,orcaSessionId})
+      else if (!pin && target && target!==owner) result=await interrupt(target,{nodeId})
+      if (owner) result=await interrupt(owner,{nodeId,orcaSessionId,...(isDirectSid(orcaSessionId) && fields)})
     }
     return {mode:result?.mode || 'already_done',snapshot:buildSnapshot()}
   }

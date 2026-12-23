@@ -186,8 +186,15 @@ for (const embedded of [false,true]) test((embedded?'embedded':'standalone')+' d
   assert.doesNotMatch(JSON.stringify(unsupported),/private diagnostic/)
   assert.equal(unsupported.entries.filter(e=>e.role==='assistant').length,1)
   await run('hold')
-  await api('stopNode',{...target,expectedSessionId:sid})
+  await wait('working')
+  const stopTurnId=view(await api('getSnapshot')).find(n=>n.id===target.nodeId).stopTurnId
+  assert.match(stopTurnId,/^[a-f0-9]{64}$/)
+  const stopInput={...target,expectedSessionId:sid,stopSource:'button'}
+  await assert.rejects(api('stopNode',{...stopInput,expectedStopTurnId:'wrong'}),/轮次/)
+  await api('stopNode',embedded?{...stopInput,expectedStopTurnId:stopTurnId}:{...target,expectedSessionId:sid})
   await wait('interrupted')
+  const {lastStop}=JSON.parse(fs.readFileSync(path.join(root,'.mindflow-direct-v1',sid+'.json')))
+  assert.equal(lastStop.source,embedded?'button':'unknown')
   const handoff={pageId:'p',nodeId:'node_handoff'}
   await mutate('addNode',{...handoff,parentId:'old',runtime:'direct',agent:'codex',host:'fixture',workDir:path.join(root,'missing')})
   await assert.rejects(api('runNode',{...handoff,promptOverride:'test'}),/目录不可用/)

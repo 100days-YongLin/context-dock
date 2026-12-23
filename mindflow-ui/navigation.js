@@ -255,6 +255,25 @@
   }
 
   // Hub aliases resolve to the owning worker. A local Orca env: is a distinct device.
+  async function reviewBlockedQueue(page,node,history) {
+    const revision=node.queueRevision ?? 0, reason=node.sessionBlockReason;
+    const expectedSessionId=node.orcaSessionId;
+    if (!expectedSessionId) return showToast('请先刷新并核对会话绑定');
+    const at=node.sessionBlockedAt;
+    const time=Number.isFinite(at) && at>0 ? '暂停时间 '+new Date(at).toLocaleString()+'。' : '';
+    const detail=history ? time+sessionPauseLabel(node)+'。请核对原会话记录，避免重复发送。'+historyReviewHint(node) :
+      time+sessionPauseHint(sessionPauseLabel(node),chatRuntime(node))+' 恢复不会自动重发。'+
+      (node.messageQueue?.length?'原有待发项请逐条核对，已收到或已在排队的请移除，确认未收到再手动插队。':
+        '当前没有待发项。请逐条核对原会话，确认未收到后再恢复草稿、手动发送。');
+    if (!await askAction(history?'已核对原会话记录？':'已核对会话和待发项？',detail,history?'已核对，解除历史暂停':'已核对，恢复派发')) return;
+    const current=activePage(), live=current?.nodes.find(n=>n.id===node.id);
+    if (current?.id!==page.id || ui.inspectorNodeId!==node.id || !live?.sessionBlocked ||
+        (live.recovery && recoveryNotice(live)?.checking) || live.orcaSessionId!==expectedSessionId || live.sessionBlockedAt!==at || live.sessionBlockReason!==reason ||
+        historicalQueue(live)!==history || (live.queueRevision ?? 0)!==revision || (history && historyReviewIssue(live)))
+      return showToast('会话或待发项已变化，请重新核对');
+    return writeQueue(current,live,{op:'resume',expectedSessionId,reviewed:true,...(history && {expectedQueueRevision:revision})});
+  }
+
   function relayTargetHost(node) {
     if (nativePending(node)) return node.executionWorkerId;
     const owner=node.sessionHost || node.launchedHost;
@@ -326,11 +345,29 @@
     return {input:{...input,expectedTurnId:turn},worker,label:'插队到当前轮'};
   }
 
+  function stoppedResumeAction(page,node,ledger) {
+    const head=node.messageQueue?.[0];
+    if (!node.queuePaused || !head || ledger.revision!==node.queueRevision)
+      return {issue:'待发队列已变化，请刷新'};
+    if (ui.hasUnconfirmedSend?.(page,node) || ledger.unconfirmed?.size ||
+        node.messageQueue.some(q=>q.sendError || q.deliveryState)) return {issue:'请先核对异常待发项和原会话'};
+    if (node.stopTurnId || node.executionAttempt || node.planId || node.handoffFrom)
+      return {issue:'请先核对任务和停止状态'};
+    return directQueueAction(node,head,ledger);
+  }
+
+  function stoppedResumeBar(page,node,ledger,reviewing) {
+    const {issue}=stoppedResumeAction(page,node,ledger);
+    const status=reviewing?'正在恢复派发':issue?'待发队列已暂停':node.messageQueue.length+' 条消息等待发送';
+    const hint=reviewing?'正在核对队列状态':issue || '继续后按队列顺序发送';
+    return `<div class="queue-resume"><div role="status"><strong>${status}</strong><span id="queue-resume-hint">${esc(hint)}</span></div>
+      <button type="button" data-action="resume-message-queue" data-stopped-resume aria-describedby="queue-resume-hint"
+        ${issue || reviewing?'disabled':''}>${reviewing?'恢复中…':'继续发送'}</button></div>`;
+  }
+
   function resumePausedQueue(page,node) {
     if (node.liveState!=='interrupted' || !directQueueOwner(node)) return writeQueue(page,node,{op:'resume'});
-    const ledger=reconcileNodeQueue(page.id,node), head=node.messageQueue?.[0];
-    if (!node.queuePaused || !head) return showToast('待发队列已变化，请刷新');
-    const action=directQueueAction(node,head,ledger);
+    const action=stoppedResumeAction(page,node,reconcileNodeQueue(page.id,node));
     if (action.issue) return showToast(action.issue);
     return writeQueue(page,node,{op:'resume',...action.input});
   }
@@ -708,7 +745,7 @@
     const stopping=visible && ui.stoppingNodes.has(node.id);
     stop.hidden=!visible;
     stop.disabled=stopping;
-    stop.title=stopping?'正在停止…':'停止当前运行 (Esc)';
+    stop.title=stopping?'正在停止…':'停止当前运行 (⌘/Ctrl + Shift + .)';
     const icon=stopping?'spinner':'stop';
     if (stop.dataset.icon!==icon) { stop.innerHTML=ICONS[icon]; stop.dataset.icon=icon; }
     send.hidden=isLegacyCodex(node) || visible && Boolean(node.planId || (!composer.value.trim() && !images.length));

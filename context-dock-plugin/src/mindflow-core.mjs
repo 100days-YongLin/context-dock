@@ -29,7 +29,7 @@ import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTa
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
 import { DEFAULT_MODELS, configureNewTask, updateEffort, effortOptions, launchWithEffort } from './subagent.mjs'
-import { createDispatchRegistry, interruptSession, stopTarget, stopPlan } from './stop.mjs'
+import { bindStop, createDispatchRegistry, interruptSession, stopTarget, stopPlan } from './stop.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -537,7 +537,7 @@ function buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,summar
       }
 
       return {
-        planId:'',...node,steerTurnId:localTurn(node,live),
+        planId:'',...node,steerTurnId:localTurn(node,live),stopTurnId:live?.stopTurnId,
         ...(directNode(node) && {runtime:'direct'}),
         ...(nativeOnly && !directNode(node) && {readOnly:true}),
         sessionHost: node.orcaSessionId ? owner : node.host,
@@ -638,10 +638,13 @@ export async function stopMindflowNode(vaultDir,input) {
     const plan=readJsonSafe(path.join(root,'plans.json'),null)?.plans?.find(p=>p.id===node.planId)
     if (!plan || plan.steps.some(s=>s.kind!=='human' && s.runtime!=='direct')) throw Error(legacyReadOnly)
   }
+  const current=sid=>isDirectSid(sid) && directAgents().find(a=>a.orcaSessionId===sid)
+  const fields=bindStop(input,current(node.orcaSessionId))
   localQueue(root).setPaused(input,true)
   localBots(root).suppressTurn(input)
   const interrupt=async(host,payload)=>{
-    if (isDirectSid(payload.orcaSessionId)) return stopDirect(localDispatches,payload)
+    if (isDirectSid(payload.orcaSessionId)) return stopDirect(localDispatches,{...payload,
+      ...(node.planId?bindStop({stopSource:'plan'},current(payload.orcaSessionId)):fields)})
     return interruptSession(runOrcaJson,localDispatches,{
       ...payload,environment:host?.startsWith('env:') ? host.slice(4) : ''
     })

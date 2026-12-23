@@ -572,12 +572,13 @@ export function createStandaloneHub({
               : firstOnlineHostId
         }
 
+        const steer=steering.proof(n)
         return {
           planId:'',...execution.publicNode(n,raw,p),...tasks.capabilities(p,n,taskBindings),runtime:runtimeOf(n), outputs:cleanNodeOutputs(n.outputs),
           launchOptions: {...launchOptions(p,n,ownerHost,workers.get(effectiveHost),isWorkerOnline),...(runtimeOf(n)==='direct' && {modelMissing:false})},
           host: effectiveHost,
           sessionHost: n.orcaSessionId ? ownerHost : effectiveHost,
-          steerTurnId:steering.proof(n)?.turn,
+          steerTurnId:steer?.turn,steerAttachments:steer?.worker.steerAttachments,
           ...status,...(lastProgress && {lastProgress}),
           pendingQuestionTitle:live?.pendingQuestionTitle,hasPendingQuestion:!!live?.hasPendingQuestion,pendingQuestionKey:live?.pendingQuestionKey || '',
           lastAssistantMessage: live?.lastAssistantMessage || n.lastAssistantMessage || ''
@@ -1141,7 +1142,7 @@ export function createStandaloneHub({
         const prevTurns=JSON.stringify(prev?.agents?.map(a=>a.steerTurnId))
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
         desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
-        const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable])
+        const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable,entry.steerAttachments])
         // Older Orca workers report the enclosing running turn alongside the question.
         for (const a of Array.isArray(body.agents)?body.agents:[]) {
           if (a?.state==='working' && a.hasPendingQuestion && !isDirectSid(a.orcaSessionId) && !isCodexThread(a))
@@ -1300,7 +1301,7 @@ export function createStandaloneHub({
         })
 
         const turnsChanged=prevTurns!==JSON.stringify(entry.agents.map(a=>a.steerTurnId))
-        if (turnsChanged || accessChanged || !wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
+        if (turnsChanged || accessChanged || !wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable,entry.steerAttachments]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
         else if (updatedState.botTargets?.length) broadcastChanged(true)
         const agents=collectLiveSessionMap()
         if (nativeOnly) for (const sid of agents.keys()) if (!isDirectSid(sid)) agents.delete(sid)

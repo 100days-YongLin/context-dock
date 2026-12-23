@@ -651,7 +651,7 @@ export function startMindflowWorkerConnector({
         capabilities: { directCommands:true, refreshDirect:true, ...device, nativeOnly, nativeCatalog:nativeOnly || nativeCodex, orcaAvailable:!agentRes.offline,
           backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
           ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
-          chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true,steerAttachments:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
           feishuSync: vaultTel.hasFeishuSync
         },
         agents,

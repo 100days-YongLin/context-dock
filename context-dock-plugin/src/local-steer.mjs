@@ -3,7 +3,7 @@ import {runDirect} from './direct-worker.mjs'
 import {stoppedQueueSession,liveTurn,steerPayload,steerPolicy,refuse} from './direct-steer-policy.mjs'
 import {validateDirect} from './local-engines.mjs'
 
-const worker={id:'local',pasteImages:true,pasteFiles:true}
+const worker={id:'local',pasteImages:true,pasteFiles:true,steerAttachments:true}
 const current=node=>directAgents().find(a=>a.orcaSessionId===node.orcaSessionId)
 export function localResumeLive(node) {
   if ([node.host,node.sessionHost,node.launchedHost].some(h=>h && !['local','auto'].includes(h))) return

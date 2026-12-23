@@ -359,6 +359,7 @@ export function receiveHeartbeat(entry,body,wid) {
   entry.chatHandoff = body.capabilities?.chatHandoff === true
   entry.legacyHandoff = !Object.hasOwn(body.capabilities || {},'chatHandoff')
   entry.pasteImages = body.capabilities?.pasteImages === true
+  entry.steerAttachments = body.capabilities?.steerAttachments === true
   entry.pasteFiles = body.capabilities?.pasteFiles === true
   entry.managedInputs = body.capabilities?.managedInputs === true
   entry.orcaAvailable=body.capabilities?.orcaAvailable!==false

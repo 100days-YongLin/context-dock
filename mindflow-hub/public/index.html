@@ -7890,6 +7890,8 @@ SOFTWARE.
     // The live turn does not advertise Antigravity attachment capabilities.
     if (node.agent==='antigravity' && (images || files))
       return hold('当前 Antigravity 轮次仅开放普通文本插队，附件将保留在待发队列','附件等待派发');
+    if ((images || files) && hub && node.steerAttachments!==true)
+      return hold('执行设备未声明支持附件插队，已保留正常待发。请更新目标设备的 Worker','附件仅排队');
     if ((images || files) && (!worker || item.expectedHost!==worker))
       return hold('待发附件所属设备未确认，请刷新核对','附件待核对');
     if (item.images?.length || item.files?.length || cached &&

@@ -602,7 +602,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         activity:transport.activity(),
         selectionAck,
         capabilities: { directCommands:true, refreshDirect:true, ...device, ...projects.capabilities, nativeOnly,
-          backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(), orcaAvailable:!agentRes.offline, chatHandoff:!nativeOnly, taskHandoff:true, pasteImages:true, pasteFiles:true, rename: !nativeOnly, managedInputs: true,
+          backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(), orcaAvailable:!agentRes.offline, chatHandoff:!nativeOnly, taskHandoff:true, pasteImages:true, pasteFiles:true,steerAttachments:true, rename: !nativeOnly, managedInputs: true,
           feishuSync: true
         },
         agents,

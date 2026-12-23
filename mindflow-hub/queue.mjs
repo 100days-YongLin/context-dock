@@ -1,5 +1,5 @@
 import {mobileRequest,phoneImages} from './direct-mobile-images.mjs'
-import {stoppedQueueSession} from './direct-steer-policy.mjs'
+import {stoppedQueueSession,UnsupportedSteerAttachments} from './direct-steer-policy.mjs'
 import {isDirectSid} from './direct-store.mjs'
 import {cancelCheck} from './direct-delivery-proof.mjs'
 import {assertAvailable,reviewSession,busy} from './delivery.mjs'
@@ -548,8 +548,11 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
       remove(input)
     } catch (err) {
       if (turn && !marked && err.notSent) throw err
+      // A different Worker may take over between reservation and pickup. Never
+      // infer non-delivery from a remote error string or an ambiguous receipt.
+      const unsupported=turn && marked && err instanceof UnsupportedSteerAttachments
       // A fresh journal can still be busy after a stale idle heartbeat. Nothing was launched.
-      if (!steer && (err.sessionBusy || err.message?.endsWith(handoffBusy))) {
+      if (unsupported || !steer && (err.sessionBusy || err.message?.endsWith(handoffBusy))) {
         if (marked) save(s=>{
           const pending=queue(s,input,true).find(q=>q.id===itemId)
           if (pending && !target(s,input).sessionBlocked && pending.sendError==='投递结果待核对，请检查原会话') {
@@ -558,6 +561,7 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
           }
           return s
         })
+        if (unsupported) throw err
         return
       }
       save(state=>{
@@ -570,7 +574,7 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
             pending.deliveryState=definite && (!previous || priorState==='notSent')?'notSent':'unknown'
           }
           pending.sendError=target(state,input).sessionBlocked ? target(state,input).sessionBlockReason : /^待发消息所属|无法读取原会话|不支持对话接力|未确认接力会话/.test(err.message)
-            ? err.message.slice(0,220) : '发送失败，请检查附件或重试'
+            ? err.message.slice(0,220) : turn && marked ? '插队结果未确认，请核对原会话，勿重复发送' : '发送失败，请检查附件或重试'
         }
         return state
       })

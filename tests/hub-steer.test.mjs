@@ -133,7 +133,7 @@ test('even the bound parent cannot steer a direct delegation or a delegated queu
   assert.equal((await api('worker/activity?workerId=book')).pendingMutations,0)
 })
 
-const caps={pasteImages:true}
+const caps={pasteImages:true,steerAttachments:true}
 const attachments={images:[gif,png]}
 const enqueue={...target,op:'enqueue',itemId:'q_desktop',text:'review',...attachments}
 const desktop={pageId:'p',nodeId:'n',op:'sendNow',itemId:enqueue.itemId}
@@ -605,4 +605,56 @@ test('Carbon queue retains the original message on an ambiguous provider result 
     assert.deepEqual(read().messageQueue.map(q=>q.text),['first','second'])
     assert.ok(read().messageQueue[1].sendError)
   }
+})
+
+const oldWorker={pasteImages:true,pasteFiles:true}
+test('pasteImages alone never authorizes attachment steering, but text steer and ordinary images still work',async t=>{
+  const {beat,call,read,snapshot,unclaimed,take,finish}=await fixture(t)
+  await beat(agent,'book','full',oldWorker)
+  assert.equal((await call(enqueue)).ok,true)
+  const before=read()
+  for (const steerAttachments of [undefined,false,'true']) {
+    await beat(agent,'book','full',{...oldWorker,steerAttachments})
+    assert.equal((await snapshot()).steerAttachments,false)
+    const result=await call({...now,itemId:desktop.itemId,expectedQueueRevision:before.queueRevision})
+    assert.match(result.error,/附件插队.*保留.*更新/)
+    await unclaimed(0)
+    assert.deepEqual(read(),before)
+  }
+  const text=call({...now,expectedQueueRevision:before.queueRevision})
+  const first=await take(text)
+  assert.equal(first.type,'direct:steer')
+  await finish(first)
+  assert.equal((await text).ok,true)
+  await beat({...agent,state:'done',steerTurnId:undefined,updatedAt:500},'book','full',oldWorker)
+  const normal=call({...desktop,expectedSessionId:sid,expectedQueueRevision:read().queueRevision})
+  const second=await take(normal)
+  assert.equal(second.type,'direct:runNode')
+  assert.deepEqual(second.payload.images,attachments.images)
+  await finish(second,{result:{workerId:'book',orcaSessionId:sid,delivery:'confirmed'}})
+  assert.equal((await normal).ok,true)
+})
+
+test('downgrade before pickup releases the reservation without losing bytes or retrying',async t=>{
+  const {call,beat,read,snapshot,unclaimed,take,finish}=await fixture(t)
+  await beat(agent,'book','full',caps)
+  assert.equal((await snapshot()).steerAttachments,true)
+  assert.equal((await call(enqueue)).ok,true)
+  const before=read()
+  const pending=call(desktop)
+  await unclaimed()
+  assert.deepEqual((await beat(agent,'book','full',oldWorker)).jobs,[])
+  assert.match((await pending).error,/附件插队.*保留/)
+  assert.deepEqual(read().messageQueue,before.messageQueue)
+  assert.equal((await snapshot()).steerAttachments,false)
+  await beat(agent,'book','full',caps)
+  await unclaimed(0)
+  const retry=call(desktop)
+  const job=await take(retry)
+  assert.deepEqual(job.payload.images,attachments.images)
+  await finish(job,{ok:false,error:'执行设备未声明支持附件插队'})
+  assert.equal((await retry).ok,false)
+  assert.match(read().messageQueue.at(-1).sendError,/未确认.*勿重复发送/)
+  assert.equal((await call(desktop)).ok,false)
+  await unclaimed(0)
 })

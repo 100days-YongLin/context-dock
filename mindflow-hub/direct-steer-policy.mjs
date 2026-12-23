@@ -13,11 +13,17 @@ export function prompt(text,images,files) {
   if (typeof text!=='string') return ''
   return text.trim() || (files?.length?'请查看并处理所附文件。':images?.length?'请查看附图。':'')
 }
+// Only a local pre-dispatch refusal can restore an item to normal FIFO delivery.
+export class UnsupportedSteerAttachments extends Error {
+  notSent=true
+}
 export function checkAttachments(worker,images,files) {
+  if ((images?.length || files?.length) && worker.steerAttachments!==true)
+    throw new UnsupportedSteerAttachments('执行设备未声明支持附件插队，已保留正常待发。请更新目标设备的 Worker')
   if (files?.length && !worker.pasteFiles)
-    throw Object.assign(Error('执行设备未确认支持文件附件，请更新 Worker'),{notSent:true})
+    throw new UnsupportedSteerAttachments('执行设备未确认支持文件附件，已保留待发，请更新 Worker')
   if (images?.length && !worker.pasteImages)
-    throw Object.assign(Error('执行设备未确认支持图片，请更新 Worker'),{notSent:true})
+    throw new UnsupportedSteerAttachments('执行设备未确认支持图片，已保留待发，请更新 Worker')
 }
 function direct(n) {
   try { return ['codex','antigravity'].includes(n.agent) && runtimeOf(n)==='direct' } catch { return false }

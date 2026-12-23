@@ -13,7 +13,7 @@ const pins={pageId:'p',nodeId:'n',itemId:'q',op:'sendNow',expectedSessionId:sid,
 
 function fixture(patch={},item={}) {
   const node={id:'n',agent:'codex',runtime:'direct',host:'book',orcaSessionId:sid,liveState:'working',
-    steerTurnId:turn,queueRevision:7,messageQueue:[{id:'q',text:'检查附件',expectedSessionId:sid,expectedHost:'book',
+    steerTurnId:turn,steerAttachments:true,queueRevision:7,messageQueue:[{id:'q',text:'检查附件',expectedSessionId:sid,expectedHost:'book',
       imageMeta:[{name:'z.png'},{name:'a.png'}],fileMeta:[],...item}],...patch}
   const page={id:'p',nodes:[node]}, requests=[],notes=[],refreshes=[],optimisticSends=new Map()
   let handler,button
@@ -187,4 +187,22 @@ test('continue pins the stopped queue once and refuses pending questions',async(
   f.requests[0].resolve(f.receipt({queuePaused:false}))
   await first
   assert.equal(f.composer.value,'保留草稿')
+})
+
+test('old Hub or Worker only blocks busy attachment steer, preserving draft and ordinary sending',async()=>{
+  for (const steerAttachments of [false,undefined]) {
+    const f=fixture({steerAttachments})
+    assert.ok(f.button.disabled)
+    assert.match(f.tray.html,/附件仅排队/)
+    assert.match(f.tray.html,/更新目标设备/)
+    await f.click()
+    assert.equal(f.requests.length,0)
+    assert.equal(f.node.messageQueue[0].imageMeta.length,2)
+    assert.equal(f.composer.value,'保留草稿')
+    assert.equal(fixture({steerAttachments},{imageMeta:[]}).button.disabled,false)
+    assert.equal(fixture({steerAttachments,liveState:'done',steerTurnId:undefined}).button.disabled,false)
+    f.node.steerAttachments=true
+    f.render()
+    assert.equal(f.button.disabled,false)
+  }
 })

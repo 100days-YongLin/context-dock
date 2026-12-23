@@ -293,7 +293,11 @@
       return hold('待发项所属会话或设备未确认，请撤回核对');
     const input={expectedSessionId:sid,expectedQueueRevision:revision};
     if (!busy) {
-      if (turn || !['idle','done','failed'].includes(node.liveState)) return hold('请刷新核对当前轮次');
+      if (node.liveState==='interrupted' && (node.queueFailure || node.running || node.working || node.busy ||
+          node.dispatching || node.launching || node.active || node.hasPendingDispatch || ui.busyNodes?.has(node.id) ||
+          ui.stoppingNodes?.has(node.id) || item.expectedSessionId!==sid || node.messageQueue.some(q=>q.sendError || q.deliveryState)))
+        return hold('请刷新核对停止状态和待发项');
+      if (turn || !['idle','done','failed','interrupted'].includes(node.liveState)) return hold('请刷新核对当前轮次');
       return {input,worker,label:'立即发送'};
     }
     const problem=directTurnIssue(node);
@@ -318,6 +322,15 @@
         item.role && item.role!=='user' || item.kind && item.kind!=='message')
       return hold('当前轮仅支持普通待发消息插队');
     return {input:{...input,expectedTurnId:turn},worker,label:'插队到当前轮'};
+  }
+
+  function resumePausedQueue(page,node) {
+    if (node.liveState!=='interrupted' || !directQueueOwner(node)) return writeQueue(page,node,{op:'resume'});
+    const ledger=reconcileNodeQueue(page.id,node), head=node.messageQueue?.[0];
+    if (!node.queuePaused || !head) return showToast('待发队列已变化，请刷新');
+    const action=directQueueAction(node,head,ledger);
+    if (action.issue) return showToast(action.issue);
+    return writeQueue(page,node,{op:'resume',...action.input});
   }
 
   function confirmQueueReview(node,withdraw) {

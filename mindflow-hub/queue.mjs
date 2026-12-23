@@ -1,4 +1,5 @@
 import {mobileRequest,phoneImages} from './direct-mobile-images.mjs'
+import {stoppedQueueSession} from './direct-steer-policy.mjs'
 import {isDirectSid} from './direct-store.mjs'
 import {cancelCheck} from './direct-delivery-proof.mjs'
 import {assertAvailable,reviewSession,busy} from './delivery.mjs'
@@ -71,7 +72,7 @@ function duplicate(state,node,input) {
 }
 
 // Store binary payloads outside the graph, scoped to one Hub or vault.
-export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,save,send,changed=()=>{}}) {
+export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,dir,read,save,send,changed=()=>{}}) {
   const cache = new Map(), sending = new Set()
   const payloadPath = id => {
     if (!/^q_[a-z0-9_-]+$/i.test(id)) throw Error('无效的排队消息标识')
@@ -184,11 +185,19 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
     return archived
   }
 
+  // Bind a stop acknowledgement to one head and one observed interruption.
+  const stopKey=(node,live)=>'stop:'+digest([node.orcaSessionId,live.lastActivityAt || live.updatedAt,node.messageQueue[0].id])
   // A resume acknowledges exactly one failed turn. Consume the acknowledgement
   // before dispatch so a stale heartbeat cannot drain a second queued command.
   function guardFailure(input,node,live) {
     // During reconnect a missing journal is not evidence of successful completion.
     if (node.sessionBlocked || live?.hasPendingQueue || live?.hasPendingQuestion || (node.orcaSessionId && !live?.state)) return true
+    if (isDirectSid(node.orcaSessionId) && live?.state==='interrupted') {
+      if (stoppedQueueSession(node,live) && node.messageQueue?.length &&
+          node.queueResumeKey===stopKey(node,live)) return false
+      setPaused(input,true)
+      return true
+    }
     if (live?.state!=='failed') return false
     const key=node.orcaSessionId+':'+(live.failureKey || live.lastError || 'failed')
     if (node.queueResumeKey===key) return false
@@ -220,8 +229,11 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
     if (Boolean(node.queuePaused)===paused || (paused && !node.messageQueue?.length)) return
     save(state=>{
       queue(state,input,true)
-      if (paused) target(state,input).queuePaused=true
-      else {
+      if (paused) {
+        const current=target(state,input)
+        current.queuePaused=true
+        if (current.queueResumeKey?.startsWith('stop:')) delete current.queueResumeKey
+      } else {
         delete target(state,input).queuePaused
         delete target(state,input).queueFailure
       }
@@ -570,7 +582,9 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
   function mutationTarget(state,input) {
     const node=target(state,input)
     // Omitted by legacy clients. An explicit empty ID pins an unbound node.
-    if (input.op==='enqueue' && input.expectedSessionId!==undefined &&
+    if (input.op==='resume' && input.expectedQueueRevision!==undefined &&
+        input.expectedQueueRevision!==(node.queueRevision ?? 0)) throw Error('待发队列已变化，请刷新')
+    if (['enqueue','resume'].includes(input.op) && input.expectedSessionId!==undefined &&
         input.expectedSessionId!==(node.orcaSessionId ?? '')) throw Error('会话已切换，请刷新')
     return node
   }
@@ -620,6 +634,19 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,dir,read,sa
         if (clientId && duplicate(state,node,input)) return state
         if (op==='enqueue' && node.handoffFrom && (input.dispatchedBy || /^\s*\//.test(input.text || '')))
           throw Error('接力首发请先发送普通任务消息')
+        if (op==='resume' && node.queuePaused && !node.sessionBlocked && !node.queueFailure &&
+            node.messageQueue?.length && isDirectSid(node.orcaSessionId) && resumeLive) {
+          const live=resumeLive(node,input.pageId)
+          if (!live && input.expectedQueueRevision!==undefined) throw Error('无法确认会话已停止，请刷新后核对提问和队列')
+          if (live?.state==='interrupted') {
+            const head=node.messageQueue[0]
+            if (!stoppedQueueSession(node,live) || head.expectedSessionId!==node.orcaSessionId ||
+                node.messageQueue.some(q=>q.sendError || q.deliveryState || sending.has(q.id)))
+              throw Error('待发状态未确认，请先核对原会话')
+            checkBinding(node,head)
+            node.queueResumeKey=stopKey(node,live)
+          }
+        }
         const items=queue(state,input,true)
         if (op==='resume' && reviewSession(state,node,input)) return state
         if (op==='enqueue' && input.dispatchedBy) assertAvailable(state,node.orcaSessionId)

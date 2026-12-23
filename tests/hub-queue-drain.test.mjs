@@ -165,3 +165,105 @@ test('only an explicitly unbound follower inherits the confirmed first launch',a
   assert.equal(follower.expectedSessionId,direct)
   assert.equal(follower.expectedHost,'owner')
 })
+
+const stopped={orcaSessionId:direct,state:'interrupted',runtime:'direct',agent:'codex',updatedAt:200}
+const binding={pageId:'p',nodeId:'n',expectedSessionId:direct}
+const stoppedItems=['first','second'].map((text,i)=>({id:'q_stopped_'+i,text,createdAt:i+1,
+  expectedSessionId:direct,expectedHost:'owner',imageMeta:[],fileMeta:[]}))
+const directQueue={runtime:'direct',orcaSessionId:direct,workDir:'/fixture',messageQueue:stoppedItems,queueRevision:3}
+
+test('stop and merge keep the FIFO paused until resume authorizes one interrupted head',async t=>{
+  const {api,beat,read,pending,finish}=await fixture(t,directQueue)
+  await beat([{...stopped,state:'working',updatedAt:100}])
+  const stop=api('request',{name:'mindflow.stopNode',input:binding})
+  const [interrupt]=(await api('worker/poll?workerId=owner')).jobs
+  assert.match(interrupt.type,/stopNode/)
+  await api('worker/result',{jobId:interrupt.jobId,workerId:'owner',ok:true,result:{workerId:'owner',mode:'requested'}})
+  await stop
+  assert.equal(read().queuePaused,true)
+  const queue=op=>api('request',{name:'mindflow.queue',input:{...binding,op,expectedQueueRevision:read().queueRevision}})
+  await queue('merge')
+  assert.equal(read().queuePaused,true)
+  assert.equal(read().messageQueue[0].text,'first\n\nsecond')
+  await beat([stopped])
+  assert.equal((await pending()).unclaimed,0)
+  await queue('resume')
+  const [job]=(await api('worker/poll?workerId=owner')).jobs
+  assert.equal(job.type,'direct:runNode')
+  assert.equal(job.payload.node.orcaSessionId,direct)
+  assert.equal(job.payload.node.prompt,'first\n\nsecond')
+  assert.ok(!job.payload.steer)
+  await finish(job)
+  await beat([stopped])
+  assert.equal((await pending()).unclaimed,0)
+})
+
+test('resuming a running queue cannot authorize dispatch on a subsequent interruption',async t=>{
+  const {api,beat,read,pending}=await fixture(t,{...directQueue,queuePaused:true})
+  await beat([{...stopped,state:'working',updatedAt:100}])
+  await api('request',{name:'mindflow.queue',input:{...binding,op:'resume',expectedQueueRevision:3}})
+  assert.ok(!read().queuePaused)
+  assert.equal((await pending()).unclaimed,0)
+  await beat([stopped])
+  assert.equal((await pending()).unclaimed,0)
+  assert.equal(read().queuePaused,true)
+})
+
+test('interrupted alone, stale resume, an active lease and pending approvals cannot release a queue',async t=>{
+  const {api,beat,read,pending}=await fixture(t,directQueue)
+  await beat([stopped])
+  assert.equal((await pending()).unclaimed,0)
+  assert.equal(read().queuePaused,true)
+  const queue=(op,rev)=>api('request',{name:'mindflow.queue',input:{...binding,op,
+    ...(op==='sendNow' && {itemId:stoppedItems[0].id}),expectedQueueRevision:rev}})
+  await assert.rejects(queue('resume',3),/队列已变化/)
+  for (const patch of [{busy:true},{hasPendingQuestion:true},{pendingApproval:true},
+    {steerTurnId:'stale'},{hasPendingQueue:true},{dispatching:true},{blocked:true}]) {
+    await beat([{...stopped,...patch}])
+    for(const op of ['resume','sendNow']) await assert.rejects(queue(op,read().queueRevision),/无法确认/)
+    assert.equal(read().queuePaused,true)
+    assert.deepEqual(read().messageQueue,stoppedItems)
+    assert.equal((await pending()).unclaimed,0)
+  }
+})
+
+test('explicit sendNow after a stop sends just the selected item, leaving the rest paused',async t=>{
+  const {api,beat,read,pending}=await fixture(t,{...directQueue,queuePaused:true})
+  await beat([stopped])
+  const send=api('request',{name:'mindflow.queue',input:{...binding,op:'sendNow',itemId:stoppedItems[1].id,expectedQueueRevision:3}})
+  const [job]=(await api('worker/poll?workerId=owner')).jobs
+  assert.equal(job.type,'direct:runNode')
+  assert.equal(job.payload.node.prompt,'second')
+  await api('worker/result',{jobId:job.jobId,workerId:'owner',ok:true,result:{workerId:'owner',orcaSessionId:direct,delivery:'confirmed'}})
+  await send
+  assert.deepEqual(read().messageQueue,[stoppedItems[0]])
+  assert.equal(read().queuePaused,true)
+  await beat([stopped])
+  assert.equal((await pending()).unclaimed,0)
+})
+
+
+test('an occupied stopped session stays blocked even on explicit queue operations',async t=>{
+  const {api,beat,read,pending}=await fixture(t,{...directQueue,queuePaused:true})
+  await beat([{...stopped,sessionOccupied:true}])
+  for(const op of ['resume','sendNow']) {
+    await assert.rejects(api('request',{name:'mindflow.queue',input:{...binding,op,
+      ...(op==='sendNow' && {itemId:stoppedItems[0].id}),expectedQueueRevision:read().queueRevision}}),/占用|核对/)
+    assert.equal(read().queuePaused,true)
+    assert.equal(read().sessionBlocked,true)
+    assert.equal((await pending()).unclaimed,0)
+  }
+})
+
+test('a later interruption before claim invalidates the previous resume',async t=>{
+  const {api,beat,read,pending}=await fixture(t,{...directQueue,queuePaused:true})
+  await beat([stopped])
+  await api('request',{name:'mindflow.queue',input:{...binding,op:'resume',expectedQueueRevision:3}})
+  assert.equal((await pending()).unclaimed,1)
+  const later={...stopped,updatedAt:400}
+  assert.deepEqual((await beat([later])).jobs,[])
+  await beat([later])
+  assert.equal((await pending()).unclaimed,0)
+  assert.equal(read().queuePaused,true)
+  assert.deepEqual(read().messageQueue,stoppedItems)
+})

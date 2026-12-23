@@ -295,3 +295,32 @@ for (const agent of ['antigravity','codex']) test('local '+agent+' steers the le
     assert.deepEqual(fs.readFileSync(path.join(cwd,'steers'),'utf8').trim().split('\n').map(JSON.parse),['adjust','queued'])
   } finally { await api('stopNode',{...task,expectedSessionId:sid}) }
 })
+
+for(const op of ['resume','sendNow'])test('local stopped turn retains a merged queue until '+op,async t=>{
+  const {api,mutate,cwd}=await standalone(t)
+  const page=(await mutate('addPage',{workDir:cwd})).pages.at(-1)
+  const task={pageId:page.id,nodeId:page.nodes[0].id}
+  await mutate('updateNode',{...task,agent:'codex',runtime:'direct',model:'default'})
+  const node=s=>s.pages.at(-1).nodes[0]
+  const snap=async()=>node(await api('getSnapshot',{}))
+  const first=node(await api('runNode',{...task,runtime:'direct',promptOverride:'wait-until-stop'}))
+  const target={...task,expectedSessionId:first.orcaSessionId}
+  const queue=(op,extra)=>api('queue',{...target,op,...extra})
+  for(const text of ['first','second'])await queue('enqueue',{text})
+  await api('stopNode',target)
+  for(let i=0;i<80 && (await snap()).liveState!=='interrupted';i++)await delay(20)
+  const stopped=await snap()
+  assert.equal(stopped.liveState,'interrupted')
+  assert.equal(stopped.queuePaused,true)
+  const merged=node((await queue('merge',{expectedQueueRevision:stopped.queueRevision})).snapshot)
+  assert.equal(merged.queuePaused,true)
+  assert.deepEqual(merged.messageQueue.map(q=>q.text),['first\n\nsecond'])
+  await assert.rejects(queue(op,{itemId:merged.messageQueue[0].id,expectedQueueRevision:stopped.queueRevision}),/队列|轮次/)
+  assert.equal((await snap()).queuePaused,true)
+  await queue(op,{expectedQueueRevision:merged.queueRevision,...(op==='sendNow' && {itemId:merged.messageQueue[0].id})})
+  for(let i=0;i<120 && (await snap()).messageQueue.length;i++)await delay(35)
+  assert.equal((await snap()).messageQueue.length,0)
+  const history=await api('readChat',target)
+  assert.equal(history.entries.filter(e=>e.role==='user' && e.text==='first\n\nsecond').length,1)
+  assert.equal(fs.readFileSync(path.join(cwd,'calls'),'utf8').trim().split('\n').length,2)
+})

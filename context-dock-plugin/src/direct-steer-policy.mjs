@@ -5,8 +5,8 @@ import {mobileRequest} from './direct-mobile-images.mjs'
 const turnId=id=>typeof id==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
 const valid=id=>typeof id==='string' && id.length>0 && id.length<=512 && id.trim()===id && !/[\p{C}\p{Zl}\p{Zp}]/u.test(id)
 export const refuse=node=>{throw Object.assign(Error('无法确认当前 '+(node.agent==='antigravity'?'Antigravity':'Codex')+' 轮次，请刷新后核对任务、提问和队列'),{notSent:true})}
-const pending=n=>n.hasPendingQuestion || n.pendingQuestion || n.pendingQuestionKey || n.hasPendingApproval ||
-  n.pendingApproval || n.hasPendingQueue || n.journal?.hasPendingQueue || n.queuePaused || n.sessionBlocked ||
+const pending=(n,allowPause=false)=>n.hasPendingQuestion || n.pendingQuestion || n.pendingQuestionKey || n.hasPendingApproval ||
+  n.pendingApproval || n.hasPendingQueue || n.journal?.hasPendingQueue || (!allowPause && n.queuePaused) || n.sessionBlocked ||
   n.sessionOccupied || n.blocked || n.readOnly || n.archived || n.hidden || n.private || n.repoHidden
 const ordinary=text=>typeof text==='string' && text.trim() && !text.includes('\0') && !/^\s*(?:\/|【后台浏览器)/.test(text)
 export function prompt(text,images,files) {
@@ -21,6 +21,17 @@ export function checkAttachments(worker,images,files) {
 }
 function direct(n) {
   try { return ['codex','antigravity'].includes(n.agent) && runtimeOf(n)==='direct' } catch { return false }
+}
+
+// An interrupted turn may start an explicitly requested new message, never a steer.
+export function stoppedQueueSession(node,live) {
+  if (!isDirectSid(node.orcaSessionId) || !direct(node) || live?.state!=='interrupted' ||
+      live.orcaSessionId!==node.orcaSessionId || !direct(live) || live.agent!==node.agent ||
+      node.launchedAgent && node.launchedAgent!==node.agent || node.queueFailure ||
+      node.planId || node.handoffFrom || node.executionTarget || node.executionAttempt) return false
+  return ![node,live].some(row=>pending(row,row===node) || row.recovery || row.active ||
+    row.steerTurnId || row.busy || row.working || row.running || row.dispatching || row.launching ||
+    row.hasPendingDispatch || row.executionPending || row.executionUnconfirmed)
 }
 
 export function liveTurn(node,live,itemId) {
@@ -41,7 +52,13 @@ export function steerPolicy(proof,queueSession) {
     const live=proof(node)
     // Do not mark a waiting or paused busy item as failed just by clicking
     // an obsolete desktop button. Recheck idle evidence again at claim.
-    if (!pinned && !live && queueSession(node)) return
+    const idle=!pinned && !live && queueSession(node,true)
+    if (idle) {
+      if (idle.live?.state==='interrupted' && (input.expectedSessionId!==node.orcaSessionId ||
+          input.expectedQueueRevision!==(node.queueRevision ?? 0) || item.expectedSessionId!==node.orcaSessionId ||
+          item.sendError || item.deliveryState || node.messageQueue.some(q=>q.sendError))) refuse(node)
+      return
+    }
     // Only Codex has legacy clients without pins. Antigravity must bind
     // the displayed queue revision and turn before the queue is marked.
     if (node.agent==='antigravity' && (!pinned || !Number.isSafeInteger(input.expectedQueueRevision) ||

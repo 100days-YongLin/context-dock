@@ -26,7 +26,7 @@ function fixture(patch={},item={}) {
     }}
   const c=vm.createContext({ui:{snap:{pages:[page],nativeOnly:true,hubMode:'standalone'},inspectorNodeId:'n'},
     composer:{dataset:{},value:'保留草稿'},document:{},ICONS:{},esc:String,queueDisplayText:q=>q.text,
-    byId:id=>id==='compose-queue'?tray:{messages:[]},activePage:()=>page,
+    byId:id=>id==='compose-queue'?tray:{messages:[]},activePage:()=>page,showTaskDetails(){},
     optimisticSends,getNodeOptimisticSends:id=>optimisticSends.get(id)||[],repaintOptimisticInPlace(){},
     showToast:text=>notes.push(text),reloadSnapshot:()=>refreshes.push(true),renderWorkflowTrees(){},refreshInspectorChat(){},
     callHub:(name,input)=>new Promise((resolve,reject)=>requests.push({name,input:structuredClone(input),resolve,reject}))})
@@ -36,7 +36,7 @@ function fixture(patch={},item={}) {
   render()
   const click=(target=button)=>handler({target:{closest:()=>target}})
   const receipt=(changes={})=>({snapshot:{pages:[{id:'p',nodes:[{...node,queueRevision:8,messageQueue:[],...changes}]}]}})
-  return {node,render,click,cache,notes,requests,refreshes,receipt,tray,composer:c.composer,get button(){return button}}
+  return {node,render,click,resume:()=>c.resumeMessageQueue(page,node),cache,notes,requests,refreshes,receipt,tray,composer:c.composer,get button(){return button}}
 }
 
 for(const [name,item] of Object.entries({caption:{},photos:{text:''},text:{imageMeta:[]},
@@ -154,4 +154,37 @@ test('mismatched attachment cache blocks steering and lost or wrong receipts nev
     assert.equal(g.refreshes.length,1)
     assert.equal(g.composer.value,'保留草稿')
   }
+})
+
+test('interrupted direct queue offers a pinned new message only after the stop is confirmed',async()=>{
+  const stopped={liveState:'interrupted',steerTurnId:undefined,queuePaused:true}
+  for(const patch of [{steerTurnId:turn},{dispatching:true},{hasPendingQuestion:true},
+    {pendingApproval:true},{sessionOccupied:true},{queueFailure:'held'},{busy:true}]){
+    const f=fixture({...stopped,...patch})
+    assert.ok(f.button.disabled)
+    await f.click()
+    assert.equal(f.requests.length,0)
+  }
+  const f=fixture(stopped)
+  assert.match(f.tray.html,/立即发送/)
+  const sent=f.click()
+  assert.deepEqual(f.requests[0].input,pins)
+  f.requests[0].resolve(f.receipt())
+  await sent
+})
+
+
+test('continue pins the stopped queue once and refuses pending questions',async()=>{
+  const stopped={liveState:'interrupted',steerTurnId:undefined,queuePaused:true}
+  const blocked=fixture({...stopped,hasPendingQuestion:true})
+  await blocked.resume()
+  assert.equal(blocked.requests.length,0)
+  const f=fixture(stopped)
+  const first=f.resume()
+  await f.resume()
+  assert.equal(f.requests.length,1)
+  assert.deepEqual(f.requests[0].input,{op:'resume',pageId:'p',nodeId:'n',expectedSessionId:sid,expectedQueueRevision:7})
+  f.requests[0].resolve(f.receipt({queuePaused:false}))
+  await first
+  assert.equal(f.composer.value,'保留草稿')
 })

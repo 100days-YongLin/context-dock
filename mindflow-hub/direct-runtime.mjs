@@ -147,6 +147,7 @@ function summary(d) {
   const {sid,agent,model,effort,state,updatedAt,lastError,failureKey,pendingQuestion:q}=d
   const last=d.entries.findLast(e=>e.role==='assistant')
   return {orcaSessionId:sid,runtime:'direct',kind:'chat',state,agent,model,actualModel:d.actualModel || '',effort,updatedAt,lastActivityAt:updatedAt,
+    ...(state==='interrupted' && d.active && {busy:true}),
     lastAssistantMessage:last?.text || '',lastError,lastErrorCode:d.lastErrorCode,failureKey,hasPendingQuestion:Boolean(q),
     ...(q && {pendingQuestionKey:sid+':'+q.ordinal,questionEpoch:d.epoch,pendingQuestion:q})}
 }
@@ -219,6 +220,7 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
     }
     if (existing && create) throw Error('直连会话标识冲突')
     if (existing && (agent!==d.agent || cwd!==d.cwd)) throw Error('直连引擎或目录已变更，请新建会话')
+    if (d.state==='interrupted' && (d.active || d.pendingQuestion || d.pendingApproval || d.sessionOccupied)) throw busy()
     if (d.active) {
       // Never open a second writer to pause a live goal. Signal its owner,
       // which retains the lease through provider cancellation and cleanup.

@@ -1,3 +1,4 @@
+import {stoppedQueueSession} from './direct-steer-policy.mjs'
 import {turnGuard} from './hub-steer.mjs'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
@@ -9,6 +10,16 @@ import {isDirectSid,runtimeOf} from './direct-worker.mjs'
 import {taskScope} from './hub-access.mjs'
 
 const refuse=message=>Object.assign(Error(message),{notSent:true})
+
+// Transport can stay busy for a 30s attachment download. A poll or job
+// receipt proves reachability, never that a previously idle session is idle.
+const WORKER_ONLINE_TTL_MS = 35000
+export const freshHeartbeat=w=>w && Date.now()-w.heartbeatAt<15000
+export const openPoll=res=>res && !res.writableEnded && !res.destroyed && res.socket?.writable && !res.socket.destroyed
+
+export function isWorkerOnline(w) {
+  return Boolean(w && (openPoll(w.pollRes) || Date.now()-w.lastSeenAt<WORKER_ONLINE_TTL_MS))
+}
 
 export function reportedActivity(value) {
   const {executing,unacknowledged}=value || {}
@@ -76,14 +87,15 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
       rows.set(sid,{stamp:Math.max(stamp,prior),state:row.state,live:rows.has(sid) || stale?null:row})
     }
   }
-  function queueSession(node) {
+  function queueSession(node,allowStopped=false,{resumeOnly=false}={}) {
     const sid=node.orcaSessionId
     const hosts=new Set([node.sessionHost,node.launchedHost,node.host].filter(h=>h && !['auto','local'].includes(h)))
     if (!sid || hosts.size!==1) return
     const target=workers.get([...hosts][0])
     if (!target || !online(target) || !freshHeartbeat(target)) return
     const row=target.queueRows?.get(sid),live=row?.live
-    if (!live || !target.agents.includes(live) || row.state!==live.state || !['done','idle','failed'].includes(live.state) ||
+    if (!live || !target.agents.includes(live) || row.state!==live.state || (!['done','idle','failed'].includes(live.state) &&
+        !(allowStopped && stoppedQueueSession(node,live)) && !(resumeOnly && live.state==='working')) ||
         live.sessionOccupied || live.hasPendingQuestion || live.pendingQuestion || live.pendingQuestionKey ||
         live.hasPendingQueue || live.journal?.hasPendingQueue || live.hasPendingApproval || live.pendingApproval ||
         live.busy || live.working || live.running || live.dispatching || live.launching || live.archived ||
@@ -103,26 +115,29 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
       return item && (item.expectedHost===undefined || item.expectedHost===worker.id) &&
         item.expectedSessionId===(current.orcaSessionId ?? '')
     }
+    const initial=node.orcaSessionId && queueSession(node,true)
+    const stopStamp=live=>live?.state==='interrupted' && (live.lastActivityAt || live.updatedAt || 'interrupted')
+    const sameStop=proof=>stopStamp(initial?.live)===stopStamp(proof?.live)
     if (!node.orcaSessionId || steer) {
       const idleDirect=steer && isDirectSid(node.orcaSessionId)
       // Explicit sendNow may override pause, never a changed binding.
       payload[queueCheck]=worker=>{
         const current=read(false).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===node.id)
+        const proof=idleDirect && current && queueSession(current,true)
         if (!bound(current,worker) || current.sessionBlocked || current.orcaSessionId!==node.orcaSessionId ||
             current.host!==node.host || current.launchedHost!==node.launchedHost ||
-            (idleDirect && queueSession(current)?.target!==worker) ||
+            (idleDirect && (proof?.target!==worker || !sameStop(proof))) ||
             (!steer && (current.queuePaused || current.messageQueue?.[0]?.id!==itemId || !freshHeartbeat(worker))))
           throw Object.assign(refuse('待发会话已变化，请刷新'),{sessionBusy:true})
       }
       return
     }
-    const initial=queueSession(node)
     const failure=live=>live?.state==='failed' && (live.failureKey || live.lastError || 'failed')
     const expectedFailure=failure(initial?.live)
     payload[queueCheck]=worker=>{
       const current=read(false).pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===node.id)
-      const proof=current && queueSession(current)
-      if (!initial || initial.target!==worker || proof?.target!==worker || !bound(current,worker) ||
+      const proof=current && queueSession(current,true)
+      if (!sameStop(proof) || !initial || initial.target!==worker || proof?.target!==worker || !bound(current,worker) ||
           current.orcaSessionId!==node.orcaSessionId || current.queuePaused || current.sessionBlocked ||
           current.messageQueue?.[0]?.id!==itemId || failure(proof.live)!==expectedFailure)
         throw Object.assign(refuse('待发会话状态已变化，等待最新心跳'),{sessionBusy:true})
@@ -180,7 +195,7 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
           if (!head || sent.has(sid) || locked(page.id+'::'+node.id,sid)) continue
           const input={pageId:page.id,nodeId:node.id,itemId:head.id}
           if (sid) {
-            const proof=queueSession(node)
+            const proof=queueSession(node,true)
             if (!proof) continue
             if (node.messageQueue.some(item=>item.dispatchedBy) && messageQueue.reconcile(input,proof.live)) {
               state=read(false)

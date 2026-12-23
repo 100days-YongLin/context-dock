@@ -1,5 +1,5 @@
 import {withDeliveryRule} from './prompt-decoder.mjs'
-import {localTurn,localSteer,localQueueTurn} from './local-steer.mjs'
+import {localTurn,localSteer,localQueueTurn,localResumeLive} from './local-steer.mjs'
 import {checkSpawnParent,spawnInputs} from './direct-spawn.mjs'
 import {directSelection,modelCatalog,validateDirectModel} from './direct-models.mjs'
 import {directDevice,deviceForChoice,refreshDevice} from './direct-device.mjs'
@@ -775,7 +775,7 @@ const recentlySent=node=>Date.now()-node.localDispatchAt<2500
 const localQueues = new Map()
 function localQueue(root) {
   if (!localQueues.has(root)) localQueues.set(root,createMessageQueue({
-    dir:path.join(root,'.queue-payloads'),queueTurn:localQueueTurn,read:()=>readMindflowRaw(root),
+    dir:path.join(root,'.queue-payloads'),queueTurn:localQueueTurn,resumeLive:localResumeLive,read:()=>readMindflowRaw(root),
     save:fn=>saveMindflowRaw(root,fn),send:(input,id)=>runOrSteerMindflowNode(root,input,id)
   }))
   return localQueues.get(root)

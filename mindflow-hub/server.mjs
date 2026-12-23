@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress} from './hub-progress.mjs'
 import {hubAccess,executionPayload,taskScope} from './hub-access.mjs'
-import {hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
+import {freshHeartbeat,isWorkerOnline,openPoll,hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {hubNativePolicy} from './hub-native-policy.mjs'
 import {validModelId} from './direct-catalog.mjs'
 import {hubManageTask} from './hub-manage-task.mjs'
@@ -307,21 +307,15 @@ export function createStandaloneHub({
   const pendingJobs = new Map()
   const runningNodeLocks = new Set()
   const messageQueue=createMessageQueue({hub:true,queueTurn:(...args)=>steering.queueTurn(...args),
+    resumeLive:(node,pageId)=>{
+      if (runningNodeLocks.has(pageId+'::'+node.id) || dispatchJobToWorker.busy(node.orcaSessionId)) throw busy()
+      return routing.queueSession(node,true,{resumeOnly:true})?.live
+    },
     queueLimited:(page,node,host)=>runtimeOf(node)==='direct' &&
       access.queueLimited(page,node,host || node.host || page.projectHost),
     dir:path.join(dataDir,'queue-payloads'),read:readState,save:saveState,send:executeNodeRun,changed:broadcastChanged
   })
   const browserSseClients = new Set()
-
-  // Transport can stay busy for a 30s attachment download. A poll or job
-  // receipt proves reachability, never that a previously idle session is idle.
-  const WORKER_ONLINE_TTL_MS = 35000
-  const freshHeartbeat=w=>w && Date.now()-w.heartbeatAt<15000
-  const openPoll=res=>res && !res.writableEnded && !res.destroyed && res.socket?.writable && !res.socket.destroyed
-
-  function isWorkerOnline(w) {
-    return Boolean(w && (openPoll(w.pollRes) || Date.now()-w.lastSeenAt<WORKER_ONLINE_TTL_MS))
-  }
 
   function pickAutoWorker({ preferFeishu = false } = {}) {
     if (nativeOnly) return taskWorker(defaultWorker)

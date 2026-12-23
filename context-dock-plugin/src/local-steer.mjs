@@ -1,10 +1,17 @@
 import {directAgents} from './direct-runtime.mjs'
 import {runDirect} from './direct-worker.mjs'
-import {liveTurn,steerPayload,steerPolicy,refuse} from './direct-steer-policy.mjs'
+import {stoppedQueueSession,liveTurn,steerPayload,steerPolicy,refuse} from './direct-steer-policy.mjs'
 import {validateDirect} from './local-engines.mjs'
 
 const worker={id:'local',pasteImages:true,pasteFiles:true}
 const current=node=>directAgents().find(a=>a.orcaSessionId===node.orcaSessionId)
+export function localResumeLive(node) {
+  if ([node.host,node.sessionHost,node.launchedHost].some(h=>h && !['local','auto'].includes(h))) return
+  const live=current(node)
+  if (live?.state==='interrupted') return stoppedQueueSession(node,live) ? live : undefined
+  if (live?.agent===node.agent && ['done','idle','failed'].includes(live.state) &&
+      !live.hasPendingQuestion && !live.pendingQuestion && !live.hasPendingApproval && !live.sessionOccupied) return live
+}
 
 export function localTurn(node,live,itemId) {
   if ([node.host,node.sessionHost,node.launchedHost].some(h=>h && !['local','auto'].includes(h))) return
@@ -16,10 +23,9 @@ export function localTurn(node,live,itemId) {
 const policy=steerPolicy((node,itemId)=>{
   const turn=localTurn(node,current(node),itemId)
   if (turn) return {turn,worker}
-},node=>{
-  const live=current(node)
-  return live?.agent===node.agent && ['done','idle','failed'].includes(live.state) &&
-    !live.hasPendingQuestion && !live.pendingQuestion && !live.hasPendingApproval && !live.sessionOccupied
+},(node,allowStopped)=>{
+  const live=localResumeLive(node)
+  if (live && (allowStopped || live.state!=='interrupted')) return {live}
 })
 
 export function localQueueTurn(node,item,input) {

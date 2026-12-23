@@ -995,7 +995,7 @@
     const history=historicalQueue(node);
     if (history && historyReviewIssue(node)) return showToast(historyReviewIssue(node));
     const revision=node.queueRevision ?? 0, reason=node.sessionBlockReason;
-    if (!node.sessionBlocked) return writeQueue(page,node,{op:'resume'});
+    if (!node.sessionBlocked) return resumePausedQueue(page,node);
     const expectedSessionId=node.orcaSessionId;
     if (!expectedSessionId) return showToast('请先刷新并核对会话绑定');
     const at=node.sessionBlockedAt;

@@ -8516,6 +8516,15 @@ SOFTWARE.
     return host.directModels?.[agent]?.find(row=>row.isDefault)?.id;
   }
 
+  // Re-selecting an alias must not downgrade a saved effort when the catalog is stale.
+  function modelPickEffort(host,source,agent,model) {
+    const previous=source?.agent===agent?source.effort:'';
+    const before=previous && effectiveDirectModel(host,source);
+    if (previous && ((source.model || 'default')===model ||
+        (before && before===effectiveDirectModel(host,{agent,model})))) return previous;
+    return taskEffortOptions(directMeta(host,agent,model),previous).selected;
+  }
+
   function modelScope(page,node,host) {
     return JSON.stringify([sessionIntent,selectionKey(page.id,node),node.orcaSessionId,host.id]);
   }
@@ -8559,7 +8568,15 @@ SOFTWARE.
     return null;
   }
 
-  const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:value;
+  const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:
+    value==='persistent'?'Persistent':value==='ultra'?'Ultra':value;
+
+  // An observed thread model is not a promise about the CLI default on the next turn.
+  function persistentHint(host,agent,model) {
+    if (agent!=='codex' || model.efforts?.includes('persistent')) return '';
+    const other=directChoices(host,agent).find(m=>m.id!=='default' && m.efforts?.includes('persistent'));
+    return other?'如需 Persistent，请选择 '+other.label+'。':'';
+  }
 
   // The source SID and transcript stay bound to the original engine until first send.
   function composerEngine(node) {
@@ -8636,8 +8653,7 @@ SOFTWARE.
     const issue=engineSwitchIssue(page,node,host,agent);
     if (issue) throw Error(issue);
     const current=composerEngine(node);
-    const previous=current.agent===agent?current.effort:node.agent===agent?node.effort:'';
-    effort ??= taskEffortOptions(directMeta(host,agent,model),previous).selected;
+    effort ??= modelPickEffort(host,current.agent===agent?current:node,agent,model);
     const mismatch=directMismatch(host,agent,model,effort);
     if (!model || mismatch) throw Error(mismatch || '请重新选择模型。');
     return selectNativeWorker(page,node,host.id,{agent,model,effort},binding);
@@ -8810,13 +8826,15 @@ SOFTWARE.
   }
 
   function reopenModelMenu(id) {
-    if (!ui.menuOpen || ui.menuKey!=='model:'+id) return;
+    const effort=ui.menuKey==='effort:'+id;
+    if (!ui.menuOpen || (!effort && ui.menuKey!=='model:'+id)) return;
     const anchor=menuAnchor;
     closePopMenu();
     const node=activePage()?.nodes.find(n=>n.id===id);
     if (node && ui.inspectorNodeId===id) showTaskDetails(activePage(),node);
-    const trigger=anchor?.isConnected?anchor:byId('ins-meta').querySelector('[data-action=open-model-popover]');
-    if (trigger?.dataset.nodeId===id) openModelPopover(trigger,id);
+    const action=effort?'open-effort-popover':'open-model-popover';
+    const trigger=anchor?.isConnected?anchor:byId('ins-meta').querySelector('[data-action='+action+']');
+    if (trigger?.dataset.nodeId===id) (effort?openEffortPopover:openModelPopover)(trigger,id);
   }
 
   function refreshDirectModelLabel(node,chat) {
@@ -9089,8 +9107,11 @@ SOFTWARE.
       historyBox?.viewport?.after(false);
     }
     if (locked && historyBox?.ownerKey===queueKey(page.id,node.id)) refreshDirectModelLabel(node,historyBox.history);
+    const options=taskEffortOptions(model);
+    const showEffort=options.levels.length || (model.direct && (active.effort || persistentHint(host,active.agent,model)));
+    const level=active.effort || options.defaultEffort || (model.direct?'跟随模型':'medium');
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
-      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(active.effort || model.defaultEffort || (model.direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
+      ${showEffort?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(level))}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" ${locked && !ui.snap.nativeOnly?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
     const ref=node.handoffFrom;
@@ -9286,8 +9307,20 @@ SOFTWARE.
   }
 
   function taskEffortOptions(model,previous) {
-    const levels=(model?.efforts || []).map(e=>e.value || e).filter(v=>model.direct || Object.hasOwn(effortLabels,v));
-    return {levels,selected:[previous,model?.defaultEffort,...(model?.direct?[]:levels)].find(v=>levels.includes(v)) || ''};
+    // Match the compatibility catalog's Codex identifiers without inventing levels from labels.
+    const codex=!model?.direct && (model?.agent || model?.value?.split('::')[0])==='codex';
+    const levels=[];
+    for (const list of [model?.efforts,codex && model.supportedReasoningEfforts]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const value=typeof item==='string'?item:item?.value ?? (codex?item?.reasoningEffort:undefined);
+        if (typeof value!=='string' || !value || levels.includes(value)) continue;
+        if (model.direct || (codex?/^[a-z][a-z0-9_-]{0,31}$/.test(value):Object.hasOwn(effortLabels,value))) levels.push(value);
+      }
+    }
+    const defaults=codex?[model.defaultEffort,model.declaredDefaultEffort,model.defaultReasoningEffort]:[model?.defaultEffort];
+    const defaultEffort=defaults.find(v=>levels.includes(v));
+    return {levels,defaultEffort,selected:levels.includes(previous)?previous:defaultEffort || (!model?.direct && levels[0]) || ''};
   }
 
   const firstTaskPrompt='调用 context_dock 的 get_active_context。只读查看项目 README，写三条上手建议。没有 README 时，只列出一级文件夹。用 record_task_output 将结果归档到当前节点，标题为「首次体验」。不要修改项目文件。如果工具不可用，请告诉我缺少哪个工具。';
@@ -9449,6 +9482,10 @@ SOFTWARE.
           directAgentName(engine)+' · '+(id==='default'?'跟随 CLI 默认模型':id):
           directStatusLabel(host(),engine)+' · 请先在运行设备确认 CLI 登录状态。');
         if (loginHint) note.textContent=loginHint;
+        else if (!unavailable && engine==='codex') {
+          const hint=persistentHint(host(),engine,directMeta(host(),engine,id));
+          if (hint) note.textContent+=' · '+hint;
+        }
       } else if (root) {
         note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
@@ -9469,12 +9506,12 @@ SOFTWARE.
     }
     function paintEfforts(preserve=false) {
       const meta=engine==='orca'?models.find(m=>m.value===model.value):directMeta(host(),engine,model.value.split('::')[1]);
-      const {levels:values,selected}=taskEffortOptions(meta,effort);
+      const {levels:values,selected,defaultEffort}=taskEffortOptions(meta,effort);
       const invalid=meta?.direct && effort && !values.includes(effort);
       if (!invalid && !(preserve && meta?.direct)) effort=selected;
       if (meta?.direct && (values.length || invalid)) values.unshift('');
       levels.hidden=!values.length;
-      levels.innerHTML=values.length?`<span>思考强度</span><div>${values.map(v=>`<label><input type="radio" name="effort" value="${esc(v)}" ${effort===v?'checked':''}><span>${v?esc(effortName(v)):'跟随模型'}${v && v===meta.defaultEffort?' · 默认':''}</span></label>`).join('')}</div>`:'';
+      levels.innerHTML=values.length?`<span>思考强度</span><div>${values.map(v=>`<label><input type="radio" name="effort" value="${esc(v)}" ${effort===v?'checked':''}><span>${v?esc(effortName(v)):'跟随模型'}${v && v===defaultEffort?' · 默认':''}</span></label>`).join('')}</div>`:'';
       updateActions();
     }
     function paintModels(preferred,preferLogin=false,preserve=false) {
@@ -9575,7 +9612,12 @@ SOFTWARE.
       if (!automatic) configDirty=true;
       paintModels(model.value,false,!automatic);
     };
-    model.onchange=()=>{configDirty=true;effort='';paintEfforts();};
+    model.onchange=()=>{
+      configDirty=true;
+      const next=engine!=='orca' && directMeta(host(),engine,model.value.split('::')[1]);
+      if (!next?.efforts?.includes(effort)) effort='';
+      paintEfforts();
+    };
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
     if (text) text.oninput=updateActions;
     if (sync) {
@@ -9651,7 +9693,7 @@ SOFTWARE.
         try {
           const modeChanged=config.agent!==task.agent || isDirectTask(config)!==isDirectTask(task);
           const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
-            effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
+            effort!==(task.effort || (engine==='orca' && models.find(m=>m.value===modelKey)?.defaultEffort) || '');
           const changed=configDirty && model.value && (modeChanged || settingsChanged);
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=!ui.snap.nativeOnly && sync?.checked && fields.title!==task.title;
@@ -12955,16 +12997,21 @@ SOFTWARE.
     const active=composerEngine(node);
     const host=nativePending(node)?findHostMeta(node.executionWorkerId):taskHost(node,activePage());
     const model=isDirectTask(node) || nativePending(node)?directMeta(host,active.agent,active.model):findModelMeta(node.agent,node.model);
-    const current=active.effort || model.defaultEffort || (model.direct?'':'medium');
+    const {levels:values,defaultEffort}=taskEffortOptions(model);
+    const current=active.effort || defaultEffort || (model.direct?'':'medium');
     const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
-    const rows=(model.efforts || []).map(option=>{
-      const value=option.value || option;
-      if (!model.direct && !Object.hasOwn(effortLabels,value)) return '';
+    const stale=model.direct && active.effort && !values.includes(active.effort);
+    const rows=(stale?['',...values]:values).map(value=>{
       return `<button class="pop-item ${value===current?'active':''}" data-action="pick-node-effort" data-node-id="${esc(nodeId)}" data-effort="${esc(value)}">
-        <span>${esc(effortName(value))}${Object.hasOwn(tips,value)?' · '+tips[value]:''}${model.defaultEffort===value?' <small>默认</small>':''}</span>
+        <span>${esc(value?effortName(value):'跟随模型')}${Object.hasOwn(tips,value)?' · '+tips[value]:''}${defaultEffort===value?' <small>默认</small>':''}</span>
         ${value===current?ICONS.check:''}</button>`;
     }).join('');
-    openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+rows);
+    const hint=model.direct && persistentHint(host,active.agent,model);
+    const refresh=model.direct?`<button class="pop-item" data-action="refresh-models" data-host="${esc(host.id)}" data-node-id="${esc(nodeId)}">刷新直连模型</button>`:'';
+    openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+
+      (hint?'<div class="direct-login-hint">'+esc(hint)+'</div>':'')+rows+refresh);
+    const button=byId('pop-menu').querySelector('[data-action=refresh-models]');
+    if (button && ui.menuOpen) watchDirectCatalog(button,()=>[findHostMeta(host.id)],()=>reopenModelMenu(nodeId));
     if (ui.snap.nativeOnly && node.orcaSessionId) byId('pop-menu').engineBinding=engineBinding(activePage(),node);
   }
 
@@ -20089,10 +20136,9 @@ SOFTWARE.
             return void runUiTask(()=>selectComposerEngine(page,node,agent,model,undefined,byId('pop-menu').engineBinding));
           if (node.orcaSessionId && (!isDirectTask(node) || node.agent!==agent)) return;
           const host=taskHost(node,page);
-          const issue=directIssue({runtime,agent,model},host);
+          const effort=modelPickEffort(host,isDirectTask(node)?node:null,agent,model);
+          const issue=directIssue({runtime,agent,model,effort},host);
           if (issue) return showToast(issue);
-          const meta=directMeta(host,agent,model);
-          const effort=taskEffortOptions(meta,isDirectTask(node) && node.agent===agent?node.effort:'').selected;
           return updateTaskOptimistically(page,nodeId,{runtime,agent,model,effort},{modelPick:true});
         }
         if (node.orcaSessionId && isDirectTask(node)) return;

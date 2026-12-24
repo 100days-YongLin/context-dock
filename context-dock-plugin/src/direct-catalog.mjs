@@ -29,19 +29,30 @@ export async function codexModels(rpc) {
   do {
     const page=await rpc.call('model/list',{limit:100,includeHidden:false,...(cursor?{cursor}:{})},timeout)
     for (const item of page.data) {
-      const id=item.model || item.id
-      if (item.hidden || !validModelId(id) || rows.has(id)) continue
-      const efforts=[...new Set((item.supportedReasoningEfforts || []).map(e=>e.reasoningEffort).filter(e=>typeof e==='string' && effortPattern.test(e)))]
-      const row={id,label:label(item.displayName,id),efforts}
-      if (efforts.includes(item.defaultReasoningEffort)) row.defaultEffort=item.defaultReasoningEffort
+      // Only the exact value sent to Codex identifies a model. An alias or
+      // display label can be shared by rows with different selectable values.
+      const id=item?.model ?? item?.id
+      if (item?.hidden || !validModelId(id)) continue
+      if (!rows.has(id)) rows.set(id,{id,label:label(item.displayName,id),efforts:new Set(),defaults:new Set()})
+      const row=rows.get(id)
+      if (Array.isArray(item.supportedReasoningEfforts)) for (const entry of item.supportedReasoningEfforts) {
+        const effort=entry?.reasoningEffort
+        if (typeof effort==='string' && effortPattern.test(effort)) row.efforts.add(effort)
+      }
+      if (typeof item.defaultReasoningEffort==='string' && effortPattern.test(item.defaultReasoningEffort))
+        row.defaults.add(item.defaultReasoningEffort)
       if (item.isDefault===true) row.isDefault=true
-      rows.set(id,row)
     }
     cursor=page.nextCursor
     if (cursor && (typeof cursor!=='string' || seen.has(cursor) || seen.size>=50)) throw Error('模型目录分页异常')
     seen.add(cursor)
   } while (cursor)
-  return [...rows.values()]
+  // A declared default can be supported on a later page. Never add it as an effort.
+  return [...rows.values()].map(({efforts,defaults,...row})=>{
+    const preferred=[...defaults].find(value=>efforts.has(value))
+    if (preferred) row.defaultEffort=preferred
+    return {...row,efforts:[...efforts]}
+  })
 }
 
 // agy models prints one TSV row per model + thought level. Only merge a

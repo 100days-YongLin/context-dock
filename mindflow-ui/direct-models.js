@@ -95,6 +95,15 @@
     return host.directModels?.[agent]?.find(row=>row.isDefault)?.id;
   }
 
+  // Re-selecting an alias must not downgrade a saved effort when the catalog is stale.
+  function modelPickEffort(host,source,agent,model) {
+    const previous=source?.agent===agent?source.effort:'';
+    const before=previous && effectiveDirectModel(host,source);
+    if (previous && ((source.model || 'default')===model ||
+        (before && before===effectiveDirectModel(host,{agent,model})))) return previous;
+    return taskEffortOptions(directMeta(host,agent,model),previous).selected;
+  }
+
   function modelScope(page,node,host) {
     return JSON.stringify([sessionIntent,selectionKey(page.id,node),node.orcaSessionId,host.id]);
   }
@@ -138,7 +147,15 @@
     return null;
   }
 
-  const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:value;
+  const effortName=value=>Object.hasOwn(effortLabels,value)?effortLabels[value]:
+    value==='persistent'?'Persistent':value==='ultra'?'Ultra':value;
+
+  // An observed thread model is not a promise about the CLI default on the next turn.
+  function persistentHint(host,agent,model) {
+    if (agent!=='codex' || model.efforts?.includes('persistent')) return '';
+    const other=directChoices(host,agent).find(m=>m.id!=='default' && m.efforts?.includes('persistent'));
+    return other?'如需 Persistent，请选择 '+other.label+'。':'';
+  }
 
   // The source SID and transcript stay bound to the original engine until first send.
   function composerEngine(node) {
@@ -215,8 +232,7 @@
     const issue=engineSwitchIssue(page,node,host,agent);
     if (issue) throw Error(issue);
     const current=composerEngine(node);
-    const previous=current.agent===agent?current.effort:node.agent===agent?node.effort:'';
-    effort ??= taskEffortOptions(directMeta(host,agent,model),previous).selected;
+    effort ??= modelPickEffort(host,current.agent===agent?current:node,agent,model);
     const mismatch=directMismatch(host,agent,model,effort);
     if (!model || mismatch) throw Error(mismatch || '请重新选择模型。');
     return selectNativeWorker(page,node,host.id,{agent,model,effort},binding);
@@ -389,13 +405,15 @@
   }
 
   function reopenModelMenu(id) {
-    if (!ui.menuOpen || ui.menuKey!=='model:'+id) return;
+    const effort=ui.menuKey==='effort:'+id;
+    if (!ui.menuOpen || (!effort && ui.menuKey!=='model:'+id)) return;
     const anchor=menuAnchor;
     closePopMenu();
     const node=activePage()?.nodes.find(n=>n.id===id);
     if (node && ui.inspectorNodeId===id) showTaskDetails(activePage(),node);
-    const trigger=anchor?.isConnected?anchor:byId('ins-meta').querySelector('[data-action=open-model-popover]');
-    if (trigger?.dataset.nodeId===id) openModelPopover(trigger,id);
+    const action=effort?'open-effort-popover':'open-model-popover';
+    const trigger=anchor?.isConnected?anchor:byId('ins-meta').querySelector('[data-action='+action+']');
+    if (trigger?.dataset.nodeId===id) (effort?openEffortPopover:openModelPopover)(trigger,id);
   }
 
   function refreshDirectModelLabel(node,chat) {

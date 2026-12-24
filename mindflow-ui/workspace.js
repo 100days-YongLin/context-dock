@@ -253,8 +253,11 @@
       historyBox?.viewport?.after(false);
     }
     if (locked && historyBox?.ownerKey===queueKey(page.id,node.id)) refreshDirectModelLabel(node,historyBox.history);
+    const options=taskEffortOptions(model);
+    const showEffort=options.levels.length || (model.direct && (active.effort || persistentHint(host,active.agent,model)));
+    const level=active.effort || options.defaultEffort || (model.direct?'跟随模型':'medium');
     const controls = `<button class="tactile-pill" data-action="open-model-popover" data-node-id="${id}" title="${esc(model.cleanLabel)}">${ICONS.spark}<span>${esc(model.cleanLabel)}</span>${ICONS.chevDown}</button>
-      ${model.efforts?.length?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(active.effort || model.defaultEffort || (model.direct?'跟随模型':'medium')))}</span>${ICONS.chevDown}</button>`:''}
+      ${showEffort?`<button class="tactile-pill effort-pill" data-action="open-effort-popover" data-node-id="${id}" title="调节模型思考强度 (Reasoning Effort)">${ICONS.gauge}<span>${esc(effortName(level))}</span>${ICONS.chevDown}</button>`:''}
       <button class="tactile-pill" ${locked && !ui.snap.nativeOnly?'disabled title="当前会话已绑定设备，换设备请新建接力"':'data-action="open-host-popover"'} data-node-id="${id}"><i class="dot ${host.online ? 'online':'offline'}"></i><span>${esc(stripLeadingEmoji(host.label))}${host.online ? locked?' · 已绑定':'':' · 离线'}</span>${locked?'':ICONS.chevDown}</button>
       ${browserDraftButton(page,node)}`;
     const ref=node.handoffFrom;

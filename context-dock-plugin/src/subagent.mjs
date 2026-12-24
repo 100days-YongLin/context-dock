@@ -21,14 +21,58 @@ export const DEFAULT_MODELS = [
   return {...m, efforts:levels.map(value=>({value,label:value,description:''})),defaultEffort:codex?'medium':'high'}
 })
 
-const validEfforts = new Set(['minimal','low','medium','high','xhigh','max'])
-export function effortOptions(m) {
-  const efforts = (m.efforts || []).map(e=>typeof e==='string'?{value:e}:e).filter(e=>validEfforts.has(e?.value))
+const legacyEfforts = new Set(['minimal','low','medium','high','xhigh','max'])
+const codexEffort = /^[a-z][a-z0-9_-]{0,31}$/
+
+function codexOptions(rows) {
+  const levels=new Map(),defaults=[]
+  for (const m of rows) {
+    for (const list of [m.efforts,m.supportedReasoningEfforts]) {
+      if (!Array.isArray(list)) continue
+      for (const e of list) {
+        const value=typeof e==='string'?e:e?.value ?? e?.reasoningEffort
+        if (typeof value!=='string' || !codexEffort.test(value) || levels.has(value)) continue
+        levels.set(value,{value,...(typeof e.label==='string' && {label:e.label}),
+          ...(typeof e.description==='string' && {description:e.description})})
+      }
+    }
+    defaults.push(m.defaultEffort,m.declaredDefaultEffort,m.defaultReasoningEffort)
+  }
+  return {efforts:[...levels.values()],defaultEffort:defaults.find(v=>levels.has(v)) || ''}
+}
+
+// Merge exact Orca model IDs only within this response, never across workers
+// or via a display label. A live row replaces the entire built-in fallback.
+export function codexCatalog(rows) {
+  const models=new Map()
+  for (const m of Array.isArray(rows)?rows:[]) {
+    const id=m?.id || m?.model
+    if (typeof id!=='string' || !id || m.hidden) continue
+    if (!models.has(id)) models.set(id,[])
+    models.get(id).push(m)
+  }
+  return [...models].map(([model,group])=>{
+    const label=String(group[0].label || group[0].name || model).trim()
+    return {value:'codex::'+model,agent:'codex',model,...codexOptions(group),
+      label:label.toLowerCase().startsWith('codex')?label:'Codex · '+label}
+  })
+}
+
+export function effortOptions(m,agent=m.agent) {
+  if (agent==='codex') return codexOptions([m])
+  const efforts = (m.efforts || []).map(e=>typeof e==='string'?{value:e}:e).filter(e=>legacyEfforts.has(e?.value))
   return {efforts,defaultEffort:m.defaultEffort || m.declaredDefaultEffort || ''}
 }
 
 function modelFor(node,models) {
   const value = node.agent+'::'+node.model
+  if (node.agent==='codex') {
+    const row=models?.find(m=>m?.value===value && (!m.agent || m.agent===node.agent) && (!m.model || m.model===node.model))
+    // Legacy heartbeats omit the field entirely. An explicit [] always wins.
+    if (row && ('efforts' in row || 'supportedReasoningEfforts' in row)) return effortOptions(row,'codex')
+    if (!row && models?.length) return
+    return DEFAULT_MODELS.find(m=>m.value===value)
+  }
   return models?.find(m=>m.value===value && Array.isArray(m.efforts)) || DEFAULT_MODELS.find(m=>m.value===value)
 }
 
@@ -37,7 +81,7 @@ export function updateEffort(node,payload,models) {
   const meta=modelFor(node,models)
   const supports=value=>meta?.efforts.some(e=>(e.value || e)===value)
   if (payload.effort!==undefined) {
-    if (payload.effort!=='' && (!validEfforts.has(payload.effort) || !supports(payload.effort))) throw Error('模型不支持该思考强度')
+    if (payload.effort!=='' && (!supports(payload.effort) || (node.agent!=='codex' && !legacyEfforts.has(payload.effort)))) throw Error('模型不支持该思考强度')
     node.effort=payload.effort
   } else if (node.effort && !supports(node.effort)) {
     node.effort=supports(meta?.defaultEffort) ? meta.defaultEffort : ''
@@ -58,7 +102,14 @@ export function exactWorktreeSelector(worktrees,dir) {
   return !id || id.startsWith('folder:') ? id : 'id:'+id
 }
 
-export async function launchWithEffort(run,args,options,node) {
+export async function launchWithEffort(run,args,options,node,models) {
+  if (node.agent==='codex' && node.effort) {
+    const modelIndex=args.indexOf('--model')
+    const agentIndex=args.indexOf('--agent')
+    if (!node.model || modelIndex<0 || args[modelIndex+1]!==node.model ||
+        (agentIndex>=0 && args[agentIndex+1]!=='codex') ||
+        !modelFor(node,models)?.efforts.some(e=>e.value===node.effort)) throw Error('模型不支持该思考强度')
+  }
   const promptIndex=args.indexOf('--prompt')+1
   if (promptIndex && args[promptIndex]) {
     args=args.slice()
@@ -82,14 +133,22 @@ export async function launchWithEffort(run,args,options,node) {
 
 async function attemptLaunch(run,args,options,node) {
   const index=args.indexOf('--model')
-  if (!node.model || index<0 || !validEfforts.has(node.effort)) return run(args,options)
+  if (!node.model || index<0 || !node.effort || (node.agent!=='codex' && !legacyEfforts.has(node.effort))) return run(args,options)
   const command=args.slice()
   command.splice(index+2,0,'--effort',node.effort)
   try {
     return {...await run(command,options),launchedEffort:node.effort}
   } catch (err) {
     // Never repeat a launch after a timeout or an unrelated execution failure.
-    if (!/(unknown|unsupported|unrecognized|invalid|unexpected|not supported).*effort|effort.*(unknown|unsupported|invalid|not supported)/i.test(err.message)) throw err
+    const rejected=/(unknown|unsupported|unrecognized|invalid|unexpected|not supported).*effort|effort.*(unknown|unsupported|invalid|not supported)/i
+    if (node.agent==='codex' && !legacyEfforts.has(node.effort)) {
+      if (!rejected.test(err.message) && !rejected.test(err.code) && !/effort.*not found/i.test(err.message)) throw err
+      // Do not let CLI diagnostics trigger the caller's workspace retry.
+      throw Object.assign(Error(`兼容模式 CLI 拒绝了 Codex 思考强度「${node.effort}」，未改用默认档位重试。请核对该设备的模型支持。`),{
+        code:'CODEX_EFFORT_REJECTED',notSent:err.notSent,orchestrationRequestId:err.orchestrationRequestId
+      })
+    }
+    if (!rejected.test(err.message)) throw err
     return {...await run(args,options),launchedEffort:''}
   }
 }

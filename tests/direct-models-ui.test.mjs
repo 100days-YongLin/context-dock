@@ -9,7 +9,7 @@ const selected='codex::demo/v2'
 test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_TESTS!=='1'},async t=>{
   const browser=await launchChromium()
   t.after(()=>browser.close())
-  async function fixture(t,{width=1440,bound=false,cold=false,large=false,status,notice=false,agy=false}={}) {
+  async function fixture(t,{width=1440,bound=false,compat,cold=false,large=false,status,notice=false,agy=false}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?740:920},colorScheme:width===375?'light':'dark'})
     t.after(()=>context.close())
     const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
@@ -30,6 +30,14 @@ test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_T
     }
     snap.catalog.hosts=[host,{...host,id:'remote',label:'第二台设备',directModels:{codex:[],antigravity:[]}}]
     snap.catalog.models=[{agent:'codex',value:selected,model:'demo/v2',label:'Orca Demo V2'}]
+    if(compat){
+      const key=compat+'::demo'
+      Object.assign(node,{runtime:'orca',orcaSessionId:'compat-demo',agent:compat,model:'demo',effort:'high',liveState:'done'})
+      host.modelKeys=[key]
+      snap.catalog.models=[{value:key,agent:compat,model:'demo',label:'Demo',defaultEffort:'high',
+        efforts:['high',{value:'ultra'},'persistent','invalid level','X',null],
+        supportedReasoningEfforts:[{reasoningEffort:'persistent'},{reasoningEffort:'future_2'}]}]
+    }
     const calls=[],errors=[],refreshes=[]
     if(status) {
       host.directStatus.codex=status
@@ -99,6 +107,99 @@ test('device-specific direct model controls',{skip:process.env.MINDFLOW_DIALOG_T
     }
     return {p,calls,shot,refreshes,host,gate}
   }
+  for(const compat of ['codex','antigravity'])await t.test('compatibility catalog levels for '+compat,async t=>{
+    const {p,calls}=await fixture(t,{compat,bound:true})
+    const codex=compat==='codex'
+    const expected=codex?['high','ultra','persistent','future_2']:['high']
+    await p.click('#wf-node-source0 .task-row')
+    await p.click('#ins-meta .effort-pill')
+    assert.deepEqual(await p.locator('#pop-menu [data-effort]').evaluateAll(items=>items.map(el=>el.dataset.effort)),expected)
+    if(codex){
+      assert.match(await p.innerText('#pop-menu'),/Ultra[\s\S]*Persistent/)
+      const ack=p.waitForResponse(r=>r.request().postDataJSON()?.input?.op==='updateNode')
+      await p.click('#pop-menu [data-effort=persistent]')
+      await (await ack).finished()
+      await p.locator('#ins-meta .effort-pill').filter({hasText:'Persistent'}).waitFor()
+      assert.equal(calls[0].effort,'persistent')
+    }else await p.keyboard.press('Escape')
+    await p.click('.zoom-btn[data-action=add-root-task]')
+    await p.check('#task-engines [value=orca]')
+    assert.deepEqual(await p.locator('#task-effort input').evaluateAll(items=>items.map(el=>el.value)),expected)
+    if(codex){
+      await p.click('#task-effort label:has([value=ultra])')
+      const ack=p.waitForResponse(r=>r.request().postDataJSON()?.input?.op==='addNode')
+      await p.click('#save-task')
+      await (await ack).finished()
+      assert.equal(calls.at(-1).effort,'ultra')
+    }else assert.deepEqual(calls,[])
+  })
+  const astra={id:'gpt-6.3-astra',label:'GPT-6.3-Astra',efforts:['low','medium','high','xhigh','max','ultra','persistent'],defaultEffort:'medium'}
+  await t.test('new task keeps persistent across CLI alias, explicit model and refresh',async t=>{
+    const {p,host,calls}=await fixture(t,{width:375})
+    await p.click('.zoom-btn[data-action=add-root-task]')
+    await p.fill('#task-text','离线测试')
+    await p.check('#task-engines [value=codex]')
+    host.directModels.codex=[{...astra,isDefault:true}]
+    await p.click('#refresh-models')
+    const option=p.locator('#task-effort label:has([value=persistent])')
+    await option.click()
+    assert.equal(await p.inputValue('#task-model'),'codex::default')
+    await p.selectOption('#task-model','codex::'+astra.id)
+    assert.equal(await p.inputValue('#task-effort :checked'),'persistent')
+    await p.selectOption('#task-model','codex::default')
+    assert.equal(await p.inputValue('#task-effort :checked'),'persistent')
+    assert.match(await option.innerText(),/Persistent/)
+    await p.click('#save-task')
+    await p.waitForSelector('#ins-input')
+    const saved=calls.find(c=>c.op==='addNode')
+    assert.deepEqual([saved.agent,saved.model,saved.effort],['codex','default','persistent'])
+  })
+  await t.test('bound chat updates open effort picker and saves only advertised persistent',async t=>{
+    const {p,host,calls}=await fixture(t,{bound:true,status:'ready'})
+    await p.click('#wf-node-source0 .task-row')
+    await p.fill('#ins-input','待写草稿')
+    await p.click('#ins-meta .effort-pill')
+    const option=p.locator('#pop-menu [data-effort=persistent]')
+    assert.equal(await option.count(),0)
+    host.directModels.codex[1].efforts.push('persistent')
+    await p.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await option.waitFor()
+    assert.match(await option.innerText(),/Persistent/)
+    const saved=p.waitForResponse(r=>r.request().postDataJSON()?.input?.op==='updateNode')
+    await option.click()
+    await (await saved).finished()
+    assert.deepEqual(calls.map(c=>[c.model,c.effort]),[['demo/v2','persistent']])
+    await p.locator('#ins-meta .effort-pill').filter({hasText:'Persistent'}).waitFor()
+    assert.equal(await p.inputValue('#ins-input'),'待写草稿')
+    // A stale snapshot must not silently downgrade a saved choice on reselect.
+    host.directModels.codex[1].efforts=['medium','high']
+    await p.click('#ins-meta .effort-pill')
+    await p.click('#pop-menu [data-action=refresh-models]')
+    await p.locator('#pop-menu [data-effort=persistent]').waitFor({state:'detached'})
+    await p.keyboard.press('Escape')
+    await p.click('#ins-meta [data-action=open-model-popover]')
+    await p.click('#pop-menu [data-model="demo/v2"]')
+    await p.locator('#ins-meta .effort-pill').filter({hasText:'Persistent'}).waitFor()
+    assert.equal(calls.length,1)
+    host.directModels.codex[1].efforts.push('persistent')
+    await p.click('#ins-meta .effort-pill')
+    await p.click('#pop-menu [data-action=refresh-models]')
+    await p.locator('#pop-menu [data-effort=persistent].active').waitFor()
+    assert.equal(calls.length,1)
+  })
+  await t.test('CLI default does not borrow another model’s persistent capability',async t=>{
+    const {p,host,calls}=await fixture(t,{bound:true})
+    host.directModels.codex.push(astra)
+    await p.click('#wf-node-source0 .task-row')
+    await p.click('#ins-meta [data-action=open-model-popover]')
+    await p.click('#pop-menu [data-action=refresh-models]')
+    await p.locator('#pop-menu [data-model="'+astra.id+'"]').waitFor()
+    await p.keyboard.press('Escape')
+    await p.click('#ins-meta .effort-pill')
+    assert.match(await p.innerText('#pop-menu'),/Persistent.*GPT-6.3-Astra/)
+    assert.equal(await p.locator('#pop-menu [data-effort=persistent]').count(),0)
+    assert.deepEqual(calls,[])
+  })
   for(const width of [1440,375])await t.test('create, refresh and preserve on device change '+width,async t=>{
     const {p,calls,shot}=await fixture(t,{width})
     await p.click('.zoom-btn[data-action=add-root-task]')

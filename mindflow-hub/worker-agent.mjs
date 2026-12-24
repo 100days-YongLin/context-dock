@@ -22,7 +22,7 @@ import {workerTransport,answerWorkerQuestion,checkAnswer} from './direct-worker-
 import { buildHandoff } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
 import { cleanWorkDirInput, renameOrca } from './labels.mjs'
-import { DEFAULT_MODELS, effortOptions, launchWithEffort } from './subagent.mjs'
+import { DEFAULT_MODELS, codexCatalog, effortOptions, launchWithEffort } from './subagent.mjs'
 import { createDispatchRegistry, interruptSession } from './stop.mjs'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -250,23 +250,12 @@ export function startMindflowWorkerConnector({
               value: `antigravity::${id}`,
               agent: 'antigravity',
               model: id,
-              ...effortOptions(m),
+              ...effortOptions(m,'antigravity'),
               label: formatModelLabel('antigravity', id, m.label || m.name || id)
             })
           }
         }
-        for (const m of cxRes?.models || []) {
-          const id = m.id || m.model
-          if (id) {
-            map.set(`codex::${id}`, {
-              value: `codex::${id}`,
-              agent: 'codex',
-              model: id,
-              ...effortOptions(m),
-              label: formatModelLabel('codex', id, m.label || m.name || id)
-            })
-          }
-        }
+        for (const m of codexCatalog(cxRes?.models)) map.set(m.value,m)
         dynamicModels = [...map.values()]
         modelsFetchedAt = now
       } catch {}
@@ -412,14 +401,14 @@ export function startMindflowWorkerConnector({
       return args
     }
     try {
-      return await launchWithEffort(runOrcaJson, buildArgs(), { signal, cwd: targetWorkDir, timeoutMs: 25000 },node)
+      return await launchWithEffort(runOrcaJson, buildArgs(), { signal, cwd: targetWorkDir, timeoutMs: 25000 },node,catalogCache.models)
     } catch (err) {
       if (!node.planExecution && targetWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
         await runOrcaJson(['repo', 'add', '--path', targetWorkDir, '--kind', 'folder'], {
           cwd: targetWorkDir,
           timeoutMs: 6000
         }).catch(() => {})
-        return await launchWithEffort(runOrcaJson, buildArgs(), { signal, cwd: targetWorkDir, timeoutMs: 25000 },node)
+        return await launchWithEffort(runOrcaJson, buildArgs(), { signal, cwd: targetWorkDir, timeoutMs: 25000 },node,catalogCache.models)
       }
       throw err
     }

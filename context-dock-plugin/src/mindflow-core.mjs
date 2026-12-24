@@ -28,7 +28,7 @@ import { wouldCreateCycle,guardMutation, deployOps, mutateDeployTargets, mutateR
 import { normalizeDuty, setDeskFlag, tabMutations, addWorkspacePage, clearPageTabs, normalizePagePaths, cleanWorkDirInput, renameTarget, renameOrca } from './labels.mjs'
 import { createMessageQueue } from './queue.mjs'
 import { applyLayout } from './layout.mjs'
-import { DEFAULT_MODELS, configureNewTask, updateEffort, effortOptions, launchWithEffort } from './subagent.mjs'
+import { DEFAULT_MODELS, configureNewTask, updateEffort, codexCatalog, effortOptions, launchWithEffort } from './subagent.mjs'
 import { bindStop, createDispatchRegistry, interruptSession, stopTarget, stopPlan } from './stop.mjs'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -220,15 +220,14 @@ export async function discoverOrcaCatalog(force = false) {
       runOrcaJson(['agent', 'models', '--agent', 'antigravity'], { timeoutMs: 4000 }).catch(() => null),
       runOrcaJson(['agent', 'models', '--agent', 'codex'], { timeoutMs: 4000 }).catch(() => null)
     ])
-    for (const [agent, res] of [['antigravity', agModelsRes], ['codex', cxModelsRes]]) {
-      for (const m of res?.models || []) {
-        const id = m.id || m.model
-        if (!id) continue
-        const rawLabel = String(m.label || m.name || id).trim()
-        const label = agent === 'codex' && !rawLabel.toLowerCase().startsWith('codex') ? `Codex · ${rawLabel}` : rawLabel
-        modelMap.set(`${agent}::${id}`, { value: `${agent}::${id}`, agent, model: id, label, ...effortOptions(m) })
-      }
+    for (const m of agModelsRes?.models || []) {
+      const id = m.id || m.model
+      if (!id) continue
+      const label = String(m.label || m.name || id).trim()
+      modelMap.set(`antigravity::${id}`, { value: `antigravity::${id}`, agent:'antigravity', model:id, label,
+        ...effortOptions(m,'antigravity') })
     }
+    for (const m of codexCatalog(cxModelsRes?.models)) modelMap.set(m.value,m)
     const models = [...modelMap.values()]
 
     const projects = (repoRes.repos || [])
@@ -680,7 +679,7 @@ async function runPlanStep(root,node,workDir,signal,requestId) {
     return {orcaSessionId:node.orcaSessionId,execWorkDir:workDir}
   }
   const result=await launchWithEffort(runOrcaJson,['agent','launch','--agent',node.agent,'--model',node.model,
-    '--worktree','path:'+workDir,'--surface','chat','--prompt',node.prompt],options,node)
+    '--worktree','path:'+workDir,'--surface','chat','--prompt',node.prompt],options,node,cachedCatalog?.models)
   const sid=result.orcaSessionId || result.sessionId || result.agent?.orcaSessionId || result.receipt?.orcaSessionId || result.outcome?.orcaSessionId || result.outcome?.sessionId
   return {orcaSessionId:sid?.replace(/^orca_session_id:/,''),execWorkDir:workDir}
 }
@@ -1079,7 +1078,7 @@ async function launchLocalOrca(node,taskDir,envSelector,fullPrompt,chatHandoff,s
     launchRes = await launchWithEffort(runOrcaJson,launchArgs, { signal,
       cwd: !envSelector && execWorkDir ? execWorkDir : os.homedir(),
       timeoutMs: 25000
-    },node)
+    },node,cachedCatalog?.models)
   } catch (err) {
     if (!envSelector && execWorkDir && /No Orca workspace|not found|selector_not_found/i.test(String(err.message || ''))) {
       await runOrcaJson(['repo', 'add', '--path', execWorkDir, '--kind', 'folder'], {
@@ -1089,7 +1088,7 @@ async function launchLocalOrca(node,taskDir,envSelector,fullPrompt,chatHandoff,s
       launchRes = await launchWithEffort(runOrcaJson,launchArgs, { signal,
         cwd: execWorkDir,
         timeoutMs: 25000
-      },node)
+      },node,cachedCatalog?.models)
     } else {
       throw err
     }

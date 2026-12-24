@@ -20,8 +20,20 @@
   }
 
   function taskEffortOptions(model,previous) {
-    const levels=(model?.efforts || []).map(e=>e.value || e).filter(v=>model.direct || Object.hasOwn(effortLabels,v));
-    return {levels,selected:[previous,model?.defaultEffort,...(model?.direct?[]:levels)].find(v=>levels.includes(v)) || ''};
+    // Match the compatibility catalog's Codex identifiers without inventing levels from labels.
+    const codex=!model?.direct && (model?.agent || model?.value?.split('::')[0])==='codex';
+    const levels=[];
+    for (const list of [model?.efforts,codex && model.supportedReasoningEfforts]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const value=typeof item==='string'?item:item?.value ?? (codex?item?.reasoningEffort:undefined);
+        if (typeof value!=='string' || !value || levels.includes(value)) continue;
+        if (model.direct || (codex?/^[a-z][a-z0-9_-]{0,31}$/.test(value):Object.hasOwn(effortLabels,value))) levels.push(value);
+      }
+    }
+    const defaults=codex?[model.defaultEffort,model.declaredDefaultEffort,model.defaultReasoningEffort]:[model?.defaultEffort];
+    const defaultEffort=defaults.find(v=>levels.includes(v));
+    return {levels,defaultEffort,selected:levels.includes(previous)?previous:defaultEffort || (!model?.direct && levels[0]) || ''};
   }
 
   const firstTaskPrompt='调用 context_dock 的 get_active_context。只读查看项目 README，写三条上手建议。没有 README 时，只列出一级文件夹。用 record_task_output 将结果归档到当前节点，标题为「首次体验」。不要修改项目文件。如果工具不可用，请告诉我缺少哪个工具。';
@@ -183,6 +195,10 @@
           directAgentName(engine)+' · '+(id==='default'?'跟随 CLI 默认模型':id):
           directStatusLabel(host(),engine)+' · 请先在运行设备确认 CLI 登录状态。');
         if (loginHint) note.textContent=loginHint;
+        else if (!unavailable && engine==='codex') {
+          const hint=persistentHint(host(),engine,directMeta(host(),engine,id));
+          if (hint) note.textContent+=' · '+hint;
+        }
       } else if (root) {
         note.textContent=!online?'设备离线，请选择在线设备。':!model.value?'暂无可用模型，请在 Orca 中检查模型配置。':
           auth==='signed-in'?host().label+' · '+model.selectedOptions[0].text:auth==='signed-out'?'未登录。请切换模型，或在 Orca 登录后刷新。':
@@ -203,12 +219,12 @@
     }
     function paintEfforts(preserve=false) {
       const meta=engine==='orca'?models.find(m=>m.value===model.value):directMeta(host(),engine,model.value.split('::')[1]);
-      const {levels:values,selected}=taskEffortOptions(meta,effort);
+      const {levels:values,selected,defaultEffort}=taskEffortOptions(meta,effort);
       const invalid=meta?.direct && effort && !values.includes(effort);
       if (!invalid && !(preserve && meta?.direct)) effort=selected;
       if (meta?.direct && (values.length || invalid)) values.unshift('');
       levels.hidden=!values.length;
-      levels.innerHTML=values.length?`<span>思考强度</span><div>${values.map(v=>`<label><input type="radio" name="effort" value="${esc(v)}" ${effort===v?'checked':''}><span>${v?esc(effortName(v)):'跟随模型'}${v && v===meta.defaultEffort?' · 默认':''}</span></label>`).join('')}</div>`:'';
+      levels.innerHTML=values.length?`<span>思考强度</span><div>${values.map(v=>`<label><input type="radio" name="effort" value="${esc(v)}" ${effort===v?'checked':''}><span>${v?esc(effortName(v)):'跟随模型'}${v && v===defaultEffort?' · 默认':''}</span></label>`).join('')}</div>`:'';
       updateActions();
     }
     function paintModels(preferred,preferLogin=false,preserve=false) {
@@ -309,7 +325,12 @@
       if (!automatic) configDirty=true;
       paintModels(model.value,false,!automatic);
     };
-    model.onchange=()=>{configDirty=true;effort='';paintEfforts();};
+    model.onchange=()=>{
+      configDirty=true;
+      const next=engine!=='orca' && directMeta(host(),engine,model.value.split('::')[1]);
+      if (!next?.efforts?.includes(effort)) effort='';
+      paintEfforts();
+    };
     levels.onchange=e=>{configDirty=true;effort=e.target.value;updateActions();};
     if (text) text.oninput=updateActions;
     if (sync) {
@@ -385,7 +406,7 @@
         try {
           const modeChanged=config.agent!==task.agent || isDirectTask(config)!==isDirectTask(task);
           const settingsChanged=model.value!==modelKey || device.value!==initialHost?.id ||
-            effort!==(task.effort || models.find(m=>m.value===modelKey)?.defaultEffort || '');
+            effort!==(task.effort || (engine==='orca' && models.find(m=>m.value===modelKey)?.defaultEffort) || '');
           const changed=configDirty && model.value && (modeChanged || settingsChanged);
           if (!task.orcaSessionId && prompt!==draft) fields.prompt=prompt;
           const rename=!ui.snap.nativeOnly && sync?.checked && fields.title!==task.title;

@@ -603,16 +603,21 @@
     const active=composerEngine(node);
     const host=nativePending(node)?findHostMeta(node.executionWorkerId):taskHost(node,activePage());
     const model=isDirectTask(node) || nativePending(node)?directMeta(host,active.agent,active.model):findModelMeta(node.agent,node.model);
-    const current=active.effort || model.defaultEffort || (model.direct?'':'medium');
+    const {levels:values,defaultEffort}=taskEffortOptions(model);
+    const current=active.effort || defaultEffort || (model.direct?'':'medium');
     const tips={minimal:'最少推理',low:'快速响应',medium:'均衡推理',high:'深度思考',xhigh:'超高推演',max:'极限推理'};
-    const rows=(model.efforts || []).map(option=>{
-      const value=option.value || option;
-      if (!model.direct && !Object.hasOwn(effortLabels,value)) return '';
+    const stale=model.direct && active.effort && !values.includes(active.effort);
+    const rows=(stale?['',...values]:values).map(value=>{
       return `<button class="pop-item ${value===current?'active':''}" data-action="pick-node-effort" data-node-id="${esc(nodeId)}" data-effort="${esc(value)}">
-        <span>${esc(effortName(value))}${Object.hasOwn(tips,value)?' · '+tips[value]:''}${model.defaultEffort===value?' <small>默认</small>':''}</span>
+        <span>${esc(value?effortName(value):'跟随模型')}${Object.hasOwn(tips,value)?' · '+tips[value]:''}${defaultEffort===value?' <small>默认</small>':''}</span>
         ${value===current?ICONS.check:''}</button>`;
     }).join('');
-    openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+rows);
+    const hint=model.direct && persistentHint(host,active.agent,model);
+    const refresh=model.direct?`<button class="pop-item" data-action="refresh-models" data-host="${esc(host.id)}" data-node-id="${esc(nodeId)}">刷新直连模型</button>`:'';
+    openPopMenuAt(anchor,'effort:'+nodeId,'<div class="pop-group-label">思考强度 · '+esc(model.cleanLabel)+'</div>'+
+      (hint?'<div class="direct-login-hint">'+esc(hint)+'</div>':'')+rows+refresh);
+    const button=byId('pop-menu').querySelector('[data-action=refresh-models]');
+    if (button && ui.menuOpen) watchDirectCatalog(button,()=>[findHostMeta(host.id)],()=>reopenModelMenu(nodeId));
     if (ui.snap.nativeOnly && node.orcaSessionId) byId('pop-menu').engineBinding=engineBinding(activePage(),node);
   }
 

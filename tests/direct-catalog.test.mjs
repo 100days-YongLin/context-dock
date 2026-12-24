@@ -6,6 +6,7 @@ import path from 'node:path'
 import os from 'node:os'
 import {directCatalog,refreshDirectCatalog,codexModels,agyModelRows} from '../mindflow-hub/direct-catalog.mjs'
 import {selectAgyModel} from '../mindflow-hub/direct-agy-model.mjs'
+import {validateDirectModel} from '../mindflow-hub/direct-models.mjs'
 
 function fixture(t) {
   const env=process.env
@@ -74,6 +75,55 @@ test('Codex local login timeout preserves the paged list without a remote accoun
   assert.equal(result.directStatus.codex,'unknown')
   assert.deepEqual(result.directModels.codex.map(row=>row.id),['first','second'])
   assert.doesNotMatch(fs.readFileSync(path.join(dir,'calls'),'utf8'),/account\/read/)
+})
+
+test('Codex merges declared efforts for the same selectable model on and across pages',async()=>{
+  const levels=(...values)=>values.map(reasoningEffort=>({reasoningEffort}))
+  const pages=[
+    {data:[
+      {id:'alias',model:'sample',displayName:'First',supportedReasoningEfforts:levels('low','high')},
+      {id:'other',displayName:'First',supportedReasoningEfforts:levels('medium')},
+      {id:'alias',model:'sample',isDefault:true,defaultReasoningEffort:'high',
+        supportedReasoningEfforts:levels('high','persist')},
+      {model:'sample',hidden:true,supportedReasoningEfforts:levels('hidden')}
+    ],nextCursor:'second'},
+    {data:[
+      {id:'alternate',model:'sample',displayName:'Later',defaultReasoningEffort:'persistent',
+        supportedReasoningEfforts:levels('persistent','persist','xhigh','BAD','bad value',42)},
+      {id:'alias',model:'distinct',supportedReasoningEfforts:levels('max')},
+      {id:'sample',model:'bad id',supportedReasoningEfforts:levels('invalid')},
+      {id:'other',hidden:true,isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:levels('medium')}
+    ]}
+  ]
+  const models=await codexModels({call:async(method,params)=>{
+    assert.equal(method,'model/list')
+    assert.equal(params.includeHidden,false)
+    assert.equal(params.cursor,pages.length===2?undefined:'second')
+    return pages.shift()
+  }})
+  assert.deepEqual(models,[
+    {id:'sample',label:'First',efforts:['low','high','persist','persistent','xhigh'],isDefault:true,defaultEffort:'high'},
+    {id:'other',label:'First',efforts:['medium']},
+    {id:'distinct',label:'distinct',efforts:['max']}
+  ])
+  const worker={directEngines:{codex:true},directStatus:{codex:'ready'},directModels:{codex:models}}
+  for (const model of ['sample','default']) validateDirectModel(worker,{agent:'codex',model,effort:'persist'})
+  assert.throws(()=>validateDirectModel(worker,{agent:'codex',model:'other',effort:'persist'}),/思考强度/)
+})
+
+test('Codex keeps only supported defaults and never infers efforts from names or hidden rows',async()=>{
+  const data=[
+    {id:'one',defaultReasoningEffort:'persist'},
+    {id:'one',supportedReasoningEfforts:[null,{reasoningEffort:'persist'}]},
+    {id:'two-persist',defaultReasoningEffort:'persist',supportedReasoningEfforts:[{reasoningEffort:'persistent'}]},
+    {id:'two-persist',hidden:true,supportedReasoningEfforts:[{reasoningEffort:'persist'}]},
+    {id:'three',supportedReasoningEfforts:'persist'}
+  ]
+  assert.deepEqual(await codexModels({call:async()=>({data})}),[
+    {id:'one',label:'one',defaultEffort:'persist',efforts:['persist']},
+    {id:'two-persist',label:'two-persist',efforts:['persistent']},
+    {id:'three',label:'three',efforts:[]}
+  ])
 })
 
 test('catalog rejects cycles and preserves non-variant model identifiers',async()=>{

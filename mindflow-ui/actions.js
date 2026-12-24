@@ -604,10 +604,9 @@
             return void runUiTask(()=>selectComposerEngine(page,node,agent,model,undefined,byId('pop-menu').engineBinding));
           if (node.orcaSessionId && (!isDirectTask(node) || node.agent!==agent)) return;
           const host=taskHost(node,page);
-          const issue=directIssue({runtime,agent,model},host);
+          const effort=modelPickEffort(host,isDirectTask(node)?node:null,agent,model);
+          const issue=directIssue({runtime,agent,model,effort},host);
           if (issue) return showToast(issue);
-          const meta=directMeta(host,agent,model);
-          const effort=taskEffortOptions(meta,isDirectTask(node) && node.agent===agent?node.effort:'').selected;
           return updateTaskOptimistically(page,nodeId,{runtime,agent,model,effort},{modelPick:true});
         }
         if (node.orcaSessionId && isDirectTask(node)) return;

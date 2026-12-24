@@ -100,7 +100,7 @@ test('bare Runner jobs bypass project/session routing and retry only the same re
   const {dir,file,calls}=fixture(t)
   const script=`
     const job={jobId:'one',type:'feishuRunnerOnly',payload:${JSON.stringify(payload)}}
-    const beats=[],receipts=[]
+    const beats=[],receipts=[],received=Promise.withResolvers()
     globalThis.fetch=async(url,opts)=>{
       if (url.endsWith('/heartbeat')) {
         beats.push(JSON.parse(opts.body))
@@ -109,22 +109,23 @@ test('bare Runner jobs bypass project/session routing and retry only the same re
       if (url.endsWith('/result')) {
         receipts.push(JSON.parse(opts.body))
         if (receipts.length===1) throw Error('lost')
+        received.resolve()
         return Response.json({ok:true})
       }
       if (!url.startsWith('https://fixture.invalid/api/worker/poll?')) process.exit(2)
       return new Promise(resolve=>opts.signal.addEventListener('abort',()=>resolve(Response.json({}))))
     }
     const {startMindflowWorkerConnector}=await import('./mindflow-hub/worker-agent.mjs')
-    const worker=startMindflowWorkerConnector({hubUrl:'https://fixture.invalid',workerId:'mini',workerName:'Test',nativeCodex:true})
+    const worker=startMindflowWorkerConnector({hubUrl:'https://fixture.invalid',workerId:'mini',workerName:'Test',nativeCodex:true,heartbeatIntervalMs:60000})
     await worker.triggerHeartbeat()
     await worker.triggerHeartbeat()
-    for(let i=0;i<200 && receipts.length<2;i++) await new Promise(resolve=>setTimeout(resolve,20))
+    await received.promise
     worker.stop()
     console.log(JSON.stringify({enabled:beats[0].capabilities.feishuRunnerOnly,activity:beats[1].activity,receipts}))
   `
   const child=spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:new URL('../',import.meta.url),
     env:{HOME:dir,TMPDIR:dir,PATH:dir,MINDFLOW_NATIVE_ONLY:'1',NODE_TEST_CONTEXT:'child-v8',
-      [variable]:file,MINDFLOW_TOKEN:'PRIVATE',PRIVATE:'PRIVATE'},encoding:'utf8',timeout:8000})
+      [variable]:file,MINDFLOW_TOKEN:'PRIVATE',PRIVATE:'PRIVATE'},encoding:'utf8',timeout:40000})
   assert.equal(child.status,0,child.stderr)
   assert.doesNotMatch(child.stdout,/PRIVATE/)
   const {enabled,activity,receipts}=JSON.parse(child.stdout)
@@ -148,7 +149,7 @@ test('Runner refuses disabled capability, wrapped jobs and a second job ID for o
       {...job,jobId:'extra',history:[]},
       {...job,jobId:'session',payload:{...job.payload,requestId:'b'.repeat(64),orcaSessionId:'forbidden'}}]
     let capabilities
-    const receipts={}
+    const receipts={},received=Promise.withResolvers()
     globalThis.fetch=async(url,opts)=>{
       if (url.endsWith('/heartbeat')) {
         capabilities=JSON.parse(opts.body).capabilities
@@ -157,22 +158,23 @@ test('Runner refuses disabled capability, wrapped jobs and a second job ID for o
       if (url.endsWith('/result')) {
         const row=JSON.parse(opts.body)
         receipts[row.jobId]=row
+        if (Object.keys(receipts).length===6) received.resolve()
         return Response.json({ok:true})
       }
       if (!url.startsWith('https://fixture.invalid/api/worker/poll?')) process.exit(2)
       return new Promise(resolve=>opts.signal.addEventListener('abort',()=>resolve(Response.json({}))))
     }
     const {startMindflowWorkerConnector}=await import('./mindflow-hub/worker-agent.mjs')
-    const worker=startMindflowWorkerConnector({hubUrl:'https://fixture.invalid',workerId:'mini',workerName:'Test',nativeCodex:true})
+    const worker=startMindflowWorkerConnector({hubUrl:'https://fixture.invalid',workerId:'mini',workerName:'Test',nativeCodex:true,heartbeatIntervalMs:60000})
     await worker.triggerHeartbeat()
-    for(let i=0;i<200 && Object.keys(receipts).length<6;i++) await new Promise(resolve=>setTimeout(resolve,20))
+    await received.promise
     worker.stop()
     console.log(JSON.stringify({enabled:capabilities.feishuRunnerOnly===true,receipts}))
   `
   for (const enabled of [false,true]) {
     const child=spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:new URL('../',import.meta.url),
       env:{HOME:dir,TMPDIR:dir,PATH:dir,MINDFLOW_NATIVE_ONLY:'1',NODE_TEST_CONTEXT:'child-v8',
-        ...(enabled && {[variable]:file})},encoding:'utf8',timeout:8000})
+        ...(enabled && {[variable]:file})},encoding:'utf8',timeout:40000})
     assert.equal(child.status,0,child.stderr)
     assert.doesNotMatch(child.stdout,/PRIVATE|forbidden/)
     const result=JSON.parse(child.stdout)

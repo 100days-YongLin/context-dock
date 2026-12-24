@@ -290,6 +290,23 @@
   }
   if (queueTray) bindQueueReorder(queueTray);
 
+  document.addEventListener('contextmenu',ev=>{
+    const card=ev.target.closest('#map-area .wf-node:not(.resource-node)');
+    const row=card?.querySelector('.task-row[data-action="open-node-chat"]');
+    if (!row || ev.defaultPrevented) return;
+    const pageId=card.closest('.overview-partition')?.dataset.pageId || activePage()?.id;
+    const task=ui.snap?.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===row.dataset.nodeId);
+    if (!task || task.kind==='resource') return;
+    ev.preventDefault();
+    if (ui.linkingFromId) cancelLinkMode();
+    closeDropCreate();
+    const rect=row.getBoundingClientRect();
+    const point=ev.clientX || ev.clientY?{left:ev.clientX,top:ev.clientY,bottom:ev.clientY}:rect;
+    openPopMenuAt(row,'task-menu:'+pageId+':'+task.id,
+      `<div class="pop-group-label task-publish-title">${esc(displayTaskTitle(task))}</div>
+       <button type="button" class="pop-item" data-action="publish-feishu" data-page-id="${esc(pageId)}" data-node-id="${esc(task.id)}">发布到飞书 ${ICONS.botBadge}</button>`,point);
+  });
+
   let lastSendPointer;
   document.addEventListener('click', async (ev) => {
     if (ev.target.closest('[data-action="retry-hub-connect"]')) return void reloadSnapshot(true);
@@ -319,7 +336,7 @@
       if (act==='add-target') return editDeployTarget();
       if (act==='edit-target') return editDeployTarget(resolveDeployTargets(ui.snap).find(t=>t.id===actionEl.dataset.targetId));
       if (act==='publish-feishu') {
-        const page=activePage();
+        const page=ui.snap.pages.find(p=>p.id===actionEl.dataset.pageId);
         return publishFeishu(page,page?.nodes.find(n=>n.id===actionEl.dataset.nodeId));
       }
       if (act==='add-bot') return editBot();

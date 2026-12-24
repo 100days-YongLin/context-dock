@@ -8,7 +8,7 @@ import {launchChromium,sampleSnapshot} from '../scripts/check-mindflow-dialogs.m
 import {createBotService,publicBots} from '../mindflow-hub/feishu-bot.mjs'
 
 const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
-const publish='[data-action=publish-feishu]'
+const publish='#ins-publish-feishu'
 const choose='[data-publish-bot]'
 const save='#bot-save'
 const members='#bot-open-ids'
@@ -23,9 +23,26 @@ async function checkInboxScope(p) {
   }))
 }
 
-async function fixture(t,browser,{width=1280,available=true,task={},reuse=false}={}) {
+// Playwright's locator.click() scrolls into view first. A discovery test must
+// hit the rendered control before any scrolling, hover or focus changes.
+async function point(p,locator,button='left',shot) {
+  await locator.waitFor({state:'visible'})
+  const {x,y,visible}=await locator.evaluate(async el=>{
+    await Promise.allSettled((el.closest('#inspector') || el).getAnimations().map(a=>a.finished))
+    const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2
+    const visible=r.width>0 && r.height>0 && r.left>=0 && r.top>=0 && r.right<=innerWidth+1 &&
+      r.bottom<=innerHeight+1 && el.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+      [r.left+8,x,r.right-8].every(px=>el.contains(document.elementFromPoint(px,y)))
+    return {x,y,visible}
+  })
+  assert.ok(visible,'入口应完整显示并命中 '+locator)
+  if (shot && process.env.MF_INBOX_SHOTS) await p.screenshot({path:join(process.env.MF_INBOX_SHOTS,shot+'.png')})
+  await p.mouse.click(x,y,{button})
+}
+
+async function fixture(t,browser,{width=1280,height=width===375?667:850,available=true,task={},reuse=false,open=true}={}) {
   const dir=mkdtempSync(join(tmpdir(),'mf-inbox-ui-'))
-  const p=await browser.newPage({serviceWorkers:'block',viewport:{width,height:width===375?667:850},colorScheme:width===375?'light':'dark'})
+  const p=await browser.newPage({serviceWorkers:'block',viewport:{width,height},colorScheme:width===375?'light':'dark'})
   p.setDefaultTimeout(5000)
   const state=sampleSnapshot(),page=state.pages[0],node=page.nodes[0]
   state.pages=[page]
@@ -72,8 +89,10 @@ async function fixture(t,browser,{width=1280,available=true,task={},reuse=false}
     return route.fulfill({json:{ok:true,output:{...state,botTargets}}})
   })
   await p.goto('https://mindflow.invalid/')
-  await p.click('#wf-node-source0 .task-row')
-  await p.waitForSelector('#task-details [data-action=spawn-child-branch]')
+  if (open) {
+    await p.click('#wf-node-source0 .task-row')
+    await p.waitForSelector('#task-details [data-action=spawn-child-branch]')
+  }
   return control
 }
 
@@ -82,15 +101,66 @@ for(const engine of ['chromium','webkit'])test(engine+' Feishu inbox publication
 },async t=>{
   const browser=engine==='chromium'?await launchChromium():await createRequire(import.meta.url)('playwright').webkit.launch()
   t.after(()=>browser.close())
+  for (const [width,height] of [[1240,800],[640,460],[375,667]]) {
+    await t.test('publication is reachable from the title and task context menu at '+width,async t=>{
+      const {p,writes}=await fixture(t,browser,{width,height,open:false,task:{title:'演示任务'.repeat(15)}})
+      const row=p.locator('#wf-node-source0 .task-row')
+      const opened=async()=>{
+        await p.locator('#modal-panel '+choose).waitFor()
+        assert.match(await p.innerText('#modal-panel'),/演示任务.*演示 Mini/)
+        assert.ok(await p.isEnabled(choose))
+        assert.equal(writes.length,0)
+      }
+      await point(p,row,'right')
+      const action=p.locator('#pop-menu.open [data-action=publish-feishu]')
+      await action.waitFor()
+      assert.match(await action.innerText(),/发布到飞书/)
+      await point(p,action,'left',engine+'-right-'+width)
+      await opened()
+      await p.keyboard.press('Escape')
+      await p.locator('#modal-backdrop').waitFor({state:'hidden'})
+      await point(p,row)
+      const entry=p.locator('.ins-title-row '+publish)
+      await entry.waitFor()
+      assert.equal((await entry.innerText()).trim(),'发布到飞书')
+      await point(p,entry,'left',engine+'-title-'+width)
+      await opened()
+    })
+  }
+  for (const menu of [false,true]) await t.test('automatic device explains the required binding via '+(menu?'context menu':'title'),async t=>{
+    const {p,writes,node}=await fixture(t,browser,{width:640,height:460,task:{host:'auto'},open:false})
+    await point(p,p.locator('#wf-node-source0 .task-row'),menu?'right':'left')
+    const entry=p.locator(menu?'#pop-menu.open [data-action=publish-feishu]':publish)
+    assert.match(await entry.innerText(),/发布到飞书/)
+    await point(p,entry)
+    const notice=p.locator('#feishu-publish-issue [role=status]')
+    await notice.waitFor()
+    assert.match(await notice.innerText(),/固定(?:设备|执行机).*标题.*运行设备.*保存/)
+    assert.equal(await p.locator(choose).count(),0)
+    await point(p,p.getByRole('button',{name:'知道了',exact:true}),'left',engine+'-auto-'+(menu?'menu':'title'))
+    await p.locator('#modal-backdrop').waitFor({state:'hidden'})
+    if (!menu) {
+      await point(p,p.locator('#ins-title'))
+      await p.locator('#task-host').waitFor()
+      assert.ok(await p.isEnabled('#task-host'))
+      assert.match(await p.innerText('#task-host'),/演示 Mini/)
+    }
+    assert.equal(node.host,'auto')
+    assert.deepEqual(writes,[])
+  })
   await t.test('missing capability and ineligible tasks never enable publication',async t=>{
     const {p,writes}=await fixture(t,browser,{available:'true'})
     await p.click(publish)
     assert.match(await p.innerText('#modal-panel'),/未部署/)
     assert.ok(await p.isDisabled(choose))
     assert.deepEqual(writes,[])
-    for(const task of [{runtime:'orca'},{agent:'antigravity'},{host:'auto'},{host:'local'},{executionPending:true}]){
+    for(const [task,reason] of [[{runtime:'orca'},/未使用直连/],[{agent:'antigravity'},/其他引擎/],
+      [{host:'local'},/固定执行机/],[{executionPending:true},/接手尚未确认/]]){
       const other=await fixture(t,browser,{task})
-      assert.equal(await other.p.locator(publish).count(),0)
+      await point(other.p,other.p.locator(publish))
+      assert.match(await other.p.innerText('#feishu-publish-issue'),reason)
+      assert.equal(await other.p.locator(choose).count(),0)
+      assert.equal(other.writes.length,0)
     }
   })
   await t.test('deep mode requires a matching workspace and default permissions',async t=>{

@@ -68,7 +68,15 @@
   #map-area { position:absolute; inset:0; overflow:clip; }
   #ins-connection { flex:none; font-size:12px; color:var(--muted); }
   .ins-title { font-size:17px; font-weight:650; }
-  .ins-title-row { justify-content:flex-start; gap:4px; }
+  .ins-title-row { justify-content:flex-start; gap:4px; position:sticky; top:-10px; padding-top:10px; margin-top:-10px; z-index:1; flex:none; background:var(--card); }
+  .task-publish-title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #ins-publish-feishu { flex:none; white-space:nowrap; font-size:12px; font-weight:600; height:27px; padding:0 8px; color:var(--accent-fg); background:var(--accent-soft); border-radius:8px; }
+  #ins-publish-feishu:hover { box-shadow:inset 0 0 0 1px var(--accent); }
+  @container (max-width:360px) {
+    #ins-publish-feishu { padding-inline:5px; }
+    .ins-title-row:has(#ins-connection:not([hidden])) { flex-wrap:wrap; }
+    #ins-connection { order:1; width:100%; }
+  }
   .ins-edit-btn { display:grid; place-items:center; flex:none; width:24px; height:24px; padding:0; }
   .ins-tools { display:flex; align-items:center; gap:4px; margin-left:auto; flex:none; }
   .ins-tools .icon-pill-btn { height:26px; padding:0 8px; font-size:11.5px; }

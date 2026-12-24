@@ -52,14 +52,24 @@
     box.scrollIntoView({block:'nearest'});
   }
 
-  function inboxTask(node) {
-    return node && (!node.kind || node.kind==='task') && node.runtime==='direct' && node.agent==='codex' &&
-      typeof node.host==='string' && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(node.host) && !['auto','local'].includes(node.host) &&
-      (!node.orcaSessionId || /^[a-f\d]{8}-[a-f\d]{4}-8[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(node.orcaSessionId)) &&
-      (!node.launchedAgent || node.launchedAgent==='codex') && [node.sessionHost,node.launchedHost].every(h=>!h || h===node.host) &&
-      !node.executionTarget && !node.executionPending && !node.executionUnconfirmed && !node.handoffFrom &&
-      !node.planId && !node.parentPlanId && !node.archived && !node.hidden && !node.readOnly;
+  function inboxTaskIssue(node) {
+    if (!node) return '任务已发生变化，请回到画布重新选择。';
+    const create='请新建群专属的 Codex 直连任务，并指定固定执行机。';
+    if ((node.kind && node.kind!=='task') || node.planId || node.parentPlanId) return '只有独立的普通任务可以发布。'+create;
+    if (node.archived || node.hidden || node.readOnly) return '任务已归档、隐藏或只读，请先恢复可编辑状态。';
+    if (node.executionPending || node.executionUnconfirmed) return '执行机接手尚未确认，请先核对接手状态。'+create;
+    if (node.executionTarget || node.handoffFrom) return '当前任务关联了接手或接力配置。'+create;
+    if (node.runtime!=='direct') return '当前任务未使用直连模式。'+create;
+    if (node.agent!=='codex' || (node.launchedAgent && node.launchedAgent!=='codex')) return '当前任务或原会话使用了其他引擎。'+create;
+    if (typeof node.host!=='string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(node.host) || ['auto','local'].includes(node.host))
+      return '当前任务未指定固定执行机。请点击标题打开任务设置，在「运行设备」中选择具体设备并保存。若设备已锁定，'+create;
+    if ([node.sessionHost,node.launchedHost].some(h=>h && h!==node.host)) return '所选执行机与原会话设备不一致，请核对原机。'+create;
+    if (node.orcaSessionId && !/^[a-f\d]{8}-[a-f\d]{4}-8[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(node.orcaSessionId))
+      return '无法确认原会话为原生 Codex 直连会话。'+create;
+    return '';
   }
+
+  function inboxTask(node) { return !inboxTaskIssue(node); }
 
   function inboxBinding(botId) {
     if (!botId) return;
@@ -91,8 +101,13 @@
   }
 
   function publishFeishu(page,task) {
-    if (page?.archived || !inboxTask(task)) return showToast('请选择已指定执行设备的 Codex 直连任务');
     const available=ui.snap.feishuInboxAvailable===true;
+    const issue=page?.archived?'画布已归档，请先恢复画布再发布。':inboxTaskIssue(task);
+    if (issue) return openModal(`${formHead('发布到飞书','botBadge',task?.title || '')}
+      <div class="mf-body"><section class="mf-section" id="feishu-publish-issue">
+        <b>暂时无法发布</b><p role="status">${esc(issue)}</p>
+        ${available?'':'<small>当前服务未部署飞书收件能力，请联系管理员启用。</small>'}
+      </section></div><footer class="mf-foot"><button type="button" class="icon-pill-btn primary" data-action="close-modal">知道了</button></footer>`,{compact:true});
     const apps=(ui.snap.botTargets || []).filter(b=>b.mode==='app');
     openModal(`${formHead('发布到飞书','botBadge',task.title+' · '+findHostMeta(task.host).label)}
       <div class="mf-body"><section class="mf-section">

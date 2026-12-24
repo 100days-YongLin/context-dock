@@ -1736,7 +1736,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   #map-area { position:absolute; inset:0; overflow:clip; }
   #ins-connection { flex:none; font-size:12px; color:var(--muted); }
   .ins-title { font-size:17px; font-weight:650; }
-  .ins-title-row { justify-content:flex-start; gap:4px; }
+  .ins-title-row { justify-content:flex-start; gap:4px; position:sticky; top:-10px; padding-top:10px; margin-top:-10px; z-index:1; flex:none; background:var(--card); }
+  .task-publish-title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #ins-publish-feishu { flex:none; white-space:nowrap; font-size:12px; font-weight:600; height:27px; padding:0 8px; color:var(--accent-fg); background:var(--accent-soft); border-radius:8px; }
+  #ins-publish-feishu:hover { box-shadow:inset 0 0 0 1px var(--accent); }
+  @container (max-width:360px) {
+    #ins-publish-feishu { padding-inline:5px; }
+    .ins-title-row:has(#ins-connection:not([hidden])) { flex-wrap:wrap; }
+    #ins-connection { order:1; width:100%; }
+  }
   .ins-edit-btn { display:grid; place-items:center; flex:none; width:24px; height:24px; padding:0; }
   .ins-tools { display:flex; align-items:center; gap:4px; margin-left:auto; flex:none; }
   .ins-tools .icon-pill-btn { height:26px; padding:0 8px; font-size:11.5px; }
@@ -3539,6 +3547,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
           <button class="mini-tool ins-edit-btn" data-action="edit-task" title="编辑任务名称与备注" aria-label="编辑任务名称与备注"></button>
           <span id="ins-connection" role="status" hidden>离线 · 正在重连</span>
           <div class="ins-tools">
+            <button type="button" id="ins-publish-feishu" class="mini-tool" data-action="publish-feishu" title="配置飞书群内 @ 与追问">发布到飞书</button>
             <button id="ins-copy-sid-btn" class="icon-pill-btn" data-action="copy-orca-id" title="复制 Orca 会话 ID（粘贴到其他对话即可让 AI 自动读取本对话内容）" hidden></button>
             <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
             <button class="icon-pill-btn ghost" data-action="close-inspector" id="ins-close-btn"></button>
@@ -9039,6 +9048,9 @@ SOFTWARE.
     const outputs = cleanNodeOutputs(node.outputs);
     const title=displayTaskTitle(node);
     if (byId('ins-title').textContent!==title) byId('ins-title').textContent=title;
+    const publish=byId('ins-publish-feishu');
+    publish.dataset.pageId=page.id;
+    publish.dataset.nodeId=node.id;
     const legacy=isLegacyCodex(node);
     const compose=document.querySelector('.compose');
     composer.readOnly=legacy;
@@ -9088,7 +9100,6 @@ SOFTWARE.
       ${node.orcaSessionId && !node.planId && !direct && ui.snap.catalog.hosts.some(h=>h.directEngines)?
         `<button class="mini-tool" data-node-id="${id}" data-action="direct-handoff" title="保留 Orca 会话，另建直连下游任务">Orca 会话 · 直连接力</button>`:''}
       ${locked && !node.planId?`<span id="direct-actual" data-node-id="${id}" data-sid="${esc(node.orcaSessionId)}" hidden></span><button class="mini-tool" data-action="new-handoff" data-node-id="${id}" title="保留当前会话，另建下游任务">新建接力</button>`:''}
-      ${!page.archived && inboxTask(node)?`<button class="mini-tool" data-action="publish-feishu" data-node-id="${id}" title="通过上游应用机器人接收群内 @ 与追问">${ICONS.botBadge} 发布到飞书</button>`:''}
       ${ui.client?.button(page,node) || ''}
       ${parents.length>1 ? `<button class="mini-tool" data-action="task-parents" data-node-id="${id}">↑ 上游任务 ${parents.length} ▾</button>` :
         parent ? `<button class="mini-tool parent-task" data-action="open-node-chat" data-node-id="${esc(parent.id)}">↑ ${esc(parent.title)}</button><button class="mini-tool" data-action="unlink-parent" data-node-id="${id}" data-parent-id="${esc(parent.id)}" title="断开与上级任务的连线">断开</button>` : ''}
@@ -11070,14 +11081,24 @@ SOFTWARE.
     box.scrollIntoView({block:'nearest'});
   }
 
-  function inboxTask(node) {
-    return node && (!node.kind || node.kind==='task') && node.runtime==='direct' && node.agent==='codex' &&
-      typeof node.host==='string' && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(node.host) && !['auto','local'].includes(node.host) &&
-      (!node.orcaSessionId || /^[a-f\d]{8}-[a-f\d]{4}-8[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(node.orcaSessionId)) &&
-      (!node.launchedAgent || node.launchedAgent==='codex') && [node.sessionHost,node.launchedHost].every(h=>!h || h===node.host) &&
-      !node.executionTarget && !node.executionPending && !node.executionUnconfirmed && !node.handoffFrom &&
-      !node.planId && !node.parentPlanId && !node.archived && !node.hidden && !node.readOnly;
+  function inboxTaskIssue(node) {
+    if (!node) return '任务已发生变化，请回到画布重新选择。';
+    const create='请新建群专属的 Codex 直连任务，并指定固定执行机。';
+    if ((node.kind && node.kind!=='task') || node.planId || node.parentPlanId) return '只有独立的普通任务可以发布。'+create;
+    if (node.archived || node.hidden || node.readOnly) return '任务已归档、隐藏或只读，请先恢复可编辑状态。';
+    if (node.executionPending || node.executionUnconfirmed) return '执行机接手尚未确认，请先核对接手状态。'+create;
+    if (node.executionTarget || node.handoffFrom) return '当前任务关联了接手或接力配置。'+create;
+    if (node.runtime!=='direct') return '当前任务未使用直连模式。'+create;
+    if (node.agent!=='codex' || (node.launchedAgent && node.launchedAgent!=='codex')) return '当前任务或原会话使用了其他引擎。'+create;
+    if (typeof node.host!=='string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(node.host) || ['auto','local'].includes(node.host))
+      return '当前任务未指定固定执行机。请点击标题打开任务设置，在「运行设备」中选择具体设备并保存。若设备已锁定，'+create;
+    if ([node.sessionHost,node.launchedHost].some(h=>h && h!==node.host)) return '所选执行机与原会话设备不一致，请核对原机。'+create;
+    if (node.orcaSessionId && !/^[a-f\d]{8}-[a-f\d]{4}-8[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(node.orcaSessionId))
+      return '无法确认原会话为原生 Codex 直连会话。'+create;
+    return '';
   }
+
+  function inboxTask(node) { return !inboxTaskIssue(node); }
 
   function inboxBinding(botId) {
     if (!botId) return;
@@ -11109,8 +11130,13 @@ SOFTWARE.
   }
 
   function publishFeishu(page,task) {
-    if (page?.archived || !inboxTask(task)) return showToast('请选择已指定执行设备的 Codex 直连任务');
     const available=ui.snap.feishuInboxAvailable===true;
+    const issue=page?.archived?'画布已归档，请先恢复画布再发布。':inboxTaskIssue(task);
+    if (issue) return openModal(`${formHead('发布到飞书','botBadge',task?.title || '')}
+      <div class="mf-body"><section class="mf-section" id="feishu-publish-issue">
+        <b>暂时无法发布</b><p role="status">${esc(issue)}</p>
+        ${available?'':'<small>当前服务未部署飞书收件能力，请联系管理员启用。</small>'}
+      </section></div><footer class="mf-foot"><button type="button" class="icon-pill-btn primary" data-action="close-modal">知道了</button></footer>`,{compact:true});
     const apps=(ui.snap.botTargets || []).filter(b=>b.mode==='app');
     openModal(`${formHead('发布到飞书','botBadge',task.title+' · '+findHostMeta(task.host).label)}
       <div class="mf-body"><section class="mf-section">
@@ -20008,6 +20034,23 @@ SOFTWARE.
   }
   if (queueTray) bindQueueReorder(queueTray);
 
+  document.addEventListener('contextmenu',ev=>{
+    const card=ev.target.closest('#map-area .wf-node:not(.resource-node)');
+    const row=card?.querySelector('.task-row[data-action="open-node-chat"]');
+    if (!row || ev.defaultPrevented) return;
+    const pageId=card.closest('.overview-partition')?.dataset.pageId || activePage()?.id;
+    const task=ui.snap?.pages.find(p=>p.id===pageId)?.nodes.find(n=>n.id===row.dataset.nodeId);
+    if (!task || task.kind==='resource') return;
+    ev.preventDefault();
+    if (ui.linkingFromId) cancelLinkMode();
+    closeDropCreate();
+    const rect=row.getBoundingClientRect();
+    const point=ev.clientX || ev.clientY?{left:ev.clientX,top:ev.clientY,bottom:ev.clientY}:rect;
+    openPopMenuAt(row,'task-menu:'+pageId+':'+task.id,
+      `<div class="pop-group-label task-publish-title">${esc(displayTaskTitle(task))}</div>
+       <button type="button" class="pop-item" data-action="publish-feishu" data-page-id="${esc(pageId)}" data-node-id="${esc(task.id)}">发布到飞书 ${ICONS.botBadge}</button>`,point);
+  });
+
   let lastSendPointer;
   document.addEventListener('click', async (ev) => {
     if (ev.target.closest('[data-action="retry-hub-connect"]')) return void reloadSnapshot(true);
@@ -20037,7 +20080,7 @@ SOFTWARE.
       if (act==='add-target') return editDeployTarget();
       if (act==='edit-target') return editDeployTarget(resolveDeployTargets(ui.snap).find(t=>t.id===actionEl.dataset.targetId));
       if (act==='publish-feishu') {
-        const page=activePage();
+        const page=ui.snap.pages.find(p=>p.id===actionEl.dataset.pageId);
         return publishFeishu(page,page?.nodes.find(n=>n.id===actionEl.dataset.nodeId));
       }
       if (act==='add-bot') return editBot();

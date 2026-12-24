@@ -5,6 +5,7 @@ import {createProjectSync} from './project-sync.mjs'
 import {backgroundBrowserReady} from './direct-browser.mjs'
 import {workerProjects,nativeProjects,restoreCheckout,captureProject,restoredProject} from './worker-projects.mjs'
 import {withWorkerHub} from './direct-worker-mcp.mjs'
+import {feishuRunnerAvailable,runFeishuRunner} from './feishu-runner.mjs'
 import {createFeishuInboxWorker} from './feishu-inbox-worker.mjs'
 import {workerJob,runDirect,runtimeOf,stopDirect} from './direct-worker.mjs'
 import {directAgents,directHistory,feishuTurnResult,isDirectSid} from './direct-runtime.mjs'
@@ -37,6 +38,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 // Capture once before any connector starts a CLI or a project subprocess.
 const feishuInbox=createFeishuInboxWorker(process.env)
+// The Hub persists event claims. Cover different job IDs assigned to one
+// request across connectors for the full receipt window, without keeping text.
+const runnerRequests=new Set()
 delete process.env.MINDFLOW_FEISHU_OPENAI_API_KEY
 const nativeOnly=process.env.MINDFLOW_NATIVE_ONLY==='1'
 if (nativeOnly) process.env.CONTEXT_DOCK_DISABLE_ORCA_DB='1'
@@ -428,6 +432,20 @@ export function startMindflowWorkerConnector({
     let dispatch,release
 
     try {
+      if (type==='feishuRunnerOnly') {
+        const id=payload?.requestId
+        if (Object.keys(job).some(key=>!['jobId','type','payload'].includes(key)) ||
+            typeof id!=='string' || !/^[a-f0-9]{64}$/.test(id))
+          throw Object.assign(Error('Runner 任务参数无效'),{notSent:true})
+        if (runnerRequests.has(id)) throw Object.assign(Error('Runner 请求重复，未再次执行'),{notSent:true})
+        runnerRequests.add(id)
+        setTimeout(()=>runnerRequests.delete(id),300000).unref()
+        result=await runFeishuRunner(payload)
+        return transport.reply(job,{ok,result,error})
+      }
+      if (type==='direct:feishuRunnerOnly' || (type!=='feishuInbox' && payload &&
+          Object.hasOwn(payload,'presetPrompt') && Object.hasOwn(payload,'text') && Object.hasOwn(payload,'requestId')))
+        throw Object.assign(Error('群任务需要专用入口'),{notSent:true})
       if (type==='feishuTurnResult') {
         result=feishuTurnResult(payload,session=>
           native || restoredProject(session.cwd) ? projectAccess.owns(session) : true)
@@ -610,7 +628,7 @@ export function startMindflowWorkerConnector({
     } finally { dispatch?.release(); release?.() }
 
     await transport.reply(job,{ok,result,error})
-    if (!['feishuTurnResult','feishuInbox','stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
+    if (!['feishuRunnerOnly','feishuTurnResult','feishuInbox','stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
   const onCatalog=async()=>{
@@ -655,6 +673,7 @@ export function startMindflowWorkerConnector({
           backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
           ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
           chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true,steerAttachments:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
+          ...(feishuRunnerAvailable() && {feishuRunnerOnly:true}),
           feishuTurnResult:true, feishuSync: vaultTel.hasFeishuSync, ...(feishuInbox && {feishuInbox:true})
         },
         agents,

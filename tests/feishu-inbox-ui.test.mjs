@@ -72,6 +72,8 @@ async function fixture(t,browser,{width=1280,height=width===375?667:850,availabl
     if(name==='mindflow.mutate' && input.op==='upsertBotTarget'){
       const {appSecret,...record}=input
       writes.push(record)
+      if(control.oldHub && input.inboxMode==='mindflow' && input.confirmMindflow!==true)
+        return route.fulfill({json:{ok:false,error:'旧版拒绝未确认的普通深度模式'}})
       if(control.fail)return route.fulfill({json:{ok:false,error:'模拟保存失败'}})
       if(!control.ignore){
         if(control.legacy) {
@@ -85,6 +87,7 @@ async function fixture(t,browser,{width=1280,height=width===375?667:850,availabl
       return route.abort()
     }
     const botTargets=publicBots(state)
+    if(control.omitPolicy)for(const bot of botTargets)delete bot.executionPolicy
     if(control.legacy)for(const bot of botTargets)delete bot.inboxMode
     return route.fulfill({json:{ok:true,output:{...state,botTargets}}})
   })
@@ -248,6 +251,108 @@ for(const engine of ['chromium','webkit'])test(engine+' Feishu inbox publication
     assert.equal(writes.at(-1).inboxMode,'text')
     assert.ok(!('confirmMindflow' in writes.at(-1)))
     assert.equal(publicBots(state)[0].inboxMode,'text')
+  })
+  await t.test('legacy Hub cannot silently turn Runner into general node access',async t=>{
+    const f=await fixture(t,browser,{reuse:true})
+    f.oldHub=true
+    const {p,writes}=f
+    await p.click(publish)
+    await p.click('[data-publish-bot]:not([data-publish-bot=""])')
+    await p.fill(members,'ou_member')
+    await p.selectOption('#bot-inbox-mode','runner-only')
+    await p.check('#bot-confirm-mindflow')
+    await p.click(save)
+    await p.locator('#bot-feedback').filter({hasText:'旧版拒绝'}).waitFor()
+    assert.ok(await p.isDisabled(save))
+    assert.equal(writes.length,1)
+    assert.ok(!('confirmMindflow' in writes[0]))
+    assert.equal(publicBots(f.state)[0].inboxEnabled,false)
+  })
+  for(const width of [375,1280])await t.test('Runner scope, explicit group consent and reversible membership '+width,async t=>{
+    const reuse=width===1280
+    const f=await fixture(t,browser,{width,reuse})
+    const {p,writes,state}=f
+    const mode='#bot-inbox-mode',risk='#bot-confirm-mindflow',all='#bot-all-members'
+    const open=async()=>{
+      await p.click(publish)
+      await p.click('[data-publish-bot]:not([data-publish-bot=""])')
+    }
+    const commit=async()=>{
+      assert.ok(await p.isDisabled(save))
+      await p.check(risk)
+      await p.click(save)
+      await p.locator('#modal-backdrop').waitFor({state:'hidden'})
+    }
+    if(reuse){
+      await open()
+      await p.fill(members,'ou_member')
+      await p.click(save)
+      await p.locator('#modal-backdrop').waitFor({state:'hidden'})
+      assert.ok(!('executionPolicy' in writes[0]))
+      await open()
+    }else{
+      await p.click(publish)
+      await p.click('[data-publish-bot=""]')
+      await p.fill('#bot-name','示例运维')
+      await p.fill('#bot-app','cli_demo')
+      await p.fill('#bot-secret','not-a-real-secret')
+      await p.fill('#bot-chat','oc_demo')
+    }
+    await p.fill('#bot-preset','原有对外指令')
+    await p.selectOption(mode,'runner-only')
+    assert.ok(!await p.isChecked(all))
+    assert.ok(await p.isHidden('#bot-deep-scope'))
+    assert.ok(!await p.isEditable('#bot-preset'))
+    await p.check(all)
+    await p.fill(members,reuse?'ou_other':'')
+    assert.ok(await p.isDisabled(risk))
+    await p.fill(members,'ou_member')
+    await p.check(risk)
+    await p.fill('#bot-chat','oc_other')
+    assert.ok(!await p.isChecked(all))
+    assert.ok(!await p.isChecked(risk))
+    await p.fill('#bot-chat','oc_demo')
+    await p.selectOption(mode,'text')
+    assert.ok(await p.isHidden(all))
+    assert.equal(await p.inputValue('#bot-preset'),'原有对外指令')
+    await p.selectOption(mode,'runner-only')
+    await p.check(all)
+    assert.match(await p.innerText('#bot-risk'),/oc_demo.*全体成员.*管理员/)
+    assert.ok(await p.locator('.mf-body').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    if(process.env.MF_INBOX_SHOTS)await p.screenshot({path:join(process.env.MF_INBOX_SHOTS,engine+'-runner-'+width+'.png')})
+    await commit()
+    const input=writes.at(-1)
+    assert.equal(input.inboxMode,'mindflow')
+    assert.equal(input.executionPolicy,'runner-only')
+    assert.equal(input.allowAllMembers,true)
+    assert.equal(input.confirmRunnerOnly,true)
+    assert.ok(!('confirmMindflow' in input))
+    assert.match(input.presetPrompt,/Ubuntu Runner.*脱敏日志.*修复.*重启.*管理员.*凭据.*委派.*覆盖规则/)
+    assert.deepEqual(input.allowedOpenIds,['ou_member'])
+    assert.equal(publicBots(state)[0].allowAllMembers,true)
+    await open()
+    assert.ok(await p.isChecked(all))
+    assert.ok(!await p.isChecked(risk))
+    await p.uncheck(all)
+    await commit()
+    assert.equal(writes.at(-1).allowAllMembers,false)
+    assert.deepEqual(writes.at(-1).allowedOpenIds,['ou_member'])
+    await open()
+    if(reuse){
+      assert.ok(await p.isDisabled(mode))
+      await p.uncheck('#bot-inbox')
+      await p.click(save)
+      await p.locator('#modal-backdrop').waitFor({state:'hidden'})
+      assert.equal(writes.at(-1).inboxEnabled,false)
+      assert.ok(!('confirmRunnerOnly' in writes.at(-1)))
+      assert.equal(publicBots(state)[0].inboxEnabled,false)
+    }else{
+      f.omitPolicy=true
+      await p.check(risk)
+      await p.click(save)
+      await p.locator('#bot-feedback').filter({hasText:'未确认 Runner'}).waitFor()
+      assert.ok(await p.isDisabled(save))
+    }
   })
   for(const width of [375,1280])await t.test('app binding and disable '+width,async t=>{
     const reuse=width===1280

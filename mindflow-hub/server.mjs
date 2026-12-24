@@ -370,7 +370,7 @@ export function createStandaloneHub({
     const groupRun=inbox?.guard(target.id,type,payload)
     const jobId = uid('job')
     if (type==='runNode') payload=executionPayload(payload)
-    const job = type==='feishuTurnResult' ? {jobId,type,payload} : wireJob({jobId,type,payload},target)
+    const job = ['feishuTurnResult','feishuRunnerOnly'].includes(type) ? {jobId,type,payload} : wireJob({jobId,type,payload},target)
     policy.wire(job)
     execution.restrict(job,target)
     if (groupRun) access.restrict(job,target,true)
@@ -398,7 +398,7 @@ export function createStandaloneHub({
         const res = target.pollRes
         target.pollRes = null
         if (openPoll(res)) {
-          const noReplay=type==='runNode' || type==='feishuInbox'
+          const noReplay=['runNode','feishuInbox','feishuRunnerOnly'].includes(type)
           let requeued = false
           const rescueIfAborted = () => {
             if (noReplay || requeued || res.writableFinished || !pendingJobs.has(jobId)) return
@@ -1162,6 +1162,7 @@ export function createStandaloneHub({
         receiveHeartbeat(entry,body,wid)
         entry.feishuTurnResult=body.capabilities?.feishuTurnResult===true
         entry.feishuInbox=body.capabilities?.feishuInbox===true
+        entry.feishuRunnerOnly=body.capabilities?.feishuRunnerOnly===true
         if (nativeOnly) Object.assign(entry,{orcaAvailable:false,canRename:false,models:[],legacyHandoff:false,chatHandoff:false})
         projects.report(entry,body)
         routing.observeQueue(entry,body.agents)

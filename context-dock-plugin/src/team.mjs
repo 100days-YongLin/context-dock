@@ -380,6 +380,8 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[],i
       bot.inboxEnabled=false
       bot.inboxMode='text'
       bot.allowedOpenIds=[]
+      delete bot.executionPolicy
+      delete bot.allowAllMembers
     }
   }
   for (const [n,previous] of prior) {

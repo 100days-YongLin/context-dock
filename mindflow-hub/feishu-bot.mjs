@@ -30,14 +30,25 @@ export function publicBots(state) {
     const {id,name,mode,presetPrompt,maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError}=bot
     const inboxEnabled=Boolean(inboxRoute(state,bot))
     return {id,name,mode,presetPrompt:botPreset(presetPrompt),maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError,
-      inboxEnabled,inboxMode:bot.inboxMode==='mindflow'?'mindflow':'text',allowedOpenIds:inboxEnabled?[...bot.allowedOpenIds]:[]}
+      inboxEnabled,inboxMode:bot.inboxMode==='mindflow'?'mindflow':'text',allowedOpenIds:inboxEnabled?[...bot.allowedOpenIds]:[],
+      ...inboxPolicy(bot)}
   })
 }
 
 const identifier=(value,pattern)=>typeof value==='string' && pattern.test(value)
 const members=list=>Array.isArray(list) && list.length>0 &&
   list.every(id=>identifier(id,/^ou_[a-zA-Z0-9_-]{1,147}$/)) && new Set(list).size===list.length
-const inboxConfig=b=>b.mode==='app' && b.inboxEnabled===true && identifier(b.appId,/^[\w.-]{1,150}$/) &&
+// Omit both fields on legacy routes so existing private grants remain valid.
+function inboxPolicy(bot) {
+  return bot.executionPolicy==='runner-only'
+    ? {executionPolicy:'runner-only',allowAllMembers:bot.allowAllMembers===true} : {}
+}
+function validPolicy(bot) {
+  if (bot.executionPolicy===undefined) return bot.allowAllMembers===undefined || bot.allowAllMembers===false
+  return bot.executionPolicy==='runner-only' && bot.inboxMode==='mindflow' &&
+    typeof bot.allowAllMembers==='boolean' && !!trim(bot.presetPrompt) && bot.presetPrompt===botPreset(bot.presetPrompt)
+}
+const inboxConfig=b=>b.mode==='app' && b.inboxEnabled===true && validPolicy(b) && identifier(b.appId,/^[\w.-]{1,150}$/) &&
   (b.inboxMode===undefined || b.inboxMode==='text' || b.inboxMode==='mindflow') &&
   identifier(b.chatId,/^oc_[a-zA-Z0-9_-]{1,147}$/) && members(b.allowedOpenIds)
 
@@ -78,6 +89,8 @@ function inboxRoute(state,bot) {
           const scope=taskScope(state,page,node)
           if (!scope) return
           Object.assign(route,scope)
+          // Domain-separate dedicated consent from grants issued for general sessions.
+          if (bot.executionPolicy==='runner-only') Object.assign(route,inboxPolicy(bot),{confirmRunnerOnly:true})
         }
       }
     }
@@ -107,8 +120,8 @@ export function inboxBindings(state,file) {
     const {id,appId,chatId,allowedOpenIds,presetPrompt}=bot
     const key=JSON.stringify([appId,chatId])
     const binding={id,appId,appSecret:secret.appSecret,chatId,inboxMode:bot.inboxMode ?? 'text',
-      pageId:route.pageId,nodeId:route.nodeId,allowedOpenIds:[...allowedOpenIds],presetPrompt:botPreset(presetPrompt)}
-    if (route.inboxMode==='mindflow' && !route.sessionId)
+      pageId:route.pageId,nodeId:route.nodeId,allowedOpenIds:[...allowedOpenIds],presetPrompt:botPreset(presetPrompt),...inboxPolicy(bot)}
+    if (route.inboxMode==='mindflow' && !route.executionPolicy && !route.sessionId)
       firstLaunch.set(binding,{file,id,prior:secret.inboxGrant,appSecret:secret.appSecret})
     routes.set(key,routes.has(key)?null:binding)
   }
@@ -187,12 +200,32 @@ function configure(data,old,prior={},otherSecrets=[]) {
   if (data.inboxMode!==undefined && !['text','mindflow'].includes(data.inboxMode)) throw Error('群入口模式无效')
   bot.inboxEnabled=data.inboxEnabled ?? (old?.inboxEnabled===true && mode==='app')
   bot.inboxMode=bot.inboxEnabled ? data.inboxMode ?? old?.inboxMode ?? 'text' : 'text'
+  if (data.executionPolicy!==undefined && !['','runner-only'].includes(data.executionPolicy))
+    throw Error('群入口执行策略无效')
+  if (data.allowAllMembers!==undefined && typeof data.allowAllMembers!=='boolean')
+    throw Error('全群授权开关无效')
+  if (old?.executionPolicy==='runner-only' && data.inboxEnabled!==false &&
+      (data.executionPolicy!=='runner-only' || data.allowAllMembers===undefined))
+    throw Error('Runner 入口不可直接切换，请先停用解绑并重新配置')
+  if (data.executionPolicy==='runner-only') {
+    // Never send both confirmations. Older Hubs only understand the general one.
+    if (data.inboxEnabled!==true || data.inboxMode!=='mindflow' ||
+        data.confirmRunnerOnly!==true || data.confirmMindflow===true)
+      throw Error('请单独确认 Runner 受限执行权限')
+    if (!trim(data.presetPrompt) || trim(data.presetPrompt).length>400 || bot.presetPrompt===DEFAULT_BOT_PRESET)
+      throw Error('请填写 1 至 400 字的 Runner 固定职责')
+    Object.assign(bot,inboxPolicy(data))
+  } else if (data.allowAllMembers===true || data.confirmRunnerOnly===true)
+    throw Error('仅 Runner 专属入口可确认受限执行或开放全群')
   bot.allowedOpenIds=[]
   if (bot.inboxEnabled) {
     const ids=data.allowedOpenIds ?? (data.inboxEnabled===undefined?old?.allowedOpenIds:undefined)
     if (!Array.isArray(ids)) throw Error('请明确指定入口成员白名单')
     bot.allowedOpenIds=[...new Set(ids)]
     if (!inboxConfig(bot)) throw Error('入口仅支持飞书应用、单个群 chat_id 和非空成员 open_id 白名单')
+    if (bot.allowAllMembers && old?.inboxEnabled && old.appId===bot.appId && old.chatId===bot.chatId &&
+        old.allowedOpenIds?.some(id=>!bot.allowedOpenIds.includes(id)))
+      throw Error('全群开放时请保留原白名单，供回退使用')
     if (old && old.appId!==bot.appId && !trim(data.appSecret)) throw Error('更换入口应用需重新填写密钥')
   }
   const sensitive=[...privateValues(secret),...otherSecrets]
@@ -420,7 +453,8 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       const index=targets.findIndex(b=>b.id===bot.id)
       if (index>=0 && !data.botId && !data.id) throw Error('机器人已存在')
       const enable=data.inboxEnabled===true,upstream=data.connectDirection==='upstream'
-      if ((bot.inboxMode==='mindflow' || data.inboxMode==='mindflow' && data.inboxEnabled!==false) &&
+      if (bot.executionPolicy!=='runner-only' &&
+          (bot.inboxMode==='mindflow' || data.inboxMode==='mindflow' && data.inboxEnabled!==false) &&
           (!enable || data.inboxMode!=='mindflow' || data.confirmMindflow!==true))
         throw Error('请明确确认群成员将共享该任务的上下文和执行权限')
       if (enable && (data.connectDirection!=='upstream' || !trim(data.connectToTaskId)) ||

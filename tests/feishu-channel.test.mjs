@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
+import {EventEmitter} from 'node:events'
 import {setImmediate as tick} from 'node:timers/promises'
 import {createFeishuChannel} from '../mindflow-hub/feishu-channel.mjs'
 
@@ -154,7 +155,7 @@ test('lost first receipt never retries a reply and SDK errors stay private',asyn
 test('official Feishu SDK offline: v2 envelope, bot info, WS startup, reply and patch wire payloads',
   {skip:process.env.MINDFLOW_FEISHU_SDK_TEST!=='1' && 'Set MINDFLOW_FEISHU_SDK_TEST=1 with optional SDK installed'},async t=>{
   const sdk=createRequire(new URL('../mindflow-hub/feishu-channel.mjs',import.meta.url))('@larksuiteoapi/node-sdk')
-  let dispatcher,received
+  let dispatcher,received,ws
   const requests=[]
   class Client extends sdk.Client {
     constructor(options){
@@ -170,13 +171,27 @@ test('official Feishu SDK offline: v2 envelope, bot info, WS startup, reply and 
   let handshakes=0
   class WSClient extends sdk.WSClient {
     constructor(options){
-      super({...options,httpInstance:{request:async()=>{handshakes++;return {code:401,msg:'offline'}}},autoReconnect:false})
+      super({...options,httpInstance:{request:async()=>{
+        handshakes++
+        return {code:0,data:{URL:'wss://fixture.invalid/?device_id=1&service_id=1',
+          ClientConfig:{PingInterval:60,ReconnectCount:1,ReconnectNonce:1,ReconnectInterval:60}}}
+      }},autoReconnect:false})
+      ws=this
+    }
+    // Keep SDK startup and lifecycle callbacks, substituting only the socket transport.
+    async connect(){
+      this.wsConfig.setWSInstance(Object.assign(new EventEmitter(),{
+        readyState:1,send(_bytes,done){done?.()},terminate(){this.readyState=3}
+      }))
+      return true
     }
     start(params){dispatcher=params.eventDispatcher;return super.start(params)}
   }
   const ch=createFeishuChannel({loadSdk:async()=>({...sdk,Client,WSClient}),onMessage:(event,card)=>{received={event,card}}})
   t.after(()=>ch.close())
   await ch.sync([bot])
+  await tick()
+  assert.equal(ws.getConnectionStatus().state,'connected')
   await dispatcher.invoke({schema:'2.0',header:{event_type:type,app_id:bot.appId,tenant_key:'tenant'},
     event:{sender,message}},{needCheck:false})
   await tick()

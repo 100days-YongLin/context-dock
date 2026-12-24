@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import { webhookSource, botPreset } from './context.mjs'
 import { mutateResources, resolveNodeTeam } from './team.mjs'
 import crypto from 'node:crypto'
+import {isDirectSid} from './direct-store.mjs'
 
 export const DEFAULT_BOT_PRESET=botPreset()
 const hash = value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -24,8 +25,71 @@ export function botSignature(timestamp,secret) {
 }
 
 export function publicBots(state) {
-  return (state.botTargets || []).map(({id,name,mode,presetPrompt,maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError})=>
-    ({id,name,mode,presetPrompt:botPreset(presetPrompt),maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError}))
+  return (state.botTargets || []).map(bot=>{
+    const {id,name,mode,presetPrompt,maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError}=bot
+    const inboxEnabled=Boolean(inboxRoute(state,bot))
+    return {id,name,mode,presetPrompt:botPreset(presetPrompt),maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError,
+      inboxEnabled,allowedOpenIds:inboxEnabled?[...bot.allowedOpenIds]:[]}
+  })
+}
+
+const identifier=(value,pattern)=>typeof value==='string' && pattern.test(value)
+const members=list=>Array.isArray(list) && list.length>0 &&
+  list.every(id=>identifier(id,/^ou_[a-zA-Z0-9_-]{1,147}$/)) && new Set(list).size===list.length
+const inboxConfig=b=>b.mode==='app' && b.inboxEnabled===true && identifier(b.appId,/^[\w.-]{1,150}$/) &&
+  identifier(b.chatId,/^oc_[a-zA-Z0-9_-]{1,147}$/) && members(b.allowedOpenIds)
+
+function inboxTask(n) {
+  return n && (!n.kind || n.kind==='task') && n.runtime==='direct' && n.agent==='codex' &&
+    identifier(n.host,/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/) && !['auto','local'].includes(n.host) &&
+    (!n.orcaSessionId || isDirectSid(n.orcaSessionId)) && (!n.launchedAgent || n.launchedAgent==='codex') &&
+    [n.sessionHost,n.launchedHost].every(host=>!host || host===n.host) &&
+    !n.executionTarget && !n.executionPending && !n.executionUnconfirmed && !n.handoffFrom && !n.planId && !n.parentPlanId &&
+    !n.archived && !n.hidden && !n.readOnly
+}
+
+function inboxRoute(state,bot) {
+  if (!inboxConfig(bot)) return
+  let route
+  for (const page of state.pages || []) {
+    for (const resource of page.nodes) {
+      if (resource.kind!=='resource' || resource.resourceType!=='feishu-bot' || resource.botId!==bot.id) continue
+      for (const node of page.nodes) {
+        if (!Array.isArray(node.upstreamIds) || !node.upstreamIds.includes(resource.id)) continue
+        if (route || page.archived || !inboxTask(node) || ![page.id,node.id,resource.id].every(id=>trim(id) && trim(id)===id) ||
+            state.pages.filter(p=>p.id===page.id).length!==1 ||
+            [node.id,resource.id].some(id=>page.nodes.filter(n=>n.id===id).length!==1)) return
+        route={pageId:page.id,nodeId:node.id,resourceId:resource.id,host:node.host}
+      }
+    }
+  }
+  return route
+}
+
+// A graph import, copied card or snapshot edit cannot grant access. Bind all
+// routing decisions to the private sidecar and recheck the live edge on use.
+const grant=(bot,route)=>hash([bot.id,bot.appId,bot.chatId,bot.allowedOpenIds,botPreset(bot.presetPrompt),route])
+export function inboxBindings(state,file) {
+  const routes=new Map()
+  let secrets
+  for (const bot of state.botTargets || []) {
+    const route=inboxRoute(state,bot)
+    if (!route || state.botTargets.filter(b=>b.id===bot.id).length!==1) continue
+    if (!secrets) {
+      try {
+        const stat=fs.lstatSync(file)
+        if (!stat.isFile() || stat.nlink!==1 || (stat.mode&0o077)) return []
+        secrets=load(file)
+      } catch { return [] }
+    }
+    const secret=secrets?.[bot.id]
+    if (!trim(secret?.appSecret) || secret.inboxGrant!==grant(bot,route)) continue
+    const {id,appId,chatId,allowedOpenIds,presetPrompt}=bot
+    const key=JSON.stringify([appId,chatId])
+    routes.set(key,routes.has(key)?null:{id,appId,appSecret:secret.appSecret,chatId,
+      pageId:route.pageId,nodeId:route.nodeId,allowedOpenIds:[...allowedOpenIds],presetPrompt:botPreset(presetPrompt)})
+  }
+  return [...routes.values()].filter(Boolean)
 }
 
 function load(file) {
@@ -69,10 +133,20 @@ function configure(data,old,prior={},otherSecrets=[]) {
     secret={appSecret:trim(data.appSecret)||prior.appSecret}
     if (!secret.appSecret || ![bot.appId,bot.chatId].every(v=>/^[\w.-]{1,150}$/.test(v))) throw Error('请填写应用 ID、应用密钥和接收会话 ID')
   } else throw Error('请选择机器人类型')
+  if (data.inboxEnabled!==undefined && typeof data.inboxEnabled!=='boolean') throw Error('入口开关无效')
+  bot.inboxEnabled=data.inboxEnabled ?? (old?.inboxEnabled===true && mode==='app')
+  bot.allowedOpenIds=[]
+  if (bot.inboxEnabled) {
+    const ids=data.allowedOpenIds ?? (data.inboxEnabled===undefined?old?.allowedOpenIds:undefined)
+    if (!Array.isArray(ids)) throw Error('请明确指定入口成员白名单')
+    bot.allowedOpenIds=[...new Set(ids)]
+    if (!inboxConfig(bot)) throw Error('入口仅支持飞书应用、单个群 chat_id 和非空成员 open_id 白名单')
+    if (old && old.appId!==bot.appId && !trim(data.appSecret)) throw Error('更换入口应用需重新填写密钥')
+  }
   const sensitive=[...privateValues(secret),...otherSecrets]
   if (/open-apis\/bot\/v2\/hook\//i.test(bot.presetPrompt) || /\b(?:signSecret|appSecret|hookToken)\b/i.test(bot.presetPrompt)) throw Error('群汇报规范不能包含机器人地址或凭据')
-  if ([name,bot.appId,bot.chatId,bot.presetPrompt].some(v=>sensitive.some(s=>v===s || (s.length>=6 && v.includes(s))))) throw Error('公开字段不能包含机器人凭据')
-  if (old && old.appId===bot.appId && old.chatId===bot.chatId && hash(prior)===hash(secret)) {
+  if ([id,name,bot.appId,bot.chatId,bot.presetPrompt,...bot.allowedOpenIds].some(v=>sensitive.some(s=>v===s || (s.length>=6 && v.includes(s))))) throw Error('公开字段不能包含机器人凭据')
+  if (old && old.mode===mode && old.appId===bot.appId && old.chatId===bot.chatId && hash(privateValues(prior))===hash(privateValues(secret))) {
     Object.assign(bot,{status:old.status,lastSentAt:old.lastSentAt,lastError:old.lastError})
   }
   return {bot,secret}
@@ -283,7 +357,8 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       for (const page of state.pages) {
         const removed=new Set(page.nodes.filter(n=>n.resourceType==='feishu-bot' && n.botId===id).map(n=>n.id))
         page.nodes=page.nodes.filter(n=>!removed.has(n.id))
-        for (const n of page.nodes) if (n.downstreamIds) n.downstreamIds=n.downstreamIds.filter(key=>!removed.has(key))
+        for (const n of page.nodes) for (const field of ['upstreamIds','downstreamIds'])
+          if (n[field]) n[field]=n[field].filter(key=>!removed.has(key))
       }
     } else {
       const config=prepare(data,state)
@@ -292,18 +367,51 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       if (test) { Object.assign(bot,test); tested.delete(fingerprint(config)) }
       const index=targets.findIndex(b=>b.id===bot.id)
       if (index>=0 && !data.botId && !data.id) throw Error('机器人已存在')
-      if (index===-1) targets.push(bot)
-      else targets[index]=bot
+      const enable=data.inboxEnabled===true,upstream=data.connectDirection==='upstream'
+      if (enable && (data.connectDirection!=='upstream' || !trim(data.connectToTaskId)) ||
+          upstream && data.inboxEnabled===undefined) throw Error('请明确启用入口并指定唯一上游任务')
+      if (enable) for (const other of targets) {
+        if (other.id===bot.id || other.appId!==bot.appId || !inboxRoute(state,other)) continue
+        if (other.chatId===bot.chatId) throw Error('同一应用在该群已绑定入口，请先解除原绑定')
+        if (secrets[other.id]?.appSecret!==secret.appSecret) throw Error('同一应用的凭据不一致，请核对其他群的入口')
+      }
+      if (bot.inboxEnabled && !enable) {
+        const route=inboxRoute(state,bot)
+        if (!route || grant(bot,route)!==secrets[bot.id]?.inboxGrant || secret.appSecret!==secrets[bot.id]?.appSecret)
+          throw Error('请重新核对并明确授权机器人上游入口')
+        secret.inboxGrant=secrets[bot.id].inboxGrant
+      }
       // Validate the graph before committing the private credential file. Notification
       // sinks never modify task inputs or require an Orca selection update.
-      if (data.connectToTaskId || data.placeOnCanvas===true || data.offset) {
+      if ((!upstream || enable) && (data.connectToTaskId || data.placeOnCanvas===true || data.offset)) {
         const page=state.pages.find(p=>p.id===(data.pageId || state.activePageId))
         if (!page) throw Error('目标工作区不存在，请重新选择')
+        if (enable) {
+          const tasks=page.nodes.filter(n=>n.id===data.connectToTaskId)
+          if (page.archived || tasks.length!==1 || !inboxTask(tasks[0])) throw Error('入口仅支持已明确指定执行机的 Codex 直连任务')
+          for (const p of state.pages) for (const r of p.nodes) {
+            if (r.resourceType==='feishu-bot' && r.botId===bot.id &&
+                p.nodes.some(n=>n.upstreamIds?.includes(r.id) && (p!==page || n!==tasks[0])))
+              throw Error('机器人只能绑定一个上游任务，请先解除原绑定')
+          }
+        }
         mutateResources(page,'addResourceNode',{
           resourceType:'feishu-bot',botId:bot.id,offset:data.offset,
-          connectToTaskId:data.connectToTaskId,connectDirection:'downstream'
-        },uid,null,state.deployTargets,targets)
+          connectToTaskId:data.connectToTaskId,connectDirection:enable?'upstream':'downstream'
+        },uid,null,state.deployTargets,[bot],enable?bot:undefined)
+        if (enable) {
+          const route=inboxRoute(state,bot)
+          if (!route || route.pageId!==page.id || route.nodeId!==data.connectToTaskId)
+            throw Error('机器人只能绑定一个上游任务，请先解除原绑定')
+          secret.inboxGrant=grant(bot,route)
+        }
       }
+      if (!bot.inboxEnabled && targets[index]?.inboxEnabled) for (const page of state.pages) {
+        const ids=new Set(page.nodes.filter(n=>n.resourceType==='feishu-bot' && n.botId===bot.id).map(n=>n.id))
+        for (const n of page.nodes) if (n.upstreamIds) n.upstreamIds=n.upstreamIds.filter(id=>!ids.has(id))
+      }
+      if (index===-1) targets.push(bot)
+      else targets[index]=bot
       secrets[bot.id]=secret
       for (const p of state.pages) for (const n of p.nodes) if (n.resourceType==='feishu-bot' && n.botId===bot.id) n.title=bot.name
     }

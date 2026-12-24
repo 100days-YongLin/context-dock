@@ -77,7 +77,10 @@
     const server=serverDropRow(src,input,resolveDeployTargets(snap));
     const docs={title:input?'添加上游输入资料':'连接飞书文档 / GitHub 仓库',detail:input?inputs:'设为下游输出目标',
       variant:'feishu',icon:'feishu',attrs:'data-drop-choice="resource"',select:()=>openResourceModal(src,input)};
-    if (input) return [docs,server,hzpj];
+    if (input) return [docs,server,hzpj,...(src.runtime==='direct' && inboxTask(src)?[{
+      title:'发布到飞书',detail:'上游应用机器人 · 群内 @ 与追问',variant:'bot',icon:'botBadge',
+      attrs:'data-drop-choice="feishu-inbox"',select:page=>publishFeishu(page,page.nodes.find(n=>n.id===src.id))
+    }]:[])];
     return [
       {title:'新建下游 Agent',detail:'选模型与强度 · 待命或立即执行',icon:'spark',attrs:'data-drop-choice="agent"',
         select:()=>openTaskModal('create-child',src)},

@@ -1,0 +1,161 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {launchChromium,sampleSnapshot} from '../scripts/check-mindflow-dialogs.mjs'
+import {createBotService,publicBots} from '../mindflow-hub/feishu-bot.mjs'
+
+const html=readFileSync(new URL('../mindflow-hub/public/index.html',import.meta.url),'utf8')
+const publish='[data-action=publish-feishu]'
+const choose='[data-publish-bot]'
+const save='#bot-save'
+const members='#bot-open-ids'
+
+async function checkInboxScope(p) {
+  const scope=p.locator('#modal-panel .bot-inbox-scope')
+  assert.ok(await scope.isVisible())
+  assert.match(await scope.innerText(),/演示 Mini.*单独配置的 API 模型.*独立计费.*不使用 CLI 所选模型.*对外指令和本话题文字.*无法访问私人历史、工具或工作区文件/)
+  assert.ok(await scope.evaluate(el=>{
+    const r=el.getBoundingClientRect(),box=el.closest('.mf-body').getBoundingClientRect()
+    return r.top>=box.top && r.bottom<=box.bottom+1 && el.scrollWidth<=el.clientWidth
+  }))
+}
+
+async function fixture(t,browser,{width=1280,available=true,task={},reuse=false}={}) {
+  const dir=mkdtempSync(join(tmpdir(),'mf-inbox-ui-'))
+  const p=await browser.newPage({serviceWorkers:'block',viewport:{width,height:width===375?667:850},colorScheme:width===375?'light':'dark'})
+  p.setDefaultTimeout(5000)
+  const state=sampleSnapshot(),page=state.pages[0],node=page.nodes[0]
+  state.pages=[page]
+  page.nodes=[node]
+  page.projectHost='mini'
+  Object.assign(node,{runtime:'direct',host:'mini',agent:'codex',model:'default',title:'演示任务',...task})
+  Object.assign(state.catalog.hosts[0],{id:'mini',label:'演示 Mini',directEngines:{codex:true},directStatus:{codex:'ready'}})
+  state.feishuInboxAvailable=available
+  const errors=[],writes=[]
+  const bots=createBotService({file:join(dir,'sandbox.json'),read:()=>state,fetcher:()=>{errors.push('network');throw Error('offline')}})
+  const upsert=input=>bots.mutate(state,'upsertBotTarget',input,()=> 'demo-resource')
+  if(reuse) upsert({mode:'app',name:'已有应用',appId:'demo.app',appSecret:'not-a-real-secret',chatId:'oc_demo',
+    pageId:page.id,connectToTaskId:node.id,notifyOnDone:true,notifyOnQuestion:false})
+  const control={p,state,node,writes}
+  p.on('pageerror',e=>errors.push(e.message))
+  t.after(async()=>{
+    await p.close()
+    rmSync(dir,{recursive:true,force:true})
+    assert.deepEqual(errors,[])
+  })
+  await p.context().route('**/*',async route=>{
+    const req=route.request()
+    if(req.url()==='https://mindflow.invalid/')return route.fulfill({contentType:'text/html',body:html})
+    if(req.url().endsWith('/api/events'))return route.fulfill({status:204})
+    if(!req.url().endsWith('/api/request'))return route.abort()
+    const {name,input}=req.postDataJSON()
+    if(name==='mindflow.mutate' && input.op==='upsertBotTarget'){
+      const {appSecret,...record}=input
+      writes.push(record)
+      if(control.fail)return route.fulfill({json:{ok:false,error:'模拟保存失败'}})
+      if(!control.ignore)upsert(input)
+    }else if(name!=='mindflow.getSnapshot' && !(name==='mindflow.mutate' && input.op==='selectNode')){
+      errors.push(name)
+      return route.abort()
+    }
+    return route.fulfill({json:{ok:true,output:{...state,botTargets:publicBots(state)}}})
+  })
+  await p.goto('https://mindflow.invalid/')
+  await p.click('#wf-node-source0 .task-row')
+  await p.waitForSelector('#task-details [data-action=spawn-child-branch]')
+  return control
+}
+
+for(const engine of ['chromium','webkit'])test(engine+' Feishu inbox publication',{
+  skip:process.env.MINDFLOW_DIALOG_TESTS!=='1' || engine==='webkit' && process.env.MF_TEST_WEBKIT!=='1'
+},async t=>{
+  const browser=engine==='chromium'?await launchChromium():await createRequire(import.meta.url)('playwright').webkit.launch()
+  t.after(()=>browser.close())
+  await t.test('missing capability and ineligible tasks never enable publication',async t=>{
+    const {p,writes}=await fixture(t,browser,{available:'true'})
+    await p.click(publish)
+    assert.match(await p.innerText('#modal-panel'),/未部署/)
+    assert.ok(await p.isDisabled(choose))
+    assert.deepEqual(writes,[])
+    for(const task of [{runtime:'orca'},{agent:'antigravity'},{host:'auto'},{host:'local'},{executionPending:true}]){
+      const other=await fixture(t,browser,{task})
+      assert.equal(await other.p.locator(publish).count(),0)
+    }
+  })
+  for(const width of [375,1280])await t.test('app binding and disable '+width,async t=>{
+    const reuse=width===1280
+    const f=await fixture(t,browser,{width,reuse})
+    const {p,writes,node,state}=f
+    await p.click(publish)
+    await checkInboxScope(p)
+    await p.click(reuse?'[data-publish-bot]:not([data-publish-bot=""])':'[data-publish-bot=""]')
+    await checkInboxScope(p)
+    assert.equal(await p.inputValue('#bot-mode'),'app')
+    assert.ok(await p.isDisabled('#bot-mode'))
+    assert.ok(await p.isHidden('#bot-test'))
+    assert.ok(await p.isDisabled(save))
+    if(!reuse){
+      await p.fill('#bot-name','演示应用')
+      await p.fill('#bot-app','cli_demo')
+      await p.fill('#bot-secret','not-a-real-secret')
+    }
+    await p.fill('#bot-chat','oc_demo,oc_other')
+    await p.fill(members,'ou_member')
+    assert.ok(await p.isDisabled(save))
+    await p.fill('#bot-chat','oc_demo')
+    await p.fill(members,'ou_member, *')
+    assert.ok(await p.isDisabled(save))
+    await p.fill(members,'ou_member，ou_other\nou_member')
+    await p.fill('#bot-preset','仅回答公开问题')
+    assert.ok(await p.isEnabled(save))
+    assert.ok(await p.locator('#modal-panel').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    if(process.env.MF_INBOX_SHOTS)await p.screenshot({path:join(process.env.MF_INBOX_SHOTS,engine+'-'+width+'.png')})
+    const reload=async enabled=>{
+      state.feishuInboxAvailable=enabled
+      const read=p.waitForResponse(r=>r.request().postDataJSON()?.name==='mindflow.getSnapshot')
+      await p.evaluate(()=>window.dispatchEvent(new Event('online')))
+      await (await read).finished()
+      await p.waitForFunction(ok=>document.querySelector('#bot-save').disabled!==ok,enabled)
+    }
+    await reload(false)
+    assert.match(await p.innerText('#bot-inbox-error'),/未部署/)
+    await reload(true)
+    assert.equal(writes.length,0)
+    f.fail=true
+    await p.click(save)
+    await p.getByText('模拟保存失败',{exact:true}).waitFor()
+    assert.equal(await p.inputValue('#bot-preset'),'仅回答公开问题')
+    f.fail=false
+    f.ignore=true
+    await p.click(save)
+    await p.locator('#bot-feedback').filter({hasText:'未确认'}).waitFor()
+    f.ignore=false
+    await p.click(save)
+    await p.locator('#modal-backdrop').waitFor({state:'hidden'})
+    const request=writes.at(-1)
+    assert.equal(request.inboxEnabled,true)
+    assert.equal(request.connectDirection,'upstream')
+    assert.equal(request.connectToTaskId,node.id)
+    assert.equal(request.presetPrompt,'仅回答公开问题')
+    assert.deepEqual(request.allowedOpenIds,['ou_member','ou_other'])
+    assert.deepEqual(node.upstreamIds,['demo-resource'])
+    assert.equal(state.botTargets.length,1)
+    assert.ok(publicBots(state)[0].inboxEnabled)
+    await p.click(publish)
+    await p.click('[data-publish-bot]:not([data-publish-bot=""])')
+    await checkInboxScope(p)
+    assert.equal(await p.inputValue(members),'ou_member\nou_other')
+    if(process.env.MF_INBOX_SHOTS)await p.screenshot({path:join(process.env.MF_INBOX_SHOTS,engine+'-bound-'+width+'.png')})
+    await p.uncheck('#bot-inbox')
+    await p.click(save)
+    await p.locator('#modal-backdrop').waitFor({state:'hidden'})
+    assert.equal(writes.at(-1).inboxEnabled,false)
+    assert.deepEqual(node.upstreamIds,[])
+    assert.deepEqual(node.downstreamIds || [],reuse?['demo-resource']:[])
+    assert.equal(publicBots(state)[0].notifyOnQuestion,!reuse)
+    assert.equal(writes.length,4)
+  })
+})

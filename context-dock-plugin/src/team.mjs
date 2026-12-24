@@ -216,7 +216,7 @@ export function mutateDeployTargets(state,op,data,uid) {
 }
 
 export const resourceOps = ['addResourceNode','updateResourceNode','linkResource','unlinkResource']
-export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) {
+export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[],inboxBot) {
   const find = id=>page.nodes.find(n=>n.id===id)
   const isRes = n=>n?.kind==='resource'
   const adding = op==='addResourceNode', editing = op==='updateResourceNode'
@@ -228,10 +228,15 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
   const task = find(adding ? data.connectToTaskId : data.taskId)
   const link = adding ? !!data.connectToTaskId : op==='linkResource' || op==='unlinkResource'
   const downstream = (adding ? data.connectDirection : data.direction)==='downstream'
+  // The extra object is supplied only by the credential-aware upsert, never by graph payloads.
+  const inbox=adding && data.connectDirection==='upstream' && inboxBot?.inboxEnabled===true &&
+    inboxBot.id===data.botId && bots.includes(inboxBot)
   if (link) requireManaged(task)
   if (link && (!task || isRes(task))) throw Error('请将资料节点连向 AI 任务节点')
   if (!adding && !isRes(res)) throw Error('资料节点不存在')
   const type = adding ? data.resourceType : res.resourceType
+  const revokeInbox=type==='feishu-bot' && (op==='deleteNode' && page.nodes.some(n=>n.upstreamIds?.includes(res.id)) ||
+    op==='unlinkResource' && !downstream && task.upstreamIds?.includes(res.id))
   if (type==='web' && link && downstream && op!=='unlinkResource') throw Error('网页只能连接为上游资料')
   let removedInput = false
   const tasks = link && type==='hzpj' ? [task] :
@@ -256,9 +261,11 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
       source = {projectId,title:projectId ? title.trim().replace(/[\r\n]/g,' ').slice(0,160) : '全部我的任务'}
       data = {offset:data.offset}
     } else if (type==='feishu-bot') {
-      if (link && !downstream) throw Error('机器人只能连接为下游通知目标')
+      if (link && !downstream && !inbox) throw Error('普通机器人只能连接为下游通知目标，请在应用配置中授权上游入口')
       const bot=bots.find(b=>b.id===(data.botId ?? res?.botId))
       if (!bot) throw Error('请先配置飞书机器人')
+      if (editing && res.botId!==bot.id && page.nodes.some(n=>n.upstreamIds?.includes(res.id)))
+        throw Error('请先解绑机器人上游入口')
       if (editing && page.nodes.some(n=>n!==res && n.botId===bot.id)) throw Error('当前画布已存在该机器人')
       source={botId:bot.id}
       data={title:bot.name,offset:data.offset}
@@ -329,7 +336,7 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
     }
   }
   if (link) {
-    if (!downstream && res.resourceType==='feishu-bot' && op!=='unlinkResource') throw Error('机器人只能连接为下游通知目标')
+    if (!downstream && !inbox && res.resourceType==='feishu-bot' && op!=='unlinkResource') throw Error('请通过机器人配置授权上游入口，普通连线仅支持下游')
     if (downstream && res.resourceType==='file') throw Error('下游输出目标需为飞书文档、GitHub 仓库或服务器')
     const key = downstream?'downstreamIds':'upstreamIds'
     const ids = new Set(task[key])
@@ -356,6 +363,13 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[]) 
     page.nodes=page.nodes.filter(n=>n!==res)
     for (const n of page.nodes) for (const key of ['upstreamIds','downstreamIds']) {
       if (n[key]?.includes(res.id)) n[key]=n[key].filter(id=>id!==res.id)
+    }
+  }
+  if (revokeInbox) {
+    const bot=bots.find(b=>b.id===res.botId)
+    if (bot) {
+      bot.inboxEnabled=false
+      bot.allowedOpenIds=[]
     }
   }
   for (const [n,previous] of prior) {

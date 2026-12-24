@@ -370,7 +370,11 @@
   .mf-form .duty-options [aria-pressed="true"] {
     background:var(--accent-soft); color:var(--accent-fg); border-color:color-mix(in srgb,var(--accent) 50%,transparent);
   }
-.bot-fields { display:grid; gap:7px; }
+.bot-fields { display:grid; gap:7px; min-width:0; }
+.bot-inbox { padding:12px; border-radius:12px; background:var(--bot-badge); overflow-wrap:anywhere; }
+#bot-inbox-error { color:var(--amber-fg); overflow-wrap:anywhere; }
+#bot-open-ids { min-height:64px; }
+.mf-form [data-publish-bot]:disabled { opacity:.65; cursor:not-allowed; }
 .bot-chip { display:inline-flex; align-items:center; gap:5px; padding:5px 8px; border-radius:9px; font-size:12px; color:var(--bot-ink); border:1px solid var(--bot-edge); background:var(--bot-badge); max-width:100%; }
 .bot-chip span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .bot-chip.add { border-style:dashed; }

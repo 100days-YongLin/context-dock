@@ -22,14 +22,14 @@ function fixture(t) {
   const mcp=path.join(repo,'context-dock-plugin/src/mcp-server.mjs')
   const local=path.join(home,'.local/bin')
   for (const dir of [bin,local,custom,agents,path.dirname(mcp),path.dirname(program)+'/deploy']) fs.mkdirSync(dir,{recursive:true})
-  for (const file of [script,'mindflow-hub/direct-catalog-cli.mjs','mindflow-hub/direct-codex-path.mjs']) fs.copyFileSync(new URL('../'+file,import.meta.url),path.join(repo,file))
+  for (const file of [script,'mindflow-hub/feishu-inbox-worker.mjs','mindflow-hub/direct-catalog-cli.mjs','mindflow-hub/direct-codex-path.mjs']) fs.copyFileSync(new URL('../'+file,import.meta.url),path.join(repo,file))
   fs.writeFileSync(program,'')
   fs.writeFileSync(mcp,'')
   fs.symlinkSync(process.execPath,path.join(bin,'node'))
   fs.symlinkSync('/usr/bin/dirname',path.join(bin,'dirname'))
   // Plists use JSON in the fixture. Only the mock launchctl exists on PATH.
-  tool(path.join(bin,'plutil'),'[[ -z "${TOKEN:-}${MINDFLOW_TOKEN:-}" ]] || exit 91\nif [[ "$5" == - ]]; then /bin/cat; else /bin/cat "$5"; fi')
-  tool(path.join(bin,'launchctl'),'[[ -z "${TOKEN:-}${MINDFLOW_TOKEN:-}" ]] || exit 92\necho "$@" >> "$HOME/actions"')
+  tool(path.join(bin,'plutil'),'[[ -z "${TOKEN:-}${MINDFLOW_TOKEN:-}${MINDFLOW_FEISHU_OPENAI_API_KEY:-}" ]] || exit 91\nif [[ "$5" == - ]]; then /bin/cat; else /bin/cat "$5"; fi')
+  tool(path.join(bin,'launchctl'),'[[ -z "${TOKEN:-}${MINDFLOW_TOKEN:-}${MINDFLOW_FEISHU_OPENAI_API_KEY:-}" ]] || exit 92\necho "$@" >> "$HOME/actions"')
   const token=randomUUID()
   const env={HOME:home,TMPDIR:home,PATH:[bin,custom].join(':'),ORCA_CLI_COMMAND:path.join(bin,'orca'),
     MINDFLOW_HUB_URL:hub,MINDFLOW_TOKEN:token}
@@ -37,7 +37,7 @@ function fixture(t) {
   const run=(args=[],overrides={},ok=true)=>{
     const result=spawnSync('/bin/bash',[script,...args],{env:{...env,...overrides},cwd:repo,encoding:'utf8',timeout:15000})
     const log=result.stdout+result.stderr
-    for (const secret of [token,overrides.MINDFLOW_TOKEN]) if (secret) assert.ok(!log.includes(secret))
+    for (const secret of [token,overrides.MINDFLOW_TOKEN,overrides.MINDFLOW_FEISHU_OPENAI_API_KEY]) if (secret) assert.ok(!log.includes(secret))
     assert.equal(result.status===0,ok,log)
     return log
   }
@@ -171,4 +171,25 @@ test('native-only installation and update leave Orca alone even when its CLI is 
   assert.equal(env.ORCA_CLI_COMMAND,undefined)
   assert.equal(fs.existsSync(f.plist(orca)),false)
   assert.ok(f.actions().every(line=>line.endsWith(f.plist(worker))))
+})
+
+test('Feishu API credentials stay scoped to the same Worker and Hub across launchd upgrades',t=>{
+  const key='MINDFLOW_FEISHU_OPENAI_API_KEY',model='MINDFLOW_FEISHU_OPENAI_MODEL'
+  for (const changeHub of [true,false]) {
+    const f=fixture(t)
+    f.tool(path.join(f.bin,'orca'))
+    const config={[key]:randomUUID(),[model]:'fixture-model'}
+    f.run(['--id','mini'],{[key]:config[key]},false)
+    assert.equal(fs.existsSync(f.plist(worker)),false)
+    f.run(['--id','mini'],config)
+    f.run([])
+    const plist=f.read(worker)
+    assert.equal(plist.EnvironmentVariables[key],config[key])
+    assert.equal(plist.EnvironmentVariables[model],config[model])
+    assert.ok(!JSON.stringify(plist.ProgramArguments).includes(config[key]))
+    assert.ok(!JSON.stringify(f.read(orca)).includes(config[key]))
+    f.run(changeHub?['--hub','https://other.invalid']:['--id','other'],{MINDFLOW_TOKEN:randomUUID()})
+    assert.equal(f.read(worker).EnvironmentVariables[key],undefined)
+    assert.equal(f.read(worker).EnvironmentVariables[model],undefined)
+  }
 })

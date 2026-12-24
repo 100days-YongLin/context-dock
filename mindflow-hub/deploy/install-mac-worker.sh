@@ -47,6 +47,9 @@ import {randomBytes} from 'node:crypto'
 import {executable} from './direct-catalog-cli.mjs'
 
 const {HUB_URL,TOKEN,WORKER_ID,WORKER_NAME,STANDALONE,HUB_DIR,ORCA_PLIST,WORKER_PLIST,HOME}=process.env
+const inboxKey='MINDFLOW_FEISHU_OPENAI_API_KEY', inboxModel='MINDFLOW_FEISHU_OPENAI_MODEL'
+const key=process.env[inboxKey], model=process.env[inboxModel]
+delete process.env[inboxKey]
 delete process.env.TOKEN
 delete process.env.MINDFLOW_TOKEN
 if (Number(process.versions.node.split('.')[0])<22) throw Error('Node.js 22 or newer is required')
@@ -113,6 +116,18 @@ if (engines.length && !ORCA_BIN && !fs.existsSync('../context-dock-plugin/src/mc
 const standard=['/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin']
 const PATH=[...new Set([...preferred,path.dirname(process.execPath),...existing,...standard])].join(':')
 const env={...prior,PATH,MINDFLOW_TOKEN:token || ''}
+// A different Hub or Worker identity must not inherit the old API grant.
+if (!same || id!==(previous('--id') || prior.MINDFLOW_WORKER_ID) || key!==undefined || model!==undefined) {
+  delete env[inboxKey]
+  delete env[inboxModel]
+  if (key || model) {
+    const {createFeishuInboxWorker}=await import('./feishu-inbox-worker.mjs')
+    if (!createFeishuInboxWorker({[inboxKey]:key,[inboxModel]:model}))
+      throw Error('Set both a dedicated Feishu API key and an explicit model')
+    env[inboxKey]=key
+    env[inboxModel]=model
+  }
+}
 if (nativeOnly) {
   env.MINDFLOW_NATIVE_ONLY='1'
   if (process.env.MINDFLOW_NATIVE_CODEX==='1') env.MINDFLOW_NATIVE_CODEX='1'
@@ -154,7 +169,7 @@ write(WORKER_PLIST,old,label,cli,env,'worker')
 console.log(ORCA_BIN?'yes':'no')
 NODE
 )"
-unset TOKEN MINDFLOW_TOKEN
+unset TOKEN MINDFLOW_TOKEN MINDFLOW_FEISHU_OPENAI_API_KEY
 
 if [[ "$install_orca" == yes ]]; then
   launchctl unload "$ORCA_PLIST" 2>/dev/null || true

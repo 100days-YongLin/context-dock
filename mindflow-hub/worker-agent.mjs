@@ -5,6 +5,7 @@ import {createProjectSync} from './project-sync.mjs'
 import {backgroundBrowserReady} from './direct-browser.mjs'
 import {workerProjects,nativeProjects,restoreCheckout,captureProject,restoredProject} from './worker-projects.mjs'
 import {withWorkerHub} from './direct-worker-mcp.mjs'
+import {createFeishuInboxWorker} from './feishu-inbox-worker.mjs'
 import {workerJob,runDirect,runtimeOf,stopDirect} from './direct-worker.mjs'
 import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
 import {busy,claimSession,sendVerified,verifyDelivery} from './delivery.mjs'
@@ -34,6 +35,9 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+// Capture once before any connector starts a CLI or a project subprocess.
+const feishuInbox=createFeishuInboxWorker(process.env)
+delete process.env.MINDFLOW_FEISHU_OPENAI_API_KEY
 const nativeOnly=process.env.MINDFLOW_NATIVE_ONLY==='1'
 if (nativeOnly) process.env.CONTEXT_DOCK_DISABLE_ORCA_DB='1'
 const DEFAULT_ORCA_BIN = nativeOnly ? '' :
@@ -424,6 +428,11 @@ export function startMindflowWorkerConnector({
     let dispatch,release
 
     try {
+      if (type==='feishuInbox') {
+        if (!feishuInbox) throw Object.assign(Error('此设备未配置飞书专用推理'),{notSent:true})
+        result=await feishuInbox(payload)
+        return transport.reply(job,{ok,result,error})
+      }
       type=workerJob(job)
       // A mixed Worker must keep a transferred thread in its original native
       // sandbox, even if the next request supplies the old machine's path.
@@ -596,7 +605,7 @@ export function startMindflowWorkerConnector({
     } finally { dispatch?.release(); release?.() }
 
     await transport.reply(job,{ok,result,error})
-    if (!['stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
+    if (!['feishuInbox','stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
   const onCatalog=async()=>{
@@ -641,7 +650,7 @@ export function startMindflowWorkerConnector({
           backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
           ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
           chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true,steerAttachments:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
-          feishuSync: vaultTel.hasFeishuSync
+          feishuSync: vaultTel.hasFeishuSync, ...(feishuInbox && {feishuInbox:true})
         },
         agents,
         models: cat.models,

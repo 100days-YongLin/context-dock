@@ -32,7 +32,7 @@
   function resourceEdgeLabel(r,input) {
     if (r.resourceType==='web') return '网页 · 只读';
     if (r.resourceType==='hzpj') return input?'HZPJ 只读':'HZPJ 按指令更新';
-    if (r.resourceType==='feishu-bot') return '通知 → '+r.title.slice(0,14);
+    if (r.resourceType==='feishu-bot') return (input?'群聊 @ → ':'通知 → ')+r.title.slice(0,14);
     if (r.resourceType==='server') return (input?'服务器 · ':'部署 → ')+r.title.slice(0,14);
     if (r.repoSlug) return input?'资料 · GitHub':'交付 → GitHub';
     return input?(r.url?'资料 · 飞书':'资料 · 文件'):'交付 → 飞书';
@@ -47,6 +47,7 @@
   }
 
   function relationLabel(edge) {
+    if (edge.r.resourceType==='feishu-bot') return (edge.direction==='upstream'?'群聊 @ → ':'下游通知 ← ')+edge.task.title;
     if (edge.r.resourceType==='web') return '上游 · 只读 → '+edge.task.title;
     if (edge.r.resourceType==='hzpj') return (edge.direction==='downstream'?'下游 · 按指令更新 ← ':'上游 · 只读 → ')+edge.task.title;
     return (edge.direction==='upstream'?'输入到 → ':'接收输出自 ← ')+edge.task.title;
@@ -108,7 +109,7 @@
       <div class="res-head">
         <span class="resource-badge">${logo}${badge}</span>
         ${bot?`<span class="bot-status" data-state="${esc(config?.status || '')}">${botLabel(config)}</span>
-          <small class="bot-policy">${!links.length?'未连接':config?.notifyOnDone?'完成自动推送':config?.notifyOnQuestion?'待确认提醒':''}</small>`:''}
+          <small class="bot-policy">${!links.length?'未连接':links.some(e=>e.direction==='upstream')?'上游群聊':config?.notifyOnDone?'完成自动推送':config?.notifyOnQuestion?'待确认提醒':''}</small>`:''}
         ${server?`<span class="deploy-status">${deployDot(status)}${status} · ${r.sshTarget?'SSH':r.transport==='hub'?'Hub':r.deviceId==='local'?'本机':'设备'}</span>`:''}
         ${r.branch?`<span class="res-branch" title="${esc(r.branch)}">⎇ ${esc(r.branch)}</span>`:''}
         <div class="resource-tools">
@@ -129,7 +130,7 @@
     return ['upstream','downstream'].map(direction=>{
       const refs = page.nodes.filter(r=>r.kind==='resource' && node[direction+'Ids']?.includes(r.id));
       if (!refs.length) return '';
-      return `<span class="ins-meta-key">${direction==='upstream'?'提供资料':'交付目标'} · ${refs.length}</span>
+      return `<span class="ins-meta-key">${direction==='upstream'?(refs.some(r=>r.resourceType==='feishu-bot')?'上游输入':'提供资料'):'交付目标'} · ${refs.length}</span>
         <div class="ins-meta-vals ${direction}">${refs.map(r=>`<span class="resource-chip">
           ${r.url?`<a${r.resourceType==='web'?' data-web-link':''} href="${esc(r.url)}" title="${esc([r.repoSlug,r.url].filter(Boolean).join(' · '))}" target="_blank" rel="noopener noreferrer">${r.resourceType==='web'?'网页 · ':r.repoSlug?'GitHub · ':''}${esc(resourceCaption(r).title)} ↗</a>`:
             `<button data-action="resource-details" data-node-id="${esc(r.id)}">${r.resourceType==='hzpj'?esc(resourceEdgeLabel(r,direction==='upstream')+' · '+resourceCaption(r).title):esc(r.title)}</button>`}
@@ -172,7 +173,7 @@
     const links=resourceLayout(activePage(),false).edges.filter(e=>e.r.id===id);
     const botId=activePage().nodes.find(n=>n.id===id)?.botId;
     const subtitle=byId('modal-panel')?.querySelector('.mf-head small');
-    if (botId && subtitle) subtitle.textContent=botImpact(botId);
+    if (botId && subtitle && !byId('bot-inbox')) subtitle.textContent=botImpact(botId);
     box.hidden=!links.length;
     box.innerHTML=`<strong>流向关系 · ${links.length}</strong><div class="mf-chips">${links.map(edge=>
       `<span class="mf-relation ${edge.direction}">${edge.r.resourceType==='hzpj'?
@@ -271,7 +272,7 @@
 
   async function addCanvasSource(page,text,params) {
     const hook=webhookSource(text);
-    if (hook && params.connectDirection==='upstream') throw Error('机器人只支持下游通知，请从任务右端连接');
+    if (hook && params.connectDirection==='upstream') throw Error('Webhook 仅支持下游通知，群聊请使用上游应用机器人');
     if (hook) return editBot(null,{page,taskId:params.connectToTaskId,offset:params.offset,hook});
     const source=canvasSource(text);
     if (source.resourceType==='file') {
@@ -390,7 +391,7 @@
       input.value='';
       if (upstream) {
         input.oninput();
-        showToast('机器人只支持下游通知，请从任务右端连接');
+        showToast('Webhook 仅支持下游通知，群聊请使用上游应用机器人');
       }
       else editBot(null,{page,taskId:bindId,offset,hook});
       return true;

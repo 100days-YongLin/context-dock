@@ -318,6 +318,10 @@
       if (act==='customize-client') return clientUI.open(actionEl.dataset.pageId,actionEl.dataset.sourceId);
       if (act==='add-target') return editDeployTarget();
       if (act==='edit-target') return editDeployTarget(resolveDeployTargets(ui.snap).find(t=>t.id===actionEl.dataset.targetId));
+      if (act==='publish-feishu') {
+        const page=activePage();
+        return publishFeishu(page,page?.nodes.find(n=>n.id===actionEl.dataset.nodeId));
+      }
       if (act==='add-bot') return editBot();
       if (act==='edit-bot') return editBot(botById(actionEl.dataset.botId));
       if (act==='merge-page') return openPageMerge(actionEl.dataset.pageId);
@@ -689,6 +693,7 @@
     renderChrome();
     renderWorkflowTrees(forceTree);
     syncDirectCatalogs();
+    document.querySelector('#modal-backdrop[open] #bot-inbox')?.syncInbox?.();
     welcomeUI.sync();
     if (!document.hidden && document.querySelector('[data-hzpj-scope]')) void refreshHzpj();
   }

@@ -300,7 +300,11 @@
     if (!child || !parent || (targetPageId && targetPageId!==page.id)) return showToast('请连接同一子项目内的节点');
     if (isLegacyCodex(child) || isLegacyCodex(parent)) return showToast('旧节点仅可查看历史或移除');
     if (parent.resourceType==='feishu-bot' && child.kind!=='resource') return changeResourceLink(child,parent,'downstream');
-    if (child.resourceType==='feishu-bot' && parent.kind!=='resource') return changeResourceLink(parent,child,'downstream');
+    if (child.resourceType==='feishu-bot' && parent.kind!=='resource') {
+      if (!input) return changeResourceLink(parent,child,'downstream');
+      if (botById(child.botId)?.mode!=='app') return showToast('Webhook 仅支持下游通知，请使用飞书应用机器人。');
+      return publishFeishu(page,parent);
+    }
     if (input) {
       if (child.kind!=='resource') return showToast('请从输入端点连接资料卡');
       return changeResourceLink(parent,child,'upstream');

@@ -21,6 +21,7 @@ import { hubResponses } from './hub-response.mjs'
 import {serveDelivery} from './direct-delivery-files.mjs'
 import { canHaveQuestion, journalState } from './history.mjs'
 import { bindStop, stopTarget, stopPlan } from './stop.mjs'
+import {attachFeishuInbox} from './feishu-inbox.mjs'
 import { createBotService, publicBots } from './feishu-bot.mjs'
 import {mobileRequest,phoneImages} from './direct-mobile-images.mjs'
 import { canvasAction, validateIncomingImages, validateIncomingFiles } from './images.mjs'
@@ -165,7 +166,7 @@ export function createStandaloneHub({
   nativeOnly = process.env.MINDFLOW_NATIVE_ONLY==='1',
   defaultWorker = process.env.MINDFLOW_DEFAULT_WORKER || 'macbook-pro',
   requireNativeWorker = process.env.MINDFLOW_REQUIRE_NATIVE_WORKER==='1',
-  botFetch = globalThis.fetch, botSettleMs = 3500,
+  botFetch = globalThis.fetch, botSettleMs = 3500, feishuChannelFactory,
   htmlPath = fs.existsSync(BUNDLED_HTML_PATH) ? BUNDLED_HTML_PATH : DEFAULT_HTML_PATH
 } = {}) {
   fs.mkdirSync(dataDir, { recursive: true })
@@ -285,9 +286,11 @@ export function createStandaloneHub({
     next.shelf = rebuildMergedShelf(next)
     next.updatedAt = Date.now()
     writeJsonAtomic(stateFile, next)
+    inbox?.sync()
     return next
   }
 
+  let inbox
   const botFile=path.join(dataDir,'bot-secrets.json')
   const bots=createBotService({file:botFile,read:readState,save:saveState,changed:broadcastChanged,fetcher:botFetch,settleMs:botSettleMs})
 
@@ -393,25 +396,19 @@ export function createStandaloneHub({
         const res = target.pollRes
         target.pollRes = null
         if (openPoll(res)) {
+          const noReplay=type==='runNode' || type==='feishuInbox'
           let requeued = false
           const rescueIfAborted = () => {
-            if (type==='runNode' || requeued || res.writableFinished || !pendingJobs.has(jobId)) return
+            if (noReplay || requeued || res.writableFinished || !pendingJobs.has(jobId)) return
             requeued = true
             if (!target.queue.some((q) => q.jobId === jobId)) target.queue.unshift(job)
           }
-          res.once('error', rescueIfAborted)
-          res.once('close', rescueIfAborted)
-          try {
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-            res.end(JSON.stringify({ ok: true, jobs: [job] }), () => {
-              res.removeListener('error', rescueIfAborted)
-              res.removeListener('close', rescueIfAborted)
-            })
-            return
-          } catch {
-            if (type==='runNode') return // The socket may already have delivered the job.
-            res.removeListener('error', rescueIfAborted)
-            res.removeListener('close', rescueIfAborted)
+          const detach=()=>{res.off('error',rescueIfAborted);res.off('close',rescueIfAborted)}
+          res.once('error',rescueIfAborted).once('close',rescueIfAborted)
+          try { return workerReply(res,{jobs:[job]},detach) }
+          catch {
+            detach()
+            if (noReplay) return // The socket may already have delivered the job.
           }
         }
       }
@@ -629,7 +626,7 @@ export function createStandaloneHub({
       desk: raw.desk || {},
       tabLabels: raw.tabLabels || {},
       tabOrders: raw.tabOrders || {},
-      botTargets: publicBots(raw),
+      botTargets: publicBots(raw),feishuInboxAvailable:Boolean(inbox),
       deployTargets: raw.deployTargets || [],
       customGroups: raw.customGroups || [],
       tabGroups: raw.tabGroups || {},
@@ -1020,6 +1017,15 @@ export function createStandaloneHub({
     return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
   }
 
+  function workerReply(res,fields,done) {
+    res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
+    res.end(JSON.stringify({ok:true,...fields}),done)
+  }
+  function workerError(res,err) {
+    res.writeHead(typeof err?.statusCode==='number'?err.statusCode:400,{'Content-Type':'application/json; charset=utf-8'})
+    res.end(JSON.stringify({ok:false,error:String(err.message || err)}))
+  }
+
   const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
@@ -1152,6 +1158,7 @@ export function createStandaloneHub({
         }
         const accessChanged=access.report(entry,body.capabilities)
         receiveHeartbeat(entry,body,wid)
+        entry.feishuInbox=body.capabilities?.feishuInbox===true
         if (nativeOnly) Object.assign(entry,{orcaAvailable:false,canRename:false,models:[],legacyHandoff:false,chatHandoff:false})
         projects.report(entry,body)
         routing.observeQueue(entry,body.agents)
@@ -1313,14 +1320,8 @@ export function createStandaloneHub({
         queueMicrotask(drainMessageQueues)
 
         const sync=authToken && req.headers.authorization==='Bearer '+authToken ? projects.targets(updatedState,entry) : {}
-        const immediateJobs = routing.claim(entry)
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true, selections, jobs: immediateJobs,...sync }))
-      } catch (err) {
-        const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
-        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: false, error: String(err.message || err) }))
-      }
+        workerReply(res,{selections,jobs:claimJobs(entry),...sync})
+      } catch (err) { workerError(res,err) }
       return
     }
 
@@ -1330,34 +1331,16 @@ export function createStandaloneHub({
       if (strictWorker && req.headers['x-mindflow-native-worker']!=='1') return rejectLegacyWorker(res)
       const wid = String(urlObj.searchParams.get('workerId') || '').trim()
       const entry = workers.get(wid)
-      if (!isWorkerOnline(entry)) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-        res.end(JSON.stringify({ ok: true, unregistered: true, jobs: [] }))
-        return
-      }
+      if (!isWorkerOnline(entry)) return workerReply(res,{unregistered:true,jobs:[]})
       entry.lastSeenAt=Date.now()
-      if (entry.queue.length > 0) {
-        const jobs = routing.claim(entry)
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-        res.end(JSON.stringify({ ok: true, jobs }))
-        return
-      }
-      if (entry.pollRes) {
-        try {
-          entry.pollRes.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-          entry.pollRes.end(JSON.stringify({ ok: true, jobs: [] }))
-        } catch {}
-      }
-      entry.pollRes = res
-      const holdTimer = setTimeout(() => {
-        if (entry.pollRes === res) {
-          entry.pollRes = null
-          try {
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-            res.end(JSON.stringify({ ok: true, jobs: [] }))
-          } catch {}
-        }
-      }, 15000)
+      if (entry.queue.length) return workerReply(res,{jobs:claimJobs(entry)})
+      if (entry.pollRes) try { workerReply(entry.pollRes,{jobs:[]}) } catch {}
+      entry.pollRes=res
+      const holdTimer=setTimeout(()=>{
+        if (entry.pollRes!==res) return
+        entry.pollRes=null
+        try { workerReply(res,{jobs:[]}) } catch {}
+      },15000)
       req.on('close', () => {
         clearTimeout(holdTimer)
         if (entry.pollRes === res) entry.pollRes = null
@@ -1367,15 +1350,8 @@ export function createStandaloneHub({
 
     if (req.method === 'POST' && urlObj.pathname === '/api/worker/result') {
       try {
-        const body = await readJsonBody(req)
-        const matched=routing.result(body)
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true,matched }))
-      } catch (err) {
-        const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400
-        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: false, error: String(err.message || err) }))
-      }
+        workerReply(res,{matched:routing.result(await readJsonBody(req))})
+      } catch (err) { workerError(res,err) }
       return
     }
 
@@ -1990,6 +1966,12 @@ export function createStandaloneHub({
     disabled:process.env.MINDFLOW_DISABLE_QUEUE_DRAIN==='1',messageQueue,taskWorker,
     locked:(key,sid)=>runningNodeLocks.has(key) || dispatchJobToWorker.busy(sid)
   })
+  inbox=attachFeishuInbox(server,{dataDir,file:botFile,read:()=>readState(false),workers,submit:submitJob,
+    channelFactory:feishuChannelFactory,secrets:[authToken,adminToken],pendingJobs})
+  function claimJobs(entry) {
+    const jobs=routing.claim(entry)
+    return inbox ? inbox.checkClaims(jobs) : jobs
+  }
   const planTimer=setInterval(()=>{ plans.tick(); void drainMessageQueues() },2000)
   planTimer.unref()
   server.once('close',()=>clearInterval(planTimer))

@@ -5,6 +5,7 @@
   const botById=id=>ui.snap?.botTargets?.find(b=>b.id===id);
   function botLabel(bot) {
     if (!bot) return '配置失效';
+    if (bot.inboxEnabled && bot.status!=='failed') return ui.snap.feishuInboxAvailable===true?'群聊已启用':'收件未部署';
     if (bot.status==='failed') return '推送失败';
     if (!bot.notifyOnDone && !bot.notifyOnQuestion) return '已暂停';
     return bot.status==='ready'?'已就绪':'未测试';
@@ -18,7 +19,7 @@
   }
 
   function botManager() {
-    return `<section class="mf-section"><div class="deploy-line"><b>飞书通知机器人</b>
+    return `<section class="mf-section"><div class="deploy-line"><b>飞书机器人 · 通知与群聊</b>
       <button class="mf-action-pill" data-action="add-bot">＋ 配机器人</button></div>
       ${(ui.snap.botTargets || []).map(b=>`<button class="deploy-line" data-action="edit-bot" data-bot-id="${esc(b.id)}">
         ${ICONS.botBadge}<span>${esc(b.name)}<small>${b.mode==='app'?'应用':'Webhook'} · ${esc(b.maskedToken)}</small></span>${botLabel(b)} ${ICONS.pencil}</button>`).join('')}</section>`;
@@ -36,7 +37,7 @@
   function botImpact(id) {
     const count=ui.snap.pages.reduce((sum,p)=>{
       const ids=p.nodes.filter(r=>r.botId===id).map(r=>r.id);
-      return sum+p.nodes.filter(n=>n.downstreamIds?.some(r=>ids.includes(r))).length;
+      return sum+p.nodes.filter(n=>[...(n.downstreamIds || []),...(n.upstreamIds || [])].some(r=>ids.includes(r))).length;
     },0);
     return '共享配置 · 影响 '+count+' 个任务';
   }
@@ -50,14 +51,83 @@
     box.scrollIntoView({block:'nearest'});
   }
 
-  function editBot(bot=null,{page=activePage(),taskId,offset,hook='',nodeId}={}) {
-    const id=bot?.id;
+  function inboxTask(node) {
+    return node && (!node.kind || node.kind==='task') && node.runtime==='direct' && node.agent==='codex' &&
+      typeof node.host==='string' && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(node.host) && !['auto','local'].includes(node.host) &&
+      (!node.orcaSessionId || /^[a-f\d]{8}-[a-f\d]{4}-8[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(node.orcaSessionId)) &&
+      (!node.launchedAgent || node.launchedAgent==='codex') && [node.sessionHost,node.launchedHost].every(h=>!h || h===node.host) &&
+      !node.executionTarget && !node.executionPending && !node.executionUnconfirmed && !node.handoffFrom &&
+      !node.planId && !node.parentPlanId && !node.archived && !node.hidden && !node.readOnly;
+  }
+
+  function inboxBinding(botId) {
+    if (!botId) return;
+    for (const page of ui.snap.pages) {
+      const resource=page.nodes.find(r=>r.resourceType==='feishu-bot' && r.botId===botId);
+      const task=resource && page.nodes.find(n=>n.upstreamIds?.includes(resource.id));
+      if (task) return {page,task};
+    }
+  }
+
+  function inboxScope(task) {
+    const device=task?.host && findHostMeta(task.host).label;
+    return `<small class="bot-inbox-scope">飞书问答使用${device?'「'+esc(device)+'」':'执行机'}单独配置的 API 模型，<b>独立计费</b>，不使用 CLI 所选模型。仅使用对外指令和本话题文字，无法访问私人历史、工具或工作区文件。</small>`;
+  }
+
+  function publishFeishu(page,task) {
+    if (page?.archived || !inboxTask(task)) return showToast('请选择已指定执行设备的 Codex 直连任务');
+    const available=ui.snap.feishuInboxAvailable===true;
+    const apps=(ui.snap.botTargets || []).filter(b=>b.mode==='app');
+    openModal(`${formHead('发布到飞书','botBadge',task.title+' · '+findHostMeta(task.host).label)}
+      <div class="mf-body"><section class="mf-section">
+        <b>上游应用机器人</b>
+        <small>白名单成员在指定群 @机器人 发送文字，进度和回复更新在原卡，可在同话题追问。</small>
+        ${inboxScope(task)}
+        ${available?'':'<strong role="status">当前服务未部署飞书收件能力，请先由管理员启用。下游通知仍可使用。</strong>'}
+        ${apps.map(b=>{
+          const link=inboxBinding(b.id);
+          const other=b.inboxEnabled && (link?.page.id!==page.id || link?.task.id!==task.id);
+          return `<button type="button" class="deploy-line" data-publish-bot="${esc(b.id)}" ${other || (!available && !b.inboxEnabled)?'disabled':''}>
+            ${ICONS.botBadge}<span>${esc(b.name)}<small>${esc(b.maskedToken || '')} · ${other?'已绑定其他任务，请先解绑':b.inboxEnabled?'管理当前绑定':'使用已有配置'}</small></span>${ICONS.chevRight}</button>`;
+        }).join('')}
+        <button class="mf-action-pill" data-publish-bot="" ${available?'':'disabled'}>＋ 新建应用机器人</button>
+        <small>Webhook 仅支持下游通知。发布不会发送测试消息。</small>
+      </section></div><footer class="mf-foot">${formCancel}</footer>`,{compact:true});
+    for (const btn of byId('modal-panel').querySelectorAll('[data-publish-bot]')) btn.onclick=()=>{
+      const id=btn.dataset.publishBot,bot=id && botById(id);
+      const link=inboxBinding(id);
+      if (id && (bot?.mode!=='app' || bot.inboxEnabled && (link?.page.id!==page.id || link?.task.id!==task.id)))
+        return showToast('配置已变化，请重新选择');
+      editBot(bot || null,{page,inboxTaskId:task.id});
+    };
+  }
+
+  function editBot(bot=null,{page=activePage(),taskId,offset,hook='',nodeId,inboxTaskId}={}) {
+    const id=bot?.id, prior=bot?.inboxEnabled===true;
+    const binding=prior && inboxBinding(id);
+    const target=inboxTaskId?page.nodes.find(n=>n.id===inboxTaskId):binding?.task;
+    const sourcePage=inboxTaskId?page:binding?.page;
+    const hostId=target?.host,sid=target?.orcaSessionId;
+    if (prior) {taskId=undefined;offset=undefined;}
+    const publishing=Boolean(inboxTaskId || prior);
+    const createId=id || newTargetId('bot');
+    const available=ui.snap.feishuInboxAvailable===true;
+    const subtitle=publishing?(target?target.title+' · '+findHostMeta(hostId).label:'原任务已不可用'):
+      id?botImpact(id):taskId?'保存后自动连接当前任务':'连接任务后自动通知';
     const password=(key,label)=>`<label for="${key}">${label}</label><input id="${key}" type="password" autocomplete="new-password" spellcheck="false" placeholder="${id?'已保存的凭据留空沿用':'仅保存在当前服务端'}">`;
-    openModal(`${formHead(id?'编辑飞书机器人':'配置飞书机器人','botBadge',id?botImpact(id):taskId?'保存后自动连接当前任务':'连接任务后自动通知')}
+    openModal(`${formHead(publishing?'飞书群聊 · 上游机器人':id?'编辑飞书机器人':'配置飞书机器人','botBadge',subtitle)}
       <div class="mf-body">
+        ${publishing?`<section class="mf-section bot-inbox">
+          ${id?`<small>${esc(botImpact(id))} · 对外指令与群设置由这些任务共用</small>`:''}
+          <label><input id="bot-inbox" type="checkbox" ${prior || available?'checked':''}> 启用群内 @ 与同话题追问</label>
+          ${inboxScope(target)}
+          <small>仅限指定群白名单成员发送文字。进度和回复更新在原卡。${prior?'取消勾选并保存将关闭群聊并解绑，保留下游通知。':''}</small>
+          <div class="bot-fields" id="bot-members"><label for="bot-open-ids">允许的成员 open_id</label>
+            <textarea id="bot-open-ids" rows="2" spellcheck="false" placeholder="ou_…，多名成员用换行或逗号分隔">${esc((bot?.allowedOpenIds || []).join('\n'))}</textarea></div>
+        </section>`:''}
         <section class="mf-section">
-          <label for="bot-name">群或机器人名称</label><input id="bot-name" data-autofocus maxlength="40" value="${esc(bot?.name || '')}" placeholder="研发进度群">
-          <label for="bot-mode">接入方式</label><select id="bot-mode" ${id?'disabled':''}><option value="webhook">群自定义机器人</option><option value="app">应用机器人</option></select>
+          <label for="bot-name">群或机器人名称</label><input id="bot-name" ${publishing?'':'data-autofocus'} maxlength="40" value="${esc(bot?.name || '')}" placeholder="研发进度群">
+          <label for="bot-mode">接入方式</label><select id="bot-mode" ${id || publishing?'disabled':''}><option value="webhook">群自定义机器人</option><option value="app">应用机器人</option></select>
           <div id="bot-hook-fields" class="bot-fields">${password('bot-hook','Webhook 地址或裸 Token')}
             <details><summary>加签设置${bot?.hasSignSecret?' · 已启用':''}</summary>
               ${password('bot-sign','加签密钥（可选）')}
@@ -67,8 +137,9 @@
             ${password('bot-secret','App Secret')}<label for="bot-chat">接收群 chat_id</label><input id="bot-chat" value="${esc(bot?.chatId || '')}"></div>
         </section>
         <section class="mf-section">
-          <label for="bot-preset">群汇报预制规范</label>
+          <label for="bot-preset">${publishing?'对外指令 · 同时用于下游群汇报':'群汇报预制规范'}</label>
           <textarea id="bot-preset" class="mf-textarea" rows="2" maxlength="400" placeholder="留空使用默认规范">${esc(botPreset(bot?.presetPrompt))}</textarea>
+          ${publishing?'<small>仅填写可对外使用的指令，不要包含私密信息。下列通知开关仅对已有下游连线生效。</small>':''}
           <label><input type="checkbox" id="bot-done" ${bot?.notifyOnDone===false?'':'checked'}> 任务完成时自动推送摘要</label>
           <label><input type="checkbox" id="bot-question" ${bot?.notifyOnQuestion===false?'':'checked'}> 待确认时提醒我</label>
           <div class="bot-preview-actions"><button type="button" class="mf-action-pill" id="bot-preview">${ICONS.botBadge} 预览卡片（不发群）</button>
@@ -78,6 +149,7 @@
         </section>
         ${nodeId?`<section class="mf-section" id="res-links" data-id="${esc(nodeId)}"></section>`:''}
       </div>
+      ${publishing?'<small id="bot-inbox-error" role="status"></small>':''}
       <footer class="mf-foot">${id?'<button class="mf-danger-btn" id="bot-delete">删除机器人</button>':formCancel}
         <button class="icon-pill-btn" id="bot-test">发测试到真实群</button>
         <button class="icon-pill-btn primary" id="bot-save">${taskId?'保存并绑定':offset?'保存并放置':'保存'}</button></footer>`);
@@ -85,7 +157,7 @@
     const panel=byId('modal-panel'),mode=byId('bot-mode'),feedback=byId('bot-feedback');
     const save=byId('bot-save'),test=byId('bot-test'),remove=byId('bot-delete');
     const val=key=>byId('bot-'+key).value.trim();
-    mode.value=bot?.mode || 'webhook';
+    mode.value=publishing?'app':bot?.mode || 'webhook';
     byId('bot-hook').value=hook;
     hook='';
     const secrets=[...panel.querySelectorAll('input[type="password"]')];
@@ -101,28 +173,62 @@
         if (box.isConnected) renderBotPreview(box,result);
       } finally {busy=false;if (save.isConnected) refresh();}
     });
+    const inbox=byId('bot-inbox');
+    const members=()=>[...new Set(val('open-ids').split(/[\s,，]+/).filter(Boolean))];
+    function inboxIssue() {
+      if (!publishing) return '';
+      const saved=botById(id),linked=inboxBinding(id);
+      if (ui.snap.remoteUnavailable || ui.hubDisconnected) return '服务连接已断开，请恢复后核对。';
+      if (id && (!saved || saved.inboxEnabled!==bot.inboxEnabled || saved.appId!==bot.appId || saved.chatId!==bot.chatId ||
+          JSON.stringify(saved.allowedOpenIds)!==JSON.stringify(bot.allowedOpenIds) ||
+          prior && (linked?.page.id!==sourcePage?.id || linked?.task.id!==target?.id))) return '绑定已变化，请重新打开核对。';
+      if (!inbox.checked) return prior?'':'请勾选启用群聊，或取消发布。';
+      if (!available || ui.snap.feishuInboxAvailable!==true) return '当前服务未部署飞书收件能力，无法启用。';
+      const current=ui.snap.pages.find(p=>p.id===sourcePage?.id && !p.archived)?.nodes.find(n=>n.id===target?.id);
+      if (!inboxTask(current) || current.host!==hostId || current.orcaSessionId!==sid)
+        return '请重新选择已指定执行设备的 Codex 直连任务。';
+      if (!val('name')) return '请填写群或机器人名称。';
+      if (!/^[\w.-]{1,150}$/.test(val('app'))) return '请填写有效的应用 App ID。';
+      if (!id && !val('secret')) return '请填写应用密钥。';
+      if (id && val('app')!==bot.appId && !val('secret')) return '更换应用需要重新填写 App Secret。';
+      if (!/^oc_[a-zA-Z0-9_-]{1,147}$/.test(val('chat'))) return '请指定唯一的飞书群 chat_id（oc_ 开头）。';
+      if (!members().length || members().some(v=>!/^ou_[a-zA-Z0-9_-]{1,147}$/.test(v))) return '请填写至少一个有效的成员 open_id（ou_ 开头）。';
+      return '';
+    }
     function refresh() {
       const app=mode.value==='app';
       byId('bot-hook-fields').hidden=app;
       byId('bot-app-fields').hidden=!app;
       const valid=val('name') && (app?val('app') && val('chat') && (id || val('secret')):id || val('hook'));
+      if (publishing) {
+        byId('bot-members').hidden=!inbox.checked;
+        const issue=inboxIssue();
+        const warning=byId('bot-inbox-error');
+        warning.hidden=!issue;
+        if (warning.textContent!==issue) warning.textContent=issue;
+        for (const el of panel.querySelectorAll('.mf-body input,.mf-body textarea')) el.disabled=busy || (prior && !inbox.checked && el!==inbox);
+        save.textContent=inbox.checked?(prior?'保存群聊设置':'发布到飞书'):'关闭并解绑';
+        test.hidden=preview.parentElement.hidden=true;
+      }
       preview.disabled=busy;
-      test.disabled=save.disabled=busy || !valid;
+      test.disabled=save.disabled=busy || (!valid && !(prior && !inbox.checked)) || Boolean(inboxIssue());
       if (remove) remove.disabled=busy;
     }
+    if (inbox) inbox.syncInbox=refresh;
     panel.querySelector('.mf-body').oninput=()=>{
       revision++;
-      feedback.textContent=!byId('bot-done').checked && !byId('bot-question').checked?'已暂停，保留连线':'';
+      feedback.textContent=!byId('bot-done').checked && !byId('bot-question').checked?'下游通知已暂停，保留连线':'';
       refresh();
     };
     feedback.textContent=bot?.lastError || (bot?.lastSentAt?'最近发送 · '+new Date(bot.lastSentAt).toLocaleString():'');
     refresh();
     async function submit(testing) {
       if (busy) return;
+      if (publishing && (testing || inboxIssue())) return refresh();
       if (testing && verified && !await askAction('向真实飞书群发送测试？','该机器人已就绪，测试消息会发给群内所有成员。仅看样式请点「预览卡片（不发群）」。','仍要发送',true)) return;
       if (!save.isConnected) return;
       const current=revision;
-      const data={botId:id,name:val('name'),presetPrompt:val('preset'),mode:mode.value,notifyOnDone:byId('bot-done').checked,notifyOnQuestion:byId('bot-question').checked,
+      const data=publishing && !inbox.checked?{botId:id,mode:'app'}:{botId:id,name:val('name'),presetPrompt:val('preset'),mode:mode.value,notifyOnDone:byId('bot-done').checked,notifyOnQuestion:byId('bot-question').checked,
         ...(mode.value==='app'?{appId:val('app'),appSecret:val('secret'),chatId:val('chat')}:
           {webhookUrl:val('hook'),signSecret:val('sign'),clearSignSecret:byId('bot-clear')?.checked})};
       busy=true;
@@ -134,11 +240,25 @@
           verified=true;
           if (revision===current) feedback.textContent='测试成功，请在目标群查收';
         } else {
-          const botId=id || newTargetId('bot');
-          const placeOnCanvas=Boolean(taskId || offset);
-          const updated=await resourceMutation(page.id,'upsertBotTarget',{
-            ...data,createId:botId,connectToTaskId:taskId,offset,placeOnCanvas
+          const botId=createId;
+          const enabled=publishing && inbox.checked;
+          const connectToTaskId=enabled?target.id:taskId;
+          const placeOnCanvas=Boolean(connectToTaskId || offset);
+          const allowedOpenIds=enabled?members():[];
+          const updated=await resourceMutation(sourcePage?.id || page.id,'upsertBotTarget',{
+            ...data,createId,connectToTaskId,offset,placeOnCanvas,
+            ...(publishing && {inboxEnabled:enabled,allowedOpenIds}),
+            ...(enabled && {connectDirection:'upstream'})
           });
+          if (publishing) {
+            const saved=botById(botId),link=inboxBinding(botId);
+            if (saved?.inboxEnabled!==enabled || (enabled?
+                link?.page.id!==sourcePage.id || link.task.id!==target.id || link.task.host!==hostId || saved.appId!==data.appId || saved.chatId!==data.chatId ||
+                saved.allowedOpenIds?.length!==allowedOpenIds.length || !allowedOpenIds.every(v=>saved.allowedOpenIds.includes(v))
+                :Boolean(link))) throw Error('未确认飞书群聊绑定状态，请刷新核对。');
+            if (save.isConnected) closeModal();
+            return showToast(enabled?'已发布到飞书 · '+data.name:'已关闭群聊并解除上游绑定');
+          }
           if (placeOnCanvas) {
             const sink=updated?.nodes.find(n=>n.botId===botId);
             if (!sink || (taskId && !updated.nodes.find(n=>n.id===taskId)?.downstreamIds?.includes(sink.id))) {
@@ -150,13 +270,16 @@
         }
       } catch (err) {
         if (!save.isConnected) throw err;
-        if (current===revision) feedback.textContent=err.message;
+        if (current===revision) {
+          feedback.textContent=err.message;
+          feedback.scrollIntoView({block:'nearest'});
+        }
       } finally {busy=false;if (save.isConnected) refresh();}
     }
     save.onclick=()=>runUiTask(()=>submit(false));
     test.onclick=()=>runUiTask(()=>submit(true));
     if (remove) remove.onclick=()=>runUiTask(async()=>{
-      if (!await askAction('删除共享机器人？',botImpact(id)+'，将移除所有画布上的对应机器人和通知连接。','删除',true)) return;
+      if (!await askAction('删除共享机器人？',botImpact(id)+'，将移除所有画布上的对应机器人和群聊、通知连接。','删除',true)) return;
       await resourceMutation(page.id,'removeBotTarget',{botId:id});
       closeModal();
     });

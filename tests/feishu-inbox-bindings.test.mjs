@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {createBotService,inboxBindings,publicBots} from '../mindflow-hub/feishu-bot.mjs'
+import {createBotService,inboxBindings,pinInboxSession,publicBots} from '../mindflow-hub/feishu-bot.mjs'
 import {mutateResources,taskInputs} from '../mindflow-hub/team.mjs'
 
 const app={name:'Example',mode:'app',appId:'cli_demo',appSecret:'mock_private_key',chatId:'oc_group'}
@@ -38,7 +38,7 @@ test('explicit app grants survive reload without exposing credentials or creatin
   assert.deepEqual(taskInputs(page,page.nodes[0]),[])
   assert.equal(page.nodes[0].downstreamIds,undefined)
   assert.deepEqual(inboxBindings(structuredClone(state),file),[{id,appId:app.appId,appSecret:app.appSecret,
-    chatId:app.chatId,pageId:'p',nodeId:'a',allowedOpenIds,presetPrompt:grant.presetPrompt}])
+    inboxMode:'text',chatId:app.chatId,pageId:'p',nodeId:'a',allowedOpenIds,presetPrompt:grant.presetPrompt}])
   allowedOpenIds.push('ou_third')
   live()[0].allowedOpenIds.push('ou_third')
   assert.equal(live()[0].allowedOpenIds.length,2)
@@ -143,7 +143,106 @@ test('a missing, linked, exposed or corrupt private grant never yields a route',
   fs.unlinkSync(file+'.hard')
   fs.chmodSync(file,0o644)
   assert.deepEqual(live(),[])
+  assert.throws(()=>save({name:'Other',hookToken:'fixture_webhook'}),/凭据/)
+  assert.equal(fs.statSync(file).mode&0o777,0o644)
   fs.chmodSync(file,0o600)
   fs.writeFileSync(file,'{')
+  assert.deepEqual(live(),[])
+})
+
+const deep={...grant,inboxMode:'mindflow',confirmMindflow:true}
+const sid='12345678-1111-8111-8111-111111111111'
+const different='12345678-1111-8111-8111-111111111112'
+const workspace={workDir:'/fixture/group',workDirHost:'mac-mini',accessLimit:'default'}
+
+test('pre-mode authorizations remain text and every deep save requires explicit consent',t=>{
+  const {page,state,file,save,live}=fixture(t)
+  Object.assign(page.nodes[0],workspace)
+  assert.throws(()=>save({...app,inboxMode:'mindflow'}),/确认/)
+  save(grant)
+  const botId=state.botTargets[0].id
+  delete state.botTargets[0].inboxMode
+  assert.equal(publicBots(state)[0].inboxMode,'text')
+  assert.equal(live()[0].inboxMode,'text')
+  const prior=fs.readFileSync(file)
+  for (const patch of [{confirmMindflow:undefined},{confirmMindflow:false},{confirmMindflow:'true'},
+    {inboxMode:null},{inboxMode:'other'},{connectDirection:undefined},{allowedOpenIds:[]},
+    {inboxEnabled:undefined}]) assert.throws(()=>save({...deep,botId,...patch}))
+  assert.deepEqual(fs.readFileSync(file),prior)
+  state.botTargets[0].inboxMode='mindflow'
+  assert.deepEqual(live(),[])
+  delete state.botTargets[0].inboxMode
+  save({...deep,botId,appSecret:''})
+  assert.equal(publicBots(state)[0].inboxMode,'mindflow')
+  assert.equal(live()[0].inboxMode,'mindflow')
+  assert.doesNotMatch(JSON.stringify([state,publicBots(state)]),/confirmMindflow|mock_private|inboxGrant/)
+  assert.throws(()=>save({botId,name:'implicit edit'}))
+  assert.throws(()=>save({...grant,botId}))
+  assert.throws(()=>save({...deep,botId,confirmMindflow:false}))
+  save({...grant,botId,inboxMode:'text'})
+  assert.equal(live()[0].inboxMode,'text')
+})
+
+test('deep mode pins the original session, workspace, worker, permissions and explicit members',t=>{
+  const {page,state,file,save,live}=fixture(t)
+  const task=page.nodes[0]
+  for (const patch of [{workDir:''},{workDir:'relative'},{workDir:'/'},{workDir:'/example/../x'},
+    {workDirHost:'other'},{accessLimit:'full'},{accessMode:'full'},{host:'auto'},{runtime:'orca'}]) {
+    page.nodes[0]={...task,...workspace,...patch}
+    assert.throws(()=>save(deep))
+  }
+  page.nodes[0]={...task,...workspace,orcaSessionId:sid}
+  save(deep)
+  assert.equal(live().length,1)
+  for (const change of [
+    (b,n)=>n.host='other',(b,n)=>n.workDir='/fixture/other',(b,n)=>n.workDirHost='other',
+    (b,n)=>delete n.accessLimit,(b,n)=>n.accessMode='full',(b,n)=>n.orcaSessionId=different,
+    (b,n)=>delete n.orcaSessionId,b=>b.allowedOpenIds.push('ou_untrusted'),
+    b=>delete b.inboxMode,b=>b.inboxMode='text',b=>b.inboxMode='other',
+    (b,n,p)=>p.nodes[1].orcaSessionId=sid
+  ]) {
+    const copy=structuredClone(state)
+    change(copy.botTargets[0],copy.pages[0].nodes[0],copy.pages[0])
+    assert.deepEqual(inboxBindings(copy,file),[])
+  }
+  save({botId:state.botTargets[0].id,inboxEnabled:false})
+  assert.deepEqual(live(),[])
+  assert.equal(publicBots(state)[0].inboxMode,'text')
+})
+
+test('deep tasks cannot share another entrance, even under a different app, in either order',t=>{
+  for (const [first,next] of [[deep,grant],[grant,deep],[deep,deep]]) {
+    const {state,page,save,live}=fixture(t)
+    Object.assign(page.nodes[0],workspace)
+    save(first)
+    assert.throws(()=>save({...next,appId:'cli_another',chatId:'oc_another'}),/一个群/)
+    assert.equal(state.botTargets.length,1)
+    assert.equal(page.nodes.length,3)
+    assert.equal(live().length,1)
+  }
+  const {page,save,live}=fixture(t)
+  save(grant)
+  save({...grant,chatId:'oc_another'})
+  assert.equal(live().length,2)
+  assert.equal(page.nodes[0].upstreamIds.length,2)
+})
+
+test('cold task requires a confirmed first launch to pin the new SID exactly once',t=>{
+  const {state,page,file,save,live}=fixture(t)
+  Object.assign(page,{workDir:'/fixture/group',projectHost:'mac-mini'})
+  save(deep)
+  const [binding]=live()
+  assert.equal(pinInboxSession(state,file,binding,sid),false)
+  Object.assign(page.nodes[0],{orcaSessionId:sid,workDir:page.workDir,workDirHost:'mac-mini'})
+  assert.deepEqual(live(),[])
+  assert.equal(pinInboxSession(state,file,structuredClone(binding),sid),false)
+  assert.equal(pinInboxSession(state,file,binding,different),false)
+  page.nodes[0].workDir='/changed'
+  assert.equal(pinInboxSession(state,file,binding,sid),false)
+  page.nodes[0].workDir=page.workDir
+  assert.equal(pinInboxSession(state,file,binding,sid),true)
+  assert.equal(pinInboxSession(state,file,binding,sid),false)
+  assert.deepEqual(live(),[binding])
+  page.nodes[0].orcaSessionId=different
   assert.deepEqual(live(),[])
 })

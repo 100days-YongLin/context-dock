@@ -45,6 +45,16 @@ async function answer(method,p,ask,paths,full) {
 export async function runCodex(rpc,options) {
   const {mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command}=options
   const completed=Promise.withResolvers()
+  // Deltas and ordinary chat history may mix commentary and final text.
+  // Only a completed, explicitly public answer from the acknowledged turn counts.
+  const finals=new Map()
+  function capture(id,item) {
+    if (!options.onGroupFinal || !nonempty(id) || item?.type!=='agentMessage' || item.phase!=='final_answer') return
+    const text=!item.hidden && !item.private && !item.truncated && nonempty(item.text)?item.text:null
+    const prior=finals.get(id)
+    if (!prior) finals.set(id,{itemId:item.id,text})
+    else if (prior.itemId!==item.id || prior.text!==text) prior.text=null
+  }
   const streamed=new Set()
   const message=text=>emit({kind:'message',role:'assistant',text})
   let threadId,turnId,startTurn,finished=false,requests=0
@@ -68,6 +78,7 @@ export async function runCodex(rpc,options) {
     if (!startTurn || p.threadId!==threadId) return
     const id=p.turnId || p.turn?.id
     if (turnId && id && id!==turnId) return
+    if (method==='item/completed' && !finished) capture(p.turnId,p.item)
     if (method==='turn/started') turnId=p.turn.id
     if (method==='turn/completed') {finished=true;completed.resolve(p.turn)}
     render(method,p)
@@ -147,6 +158,11 @@ export async function runCodex(rpc,options) {
   try {
     const final=turn.status && turn.status!=='inProgress'?turn:await completed.promise
     if (!turnId || final.id!==turnId || final.status!=='completed') throw Error('Codex 本轮未正常完成')
+    if (options.onGroupFinal && !final.error) {
+      if (Array.isArray(final.items)) for (const item of final.items) capture(turnId,item)
+      const text=finals.get(turnId)?.text
+      if (text) options.onGroupFinal(text)
+    }
   } finally {
     finished=true
     if (close) await close()

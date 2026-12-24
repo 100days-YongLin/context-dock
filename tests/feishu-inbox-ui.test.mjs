@@ -56,12 +56,20 @@ async function fixture(t,browser,{width=1280,available=true,task={},reuse=false}
       const {appSecret,...record}=input
       writes.push(record)
       if(control.fail)return route.fulfill({json:{ok:false,error:'模拟保存失败'}})
-      if(!control.ignore)upsert(input)
+      if(!control.ignore){
+        if(control.legacy) {
+          delete input.inboxMode
+          delete input.confirmMindflow
+        }
+        upsert(input)
+      }
     }else if(name!=='mindflow.getSnapshot' && !(name==='mindflow.mutate' && input.op==='selectNode')){
       errors.push(name)
       return route.abort()
     }
-    return route.fulfill({json:{ok:true,output:{...state,botTargets:publicBots(state)}}})
+    const botTargets=publicBots(state)
+    if(control.legacy)for(const bot of botTargets)delete bot.inboxMode
+    return route.fulfill({json:{ok:true,output:{...state,botTargets}}})
   })
   await p.goto('https://mindflow.invalid/')
   await p.click('#wf-node-source0 .task-row')
@@ -84,6 +92,92 @@ for(const engine of ['chromium','webkit'])test(engine+' Feishu inbox publication
       const other=await fixture(t,browser,{task})
       assert.equal(await other.p.locator(publish).count(),0)
     }
+  })
+  await t.test('deep mode requires a matching workspace and default permissions',async t=>{
+    for(const [task,reason] of [[{workDir:'/demo',workDirHost:'other'},/工作目录/],[{accessMode:'full'},/默认权限/]]){
+      const {p,writes}=await fixture(t,browser,{task,reuse:true})
+      await p.click(publish)
+      await p.click('[data-publish-bot]:not([data-publish-bot=""])')
+      await p.fill(members,'ou_member')
+      assert.ok(await p.isEnabled(save))
+      await p.selectOption('#bot-inbox-mode','mindflow')
+      assert.match(await p.innerText('#bot-inbox-error'),reason)
+      assert.ok(await p.isDisabled(save))
+      await p.selectOption('#bot-inbox-mode','text')
+      assert.ok(await p.isEnabled(save))
+      assert.deepEqual(writes,[])
+    }
+  })
+  await t.test('legacy text authorization never becomes a shared node without explicit confirmation',async t=>{
+    const f=await fixture(t,browser,{width:375,reuse:true})
+    const {p,node,writes,state}=f
+    const mode='#bot-inbox-mode',risk='#bot-confirm-mindflow'
+    const open=async()=>{
+      await p.click(publish)
+      await p.click('[data-publish-bot]:not([data-publish-bot=""])')
+    }
+    const closed=()=>p.locator('#modal-backdrop').waitFor({state:'hidden'})
+    f.legacy=true
+    await open()
+    await p.fill(members,'ou_member')
+    await p.click(save)
+    await closed()
+    assert.equal(writes[0].inboxMode,'text')
+    assert.ok(!('confirmMindflow' in writes[0]))
+    await open()
+    assert.equal(await p.inputValue(mode),'text')
+    assert.ok(await p.isHidden('#bot-risk'))
+    await p.selectOption(mode,'mindflow')
+    assert.ok(await p.isHidden('.bot-inbox-scope'))
+    assert.match(await p.innerText('#bot-deep-scope'),/原会话.*节点模型.*上下游.*权限.*工具.*工作区文件.*同群共享节点历史.*原卡.*最终回复全群可见.*无需另配 API/)
+    assert.match(await p.innerText('#bot-risk'),/仅供该群使用.*可信成员/)
+    assert.ok(await p.isDisabled(save))
+    assert.ok(!await p.isChecked(risk))
+    if(process.env.MF_INBOX_SHOTS)await p.screenshot({path:join(process.env.MF_INBOX_SHOTS,engine+'-deep.png')})
+    await p.check(risk)
+    assert.ok(await p.isEnabled(save))
+    await p.fill(members,'ou_member,ou_trusted')
+    assert.ok(!await p.isChecked(risk))
+    assert.ok(await p.isDisabled(save))
+    await p.check(risk)
+    await p.selectOption(mode,'text')
+    await p.selectOption(mode,'mindflow')
+    assert.ok(await p.isDisabled(save))
+    await p.check(risk)
+    assert.equal(writes.length,1)
+    if(process.env.MF_INBOX_SHOTS)await p.screenshot({path:join(process.env.MF_INBOX_SHOTS,engine+'-consent.png')})
+    await p.click(save)
+    await p.locator('#bot-feedback').filter({hasText:'未确认所选群聊模式'}).waitFor()
+    assert.ok(await p.isDisabled(save))
+    assert.ok(!await p.isChecked(risk))
+    assert.equal(publicBots(state)[0].inboxMode,'text')
+    f.legacy=false
+    await p.keyboard.press('Escape')
+    await open()
+    assert.equal(await p.inputValue(mode),'text')
+    await p.selectOption(mode,'mindflow')
+    await p.check(risk)
+    await p.click(save)
+    await closed()
+    const request=writes.at(-1)
+    assert.equal(request.inboxMode,'mindflow')
+    assert.equal(request.confirmMindflow,true)
+    assert.equal(request.connectToTaskId,node.id)
+    assert.equal(request.connectDirection,'upstream')
+    assert.deepEqual(request.allowedOpenIds,['ou_member','ou_trusted'])
+    assert.equal(publicBots(state)[0].inboxMode,'mindflow')
+    await p.locator('.bot-status').filter({hasText:'MindFlow 深度模式'}).first().waitFor({state:'attached'})
+    await open()
+    assert.equal(await p.inputValue(mode),'mindflow')
+    assert.ok(!await p.isChecked(risk))
+    assert.ok(await p.isDisabled(save))
+    await p.selectOption(mode,'text')
+    await p.click(save)
+    await closed()
+    assert.equal(writes.length,4)
+    assert.equal(writes.at(-1).inboxMode,'text')
+    assert.ok(!('confirmMindflow' in writes.at(-1)))
+    assert.equal(publicBots(state)[0].inboxMode,'text')
   })
   for(const width of [375,1280])await t.test('app binding and disable '+width,async t=>{
     const reuse=width===1280
@@ -137,6 +231,8 @@ for(const engine of ['chromium','webkit'])test(engine+' Feishu inbox publication
     await p.locator('#modal-backdrop').waitFor({state:'hidden'})
     const request=writes.at(-1)
     assert.equal(request.inboxEnabled,true)
+    assert.equal(request.inboxMode,'text')
+    assert.ok(!('confirmMindflow' in request))
     assert.equal(request.connectDirection,'upstream')
     assert.equal(request.connectToTaskId,node.id)
     assert.equal(request.presetPrompt,'仅回答公开问题')

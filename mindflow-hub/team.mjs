@@ -216,6 +216,14 @@ export function mutateDeployTargets(state,op,data,uid) {
 }
 
 export const resourceOps = ['addResourceNode','updateResourceNode','linkResource','unlinkResource']
+// A real task has one shared conversation. Never mix another group into it,
+// including via a second app or a legacy text-only entrance.
+export function exclusiveInbox(page,task,bot,bots) {
+  return !page.nodes.some(resource=>resource.kind==='resource' && resource.resourceType==='feishu-bot' &&
+    resource.botId!==bot.id && task.upstreamIds?.includes(resource.id) &&
+    (bot.inboxMode==='mindflow' || bots.some(other=>other.id===resource.botId && other.inboxMode==='mindflow')))
+}
+
 export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[],inboxBot) {
   const find = id=>page.nodes.find(n=>n.id===id)
   const isRes = n=>n?.kind==='resource'
@@ -233,6 +241,7 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[],i
     inboxBot.id===data.botId && bots.includes(inboxBot)
   if (link) requireManaged(task)
   if (link && (!task || isRes(task))) throw Error('请将资料节点连向 AI 任务节点')
+  if (inbox && !exclusiveInbox(page,task,inboxBot,bots)) throw Error('群聊专属任务只能绑定一个群入口，请先解绑')
   if (!adding && !isRes(res)) throw Error('资料节点不存在')
   const type = adding ? data.resourceType : res.resourceType
   const revokeInbox=type==='feishu-bot' && (op==='deleteNode' && page.nodes.some(n=>n.upstreamIds?.includes(res.id)) ||
@@ -369,6 +378,7 @@ export function mutateResources(page,op,data,uid,sync,deployTargets=[],bots=[],i
     const bot=bots.find(b=>b.id===res.botId)
     if (bot) {
       bot.inboxEnabled=false
+      bot.inboxMode='text'
       bot.allowedOpenIds=[]
     }
   }

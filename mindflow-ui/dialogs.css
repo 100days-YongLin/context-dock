@@ -372,6 +372,8 @@
   }
 .bot-fields { display:grid; gap:7px; min-width:0; }
 .bot-inbox { padding:12px; border-radius:12px; background:var(--bot-badge); overflow-wrap:anywhere; }
+#bot-risk:not([hidden]) { display:flex; gap:8px; align-items:flex-start; padding:12px; border-radius:10px; background:var(--amber-soft); color:var(--amber-fg); line-height:1.5; }
+#bot-risk input { flex:none; margin-top:4px; }
 #bot-inbox-error { color:var(--amber-fg); overflow-wrap:anywhere; }
 #bot-open-ids { min-height:64px; }
 .mf-form [data-publish-bot]:disabled { opacity:.65; cursor:not-allowed; }

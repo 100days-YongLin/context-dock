@@ -46,7 +46,39 @@ export function append(data,entry) {
   return ordinal
 }
 
-export function finish(data,state,error,code) {
+// A polling reader must not acquire a lease or recover an abandoned writer.
+// Atomic replacement lets us check project ownership and result in one snapshot.
+export function readGroupTurn(sid,key,owns) {
+  const unknown={state:'unknown'}
+  try {
+    const dir=root()
+    const d=dir && isDirectSid(sid) && load(dir,sid)
+    if (d?.agent!=='codex' || !path.isAbsolute(d.cwd) || !owns(d) ||
+        !/^[a-f0-9]{64}$/.test(key) || typeof d.requests?.[key]!=='string' ||
+        !/^[a-f0-9]{64}$/.test(d.requests[key])) return unknown
+    const record=d.groupTurns?.[key]
+    if (record?.fingerprint!==d.requests[key]) return unknown
+    if (d.active?.groupKey===key) {
+      if (d.active.stop) return {state:'failed'}
+      if (record.state==='working' && ['working','waiting'].includes(d.state)) return {state:d.state}
+      return unknown
+    }
+    if (record.state==='failed') return {state:'failed'}
+    if (record.state==='done' && typeof record.text==='string' && record.text.trim() && record.text.length<=8000)
+      return {state:'done',text:record.text}
+  } catch { /* Missing, inaccessible and malformed records carry no text. */ }
+  return unknown
+}
+
+export function finish(data,state,error,code,groupText) {
+  const key=data.active?.groupKey
+  const record=key && data.groupTurns?.[key]
+  if (record && record.fingerprint===data.requests?.[key]) {
+    if (state==='done' && typeof groupText==='string' && groupText.trim() && groupText.length<=8000) {
+      record.state='done'
+      record.text=groupText
+    } else record.state='failed'
+  }
   const start=data.active?.start
   for (let i=data.entries.length-1;i>=(start ?? 0);i--) {
     const item=data.entries[i]

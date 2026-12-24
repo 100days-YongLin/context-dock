@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
-import {acquire,append,finish,isDirectSid,listSessions,revision,transaction} from './direct-store.mjs'
+import {acquire,append,finish,readGroupTurn,isDirectSid,listSessions,revision,transaction} from './direct-store.mjs'
 import {unpackPrompt} from './prompt-decoder.mjs'
 import {imageViewEntry,markMissingUploads} from './direct-image-view.mjs'
 import {directCapabilities,runProvider} from './direct-provider.mjs'
@@ -12,6 +12,14 @@ const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex
 // Stable throughout a run, including questions and non-steerable phases.
 // Neither the lock token nor a provider identifier leaves the executor.
 const stopId=d=>d.active?.token ? hash(['stop',d.sid,d.active.token]) : undefined
+const groupRequest=id=>typeof id==='string' && /^feishu:[a-f0-9]{64}$/.test(id)
+export function feishuTurnResult(payload,owns) {
+  const {orcaSessionId,requestId}=payload || {}
+  if (!isDirectSid(orcaSessionId) || !groupRequest(requestId) || Object.keys(payload).length!==2)
+    throw Object.assign(Error('飞书轮次查询参数无效'),{notSent:true})
+  return {orcaSessionId,requestId,...readGroupTurn(orcaSessionId,hash(['direct',requestId]),owns)}
+}
+
 const running=new Map()
 // Only the lease owner has the live stdio connection. Never persist or
 // advertise provider thread/turn IDs, or infer steerability from "working".
@@ -256,12 +264,17 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
       const deadline=Date.now()+timeoutMs()
       const goal=Boolean(command && /^\/goal(?:\s|$)/.test(command) && !['/goal pause','/goal clear'].includes(command))
       Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid,goal,start:d.entries.length}})
+      if (agent==='codex' && !command && groupRequest(requestId)) {
+        d.active.groupKey=key
+        d.groupTurns ??= {}
+        d.groupTurns[key]={fingerprint,state:'working'}
+      }
       append(d,{kind:'message',role:'user',text,...(files.length && {images:files})})
       save(d)
       const params={accessLimit,sid,agent,model,effort,cwd,images:files,providerId:d.providerId,vaultDir,
         browserPrompt:!command && typeof browserPrompt==='string'?browserPrompt:'',
         ...(command?{command,prompt:''}:{prompt})}
-      execute(params,token,signal,deadline,release,pending,node.id)
+      execute(params,token,signal,deadline,release,pending,node.id,!!d.active.groupKey)
       return {orcaSessionId:sid,state:'working'}
     } catch (error) { release(); throw error }
   },{create})
@@ -269,7 +282,8 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
   return result
 }
 
-function execute(params,token,signal,deadline,release,pending,nodeId) {
+function execute(params,token,signal,deadline,release,pending,nodeId,group) {
+  let groupText
   const {sid}=params
   const controller=new AbortController()
   let wait,ended=false,reason,stamp,events=[],hasReply=false
@@ -318,6 +332,7 @@ function execute(params,token,signal,deadline,release,pending,nodeId) {
   const timer=setTimeout(()=>cancel(timedOut),Math.max(1,deadline-Date.now()))
   let confirmed=false
   const callbacks={
+    ...(group && {onGroupFinal(text) { groupText=text }}),
     onSteer(channel) {
       if (ended || reason || !confirmed || params.command || !['codex','antigravity'].includes(params.agent)) return
       const turn={...channel,agent:params.agent,id:randomUUID(),token,nodeId,providerId:sync().providerId,flush:sync}
@@ -406,7 +421,7 @@ function execute(params,token,signal,deadline,release,pending,nodeId) {
           message===resumeHint?resumeCode:
           message===unsupported?'DIRECT_COMMAND_UNSUPPORTED':
           message===commandFailed?'DIRECT_COMMAND_FAILED':undefined
-        finish(d,message ? (reason===stopped?'interrupted':'failed') : 'done',message,code)
+        finish(d,message ? (reason===stopped?'interrupted':'failed') : 'done',message,code,groupText)
       })
     } catch { /* A later reader recovers an abandoned turn under its lease. */ }
     finally {

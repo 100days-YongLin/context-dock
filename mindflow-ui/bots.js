@@ -3,9 +3,10 @@
   }
 
   const botById=id=>ui.snap?.botTargets?.find(b=>b.id===id);
+  const inboxModeLabel=bot=>bot?.inboxMode==='mindflow'?'MindFlow 深度模式':'文本问答';
   function botLabel(bot) {
     if (!bot) return '配置失效';
-    if (bot.inboxEnabled && bot.status!=='failed') return ui.snap.feishuInboxAvailable===true?'群聊已启用':'收件未部署';
+    if (bot.inboxEnabled && bot.status!=='failed') return ui.snap.feishuInboxAvailable===true?inboxModeLabel(bot):'收件未部署';
     if (bot.status==='failed') return '推送失败';
     if (!bot.notifyOnDone && !bot.notifyOnQuestion) return '已暂停';
     return bot.status==='ready'?'已就绪':'未测试';
@@ -71,7 +72,22 @@
 
   function inboxScope(task) {
     const device=task?.host && findHostMeta(task.host).label;
-    return `<small class="bot-inbox-scope">飞书问答使用${device?'「'+esc(device)+'」':'执行机'}单独配置的 API 模型，<b>独立计费</b>，不使用 CLI 所选模型。仅使用对外指令和本话题文字，无法访问私人历史、工具或工作区文件。</small>`;
+    return `<small class="bot-inbox-scope">文本问答使用${device?'「'+esc(device)+'」':'执行机'}单独配置的 API 模型，<b>独立计费</b>，不使用 CLI 所选模型。仅使用对外指令和本话题文字，无法访问私人历史、工具或工作区文件。</small>`;
+  }
+
+  function deepInboxIssue(page,node,botId) {
+    const dir=node.workDir || page.workDir,owner=node.workDir?node.workDirHost:page.projectHost;
+    if (typeof dir!=='string' || !dir.startsWith('/') || dir==='/' || dir.trim()!==dir ||
+        /[\x00-\x1f\x7f]|\/\/|\/\.{1,2}(?:\/|$)/.test(dir) || (owner && owner!==node.host))
+      return '深度模式需要指定执行机上的有效工作目录。';
+    if (node.executionAttempt || node.sessionBlocked) return '请先核对节点的会话与执行状态。';
+    if ([node.accessLimit,node.accessMode].some(value=>value!==undefined && value!=='default'))
+      return '深度模式仅支持默认权限，请先核对任务权限。';
+    if (node.orcaSessionId && ui.snap.pages.some(p=>p.nodes.some(n=>n!==node && n.orcaSessionId===node.orcaSessionId)))
+      return '原会话还绑定了其他节点，请为该群使用独立会话。';
+    if (page.nodes.some(r=>r.resourceType==='feishu-bot' && r.botId!==botId && node.upstreamIds?.includes(r.id)))
+      return '深度模式需要群专属节点，请先解除其他群入口。';
+    return '';
   }
 
   function publishFeishu(page,task) {
@@ -83,12 +99,13 @@
         <b>上游应用机器人</b>
         <small>白名单成员在指定群 @机器人 发送文字，进度和回复更新在原卡，可在同话题追问。</small>
         ${inboxScope(task)}
+        <small><b>MindFlow 深度模式</b>直接调用群专属节点，群内共享该节点历史，可使用工具和工作区文件。仅限可信成员，需另行确认，无需另配 API。</small>
         ${available?'':'<strong role="status">当前服务未部署飞书收件能力，请先由管理员启用。下游通知仍可使用。</strong>'}
         ${apps.map(b=>{
           const link=inboxBinding(b.id);
           const other=b.inboxEnabled && (link?.page.id!==page.id || link?.task.id!==task.id);
           return `<button type="button" class="deploy-line" data-publish-bot="${esc(b.id)}" ${other || (!available && !b.inboxEnabled)?'disabled':''}>
-            ${ICONS.botBadge}<span>${esc(b.name)}<small>${esc(b.maskedToken || '')} · ${other?'已绑定其他任务，请先解绑':b.inboxEnabled?'管理当前绑定':'使用已有配置'}</small></span>${ICONS.chevRight}</button>`;
+            ${ICONS.botBadge}<span>${esc(b.name)}<small>${esc(b.maskedToken || '')} · ${other?'已绑定其他任务，请先解绑':b.inboxEnabled?inboxModeLabel(b)+' · 管理绑定':'使用已有配置'}</small></span>${ICONS.chevRight}</button>`;
         }).join('')}
         <button class="mf-action-pill" data-publish-bot="" ${available?'':'disabled'}>＋ 新建应用机器人</button>
         <small>Webhook 仅支持下游通知。发布不会发送测试消息。</small>
@@ -120,7 +137,13 @@
         ${publishing?`<section class="mf-section bot-inbox">
           ${id?`<small>${esc(botImpact(id))} · 对外指令与群设置由这些任务共用</small>`:''}
           <label><input id="bot-inbox" type="checkbox" ${prior || available?'checked':''}> 启用群内 @ 与同话题追问</label>
+          <label for="bot-inbox-mode">群聊模式</label>
+          <select id="bot-inbox-mode">
+            <option value="text">文本问答 · 独立 API</option>
+            <option value="mindflow" ${prior && bot.inboxMode==='mindflow'?'selected':''}>MindFlow 深度模式 · 真实节点</option>
+          </select>
           ${inboxScope(target)}
+          <small id="bot-deep-scope" hidden>群内 @ 会直接调用此 Codex 节点，沿用原会话、节点模型和上下游，在节点默认权限内使用工具、读写工作区文件。<b>同群共享节点历史，原卡上的本轮最终回复全群可见。</b>无需另配 API。</small>
           <small>仅限指定群白名单成员发送文字。进度和回复更新在原卡。${prior?'取消勾选并保存将关闭群聊并解绑，保留下游通知。':''}</small>
           <div class="bot-fields" id="bot-members"><label for="bot-open-ids">允许的成员 open_id</label>
             <textarea id="bot-open-ids" rows="2" spellcheck="false" placeholder="ou_…，多名成员用换行或逗号分隔">${esc((bot?.allowedOpenIds || []).join('\n'))}</textarea></div>
@@ -145,6 +168,8 @@
           <div class="bot-preview-actions"><button type="button" class="mf-action-pill" id="bot-preview">${ICONS.botBadge} 预览卡片（不发群）</button>
             <small>仅预览排版与内容清洗，规范在下一轮对话生效。</small></div>
           <div id="bot-card-preview" hidden></div>
+          ${publishing?`<label id="bot-risk" hidden><input type="checkbox" id="bot-confirm-mindflow" autocomplete="off" aria-describedby="bot-deep-scope">
+            <span>我确认此节点仅供该群使用，白名单内都是可信成员。我接受共享历史、工具和工作区访问及回复对全群可见的风险。</span></label>`:''}
           <small id="bot-feedback" aria-live="polite"></small>
         </section>
         ${nodeId?`<section class="mf-section" id="res-links" data-id="${esc(nodeId)}"></section>`:''}
@@ -173,26 +198,37 @@
         if (box.isConnected) renderBotPreview(box,result);
       } finally {busy=false;if (save.isConnected) refresh();}
     });
-    const inbox=byId('bot-inbox');
+    const inbox=byId('bot-inbox'),inboxMode=byId('bot-inbox-mode'),confirm=byId('bot-confirm-mindflow');
+    const deep=()=>inbox?.checked && inboxMode.value==='mindflow';
+    if (confirm) confirm.checked=false;
     const members=()=>[...new Set(val('open-ids').split(/[\s,，]+/).filter(Boolean))];
-    function inboxIssue() {
+    function inboxIssue(checkConsent=true) {
       if (!publishing) return '';
       const saved=botById(id),linked=inboxBinding(id);
       if (ui.snap.remoteUnavailable || ui.hubDisconnected) return '服务连接已断开，请恢复后核对。';
-      if (id && (!saved || saved.inboxEnabled!==bot.inboxEnabled || saved.appId!==bot.appId || saved.chatId!==bot.chatId ||
+      if (id && (!saved || saved.inboxEnabled!==bot.inboxEnabled || (saved.inboxMode ?? 'text')!==(bot.inboxMode ?? 'text') || saved.appId!==bot.appId || saved.chatId!==bot.chatId ||
           JSON.stringify(saved.allowedOpenIds)!==JSON.stringify(bot.allowedOpenIds) ||
           prior && (linked?.page.id!==sourcePage?.id || linked?.task.id!==target?.id))) return '绑定已变化，请重新打开核对。';
       if (!inbox.checked) return prior?'':'请勾选启用群聊，或取消发布。';
+      if (!['text','mindflow'].includes(inboxMode.value)) return '请选择群聊模式。';
       if (!available || ui.snap.feishuInboxAvailable!==true) return '当前服务未部署飞书收件能力，无法启用。';
-      const current=ui.snap.pages.find(p=>p.id===sourcePage?.id && !p.archived)?.nodes.find(n=>n.id===target?.id);
+      const livePage=ui.snap.pages.find(p=>p.id===sourcePage?.id && !p.archived);
+      const current=livePage?.nodes.find(n=>n.id===target?.id);
       if (!inboxTask(current) || current.host!==hostId || current.orcaSessionId!==sid)
         return '请重新选择已指定执行设备的 Codex 直连任务。';
+      if (deep()) {
+        const issue=deepInboxIssue(livePage,current,id);
+        if (issue) return issue;
+        if ((current.workDir || livePage.workDir)!==(target.workDir || sourcePage.workDir))
+          return '工作目录已变化，请重新打开核对。';
+      }
       if (!val('name')) return '请填写群或机器人名称。';
       if (!/^[\w.-]{1,150}$/.test(val('app'))) return '请填写有效的应用 App ID。';
       if (!id && !val('secret')) return '请填写应用密钥。';
       if (id && val('app')!==bot.appId && !val('secret')) return '更换应用需要重新填写 App Secret。';
       if (!/^oc_[a-zA-Z0-9_-]{1,147}$/.test(val('chat'))) return '请指定唯一的飞书群 chat_id（oc_ 开头）。';
       if (!members().length || members().some(v=>!/^ou_[a-zA-Z0-9_-]{1,147}$/.test(v))) return '请填写至少一个有效的成员 open_id（ou_ 开头）。';
+      if (checkConsent && deep() && !confirm.checked) return '请在表单底部确认深度模式的访问范围和风险。';
       return '';
     }
     function refresh() {
@@ -202,12 +238,18 @@
       const valid=val('name') && (app?val('app') && val('chat') && (id || val('secret')):id || val('hook'));
       if (publishing) {
         byId('bot-members').hidden=!inbox.checked;
-        const issue=inboxIssue();
+        inboxMode.disabled=busy || !inbox.checked;
+        panel.querySelector('.bot-inbox-scope').hidden=!inbox.checked || deep();
+        byId('bot-deep-scope').hidden=byId('bot-risk').hidden=!deep();
+        const invalid=inboxIssue(false);
+        if (invalid) confirm.checked=false;
+        const issue=invalid || inboxIssue();
         const warning=byId('bot-inbox-error');
         warning.hidden=!issue;
         if (warning.textContent!==issue) warning.textContent=issue;
         for (const el of panel.querySelectorAll('.mf-body input,.mf-body textarea')) el.disabled=busy || (prior && !inbox.checked && el!==inbox);
-        save.textContent=inbox.checked?(prior?'保存群聊设置':'发布到飞书'):'关闭并解绑';
+        confirm.disabled=busy || !deep() || Boolean(invalid);
+        save.textContent=!inbox.checked?'关闭并解绑':deep()?'保存深度模式':prior?'保存文本问答':'发布到飞书';
         test.hidden=preview.parentElement.hidden=true;
       }
       preview.disabled=busy;
@@ -215,7 +257,8 @@
       if (remove) remove.disabled=busy;
     }
     if (inbox) inbox.syncInbox=refresh;
-    panel.querySelector('.mf-body').oninput=()=>{
+    panel.querySelector('.mf-body').oninput=e=>{
+      if (confirm && e.target!==confirm) confirm.checked=false;
       revision++;
       feedback.textContent=!byId('bot-done').checked && !byId('bot-question').checked?'下游通知已暂停，保留连线':'';
       refresh();
@@ -242,22 +285,26 @@
         } else {
           const botId=createId;
           const enabled=publishing && inbox.checked;
+          const requestedMode=enabled?inboxMode.value:'text';
           const connectToTaskId=enabled?target.id:taskId;
           const placeOnCanvas=Boolean(connectToTaskId || offset);
           const allowedOpenIds=enabled?members():[];
           const updated=await resourceMutation(sourcePage?.id || page.id,'upsertBotTarget',{
             ...data,createId,connectToTaskId,offset,placeOnCanvas,
-            ...(publishing && {inboxEnabled:enabled,allowedOpenIds}),
+            ...(publishing && {inboxEnabled:enabled,allowedOpenIds,inboxMode:requestedMode}),
+            ...(requestedMode==='mindflow' && {confirmMindflow:confirm.checked}),
             ...(enabled && {connectDirection:'upstream'})
           });
           if (publishing) {
             const saved=botById(botId),link=inboxBinding(botId);
+            if (enabled && saved?.inboxEnabled && (saved.inboxMode ?? 'text')!==requestedMode)
+              throw Error('服务未确认所选群聊模式，可能已保存为其他模式。请重新打开核对并检查 Hub 版本。');
             if (saved?.inboxEnabled!==enabled || (enabled?
                 link?.page.id!==sourcePage.id || link.task.id!==target.id || link.task.host!==hostId || saved.appId!==data.appId || saved.chatId!==data.chatId ||
                 saved.allowedOpenIds?.length!==allowedOpenIds.length || !allowedOpenIds.every(v=>saved.allowedOpenIds.includes(v))
                 :Boolean(link))) throw Error('未确认飞书群聊绑定状态，请刷新核对。');
             if (save.isConnected) closeModal();
-            return showToast(enabled?'已发布到飞书 · '+data.name:'已关闭群聊并解除上游绑定');
+            return showToast(enabled?'已发布到飞书 · '+inboxModeLabel(saved)+' · '+data.name:'已关闭群聊并解除上游绑定');
           }
           if (placeOnCanvas) {
             const sink=updated?.nodes.find(n=>n.botId===botId);
@@ -270,6 +317,7 @@
         }
       } catch (err) {
         if (!save.isConnected) throw err;
+        if (confirm) confirm.checked=false;
         if (current===revision) {
           feedback.textContent=err.message;
           feedback.scrollIntoView({block:'nearest'});

@@ -279,14 +279,14 @@ export function createStandaloneHub({
     return normalizeLoadedState(merged,persist)
   }
 
-  function saveState(updater) {
+  function saveState(updater,afterWrite) {
     const cur = readState(false)
     const next = typeof updater === 'function' ? updater(cur) : { ...cur, ...updater }
     pruneProgress(next)
     next.shelf = rebuildMergedShelf(next)
     next.updatedAt = Date.now()
     writeJsonAtomic(stateFile, next)
-    inbox?.sync()
+    try { afterWrite?.() } finally { inbox?.sync() }
     return next
   }
 
@@ -367,11 +367,13 @@ export function createStandaloneHub({
     routing.checkQueue(payload,target)
     const warm=type==='runNode' && !refreshed && routing.warm(target,payload)
     if (warm) return warm.then(()=>submitJob(target.id,type,payload,timeoutMs,strict,true))
+    const groupRun=inbox?.guard(target.id,type,payload)
     const jobId = uid('job')
     if (type==='runNode') payload=executionPayload(payload)
-    const job = wireJob({jobId,type,payload},target)
+    const job = type==='feishuTurnResult' ? {jobId,type,payload} : wireJob({jobId,type,payload},target)
     policy.wire(job)
     execution.restrict(job,target)
+    if (groupRun) access.restrict(job,target,true)
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -1158,6 +1160,7 @@ export function createStandaloneHub({
         }
         const accessChanged=access.report(entry,body.capabilities)
         receiveHeartbeat(entry,body,wid)
+        entry.feishuTurnResult=body.capabilities?.feishuTurnResult===true
         entry.feishuInbox=body.capabilities?.feishuInbox===true
         if (nativeOnly) Object.assign(entry,{orcaAvailable:false,canRename:false,models:[],legacyHandoff:false,chatHandoff:false})
         projects.report(entry,body)
@@ -1686,7 +1689,8 @@ export function createStandaloneHub({
     return {mode:result?.mode || 'already_done',snapshot:buildSnapshot()}
   }
 
-  async function executeNodeRun(input,queueId) {
+  async function executeNodeRun(input,queueId,onGroupReceipt) {
+    if (!onGroupReceipt && String(input.requestId).startsWith('feishu:')) throw Error('请求标识保留')
     const st = readState(input.expectedEngine===undefined)
     const page = st.pages.find((p) => p.id === input.pageId)
     const node = page?.nodes?.find((n) => n.id === input.nodeId)
@@ -1889,6 +1893,7 @@ export function createStandaloneHub({
       const execRes=relay ? relay.result : await dispatchJobToWorker(target?.id || targetHost,'runNode',payload,CHAT_JOB_MS)
 
       if (chatHandoff && (!execRes?.orcaSessionId || execRes.orcaSessionId===node.orcaSessionId)) throw Error('未确认接力会话，原绑定已保留')
+      const afterSave=onGroupReceipt?.(execRes)
       const activeSid = execRes?.orcaSessionId || node.orcaSessionId
       if (!activeSid && node.extraParentIds?.length) throw Error('未确认共享任务会话，请核对后再继续')
       saveState((s) => {
@@ -1926,7 +1931,7 @@ export function createStandaloneHub({
           s.selectedNodeId = node.id
         }
         return s
-      })
+      },afterSave)
       claim?.finish()
       if ((launching || source) && node.parentId) questions.arm(activeSid)
       if (activeSid && target) {
@@ -1951,7 +1956,7 @@ export function createStandaloneHub({
 
       if ((launching || source) && node.parentId) queueMicrotask(()=>void questions.observe(readState().pages,collectLiveSessionMap()))
       broadcastChanged()
-      return buildSnapshot()
+      if (!onGroupReceipt) return buildSnapshot()
     } catch (error) {
       claim?.finish(error)
       if (!node.orcaSessionId && node.extraParentIds?.length) messageQueue.setPaused(input,true)
@@ -1967,10 +1972,10 @@ export function createStandaloneHub({
     locked:(key,sid)=>runningNodeLocks.has(key) || dispatchJobToWorker.busy(sid)
   })
   inbox=attachFeishuInbox(server,{dataDir,file:botFile,read:()=>readState(false),workers,submit:submitJob,
-    channelFactory:feishuChannelFactory,secrets:[authToken,adminToken],pendingJobs})
+    runNode:(input,confirm)=>executeNodeRun(input,undefined,confirm),channelFactory:feishuChannelFactory,secrets:[authToken,adminToken],pendingJobs})
   function claimJobs(entry) {
     const jobs=routing.claim(entry)
-    return inbox ? inbox.checkClaims(jobs) : jobs
+    return inbox ? inbox.checkClaims(jobs,entry.id) : jobs
   }
   const planTimer=setInterval(()=>{ plans.tick(); void drainMessageQueues() },2000)
   planTimer.unref()

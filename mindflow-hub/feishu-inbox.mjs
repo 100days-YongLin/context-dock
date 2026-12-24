@@ -3,12 +3,14 @@ import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {freshHeartbeat,isWorkerOnline} from './hub-worker-routing.mjs'
 import {runtimeOf} from './direct-worker.mjs'
-import {inboxBindings} from './feishu-bot.mjs'
+import {groupTarget,validGroupInput,runGroupTurn} from './feishu-mindflow.mjs'
+import {inboxBindings,pinInboxSession} from './feishu-bot.mjs'
 
 const hash=(...parts)=>createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 const id=v=>typeof v==='string' && !!v.trim() && v.length<=256 && !/[\x00-\x20\x7f]/.test(v)
 const validText=(v,n)=>typeof v==='string' && !!v.trim() && v.length<=n && !v.includes('\0')
 const only=rows=>rows?.length===1?rows[0]:null
+const groupUnavailable='请核对群授权、共享节点以及指定设备的直连能力。'
 const unavailable='未执行。请检查上游绑定、设备在线状态及受限问答能力。'
 const failed='未能确认本次回答，未自动重发。请联系管理员核对。'
 const warn=()=>console.warn('飞书群问答不可用，请检查通道和存储。')
@@ -66,17 +68,20 @@ function destination(state,binding) {
   const hosts=[node.host,node.sessionHost,node.launchedHost].filter(v=>v && !['local','auto'].includes(v))
   const host=hosts[0]
   if (!id(host) || hosts.some(h=>h!==host)) return
-  return {host}
+  return binding.inboxMode==='mindflow'?groupTarget(state,page,node):{host}
 }
 
-export function createFeishuInbox({dataDir,file,read,workers,submit,channelFactory,
+export function createFeishuInbox({dataDir,file,read,workers,submit,runNode,channelFactory,
   bindings=inboxBindings,secrets=[],pendingJobs=new Map()}) {
   const store=inboxStore(dataDir),lanes=new Map(),checks=new Map()
+  const shutdown=new AbortController()
   let channel,closed=false,scheduled=false,version='',active=0
   function targets(state) {
     const list=bindings(state,file)
     // A chat with two competing upstream bindings is not routable.
-    return list.filter(b=>list.filter(x=>x.appId===b.appId && x.chatId===b.chatId).length===1)
+    return list.filter(b=>[undefined,'text','mindflow'].includes(b.inboxMode) &&
+      (b.inboxMode!=='mindflow' || list.filter(x=>x.pageId===b.pageId && x.nodeId===b.nodeId).length===1) &&
+      list.filter(x=>x.appId===b.appId && x.chatId===b.chatId).length===1)
   }
   function lookup(e) {
     if (closed) return
@@ -84,7 +89,8 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,channelFacto
     const b=only(targets(state).filter(b=>b.id===e.botId && b.appId===e.appId && b.chatId===e.chatId))
     if (!b || !Array.isArray(b.allowedOpenIds) || !b.allowedOpenIds.includes(e.senderId)) return
     const target=destination(state,b)
-    const pin=hash(b.id,b.appId,b.chatId,b.pageId,b.nodeId,b.appSecret,b.presetPrompt,target)
+    const pin=hash(b.id,b.appId,b.chatId,b.pageId,b.nodeId,b.appSecret,b.presetPrompt,
+      b.inboxMode==='mindflow'?[b.inboxMode,b.allowedOpenIds,target?.host,target?.dir]:target)
     return {b,target,pin}
   }
   function ready(e,pin) {
@@ -96,11 +102,13 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,channelFacto
   async function onMessage(e,card) {
     if (!e || ![e.botId,e.appId,e.tenantKey,e.chatId,e.senderId,e.messageId].every(id) ||
         [e.rootId,e.parentId].some(v=>v && !id(v))) return
-    let attempted=false,claimed=false,posting=false
+    let attempted=false,claimed=false,posting=false,groupPin
     try {
       const found=lookup(e)
       if (!found) return
       const {b,target,pin}=found
+      const deep=b.inboxMode==='mindflow'
+      if (deep) groupPin=pin
       const requestId=hash(e.appId,e.tenantKey,e.chatId,e.messageId)
       if (!store.reserve(requestId)) return
       claimed=true
@@ -114,16 +122,33 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,channelFacto
       const text=typeof e.text==='string'?e.text.trim():''
       const presetPrompt=b.presetPrompt || ''
       const sensitive=v=>[...secrets,b.appSecret].some(k=>k && v.includes(k))
-      if (!validText(text,4000) || sensitive(text) || sensitive(presetPrompt) || presetPrompt.length>4000)
+      if (deep && !validGroupInput(text) || !validText(text,4000) || sensitive(text) || sensitive(presetPrompt) || presetPrompt.length>4000)
         return await post({status:'failed',title:'未受理',text:'请检查提问内容和长度。'})
-      const thread=store.topic(hash(pin,e.tenantKey,e.senderId),e)
+      const thread=deep?{name:'node-'+hash(b.pageId,b.nodeId)}:store.topic(hash(pin,e.tenantKey,e.senderId),e)
       // Reserve order synchronously. A slow card request must not reorder turns.
       const previous=lanes.get(thread.name)
+      const lineage=previous?.lineage || {sid:target?.sid}
       active++
       const turn=(async()=>{
-        const messageId=await post({status:'queued',title:'已排队',text:'正在等待受限问答。'})
-        thread.bind(messageId)
+        const messageId=await post({status:'queued',title:'已排队',text:deep?'正在等待群共享任务。':'正在等待受限问答。'})
+        if (!deep) thread.bind(messageId)
         await previous
+        if (deep) {
+          const lookupTarget=()=>{
+            const current=lookup(e)
+            return current?.pin===pin?current.target:null
+          }
+          const live=lookupTarget()
+          if (!live || !target || live.sid!==(target.sid || lineage.sid)) throw Error()
+          attempted=true
+          return runGroupTurn({binding:b,target:live,requestId:'feishu:'+requestId,text,card:post,
+            lookup:lookupTarget,workers,runNode,submit,checks,sensitive,signal:shutdown.signal,
+            sessionTaken:sid=>read().pages.some(page=>page.nodes.some(n=>n.orcaSessionId===sid)),
+            pinSession:sid=>{
+              if (pinInboxSession(read(),file,b,sid)!==true) throw Error()
+              lineage.sid=sid
+            }})
+        }
         ready(e,pin)
         await card({status:'running',title:'正在回答',text:'仅使用本话题的文字，不读取私人任务或文件。'})
         ready(e,pin)
@@ -144,6 +169,7 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,channelFacto
         if (lookup(e)?.pin===pin) thread.commit([...history,{role:'user',text},{role:'assistant',text:result.text}])
       })()
       const tail=turn.catch(()=>previous)
+      tail.lineage=lineage
       lanes.set(thread.name,tail)
       try { await turn }
       finally {
@@ -154,7 +180,11 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,channelFacto
     } catch (err) {
       // A lost initial reply may already exist. Never create a second card.
       if (!claimed || posting) return warn()
-      if (!closed) try { await card({status:'failed',title:'问答未完成',text:attempted && !err?.notSent?failed:unavailable}) } catch { warn() }
+      if (!closed) try {
+        if (groupPin && lookup(e)?.pin!==groupPin) return
+        const reason=attempted && !err?.notSent?failed:groupPin?groupUnavailable:unavailable
+        await card({status:'failed',title:'问答未完成',text:reason})
+      } catch { warn() }
     }
   }
   async function start() {
@@ -180,15 +210,27 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,channelFacto
       } catch { version='';warn() }
     })
   }
-  function allow(job) {
+  function guard(host,type,payload) {
+    if (type!=='feishuTurnResult' && !String(payload?.requestId).startsWith('feishu:')) return
+    const check=checks.get(payload.requestId)
+    if (closed || !check) throw Error(unavailable)
+    check(host,payload)
+    return type==='runNode'
+  }
+  function allow(job,host) {
+    try {
+      guard(host,job.type,job.payload)
+      if (job.payload?.node && String(job.payload.requestId).startsWith('feishu:') &&
+          (job.type!=='direct:restricted' || job.payload.accessLimit!=='default')) return false
+    } catch { return false }
     if (job.type!=='feishuInbox') return true
     const check=checks.get(job.payload.requestId)
     if (!check || closed) return false
     try { check();return true } catch { return false }
   }
-  function checkClaims(jobs) {
+  function checkClaims(jobs,host) {
     return jobs.filter(job=>{
-      if (allow(job)) return true
+      if (allow(job,host)) return true
       const entry=pendingJobs.get(job.jobId)
       if (entry) {
         clearTimeout(entry.timer)
@@ -200,8 +242,9 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,channelFacto
   }
   function close() {
     closed=true
+    shutdown.abort()
     for (const [jobId,entry] of pendingJobs) {
-      if (entry.type!=='feishuInbox') continue
+      if (!['feishuInbox','feishuTurnResult'].includes(entry.type)) continue
       clearTimeout(entry.timer)
       pendingJobs.delete(jobId)
       entry.target.queue=entry.target.queue.filter(job=>job.jobId!==jobId)
@@ -209,7 +252,7 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,channelFacto
     }
     try { Promise.resolve(channel?.close()).catch(warn) } catch { warn() }
   }
-  return {start,sync,checkClaims,close}
+  return {start,sync,checkClaims,guard,close}
 }
 
 export function attachFeishuInbox(server,options) {

@@ -7,7 +7,7 @@ import {workerProjects,nativeProjects,restoreCheckout,captureProject,restoredPro
 import {withWorkerHub} from './direct-worker-mcp.mjs'
 import {createFeishuInboxWorker} from './feishu-inbox-worker.mjs'
 import {workerJob,runDirect,runtimeOf,stopDirect} from './direct-worker.mjs'
-import {directAgents,directHistory,isDirectSid} from './direct-runtime.mjs'
+import {directAgents,directHistory,feishuTurnResult,isDirectSid} from './direct-runtime.mjs'
 import {busy,claimSession,sendVerified,verifyDelivery} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 /**
@@ -428,6 +428,11 @@ export function startMindflowWorkerConnector({
     let dispatch,release
 
     try {
+      if (type==='feishuTurnResult') {
+        result=feishuTurnResult(payload,session=>
+          native || restoredProject(session.cwd) ? projectAccess.owns(session) : true)
+        return transport.reply(job,{ok,result,error})
+      }
       if (type==='feishuInbox') {
         if (!feishuInbox) throw Object.assign(Error('此设备未配置飞书专用推理'),{notSent:true})
         result=await feishuInbox(payload)
@@ -605,7 +610,7 @@ export function startMindflowWorkerConnector({
     } finally { dispatch?.release(); release?.() }
 
     await transport.reply(job,{ok,result,error})
-    if (!['feishuInbox','stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
+    if (!['feishuTurnResult','feishuInbox','stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
   const onCatalog=async()=>{
@@ -650,7 +655,7 @@ export function startMindflowWorkerConnector({
           backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
           ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
           chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true,steerAttachments:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),
-          feishuSync: vaultTel.hasFeishuSync, ...(feishuInbox && {feishuInbox:true})
+          feishuTurnResult:true, feishuSync: vaultTel.hasFeishuSync, ...(feishuInbox && {feishuInbox:true})
         },
         agents,
         models: cat.models,

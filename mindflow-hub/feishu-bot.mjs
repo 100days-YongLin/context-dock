@@ -1,7 +1,8 @@
 import {parentIds} from './parents.mjs'
 import fs from 'node:fs'
 import { webhookSource, botPreset } from './context.mjs'
-import { mutateResources, resolveNodeTeam } from './team.mjs'
+import { exclusiveInbox, mutateResources, resolveNodeTeam } from './team.mjs'
+import {posix as path} from 'node:path'
 import crypto from 'node:crypto'
 import {isDirectSid} from './direct-store.mjs'
 
@@ -29,7 +30,7 @@ export function publicBots(state) {
     const {id,name,mode,presetPrompt,maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError}=bot
     const inboxEnabled=Boolean(inboxRoute(state,bot))
     return {id,name,mode,presetPrompt:botPreset(presetPrompt),maskedToken,hasSignSecret,appId,chatId,notifyOnDone,notifyOnQuestion,status,lastSentAt,lastError,
-      inboxEnabled,allowedOpenIds:inboxEnabled?[...bot.allowedOpenIds]:[]}
+      inboxEnabled,inboxMode:bot.inboxMode==='mindflow'?'mindflow':'text',allowedOpenIds:inboxEnabled?[...bot.allowedOpenIds]:[]}
   })
 }
 
@@ -37,6 +38,7 @@ const identifier=(value,pattern)=>typeof value==='string' && pattern.test(value)
 const members=list=>Array.isArray(list) && list.length>0 &&
   list.every(id=>identifier(id,/^ou_[a-zA-Z0-9_-]{1,147}$/)) && new Set(list).size===list.length
 const inboxConfig=b=>b.mode==='app' && b.inboxEnabled===true && identifier(b.appId,/^[\w.-]{1,150}$/) &&
+  (b.inboxMode===undefined || b.inboxMode==='text' || b.inboxMode==='mindflow') &&
   identifier(b.chatId,/^oc_[a-zA-Z0-9_-]{1,147}$/) && members(b.allowedOpenIds)
 
 function inboxTask(n) {
@@ -46,6 +48,17 @@ function inboxTask(n) {
     [n.sessionHost,n.launchedHost].every(host=>!host || host===n.host) &&
     !n.executionTarget && !n.executionPending && !n.executionUnconfirmed && !n.handoffFrom && !n.planId && !n.parentPlanId &&
     !n.archived && !n.hidden && !n.readOnly
+}
+
+function taskScope(state,page,node) {
+  const workDir=node.workDir || page.workDir
+  const owner=node.workDir ? node.workDirHost : page.projectHost
+  if (typeof workDir!=='string' || !path.isAbsolute(workDir) || workDir==='/' ||
+      workDir.trim()!==workDir || /[\x00-\x1f\x7f]/.test(workDir) || path.normalize(workDir)!==workDir ||
+      owner && owner!==node.host || node.executionAttempt || node.sessionBlocked ||
+      [node.accessLimit,node.accessMode].some(v=>v!==undefined && v!=='default')) return
+  if (node.orcaSessionId && state.pages.some(p=>p.nodes.some(n=>n!==node && n.orcaSessionId===node.orcaSessionId))) return
+  return {inboxMode:'mindflow',workDir,sessionId:node.orcaSessionId || '',accessLimit:node.accessLimit || ''}
 }
 
 function inboxRoute(state,bot) {
@@ -60,44 +73,81 @@ function inboxRoute(state,bot) {
             state.pages.filter(p=>p.id===page.id).length!==1 ||
             [node.id,resource.id].some(id=>page.nodes.filter(n=>n.id===id).length!==1)) return
         route={pageId:page.id,nodeId:node.id,resourceId:resource.id,host:node.host}
+        if (!exclusiveInbox(page,node,bot,state.botTargets)) return
+        if (bot.inboxMode==='mindflow') {
+          const scope=taskScope(state,page,node)
+          if (!scope) return
+          Object.assign(route,scope)
+        }
       }
     }
   }
   return route
 }
 
-// A graph import, copied card or snapshot edit cannot grant access. Bind all
-// routing decisions to the private sidecar and recheck the live edge on use.
+// Keep the original text grant byte-for-byte. Only the confirmed deep route
+// carries the additional scope, so toggling a public mode cannot upgrade it.
 const grant=(bot,route)=>hash([bot.id,bot.appId,bot.chatId,bot.allowedOpenIds,botPreset(bot.presetPrompt),route])
+const firstLaunch=new WeakMap()
+
+function privateGrants(file) {
+  try { return load(file) } catch { return }
+}
+
 export function inboxBindings(state,file) {
   const routes=new Map()
   let secrets
   for (const bot of state.botTargets || []) {
     const route=inboxRoute(state,bot)
     if (!route || state.botTargets.filter(b=>b.id===bot.id).length!==1) continue
-    if (!secrets) {
-      try {
-        const stat=fs.lstatSync(file)
-        if (!stat.isFile() || stat.nlink!==1 || (stat.mode&0o077)) return []
-        secrets=load(file)
-      } catch { return [] }
-    }
+    secrets ??= privateGrants(file)
+    if (!secrets) return []
     const secret=secrets?.[bot.id]
     if (!trim(secret?.appSecret) || secret.inboxGrant!==grant(bot,route)) continue
     const {id,appId,chatId,allowedOpenIds,presetPrompt}=bot
     const key=JSON.stringify([appId,chatId])
-    routes.set(key,routes.has(key)?null:{id,appId,appSecret:secret.appSecret,chatId,
-      pageId:route.pageId,nodeId:route.nodeId,allowedOpenIds:[...allowedOpenIds],presetPrompt:botPreset(presetPrompt)})
+    const binding={id,appId,appSecret:secret.appSecret,chatId,inboxMode:bot.inboxMode ?? 'text',
+      pageId:route.pageId,nodeId:route.nodeId,allowedOpenIds:[...allowedOpenIds],presetPrompt:botPreset(presetPrompt)}
+    if (route.inboxMode==='mindflow' && !route.sessionId)
+      firstLaunch.set(binding,{file,id,prior:secret.inboxGrant,appSecret:secret.appSecret})
+    routes.set(key,routes.has(key)?null:binding)
   }
   return [...routes.values()].filter(Boolean)
 }
 
+// Called only by the Hub after a confirmed first launch, never by snapshot
+// hydration. An edited graph or a serialized binding is not a launch receipt.
+export function pinInboxSession(state,file,binding,sid) {
+  const pin=firstLaunch.get(binding)
+  if (!pin || pin.file!==file || !isDirectSid(sid)) return false
+  const bots=state.botTargets?.filter(b=>b.id===pin.id)
+  if (bots?.length!==1) return false
+  const [bot]=bots,route=inboxRoute(state,bot)
+  if (route?.sessionId!==sid || grant(bot,{...route,sessionId:''})!==pin.prior) return false
+  const secrets=privateGrants(file),secret=secrets?.[pin.id]
+  if (secret?.inboxGrant!==pin.prior || secret.appSecret!==pin.appSecret) return false
+  firstLaunch.delete(binding)
+  secret.inboxGrant=grant(bot,route)
+  store(file,secrets)
+  return true
+}
+
 function load(file) {
-  try { return JSON.parse(fs.readFileSync(file,'utf8')) }
-  catch (err) {
+  // Apply the same check before an unrelated save can copy an untrusted
+  // grant into a fresh 0600 file. Validate the opened descriptor itself.
+  let fd
+  try {
+    fd=fs.openSync(file,fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+    const stat=fs.fstatSync(fd)
+    if (!stat.isFile() || stat.nlink!==1 || ![0o400,0o600].includes(stat.mode&0o7777) ||
+        process.getuid && stat.uid!==process.getuid()) throw Error()
+    const secrets=JSON.parse(fs.readFileSync(fd,'utf8'))
+    if (!secrets || typeof secrets!=='object' || Array.isArray(secrets)) throw Error()
+    return secrets
+  } catch (err) {
     if (err.code==='ENOENT') return {}
     throw Error('机器人凭据无法读取')
-  }
+  } finally { if (fd!==undefined) fs.closeSync(fd) }
 }
 
 function store(file,data) {
@@ -134,7 +184,9 @@ function configure(data,old,prior={},otherSecrets=[]) {
     if (!secret.appSecret || ![bot.appId,bot.chatId].every(v=>/^[\w.-]{1,150}$/.test(v))) throw Error('请填写应用 ID、应用密钥和接收会话 ID')
   } else throw Error('请选择机器人类型')
   if (data.inboxEnabled!==undefined && typeof data.inboxEnabled!=='boolean') throw Error('入口开关无效')
+  if (data.inboxMode!==undefined && !['text','mindflow'].includes(data.inboxMode)) throw Error('群入口模式无效')
   bot.inboxEnabled=data.inboxEnabled ?? (old?.inboxEnabled===true && mode==='app')
+  bot.inboxMode=bot.inboxEnabled ? data.inboxMode ?? old?.inboxMode ?? 'text' : 'text'
   bot.allowedOpenIds=[]
   if (bot.inboxEnabled) {
     const ids=data.allowedOpenIds ?? (data.inboxEnabled===undefined?old?.allowedOpenIds:undefined)
@@ -368,6 +420,9 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
       const index=targets.findIndex(b=>b.id===bot.id)
       if (index>=0 && !data.botId && !data.id) throw Error('机器人已存在')
       const enable=data.inboxEnabled===true,upstream=data.connectDirection==='upstream'
+      if ((bot.inboxMode==='mindflow' || data.inboxMode==='mindflow' && data.inboxEnabled!==false) &&
+          (!enable || data.inboxMode!=='mindflow' || data.confirmMindflow!==true))
+        throw Error('请明确确认群成员将共享该任务的上下文和执行权限')
       if (enable && (data.connectDirection!=='upstream' || !trim(data.connectToTaskId)) ||
           upstream && data.inboxEnabled===undefined) throw Error('请明确启用入口并指定唯一上游任务')
       if (enable) for (const other of targets) {
@@ -389,6 +444,8 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
         if (enable) {
           const tasks=page.nodes.filter(n=>n.id===data.connectToTaskId)
           if (page.archived || tasks.length!==1 || !inboxTask(tasks[0])) throw Error('入口仅支持已明确指定执行机的 Codex 直连任务')
+          if (bot.inboxMode==='mindflow' && !taskScope(state,page,tasks[0]))
+            throw Error('请核对专属任务的执行机、工作目录和权限，不能开放完全访问')
           for (const p of state.pages) for (const r of p.nodes) {
             if (r.resourceType==='feishu-bot' && r.botId===bot.id &&
                 p.nodes.some(n=>n.upstreamIds?.includes(r.id) && (p!==page || n!==tasks[0])))
@@ -398,7 +455,7 @@ export function createBotService({file,read,save,changed=()=>{},fetcher=globalTh
         mutateResources(page,'addResourceNode',{
           resourceType:'feishu-bot',botId:bot.id,offset:data.offset,
           connectToTaskId:data.connectToTaskId,connectDirection:enable?'upstream':'downstream'
-        },uid,null,state.deployTargets,[bot],enable?bot:undefined)
+        },uid,null,state.deployTargets,[...targets.filter(b=>b.id!==bot.id),bot],enable?bot:undefined)
         if (enable) {
           const route=inboxRoute(state,bot)
           if (!route || route.pageId!==page.id || route.nodeId!==data.connectToTaskId)

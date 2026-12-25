@@ -21,8 +21,8 @@ export function localTurn(node,live,itemId) {
 // Only this process can own the current provider connection. Never authorize
 // a write from a cached snapshot, or convert a lost turn into a fresh send.
 const policy=steerPolicy((node,itemId)=>{
-  const turn=localTurn(node,current(node),itemId)
-  if (turn) return {turn,worker}
+  const live=current(node),turn=localTurn(node,live,itemId)
+  if (turn) return {turn,worker,steerImages:live.steerImages===true}
 },(node,allowStopped)=>{
   const live=localResumeLive(node)
   if (live && (allowStopped || live.state!=='interrupted')) return {live}

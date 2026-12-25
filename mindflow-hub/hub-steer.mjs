@@ -15,7 +15,9 @@ export function hubSteer({workers,fresh,owner,queueSession,read}) {
     const turn=liveTurn(node,live,itemId)
     if (!turn || !worker.agents.includes(live) || row.state!=='working') return
     try { owner(sid,worker.id) } catch { return }
-    return {worker,turn}
+    const steerImages=node.agent==='antigravity' && live.steerImages===true &&
+      worker.steerAttachments===true && worker.pasteImages===true
+    return {worker,turn,steerImages}
   }
 
   function bind(input,steer,pageId,node,itemId) {
@@ -31,7 +33,7 @@ export function hubSteer({workers,fresh,owner,queueSession,read}) {
             !current.messageQueue?.some(q=>q.id===itemId && q.expectedSessionId===sid &&
               (!q.expectedHost || q.expectedHost===worker.id) && prompt(q.text,q.imageMeta,q.fileMeta)===payload.node.prompt &&
               isDeepStrictEqual(q,selected)))) refuse(node)
-      checkAttachments(worker,payload.images,payload.files)
+      checkAttachments(current,live,payload.images,payload.files)
     }
     payload[turnGuard]=check
     payload[taskScope]={pageId,nodeId:node.id,expectedSessionId:sid,queueId:itemId}

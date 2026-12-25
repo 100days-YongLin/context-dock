@@ -105,6 +105,8 @@ function checkSteer(payload) {
       payload.targetWorkDir || payload.dispatchedBy || node.images!==undefined || node.files!==undefined ||
       typeof node.prompt!=='string' || !node.prompt.trim() || /^\s*(?:\/|【后台浏览器)/.test(node.prompt))
     throw refuse('仅支持当前直连轮次的普通消息插队')
+  if (node.agent==='antigravity' && payload.files?.length)
+    throw refuse('Antigravity 插队不支持文件，请保留待发')
   return steerAttachments(payload)
 }
 
@@ -347,8 +349,8 @@ export function preserveProjectGroups(projects,previous=[]) {
 }
 
 export function agentSignature(agents=[]) {
-  return JSON.stringify(agents.map(({orcaSessionId,stopTurnId,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
-    [orcaSessionId,stopTurnId,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
+  return JSON.stringify(agents.map(({orcaSessionId,stopTurnId,steerTurnId,steerImages,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,lastAssistantMessage:msg})=>
+    [orcaSessionId,stopTurnId,steerTurnId,steerImages===true,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
 }
 
 export function receiveHeartbeat(entry,body,wid) {

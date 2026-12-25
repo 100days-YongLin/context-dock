@@ -17,7 +17,10 @@ export function prompt(text,images,files) {
 export class UnsupportedSteerAttachments extends Error {
   notSent=true
 }
-export function checkAttachments(worker,images,files) {
+export function checkAttachments(node,{worker,steerImages},images,files) {
+  // Device-level upload support alone cannot authorize an ACP image prompt.
+  if (node.agent==='antigravity' && (files?.length || images?.length && steerImages!==true))
+    throw new UnsupportedSteerAttachments('当前 Antigravity 轮次不支持这些附件插队，已完整保留待发')
   if ((images?.length || files?.length) && worker.steerAttachments!==true)
     throw new UnsupportedSteerAttachments('执行设备未声明支持附件插队，已保留正常待发。请更新目标设备的 Worker')
   if (files?.length && !worker.pasteFiles)
@@ -77,7 +80,7 @@ export function steerPolicy(proof,queueSession) {
         item.images?.length || item.files?.length || item.expectedSessionId!==node.orcaSessionId) refuse(node)
     if (input.images?.length || input.files?.length ||
         (item.imageMeta?.length || item.fileMeta?.length) && item.expectedHost!==live.worker.id) refuse(node)
-    checkAttachments(live.worker,item.imageMeta,item.fileMeta)
+    checkAttachments(node,live,item.imageMeta,item.fileMeta)
     if (!ordinary(instruction)) refuse(node)
     return live.turn
   }
@@ -101,7 +104,7 @@ export function steerPolicy(proof,queueSession) {
         input.dispatchedBy || !queueId && (input.files?.length || input.images?.length) || !ordinary(instruction) ||
         !valid(input.requestId ?? queueId) || pinned && (input.expectedTurnId!==live.turn ||
         input.expectedSessionId!==sid)) refuse(node)
-    checkAttachments(live.worker,input.images,input.files)
+    checkAttachments(node,live,input.images,input.files)
     return {...live,instruction}
   }
 

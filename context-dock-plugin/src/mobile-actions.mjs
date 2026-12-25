@@ -858,7 +858,7 @@ async function projectAction(name,input,pageId,call,device,scope) {
     requestId,...(expectedEngine && {expectedEngine}),...(answer && {answerQuestion:true,questionId:input.questionId,steer:true})})
   if (steering) {
     const next=findTask(findMobilePage(result,pageId),node.id)
-    if (next.orcaSessionId!==sid || next.runtime!=='direct' || next.agent!=='codex' ||
+    if (next.orcaSessionId!==sid || next.runtime!=='direct' || next.agent!==node.agent ||
         (next.sessionHost || next.launchedHost || next.host)!==source.host || result.dispatchQueued ||
         queuedReceipt(result,false)) deny('插队结果未确认，请核对原会话，勿重复发送',409)
   }

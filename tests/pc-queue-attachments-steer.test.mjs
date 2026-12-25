@@ -104,7 +104,7 @@ async function post(url,body,token) {
 
 // Emulate the two ACP events independently. A yielded first prompt alone
 // must not authorize the Hub to remove a queued instruction.
-function acp(sessionId) {
+function acp(sessionId,{version='1.6.2',image=false,reject=false}) {
   if (process.argv[2]==='models') return console.log('gemini-4-carbon\tGemini 4 Carbon')
   if (process.argv[2]!=='acp') process.exit(1)
   const fs=require('node:fs'),home=process.env.HOME
@@ -114,11 +114,14 @@ function acp(sessionId) {
   let first
   require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
     const {method,id,params}=JSON.parse(line)
-    if (method==='initialize') return send({id,result:{agentInfo:{name:'Antigravity ACP Server',version:'1.6.2'},agentCapabilities:{}}})
+    if (method==='initialize') return send({id,result:{agentInfo:{name:'Antigravity ACP Server',version},
+      agentCapabilities:{promptCapabilities:{image}}}})
     if (method==='session/new') return send({id,result:{sessionId,models:{currentModelId:'gemini-4-carbon'}}})
     if (method!=='session/prompt' || params.sessionId!==sessionId) process.exit(1)
-    fs.appendFileSync(home+'/events',JSON.stringify({pid:process.pid,sessionId,text:params.prompt[0].text})+'\n')
+    const images=params.prompt.filter(block=>block.type==='image')
+    fs.appendFileSync(home+'/events',JSON.stringify({pid:process.pid,sessionId,text:params.prompt[0].text,images})+'\n')
     if (first===undefined) {first=id;return progress()}
+    if (reject) return send({id,error:{code:-32602,message:'fixture refused'}})
     send({id:first,result:{stopReason:'end_turn'}})
     const timer=setInterval(()=>{
       if (!fs.existsSync(home+'/progress')) return
@@ -128,9 +131,10 @@ function acp(sessionId) {
   })
 }
 
-async function worker(t,home,config,agent,embedded) {
+async function worker(t,home,config,agent,embedded,acpOptions) {
   const exe=path.join(home,agent==='antigravity'?'agy':'codex')
-  fs.writeFileSync(exe,'#!'+process.execPath+'\n('+(agent==='antigravity'?acp:appServer).toString()+')('+JSON.stringify(threadId)+','+JSON.stringify(turnId)+')\n',{mode:0o700})
+  const second=agent==='antigravity'?acpOptions:turnId
+  fs.writeFileSync(exe,'#!'+process.execPath+'\n('+(agent==='antigravity'?acp:appServer).toString()+')('+JSON.stringify(threadId)+','+JSON.stringify(second)+')\n',{mode:0o700})
   const module=new URL('../mindflow-hub/worker-agent.mjs',import.meta.url)
   const bridge=new URL('../context-dock-plugin/src/remote-hub-bridge.mjs',import.meta.url)
   // Exercise the Dashboard's own heartbeat and job decoder, not a synthetic
@@ -167,7 +171,7 @@ async function worker(t,home,config,agent,embedded) {
   assert.equal((await ready)[0],'ready')
 }
 
-async function fixture(t,root,agent='codex',embedded=false) {
+async function fixture(t,root,agent='codex',embedded=false,acpOptions={}) {
   function dir(name) {
     const p=path.join(root,name)
     fs.mkdirSync(p,{mode:0o700})
@@ -181,7 +185,7 @@ async function fixture(t,root,agent='codex',embedded=false) {
   fs.writeFileSync(path.join(home,'events'),'')
   const {server}=createStandaloneHub({dataDir,authToken:token,adminToken:'',nativeOnly:true,defaultWorker:workerId})
   const url=await listen(t,server)
-  await worker(t,home,{hubUrl:url,token,projectDirs:{demo:workDir},vaultDir:dir('worker/vault')},agent,embedded)
+  await worker(t,home,{hubUrl:url,token,projectDirs:{demo:workDir},vaultDir:dir('worker/vault')},agent,embedded,acpOptions)
   const pc=(op,input)=>post(url+'/api/request',{name:'mindflow.'+op,input},token)
   const card=async()=>{
     const res=await pc('getSnapshot',{})
@@ -191,7 +195,7 @@ async function fixture(t,root,agent='codex',embedded=false) {
   const events=()=>fs.readFileSync(path.join(home,'events'),'utf8').split('\n').filter(Boolean).map(JSON.parse)
   const opened=await pc('runNode',{pageId,nodeId,expectedSessionId:'',runtime:'direct',promptOverride:'hold-open'})
   assert.equal(opened.status,200,opened.error)
-  const active=await until('live Worker turn',async()=>{
+  const active=await until('live Worker turn with steerTurnId ('+agent+' '+(acpOptions.version || 'default')+')',async()=>{
     const n=await card()
     return n.steerTurnId && n.liveState==='working' && n
   })
@@ -370,3 +374,92 @@ test('Carbon PC sendNow waits for successor progress on the original ACP stream'
     assert.equal(events[1].text,'adjust carbon')
   } finally {t.after(()=>fs.rmSync(root,{recursive:true,force:true}))}
 })
+
+for(const {label,images,version='1.6.4',embedded=false,reject=false,text='adjust once'} of [
+  {label:'text',images:[]},
+  {label:'image without text',images:[red],text:''},
+  {label:'ordered images on standalone Worker',version:'1.6.2',images:[png,red]},
+  {label:'two ordered images on embedded Mac Worker',images:[red,png],embedded:true},
+  {label:'rejected image prompt stays protected',images:[png],reject:true}
+])test('Carbon ACP '+version+' queued steer: '+label,{timeout:30000},async t=>{
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pc-carbon-live-')))
+  try {
+    const f=await fixture(t,root,'antigravity',embedded,{version,image:true,reject})
+    const itemId=await f.enqueue(text,{images})
+    const before=await f.card()
+    const input=pinned(before,itemId)
+    const [original]=before.messageQueue
+    assert.deepEqual(original.imageMeta.map(i=>i.name),images.map(i=>i.name))
+    assert.equal((await f.queue({...input,expectedTurnId:randomUUID()})).ok,false)
+    assert.deepEqual((await f.card()).messageQueue,[original])
+    assert.equal(f.events().length,1)
+    let settled=false
+    const pending=f.queue(input).finally(()=>{settled=true})
+    await until('second prompt or refusal',()=>f.events().length===2 || settled)
+    if(!reject){
+      assert.equal(settled,false)
+      assert.equal((await f.card()).messageQueue[0].id,itemId)
+      assert.equal((await f.queue(input)).ok,false)
+      f.signal('progress')
+    }
+    const result=await pending
+    assert.equal(result.ok,!reject,result.error)
+    const after=await f.card()
+    assert.equal(after.orcaSessionId,before.orcaSessionId)
+    if(reject){
+      assert.equal(after.messageQueue.length,1)
+      const [kept]=after.messageQueue
+      assert.equal(kept.id,itemId)
+      assert.equal(kept.text,original.text)
+      assert.deepEqual(kept.imageMeta,original.imageMeta)
+      assert.ok(kept.sendError)
+      assert.equal((await f.queue(pinned(after,itemId))).ok,false)
+    }else assert.deepEqual(after.messageQueue,[])
+    assert.equal((await f.queue(input)).ok,false)
+    const events=f.events()
+    assert.equal(events.length,2)
+    assert.equal(events[1].pid,events[0].pid)
+    assert.equal(events[1].sessionId,events[0].sessionId)
+    assert.equal(events[1].text.split('\n')[0],text || '请查看附图。')
+    assert.deepEqual(Array.from(events[1].text.matchAll(/^- \[附图 \d+: ([^\]]+)\]/gm),m=>m[1]),images.map(i=>i.name))
+    assert.deepEqual(events[1].images,images.map(i=>({type:'image',mimeType:i.mimeType,data:i.dataUrl.split(',')[1]})))
+    if(images.length)assert.equal(before.steerImages,true)
+  } finally {t.after(()=>fs.rmSync(root,{recursive:true,force:true}))}
+})
+
+for(const version of ['1.6.2','1.6.4'])for(const {reason,image,files} of [
+  {reason:'no image capability',image:false,files:[]},
+  {reason:'mixed uploads',image:true,files:[file('notes')]},
+  {reason:'PNG in the files field',image:true,files:[red]}
+]){
+  test('Carbon ACP '+version+' keeps all attachments: '+reason,{timeout:30000},async t=>{
+    const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pc-carbon-retain-')))
+    try {
+      const f=await fixture(t,root,'antigravity',version==='1.6.2',{version,image})
+      const images=[red,png]
+      const text='keep the whole item'
+      const itemId=await f.enqueue(text,{images,files})
+      const before=await f.card()
+      assert.equal(before.liveState,'working')
+      assert.ok(before.steerTurnId)
+      // Even an erroneous partial handoff would receive progress and be observable.
+      f.signal('progress')
+      const input=pinned(before,itemId)
+      for(let click=0;click<2;click++){
+        assert.equal((await f.queue(input)).ok,false)
+        const after=await f.card()
+        assert.deepEqual(after.messageQueue,before.messageQueue)
+        assert.equal(after.queueRevision,before.queueRevision)
+        assert.equal(after.steerTurnId,before.steerTurnId)
+        assert.equal(f.events().length,1)
+      }
+      const {output}=await f.queue({op:'withdraw',itemId})
+      assert.equal(output.withdrawn.text,text)
+      assert.deepEqual(output.withdrawn.images.map(i=>i.dataUrl),images.map(i=>i.dataUrl))
+      assert.deepEqual(output.withdrawn.files.map(({name,mimeType,dataUrl})=>({name,mimeType,dataUrl})),
+        files.map(({name,mimeType,dataUrl})=>({name,mimeType,dataUrl})))
+      assert.equal(f.events().length,1)
+      assert.equal(before.steerImages===true,image)
+    } finally {t.after(()=>fs.rmSync(root,{recursive:true,force:true}))}
+  })
+}

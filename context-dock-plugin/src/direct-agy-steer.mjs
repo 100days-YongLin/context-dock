@@ -1,14 +1,15 @@
 import {deliveryRule} from './prompt-decoder.mjs'
 
-// agy ACP 1.6.2 hands an active prompt to a second session/prompt on the
+// These verified ACP versions hand an active prompt to a second session/prompt on the
 // same stream. The superseded request ends without usage. The successor
 // owns the remaining output, permissions and final usage. No session/steer.
+const handoffVersions=new Set(['1.6.2','1.6.4'])
 const progress=new Set(['agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update'])
 const ambiguous=()=>Error('Antigravity 插队结果未确认')
 const refused=()=>Object.assign(Error('Antigravity 当前轮次不可插队'),{beforeAgyPrompt:true})
 
 export function agyPrompts({command,rpc,sessionId,signal,agentInfo,accessMode,onSteer,imageBlock}) {
-  const supported=agentInfo?.name==='Antigravity ACP Server' && agentInfo.version==='1.6.2' && onSteer
+  const supported=agentInfo?.name==='Antigravity ACP Server' && handoffVersions.has(agentInfo.version) && onSteer
   let current,next,ack,close,blocked=0,epoch=0,closed=false
   const available=()=>!closed && current?.live && !current.done && !next && !ack && !blocked && !signal?.aborted
   function start(blocks) {
@@ -54,9 +55,11 @@ export function agyPrompts({command,rpc,sessionId,signal,agentInfo,accessMode,on
   }
   function observe(update) {
     if (!supported || !current || closed || !progress.has(update?.sessionUpdate)) return
-    if (update.sessionUpdate.endsWith('_chunk') && !update.content?.text) return
+    if (update.sessionUpdate.endsWith('_chunk')) {
+      if (typeof update.content?.text!=='string' || !update.content.text.trim()) return
+    } else if (typeof update.toolCallId!=='string' || !update.toolCallId.trim()) return
     current.live=true
-    if (!close) close=onSteer({available,send,full:accessMode==='full'})
+    if (!close) close=onSteer({available,send,full:accessMode==='full',steerImages:typeof imageBlock==='function'})
     // Confirm only after the old request yielded AND its successor progressed.
     if (!next && !current.done && !signal?.aborted) ack?.resolve()
   }
@@ -66,7 +69,8 @@ export function agyPrompts({command,rpc,sessionId,signal,agentInfo,accessMode,on
       for (;;) {
         const result=await current.result
         if (!next) {
-          if (result?.stopReason==='end_turn' && result.usage && !signal?.aborted) ack?.resolve()
+          const tokens=result?.usage?.totalTokens
+          if (result?.stopReason==='end_turn' && Number.isSafeInteger(tokens) && tokens>0 && !signal?.aborted) ack?.resolve()
           return result
         }
         if (signal?.aborted || result?.stopReason!=='end_turn' || Object.hasOwn(result,'usage')) {

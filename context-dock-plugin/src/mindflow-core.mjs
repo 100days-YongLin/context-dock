@@ -535,8 +535,10 @@ function buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,summar
         totalRunning++
       }
 
+      const steerTurnId=localTurn(node,live)
       return {
-        planId:'',...node,steerTurnId:localTurn(node,live),stopTurnId:live?.stopTurnId,
+        planId:'',...node,steerTurnId,stopTurnId:live?.stopTurnId,
+        steerImages:steerTurnId && node.agent==='antigravity' && live.steerImages===true || undefined,
         ...(directNode(node) && {runtime:'direct'}),
         ...(nativeOnly && !directNode(node) && {readOnly:true}),
         sessionHost: node.orcaSessionId ? owner : node.host,

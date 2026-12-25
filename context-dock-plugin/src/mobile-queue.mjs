@@ -114,6 +114,7 @@ export function resolveQueue(input,node,controls) {
 
 export function verifyQueueResult(input,before,after,withdrawn,owner) {
   if (after.orcaSessionId!==input.expectedSessionId || after.runtime!=='direct' ||
+      input.expectedTurnId!==undefined && after.agent!==before.agent ||
       (after.sessionHost || after.launchedHost || after.host)!==(before.sessionHost || before.launchedHost || before.host) ||
       !revision(after.queueRevision) || after.queueRevision<=input.expectedQueueRevision) refuse()
   const items=after.messageQueue ?? []

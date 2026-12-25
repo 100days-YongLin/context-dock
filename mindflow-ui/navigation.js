@@ -324,9 +324,8 @@
     // Only the saved queue item owns the payload. Never re-upload the draft cache.
     const cached=localQueuedAttachments.get(item.id);
     const images=item.imageMeta?.length || 0, files=item.fileMeta?.length || 0;
-    // The live turn does not advertise Antigravity attachment capabilities.
-    if (node.agent==='antigravity' && (images || files))
-      return hold('当前 Antigravity 轮次仅开放普通文本插队，附件将保留在待发队列','附件等待派发');
+    if (node.agent==='antigravity' && (files || images && node.steerImages!==true))
+      return hold(files?'Antigravity 不支持文件插队，整条消息将保留待发':'当前 Antigravity 轮次未确认支持图片插队，整条消息将保留待发','附件等待派发');
     if ((images || files) && hub && node.steerAttachments!==true)
       return hold('执行设备未声明支持附件插队，已保留正常待发。请更新目标设备的 Worker','附件仅排队');
     if ((images || files) && (!worker || item.expectedHost!==worker))

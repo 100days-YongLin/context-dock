@@ -59,7 +59,12 @@ export async function directSteer({sid,expectedTurnId,node,text,requestId,signal
       if (d.requests[key]===fingerprint) return
       if (d.requests[key]) throw refuseSteer()
       if (attachments) {
+        // ACP accepts only a complete image batch on this live channel.
+        const acp=turn.agent==='antigravity'
+        if (acp && (turn.steerImages!==true || attachments.fileCount!==0 ||
+            !Number.isSafeInteger(attachments.imageCount) || attachments.imageCount<1)) throw refuseSteer()
         message=attachments.save(text,vaultDir)
+        if (acp && (!Array.isArray(message.images) || message.images.length!==attachments.imageCount)) throw refuseSteer()
         if (signal?.aborted || !steerable(d,turn)) throw refuseSteer()
       }
       // Reserve before writing to stdin. An ambiguous failure must never
@@ -170,7 +175,7 @@ export function directAgents() {
     const cwd=sessionDirectory(d)
     const turn=turns.get(d.sid)
     return {...summary(d),cwd,folderPath:cwd,title:conversationTitle(d.entries),stopTurnId:stopId(d),
-      ...(steerable(d,turn) && {steerTurnId:turn.id})}
+      ...(steerable(d,turn) && {steerTurnId:turn.id,...(turn.steerImages===true && {steerImages:true})})}
   })
 }
 

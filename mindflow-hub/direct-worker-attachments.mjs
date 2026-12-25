@@ -40,6 +40,8 @@ export function steerAttachments({images=[],files=[],requestId}) {
     }
   } catch { invalid() }
   return {
+    // Keep the original upload fields distinct even for image-like files.
+    imageCount:images.length,fileCount:files.length,
     // Bind order and content before allocating random local filenames.
     identity:[fileKinds,checked.map(digest),uploads.map(digest)],
     save(text,vaultDir) {

@@ -9,7 +9,7 @@ import {hubExecution} from './hub-execution.mjs'
 import {nativeProjectCatalog} from './hub-project-catalog.mjs'
 import {hubProjects} from './hub-projects.mjs'
 import {spawnHubTask} from './hub-spawn.mjs'
-import {directSelection,modelCatalog,refreshWorkers} from './direct-models.mjs'
+import {directSelection,modelCatalog} from './direct-models.mjs'
 import {hubDispatch,observeSession,assertAvailable,busy,recheckSessions} from './delivery.mjs'
 import { isCodexThread, requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { launchOptions, launchPolicy, questionReply, resolveSessionOwnerHost } from './handoff.mjs'
@@ -338,7 +338,7 @@ export function createStandaloneHub({
     fresh:freshHeartbeat,changed:broadcastChanged,dispatch:dispatchJobToWorker,
     locked:(pageId,n)=>runningNodeLocks.has(pageId+'::'+n.id) || dispatchJobToWorker.busy(n.orcaSessionId)})
   const tasks=hubManageTask({workers,fresh:freshHeartbeat,access,policy,uid,save:saveState,changed:broadcastChanged,buildSnapshot})
-  const routing=hubRouting({nativeOnly,guardWire:policy.wire,restrict:execution.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat})
+  const routing=hubRouting({nativeOnly,guardWire:policy.wire,restrict:execution.restrict,workers,online:isWorkerOnline,read:readState,dispatch:dispatchJobToWorker,pendingJobs,submit:submitJob,freshHeartbeat,catalogChanged:pushCatalog})
   const steering=hubSteer({workers,fresh:freshHeartbeat,owner:routing.owner,queueSession:routing.queueSession,read:readState})
   function submitJob(workerId, type, payload, timeoutMs = 28000, strict=false, refreshed=false) {
     policy.before(type,payload)
@@ -657,7 +657,10 @@ export function createStandaloneHub({
     if (!browserSseClients.size && !fs.existsSync(botFile)) return
     const snap = buildSnapshot()
     if (snap.botTargets.length) void bots.evaluateBotNotifications(snap).catch(()=>console.warn('机器人投递账本不可用'))
-    if (onlyBots === true || !browserSseClients.size) return
+    if (onlyBots !== true && browserSseClients.size) pushSnapshot(snap)
+  }
+  function pushCatalog() { if (browserSseClients.size) pushSnapshot(buildSnapshot()) }
+  function pushSnapshot(snap) {
     const frame = `event: mindflow.changed\ndata: ${JSON.stringify(snap)}\n\n`
     for (const res of browserSseClients) {
       try {
@@ -1366,8 +1369,7 @@ export function createStandaloneHub({
         let output = null
 
         if (name === 'mindflow.getSnapshot') {
-          if (input.forceCatalog===true || input.refreshDirect===true)
-            await refreshWorkers(input,workers,isWorkerOnline,submitJob)
+          if (input.forceCatalog===true || input.refreshDirect===true) await routing.refreshCatalog(input)
           output = buildSnapshot()
         } else if (name==='mindflow.manageTask') {
           if (!authToken || req.headers.authorization!=='Bearer '+authToken) throw Error('需要 Hub 管理连接')

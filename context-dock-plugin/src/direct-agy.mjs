@@ -1,3 +1,4 @@
+import {observeAgyCatalog} from './direct-catalog.mjs'
 import {agyPrompts} from './direct-agy-steer.mjs'
 import {selectAgyModel} from './direct-agy-model.mjs'
 import {nativeCommands,unsupported} from './direct-command.mjs'
@@ -29,6 +30,7 @@ async function permission({options,toolCall},ask,full) {
 }
 
 export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,save,emit,ask,command,onCommands,onModel,onSteer,signal,beforeRetry,accessMode}) {
+  const observeCatalog=observeAgyCatalog()
   const {agentCapabilities:caps,agentInfo}=await rpc.call('initialize',{
     protocolVersion:1,clientCapabilities:{},clientInfo:{name:'mindflow',version:'1.0.0'}
   })
@@ -63,6 +65,7 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   const session=providerId?await rpc.resume(resume,params,{allowResume,beforeRetry}):await rpc.call('session/new',params)
   sessionId=session.sessionId ?? providerId
   await save(sessionId)
+  observeCatalog?.(session)
   signal?.throwIfAborted()
   if (catalogs.has(sessionId)) publish(catalogs.get(sessionId))
   else if (command) await Promise.race([ready.promise,delay(3000,undefined,{ref:false})])

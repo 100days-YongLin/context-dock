@@ -71,7 +71,7 @@ export function directBinding(node,live,owner) {
 }
 
 const queueCheck=Symbol('bound queue guard')
-export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,read,dispatch,pendingJobs,submit,freshHeartbeat}) {
+export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,read,dispatch,pendingJobs,submit,freshHeartbeat,catalogChanged}) {
   const loading=new Set()
   // receiveHeartbeat may keep agents from an older report or replace a
   // stale row with an optimistic launch. Neither is fresh idle evidence.
@@ -334,6 +334,7 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
       }
     })
   }
+  const refreshCatalog=input=>refreshWorkers(input,workers,online,submit,catalogChanged)
   const refreshing=new Map(),waiting=new Map()
   const keyOf=(host,id,plan)=>JSON.stringify([host,id,plan])
   function catalog(worker,{agent,model,effort}) {
@@ -341,7 +342,7 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
         (!effort && (!model || model==='default')) || worker.directStatus?.[agent]!=='unknown' ||
         worker.directModels?.[agent]?.length) return
     if (!refreshing.has(worker)) {
-      refreshing.set(worker,refreshWorkers({host:worker.id},workers,online,submit)
+      refreshing.set(worker,refreshCatalog({host:worker.id})
         .finally(()=>refreshing.delete(worker)))
     }
     return refreshing.get(worker)
@@ -393,7 +394,7 @@ export function hubRouting({nativeOnly=false,guardWire,restrict,workers,online,r
     pending.reject(Object.assign(Error('已取消派发'),{notSent:true}))
     return true
   }
-  return {pin,check,load,owner,claim,result,mobileSeen,warm,warmPlan,observeQueue,queueSession,queueDrain,guardQueue,guardDelegation,checkQueue,guardRetry,
+  return {pin,check,load,owner,claim,result,mobileSeen,refreshCatalog,warm,warmPlan,observeQueue,queueSession,queueDrain,guardQueue,guardDelegation,checkQueue,guardRetry,
     cancelQueuedRun,cancel:key=>loading.delete(key)}
 }
 

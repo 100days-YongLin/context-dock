@@ -13,12 +13,20 @@ export async function selectAgyModel(rpc,session,sessionId,model,effort,onModel)
   const allowed=values(option)
   // Older callers can supply the combined CLI ID. Only split a variant
   // confirmed by both ACP's availableModels and its base-model options.
-  const base=allowed.find(id=>model?.startsWith(id+'-') && !allowed.includes(model) && models.some(m=>m.modelId===model))
+  const base=allowed.filter(id=>validModelId(id) && model?.startsWith(id+'-') && !allowed.includes(model) &&
+    models.some(m=>m.modelId===model)).sort((a,b)=>b.length-a.length)[0]
   if (base) {
     const suffix=model.slice(base.length+1)
     if (level && suffix!==level) throw modelMismatch()
     model=base
     level=suffix
+  }
+  // Some ACP servers expose only combined IDs. Use the exact advertised
+  // value and verify it in the reply, never substitute a similar label.
+  const ids=allowed.length?allowed:models.map(m=>m.modelId)
+  if (model && level && !ids.includes(model) && ids.includes(model+'-'+level)) {
+    model=model+'-'+level
+    level=''
   }
   async function select(item,value) {
     const choices=values(item)

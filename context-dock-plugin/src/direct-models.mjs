@@ -73,7 +73,7 @@ export function directQuery(worker,settings,query) {
 
 // Old Workers can still execute CLI-default jobs. Do not send unknown jobs
 // to them or replace another host's directory on missing/late receipts.
-export async function refreshWorkers(input,workers,online,submit) {
+export async function refreshWorkers(input,workers,online,submit,onChange) {
   const targets=input.host && input.host!=='auto'?[workers.get(input.host)]:[...workers.values()].filter(w=>online(w) && w.refreshDirect)
   await Promise.all(targets.map(async worker=>{
     if (!online(worker)) fail('目标设备已离线')
@@ -81,7 +81,11 @@ export async function refreshWorkers(input,workers,online,submit) {
     const result=await submit(worker.id,'refreshDirectCatalog',{},25000,true)
     if (workers.get(worker.id)!==worker || !worker.refreshDirect || !result?.directStatus || !result?.directModels)
       fail('设备或目录已变化，请重新刷新')
-    Object.assign(worker,modelCatalog(result))
-    worker.directEngines={codex:result.directEngines?.codex===true,antigravity:result.directEngines?.antigravity===true}
+    const next=modelCatalog(result)
+    next.directEngines={codex:result.directEngines?.codex===true,antigravity:result.directEngines?.antigravity===true}
+    // A later heartbeat normally repeats this catalog, so it won't trigger a push.
+    const changed=onChange && Object.keys(next).some(key=>JSON.stringify(worker[key])!==JSON.stringify(next[key]))
+    Object.assign(worker,next)
+    if (changed) onChange()
   }))
 }

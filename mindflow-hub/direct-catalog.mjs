@@ -15,7 +15,7 @@ const run=promisify(execFile)
 const agents=['codex','antigravity']
 const timeout=12000
 const effortPattern=/^[a-z][a-z0-9_-]{0,31}$/
-const variants=/^(.+)-(minimal|low|medium|high|xhigh|max|ultra|persistent)$/
+const variants=/^(.+)-(none|minimal|low|medium|high|xhigh|max|ultra|persistent)$/
 export const validModelId=id=>typeof id==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,159}$/.test(id) && !id.includes('::')
 const label=(name,id)=>typeof name==='string' && name.trim() && !/[\x00-\x1f\x7f]/.test(name)?name.trim().slice(0,120):id
 
@@ -58,10 +58,13 @@ export async function codexModels(rpc) {
 // agy models prints one TSV row per model + thought level. Only merge a
 // suffix when the display label independently confirms the same level.
 export function agyModelRows(text) {
+  return groupAgyModels(text.split(/\r?\n/).map(line=>line.split('\t')))
+}
+
+function groupAgyModels(entries) {
   const rows=new Map()
-  for (const line of text.split(/\r?\n/)) {
-    const [raw,name]=line.split('\t')
-    if (!validModelId(raw) || !name?.trim()) continue
+  for (const [raw,name] of entries) {
+    if (!validModelId(raw) || typeof name!=='string' || !name.trim()) continue
     const match=variants.exec(raw)
     const level=match && name.trim().toLowerCase().endsWith(' ('+match[2]+')')?match[2]:''
     const id=level?match[1]:raw
@@ -86,6 +89,7 @@ async function codexLogin(file,cwd,env) {
   }
 }
 
+const signedOut=/please sign in|authentication required|not logged in|请先在本机登录引擎/i
 async function probe(agent,file,version) {
   if (!file) return {status:'missing',models:[]}
   let cwd
@@ -112,13 +116,14 @@ async function probe(agent,file,version) {
         if (status!=='signed-out') throw e
       }
     } else {
-      const {stdout}=await run(file,['models'],{cwd,env,timeout,killSignal:'SIGKILL',maxBuffer:512*1024})
+      const {stdout,stderr}=await run(file,['models'],{cwd,env,timeout,killSignal:'SIGKILL',maxBuffer:512*1024})
+      if (signedOut.test(stdout+'\n'+stderr)) return {status:'signed-out',models:[]}
       models=agyModelRows(stdout)
       status='ready'
     }
     return {models,status:!models.length && status==='ready'?'error':status}
   } catch (e) {
-    const login=/please sign in|authentication required|not logged in|请先在本机登录引擎/i.test([e.message,e.stderr,e.stdout].join(' '))
+    const login=signedOut.test([e.message,e.stderr,e.stdout].join(' '))
     return {status:login?'signed-out':'error',models:[]}
   } finally {
     if (cwd) await rm(cwd,{recursive:true,force:true}).catch(()=>{})
@@ -130,33 +135,75 @@ function current() {
   const files=[executable('codex'),nativeWorker()?undefined:executable('agy')]
   const disabled=(testContext || !!process.env.NODE_TEST_CONTEXT) && process.env.MINDFLOW_TEST_DIRECT_CATALOG!=='1'
   const version=codexVersion(files[0])
-  const key=JSON.stringify([disabled,version,process.env.HOME,process.env.CODEX_HOME,...files])
+  const key=JSON.stringify([disabled,version,codexVersion(files[1]),process.env.HOME,process.env.CODEX_HOME,...files])
   if (state?.key!==key) state={key,files,version,disabled,directModels:{codex:[],antigravity:[]},
-    directStatus:Object.fromEntries(agents.map((agent,i)=>[agent,files[i]?'unknown':'missing'])),expires:0}
+    directStatus:Object.fromEntries(agents.map((agent,i)=>[agent,files[i]?'unknown':'missing'])),expires:{},pending:{}}
   return state
 }
 const snapshot=({directModels,directStatus})=>structuredClone({directModels,directStatus})
-function refresh(cache) {
+// Learn from the live ACP handshake without creating empty sessions on each
+// heartbeat. Bind the observation to the CLI installation that started it.
+export function observeAgyCatalog() {
+  const cache=current()
+  if (cache.disabled || !cache.files[1]) return
+  return session=>{
+    if (cache!==current()) return
+    const options=Array.isArray(session.configOptions)?session.configOptions:[]
+    const model=options.find(o=>o?.category==='model' || o?.id==='model')
+    const choices=Array.isArray(model?.options)?model.options.flatMap(o=>Array.isArray(o?.options)?o.options:[o]):[]
+    const available=Array.isArray(session.models?.availableModels)?session.models.availableModels:[]
+    const rows=groupAgyModels(available.map(m=>[m?.modelId,m?.name]))
+    const byId=new Map(rows.map(row=>[row.id,row]))
+    const selected=new Map()
+    // Without separate model options only the raw modelId is selectable.
+    const items=choices.length?choices:available.map(m=>({value:m?.modelId,name:m?.name}))
+    for (const o of items) {
+      if (!validModelId(o?.value)) continue
+      const id=o.value
+      selected.set(id,{id,label:label(o.name,id),efforts:byId.get(id)?.efforts || []})
+    }
+    if (!selected.size) return
+    cache.directModels.antigravity=[...selected.values()]
+    cache.directStatus.antigravity='ready'
+    cache.agySuccess=Date.now()
+    cache.expires.antigravity=Date.now()+60000
+  }
+}
+
+function refresh(cache,force=false) {
   if (cache.disabled) return
-  if (!cache.pending) cache.pending=Promise.all(agents.map(async(agent,i)=>{
+  return Promise.all(agents.map((agent,i)=>{
+    if (cache.pending[agent]) return cache.pending[agent]
+    if (!force && cache.expires[agent]>Date.now()) return
     const file=cache.files[i]
     const runProbe=()=>probe(agent,file,cache.version)
-    const {status,models}=await (agent==='codex' && file?probeCodexOnce(file,cache.version,runProbe):runProbe())
-    cache.directModels[agent]=models
-    cache.directStatus[agent]=status
-  })).finally(()=>{
-    cache.pending=null
-    cache.expires=Date.now()+(Object.values(cache.directStatus).every(s=>s==='ready' || s==='missing')?300000:30000)
-  })
-  return cache.pending
+    const before=cache.directModels[agent]
+    const result=agent==='codex' && file?probeCodexOnce(file,cache.version,runProbe):runProbe()
+    return cache.pending[agent]=Promise.resolve(result).then(({status,models})=>{
+      // A newer ACP handshake wins over a slow CLI listing. Never reuse a
+      // previous login's models after sign-out, removal or replacement.
+      if (agent==='antigravity') {
+        if (before!==cache.directModels[agent] && status!=='signed-out') return
+        if (status==='ready') cache.agySuccess=Date.now()
+        else if (status==='error' && before.length && Date.now()-cache.agySuccess<300000) {
+          models=before
+          status='unknown'
+        }
+      }
+      cache.directModels[agent]=models
+      cache.directStatus[agent]=status
+      cache.expires[agent]=Date.now()+(status==='ready' || status==='missing'?
+        (agent==='antigravity'?60000:300000):30000)
+    }).finally(()=>{delete cache.pending[agent]})
+  }))
 }
 export function directCatalog() {
   const cache=current()
-  if (cache.expires<=Date.now()) void refresh(cache)
+  if (agents.some(agent=>!(cache.expires[agent]>Date.now()))) void refresh(cache)
   return snapshot(cache)
 }
 export async function refreshDirectCatalog() {
   const cache=current()
-  await refresh(cache)
-  return snapshot(cache)
+  await refresh(cache,true)
+  return cache===current()?snapshot(cache):directCatalog()
 }

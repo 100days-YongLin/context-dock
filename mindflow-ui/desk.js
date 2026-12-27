@@ -655,14 +655,17 @@
       '已归档': r=>r.archived
     };
     openModal(`<div class="picker-head"><strong>快速查找任务与对话</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <input class="finder" data-autofocus id="task-query" placeholder="搜索全部项目、任务、会话、机器或模型" aria-label="查找任务">
+      <input class="finder" data-autofocus id="task-query" placeholder="搜索项目、任务、会话 ID、机器或模型" aria-label="查找任务">
       <div class="filters"></div><div class="results"></div><small>置顶与归档不影响原始会话。</small>`);
     const panel = byId('modal-panel'), input = byId('task-query');
     let filter = '全部';
     function draw() {
-      const tasks = deskEntries();
+      const query = input.value.trim();
+      const exactId = query.startsWith(sessionIdPrefix);
+      const tasks = deskEntries().filter(r => !exactId || (!r.unlinked && r.page &&
+        mindflowSessionId(r.page.id,r.node.id) === query));
       const tabs = panel.querySelector('.filters');
-      const match = (r,f)=>f==='已归档' ? r.archived : !r.archived && filters[f](r);
+      const match = (r,f)=>f==='已归档' ? r.archived : (exactId || !r.archived) && filters[f](r);
       tabs.replaceChildren();
       for (const label of Object.keys(filters)) {
         const button = document.createElement('button');
@@ -676,8 +679,8 @@
       for (const r of tasks) {
         const {node:n,session:s,item,group,page} = r;
         const host = stripLeadingEmoji(findHostMeta(n.sessionHost || n.host).label);
-        if (!match(r,filter) || ![page?.title,item.label,group,n.title,n.note,host,n.model,n.agent,s?.workspace,s?.title]
-          .join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
+        if (!match(r,filter) || (!exactId && ![page?.title,item.label,group,n.title,n.note,host,n.model,n.agent,s?.workspace,s?.title]
+          .join(' ').toLowerCase().includes(query.toLowerCase()))) continue;
         const line = document.createElement('div');
         line.className='desk-line';
         const row=document.createElement('button');

@@ -431,23 +431,16 @@
         if (source?.orcaSessionId) openTaskModal(isDirectTask(source)?'new-handoff':'direct-handoff',source);
         return;
       }
-      if (act === 'copy-orca-id') {
+      if (act === 'copy-session-id') {
         ev.stopPropagation();
-        const page = activePage();
-        const targetNode = page?.nodes?.find(n => n.id === (actionEl.dataset.nodeId || ui.inspectorNodeId));
-        const sid = String(actionEl.dataset.orcaSid || targetNode?.orcaSessionId || '').trim();
-        if (isDirectTask(targetNode) || isDirectTask({orcaSessionId:sid})) return;
-        if (!sid) return showToast('当前任务尚未绑定 Orca 会话，启动后即可复制');
-        const token = sid.startsWith('orca_session_id:') ? sid : `orca_session_id:${sid}`;
-        void copyText(token, `已复制 ${token.slice(0, 24)}…（可粘贴到其他对话引用）`);
-        if (actionEl.id === 'ins-copy-sid-btn') {
-          actionEl.innerHTML = `${ICONS.check}<span>已复制</span>`;
-          clearTimeout(actionEl._copiedTimer);
-          actionEl._copiedTimer = setTimeout(() => {
-            if (actionEl.isConnected) actionEl.innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
-          }, 1400);
+        const page = ui.snap.pages.find(p => p.id === targetPageId);
+        const node = page?.nodes.find(n => n.id === actionEl.dataset.nodeId);
+        if (!node) return showToast('会话已变更，请刷新后重试');
+        if (ev.shiftKey && node.orcaSessionId && !isLegacyCodex(node) && !isDirectTask(node)) {
+          const sid = node.orcaSessionId.replace(/^orca_session_id:/i, '');
+          return void copyText('orca_session_id:' + sid, '已复制 Orca 会话 ID');
         }
-        return;
+        return void copyText(mindflowSessionId(page.id,node.id), '已复制 MindFlow 会话 ID，按 ⌘/Ctrl + K 粘贴查找');
       }
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
       // Clearing the composer can put Stop directly under the pointer that sent the message.

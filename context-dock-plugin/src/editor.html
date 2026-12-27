@@ -3603,7 +3603,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
           <span id="ins-connection" role="status" hidden>离线 · 正在重连</span>
           <div class="ins-tools">
             <button type="button" id="ins-publish-feishu" class="mini-tool" data-action="publish-feishu" title="配置飞书群内 @ 与追问">发布到飞书</button>
-            <button id="ins-copy-sid-btn" class="icon-pill-btn" data-action="copy-orca-id" title="复制 Orca 会话 ID（粘贴到其他对话即可让 AI 自动读取本对话内容）" hidden></button>
+            <button id="ins-copy-sid-btn" class="icon-pill-btn" data-action="copy-session-id" aria-label="复制 MindFlow 会话 ID" hidden></button>
             <button id="ins-orca-btn" class="icon-pill-btn hide-mobile" data-action="focus-in-orca" title="在桌面 Orca 中定位工作区与代码 Diff"></button>
             <button class="icon-pill-btn ghost" data-action="close-inspector" id="ins-close-btn"></button>
           </div>
@@ -6817,7 +6817,7 @@ SOFTWARE.
     addGroup.innerHTML = ICONS.plus;
     addGroup.onclick = openQuickGroup;
     document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
-    document.getElementById('ins-copy-sid-btn').innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
+    document.getElementById('ins-copy-sid-btn').innerHTML = `${ICONS.copy}<span>会话 ID</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
     document.querySelector('.ins-edit-btn').innerHTML = ICONS.pencil;
     document.getElementById('ins-close-btn').innerHTML = ICONS.close;
@@ -7605,14 +7605,17 @@ SOFTWARE.
       '已归档': r=>r.archived
     };
     openModal(`<div class="picker-head"><strong>快速查找任务与对话</strong><button class="mini-tool" data-action="close-modal" aria-label="关闭">${ICONS.close}</button></div>
-      <input class="finder" data-autofocus id="task-query" placeholder="搜索全部项目、任务、会话、机器或模型" aria-label="查找任务">
+      <input class="finder" data-autofocus id="task-query" placeholder="搜索项目、任务、会话 ID、机器或模型" aria-label="查找任务">
       <div class="filters"></div><div class="results"></div><small>置顶与归档不影响原始会话。</small>`);
     const panel = byId('modal-panel'), input = byId('task-query');
     let filter = '全部';
     function draw() {
-      const tasks = deskEntries();
+      const query = input.value.trim();
+      const exactId = query.startsWith(sessionIdPrefix);
+      const tasks = deskEntries().filter(r => !exactId || (!r.unlinked && r.page &&
+        mindflowSessionId(r.page.id,r.node.id) === query));
       const tabs = panel.querySelector('.filters');
-      const match = (r,f)=>f==='已归档' ? r.archived : !r.archived && filters[f](r);
+      const match = (r,f)=>f==='已归档' ? r.archived : (exactId || !r.archived) && filters[f](r);
       tabs.replaceChildren();
       for (const label of Object.keys(filters)) {
         const button = document.createElement('button');
@@ -7626,8 +7629,8 @@ SOFTWARE.
       for (const r of tasks) {
         const {node:n,session:s,item,group,page} = r;
         const host = stripLeadingEmoji(findHostMeta(n.sessionHost || n.host).label);
-        if (!match(r,filter) || ![page?.title,item.label,group,n.title,n.note,host,n.model,n.agent,s?.workspace,s?.title]
-          .join(' ').toLowerCase().includes(input.value.trim().toLowerCase())) continue;
+        if (!match(r,filter) || (!exactId && ![page?.title,item.label,group,n.title,n.note,host,n.model,n.agent,s?.workspace,s?.title]
+          .join(' ').toLowerCase().includes(query.toLowerCase()))) continue;
         const line = document.createElement('div');
         line.className='desk-line';
         const row=document.createElement('button');
@@ -9125,12 +9128,11 @@ SOFTWARE.
     byId('ins-orca-btn').hidden=Boolean(ui.snap.nativeOnly || node.planId || legacy || direct);
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
-      copySidBtn.hidden = !node.orcaSessionId || legacy || direct;
+      copySidBtn.hidden = false;
+      copySidBtn.dataset.pageId = page.id;
       copySidBtn.dataset.nodeId = node.id;
-      copySidBtn.dataset.orcaSid = direct?'':node.orcaSessionId || '';
-      copySidBtn.title = !direct && node.orcaSessionId
-        ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
-        : '';
+      copySidBtn.title = '复制 MindFlow 会话 ID（⌘/Ctrl + K 查找）' +
+        (!direct && !legacy && node.orcaSessionId ? ' · 按住 Shift 点击复制 Orca ID' : '');
     }
     if (legacy) {
       const details=byId('task-details');
@@ -9933,6 +9935,12 @@ SOFTWARE.
       renderAll(true);
       if (ui.inspectorNodeId===nodeId) void refreshInspectorChat(true);
     }
+  }
+
+  // Engine handoffs can replace the execution SID. This key is for navigation only.
+  const sessionIdPrefix = 'mindflow_session_id:';
+  function mindflowSessionId(pageId,nodeId) {
+    return sessionIdPrefix + encodeURIComponent(pageId) + '/' + encodeURIComponent(nodeId);
   }
 
   // Worktree paths are machine-specific. Never match by display name.
@@ -13026,8 +13034,8 @@ SOFTWARE.
           aria-label="${outputLabel}" title="查看${outputLabel}${turn && outputs?' · 历史 '+outputs:''}">${ICONS.file}${count}</button>`:''}
         ${signedOut?`<button type="button" class="card-shortcut login-warning" data-action="open-model-popover" data-node-id="${esc(node.id)}">模型未登录 · 切换模型 ${ICONS.chevDown}</button>`:''}
         <div class="card-hover-tools">
+          <button class="mini-tool row-copy-id" data-action="copy-session-id" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" title="复制 MindFlow 会话 ID" aria-label="复制 ${esc(title)} 的 MindFlow 会话 ID">${ICONS.copy}</button>
           ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`
-          ${node.orcaSessionId && !isDirectTask(node) ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>`}
         </div>
@@ -20476,23 +20484,16 @@ SOFTWARE.
         if (source?.orcaSessionId) openTaskModal(isDirectTask(source)?'new-handoff':'direct-handoff',source);
         return;
       }
-      if (act === 'copy-orca-id') {
+      if (act === 'copy-session-id') {
         ev.stopPropagation();
-        const page = activePage();
-        const targetNode = page?.nodes?.find(n => n.id === (actionEl.dataset.nodeId || ui.inspectorNodeId));
-        const sid = String(actionEl.dataset.orcaSid || targetNode?.orcaSessionId || '').trim();
-        if (isDirectTask(targetNode) || isDirectTask({orcaSessionId:sid})) return;
-        if (!sid) return showToast('当前任务尚未绑定 Orca 会话，启动后即可复制');
-        const token = sid.startsWith('orca_session_id:') ? sid : `orca_session_id:${sid}`;
-        void copyText(token, `已复制 ${token.slice(0, 24)}…（可粘贴到其他对话引用）`);
-        if (actionEl.id === 'ins-copy-sid-btn') {
-          actionEl.innerHTML = `${ICONS.check}<span>已复制</span>`;
-          clearTimeout(actionEl._copiedTimer);
-          actionEl._copiedTimer = setTimeout(() => {
-            if (actionEl.isConnected) actionEl.innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
-          }, 1400);
+        const page = ui.snap.pages.find(p => p.id === targetPageId);
+        const node = page?.nodes.find(n => n.id === actionEl.dataset.nodeId);
+        if (!node) return showToast('会话已变更，请刷新后重试');
+        if (ev.shiftKey && node.orcaSessionId && !isLegacyCodex(node) && !isDirectTask(node)) {
+          const sid = node.orcaSessionId.replace(/^orca_session_id:/i, '');
+          return void copyText('orca_session_id:' + sid, '已复制 Orca 会话 ID');
         }
-        return;
+        return void copyText(mindflowSessionId(page.id,node.id), '已复制 MindFlow 会话 ID，按 ⌘/Ctrl + K 粘贴查找');
       }
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
       // Clearing the composer can put Stop directly under the pointer that sent the message.

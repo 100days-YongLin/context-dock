@@ -193,12 +193,11 @@
     byId('ins-orca-btn').hidden=Boolean(ui.snap.nativeOnly || node.planId || legacy || direct);
     const copySidBtn = byId('ins-copy-sid-btn');
     if (copySidBtn) {
-      copySidBtn.hidden = !node.orcaSessionId || legacy || direct;
+      copySidBtn.hidden = false;
+      copySidBtn.dataset.pageId = page.id;
       copySidBtn.dataset.nodeId = node.id;
-      copySidBtn.dataset.orcaSid = direct?'':node.orcaSessionId || '';
-      copySidBtn.title = !direct && node.orcaSessionId
-        ? `复制 orca_session_id:${node.orcaSessionId}（粘贴到其他对话即可让 AI 自动去读）`
-        : '';
+      copySidBtn.title = '复制 MindFlow 会话 ID（⌘/Ctrl + K 查找）' +
+        (!direct && !legacy && node.orcaSessionId ? ' · 按住 Shift 点击复制 Orca ID' : '');
     }
     if (legacy) {
       const details=byId('task-details');

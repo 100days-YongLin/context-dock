@@ -1,3 +1,9 @@
+  // Engine handoffs can replace the execution SID. This key is for navigation only.
+  const sessionIdPrefix = 'mindflow_session_id:';
+  function mindflowSessionId(pageId,nodeId) {
+    return sessionIdPrefix + encodeURIComponent(pageId) + '/' + encodeURIComponent(nodeId);
+  }
+
   // Worktree paths are machine-specific. Never match by display name.
   const sessionDirectory = path => String(path || '').normalize('NFC').replace(/\/+$/, '');
 

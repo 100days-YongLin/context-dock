@@ -468,7 +468,7 @@ SOFTWARE.
     addGroup.innerHTML = ICONS.plus;
     addGroup.onclick = openQuickGroup;
     document.getElementById('add-ws-tab-btn').innerHTML = ICONS.plus;
-    document.getElementById('ins-copy-sid-btn').innerHTML = `${ICONS.copy}<span>Orca ID</span>`;
+    document.getElementById('ins-copy-sid-btn').innerHTML = `${ICONS.copy}<span>会话 ID</span>`;
     document.getElementById('ins-orca-btn').innerHTML = `${ICONS.external}<span>Orca 视图</span>`;
     document.querySelector('.ins-edit-btn').innerHTML = ICONS.pencil;
     document.getElementById('ins-close-btn').innerHTML = ICONS.close;

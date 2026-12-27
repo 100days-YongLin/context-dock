@@ -214,8 +214,8 @@
           aria-label="${outputLabel}" title="查看${outputLabel}${turn && outputs?' · 历史 '+outputs:''}">${ICONS.file}${count}</button>`:''}
         ${signedOut?`<button type="button" class="card-shortcut login-warning" data-action="open-model-popover" data-node-id="${esc(node.id)}">模型未登录 · 切换模型 ${ICONS.chevDown}</button>`:''}
         <div class="card-hover-tools">
+          <button class="mini-tool row-copy-id" data-action="copy-session-id" data-page-id="${esc(page.id)}" data-node-id="${esc(node.id)}" title="复制 MindFlow 会话 ID" aria-label="复制 ${esc(title)} 的 MindFlow 会话 ID">${ICONS.copy}</button>
           ${legacy?`<button class="mini-tool danger" data-action="remove-node" data-node-id="${esc(node.id)}">移除</button>`:`
-          ${node.orcaSessionId && !isDirectTask(node) ? `<button class="mini-tool row-copy-id" data-action="copy-orca-id" data-node-id="${esc(node.id)}" data-orca-sid="${esc(node.orcaSessionId)}" title="复制 Orca ID (orca_session_id:${esc(node.orcaSessionId.slice(0, 8))}…)" aria-label="复制 ${esc(title)} 的 Orca ID">${ICONS.copy}</button>` : ''}
           <button class="mini-tool row-edit" data-action="edit-task" data-node-id="${esc(node.id)}" title="编辑任务" aria-label="编辑任务 ${esc(title)}">${ICONS.pencil}</button>
           <button class="mini-tool new-child" data-action="spawn-child-branch" data-node-id="${esc(node.id)}" title="新建子任务，继承当前已有产出" aria-label="新建子任务">${ICONS.plus}</button>`}
         </div>

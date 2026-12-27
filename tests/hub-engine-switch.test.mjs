@@ -262,3 +262,19 @@ test('native Hub HTTP switches without a project binding after reading the exact
   const previous=ok(await call('readChat',{...query,expectedSessionId:second,cursor:{previous:0}}))
   assert.equal(previous.entries[0].text,'fixture')
 })
+
+test('location refusal remains failed and does not relax other Hub guards',t=>{
+  const {live,choose,jobs,current}=fixture(t,'antigravity')
+  Object.assign(live,{state:'failed',lastErrorCode:'DIRECT_LOCATION_UNSUPPORTED'})
+  for(const patch of [{lastErrorCode:undefined},{lastErrorCode:'DIRECT_LOGIN_REQUIRED'},
+      {busy:true},{hasPendingApproval:true},{hasPendingQueue:true},{sessionOccupied:true},{runtime:'orca'}]){
+    const original={...live}
+    Object.assign(live,patch)
+    assert.throws(()=>choose('codex'))
+    for(const key of Object.keys(patch)) live[key]=original[key]
+  }
+  assert.equal(choose('codex').effective.agent,'codex')
+  assert.equal(current().agent,'antigravity')
+  assert.equal(live.state,'failed')
+  assert.deepEqual(jobs,[])
+})

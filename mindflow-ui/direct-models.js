@@ -173,6 +173,11 @@
       node.executionPending,node.executionWorkerId,node.executionAgent,node.executionModel,node.executionEffort]);
   }
 
+  function locationRefusal(row,state) {
+    return state==='failed' && row.runtime==='direct' && row.agent==='antigravity' &&
+      row.lastErrorCode==='DIRECT_LOCATION_UNSUPPORTED';
+  }
+
   function engineSwitchIssue(page,node,host,agent) {
     if (!ui.snap.nativeOnly || !node.orcaSessionId || !(isDirectTask(node) || nativePending(node)) ||
         !['codex','antigravity'].includes(agent)) return '请先确认原会话和执行设备。';
@@ -182,10 +187,12 @@
     if (ui.hubDisconnected || ui.snap.remoteUnavailable || !host.online) return '原执行设备离线，请恢复连接。';
     if (node.messageQueue?.length || node.hasPendingQueue || node.queuePaused || node.queueFailure || node.queueResumeKey || node.journal?.hasPendingQueue)
       return '请先处理待发队列，再切换引擎。';
+    const state=node.liveState || node.state || 'idle';
     if (ui.busyNodes.has(node.id) || pendingNodeEdits.has(node.id) || node.sessionOccupied || node.pendingQuestionKey ||
         (isDirectTask(node) && node.liveState==='offline') ||
         node.hasPendingApproval || node.busy || node.running || node.working || node.dispatching || node.launching || node.dispatchAt ||
-        ['running','sending'].includes(node.planStepState) || !['idle','done','interrupted','cancelled','stopped','offline'].includes(node.liveState || node.state || 'idle'))
+        ['running','sending'].includes(node.planStepState) ||
+        (!['idle','done','interrupted','cancelled','stopped','offline'].includes(state) && !locationRefusal(node,state)))
       return '请等待原会话空闲后再切换引擎。';
     const issue=nativeSwitchIssue(node);
     if (issue) return issue;
@@ -210,7 +217,7 @@
         (chat.agent && chat.agent!==agent) || chat.offline || chat.archived || chat.private || chat.hidden ||
         chat.readOnly || !Array.isArray(chat.entries))
       throw Error('未能核对原设备上的会话历史，请刷新后再切换。');
-    if (!['idle','done','stopped','interrupted','cancelled'].includes(chat.state) ||
+    if ((!['idle','done','stopped','interrupted','cancelled'].includes(chat.state) && !locationRefusal(chat,chat.state)) ||
         chat.hasPendingQuestion || chat.pendingQuestion || chat.pendingQuestionKey || chat.hasPendingApproval ||
         chat.pendingApproval || chat.sessionOccupied || chat.hasPendingQueue || chat.journal?.hasPendingQueue)
       throw Error('原会话尚未确认空闲，请先核对运行状态和待办。');

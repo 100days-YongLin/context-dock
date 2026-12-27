@@ -33,7 +33,7 @@ const sid='11111111-1111-8111-8111-111111111111'
 const workerId='fixture',target={pageId:'p',nodeId:'n',expectedSessionId:sid}
 const caps={accessLimit:true,accessMode:'default',directEngines:{codex:true,antigravity:true},
  directStatus:{codex:'ready',antigravity:'ready'},directModels:{codex:[{id:'c',isDefault:true}],antigravity:[{id:'a',isDefault:true}]}}
-for(const agent of ['antigravity','codex'])test('Dashboard → Hub → local Worker starts '+agent+' on first ordinary send',async t=>{
+for(const [agent,refused] of [['antigravity',false],['codex',false],['codex',true]])test((refused?'After location refusal: ':'')+'Dashboard → Hub → local Worker starts '+agent+' on first ordinary send',async t=>{
  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'engine-boundary-')))
  const vaultDir=path.join(home,'vault'),cwd=path.join(home,'project'),previous={...process.env}
  for(const dir of [vaultDir,cwd])fs.mkdirSync(dir)
@@ -66,9 +66,29 @@ for(const agent of ['antigravity','codex'])test('Dashboard → Hub → local Wor
  const call=(action,input)=>dispatchHubAction('mindflow.'+action,input,{localDashboard:true})
  const api=async(route,body)=>(await fetch(hubUrl+'/api/'+route,{method:body?'POST':'GET',
    headers:{authorization:'Bearer fixture-secret'},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)})).json()
+ const failure=refused?{state:'failed',lastError:'地区不支持',lastErrorCode:'DIRECT_LOCATION_UNSUPPORTED',failureKey:'one:3'}:{}
  const beat=await api('worker/heartbeat',{workerId,capabilities:caps,agents:[
-   {orcaSessionId:sid,agent:source,runtime:'direct',cwd,folderPath:cwd,state:'done',updatedAt:100}]})
+   {orcaSessionId:sid,agent:source,runtime:'direct',cwd,folderPath:cwd,state:'done',updatedAt:100,...failure}]})
  assert.deepEqual(beat.jobs,[])
+ if(refused){
+   const snap=buildSnapshot(),card=snap.pages[0].nodes[0]
+   assert.equal(card.liveState,'failed')
+   assert.equal(card.lastErrorCode,failure.lastErrorCode)
+   assert.equal(snap.orcaSessions.find(a=>a.orcaSessionId===sid).lastErrorCode,failure.lastErrorCode)
+   const js=fs.readFileSync(new URL('../mindflow-ui/direct-models.js',import.meta.url),'utf8')
+   const {engineSwitchIssue,verifyEngineHistory}=vm.runInNewContext(
+     js.slice(js.indexOf('  function locationRefusal'),js.indexOf('  function engineSnapshotMatches'))+
+     ';({engineSwitchIssue,verifyEngineHistory})',{ui:{snap,busyNodes:new Set()},pendingNodeEdits:new Set(),
+       isDirectTask:n=>n.runtime==='direct',nativePending:()=>false,nativeSwitchIssue:()=>''})
+   const issue=patch=>engineSwitchIssue(snap.pages[0],{...card,...patch},{...caps,id:workerId,online:true},agent)
+   assert.equal(issue({}),'')
+   for(const patch of [{lastErrorCode:undefined},{agent:'codex'},{queuePaused:true},{busy:true},{hasPendingApproval:true}])
+     assert.ok(issue(patch))
+   const check=patch=>verifyEngineHistory({...node,...failure,entries:[],...patch},target,workerId,source)
+   check({})
+   for(const patch of [{lastErrorCode:'DIRECT_LOGIN_REQUIRED'},{hasPendingQueue:true},{pendingQuestion:true}])
+     assert.throws(()=>check(patch))
+ }
  const select={...target,workerId,agent,model:'default',effort:'',includeChildren:false,backgroundBrowser:false}
  const configure=input=>call('configureExecution',input)
  for(const bad of [{agent:'other'},{includeChildren:true},{workerId:'other'},{expectedSessionId:'stale'},{model:'unknown'}])

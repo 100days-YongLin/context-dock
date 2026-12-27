@@ -575,6 +575,7 @@ function buildLocalSnapshot(root,raw,vaultSnap,catalog,index,liveAgentMap,summar
       lastPreview: a.lastAssistantMessage ? String(a.lastAssistantMessage).replace(/\s+/g, ' ').trim().slice(0, 96) : '',
       agent: a.agent || 'antigravity',
       state: a.state || 'done', lastError:a.lastError, failureKey:a.failureKey,
+      ...(a.lastErrorCode==='DIRECT_LOCATION_UNSUPPORTED' && {lastErrorCode:a.lastErrorCode}),
       hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
       repo: a.repo || '',
       model: a.model || '',

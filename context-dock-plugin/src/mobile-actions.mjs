@@ -261,7 +261,9 @@ function engineIdle(n,owner) {
   const idle=row=>!row || (!restricted(row) && !pending(row) && !blocked(row) && !row.hasPendingApproval &&
     !row.pendingApproval && !row.hasPendingQueue && !row.journal?.hasPendingQueue && !row.queueResumeKey &&
     !row.steerTurnId && !row.dispatchAt && !row.running && !row.busy && !row.working && !row.dispatching && !row.launching &&
-    ['idle','done','interrupted','cancelled','stopped'].includes(row.liveState || row.state || 'idle'))
+    (['idle','done','interrupted','cancelled','stopped'].includes(row.liveState || row.state || 'idle') ||
+      ((row.liveState || row.state)==='failed' && row.runtime==='direct' && row.agent==='antigravity' &&
+        row.lastErrorCode==='DIRECT_LOCATION_UNSUPPORTED')))
   return configurable(n,owner) && valid(n.orcaSessionId) && valid(host) && !['local','auto'].includes(host) &&
     !owner.uncertain && owner.device?.online===true && (!n.workDirHost || n.workDirHost===host) &&
     (!n.executionPending || n.executionWorkerId===host) && idle(n) && idle(session) &&

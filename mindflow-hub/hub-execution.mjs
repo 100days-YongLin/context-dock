@@ -5,7 +5,7 @@ import {requireManaged} from './codex-native.mjs'
 import {isDirectSid} from './direct-store.mjs'
 import {validateDirectModel} from './direct-models.mjs'
 import {progressFor} from './hub-progress.mjs'
-import {idle,owner,sourceOf} from './hub-projects.mjs'
+import {engineIdle,idle,owner,sourceOf} from './hub-projects.mjs'
 import {taskScope,taskLimited} from './hub-access.mjs'
 import {restoredProject} from './worker-projects.mjs'
 
@@ -48,7 +48,7 @@ const publicSetting=n=>{
 export function hubExecution({workers,online,fresh,access,read,save,projects,changed,locked,dispatch,cancelQueuedRun,
   nativeOnly=process.env.MINDFLOW_NATIVE_ONLY==='1',defaultWorker=process.env.MINDFLOW_DEFAULT_WORKER}) {
   const legacy=n=>nativeOnly && n.orcaSessionId && !isDirectSid(n.orcaSessionId)
-  function checkIdle(state,page,n,targetId,ownLock=false) {
+  function checkIdle(state,page,n,targetId,ownLock=false,engine=false) {
     requireManaged(n)
     const sid=n.orcaSessionId
     if (n.planId || n.parentPlanId || n.readOnly || n.handoffFrom || n.sessionBlocked || n.queuePaused ||
@@ -74,7 +74,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     if (online(worker)) {
       const row=worker.queueRows?.get(sid)?.live
       if (!row && targetId===host && projects.local(state,page,n,worker) && projects.archive(page,n)) return
-      if (!fresh(worker) || !row || !worker.agents.includes(row) || !idle(row)) fail('原会话未确认空闲')
+      if (!fresh(worker) || !row || !worker.agents.includes(row) || !(engine ? engineIdle(row) : idle(row))) fail('原会话未确认空闲')
     } else {
       const progress=progressFor(state,n)
       if (!idle(progress) || !projects.saved(state,sourceOf(page,n))?.idle || !projects.archive(page,n)) fail('缺少原会话空闲记录或已同步历史')
@@ -84,7 +84,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
     const root=projects.engineRoot(state,page,node,w)
     if (!root || node.queueResumeKey || node.executionUnconfirmed ||
         (node.executionTarget && node.executionTarget.workerId!==owner(node)) ||
-        !idle({...node,state:node.liveState || node.state || 'idle'}) ||
+        !engineIdle({...node,state:node.liveState || node.state || 'idle'}) ||
         state.deliveryChecks?.[digest(JSON.stringify(['orca',node.orcaSessionId]))])
       fail('请核对原会话、目录和空闲状态')
     return root
@@ -199,7 +199,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
         if (backgroundBrowser && !target.backgroundBrowser) fail('目标设备未就绪后台浏览器')
         validateDirectModel(workers.get(workerId),{agent:agent || 'codex',model,effort})
         for (const n of nodes) {
-          checkIdle(state,page,n,workerId)
+          checkIdle(state,page,n,workerId,false,!!agent)
           if (input.accessLimit!==undefined) n.accessLimit=input.accessLimit
           const config={workerId,model,effort,backgroundBrowser}
           if (agent) {
@@ -251,7 +251,7 @@ export function hubExecution({workers,online,fresh,access,read,save,projects,cha
       fail('接力来源或项目快照已变化，请重新选择')
     if (pin.contextHash && digest(projects.handoff(pin))!==pin.contextHash)
       fail('归档历史已变化，请重新选择')
-    checkIdle(state,page,node,pin.workerId,ownLock)
+    checkIdle(state,page,node,pin.workerId,ownLock,!!pin.agent)
     const why=reason(w,pin.agent)
     if (why || pin.backgroundBrowser && (!w.backgroundBrowser || pin.agent==='antigravity')) fail(why || '后台浏览器不可用')
     validateDirectModel(w,{agent:pin.agent || 'codex',model:pin.model,effort:pin.effort})

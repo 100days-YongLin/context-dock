@@ -94,6 +94,9 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
     } finally { release() }
   }
   rpc.cancel=()=>rpc.notify('session/cancel',{sessionId})
+  // ACP can report a provider rejection as ordinary streamed assistant text.
+  // Bound the candidate and wait for end_turn in case later chunks explain it.
+  let candidate=''
   let received=false
   const names=new Map()
   rpc.event=(method,p)=>{
@@ -103,6 +106,10 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
     prompts.observe(u)
     if (u.sessionUpdate==='agent_message_chunk' && u.content?.type==='text' && u.content.text) {
       received=true
+      if (candidate!==null) {
+        candidate=(candidate+u.content.text).trimStart()
+        if (candidate.length>256) candidate=null
+      }
       emit({kind:'message',role:'assistant',text:u.content.text})
     }
     if (u.sessionUpdate==='tool_call' || u.sessionUpdate==='tool_call_update') {
@@ -115,5 +122,7 @@ export async function runAgy(rpc,{mcp,cwd,prompt,model,effort,images,providerId,
   const result=await prompts.run(blocks)
   await updates
   if (result.stopReason!=='end_turn') throw Error('Antigravity 本轮未正常完成')
+  if (candidate && /^(?:⚠\uFE0F?\s*)?FAILED_PRECONDITION \(code 400\): User location is not supported for the API use\.$/.test(candidate.trimEnd()))
+    throw Object.assign(Error('Antigravity 当前地区不支持 API 调用'),{code:'DIRECT_LOCATION_UNSUPPORTED'})
   if (command && !received) emit({kind:'message',role:'assistant',text:'Antigravity 已结束 /'+command.name+' 指令，未返回文本。'})
 }

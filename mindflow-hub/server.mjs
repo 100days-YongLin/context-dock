@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress} from './hub-progress.mjs'
+import {currentAgents,pruneProgress,progressFor,observeProgress,dispatchedProgress,observeChatProgress,syncAgentHistory} from './hub-progress.mjs'
 import {hubAccess,executionPayload,taskScope} from './hub-access.mjs'
 import {directMessageBinding,freshHeartbeat,isWorkerOnline,openPoll,hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {hubNativePolicy} from './hub-native-policy.mjs'
@@ -614,6 +614,7 @@ export function createStandaloneHub({
         model: a.model || '',
         effort: a.effort || '',
         state: a.state || 'done', lastError:a.lastError, failureKey:a.failureKey,
+        ...(a.lastErrorCode==='DIRECT_LOCATION_UNSUPPORTED' && {lastErrorCode:a.lastErrorCode}),
         hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
         repo: a.repo || '',
         host,hostLabel
@@ -1554,16 +1555,7 @@ export function createStandaloneHub({
                   }
                   else if (!isDirectSid(node.orcaSessionId) && output.state!=='failed' && agent.lastActivityAt && agent.state) output.state=agent.state
                   observeChatProgress(st,saveState,hostWorker.id,node,output)
-                  const key=output.pendingQuestion ? node.orcaSessionId+':'+output.pendingQuestion.ordinal : ''
-                  if (agent.state !== output.state || agent.failureKey!==output.failureKey || agent.lastError!==output.lastError || (agent.pendingQuestionKey || '') !== key) {
-                    agent.pendingQuestionTitle=output.pendingQuestion?.questions?.[0]?.title || ''
-                    agent.hasPendingQuestion=!!key
-                    agent.pendingQuestionKey=key
-                    agent.lastError=output.lastError
-                    agent.failureKey=output.failureKey
-                    agent.state = output.state
-                    broadcastChanged()
-                  }
+                  if (syncAgentHistory(agent,node.orcaSessionId,output)) broadcastChanged()
                 }
               }
             }

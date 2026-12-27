@@ -505,3 +505,15 @@ test('a stale first-turn pin cannot fall through to direct send or queue, or con
   await f.request(run,turn)
   assert.deepEqual(f.calls.filter(c=>c.name===run).map(c=>c.input.expectedEngine),[expectedEngine])
 })
+
+test('mobile manual switch accepts only an idle Antigravity location rejection',async()=>{
+  const f=switching('antigravity','codex')
+  for(const row of [f.node,f.session]) Object.assign(row,{state:'failed',lastErrorCode:'DIRECT_LOCATION_UNSUPPORTED'})
+  f.node.liveState='failed'
+  const input=await f.input()
+  f.session.lastErrorCode='DIRECT_LOGIN_REQUIRED'
+  await assert.rejects(f.request(configure,input))
+  f.session.lastErrorCode=f.node.lastErrorCode
+  assert.equal((await f.request(configure,input)).agent,'codex')
+  assert.ok(!f.calls.some(c=>c.name==='mindflow.runNode'))
+})

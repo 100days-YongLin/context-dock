@@ -89,3 +89,15 @@ export function observeChatProgress(st,save,host,node,chat) {
     return current
   })
 }
+
+// Only apply a live history response after the caller checks heartbeat freshness.
+export function syncAgentHistory(agent,sid,chat) {
+  const questionKey=chat.pendingQuestion ? sid+':'+chat.pendingQuestion.ordinal : ''
+  const {state,failureKey,lastError,lastErrorCode}=chat
+  if (agent.state===state && agent.failureKey===failureKey && agent.lastError===lastError &&
+      agent.lastErrorCode===lastErrorCode && (agent.pendingQuestionKey || '')===questionKey) return false
+  Object.assign(agent,{state,failureKey,lastError,lastErrorCode,
+    pendingQuestionTitle:chat.pendingQuestion?.questions?.[0]?.title || '',
+    hasPendingQuestion:!!questionKey,pendingQuestionKey:questionKey})
+  return true
+}

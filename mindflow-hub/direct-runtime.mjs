@@ -115,6 +115,8 @@ const busy=()=>Object.assign(Error('直连会话正在执行，请加入待发�
 const stopped='直连任务已停止'
 const timedOut='直连任务超时，请核对本轮记录，未自动重试'
 const failed='直连引擎执行失败，请检查本机 CLI、授权和工作目录'
+const locationCode='DIRECT_LOCATION_UNSUPPORTED'
+const locationHint='Antigravity 不支持当前地区的 API 调用，请在本机切换到可用引擎。未自动切换或重发'
 const mismatchCode='DIRECT_MODEL_MISMATCH'
 const mismatchHint='引擎未确认指定的模型或思考强度，已停止执行'
 const loginCode='DIRECT_LOGIN_REQUIRED'
@@ -124,6 +126,7 @@ const resumeHint='原引擎会话无法续接，本地历史已保留。请核�
 function providerFailure(error,providerId) {
   // Older RPC adapters only return a formatted hint. Never store the supplied
   // message, method, numeric RPC code or arbitrary provider error fields.
+  if (error?.code===locationCode) return locationHint
   if (error?.code===mismatchCode) return mismatchHint
   if (error?.code===loginCode || /^(?:initialize|model\/list|thread\/(?:start|resume)|turn\/start|session\/(?:new|load|resume|set_config_option|set_model|prompt)) 失败(?: \(-?\d+\))?，请先在本机登录引擎$/.test(error?.message))
     return loginHint
@@ -414,7 +417,7 @@ function execute(params,token,signal,deadline,release,pending,nodeId,group) {
         reset=true
         error='迁移后的临时引擎会话续接失败，未自动重发。请核对记录，下一条普通消息将携带迁移背景重新开始'
       }
-      if (params.command && error!==loginHint && error!==mismatchHint && error!==resumeHint)
+      if (params.command && error!==locationHint && error!==loginHint && error!==mismatchHint && error!==resumeHint)
         error=cause?.code==='DIRECT_COMMAND_UNSUPPORTED'?unsupported:commandFailed
     }
     try {
@@ -423,6 +426,7 @@ function execute(params,token,signal,deadline,release,pending,nodeId,group) {
         if (!reason && reset && d.providerId===params.providerId) delete d.providerId
         if (pending && !message) d.migrationContextApplied=true
         const code=message===loginHint?loginCode:message===mismatchHint?mismatchCode:
+          message===locationHint?locationCode:
           message===resumeHint?resumeCode:
           message===unsupported?'DIRECT_COMMAND_UNSUPPORTED':
           message===commandFailed?'DIRECT_COMMAND_FAILED':undefined

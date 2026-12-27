@@ -21,6 +21,13 @@ export const idle=a=>a && ['done','idle','stopped','interrupted','cancelled'].in
   !a.sessionOccupied && !a.hasPendingQuestion && !a.pendingQuestion && !a.pendingQuestionKey &&
   !a.hasPendingApproval && !a.pendingApproval && !a.hasPendingQueue && !a.journal?.hasPendingQueue &&
   !a.busy && !a.working && !a.running && !a.dispatching && !a.launching && !a.dispatchAt
+// A location refusal permits only an explicit same-device engine selection.
+export function engineIdle(row) {
+  if (row?.state==='failed' && row.agent==='antigravity' && row.runtime==='direct' &&
+      isDirectSid(row.orcaSessionId) && row.lastErrorCode==='DIRECT_LOCATION_UNSUPPORTED')
+    return idle({...row,state:'idle'})
+  return idle(row)
+}
 const visible=a=>a && !a.repoHidden && !a.hidden && !a.private && !a.archived
 const eligible=n=>n && n.kind!=='resource' && !isCodexThread(n) && n.orcaSessionId && !n.readOnly
 
@@ -149,7 +156,7 @@ export function hubProjects({dataDir,secrets,read,save,workers,fresh,changed,dis
     }
     const live=w.queueRows?.get(sid)?.live
     const dir=node.workDir || (page.projectHost===w.id && page.workDir)
-    if (!live || !visible(live) || !idle(live) || live.orcaSessionId!==sid ||
+    if (!live || !visible(live) || !engineIdle(live) || live.orcaSessionId!==sid ||
         !w.agents.includes(live) || w.agents.filter(a=>a.orcaSessionId===sid).length!==1 ||
         live.agent!==node.agent || (node.launchedAgent && node.launchedAgent!==live.agent) ||
         (node.runtime && node.runtime!=='direct') || (live.runtime && live.runtime!=='direct') ||

@@ -173,7 +173,8 @@ export function taskExecution(node,live,planStates,online,launching) {
   else if (planState==='running' || (pending && (parentRunning || launching))) liveState='working'
   else liveState=planState==='done' || node.planStepState==='done'?'done':'idle'
   const stale=pending && !['working','waiting','blocked'].includes(liveState)
-  const failure=liveState==='failed' ? {lastError:live.lastError || '执行失败',failureKey:live.failureKey} : {}
+  const failure=liveState==='failed' ? {lastError:live.lastError || '执行失败',failureKey:live.failureKey,
+    ...(live.lastErrorCode==='DIRECT_LOCATION_UNSUPPORTED' && {lastErrorCode:live.lastErrorCode})} : {}
   return {liveState,...failure,...(stale && {planStepState:liveState==='done'?'done':undefined})}
 }
 

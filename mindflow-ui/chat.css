@@ -384,6 +384,9 @@
 .browser-actions button:hover { background:var(--pill-hover); color:var(--fg); }
 
 #command-menu[hidden] { display:none; }
+#open-commands[hidden] { display:none; }
+#open-commands { flex:none; width:30px; height:32px; justify-content:center; border-radius:9px; font:600 17px var(--mono); }
+#open-commands[aria-expanded=true] { background:var(--accent-soft); color:var(--accent-fg); }
 #command-menu { max-height:min(285px,42dvh); overscroll-behavior:contain; }
 #command-menu .command-heading,#command-menu small { display:flex; justify-content:space-between; padding:7px 10px; color:var(--muted); font-size:12px; }
 #command-menu button { flex:none; min-height:37px; font-size:13px; }

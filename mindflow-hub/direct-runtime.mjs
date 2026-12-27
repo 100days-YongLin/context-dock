@@ -270,7 +270,7 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
       delete d.lastErrorCode
       delete d.failureKey
       const deadline=Date.now()+timeoutMs()
-      const goal=Boolean(command && /^\/goal(?:\s|$)/.test(command) && !['/goal pause','/goal clear'].includes(command))
+      const goal=Boolean(command && /^\/goal[ \t]+\S/.test(command) && !/^\/goal\s+(pause|clear)\s*$/.test(command))
       Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid,goal,start:d.entries.length}})
       if (agent==='codex' && !command && groupRequest(requestId)) {
         d.active.groupKey=key

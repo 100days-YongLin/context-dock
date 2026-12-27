@@ -77,6 +77,13 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
         const hint=/authenticat|login|unauthorized|sign in/i.test(msg.error.message)?'，请先在本机登录引擎':''
         const code=Number.isInteger(msg.error.code)?' ('+msg.error.code+')':''
         const error=Error(request.method+' 失败'+code+hint)
+        // Codex also uses -32600 for missing threads. Match the rejected
+        // method itself, never the numeric code alone or the expected list.
+        if (/^thread\/goal\/(get|set|clear)$/.test(request.method) && !('result' in msg) &&
+            (msg.error.code===-32601 || (msg.error.code===-32600 &&
+             typeof msg.error.message==='string' &&
+             msg.error.message.startsWith('Invalid request: unknown variant `'+request.method+'`'))))
+          error.code='DIRECT_COMMAND_UNSUPPORTED'
         if (!hint && !('result' in msg) && msg.error.data==null && typeof msg.error.message==='string') {
           if (msg.error.code===-32601) error.resumeRejection='unsupported'
           if (msg.error.code===-32001 && /^server overloaded[;,] retry later\.?$/i.test(msg.error.message))

@@ -2,10 +2,15 @@ import {codexModels} from './direct-catalog.mjs'
 import {nativeCommands,unsupported} from './direct-command.mjs'
 
 const statuses={active:'激活',paused:'暂停',blocked:'受阻',usageLimited:'用量受限',budgetLimited:'预算已用完',complete:'已完成'}
+function checkedGoal(goal,threadId) {
+  if (goal?.threadId!==threadId || typeof goal.objective!=='string' || !goal.objective.trim() ||
+      !Object.hasOwn(statuses,goal.status)) throw Error('目标回执无效')
+  return goal
+}
 function goalText(goal) {
   if (!goal) return '当前会话没有目标。'
   return ['目标状态 · '+(statuses[goal.status] || '未知'),goal.objective,
-    Number.isFinite(goal.tokensUsed)?'已用 '+goal.tokensUsed+' tokens':''].filter(Boolean).join('\n')
+    Number.isSafeInteger(goal.tokensUsed) && goal.tokensUsed>=0?'已用 '+goal.tokensUsed+' tokens':''].filter(Boolean).join('\n')
 }
 
 // Metadata operations must not resume an active goal or create an empty,
@@ -43,15 +48,17 @@ export async function codexQuery(rpc,{command,cwd,providerId:threadId,model,onCo
       message(total!=null?'会话累计 '+total+' tokens':'当前引擎未提供该会话的 token 用量。')
     }
   } else if (name==='goal' && !arg) {
-    message(goalText(threadId?(await rpc.call('thread/goal/get',{threadId})).goal:null))
+    const goal=threadId?(await rpc.call('thread/goal/get',{threadId})).goal:null
+    message(goalText(goal===null?null:checkedGoal(goal,threadId)))
   } else if (name==='goal' && (arg==='pause' || arg==='clear')) {
     if (!threadId) message(goalText(null))
     else if (arg==='clear') {
       const {cleared}=await rpc.call('thread/goal/clear',{threadId,origin:'user'})
+      if (typeof cleared!=='boolean') throw Error('清除未确认')
       message(cleared?'目标已清除。':goalText(null))
     } else {
       const {goal}=await rpc.call('thread/goal/set',{threadId,origin:'user',status:'paused'})
-      if (goal?.status!=='paused') throw Error('暂停未确认')
+      if (checkedGoal(goal,threadId).status!=='paused') throw Error('暂停未确认')
       message(goalText(goal))
     }
   } else {
@@ -67,7 +74,7 @@ export async function codexQuery(rpc,{command,cwd,providerId:threadId,model,onCo
 export async function runCodexCommand(rpc,{command,threadId,message,answer,render}) {
   const compact=command.name==='compact'
   const done=Promise.withResolvers()
-  let turnId,goal,started=false,compacted=false,timer,stopping=false
+  let turnId,lastTurnId,goal,started=false,compacted=false,timer,stopping=false
   function waitForTurn() {
     clearTimeout(timer)
     timer=setTimeout(()=>done.resolve(false),15000)
@@ -81,7 +88,11 @@ export async function runCodexCommand(rpc,{command,threadId,message,answer,rende
     // Resume replays the previous paused goal before the new active update.
     // Never finish a command from a snapshot that predates its first turn.
     if (method==='thread/goal/updated' && !compact && started) {
-      goal=p.goal
+      if (p.turnId!=null && p.turnId!==(turnId || lastTurnId)) return
+      const update=checkedGoal(p.goal,threadId)
+      const objective=command.arg==='resume'?goal?.objective:command.arg
+      if (objective && update.objective!==objective) return
+      goal=update
       if (!turnId && goal.status!=='active') done.resolve(true)
       return
     }
@@ -94,6 +105,7 @@ export async function runCodexCommand(rpc,{command,threadId,message,answer,rende
     if (!turnId || (p.turnId || p.turn?.id)!==turnId) return
     if (method==='item/completed' && p.item.type==='contextCompaction') compacted=true
     if (method==='turn/completed') {
+      lastTurnId=turnId
       turnId=null
       if (p.turn.status!=='completed') done.resolve(false)
       else if (compact) done.resolve(compacted)
@@ -115,8 +127,10 @@ export async function runCodexCommand(rpc,{command,threadId,message,answer,rende
       const params={threadId,status:'active',origin:'user'}
       if (command.arg!=='resume') params.objective=command.arg
       const result=await rpc.call('thread/goal/set',params)
-      goal ??= result.goal
-      if (!goal || result.goal?.status!=='active') throw Error('目标未激活')
+      const accepted=checkedGoal(result.goal,threadId)
+      if (accepted.status!=='active' || (params.objective && accepted.objective!==params.objective) ||
+          (goal && goal.objective!==accepted.objective)) throw Error('目标未激活')
+      goal ??= accepted
     }
     if (!turnId) waitForTurn()
     if (!await done.promise) throw Error('未确认指令完成')

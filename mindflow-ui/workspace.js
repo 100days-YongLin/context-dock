@@ -334,6 +334,7 @@
     const add = byId('add-chat-context');
     add.dataset.nodeId = node.id;
     if (!add.firstElementChild) add.innerHTML=ICONS.plus;
+    byId('open-commands').hidden=!isDirectTask(node) || !!node.handoffFrom || !!node.planId;
 
     for (const [element,html] of [[byId('ins-meta'),controls],[byId('task-inputs'),inputsHtml]]) {
       if (element.dataset.sig !== html) { element.innerHTML = html; element.dataset.sig = html; }

@@ -10,7 +10,8 @@ const fs=require('node:fs')
 const send=data=>console.log(JSON.stringify(data))
 const threadId='fixture',sessionId=threadId
 const event=(method,params)=>send({method,params:{threadId,...params}})
-const goal=status=>({threadId,objective:'sample',status,tokensUsed:42})
+let objective='sample'
+const goal=status=>({threadId,objective,status,tokensUsed:42})
 const turn=(id,status)=>event(status==='inProgress'?'turn/started':'turn/completed',{turn:{id,status}})
 const catalog=(id,names)=>event('session/update',{sessionId:id,update:{sessionUpdate:'available_commands_update',availableCommands:names.map(name=>({name}))}})
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
@@ -20,15 +21,23 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   if (method==='initialize') reply({agentCapabilities:{loadSession:true}})
   if (method==='thread/start' || method==='thread/resume') reply({thread:{id:threadId}})
   if (method==='thread/read') reply({thread:{id:threadId,model:'example',status:{type:'idle'}}})
+  if (method?.startsWith('thread/goal/') && process.env.GOAL_REPLY) {
+    const fixture=JSON.parse(process.env.GOAL_REPLY)
+    if (fixture.unknown) return send({id,error:{code:-32600,message:'Invalid request: unknown variant '+String.fromCharCode(96)+method+String.fromCharCode(96)+', expected one of ...'}})
+    return send({id,...fixture})
+  }
   if (method==='thread/goal/get') reply({goal:goal('paused')})
   if (method==='thread/goal/clear') reply({cleared:true})
   if (method==='thread/goal/set') {
     if (p.status==='paused') return reply({goal:goal('paused')})
     event('thread/goal/updated',{goal:goal('paused')})
+    objective=p.objective || objective
     reply({goal:goal('active')})
     turn('one','inProgress')
     event('item/agentMessage/delta',{turnId:'one',itemId:'a',delta:'first'})
     event('thread/goal/updated',{goal:goal('active')})
+    event('thread/goal/updated',{turnId:'stale',goal:goal('complete')})
+    event('thread/goal/updated',{turnId:'one',goal:{...goal('complete'),objective:'old'}})
     turn('one','completed')
     turn('two','inProgress')
     if (p.objective==='stop') return send({id:99,method:'item/commandExecution/requestApproval',params:{threadId,turnId:'two',command:'sample'}})
@@ -145,4 +154,37 @@ test('ACP filters early and late catalogs, sends raw advertised commands, and ne
   process.env.FAIL='1'
   await assert.rejects(run('/compact',agy),{code:'DIRECT_COMMAND_FAILED'})
   assert.doesNotMatch(events.join(''),/private-path|private-workflow/)
+})
+
+test('Codex missing goal methods never fall back to chat or retry a mutation',async t=>{
+  const {run,calls,events}=setup(t)
+  for (const [cmd,method] of [['/goal','get'],['/goal sample','set'],['/goal pause','set'],['/goal resume','set'],['/goal clear','clear']]) {
+    process.env.GOAL_REPLY=JSON.stringify(method==='get'?{unknown:true}:{error:{code:-32601,message:'Method not found'}})
+    await assert.rejects(run(cmd),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+    assert.match(events.at(-1),/不支持/)
+    assert.equal(calls().at(-1).method,'thread/goal/'+method)
+  }
+  assert.equal(calls().filter(c=>c.method.startsWith('thread/goal/')).length,5)
+  assert.ok(!calls().some(c=>c.method==='turn/start'))
+})
+
+test('Codex goal requires a native receipt for this thread and objective',async t=>{
+  const {run,events,calls}=setup(t)
+  const goal={threadId:'fixture',objective:'sample',status:'paused'}
+  for (const [cmd,response] of [
+    ['/goal',{error:{code:-32600,message:'thread not found'}}],
+    ['/goal',{result:{}}],
+    ['/goal pause',{result:{goal:{...goal,threadId:'foreign'}}}],
+    ['/goal clear',{result:{cleared:'true'}}],
+    ['/goal new',{result:{goal:{...goal,status:'active'}}}],
+    ['/goal resume',{result:{goal}}]
+  ]) {
+    process.env.GOAL_REPLY=JSON.stringify(response)
+    await assert.rejects(run(cmd),{code:'DIRECT_COMMAND_FAILED'})
+  }
+  assert.ok(events.every(text=>text.includes('未能完成')))
+  process.env.GOAL_REPLY=JSON.stringify({result:{goal:null}})
+  await run('/goal')
+  assert.match(events.at(-1),/没有目标/)
+  assert.ok(!calls().some(c=>c.method==='turn/start'))
 })

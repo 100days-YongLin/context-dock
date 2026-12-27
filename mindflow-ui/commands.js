@@ -1,6 +1,7 @@
   // Read only the active conversation's capabilities. Never inspect quoted history or mounted context.
   const directCommands=(()=>{
     const menu=byId('command-menu');
+    const trigger=byId('open-commands');
     const labels={goal:'查看或设置目标',status:'查看当前状态',compact:'压缩会话上下文',skills:'查看技能',model:'查看模型',usage:'查看用量',help:'查询可用指令'};
     const goals={pause:'暂停目标',resume:'继续目标',clear:'清除目标'};
     let items=[],index=0,owner='',dismissed=false;
@@ -30,6 +31,7 @@
       return '';
     }
     function hide() {
+      trigger.setAttribute('aria-expanded','false');
       items=[];menu.hidden=true;menu.replaceChildren();
       composer.removeAttribute('aria-activedescendant');
       composer.removeAttribute('aria-controls');
@@ -44,26 +46,45 @@
         }
       }
     }
-    function update() {
+    function shortcuts(node,names,running,value) {
+      const options=[];
+      const draft=value.trim() && !value.startsWith('/');
+      if (names.includes('goal')) {
+        if (!running) options.push(['/goal 目标内容',draft?'将草稿设为目标':'设置目标','/goal '+(draft?value:'')]);
+        if (!draft && node.agent==='codex') {
+          if (!running) options.push(['/goal','查看当前目标','/goal']);
+          for (const [key,label] of Object.entries(goals)) {
+            if (!running || key==='pause') options.push(['/goal '+key,label]);
+          }
+        }
+      }
+      if (!draft && !running) for (const name of names) {
+        if (name!=='goal') options.push(['/'+name,labels[name]]);
+      }
+      return options;
+    }
+    function update(palette=false) {
       const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
       const value=composer.value;
       if (dismissed || document.activeElement!==composer || !ui.inspectorOpen || composer.readOnly ||
-          !isDirectTask(node) || node.handoffFrom || node.planId || !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value)) return hide();
+          !isDirectTask(node) || node.handoffFrom || node.planId || (!palette && !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value))) return hide();
       const names=allowed(node);
       const running=node.agent==='codex' && ['working','waiting','blocked'].includes(node.liveState);
-      const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names,running]);
+      const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names,running,palette]);
       if (!menu.hidden && key===owner) return;
       owner=key;
       const goal=node.agent==='codex' && value.startsWith('/goal ') && names.includes('goal');
-      items=(goal?Object.entries(running?{pause:goals.pause}:goals).map(([k,v])=>['/goal '+k,v]):names.map(k=>['/'+k,k==='goal' && node.agent==='antigravity'?'设置目标 · 需填写内容':labels[k]]))
+      items=palette?shortcuts(node,names,running,value):
+        (goal?Object.entries(running?{pause:goals.pause}:goals).map(([k,v])=>['/goal '+k,v]):names.map(k=>['/'+k,k==='goal' && node.agent==='antigravity'?'设置目标 · 需填写内容':labels[k]]))
         .filter(([name])=>name.startsWith(value) && name!==value);
-      if (!items.length && value!=='/') return hide();
+      if (!items.length && value!=='/' && !palette) return hide();
       index=0;
       menu.innerHTML=`<div class="command-heading">直连指令 <span>${directAgentName(node.agent)}</span></div>`+
         (items.map(([name,description],i)=>`<button type="button" class="at-item" id="command-${i}" role="option" data-index="${i}">
-          <code>${name}</code><span>${description}</span></button>`).join('') || '<small>当前引擎未报告可用指令</small>')+
-        (goal && !running?'<small>也可直接输入目标文本</small>':'');
+          <code>${name}</code><span>${description}</span></button>`).join('') || (running?'<small>任务运行中，结束后可使用其他指令</small>':'<small>当前没有可用指令</small>'))+
+        (goal && !running?'<small>也可直接输入目标文本</small>':palette && items.length?'<small>选择后填入输入框，发送后生效</small>':'');
       menu.hidden=false;
+      trigger.setAttribute('aria-expanded','true');
       composer.setAttribute('aria-controls',menu.id);
       selected();
     }
@@ -71,10 +92,20 @@
       const item=items[i];
       if (!item) return;
       hide();
-      composer.value=item[0]+(item[0]==='/goal'?' ':'');
+      composer.value=item[2] ?? item[0]+(item[0]==='/goal'?' ':'');
       composer.focus();
       composer.dispatchEvent(new Event('input',{bubbles:true}));
     }
+    trigger.onmousedown=e=>e.preventDefault();
+    trigger.onclick=()=>{
+      if (!menu.hidden) return hide();
+      if (composer.value.startsWith('/') && composer.value!=='/') {
+        composer.focus();dismissed=false;update();
+        if (menu.hidden) showToast('请先完成或清空当前输入');
+        return;
+      }
+      composer.focus();dismissed=false;update(true);
+    };
     menu.onmousedown=e=>e.preventDefault();
     menu.onclick=e=>{const b=e.target.closest('button');if (b) apply(Number(b.dataset.index));};
     composer.addEventListener('input',()=>{dismissed=false;update();});

@@ -3478,6 +3478,46 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .device-settings [role=alert] { color:var(--amber-fg); }
 .device-settings [role=alert]:empty { display:none; }
 .device-list .device-engines { display:block; font-weight:400; margin-top:3px; }
+
+#quota-button { gap:4px; margin-left:3px; position:relative; color:var(--accent-fg); }
+#quota-button::before { content:""; position:absolute; left:-3px; height:14px; border-left:1px solid var(--border-strong); }
+#quota-button[aria-expanded=true] { background:var(--accent-soft); }
+#quota-panel {
+  position:fixed; inset:auto auto 56px 14px; z-index:110; margin:0; padding:0;
+  width:min(328px,calc(100vw - 28px)); max-height:min(540px,calc(100dvh - 72px));
+  background:var(--card); color:var(--fg); border:1px solid var(--border-strong);
+  border-radius:16px; box-shadow:var(--shadow-pop); font:13px/1.5 var(--font); overflow:hidden;
+}
+#quota-panel[open] { display:flex; flex-direction:column; }
+#quota-panel :is(header,label,h3,.quota-window>div) { display:flex; align-items:center; gap:8px; }
+#quota-panel header { padding:12px 12px 8px 16px; }
+#quota-title { font-size:15px; font-weight:650; margin-right:auto; }
+#quota-panel button { background:none; border:0; border-radius:7px; height:28px; color:var(--fg-2); cursor:pointer; display:grid; place-items:center; font:inherit; }
+#quota-panel button:hover { background:var(--pill-hover); }
+#quota-panel #quota-refresh { color:var(--accent-fg); padding:0 8px; font-weight:550; }
+#quota-panel button:disabled { opacity:.55; cursor:default; }
+#quota-close { width:28px; }
+#quota-close svg { width:16px; height:16px; }
+#quota-panel label { padding:0 16px 14px; font-size:12px; color:var(--fg-2); }
+#quota-host { min-width:0; flex:1; text-overflow:ellipsis; border:1px solid var(--border); background:var(--recessed); color:var(--fg); font:inherit; border-radius:8px; padding:6px 8px; }
+#quota-results { overflow:auto; overscroll-behavior:contain; border-top:1px solid var(--border); padding:14px 16px; color:var(--fg-2); font-variant-numeric:tabular-nums; }
+#quota-results:focus-visible { outline-offset:-3px; }
+#quota-results section+section { margin-top:16px; padding-top:14px; border-top:1px solid var(--border); --quota-bar:var(--violet); }
+#quota-results h3 { font-size:14px; color:var(--fg); margin:0; }
+#quota-results h3::before { content:""; width:8px; height:8px; background:var(--quota-bar,var(--accent)); border-radius:50%; }
+#quota-results small { font-size:11.5px; color:var(--muted); margin-left:auto; font-weight:400; }
+#quota-results p { margin:8px 0 0; }
+.quota-window { margin-top:11px; font-size:12px; }
+.quota-window span { overflow-wrap:anywhere; }
+.quota-window b { margin-left:auto; color:var(--fg); white-space:nowrap; font-weight:600; }
+.quota-window meter { width:100%; height:6px; display:block; margin:5px 0; appearance:none; background:var(--pill); border:0; border-radius:6px; }
+.quota-window meter::-webkit-meter-bar { background:transparent; border:none; height:6px; }
+.quota-window meter::-webkit-meter-optimum-value { background:var(--quota-bar,var(--accent)); border-radius:6px; }
+.quota-window meter::-moz-meter-bar { background:var(--quota-bar,var(--accent)); border-radius:6px; }
+@media (max-width:380px) {
+  #quota-button { gap:2px; }
+  .zoom-hud .zoom-btn { padding-inline:4px; }
+}
 </style>
 </head>
 <body>
@@ -3509,6 +3549,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   </nav>
 
   <div id="project-loading" role="status" hidden></div>
+  <dialog id="quota-panel" aria-labelledby="quota-title">
+    <header>
+      <strong id="quota-title">剩余额度</strong>
+      <button id="quota-refresh" type="button">刷新</button>
+      <button id="quota-close" type="button" aria-label="关闭额度详情"></button>
+    </header>
+    <label>执行机<select id="quota-host"></select></label>
+    <div id="quota-results" role="status" aria-live="polite" tabindex="0"></div>
+  </dialog>
   <main id="stage" class="stage">
     <div id="map-area">
     <button class="icon-pill-btn primary" id="first-task" data-action="add-root-task" hidden>＋ 创建首个 AI 任务</button>
@@ -3533,6 +3582,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
       <button id="zoom-readout" class="zoom-btn" data-action="zoom-reset" title="复位画布视图">100%</button>
       <button class="zoom-btn" data-action="zoom-in" title="放大">+</button>
       <button class="zoom-btn reset-layout" data-action="reset-layout">自动排列</button>
+      <button type="button" class="zoom-btn" id="quota-button" title="查看执行机剩余额度" aria-label="查看执行机剩余额度" aria-expanded="false" aria-controls="quota-panel" aria-haspopup="dialog">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.4 17a10 10 0 1 1 17.2 0M12 5v2M5 9l1.5 1.5M12 15l5-6"/><circle cx="12" cy="15" r="1.6"/></svg><span>额度</span>
+      </button>
     </div>
 
     </div>
@@ -6419,7 +6471,7 @@ SOFTWARE.
         throw Error('请在目标设备运行 agy login');
       input={agent:'antigravity',host:input.host};
     }
-    const execution=name==='mindflow.executionCatalog' || name==='mindflow.configureExecution';
+    const execution=name==='mindflow.getQuota' || name==='mindflow.executionCatalog' || name==='mindflow.configureExecution';
     if (access) {
       if (!accessDashboard()) throw Error('仅限本机 Dashboard 管理直连权限');
       const write=name==='mindflow.setAccessMode';
@@ -6466,7 +6518,7 @@ SOFTWARE.
     // The local Dashboard waits up to 55 seconds for the macOS permission dialog.
     const timeoutMs=name==='mindflow.setAccessMode' ? 65000 : directLogin ? 35000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
       isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
-      ['mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
+      ['mindflow.getQuota','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
     function checked(output) {
       if (engineKey) {
@@ -11026,6 +11078,103 @@ SOFTWARE.
     if (disconnect) disconnect.onclick=()=>apply({enabled:false});
   }
 
+  // Quotas never enter snapshots or browser storage. The engine owns the short cache.
+  function bindQuotaPanel() {
+    const button=byId('quota-button'),panel=byId('quota-panel'),hostSelect=byId('quota-host');
+    const refresh=byId('quota-refresh'),results=byId('quota-results'),close=byId('quota-close');
+    close.innerHTML=ICONS.close;
+    let revision=0,scope='';
+    const times=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'});
+    const dates=new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    const stamp=n=>Number.isSafeInteger(n) && n>=1e12 && n<1e13;
+    const notices=new Map([['unsupported','暂不支持查询'],['missing','未安装'],['signed-out','未登录'],['error','查询失败，请刷新重试']]);
+    function engine(name,data) {
+      const rows=[];
+      if (data?.status==='ready' && Array.isArray(data.windows)) {
+        for (const w of data.windows.slice(0,32)) {
+          const pct=w?.remainingPercent,n=w?.remainingCount;
+          const percent=Number.isFinite(pct) && pct>=0 && pct<=100;
+          if (!percent && !(Number.isSafeInteger(n) && n>=0)) continue;
+          const label=typeof w.label==='string' && w.label.trim()?w.label.slice(0,80):'窗口 '+(rows.length+1);
+          const value=percent?pct+'%':n.toLocaleString('zh-CN')+' 次';
+          rows.push(`<div class="quota-window"><div><span>${esc(label)}</span><b>剩余 ${value}</b></div>
+            ${percent?`<meter min="0" max="100" value="${pct}" aria-label="${esc(label)}剩余百分比"></meter>`:''}
+            ${stamp(w.resetsAt)?`<small>${dates.format(w.resetsAt)} 重置</small>`:''}</div>`);
+        }
+      }
+      return `<section><h3>${name}${stamp(data?.checkedAt)?`<small>${times.format(data.checkedAt)} 查询</small>`:''}</h3>
+        ${rows.join('') || '<p>'+(notices.get(data?.status) || '暂无可用额度信息')+'</p>'}</section>`;
+    }
+    function devices() {
+      const snap=ui.snap;
+      if (!snap || snap.remoteUnavailable || ui.hubDisconnected) return [];
+      const remote=snap.hubMode==='standalone' || snap.hubMode==='remote-bridged' || snap.hubConfig?.enabled;
+      return deviceHosts(snap).filter(h=>remote ? h.id!=='local' && (!h.kind || h.kind==='worker') : h.id==='local');
+    }
+    function signature() {
+      return JSON.stringify([ui.snap?.hubMode,ui.snap?.hubConfig?.hubUrl,devices().map(h=>[h.id,h.online,h.label])]);
+    }
+    function dismiss(focus=true) {
+      revision++;
+      panel.close();
+      results.replaceChildren();
+      button.setAttribute('aria-expanded','false');
+      if (focus) button.focus({preventScroll:true});
+    }
+    ui.syncQuota=()=>{ if (panel.open && scope!==signature()) dismiss(false); };
+    async function query() {
+      const host=hostSelect.value,seq=++revision;
+      const selected=devices().find(h=>h.id===host);
+      if (document.activeElement===refresh) hostSelect.focus({preventScroll:true});
+      refresh.disabled=true;
+      results.scrollTop=0;
+      if (!selected?.online) {
+        results.textContent=selected?'执行机离线，连接后再查询。':'暂无可查询的执行机。';
+        return;
+      }
+      results.textContent='正在查询，可能需要几秒…';
+      let data;
+      try { data=await callHub('mindflow.getQuota',{host}); } catch {}
+      if (seq!==revision || !panel.open) return;
+      if (scope!==signature()) return dismiss(false);
+      refresh.disabled=false;
+      if (data?.host!==host) {
+        results.textContent='无法确认该设备的额度，请刷新重试。';
+        return;
+      }
+      results.innerHTML=engine('Codex',data.codex)+engine('Antigravity',data.antigravity);
+    }
+    button.addEventListener('click',()=>{
+      if (panel.open) return dismiss();
+      const hosts=devices(),page=activePage(),node=resolveSelectedNodeInPage(page);
+      const preferred=node?.executionWorkerId || node?.sessionHost || node?.launchedHost || node?.host;
+      const target=[preferred,page?.projectHost,ui.snap?.defaultWorker,ui.snap?.hubConfig?.workerId]
+        .map(id=>hosts.find(h=>h.id===id)).find(Boolean) || hosts.find(h=>h.online) || hosts[0];
+      hostSelect.replaceChildren(...hosts.map(h=>new Option((h.label || h.id)+(h.online?'':' · 离线'),h.id)));
+      hostSelect.disabled=!hosts.length;
+      if (target) hostSelect.value=target.id;
+      scope=signature();
+      button.setAttribute('aria-expanded','true');
+      panel.show();
+      (target?hostSelect:close).focus({preventScroll:true});
+      query();
+    });
+    hostSelect.onchange=query;
+    refresh.onclick=query;
+    close.onclick=()=>dismiss();
+    panel.addEventListener('keydown',e=>{
+      if (e.isComposing || e.keyCode===229) return;
+      if (e.key==='Escape') { e.preventDefault();dismiss(); }
+      e.stopPropagation();
+    });
+    document.addEventListener('pointerdown',e=>{
+      if (panel.open && !panel.contains(e.target) && !button.contains(e.target)) dismiss(false);
+    },true);
+    document.addEventListener('focusin',e=>{
+      if (panel.open && !panel.contains(e.target) && e.target!==button) dismiss(false);
+    });
+  }
+
   function newTargetId(prefix) {
     return prefix+'_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
   }
@@ -12697,6 +12846,7 @@ SOFTWARE.
   function renderDeviceStatus() {
     byId('mobile-pair-btn').hidden=!clientLocal(ui.snap);
     ui.access?.sync();
+    ui.syncQuota?.();
     const button=byId('hub-status-btn');
     const {label,count,retrying,online}=deviceSummary(ui.snap,ui.snap.hubConfig);
     const title='运行设备 · '+label+' · '+count;
@@ -20734,6 +20884,7 @@ SOFTWARE.
   setupCanvasGestures();
   applyViewportTransform();
   async function startMindFlow() {
+    bindQuotaPanel();
     const loading=setTimeout(()=>{
       if (ui.snap) return;
       ui.connecting=true;

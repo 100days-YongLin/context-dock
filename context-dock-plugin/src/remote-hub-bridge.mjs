@@ -1,3 +1,4 @@
+import {localQuota,quotaBridgeTimeout} from './direct-quota-rpc.mjs'
 import {withDeliveryRule} from './prompt-decoder.mjs'
 import {deltaHeader,deltaFormat,packetLimit,InvalidDelta,boundedBody,digest,restoreSnapshot} from './snapshot-delta.mjs'
 import {createSnapshotReader} from './ssh-snapshot.mjs'
@@ -150,6 +151,39 @@ export function getHubConfig(vaultDir = getMountedVaultDir()) {
     workerName: cfg.workerName,
     connected: cfg.enabled ? liveBridgeStatus.connected : false,
     lastError: cfg.enabled ? liveBridgeStatus.error : ''
+  }
+}
+
+// A Hub can send headers and stall mid-JSON. Aborting fetch alone does not
+// reliably settle an already-open body reader, so bound the entire exchange.
+async function fetchQuota(url,options) {
+  const controller=new AbortController()
+  let timer,reader
+  const read=async()=>{
+    const res=await fetch(url,{...options,signal:controller.signal})
+    if (!res.ok || !res.body || controller.signal.aborted) throw Error('额度查询失败')
+    reader=res.body.getReader()
+    const chunks=[]
+    let size=0
+    for (;;) {
+      const {done,value}=await reader.read()
+      if (done) break
+      size+=value.byteLength
+      if (size>65536) throw Error('额度响应过大')
+      chunks.push(value)
+    }
+    const data=JSON.parse(Buffer.concat(chunks,size).toString('utf8'))
+    if (data?.ok!==true) throw Error('额度查询失败')
+    return data.output
+  }
+  const deadline=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(Error('额度查询超时')),quotaBridgeTimeout)
+  })
+  try { return await Promise.race([read(),deadline]) }
+  finally {
+    clearTimeout(timer)
+    void reader?.cancel().catch(()=>{})
+    controller.abort()
   }
 }
 
@@ -404,6 +438,10 @@ function createEmbeddedConnector(cfg, vaultDir) {
     let dispatch,release
 
     try {
+      if (type==='getQuota') {
+        const result=await localQuota()
+        return transport.reply(job,{ok:true,result})
+      }
       type=workerJob(job)
       if (type==='runNode') {
         requireManaged(payload)
@@ -590,7 +628,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
         label: cfg.workerName,
         activity:transport.activity(),
         selectionAck,
-        capabilities: { directCommands:true, refreshDirect:true, ...device, ...projects.capabilities, nativeOnly,
+        capabilities: { getQuota:true, directCommands:true, refreshDirect:true, ...device, ...projects.capabilities, nativeOnly,
           backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(), orcaAvailable:!agentRes.offline, chatHandoff:!nativeOnly, taskHandoff:true, pasteImages:true, pasteFiles:true,steerAttachments:true, rename: !nativeOnly, managedInputs: true,
           feishuSync: true
         },
@@ -926,6 +964,10 @@ async function readSnapshotResponse(res,request) {
 }
 
 export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false,workerHub}={}) {
+  // MCP and mobile clients may also have a pinned Hub route. Only the
+  // same-origin desktop handler can request an account quota through it.
+  if (actionName==='mindflow.getQuota' && (localDashboard!==true || !clientOnly || !workerHub?.token))
+    throw Object.assign(Error('仅限本机 Dashboard 查询额度'),{statusCode:403})
   const cfg = workerHub || readRemoteHubConfig(vaultDir)
   if (!cfg.enabled || !cfg.hubUrl) return null
   const scope=JSON.stringify([vaultDir,cfg.hubUrl,cfg.workerId])
@@ -964,10 +1006,11 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   if (type==='getSnapshot') headers['Accept-Encoding']='br, gzip'
   const conditional=type==='getSnapshot' && input && !Array.isArray(input) &&
     typeof input==='object' && Object.getPrototypeOf(input)===Object.prototype && !Reflect.ownKeys(input).length
-  if (!conditional && !sessionJobs.has(type)) invalidateSnapshot()
+  if (!conditional && type!=='getQuota' && !sessionJobs.has(type)) invalidateSnapshot()
   const request=conditional && beginSnapshot(scope,cfg,workerHub,headers)
   const epoch=snapshotEpoch
   const options={method:'POST',headers,redirect:'error',body:JSON.stringify({name:actionName,input})}
+  if (type==='getQuota') return fetchQuota(url,options)
   let out
   if (type==='runNode' || type==='queue') {
     out=await postChat(url,options,type==='queue',merge)

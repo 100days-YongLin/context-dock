@@ -61,6 +61,15 @@
   </nav>
 
   <div id="project-loading" role="status" hidden></div>
+  <dialog id="quota-panel" aria-labelledby="quota-title">
+    <header>
+      <strong id="quota-title">剩余额度</strong>
+      <button id="quota-refresh" type="button">刷新</button>
+      <button id="quota-close" type="button" aria-label="关闭额度详情"></button>
+    </header>
+    <label>执行机<select id="quota-host"></select></label>
+    <div id="quota-results" role="status" aria-live="polite" tabindex="0"></div>
+  </dialog>
   <main id="stage" class="stage">
     <div id="map-area">
     <button class="icon-pill-btn primary" id="first-task" data-action="add-root-task" hidden>＋ 创建首个 AI 任务</button>
@@ -85,6 +94,9 @@
       <button id="zoom-readout" class="zoom-btn" data-action="zoom-reset" title="复位画布视图">100%</button>
       <button class="zoom-btn" data-action="zoom-in" title="放大">+</button>
       <button class="zoom-btn reset-layout" data-action="reset-layout">自动排列</button>
+      <button type="button" class="zoom-btn" id="quota-button" title="查看执行机剩余额度" aria-label="查看执行机剩余额度" aria-expanded="false" aria-controls="quota-panel" aria-haspopup="dialog">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.4 17a10 10 0 1 1 17.2 0M12 5v2M5 9l1.5 1.5M12 15l5-6"/><circle cx="12" cy="15" r="1.6"/></svg><span>额度</span>
+      </button>
     </div>
 
     </div>

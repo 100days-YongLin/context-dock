@@ -1,3 +1,4 @@
+import {quotaHost,safeQuota,localQuota} from './direct-quota-rpc.mjs'
 import {standaloneInput} from './standalone.mjs'
 import { requireManaged, requireCurrentPrompt } from './codex-native.mjs'
 import { canvasAction, saveCanvasFile, inspectCanvasDoc } from './images.mjs'
@@ -139,6 +140,20 @@ end run`
 async function dashboardExecution(vaultDir,action,input,extra) {
   if (extra.localDashboard!==true || extra.clientOnly || extra.workerHub)
     throw Object.assign(Error('仅限本机 Dashboard 选择执行设备'),{statusCode:403})
+  if (action==='mindflow.getQuota') {
+    const host=quotaHost(input)
+    const cfg=readRemoteHubConfig(vaultDir)
+    if (host==='local' && cfg.enabled) throw Error('请选择 Hub 执行设备')
+    if (host!=='local' && (!cfg.enabled || !cfg.token)) throw Error('需要 Hub 管理连接')
+    try {
+      const result=host==='local' ? await localQuota()
+        : await requestRemoteHub(vaultDir,action,{host},{localDashboard:true,clientOnly:true,workerHub:cfg})
+      const current=readRemoteHubConfig(vaultDir)
+      if (getMountedVaultDir()!==vaultDir || ['enabled','hubUrl','token','workerId'].some(k=>cfg[k]!==current[k]) ||
+          (host!=='local' && result?.host!==host)) throw Error()
+      return {host,...safeQuota(result)}
+    } catch { return {host,...safeQuota()} }
+  }
   const write=action==='mindflow.configureExecution'
   const fields=['pageId','nodeId','expectedSessionId','includeChildren','agent']
   if (write) fields.push('workerId','model','effort','backgroundBrowser')
@@ -191,6 +206,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
   switch (action) {
     case 'mindflow.loginDirect':
       return dashboardLogin(vaultDir,payload,extra)
+    case 'mindflow.getQuota':
     case 'mindflow.executionCatalog':
     case 'mindflow.configureExecution':
       return dashboardExecution(vaultDir,action,payload,extra)

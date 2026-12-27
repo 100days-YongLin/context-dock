@@ -61,11 +61,13 @@ function installer(t,platform) {
   assert.doesNotMatch(script,/^\s*(?:sudo|systemctl|launchctl)\s|\/etc\//m)
   const file=path.join(home,'deploy','install.sh')
   fs.mkdirSync(path.dirname(file))
+  const modules=['direct-quota-rpc.mjs']
   if (platform==='mac-worker') {
-    for (const name of ['direct-catalog-cli.mjs','direct-codex-path.mjs'])
-      fs.copyFileSync(new URL('../mindflow-hub/'+name,import.meta.url),path.join(home,name))
+    modules.push('direct-catalog-cli.mjs','direct-codex-path.mjs','direct-quota.mjs')
     fs.writeFileSync(path.join(home,'worker-agent.mjs'),'')
   }
+  for (const name of modules)
+    fs.copyFileSync(new URL('../mindflow-hub/'+name,import.meta.url),path.join(home,name))
   fs.writeFileSync(file,script)
   const run=(env={},status=0)=>{
     const r=spawnSync('/bin/bash',[file],{env:{HOME:home,PATH:bin,...env},encoding:'utf8',cwd:home})

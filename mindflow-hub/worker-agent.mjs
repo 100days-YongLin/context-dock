@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {localQuota} from './direct-quota-rpc.mjs'
 import {withDeliveryRule} from './prompt-decoder.mjs'
 import {catalogEvents,directDevice,orcaPresence,refreshDevice} from './direct-device.mjs'
 import {createProjectSync} from './project-sync.mjs'
@@ -432,6 +433,10 @@ export function startMindflowWorkerConnector({
     let dispatch,release
 
     try {
+      if (type==='getQuota') {
+        const result=await withWorkerHub({nativeCodex},localQuota)
+        return transport.reply(job,{ok:true,result})
+      }
       if (type==='feishuRunnerOnly') {
         const id=payload?.requestId
         if (Object.keys(job).some(key=>!['jobId','type','payload'].includes(key)) ||
@@ -669,7 +674,7 @@ export function startMindflowWorkerConnector({
         label: defaultLabel,
         activity:transport.activity(),
         selectionAck,
-        capabilities: { directCommands:true, refreshDirect:true, ...device, nativeOnly, nativeCatalog:nativeOnly || nativeCodex, orcaAvailable:!agentRes.offline,
+        capabilities: { getQuota:true, directCommands:true, refreshDirect:true, ...device, nativeOnly, nativeCatalog:nativeOnly || nativeCodex, orcaAvailable:!agentRes.offline,
           backgroundBrowser:!!device.directEngines.codex && backgroundBrowserReady(),
           ...(projects.size && {projectSync:!!projectSync,snapshotProjects:[...projects.keys()]}),
           chatHandoff:!nativeOnly && !native, taskHandoff:!native, pasteImages:true, pasteFiles:true,steerAttachments:true, rename:!nativeOnly && !native, managedInputs: Boolean((await helpersPromise).vault?.syncSessionInputs),

@@ -4,6 +4,7 @@ import {hubAccess,executionPayload,taskScope} from './hub-access.mjs'
 import {directMessageBinding,freshHeartbeat,isWorkerOnline,openPoll,hubRouting,sessionDir,directBinding,workerActivity,reportedActivity} from './hub-worker-routing.mjs'
 import {hubNativePolicy} from './hub-native-policy.mjs'
 import {validModelId} from './direct-catalog.mjs'
+import {hubQuota} from './direct-quota-rpc.mjs'
 import {hubManageTask} from './hub-manage-task.mjs'
 import {hubExecution} from './hub-execution.mjs'
 import {nativeProjectCatalog} from './hub-project-catalog.mjs'
@@ -47,10 +48,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const DEFAULT_HTML_PATH = path.resolve(
-  __dirname,
-  '../context-dock-plugin/src/editor.html'
-)
+const DEFAULT_HTML_PATH = path.resolve(__dirname, '../context-dock-plugin/src/editor.html')
 const BUNDLED_HTML_PATH = path.join(__dirname, 'public', 'index.html')
 // Starts after upload. Allow the worker to receive attachments, run the CLI,
 // verify the journal and return its receipt before the 105s Dashboard deadline.
@@ -1162,6 +1160,7 @@ export function createStandaloneHub({
         }
         const accessChanged=access.report(entry,body.capabilities)
         receiveHeartbeat(entry,body,wid)
+        entry.getQuota=body.capabilities?.getQuota===true
         entry.feishuTurnResult=body.capabilities?.feishuTurnResult===true
         entry.feishuInbox=body.capabilities?.feishuInbox===true
         entry.feishuRunnerOnly=body.capabilities?.feishuRunnerOnly===true
@@ -1363,12 +1362,12 @@ export function createStandaloneHub({
     // ================= 网页 / 手机 / Orca 内嵌统一动作接口 =================
     if (req.method === 'POST' && urlObj.pathname === '/api/request') {
       try {
-        const body = await readJsonBody(req)
-        const name = body.name
-        const input = body.input || {}
-        let output = null
-
-        if (name === 'mindflow.getSnapshot') {
+        const body=await readJsonBody(req),name=body.name,input=body.input || {}
+        let output=null
+        if (name==='mindflow.getQuota') {
+          res.setHeader('Cache-Control','no-store')
+          output=await hubQuota(req,authToken,input,workers,isWorkerOnline,submitJob)
+        } else if (name === 'mindflow.getSnapshot') {
           if (input.forceCatalog===true || input.refreshDirect===true) await routing.refreshCatalog(input)
           output = buildSnapshot()
         } else if (name==='mindflow.manageTask') {

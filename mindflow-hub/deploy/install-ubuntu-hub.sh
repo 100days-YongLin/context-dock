@@ -29,6 +29,11 @@ if [[ -z "$NODE_BIN" ]]; then
   exit 1
 fi
 
+if [[ ! -r "$HUB_DIR/direct-quota-rpc.mjs" ]]; then
+  echo "Missing Hub module direct-quota-rpc.mjs" >&2
+  exit 1
+fi
+
 SERVICE_FILE="/etc/systemd/system/mindflow-hub.service"
 SECRET_FILE="/etc/mindflow-hub.env"
 # Keep an existing key on upgrades, including the original inline unit format.

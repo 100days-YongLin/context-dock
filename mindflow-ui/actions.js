@@ -947,6 +947,7 @@
   setupCanvasGestures();
   applyViewportTransform();
   async function startMindFlow() {
+    bindQuotaPanel();
     const loading=setTimeout(()=>{
       if (ui.snap) return;
       ui.connecting=true;

@@ -239,3 +239,100 @@
     };
     if (disconnect) disconnect.onclick=()=>apply({enabled:false});
   }
+
+  // Quotas never enter snapshots or browser storage. The engine owns the short cache.
+  function bindQuotaPanel() {
+    const button=byId('quota-button'),panel=byId('quota-panel'),hostSelect=byId('quota-host');
+    const refresh=byId('quota-refresh'),results=byId('quota-results'),close=byId('quota-close');
+    close.innerHTML=ICONS.close;
+    let revision=0,scope='';
+    const times=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'});
+    const dates=new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    const stamp=n=>Number.isSafeInteger(n) && n>=1e12 && n<1e13;
+    const notices=new Map([['unsupported','暂不支持查询'],['missing','未安装'],['signed-out','未登录'],['error','查询失败，请刷新重试']]);
+    function engine(name,data) {
+      const rows=[];
+      if (data?.status==='ready' && Array.isArray(data.windows)) {
+        for (const w of data.windows.slice(0,32)) {
+          const pct=w?.remainingPercent,n=w?.remainingCount;
+          const percent=Number.isFinite(pct) && pct>=0 && pct<=100;
+          if (!percent && !(Number.isSafeInteger(n) && n>=0)) continue;
+          const label=typeof w.label==='string' && w.label.trim()?w.label.slice(0,80):'窗口 '+(rows.length+1);
+          const value=percent?pct+'%':n.toLocaleString('zh-CN')+' 次';
+          rows.push(`<div class="quota-window"><div><span>${esc(label)}</span><b>剩余 ${value}</b></div>
+            ${percent?`<meter min="0" max="100" value="${pct}" aria-label="${esc(label)}剩余百分比"></meter>`:''}
+            ${stamp(w.resetsAt)?`<small>${dates.format(w.resetsAt)} 重置</small>`:''}</div>`);
+        }
+      }
+      return `<section><h3>${name}${stamp(data?.checkedAt)?`<small>${times.format(data.checkedAt)} 查询</small>`:''}</h3>
+        ${rows.join('') || '<p>'+(notices.get(data?.status) || '暂无可用额度信息')+'</p>'}</section>`;
+    }
+    function devices() {
+      const snap=ui.snap;
+      if (!snap || snap.remoteUnavailable || ui.hubDisconnected) return [];
+      const remote=snap.hubMode==='standalone' || snap.hubMode==='remote-bridged' || snap.hubConfig?.enabled;
+      return deviceHosts(snap).filter(h=>remote ? h.id!=='local' && (!h.kind || h.kind==='worker') : h.id==='local');
+    }
+    function signature() {
+      return JSON.stringify([ui.snap?.hubMode,ui.snap?.hubConfig?.hubUrl,devices().map(h=>[h.id,h.online,h.label])]);
+    }
+    function dismiss(focus=true) {
+      revision++;
+      panel.close();
+      results.replaceChildren();
+      button.setAttribute('aria-expanded','false');
+      if (focus) button.focus({preventScroll:true});
+    }
+    ui.syncQuota=()=>{ if (panel.open && scope!==signature()) dismiss(false); };
+    async function query() {
+      const host=hostSelect.value,seq=++revision;
+      const selected=devices().find(h=>h.id===host);
+      if (document.activeElement===refresh) hostSelect.focus({preventScroll:true});
+      refresh.disabled=true;
+      results.scrollTop=0;
+      if (!selected?.online) {
+        results.textContent=selected?'执行机离线，连接后再查询。':'暂无可查询的执行机。';
+        return;
+      }
+      results.textContent='正在查询，可能需要几秒…';
+      let data;
+      try { data=await callHub('mindflow.getQuota',{host}); } catch {}
+      if (seq!==revision || !panel.open) return;
+      if (scope!==signature()) return dismiss(false);
+      refresh.disabled=false;
+      if (data?.host!==host) {
+        results.textContent='无法确认该设备的额度，请刷新重试。';
+        return;
+      }
+      results.innerHTML=engine('Codex',data.codex)+engine('Antigravity',data.antigravity);
+    }
+    button.addEventListener('click',()=>{
+      if (panel.open) return dismiss();
+      const hosts=devices(),page=activePage(),node=resolveSelectedNodeInPage(page);
+      const preferred=node?.executionWorkerId || node?.sessionHost || node?.launchedHost || node?.host;
+      const target=[preferred,page?.projectHost,ui.snap?.defaultWorker,ui.snap?.hubConfig?.workerId]
+        .map(id=>hosts.find(h=>h.id===id)).find(Boolean) || hosts.find(h=>h.online) || hosts[0];
+      hostSelect.replaceChildren(...hosts.map(h=>new Option((h.label || h.id)+(h.online?'':' · 离线'),h.id)));
+      hostSelect.disabled=!hosts.length;
+      if (target) hostSelect.value=target.id;
+      scope=signature();
+      button.setAttribute('aria-expanded','true');
+      panel.show();
+      (target?hostSelect:close).focus({preventScroll:true});
+      query();
+    });
+    hostSelect.onchange=query;
+    refresh.onclick=query;
+    close.onclick=()=>dismiss();
+    panel.addEventListener('keydown',e=>{
+      if (e.isComposing || e.keyCode===229) return;
+      if (e.key==='Escape') { e.preventDefault();dismiss(); }
+      e.stopPropagation();
+    });
+    document.addEventListener('pointerdown',e=>{
+      if (panel.open && !panel.contains(e.target) && !button.contains(e.target)) dismiss(false);
+    },true);
+    document.addEventListener('focusin',e=>{
+      if (panel.open && !panel.contains(e.target) && e.target!==button) dismiss(false);
+    });
+  }

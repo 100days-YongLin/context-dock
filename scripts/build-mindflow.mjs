@@ -77,6 +77,10 @@ for (const name of ['context-dock-plugin/src/prompt-decoder.mjs','mindflow-hub/p
 
 const directModules = fs.readdirSync(new URL('../mindflow-hub/', import.meta.url))
   .filter(file => file.startsWith('direct-') && file.endsWith('.mjs')).sort()
+// Quota probes load lazily. Catch incomplete checkouts before publishing either Worker.
+for (const file of ['direct-quota.mjs','direct-quota-rpc.mjs']) {
+  if (!directModules.includes(file)) throw Error('Missing Worker module '+file)
+}
 // The in-process connector shares only the project helpers, never the
 // standalone Worker entry point, project directories or a Hub data tree.
 const projectModules = ['worker-projects.mjs','project-sync.mjs','project-snapshot.mjs']

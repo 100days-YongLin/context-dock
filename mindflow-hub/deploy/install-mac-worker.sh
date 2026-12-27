@@ -87,6 +87,9 @@ const ORCA_BIN=findOrca()
 const worker=path.join(HUB_DIR,'worker-agent.mjs')
 if (!fs.existsSync(worker) || (args.length && args[1]!==worker))
   throw Error('Check the original Worker checkout before installing')
+for (const file of ['direct-quota-rpc.mjs','direct-quota.mjs']) {
+  if (!fs.statSync(path.join(HUB_DIR,file),{throwIfNoEntry:false})?.isFile()) throw Error('Missing Worker module '+file)
+}
 const previous=flag=>args.includes(flag)?args[args.indexOf(flag)+1]:''
 const clean=url=>(url || '').replace(/\/+$/,'')
 const same=clean(previous('--hub') || prior.MINDFLOW_HUB_URL)===clean(HUB_URL)

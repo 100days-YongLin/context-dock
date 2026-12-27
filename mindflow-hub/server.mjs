@@ -1153,7 +1153,7 @@ export function createStandaloneHub({
         const prevStatesSig = agentSignature(prev?.agents)
         const entry = prev || { id: wid, agents:[], queue: [], pollRes: null }
         desktopKeys.set(entry,req.headers['x-mindflow-desktop'])
-        const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable,entry.steerAttachments])
+        const previousEngines=JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.directCommandCatalog,entry.orcaAvailable,entry.steerAttachments])
         // Older Orca workers report the enclosing running turn alongside the question.
         for (const a of Array.isArray(body.agents)?body.agents:[]) {
           if (a?.state==='working' && a.hasPendingQuestion && !isDirectSid(a.orcaSessionId) && !isCodexThread(a))
@@ -1315,7 +1315,7 @@ export function createStandaloneHub({
           return st
         })
 
-        if (accessChanged || !wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.orcaAvailable,entry.steerAttachments]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
+        if (accessChanged || !wasOnline || previousEngines!==JSON.stringify([entry.directEngines,entry.directStatus,entry.directModels,entry.directCommandCatalog,entry.orcaAvailable,entry.steerAttachments]) || prevStatesSig !== agentSignature(entry.agents) || shelfChanged || graphChanged) broadcastChanged()
         else if (updatedState.botTargets?.length) broadcastChanged(true)
         const agents=collectLiveSessionMap()
         if (nativeOnly) for (const sid of agents.keys()) if (!isDirectSid(sid)) agents.delete(sid)

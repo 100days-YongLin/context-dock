@@ -79,7 +79,7 @@ export async function withRpc({file,args,cwd,env,signal,onLaunchFailure},run) {
         const error=Error(request.method+' 失败'+code+hint)
         // Codex also uses -32600 for missing threads. Match the rejected
         // method itself, never the numeric code alone or the expected list.
-        if (/^thread\/goal\/(get|set|clear)$/.test(request.method) && !('result' in msg) &&
+        if (/^(?:thread\/goal\/(get|set|clear)|hooks\/list|plugin\/installed|mcpServerStatus\/list|account\/usage\/read|skills\/list|thread\/compact\/start|thread\/read|model\/list)$/.test(request.method) && !('result' in msg) &&
             (msg.error.code===-32601 || (msg.error.code===-32600 &&
              typeof msg.error.message==='string' &&
              msg.error.message.startsWith('Invalid request: unknown variant `'+request.method+'`'))))

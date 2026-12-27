@@ -9,6 +9,7 @@ import {hubDeliveries,hubBytes} from './mobile-hub-files.mjs'
 import {mobileFiles} from './mobile-files.mjs'
 import {createHash,randomUUID} from 'node:crypto'
 import {unpackPrompt} from './prompt-decoder.mjs'
+import {codexCommands,nativeCommands} from './direct-command.mjs'
 import {isCodexThread} from './codex-native.mjs'
 
 export function deny(message='手机端不支持该操作',statusCode=403) {
@@ -376,7 +377,7 @@ function view(snap,pageId,scope,device,receipt,owner=lookup(snap)) {
   return {...(scope.execution===true && {canConfigureExecution:true}),activePageId:pageId,pages:[{id:pageId,title:pageTitle(snap,page),nodes}]}
 }
 
-const commands=new Set(['goal','status','compact','skills','model','usage','help'])
+const commands=new Set(codexCommands)
 // Tool labels can contain commands (including ACP titles). Only emit fixed
 // descriptions derived from known event kinds, names and lifecycle states.
 const tools=new Map([
@@ -791,6 +792,12 @@ async function projectAction(name,input,pageId,call,device,scope) {
     const raw=await call(read,target)
     const binding=imageBinding(node,lookup(snap)(node),raw,target,device)
     const chat=chatView(raw,target,binding)
+    const owner=lookup(snap)(node)
+    const catalog=node.agent==='codex' && !owner.uncertain && owner.device?.directCommandCatalog?.codex
+    if (Array.isArray(catalog)) {
+      chat.commandsKnown=true
+      chat.commands=codexCommands.filter(k=>catalog.includes(k))
+    } else if (owner.hub || node.agent!=='codex') chat.commands=chat.commands.filter(k=>nativeCommands.includes(k))
     const next=olderToken(binding,raw.cursor)
     if (next) chat.olderToken=next
     if (scope.execution===true && node.executionPending && chat.state==='offline' &&

@@ -56,3 +56,16 @@ test('only explicitly selected parent references are projected to a child',()=>{
   assert.doesNotMatch(JSON.stringify(rows),/hidden|remote-hub/)
   assert.deepEqual(spawnInputs({...params,input:{}}),[])
 })
+
+test('Codex command discovery is device scoped and does not replace the command transport flag',()=>{
+  const row={id:'fixture'}
+  const beat=extra=>receiveHeartbeat(row,{capabilities:{directEngines:{codex:true},directCommands:true,...extra}},row.id)
+  const directCommandCatalog={codex:['help','mcp','hooks','hooks','private','command/exec','/plugins'],antigravity:['mcp']}
+  beat({directCommandCatalog})
+  assert.deepEqual(row.directCommandCatalog,{codex:['help','mcp','hooks']})
+  assert.equal(row.directCommands,true)
+  beat({})
+  assert.deepEqual(row.directCommandCatalog,{})
+  beat({directCommandCatalog,directCommands:false})
+  assert.deepEqual(row.directCommandCatalog,{})
+})

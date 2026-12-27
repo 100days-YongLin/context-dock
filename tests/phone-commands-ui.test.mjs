@@ -14,14 +14,14 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
   const browser=await launchChromium()
   t.after(()=>browser.close())
   async function fixture(t,{mobile=false,hub=false,width=mobile?375:1440,agent='codex',running=false,question=null,
-    commands=['goal','compact','unsafe'],claim=false,light=false,ttl=900000,empty=false,stopTurnId}={}) {
+    catalog,commands=['goal','compact','unsafe'],claim=false,light=false,ttl=900000,empty=false,stopTurnId}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?730:880},
       colorScheme:light?'light':'dark',hasTouch:mobile,isMobile:mobile})
     t.after(()=>context.close())
     const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
     snap.hubMode=hub?'standalone':'local'
     snap.pages=[page];page.nodes=[node];page.title='StarNote · 版本发布';snap.tabLabels={}
-    Object.assign(snap.catalog.hosts[0],{label:'演示 Mac',directEngines:{codex:true,antigravity:true}})
+    Object.assign(snap.catalog.hosts[0],{label:'演示 Mac',directCommandCatalog:{codex:catalog},directEngines:{codex:true,antigravity:true}})
     Object.assign(node,{parentId:null,title:'离线编辑验收',runtime:'direct',agent,model:'default',host:'local',stopTurnId,
       prompt:'',note:'',orcaSessionId:sid,liveState:question?'waiting':running?'working':'done',hasPendingQuestion:!!question})
     const chat={state:node.liveState,commands,pendingQuestion:question,orcaSessionId:sid,
@@ -115,6 +115,40 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
     await p.waitForSelector('.mobile-qr')
     assert.deepEqual(calls.filter(c=>c.op!=='status').map(c=>c.op),['start','reject','start'])
   })
+  await t.test('Codex uses current device commands over stale history and filters invalid entries',async t=>{
+    const {p,open,calls}=await fixture(t,{catalog:['mcp','hooks','plugins','mcp',null,'<img>','/status','foo bar','future-command']})
+    await open()
+    await p.click('#open-commands')
+    assert.deepEqual(await p.locator('#command-menu code').allTextContents(),['/mcp','/hooks','/plugins','/future-command'])
+    await p.fill('#ins-input','/future-')
+    assert.deepEqual(await p.locator('#command-menu code').allTextContents(),['/future-command'])
+    await p.fill('#ins-input','/goal')
+    await p.click('#ins-send-btn')
+    await p.getByText(/未提供该指令/).first().waitFor()
+    assert.equal(calls.length,0)
+    await p.fill('#ins-input','/mcp')
+    const sent=p.waitForRequest(req=>req.postDataJSON()?.name==='mindflow.runNode')
+    await p.click('#ins-send-btn')
+    assert.equal((await sent).postDataJSON().input.promptOverride,'/mcp')
+  })
+  await t.test('empty Codex device report overrides older history',async t=>{
+    const {p,open}=await fixture(t,{catalog:[]})
+    await open()
+    await p.click('#open-commands')
+    await p.getByText('当前没有可用指令').waitFor()
+  })
+  for (const mobile of [false,true]) await t.test('older device uses Codex history or help only '+mobile,async t=>{
+    const {p,open,chat}=await fixture(t,{mobile,commands:['plugins','mcp','hooks','plugins']})
+    await open()
+    const field=mobile?'#text':'#ins-input',items=mobile?'#commands code':'#command-menu code'
+    await p.fill(field,'/')
+    assert.deepEqual(await p.locator(items).allTextContents(),['/plugins','/mcp','/hooks'])
+    chat.commandsKnown=false
+    await p.reload()
+    await open()
+    await p.fill(field,'/')
+    assert.deepEqual(await p.locator(items).allTextContents(),['/help'])
+  })
   await t.test('desktop slash button offers native goal controls and preserves drafts',async t=>{
     const {p,open,calls}=await fixture(t,{hub:true})
     await open()
@@ -145,7 +179,7 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
     assert.equal(calls.length,0)
   })
   await t.test('Hub commands use the selected session only, prefill without sending, and leave paths alone',async t=>{
-    const {p,open,calls}=await fixture(t,{hub:true})
+    const {p,open,calls}=await fixture(t,{hub:true,commands:['goal','compact','unsafe','mcp']})
     await open()
     assert.ok(await p.isHidden('#mobile-pair-btn'))
     await p.fill('#ins-input','/')

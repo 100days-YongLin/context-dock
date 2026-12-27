@@ -758,6 +758,7 @@
       directCommands.hide();
       box.stepSid='';box.panelPlan=null;
     }
+    if (!switching) directCommands.refresh();
     if (switching || opening) chatViewport(box).before(node.planId && !box.stepSid?'start':'open');
     if (node.planId && !isLegacyCodex(node)) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,force); }
     if (isLegacyCodex(node) && !node.orcaSessionId) {
@@ -872,7 +873,7 @@
       }
       box.retryRead=chat.state==='offline';
       if (!box.retryRead || chat.entries.length) box.history=chat;
-      if (composer.value.startsWith('/')) directCommands.update();
+      directCommands.refresh();
       if (previousState===current.liveState) trackChanges();
       box.version=changed ? null : chatVersion(current);
       box.checkedAt=Date.now();

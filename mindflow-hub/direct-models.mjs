@@ -1,3 +1,4 @@
+import {codexCommands} from './direct-command.mjs'
 import {validModelId} from './direct-catalog.mjs'
 // Device-scoped data only. Never merge this with Orca models or infer support
 // from another worker with the same engine.
@@ -25,7 +26,9 @@ export function modelCatalog(source) {
         ...(typeof row.isDefault==='boolean' && {isDefault:row.isDefault})})
     }
   }
-  return {directModels,directStatus}
+  const names=source?.directCommandCatalog?.codex
+  const directCommandCatalog=Array.isArray(names)?{codex:codexCommands.filter(name=>names.includes(name))}:{}
+  return {directModels,directStatus,directCommandCatalog}
 }
 
 export function validateDirectModel(worker,{agent,model,effort}) {

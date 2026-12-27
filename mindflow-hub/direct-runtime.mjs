@@ -4,6 +4,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {acquire,append,finish,readGroupTurn,isDirectSid,listSessions,revision,transaction} from './direct-store.mjs'
 import {unpackPrompt} from './prompt-decoder.mjs'
 import {imageViewEntry,markMissingUploads} from './direct-image-view.mjs'
+import {codexCommands} from './direct-command.mjs'
 import {directCapabilities,runProvider} from './direct-provider.mjs'
 
 export {isDirectSid,directCapabilities}
@@ -137,7 +138,7 @@ function providerFailure(error,providerId) {
   return failed
 }
 const noSession='直连引擎未返回会话标识，请核对原任务。下一条新指令将建立引擎会话，旧指令不会重发'
-const supported=new Set(['goal','status','compact','skills','model','usage','help'])
+const supported=new Set(codexCommands)
 const commands=values=>Array.isArray(values)?[...new Set(values.filter(name=>supported.has(name)))]:[]
 const unsupported='当前引擎不支持该原生指令，请查看可用指令'
 const commandFailed='原生指令执行失败，请核对引擎状态和指令支持情况'

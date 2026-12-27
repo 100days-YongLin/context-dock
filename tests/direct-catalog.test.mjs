@@ -19,6 +19,11 @@ function fixture(t) {
 
 const codex=String.raw`
 const fs=require('node:fs')
+if (process.argv[3]==='generate-json-schema') {
+  const oneOf=['model/list','thread/read','command/exec'].map(method=>({properties:{method:{enum:[method]}}}))
+  fs.writeFileSync('ClientRequest.json',JSON.stringify({oneOf}))
+  process.exit(0)
+}
 if (process.argv.slice(2).join(' ')==='login status') {
   if (process.env.HANG_LOGIN) return setInterval(()=>{},1000)
   if (process.env.OUT) {console.error('Not logged in');process.exit(1)}
@@ -50,6 +55,7 @@ test('host discovery is synchronous, coalesces probes, pages and keeps identity 
   assert.deepEqual(directCatalog().directStatus,{codex:'unknown',antigravity:'unknown'})
   const [result]=await Promise.all([refreshDirectCatalog(),refreshDirectCatalog()])
   assert.deepEqual(result.directStatus,{codex:'ready',antigravity:'ready'})
+  assert.deepEqual(result.directCommandCatalog.codex,['status','model','help'])
   assert.deepEqual(result.directModels.codex,[
     {id:'first',label:'First',isDefault:true,defaultEffort:'ultra',efforts:['ultra','persistent']},
     {id:'second',label:'second',efforts:[]}

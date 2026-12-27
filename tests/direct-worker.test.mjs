@@ -275,10 +275,12 @@ test('stopping a direct plan removes unclaimed jobs and follows a claimed launch
 })
 
 test('only standalone user command text reaches the dedicated Worker operation',()=>{
-  for (const raw of ['/goal','/goal 目标 文本','/goal pause','/goal resume','/goal clear','/status','/compact','/skills','/model','/usage','/help'])
+  for (const raw of ['/goal','/goal 目标 文本','/goal pause','/goal resume','/goal clear','/status','/compact','/skills','/model','/usage','/help','/mcp','/hooks','/plugins'])
     assert.equal(userCommand({promptOverride:'  '+raw+'  '}),raw)
-  for (const promptOverride of ['look /goal','【当前节点指令】\n/goal clear','/status/file','/goal.md','/Users/test','/helpful','//status','/etc/passwd'])
+  for (const promptOverride of ['look /goal','【当前节点指令】\n/goal clear','/status/file','/goal.md','/Users/test','//status','/etc/passwd'])
     assert.equal(userCommand({promptOverride}),'')
+  for (const promptOverride of ['/helpful','/unknown payload','/hooks arguments'])
+    assert.throws(()=>userCommand({promptOverride}),{notSent:true})
   for (const skip of ['workflow','questionRelay','answerQuestion','questionId','dispatchedBy','subagentLaunch'])
     assert.equal(userCommand({promptOverride:'/goal clear',[skip]:true}),'')
   assert.equal(userCommand({command:'/goal clear',node:{prompt:'/goal clear'}}),'')

@@ -1,3 +1,4 @@
+import {codexCommands} from './direct-command.mjs'
 import {steerAttachments} from './direct-worker-attachments.mjs'
 import {mobileRequest,phoneImages,savePhoneImages} from './direct-mobile-images.mjs'
 import {directQuery,modelCatalog,validateDirectModel} from './direct-models.mjs'
@@ -76,8 +77,10 @@ export function userCommand(input) {
   if (input.subagentLaunch || input.dispatchedBy || input.workflow || input.questionRelay || input.answerQuestion ||
       input.questionId!=null || typeof input.promptOverride!=='string') return ''
   const raw=input.promptOverride.trim()
-  const match=/^\/(goal|status|compact|skills|model|usage|help)(?=\s|$)/.exec(raw)
+  const match=/^\/([a-zA-Z][\w-]*)(?=\s|$)/.exec(raw)
+  if (raw==='/') throw refuse('请选择一条原生指令')
   if (!match) return ''
+  if (!codexCommands.includes(match[1])) throw refuse('当前引擎未提供该原生指令，未发送给模型')
   if (/[\r\n\0]/.test(raw)) throw refuse('原生指令仅支持单行输入')
   if (match[1]!=='goal' && raw!==match[0]) throw refuse('此原生指令不接受参数，请单独发送')
   if (input.images?.length || input.files?.length) throw refuse('原生指令不能携带附件，请单独发送')
@@ -359,7 +362,8 @@ export function receiveHeartbeat(entry,body,wid) {
   const direct=body.capabilities?.directEngines ?? body.directEngines
   entry.directEngines=direct ? capabilities(direct) : null
   Object.assign(entry,modelCatalog({directModels:body.capabilities?.directModels ?? body.directModels,
-    directStatus:body.capabilities?.directStatus ?? body.directStatus}))
+    directStatus:body.capabilities?.directStatus ?? body.directStatus,
+    directCommandCatalog:entry.directEngines?.codex && body.capabilities?.directCommands===true ? body.capabilities.directCommandCatalog : undefined}))
   const projects=body.capabilities?.snapshotProjects
   entry.backgroundBrowser=body.capabilities?.backgroundBrowser===true
   entry.snapshotProjects=Array.isArray(projects)

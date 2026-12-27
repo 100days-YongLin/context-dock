@@ -14,7 +14,7 @@ function fixture(root=current) {
   const box={dataset:{}},noop=()=>{}
   const ctx=vm.createContext({ui,document:{getElementById:()=>box},composer:{value:''},
     ICONS:{spinner:'SPIN'},stripLeadingEmoji:String,unreadRootIds:()=>new Set(),imageMarkup:()=>'',
-    queueKey:()=>'',pendingNodeCreates:new Map(),recentChats:new Map(),directCommands:{hide:noop},
+    queueKey:()=>'',pendingNodeCreates:new Map(),recentChats:new Map(),directCommands:{hide:noop,refresh:noop},
     chatViewport:()=>({before:noop}),restoreComposer:noop,showTaskDetails:noop,
     renderWorkflowTrees:noop,renderChrome:noop,trackChanges:noop,getNodeOptimisticSends:()=>[],
     repaintOptimisticInPlace:noop,turnFiles:{clear:noop,show:noop,fallback:noop},

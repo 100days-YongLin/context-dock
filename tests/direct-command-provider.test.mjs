@@ -7,6 +7,13 @@ import {runProvider} from '../mindflow-hub/direct-provider.mjs'
 
 const engine=String.raw`
 const fs=require('node:fs')
+if (process.argv[3]==='generate-json-schema') {
+  const methods=['thread/goal/get','thread/goal/set','thread/goal/clear','thread/start','thread/resume',
+    'turn/interrupt','thread/read','thread/compact/start','skills/list','model/list','account/usage/read',
+    'hooks/list','plugin/installed','mcpServerStatus/list','command/exec']
+  fs.writeFileSync('ClientRequest.json',JSON.stringify({oneOf:methods.map(method=>({properties:{method:{enum:[method]}}}))}))
+  process.exit(0)
+}
 const send=data=>console.log(JSON.stringify(data))
 const threadId='fixture',sessionId=threadId
 const event=(method,params)=>send({method,params:{threadId,...params}})
@@ -20,6 +27,9 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   const reply=result=>send({id,result})
   if (method==='initialize') reply({agentCapabilities:{loadSession:true}})
   if (method==='thread/start' || method==='thread/resume') reply({thread:{id:threadId}})
+  if (method==='hooks/list') reply({data:[{hooks:[{enabled:true,eventName:'Stop',command:'secret'},{enabled:false,eventName:'private'}]}]})
+  if (method==='plugin/installed') reply({marketplaces:[{plugins:[{installed:true,name:'demo'},{installed:false,name:'private'}]}]})
+  if (method==='mcpServerStatus/list') reply({data:[{name:'fixture',url:'secret'},{name:'/private/file'}]})
   if (method==='thread/read') reply({thread:{id:threadId,model:'example',status:{type:'idle'}}})
   if (method?.startsWith('thread/goal/') && process.env.GOAL_REPLY) {
     const fixture=JSON.parse(process.env.GOAL_REPLY)
@@ -83,18 +93,18 @@ function setup(t) {
     prompt:'wrapped /goal wrong',signal:AbortSignal.timeout(20000),onSession:id=>assert.equal(id,'fixture'),
     onEvent:e=>events.push(e.text),onCommands:async names=>catalogs.push(names),...extra})
   const calls=()=>fs.readFileSync(path.join(cwd,'log'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
-  return {run,calls,events,catalogs}
+  return {run,calls,events,catalogs,cwd}
 }
 
 test('Codex metadata commands never start, load or prompt a thread',async t=>{
   const {run,calls,events,catalogs}=setup(t)
-  for (const [cmd,expected] of [['/help',/goal/],['/status',/空闲/],['/skills',/visible/],
+  for (const [cmd,expected] of [['/help',/goal/],['/hooks',/Stop/],['/mcp',/fixture/],['/plugins',/demo/],['/status',/空闲/],['/skills',/visible/],
     ['/model',/example/],['/usage',/42/],['/goal',/暂停/],['/goal pause',/暂停/],['/goal clear',/清除/]]) {
     await run(cmd)
     assert.match(events.at(-1),expected)
   }
-  assert.deepEqual(catalogs[0],['goal','status','compact','skills','model','usage','help'])
-  assert.doesNotMatch(events.join(''),/hidden|private-path/)
+  assert.deepEqual(catalogs[0],['goal','status','compact','skills','model','usage','help','mcp','hooks','plugins'])
+  assert.doesNotMatch(events.join(''),/hidden|private|secret/)
   assert.ok(!calls().some(c=>['thread/start','thread/resume','turn/start'].includes(c.method)))
 })
 
@@ -187,4 +197,27 @@ test('Codex goal requires a native receipt for this thread and objective',async 
   await run('/goal')
   assert.match(events.at(-1),/没有目标/)
   assert.ok(!calls().some(c=>c.method==='turn/start'))
+})
+
+test('CLI replacement invalidates schema and unsupported operations never become prompts',async t=>{
+  const {run,calls,events,catalogs,cwd}=setup(t)
+  await run('/help')
+  assert.match(events.at(-1),/\/plugins/)
+  const replace=body=>{
+    const next=path.join(cwd,'replacement')
+    fs.writeFileSync(next,'#!'+process.execPath+'\n'+engine.replace('const methods=[',body+'\n  const methods=['),{mode:0o700})
+    fs.renameSync(next,path.join(cwd,'codex'))
+  }
+  replace(`fs.writeFileSync('ClientRequest.json',JSON.stringify({oneOf:['thread/goal/get','hooks/list','command/exec'].map(method=>({properties:{method:{const:method}}}))}));process.exit(0)`)
+  await run('/help')
+  assert.deepEqual(catalogs.at(-1),['help','hooks'])
+  assert.doesNotMatch(events.at(-1),/goal|plugins|exec/)
+  await assert.rejects(run('/goal sample'),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+  await assert.rejects(run('/plugins'),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+  replace("fs.writeFileSync('ClientRequest.json','broken');process.exit(0)")
+  await run('/help')
+  assert.deepEqual(catalogs.at(-1),['help'])
+  assert.match(events.at(-1),/未检测到/)
+  await assert.rejects(run('/hooks'),{code:'DIRECT_COMMAND_UNSUPPORTED'})
+  assert.ok(calls().every(c=>['initialize','initialized'].includes(c.method)))
 })

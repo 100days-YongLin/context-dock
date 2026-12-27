@@ -1,3 +1,4 @@
+import {discoverCodexCommands} from './direct-command-schema.mjs'
 import {nativeWorker} from './direct-worker-mcp.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
@@ -121,7 +122,8 @@ async function probe(agent,file,version) {
       models=agyModelRows(stdout)
       status='ready'
     }
-    return {models,status:!models.length && status==='ready'?'error':status}
+    const commands=agent==='codex'?await discoverCodexCommands(file,env):undefined
+    return {models,commands,status:!models.length && status==='ready'?'error':status}
   } catch (e) {
     const login=signedOut.test([e.message,e.stderr,e.stdout].join(' '))
     return {status:login?'signed-out':'error',models:[]}
@@ -136,11 +138,11 @@ function current() {
   const disabled=(testContext || !!process.env.NODE_TEST_CONTEXT) && process.env.MINDFLOW_TEST_DIRECT_CATALOG!=='1'
   const version=codexVersion(files[0])
   const key=JSON.stringify([disabled,version,codexVersion(files[1]),process.env.HOME,process.env.CODEX_HOME,...files])
-  if (state?.key!==key) state={key,files,version,disabled,directModels:{codex:[],antigravity:[]},
+  if (state?.key!==key) state={key,files,version,disabled,directCommandCatalog:{},directModels:{codex:[],antigravity:[]},
     directStatus:Object.fromEntries(agents.map((agent,i)=>[agent,files[i]?'unknown':'missing'])),expires:{},pending:{}}
   return state
 }
-const snapshot=({directModels,directStatus})=>structuredClone({directModels,directStatus})
+const snapshot=({directModels,directStatus,directCommandCatalog})=>structuredClone({directModels,directStatus,directCommandCatalog})
 // Learn from the live ACP handshake without creating empty sessions on each
 // heartbeat. Bind the observation to the CLI installation that started it.
 export function observeAgyCatalog() {
@@ -179,7 +181,7 @@ function refresh(cache,force=false) {
     const runProbe=()=>probe(agent,file,cache.version)
     const before=cache.directModels[agent]
     const result=agent==='codex' && file?probeCodexOnce(file,cache.version,runProbe):runProbe()
-    return cache.pending[agent]=Promise.resolve(result).then(({status,models})=>{
+    return cache.pending[agent]=Promise.resolve(result).then(({status,models,commands})=>{
       // A newer ACP handshake wins over a slow CLI listing. Never reuse a
       // previous login's models after sign-out, removal or replacement.
       if (agent==='antigravity') {
@@ -190,6 +192,7 @@ function refresh(cache,force=false) {
           status='unknown'
         }
       }
+      if (agent==='codex') cache.directCommandCatalog=commands?{codex:commands}:{}
       cache.directModels[agent]=models
       cache.directStatus[agent]=status
       cache.expires[agent]=Date.now()+(status==='ready' || status==='missing'?

@@ -1,5 +1,5 @@
 import {codexModels} from './direct-catalog.mjs'
-import {nativeCommands,unsupported} from './direct-command.mjs'
+import {unsupported} from './direct-command.mjs'
 
 const statuses={active:'激活',paused:'暂停',blocked:'受阻',usageLimited:'用量受限',budgetLimited:'预算已用完',complete:'已完成'}
 function checkedGoal(goal,threadId) {
@@ -13,14 +13,38 @@ function goalText(goal) {
     Number.isSafeInteger(goal.tokensUsed) && goal.tokensUsed>=0?'已用 '+goal.tokensUsed+' tokens':''].filter(Boolean).join('\n')
 }
 
+const descriptions={
+  goal:'/goal [目标文本] · 查看或执行目标\n/goal pause · 暂停\n/goal resume · 恢复\n/goal clear · 清除',
+  status:'/status · 会话状态',compact:'/compact · 压缩上下文',skills:'/skills · 技能',
+  model:'/model · 模型',usage:'/usage · 用量',help:'/help · 查询可用指令',
+  mcp:'/mcp · MCP 服务',hooks:'/hooks · 已启用的钩子事件',plugins:'/plugins · 已安装插件'
+}
+
+// Never expose hook commands, endpoint URLs, auth details, or local paths.
+function inventory(label,values,more=false) {
+  const names=[...new Set(values.filter(v=>typeof v==='string' && /^[\p{L}\p{N}_.@-]{1,100}$/u.test(v)))]
+  return label+' · '+(names.slice(0,80).join('、') || '无可显示项')+(more || names.length>80?'（仅显示部分）':'')
+}
+
 // Metadata operations must not resume an active goal or create an empty,
 // non-resumable Codex thread on the first command.
-export async function codexQuery(rpc,{command,cwd,providerId:threadId,model,onCommands},message) {
-  await onCommands?.([...nativeCommands])
+export async function codexQuery(rpc,{command,cwd,providerId:threadId,model,onCommands,commandNames},message) {
+  if (commandNames) await onCommands?.([...commandNames])
   if (!command) return false
   const {name,arg}=command
-  if (name==='help') message('/goal [目标文本] · 查看或执行目标\n/goal pause · 暂停，执行中也可点停止\n/goal resume · 恢复\n/goal clear · 清除\n/status · 会话状态\n/compact · 压缩上下文\n/skills · 技能\n/model · 模型\n/usage · 用量')
-  else if (name==='skills') {
+  if (!commandNames?.includes(name)) throw unsupported()
+  if (name==='help') message(commandNames.length===1?'未检测到其他可用的 Codex 原生指令。':
+    commandNames.map(key=>descriptions[key]).join('\n'))
+  else if (name==='mcp') {
+    const {data,nextCursor}=await rpc.call('mcpServerStatus/list',{limit:80,detail:'toolsAndAuthOnly'})
+    message(inventory('MCP 服务',data.map(row=>row.name),!!nextCursor))
+  } else if (name==='hooks') {
+    const {data}=await rpc.call('hooks/list',{cwds:[cwd]})
+    message(inventory('已启用的钩子事件',data.flatMap(row=>row.hooks.filter(h=>h.enabled===true).map(h=>h.eventName))))
+  } else if (name==='plugins') {
+    const {marketplaces}=await rpc.call('plugin/installed',{cwds:[cwd]})
+    message(inventory('已安装插件',marketplaces.flatMap(row=>row.plugins.filter(p=>p.installed===true).map(p=>p.name))))
+  } else if (name==='skills') {
     const {data}=await rpc.call('skills/list',{cwds:[cwd]})
     const names=data.flatMap(row=>row.skills.filter(s=>s.enabled).map(s=>s.name))
     message(names.length?'可用技能（'+names.length+'）\n'+names.join('、'):'未发现已启用的技能。')

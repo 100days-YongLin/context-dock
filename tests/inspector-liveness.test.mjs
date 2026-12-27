@@ -20,7 +20,7 @@ function fixture() {
   const ctx=vm.createContext({ui,document:{getElementById:()=>box},composer:{value:''},
     activePage:()=>page,findHostMeta:()=>({online:true}),findModelMeta:()=>({cleanLabel:'AG'}),
     ICONS:{spinner:'SPIN'},esc:String,queueKey:()=>'',pendingNodeCreates:new Map(),recentChats:new Map(),
-    directCommands:{hide:noop},chatViewport:()=>({before:noop}),restoreComposer:noop,showTaskDetails:noop,
+    directCommands:{hide:noop,refresh:noop},chatViewport:()=>({before:noop}),restoreComposer:noop,showTaskDetails:noop,
     renderWorkflowTrees:noop,renderChrome:noop,trackChanges:noop,getNodeOptimisticSends:()=>[],
     repaintOptimisticInPlace:noop,turnFiles:{clear:noop,show:noop,fallback:noop},
     paintChat:(_,html)=>{box.html=html},renderPendingQuestion:(_,n,data)=>{box.question=data?.pendingQuestion}})

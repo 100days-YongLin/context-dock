@@ -16521,6 +16521,7 @@ SOFTWARE.
       directCommands.hide();
       box.stepSid='';box.panelPlan=null;
     }
+    if (!switching) directCommands.refresh();
     if (switching || opening) chatViewport(box).before(node.planId && !box.stepSid?'start':'open');
     if (node.planId && !isLegacyCodex(node)) { box.isPlaceholder = false; return refreshPlanPanel(box,node,switching,force); }
     if (isLegacyCodex(node) && !node.orcaSessionId) {
@@ -16635,7 +16636,7 @@ SOFTWARE.
       }
       box.retryRead=chat.state==='offline';
       if (!box.retryRead || chat.entries.length) box.history=chat;
-      if (composer.value.startsWith('/')) directCommands.update();
+      directCommands.refresh();
       if (previousState===current.liveState) trackChanges();
       box.version=changed ? null : chatVersion(current);
       box.checkedAt=Date.now();
@@ -19862,18 +19863,24 @@ SOFTWARE.
   const directCommands=(()=>{
     const menu=byId('command-menu');
     const trigger=byId('open-commands');
-    const labels={goal:'查看或设置目标',status:'查看当前状态',compact:'压缩会话上下文',skills:'查看技能',model:'查看模型',usage:'查看用量',help:'查询可用指令'};
+    const labels={goal:'查看或设置目标',status:'查看当前状态',compact:'压缩会话上下文',skills:'查看技能',model:'查看模型',usage:'查看用量',help:'查询可用指令',mcp:'查看 MCP 服务',hooks:'查看钩子',plugins:'查看插件'};
+    const legacy=new Set(['goal','status','compact','skills','model','usage','help']);
     const goals={pause:'暂停目标',resume:'继续目标',clear:'清除目标'};
-    let items=[],index=0,owner='',dismissed=false;
+    let items=[],index=0,owner='',dismissed=false,paletteOpen=false;
     function allowed(node) {
       const box=byId('ins-messages'),history=box.history;
       const reported=node.orcaSessionId && box.ownerKey===queueKey(activePage().id,node.id) &&
         history?.orcaSessionId===node.orcaSessionId && Array.isArray(history?.commands) &&
         history.commandsKnown!==false;
-      const names=Object.keys(labels);
-      if (!reported) return node.agent==='antigravity'?[]:names;
-      return names.filter(key=>history.commands.includes(key));
+      // Prefer the current worker over a transcript saved by an older CLI.
+      const device=node.agent==='codex' && taskHost(node,activePage())?.directCommandCatalog?.codex;
+      if (Array.isArray(device)) return [...new Set(device.filter(k=>typeof k==='string' && /^[a-z][a-z0-9_-]{0,47}$/.test(k)))];
+      if (!reported) return node.agent==='codex'?['help']:[];
+      // Old Hubs only route the original commands. Other names would become prompts.
+      const limited=node.agent!=='codex' || ['remote-bridged','standalone'].includes(ui.snap.hubMode);
+      return [...new Set(history.commands.filter(k=>typeof k==='string' && (limited?legacy.has(k):Object.hasOwn(labels,k))))];
     }
+    const describe=k=>Object.hasOwn(labels,k)?labels[k]:'原生指令';
     function validate(node,text,attachments,busy) {
       if (!isDirectTask(node)) return '';
       if (node.handoffFrom && text.startsWith('/')) return '接力首条消息不能以 / 开头，请输入普通任务说明。';
@@ -19892,7 +19899,7 @@ SOFTWARE.
     }
     function hide() {
       trigger.setAttribute('aria-expanded','false');
-      items=[];menu.hidden=true;menu.replaceChildren();
+      paletteOpen=false;items=[];menu.hidden=true;menu.replaceChildren();
       composer.removeAttribute('aria-activedescendant');
       composer.removeAttribute('aria-controls');
     }
@@ -19919,7 +19926,7 @@ SOFTWARE.
         }
       }
       if (!draft && !running) for (const name of names) {
-        if (name!=='goal') options.push(['/'+name,labels[name]]);
+        if (name!=='goal') options.push(['/'+name,describe(name)]);
       }
       return options;
     }
@@ -19927,15 +19934,15 @@ SOFTWARE.
       const page=activePage(),node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
       const value=composer.value;
       if (dismissed || document.activeElement!==composer || !ui.inspectorOpen || composer.readOnly ||
-          !isDirectTask(node) || node.handoffFrom || node.planId || (!palette && !/^\/[a-z]*(?:[ \t]+[a-z]*)?$/.test(value))) return hide();
+          !isDirectTask(node) || node.handoffFrom || node.planId || (!palette && !/^\/[a-z0-9_-]*(?:[ \t]+[a-z]*)?$/.test(value))) return hide();
       const names=allowed(node);
       const running=node.agent==='codex' && ['working','waiting','blocked'].includes(node.liveState);
       const key=JSON.stringify([page.id,node.id,node.orcaSessionId,node.agent,value,names,running,palette]);
       if (!menu.hidden && key===owner) return;
-      owner=key;
+      owner=key;paletteOpen=palette;
       const goal=node.agent==='codex' && value.startsWith('/goal ') && names.includes('goal');
       items=palette?shortcuts(node,names,running,value):
-        (goal?Object.entries(running?{pause:goals.pause}:goals).map(([k,v])=>['/goal '+k,v]):names.map(k=>['/'+k,k==='goal' && node.agent==='antigravity'?'设置目标 · 需填写内容':labels[k]]))
+        (goal?Object.entries(running?{pause:goals.pause}:goals).map(([k,v])=>['/goal '+k,v]):names.map(k=>['/'+k,k==='goal' && node.agent==='antigravity'?'设置目标 · 需填写内容':describe(k)]))
         .filter(([name])=>name.startsWith(value) && name!==value);
       if (!items.length && value!=='/' && !palette) return hide();
       index=0;
@@ -19981,7 +19988,10 @@ SOFTWARE.
       else return false;
       e.preventDefault();e.stopPropagation();return true;
     }
-    return {update,key,hide,validate};
+    function refresh() {
+      if (!menu.hidden || composer.value.startsWith('/')) update(paletteOpen);
+    }
+    return {refresh,key,hide,validate};
   })();
 
   function toggleFeishuForm(force) {

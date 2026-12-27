@@ -7,6 +7,7 @@ import {nativeWorker,workerMcp} from './direct-worker-mcp.mjs'
 import {isDirectSid} from './direct-store.mjs'
 import {withRpc} from './direct-rpc.mjs'
 import {runCodex} from './direct-codex.mjs'
+import {cachedCodexCommands,discoverCodexCommands} from './direct-command-schema.mjs'
 import {parseCommand} from './direct-command.mjs'
 import {runAgy} from './direct-agy.mjs'
 
@@ -90,6 +91,10 @@ async function execute(options) {
       })
       return questions
     }
+  }
+  if (codex && (options.command || options.onCommands)) {
+    config.commandNames=options.command?await discoverCodexCommands(file,env):cachedCodexCommands(file)
+    signal?.throwIfAborted()
   }
   const bridge=mcp && await workerMcp(mcp,env,cwd)
   if (bridge) config.mcp=bridge.mcp

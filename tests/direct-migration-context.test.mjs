@@ -9,7 +9,7 @@ import {migrationPrompt} from '../mindflow-hub/direct-migration-context.mjs'
 function isolated(t,scenario) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'direct-migration-'))
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
-  for (const file of ['direct-runtime','direct-migration-context','direct-store','direct-image-view','mindflow-lock','prompt-decoder'])
+  for (const file of ['direct-runtime','direct-command','direct-migration-context','direct-store','direct-image-view','mindflow-lock','prompt-decoder'])
     fs.copyFileSync(new URL('../mindflow-hub/'+file+'.mjs',import.meta.url),path.join(dir,file+'.mjs'))
   fs.writeFileSync(path.join(dir,'images.mjs'),'export const saveIncomingImages=()=>[]')
   fs.writeFileSync(path.join(dir,'direct-provider.mjs'),`

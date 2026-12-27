@@ -410,11 +410,12 @@ function drawQuestion(q) {
   }
   approval.append(submit)
 }
-const descriptions={goal:'设置目标',status:'查看状态',compact:'压缩上下文',skills:'查看技能',model:'查看模型',usage:'查看用量',help:'查询可用指令'}
+const descriptions={goal:'设置目标',status:'查看状态',compact:'压缩上下文',skills:'查看技能',model:'查看模型',usage:'查看用量',help:'查询可用指令',mcp:'查看 MCP 服务',hooks:'查看钩子',plugins:'查看插件'}
 function allowed() {
-  const known=Array.isArray(chat?.commands) && (chat.commandsKnown ?? chat.commands.length>0)
+  const known=Array.isArray(chat?.commands) && chat.commandsKnown!==false
   if (node.agent==='antigravity' && (!known || !node.orcaSessionId || chat.orcaSessionId!==node.orcaSessionId)) return []
-  return Object.keys(descriptions).filter(k=>!known || chat.commands.includes(k))
+  if (!known) return ['help']
+  return [...new Set(chat.commands.filter(k=>typeof k==='string' && Object.hasOwn(descriptions,k)))]
 }
 function updateInput() {
   send.disabled=writing || active() || !text.value.trim()

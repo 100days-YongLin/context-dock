@@ -489,6 +489,7 @@ SOFTWARE.
       planeEl.style.zoom=factor===1?'':String(factor);
     }
     planeEl.style.transform = `translate3d(${(ui.panX/factor).toFixed(2)}px,${(ui.panY/factor).toFixed(2)}px,0) scale(${(ui.zoom/factor).toFixed(3)})`;
+    ui.appliedZoom=ui.zoom;
     if (resized) drawEdges();
     const pct=Math.round(ui.zoom*100);
     if (lastZoomPct!==pct) {

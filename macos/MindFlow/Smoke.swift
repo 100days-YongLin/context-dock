@@ -138,6 +138,30 @@ enum Smoke {
         return space
     }
 
+    @MainActor private static func checkEdges(_ web: WKWebView) async throws {
+        // Measure actual screen bounds independently of the SVG transform matrix.
+        let aligned = try await web.callAsyncJavaScript("""
+            const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+            const stage = document.querySelector('#stage');
+            for (const [deltaY, percent] of [[1,'55%'],[-1,'140%']]) {
+                for (let i=0;i<16;i++) stage.dispatchEvent(new WheelEvent('wheel',
+                    {bubbles:true,ctrlKey:true,deltaY,clientX:340,clientY:220}));
+                await frame();
+                document.querySelector('#theme-toggle-btn').click();
+                await frame();
+                const rect = s => document.querySelector(s).getBoundingClientRect();
+                const line = rect('path[data-edge-child="qa"]');
+                const a = rect('#wf-node-root'), b = rect('#wf-node-qa');
+                if (document.querySelector('#zoom-readout').textContent !== percent ||
+                    Math.abs(a.right-line.left)>1 || Math.abs(b.left-line.right)>1 ||
+                    Math.abs(a.top+a.height/2-line.top)>1) return false;
+            }
+            document.querySelector('[data-action=zoom-reset]').click();
+            return true;
+            """, arguments: [:], in: nil, contentWorld: .page)
+        guard aligned as? Bool == true else { fail("canvas edge drift after zoom") }
+    }
+
     @MainActor private static func checkChrome(_ app: MindFlow, _ web: WKWebView) async throws {
         let window = app.window
         guard !Dashboard.isExternal(URL(string: "file:///example")!),
@@ -170,6 +194,7 @@ enum Smoke {
             guard geometry as? Bool == true else { fail("header layout \(width)") }
             let space = try await checkDrag(window, web)
             if width == 1240 {
+                try await checkEdges(web)
                 _ = try await web.evaluateJavaScript("""
                   document.querySelector('#theme-toggle-btn').addEventListener('click', () => {
                     window.open('https://example.invalid/test', '_blank', 'noopener')

@@ -37,13 +37,11 @@
 
   const cardEdges=new WeakMap();
   let lastEdgeMarkup='', previewOrigin, previewFrame, hoverTarget;
-  // The wheel handler updates ui.zoom before the next animation frame.
-  // Measure the applied translate/scale in the same frame as the card rects.
+  // WKWebView can omit the plane's CSS scale from SVG getScreenCTM().
+  // Use the last painted transform, not the next wheel event's target.
   function edgeViewport() {
-    const matrix=byId('edges-svg')?.getScreenCTM?.();
-    if (matrix?.a>0 && matrix.d>0) return {left:matrix.e,top:matrix.f,scale:matrix.a};
     const {left,top}=byId('canvas-plane').getBoundingClientRect();
-    return {left,top,scale:ui.zoom || 1};
+    return {left,top,scale:ui.appliedZoom ?? 1};
   }
   function drawEdges() {
     if (draggingTask || ui.linkPreview?.dragging) return;

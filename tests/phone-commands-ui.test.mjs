@@ -14,12 +14,16 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
   const browser=await launchChromium()
   t.after(()=>browser.close())
   async function fixture(t,{mobile=false,hub=false,width=mobile?375:1440,agent='codex',running=false,question=null,
-    catalog,commands=['goal','compact','unsafe'],claim=false,light=false,ttl=900000,empty=false,stopTurnId}={}) {
+    preview=false,catalog,commands=['goal','compact','unsafe'],claim=false,light=false,ttl=900000,empty=false,stopTurnId}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?730:880},
       colorScheme:light?'light':'dark',hasTouch:mobile,isMobile:mobile})
     t.after(()=>context.close())
     const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
     snap.hubMode=hub?'standalone':'local'
+    if (preview) {
+      snap.hubMode='remote-bridged'
+      snap.hubConfig={localChatPreview:true,workerId:'local',connected:true}
+    }
     snap.pages=[page];page.nodes=[node];page.title='StarNote · 版本发布';snap.tabLabels={}
     Object.assign(snap.catalog.hosts[0],{label:'演示 Mac',directCommandCatalog:{codex:catalog},directEngines:{codex:true,antigravity:true}})
     Object.assign(node,{parentId:null,title:'离线编辑验收',runtime:'direct',agent,model:'default',host:'local',stopTurnId,
@@ -45,7 +49,10 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
       const reply=output=>r.fulfill({json:{ok:true,output,...(mobile && {remainingMs:ttl})}})
       if (name==='mindflow.client') return reply({agents:[],bindings:[]})
       if (name==='mindflow.getSnapshot' || input.op==='selectNode') return reply(snap)
-      if (name==='mindflow.readChat') return reply(chat)
+      if (name==='mindflow.readChat') {
+        if (flags.history) return flags.history(input,reply,chat)
+        return reply(chat)
+      }
       calls.push({name,...input})
       if (name==='mindflow.mobile') {
         if (input.op==='start') Object.assign(pairing,{pageId:input.pageId,running:true,url:'http://192.168.8.2:32100/#demo',expiresAt:Date.now()+120000})
@@ -114,6 +121,36 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
     await p.click('[data-mobile=start]')
     await p.waitForSelector('.mobile-qr')
     assert.deepEqual(calls.filter(c=>c.op!=='status').map(c=>c.op),['start','reject','start'])
+  })
+  await t.test('local transcript displays while Hub read is blocked and Hub then reconciles',async t=>{
+    const {p,open,flags}=await fixture(t,{preview:true})
+    let release,remote=false
+    const blocked=new Promise(resolve=>{release=resolve})
+    flags.history=async(input,reply,chat)=>{
+      if (input.localPreview) return reply({...chat,preview:true,updatedAt:Date.now()})
+      remote=true
+      await blocked
+      return reply({...chat,entries:[...chat.entries,{ordinal:3,role:'assistant',text:'服务端已更新'}]})
+    }
+    try {
+      await open()
+      assert.ok(remote)
+      assert.ok(await p.getByText('已通过 8 项检查。',{exact:false}).first().isVisible())
+    } finally { release() }
+    await p.getByText('服务端已更新').first().waitFor()
+  })
+  await t.test('missed first echo is rechecked promptly without resending',async t=>{
+    const {p,open,flags,calls}=await fixture(t)
+    await open()
+    let reads=0
+    flags.history=(input,reply,chat)=>reply(++reads===1?chat:
+      {...chat,entries:[...chat.entries,{ordinal:3,role:'user',text:'测试回显'}]})
+    await p.fill('#ins-input','测试回显')
+    await p.click('#ins-send-btn')
+    await p.waitForSelector('[data-await-echo]',{timeout:1500})
+    await p.waitForSelector('[data-await-echo]',{state:'hidden',timeout:1000})
+    assert.equal(calls.filter(c=>c.name==='mindflow.runNode').length,1)
+    assert.ok(reads>=2)
   })
   await t.test('Codex uses current device commands over stale history and filters invalid entries',async t=>{
     const {p,open,calls}=await fixture(t,{catalog:['mcp','hooks','plugins','mcp',null,'<img>','/status','foo bar','future-command']})

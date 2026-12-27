@@ -125,3 +125,35 @@ test('no replay after denial, mismatched or unsolicited 204, or legacy unversion
   assert.equal(titleOf(await read()),'again')
   assert.deepEqual(seen,['v1',version,'v1','v1',version,'v1','v1'])
 })
+
+test('local preview requires a recent matching connector, node and session owner',async()=>{
+  const {runInNewContext}=await import('node:vm')
+  const code=fs.readFileSync(new URL('../context-dock-plugin/src/remote-hub-bridge.mjs',import.meta.url),'utf8')
+  const sid='12345678-1234-8abc-8abc-123456789012'
+  const input={pageId:'p',nodeId:'n',expectedSessionId:sid,sessionHost:'mac'}
+  let reads=0
+  const ctx={activeConnector:{key:'current'},connectorKey:()=> 'current',liveBridgeStatus:{connected:true},
+    isDirectSid:id=>id===sid,directHistory:async()=>{reads++;return {agent:'codex',orcaSessionId:sid,entries:[],pendingQuestion:{},cwd:'private'}}}
+  const api=runInNewContext(code.slice(code.indexOf('let routes\n'),code.indexOf('// Native file operations'))+
+    '\n;({rememberRoutes,localChatPreview,expire:()=>routes.at=0})',ctx)
+  const bind=(host='mac',planId='')=>api.rememberRoutes('scope',{
+    pages:[{id:'p',nodes:[{id:'n',runtime:'direct',agent:'codex',host:'mac',orcaSessionId:sid,planId}]}],
+    orcaSessions:[{orcaSessionId:sid,host}]},'current')
+  const read=patch=>api.localChatPreview({...input,...patch},config,'fixture')
+  bind()
+  const good=await read()
+  assert.equal(good.preview,true)
+  assert.equal('pendingQuestion' in good || 'cwd' in good,false)
+  for(const patch of [{nodeId:'x'},{pageId:'x'},{sessionHost:'other'},{expectedSessionId:'other'},{cursor:{}}])
+    assert.equal((await read(patch)).preview,false)
+  api.expire()
+  assert.equal((await read()).preview,false)
+  bind('other')
+  assert.equal((await read()).preview,false)
+  bind('mac','plan')
+  assert.equal((await read()).preview,false)
+  bind()
+  ctx.activeConnector.key='changed'
+  assert.equal((await read()).preview,false)
+  assert.equal(reads,1)
+})

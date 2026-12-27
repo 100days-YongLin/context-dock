@@ -27,7 +27,7 @@ const scriptsInOrder = [
   'tasks.js', 'sessions.js', 'projects.js', 'deploy.js', 'bots.js', 'file-references.js',
   'resources.js', 'hzpj.js', 'endpoints.js', 'overview.js', 'edges.js', 'canvas.js',
   'messages.js', 'chat-images.js', 'questions.js', 'browser-draft.js',
-  ...optional('project-deliveries.js'), 'deliverables.js', 'turn-files.js', 'chat.js',
+  ...optional('project-deliveries.js'), 'deliverables.js', 'turn-files.js', 'chat-viewport.js', 'chat.js',
   'plan-map.js', 'sequence.js', 'dispatch.js', 'plans.js', 'plan-inspector.js',
   'dialogs.js', 'client.js', 'welcome.js', ...optional('mobile.js'), ...optional('commands.js'), 'actions.js'
 ]

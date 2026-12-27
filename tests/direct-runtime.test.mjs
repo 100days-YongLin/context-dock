@@ -439,3 +439,53 @@ test('browser input is explicit only and image views stay separate from adjacent
     await until(sid,'done')
   `)
 })
+
+test('idle history ignores unrelated writers, isolates cached pages and rechecks files and recovery',async t=>{
+  const {run}=fixture(t)
+  await run(`
+    import fs from 'node:fs'
+    import path from 'node:path'
+    import {graphTransaction} from './mindflow-lock.mjs'
+    const sid='11111111-1111-8111-8111-111111111111'
+    const dir=path.join(process.cwd(),'.mindflow-direct-v1'),file=path.join(dir,sid+'.json')
+    const folder=path.join(process.cwd(),'attachments'),image=path.join(folder,'mindflow-paste-123-12345678.png')
+    fs.mkdirSync(dir,{mode:0o700})
+    fs.mkdirSync(folder,{mode:0o700})
+    fs.writeFileSync(image,'fixture',{mode:0o600})
+    const entries=Array.from({length:101},(_,i)=>({ordinal:i+1,kind:'message',role:'user',text:'row '+i}))
+    entries[100].images=[{path:image}]
+    const data={version:1,sid,epoch:'epoch',state:'done',cwd:process.cwd(),entries}
+    function publish() {
+      fs.writeFileSync(file+'.tmp',JSON.stringify(data),{mode:0o600})
+      fs.renameSync(file+'.tmp',file)
+    }
+    publish()
+    const read=()=>directHistory(sid,null,process.cwd())
+    const first=await graphTransaction(dir,read)
+    assert.equal(first.entries.length,100)
+    assert.equal(first.entries.at(-1).images[0].unavailable,undefined)
+    first.entries[0].text='mutated'
+    fs.unlinkSync(image)
+    const original=fs.readFileSync
+    fs.readFileSync=(name,...args)=>{assert.notEqual(name,file);return original(name,...args)}
+    const cached=await read()
+    fs.readFileSync=original
+    assert.equal(cached.entries[0].text,'row 1')
+    assert.equal(cached.entries.at(-1).images[0].unavailable,true)
+    assert.equal(cached.cwd,process.cwd())
+    assert.equal(Object.hasOwn({...cached},'cwd'),false)
+    assert.equal((await directHistory(sid,cached.cursor)).entries.length,1)
+    await assert.rejects(directHistory(sid,{epoch:'other',before:2}),/历史位置/)
+    entries[1].text='row 2'
+    publish()
+    assert.equal((await read()).entries[0].text,'row 2')
+    data.state='working'
+    data.active={token:'orphan'}
+    publish()
+    const failed=await read()
+    assert.equal(failed.state,'failed')
+    assert.match(failed.lastError,/未自动重发/)
+    fs.unlinkSync(file)
+    await assert.rejects(read(),/没有该直连会话/)
+  `)
+})

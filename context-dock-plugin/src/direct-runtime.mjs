@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
-import {acquire,append,finish,readGroupTurn,isDirectSid,listSessions,revision,transaction} from './direct-store.mjs'
+import {acquire,append,finish,historySnapshot,readGroupTurn,isDirectSid,listSessions,revision,transaction} from './direct-store.mjs'
 import {unpackPrompt} from './prompt-decoder.mjs'
 import {imageViewEntry,markMissingUploads} from './direct-image-view.mjs'
 import {codexCommands} from './direct-command.mjs'
@@ -184,7 +184,7 @@ export function directAgents() {
 }
 
 export async function directHistory(sid,cursor,vaultDir=process.env.CONTEXT_DOCK_VAULT) {
-  const {page,imported}=transaction(sid,d=>{
+  const {page,imported,cwd}=historySnapshot(sid,cursor,d=>{
     if (cursor && (cursor.epoch!==d.epoch || !Number.isSafeInteger(cursor.before) ||
         cursor.before<1 || cursor.before>d.entries.length+1)) throw Error('直连历史位置已变更，请刷新')
     const end=cursor?cursor.before-1:d.entries.length
@@ -192,11 +192,10 @@ export async function directHistory(sid,cursor,vaultDir=process.env.CONTEXT_DOCK
     const page={...summary(d),epoch:d.epoch,commands:commands(d.commands),commandsKnown:Array.isArray(d.commands),
       entries:d.entries.slice(start,end),
       pendingQuestion:cursor?null:d.pendingQuestion,cursor:start?{epoch:d.epoch,before:start+1}:null}
-    // Local import verifies the stored cwd directly. Only discovery advertises
-    // it over the wire, not ordinary chat responses or their spread copies.
-    Object.defineProperty(page,'cwd',{value:sessionDirectory(d)})
-    return {page,imported:d.migration ? d.migration.entryCount-start : 0}
+    return {page,cwd:sessionDirectory(d),imported:d.migration ? d.migration.entryCount-start : 0}
   })
+  // Reapply the local-only property after cloning. Never send cwd over the wire.
+  Object.defineProperty(page,'cwd',{value:cwd})
   page.entries=markMissingUploads(page.entries,imported,vaultDir)
   return page
 }

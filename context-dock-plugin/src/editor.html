@@ -15761,6 +15761,162 @@ SOFTWARE.
     return {show,check,clear,size,items,active,flip,fallback};
   })();
 
+  // The drawer reuses one scroll box. A network refresh never resumes following.
+  // Keep a visible row at its screen coordinate through redraws and image decodes.
+  function chatViewport(box) {
+    if (box.viewport) return box.viewport;
+    let following=true, top=box.scrollTop, anchor=null, rows=[];
+    // Changing scrollHeight while the native thumb is held moves the reader
+    // even with a stationary pointer. Coalesce only the visual update.
+    let dragging=false, pending=null, timer, wheelUntil=0;
+    let settleFrame=0;
+    function cancelSettle() {
+      if (settleFrame) cancelAnimationFrame(settleFrame);
+      settleFrame=0;
+    }
+    for (const type of ['pointerdown','touchstart','keydown','wheel']) {
+      box.addEventListener(type,cancelSettle,{passive:true,capture:true});
+    }
+    function flush() {
+      clearTimeout(timer);
+      if (dragging) return;
+      const paint=pending;
+      pending=null;
+      if (paint && ui.inspectorOpen) {
+        readScroll();
+        paint();
+      }
+    }
+    function release() {
+      if (!dragging) return;
+      dragging=false;
+      flush();
+    }
+    // WKWebView may deliver wheel after the history response, while the native
+    // scroll is already in flight. Give it a turn before replacing the rows.
+    function schedule() {
+      clearTimeout(timer);
+      const deadline=performance.now()+400;
+      function settle() {
+        const remaining=Math.min(deadline,wheelUntil)-performance.now();
+        if (remaining>0) timer=setTimeout(settle,remaining);
+        else flush();
+      }
+      timer=setTimeout(settle,48);
+    }
+    box.addEventListener('pointerdown',event=>{
+      if (event.target!==box || event.button!==0 || event.pointerType!=='mouse') return;
+      const x=event.clientX-box.getBoundingClientRect().left;
+      if (x>=box.clientWidth && box.scrollHeight>box.clientHeight) dragging=true;
+    });
+    for (const type of ['pointerup','pointercancel','blur']) window.addEventListener(type,release);
+    window.addEventListener('pointermove',event=>{
+      if (dragging && !event.buttons) release();
+    });
+    function remember() {
+      top=box.scrollTop;
+      anchor=null;
+      if (following) return;
+      const bounds=box.getBoundingClientRect();
+      // Rows are in vertical order. Avoid scanning the entire loaded history per wheel tick.
+      let lo=0, hi=rows.length;
+      while (lo<hi) {
+        const mid=(lo+hi)>>>1;
+        if (rows[mid].getBoundingClientRect().bottom<=bounds.top) lo=mid+1;
+        else hi=mid;
+      }
+      const row=rows[lo];
+      if (!row) return;
+      const y=row.getBoundingClientRect().top;
+      if (y<bounds.bottom) anchor={row,key:row.dataset.chatRow ?? row.dataset.optCard,y};
+    }
+    function readScroll() {
+      // A render can precede the next scroll event.
+      if (box.scrollTop===top) return;
+      // WebKit can report a temporary zero while replacing the scroll contents.
+      if (settleFrame && following && box.scrollTop===0 && !hasChatSelection(box)) return;
+      const atEnd=box.scrollHeight-box.clientHeight-box.scrollTop<1;
+      // Shrinking content may clamp scrollTop without any user gesture.
+      if (box.scrollTop<top && atEnd) return;
+      following=atEnd;
+      remember();
+    }
+    function restore() {
+      // Even writing the current offset can interrupt a native scroll gesture.
+      let target=top;
+      if (following && box.scrollHeight-box.clientHeight-box.scrollTop>1 && hasChatSelection(box)) following=false;
+      if (following) target=Math.max(0,box.scrollHeight-box.clientHeight);
+      else if (anchor) {
+        const row=anchor.row.isConnected ? anchor.row :
+          box.querySelector('[data-chat-row="'+CSS.escape(anchor.key)+'"],[data-opt-card="'+CSS.escape(anchor.key)+'"]');
+        if (row) target=box.scrollTop+row.getBoundingClientRect().top-anchor.y;
+      }
+      if (Math.abs(target-box.scrollTop)>=0.5) box.scrollTop=target;
+      remember();
+    }
+    const observer=new ResizeObserver(()=>{
+      readScroll();
+      restore();
+    });
+    // A stream update can arrive between wheel and the compositor's first scroll.
+    // Pause immediately, leaving movement and nested scrolling to the browser.
+    box.addEventListener('wheel',event=>{
+      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
+      for (let el=event.target;el && el!==box;el=el.parentElement) {
+        if (el.scrollTop>0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
+      }
+      wheelUntil=performance.now()+140;
+      if (!following || event.deltaY>0 || box.scrollTop<=0) return;
+      following=false;
+      remember();
+    },{passive:true});
+    box.addEventListener('scroll',readScroll,{passive:true});
+    return box.viewport={
+      hold(paint,refresh) {
+        if (!dragging && !pending && !refresh) return false;
+        // Continuous input or streaming must not starve the latest update.
+        if (!pending && !dragging) schedule();
+        pending=paint;
+        return true;
+      },
+      before(mode) {
+        if (mode) {
+          cancelSettle();
+          clearTimeout(timer);
+          wheelUntil=0;
+          dragging=false;
+          pending=null;
+        }
+        readScroll();
+        if (mode==='open' || mode==='end' || mode==='start') {
+          if (mode==='open' && hasChatSelection(box)) window.getSelection().removeAllRanges();
+          following=mode!=='start';
+          top=box.scrollTop;
+          anchor=null;
+          if (!following) box.scrollTop=top=0;
+          else if (mode==='open') restore();
+        } else if (mode==='older') {
+          following=false;
+          remember();
+        }
+      },
+      after(changed) {
+        if (changed) {
+          rows=box.querySelectorAll('[data-chat-row],[data-opt-card]');
+          observer.disconnect();
+          observer.observe(box);
+          for (const row of box.children) observer.observe(row);
+        }
+        restore();
+        if (changed && following && !settleFrame) settleFrame=requestAnimationFrame(()=>{
+          readScroll();
+          settleFrame=0;
+          if (following && ui.inspectorOpen) restore();
+        });
+      }
+    };
+  }
+
   function renderChatStreamHtml(entries, modelLabel, chatState, offlineHostLabel, allowStop=false, {readOnly=false,quiet=false,atStart=true,modelId='',models=[],previewImages=true,epoch='',runtime='Orca',owner}={}) {
     if (chatState==='offline' && !entries?.length)
       return `<div class="sys-note-pill" style="margin:auto;padding:16px 18px">该会话所在的算力机器 <strong>${esc(offlineHostLabel || '算力节点')}</strong> 当前离线。<br/>设备重新上线后将自动恢复对话。</div>`;
@@ -16146,162 +16302,6 @@ SOFTWARE.
     }
   }
 
-  // The drawer reuses one scroll box. A network refresh never resumes following.
-  // Keep a visible row at its screen coordinate through redraws and image decodes.
-  function chatViewport(box) {
-    if (box.viewport) return box.viewport;
-    let following=true, top=box.scrollTop, anchor=null, rows=[];
-    // Changing scrollHeight while the native thumb is held moves the reader
-    // even with a stationary pointer. Coalesce only the visual update.
-    let dragging=false, pending=null, timer, wheelUntil=0;
-    let settleFrame=0;
-    function cancelSettle() {
-      if (settleFrame) cancelAnimationFrame(settleFrame);
-      settleFrame=0;
-    }
-    for (const type of ['pointerdown','touchstart','keydown','wheel']) {
-      box.addEventListener(type,cancelSettle,{passive:true,capture:true});
-    }
-    function flush() {
-      clearTimeout(timer);
-      if (dragging) return;
-      const paint=pending;
-      pending=null;
-      if (paint && ui.inspectorOpen) {
-        readScroll();
-        paint();
-      }
-    }
-    function release() {
-      if (!dragging) return;
-      dragging=false;
-      flush();
-    }
-    // WKWebView may deliver wheel after the history response, while the native
-    // scroll is already in flight. Give it a turn before replacing the rows.
-    function schedule() {
-      clearTimeout(timer);
-      const deadline=performance.now()+400;
-      function settle() {
-        const remaining=Math.min(deadline,wheelUntil)-performance.now();
-        if (remaining>0) timer=setTimeout(settle,remaining);
-        else flush();
-      }
-      timer=setTimeout(settle,48);
-    }
-    box.addEventListener('pointerdown',event=>{
-      if (event.target!==box || event.button!==0 || event.pointerType!=='mouse') return;
-      const x=event.clientX-box.getBoundingClientRect().left;
-      if (x>=box.clientWidth && box.scrollHeight>box.clientHeight) dragging=true;
-    });
-    for (const type of ['pointerup','pointercancel','blur']) window.addEventListener(type,release);
-    window.addEventListener('pointermove',event=>{
-      if (dragging && !event.buttons) release();
-    });
-    function remember() {
-      top=box.scrollTop;
-      anchor=null;
-      if (following) return;
-      const bounds=box.getBoundingClientRect();
-      // Rows are in vertical order. Avoid scanning the entire loaded history per wheel tick.
-      let lo=0, hi=rows.length;
-      while (lo<hi) {
-        const mid=(lo+hi)>>>1;
-        if (rows[mid].getBoundingClientRect().bottom<=bounds.top) lo=mid+1;
-        else hi=mid;
-      }
-      const row=rows[lo];
-      if (!row) return;
-      const y=row.getBoundingClientRect().top;
-      if (y<bounds.bottom) anchor={row,key:row.dataset.chatRow ?? row.dataset.optCard,y};
-    }
-    function readScroll() {
-      // A render can precede the next scroll event.
-      if (box.scrollTop===top) return;
-      // WebKit can report a temporary zero while replacing the scroll contents.
-      if (settleFrame && following && box.scrollTop===0 && !hasChatSelection(box)) return;
-      const atEnd=box.scrollHeight-box.clientHeight-box.scrollTop<1;
-      // Shrinking content may clamp scrollTop without any user gesture.
-      if (box.scrollTop<top && atEnd) return;
-      following=atEnd;
-      remember();
-    }
-    function restore() {
-      // Even writing the current offset can interrupt a native scroll gesture.
-      let target=top;
-      if (following && box.scrollHeight-box.clientHeight-box.scrollTop>1 && hasChatSelection(box)) following=false;
-      if (following) target=Math.max(0,box.scrollHeight-box.clientHeight);
-      else if (anchor) {
-        const row=anchor.row.isConnected ? anchor.row :
-          box.querySelector('[data-chat-row="'+CSS.escape(anchor.key)+'"],[data-opt-card="'+CSS.escape(anchor.key)+'"]');
-        if (row) target=box.scrollTop+row.getBoundingClientRect().top-anchor.y;
-      }
-      if (Math.abs(target-box.scrollTop)>=0.5) box.scrollTop=target;
-      remember();
-    }
-    const observer=new ResizeObserver(()=>{
-      readScroll();
-      restore();
-    });
-    // A stream update can arrive between wheel and the compositor's first scroll.
-    // Pause immediately, leaving movement and nested scrolling to the browser.
-    box.addEventListener('wheel',event=>{
-      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
-      for (let el=event.target;el && el!==box;el=el.parentElement) {
-        if (el.scrollTop>0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
-      }
-      wheelUntil=performance.now()+140;
-      if (!following || event.deltaY>0 || box.scrollTop<=0) return;
-      following=false;
-      remember();
-    },{passive:true});
-    box.addEventListener('scroll',readScroll,{passive:true});
-    return box.viewport={
-      hold(paint,refresh) {
-        if (!dragging && !pending && !refresh) return false;
-        // Continuous input or streaming must not starve the latest update.
-        if (!pending && !dragging) schedule();
-        pending=paint;
-        return true;
-      },
-      before(mode) {
-        if (mode) {
-          cancelSettle();
-          clearTimeout(timer);
-          wheelUntil=0;
-          dragging=false;
-          pending=null;
-        }
-        readScroll();
-        if (mode==='open' || mode==='end' || mode==='start') {
-          if (mode==='open' && hasChatSelection(box)) window.getSelection().removeAllRanges();
-          following=mode!=='start';
-          top=box.scrollTop;
-          anchor=null;
-          if (!following) box.scrollTop=top=0;
-          else if (mode==='open') restore();
-        } else if (mode==='older') {
-          following=false;
-          remember();
-        }
-      },
-      after(changed) {
-        if (changed) {
-          rows=box.querySelectorAll('[data-chat-row],[data-opt-card]');
-          observer.disconnect();
-          observer.observe(box);
-          for (const row of box.children) observer.observe(row);
-        }
-        restore();
-        if (changed && following && !settleFrame) settleFrame=requestAnimationFrame(()=>{
-          readScroll();
-          settleFrame=0;
-          if (following && ui.inspectorOpen) restore();
-        });
-      }
-    };
-  }
-
   function paintChat(box, html, messages, mode) {
     const viewport=chatViewport(box);
     viewport.before(mode);
@@ -16478,6 +16478,24 @@ SOFTWARE.
     return isDirectTask(node)?directAgentName(node.agent)+' 直连':isLegacyCodex(node)?'Codex':'Orca';
   }
 
+  // The first authoritative read can race the worker's user entry. Retry reads
+  // only, bounded per send, without resetting the normal polling cadence.
+  function followChatEcho(box,page,node,seq) {
+    const pending=getNodeOptimisticSends(node.id).find(o=>o.pageId===page.id &&
+      o.state==='sent' && !o.stopped && !o.persisted && Date.now()-o.sentAt<5000);
+    if (!pending || box.retryRead || document.hidden) return;
+    const attempt=pending.echoAttempt || 0;
+    if (attempt>=3) return;
+    pending.echoAttempt=attempt+1;
+    setTimeout(()=>{
+      if (ui.chatReqSeq!==seq || !ui.inspectorOpen || ui.inspectorNodeId!==node.id ||
+          activePage()?.id!==page.id || document.hidden || ui.hubDisconnected ||
+          pending.state!=='sent' || pending.stopped || pending.persisted ||
+          !getNodeOptimisticSends(node.id).includes(pending)) return;
+      void refreshVisibleChat(true);
+    },[180,420,900][attempt]);
+  }
+
   function mergeHistory(previous,chat,older) {
     const entries=chat.entries || [];
     if (!chat.epoch || previous?.epoch!==chat.epoch) {
@@ -16517,6 +16535,7 @@ SOFTWARE.
       box.isPlaceholder = false;
       box.messages = [];
       box.history = null;
+      box.previewRevision=null;
       box.retryRead=false;
       directCommands.hide();
       box.stepSid='';box.panelPlan=null;
@@ -16599,6 +16618,27 @@ SOFTWARE.
       paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, []);
     }
     try {
+      const hub=ui.snap.hubConfig;
+      if (!older && node.runtime==='direct' && hub?.localChatPreview && hub.connected &&
+          hub.workerId===(node.sessionHost || node.host) && accessDashboard() &&
+          (((switching || opening || resume) && !box.history?.entries?.length) || (force && hasActiveOpt) ||
+           (resume==='focus' && busy && !box.history?.cursor))) {
+        void callHub('mindflow.readChat',{pageId:page.id,nodeId:node.id,sessionHost:hub.workerId,
+          expectedSessionId:node.orcaSessionId,localPreview:true}).then(preview=>{
+          if (!preview?.preview || !preview.entries?.length || box.reading!==reqSeq ||
+              ui.chatReqSeq!==reqSeq || box.dataset.stream!==stream || !ui.inspectorOpen ||
+              preview.orcaSessionId!==node.orcaSessionId || ui.hubDisconnected) return;
+          const owner=activePage(),current=owner?.nodes.find(n=>n.id===ui.inspectorNodeId);
+          if (!current || streamKey(owner,current)!==stream || staleHistory(current,preview,ownerSession(current)) ||
+              (box.history && (box.history.epoch!==preview.epoch || box.history.updatedAt>=preview.updatedAt))) return;
+          box.isPlaceholder=false;
+          preview.state=current.liveState;
+          // A stale remote read must not erase an already observed newer local turn.
+          box.previewRevision={stream,epoch:preview.epoch,updatedAt:preview.updatedAt};
+          const html=transcript(owner,current,preview,inspectorStatus(current,preview));
+          paintChat(box,html,preview.entries);
+        }).catch(()=>{}); // A miss leaves the authoritative request in charge.
+      }
       const next = await callHub('mindflow.readChat', {
         pageId:page.id,nodeId:node.id,sessionHost:node.sessionHost || node.host,expectedSessionId:node.orcaSessionId,
         cursor:older ? box.history.cursor : undefined
@@ -16606,6 +16646,14 @@ SOFTWARE.
       if (reqSeq !== ui.chatReqSeq || stream!==box.dataset.stream) return;
       if (next.orcaSessionId && next.orcaSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新');
       if (older && next.state==='offline' && !next.entries?.length) throw Error('设备离线，暂时不能加载更早记录');
+      const observed=box.previewRevision;
+      if (!older && observed?.stream===stream && observed.epoch===next.epoch &&
+          next.updatedAt<observed.updatedAt && next.state!=='offline') {
+        box.retryRead=true;
+        box.version=null;
+        return;
+      }
+      if (!older) box.previewRevision=null;
       let chat=mergeHistory(box.history,next,older);
       // A heartbeat can replace the snapshot while readChat is in flight.
       const owner=ui.snap.pages.find(p=>p.id===page.id);
@@ -16677,6 +16725,7 @@ SOFTWARE.
       paintChat(box,`<div class="sys-note-pill" style="margin:auto">${esc(err instanceof Error ? err.message : String(err))}</div>`,[]);
     } finally {
       if (box.reading === reqSeq) box.reading = null;
+      if (!older && hasActiveOpt && ui.chatReqSeq===reqSeq) followChatEcho(box,page,node,reqSeq);
       const staleFocus=box.focusRead===reqSeq && (older || box.retryRead || box.version!==version);
       if ((box.recheck===reqSeq || staleFocus) && ui.chatReqSeq===reqSeq && stream===box.dataset.stream)
         void refreshVisibleChat(true);

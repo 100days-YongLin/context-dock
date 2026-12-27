@@ -150,6 +150,7 @@ export function getHubConfig(vaultDir = getMountedVaultDir()) {
     workerId: cfg.workerId,
     workerName: cfg.workerName,
     connected: cfg.enabled ? liveBridgeStatus.connected : false,
+    localChatPreview:true,
     lastError: cfg.enabled ? liveBridgeStatus.error : ''
   }
 }
@@ -807,18 +808,37 @@ async function runSessionJob(type,payload,vaultDir,archiveHost) {
 
 // Only retain routing metadata from a trusted Hub response, never file roots from UI input.
 let routes
-function rememberRoutes(scope,snapshot) {
+function rememberRoutes(scope,snapshot,key) {
   const nodes=new Map(), agents=new Map()
   for (const page of snapshot.pages) for (const node of page.nodes || []) {
     nodes.set(JSON.stringify([page.id,node.id]),{
-      agent:node.agent,sid:node.orcaSessionId,host:node.sessionHost || node.host,
+      direct:node.runtime==='direct',agent:node.agent,sid:node.orcaSessionId,host:node.sessionHost || node.host,
       workDir:node.workDir || page.workDir || '',plan:!!node.planId
     })
   }
   for (const {orcaSessionId,host,state,updatedAt} of snapshot.orcaSessions || []) {
     agents.set(orcaSessionId,{host,state,updatedAt})
   }
-  routes={scope,nodes,agents}
+  routes={scope,nodes,agents,key,at:Date.now()}
+}
+
+// A preview never replaces the Hub read (archive links, approvals and progress).
+// The client cannot choose a local SID without both matching Hub bindings.
+async function localChatPreview(input,cfg,vaultDir) {
+  const miss={preview:false}
+  const known=routes, key=connectorKey(cfg,vaultDir)
+  const sid=input.expectedSessionId,age=Date.now()-known?.at
+  if (!isDirectSid(sid) || known?.key!==key || age<0 || age>15000 ||
+      activeConnector?.key!==key || !liveBridgeStatus.connected || input.cursor) return miss
+  const route=known.nodes.get(JSON.stringify([input.pageId,input.nodeId]))
+  if (!route?.direct || route.plan || route.sid!==sid || route.host!==cfg.workerId ||
+      input.sessionHost!==cfg.workerId || known.agents.get(sid)?.host!==cfg.workerId) return miss
+  try {
+    const chat=await directHistory(sid,undefined,vaultDir)
+    if (routes!==known || activeConnector?.key!==key || chat.agent!==route.agent) return miss
+    const {entries,epoch,updatedAt,orcaSessionId,cursor}=chat
+    return {preview:true,entries,epoch,updatedAt,orcaSessionId,cursor}
+  } catch { return miss }
 }
 
 // Native file operations must stay on the owner recorded by the Hub. A stale
@@ -920,6 +940,7 @@ const snapshotHeader='X-MindFlow-Snapshot'
 const privateSnapshots=createSnapshotReader()
 let snapshotMemo, snapshotEpoch=0
 function invalidateSnapshot() {
+  if (routes) routes.at=0
   snapshotMemo=undefined
   snapshotEpoch++
 }
@@ -969,6 +990,10 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   if (actionName==='mindflow.getQuota' && (localDashboard!==true || !clientOnly || !workerHub?.token))
     throw Object.assign(Error('仅限本机 Dashboard 查询额度'),{statusCode:403})
   const cfg = workerHub || readRemoteHubConfig(vaultDir)
+  if (actionName==='mindflow.readChat' && input?.localPreview===true) {
+    if (!cfg.enabled || !cfg.hubUrl || localDashboard!==true || clientOnly || workerHub) return {preview:false}
+    return localChatPreview(input,cfg,vaultDir)
+  }
   if (!cfg.enabled || !cfg.hubUrl) return null
   const scope=JSON.stringify([vaultDir,cfg.hubUrl,cfg.workerId])
   if (nativeOnly) {
@@ -1058,7 +1083,7 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
   }
   if (workerHub) return out
   const snapshot=out?.snapshot || out
-  if (epoch===snapshotEpoch && Array.isArray(snapshot?.pages)) rememberRoutes(scope,snapshot)
+  if (epoch===snapshotEpoch && Array.isArray(snapshot?.pages)) rememberRoutes(scope,snapshot,connectorKey(cfg,vaultDir))
   if (out?.snapshot?.pages) Object.assign(out.snapshot,{hubMode:'remote-bridged',hubConfig:getHubConfig(vaultDir)})
   // 任何返回快照结构的动作 (getSnapshot / mutate / runNode / feishu.addUrl) 统一保留 remote-bridged 标记与 hubConfig
   if (out && typeof out === 'object' && Array.isArray(out.pages)) {

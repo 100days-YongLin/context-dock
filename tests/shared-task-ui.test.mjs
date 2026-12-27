@@ -143,6 +143,16 @@ test('shared task has one session, separate links and stable layout across views
   await inspect(['b','a'])
   assert.equal(await card('c').count(),0)
   await shot('overview')
+  // Schedule a redraw before the wheel transform in the same frame.
+  await p.evaluate(()=>{
+    document.querySelector('#theme-toggle-btn').click()
+    for (let i=0;i<8;i++) document.querySelector('#stage').dispatchEvent(
+      new WheelEvent('wheel',{bubbles:true,ctrlKey:true,deltaY:1,clientX:340,clientY:220}))
+  })
+  await p.locator('#zoom-readout').filter({hasText:'55%'}).waitFor()
+  await checkEndpoint()
+  await p.click('[data-action=zoom-reset]')
+  await p.evaluate(()=>document.querySelector('#theme-toggle-btn').click())
   await p.click('[data-action=enter-partition-page]')
   await card('c').waitFor()
   assert.deepEqual(await card('writer').boundingBox(),before)

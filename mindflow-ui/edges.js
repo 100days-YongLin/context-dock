@@ -37,11 +37,18 @@
 
   const cardEdges=new WeakMap();
   let lastEdgeMarkup='', previewOrigin, previewFrame, hoverTarget;
+  // The wheel handler updates ui.zoom before the next animation frame.
+  // Measure the applied translate/scale in the same frame as the card rects.
+  function edgeViewport() {
+    const matrix=byId('edges-svg')?.getScreenCTM?.();
+    if (matrix?.a>0 && matrix.d>0) return {left:matrix.e,top:matrix.f,scale:matrix.a};
+    const {left,top}=byId('canvas-plane').getBoundingClientRect();
+    return {left,top,scale:ui.zoom || 1};
+  }
   function drawEdges() {
     if (draggingTask || ui.linkPreview?.dragging) return;
     const layer=byId('edges-static-layer');
-    const origin=byId('canvas-plane').getBoundingClientRect();
-    const scale=ui.zoom || 1;
+    const origin=edgeViewport(), scale=origin.scale;
     const panels=byId('trees-root').children;
     const pages=ui.activeOverview?ui.overviewPages:[activePage()];
     const records=[], markup=[];
@@ -122,9 +129,9 @@
   }
 
   function startLinkPreview(card,input=false) {
-    const rect=card.getBoundingClientRect(), plane=byId('canvas-plane').getBoundingClientRect();
-    previewOrigin={x:((input?rect.left:rect.right)-plane.left)/ui.zoom,y:(rect.top+rect.height/2-plane.top)/ui.zoom,
-      left:plane.left-ui.panX,top:plane.top-ui.panY,partition:card.closest('.overview-partition')};
+    const rect=card.getBoundingClientRect(), plane=edgeViewport();
+    previewOrigin={x:((input?rect.left:rect.right)-plane.left)/plane.scale,y:(rect.top+rect.height/2-plane.top)/plane.scale,
+      partition:card.closest('.overview-partition')};
   }
 
   function queueLinkPreview() {
@@ -142,8 +149,8 @@
       }
       layer.style.display=preview && previewOrigin?'':'none';
       if (!preview || !previewOrigin) return;
-      const {x,y,left,top}=previewOrigin;
-      const tx=(preview.clientX-left-ui.panX)/ui.zoom,ty=(preview.clientY-top-ui.panY)/ui.zoom;
+      const {x,y}=previewOrigin, {left,top,scale}=edgeViewport();
+      const tx=(preview.clientX-left)/scale,ty=(preview.clientY-top)/scale;
       const bend=Math.max(28,Math.abs(tx-x)*.45)*(tx>=x?1:-1);
       layer.firstElementChild.setAttribute('d',`M ${x} ${y} C ${x+bend} ${y}, ${tx-bend} ${ty}, ${tx} ${ty}`);
       layer.lastElementChild.setAttribute('cx',tx);

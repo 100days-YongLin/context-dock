@@ -33,7 +33,11 @@ const service='(?:(?:ubuntu)?runner(?:-manager(?:\\.service)?)?(?:服务)?)'
 const query='(?:(?:查询|查|查看|看看|看|检查|确认|获取)(?:一下|下)?)?'
 const when='(?:当前|现在|目前)?'
 const entire=pattern=>new RegExp('^(?:'+pattern+')$')
+// Network wording scopes the request to Runner diagnostics, never host networking.
+const networkCheck='(?:诊断|排查|检查|检测)(?:一下|下)?'+service+'的?网络(?:问题|故障|异常|连接问题)?'
 const intents=[
+  ['diagnose',entire(networkCheck)],
+  ['diagnoseRepair',entire(networkCheck+'(?:并|并且|然后|后)(?:修复|恢复)')],
   ['status',entire(query+when+service+'?的?'+when+'(?:运行|服务|健康)?'+
     '(?:状态|情况|怎么样了?|正常吗|还好吗|在线吗|在运行吗|是否正常|是否在线|是否在运行|是不是正常的?|有问题吗|有没有问题|有没有异常|有异常吗|在跑吗|还在跑吗|挂了吗|status)')],
   ['diagnose',entire('(?:诊断|排查|检查|检测|自检|健康检查|故障排查|故障诊断|diagnose)(?:一下|下)?'+
@@ -47,7 +51,7 @@ function intent(text) {
     .replace(/^(?:麻烦|请问|请|能否|可以)?(?:帮我|帮忙)?/,'')
   const op=intents.find(([,pattern])=>pattern.test(phrase))?.[0]
   // A question about permission to restart is not a request to start.
-  if (op==='repair' && /[?？]|请问|能否|可以/.test(text)) return
+  if ((op==='repair' || op==='diagnoseRepair') && /[?？]|请问|能否|可以/.test(text)) return
   return op
 }
 
@@ -81,23 +85,38 @@ function summary(row,op) {
 // The fixed endpoint owns the cross-process lock, cooldown and final idle
 // check. Reserve locally before awaiting I/O, including lost repair receipts.
 let repairing=false,nextRepair=0
-async function repair(file) {
+export function runnerCard(result) {
+  if (result.includes('未执行恢复。')) return {status:'done',title:'Runner 检查结束，未执行恢复'}
+  if (result===denied) return {status:'failed',title:'Runner 请求未受理'}
+  if (result.endsWith(uncertain)) return {status:'failed',title:'Runner 结果未确认'}
+  if (result.endsWith(cooldown) || result.includes('未获许可') || result.includes('正在进行，请勿重复'))
+    return {status:'failed',title:'Runner 恢复未执行'}
+  return {status:'done',title:'Runner 处理结果'}
+}
+
+async function repair(file,probe='status') {
   if (repairing) return '已有 Runner 恢复检查正在进行，请勿重复操作。'
   if (Date.now()<nextRepair) return cooldown
   repairing=true
   try {
-    const before=await call(file,'status')
+    // Both probes call observe(). The endpoint rechecks state under its repair lock.
+    const before=await call(file,probe)
+    const report=probe==='diagnose'?summary(before,probe):''
     if (before.state!=='failed' || before.busy!==false)
-      return summary(before,'status')+'未执行恢复。仅在确认故障且无任务时允许恢复。'
+      return summary(before,probe)+'未执行恢复。仅在确认故障且无任务时允许恢复。'
     nextRepair=Date.now()+300000
-    const after=await call(file,'repair')
-    if (after.action==='cooldown') return cooldown
-    if (after.action==='none' && after.state==='active') return 'Runner 已在运行，未执行恢复。'
-    if (after.action==='denied') return 'Runner 恢复未获许可，请联系管理员。'
-    if (after.action==='started' && after.state==='active' && after.busy===false)
-      return 'Runner 已恢复，服务运行中。'
-    return uncertain
+    return report+await recover(file)
   } finally { repairing=false }
+}
+
+async function recover(file) {
+  const after=await call(file,'repair')
+  if (after.action==='cooldown') return cooldown
+  if (after.action==='none' && after.state==='active') return 'Runner 已在运行，未执行恢复。'
+  if (after.action==='denied') return 'Runner 恢复未获许可，请联系管理员。'
+  if (after.action==='started' && after.state==='active' && after.busy===false)
+    return 'Runner 已恢复，服务运行中。'
+  return uncertain
 }
 
 export async function runFeishuRunner(payload) {
@@ -111,6 +130,7 @@ export async function runFeishuRunner(payload) {
   const op=intent(text)
   if (!op) return {requestId,text:denied}
   try {
+    if (op==='diagnoseRepair') return {requestId,text:await repair(file,'diagnose')}
     return {requestId,text:op==='repair'?await repair(file):summary(await call(file,op),op)}
   } catch { return {requestId,text:uncertain} }
 }

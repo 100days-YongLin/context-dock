@@ -188,6 +188,14 @@ async function hub(t,capable=true){
   return {emit,cards,activity,enqueue,claim,reply,pulse,revoke}
 }
 
+test('unsupported Runner requests never show a completed card',async t=>{
+  const f=await hub(t)
+  const job=await f.claim('unsupported')
+  await f.reply(job,{text:'仅支持查询 Runner 状态、诊断、脱敏日志摘要和故障恢复。其他操作请联系管理员。'})
+  await until(()=>f.cards.length===3)
+  assert.match(f.cards.at(-1).title,/失败.*未受理/)
+})
+
 test('Runner group accepts a non-listed member once, only after a genuine self mention in the bound group',async t=>{
   const f=await hub(t)
   for(const [i,opts] of [{chat:'oc_other'},{app:'cli_other'},{user:'ou_self'},{user:'user_forged'},

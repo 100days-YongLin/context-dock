@@ -148,6 +148,20 @@ test('Real Runner executor passes only the enum and returns a public summary bou
   assert.match(other,/仅支持/)
 })
 
+test('Runner network diagnosis only recovers a confirmed idle failure on explicit request',t=>{
+  const request='诊断Runner网络问题并修复'
+  const f=adapter(t,examples)
+  const [query,reply]=execute(f,['排查一下 Ubuntu Runner 的网络问题',request])
+  assert.match(query,/2 条/)
+  assert.match(reply,/故障.*2 条.*已恢复/)
+  assert.deepEqual(f.calls(),[['diagnose'],['diagnose'],['repair']])
+  for(const [state,busy] of [['active',false],['unknown',false],['failed',true],['failed',null]]){
+    const g=adapter(t,{...examples,diagnose:{...examples.diagnose,state,busy}})
+    assert.match(execute(g,[request])[0],/未执行恢复/)
+    assert.deepEqual(g.calls(),[['diagnose']])
+  }
+})
+
 test('Real Runner executor does not repair healthy, inactive, unknown, busy or unverified services',t=>{
   for(const [state,busy] of [['active',false],['inactive',false],['unknown',false],['failed',true],['failed',null]]){
     const f=adapter(t,{...examples,status:{...examples.status,state,busy}})

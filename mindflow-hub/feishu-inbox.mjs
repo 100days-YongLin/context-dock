@@ -1,3 +1,4 @@
+import {runnerCard} from './feishu-runner.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
@@ -153,7 +154,7 @@ export function createFeishuInbox({dataDir,file,read,workers,submit,runNode,chan
     if (result?.requestId!==requestId || Object.keys(result).length!==2 ||
         !validText(result.text,8000) || sensitive(result.text) || !validGroupInput(result.text) ||
         result.text.includes(requestId)) throw Error()
-    await post({status:'done',title:'Runner 处理结果',text:result.text})
+    await post({...runnerCard(result.text),text:result.text})
   }
   async function onMessage(e,card) {
     if (!e || ![e.botId,e.appId,e.tenantKey,e.chatId,e.senderId,e.messageId].every(id) ||

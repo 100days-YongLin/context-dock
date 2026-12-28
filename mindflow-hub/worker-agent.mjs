@@ -20,7 +20,7 @@ import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory } from './history.mjs'
 import {downloadDelivery} from './direct-delivery-files.mjs'
-import {workerLink} from './direct-worker-link.mjs'
+import {workerLink,heartbeatTelemetry,heartbeatAfterJob} from './direct-worker-link.mjs'
 import {workerTransport,answerWorkerQuestion,checkAnswer} from './direct-worker-transport.mjs'
 import { buildHandoff } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
@@ -157,6 +157,7 @@ export function startMindflowWorkerConnector({
   let dynamicModels = DEFAULT_MODELS
   let selectionAck = []
   let seededPagesSent = false
+  const telemetry=heartbeatTelemetry()
   const helpersPromise = nativeCodex ? Promise.resolve({}) : tryLoadColocatedVaultHelpers()
 
   function authHeaders() {
@@ -633,7 +634,7 @@ export function startMindflowWorkerConnector({
     } finally { dispatch?.release(); release?.() }
 
     await transport.reply(job,{ok,result,error})
-    if (!['feishuRunnerOnly','feishuTurnResult','feishuInbox','stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
+    if (heartbeatAfterJob(type) && !['feishuRunnerOnly','feishuTurnResult','feishuInbox','stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
   const onCatalog=async()=>{
@@ -645,7 +646,9 @@ export function startMindflowWorkerConnector({
     heartbeat:pushHeartbeat,transport,
     hubUrl:cleanHub,workerId:finalWorkerId,interval:heartbeatIntervalMs,
     headers:()=>({...authHeaders(),...(nativeOnly && {'x-mindflow-native-worker':'1'})}),
+    unregistered(){telemetry.reset()},
     failed(error) {
+      telemetry.reset(error)
       onStatusChange?.({connected:false,hubUrl:cleanHub,workerId:finalWorkerId,error})
     }
   })
@@ -662,6 +665,7 @@ export function startMindflowWorkerConnector({
     const { indexOrca } = await helpersPromise
     const index = indexOrca ? await indexOrca(cat.projects,agentRes.agents || []) : null
     if (stopped) return
+    const snapshot=telemetry.sample(vaultTel,seededPagesSent)
     const device=withWorkerHub({nativeCodex},directDevice)
     const agents=(index?.agents || agentRes.agents || [])
       .filter(a=>!JSON.stringify(a).includes('/.mindflow-custom-'))
@@ -687,9 +691,7 @@ export function startMindflowWorkerConnector({
           id,workDir,title:/^mf-[0-9a-f]{24}$/i.test(id) ? path.basename(workDir).normalize('NFC').replace(/^mf-[0-9a-f]{24}$/i,'') : id
         }))
           .concat((index?.projects || cat.projects).filter(p=>!projects.has(p.id))),
-        shelf: vaultTel.shelfAuthoritative ? vaultTel.shelf : undefined,
-        shelfAuthoritative: vaultTel.shelfAuthoritative,
-        outputsBySession: vaultTel.outputsBySession,
+        ...snapshot.fields,
         seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
       })
     })
@@ -698,6 +700,7 @@ export function startMindflowWorkerConnector({
       advertised=new Map(agents.map(a=>[a.orcaSessionId,a]))
       void projectSync.observe(data.projectSync)
     }
+    snapshot.ack()
     seededPagesSent = true
     onStatusChange?.({ connected: true, hubUrl: cleanHub, workerId: finalWorkerId, error: '' })
     transport.flush()

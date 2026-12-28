@@ -1,3 +1,50 @@
+import {createHash} from 'node:crypto'
+
+// Reading a page already sends its own result. It must not trigger another
+// vault scan, cancel heartbeat backoff, or compete with the next page.
+const reads=new Set(['readChat','readTaskFile','readImage','downloadTaskFile','listWorkspaceFiles'])
+export const heartbeatAfterJob=type=>!reads.has(type)
+
+const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+// Hub retains omitted shelf and per-session output lists. Only omit exact
+// acknowledged copies. Never suppress live agents, approvals or selections.
+export function heartbeatTelemetry() {
+  let shelfHash,outputs=new Map(),refreshAt=0,generation=0,deferUntil=0
+  function reset(reason) {
+    generation++
+    shelfHash=undefined
+    outputs.clear()
+    refreshAt=0
+    deferUntil=reason==='headers-timeout'?Date.now()+10000:0
+  }
+  const deferred=()=>Date.now()<deferUntil
+  function sample({shelf,outputsBySession,shelfAuthoritative},seeded) {
+    const fields={}
+    // Keep bootstrap atomic. After a timeout prioritize live state, then
+    // resample rather than replaying the failed payload.
+    if (seeded && deferred()) return {fields,ack(){}}
+    const full=Date.now()>=refreshAt || !seeded
+    const version=generation
+    const hash=Array.isArray(shelf) && shelfAuthoritative!==false?digest(shelf):undefined
+    if (hash && (full || hash!==shelfHash)) Object.assign(fields,{shelf,shelfAuthoritative:true})
+    const next=new Map()
+    for (const [sid,rows] of Object.entries(outputsBySession || {})) {
+      if (!Array.isArray(rows)) continue
+      const stamp=digest(rows)
+      next.set(sid,stamp)
+      if (full || outputs.get(sid)!==stamp) (fields.outputsBySession ??= Object.create(null))[sid]=rows
+    }
+    return {fields,ack(){
+      if (generation!==version) return
+      shelfHash=hash
+      outputs=next
+      if (full) refreshAt=Date.now()+60000
+    }}
+  }
+  return {sample,reset,deferred}
+}
+
 // Only registration and long polling use this scheduler. Never retain or retry
 // a request body: each heartbeat must sample current state and acknowledgements.
 export function workerLink({hubUrl,workerId,headers,heartbeat,failed,transport,unregistered,
@@ -19,7 +66,8 @@ export function workerLink({hubUrl,workerId,headers,heartbeat,failed,transport,u
     const count=++channel.failures
     const delay=channel.permanent?10000:Math.min(500*2**Math.min(count-1,4),5000)
     if (count<=3 || count%12===0)
-      report(channel,channel.reason+' failures='+count+' retryMs='+delay)
+      report(channel,channel.reason+' failures='+count+' retryMs='+delay+
+        (channel===beat && channel.bytes!=null?' bytes='+channel.bytes+' prepareMs='+channel.prepareMs:''))
     schedule(channel,fn,delay)
   }
   async function receive(channel,options) {
@@ -65,7 +113,13 @@ export function workerLink({hubUrl,workerId,headers,heartbeat,failed,transport,u
     beat.timer=null
     beat.permanent=false
     beat.reason='local'
-    pending=heartbeat(options=>receive(beat,options)).then(()=>{
+    beat.bytes=null
+    const started=Date.now()
+    pending=heartbeat(options=>{
+      beat.prepareMs=Date.now()-started
+      beat.bytes=typeof options.body==='string'?Buffer.byteLength(options.body):null
+      return receive(beat,options)
+    }).then(()=>{
       if (!stopped) recover(beat)
     },()=>{
       if (stopped) return

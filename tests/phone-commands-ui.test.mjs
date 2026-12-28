@@ -139,6 +139,32 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
     } finally { release() }
     await p.getByText('服务端已更新').first().waitFor()
   })
+  await t.test('slow Hub keeps streaming local updates across an offline archive until recovery',async t=>{
+    const {p,open,flags,calls}=await fixture(t,{preview:true,running:true})
+    let release,local=0,online=false
+    const gate=new Promise(resolve=>{release=resolve})
+    flags.history=async(input,reply,chat)=>{
+      if (input.localPreview) {
+        local++
+        return reply({...chat,epoch:'a',preview:true,updatedAt:local,entries:local===1?chat.entries:
+          [...chat.entries,{ordinal:3,role:'assistant',text:'本机新增回复'}]})
+      }
+      await gate
+      if (!online) return reply({...chat,state:'offline',epoch:'a',updatedAt:1,entries:[]})
+      return reply({...chat,state:'done',epoch:'a',updatedAt:100,entries:[...chat.entries,
+        {ordinal:3,role:'assistant',text:'本机新增回复'},{ordinal:4,role:'assistant',text:'已完成同步'}]})
+    }
+    try {
+      await open()
+      await p.getByText('本机新增回复').first().waitFor()
+    } finally { release() }
+    await p.getByText(/设备离线 · 显示已读取/).first().waitFor()
+    assert.equal(await p.getByText('本机新增回复').count(),1)
+    online=true
+    await p.getByText('已完成同步').first().waitFor()
+    assert.equal(await p.getByText(/设备离线 · 显示已读取/).count(),0)
+    assert.equal(calls.filter(c=>c.name==='mindflow.runNode').length,0)
+  })
   await t.test('missed first echo is rechecked promptly without resending',async t=>{
     const {p,open,flags,calls}=await fixture(t)
     await open()

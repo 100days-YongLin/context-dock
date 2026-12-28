@@ -15,7 +15,7 @@ import {downloadDelivery} from './direct-delivery-files.mjs'
 import { inspectCanvasDoc, saveCanvasFile, saveIncomingImages, saveIncomingFiles, formatPromptWithAttachments, readChatImageDataUrl } from './images.mjs'
 import { resolveDroppedFilesLocal, readClipboardFilesLocal, listWorkspaceFilesLocal, readWorkerTaskFile } from './attachments-local.mjs'
 import { readOrcaHistory, journalState, querySqliteJson } from './history.mjs'
-import {workerLink} from './direct-worker-link.mjs'
+import {workerLink,heartbeatTelemetry,heartbeatAfterJob} from './direct-worker-link.mjs'
 import {workerTransport,answerWorkerQuestion,checkAnswer} from './direct-worker-transport.mjs'
 import { buildHandoff } from './handoff.mjs'
 import { workerPrompt, collectRunOutputs } from './context.mjs'
@@ -257,7 +257,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
   let stopped = false
   let selectionAck = []
   let seededPagesSent = false
-  let acknowledgedShelf, nextShelfSync=0
+  const telemetry=heartbeatTelemetry()
   const desktopKey=crypto.randomUUID()
   let catalogCache = { models: [], projects: [], fetchedAt: 0 }
   let modelsFetchedAt = 0
@@ -584,7 +584,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     } finally { dispatch?.release(); release?.() }
 
     await transport.reply(job,{ok,result,error})
-    if (!['stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
+    if (heartbeatAfterJob(type) && !['stopNode','refreshDirectCatalog','verifyDelivery'].includes(type)) void sendHeartbeat()
   }
 
   const onCatalog=async()=>{
@@ -595,9 +595,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
     heartbeat:pushHeartbeat,transport,
     hubUrl:cfg.hubUrl,workerId:cfg.workerId,
     headers:()=>({...headers(),...(nativeOnly && {'x-mindflow-native-worker':'1'})}),
-    unregistered(){acknowledgedShelf=undefined},
+    unregistered(){telemetry.reset()},
     failed(error) {
-      acknowledgedShelf=undefined
+      telemetry.reset(error)
       liveBridgeStatus={connected:false,error}
     }
   })
@@ -612,13 +612,9 @@ function createEmbeddedConnector(cfg, vaultDir) {
       nativeOnly ? {agents:[],offline:true} : orcaPresence(runOrcaJson,!seededPagesSent)
     ])
     const index = nativeOnly ? {agents:[],projects:[]} : await indexOrca(cat.projects, agentRes.agents || [])
-    const vaultTel = collectVaultTelemetry()
-
+    const vaultTel=seededPagesSent && telemetry.deferred()?{}:collectVaultTelemetry()
     if (stopped) return
-    // Hub retains shelfByWorker when shelf is omitted. Retry a lost ACK
-    // and periodically send a full copy even if no item has changed.
-    const shelfHash=vaultTel.shelf && crypto.createHash('sha256').update(JSON.stringify(vaultTel.shelf)).digest('hex')
-    const sendShelf=shelfHash && (shelfHash!==acknowledgedShelf || Date.now()>=nextShelfSync)
+    const snapshot=telemetry.sample(vaultTel,seededPagesSent)
     const agents=index.agents.filter(a=>!isCodexThread(a) && !isDirectSid(a.orcaSessionId)).concat(directAgents())
     const device=directDevice()
     const data=await receive({
@@ -636,17 +632,13 @@ function createEmbeddedConnector(cfg, vaultDir) {
         agents,
         models: cat.models,
         projects: projects.catalog(index.projects),
-        ...(sendShelf && {shelf:vaultTel.shelf,shelfAuthoritative:true}),
-        outputsBySession: vaultTel.outputsBySession,
+        ...snapshot.fields,
         seedPages: !seededPagesSent ? vaultTel.seedPages : undefined
       })
     })
     if (stopped) return
     projects.observe(data.projectSync,agents)
-    if (sendShelf) {
-      acknowledgedShelf=shelfHash
-      nextShelfSync=Date.now()+60000
-    }
+    snapshot.ack()
     if (vaultTel.shelf) seededPagesSent = true
     liveBridgeStatus = { connected: true, error: '' }
     transport.flush()

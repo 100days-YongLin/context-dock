@@ -1052,7 +1052,8 @@
         if (document.hidden) { lastSnapshot=lastTick; return; }
         const offline=ui.snap?.remoteUnavailable || ui.hubDisconnected;
         const current=ui.inspectorOpen && activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId);
-        const running=current && (chatBusy(current.liveState) || ui.busyNodes.has(current.id));
+        const running=current && (chatBusy(current.liveState) || ui.busyNodes.has(current.id) ||
+          byId('ins-messages')?.retryRead);
         // Dashboard SSE reports local vault changes, not every remote turn.
         // Even an idle card can be started by another device without a push.
         const pages=ui.snap?.pages;

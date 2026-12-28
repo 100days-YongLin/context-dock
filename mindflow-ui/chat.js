@@ -673,15 +673,42 @@
     if (switching && cached) box.history=cached.history;
     // Repaint before the request: a slow or failed read must not freeze old controls.
     if (switching || box.version!==version) {
-      const history={...box.history,state:node.liveState};
+      const history={...(box.previewRevision || box.history),state:node.liveState};
       const status=inspectorStatus(node,history);
       renderPendingQuestion(page,node,{...history,pendingQuestion:status.question});
-      if (box.history) {
-        const reuse=cached && cached.signature===transcriptKey(page,node,history,status);
+      if (box.previewRevision || box.history) {
+        const reuse=!box.previewRevision && cached && cached.signature===transcriptKey(page,node,history,status);
         paintChat(box,reuse ? cached.html : transcript(page,node,history,status),history.entries);
       }
     }
+    // A slow Hub request must not prevent newer local messages from appearing.
+    // Keep the preview out of the authoritative history, approvals and send path.
+    function previewWhileWaiting(seq) {
+      const hub=ui.snap.hubConfig;
+      if (node.runtime!=='direct' || !hub?.localChatPreview || !hub.connected ||
+          hub.workerId!==(node.sessionHost || node.host) || !accessDashboard() ||
+          box.previewPending===seq || (box.previewSeq===seq && Date.now()-box.previewAt<1000)) return;
+      box.previewPending=box.previewSeq=seq;
+      box.previewAt=Date.now();
+      void callHub('mindflow.readChat',{pageId:page.id,nodeId:node.id,sessionHost:hub.workerId,
+        expectedSessionId:node.orcaSessionId,localPreview:true}).then(preview=>{
+        if (!preview?.preview || !preview.entries?.length || ui.chatReqSeq!==seq ||
+            (box.reading!==seq && !box.retryRead) || box.dataset.stream!==stream || !ui.inspectorOpen ||
+            preview.orcaSessionId!==node.orcaSessionId || ui.hubDisconnected || ui.snap?.remoteUnavailable) return;
+        const owner=activePage(),current=owner?.nodes.find(n=>n.id===ui.inspectorNodeId);
+        const previous=box.previewRevision || box.history;
+        if (!current || streamKey(owner,current)!==stream || staleHistory(current,preview,ownerSession(current)) ||
+            (previous && (previous.epoch!==preview.epoch || previous.updatedAt>=preview.updatedAt))) return;
+        box.isPlaceholder=false;
+        const view=mergeHistory(box.history,preview,false);
+        view.state=current.liveState;
+        box.previewRevision=view;
+        paintChat(box,transcript(owner,current,view,inspectorStatus(current,view)),view.entries);
+      }).catch(()=>{}).finally(()=>{ if (box.previewPending===seq) box.previewPending=null; });
+    }
     if (!older && !switching && !force && box.reading === ui.chatReqSeq) {
+      if (!box.loadingOlder && (chatBusy(node.liveState) || box.retryRead || ui.busyNodes.has(node.id)))
+        previewWhileWaiting(box.reading);
       if (resume==='focus') box.focusRead=box.reading;
       else if (resume) box.recheck=box.reading;
       return;
@@ -694,32 +721,13 @@
         Date.now()-box.checkedAt < (busy ? 1100 : 15000)) return;
     const reqSeq = ++ui.chatReqSeq;
     box.reading = reqSeq;
+    box.loadingOlder=older;
     if (switching && !cached) {
       box.isPlaceholder = true;
       paintChat(box, `<div style="margin:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px">${ICONS.spinner}<span>正在加载对话记录…</span></div>`, []);
     }
     try {
-      const hub=ui.snap.hubConfig;
-      if (!older && node.runtime==='direct' && hub?.localChatPreview && hub.connected &&
-          hub.workerId===(node.sessionHost || node.host) && accessDashboard() &&
-          (((switching || opening || resume) && !box.history?.entries?.length) || (force && hasActiveOpt) ||
-           (resume==='focus' && busy && !box.history?.cursor))) {
-        void callHub('mindflow.readChat',{pageId:page.id,nodeId:node.id,sessionHost:hub.workerId,
-          expectedSessionId:node.orcaSessionId,localPreview:true}).then(preview=>{
-          if (!preview?.preview || !preview.entries?.length || box.reading!==reqSeq ||
-              ui.chatReqSeq!==reqSeq || box.dataset.stream!==stream || !ui.inspectorOpen ||
-              preview.orcaSessionId!==node.orcaSessionId || ui.hubDisconnected) return;
-          const owner=activePage(),current=owner?.nodes.find(n=>n.id===ui.inspectorNodeId);
-          if (!current || streamKey(owner,current)!==stream || staleHistory(current,preview,ownerSession(current)) ||
-              (box.history && (box.history.epoch!==preview.epoch || box.history.updatedAt>=preview.updatedAt))) return;
-          box.isPlaceholder=false;
-          preview.state=current.liveState;
-          // A stale remote read must not erase an already observed newer local turn.
-          box.previewRevision={stream,epoch:preview.epoch,updatedAt:preview.updatedAt};
-          const html=transcript(owner,current,preview,inspectorStatus(current,preview));
-          paintChat(box,html,preview.entries);
-        }).catch(()=>{}); // A miss leaves the authoritative request in charge.
-      }
+      if (!older && (busy || switching || opening || resume)) previewWhileWaiting(reqSeq);
       const next = await callHub('mindflow.readChat', {
         pageId:page.id,nodeId:node.id,sessionHost:node.sessionHost || node.host,expectedSessionId:node.orcaSessionId,
         cursor:older ? box.history.cursor : undefined
@@ -728,13 +736,13 @@
       if (next.orcaSessionId && next.orcaSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新');
       if (older && next.state==='offline' && !next.entries?.length) throw Error('设备离线，暂时不能加载更早记录');
       const observed=box.previewRevision;
-      if (!older && observed?.stream===stream && observed.epoch===next.epoch &&
+      if (!older && observed && observed.epoch===next.epoch &&
           next.updatedAt<observed.updatedAt && next.state!=='offline') {
         box.retryRead=true;
         box.version=null;
         return;
       }
-      if (!older) box.previewRevision=null;
+      if (!older && next.state!=='offline') box.previewRevision=null;
       let chat=mergeHistory(box.history,next,older);
       // A heartbeat can replace the snapshot while readChat is in flight.
       const owner=ui.snap.pages.find(p=>p.id===page.id);
@@ -752,7 +760,8 @@
       } else chat.state=current.liveState;
       // Offline archives can be empty or older than the mounted transcript.
       if (!older && (next.state==='offline' || chat.state==='offline')) {
-        if (box.history?.entries?.length) chat={...box.history};
+        if (box.previewRevision) chat={...box.previewRevision};
+        else if (box.history?.entries?.length) chat={...box.history};
         chat.state='offline';
       }
       box.isPlaceholder=!chat.entries?.length && chat.state!=='offline';
@@ -764,7 +773,7 @@
         chat.entries.push(chat.journal?.errorEntry || {kind:'error',text:chat.lastError || current.lastError || '未能完成此回复'});
       }
       box.retryRead=chat.state==='offline';
-      if (!box.retryRead || chat.entries.length) box.history=chat;
+      if (!box.retryRead || (chat.entries.length && !box.previewRevision)) box.history=chat;
       directCommands.refresh();
       if (previousState===current.liveState) trackChanges();
       box.version=changed ? null : chatVersion(current);
@@ -796,8 +805,8 @@
       if (older) return showToast(err.message || '读取失败，请重试');
       box.retryRead=true;
       box.checkedAt=Date.now();
-      if (box.history?.entries?.length) {
-        const history={...box.history,state:latest.liveState};
+      if (box.previewRevision || box.history?.entries?.length) {
+        const history={...(box.previewRevision || box.history),state:latest.liveState};
         const note=history.state==='offline'?'':'<div class="sys-note-pill" role="status">刷新失败 · 正在重试</div>';
         return paintChat(box,transcript(owner,latest,history,inspectorStatus(latest,history))+note,history.entries);
       }

@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {workerLink} from '../mindflow-hub/direct-worker-link.mjs'
+import {workerLink,heartbeatTelemetry,heartbeatAfterJob} from '../mindflow-hub/direct-worker-link.mjs'
 import {workerTransport} from '../mindflow-hub/direct-worker-transport.mjs'
 
 const ok=data=>({ok:true,json:async()=>({ok:true,...data})})
 const hang=signal=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('private')),{once:true}))
-function fixture(t,respond) {
+function fixture(t,respond,telemetry) {
   const hubUrl='https://private.invalid',workerId='private',headers=()=>({authorization:'private'})
   const lines=[],errors=[],calls=[],runs=[]
   let revision=0
@@ -20,9 +20,14 @@ function fixture(t,respond) {
     runs.push(job.jobId)
     await transport.reply(job,{ok:true})
   }})
-  const link=workerLink({hubUrl,workerId,headers,transport,failed:r=>errors.push(r),log:l=>lines.push(l),
+  const link=workerLink({hubUrl,workerId,headers,transport,failed:r=>{errors.push(r);telemetry?.reset(r)},log:l=>lines.push(l),
     async heartbeat(receive) {
-      const data=await receive({method:'POST',headers:headers(),body:String(++revision)})
+      const sample=telemetry?.sample({shelf:[{content:'private'.repeat(2500)}],
+        outputsBySession:{one:[{summary:'private'.repeat(1500)}]}},true)
+      revision++
+      const body=sample?JSON.stringify({agents:[{revision}],selectionAck:[revision],...sample.fields}):String(revision)
+      const data=await receive({method:'POST',headers:headers(),body})
+      sample?.ack()
       for (const job of data.jobs || []) void transport.accept(job)
     }})
   t.after(()=>link.stop())
@@ -119,4 +124,86 @@ test('lost registration requests a fresh heartbeat without bypassing an existing
   await f.tick(2000)
   assert.equal(f.requests('poll').length,4)
   assert.match(f.lines.join(' '),/poll recovered/)
+})
+
+test('history and attachment reads cannot fan out into new heartbeats',()=>{
+  for (const type of ['readChat','readTaskFile','downloadTaskFile','listWorkspaceFiles','readImage'])
+    assert.equal(heartbeatAfterJob(type),false)
+  for (const type of ['runNode','renameOrca','saveCanvasFile']) assert.equal(heartbeatAfterJob(type),true)
+})
+
+test('telemetry acknowledges only successful samples and refreshes retained lists',t=>{
+  t.mock.timers.enable({apis:['Date'],now:1800000000000})
+  const tel=heartbeatTelemetry()
+  const vault={shelf:[{content:'a'.repeat(16000)}],outputsBySession:{one:[{id:'1',title:'old'}],two:[{id:'2'}]}}
+  const sample=()=>tel.sample(vault,true)
+  const first=sample()
+  assert.equal(first.fields.shelfAuthoritative,true)
+  assert.deepEqual(Object.keys(first.fields.outputsBySession),['one','two'])
+  assert.deepEqual(sample().fields,first.fields)
+  first.ack()
+  assert.deepEqual(sample().fields,{})
+  vault.outputsBySession.one[0].title='changed'
+  const delta=sample()
+  assert.equal(delta.fields.shelf,undefined)
+  assert.deepEqual(Object.keys(delta.fields.outputsBySession),['one'])
+  delta.ack()
+  assert.deepEqual(sample().fields,{})
+  t.mock.timers.tick(60000)
+  const periodic=sample()
+  assert.deepEqual(Object.keys(periodic.fields.outputsBySession),['one','two'])
+  assert.equal(periodic.fields.shelf,vault.shelf)
+  tel.reset()
+  periodic.ack()
+  assert.equal(sample().fields.shelf,vault.shelf)
+  assert.equal(tel.sample({shelf:[],shelfAuthoritative:false},true).fields.shelf,undefined)
+  assert.deepEqual(tel.sample({shelf:[]},true).fields.shelf,[])
+})
+
+test('timeout recovery defers only optional data, preserves bootstrap and resamples after backoff',t=>{
+  t.mock.timers.enable({apis:['Date'],now:1800000000000})
+  const tel=heartbeatTelemetry()
+  const vault={shelf:[{key:'old'}],outputsBySession:{a:[{id:'first'}]}}
+  const first=tel.sample(vault,true)
+  tel.reset('headers-timeout')
+  first.ack()
+  assert.equal(tel.deferred(),true)
+  assert.deepEqual(tel.sample(vault,false).fields.shelf,vault.shelf)
+  const light=tel.sample(vault,true)
+  assert.deepEqual(light.fields,{})
+  light.ack()
+  vault.shelf=[{key:'new'}]
+  vault.outputsBySession.a=[{id:'second'}]
+  t.mock.timers.tick(10000)
+  const next=tel.sample(vault,true)
+  assert.deepEqual(next.fields.shelf,[{key:'new'}])
+  assert.deepEqual(next.fields.outputsBySession.a,[{id:'second'}])
+  next.ack()
+  assert.deepEqual(tel.sample(vault,true).fields,{})
+})
+
+test('header timeout retries a fresh live sample and restores optional telemetry without replay',async t=>{
+  let beats=0
+  const f=fixture(t,(route,{signal})=>{
+    if (route==='poll' || ++beats===1) return hang(signal)
+    return ok({jobs:[{jobId:'private',type:'direct:runNode'}]})
+  },heartbeatTelemetry())
+  const initial=f.link.start()
+  await f.tick(7000)
+  await initial
+  assert.deepEqual(f.errors,['headers-timeout'])
+  await f.tick(500)
+  const requests=()=>f.requests('heartbeat').map(r=>JSON.parse(r.body))
+  const [large,light]=requests()
+  assert.ok(large.shelf && large.outputsBySession)
+  assert.deepEqual(light,{agents:[{revision:2}],selectionAck:[2]})
+  assert.match(f.lines[0],/bytes=\d+ prepareMs=\d+/)
+  assert.doesNotMatch(f.lines.join(' '),/private/)
+  await f.tick(10500)
+  await f.link.send()
+  const restored=requests().at(-1)
+  assert.deepEqual(restored.shelf,large.shelf)
+  assert.deepEqual(restored.outputsBySession,large.outputsBySession)
+  assert.deepEqual(f.runs,['private'])
+  t.diagnostic('sample bytes '+JSON.stringify(large).length+' -> '+JSON.stringify(light).length)
 })

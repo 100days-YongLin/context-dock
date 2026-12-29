@@ -442,6 +442,7 @@
         }
         return void copyText(mindflowSessionId(page.id,node.id), '已复制 MindFlow 会话 ID，按 ⌘/Ctrl + K 粘贴查找');
       }
+      if (act === 'open-desktop-codex') return void runUiTask(()=>openDesktopCodex(actionEl));
       if (act === 'focus-in-orca') return void runUiTask(focusInOrca);
       // Clearing the composer can put Stop directly under the pointer that sent the message.
       if (ev.detail>0 && (act==='send-inspector-prompt' || act==='steer-inspector-prompt')) {

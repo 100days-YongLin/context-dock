@@ -121,6 +121,9 @@ SOFTWARE.
     const client=name==='mindflow.client', browser=name==='mindflow.browser', mobile=name==='mindflow.mobile';
     const access=name==='mindflow.getAccessMode' || name==='mindflow.setAccessMode';
     const directLogin=name==='mindflow.loginDirect';
+    const desktopThread=name==='mindflow.openCodexThread';
+    if (desktopThread && (!canOpenDirectLogin(input?.sessionHost) || ui.snap?.remoteUnavailable || isOrcaFrame))
+      throw Error('请在已连接的本机 Dashboard 打开对话');
     if (directLogin) {
       if (input?.agent!=='antigravity' || !canOpenDirectLogin(input.host) || Object.keys(input).length!==2)
         throw Error('请在目标设备运行 agy login');
@@ -191,8 +194,8 @@ SOFTWARE.
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: directLogin || access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
-      ...((directLogin || mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
+      redirect: desktopThread || directLogin || access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
+      ...((desktopThread || directLogin || mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),

@@ -22,13 +22,14 @@ const desktopSnapshotActions=new Set([
 ])
 
 const accessActions=new Set(['mindflow.getAccessMode','mindflow.setAccessMode'])
-const executionActions=new Set(['mindflow.getQuota','mindflow.executionCatalog','mindflow.configureExecution'])
+const openThreadAction='mindflow.openCodexThread'
+const executionActions=new Set([openThreadAction,'mindflow.getQuota','mindflow.executionCatalog','mindflow.configureExecution'])
 const loginAction='mindflow.loginDirect'
 const MAX_BODY_BYTES = 36 * 1024 * 1024
 
 // 只读或纯 UI 外部动作不得广播 vault.changed，杜绝 SSE ⇄ getSnapshot 自激风暴
 export const READ_ONLY_ACTIONS = new Set([
-  overviewAction, clientAction, browserAction, mobileName, loginAction, ...accessActions,
+  overviewAction, clientAction, browserAction, mobileName, loginAction, openThreadAction, ...accessActions,
   'vault.getSnapshot',
   'mindflow.getSnapshot',
   'mindflow.getQuota',
@@ -352,6 +353,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             if (!localDashboard || body.name!==actionName || site!=='same-origin' ||
                 req.url!=='/api/request' ||
                 ['authorization','via','x-real-ip','x-mindflow-desktop'].some(key=>key in req.headers)) {
+              if (actionName===openThreadAction) throw Object.assign(Error("仅限本机 Dashboard 打开 Codex"),{statusCode:403})
               if (directLogin) throw Object.assign(Error('仅限本机 Dashboard 登录'),{statusCode:403})
               throw Object.assign(Error(executionActions.has(actionName)?'仅限本机 Dashboard 选择执行设备':'仅限本机 Dashboard 管理直连权限'),{statusCode:403})
             }
@@ -359,7 +361,11 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
               throw Object.assign(Error('仅支持 JSON'),{statusCode:415})
             if (directLogin || executionActions.has(actionName)) {
               if (Object.keys(body).length!==2 || !Object.hasOwn(body,'input')) throw Error('无效的执行设备请求')
-              output=await dispatchHubAction(actionName,body.input,{localDashboard:true,directLogin})
+              if (actionName===openThreadAction) {
+                const scope=mobileOptions.scope()
+                const {openCodexThread}=await import('./codex-thread-dashboard.mjs')
+                output=await openCodexThread(scope.vault,body.input,()=>!res.destroyed && sameScope(scope,mobileOptions.scope()))
+              } else output=await dispatchHubAction(actionName,body.input,{localDashboard:true,directLogin})
             } else {
               const controller=new AbortController()
               res.once('close',()=>controller.abort())

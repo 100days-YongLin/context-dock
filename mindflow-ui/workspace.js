@@ -142,6 +142,46 @@
     showTaskDetails(page,root);
   }
 
+  // Only pass the current MindFlow binding. The Dashboard resolves the native thread.
+  function desktopCodexTarget(page,node) {
+    const sessionHost=node?.sessionHost || node?.host;
+    if (!node?.orcaSessionId || node.planId || !isDirectTask(node) || isLegacyCodex(node) ||
+        ui.snap?.remoteUnavailable || isOrcaFrame ||
+        node.agent!=='codex' || (node.launchedAgent && node.launchedAgent!=='codex') ||
+        !canOpenDirectLogin(sessionHost)) return;
+    return {pageId:page.id,nodeId:node.id,expectedSessionId:node.orcaSessionId,sessionHost};
+  }
+
+  function desktopCodexBusy(node) {
+    return changingHosts.has(node.id) || node.executionUnconfirmed || node.executionPending || node.sessionOccupied || node.hasPendingApproval ||
+      !['done','failed','interrupted'].includes(node.liveState) ||
+      node.messageQueue?.length || node.hasPendingQuestion || node.sessionBlocked || ui.busyNodes.has(node.id);
+  }
+
+  let openingDesktop=false, desktopNoticeSeen=false;
+  async function openDesktopCodex(button) {
+    if (openingDesktop) return;
+    const target=()=>{
+      const page=activePage();
+      const node=page?.nodes.find(n=>n.id===ui.inspectorNodeId);
+      const binding=desktopCodexTarget(page,node);
+      if (!ui.inspectorOpen || !binding || binding.pageId!==button.dataset.pageId ||
+          binding.nodeId!==button.dataset.nodeId || binding.expectedSessionId!==button.dataset.sid ||
+          binding.sessionHost!==button.dataset.host) throw Error('会话已切换，请重新选择');
+      if (desktopCodexBusy(node)) throw Error('请先结束当前任务并处理待发消息');
+      return binding;
+    };
+    openingDesktop=true;
+    try {
+      target();
+      if (!desktopNoticeSeen && !await askAction('在 Codex 桌面端打开原对话？',
+          '草稿会留在 MindFlow。桌面端新增消息和产出可能不会同步回来。请只在一端发送消息。','打开 Codex')) return;
+      const result=await callHub('mindflow.openCodexThread',target());
+      if (result?.opened!==true) throw Error('未确认打开 Codex，仍可在这里继续聊天');
+      desktopNoticeSeen=true;
+    } finally { openingDesktop=false; }
+  }
+
   function showTaskDetails(page,node) {
     turnFiles.check(page,node);
     const id = esc(node.id);
@@ -225,10 +265,14 @@
     const {blockers,blockersHtml}=downstreamPanel(page,node,relations);
     const rows = !ui.insMetaOpen ? '' : roles + resourceChips(page,node) + renderOutputRail(node,outputs);
     const status=cardStatus(node,taskHost(node,page),findNodePlan(node),page,relations);
+    const desktop=desktopCodexTarget(page,node);
     const detail = `<div class="detail-actions">
       <span class="ins-state-badge ${status.state}"><span class="dot ${status.dot}${executing(node,taskHost(node,page),findNodePlan(node))?' run-orbit':''}"></span>${esc(blockers.length && !direct && status.state==='done'?'本任务已完成':status.label)}</span>
       ${node.orcaSessionId && !node.planId && !direct && ui.snap.catalog.hosts.some(h=>h.directEngines)?
         `<button class="mini-tool" data-node-id="${id}" data-action="direct-handoff" title="保留 Orca 会话，另建直连下游任务">Orca 会话 · 直连接力</button>`:''}
+      ${desktop?`<button class="mini-tool" data-action="open-desktop-codex" data-node-id="${id}"
+        data-page-id="${esc(page.id)}" data-sid="${esc(desktop.expectedSessionId)}" data-host="${esc(desktop.sessionHost)}"
+        ${desktopCodexBusy(node)?'disabled title="请先结束当前任务并处理待发消息"':'title="打开本机原对话，草稿保留在 MindFlow"'}>在 Codex 中打开 ${ICONS.external}</button>`:''}
       ${locked && !node.planId?`<span id="direct-actual" data-node-id="${id}" data-sid="${esc(node.orcaSessionId)}" hidden></span><button class="mini-tool" data-action="new-handoff" data-node-id="${id}" title="保留当前会话，另建下游任务">新建接力</button>`:''}
       ${ui.client?.button(page,node) || ''}
       ${parents.length>1 ? `<button class="mini-tool" data-action="task-parents" data-node-id="${id}">↑ 上游任务 ${parents.length} ▾</button>` :

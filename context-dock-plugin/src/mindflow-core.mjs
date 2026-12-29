@@ -630,6 +630,9 @@ function syncNodeInputsToVaultSession(root,sid,title,dir,inputs,previous) {
 }
 
 const localRunningLocks = new Set()
+export function localDispatchBusy(pageId,node) {
+  return localRunningLocks.has(pageId+'::'+node.id) || recentlySent(node)
+}
 const localDispatches=createDispatchRegistry()
 
 export async function stopMindflowNode(vaultDir,input) {

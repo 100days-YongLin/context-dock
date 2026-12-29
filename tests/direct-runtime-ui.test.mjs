@@ -51,6 +51,7 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
       if (name==='mindflow.readChat') return reply({state:original.liveState,pendingQuestion,entries:[{ordinal:1,role:'assistant',text:'历史可见'}]})
       if (input.op==='selectNode') return reply(snap)
       calls.push({name,...input})
+      if (name==='mindflow.openCodexThread') return reply({opened:!rejectFirst})
       if (name==='mindflow.plan' && input.op==='save') return reply({...input.plan,id:'saved',rev:2})
       if (name==='mindflow.runNode' && rejectFirst) {
         rejectFirst=false
@@ -375,6 +376,38 @@ test('direct engine selection and isolated handoff', {skip:process.env.MINDFLOW_
     await p.waitForSelector('#ins-send-btn:enabled')
     assert.equal(await p.inputValue('#ins-input'),'保留草稿')
     assert.deepEqual(calls.map(c=>[c.op,c.runtime,c.agent,c.model]),[['updateNode','direct','codex','default']])
+  })
+  for (const rejectFirst of [false,true]) await t.test('optional desktop opening preserves inline chat, rejected='+rejectFirst,async t=>{
+    const {p,calls,original}=await fixture(t,{session:sid,rejectFirst})
+    await p.click('.wf-node .task-row')
+    await p.fill('#ins-input','仅保留在本机的草稿')
+    const button=p.locator('[data-action=open-desktop-codex]')
+    await button.click()
+    await p.click('#action-confirm [value=cancel]')
+    assert.equal(calls.length,0)
+    await button.click()
+    await Promise.all([p.waitForResponse(r=>r.request().postData()?.includes('mindflow.openCodexThread')),
+      p.click('#action-confirm [value=accept]')])
+    assert.deepEqual(calls,[{name:'mindflow.openCodexThread',pageId:'page1',nodeId:original.id,expectedSessionId:sid,sessionHost:'local'}])
+    if (rejectFirst) await p.getByText(/未确认打开 Codex/).first().waitFor()
+    assert.equal(await p.inputValue('#ins-input'),'仅保留在本机的草稿')
+    assert.ok(await p.isVisible('#ins-messages article.assistant'))
+  })
+  await t.test('desktop shortcut stays local and Codex-only',async t=>{
+    const {p,original}=await fixture(t,{session:sid})
+    for (const patch of [{sessionHost:'offline'},{sessionHost:'local',agent:'antigravity'},
+                         {agent:'codex',launchedAgent:'antigravity'},{launchedAgent:'codex',orcaSessionId:''}]) {
+      Object.assign(original,patch)
+      await p.reload()
+      await p.click('.wf-node .task-row')
+      await p.waitForSelector('#ins-input')
+      assert.equal(await p.locator('[data-action=open-desktop-codex]').count(),0)
+    }
+  })
+  await t.test('running direct task cannot hand control to desktop',async t=>{
+    const {p}=await fixture(t,{session:sid,queued:true})
+    await p.click('.wf-node .task-row')
+    assert.ok(await p.isDisabled('[data-action=open-desktop-codex]'))
   })
   await t.test('MindFlow ID survives a direct engine rebind and resolves in quick search',async t=>{
     const {p,original}=await fixture(t,{session:sid})

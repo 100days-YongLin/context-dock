@@ -801,17 +801,26 @@ async function runSessionJob(type,payload,vaultDir,archiveHost) {
 // Only retain routing metadata from a trusted Hub response, never file roots from UI input.
 let routes
 function rememberRoutes(scope,snapshot,key) {
-  const nodes=new Map(), agents=new Map()
+  const nodes=new Map(), agents=new Map(), bindings=new Set(), conflicts=new Set()
   for (const page of snapshot.pages) for (const node of page.nodes || []) {
+    const previous=nodes.get(JSON.stringify([page.id,node.id]))
+    if (previous || bindings.has(node.orcaSessionId)) conflicts.add(node.orcaSessionId)
+    bindings.add(node.orcaSessionId)
     nodes.set(JSON.stringify([page.id,node.id]),{
+      blocked:!!(node.executionPending || node.sessionBlocked || node.readOnly || node.messageQueue?.length ||
+        node.hasPendingQuestion || node.busy || node.steerTurnId || node.stopTurnId ||
+        node.launchedAgent && node.launchedAgent!==node.agent),
+      owners:[node.host,node.launchedHost,node.workDirHost,node.workDir?'':page.projectHost],
+      state:node.liveState,
       direct:node.runtime==='direct',agent:node.agent,sid:node.orcaSessionId,host:node.sessionHost || node.host,
       workDir:node.workDir || page.workDir || '',plan:!!node.planId
     })
   }
-  for (const {orcaSessionId,host,state,updatedAt} of snapshot.orcaSessions || []) {
-    agents.set(orcaSessionId,{host,state,updatedAt})
+  for (const {orcaSessionId,host,state,updatedAt,agent,runtime,busy,hasPendingQuestion,workDir} of snapshot.orcaSessions || []) {
+    if (agents.has(orcaSessionId)) conflicts.add(orcaSessionId)
+    agents.set(orcaSessionId,{host,state,updatedAt,agent,runtime,busy,hasPendingQuestion,workDir})
   }
-  routes={scope,nodes,agents,key,at:Date.now()}
+  routes={scope,nodes,agents,conflicts,key,at:Date.now()}
 }
 
 // A preview never replaces the Hub read (archive links, approvals and progress).
@@ -846,6 +855,18 @@ export function bridgedFileDirectory(vaultDir,cfg,{pageId,nodeId,expectedSession
     throw Error('仅可在文件所属设备打开')
   }
   return route.workDir
+}
+
+export function localCodexRoute(vault,cfg,{pageId,nodeId,expectedSessionId:sid,sessionHost}) {
+  const key=connectorKey(cfg,vault),age=Date.now()-routes?.at
+  if (!cfg.token || routes?.key!==key || age<0 || age>15000 || activeConnector?.key!==key ||
+      !liveBridgeStatus.connected || sessionHost!==cfg.workerId || routes.conflicts.has(sid)) return
+  const node=routes.nodes.get(JSON.stringify([pageId,nodeId])), live=routes.agents.get(sid)
+  if (!node?.direct || node.plan || node.blocked || node.sid!==sid || node.agent!=='codex' ||
+      node.host!==sessionHost || node.owners.some(h=>h && h!==sessionHost) ||
+      live?.host!==sessionHost || live.agent!=='codex' || live.runtime!=='direct' ||
+      live.busy || live.hasPendingQuestion || node.state!==live.state) return
+  return {state:node.state,workDir:node.workDir,sessionDir:live.workDir}
 }
 
 async function tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard) {
@@ -977,6 +998,7 @@ async function readSnapshotResponse(res,request) {
 }
 
 export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false,workerHub}={}) {
+  if (actionName==='mindflow.openCodexThread') throw Error('仅限本机 Dashboard 打开 Codex')
   // MCP and mobile clients may also have a pinned Hub route. Only the
   // same-origin desktop handler can request an account quota through it.
   if (actionName==='mindflow.getQuota' && (localDashboard!==true || !clientOnly || !workerHub?.token))

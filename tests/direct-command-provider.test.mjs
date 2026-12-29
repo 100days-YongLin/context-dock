@@ -50,6 +50,19 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     event('thread/goal/updated',{turnId:'one',goal:{...goal('complete'),objective:'old'}})
     turn('one','completed')
     turn('two','inProgress')
+    if (p.objective==='output') {
+      const item={type:'commandExecution',id:'cmd'}
+      const output=(delta,turnId='two')=>event('item/commandExecution/outputDelta',{turnId,itemId:item.id,delta})
+      output('before')
+      event('item/started',{turnId:'two',item})
+      output('foreign','one')
+      output(' ')
+      output('private')
+      output('private')
+      output('changed')
+      event('item/completed',{turnId:'two',item:{...item,status:'completed'}})
+      output('late')
+    }
     if (p.objective==='stop') return send({id:99,method:'item/commandExecution/requestApproval',params:{threadId,turnId:'two',command:'sample'}})
     setTimeout(()=>{
       event('item/agentMessage/delta',{turnId:'two',itemId:'b',delta:'second'})
@@ -220,4 +233,14 @@ test('CLI replacement invalidates schema and unsupported operations never become
   assert.match(events.at(-1),/未检测到/)
   await assert.rejects(run('/hooks'),{code:'DIRECT_COMMAND_UNSUPPORTED'})
   assert.ok(calls().every(c=>['initialize','initialized'].includes(c.method)))
+})
+
+test('Goal counts only current command start and changed output without publishing stdout',async t=>{
+  const {run,calls,events}=setup(t)
+  let progress=0
+  await run('/goal output',{onProgress:()=>progress++})
+  assert.equal(progress,3)
+  assert.doesNotMatch(events.join(''),/private|changed|foreign|late/)
+  assert.equal(calls().filter(c=>c.method==='thread/goal/set').length,1)
+  assert.ok(!calls().some(c=>c.method==='turn/start'))
 })

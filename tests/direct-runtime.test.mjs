@@ -10,7 +10,7 @@ import {once} from 'node:events'
 const provider=`
 import fs from 'node:fs'
 export const directCapabilities=()=>({codex:true,antigravity:true})
-export async function runProvider({agent,model,prompt,providerId,onSession,onEvent,onQuestion,signal,command,onCommands,onModel,effort,vaultDir,browserPrompt}) {
+export async function runProvider({agent,model,prompt,providerId,onSession,onEvent,onProgress,onQuestion,signal,command,onCommands,onModel,effort,vaultDir,browserPrompt}) {
   fs.appendFileSync('calls',JSON.stringify([agent,model,providerId])+'\\n')
   if (command && browserPrompt) throw Error('unexpected browser authorization')
   if (command) {
@@ -22,6 +22,29 @@ export async function runProvider({agent,model,prompt,providerId,onSession,onEve
     if (command==='/model') throw Error('sensitive model diagnostics')
     if (command==='/skills') { await onCommands([]); return }
     onSession(providerId || 'provider-private')
+    if (command==='/goal advancing') {
+      for (let i=0;i<12;i++) {
+        await new Promise(resolve=>setTimeout(resolve,100))
+        signal.throwIfAborted()
+        if (i<4) emit('step')
+        else if (i<8) onEvent({kind:'tool',name:'commandExecution',state:'completed'})
+        else onProgress()
+      }
+      return emit('finished')
+    }
+    if (command==='/goal waiting' || command==='/goal stalled') {
+      emit('started')
+      const noise=setInterval(()=>{
+        onEvent({kind:'tool',name:'commandExecution',state:'running'})
+        emit(' ')
+        if (command==='/goal waiting') { onProgress(); emit('background') }
+      },40)
+      try {
+        if (command==='/goal waiting') await onQuestion({title:'Allow?',options:['No','Yes']})
+        else await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
+      } finally { clearInterval(noise) }
+      return
+    }
     if (command==='/goal running') {
       emit('started')
       onEvent({kind:'tool',state:'running',name:'goal'})
@@ -488,4 +511,39 @@ test('idle history ignores unrelated writers, isolates cached pages and rechecks
     fs.unlinkSync(file)
     await assert.rejects(read(),/没有该直连会话/)
   `)
+})
+
+test('one Goal survives multiple idle windows and persists the renewed deadline without replay',async t=>{
+  const {run,calls}=fixture(t)
+  await run(`
+    import fs from 'node:fs'
+    process.env.MINDFLOW_DIRECT_TIMEOUT_MS='350'
+    const opts={command:'/goal advancing',requestId:'one'}
+    const {orcaSessionId:sid}=await send('wrapper',opts)
+    const active=()=>JSON.parse(fs.readFileSync('.mindflow-direct-v1/'+sid+'.json')).active
+    const first=active()
+    await delay(600)
+    assert.equal(active().token,first.token)
+    assert.ok(active().deadline>first.deadline)
+    const h=await until(sid,'done')
+    assert.equal(h.entries.at(-1).text,'finished')
+    await send('wrapper',{...opts,sid})
+  `)
+  assert.equal(calls().length,1)
+})
+
+test('running noise and activity during approval cannot keep a Goal alive',async t=>{
+  const {run,calls}=fixture(t)
+  await run(`
+    process.env.MINDFLOW_DIRECT_TIMEOUT_MS='300'
+    for (const command of ['/goal stalled','/goal waiting']) {
+      const {orcaSessionId:sid}=await send('wrapper',{command})
+      if (command.endsWith('waiting')) await until(sid,'waiting')
+      const h=await until(sid,'failed')
+      assert.match(h.lastError,/超时.*未自动重试/)
+      assert.ok(!h.pendingQuestion)
+      assert.equal(h.entries.filter(e=>e.kind==='error').length,1)
+    }
+  `)
+  assert.equal(calls().length,2)
 })

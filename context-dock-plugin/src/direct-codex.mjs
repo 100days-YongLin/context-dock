@@ -83,7 +83,18 @@ export async function runCodex(rpc,options) {
     if (method==='turn/completed') {finished=true;completed.resolve(p.turn)}
     render(method,p)
   }
+  // Only count output from an observed command in the same native turn.
+  // Do not send stdout to history or renew on repeated status lines.
+  const commands=new Map()
   function render(method,p) {
+    if (method==='item/commandExecution/outputDelta') {
+      const command=commands.get(p.itemId)
+      if (command && command.turn===p.turnId && nonempty(p.delta) && command.last!==p.delta) {
+        command.last=p.delta
+        options.onProgress?.()
+      }
+      return
+    }
     if (method==='error' && !p.willRetry) throw Error('Codex 本轮执行失败')
     if (method==='item/agentMessage/delta' && p.delta) {
       streamed.add(p.itemId)
@@ -92,6 +103,13 @@ export async function runCodex(rpc,options) {
     if (method!=='item/started' && method!=='item/completed') return
     const item=p.item
     const done=method==='item/completed'
+    if (item.type==='commandExecution' && nonempty(item.id) && nonempty(p.turnId)) {
+      if (done) commands.delete(item.id)
+      else if (commands.get(item.id)?.turn!==p.turnId) {
+        commands.set(item.id,{turn:p.turnId})
+        options.onProgress?.()
+      }
+    }
     if (item.type==='fileChange' && !done) changes.set(item.id,item.changes?.map(c=>c.path).join('\n'))
     if (item.type==='imageView') {
       if (done) emit({kind:'imageView',item})

@@ -269,7 +269,7 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
       delete d.lastError
       delete d.lastErrorCode
       delete d.failureKey
-      const deadline=Date.now()+timeoutMs()
+      const idleMs=timeoutMs(), deadline=Date.now()+idleMs
       const goal=Boolean(command && /^\/goal[ \t]+\S/.test(command) && !/^\/goal\s+(pause|clear)\s*$/.test(command))
       Object.assign(d,{model,effort,state:'working',pendingQuestion:null,active:{token,deadline,pid:process.pid,goal,start:d.entries.length}})
       if (agent==='codex' && !command && groupRequest(requestId)) {
@@ -282,7 +282,7 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
       const params={accessLimit,sid,agent,model,effort,cwd,images:files,providerId:d.providerId,vaultDir,
         browserPrompt:!command && typeof browserPrompt==='string'?browserPrompt:'',
         ...(command?{command,prompt:''}:{prompt})}
-      execute(params,token,signal,deadline,release,pending,node.id,!!d.active.groupKey)
+      execute(params,token,signal,deadline,idleMs,release,pending,node.id,!!d.active.groupKey)
       return {orcaSessionId:sid,state:'working'}
     } catch (error) { release(); throw error }
   },{create})
@@ -290,11 +290,27 @@ export async function directSend({accessLimit,node,prompt,cwd,sid,images=[],sign
   return result
 }
 
-function execute(params,token,signal,deadline,release,pending,nodeId,group) {
+function execute(params,token,signal,deadline,idleMs,release,pending,nodeId,group) {
   let groupText
   const {sid}=params
   const controller=new AbortController()
   let wait,ended=false,reason,stamp,events=[],hasReply=false
+  // One lease per dispatch, including every native turn of a Goal. The timer
+  // wakes at the old boundary; streaming deltas need not allocate new timers.
+  let timer,renewed=false
+  function watch() {
+    if (reason || ended) return
+    const remaining=deadline-Date.now()
+    if (remaining<=0) return cancel(timedOut)
+    timer=setTimeout(watch,Math.min(remaining,2147483647))
+  }
+  function progress() {
+    if (ended || reason || wait || !confirmed) return
+    const now=Date.now()
+    if (now>=deadline) return cancel(timedOut)
+    deadline=now+idleMs
+    renewed=true
+  }
   function cancel(message) {
     reason ||= message
     controller.abort()
@@ -318,7 +334,13 @@ function execute(params,token,signal,deadline,release,pending,nodeId,group) {
       if (wait && d.active.answer) {
         wait.resolve(d.active.answer)
         wait=null
+        progress()
         delete d.active.answer
+        dirty=true
+      }
+      if (renewed && !reason) {
+        d.active.deadline=deadline
+        renewed=false
         dirty=true
       }
       if (change) change(d)
@@ -329,7 +351,7 @@ function execute(params,token,signal,deadline,release,pending,nodeId,group) {
   function poll() {
     try {
       const next=revision(sid)
-      if (next===stamp && !events.length) return
+      if (next===stamp && !events.length && !renewed) return
       stamp=next
       sync()
     } catch { cancel(failed) }
@@ -337,7 +359,7 @@ function execute(params,token,signal,deadline,release,pending,nodeId,group) {
   running.set(sid,poll)
   signal?.addEventListener('abort',abort,{once:true})
   const interval=setInterval(poll,150)
-  const timer=setTimeout(()=>cancel(timedOut),Math.max(1,deadline-Date.now()))
+  watch()
   let confirmed=false
   const callbacks={
     ...(group && {onGroupFinal(text) { groupText=text }}),
@@ -373,11 +395,14 @@ function execute(params,token,signal,deadline,release,pending,nodeId,group) {
         confirmed=true
       })
     },
+    onProgress:progress,
     onEvent(e) {
       if (ended || reason) return
+      // Repeated running notifications and empty chunks are not progress.
+      if (e.kind==='imageView' || e.kind==='tool' && e.state==='completed') progress()
       if (e.kind==='imageView') events.push(imageViewEntry(e.item,params))
       if (e.kind==='message' && e.role==='assistant' && typeof e.text==='string' && e.text) {
-        if (e.text.trim()) hasReply=true
+        if (e.text.trim()) { hasReply=true; progress() }
         events.push({kind:'message',role:'assistant',text:e.text})
       }
       if (e.kind==='tool') events.push({kind:'tool',name:String(e.name || '').slice(0,160),state:String(e.state || '').slice(0,40)})

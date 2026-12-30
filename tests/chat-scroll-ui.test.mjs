@@ -236,6 +236,22 @@ for (const engine of ['chromium','webkit']) test('drawer history follows the lat
       b.messages[window.kept.dataset.index].ordinal===41))
     assert.deepEqual(paging.requests,[41])
   })
+  await t.test('a short prepend stops at the page boundary until another upward scroll',async t=>{
+    const paging={size:20,requests:[]}
+    const {p,entries,rendered}=await fixture(t,browser,60,false,false,null,paging)
+    paging.size=2
+    const top=()=>p.locator(pane).evaluate(b=>{b.scrollTop=0})
+    await top()
+    await rendered(entries[38].text)
+    for(let i=0;i<5;i++) await frames(p)
+    assert.deepEqual(paging.requests,[41])
+    assert.ok((await position(p,entries[40].text)).visible)
+    assert.ok(await p.locator(pane).evaluate(b=>b.scrollTop>0 && b.scrollTop<b.clientHeight))
+    await top()
+    await rendered(entries[36].text)
+    await frames(p)
+    assert.deepEqual(paging.requests,[41,39])
+  })
   await t.test('a short first page fills itself without a scroll gesture',async t=>{
     const paging={size:2,requests:[]}
     const {p}=await fixture(t,browser,32,false,false,null,paging)

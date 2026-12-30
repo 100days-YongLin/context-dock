@@ -681,7 +681,7 @@
     function transcript(owner,current,chat,status) {
       const runtime=chatRuntime(current);
       const nav=chat.cursor ? '<div class="history-note" data-history-edge role="status">'+
-        (box.olderFailed===historyPageKey(stream,chat) ? historyRetry : '正在读取更早记录…')+'</div>'
+        (box.olderFailed===historyPageKey(stream,chat) ? historyRetry : '上滑查看更早记录')+'</div>'
         : chat.epoch ? '<div class="history-note">已到 '+runtime+' 当前会话开头</div>'
         : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
       return nav + renderChatStreamHtml(

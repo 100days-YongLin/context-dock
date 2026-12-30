@@ -81,7 +81,8 @@
     }
     function restore() {
       // Even writing the current offset can interrupt a native scroll gesture.
-      let target=top;
+      // Adjacent tool groups may merge across pages and remove the anchor.
+      let target=prepend ? prepend.offset+box.scrollHeight-prepend.height : top;
       if (following && box.scrollHeight-box.clientHeight-box.scrollTop>1 && hasChatSelection(box)) following=false;
       if (following) target=Math.max(0,box.scrollHeight-box.clientHeight);
       else if (anchor) {
@@ -112,20 +113,24 @@
     // page (e.g. collapsed tools) may never generate a scroll event.
     // Leave roughly one viewport of reading time for the round trip.
     const preloadDistance=()=>Math.min(1200,Math.max(240,box.clientHeight));
-    let olderFrame=0;
+    let olderFrame=0, prepend=null;
+    // A short prepend can leave the restored row inside the preload zone.
+    // Only a new upward movement should request the next scrollable page.
     function nearStart() {
       if (olderFrame || !box.history?.cursor) return;
+      const cursor=box.history.cursor;
       olderFrame=requestAnimationFrame(()=>{
         olderFrame=0;
-        if (!ui.inspectorOpen || dragging || !box.clientHeight || box.scrollTop>preloadDistance() ||
+        if (cursor!==box.history?.cursor || !ui.inspectorOpen || dragging || !box.clientHeight || box.scrollTop>preloadDistance() ||
             (following && box.scrollHeight>box.clientHeight+1) || !box.history?.cursor ||
             box.querySelector('[data-history-edge]')==null) return;
         void fetchEarlierChat(box);
       });
     }
     box.addEventListener('scroll',()=>{
+      const upward=box.scrollTop<top && top>0;
       readScroll();
-      if (box.scrollTop<=preloadDistance()) nearStart();
+      if (upward && !box.olderPending && box.scrollTop<=preloadDistance()) nearStart();
     },{passive:true});
     return box.viewport={
       hold(paint,refresh) {
@@ -152,6 +157,7 @@
           if (!following) box.scrollTop=top=0;
           else if (mode==='open') restore();
         } else if (mode==='older') {
+          prepend={height:box.scrollHeight,offset:Math.max(0,box.scrollTop)};
           following=false;
           remember();
         }
@@ -164,7 +170,8 @@
           for (const row of box.children) observer.observe(row);
         }
         restore();
-        if (changed && box.history?.cursor && box.scrollTop<=preloadDistance()) nearStart();
+        prepend=null;
+        if (changed && box.history?.cursor && box.scrollHeight<=box.clientHeight) nearStart();
         if (changed && following && !settleFrame) settleFrame=requestAnimationFrame(()=>{
           readScroll();
           settleFrame=0;

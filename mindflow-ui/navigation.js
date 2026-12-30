@@ -365,6 +365,12 @@
   }
 
   function resumePausedQueue(page,node) {
+    if (node.queueFailure && node.liveState!=='interrupted' && directQueueOwner(node)) {
+      const ledger=reconcileNodeQueue(page.id,node);
+      if (ledger.writes.length || !node.queuePaused || !node.queueFailure || ledger.revision!==node.queueRevision)
+        return showToast('队列已变化，请刷新核对');
+      return writeQueue(page,node,{op:'resume',expectedSessionId:node.orcaSessionId,expectedQueueRevision:node.queueRevision});
+    }
     if (node.liveState!=='interrupted' || !directQueueOwner(node)) return writeQueue(page,node,{op:'resume'});
     const action=stoppedResumeAction(page,node,reconcileNodeQueue(page.id,node));
     if (action.issue) return showToast(action.issue);
@@ -577,7 +583,7 @@
       const why=downstreamFailure(node.lastError,node.lastErrorCode);
       return {kind:'failed',...filing,reason:['执行失败',why,queue?.length && node.queuePaused && '队列已暂停'].filter(Boolean).join(' · ')};
     }
-    if (queue?.length && node.queuePaused) return blocked(node.queueFailure?'执行失败 · 队列已暂停':'队列已暂停');
+    if (queue?.length && node.queuePaused) return blocked(node.queueFailure?'之前的执行失败 · 队列已暂停':'队列已暂停');
     const plan=findNodePlan(node);
     if (plan && !['done','cancelled'].includes(plan.state)) {
       if (plan.failed || plan.state==='failed') return {kind:'failed',reason:'派活失败'};

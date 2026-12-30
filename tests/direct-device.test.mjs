@@ -69,3 +69,38 @@ test('Codex command discovery is device scoped and does not replace the command 
   beat({directCommandCatalog,directCommands:false})
   assert.deepEqual(row.directCommandCatalog,{})
 })
+
+test('a delayed copy of the previous direct failure cannot replace a fresh dispatch',()=>{
+  const failure={orcaSessionId:'aaaaaaaa-aaaa-8aaa-8aaa-aaaaaaaaaaaa',runtime:'direct',agent:'codex',
+    state:'failed',failureKey:'epoch:7',lastError:'engine error',lastErrorCode:'old',updatedAt:100,lastActivityAt:100}
+  const launch=()=>({...failure,state:'working',updatedAt:Date.now(),dispatchAt:Date.now()})
+  const worker={agents:[launch()]}
+  function beat(row) {
+    receiveHeartbeat(worker,{agents:[row]},'mac')
+    return worker.agents[0]
+  }
+  for (let n=0;n<2;n++) {
+    const late={...failure}
+    const live=beat(late)
+    assert.equal(live.state,'working')
+    assert.equal(live.failureKey,undefined)
+    assert.equal(live.lastError,undefined)
+    assert.equal(live.lastErrorCode,undefined)
+    assert.notEqual(live,late)
+    assert.deepEqual(late,failure)
+  }
+  // Identical error text on another turn is a new failure, even if the
+  // worker's timestamp is far behind the Hub.
+  const fresh={...failure,failureKey:'epoch:9',updatedAt:101,lastActivityAt:101}
+  assert.equal(beat(fresh),fresh)
+  for (const patch of [{sessionOccupied:true},{failureKey:undefined},{agent:'antigravity'}]) {
+    worker.agents=[launch()]
+    const row={...failure,...patch}
+    assert.equal(beat(row),row)
+  }
+  worker.agents=[{...launch(),dispatchAt:Date.now()-3000}]
+  assert.equal(beat(failure),failure)
+  const legacy={...failure,orcaSessionId:'legacy',runtime:'orca'}
+  worker.agents=[{...legacy,state:'working',dispatchAt:Date.now()}]
+  assert.equal(beat(legacy),legacy)
+})

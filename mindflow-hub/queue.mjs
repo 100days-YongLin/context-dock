@@ -190,7 +190,12 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
     const key=node.orcaSessionId+':'+(live.failureKey || live.lastError || 'failed')
     if (node.queueResumeKey===key) return false
     if (!node.queuePaused && node.messageQueue?.length) {
+      const head=node.messageQueue[0].id,revision=node.queueRevision
       save(state=>{
+        // A concurrent withdraw, resume or rebind invalidates this observation.
+        const current=target(state,input)
+        if (current.orcaSessionId!==node.orcaSessionId || current.queueRevision!==revision ||
+            current.messageQueue?.[0]?.id!==head || current.queuePaused || current.sessionBlocked) return state
         queue(state,input,true)
         Object.assign(target(state,input),{queuePaused:true,queueFailure:key})
         return state
@@ -293,6 +298,13 @@ export function createMessageQueue({hub=false,queueTurn,queueLimited,resumeLive,
       if (idx<0) throw Error('该排队消息已发送或不存在')
       removed=items.splice(idx,1)[0]
       const node=target(state,input)
+      // Removing the last held draft retires that backlog, never acknowledges
+      // a failure. A still-failed session will pause again on the next drain.
+      if (!items.length && !node.sessionBlocked && isDirectSid(node.orcaSessionId) &&
+          ['remove','withdraw'].includes(input.op) && node.queueFailure?.startsWith?.(node.orcaSessionId+':')) {
+        delete node.queueFailure
+        delete node.queueResumeKey
+      }
       if (!items.length && !node.queueFailure && !node.sessionBlocked) delete node.queuePaused
       if (clientKey(removed.id) || generatedKey(removed.id)) {
         state.queueReceipts ??= {}

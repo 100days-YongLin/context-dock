@@ -608,3 +608,31 @@ test('a Goal continues on its original executor through replacement startup with
   assert.equal((await exit)[0],0)
   assert.equal(calls().length,1)
 })
+
+test('a new Codex turn keeps earlier errors in history only and gets its own failure identity',async t=>{
+  const {run,calls}=fixture(t)
+  await run(`
+    const {orcaSessionId:sid}=await send('fail')
+    const first=await until(sid,'failed')
+    assert.ok(first.failureKey)
+    assert.equal(directAgents()[0].failureKey,first.failureKey)
+    await send('block',{sid})
+    await new Promise(resolve=>setImmediate(resolve))
+    const current=await until(sid,'working')
+    assert.equal(current.entries.filter(e=>e.kind==='error').length,1)
+    for (const row of [current,directAgents()[0]]) {
+      assert.equal(row.state,'working')
+      assert.equal(row.lastError,undefined)
+      assert.equal(row.lastErrorCode,undefined)
+      assert.equal(row.failureKey,undefined)
+    }
+    await directStop(sid)
+    await until(sid,'interrupted')
+    await send('fail',{sid})
+    const next=await until(sid,'failed')
+    assert.equal(next.lastError,first.lastError)
+    assert.notEqual(next.failureKey,first.failureKey)
+    assert.equal(next.entries.filter(e=>e.kind==='error').length,2)
+  `)
+  assert.equal(calls().length,3)
+})

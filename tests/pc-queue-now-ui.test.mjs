@@ -206,3 +206,17 @@ test('old Hub or Worker only blocks busy attachment steer, preserving draft and 
     assert.equal(f.button.disabled,false)
   }
 })
+
+test('active turn distinguishes a held backlog and pins explicit recovery',async()=>{
+  const f=fixture({queuePaused:true,queueFailure:sid+':old'})
+  assert.match(f.tray.html,/当前轮仍在执行/)
+  assert.match(f.tray.html,/恢复排队/)
+  assert.equal(f.requests.length,0)
+  const first=f.resume()
+  await f.resume()
+  assert.equal(f.requests.length,1)
+  assert.deepEqual(f.requests[0].input,{op:'resume',pageId:'p',nodeId:'n',expectedSessionId:sid,expectedQueueRevision:7})
+  f.requests[0].resolve(f.receipt({queuePaused:false,queueFailure:undefined}))
+  await first
+  assert.match(fixture({liveState:'failed',queuePaused:true,queueFailure:sid+':new'}).tray.html,/本轮执行失败/)
+})

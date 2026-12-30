@@ -227,3 +227,24 @@ test('incompatible phone and desktop attachments fail closed without altering pr
   assert.deepEqual(read(),before)
   assert.deepEqual(disk(),sidecars)
 })
+
+for(const hub of [true,false]) test('failure hold belongs to the observed backlog / '+hub,async t=>{
+  const {node,open,sent,read}=fixture(t,hub)
+  const q=open(),failed={state:'failed',failureKey:'old'}
+  await q.mutate(item(1))
+  const stale=read().pages[0].nodes[0]
+  await q.mutate(item(2))
+  q.guardFailure(target,stale,failed)
+  assert.ok(!node().queuePaused)
+  q.guardFailure(target,node(),failed)
+  assert.ok(node().queuePaused)
+  await q.mutate({...target,op:'remove',itemId:item(1).itemId})
+  assert.ok(node().queuePaused)
+  await q.mutate({...target,op:'withdraw',itemId:item(2).itemId})
+  assert.ok(!node().queuePaused && !node().queueFailure && !node().queueResumeKey)
+  await q.mutate(item(3))
+  assert.ok(!node().queuePaused)
+  assert.ok(q.guardFailure(target,node(),failed))
+  assert.ok(node().queuePaused)
+  assert.equal(sent.length,0)
+})

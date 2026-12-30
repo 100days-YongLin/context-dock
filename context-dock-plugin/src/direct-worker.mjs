@@ -364,6 +364,18 @@ export function agentSignature(agents=[]) {
     [orcaSessionId,stopTurnId,steerTurnId,steerImages===true,state,lastError,failureKey,repoHidden,model,actualModel,effort,pendingQuestionKey,msg?.length,msg?.slice(0,40),msg?.slice(-32)]))
 }
 
+// Optimistic dispatch changes state in place before a new Worker sample
+// arrives. Keep the previous failure identity private during that short gap.
+// Worker clocks need not match the Hub; timestamps alone cannot identify it.
+const previousFailures=new WeakMap()
+function repeatedFailure(old,next) {
+  if (old.state!=='working' || !isDirectSid(old.orcaSessionId) ||
+      next?.state!=='failed' || next.sessionOccupied || next.agent!==old.agent ||
+      typeof next.failureKey!=='string' || !next.failureKey) return false
+  const key=old.failureKey || previousFailures.get(old)
+  return key===next.failureKey
+}
+
 export function receiveHeartbeat(entry,body,wid) {
   entry.label = body.label || wid
   entry.heartbeatAt = entry.lastSeenAt = Date.now()
@@ -396,6 +408,12 @@ export function receiveHeartbeat(entry,body,wid) {
     for (const old of entry.agents || []) {
       if (!old.dispatchAt || Date.now()-old.dispatchAt>2500) continue
       const next=agents.get(old.orcaSessionId)
+      if (repeatedFailure(old,next)) {
+        const {lastError,lastErrorCode,failureKey,...working}=old
+        previousFailures.set(working,next.failureKey)
+        agents.set(old.orcaSessionId,working)
+        continue
+      }
       if (!next || (next.state!=='failed' && !next.sessionOccupied && next.state!=='working' && next.updatedAt && next.updatedAt<old.dispatchAt)) agents.set(old.orcaSessionId,old)
     }
     entry.agents=[...agents.values()]

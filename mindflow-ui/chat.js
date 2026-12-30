@@ -1098,7 +1098,7 @@
       ? stoppedResumeBar(page,node,ledger,reviewing) : '';
     const issue=blocked && sessionPauseLabel(node);
     const unavailable=history && historyReviewIssue(node);
-    const sig = JSON.stringify([key,wait,resume,actions && [...actions],hideNow,history,issue,unavailable,node.orcaSessionId,ledger.revision,merging,mergeIssue,
+    const sig = JSON.stringify([key,wait,node.liveState,resume,actions && [...actions],hideNow,history,issue,unavailable,node.orcaSessionId,ledger.revision,merging,mergeIssue,
       recovery?.reason,recovery?.checking,blocked,node.sessionBlockReason,reviewing,[...ledger.enqueuing.keys()],node.queuePaused,node.queueFailure,queue.map(q=>[q.id,q.text,q.imageMeta,q.fileMeta,q.sendError])]);
     if (tray.queueSignature === sig) return;
     tray.queueActions=actions;
@@ -1128,9 +1128,14 @@
     let header=recovery?.checking?notice:pause;
     if (!header && history) {
       header='<div class="queue-head">'+historyReviewHint(node)+'</div>';
+    } else if (!header && node.queuePaused && !resume && node.queueFailure) {
+      const running=node.liveState==='working';
+      const reason=running?'当前轮仍在执行，待发队列因之前的失败暂停':node.liveState==='failed'?'本轮执行失败，待发队列已暂停':'之前的执行失败，待发队列已暂停';
+      const hint=queue.some(q=>q.sendError)?'请先核对异常消息。':running?'恢复后等待当前轮结束，再按顺序发送。':'恢复后按顺序发送待发消息。';
+      header=`<div class="queue-resume"><div role="status"><strong>${reason}</strong><span>${hint}</span></div>
+        <button type="button" data-action="resume-message-queue" ${reviewing?'disabled':''}>${reviewing?'恢复中…':'恢复排队'}</button></div>`;
     } else if (!header && node.queuePaused && !resume) {
-      header='<button class="mini-tool" data-action="resume-message-queue">'+
-        (node.queueFailure?'执行失败，队列已暂停':'已暂停自动发送')+' · 继续</button>';
+      header='<button class="mini-tool" data-action="resume-message-queue">已暂停自动发送 · 继续</button>';
     }
     if (actions && queue.some(q=>q.sendError)) {
       header+='<div class="queue-head">异常项不会自动重发。已收到请移除，确认未收到再撤回修改。</div>';

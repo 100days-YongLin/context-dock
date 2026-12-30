@@ -613,8 +613,12 @@ export function createStandaloneHub({
         agent: a.agent || 'antigravity',
         model: a.model || '',
         effort: a.effort || '',
-        state: a.state || 'done', lastError:a.lastError, failureKey:a.failureKey,
-        ...(a.lastErrorCode==='DIRECT_LOCATION_UNSUPPORTED' && {lastErrorCode:a.lastErrorCode}),
+        state: a.state || 'done',
+        // Keep the prior failure identity for heartbeat reconciliation only.
+        ...(!(a.state==='working' && isDirectSid(a.orcaSessionId)) && {
+          lastError:a.lastError, failureKey:a.failureKey,
+          ...(a.lastErrorCode==='DIRECT_LOCATION_UNSUPPORTED' && {lastErrorCode:a.lastErrorCode})
+        }),
         hasPendingQuestion:!!a.hasPendingQuestion,pendingQuestionKey:a.pendingQuestionKey || '',
         repo: a.repo || '',
         host,hostLabel

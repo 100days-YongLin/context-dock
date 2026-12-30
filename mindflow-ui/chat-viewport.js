@@ -28,6 +28,7 @@
       if (!dragging) return;
       dragging=false;
       flush();
+      nearStart();
     }
     // WKWebView may deliver wheel after the history response, while the native
     // scroll is already in flight. Give it a turn before replacing the rows.
@@ -107,7 +108,23 @@
       following=false;
       remember();
     },{passive:true});
-    box.addEventListener('scroll',readScroll,{passive:true});
+    // Stay on the same visible row as the next page is prepended. A short
+    // page (e.g. collapsed tools) may never generate a scroll event.
+    let olderFrame=0;
+    function nearStart() {
+      if (olderFrame || !box.history?.cursor) return;
+      olderFrame=requestAnimationFrame(()=>{
+        olderFrame=0;
+        if (!ui.inspectorOpen || dragging || !box.clientHeight || box.scrollTop>96 ||
+            (following && box.scrollHeight>box.clientHeight+1) || !box.history?.cursor ||
+            box.querySelector('[data-history-edge]')==null) return;
+        void fetchEarlierChat(box);
+      });
+    }
+    box.addEventListener('scroll',()=>{
+      readScroll();
+      if (box.scrollTop<=96) nearStart();
+    },{passive:true});
     return box.viewport={
       hold(paint,refresh) {
         if (!dragging && !pending && !refresh) return false;
@@ -145,6 +162,7 @@
           for (const row of box.children) observer.observe(row);
         }
         restore();
+        if (changed && box.history?.cursor && box.scrollTop<=96) nearStart();
         if (changed && following && !settleFrame) settleFrame=requestAnimationFrame(()=>{
           readScroll();
           settleFrame=0;

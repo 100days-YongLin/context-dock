@@ -10,7 +10,7 @@ const frames=p=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>re
 const pane='#ins-messages'
 const gap=p=>p.locator(pane).evaluate(el=>Math.round(el.scrollHeight-el.clientHeight-el.scrollTop))
 
-async function fixture(t,browser,length=48,running=false,paired=false,hub=null) {
+async function fixture(t,browser,length=48,running=false,paired=false,hub=null,paging=null) {
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   const errors=[],reads=[],pictures=new Map()
   const preview=Promise.withResolvers()
@@ -55,6 +55,17 @@ async function fixture(t,browser,length=48,running=false,paired=false,hub=null) 
     if (hub && name==='mindflow.runNode') errors.push('unexpected dispatch')
     if (name==='mindflow.getSnapshot' || (name==='mindflow.mutate' && input.op==='selectNode')) return respond(snap)
     if (name==='mindflow.readChat') {
+      if (paging) {
+        const end=input.cursor ? input.cursor.before-1 : entries.length
+        const start=Math.max(0,end-paging.size)
+        if (input.cursor) {
+          paging.requests.push(input.cursor.before)
+          await paging.wait
+          if (paging.fail) return route.fulfill({status:503,json:{ok:false,error:'读取失败'}})
+        }
+        return respond({entries:entries.slice(start,end),cursor:start?{before:start+1,epoch:'demo'}:null,
+          state:node.liveState,epoch:'demo',orcaSessionId:node.orcaSessionId})
+      }
       const outage=offline.get(input.nodeId)
       if (outage) {
         await outage.wait
@@ -184,6 +195,49 @@ for (const engine of ['chromium','webkit']) test('drawer history follows the lat
     t.diagnostic(phase+' top='+top+' gap='+distance)
     assert.ok(top>0 && Math.abs(distance)<=2 && (await position(p,text))?.visible,phase+' must show the last message')
   }
+  await t.test('top scroll loads once, keeps the visible row and stops at the first record',async t=>{
+    const gate=Promise.withResolvers(),paging={size:20,requests:[],wait:gate.promise}
+    t.after(()=>gate.resolve())
+    const {p,entries,rendered}=await fixture(t,browser,60,false,false,null,paging)
+    assert.deepEqual(paging.requests,[])
+    const top=()=>p.locator(pane).evaluate(b=>{b.scrollTop=0})
+    await top()
+    await p.waitForFunction(()=>!!document.querySelector('#ins-messages').olderPending)
+    await frames(p)
+    const anchor=await position(p)
+    await p.locator(pane).evaluate(b=>{for(let i=0;i<8;i++) b.dispatchEvent(new Event('scroll'))})
+    await frames(p)
+    gate.resolve()
+    await rendered(entries[20].text)
+    assert.deepEqual(paging.requests,[41])
+    assert.ok(Math.abs((await position(p,anchor.text)).y-anchor.y)<2)
+    await top()
+    await rendered(entries[0].text)
+    await top()
+    await frames(p)
+    assert.deepEqual(paging.requests,[41,21])
+    assert.equal(await p.locator('[data-history-edge]').count(),0)
+  })
+  await t.test('a short first page fills itself without a scroll gesture',async t=>{
+    const paging={size:2,requests:[]}
+    const {p}=await fixture(t,browser,32,false,false,null,paging)
+    await p.waitForFunction(()=>{const box=document.querySelector('#ins-messages');return box.scrollHeight>box.clientHeight})
+    assert.ok(paging.requests.length>=1)
+    assert.equal(new Set(paging.requests).size,paging.requests.length)
+  })
+  await t.test('a failed page keeps the transcript and offers one retry',async t=>{
+    const paging={size:20,requests:[],fail:true}
+    const {p,entries,rendered}=await fixture(t,browser,40,false,false,null,paging)
+    await p.locator(pane).evaluate(b=>{b.scrollTop=0})
+    const retry=p.locator('[data-chat="older"]')
+    await retry.waitFor()
+    await rendered(entries[20].text)
+    assert.deepEqual(paging.requests,[21])
+    paging.fail=false
+    await retry.click()
+    await rendered(entries[0].text)
+    assert.deepEqual(paging.requests,[21,21])
+  })
   await t.test('Dashboard heartbeat, brief disconnect and sustained outage preserve the reader',async t=>{
     const hub={reads:0,config:{enabled:true,connected:false,lastError:'模拟心跳丢失'}}
     const {p,push,entries}=await fixture(t,browser,80,false,true,hub)

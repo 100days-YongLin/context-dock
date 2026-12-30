@@ -595,6 +595,31 @@
     return {...chat,entries};
   }
 
+  const historyPageKey=(stream,history)=>JSON.stringify([stream,history?.epoch,history?.cursor]);
+  const historyRetry='<button class="history-link" data-chat="older">读取失败，点击重试</button>';
+  async function fetchEarlierChat(box,retry=false) {
+    const cursor=box.history?.cursor;
+    if (!cursor || box.stepSid || !ui.inspectorOpen) return;
+    const key=historyPageKey(box.dataset.stream,box.history);
+    if (box.olderPending || (!retry && box.olderFailed===key)) return;
+    const request=box.olderPending={key};
+    box.olderFailed=null;
+    const edge=box.querySelector('[data-history-edge]');
+    if (edge) edge.textContent='正在读取更早记录…';
+    try {
+      await refreshInspectorChat(false,true);
+    } finally {
+      if (box.olderPending===request) {
+        box.olderPending=null;
+        if (key===historyPageKey(box.dataset.stream,box.history)) {
+          box.olderFailed=key;
+          const current=box.querySelector('[data-history-edge]');
+          if (current) current.innerHTML=historyRetry;
+        }
+      }
+    }
+  }
+
   async function refreshInspectorChat(force = false, older = false, opening = false, resume = false) {
     if (!ui.inspectorOpen || !ui.inspectorNodeId) return;
     const page = activePage();
@@ -617,6 +642,7 @@
       box.isPlaceholder = false;
       box.messages = [];
       box.history = null;
+      box.olderPending=box.olderFailed=null;
       box.previewRevision=null;
       box.retryRead=false;
       directCommands.hide();
@@ -654,7 +680,8 @@
     const version = chatVersion(node);
     function transcript(owner,current,chat,status) {
       const runtime=chatRuntime(current);
-      const nav=chat.cursor ? '<button class="history-link" data-chat="older">加载更早的 '+runtime+' 记录 ↑</button>'
+      const nav=chat.cursor ? '<div class="history-note" data-history-edge role="status">'+
+        (box.olderFailed===historyPageKey(stream,chat) ? historyRetry : '正在读取更早记录…')+'</div>'
         : chat.epoch ? '<div class="history-note">已到 '+runtime+' 当前会话开头</div>'
         : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
       return nav + renderChatStreamHtml(
@@ -706,6 +733,10 @@
         box.previewRevision=view;
         paintChat(box,transcript(owner,current,view,inspectorStatus(current,view)),view.entries);
       }).catch(()=>{}).finally(()=>{ if (box.previewPending===seq) box.previewPending=null; });
+    }
+    if (!older && !switching && !opening && box.loadingOlder && box.reading===ui.chatReqSeq) {
+      if (force || resume) box.recheck=box.reading;
+      return;
     }
     if (!older && !switching && !force && box.reading === ui.chatReqSeq) {
       if (!box.loadingOlder && (chatBusy(node.liveState) || box.retryRead || ui.busyNodes.has(node.id)))
@@ -1891,15 +1922,7 @@
       button.disabled=true;
       return void Promise.all([reloadSnapshot(true),refreshVisibleChat(true)]).finally(()=>{button.disabled=false;});
     }
-    if (action === 'older') {
-      const runtime=chatRuntime(activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId));
-      button.disabled=true;
-      button.textContent='正在读取…';
-      return void refreshInspectorChat(false,true).finally(()=>{
-        button.disabled=false;
-        button.textContent='加载更早的 '+runtime+' 记录 ↑';
-      });
-    }
+    if (action === 'older') return void fetchEarlierChat(ev.currentTarget,true);
     if (action === 'code') return void copyText(button.closest('.code-block').querySelector('code').textContent,'代码已复制');
     const entry = ev.currentTarget.messages[button.closest('article').dataset.index];
     const raw = String(entry.text || entry.content || entry.summary || '').trim();

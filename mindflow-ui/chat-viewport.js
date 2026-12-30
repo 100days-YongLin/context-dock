@@ -110,12 +110,14 @@
     },{passive:true});
     // Stay on the same visible row as the next page is prepended. A short
     // page (e.g. collapsed tools) may never generate a scroll event.
+    // Leave roughly one viewport of reading time for the round trip.
+    const preloadDistance=()=>Math.min(1200,Math.max(240,box.clientHeight));
     let olderFrame=0;
     function nearStart() {
       if (olderFrame || !box.history?.cursor) return;
       olderFrame=requestAnimationFrame(()=>{
         olderFrame=0;
-        if (!ui.inspectorOpen || dragging || !box.clientHeight || box.scrollTop>96 ||
+        if (!ui.inspectorOpen || dragging || !box.clientHeight || box.scrollTop>preloadDistance() ||
             (following && box.scrollHeight>box.clientHeight+1) || !box.history?.cursor ||
             box.querySelector('[data-history-edge]')==null) return;
         void fetchEarlierChat(box);
@@ -123,7 +125,7 @@
     }
     box.addEventListener('scroll',()=>{
       readScroll();
-      if (box.scrollTop<=96) nearStart();
+      if (box.scrollTop<=preloadDistance()) nearStart();
     },{passive:true});
     return box.viewport={
       hold(paint,refresh) {
@@ -162,7 +164,7 @@
           for (const row of box.children) observer.observe(row);
         }
         restore();
-        if (changed && box.history?.cursor && box.scrollTop<=96) nearStart();
+        if (changed && box.history?.cursor && box.scrollTop<=preloadDistance()) nearStart();
         if (changed && following && !settleFrame) settleFrame=requestAnimationFrame(()=>{
           readScroll();
           settleFrame=0;

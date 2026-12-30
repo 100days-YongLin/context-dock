@@ -384,7 +384,7 @@
     }
   }
 
-  function paintChat(box, html, messages, mode) {
+  function paintChat(box, html, messages, mode, added=0) {
     const viewport=chatViewport(box);
     viewport.before(mode);
     const nodeId = ui.inspectorNodeId;
@@ -397,11 +397,11 @@
       reconcileOptimisticSends(nodeId,messages,pageId,box.history?.orcaSessionId || node?.orcaSessionId,box.history?.epoch);
     }
     if (getNodeOptimisticSends(nodeId).some(o=>o.pageId===pageId && o.state==='sending')) turnFiles.clear();
-    const render=()=>renderChatRows(box,viewport,nodeId,pageId,html);
+    const render=()=>renderChatRows(box,viewport,nodeId,pageId,html,added);
     if (!viewport.hold(render,refresh)) render();
   }
 
-  function renderChatRows(box,viewport,nodeId,pageId,html) {
+  function renderChatRows(box,viewport,nodeId,pageId,html,added) {
     const optHtml = renderOptimisticBubblesHtml(nodeId,pageId);
     const effectiveBase = optHtml && box.isPlaceholder ? '' : html;
     const fullHtml = effectiveBase + optHtml;
@@ -413,7 +413,7 @@
         for (const el of box.querySelectorAll(':scope > .optimistic')) el.remove();
         box.insertAdjacentHTML('beforeend',optHtml);
       } else {
-        updateTranscript(box,fullHtml,newScope);
+        updateTranscript(box,fullHtml,newScope,added);
         box.renderedBase=effectiveBase;
       }
       box.lastHtml = fullHtml;
@@ -578,6 +578,31 @@
     },[180,420,900][attempt]);
   }
 
+  const historyPageKey=(stream,history)=>JSON.stringify([stream,history?.epoch,history?.cursor]);
+  const historyRetry='<button class="history-link" data-chat="older">读取失败，点击重试</button>';
+  async function fetchEarlierChat(box,retry=false) {
+    const cursor=box.history?.cursor;
+    if (!cursor || box.stepSid || !ui.inspectorOpen) return;
+    const key=historyPageKey(box.dataset.stream,box.history);
+    if (box.olderPending || (!retry && box.olderFailed===key)) return;
+    const request=box.olderPending={key};
+    box.olderFailed=null;
+    const edge=box.querySelector('[data-history-edge]');
+    if (edge) { edge.textContent='正在读取更早记录…'; edge.setAttribute('aria-busy','true'); }
+    try {
+      await refreshInspectorChat(false,true);
+    } finally {
+      if (box.olderPending===request) {
+        box.olderPending=null;
+        if (key===historyPageKey(box.dataset.stream,box.history)) {
+          box.olderFailed=key;
+          const current=box.querySelector('[data-history-edge]');
+          if (current) { current.removeAttribute('aria-busy'); current.innerHTML=historyRetry; }
+        }
+      }
+    }
+  }
+
   function mergeHistory(previous,chat,older) {
     const entries=chat.entries || [];
     if (!chat.epoch || previous?.epoch!==chat.epoch) {
@@ -593,31 +618,6 @@
       return {...chat,entries:[...previous.entries.filter(e=>e.ordinal<entries[0].ordinal),...entries],cursor:previous.cursor};
     }
     return {...chat,entries};
-  }
-
-  const historyPageKey=(stream,history)=>JSON.stringify([stream,history?.epoch,history?.cursor]);
-  const historyRetry='<button class="history-link" data-chat="older">读取失败，点击重试</button>';
-  async function fetchEarlierChat(box,retry=false) {
-    const cursor=box.history?.cursor;
-    if (!cursor || box.stepSid || !ui.inspectorOpen) return;
-    const key=historyPageKey(box.dataset.stream,box.history);
-    if (box.olderPending || (!retry && box.olderFailed===key)) return;
-    const request=box.olderPending={key};
-    box.olderFailed=null;
-    const edge=box.querySelector('[data-history-edge]');
-    if (edge) edge.textContent='正在读取更早记录…';
-    try {
-      await refreshInspectorChat(false,true);
-    } finally {
-      if (box.olderPending===request) {
-        box.olderPending=null;
-        if (key===historyPageKey(box.dataset.stream,box.history)) {
-          box.olderFailed=key;
-          const current=box.querySelector('[data-history-edge]');
-          if (current) current.innerHTML=historyRetry;
-        }
-      }
-    }
   }
 
   async function refreshInspectorChat(force = false, older = false, opening = false, resume = false) {
@@ -827,7 +827,7 @@
       }
       const html=transcript(owner,current,chat,status);
       const messages = chat.entries || [];
-      paintChat(box,html,messages,older?'older':undefined);
+      paintChat(box,html,messages,older?'older':undefined,older?next.entries?.length:0);
       if (chat.state==='offline') return void turnFiles.clear();
       turnFiles.show(owner,current,chat);
       recentChats.delete(stream);

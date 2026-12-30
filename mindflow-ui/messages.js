@@ -135,18 +135,44 @@
       '<button class="mini-tool" data-chat="code">复制代码</button></div><pre><code>'+
       esc(token.content.replace(/\n$/,''))+'</code></pre></div>';
   };
+  // A count-only FIFO thrashes once a transcript exceeds one cache window.
+  // Bound total retained text as well so long code blocks cannot dominate.
   const markdownCache = new Map();
+  let markdownChars=0;
   function formatMessageBodyHtml(text) {
     if (markdownCache.has(text)) return markdownCache.get(text);
     const html=markdown.render(text);
     if (html.length<32000 && text.length<32000) {
       markdownCache.set(text,html);
-      if (markdownCache.size>128) markdownCache.delete(markdownCache.keys().next().value);
+      markdownChars+=text.length+html.length;
+      while (markdownCache.size>1024 || markdownChars>2000000) {
+        const oldest=markdownCache.keys().next().value;
+        markdownChars-=oldest.length+markdownCache.get(oldest).length;
+        markdownCache.delete(oldest);
+      }
     }
     return html;
   }
 
-  function updateTranscript(box,fullHtml,newScope) {
+  // A prepend normally shifts only the message indices. Validate the entire
+  // suffix first: tool groups, image provenance or live controls can change
+  // across a page boundary and must then use the normal reconciliation path.
+  function prependTranscript(box,html,added) {
+    const edge=box.firstElementChild;
+    if (!edge?.hasAttribute('data-history-edge') || !box.lastHtml?.startsWith('<div class="history-note"')) return false;
+    const offset=box.lastHtml.indexOf('</div>')+6;
+    const suffix=box.lastHtml.slice(offset).replace(/(<article data-chat-row="msg-\d+" data-index=")(\d+)"/g,
+      (_,start,index)=>start+(Number(index)+added)+'"');
+    if (!suffix || !html.endsWith(suffix)) return false;
+    const template=document.createElement('template');
+    template.innerHTML=html.slice(0,-suffix.length);
+    for (const row of box.querySelectorAll(':scope > article[data-index]'))
+      row.dataset.index=String(Number(row.dataset.index)+added);
+    edge.replaceWith(template.content);
+    return true;
+  }
+
+  function updateTranscript(box,fullHtml,newScope,added=0) {
     const detailKey=d=>d.dataset.chatRow || d.textContent;
     const opened=new Set(box.lastHtml==null ? [] : [...box.querySelectorAll('details[open]')].map(detailKey));
     // Replacing a tall image with a skeleton can clamp the scroll position.
@@ -156,7 +182,7 @@
       if (el._imgItem || el.classList.contains('is-error')) previews.set(previewKey(el),el);
     }
     if (newScope || box.lastHtml==null) box.innerHTML=fullHtml;
-    else patchTranscript(box,fullHtml);
+    else if (!added || !prependTranscript(box,fullHtml,added)) patchTranscript(box,fullHtml);
     if (previews.size) for (const el of box.querySelectorAll('[data-preview]')) {
       const image=previews.get(previewKey(el));
       if (image && !image.isConnected) el.replaceWith(image);

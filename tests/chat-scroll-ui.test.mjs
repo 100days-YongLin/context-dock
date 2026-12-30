@@ -218,6 +218,24 @@ for (const engine of ['chromium','webkit']) test('drawer history follows the lat
     assert.deepEqual(paging.requests,[41,21])
     assert.equal(await p.locator('[data-history-edge]').count(),0)
   })
+  await t.test('preload before hitting the edge reuses the transcript and shifts action indices',async t=>{
+    const gate=Promise.withResolvers(),paging={size:40,requests:[],wait:gate.promise}
+    t.after(()=>gate.resolve())
+    const {p,entries,rendered}=await fixture(t,browser,80,false,false,null,paging)
+    await p.locator(pane).evaluate(b=>{
+      window.kept=b.querySelector('article[data-index="0"]')
+      b.scrollTop=Math.round(b.clientHeight*.65)
+    })
+    await p.waitForFunction(()=>!!document.querySelector('[data-history-edge][aria-busy=true]'))
+    assert.ok(await p.locator(pane).evaluate(b=>b.scrollTop>96))
+    const anchor=await position(p)
+    gate.resolve()
+    await rendered(entries[0].text)
+    assert.ok(Math.abs((await position(p,anchor.text)).y-anchor.y)<2)
+    assert.ok(await p.locator(pane).evaluate(b=>window.kept===b.querySelector('article[data-index="40"]') &&
+      b.messages[window.kept.dataset.index].ordinal===41))
+    assert.deepEqual(paging.requests,[41])
+  })
   await t.test('a short first page fills itself without a scroll gesture',async t=>{
     const paging={size:2,requests:[]}
     const {p}=await fixture(t,browser,32,false,false,null,paging)

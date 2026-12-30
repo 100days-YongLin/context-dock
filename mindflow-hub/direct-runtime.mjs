@@ -185,16 +185,18 @@ export function directAgents() {
 }
 
 export async function directHistory(sid,cursor,vaultDir=process.env.CONTEXT_DOCK_VAULT,{readOnly=false}={}) {
-  const {page,imported,cwd}=historySnapshot(sid,cursor,d=>{
+  let metadata
+  function project(d,cursor) {
     if (cursor && (cursor.epoch!==d.epoch || !Number.isSafeInteger(cursor.before) ||
         cursor.before<1 || cursor.before>d.entries.length+1)) throw Error('直连历史位置已变更，请刷新')
     const end=cursor?cursor.before-1:d.entries.length
     const start=Math.max(0,end-100)
-    const page={...summary(d),epoch:d.epoch,commands:commands(d.commands),commandsKnown:Array.isArray(d.commands),
-      entries:d.entries.slice(start,end),
+    metadata ??= {...summary(d),epoch:d.epoch,commands:commands(d.commands),commandsKnown:Array.isArray(d.commands)}
+    const page={...metadata,entries:d.entries.slice(start,end),
       pendingQuestion:cursor?null:d.pendingQuestion,cursor:start?{epoch:d.epoch,before:start+1}:null}
     return {page,cwd:sessionDirectory(d),imported:d.migration ? d.migration.entryCount-start : 0}
-  },{readOnly})
+  }
+  const {page,imported,cwd}=historySnapshot(sid,cursor,d=>project(d,cursor),{readOnly,older:project})
   // Reapply the local-only property after cloning. Never send cwd over the wire.
   Object.defineProperty(page,'cwd',{value:cwd})
   page.entries=markMissingUploads(page.entries,imported,vaultDir)

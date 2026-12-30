@@ -636,3 +636,68 @@ test('a new Codex turn keeps earlier errors in history only and gets its own fai
   `)
   assert.equal(calls().length,3)
 })
+
+test('completed history batches bounded older pages, isolates clones and invalidates on replacement',async t=>{
+  const {run}=fixture(t)
+  await run(`
+    import fs from 'node:fs'
+    const dir=process.env.HOME+'/.mindflow-direct-v1'
+    fs.mkdirSync(dir,{mode:0o700})
+    const sid='11111111-1111-8111-8111-111111111111',file=dir+'/'+sid+'.json'
+    const entries=Array.from({length:33000},(_,i)=>({ordinal:i+1,kind:'tool',name:'step',state:'completed'}))
+    const data={version:1,sid,agent:'codex',epoch:'one',state:'done',cwd:process.cwd(),entries}
+    const publish=()=>{
+      fs.writeFileSync(file+'.tmp',JSON.stringify(data),{mode:0o600})
+      fs.renameSync(file+'.tmp',file)
+    }
+    publish()
+    const original=fs.readFileSync
+    let reads=0
+    fs.readFileSync=(name,...args)=>{
+      if (name===file) reads++
+      return original(name,...args)
+    }
+    const read=cursor=>directHistory(sid,cursor,process.cwd(),{readOnly:true})
+    const head=await read()
+    let page=head
+    for (let i=1;i<=3;i++) {
+      page=await read(page.cursor)
+      assert.equal(page.entries.length,100)
+      assert.equal(page.entries.at(-1).ordinal,33000-i*100)
+    }
+    assert.equal(reads,1)
+    page.entries[0].name='modified'
+    assert.equal((await read({epoch:'one',before:32701})).entries[0].name,'step')
+    assert.equal(reads,1)
+    const next=await read(page.cursor)
+    await read(next.cursor)
+    await read()
+    assert.equal(reads,2)
+    await assert.rejects(read({epoch:'one',before:String(next.cursor.before)}),/历史位置/)
+    await assert.rejects(read({...next.cursor,epoch:'stale'}),/历史位置/)
+    entries[32800].name='edit'
+    publish()
+    assert.equal((await read(head.cursor)).entries[0].name,'edit')
+    fs.chmodSync(file,0o644)
+    await assert.rejects(read(head.cursor),/权限/)
+    fs.chmodSync(file,0o600)
+    data.epoch='two'
+    publish()
+    await assert.rejects(read(head.cursor),/历史位置/)
+    // Two individually small pages together exceed the single cache budget.
+    for (const i of [32800,32900]) entries[i].text='x'.repeat(300000)
+    publish()
+    const large=await read(), count=reads
+    await read(large.cursor)
+    await read()
+    assert.equal(reads,count+1)
+    data.state='working'
+    data.active={token:'owner'}
+    publish()
+    const start=reads
+    await read(large.cursor)
+    await read(large.cursor)
+    assert.equal(reads,start+2)
+    assert.equal(JSON.parse(original(file,'utf8')).state,'working')
+  `)
+})

@@ -20,7 +20,7 @@ function fixture(root=current) {
     repaintOptimisticInPlace:noop,turnFiles:{clear:noop,show:noop,fallback:noop},
     paintChat:(_,html)=>{box.html=html},renderPendingQuestion:noop})
   vm.runInContext(source('vendor/markdown-it'),ctx)
-  vm.runInContext([source('runtime').match(/function esc\(str\) \{[\s\S]*?\n  \}/)[0],source('messages'),
+  vm.runInContext([source('runtime').match(/function esc\(str\) \{[\s\S]*?\n  \}/)[0],source('messages'),source('local-chat'),
     nav.split('  function locateTask')[0],slice(nav,'  function isNodeStoppable','  function updateSendAvailability'),
     source('projects').split('  function openProject')[0],source('sessions').split('  const openingSessions')[0],
     source('desk').split('  let seenChats')[0],source('resources').split('  function resourceEdgeLabel')[0],

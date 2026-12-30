@@ -135,7 +135,7 @@ export function revision(sid) {
 // Saves publish a complete record by rename. Read an immutable snapshot
 // without contending with unrelated writers. Recovery still needs the lock.
 let latest
-export function historySnapshot(sid,cursor,project,{readOnly=false}={}) {
+export function historySnapshot(sid,cursor,project,{readOnly=false,older}={}) {
   if (!isDirectSid(sid)) throw Error('无效的直连会话')
   const dir=root()
   if (!dir) throw Error('本机没有该直连会话')
@@ -146,14 +146,41 @@ export function historySnapshot(sid,cursor,project,{readOnly=false}={}) {
   if (readOnly && (st.nlink!==1n || st.mode & 0o077n || process.getuid && st.uid!==BigInt(process.getuid())))
     throw Error('本机直连记录权限异常')
   const stamp=[file,st.dev,st.ino,st.ctimeNs,st.mtimeNs,st.size].join(':')
-  if (!cursor && latest?.stamp===stamp) return structuredClone(latest.value)
+  if (latest?.stamp===stamp) {
+    if (!cursor && latest.head) return structuredClone(latest.head.value)
+    if (cursor && cursor.epoch===latest.epoch && latest.pages.has(cursor.before))
+      return structuredClone(latest.pages.get(cursor.before))
+  }
   const data=load(dir,sid,st)
   if (data.active || data.state==='working' || data.state==='waiting')
     return readOnly || owned.has(sid)?project(data):transaction(sid,project)
   const value=project(data)
-  // Retain just one bounded projection, never the transcript or attachment checks.
-  if (!cursor && st.size<=32*1024*1024 && JSON.stringify(value).length<=512*1024)
-    latest={stamp,value:structuredClone(value)}
+  // Keep one revision, its head and one small window of older projections.
+  // The shared budget covers all pages. Never retain the parsed record or
+  // cache attachment availability, which is checked again on each read.
+  if (st.size>32*1024*1024 || data.pendingQuestion || data.pendingApproval ||
+      !['done','failed','interrupted'].includes(data.state)) return value
+  const head=cursor && latest?.stamp===stamp ? latest.head : undefined
+  let remaining=512*1024-(head?.bytes || 0)
+  const cache={stamp,epoch:data.epoch,head,pages:new Map()}
+  let position=cursor
+  for (let i=0;i<4;i++) {
+    try {
+      const projection=i===0?value:older(data,position)
+      const bytes=Buffer.byteLength(JSON.stringify(projection))
+      if (bytes>remaining) break
+      remaining-=bytes
+      const copy=structuredClone(projection)
+      if (position) cache.pages.set(position.before,copy)
+      else cache.head={value:copy,bytes}
+      position=projection.page?.cursor
+      if (!older || !position) break
+    } catch {
+      // An uncacheable older entry must not prevent reading the requested page.
+      break
+    }
+  }
+  if (cache.head || cache.pages.size) latest=cache
   return value
 }
 

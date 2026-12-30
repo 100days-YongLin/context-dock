@@ -8,6 +8,7 @@ import {directCompletion} from './client-engine.mjs'
 import {customInstruction} from './client-orca.mjs'
 
 const jobs=new Map()
+export const hasActiveCustomizations=()=>jobs.size>0
 export {directDevice}
 
 export function validate(options) {

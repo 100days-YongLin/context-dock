@@ -89,7 +89,7 @@ function fixture(t,{rpc=false}={}) {
   fs.writeFileSync(path.join(dir,'images.mjs'),'export const saveIncomingImages=(_,options)=>[options]')
   const options={cwd:dir,env:{HOME:dir,PATH:'',MINDFLOW_DIRECT_TIMEOUT_MS:rpc?'30000':'10000'},timeout:rpc?65000:15000}
   const args=code=>['--input-type=module','-e',`
-    import {directAgents,directSend,directHistory,directAnswer,directStop,isDirectSid} from './direct-runtime.mjs'
+    import {directAgents,directSend,directHistory,directAnswer,directStop,isDirectSid,hasActiveDirectTasks} from './direct-runtime.mjs'
     import assert from 'node:assert/strict'
     import {setTimeout as delay} from 'node:timers/promises'
     const send=(prompt,opts={})=>directSend({node:{id:'n',runtime:'direct',agent:'codex',model:'default'},cwd:process.cwd(),prompt,...opts})
@@ -143,17 +143,25 @@ test('direct sessions persist, resume only the saved engine and deduplicate acro
 test('another process can answer only the exact approval and stop without launching again',async t=>{
   const {run,start,calls}=fixture(t)
   const owner=start(`
-    const {orcaSessionId:sid}=await send('approve',{requestId:'approve'})
+    assert.equal(hasActiveDirectTasks(),false)
+    const accepted=send('approve',{requestId:'approve'})
+    assert.equal(hasActiveDirectTasks(),true)
+    const {orcaSessionId:sid}=await accepted
     await until(sid,'waiting')
+    assert.equal(hasActiveDirectTasks(),true)
     console.log('ready')
     assert.equal((await until(sid,'done')).entries.at(-1).text,'No')
+    assert.equal(hasActiveDirectTasks(),false)
     await send('block',{sid})
     await until(sid,'interrupted')
   `)
   const ended=once(owner,'exit')
   await once(owner.stdout,'data')
   await run(`
+    // The replacement sees the live session but does not own its lease.
+    assert.equal(hasActiveDirectTasks(),false)
     const [{orcaSessionId:sid,pendingQuestion:q}]=directAgents()
+    assert.equal(hasActiveDirectTasks(),false)
     assert.equal((await send('approve',{requestId:'approve'})).orcaSessionId,sid)
     await assert.rejects(send('race',{sid}),{sessionBusy:true})
     await assert.rejects(directAnswer(sid,'old','Yes'))
@@ -349,10 +357,12 @@ for (const pause of [true,false]) test('live goal '+(pause?'pause':'stop')+' can
     assert.equal((await directHistory(sid)).commandsKnown,true)
     const stop=${pause} ? await send('wrapper',{sid,command:'/goal pause',requestId:'pause'}) : await directStop(sid)
     assert.equal(stop.mode,'requested')
+    assert.equal(hasActiveDirectTasks(),true)
     await assert.rejects(send('wrapper',{sid,command:'/goal resume'}),{sessionBusy:true})
     await until(sid,'interrupted')
     if (${pause}) await send('wrapper',{sid,command:'/goal pause',requestId:'pause'})
     await delay(250)
+    assert.equal(hasActiveDirectTasks(),false)
     const stopped=await directHistory(sid)
     assert.equal(stopped.state,'interrupted')
     assert.ok(!stopped.lastError && !stopped.failureKey)
@@ -546,4 +556,55 @@ test('running noise and activity during approval cannot keep a Goal alive',async
     }
   `)
   assert.equal(calls().length,2)
+})
+
+test('draining owner completes original work once while a replacement reads the same store',async t=>{
+  const {run,start,calls}=fixture(t)
+  const owner=start(`
+    const {orcaSessionId:sid}=await send('approve',{requestId:'original'})
+    const {orcaSessionId:other}=await send('block',{requestId:'other'})
+    await until(sid,'waiting')
+    await directStop(other)
+    await until(other,'interrupted')
+    assert.equal(hasActiveDirectTasks(),true)
+    console.log('draining')
+    const result=await until(sid,'done')
+    assert.equal(result.entries.at(-1).text,'Yes')
+    assert.equal(hasActiveDirectTasks(),false)
+  `)
+  const exit=once(owner,'exit')
+  await once(owner.stdout,'data')
+  await run(`
+    const live=directAgents().find(a=>a.state==='waiting')
+    assert.equal(hasActiveDirectTasks(),false)
+    await assert.rejects(send('duplicate',{sid:live.orcaSessionId}),{sessionBusy:true})
+    await directAnswer(live.orcaSessionId,live.pendingQuestion.id,'Yes')
+    assert.equal(hasActiveDirectTasks(),false)
+  `)
+  assert.equal((await exit)[0],0)
+  assert.equal(calls().length,2)
+})
+
+test('a Goal continues on its original executor through replacement startup without a resume',async t=>{
+  const {run,start,calls}=fixture(t)
+  const owner=start(`
+    const {orcaSessionId:sid}=await send('wrapper',{command:'/goal advancing',requestId:'goal'})
+    assert.equal(hasActiveDirectTasks(),true)
+    console.log('ready')
+    const result=await until(sid,'done')
+    assert.equal(result.entries.at(-1).text,'finished')
+    assert.equal(hasActiveDirectTasks(),false)
+  `)
+  const exit=once(owner,'exit')
+  await once(owner.stdout,'data')
+  await run(`
+    const [live]=directAgents()
+    assert.equal(live.state,'working')
+    assert.equal(hasActiveDirectTasks(),false)
+    const final=await until(live.orcaSessionId,'done')
+    assert.equal(final.entries.filter(e=>e.role==='user').length,1)
+    assert.equal(final.entries.at(-1).text,'finished')
+  `)
+  assert.equal((await exit)[0],0)
+  assert.equal(calls().length,1)
 })

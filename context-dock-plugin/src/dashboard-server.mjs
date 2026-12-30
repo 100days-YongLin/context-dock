@@ -165,7 +165,7 @@ function cloudInput(input) {
   throw Error('无效的跨网手机操作或参数')
 }
 
-export async function ensureDashboardServer({ preferredPort = 18960, onVaultChange, onMountChange } = {}) {
+export async function ensureDashboardServer({ preferredPort = 18960, updater, onVaultChange, onMountChange } = {}) {
   if (activeServer && activePort) {
     return { port: activePort, url: `http://127.0.0.1:${activePort}` }
   }
@@ -270,7 +270,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
 
     if (req.method === 'GET' && urlObj.pathname === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ ok: true, service: 'context-dock-local' }))
+      res.end(JSON.stringify({ ok: true, service: 'context-dock-local', reloadTicket:updater?.ticket }))
       return
     }
 
@@ -319,6 +319,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
         return
       }
 
+      updater?.begin()
       try {
         const body = await readJsonBodyBounded(req)
         const actionName = String(body.name || '')
@@ -331,6 +332,10 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             const cfg=readRemoteHubConfig(vault)
             return JSON.stringify([vault,cfg.enabled ? cfg.hubUrl : ''])
           })
+          if (updater && body.input?.op==='update' && output?.needsReload) {
+            updater.request()
+            output.summary='已应用。当前任务继续运行，空闲后自动重载本机 Dashboard。MCP 变更需重新加载会话。'
+          }
         } else if (actionName===overviewAction) output=await hzpjOverview(req)
         else {
           const {host,origin,'sec-fetch-site':site}=req.headers
@@ -420,7 +425,7 @@ export async function ensureDashboardServer({ preferredPort = 18960, onVaultChan
             error: err instanceof Error ? err.message : String(err)
           })
         )
-      }
+      } finally { updater?.end() }
       return
     }
 
@@ -515,7 +520,10 @@ function listenWithFallback(server, startPort) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  ensureDashboardServer({ preferredPort: process.env.PORT==='0' ? 0 : Number(process.env.PORT) || 18960 }).then(({ url }) => {
+  const updater=process.platform==='darwin'
+    ? await import('./dashboard-update.mjs').then(m=>m.managedUpdate()).catch(()=>undefined)
+    : undefined
+  ensureDashboardServer({ updater, preferredPort: process.env.PORT==='0' ? 0 : Number(process.env.PORT) || 18960 }).then(({ url }) => {
     void syncEmbeddedRemoteWorker().catch(console.error)
     console.log(`ContextDock Full-Width Dashboard running at ${url}`)
   })

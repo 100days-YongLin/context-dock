@@ -135,6 +135,10 @@ export function readRemoteHubConfig(vaultDir = getMountedVaultDir()) {
 }
 
 let activeConnector = null
+export function hasActiveWorkerJobs() {
+  const state=activeConnector?.activity()
+  return Boolean(state && (state.executing || state.unacknowledged))
+}
 let liveBridgeStatus = {
   connected: false,
   error: ''
@@ -672,7 +676,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
 
   return {
     key,
-    initialPromise,desktopKey,
+    initialPromise,desktopKey,activity:transport.activity,
     triggerHeartbeat: sendHeartbeat,
     stop() {
       catalogEvents.removeEventListener('ready',onCatalog)

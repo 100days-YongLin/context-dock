@@ -8,6 +8,7 @@ import {codexCommands} from './direct-command.mjs'
 import {directCapabilities,runProvider} from './direct-provider.mjs'
 
 export {isDirectSid,directCapabilities}
+export {hasActiveDirectTasks} from './direct-store.mjs'
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 // Stable throughout a run, including questions and non-steerable phases.

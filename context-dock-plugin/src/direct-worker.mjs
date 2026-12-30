@@ -6,7 +6,7 @@ import {isCodexThread} from './codex-native.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {isDirectSid} from './direct-store.mjs'
+import {beginDirectDispatch,isDirectSid} from './direct-store.mjs'
 import {cleanWorkDirInput} from './labels.mjs'
 import {buildHandoff,prepareTaskHandoff} from './handoff.mjs'
 import {workerPrompt} from './context.mjs'
@@ -254,7 +254,15 @@ export async function stopDirect(registry,payload) {
   return {ok:true,mode:result?.mode || 'interrupt',orcaSessionId:sid}
 }
 
-export async function runDirect(payload,{signal,workerId,vaultDir,sync,jobId,restoreProject}) {
+export async function runDirect(payload,options) {
+  // Some callers do not use a dispatch registry. Cover the first dynamic
+  // import through the last input sync, including refusal and cancellation.
+  const release=beginDirectDispatch()
+  try { return await executeDirect(payload,options) }
+  finally { release() }
+}
+
+async function executeDirect(payload,{signal,workerId,vaultDir,sync,jobId,restoreProject}) {
   const {directHistory,directAnswer,directSend,directSteer}=await import('./direct-runtime.mjs')
   const {node,modelChanged,forceNewLaunch,command}=payload
   if (steerRequest(payload)) {

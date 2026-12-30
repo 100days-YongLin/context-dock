@@ -103,6 +103,20 @@ export function finish(data,state,error,code,groupText) {
 // Only the executor holds this lease through the provider promise. Mutations
 // from other processes (stop/answer) take the short transaction lock only.
 const owned=new Set()
+// Local dispatch can await model selection, project restore and handoff before
+// there is a SID. Track those scopes separately from the durable turn lease.
+// Never scan history here: another Dashboard may already own newer turns.
+const dispatches=new Set()
+export function beginDirectDispatch() {
+  const marker=Symbol()
+  dispatches.add(marker)
+  return ()=>dispatches.delete(marker)
+}
+
+export function hasActiveDirectTasks() {
+  return dispatches.size>0 || owned.size>0
+}
+
 export function acquire(dir,sid) {
   if (owned.has(sid)) return
   const unlock=claimDispatch(dir,'direct',sid)

@@ -174,8 +174,11 @@ export function setupMacOS(args,{web=setup,home=os.homedir()}={}) {
   }
   const status=only?null:dashboard(['--check'])
   if (mode==='--check') return console.log('App 预检通过。'+(previous?.current?'已是当前版本。':'将构建到 '+dest))
-  if (status?.ready) dashboard(['--doctor'])
-  if (previous?.current && (only || status.ready)) return console.log('已是当前版本。'+dest)
+  const verified=status?.ready && dashboard(['--doctor'])
+  if (previous?.current && (only || status.ready)) {
+    verified?.notifyUpdate?.()
+    return console.log('已是当前版本。'+dest)
+  }
   fs.mkdirSync(parent,{recursive:true})
   const stage=path.join(parent,'.mindflow-install.lock')
   try { fs.mkdirSync(stage,{mode:0o700}) } catch (error) {
@@ -190,6 +193,7 @@ export function setupMacOS(args,{web=setup,home=os.homedir()}={}) {
       dashboard(['--doctor'])
     }
     if (!previous?.current) publish(stage,compile(stage,build),dest,previous,build)
+    verified?.notifyUpdate?.()
     console.log('MindFlow.app 已就绪。'+dest)
   } catch (error) {
     keep=error.keepStage

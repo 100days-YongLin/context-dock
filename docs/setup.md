@@ -34,10 +34,9 @@ node scripts/setup-macos.mjs --standalone --check
 node scripts/setup-macos.mjs --standalone
 ```
 
-预检提示 App 需要更新且正在运行时先按 ⌘Q。安装器复用健康服务，已卸载但配置匹配的服务会重新加载。旧服务进程仍在运行时，确认归属、备份、挂载和所有任务均已核对后再执行下面第一条命令加载新代码。等几秒再验收。新装无需重启。
+预检提示 App 需要更新且正在运行时先按 ⌘Q。安装器复用健康服务，已卸载但配置匹配的服务会重新加载。支持自动重载的后台会让本机直连任务继续执行，待任务及审批结束后再加载更新。首次从旧版升级若提示需要手动重载，请先等所有任务结束，再按下文操作。
 
 ```bash
-launchctl kickstart -k "gui/$(id -u)/local.context-dock.dashboard"
 node scripts/setup-macos.mjs --standalone --doctor
 open "$HOME/Applications/MindFlow.app"
 ```
@@ -223,7 +222,9 @@ git pull --ff-only origin main
 node scripts/setup-macos.mjs
 ```
 
-安装器复跑会保留健康的后台进程。更新包含后台代码时，在确认是本目录的服务且没有活跃任务后，运行以下命令让服务重新载入代码。
+安装器和客户端的「更新」会通知本目录的 macOS 常驻 Dashboard。后台代码有变化时，正在运行的本机直连任务和 Goal 留在原进程继续执行，待审批的操作仍需本人确认。后台空闲后由 launchd 自动重载。无需发送「继续」，也不会重新派发已停止的任务。仅更新页面时无需重启后台。此机制不恢复崩溃、断电或强制终止的进程。
+
+**首次升级旧后台** 若安装器提示没有自动重载能力，确认服务属于本目录、所有任务均已结束后，才执行下列命令。支持自动重载的版本跳过此步。
 
 ```bash
 launchctl kickstart -k "gui/$(id -u)/local.context-dock.dashboard"

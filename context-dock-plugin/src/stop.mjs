@@ -1,5 +1,6 @@
 import { requireManaged } from './codex-native.mjs'
 import { readOrcaHistory } from './history.mjs'
+import {beginDirectDispatch,isDirectSid} from './direct-store.mjs'
 
 const instruction='【MindFlow停止指令】用户已点击停止：请立即中止当前回合所有后续工具调用、文件修改与子任务，不要再执行任何操作，仅简短回复“已停止。”并等待下一条指令。'
 const active=state=>['working','waiting','blocked'].includes(state)
@@ -12,11 +13,13 @@ export function createDispatchRegistry() {
     begin(node) {
       const controller=new AbortController()
       const ids=keys(node.id,node.orcaSessionId)
+      const finish=node.runtime==='direct' || isDirectSid(node.orcaSessionId) ? beginDirectDispatch() : null
       for (const id of ids) {
         if (!byKey.has(id)) byKey.set(id,new Set())
         byKey.get(id).add(controller)
       }
       return {signal:controller.signal,release(){
+        finish?.()
         for (const id of ids) {
           const set=byKey.get(id)
           set.delete(controller)

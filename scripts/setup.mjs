@@ -128,7 +128,7 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
     if (!['running','idle'].includes(p.status)) fail('ContextDock 状态异常，请在 Orca 设置中检查开发目录后重试。')
     return 'ready'
   }
-  let jobConfig,freshVault
+  let jobConfig,freshVault,reloadTicket
   function serviceState() {
     jobConfig=null
     const loaded=run('launchctl',['print',job])
@@ -165,6 +165,7 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
     const health=run('curl',['-q','--noproxy','*','--max-time','3','-fsS',url+'/api/health'])
     const data=parse(health.stdout)
     if (health.status || !data?.ok || data.service!=='context-dock-local') fail('18960 服务健康检查失败，未重启现有服务。')
+    reloadTicket=data.reloadTicket
     return 'ready'
   }
   function handshake(manifest) {
@@ -259,7 +260,18 @@ export function setup(args,{platform=process.platform,spawn=spawnSync,home=os.ho
     service=serviceState()
   }
   if (service!=='ready') fail('Dashboard 尚未启动，请运行 '+command+'。')
+  // Only an explicit install may notify this exact verified launchd instance.
+  function notifyUpdate() {
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(reloadTicket)) {
+      console.log('现有后台未声明自动重载能力。请等任务完成后再手动重载。')
+      return
+    }
+    fs.mkdirSync(path.join(home,'Library/Caches','mindflow-reload-'+reloadTicket),{recursive:true,mode:0o700})
+    console.log('已通知 Dashboard 检查版本。有变更时将在任务结束后自动重载。')
+  }
+  if (install) notifyUpdate()
   console.log((standalone?'独立模式，':'ContextDock MCP 握手及工具列表正常，')+'Dashboard 已就绪 '+url)
+  return {notifyUpdate}
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url)) {

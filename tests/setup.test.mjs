@@ -31,7 +31,7 @@ async function sandbox(t) {
     if (cmd==='plutil' && op==='-convert') return reply({Label:'local.context-dock.dashboard',ProgramArguments:[process.execPath,state.dashboard]})
     if (cmd==='plutil') return reply(state.dashboard)
     if (cmd==='lsof') return state.port?reply(state.port):reply('',1)
-    if (cmd==='curl') return reply({ok:state.healthy,service:'context-dock-local'})
+    if (cmd==='curl') return reply({ok:state.healthy,reloadTicket:state.ticket,service:'context-dock-local'})
     if (op==='plugin') {
       assert.ok(!args.includes('--approve'))
       if (sub==='list') return reply({ok:true,result:{plugins:!state.status?[]:[{
@@ -80,7 +80,13 @@ test('fresh checkout checks without writes, manual approval and repeat setup pre
   assert.equal(state.active,undefined)
   state.status='idle'
   run()
+  state.ticket='12345678-abcd-4000-8000-123456789abc'
+  const marker=path.join(home,'Library/Caches','mindflow-reload-'+state.ticket)
+  run('--doctor')
+  run('--check')
+  assert.equal(fs.existsSync(marker),false)
   run()
+  assert.ok(fs.statSync(marker).isDirectory())
   run('--doctor')
   assert.deepEqual(run('--check'),{ready:true})
   assert.equal(calls.filter(c=>c[2]==='dev').length,1)

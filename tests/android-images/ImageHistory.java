@@ -60,9 +60,11 @@ final class ImageHistory {
         JSONObject result=new JSONObject().put("orcaSessionId",sid("card"));
         JSONArray entries=new JSONArray();
         if (index==1) {
-            entries.put(message(1,"旧页色卡",A));
+            entries.put(message(2,"旧页色卡",A));
+            for (int i=3;i<23;i++) entries.put(new JSONObject().put("ordinal",i)
+                .put("role","assistant").put("text","旧页消息 "+i));
             result.put("olderToken",SECOND);
-        } else entries.put(message(0,"",B));
+        } else entries.put(message(1,"",B));
         return result.put("entries",entries);
     }
 

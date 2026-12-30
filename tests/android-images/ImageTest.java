@@ -289,13 +289,36 @@ public final class ImageTest extends Instrumentation {
         throw new AssertionError("missing "+text);
     }
 
+    private void pull(ListView list) {
+        runOnMainSync(()->{
+            long time=SystemClock.uptimeMillis();
+            for (int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}) {
+                MotionEvent event=MotionEvent.obtain(time,time+(action==MotionEvent.ACTION_DOWN?0:action==MotionEvent.ACTION_MOVE?32:96),action,30,action==MotionEvent.ACTION_DOWN?30:165,0);
+                list.dispatchTouchEvent(event);
+                event.recycle();
+            }
+        });
+        waitForIdleSync();
+    }
+
     private void earlier() throws Exception {
         runOnMainSync(()->editor.setText("保留当前草稿"));
-        click(text("查看更早消息"));
-        dialogText("旧页色卡");
+        ListView list=(ListView)await("chat",v->v instanceof ListView && v.isShown());
+        check(ImageHistory.pages.get()==0,"opening must stay at the bottom");
+        runOnMainSync(()->list.setSelection(0));
+        View before=text("同步记录 23");
+        int[] y=new int[2],after=new int[2];
+        runOnMainSync(()->before.getLocationOnScreen(y));
+        pull(list);
+        await("first page",v->v==list && list.getCount()==51);
+        waitForIdleSync();
+        View anchor=text("同步记录 23");
+        runOnMainSync(()->anchor.getLocationOnScreen(after));
+        check(Math.abs(y[1]-after[1])<=1,"page boundary moved "+(after[1]-y[1]));
+        runOnMainSync(()->list.setSelection(0));
+        text("旧页色卡");
         if (mode.equals("earlier-late")) {
             await("older image pending",v->ImageHistory.requests.get()==1);
-            systemClick("返回当前对话");
             click(text("返回"));
             open("只读图片权限测试","独立任务");
             ImageHistory.release.countDown();
@@ -306,23 +329,21 @@ public final class ImageTest extends Instrumentation {
             check(attempts==0,"unexpected write");
             return;
         }
-        dialogText("查看大图");
+        thumb(true);
         shot("older");
         int count=ImageHistory.recent.get();
         await("live poll",v->ImageHistory.recent.get()>count);
-        systemClick("查看大图");
-        dialogText("关闭");
-        shot("older-preview");
-        systemClick("关闭");
-        systemClick("查看更早消息");
-        dialogText("已到最早消息");
-        dialogText("查看大图");
+        text("旧页色卡");
+        check(ImageHistory.pages.get()==1,"poll triggered extra load");
+        pull(list);
+        await("oldest page",v->v==list && list.getCount()==52);
+        runOnMainSync(()->list.setSelection(0));
+        thumb(false);
         shot("oldest");
-        systemClick("返回当前对话");
-        text("请提供色卡样本");
+        pull(list);
+        SystemClock.sleep(300);
         runOnMainSync(()->check("保留当前草稿".contentEquals(editor.getText()),"lost draft"));
         check(attempts==0 && ImageHistory.pages.get()==2 && ImageHistory.requests.get()==2,"unexpected request");
-        noPhoto();
     }
 
     private void unavailable() throws Exception {

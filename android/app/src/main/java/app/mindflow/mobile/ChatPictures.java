@@ -38,6 +38,7 @@ final class ChatPictures {
         @Override protected int sizeOf(String id,ChatPicture picture) { return picture.size(); }
     };
     Reader reader;
+    EarlierMessages history;
     private String owner="";
     private JSONObject page,node;
     private int generation;
@@ -140,6 +141,9 @@ final class ChatPictures {
         void start() {
             JSONObject input=imageRequest(page,node,id);
             if (input==null) { finish(null); return; }
+            String grant=history==null?null:history.grant(id);
+            if (grant!=null) try { input.put("historyToken",grant); }
+            catch (org.json.JSONException invalid) { finish(null); return; }
             main.postDelayed(this,70000);
             reader.read("mindflow.readChat",input,(reply,error)->{
                 if (pending!=this) return;

@@ -137,7 +137,12 @@ final class ImageRelay extends HttpsURLConnection {
                     .put("state",queue()?"working":"idle").put("entries",entries);
                 if (mode.startsWith("earlier") && id.equals("card")) {
                     ImageHistory.recent.incrementAndGet();
-                    head.put("olderToken",ImageHistory.pages.get()==0?ImageHistory.FIRST:ImageHistory.NEW);
+                    boolean advanced=ImageHistory.pages.get()>0;
+                    JSONArray live=new JSONArray();
+                    for (int i=advanced?24:23;i<52;i++) live.put(new JSONObject().put("ordinal",i)
+                        .put("role","assistant").put("text","同步记录 "+i));
+                    head.put("entries",live.put(entry.put("ordinal",52)));
+                    head.put("olderToken",advanced?ImageHistory.NEW:ImageHistory.FIRST);
                 }
                 return result.put("output",head);
             case "mindflow.executionCatalog": return result.put("output",catalog());

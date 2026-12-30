@@ -44,7 +44,8 @@ final class WorkspaceFeed extends BaseAdapter {
     private final WorkspaceWidgets w;
     final ChatPictures pictures;
     private int imageEpoch;
-    private EarlierMessages earlier;
+    EarlierMessages earlier;
+    private boolean prepending;
     private final Consumer<JSONObject> open, preview, save;
     private final List<JSONObject> rows = new ArrayList<>();
     private Map<Long,MarkdownMessage.Position> positions=new HashMap<>();
@@ -73,6 +74,10 @@ final class WorkspaceFeed extends BaseAdapter {
         this.open=open;
         this.save=save;
         list=new ListView(w.activity) {
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+                if (earlier!=null && !tasks) earlier.touch(event);
+                return super.dispatchTouchEvent(event);
+            }
             @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
                 super.onLayout(changed,l,t,r,b);
                 if (alignRevision==revision && getChildCount()>0 && getLastVisiblePosition()==getCount()-1) {
@@ -115,17 +120,21 @@ final class WorkspaceFeed extends BaseAdapter {
         stopSource=source;
     }
 
-    void bindHistory(String key,JSONObject page,JSONObject node,JSONObject chat,int generation) {
-        pictures.bind(key,page,node,chat,generation);
-        if (earlier==null && pictures.reader!=null) earlier=new EarlierMessages(w,pictures.reader);
-        if (earlier==null) return;
-        boolean shown=earlier.available();
-        earlier.bind(key,page,node,chat,generation);
-        if (shown!=earlier.available()) previousItems=null;
+    JSONObject bindHistory(String key,JSONObject page,JSONObject node,JSONObject chat,int generation) {
+        if (earlier==null && pictures.reader!=null) pictures.history=earlier=new EarlierMessages(this);
+        JSONObject view=earlier==null?chat:earlier.bind(key,page,node,chat,generation);
+        pictures.bind(key,page,node,view,generation);
+        return view;
+    }
+
+    void prepend(JSONObject page,JSONObject node,JSONObject view) {
+        prepending=true;
+        try { show(page,node,view,false); }
+        finally { prepending=false; }
     }
 
     void verifyHistory(JSONObject current) {
-        if (earlier!=null && earlier.available() && !earlier.matches(current)) clearHistory();
+        if (earlier!=null && !earlier.matches(current)) clearHistory();
     }
 
     void clearHistory() {
@@ -189,7 +198,7 @@ final class WorkspaceFeed extends BaseAdapter {
         }
         int first=list.getFirstVisiblePosition();
         int y=list.getChildCount()==0?0:list.getChildAt(0).getTop()-list.getPaddingTop();
-        boolean stick=switched || follow || bottom();
+        boolean stick=switched || follow || (!prepending && bottom());
         long ordinal=first>=0 && first<rows.size()?rows.get(first).optLong("ordinal",-1):-1;
         owner=nextOwner;
         imageEpoch=pictures.epoch;
@@ -212,7 +221,7 @@ final class WorkspaceFeed extends BaseAdapter {
                 String event=str(item,"text").trim();
                 if (event.isEmpty() || !"assistant".equals(str(item,"role"))) continue;
                 int index=rows.size()-1;
-                if (!progress.containsKey(index)) {
+                if (!progress.containsKey(index) || earlier!=null && earlier.pageBoundary(i)) {
                     index=rows.size();
                     rows.add(item);
                     progress.put(index,new ArrayList<>());
@@ -259,12 +268,6 @@ final class WorkspaceFeed extends BaseAdapter {
     @Override public boolean isEnabled(int i) { return tasks && i<rows.size(); }
 
     @Override public View getView(int i, View recycled, ViewGroup parent) {
-        if (i==0 && !tasks && earlier!=null && earlier.available()) {
-            LinearLayout first=w.box(true);
-            first.addView(earlier.entry(),-1,-2);
-            first.addView(rowView(i),-1,-2);
-            return first;
-        }
         return rowView(i);
     }
 

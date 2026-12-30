@@ -1,130 +1,146 @@
 package app.mindflow.mobile;
 
-import android.app.AlertDialog;
-import android.view.View;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import android.widget.Toast;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import java.util.HashMap;
+import java.util.Map;
 import static app.mindflow.mobile.WorkspaceProtocol.*;
 
-/** A read-only window with its own scroll position, page grant and image cache. */
+/** Older pages belong to one verified thread. Only the live head owns actions and files. */
 final class EarlierMessages {
-    private final WorkspaceWidgets w;
-    private final ChatPictures.Reader reader;
-    private String owner="",head="";
-    private JSONObject page,node;
+    private final WorkspaceFeed feed;
+    private final int slop;
+    private final Map<String,String> grants=new HashMap<>();
+    private String owner="",head="",cursor="";
+    private JSONObject page,node,live;
+    private JSONArray prefix=new JSONArray();
     private int generation;
-    private Window window;
+    private Object pending;
+    private float down;
+    private boolean rising,consumed;
 
-    EarlierMessages(WorkspaceWidgets widgets,ChatPictures.Reader reader) {
-        w=widgets;
-        this.reader=reader;
-    }
-
-    boolean available() { return !head.isEmpty(); }
-
-    void bind(String key,JSONObject page,JSONObject node,JSONObject chat,int generation) {
-        String token=str(chat,"olderToken");
-        if (!canPage(node) || !historyToken(token) || chat.optBoolean("unavailable")
-                || !str(node,"orcaSessionId").equals(str(chat,"orcaSessionId"))) {
-            clear();
-            return;
-        }
-        // The live head can advance while the user reads a fixed older page.
-        if (!owner.equals(key) || this.generation!=generation || !matches(node)) clear();
-        owner=key;
-        this.page=page;
-        this.node=node;
-        this.generation=generation;
-        head=token;
+    EarlierMessages(WorkspaceFeed feed) {
+        this.feed=feed;
+        slop=ViewConfiguration.get(feed.list.getContext()).getScaledTouchSlop();
     }
 
     boolean matches(JSONObject current) {
-        return canPage(current) && str(node,"workerId").equals(str(current,"workerId"))
+        return node!=null && canPage(current) && str(node,"workerId").equals(str(current,"workerId"))
             && str(node,"orcaSessionId").equals(str(current,"orcaSessionId"));
     }
 
     void clear() {
-        if (window!=null) window.close();
-        page=node=null;
-        owner=head="";
+        pending=null;
+        page=node=live=null;
+        owner=head=cursor="";
+        prefix=new JSONArray();
+        grants.clear();
+        rising=false;
     }
 
-    View entry() {
-        return w.button("查看更早消息",false,()->{
-            if (!available() || window!=null || w.activity.isDestroyed() || w.activity.isFinishing()) return;
-            window=new Window();
-            window.load();
+    private static long ordinal(JSONArray rows,int i) {
+        JSONObject row=rows.optJSONObject(i);
+        return row==null?-1:row.optLong("ordinal",-1);
+    }
+
+    JSONObject bind(String key,JSONObject page,JSONObject node,JSONObject chat,int generation) {
+        String token=str(chat,"olderToken");
+        if (!canPage(node) || !historyToken(token) || chat.optBoolean("unavailable")
+                || !str(node,"orcaSessionId").equals(str(chat,"orcaSessionId"))) {
+            clear();
+            return chat;
+        }
+        if (!owner.equals(key) || this.generation!=generation || !matches(node)) clear();
+        if (!head.isEmpty() && !head.equals(token)) {
+            // A moving live window must overlap the prior one. Never bridge a gap
+            // or reuse a photo handle outside the window which authorized it.
+            JSONArray old=array(live,"entries");
+            long first=ordinal(array(chat,"entries"),0);
+            int i=0;
+            while (i<old.length() && ordinal(old,i)<first) i++;
+            if (i==0 || i==old.length() || ordinal(old,i)!=first || (prefix.length()==0 && pending==null)) clear();
+            else for (int j=0;j<i;j++) prefix.put(old.opt(j));
+        }
+        if (head.isEmpty()) cursor=token;
+        head=token;
+        owner=key;
+        this.page=page;
+        this.node=node;
+        this.generation=generation;
+        live=chat;
+        return combined();
+    }
+
+    private JSONObject combined() {
+        if (prefix.length()==0) return live;
+        JSONArray entries=new JSONArray(),tail=array(live,"entries");
+        for (int i=0;i<prefix.length();i++) entries.put(prefix.opt(i));
+        for (int i=0;i<tail.length();i++) entries.put(tail.opt(i));
+        try {
+            return new JSONObject(live,new String[]{"orcaSessionId","state","files","unavailable"}).put("entries",entries);
+        } catch (JSONException invalid) { throw new IllegalStateException(invalid); }
+    }
+
+    boolean pageBoundary(int index) { return index>0 && index==prefix.length(); }
+
+    String grant(String imageId) { return grants.get(imageId); }
+
+    void touch(MotionEvent e) {
+        switch(e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                down=e.getY(); rising=false; consumed=false; break;
+            case MotionEvent.ACTION_MOVE:
+                if (e.getY()>down+slop) { rising=true; nearStart(); }
+                else if (e.getY()<down-slop) rising=false;
+                break;
+            case MotionEvent.ACTION_CANCEL: rising=false; break;
+        }
+    }
+
+    void idle() { rising=false; }
+
+    void nearStart() {
+        if (!rising || consumed || cursor.isEmpty() || feed.list.getFirstVisiblePosition()>1) return;
+        // A single Markdown row may itself span several screens.
+        if (feed.list.getChildCount()==0 || feed.list.getChildAt(0).getTop() < -feed.list.getHeight()) return;
+        consumed=true;
+        if (pending!=null) return;
+        final Object ticket=pending=new Object();
+        final String requested=cursor;
+        JSONObject input=target(page,node);
+        try { input.put("historyToken",requested); }
+        catch (JSONException invalid) { pending=null; return; }
+        feed.pictures.reader.read("mindflow.readChat",input,(reply,error)->{
+            if (pending!=ticket) return;
+            pending=null;
+            if (error!=null || detailReply(input,reply)==null) {
+                Toast.makeText(feed.list.getContext(),HISTORY_ERROR,Toast.LENGTH_SHORT).show();
+                return;
+            }
+            append(reply,requested);
+            JSONObject view=combined();
+            feed.pictures.bind(owner,page,node,view,generation);
+            feed.prepend(page,node,view);
         });
     }
 
-    private final class Window {
-        final WorkspaceFeed history=new WorkspaceFeed(w,ignored->{},ignored->{});
-        final Button next=w.button("查看更早消息",false,this::load);
-        final TextView status=w.text("",13,w.muted,false);
-        final AlertDialog dialog;
-        String cursor=head;
-        boolean loading;
-        int position;
-
-        Window() {
-            LinearLayout body=w.box(true);
-            w.pad(body,10,4);
-            body.addView(next,-1,-2);
-            w.pad(status,6,4);
-            body.addView(status,-1,-2);
-            body.addView(history.list,new LinearLayout.LayoutParams(-1,0,1));
-            dialog=new AlertDialog.Builder(w.activity).setTitle("更早消息 · 只读").setView(body)
-                .setPositiveButton("返回当前对话",null).show();
-            dialog.setOnDismissListener(d->close());
+    private void append(JSONObject reply,String requested) {
+        JSONArray rows=array(reply,"entries");
+        long boundary=ordinal(prefix.length()>0?prefix:array(live,"entries"),0);
+        JSONArray merged=new JSONArray();
+        for (int i=0;i<rows.length();i++) {
+            JSONObject row=rows.optJSONObject(i);
+            if (row==null || boundary>=0 && ordinal(rows,i)>=boundary) continue;
+            merged.put(row);
+            JSONArray ids=imageIds(row);
+            for (int j=0;j<ids.length();j++) grants.put(ids.optString(j),requested);
         }
-
-        void close() {
-            if (window!=this) return;
-            window=null;
-            history.pictures.close();
-            dialog.dismiss();
-        }
-
-        boolean active() { return window==this && dialog.isShowing(); }
-
-        void load() {
-            if (!active() || loading || !historyToken(cursor)) return;
-            final String requested=cursor;
-            JSONObject input=target(page,node);
-            try { input.put("historyToken",requested); }
-            catch (JSONException invalid) { return; }
-            loading=true;
-            next.setEnabled(false);
-            next.setText("正在读取…");
-            status.setVisibility(View.GONE);
-            reader.read("mindflow.readChat",input,(reply,error)->{
-                if (!active() || !loading || !cursor.equals(requested)) return;
-                loading=false;
-                if (error!=null || detailReply(input,reply)==null) {
-                    next.setText("重试读取");
-                    next.setEnabled(true);
-                    status.setText(HISTORY_ERROR);
-                    status.setVisibility(View.VISIBLE);
-                    return;
-                }
-                history.clear();
-                int bound=++position;
-                history.pictures.reader=(name,image,callback)->{
-                    if (!active() || position!=bound) return;
-                    try { image.put("historyToken",requested); }
-                    catch (JSONException invalid) { callback.complete(null,IMAGE_ERROR); return; }
-                    reader.read(name,image,callback);
-                };
-                // Never bind the next cursor to the images of this page.
-                history.pictures.bind(owner,page,node,reply,bound);
-                history.show(page,node,reply,true);
-                cursor=str(reply,"olderToken");
-                next.setEnabled(!cursor.isEmpty());
-                next.setText(cursor.isEmpty()?"已到最早消息":"查看更早消息");
-            });
-        }
+        for (int i=0;i<prefix.length();i++) merged.put(prefix.opt(i));
+        prefix=merged;
+        cursor=str(reply,"olderToken");
     }
 }

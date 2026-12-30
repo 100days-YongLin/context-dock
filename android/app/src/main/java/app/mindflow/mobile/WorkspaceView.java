@@ -180,8 +180,8 @@ public final class WorkspaceView extends FrameLayout {
         body.addView(latest,jump);
         feed.list.setOnScrollChangeListener((v,x,y,ox,oy)->updateJump());
         feed.list.setOnScrollListener(new AbsListView.OnScrollListener(){
-            public void onScrollStateChanged(AbsListView v,int state) { updateJump(); }
-            public void onScroll(AbsListView v,int first,int count,int total) { updateJump(); }
+            public void onScrollStateChanged(AbsListView v,int state) { if (state==SCROLL_STATE_IDLE && feed.earlier!=null) feed.earlier.idle(); updateJump(); }
+            public void onScroll(AbsListView v,int first,int count,int total) { if (feed.earlier!=null) feed.earlier.nearStart(); updateJump(); }
         });
         content.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         notice=w.text("",13,w.muted,false);
@@ -1077,8 +1077,8 @@ public final class WorkspaceView extends FrameLayout {
         }
         else {
             overview.setVisibility(GONE);
-            feed.bindHistory(owner(),page,node,syncing?null:chat,generation);
-            if (!syncing || preview!=null) feed.show(page,node,syncing?preview:chat,follow);
+            JSONObject view=feed.bindHistory(owner(),page,node,syncing?null:chat,generation);
+            if (!syncing || preview!=null) feed.show(page,node,syncing?preview:view,follow);
         }
         follow=false;
         updateJump();
